@@ -125,7 +125,7 @@ test('limites estáticos: serviço só toca regras_desconto_pacote e auditoria; 
   assert.match(pub, /p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND r\.ativo/);
   assert.doesNotMatch(pub, /"kidmais"|empresaDonaDaConfigLegada/, 'Kidmais não tem mais caminho próprio (18/11)');
   const rota = codigo('app/api/disponibilidade/route.ts');
-  assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
+  assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(db\(\)\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
     'endereço atual (Kidmais): arquivo legado + regras da empresa do escopo');
   assert.match(rota, /descontosEmpresa: descontosPorIdV1\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1');
   const admin = codigo('lib/comercial/descontos-dia-admin.ts');

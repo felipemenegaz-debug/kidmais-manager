@@ -539,7 +539,7 @@ export async function consultarDisponibilidadePeriodo(
   // Parecer do Astra (P3): a duração aceita é usada como veio, sem teto; a que não cabe no dia não gera candidatos.
   // Sem duração informada (P2-1): a do pacote mais curto da empresa; sem nenhum, 4 horas. Só consulta no modo livre.
   const duracao = opcoes?.duracaoMinutos && opcoes.duracaoMinutos > 0 ? opcoes.duracaoMinutos
-    : (livre ? await menorDuracaoDosPacotes(customDb, escopo?.empresaId) : null) ?? DURACAO_PADRAO_MINUTOS;
+    : (livre ? await menorDuracaoDosPacotes(customDb ?? executorDoPool, escopo?.empresaId) : null) ?? DURACAO_PADRAO_MINUTOS;
 
   if (configuracoes.length === 0 && !livre) {
     throw new AvailabilityServiceError(
