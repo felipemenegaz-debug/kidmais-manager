@@ -1,6 +1,6 @@
 # Promoções de pacote por data (migration 154), 07/12/2026
 
-**Estado:** preparada e testada só no PostgreSQL descartável. **Não foi aplicada em nenhum ambiente.** Quem aplica é Felipe, depois da 153.
+**Estado:** aplicada em staging por Felipe em 08/12/2026 (tentativa cca727c6, pelo registro, depois da 153). **Ainda não aplicada em production**: quem aplica é Felipe, pelo registro, depois da 153 e da 146.
 
 Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os percentuais de Pix e cartão (fase 1, ver `PROMOCOES_PAGAMENTO_153.md`). Agora ela é um **desconto no pacote**, somado ao desconto do dia da semana.
 
