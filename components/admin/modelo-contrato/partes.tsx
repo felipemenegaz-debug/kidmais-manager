@@ -12,17 +12,36 @@ import mc from '../modelo-contrato.module.css';
  */
 type Rotulos = Record<string, string>;
 
-export function ContadorPublicar({ incluidos, total, outrosProblemas, contratadaErro, semPerfil, pendencias = [] }: {
-  incluidos: number; total: number; outrosProblemas: number; contratadaErro: boolean; semPerfil: boolean; pendencias?: readonly PendenciaPublicacao[];
+/** Plural simples para o contador: "1 trecho", "5 trechos". */
+const contar = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+/**
+ * Resumo do que falta, contando cada item (08/12/2026, pedido de Felipe): antes, as marcas "[escreva aqui …]" de
+ * várias cláusulas viravam "1 outro problema" e a razão social e a cidade em branco sumiam do resumo.
+ * `aEscrever`: trechos com a marca do esqueleto; `outrosProblemas`: os demais problemas do texto, sem as marcas.
+ */
+function resumoDoQueFalta(aEscrever: number, outrosProblemas: number, pendencias: readonly PendenciaPublicacao[]) {
+  if (!aEscrever && !outrosProblemas) return pendencias.length ? `! ${mensagemPendencias(pendencias)}` : '';
+  const partes = [
+    aEscrever ? contar(aEscrever, 'trecho a escrever', 'trechos a escrever') : '',
+    outrosProblemas ? contar(outrosProblemas, aEscrever ? 'outro problema no texto' : 'problema no texto', aEscrever ? 'outros problemas no texto' : 'problemas no texto') : '',
+    pendencias.length ? contar(pendencias.length, 'dado em branco a preencher', 'dados em branco a preencher') : '',
+  ].filter(Boolean);
+  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}` : partes[0];
+  return `! Antes de publicar: ${lista}.`;
+}
+
+export function ContadorPublicar({ incluidos, total, aEscrever = 0, outrosProblemas, contratadaErro, semPerfil, pendencias = [] }: {
+  incluidos: number; total: number; aEscrever?: number; outrosProblemas: number; contratadaErro: boolean; semPerfil: boolean; pendencias?: readonly PendenciaPublicacao[];
 }) {
   const completo = incluidos === total;
-  const pronto = completo && !outrosProblemas && !contratadaErro && !semPerfil && !pendencias.length;
+  const pronto = completo && !aEscrever && !outrosProblemas && !contratadaErro && !semPerfil && !pendencias.length;
+  const falta = resumoDoQueFalta(aEscrever, outrosProblemas, pendencias);
   return <div className={mc.contador} role="status" aria-live="polite">
     <strong>{completo ? '✓' : '!'} {incluidos} de {total} dados da festa e do valor</strong>
     <span>{pronto ? '✓ Pronto para publicar.'
       : contratadaErro ? '✕ Não é possível publicar: os dados da empresa não puderam ser lidos.'
-      : outrosProblemas ? `! Há ${outrosProblemas} ${outrosProblemas === 1 ? 'outro problema' : 'outros problemas'} no texto.`
-      : pendencias.length ? `! ${mensagemPendencias(pendencias)}`
+      : falta ? falta
       : semPerfil ? '! Só quem gere a empresa pode publicar.'
       : `! Faltam ${total - incluidos} para publicar.`}</span>
   </div>;

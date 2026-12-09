@@ -8,8 +8,8 @@ Se você não vê essa opção, peça a quem tem acesso de Gestão. Publicar a t
 
 ## Contrato do buffet
 
-- **Com contrato em uso:** **Ver em PDF** mostra o texto publicado com dados de exemplo. **Editar contrato** abre um rascunho com o texto em uso. **Deixar de usar** tira o contrato próprio dos próximos contratos.
-- **Sem contrato:** **Criar do zero** abre um rascunho com as cláusulas comuns (objeto, data e horário, valor e pagamento, cancelamento, disposições finais) e os 7 dados da festa já no lugar. Escreva o texto do buffet onde aparece "[escreva aqui …]": o iA.Fest não fornece texto jurídico, e publicar só é possível depois de trocar todas essas marcas. **Importar de um PDF** lê o contrato que o buffet já usa.
+- **Com contrato em uso:** **Ver em PDF** mostra o texto publicado com dados de exemplo. **Editar contrato** abre um rascunho com o texto em uso. **Deixar de usar** tira o contrato próprio dos próximos contratos: sem ele, não é possível gerar contratos novos até publicar outro.
+- **Sem contrato:** **Criar do zero** abre um rascunho com as cláusulas comuns (objeto, data e horário, valor e pagamento, cancelamento, disposições finais) e os 7 dados da festa já no lugar. Escreva o texto do buffet onde aparece "[escreva aqui …]": o iA.Fest não fornece texto jurídico, e publicar só é possível depois de trocar todas essas marcas. **Importar de um PDF** lê o contrato que o buffet já usa. Se o buffet já teve um contrato publicado, aparece também **Corrigir a última versão**, que abre um rascunho a partir dele.
 
 Nos dois casos, nada muda nos contratos até você clicar em **Publicar modelo**. Contratos já gerados não mudam. A revisão jurídica do texto é responsabilidade da empresa.
 

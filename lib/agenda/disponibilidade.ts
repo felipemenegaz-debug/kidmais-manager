@@ -1,5 +1,6 @@
 import type { HorarioBase, PacoteId } from "../../components/fechamento/types.ts";
 import type { DescontosEmpresaPublicos } from "../comercial/descontos-dia.ts";
+import type { PromocoesPublicas } from "../comercial/promocoes-pacote.ts";
 
 export type StatusCalendario =
   | "disponivel"
@@ -39,6 +40,8 @@ export type DisponibilidadeConfig = {
    * e o selo usam estas regras (as mesmas da cotação do servidor). Ausente = caminho atual (Kidmais).
    */
   descontosEmpresa?: DescontosEmpresaPublicos;
+  /** Promoções de pacote da empresa (154), somadas ao desconto do dia no selo e no resumo. Ausente = nenhuma. */
+  promocoes?: PromocoesPublicas;
 };
 
 export const CONFIG_VAZIA: DisponibilidadeConfig = {

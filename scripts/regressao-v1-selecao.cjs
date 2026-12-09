@@ -484,7 +484,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "155", "155-recorte"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },
@@ -533,9 +533,10 @@ const ESTADO_POSTGRES = {
   "lib/comercial/servicos-103.postgres.test.ts": { descartavel: "103", tambem: ["102"] },
   // 16/11/2026: D1 Descontos e formas de pagamento: com a 077 (122) e sem ela (075).
   "lib/comercial/regras-pagamento-admin.postgres.test.ts": { descartavel: "122", tambem: ["075"] },
-  // 153 (07/12/2026, LOCAL): promoções de pagamento — vigência em SP, sobreposição concorrente, admin entre empresas, fechamento público.
-  "lib/comercial/promocoes-pagamento-153.postgres.test.ts": { descartavel: "153" },
-  "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122" },
+  // 154 (07/12/2026, LOCAL): promoções de pacote — gatilho por base e dias (concorrente), cotação somada com teto, admin entre empresas, fechamento público.
+  "lib/comercial/promocoes-pacote-154.postgres.test.ts": { descartavel: "154" },
+  // 154 (08/12/2026, r5): o desconto na revisão também no modelo 154, onde a revisão operacional grava fechamento_revisoes.desconto_titulo.
+  "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122", tambem: ["154"] },
   // 01/12/2026: F2 prévia do fechamento administrativo prova o tenant sem trava (NOWAIT de outra conexão passa).
   "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
   // 02/12/2026: F1a retomar/cancelar a contratação sem versão utilizável (banco exclusivo do modelo 145, duas conexões).
