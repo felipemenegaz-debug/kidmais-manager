@@ -7,7 +7,7 @@ import { registrarEventoHistorico } from "../clientes/repositories/historico.rep
 import { registrarAuditoria } from "../clientes/repositories/auditoria.repository.ts";
 import { MarketingError, naoEncontrado } from "./erros.ts";
 import {
-  atribuicaoDesconhecida, atribuicaoVigente, classificarAtribuicoes, cortarAtribuicao, historicoAtribuicao, registrarSeAusente, sqlAtribuicaoInacessivel, sqlAtribuicaoOculta, type Atribuicao, type NovaAtribuicao,
+  atribuicaoDesconhecida, atribuicaoVigente, classificarAtribuicoes, cortarAtribuicao, historicoAtribuicao, registrarSeAusente, sqlAtribuicaoInacessivel, sqlAtribuicaoOculta, sqlFiltroUnidadeOportunidade, type Atribuicao, type NovaAtribuicao,
 } from "./atribuicao.ts";
 import { campanhaPorCodigo, exigirUnidadeDaEmpresa } from "./campanhas.ts";
 import { CANAIS_ATENDIMENTO, CODIGO_ORIGEM, exigirOrigemValida, type CanalAtendimento } from "./origens.ts";
@@ -184,11 +184,14 @@ const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false'
        LEFT JOIN clientes c ON c.id = k.cliente_id AND c.empresa_id = k.empresa_id
        LEFT JOIN marketing_atribuicoes a ON a.empresa_id = k.empresa_id AND a.alvo_tipo = 'CONTATO' AND a.alvo_id = k.id AND a.vigente
        LEFT JOIN marketing_campanhas cp ON cp.id = a.campanha_id AND cp.empresa_id = k.empresa_id
+       LEFT JOIN fechamentos f ON f.id = k.fechamento_id AND f.empresa_id = k.empresa_id
       WHERE k.empresa_id = $1::uuid
         AND ($2::date IS NULL OR k.recebido_em >= ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo'))
         AND ($3::date IS NULL OR k.recebido_em < (($3::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo'))
         AND ($4::text IS NULL OR k.status = $4)
-        AND ($5::uuid IS NULL OR k.estabelecimento_id = $5::uuid)
+        -- Filtro pela unidade EFETIVA da oportunidade (a da negociação vinculada; sem ela, ou sem unidade, a do contato),
+        -- a mesma do painel de Marketing e da conversão por campanha. A coluna exibida continua a unidade do próprio contato.
+        AND ${sqlFiltroUnidadeOportunidade('$5')}
         AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado} AND NOT ${oculta}))
         AND ($8::uuid IS NULL OR k.id = $8::uuid)${corte}
       ORDER BY k.recebido_em DESC, k.id
