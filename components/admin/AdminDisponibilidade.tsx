@@ -301,7 +301,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
       // Na dona, um extra escolhido que deixou de existir (desligado, arquivado) volta para o primeiro dos sete.
       if (!dados.pacotes) {
         const validos = new Set<string>([...PACOTES, ...dados.extrasDona.pacotes].map((p) => p.id));
-        setPacote((atual) => (validos.has(atual) ? atual : (PACOTES[0].id as PacoteId)));
+        setPacote((atual) => (validos.has(atual) || !PACOTES[0] ? atual : (PACOTES[0].id as PacoteId)));
       }
       setTelaDoCliente(dados.telaDoCliente);
       if (atualizacao) {
