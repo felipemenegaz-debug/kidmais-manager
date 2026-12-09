@@ -81,13 +81,28 @@ function mascararProfundo(valor: unknown, chave: string | null, livre: (t: strin
 }
 
 /**
- * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (o do Wall-e mais RG e telefone
- * de 8 dígitos: lib/integracoes/mcp/ocultar-texto-livre.ts), em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
- * estão. A TELA recebe o texto completo. Números, ids, datas e níveis são idênticos aos do painel:
+ * Canal de IA (MCP): TODO texto livre da resposta passa pelo ocultador do assistente (e-mail inteiro e toda
+ * sequência de 8 dígitos ou mais, salvo data civil válida isolada, depois o do Wall-e até estabilizar:
+ * lib/integracoes/mcp/ocultar-texto-livre.ts),
+ * em qualquer profundidade; só os campos de CAMPOS_ESTRUTURAIS_CONVERSAO ficam como
+ * estão. A TELA recebe o texto completo. Quem corrigiu e o motivo das correções de atribuição não saem para a IA
+ * (semAutoriaDasCorrecoes). Números, ids, datas e níveis são idênticos aos do painel:
  * MCP = mascararConversaoParaIa(painel).
  */
 export function mascararConversaoParaIa<T extends ResumoConversao | DetalheConversao>(r: T): T {
-  return mascararProfundo(r, null, (t) => ocultarTextoLivreParaAssistente(t)) as T;
+  return semAutoriaDasCorrecoes(mascararProfundo(r, null, (t) => ocultarTextoLivreParaAssistente(t)) as T);
+}
+
+/**
+ * Rodada 3 do Astra (P2): a trilha das correções de atribuição sai para a IA só com o que muda os números (data, alvo,
+ * origem e campanha antes e depois). Quem corrigiu (nome do usuário interno) e o motivo digitado (texto livre interno)
+ * ficam só na tela: a permissão oportunidades:read não os descreve, e a contagem não depende deles. Opção mais
+ * conservadora que ampliar o consentimento: o dado não sai, em vez de sair avisado.
+ */
+function semAutoriaDasCorrecoes<T extends ResumoConversao | DetalheConversao>(r: T): T {
+  if (!("correcoesDepoisDoPeriodo" in r)) return r;
+  const itens = r.correcoesDepoisDoPeriodo.itens.map((item) => Object.fromEntries(Object.entries(item).filter(([k]) => k !== "autor" && k !== "motivo")));
+  return { ...r, correcoesDepoisDoPeriodo: { ...r.correcoesDepoisDoPeriodo, itens } } as T;
 }
 
 /** Plano MARKETING e capacidade MARKETING_VISUALIZAR (mesma ordem de `rotaMarketing`): MCP. */

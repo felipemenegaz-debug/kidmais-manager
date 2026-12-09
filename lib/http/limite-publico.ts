@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { DbExecutor } from "../db/contracts.ts";
 import { ipDaRequisicao } from "../acessos/http.ts";
 import { CAPACIDADE_EMPRESAS_CONFIRMADAS, idDaEmpresaPublica, type CarregarEmpresasAtivas } from "./empresas-publicas.ts";
 
@@ -123,11 +124,16 @@ const limitador = criarLimitador();
 /** Todos os códigos de empresas ATIVAS (uma consulta; import tardio para o módulo não abrir banco ao carregar). */
 const carregarEmpresasAtivas: CarregarEmpresasAtivas = async (limite) => {
   const { db } = await import("../db/postgres.ts");
-  return (await db().query<{ codigo: string; id: string }>(
+  return carregarEmpresasAtivasPor(db(), limite);
+};
+
+/** A mesma carga por um executor dado (a disponibilidade pública a faz pelo executor limitado do pedido). */
+export async function carregarEmpresasAtivasPor(executor: DbExecutor, limite: number) {
+  return (await executor.query<{ codigo: string; id: string }>(
     "SELECT codigo, id::text AS id FROM public.empresas WHERE status = 'ATIVA' AND codigo IS NOT NULL ORDER BY codigo LIMIT $1",
     [limite],
   )).rows;
-};
+}
 
 /** Chave canônica da empresa do endereço: null = endereço padrão; empresa ATIVA = id; o resto, um balde comum. */
 export async function chaveDaEmpresaPublica(codigo: string | null, carregar: CarregarEmpresasAtivas = carregarEmpresasAtivas) {

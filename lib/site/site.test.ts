@@ -200,7 +200,7 @@ test('sem selo "Em breve" em nenhum lugar: fonte da vitrine e página renderizad
 
 test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos só com recurso disponível', () => {
     assert.deepEqual(filtrar(paineis).map(p => p.id), ['atendimento', 'assinatura', 'convite', 'parcelas', 'ajuda']);
-    assert.deepEqual(filtrar(modulos).map(m => m.id), ['agenda', 'contratos', 'financeiro', 'convites', 'equipe', 'financeiro-completo', 'funil']);
+    assert.deepEqual(filtrar(modulos).map(m => m.id), ['agenda', 'contratos', 'financeiro', 'convites', 'equipe', 'financeiro-completo', 'funil', 'familia']);
     assert.deepEqual(filtrar(passos).map(p => p.titulo), ['Fecha a festa', 'Assina por código', 'Paga as parcelas', 'Convida os amigos', 'Acompanha os recebimentos']);
     assert.equal(tituloFluxo(), 'Uma festa, do fechamento ao dia da festa.');
     const html = render(secao('Paineis'));

@@ -143,6 +143,25 @@ test("aplicar a revisão operacional e a revisão inicial fotografam o estado pe
   assert.equal(fotos.includes("snap-inicial:empresa-1"), true);
 });
 
+test("154 (Astra r1 P2): o título da nova fotografia guarda a origem da promoção", () => {
+  const titulo = carregar("lib/fechamentos/services/pacote-snapshot.ts", {}).tituloDescontoDaFotografia as (
+    atual: Record<string, unknown>, informado?: string | null, reusarAnterior?: boolean) => string | null;
+  const base = { regra_desconto_pacote_id: "r15", regra_titulo: "15% de segunda a quinta", regra_percentual: "15.00", desconto_percentual: "25.00",
+    anterior_regra_id: "r15", anterior_percentual: "25.00", anterior_titulo: "15% de segunda a quinta + Natal Kids (10%)" };
+  // O título da cotação vence (edição e revisão inicial com cotação nova).
+  assert.equal(titulo(base, "15% de segunda a quinta + Ano Novo (10%)"), "15% de segunda a quinta + Ano Novo (10%)");
+  // Sem o título da cotação: mesma regra e percentual → a origem gravada fica.
+  assert.equal(titulo(base), "15% de segunda a quinta + Natal Kids (10%)");
+  // Astra r2 P2: data mudou sem cotação (revisão operacional) → não reaproveita a promoção da data antiga.
+  assert.equal(titulo(base, undefined, false), "Desconto de 25% no pacote");
+  // Percentual mudou e não é só o do dia: texto neutro, sem atribuir promoção.
+  assert.equal(titulo({ ...base, anterior_percentual: "15.00" }), "Desconto de 25% no pacote");
+  // Só o dia: o título da regra, como antes da 154.
+  assert.equal(titulo({ ...base, desconto_percentual: "15.00", anterior_percentual: "10.00" }), "15% de segunda a quinta");
+  // Sem desconto e sem regra: nenhum.
+  assert.equal(titulo({ ...base, regra_desconto_pacote_id: null, desconto_percentual: "0", anterior_titulo: null }), null);
+});
+
 test("a fotografia nova preserva a anterior e o schema 2 usa o nome gravado", async () => {
   const gravados: unknown[][] = [];
   const tx: DbExecutor = {

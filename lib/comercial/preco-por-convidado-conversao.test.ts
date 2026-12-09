@@ -176,9 +176,9 @@ test("revisão do pacote: conversão confirmada grava os pontos no pacote novo e
   const { aplicarPrecoDaRevisao } = await import("./pacote-precos.ts");
   const banco = bancoFalso(POCKET_LINHA());
   await aplicarPrecoDaRevisao(banco.tx, "e", "p", "p2", { pontos: [{ convidados: 20, valor: "3800.00" }], conversao: true }, POCKET, CTX);
-  const params = JSON.stringify(banco.escritas().map((c) => c.params));
-  assert.match(params, /3800/);
-  assert.match(params, /"p2"/);
+  // Astra r4 (P3): a escrita certa é o ponto do pacote novo na tabela nova, não qualquer escrita com 3800 e p2.
+  const pontos = banco.escritas().filter((c) => /INSERT INTO precos_pacote/.test(c.sql) && /'PONTO'/.test(c.sql));
+  assert.deepEqual(pontos.map((c) => c.params), [["nova", "p2", 20, "3800.00"]]);
   const auditoria = JSON.stringify(banco.consultas.map((c) => c.params));
   assert.match(auditoria, /porConvidado[^}]*190\.00/);
   assert.match(auditoria, /PRECO_PACOTE_CONVERTIDO/);

@@ -50,8 +50,8 @@ test('rota da agenda: leitura vazia e gravação recusada fora da dona, antes de
 
 test('rota pública: erro do banco ao ler as regras legadas sobe para o GET (não vira agenda sem regras)', () => {
     const rota = readFileSync('app/api/disponibilidade/route.ts', 'utf8');
-    const ini = rota.indexOf('async function lerComercialPublico()');
+    const ini = rota.indexOf('async function lerComercialPublico(conexao: DbExecutor)');
     const corpo = rota.slice(ini, rota.indexOf('export async function GET'));
-    assert.ok(ini > 0 && corpo.includes('await lerConfigLegada(db())'));
+    assert.ok(ini > 0 && corpo.includes('await lerConfigLegada(conexao)'));
     assert.doesNotMatch(corpo, /catch/, 'nenhum catch engole o erro do banco');
 });

@@ -53,3 +53,182 @@ test('salvar a revisão sem mudar nada libera o mesmo cartão: depois da releitu
     (globalThis as {window?: unknown}).window = anterior;
   }
 });
+
+test('responsável antigo que perdeu o acesso: o cartão pede a escolha e só grava com quem o servidor aceita', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    });
+    // Quem usa o painel ('gestor') não é elegível; o único disponível é o substituto 's'.
+    const dados = {editar: true, usuarioId: 'gestor', responsaveis: [{id: 's', nome: 'Substituto'}], hoje: '2026-12-02', itens: []};
+    const item = {id: '00000000-0000-4000-8000-000000000002', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno vencido',
+      versao: 'v1', rascunho: 'Oi', responsavelId: 'ex-membro', campanha: null, responsavel: 'Ex-membro', conversa: null};
+    const props = {item, dados, atualizar: () => undefined, confirmar: () => undefined};
+    const arvore = () => elementos(h.render('Cartao', props));
+    const botao = (rotulo: string) => arvore().find((e) => e.type === 'button' && texto(e) === rotulo)!;
+    const seletor = () => arvore().find((e) => e.type === 'select')!;
+    assert.equal(seletor().props.value, '', 'não começa com o ex-membro escondido no estado nem troca sem aviso');
+    assert.ok(arvore().some((e) => e.type === 'option' && e.props.value === '' && texto(e) === 'Escolha o responsável'));
+    for (const rotulo of ['Salvar revisão', 'Adiar', 'Concluir']) assert.equal(botao(rotulo).props.disabled, true, rotulo);
+    (seletor().props.onChange as (e: {target: {value: string}}) => void)({target: {value: 's'}});
+    assert.equal(seletor().props.value, 's');
+    assert.ok(!arvore().some((e) => e.type === 'option' && e.props.value === ''), 'a opção vazia some depois da escolha');
+    assert.equal(botao('Salvar revisão').props.disabled, false);
+    assert.equal(botao('Concluir').props.disabled, false);
+    await (botao('Concluir').props.onClick as () => Promise<void>)();
+    assert.deepEqual(enviados.map((e) => [e.operacao, e.responsavelId]), [['concluir', 's']]);
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});
+
+test('Astra r10: cartão sem responsável pede a escolha, mesmo com quem usa o painel elegível, e não grava ninguém sem ela', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    });
+    // A conversa foi assumida por 'atendente', mas o cartão não tem responsável: a leitura traz null.
+    const dados = {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}, {id: 'atendente', nome: 'Atendente'}], hoje: '2026-12-02', itens: []};
+    const item = {id: '00000000-0000-4000-8000-000000000003', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Mensagem aguardando resposta',
+      versao: 'v1', rascunho: null, responsavelId: null, campanha: null, responsavel: null, conversa: 'cv'};
+    const props = {item, dados, atualizar: () => undefined, confirmar: () => undefined};
+    const arvore = () => elementos(h.render('Cartao', props));
+    const botao = (rotulo: string) => arvore().find((e) => e.type === 'button' && texto(e) === rotulo)!;
+    const seletor = () => arvore().find((e) => e.type === 'select')!;
+    assert.ok(arvore().some((e) => e.type === 'p' && texto(e).includes('Sem responsável')), 'o cartão mostra sem responsável');
+    assert.equal(seletor().props.value, '', 'não começa com quem usa o painel nem com quem assumiu a conversa');
+    assert.ok(arvore().some((e) => e.type === 'option' && e.props.value === '' && texto(e) === 'Escolha o responsável'));
+    for (const rotulo of ['Salvar revisão', 'Adiar', 'Concluir']) {
+      assert.equal(botao(rotulo).props.disabled, true, rotulo);
+    }
+    assert.equal(enviados.length, 0, 'nada gravado sem escolha');
+    (seletor().props.onChange as (e: {target: {value: string}}) => void)({target: {value: 'u'}});
+    await (botao('Salvar revisão').props.onClick as () => Promise<void>)();
+    assert.deepEqual(enviados.map((e) => [e.operacao, e.responsavelId]), [['revisar', 'u']], 'só grava quem foi escolhido');
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});
+
+test('Fable r9: o modelo é só placeholder; sem edição o cartão devolve o rascunho salvo (null continua null)', async () => {
+  const {carregarComponente, elementos} = await import('../teste-componente.ts');
+  const enviados: Array<Record<string, unknown>> = [];
+  const anterior = (globalThis as {window?: unknown}).window;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  try {
+    const deps = {
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
+    };
+    const dados = {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: []};
+    const base = {id: '00000000-0000-4000-8000-000000000001', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno para hoje',
+      versao: 'v1', responsavelId: 'u', campanha: null, responsavel: 'Equipe', conversa: null};
+    const cenario = (rascunho: string | null) => {
+      const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', deps);
+      const props = {item: {...base, rascunho}, dados, atualizar: () => undefined, confirmar: () => undefined};
+      const campo = () => elementos(h.render('Cartao', props)).find((e) => e.type === 'textarea')!;
+      const salvar = () => (elementos(h.render('Cartao', props)).find((e) => e.type === 'button' && e.props.children === 'Salvar revisão')!.props.onClick as () => Promise<void>)();
+      return {campo, salvar};
+    };
+    const vazio = cenario(null);
+    assert.equal(vazio.campo().props.value, '');
+    assert.equal(vazio.campo().props.placeholder, 'Olá! Estou retomando nossa conversa. Como posso ajudar?');
+    await vazio.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, null, 'sem edição: null, o servidor mantém NULL');
+    (vazio.campo().props.onChange as (e: object) => void)({target: {value: 'Texto novo'}});
+    await vazio.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, 'Texto novo');
+
+    const salvo = cenario('Oi');
+    assert.equal(salvo.campo().props.value, 'Oi');
+    (salvo.campo().props.onChange as (e: object) => void)({target: {value: 'Oi  '}});
+    await salvo.salvar();
+    assert.equal(enviados.at(-1)!.rascunho, 'Oi', 'só espaço a mais não conta como edição');
+  } finally {
+    (globalThis as {window?: unknown}).window = anterior;
+  }
+});
+
+test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da releitura, o foco volta ao botão do cartão (ou ao título)', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const anteriorJanela = (globalThis as {window?: unknown}).window, anteriorDoc = (globalThis as {document?: unknown}).document;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  const focados: string[] = [];
+  let existeBotao = true;
+  (globalThis as {document?: unknown}).document = {
+    querySelector: (seletor: string) => existeBotao ? {focus: () => { focados.push(seletor); }} : null,
+    getElementById: (id: string) => ({focus: () => { focados.push('#' + id); }}),
+  };
+  try {
+    const item = {id: '00000000-0000-4000-8000-000000000001', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno para hoje',
+      versao: 'v1', rascunho: null, responsavelId: 'u', campanha: null, responsavel: 'Equipe', conversa: null};
+    const leitura = {dados: {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: [item]}, falha: null, carregando: false, recarregar: () => undefined};
+    const OrigemPainel = () => null;
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => leitura, enviarMarketing: async () => ({})},
+    });
+    const render = () => { const arvore = h.render('default', {noCopiloto: true}); h.efeitos(); return arvore; };
+    const cartao = () => elementos(render()).find((e) => typeof e.type === 'function' && (e.type as {name: string}).name === 'Cartao')!;
+    const status = () => elementos(render()).filter((e) => e.props.role === 'status').map(texto);
+    const titulo = elementos(render()).find((e) => e.type === 'h2')!;
+    assert.equal(titulo.props.tabIndex, -1, 'o título recebe foco por programa');
+    const marca = cartao().props.marcaOrigem as string;
+    assert.ok(marca.endsWith(':' + item.id));
+    assert.deepEqual(focados, [], 'sem origem salva, nada muda de foco');
+    // O cartão liga o botão e o painel de origem ao que a fila passou.
+    const h2 = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async () => ({})},
+    });
+    let salvas = 0;
+    const propsCartao = {item, dados: leitura.dados, atualizar: () => undefined, confirmar: () => undefined, marcaOrigem: marca, aoSalvarOrigem: () => { salvas++; }};
+    const botaoOrigem = () => elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === 'button' && texto(e) === 'Origem e campanha')!;
+    assert.equal(botaoOrigem().props['data-origem-de'], marca);
+    assert.equal(botaoOrigem().props['aria-expanded'], false);
+    (botaoOrigem().props.onClick as () => void)();
+    assert.equal(botaoOrigem().props['aria-expanded'], true);
+    const painel = elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === OrigemPainel)!;
+    (painel.props.aoSalvar as () => void)();
+    assert.equal(salvas, 1);
+    // Origem salva: a fila anuncia e espera a releitura para devolver o foco.
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true;
+    assert.ok(status().includes('Origem salva.'), 'anúncio em role="status"');
+    assert.deepEqual(focados, [], 'durante a releitura o foco espera');
+    leitura.carregando = false;
+    render();
+    assert.deepEqual(focados, ['[data-origem-de="' + marca + '"]'], 'foco no botão "Origem e campanha" do mesmo cartão');
+    render();
+    assert.equal(focados.length, 1, 'uma vez só');
+    // Cartão saiu da fila na releitura: o foco vai ao título da fila.
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true; render();
+    existeBotao = false; leitura.carregando = false; render();
+    assert.equal(focados.length, 2);
+    assert.equal(focados[1], '#' + String(titulo.props.id));
+  } finally {
+    (globalThis as {window?: unknown}).window = anteriorJanela;
+    (globalThis as {document?: unknown}).document = anteriorDoc;
+  }
+});

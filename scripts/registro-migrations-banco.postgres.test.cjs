@@ -1222,6 +1222,17 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   await ate140(b);
   const aplicar148 = ['--aplicar-148-autorizado', '--backup', BACKUP];
   const tentativas = async () => (await sql(b, "SELECT situacao FROM operacao_migration_tentativas WHERE migration = '148' ORDER BY id")).rows.map(r => r.situacao);
+  // P2-2 (Astra r1 do recorte de production, 05/12/2026): a 148 troca, com o MESMO nome, os 3 CHECKs que são as sentinelas da 126.
+  // Com a 148 presente (validada ou não), a conferência da 126 usa a 148 como sucessora (postcheck dela) e a conferência de antecessoras
+  // de production não aponta pendência; com a 148 tocada e não presente (deriva, fases 1 e 2 do rollback) recusa; sem a 148, a 126 é ela mesma.
+  const conf126 = async () => { const r = await genConferir(b, '126'); return `${r.resultado}${r.checks?.vigente ? ' via ' + r.checks.vigente : ''}${r.motivo ? ' ' + r.motivo : ''}`; };
+  const ca = require('./conferir-antecessoras.cjs');
+  const ja = {resultado: 'JA_APLICADA_POSTCHECK_PASS', codigo: 0, saida: {resultado: 'JA_APLICADA_POSTCHECK_PASS'}};
+  const antecessoras = () => ca.conferir({ambiente: 'production', env: {}, deps: {conferencias: Object.fromEntries(ca.IDS.map(id =>
+    [id, id === '126' ? () => genConferir(b, '126') : async () => ja]))}});
+  const antecessorasOk = async () => { const a = await antecessoras(); assert.equal(a.codigo, 0, a.linhas.join(' | ')); assert.ok(a.linhas.includes('126 JA_APLICADA_POSTCHECK_PASS')); };
+  assert.equal(await conf126(), 'JA_APLICADA_POSTCHECK_PASS', 'antes da 148, a 126 confere por ela mesma');
+  await antecessorasOk();
   // Antecessora 150: sem linha = pendente (3), sem DDL nem reserva.
   ok(await rodar(b, aplicar148), /ANTECESSORA_PENDENTE 150 sem linha/, 3);
   assert.equal(await coluna148(b), 0, 'antecessora pendente: nenhuma DDL');
@@ -1255,6 +1266,8 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
   ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   assert.equal((await genConferir(b, '148')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
+  assert.equal(await conf126(), 'JA_APLICADA_POSTCHECK_PASS via 148', 'depois da 148 (NOT VALID), a 126 confere pela sucessora');
+  await antecessorasOk();
   // O VALIDATE é passo separado e opcional (comandos do cabeçalho da migration), fora do registro: depois dele continua presente e PASS.
   for (const [t, c] of CHECKS148) await sql(b, `ALTER TABLE public.${t} VALIDATE CONSTRAINT ${c}`);
   assert.deepEqual(await validados148(b), CHECKS148.map(([, c]) => c + ':true').sort());
@@ -1262,10 +1275,13 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   assert.equal((await genConferir(b, '148')).resultado, 'JA_APLICADA_POSTCHECK_PASS');
   assert.deepEqual(await tentativas(), ['CONCLUIDA'], 'o VALIDATE não cria tentativa');
+  assert.equal(await conf126(), 'JA_APLICADA_POSTCHECK_PASS via 148', 'depois do VALIDATE, a 126 confere pela sucessora');
+  await antecessorasOk();
   // Deriva: um CHECK de escopos com outra expressão = parcial; aplicar recusa antes da reserva.
   await sql(b, 'ALTER TABLE public.mcp_oauth_tokens DROP CONSTRAINT mcp_oauth_tokens_escopos_check, ADD CONSTRAINT mcp_oauth_tokens_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 7) NOT VALID');
   ok(await rodar(b, aplicar148), /ESTADO_PARCIAL_REVISAR 148 falta mcp_oauth_tokens_escopos_check/, 1);
   assert.notEqual((await rodar(b, ['--conferir-registro'])).codigo, 0);
+  assert.match(await conf126(), /^RECUSARIA SUCESSORA_PARCIAL 148 \(falta mcp_oauth_tokens_escopos_check\)/, 'deriva na 148: a 126 recusa');
   await sql(b, `ALTER TABLE public.mcp_oauth_tokens DROP CONSTRAINT mcp_oauth_tokens_escopos_check, ADD CONSTRAINT mcp_oauth_tokens_escopos_check CHECK (cardinality(escopos) BETWEEN 1 AND 6 AND escopos <@ ${ESCOPOS148}) NOT VALID`);
   ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
   assert.deepEqual(await tentativas(), ['CONCLUIDA']);
@@ -1278,12 +1294,17 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   assert.doesNotMatch(f1.texto, /JA_APLICADA_POSTCHECK_PASS 148/);
   assert.notEqual((await rodar(b, ['--conferir-registro'])).codigo, 0);
   assert.equal((await genConferir(b, '148')).resultado, 'RECUSARIA');
+  assert.match(await conf126(), /^RECUSARIA SUCESSORA_PARCIAL 148 \(sobra mcp_oauth_pedidos_escopos_126_check/, 'fase 1 do rollback: a 126 recusa');
+  const pend = await antecessoras();
+  assert.equal(pend.codigo, 3); assert.deepEqual(pend.pendentes, ['126']);
   const validar = ROLLBACK148('2_validar').split('\n').filter(l => /^ALTER TABLE/.test(l));
   assert.equal(validar.length, 4);
   await sql(b, validar[0]);
   ok(await rodar(b, ['--conferir-148']), parcialRollback, CODIGO_PARCIAL_CONFERIR);
+  assert.match(await conf126(), /^RECUSARIA SUCESSORA_PARCIAL 148/, 'fase 2 interrompida: a 126 recusa');
   await sql(b, ROLLBACK148('desistir'));
   ok(await rodar(b, ['--conferir-148']), /JA_APLICADA_POSTCHECK_PASS 148/);
+  assert.equal(await conf126(), 'JA_APLICADA_POSTCHECK_PASS via 148', 'depois do _down_desistir, de novo pela sucessora');
   ok(await rodar(b, ['--conferir-registro']), /POSTCHECK 148 PASS[\s\S]*DIAGNOSTICO_CODIGO 0/);
   assert.equal(await coluna148(b), 1);
   // Rollback inteiro: a 3 tira a coluna e devolve o estado da 126 (ausente). Com a tentativa ainda CONCLUIDA, o registro acusa a
@@ -1291,10 +1312,12 @@ test('148 (follow-up pelo MCP): segue a 150; aplica pelo registro com os CHECKs 
   await sql(b, ROLLBACK148('1_restricoes'));
   await sql(b, ROLLBACK148('2_validar'));
   ok(await rodar(b, ['--conferir-148']), parcialRollback, CODIGO_PARCIAL_CONFERIR);
+  assert.match(await conf126(), /^RECUSARIA SUCESSORA_PARCIAL 148/, 'fases 1 e 2 completas, sem a 3: a 126 recusa');
   await sql(b, ROLLBACK148('3_troca'));
   assert.equal(await coluna148(b), 0);
   ok(await rodar(b, ['--conferir-148']), /DIVERGENCIA_REGISTRO_ESTADO/, 3);
-  assert.equal((await genConferir(b, '126')).resultado, 'JA_APLICADA_POSTCHECK_PASS', 'sem a 148, a 126 volta a conferir');
+  assert.equal(await conf126(), 'JA_APLICADA_POSTCHECK_PASS', 'sem a 148, a 126 volta a conferir por ela mesma');
+  await antecessorasOk();
   assert.equal((await genConferir(b, '148')).resultado, 'PRONTA_PARA_APLICAR');
 });
 
@@ -1388,6 +1411,53 @@ test('153: exige a 152, instala a tabela de promoções e o down recusa com a te
   await sql(b, 'ALTER TABLE public.empresa_promocoes_pagamento DISABLE TRIGGER kidmais153_sem_sobreposicao');
   // Gatilho desligado com a linha CONCLUIDA: postcheck falha e o registro diverge do estado (3, como as demais divergências).
   ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 FALHOU 153: gatilho kidmais153_sem_sobreposicao[\s\S]*DIVERGENCIA_REGISTRO_ESTADO/, 3);
+});
+
+test('154: exige a 153; aplica e repete; 153 vigente pela 154 no registro e no genérico; 154 parcial = SUCESSORA_PARCIAL; down recusa com a tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar154 = ['--aplicar-154-autorizado', '--backup', BACKUP];
+  for (const id of ['145', '147', '150', '148', '151', '152']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  ok(await rodar(b, aplicar154), /ANTECESSORA_PENDENTE 153 sem linha/, 3);
+  ok(await rodar(b, ['--aplicar-153-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 153/);
+  // Antes da 154: a 153 pelo próprio arquivo.
+  ok(await rodar(b, ['--conferir-registro', '--ids', '153,154']), /POSTCHECK 153 PASS\n[\s\S]*ESTADO 154 ausente[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const r154 = await rodar(b, aplicar154);
+  ok(r154, /APLICADA_POSTCHECK_PASS 154/);
+  assert.doesNotMatch(r154.texto, /PRIVILEGIO_INSUFICIENTE/);
+  // Repetida: a antecessora 153 continua presente (a função dela, removida pela 154, não é sentinela) e é conferida pela 154.
+  ok(await rodar(b, aplicar154), /JA_APLICADA_POSTCHECK_PASS 154/);
+  ok(await rodar(b, ['--conferir-154']), /JA_APLICADA_POSTCHECK_PASS 154/);
+  ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 PASS \(vigente 154\)[\s\S]*JA_APLICADA_POSTCHECK_PASS 153/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '153,154']), /POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  for (const [id, via] of [['153', '154'], ['154', undefined]]) {
+    const g = await genConferir(b, id);
+    assert.equal(g.resultado, 'JA_APLICADA_POSTCHECK_PASS', id + ' ' + JSON.stringify(g)); assert.equal(g.checks.vigente, via, id);
+  }
+  // Sem a evidência vigente, o pós congelado da 153 reprovaria com a 154 presente.
+  await assert.rejects(sql(b, fs.readFileSync(path.join(raiz, 'database/checks/20261207_153_postcheck.sql'), 'utf8')), /153/);
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_154_promocoes_pacote_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_154 = 'remover-promocoes-pacote-vazias';\n" + down), /tentativa ativa no registro/);
+  // 154 parcial (um CHECK novo removido): a 153 não pode ser conferida, nem pelo registro nem pelo genérico.
+  await sql(b, 'ALTER TABLE public.empresa_promocoes_pagamento DROP CONSTRAINT kidmais154_dias');
+  ok(await rodar(b, ['--conferir-153']), /POSTCHECK 153 FALHOU SUCESSORA_PARCIAL 154/, 3);
+  const g = await genConferir(b, '153');
+  assert.equal(g.resultado, 'RECUSARIA'); assert.match(g.motivo, /SUCESSORA_PARCIAL 154/);
+  const d = await rodar(b, ['--conferir-registro', '--ids', '153,154']);
+  assert.match(d.texto, /ESTADO 154 parcial falta kidmais154_dias/); assert.notEqual(d.codigo, 0);
+  // Astra r1 P2: sob a 154, duas promoções antigas (só Pix/cartão) ativas da mesma empresa podem cruzar o período; a 153 proíbe.
+  // O down recusa sob o ACCESS EXCLUSIVE, antes de trocar o gatilho. Sem o registro (banco descartável) para chegar à conferência.
+  await sql(b, 'DROP TABLE public.operacao_migration_tentativas CASCADE');
+  const e = require('node:crypto').randomUUID();
+  await sql(b, "INSERT INTO empresas (id, codigo, nome, status) VALUES ($1::uuid, 'e154-down', 'Empresa 154', 'PROVISIONAMENTO')", [e]);
+  for (const nome of ['Pix Natal', 'Pix Ano Novo']) {
+    await sql(b, `INSERT INTO public.empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual)
+      VALUES ($1::uuid, $2, DATE '2026-12-20', DATE '2027-01-05', 5, 0, 0)`, [e, nome]);
+  }
+  await assert.rejects(sql(b, "SET kidmais.rollback_154 = 'remover-promocoes-pacote-vazias';\n" + down), /cruzando o período/);
+  assert.equal((await sql(b, "SELECT to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL f")).rows[0].f, true, 'nada mudou');
 });
 
 test('146 (reserva ao liberar, F4a): exige a 150; aplica pelo registro; 131, 133, 139 e 150 vigentes pela 146 (por objeto); CONTROLE_146 LIGADA e SUSPENSA = PASS; sem a linha = FALHOU; INSERT duplicado recusado; 146 parcial = SUCESSORA_PARCIAL; deriva na 131 e na 150 ainda reprova; genérico recusa aplicar; down recusa com tentativa ativa', {skip: pular}, async () => {

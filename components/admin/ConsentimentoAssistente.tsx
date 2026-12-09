@@ -8,6 +8,7 @@ import { ESCOPOS_INICIAIS, ORDEM_ESCOPOS, ROTULO_ESCOPO } from '@/components/adm
 import { adminFetch, lerCorpoOuNulo, mensagemDoEndereco } from '@/lib/http/admin-fetch';
 import { fimDaTrocaEmCurso, guardarAvisoDeContexto, marcaDaSessao, sessaoObsoletaDesde } from '@/lib/http/contexto-empresa-cliente';
 import { formatarDataHora } from '@/lib/integracoes/oauth/situacao-conexao';
+import { escritaSemLeitura } from '@/lib/integracoes/mcp/config';
 import { loginComRetorno } from '@/lib/http/retorno-login';
 
 /**
@@ -34,13 +35,14 @@ export const DADOS_QUE_SAEM: Readonly<Record<string, string>> = {
     'financeiro:read': 'totais de contas a receber em aberto, vencidos por faixa de atraso e a vencer; junto com o follow-up comercial, também o valor de cada contrato, recebimento e estorno das listas da conversão por campanha',
     'conhecimento:read': 'trechos da documentação aprovada do iA.Fest',
     'oportunidades:read': 'nome do contato, vínculo da conversa, responsável, campanha, fila, motivo, prazo e rascunho do cartão (telefone, e-mail e documento escritos nesses textos livres são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos); e a conversão por campanha, com as contagens e as listas com o nome de cada contato contado, inclusive de quem já assinou o contrato e não está mais na fila',
-    'oportunidades:write': 'junto com a consulta de follow-up, permite salvar o rascunho, adiar e concluir a ação comercial; o rascunho devolvido como foi lido mantém os dados ocultos do original',
+    'oportunidades:write': 'só funciona junto com a consulta do follow-up comercial; permite salvar o rascunho, trocar o responsável da ação, adiar e concluir a ação comercial; o rascunho devolvido como foi lido mantém os dados ocultos do original',
     'clientes:read': 'nome do aniversariante (a criança) e do cliente de uma festa procurada pelo nome, com data, horário, convidados, situação do contrato e a contagem de pendências, tarefas e itens de buffet a definir (sem o texto delas); e, junto com o resumo dos recebíveis, o nome de cada família com saldo em aberto, vencido, maior atraso e próximo vencimento. Nome cadastrado com contato, documento ou símbolos sai omitido. Sem CPF, telefone, e-mail, endereço nem data de nascimento',
 };
 
 export const AVISO_CLIENTES_MARCADO = 'Com esta permissão saem nomes de clientes e de aniversariantes (crianças) nas consultas de festa e de famílias. Junto com o financeiro, o assistente fica sabendo quanto uma família específica deve, há quantos dias está em atraso e quando vence a próxima parcela. Contatos, documentos, endereço e data de nascimento não são enviados.';
 export const AVISO_OPORTUNIDADES_MARCADO = 'Com o follow-up comercial saem os nomes e rascunhos das oportunidades e as listas de nomes da conversão por campanha, inclusive de quem já assinou o contrato. Telefone, e-mail e documento escritos em campos de texto livre são ocultados automaticamente, mas a ocultação pode não reconhecer todos os formatos.';
 export const AVISO_OPORTUNIDADES_COM_FINANCEIRO = 'Junto com o financeiro, essas listas mostram o valor de cada contrato, recebimento e estorno.';
+export const AVISO_ESCRITA_SEM_LEITURA = 'Para atualizar o follow-up comercial, marque também a permissão de consultar o follow-up. Sem ela, o assistente não consegue ver nem atualizar os cartões.';
 export const AVISO_SEM_NOMES = 'Nomes, contatos, documentos e dados de crianças não são enviados.';
 
 /** Os avisos das permissões marcadas somam: marcar uma não apaga o aviso da outra. "Sem nomes" só sem nenhuma das duas. */
@@ -52,6 +54,11 @@ export function avisoDeNomes(marcados: readonly string[]) {
         if (marcados.includes('financeiro:read')) avisos.push(AVISO_OPORTUNIDADES_COM_FINANCEIRO);
     }
     return avisos.length > 0 ? avisos.join(' ') : AVISO_SEM_NOMES;
+}
+
+/** Permitir só com ao menos uma permissão e nunca a atualização do follow-up sem a consulta dele. */
+export function podePermitir(marcados: readonly string[]) {
+    return marcados.length > 0 && !escritaSemLeitura(marcados);
 }
 
 /** Só a ajuda começa marcada, se foi pedida: agenda, financeiro e nomes (clientes:read) dependem de marcação da própria pessoa. */
@@ -67,6 +74,8 @@ export function FormularioConsentimento({ pedido, empresa, enviar, ocupado, troc
     const [marcados, setMarcados] = useState<string[]>(escoposIniciais(pedido.escopos));
     const pedidos = ORDEM_ESCOPOS.filter((e) => pedido.escopos.includes(e));
     const variasEmpresas = (pedido.empresas ?? []).length > 1;
+    // A atualização do follow-up depende da consulta: sem ela, a permissão não serviria para nada (o servidor também recusa).
+    const semLeitura = escritaSemLeitura(marcados);
     return <section className={workspace.card} aria-labelledby="t-consentimento" style={{ maxWidth: 760 }} data-consentimento>
         <h2 id="t-consentimento">{pedido.clienteNome} quer acessar o iA.Fest</h2>
         <p>Aplicativo: <strong data-client-host>{pedido.clientHost}</strong> · retorno para <strong data-redirect-host>{pedido.redirectHost}</strong></p>
@@ -89,14 +98,15 @@ export function FormularioConsentimento({ pedido, empresa, enviar, ocupado, troc
                 <span><strong>{ROTULO_ESCOPO[e] ?? e}</strong><br /><span className={workspace.muted}>{e.endsWith(':write') ? 'O que permite' : 'Sai do iA.Fest'}: {DADOS_QUE_SAEM[e] ?? 'dados desta permissão'}.</span></span>
             </label>)}
         </fieldset>
+        {semLeitura && <p role="alert" data-escrita-sem-leitura>{AVISO_ESCRITA_SEM_LEITURA}</p>}
         <ul className={workspace.muted}>
-            <li>{marcados.includes('oportunidades:write') ? 'O assistente pode alterar as ações comerciais. Nenhuma mensagem é enviada ao cliente.' : 'Nada é alterado no iA.Fest: sem envio de mensagens, cobranças, contratos ou cadastros.'}</li>
+            <li>{marcados.includes('oportunidades:write') && !semLeitura ? 'O assistente pode alterar as ações comerciais. Nenhuma mensagem é enviada ao cliente.' : 'Nada é alterado no iA.Fest: sem envio de mensagens, cobranças, contratos ou cadastros.'}</li>
             <li data-aviso-nomes>{avisoDeNomes(marcados)}</li>
             <li>O acesso vale enquanto você não desconectar (renovação automática por até 30 dias sem uso). Desconecte quando quiser em Assistentes conectados.</li>
             <li>O que o assistente já recebeu fica no histórico dele, conforme as regras do fabricante.</li>
         </ul>
         <div className={workspace.actions}>
-            {pedido.empresaNoPiloto && <AdminPrimaryButton carregando={ocupado} disabled={marcados.length === 0} onClick={() => enviar('PERMITIR', marcados)} data-permitir>Permitir</AdminPrimaryButton>}
+            {pedido.empresaNoPiloto && <AdminPrimaryButton carregando={ocupado} disabled={!podePermitir(marcados)} onClick={() => enviar('PERMITIR', marcados)} data-permitir>Permitir</AdminPrimaryButton>}
             <button type="button" disabled={ocupado} onClick={() => enviar('NEGAR', [])} data-negar>Não permitir</button>
         </div>
     </section>;

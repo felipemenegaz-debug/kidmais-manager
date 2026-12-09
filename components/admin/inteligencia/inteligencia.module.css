@@ -44,6 +44,8 @@
 .drawerTopo p { margin: 4px 0 0; color: var(--km-text-2); font-size: 13px; }
 .fechar { flex: none; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--km-border); background: transparent; color: var(--km-text); font-size: 22px; line-height: 1; cursor: pointer; }
 .historico { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 22px; }
+/* Região aria-live da conversa dentro do histórico (Fable r9): o mesmo espaçamento, sem o follow-up comercial. */
+.conversa { display: flex; flex-direction: column; gap: 22px; }
 .inicio { display: grid; gap: 10px; }
 .inicio > p { margin: 0; color: var(--km-text-2); font-size: 13px; }
 .sugestao { display: grid; gap: 4px; text-align: left; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--km-violet) 32%, transparent); background: color-mix(in srgb, var(--km-violet) 8%, transparent); color: var(--km-text); font: inherit; cursor: pointer; }

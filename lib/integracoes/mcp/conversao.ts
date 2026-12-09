@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { DependenciasFerramentasMcp, EventoFerramenta, PrincipalMcp } from './ferramentas.ts';
+import { ITENS_AUDITORIA_MAX, type DependenciasFerramentasMcp, type EventoFerramenta, type PrincipalMcp } from './ferramentas.ts';
 import { mcpAtivo, empresaNoPilotoMcp } from './config.ts';
 import { inteligenciaAtiva } from '../../inteligencia/flags.ts';
 import { podeLerFinanceiro } from '../../financeiro/leitura.ts';
@@ -21,7 +21,7 @@ export function registrarConversao(servidor:McpServer, principal:PrincipalMcp|nu
     const nome=detalhe?FERRAMENTAS_CONVERSAO[1]:FERRAMENTAS_CONVERSAO[0];
     servidor.registerTool(nome,{
       description:detalhe
-        ?'Lista que reproduz um número da conversão por campanha (leitura SAFRA ou MOVIMENTO, indicador e linha), só com nome, data e identificadores.'
+        ?'Lista que reproduz um número da conversão por campanha (leitura SAFRA ou MOVIMENTO, indicador e linha), com nome, data e identificadores. Com a permissão financeiro:read e acesso ao financeiro nesta empresa, cada contrato, recebimento ou estorno traz também o valor (valorCentavos); sem as duas, nenhum valor.'
         :'Conversão por campanha no período: contatos que entraram (safra) e o que aconteceu no período (movimento), por campanha e origem. Valores em reais só com financeiro:read.',
       inputSchema:detalhe?entradaDetalheConversao:entradaResumoConversao,
       annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
@@ -40,7 +40,9 @@ export function registrarConversao(servidor:McpServer, principal:PrincipalMcp|nu
           const valores=principal.escopos.includes('financeiro:read') && podeLerFinanceiro(tenant);
           return deps.conversao(tx,tenant,detalhe,input,{valores,agora:deps.agora()});
         });
-        evento.itens='itens' in resultado ? resultado.itens.length : resultado.safra.linhas.length + resultado.movimento.linhas.length;
+        // Teto do CHECK da auditoria (itens <= 10000), como nas outras ferramentas (Astra r10): a contagem auditada nunca
+        // impede a gravação do evento nem a marca de último uso da concessão; a resposta segue completa.
+        evento.itens=Math.min('itens' in resultado ? resultado.itens.length : resultado.safra.linhas.length + resultado.movimento.linhas.length, ITENS_AUDITORIA_MAX);
         evento.resultado=evento.itens?'OK':'SEM_DADOS';
         evento.codigo=evento.resultado;
         return {content:[{type:'text' as const,text:JSON.stringify(resultado)}]};

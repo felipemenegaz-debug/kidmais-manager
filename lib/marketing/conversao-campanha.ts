@@ -3,7 +3,7 @@ import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
 import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
-import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao } from "./atribuicao.ts";
+import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade } from "./atribuicao.ts";
 import { MarketingError } from "./erros.ts";
 import { dataCivilValida, fimEfetivoDosFatos, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
@@ -161,6 +161,11 @@ export type BaseConversao = {
   oportunidades: OportunidadeBase[];
   contratos: ContratoBase[];
   lancamentos: LancamentoBase[];
+  /**
+   * Contratos com lançamento no período (carga "SO_EXISTENCIA", em que `lancamentos` vem vazio). Ausente: derivado dos
+   * lançamentos carregados.
+   */
+  contratosComMovimento?: string[];
   sinais: SinalBase[];
   correcoes: CorrecaoBase[];
   /** Conversas do WhatsApp com mensagem recebida no período e sem cartão; null quando não mensurável. */
@@ -188,7 +193,31 @@ export function validarFiltro(f: FiltroConversao) {
   if (!dataCivil(f.de) || !dataCivil(f.ate) || !validarPeriodo(f.de, f.ate)) throw new MarketingError("MARKETING_PERIODO_INVALIDO", "Período inválido (até 2 anos, início antes do fim).", 400);
 }
 
-export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao): Promise<BaseConversao> {
+/**
+ * Lançamentos que a leitura usa (rodada 3 do Astra, P3): só de negociações presentes na leitura (já com o filtro de unidade)
+ * e até hoje; dentro delas, os do período (movimento: linhas, validação da linha e indicadores) e, quando pedido, todos os
+ * da safra (contato no período), que o recebido líquido da safra soma até hoje. "COMPLETO" = a carga antiga (todos os
+ * lançamentos da empresa até hoje), só para o teste de paridade provar que o recorte não muda número nenhum.
+ * "SO_EXISTENCIA" (rodada 4 do Astra, P3): nenhum lançamento individual; só os contratos com movimento no período, que
+ * decidem as linhas do movimento, a validação da linha e o cabeçalho (detalhes cujo indicador não soma lançamentos).
+ */
+export type CargaLancamentos = "RESUMO" | "SO_PERIODO" | "SO_EXISTENCIA" | "COMPLETO";
+
+/** Indicadores do movimento feitos de lançamentos (os únicos, com o recebido líquido da safra, que os carregam). */
+const MOVIMENTO_DE_LANCAMENTOS: ReadonlySet<string> = new Set(["recebimentos", "estornos", "devolucoes", "recebidoLiquido"]);
+
+/** Detalhe: só o recebido líquido da safra lê lançamentos fora do período; quem não soma lançamento não lê nenhum. */
+export function cargaDoDetalhe(leitura: Leitura, indicador: string): CargaLancamentos {
+  if (leitura === "SAFRA") return indicador === "recebidoLiquido" ? "RESUMO" : "SO_EXISTENCIA";
+  return MOVIMENTO_DE_LANCAMENTOS.has(indicador) ? "SO_PERIODO" : "SO_EXISTENCIA";
+}
+
+/**
+ * `correcoes`: lê as correções de atribuição posteriores ao período (a trilha `correcoesDepoisDoPeriodo`), que só o resumo
+ * mostra. O detalhe não as lê (Astra r5, P3): nenhum dado de correção (motivo, autor, campanha anterior) é consultado.
+ */
+export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConversao, carga: CargaLancamentos = "RESUMO",
+  opcoes: { correcoes?: boolean } = {}): Promise<BaseConversao> {
   validarFiltro(filtro);
   const empresa = filtro.empresaId;
   const hoje = referenciaDaLeitura(filtro);
@@ -251,7 +280,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
             AND conversa_id IN (SELECT w.conversa_id FROM whatsapp_atendimento_oportunidades w
                                  WHERE w.empresa_id = $1::uuid AND w.ambiente = $3::text AND w.contato_id = k.id)
             AND ${SQL_MENSAGEM_PROPOSTA}) pc ON true
-      WHERE ($2::uuid IS NULL OR coalesce(f.estabelecimento_id, k.estabelecimento_id) = $2::uuid)
+      WHERE ${sqlFiltroUnidadeOportunidade("$2")}
       ORDER BY 1`, [empresa, filtro.unidadeId ?? null, ambiente]);
 
   const contratos = await tx.query<Record<string, string | boolean | null>>(
@@ -267,11 +296,14 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
                  ELSE (ct.assinado_em < ${fimDoDia("$2")} OR ct.cancelado_em < ${fimDoDia("$2")}) END
       ORDER BY 1`, [empresa, hoje]);
 
-  const lancamentos = await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
-    // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
-    // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
-    // instante real. O corte de fatos futuros (depois de hoje) usa essa mesma data civil.
-    `SELECT m.id::text, m.contrato_id::text, m.tipo, m.dia::text AS em, round(m.centavos)::text AS centavos FROM (
+  // Negociações da leitura (as linhas de ops já respeitam a unidade) e as da safra (contato no período, como em contexto()).
+  const negociacoes = ops.rows.map((r) => r.fechamento_id).filter((v): v is string => typeof v === "string");
+  const safra = ops.rows.filter((r) => typeof r.fechamento_id === "string" && noPeriodo(r.contato_em as string | null, filtro.de, fim))
+    .map((r) => r.fechamento_id as string);
+  // Data civil de cada lançamento = a MESMA do Financeiro (lib/financeiro/data-recebimento.ts): a baixa manual
+  // (meia-noite UTC exata) vale o próprio dia; o Pix da pré-reserva, estorno e devolução valem a data de Brasília do
+  // instante real. O corte de fatos futuros (depois de hoje) usa essa mesma data civil.
+  const fonteLancamentos = `(
        SELECT r.id, v.contrato_id, 'RECEBIMENTO' AS tipo, ${sqlDataRecebimento("r", "v")} AS dia, r.valor_bruto * 100 AS centavos
          FROM pagamento_recebimentos r JOIN pagamentos pg ON pg.id = r.pagamento_id JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
         WHERE r.status = 'CONFIRMADO' AND r.recebido_em IS NOT NULL
@@ -284,8 +316,18 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        SELECT d.id, g.contrato_id, 'DEVOLUCAO', ${dataBrasiliaSql("d.devolvido_em")}, d.valor_centavos
          FROM pagamento_devolucoes d JOIN pagamento_gestoes g ON g.pagamento_id = d.pagamento_id
         WHERE d.estado = 'CONCLUIDA' AND d.devolvido_em IS NOT NULL
-     ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id
-      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date ORDER BY 1`, [empresa, hoje]);
+     ) m JOIN contratos ct ON ct.id = m.contrato_id JOIN fechamentos f ON f.id = ct.fechamento_id`;
+  const lancamentos = carga === "SO_EXISTENCIA" ? { rows: [] } : await tx.query<{ id: string; contrato_id: string; tipo: LancamentoBase["tipo"]; em: string; centavos: string }>(
+    `SELECT m.id::text, m.contrato_id::text, m.tipo, m.dia::text AS em, round(m.centavos)::text AS centavos FROM ${fonteLancamentos}
+      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date
+        AND ($3::boolean OR (f.id = ANY($4::uuid[]) AND ((m.dia >= $5::date AND m.dia <= $6::date) OR f.id = ANY($7::uuid[]))))
+      ORDER BY 1`, [empresa, hoje, carga === "COMPLETO", negociacoes, filtro.de, fim, carga === "RESUMO" ? safra : []]);
+  // Rodada 4 do Astra (P3): no detalhe que não soma lançamentos, só a existência de movimento no período por contrato
+  // (o que decide as linhas do movimento, a validação da linha e o cabeçalho), sem ler valor nem lançamento individual.
+  const comMovimento = carga === "SO_EXISTENCIA" ? await tx.query<{ contrato_id: string }>(
+    `SELECT DISTINCT m.contrato_id::text FROM ${fonteLancamentos}
+      WHERE f.empresa_id = $1::uuid AND m.dia <= $2::date AND f.id = ANY($3::uuid[]) AND m.dia >= $4::date AND m.dia <= $5::date
+      ORDER BY 1`, [empresa, hoje, negociacoes, filtro.de, fim]) : null;
 
   // Sinal da pré-reserva: parte da confirmação do Pix (data de Brasília do instante real) e é classificado pela situação
   // ATUAL no INSTANTE da leitura (`lidoEm`, rodada 5): a garantia que vence hoje às 18h ainda vale numa leitura às 10h.
@@ -293,9 +335,13 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
   // recebimentos, pela data do Pix (sqlDataRecebimento): o sinal de novembro baixado em dezembro aparece uma vez, em novembro.
   const instalada = (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS ok")).rows[0]?.ok;
   const sinais = instalada ? await tx.query<{ id: string; oportunidade_id: string; nome: string; em: string; centavos: string }>(
-    `SELECT r.end_to_end_id AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
+    // Rodada 3 do Astra (P1): o EndToEndId do Pix é identificador bancário e nunca sai desta leitura (nem no painel nem no
+    // MCP, com ou sem financeiro:read). O id do item é opaco e estável: a ordem do Pix dentro da negociação, contada sobre
+    // TODOS os Pix dela (antes dos filtros de período e situação), então o mesmo sinal tem o mesmo id em qualquer leitura.
+    `SELECT 'sinal:' || r.fechamento_id::text || ':' || r.ordem::text AS id, r.fechamento_id::text AS oportunidade_id, coalesce(cl.nome_completo, 'Sem nome') AS nome,
             ${dia("r.confirmado_em")} AS em, r.valor_centavos::text AS centavos
-       FROM pre_reserva_recebimentos r
+       FROM (SELECT p.*, row_number() OVER (PARTITION BY p.fechamento_id ORDER BY p.confirmado_em, p.end_to_end_id) AS ordem
+               FROM pre_reserva_recebimentos p WHERE p.empresa_id = $1::uuid) r
        JOIN fechamentos f ON f.empresa_id = r.empresa_id AND f.id = r.fechamento_id
        LEFT JOIN clientes cl ON cl.id = f.cliente_id AND cl.empresa_id = $1::uuid
       WHERE r.empresa_id = $1::uuid AND r.confirmado_em IS NOT NULL
@@ -304,8 +350,8 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         AND ${sqlSinalSemBaixaNoInstante("$5::timestamptz")} ORDER BY 1`,
     [empresa, [...SITUACOES_SINAL_PREVISTO], filtro.de, fim, instante]) : { rows: [] };
 
-  // Só as correções registradas depois do fim do período (as únicas que a leitura mostra).
-  const correcoes = await tx.query<Record<string, string | boolean | null>>(
+  // Só as correções registradas depois do fim do período (as únicas que a leitura mostra), e só para o resumo.
+  const correcoes = opcoes.correcoes === false ? { rows: [] as Record<string, string | boolean | null>[] } : await tx.query<Record<string, string | boolean | null>>(
     `SELECT a.id::text, a.alvo_tipo, a.alvo_id::text, ${dia("a.registrado_em")} AS data, a.registrado_em::text AS registrado_em, a.motivo,
             u.nome AS autor, ant.campanha_id::text AS ant_campanha_id, cpa.nome AS ant_campanha_nome, ant.origem_codigo AS ant_origem,
             a.campanha_id::text AS nova_campanha_id, cpn.nome AS nova_campanha_nome, a.origem_codigo AS nova_origem,
@@ -356,6 +402,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
       canceladoEm: txt(r.cancelado_em), valorCentavos: r.valor === null ? null : Number(r.valor), importado: r.importado === true,
     })),
     lancamentos: lancamentos.rows.map((r) => ({ id: r.id, contratoId: r.contrato_id, tipo: r.tipo, em: r.em, centavos: Number(r.centavos) })),
+    ...(comMovimento ? { contratosComMovimento: comMovimento.rows.map((r) => r.contrato_id) } : {}),
     sinais: sinais.rows.map((r) => ({ id: r.id, oportunidadeId: r.oportunidade_id, nome: nomeAnonimizado.get(r.oportunidade_id) ?? r.nome, em: r.em, centavos: Number(r.centavos) })),
     correcoes: correcoes.rows.map((r) => {
       const oculta = r.anonimizada === true;
@@ -520,6 +567,8 @@ export function indicadorValido(leitura: Leitura, indicador: string) {
 type Contexto = {
   base: BaseConversao; filtro: FiltroConversao; pessoa: Map<string, string>; linha: Map<string, LinhaRef>;
   contratosDa: Map<string, ContratoBase[]>; lancamentosDo: Map<string, LancamentoBase[]>;
+  /** Contratos com lançamento no período (existência; não depende de os lançamentos individuais estarem carregados). */
+  comMovimento: Set<string>;
   /** Sinais da pré-reserva por oportunidade (índice feito uma vez: nenhuma linha percorre todos os sinais). */
   sinaisDa: Map<string, SinalBase[]>;
   /** Hoje em São Paulo pelo relógio da leitura: a data de referência (fatos depois dela não entram). */
@@ -554,6 +603,8 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
   const de = filtro.de;
   const referencia = referenciaDaLeitura(filtro);
   const fim = fimDosFatos(filtro);
+  // Contratos com lançamento no período: da consulta de existência (carga sem lançamentos) ou dos lançamentos carregados.
+  const comMovimento = new Set(base.contratosComMovimento ?? base.lancamentos.filter((l) => noPeriodo(l.em, de, fim)).map((l) => l.contratoId));
   // Movimento: só oportunidades com ALGUM fato no período (proposta datada, assinatura, cancelamento, lançamento ou sinal).
   // As linhas do movimento nascem desses fatos; nenhuma campanha histórica sem fato vira linha candidata.
   const temFatoNoPeriodo = (o: OportunidadeBase) => {
@@ -561,7 +612,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     if (e?.data && noPeriodo(e.data, de, fim)) return true;
     for (const c of contratosDa.get(o.id) ?? []) {
       if ((!c.importado && noPeriodo(c.assinadoEm, de, fim)) || noPeriodo(c.canceladoEm, de, fim)) return true;
-      if ((lancamentosDo.get(c.id) ?? []).some((l) => noPeriodo(l.em, de, fim))) return true;
+      if (comMovimento.has(c.id)) return true;
     }
     return (sinaisDa.get(o.id) ?? []).some((s) => noPeriodo(s.em, de, fim));
   };
@@ -572,7 +623,7 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     if (temFatoNoPeriodo(o)) { pôr("MOVIMENTO", chave, o); pôr("MOVIMENTO", LINHA_TOTAL, o); }
   }
   return {
-    base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, sinaisDa,
+    base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, comMovimento, sinaisDa,
     hoje: referencia, fim, porLinha, oportunidade, itens: new Map(),
   };
 }
@@ -790,6 +841,11 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
     ...Object.keys(INDICADORES_SAFRA).flatMap((c) => itensComContexto(ctx, "SAFRA", c, "anterior")),
     ...Object.keys(INDICADORES_MOVIMENTO).flatMap((c) => itensComContexto(ctx, "MOVIMENTO", c, "anterior")),
   ].flatMap((i) => i.oportunidadeIds).filter((id) => anteriores.has(id)));
+  // Os itens de lançamento do movimento dessa linha = as oportunidades com contrato com lançamento no período; vale também
+  // quando os lançamentos individuais não foram carregados (rodada 4 do Astra, P3). O recebido líquido da safra não
+  // acrescenta ninguém: toda oportunidade da safra já está em `pedidos`.
+  for (const o of ctx.porLinha.MOVIMENTO.get("anterior") ?? [])
+    if (anteriores.has(o.id) && (ctx.contratosDa.get(o.id) ?? []).some((c) => ctx.comMovimento.has(c.id))) anterioresNoPeriodo.add(o.id);
   const semData = base.contratos.filter((c) => c.importado && ctx.oportunidade.has(c.oportunidadeId)).length;
   const soInferidas = itensComContexto(ctx, "SAFRA", "propostaInferidaPelaEtapa", LINHA_TOTAL).length;
   const motivos: Cabecalho["cobertura"]["motivos"] = [
@@ -898,9 +954,13 @@ export function montarDetalheConversao(base: BaseConversao, filtro: FiltroConver
   const opsDaLinha = [...(ctx.porLinha.SAFRA.get(pedido.linha) ?? []), ...(ctx.porLinha.MOVIMENTO.get(pedido.linha) ?? [])];
   if (pedido.linha !== LINHA_TOTAL && !opsDaLinha.length) throw new MarketingError("MARKETING_LINHA_INVALIDA", "Linha desconhecida.", 400);
   const { ind, itens } = indicador(ctx, pedido.leitura, pedido.indicador, pedido.linha);
+  // A referência vem da leitura pedida, como no resumo (bloco): na mesma campanha, a primeira oportunidade da safra e a
+  // do movimento podem ter origens diferentes, e o `comoConheceu` do detalhe tem de ser o da linha que o resumo mostrou.
+  // Linha sem oportunidade na leitura pedida (lista vazia) não aparece no resumo dela: vale a da outra leitura.
+  const opsDaLeitura = ctx.porLinha[pedido.leitura].get(pedido.linha) ?? [];
   const linhaRef: LinhaRef = pedido.linha === LINHA_TOTAL
     ? { chave: LINHA_TOTAL, tipo: "TOTAL", campanhaId: null, campanhaNome: null, comoConheceu: null }
-    : ctx.linha.get(opsDaLinha[0].id)!;
+    : ctx.linha.get((opsDaLeitura[0] ?? opsDaLinha[0]).id)!;
   return {
     ...cabecalho(base, filtro, ctx), leitura: pedido.leitura, indicador: pedido.indicador, linha: pedido.linha, linhaRef,
     unidade: ind.unidade, quantidade: ind.quantidade, valorCentavos: ind.valorCentavos, ...(ind.semValor !== undefined ? { semValor: ind.semValor } : {}),
@@ -915,5 +975,5 @@ export async function resumoConversaoCampanha(tx: DbExecutor, filtro: FiltroConv
 
 export async function detalheConversaoCampanha(tx: DbExecutor, filtro: FiltroConversao & { leitura: Leitura; indicador: string; linha: string }): Promise<DetalheConversao> {
   const f = comRelogio(filtro);
-  return montarDetalheConversao(await carregarBaseConversao(tx, f), f, f);
+  return montarDetalheConversao(await carregarBaseConversao(tx, f, cargaDoDetalhe(f.leitura, f.indicador), { correcoes: false }), f, f);
 }

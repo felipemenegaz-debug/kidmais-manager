@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createElement,type ComponentType} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {carregarModulo} from '../../../lib/acessos/teste-carregador.ts';
-import {autoriaTexto,canaisTexto,celulaTexto,devolverFoco,itemTexto,levarAoDetalhe,linksDaTaxa,prefereMenosMovimento,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
+import {autoriaTexto,canaisTexto,celulaTexto,devolverFoco,itemTexto,levarAoDetalhe,linksDaTaxa,prefereMenosMovimento,semValorTexto,taxaTexto,urlConversao,valorTexto,nomeDaLinhaConversao,nomeDaOrigemCorrigida,unidadeTexto} from '../../../lib/marketing/conversao-ui.ts';
 
 const SEM={indisponivel:'SEM_PERMISSAO_FINANCEIRO'} as const;
 const taxa=(n:number,d:number)=>({numerador:n,denominador:d,valor:d>=10&&d>0?n/d:null,semDados:d===0,basePequena:d>0&&d<10});
@@ -48,7 +48,7 @@ test('conversão: dois blocos com unidades, números clicáveis, "2 de 3", cober
   const {modulo}=carregar(resumo(true),urls);
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'de=2026-12-01&ate=2026-12-31',origens:[],
     cliques:[{chave:'campanha:c1',campanhaId:'c1',nome:'Dezembro',cliquesLink:7,cliquesWhatsapp:2,orcamentoCentavos:100000}],
-    periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null}}));
+    periodoDosCliques:{de:'2026-12-01',ate:'2026-12-31',unidadeId:null},editarOrigemContato:true}));
   assert.deepEqual(urls,['/api/admin/marketing/conversao?de=2026-12-01&ate=2026-12-31']);
   for(const t of ['Quem entrou em contato no período','Fechado e recebido no período','Medido desde 01/10/2026 · números de hoje',
     'Conta só o que foi registrado no sistema.','O que fica de fora','4 conversas do WhatsApp no período que não viraram cartão.','3 pessoas','2 propostas','2 contratos','1 lançamento','2 de 3','chegou por WhatsApp',
@@ -129,6 +129,10 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
   assert.equal(nomeDaLinhaConversao({tipo:'NAO_REGISTRADA',campanhaNome:null,comoConheceu:null},[]),'Sem origem informada');
   assert.equal(nomeDaLinhaConversao({tipo:'DESCONHECIDA',campanhaNome:null,comoConheceu:null},[]),'Origem desconhecida');
   assert.equal(nomeDaLinhaConversao({tipo:'ANTERIOR_A_MEDICAO',campanhaNome:null,comoConheceu:null},[]),'De antes da medição');
+  // Fable r9: correções depois do período mostram o nome, não o código.
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'INSTAGRAM'},[{codigo:'INSTAGRAM',rotulo:'Instagram'}]),'Instagram');
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'DESCONHECIDA'},[]),'Origem desconhecida');
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'},[]),'Dezembro');
 });
 
 test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta separados, zeros numa linha, taxas que abrem as listas',()=>{
@@ -419,4 +423,36 @@ test('sem Financeiro, com orçamento, contratos e o mesmo período, não há cus
   assert.ok(!/R\$/.test(sem),'nenhum valor em reais');
   const com=renderToStaticMarkup(createElement(carregar(resumo(true)).modulo.default as ComponentType<Record<string,unknown>>,props));
   assert.match(com,/custo por contrato\*: R\$\s?500,00/,'com Financeiro a estimativa segue igual');
+});
+
+test('rodada 3 do Astra (P3): só MARKETING_VISUALIZAR não abre o editor de origem do CONTATO; o da negociação continua',()=>{
+  const r=resumo(true) as ReturnType<typeof resumo>&{lacunas:{semCampanha:{quantidade:number;itens:unknown[]}}};
+  r.lacunas.semCampanha={quantidade:2,itens:[{id:'k5',alvoTipo:'CONTATO',nome:'Contato sem origem',data:'2026-12-05',linha:'NAO_REGISTRADA',anonimizado:false},
+    {id:'f6',alvoTipo:'FECHAMENTO',nome:'Negociação sem origem',data:'2026-12-06',linha:'NAO_REGISTRADA',anonimizado:false}]};
+  const {modulo}=carregar(r);
+  const tela=(editarOrigemContato?:boolean)=>renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'de=2026-12-01&ate=2026-12-31',origens:[],
+    ...(editarOrigemContato===undefined?{}:{editarOrigemContato})}));
+  const botoes=(html:string)=>(html.match(/Informar origem e campanha/g)??[]).length;
+  for(const so of [tela(),tela(false)]){
+    assert.equal(botoes(so),1,'só o botão da negociação');
+    const contato=so.slice(so.indexOf('Contato sem origem'),so.indexOf('Negociação sem origem'));
+    assert.ok(contato.includes('a origem do contato é informada por quem edita campanhas')&&!contato.includes('<button'),'contato sem botão');
+    assert.ok(so.slice(so.indexOf('Negociação sem origem')).includes('Informar origem e campanha'),'negociação com botão');
+  }
+  assert.equal(botoes(tela(true)),2,'com MARKETING_CAMPANHAS_EDITAR, os dois');
+  assert.ok(!tela(true).includes('informada por quem edita campanhas'));
+});
+
+test('conversão: a explicação da soma das linhas só aparece quando a soma de uma coluna de pessoas passa do Total',()=>{
+  const NOTA='O Total conta cada pessoa uma vez. Quem tem negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.';
+  const render=(dados:unknown)=>renderToStaticMarkup(createElement(carregar(dados).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  const base=resumo(true);
+  assert.ok(!render(base).includes('O Total conta cada pessoa uma vez'),'linhas que somam o Total: sem a frase');
+  // A mesma pessoa em duas linhas (cartões com origens diferentes): 2 + 2 nas linhas, 3 pessoas no Total.
+  const ind=(q:number)=>({...base.safra.linhas[0].indicadores,contatos:{unidade:'PESSOA',quantidade:q}});
+  const duas={...base,safra:{...base.safra,linhas:[{...base.safra.linhas[0],indicadores:ind(2)},
+    {...base.safra.linhas[0],chave:'origem:aaaaaaaaaaaa',tipo:'ORIGEM',campanhaId:null,campanhaNome:null,comoConheceu:'INDICACAO',indicadores:ind(2)}]}};
+  const html=render(duas);
+  assert.equal(html.split(NOTA).length-1,1,'uma vez, no bloco de quem entrou em contato');
+  assert.ok(html.indexOf(NOTA)>html.indexOf('Quem entrou em contato no período')&&html.indexOf(NOTA)<html.indexOf('Fechado e recebido no período'),'logo depois da tabela dos contatos');
 });

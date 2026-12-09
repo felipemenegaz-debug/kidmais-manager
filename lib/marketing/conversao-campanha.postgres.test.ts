@@ -765,6 +765,19 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       assert.equal(porMotivo.get("CLIENTE")!.autor, "Gestão Delta");
       assert.equal(porMotivo.get("FECHAMENTO")!.autor, null);
       assert.ok(nov.correcoesDepoisDoPeriodo.itens.every((x) => x.registradoEm.startsWith("2027-01-10")));
+      // Astra r5 (P3): só o resumo consulta as correções de atribuição; nenhum detalhe as lê, e a trilha do resumo continua.
+      const consultas: string[] = [];
+      const espiao = { query: ((texto: string, valores?: readonly unknown[]) => { consultas.push(texto); return tx.query(texto, valores); }) as typeof tx.query };
+      const ehCorrecoes = (t: string) => /ant\.id\s*=\s*a\.substitui_id/.test(t);
+      const resumoEspiado = await resumoConversaoCampanha(espiao, filtro(D, ...NOV));
+      assert.equal(consultas.filter(ehCorrecoes).length, 1, "o resumo consulta as correções uma vez");
+      assert.deepEqual(resumoEspiado.correcoesDepoisDoPeriodo, nov.correcoesDepoisDoPeriodo, "a trilha do resumo continua inteira");
+      assert.ok(resumoEspiado.correcoesDepoisDoPeriodo.quantidade >= 3, "a trilha tem as correções do cenário");
+      for (const b of [nov.safra, nov.movimento]) for (const l of [b.total, ...b.linhas]) for (const indicador of Object.keys(l.indicadores)) {
+        consultas.length = 0;
+        await detalheConversaoCampanha(espiao, { ...filtro(D, ...NOV), leitura: b.leitura, indicador, linha: l.chave });
+        assert.ok(consultas.length > 0 && !consultas.some(ehCorrecoes), `detalhe ${b.leitura}/${l.chave}/${indicador} sem a consulta de correções`);
+      }
       await conferirDetalhe(nov, D, ...NOV);
       await conferirDetalhe(dez, D, ...DEZ);
 
@@ -786,6 +799,20 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
       }
       const perdidaIa = j(await conversaoNoTenant(tx, tenantD, true, pedidosD[1], { valores: true, agora: new Date() })) as { itens: Array<{ nome: string; motivo: string | null }> };
       assert.ok(perdidaIa.itens.some((i) => i.nome.startsWith("Rui") && String(i.motivo).includes("Preço")), "nome e motivo seguem para a IA, sem o dado pessoal");
+      // Rodada 3 do Astra (P2): com só oportunidades:read (sem valores), o resumo da IA traz as correções depois do período
+      // sem quem corrigiu e sem o motivo digitado; a tela continua com os dois.
+      for (const valores of [false, true]) {
+        const resumoIa = j(await conversaoNoTenant(tx, tenantD, false, pedidosD[0], { valores, agora: new Date() })) as ResumoConversao;
+        const itensIa = resumoIa.correcoesDepoisDoPeriodo.itens as Array<Record<string, unknown>>;
+        assert.equal(itensIa.length, nov.correcoesDepoisDoPeriodo.itens.length, "as mesmas correções, valores=" + valores);
+        assert.ok(itensIa.length >= 3, "há correções depois do período");
+        for (const item of itensIa) assert.deepEqual(["autor", "motivo"].filter((k) => k in item), [], "sem autor nem motivo: " + JSON.stringify(item));
+        assert.ok(itensIa.some((x) => x.alvoTipo === "CLIENTE" && (x.nova as { origemCodigo: string }).origemCodigo === "GOOGLE"), "a trilha segue com alvo e origem");
+        const textoIa = JSON.stringify(resumoIa);
+        for (const dado of ["Gestão Delta", "Cliente veio pelo Google", "Pediu correção"]) assert.ok(!textoIa.includes(dado), "IA sem " + dado);
+      }
+      const resumoTela = j(await conversaoDoPainel(tx, tenantD, new URLSearchParams(pedidosD[0]), false)) as ResumoConversao;
+      assert.ok(resumoTela.correcoesDepoisDoPeriodo.itens.some((x) => x.autor === "Gestão Delta" && x.motivo === "Cliente veio pelo Google"), "a tela mantém autor e motivo");
     });
 
     // ---------- Empresa E: rodada 2 do Astra (datas civis, perda sem data, trilha da herança, anonimizado, texto livre) ----------
@@ -1502,6 +1529,212 @@ test("conversão por campanha: conjunto de aceite, correção, isolamento, permi
         await c.query("ROLLBACK TO SAVEPOINT sem_132");
       }
     });
+
+    // ---------- Rodada 3 do Astra no recorte: id opaco do sinal (P1) e lançamentos recortados sem mudar número (P3) ----------
+    await t.test("rodada 3 do Astra (recorte): sinal sem EndToEndId no painel e no MCP; lançamentos recortados com paridade", async () => {
+      const AGORA = new Date("2027-01-31T20:00:00Z");
+      const L = await empresa(c, "Buffet Lima sintético");
+      const gestorL = await usuario("Gestão Lima");
+      const vinculoL = await vincular(c, L, gestorL, "REPRESENTANTE_AUTORIZADO", "Gestão Lima");
+      await travarConfiguracaoAgenda(tx, L, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bL = await comercial(c, L);
+      // Dois sinais Pix de negociações diferentes, em janeiro, em garantia até 20/02 (sem contrato).
+      const E2E = ["E12345678202701100000Lm123456789", "E12345678202701120000Ln123456789"];
+      const fechamentos: string[] = [];
+      for (const [i, nome] of ["Lara Sinal", "Leo Sinal"].entries()) {
+        const cl = await cliente(c, L, nome, "1194444000" + i);
+        const fL = await negociacao(L, bL, cl, "2027-01-0" + (5 + i));
+        await contato(L, nome, "1194444000" + i, "2027-01-0" + (5 + i), { clienteId: cl, fechamentoId: fL });
+        const evento = (await c.query<{ d: string }>(`SELECT data_evento::text AS d FROM fechamentos WHERE id = $1::uuid`, [fL])).rows[0].d;
+        await c.query(`INSERT INTO pre_reserva_aceites (empresa_id, fechamento_id, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+          VALUES ($1::uuid, $2::uuid, $3::uuid, ($4::date + time '18:00') AT TIME ZONE 'UTC', ($4::date + time '21:00') AT TIME ZONE 'UTC', 300000, 10000, 'Teste', 'pix@example.test', '1', 'Teste')`,
+        [L, fL, cl, evento]);
+        await c.query(`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, confirmado_em, sinal_garantido_centavos, garantia_ate)
+          VALUES ($1::uuid, $2::uuid, $3, 10000, $4::uuid, $5::timestamptz, 10000, $6::timestamptz)`,
+        [L, fL, E2E[i], gestorL, dia(i === 0 ? "2027-01-10" : "2027-01-12"), dia("2027-02-20")]);
+        fechamentos.push(fL);
+      }
+      await fixarRelogio();
+
+      // P1: o detalhe do sinal no painel (corpo da rota) e no MCP (dependência real do handler), com e sem financeiro:read.
+      const tenantL: TenantComprovado = { empresaComprovada: L, membershipId: vinculoL.membership, usuarioId: gestorL, papelAtual: "REPRESENTANTE_AUTORIZADO" };
+      const { conversaoNoTenant } = carregarComBanco("lib/integracoes/mcp/conversao-tenant.ts", c, () => null, {}, new Map()) as typeof import("../integracoes/mcp/conversao-tenant.ts");
+      const j = (v: unknown) => JSON.parse(JSON.stringify(v));
+      const pedidoSinal = { de: JAN[0], ate: JAN[1], leitura: "MOVIMENTO", indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL };
+      const daTela = j(await conversaoDoPainel(tx, tenantL, new URLSearchParams(pedidoSinal), true, AGORA)) as { quantidade: number; itens: Array<{ id: string; oportunidadeIds: string[] }> };
+      const respostas: Array<[string, typeof daTela]> = [["painel", daTela]];
+      for (const valores of [true, false]) {
+        respostas.push(["MCP valores=" + valores, j(await conversaoNoTenant(tx, tenantL, true, pedidoSinal, { valores, agora: AGORA }))]);
+        respostas.push(["MCP resumo valores=" + valores, j(await conversaoNoTenant(tx, tenantL, false, { de: JAN[0], ate: JAN[1] }, { valores, agora: AGORA }))]);
+      }
+      respostas.push(["painel resumo", j(await conversaoDoPainel(tx, tenantL, new URLSearchParams({ de: JAN[0], ate: JAN[1] }), false, AGORA))]);
+      for (const [canal, r] of respostas) {
+        const texto = JSON.stringify(r);
+        for (const e2e of E2E) assert.ok(!texto.includes(e2e), canal + ": o EndToEndId do Pix não sai");
+        assert.ok(!/E\d{20}[A-Za-z0-9]{11}/.test(texto), canal + ": nenhum identificador no formato EndToEndId");
+      }
+      for (const [canal, r] of respostas.filter(([n]) => !n.includes("resumo"))) {
+        assert.equal(r.quantidade, 2, canal + ": os dois sinais");
+        const ids = r.itens.map((i) => i.id);
+        assert.equal(new Set(ids).size, 2, canal + ": dois sinais distinguíveis");
+        for (const [k, fL] of fechamentos.entries()) {
+          const item = r.itens.find((i) => i.oportunidadeIds.includes(fL));
+          assert.equal(item?.id, "sinal:" + fL + ":1", canal + ": id opaco e estável do sinal " + k);
+        }
+      }
+      // Estável entre leituras: o mesmo sinal tem o mesmo id com outro período e outra referência.
+      const outraLeitura = await detalheConversaoCampanha(tx, { ...filtro(L, "2026-12-01", JAN[1], { agora: new Date("2027-01-20T20:00:00Z") }),
+        leitura: "MOVIMENTO", indicador: "recebidoSemContratoVinculado", linha: LINHA_TOTAL });
+      assert.deepEqual(outraLeitura.itens.map((i) => i.id).sort(), daTela.itens.map((i) => i.id).sort());
+
+      // P3: o recorte dos lançamentos não muda número nenhum. Para toda empresa sintética, período e unidade: resumo e cada
+      // detalhe (toda leitura, linha e indicador) com a carga recortada = com a carga completa antiga.
+      const { carregarBaseConversao, cargaDoDetalhe, montarResumoConversao, montarDetalheConversao } = await import("./conversao-campanha.ts");
+      const empresas = (await c.query<{ id: string }>(`SELECT DISTINCT empresa_id::text AS id FROM fechamentos ORDER BY 1`)).rows.map((r) => r.id);
+      assert.ok(empresas.length >= 8, "várias empresas sintéticas: " + empresas.length);
+      let completos = 0, recortados = 0, comparados = 0, semLancamentos = 0, comMovimento = 0;
+      for (const e of empresas) {
+        const unidades = (await c.query<{ id: string }>(`SELECT DISTINCT estabelecimento_id::text AS id FROM fechamentos WHERE empresa_id = $1::uuid AND estabelecimento_id IS NOT NULL ORDER BY 1`, [e])).rows.map((r) => r.id);
+        for (const unidadeId of [null, ...unidades]) {
+          for (const [de, ate] of [NOV, DEZ, JAN, ["2026-11-15", "2026-12-20"], ["2026-01-01", "2027-12-31"]] as ReadonlyArray<readonly [string, string]>) {
+            for (const agora of [AGORA, new Date("2026-12-10T20:00:00Z")]) {
+              const f = filtro(e, de, ate, { unidadeId, agora });
+              const completa = await carregarBaseConversao(tx, f, "COMPLETO");
+              const resumo = await carregarBaseConversao(tx, f, "RESUMO");
+              const soPeriodo = await carregarBaseConversao(tx, f, "SO_PERIODO");
+              // Rodada 4 do Astra (P3): detalhe que não soma lançamentos não carrega nenhum lançamento individual, só a
+              // existência de movimento no período por contrato.
+              const soExistencia = await carregarBaseConversao(tx, f, "SO_EXISTENCIA");
+              assert.equal(soExistencia.lancamentos.length, 0, "sem lançamentos individuais");
+              assert.ok(Array.isArray(soExistencia.contratosComMovimento));
+              comMovimento += soExistencia.contratosComMovimento!.length;
+              completos += completa.lancamentos.length; recortados += soPeriodo.lancamentos.length;
+              const rotulo = `${e} ${unidadeId ?? "todas"} ${de}..${ate} ${agora.toISOString()}`;
+              const esperado = montarResumoConversao(completa, f);
+              assert.deepEqual(montarResumoConversao(resumo, f), esperado, rotulo + ": resumo");
+              for (const b of [esperado.safra, esperado.movimento]) for (const l of [...b.linhas, b.total]) for (const indicador of Object.keys(l.indicadores)) {
+                const p = { leitura: b.leitura, indicador, linha: l.chave };
+                const carga = cargaDoDetalhe(b.leitura, indicador);
+                const recortada = carga === "RESUMO" ? resumo : carga === "SO_PERIODO" ? soPeriodo : soExistencia;
+                assert.deepEqual(montarDetalheConversao(recortada, f, p), montarDetalheConversao(completa, f, p), `${rotulo}: ${b.leitura}/${l.chave}/${indicador}`);
+                comparados++;
+                if (carga === "SO_EXISTENCIA") semLancamentos++;
+                // Os indicadores que somam lançamentos são os únicos com carga de lançamentos.
+                assert.equal(carga === "SO_EXISTENCIA", !["recebimentos", "estornos", "devolucoes", "recebidoLiquido"].includes(indicador), `${b.leitura}/${indicador}: carga ${carga}`);
+              }
+            }
+          }
+        }
+      }
+      assert.ok(comparados > 1000, "detalhes comparados: " + comparados);
+      assert.ok(semLancamentos > 500, "detalhes sem lançamentos comparados: " + semLancamentos);
+      assert.ok(comMovimento > 0, "a existência de movimento foi exercitada: " + comMovimento);
+      assert.ok(recortados < completos, `a carga recortada lê menos lançamentos (${recortados} < ${completos})`);
+    });
+
+    await t.test("Astra r9 (P2): unidade efetiva da oportunidade igual no resumo de Marketing e na conversão", async () => {
+      const M = await empresa(c, "Buffet Mike sintético");
+      const gM = await usuario("Gestão Mike");
+      await vincular(c, M, gM, "REPRESENTANTE_AUTORIZADO", "Gestão Mike");
+      await travarConfiguracaoAgenda(tx, M, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+      const bM = await comercial(c, M);
+      const IGM = await campanha(M, gM, "ig-mike", "Instagram Mike", "INSTAGRAM");
+      const unidade = (codigo: string) => id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, $3, 'SUSPENSO') RETURNING id::text AS id`,
+        [M, codigo, `Sintético ${codigo}`]);
+      const UA = await unidade("mike-a"), UB = await unidade("mike-b");
+      /** Negociação (unidade da negociação) com o contato vinculado (unidade do cartão), ambos em dezembro, pela IG. */
+      const caso = async (nome: string, telefone: string, unidadeNegociacao: string | null, unidadeContato: string | null) => {
+        const cl = await cliente(c, M, nome, telefone);
+        const f = await negociacao(M, bM, cl, "2026-12-05");
+        const k = await contato(M, nome, telefone, "2026-12-05", { clienteId: cl, fechamentoId: f });
+        // Unidades sintéticas (SUSPENSO, sem habilitação de agenda): como no filtro de unidade real acima, sem os gatilhos.
+        await replica(async () => {
+          await c.query(`UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [f, unidadeNegociacao]);
+          await c.query(`UPDATE marketing_contatos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid`, [k, unidadeContato]);
+        });
+        await atribuir(M, "CONTATO", k, "INSTAGRAM", IGM, "FORMULARIO_SITE", k, "2026-12-05");
+        return { f, k };
+      };
+      await caso("Contato sem unidade, negociação na B", "11966660001", UB, null);
+      await caso("Contato na A, negociação na B", "11966660002", UB, UA);
+      await caso("Contato na A, negociação sem unidade", "11966660003", null, UA);
+      // Unidade efetiva = a da negociação; sem ela, a do contato: A tem 1 (o 3º caso), B tem 2; todas, 3.
+      for (const [unidadeId, esperado] of [[null, 3], [UA, 1], [UB, 2]] as const) {
+        const rotulo = unidadeId === null ? "todas" : unidadeId === UA ? "A" : "B";
+        const painel = await painelMarketing(tx, M, { de: DEZ[0], ate: DEZ[1], unidadeId, agora: em(REF) });
+        const conv = await ler(M, ...DEZ, { unidadeId });
+        assert.equal(painel.total.contatos, esperado, `${rotulo}: contatos no resumo de Marketing`);
+        assert.equal(conv.safra.total.indicadores.contatos.quantidade, esperado, `${rotulo}: contatos na conversão`);
+        assert.equal(painel.total.negociacoes, esperado, `${rotulo}: negociações no resumo de Marketing`);
+        assert.equal(painel.linhas.find((l) => l.campanhaId === IGM)?.contatos ?? 0, linha(conv, "SAFRA", `campanha:${IGM}`)?.indicadores.contatos.quantidade ?? 0,
+          `${rotulo}: a linha da campanha é igual nas duas leituras`);
+        await conferirDetalhe(conv, M, ...DEZ, { unidadeId });
+      }
+    });
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});
+
+test("conversão no MCP (Astra r10): 10.001 itens devolvem a resposta completa, auditam 10.000 e marcam o último uso", { timeout: 120_000 }, async (t) => {
+  if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c: Client = await conectarDescartavel();
+  try {
+    await c.query("BEGIN");
+    const { criarRepositorioOAuthPostgres } = await import("../integracoes/oauth/postgres.ts");
+    const { hashSegredo, novoSegredo } = await import("../integracoes/oauth/repositorio.ts");
+    const { registrarConversao } = await import("../integracoes/mcp/conversao.ts");
+    const { ITENS_AUDITORIA_MAX } = await import("../integracoes/mcp/ferramentas.ts");
+    const e = await empresa(c, "Buffet auditoria MCP sintético");
+    const u = (await c.query<{ id: string }>(`INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo)
+      VALUES($1,'Gestão MCP',$2,'ADMINISTRATIVO',true) RETURNING id::text AS id`, [randomUUID() + "@teste.invalid", SENHA_FALSA])).rows[0].id;
+    const { membership } = await vincular(c, e, u, "ADMINISTRATIVO");
+    // Repositório OAuth REAL sobre a transação do teste (desfeita no fim).
+    const repo = criarRepositorioOAuthPostgres(() => executor(c), (w) => w(executor(c)));
+    const CLIENTE = { clientId: "https://cliente.example.test/oauth/client.json", nome: "Cliente sintético", redirectUris: ["https://cliente.example.test/retorno"], validoAte: new Date(Date.now() + 3_600_000) };
+    await repo.guardarCliente(CLIENTE);
+    const concessao = await repo.criarConcessaoComCodigo({ usuarioId: u, empresaId: e, clientId: CLIENTE.clientId, clienteNome: CLIENTE.nome, redirectUri: CLIENTE.redirectUris[0],
+      escopos: ["oportunidades:read"], recurso: "https://manager.example.test/api/mcp" }, hashSegredo(novoSegredo("kmc")), new Date(Date.now() + 60_000), "A".repeat(43));
+    const tenant: TenantComprovado = { empresaComprovada: e, membershipId: membership, usuarioId: u, papelAtual: "ADMINISTRATIVO" };
+    const N = ITENS_AUDITORIA_MAX + 1;
+    const ferramentas: Record<string, (input: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>> = {};
+    const pendentes: Promise<unknown>[] = [];
+    registrarConversao({ registerTool: (nome: string, _d: unknown, h: never) => { ferramentas[nome] = h; } } as never,
+      { concessaoId: concessao, usuarioId: u, empresaId: e, clientId: CLIENTE.clientId, escopos: ["oportunidades:read"], papel: "ADMINISTRATIVO" } as never, {
+        env: { MCP_ENABLED: "true", INTELIGENCIA_ENABLED: "true", MCP_TENANT_ALLOWLIST: e },
+        withTenantTransaction: (_s: unknown, _e: string, fn: (tx: unknown, t: TenantComprovado) => Promise<unknown>) => fn(executor(c), tenant),
+        concessaoVigente: async () => true, leituraComercialPermitida: async () => true, agora: () => new Date(),
+        // Leitura com 10.001 itens (detalhe) ou linhas (resumo: safra + movimento); o volume é o que importa para a auditoria.
+        conversao: async (_tx: unknown, _t: unknown, detalhe: boolean) => detalhe
+          ? { itens: Array.from({ length: N }, (_, i) => ({ id: "item-" + i })) }
+          : { safra: { linhas: Array.from({ length: 5_000 }, (_, i) => ({ linha: "s" + i })) }, movimento: { linhas: Array.from({ length: 5_001 }, (_, i) => ({ linha: "m" + i })) } },
+        // A mesma composição do registrador de produção (app/api/mcp/dependencias.ts): auditar e, com OK ou SEM_DADOS,
+        // marcar o uso da concessão; aqui com a promessa guardada para o teste esperar.
+        registrar: (evento: { concessaoId: string; resultado: string }) => {
+          pendentes.push(repo.auditar({ evento: "FERRAMENTA", ...evento } as never)
+            .then(() => (evento.resultado === "OK" || evento.resultado === "SEM_DADOS" ? repo.marcarUso(evento.concessaoId, true) : undefined)));
+        },
+      } as never);
+    const auditoria = async () => (await c.query<{ capacidade: string; itens: number; resultado: string }>(`SELECT capacidade, itens, resultado FROM mcp_auditoria
+      WHERE concessao_id=$1 ORDER BY id`, [concessao])).rows;
+    const uso = async () => (await c.query<{ u: Date | null; f: Date | null }>("SELECT ultimo_uso_em AS u, ultima_ferramenta_em AS f FROM mcp_oauth_concessoes WHERE id=$1", [concessao])).rows[0];
+    assert.equal((await uso()).f, null, "antes: nenhuma ferramenta usada");
+
+    const detalhe = await ferramentas.iafest_detalhar_conversao_campanhas({});
+    assert.equal(detalhe.isError, undefined);
+    assert.equal(JSON.parse(detalhe.content[0].text).itens.length, N, "a resposta continua completa");
+    await Promise.all(pendentes);
+    assert.deepEqual(await auditoria(), [{ capacidade: "iafest_detalhar_conversao_campanhas", itens: ITENS_AUDITORIA_MAX, resultado: "OK" }], "auditoria com 10.000");
+    const depois = await uso();
+    assert.ok(depois.u !== null && depois.f !== null, "último uso da concessão atualizado");
+
+    const resumo = await ferramentas.iafest_consultar_conversao_campanhas({});
+    const lido = JSON.parse(resumo.content[0].text);
+    assert.equal(lido.safra.linhas.length + lido.movimento.linhas.length, N, "resumo completo");
+    await Promise.all(pendentes);
+    assert.deepEqual((await auditoria()).map((a) => [a.capacidade, a.itens]), [["iafest_detalhar_conversao_campanhas", ITENS_AUDITORIA_MAX],
+      ["iafest_consultar_conversao_campanhas", ITENS_AUDITORIA_MAX]], "resumo também auditado com o teto");
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(c);

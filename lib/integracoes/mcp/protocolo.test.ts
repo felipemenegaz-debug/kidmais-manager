@@ -309,6 +309,25 @@ test("A5 consentimento: escopo não pedido recusado, empresa sem membership recu
   }
 });
 
+test("consentimento: atualizar o follow-up sem a consulta é recusado no servidor, sem consumir o pedido", async () => {
+  const a = await subir();
+  try {
+    const { location } = await autorizar(a, { scope: "conhecimento:read oportunidades:read oportunidades:write" });
+    const pedido = new URL(location!).searchParams.get("pedido")!;
+    const d = consentimentoDeps(a);
+    const sessao = { usuario_id: UA, papel: "ADMINISTRATIVO" } as const;
+    for (const escopos of [["oportunidades:write"], ["conhecimento:read", "oportunidades:write"]])
+      await assert.rejects(concluirConsentimento({ pedido, empresaId: A, escopos, decisao: "PERMITIR" }, sessao, d),
+        (e: unknown) => (e as { codigo?: string }).codigo === "invalid_scope" && /marque também a permissão de consultar o follow-up/.test((e as Error).message));
+    assert.equal(a.repo.concessoes.size, 0, "nenhuma concessão criada");
+    // O pedido continua aberto: a pessoa marca a consulta e confirma.
+    const { destino } = await concluirConsentimento({ pedido, empresaId: A, escopos: ["oportunidades:read", "oportunidades:write"], decisao: "PERMITIR" }, sessao, d);
+    assert.ok(new URL(destino).searchParams.get("code"));
+  } finally {
+    await descer(a);
+  }
+});
+
 test("A5 token: verifier errado queima o código (e reapresentar revoga); redirect divergente; resource errado; code replay revoga a concessão", async () => {
   const a = await subir();
   try {

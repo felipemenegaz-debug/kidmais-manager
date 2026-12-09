@@ -72,9 +72,6 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
   const [enviando, setEnviando] = useState(false);
   const { campos, erros } = conferir(rascunho);
   const previa: RegrasPagamento = campos ? { ...REGRAS_NEUTRAS, ...campos } : estado.vigente;
-  // Com promoção vigente, o cliente vê os percentuais dela, não os do formulário (Astra r1, P3).
-  const promo = estado.vigente.promocao;
-  const textoPromo = promo ? <>Hoje está valendo a promoção <b>{promo.nome}</b>: o cliente vê {estado.vigente.pixAvistaPercentual}% no Pix à vista, {estado.vigente.pixParceladoPercentual}% no Pix parcelado e {estado.vigente.cartaoPercentual ?? 0}% no cartão.</> : null;
 
   async function salvar() {
     if (!campos || enviando) return;
@@ -102,7 +99,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
 
   return <>
     {!estado.configurada && <p className={styles.alerta} role="note">
-      <b>Ainda não salvo.</b> {promo ? textoPromo : <>Hoje seus clientes veem <b>0% de desconto</b> no Pix.</>} Os campos já trazem uma sugestão (5% no Pix à vista e 2% no Pix parcelado), mas ela só passa a valer depois de você salvar.
+      <b>Ainda não salvo.</b> Hoje seus clientes veem <b>0% de desconto</b> no Pix. Os campos já trazem uma sugestão (5% no Pix à vista e 2% no Pix parcelado), mas ela só passa a valer depois de você salvar.
     </p>}
     <div className={styles.dois}>
       <section className={styles.cartao} aria-labelledby="desc-t1">
@@ -113,7 +110,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
             {campo('pixParcelado', 'Pix parcelado (%)', 'pct')}
             {campo('cartao', 'Nome do cartão para o cliente', 'texto')}
           </div>
-          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão só tem desconto durante uma promoção (seção 5).</p>
+          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão não tem desconto. Promoções (seção 5) dão desconto no pacote, antes da forma de pagamento.</p>
           <div className={styles.acoes}>
             <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : 'Salvar formas de pagamento'}</button>
             <small>Vale para fechamentos novos. Os já feitos não mudam.</small>
@@ -123,8 +120,7 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
       </section>
       <section className={styles.cartao} aria-labelledby="desc-t2">
         <h2 id="desc-t2">2. Como o cliente vê</h2>
-        <p className={styles.muted}>Exemplo com uma festa de <b>{numeroParaMoeda(EXEMPLO)}</b>{campos ? (promo ? ', com os percentuais normais, sem a promoção' : '') : ' (com o que está valendo hoje, até corrigir os campos)'}.</p>
-        {promo && <p className={styles.muted} role="note">{textoPromo}</p>}
+        <p className={styles.muted}>Exemplo com uma festa de <b>{numeroParaMoeda(EXEMPLO)}</b>{campos ? '' : ' (com o que está valendo hoje, até corrigir os campos)'}.</p>
         <ul className={styles.formas}>
           <Forma titulo="Pix à vista" sub={rotuloDescontoPix(previa.pixAvistaPercentual)} total={calcularTotalPagamento(EXEMPLO, 'pix_avista', previa).total} />
           <Forma titulo="Pix parcelado" sub={rotuloDescontoPix(previa.pixParceladoPercentual)} total={calcularTotalPagamento(EXEMPLO, 'pix_parcelado', previa).total} />

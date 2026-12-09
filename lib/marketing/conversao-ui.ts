@@ -1,4 +1,4 @@
-import type { Correcao, Indicador, ItemDetalhe, LinhaRef, NivelProposta, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
+import type { BlocoLeitura, Correcao, Indicador, ItemDetalhe, LinhaRef, NivelProposta, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
 import { percentual, reais } from "./apresentacao.ts";
 import { ROTULO_CANAL_ATENDIMENTO } from "./origens.ts";
 
@@ -45,6 +45,16 @@ export function nomeDaLinhaConversao(l: Pick<LinhaRef, "tipo" | "campanhaNome" |
 }
 
 /**
+ * Um lado de uma correção de origem ("Origens corrigidas depois do período", Fable r9): o nome da campanha ou o rótulo
+ * da origem, com o mesmo texto das linhas da tabela (DESCONHECIDA → "Origem desconhecida"); nunca o código cru.
+ */
+export function nomeDaOrigemCorrigida(lado: Pick<Correcao["anterior"], "campanhaNome" | "origemCodigo">, rotulos: Array<{ codigo: string; rotulo: string }>) {
+  if (lado.campanhaNome) return lado.campanhaNome;
+  if (lado.origemCodigo === "DESCONHECIDA") return nomeDaLinhaConversao({ tipo: "DESCONHECIDA", campanhaNome: null, comoConheceu: null }, rotulos);
+  return nomeDaLinhaConversao({ tipo: "ORIGEM", campanhaNome: null, comoConheceu: lado.origemCodigo }, rotulos);
+}
+
+/**
  * Colunas da tabela de cada bloco (os indicadores vêm do módulo; a tela escolhe só quais mostrar). `tipo`: só a
  * contagem, só o valor (contagem embaixo) ou contagem com o valor embaixo.
  */
@@ -64,6 +74,20 @@ export const COLUNAS_MOVIMENTO: ReadonlyArray<{ indicador: string; rotulo: strin
   { indicador: "propostas", rotulo: "Propostas enviadas", tipo: "QUANTIDADE" }, { indicador: "contratos", rotulo: "Contratos assinados", tipo: "QUANTIDADE_E_VALOR" },
   { indicador: "recebidoLiquido", rotulo: "Recebido", tipo: "VALOR" },
 ];
+
+/**
+ * A soma das linhas passa do Total em alguma coluna que conta pessoas? O Total conta cada pessoa uma vez; quem tem
+ * negociações com origens ou campanhas diferentes aparece em mais de uma linha. A tela só compara para decidir se mostra a
+ * explicação (`NOTA_SOMA_DAS_LINHAS`); nenhum número novo é exibido.
+ */
+export function somaDasLinhasPassaDoTotal(bloco: Pick<BlocoLeitura, "linhas" | "total">, colunas: ReadonlyArray<{ indicador: string }>) {
+  return colunas.some(({ indicador }) => {
+    const total = bloco.total.indicadores[indicador];
+    if (!total || total.unidade !== "PESSOA") return false;
+    return bloco.linhas.reduce((soma, l) => soma + (l.indicadores[indicador]?.quantidade ?? 0), 0) > total.quantidade;
+  });
+}
+export const NOTA_SOMA_DAS_LINHAS = "O Total conta cada pessoa uma vez. Quem tem negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.";
 
 /** Quantidade e, quando o indicador tem valor, o valor (ou o texto de valor indisponível). */
 export function celulaTexto(ind: Indicador | undefined) {

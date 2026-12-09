@@ -469,7 +469,7 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
                 [next.id,{schemaVersao:1,observacoesDocumentais:congelada.dados_fonte.observacoesDocumentais ?? '',revisaoInicial:congelada.dados_fonte.revisaoInicial}]);
             if(antiga) {
                 const nova=await iniciarPreparacao(tx,base,next,input.motivo,input.chaveCriacao,rc);
-                const copiada=(await salvarOperacaoPreparada(tx,nova,antiga.operacao,itens,s.usuario_id,input.motivo))!;
+                const copiada=(await salvarOperacaoPreparada(tx,nova,antiga.operacao,itens,s.usuario_id,input.motivo,antiga.desconto_titulo ?? null))!;
                 // R41-2: o snapshot documenta a revisão relida depois da escolha do salão do destino.
                 const revalidada=(await revalidarAgendaRevisao(tx,copiada,rc,{mudouDestino:true})).revisao;
                 const preparado=await snapshotPreparacao(tx,revalidada,next);

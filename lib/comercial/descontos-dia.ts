@@ -22,7 +22,7 @@ export const CODIGO_DESCONTO_DIA_UTIL_KIDMAIS = "DIA_UTIL_15";
  */
 export const CODIGOS_DA_TELA_DIA: readonly string[] = [CODIGO_DESCONTO_DIA, CODIGO_DESCONTO_DIA_UTIL_KIDMAIS];
 
-export type OrigemDesconto = "empresa" | "personalizado" | "dia_util" | "nenhum";
+export type OrigemDesconto = "empresa" | "personalizado" | "dia_util" | "promocao" | "nenhum";
 
 /**
  * Origem do desconto que a COTAÇÃO do servidor aplicou, pelo código da regra (Astra r2, P2): o pedido de fechamento
@@ -33,8 +33,10 @@ export function textoPercentual(pontos: number): string {
   return (Math.round(pontos * 100) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
 }
 
-export function origemDoDescontoCotado(codigo: string | null | undefined, valor: number): OrigemDesconto {
+export function origemDoDescontoCotado(codigo: string | null | undefined, valor: number, soPromocao = false): OrigemDesconto {
   if (!(valor > 0)) return "nenhum";
+  // Só a promoção de pacote (154), sem regra do dia: a cotação não tem código de regra.
+  if (!codigo && soPromocao) return "promocao";
   if (codigo === CODIGO_DESCONTO_DIA) return "empresa";
   if (codigo === CODIGO_DESCONTO_DIA_UTIL_KIDMAIS) return "dia_util";
   return "personalizado";

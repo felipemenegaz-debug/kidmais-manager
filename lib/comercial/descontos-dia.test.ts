@@ -125,7 +125,7 @@ test('limites estáticos: serviço só toca regras_desconto_pacote e auditoria; 
   assert.match(pub, /p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND r\.ativo/);
   assert.doesNotMatch(pub, /"kidmais"|empresaDonaDaConfigLegada/, 'Kidmais não tem mais caminho próprio (18/11)');
   const rota = codigo('app/api/disponibilidade/route.ts');
-  assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
+  assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(db\(\)\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
     'endereço atual (Kidmais): arquivo legado + regras da empresa do escopo');
   assert.match(rota, /descontosEmpresa: descontosPorIdV1\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1');
   const admin = codigo('lib/comercial/descontos-dia-admin.ts');
@@ -151,12 +151,24 @@ test('revisões: mesma festa mantém o desconto do dia gravado; trocar pacote, d
   const atual = resumo(25, 'r25');
   const mantido = manterDescontoDoDia(atual, gravado, { pacoteId: P1, dataEvento: '2026-12-03', configuracaoAgendaId: 'c1', horarioInicio: '14:00', horarioFim: '18:00' });
   assert.deepEqual([mantido.pacote.desconto.percentual, mantido.pacote.desconto.regraId, mantido.pacote.desconto.titulo, mantido.valorDescontoPacote, mantido.valorTabelaPacoteAplicado, mantido.pacote.valorTabelaAplicado, mantido.valorTotalTabela],
-    [10, 'r10', null, 123.46, 1111.1, 1111.1, 1311.1]);
+    [10, 'r10', 'Desconto de 10% mantido da festa fechada', 123.46, 1111.1, 1111.1, 1311.1]);
+  assert.equal(mantido.pacote.desconto.origemGravada, true, 'a nova fotografia reaproveita a origem da vigente');
+  // 154 (Astra r1 P2): fechada com 15% do dia + promoção A (10%); hoje vale a promoção B, também de 10%. Os percentuais
+  // coincidem, mas a origem não pode virar B: o percentual gravado fica e o título não cita promoção de agora.
+  const comB = { ...resumo(25, 'r10'), pacote: { ...resumo(25, 'r10').pacote, desconto: { ...resumo(25, 'r10').pacote.desconto, titulo: '15% + B (10%)', percentualDia: 15, promocao: { id: 'b', nome: 'B', percentual: 10 } } } };
+  const g25 = { ...gravado, descontoPercentual: 25 };
+  const revB = manterDescontoDoDia(comB, g25, g25);
+  assert.deepEqual([revB.pacote.desconto.percentual, revB.pacote.desconto.titulo, revB.pacote.desconto.origemGravada], [25, 'Desconto de 25% mantido da festa fechada', true]);
+  // A acabou e não há promoção: a cotação de agora dá 15%; fica 25% sem título só do dia.
+  const semA = manterDescontoDoDia({ ...resumo(15, 'r10'), pacote: { ...resumo(15, 'r10').pacote, desconto: { ...resumo(15, 'r10').pacote.desconto, titulo: '15% do dia' } } }, g25, g25);
+  assert.deepEqual([semA.pacote.desconto.percentual, semA.pacote.desconto.titulo], [25, 'Desconto de 25% mantido da festa fechada']);
   // Gravado sem desconto: continua sem (a regra criada depois não entra).
   const zero = manterDescontoDoDia(atual, { ...gravado, regraDescontoPacoteId: null, descontoPercentual: 0 }, gravado);
   assert.deepEqual([zero.pacote.desconto.percentual, zero.pacote.desconto.regraId, zero.pacote.desconto.aplicado, zero.valorDescontoPacote, zero.valorTotalTabela], [0, null, false, 0, 1434.56]);
   // Mesma regra e percentual: devolve o cálculo do catálogo sem tocar.
   assert.equal(manterDescontoDoDia(resumo(10, 'r10'), gravado, gravado).pacote.desconto.titulo, '10%');
+  // Astra r2 P2: mesmo devolvendo a cotação, a origem é a gravada (a fotografia vigente pode citar a promoção somada).
+  assert.equal(manterDescontoDoDia(resumo(10, 'r10'), gravado, gravado).pacote.desconto.origemGravada, true);
   // Horário livre (Astra r1 P1): mesma configuração, intervalo 14h–18h → 15h–19h (ou só o fim) recalcula.
   for (const troca of [{ pacoteId: P2 }, { dataEvento: '2026-12-04' }, { configuracaoAgendaId: 'c2' }, { horarioInicio: '15:00', horarioFim: '19:00' }, { horarioFim: '19:00' }]) {
     const destino = { pacoteId: P1, dataEvento: '2026-12-03', configuracaoAgendaId: 'c1', ...H, ...troca };
@@ -220,12 +232,14 @@ test('Astra r2: origem da cotação, cartão da data pela cotação, percentual 
   assert.equal(origemDoDescontoCotado('PROMO_NATAL', 10), 'personalizado');
   assert.equal(origemDoDescontoCotado('DIA_UTIL_15', 0), 'nenhum');
   assert.equal(origemDoDescontoCotado(null, 0), 'nenhum');
+  assert.equal(origemDoDescontoCotado(null, 10, true), 'promocao', 'só a promoção de pacote (154)');
+  assert.equal(origemDoDescontoCotado('DIA_UTIL_15', 10, true), 'dia_util', 'dia + promoção: a origem segue a do dia');
   assert.equal(textoPercentual(16.15), '16,15');
   assert.equal(textoPercentual(0.1615 * 100), '16,15');
   assert.equal(textoPercentual(20), '20');
   // A rota devolve a origem pela regra aplicada; o wizard a usa no payload (nunca o calendário).
   const rota = codigo('app/api/fechamentos/cotacao/route.ts');
-  assert.match(rota, /origem: origemDoDescontoCotado\(p\.desconto\.codigo, p\.desconto\.valor\)/);
+  assert.match(rota, /origem: origemDoDescontoCotado\(p\.desconto\.codigo, p\.desconto\.valor, Boolean\(p\.desconto\.promocao\)\)/);
   const w = codigo('components/fechamento/FechamentoWizard.tsx');
   assert.match(w, /origem: cotacaoAtual\.dados\.desconto\.valor > 0 \? cotacaoAtual\.dados\.desconto\.origem :/);
   assert.match(w, /descontoDiaUtilAtivo:\s*descontoTela\.origem === "dia_util"/);

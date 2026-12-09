@@ -199,15 +199,15 @@
     {
       "arquivo": "importar-documentos.md",
       "id": "importar-documentos",
-      "titulo": "Importar documentos em PDF",
-      "versao": 2,
+      "titulo": "Documentos: contrato do buffet e importação em PDF",
+      "versao": 4,
       "vigenteDesde": "2026-11-07",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "4592a58b91da57a600c5acdb50fc979e47fe3ba14016eda29b6e776298f2fffe"
+      "sha256": "4d9abb6e65619a56c382f4617c312cfd670887e2d049d245d1a700a3b8ef8873"
     },
     {
       "arquivo": "marketing.md",
@@ -291,14 +291,14 @@
       "arquivo": "contratos.md",
       "id": "contratos",
       "titulo": "Contratos",
-      "versao": 2,
+      "versao": 3,
       "vigenteDesde": "2026-11-07",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "d18daca33b9796d143d0dab971bbb1bd5a7f3e1c014e64669401016acfebca03"
+      "sha256": "09a19a1c98a4a18b3ef104faae2bd1d837024fb95b89b400d0fe39ece72092e5"
     },
     {
       "arquivo": "saloes-pacotes-e-itens.md",
