@@ -60,6 +60,8 @@ export type SituacaoHorario = {
     tipo: TipoHorario;
     frase: string;
     detalhe: string | null;
+    /** F4b r11 (Fable P3): as mesmas partes do detalhe, uma por motivo, para a tela mostrar um parágrafo por motivo. */
+    detalhes?: string[];
     alerta: boolean;
     /** Selo de véspera: "Vence hoje" / "Vence amanhã" quando o prazo efetivo cai nas próximas 24 h. */
     selo: string | null;
@@ -112,8 +114,8 @@ export const TEXTOS_HORARIO = {
     soltarTomada: 'Encerra a reserva vencida. O horário continua ocupado na agenda.',
     trocaDeData: 'Horário não reservado: esta versão muda a data da festa. A nova data fica garantida quando a cliente assinar, se ainda estiver livre.',
     revisaoEmOutraData: 'Horário não reservado: há uma revisão da festa em aberto com outra data. A data fica garantida quando a cliente assinar, se ainda estiver livre.',
-    renovarComRevisao: 'Há uma revisão da festa em aberto com outra data. Conclua a revisão e libere nova versão para reservar de novo.',
-    renovarComTrocaDeData: 'Esta versão muda a data da festa. Para reservar de novo, libere uma nova versão com a data atual da festa.',
+    semRenovar: 'Enquanto isso, a reserva não pode ser renovada.',
+    naoReservadoComSinalFora: 'O horário desta versão ainda não está reservado. Fica garantido quando a cliente assinar, se ainda estiver livre.',
     sinalForaPreparacao: 'A liberação será recusada enquanto o sinal garantir outro horário ou salão. Ajuste a festa para o horário e o salão do sinal ou espere a garantia vencer.',
     sinalForaLiberado: 'A assinatura da cliente será recusada enquanto o sinal garantir outro horário ou salão. Libere uma versão no horário e no salão do sinal ou espere a garantia vencer.',
     dataSemProposta: 'A liberação será recusada: a data do documento é diferente da data da festa. Revise a data antes de liberar.',
@@ -165,11 +167,13 @@ export function situacaoHorario(e: EntradaHorario): SituacaoHorario | null {
     const c = contextoDoHorario(e, e.d);
     const g = garantiaDoHorario(e, e.d, c);
     const impedimentos = impedimentosDoHorario(e, c).filter(t => t !== g.detalhe);
-    const partes = [g.detalhe, ...impedimentos].filter((t): t is string => !!t);
-    // Com mais de uma parte, cada uma termina em ponto ("Sinal garante até 11/12 12:00. A assinatura ...").
-    const detalhe = partes.length === 0 ? null : partes.length === 1 ? partes[0]
-        : partes.map(t => (/[.!?]$/.test(t) ? t : `${t}.`)).join(' ');
-    return { ...g, detalhe, alerta: g.alerta || impedimentos.length > 0 };
+    const detalhes = [...(g.detalhes ?? (g.detalhe ? [g.detalhe] : [])), ...impedimentos];
+    return { ...g, detalhe: juntarTextos(detalhes), detalhes, alerta: g.alerta || impedimentos.length > 0 };
+}
+
+/** Uma parte fica como está; com mais de uma, cada uma termina em ponto ("Sinal garante até 11/12 12:00. A assinatura ..."). */
+function juntarTextos(partes: string[]) {
+    return partes.length === 0 ? null : partes.length === 1 ? partes[0] : partes.map(t => (/[.!?]$/.test(t) ? t : `${t}.`)).join(' ');
 }
 
 type ContextoHorario = ReturnType<typeof contextoDoHorario>;
@@ -211,16 +215,19 @@ function impedimentosDoHorario(e: EntradaHorario, c: ContextoHorario): string[] 
         // Conferência da assinatura: sinal no destino da versão e todas as fontes na data da festa.
         if (c.sinalFora) lista.push(!c.reservaDaVersao ? TEXTOS_HORARIO.sinalForaLiberado
             : mesmoRotulo(c.sinalFora.destino, e.reserva!.destino) ? TEXTOS_HORARIO.sinalForaDoisLugares : TEXTOS_HORARIO.sinalForaDoisDestinos);
-        // F4b r4 (Fable P3): quando o Renovar some pela data fora de X, diz por quê; senão, o que a assinatura recusa.
-        if (c.foraDeX) lista.push(c.podeRenovar
-            ? (c.foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.renovarComRevisao : TEXTOS_HORARIO.renovarComTrocaDeData)
-            : c.foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.aceiteComRevisao : TEXTOS_HORARIO.aceiteForaDeX);
+        // F4b r11 (Astra P2 e Fable P3): a recusa da assinatura aparece com a chave ligada ou desligada; quando o Renovar
+        // some pela mesma razão (r4, Fable P3), diz isso em seguida.
+        if (c.foraDeX) {
+            lista.push(c.foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.aceiteComRevisao : TEXTOS_HORARIO.aceiteForaDeX);
+            if (c.podeRenovar) lista.push(TEXTOS_HORARIO.semRenovar);
+        }
     }
     return lista;
 }
 
 /** Tipo, frase, prazo, selo e ações pelo que garante o horário. O detalhe aqui é só informação da garantia. */
 function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): SituacaoHorario {
+    // Na garantia, `detalhes` (quando vem) são as partes informativas, uma por parágrafo.
     const r = e.reserva, s = e.sinal;
     const { sinalNoDestino, foraDeX, ativa, sinalFora, qualVersao } = c;
     const base = { detalhe: null, alerta: false, selo: null, prazo: null, acoes: {} as AcoesHorario };
@@ -242,6 +249,12 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
             : !valida && e.ocupanteDepoisDoPrazo ? TEXTOS_HORARIO.soltarTomada : TEXTOS_HORARIO.soltar;
         const soltar = { reservaId: r.id, versaoId: r.versaoId, aviso: avisoSoltar };
         const renovar = c.podeRenovar && !foraDeX ? { renovar: { reservaId: r.id, versaoId: r.versaoId } } : {};
+        // F4b r11 (Astra P2): documento sem salão e sinal em outro salão que o da reserva: prazo e selo seguem a reserva,
+        // e o detalhe diz qual salão o sinal garante e até quando.
+        const lugarDoSinal = sinalNoDestino && !sinalNaReserva ? mesmoRotulo(sinalNoDestino.destino, r.destino) : null;
+        const sinalEmOutroLugar = !sinalNoDestino || sinalNaReserva ? null : lugarDoSinal
+            ? `O sinal garante ${lugarNaFrase(lugarDoSinal, 1, sinalNoDestino.salaoNome)} no mesmo horário até ${prazoCurto(sinalNoDestino.ate)}.`
+            : `O sinal garante o horário até ${prazoCurto(sinalNoDestino.ate)}.`;
         if (!c.reservaDaVersao) {
             // 21.12.7: reserva de outra versão ou outro destino (por ex. chave desligada com V2 liberada).
             // F4b r2 (Astra P3): mesmo lugar e outra versão (por ex. só os convidados mudaram) tem frase própria.
@@ -291,7 +304,7 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
             const prazo = sinalNaReserva ? maior(sinalNaReserva.ate, r.validaAte) : r.validaAte;
             return { ...base, tipo: sinalNaReserva ? 'RESERVADO_COM_SINAL' : 'RESERVADO', prazo, selo: seloVespera(prazo, e.agora),
                 frase: sinalNaReserva ? `Horário reservado até ${prazoCurto(prazo)}` : `Horário reservado para ${e.cliente} até ${prazoCurto(prazo)}`,
-                detalhe: sinalNaReserva ? `Sinal garante até ${prazoCurto(sinalNaReserva.ate)}` : null,
+                detalhe: sinalNaReserva ? `Sinal garante até ${prazoCurto(sinalNaReserva.ate)}` : sinalEmOutroLugar,
                 acoes: { soltar, ...renovar } };
         }
         if (sinalNaReserva) {
@@ -301,9 +314,10 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
         }
         if (e.ocupanteDepoisDoPrazo)
             return { ...base, tipo: 'VENCIDA_TOMADA', alerta: true,
-                frase: `Reserva vencida; horário ocupado por ${e.ocupanteDepoisDoPrazo}.`, detalhe: TEXTOS_HORARIO.vencidaTomada, acoes: { soltar } };
+                frase: `Reserva vencida; horário ocupado por ${e.ocupanteDepoisDoPrazo}.`, acoes: { soltar },
+                ...comPartes([TEXTOS_HORARIO.vencidaTomada, sinalEmOutroLugar]) };
         return { ...base, tipo: 'VENCIDA_LIVRE', alerta: true, frase: `Reserva vencida em ${prazoCurto(r.validaAte)}`,
-            detalhe: renovar.renovar ? TEXTOS_HORARIO.vencidaLivre : TEXTOS_HORARIO.vencidaLivreSemChave, acoes: { soltar, ...renovar } };
+            acoes: { soltar, ...renovar }, ...comPartes([renovar.renovar ? TEXTOS_HORARIO.vencidaLivre : TEXTOS_HORARIO.vencidaLivreSemChave, sinalEmOutroLugar]) };
     }
 
     // Sem reserva aberta. D-F4-11 e 21.10.10: versão liberada antes da reserva automática (sem linha), com a criação habilitada.
@@ -318,7 +332,7 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
         // F4b r9/r10 (Astra P2 e Fable P3): o que o sinal garante aparece com a chave ligada ou desligada, em preparação ou
         // liberada, mesmo quando a versão muda a data. O detalhe diz o que acontece com esta versão, quando não há impedimento.
         const detalhe = c.conferidaNoAceite || (ativa && e.momento === 'PREPARACAO') ? null
-            : ativa && e.momento === 'LIBERADO' ? TEXTOS_HORARIO.legadoSinalFora : TEXTOS_HORARIO.naoReservadoSemChave;
+            : ativa && e.momento === 'LIBERADO' ? TEXTOS_HORARIO.legadoSinalFora : TEXTOS_HORARIO.naoReservadoComSinalFora;
         return { ...base, tipo: 'SINAL_OUTRO_DESTINO', alerta: true, detalhe,
             frase: `${garantiaSinalFora}, e não ${lugarSinalFora ? LUGARES[lugarSinalFora][2] : 'o horário'} da ${qualVersao}.` };
     }
@@ -332,6 +346,12 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
     if (reservar) return { ...base, tipo: 'LEGADO', alerta: true, frase: TEXTOS_HORARIO.legado, acoes: reservar };
     return { ...base, tipo: 'NAO_RESERVADO',
         frase: ativa && e.momento === 'PREPARACAO' ? TEXTOS_HORARIO.naoReservadoComChave : TEXTOS_HORARIO.naoReservadoSemChave };
+}
+
+/** Detalhe e partes da garantia, sem as vazias. */
+function comPartes(partes: Array<string | null>) {
+    const detalhes = partes.filter((t): t is string => !!t);
+    return { detalhe: juntarTextos(detalhes), detalhes };
 }
 
 /** O que a cliente vê na página do contrato (D-F4-5): só com reserva da versão dela; data, hora e "horário de Brasília". */

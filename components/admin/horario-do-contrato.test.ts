@@ -91,3 +91,12 @@ test('aviso do início: quantidade da rota; zero com 0, falha ou resposta invál
   assert.equal(detalheReservasVencendo(1), '1 contrato aguardando assinatura');
   assert.equal(detalheReservasVencendo(4), '4 contratos aguardando assinatura');
 });
+
+test('r11 (Fable P3): um parágrafo por motivo no detalhe; sem detalhes, o detalhe único', () => {
+  const paragrafos = (r: unknown) => elementos(r).filter((e) => e.type === 'p').map((e) => texto(e).trim());
+  const varios = montar({ ...base, detalhe: 'Motivo um. Motivo dois.', detalhes: ['Motivo um.', 'Motivo dois.'] }, true).render();
+  assert.deepEqual(paragrafos(varios).slice(1), ['Motivo um.', 'Motivo dois.']);
+  const unico = montar({ ...base, detalhe: 'Só um motivo.' }, true).render();
+  assert.deepEqual(paragrafos(unico).slice(1), ['Só um motivo.']);
+  assert.deepEqual(paragrafos(montar(base, true).render()).slice(1), []);
+});

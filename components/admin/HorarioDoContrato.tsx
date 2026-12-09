@@ -19,7 +19,9 @@ export function HorarioDoContrato({ horario, busy, enviar }: { horario: Situacao
             {horario.frase}
             {horario.selo && <> <span className={styles.chipAlerta}>{horario.selo}</span></>}
         </p>
-        {horario.detalhe && <p className={styles.discreto}>{horario.detalhe}</p>}
+        {/* F4b r11 (Fable P3): um parágrafo por motivo. */}
+        {(horario.detalhes ?? (horario.detalhe ? [horario.detalhe] : [])).map(texto =>
+            <p key={texto} className={styles.discreto}>{texto}</p>)}
         {(renovar || soltar || reservar) && <div className={styles.actions}>
             {renovar && <button type="button" disabled={busy}
                 onClick={evento => { const gatilho = evento.currentTarget; void (async () => {
