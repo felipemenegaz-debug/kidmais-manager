@@ -46,6 +46,7 @@ O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em
 
 - Migration: `database/migrations/20261208_154_promocoes_pacote.sql` (exige a 153 íntegra e recusa reaplicação).
 - Conferências: `database/checks/20261208_154_precheck.sql` e `database/checks/20261208_154_postcheck.sql`.
+- Ordem: só pelo registro. Em production: 152 → 146 → 153 → 154 (a 146 chegou antes da 153 em production; em staging a ordem foi 153 → 146 → 154 → 155). No registro, a antecessora é a 153. Com a 154 aplicada, a 153 passa a ser conferida pelo postcheck inteiro da 154 (`SUCESSORA_DE_POSTCHECK`), porque a 154 remove a função e o CHECK da 153.
 - Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa:
   - se houver linha com pacote > 0;
   - se duas promoções antigas ativas da mesma empresa cruzarem o período (a 154 permite, a 153 não). Desative uma delas antes;
