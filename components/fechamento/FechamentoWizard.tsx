@@ -13,7 +13,7 @@ import ContatoEmpresa from './ContatoEmpresa';
 import ConvidadosChip from './ConvidadosChip';
 import { invalidarPendentes, mensagemHorarioRecusado, soAMaisRecente, travaAposConvidados } from './convidados-trava';
 import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido, type DestinoEnviado, type SalaoPreferido } from './salao-preferido';
-import { codigoServidorDoPacoteDaMarca, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, type FatosPacote } from './pacotes-tela';
+import { codigoServidorDoPacoteDaMarca, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, regrasKidmaisNaTela, type FatosPacote } from './pacotes-tela';
 import { convidadosDaUrl } from '@/components/disponibilidade/convidados-tela';
 import { FormEvent, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -444,7 +444,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     if (preselecaoDisponibilidade && pacote && !pacote.sobConsulta) {
       return erroConvidadosEmpresa(convidados, { ...pacote, minPagantes: 1 });
     }
-    return marca.kidmais ? erroConvidadosFechamento(convidados, pacote) : erroConvidadosEmpresa(convidados, pacote);
+    // Extra da dona (P_…, F2): limites do cadastro, como em /b; os sete V1 seguem as regras fixas do endereço atual.
+    return regrasKidmaisNaTela(marca.kidmais, form.pacote) ? erroConvidadosFechamento(convidados, pacote) : erroConvidadosEmpresa(convidados, pacote);
   }
 
   const naoComportaNaTela = (id: string) =>
@@ -1235,8 +1236,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       return false;
     }
 
-    // Outra empresa: só vale pacote que ela oferece (lista do servidor já carregada).
-    if (etapa === 0 && (!form.pacote || (!marca.kidmais && !pacote))) {
+    // Outra empresa (e extra da dona, F2): só vale pacote que o servidor oferece (lista já carregada).
+    if (etapa === 0 && (!form.pacote || (!regrasKidmaisNaTela(marca.kidmais, form.pacote) && !pacote))) {
       setErro("Escolha um pacote para continuar.");
       return false;
     }

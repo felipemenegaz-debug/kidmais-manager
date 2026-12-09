@@ -158,7 +158,27 @@ test("rota: endereço atual da Kidmais sem o campo e sem ler regras (comportamen
   assert.deepEqual(r.pedidosDeRegra, []);
   assert.ok(r.pacotesPedidos.every(([empresa]) => empresa === KIDMAIS));
   assert.deepEqual(r.pacotesPedidos.map(([, codigo]) => codigo), PACOTES_CONTRATAVEIS_V1.map((p) => p.codigo), "dona: os sete, na ordem do catálogo");
-  assert.deepEqual(r.listasPedidas, [], "dona: nunca a lista livre");
+  assert.deepEqual(r.listasPedidas, [KIDMAIS], "dona (F2): a lista dela, só para os extras P_");
+});
+
+test("rota F2: no endereço atual, os sete como antes e depois os extras P_ da dona com as regras deles; nada de outra empresa", async () => {
+  const LIVRE_K = "55555555-5555-4555-8555-555555555555";
+  const r = rota({ "buffet-a": EMPRESA_A }, { [KIDMAIS]: POCKET_K, [EMPRESA_A]: POCKET_A }, {
+    [POCKET_K]: [linha(6, "TURNO_1")], [LIVRE_K]: [linha(6, "TURNO_2")], [LIVRE_A]: [linha(6, "TURNO_1")],
+  }, {
+    [KIDMAIS]: [{ id: LIVRE_K, codigo: CODIGO_LIVRE, nome: "Aluguel do Salão" }, { id: "66666666-6666-4666-8666-666666666666", codigo: "festa_minuscula", nome: "Fora do padrão" }],
+    [EMPRESA_A]: [{ id: LIVRE_A, codigo: "P_AAAA", nome: "Festa de A" }],
+  });
+  const dona = (await r.chamar("")).body.pacotes;
+  assert.deepEqual(dona.map((p) => p.codigo), ["POCKET", CODIGO_LIVRE], "Pocket (V1) uma vez, depois o extra; código fora do padrão fica de fora");
+  assert.equal("disponibilidade" in dona[0], false, "os sete sem data: como antes, sem o campo");
+  assert.deepEqual(dona[1].disponibilidade, regrasPublicasDoPacote([linha(6, "TURNO_2")]), "o extra leva as regras dele");
+  assert.deepEqual(r.pedidosDeRegra, [[LIVRE_K]], "só as regras do extra da dona");
+  assert.ok(!dona.some((p) => p.codigo === "P_AAAA"), "o extra de outra empresa nunca aparece no endereço atual");
+  const fatos = Object.fromEntries(dona.map((p) => [p.codigo, p])) as FatosPacote;
+  assert.equal(statusDataPacote(CONFIG_VAZIA, CODIGO_LIVRE, "2026-11-14", "noite", regrasDisponibilidadeDaTela(true, fatos, CODIGO_LIVRE)).status, "disponivel");
+  assert.equal(statusDataPacote(CONFIG_VAZIA, CODIGO_LIVRE, "2026-11-14", "almoco", regrasDisponibilidadeDaTela(true, fatos, CODIGO_LIVRE)).status, "indisponivel",
+    "extra da dona: nunca a regra fixa da Kidmais");
 });
 
 test("tela: toda decisão de disponibilidade do pacote no fechamento passa as regras da empresa (nenhuma chamada sem elas)", async () => {

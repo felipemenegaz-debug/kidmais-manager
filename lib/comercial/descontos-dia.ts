@@ -70,7 +70,7 @@ export function descontosPorIdV1(porCodigo: DescontosEmpresaPublicos): Descontos
   return saida;
 }
 
-/** Agenda do painel da dona (F1, 09/12/2026): os sete V1 pelo id da tela, como antes, e os extras dela pelo código (P_…). */
+/** Dona (agenda do painel F1 e endereço público F2, 09/12/2026): os sete V1 pelo id da tela, como antes, e os extras dela pelo código (P_…). */
 export function descontosDaDonaNoPainel(porCodigo: DescontosEmpresaPublicos): DescontosEmpresaPublicos {
   const saida = descontosPorIdV1(porCodigo);
   for (const [codigo, regras] of Object.entries(porCodigo)) if (pacoteExtraDaDona(codigo) && regras) saida[codigo] = regras;

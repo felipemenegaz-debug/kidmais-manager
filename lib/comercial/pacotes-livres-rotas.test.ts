@@ -5,13 +5,16 @@ import { carregarModulo } from "../acessos/teste-carregador.ts";
 /**
  * Pacote criado em "Novo pacote" (código P_…) no fluxo público: em /b/<código> a cotação, os adicionais, o catálogo do
  * buffet e o envio do fechamento aceitam o código do pacote da empresa do endereço; no endereço atual (dona da agenda
- * pública) continuam só os sete ids V1. A empresa é sempre a do endereço; o pacote é buscado nela (nunca em outra).
+ * pública) os sete ids V1 e, desde a F2 (09/12/2026), os extras P_ da dona. A empresa é sempre a do endereço; o pacote é
+ * buscado nela (nunca em outra).
  */
 const EMPRESA_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const KIDMAIS = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const LIVRE = "P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A";
 const PACOTE_LIVRE = "44444444-4444-4444-8444-444444444444";
 const POCKET_K = "33333333-3333-4333-8333-333333333333";
+const EXTRA_DONA = "P_BBD06E8F0CCC443BA460AFEF7855BD13";
+const PACOTE_EXTRA_DONA = "55555555-5555-4555-8555-555555555555";
 
 class ErroHttp extends Error {
   code: string;
@@ -26,7 +29,7 @@ function ambiente() {
   const adicionaisPedidos: Array<Record<string, unknown>> = [];
   const operacoes: string[] = [];
   const revalidacoes: Array<Record<string, unknown>> = [];
-  const pacotes: Record<string, Record<string, string>> = { [EMPRESA_A]: { [LIVRE]: PACOTE_LIVRE }, [KIDMAIS]: { POCKET: POCKET_K } };
+  const pacotes: Record<string, Record<string, string>> = { [EMPRESA_A]: { [LIVRE]: PACOTE_LIVRE }, [KIDMAIS]: { POCKET: POCKET_K, [EXTRA_DONA]: PACOTE_EXTRA_DONA } };
   const banco = { async query() { return { rows: [], rowCount: 0 }; } };
   const dubles = {
     "next/server": { NextResponse: { json: (body: unknown, init?: { status?: number }) => ({ body, status: init?.status ?? 200 }) } },
@@ -104,16 +107,27 @@ function pedido(caminho: string, corpo?: unknown) {
 
 const COTACAO = { dataFesta: "2026-11-14", horarioBase: "almoco", ajusteHorario: "0", horarioInicio: "12:00", horarioFim: "16:00", convidados: 40 };
 
-test("cotação: /b aceita o código P_ do pacote da empresa do endereço; endereço atual recusa (só os sete)", async () => {
+test("cotação: /b aceita o código P_ do pacote da empresa do endereço; endereço atual: os sete e os extras da dona (F2)", async () => {
   const a = ambiente();
   const ok = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao?empresa=buffet-a", { ...COTACAO, pacote: LIVRE }));
   assert.equal(ok.status, 200);
   assert.deepEqual(a.buscas, [[EMPRESA_A, LIVRE]], "buscado só na empresa do endereço");
   assert.equal((a.calculos[0] as { pacoteId: string }).pacoteId, PACOTE_LIVRE);
   a.operacoes.length = 0;
-  const dona = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao", { ...COTACAO, pacote: LIVRE }));
-  assert.equal(dona.status, 400);
-  assert.equal(a.buscas.length, 1, "endereço atual nem consulta o banco com código livre");
+  const extra = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao", { ...COTACAO, pacote: EXTRA_DONA }));
+  assert.equal(extra.status, 200, "F2: o extra da dona cota no endereço atual");
+  assert.deepEqual(a.buscas.at(-1), [KIDMAIS, EXTRA_DONA], "buscado só na dona");
+  assert.equal((a.calculos.at(-1) as { pacoteId: string }).pacoteId, PACOTE_EXTRA_DONA);
+  const deA = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao", { ...COTACAO, pacote: LIVRE }));
+  assert.equal(deA.status, 404, "o P_ de outra empresa não existe na dona");
+  assert.deepEqual(a.buscas.at(-1), [KIDMAIS, LIVRE], "procurado na dona, nunca na empresa A");
+  a.operacoes.length = 0;
+  const buscasAntes = a.buscas.length;
+  for (const recusado of ["POCKET", "p_minusculo", "foo"]) {
+    const r = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao", { ...COTACAO, pacote: recusado }));
+    assert.equal(r.status, 400, recusado);
+  }
+  assert.equal(a.buscas.length, buscasAntes, "código V1 cru ou fora do padrão: nem consulta o banco");
   assert.deepEqual(a.operacoes, [], "recusa antes do escopo (sem banco), como antes");
   const comEspaco = await a.cotacao.POST!(pedido("/api/fechamentos/cotacao", { ...COTACAO, pacote: " pocket " }));
   assert.equal(comEspaco.status, 400, "endereço atual: o id exato, como o enum de antes");
@@ -128,21 +142,30 @@ test("cotação: /b aceita o código P_ do pacote da empresa do endereço; ender
   assert.equal(deOutra.status, 404, "código que a empresa do endereço não tem");
 });
 
-test("adicionais e catálogo do buffet: /b pelo código P_; endereço atual só os sete", async () => {
+test("adicionais e catálogo do buffet: /b pelo código P_; endereço atual: os sete e os extras da dona (F2)", async () => {
   const a = ambiente();
   const ok = await a.adicionais.GET!(pedido(`/api/fechamentos/adicionais?empresa=buffet-a&pacote=${LIVRE}&data=2026-11-14&convidados=40`));
   assert.equal(ok.status, 200);
   assert.equal(a.adicionaisPedidos[0].pacoteCodigo, LIVRE);
   assert.equal(a.adicionaisPedidos[0].empresaId, EMPRESA_A);
-  const dona = await a.adicionais.GET!(pedido(`/api/fechamentos/adicionais?pacote=${LIVRE}&data=2026-11-14&convidados=40`));
-  assert.equal(dona.status, 400);
-  assert.equal(a.adicionaisPedidos.length, 1);
+  const dona = await a.adicionais.GET!(pedido(`/api/fechamentos/adicionais?pacote=${EXTRA_DONA}&data=2026-11-14&convidados=40`));
+  assert.equal(dona.status, 200);
+  assert.equal(a.adicionaisPedidos[1].pacoteCodigo, EXTRA_DONA);
+  assert.equal(a.adicionaisPedidos[1].empresaId, KIDMAIS);
+  const donaV1Cru = await a.adicionais.GET!(pedido(`/api/fechamentos/adicionais?pacote=POCKET&data=2026-11-14&convidados=40`));
+  assert.equal(donaV1Cru.status, 400, "endereço atual: os sete pelo id V1, como antes");
+  assert.equal(a.adicionaisPedidos.length, 2);
 
   const catalogo = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?empresa=buffet-a&pacote=${LIVRE}`));
   assert.equal(catalogo.status, 200);
   assert.deepEqual(a.buscas.at(-1), [EMPRESA_A, LIVRE]);
-  const catalogoDona = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?pacote=${LIVRE}`));
-  assert.equal(catalogoDona.status, 400);
+  const catalogoDona = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?pacote=${EXTRA_DONA}`));
+  assert.equal(catalogoDona.status, 200, "F2: o extra da dona");
+  assert.deepEqual(a.buscas.at(-1), [KIDMAIS, EXTRA_DONA]);
+  const catalogoDonaDeA = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?pacote=${LIVRE}`));
+  assert.equal(catalogoDonaDeA.status, 404, "o P_ de outra empresa não existe na dona");
+  const catalogoDonaMinusculo = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?pacote=pocket`));
+  assert.equal(catalogoDonaMinusculo.status, 400, "endereço atual: código minúsculo recusado sem banco (F2; antes 404 pela normalização da caixa)");
   const catalogoInvalido = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?empresa=buffet-a&pacote=p_x`));
   assert.equal(catalogoInvalido.status, 400);
   const catalogoV1 = await a.catalogo.GET!(pedido(`/api/fechamentos/catalogo?empresa=buffet-a&pacote=pocket`));
@@ -159,7 +182,7 @@ const FECHAMENTO = {
   logradouro: "Rua Sintética", numero: "1", bairro: "Centro", cidade: "Brasília", uf: "DF", nomeAniversariante: "Aniversariante", idadeAniversariante: 6,
 };
 
-test("envio do fechamento: /b grava com o pacote P_ da empresa; recusas (endereço atual 400, /b 409) antes de qualquer operação", async () => {
+test("envio do fechamento: /b grava com o pacote P_ da empresa; endereço atual grava o extra da dona (F2); recusas (400, 409) antes de qualquer operação", async () => {
   const a = ambiente();
   const ok = await a.envio.POST!(pedido("/api/fechamentos?empresa=buffet-a", { ...FECHAMENTO, pacote: LIVRE }));
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
@@ -171,7 +194,7 @@ test("envio do fechamento: /b grava com o pacote P_ da empresa; recusas (endere�
 
   a.operacoes.length = 0;
   const buscasAntes = a.buscas.length;
-  for (const pacote of [LIVRE, "POCKET", "foo", " pocket "]) {
+  for (const pacote of ["POCKET", "foo", " pocket ", "p_minusculo"]) {
     const dona = await a.envio.POST!(pedido("/api/fechamentos", { ...FECHAMENTO, pacote }));
     assert.equal(dona.status, 400, `endereço atual recusa ${JSON.stringify(pacote)} como antes (Dados inválidos)`);
     assert.equal(dona.body.erro, "Dados inválidos.");
@@ -185,6 +208,14 @@ test("envio do fechamento: /b grava com o pacote P_ da empresa; recusas (endere�
   assert.equal(deOutra.status, 404);
   assert.equal(deOutra.body.codigo, "PACOTE_NAO_ENCONTRADO");
   assert.equal(a.envios.length, 1, "nenhum outro envio chegou ao serviço");
+  const donaDeA = await a.envio.POST!(pedido("/api/fechamentos", { ...FECHAMENTO, pacote: LIVRE }));
+  assert.equal(donaDeA.status, 404, "endereço atual: o P_ de outra empresa não existe na dona");
+  assert.deepEqual(a.buscas.at(-1), [KIDMAIS, LIVRE]);
+  assert.equal(a.envios.length, 1);
+  const extra = await a.envio.POST!(pedido("/api/fechamentos", { ...FECHAMENTO, pacote: EXTRA_DONA }));
+  assert.equal(extra.status, 201, JSON.stringify(extra.body));
+  assert.equal(a.envios[1].pacoteId, PACOTE_EXTRA_DONA);
+  assert.equal(a.envios[1].empresaEsperada, KIDMAIS, "segunda barreira no serviço: a dona");
 });
 
 test("S-C: cotação e envio revalidam o horário com os convidados; sem salão que comporte = 409 antes do preço e da gravação", async () => {
