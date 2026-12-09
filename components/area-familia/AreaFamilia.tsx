@@ -555,7 +555,7 @@ function SuasFestas({ base, festas }: { base: string; festas: FestaDoContratante
           </button>
         ))}
       </div>
-      <p className={styles.festasTitulo} role="status">{trocando ? "Abrindo a festa…" : ""}</p>
+      <p className={styles.festasAviso} role="status" aria-live="polite">{trocando ? "Abrindo a festa…" : ""}</p>
       {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
     </section>
   );

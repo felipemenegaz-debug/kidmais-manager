@@ -6,7 +6,7 @@ import {
   areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, limitarTrocaDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, nomeCookieArea, rotuloAparelho } from "@/lib/area-familia/tokens";
-import { raizDaSessao, travarTrocaDaRaiz, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
+import { raizDaSessao, repetirTrocaSeTravada, travarTrocaDaRaiz, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
 
 export const runtime = "nodejs";
@@ -21,7 +21,8 @@ const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão ter
  * Trocar de festa (156): só o contratante, para outra festa aberta do mesmo cadastro no mesmo buffet. Ordem: área ligada →
  * origem → corpo (zod estrito) → pepper → sessão → 156 aplicada (senão 503, sem gastar a cota) → limite pela raiz (fora
  * da transação) → transação que entra na fila da raiz (travarTrocaDaRaiz), relê e prende a MESMA sessão (lerSessao com
- * travar) e troca. O cookie passa a ter o token da sessão nova. Nada de token em log.
+ * travar) e troca. A troca espera pouco por trava (ver travarTrocaDaRaiz): se desistir, a transação inteira se repete com a
+ * sessão relida (até 3 vezes). O cookie passa a ter o token da sessão nova. Nada de token em log.
  */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -38,12 +39,12 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (!(await variasFestasDisponivel(db()))) return TROCA_INDISPONIVEL();
     const limite = await limitarTrocaDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
-    const r = await withTransaction(async (tx) => {
+    const r = await repetirTrocaSeTravada(() => withTransaction(async (tx) => {
       await travarTrocaDaRaiz(tx, sessao.sessaoId);
       const presa = await lerSessao(tx, empresa, token, { travar: true });
       if (!presa || presa.sessaoId !== sessao.sessaoId) return "SESSAO" as const;
       return trocarFesta(tx, presa, dados.data.festa, rotuloAparelho(request.headers.get("user-agent")));
-    });
+    }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
     if (!r.ok && r.motivo === "INDISPONIVEL") return TROCA_INDISPONIVEL();
     if (!r.ok) return responderArea({ ok: false, erro: "Não foi possível abrir esta festa.", codigo: "FESTA_INDISPONIVEL" }, 404);

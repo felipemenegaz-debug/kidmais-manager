@@ -184,11 +184,12 @@ test("156: o contratante vê as festas abertas do mesmo cadastro e troca entre e
     const outraVez = await ok(await trocar(A, deVolta.token, B.festaId.toUpperCase()));
     assert.equal((await linha(outraVez.sessaoId)).festa, B.festaId);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [B.festaId])).rows[0].n, 1);
-    // Pedido antigo que saiu com o cookie da raiz: a filha anterior cai; nunca duas filhas ativas na mesma raiz.
-    const antigo = await ok(await trocar(A, raiz.token, B.festaId));
-    assert.deepEqual(await linha(outraVez.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "TROCA_DE_FESTA"]);
+    // Pedido antigo que saiu com o cookie da raiz quando ela já tem filha ativa: recusado (sem cookie novo); a filha
+    // segue valendo, e o navegador que recebeu a resposta dela por último não fica com um token revogado.
+    assert.deepEqual(await trocar(A, raiz.token, B.festaId), RECUSADO, "cookie da raiz com filha ativa");
+    assert.deepEqual(await linha(outraVez.sessaoId).then((l) => [l.revogada, l.festa]), [false, B.festaId]);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE origem_sessao_id = $1::uuid AND revogada_em IS NULL", [raiz.sessaoId])).rows[0].n, 1);
-    assert.equal((await linha(antigo.sessaoId)).revogada, false);
+    const antigo = outraVez;
     await recusaSql(`INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, origem_sessao_id, token_hash, lembrar, expira_em, aparelho)
                      SELECT pessoa_id, festa_id, empresa_id, origem_sessao_id, $2, lembrar, expira_em, aparelho FROM area_familia_sessoes WHERE id = $1::uuid`,
       [antigo.sessaoId, randomUUID().replace(/-/g, "").padEnd(64, "0")], /kidmais156_sessoes_origem_ativa_idx/, "segunda filha ativa à mão");
@@ -256,7 +257,7 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     const A = await festa(40);
     const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
     const estranha = await festa(80, A.c);
-    const limparLimite = () => a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em - interval '2 hours' WHERE cliente_id = $1::uuid OR festa_pessoa_id IS NOT NULL", [A.clienteId]);
+    const limparLimite = () => a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em - interval '25 hours' WHERE cliente_id = $1::uuid OR festa_pessoa_id IS NOT NULL", [A.clienteId]);
     const daEstranha = await entrar(estranha);
 
     // 1. Sair na filha: cai a filha, a raiz (SAIR) e as irmãs.
@@ -280,6 +281,21 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     await acesso().sairDeTodos(executor(a), (await sessao(B, f3.token))!);
     for (const s of [r3.sessaoId, f3.sessaoId, outroAparelho.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+    // 2b. "Sair de todos" com o cookie de uma filha que uma troca acabou de substituir (TROCA_DE_FESTA): com a raiz
+    // ativa, o cadastro inteiro cai mesmo assim (raiz, filha nova e outro aparelho), pelo cadastro e não pela sessão.
+    await limparLimite();
+    const r6 = await entrar(A);
+    const f6 = await ok(await trocar(A, r6.token, B.festaId));
+    const g6 = await ok(await trocar(B, f6.token, A.festaId));
+    const outro6 = await entrar(A);
+    assert.equal((await linha(f6.sessaoId)).motivo, "TROCA_DE_FESTA");
+    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), B.codigo, f6.token), true);
+    for (const s of [r6.sessaoId, g6.sessaoId, outro6.sessaoId]) assert.deepEqual(await linha(s).then((l) => [l.revogada, l.motivo]), [true, "SAIR_DE_TODOS"], s);
+    assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+    // Não se aplica (a rota segue pelo caminho de antes): token desconhecido, sessão que saiu, outro buffet.
+    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), B.codigo, "x".repeat(43)), false);
+    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), A.codigo, r6.token), false, "raiz já revogada");
+    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), "outro-buffet", daEstranha.token), false);
 
     // 3. "Desconectar todos" do buffet na festa B derruba a sessão que entrou pela A, mesmo sem filha em B.
     await limparLimite();
@@ -295,7 +311,19 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid AND revogada_em IS NULL", [B.festaId])).rows[0].n, 0);
     const desc = await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
     assert.equal((await linha(semB.sessaoId)).revogada, true, "a sessão de A cai pelo cadastro");
-    assert.ok(desc.desconectados >= 1);
+    assert.equal(desc.desconectados, 1, "um aparelho (o de A)");
+    // 3c. Um aparelho que entrou por código em A e outro por código em B: "Desconectar todos" de B conta os dois.
+    await limparLimite();
+    const porA = await entrar(A);
+    const porB = await entrar(B);
+    const desc2 = await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
+    for (const s of [porA.sessaoId, porB.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+    assert.equal(desc2.desconectados, 2, "um por raiz, contado antes das quedas");
+    // 3d. Raiz em A com filha em B: um aparelho só.
+    await limparLimite();
+    const r7 = await entrar(A);
+    await ok(await trocar(A, r7.token, B.festaId));
+    assert.equal((await admin().desconectarTodos(executor(a), A.ctx, A.festaId)).desconectados, 1, "raiz e filha = um aparelho");
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
 
     // 4. Troca de contato do cadastro: tudo cai.
@@ -363,4 +391,69 @@ test("156: o down recusa quando há sessão de outra festa gravada", { skip: !op
     await recusaSql("SET LOCAL kidmais.rollback_156 = 'remover-varias-festas-vazias';" + semTransacao(DOWN), [], /há sessões de outra festa gravadas/, "down com dados");
     assert.ok((await a.query("SELECT to_regprocedure('public.kidmais156_sessao_cascata()') IS NOT NULL AS ok")).rows[0].ok, "a 156 segue instalada");
   });
+});
+
+test("156: duas conexões — troca pela filha × revogação da raiz: a troca desiste da trava e a revogação termina", { skip: !opt(), timeout: 90_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  // Dados GRAVADOS (a outra conexão precisa vê-los). Último teste do arquivo; o banco da suíte é descartável.
+  await a.query("BEGIN");
+  const restaurarPool = poolNaTransacao(a);
+  const restaurarAmbiente = ambienteAssinatura();
+  let A: Festa, B: Festa, C: Festa, raiz: Awaited<ReturnType<typeof entrar>>, filha: Extract<Awaited<ReturnType<typeof trocar>>, { ok: true }>;
+  try {
+    A = await festa(40);
+    B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+    raiz = await entrar(A);
+    filha = await ok(await trocar(A, raiz.token, B.festaId));
+    await a.query("COMMIT");
+  } catch (e) {
+    await a.query("ROLLBACK");
+    throw e;
+  } finally { nativos.clear(); restaurarAmbiente(); restaurarPool(); }
+
+  const b = await conectarDescartavel({ travar: false });
+  try {
+    // Conexão T (b): a troca, como na rota — fila da raiz, sessão da FILHA presa (FOR SHARE).
+    await b.query("BEGIN");
+    await b.query("SET LOCAL statement_timeout = '15s'"); // nada fica preso se o teste errar
+    await varias().travarTrocaDaRaiz(executor(b), filha.sessaoId);
+    const presa = await acesso().lerSessao(executor(b), B.codigo, filha.token, { travar: true });
+    assert.ok(presa, "a filha está ativa");
+    // Conexão R (a): o buffet/família revoga a RAIZ; a cascata da 156 espera pela filha presa em T.
+    await a.query("BEGIN");
+    await a.query("SET LOCAL statement_timeout = '15s'");
+    const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [raiz.sessaoId]);
+    await new Promise((r) => setTimeout(r, 200));
+    // T agora precisa da raiz (presa por R): ciclo. A troca desiste em 300 ms, antes do detector de deadlock (1 s).
+    await assert.rejects(varias().trocarFesta(executor(b), presa, C.festaId, "Safari no iPhone"), (e) => varias().trocaTravada(e), "a troca desiste");
+    await b.query("ROLLBACK");
+    await revogacao;
+    await a.query("COMMIT");
+    assert.deepEqual(await linha(raiz.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
+    assert.deepEqual(await linha(filha.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"]);
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
+    // A repetição da rota relê a sessão: a filha caiu, então a troca termina em "entre de novo".
+    await b.query("BEGIN");
+    await varias().travarTrocaDaRaiz(executor(b), filha.sessaoId);
+    assert.equal(await acesso().lerSessao(executor(b), B.codigo, filha.token, { travar: true }), null);
+    await b.query("ROLLBACK");
+  } finally {
+    await b.query("ROLLBACK").catch(() => undefined);
+    await a.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(b);
+  }
+});
+
+test("156: repetirTrocaSeTravada repete só 55P03/40P01, até 3 vezes", async () => {
+  let n = 0;
+  const travada = Object.assign(new Error("lock timeout"), { code: "55P03" });
+  assert.equal(await varias().repetirTrocaSeTravada(async () => { n++; if (n < 3) throw travada; return "ok"; }), "ok");
+  assert.equal(n, 3);
+  n = 0;
+  await assert.rejects(varias().repetirTrocaSeTravada(async () => { n++; throw travada; }), /lock timeout/);
+  assert.equal(n, 3);
+  n = 0;
+  await assert.rejects(varias().repetirTrocaSeTravada(async () => { n++; throw new Error("outro"); }), /outro/);
+  assert.equal(n, 1, "outro erro não repete");
 });

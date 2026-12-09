@@ -605,5 +605,6 @@
 /* Várias festas do mesmo contratante (156): mesma pílula das abas, acima delas. */
 .festas { margin: 0 0 6px; }
 .festasTitulo { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
-.festasTitulo:empty { display: none; }
+.festasAviso { margin: 0; min-height: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
+.festasAviso:not(:empty) { margin-top: 8px; }
 .festas .aba[aria-disabled="true"] { opacity: 0.6; cursor: progress; }

@@ -213,11 +213,20 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
 /** Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo. */
 export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string) {
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
-  let n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
   // 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho
   // da 156 só alcança o cadastro quando cai uma sessão do contratante aqui). O segundo responsável só sai desta festa.
-  if (await variasFestasDisponivel(tx)) {
-    n += (await tx.query<{ n: number }>(
+  // O total vem ANTES das quedas, um aparelho por raiz (o gatilho derruba as outras festas no meio do caminho).
+  const com156 = await variasFestasDisponivel(tx);
+  const antes = com156 ? (await tx.query<{ n: number }>(
+    `SELECT count(DISTINCT coalesce(s.origem_sessao_id, s.id))::int AS n
+       FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
+      WHERE s.revogada_em IS NULL AND s.expira_em > clock_timestamp()
+        AND (s.festa_id = $1::uuid OR (p.papel = 'CONTRATANTE' AND p.cliente_id = $2::uuid AND s.empresa_id = $3::uuid))`,
+    [f.festaId, f.clienteId, ctx.empresaId],
+  )).rows[0].n : null;
+  const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+  if (com156) {
+    await tx.query(
       `WITH u AS (
          UPDATE area_familia_sessoes s SET revogada_em = clock_timestamp(), motivo_revogacao = 'BUFFET_DESCONECTOU'
            FROM festa_pessoas p
@@ -228,10 +237,10 @@ export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string
          SELECT DISTINCT festa_id, empresa_id, pessoa_id, 'SESSOES_DERRUBADAS', 'BUFFET_DESCONECTOU' FROM u)
        SELECT count(*)::int AS n FROM u`,
       [f.clienteId, ctx.empresaId],
-    )).rows[0].n;
+    );
   }
   await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
-  return { desconectados: n };
+  return { desconectados: antes ?? n };
 }
 
 export type NovoSegundo = { nome: string; whatsapp: string; email?: string | null; documento?: string | null };

@@ -17,15 +17,19 @@ Decisões de Felipe em 08/12/2026 (D-VF-1..5, plano no vault "Plano area da fami
 - **Sem código novo ao trocar.** A sessão que nasceu do código (a "raiz") continua sendo a prova da entrada. A troca cria uma sessão "filha" na outra festa, ligada à raiz:
   - a filha tem o mesmo "lembrar" da raiz e prazo até o da raiz, nunca maior;
   - a troca não renova o prazo;
-  - toda filha ativa da raiz cai com o motivo `TROCA_DE_FESTA` (inclusive a de um pedido antigo feito com o cookie da raiz); o índice único da 156 garante no máximo uma filha ativa por raiz;
+  - a filha anterior cai com o motivo `TROCA_DE_FESTA`; o índice único da 156 garante no máximo uma filha ativa por raiz;
+  - um pedido feito com o cookie da **raiz** quando ela já tem filha ativa é recusado, sem cookie novo. Dois pedidos que saíram juntos com o cookie da raiz: o primeiro vale. Se o segundo trocasse, a resposta do primeiro poderia chegar por último e deixar no navegador um token já revogado;
   - trocas da mesma raiz passam uma de cada vez (trava consultiva na transação), sem deadlock entre pedidos simultâneos;
+  - depois da fila, a troca espera no máximo 300 ms por qualquer trava. As revogações andam nos dois sentidos (raiz para filhas e filha para raiz), então nenhuma ordem fixa de travas evita o ciclo com uma troca. Com a espera curta, quem desiste é sempre a troca, antes de o detector de deadlock do PostgreSQL rodar (1 s): a desconexão pedida pela família ou pelo buffet termina, e a rota repete a troca do zero, até 3 vezes, relendo a sessão;
   - voltar à festa de origem também cria uma filha, porque o cookie guarda um token só.
 - **Contratante da outra festa.** Se a festa de destino ainda não tem a linha do contratante, ela é criada na troca, com autoria da pessoa da raiz. O banco só aceita se o autor for o contratante ativo de outra festa do mesmo cliente no mesmo buffet.
 - **Sair e desconectar valem para tudo:**
   - revogar a raiz derruba as filhas (`ORIGEM_ENCERRADA`);
   - encurtar a raiz encurta as filhas;
   - uma filha que sai (sair, sair de todos, desconexão pelo buffet, troca de contato) derruba a raiz;
-  - "Sair de todos os aparelhos" e o "Desconectar todos" do buffet, em qualquer festa, derrubam as sessões do contratante em todas as festas do mesmo cliente no mesmo buffet. O "Desconectar todos" alcança o cadastro mesmo quando o contratante não tem sessão na festa escolhida; o segundo responsável sai só daquela festa.
+  - "Sair de todos os aparelhos" e o "Desconectar todos" do buffet, em qualquer festa, derrubam as sessões do contratante em todas as festas do mesmo cliente no mesmo buffet. Os dois revogam direto pelo cadastro, sem depender de uma sessão local cair primeiro:
+    - o "Desconectar todos" alcança o cadastro mesmo quando o contratante não tem sessão na festa escolhida; o segundo responsável sai só daquela festa. O total informado conta um aparelho por raiz, apurado antes das quedas;
+    - o "Sair de todos" do contratante entra na fila da raiz e vale até com o cookie de uma filha que uma troca acabou de substituir (`TROCA_DE_FESTA`), desde que a raiz siga ativa. O do segundo responsável continua só na festa dele.
 - **Recusa igual.** Festa de outro cliente, de outro buffet, cancelada, fechada, invalidada, a própria festa ou o segundo responsável: toda recusa responde igual (404 `FESTA_INDISPONIVEL`), sem dizer se a festa existe.
 - **Limite.** 30 trocas por hora, contadas pela raiz (`area:troca:sessao`); ao passar do limite, a rota responde 429. As ações e as leituras pesadas (PDF, Pix) também contam pela raiz, para que ir e voltar entre festas não dê cota nova. Sem a 156, a rota responde 503 antes de gastar a cota.
 - **Painel na volta à origem.** Quem volta para a festa de origem tem a raiz e a filha na mesma festa; o painel mostra um aparelho só (a filha).
@@ -42,7 +46,9 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   - `variasFestasDisponivel`: confere se a coluna da 156 existe;
   - `listarFestasDoContratante`: monta a lista;
   - `trocarFesta`: trava a sessão, acha a raiz, confere de novo cliente, buffet e área aberta, e cria a filha;
-  - `raizDaSessao`: acha a raiz, para o limite.
+  - `raizDaSessao`: acha a raiz, para o limite;
+  - `travarTrocaDaRaiz` e `repetirTrocaSeTravada`: fila da raiz, espera curta por trava e repetição da troca;
+  - `sairDeTodosDoCadastro`: "Sair de todos" do contratante pelo cadastro (usado em `api/sair`).
   - Sem a 156, a lista é vazia e a troca responde 503 `TROCA_INDISPONIVEL`.
 - **Rota:** `app/b/[empresa]/minha-festa/api/trocar/route.ts`. Ordem dos passos:
   1. área ligada;
@@ -52,8 +58,8 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   5. sessão;
   6. 156 aplicada (sem ela, 503 `TROCA_INDISPONIVEL`, sem gastar a cota);
   7. limite pela raiz;
-  8. transação: fila da raiz (trava consultiva), relê e prende a mesma sessão;
-  9. troca (derruba toda filha ativa da raiz, cria a nova) e cookie novo.
+  8. transação (repetida até 3 vezes se desistir de uma trava): fila da raiz (trava consultiva) e espera curta por trava, relê e prende a mesma sessão;
+  9. troca (recusa o cookie da raiz com filha ativa, derruba a filha anterior, cria a nova) e cookie novo.
 - **Página e tela:** `app/b/[empresa]/minha-festa/page.tsx` lê a lista na mesma transação da sessão. `components/area-familia/AreaFamilia.tsx` mostra "Suas festas neste buffet".
 - **Painel:** `resumoAreaFamilia` em `lib/area-familia/admin.ts` (campo `porOutraFesta`) e `components/festas/AreaFamiliaPainel.tsx`.
 
@@ -91,12 +97,14 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
 
 - **PostgreSQL descartável:**
   - `lib/area-familia/migration-156.postgres.test.ts`: ciclo da migration;
-  - `lib/area-familia/varias-festas.postgres.test.ts`, 5 testes:
-    - lista e troca, com o painel;
+  - `lib/area-familia/varias-festas.postgres.test.ts`, 7 testes:
+    - lista e troca, com o painel (inclui o cookie da raiz recusado com filha ativa);
     - recusas iguais;
-    - cascatas;
+    - cascatas (inclui "Sair de todos" com o cookie de uma filha substituída e o total do "Desconectar todos");
     - travas do banco;
     - o down recusa;
+    - duas conexões: troca pela filha contra revogação da raiz (a troca desiste, a revogação termina);
+    - repetição da troca só em 55P03/40P01;
   - `scripts/registro-migrations-banco.postgres.test.cjs`: caso da 156 no registro;
   - exportação com o modelo "156".
 - **Regressão:** `lib/area-familia/area-familia.postgres.test.ts` (modelos 123 e 125) e `lib/area-familia/acoes.postgres.test.ts`.

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { lerSessao, sair, sairDeTodos } from "@/lib/area-familia/acesso";
 import { areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, naoEncontrada, origemPublicaValida, responderArea } from "@/lib/area-familia/http";
 import { CODIGO_EMPRESA_AREA, cookieApagado, nomeCookieArea } from "@/lib/area-familia/tokens";
+import { sairDeTodosDoCadastro } from "@/lib/area-familia/varias-festas";
 import { withTransaction } from "@/lib/db/postgres";
 
 export const runtime = "nodejs";
@@ -11,7 +12,11 @@ export const dynamic = "force-dynamic";
 
 const corpo = z.object({ todos: z.boolean().default(false) }).strict();
 
-/** Sair deste aparelho, ou de todos os aparelhos desta pessoa. Sempre apaga o cookie. */
+/**
+ * Sair deste aparelho, ou de todos os aparelhos desta pessoa. Sempre apaga o cookie. Com a 156, o "sair de todos" do
+ * contratante derruba o cadastro inteiro no buffet direto (sairDeTodosDoCadastro), mesmo que uma troca de festa tenha
+ * acabado de substituir a sessão do cookie.
+ */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
@@ -21,6 +26,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   try {
     const token = request.cookies.get(nomeCookieArea(empresa))?.value;
     await withTransaction(async (tx) => {
+      if (dados.data.todos && (await sairDeTodosDoCadastro(tx, empresa, token))) return;
       const sessao = await lerSessao(tx, empresa, token);
       if (!sessao) return;
       if (dados.data.todos) await sairDeTodos(tx, sessao);
