@@ -59,13 +59,18 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
     const id = focarOrigem.current;
     if (!id || carregando) return;
     focarOrigem.current = null;
+    // Só devolve o foco perdido: quem já levou o teclado a outro campo durante a releitura continua onde está.
+    const ativo = document.activeElement;
+    if (ativo && ativo !== document.body) return;
     (document.querySelector<HTMLElement>(`[data-origem-de="${uid}:${id}"]`) ?? document.getElementById(`${uid}fila`))?.focus();
   },[carregando,dados,uid]);
   if (falha?.status === 403 || falha?.status === 402)
     return noCopiloto ? <p role="status">Acesso não liberado ao follow-up comercial.</p> : null;
   return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
     <div className={styles.cabecalhoCartao}><h2 id={`${uid}fila`} tabIndex={-1}>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
-    {aviso && <p role="status">{aviso}</p>}
+    {/* Região sempre montada e vazia durante a releitura: cada gravação troca o texto, e o leitor de tela anuncia de novo
+        mesmo quando o aviso se repete (duas origens salvas em seguida). */}
+    <p role="status" style={aviso && !carregando ? undefined : {margin:0}}>{carregando ? '' : aviso}</p>
     <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
     {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3 tabIndex={noCopiloto?undefined:-1}>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}

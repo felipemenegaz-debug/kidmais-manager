@@ -433,7 +433,9 @@ test('Follow-up: UUID em maiúsculas (assistente ou painel) acha o mesmo cartão
   try {
     await c.query('BEGIN');
     const e=await empresa(c,'Buffet sintético maiúsculas');
-    const u=(await c.query("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,'Equipe teste',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@teste.invalid',SENHA_FALSA])).rows[0].id as string;
+    // UUIDs com letra por construção (um UUID só com dígitos é igual em maiúsculas e não exercitaria nada): o do responsável é
+    // informado no INSERT; o do contato é sorteado pelo servidor, então registra-se outro até sair um com letra.
+    const u=(await c.query("INSERT INTO usuarios_administrativos(id,email,nome,senha_hash,papel,ativo) VALUES($3,$1,'Equipe teste',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@teste.invalid',SENHA_FALSA,'a'+randomUUID().slice(1)])).rows[0].id as string;
     const {sessao,membership}=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
     type Rota={GET:(r:unknown)=>Promise<Resposta>;POST:(r:unknown)=>Promise<Resposta>};
     const carregar=(nome:string)=>carregarComBanco('app/api/admin/'+nome+'/route.ts',c,()=>sessao) as Rota;
@@ -442,8 +444,9 @@ test('Follow-up: UUID em maiúsculas (assistente ou painel) acha o mesmo cartão
       const r=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste',body)), j=await r.json();
       assert.equal(r.status,200,JSON.stringify(j));return j.data;
     };
-    const contato=await post(op,{acao:'registrar',nome:'Contato em maiúsculas',telefone:'11999990041',canal:'TELEFONE',chave:randomUUID()});
-    const id=contato!.id as string;
+    let id='';
+    for (let n=0; !/[a-f]/.test(id); n++)
+      id=(await post(op,{acao:'registrar',nome:'Contato em maiúsculas',telefone:'119999901'+String(n).padStart(2,'0'),canal:'TELEFONE',chave:randomUUID()}))!.id as string;
     assert.notEqual(id.toUpperCase(),id,'o id tem letras');
     assert.notEqual(u.toUpperCase(),u,'o responsável tem letras');
     const hoje=(await (await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup'))).json()).data!.hoje as string;

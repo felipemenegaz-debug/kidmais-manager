@@ -171,10 +171,13 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
   (globalThis as {window?: unknown}).window = new EventTarget();
   const focados: string[] = [];
   let existeBotao = true;
-  (globalThis as {document?: unknown}).document = {
+  const corpo = {};
+  const doc: {body: object; activeElement: object | null; querySelector: (s: string) => unknown; getElementById: (id: string) => unknown} = {
+    body: corpo, activeElement: corpo,
     querySelector: (seletor: string) => existeBotao ? {focus: () => { focados.push(seletor); }} : null,
     getElementById: (id: string) => ({focus: () => { focados.push('#' + id); }}),
   };
+  (globalThis as {document?: unknown}).document = doc;
   try {
     const item = {id: '00000000-0000-4000-8000-000000000001', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno para hoje',
       versao: 'v1', rascunho: null, responsavelId: 'u', campanha: null, responsavel: 'Equipe', conversa: null};
@@ -214,10 +217,10 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     // Origem salva: a fila anuncia e espera a releitura para devolver o foco.
     (cartao().props.aoSalvarOrigem as () => void)();
     leitura.carregando = true;
-    assert.ok(status().includes('Origem salva.'), 'anúncio em role="status"');
+    assert.deepEqual(status(), [''], 'região sempre montada, vazia durante a releitura');
     assert.deepEqual(focados, [], 'durante a releitura o foco espera');
     leitura.carregando = false;
-    render();
+    assert.deepEqual(status(), ['Origem salva.'], 'anúncio em role="status" quando a releitura termina');
     assert.deepEqual(focados, ['[data-origem-de="' + marca + '"]'], 'foco no botão "Origem e campanha" do mesmo cartão');
     render();
     assert.equal(focados.length, 1, 'uma vez só');
@@ -227,6 +230,22 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     existeBotao = false; leitura.carregando = false; render();
     assert.equal(focados.length, 2);
     assert.equal(focados[1], '#' + String(titulo.props.id));
+    // Segunda origem salva em seguida, mesmo texto: a região esvazia e volta a ter o aviso, então o leitor reanuncia.
+    existeBotao = true;
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['']);
+    // A pessoa já levou o teclado a outro campo durante a releitura: o foco não é puxado de volta.
+    doc.activeElement = {};
+    leitura.carregando = false;
+    assert.deepEqual(status(), ['Origem salva.']);
+    assert.equal(focados.length, 2, 'foco em uso não é tomado');
+    // Sem elemento ativo (foco perdido de vez), o foco volta ao botão do cartão.
+    doc.activeElement = null;
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true; render();
+    leitura.carregando = false; render();
+    assert.equal(focados.length, 3);
   } finally {
     (globalThis as {window?: unknown}).window = anteriorJanela;
     (globalThis as {document?: unknown}).document = anteriorDoc;
