@@ -29,3 +29,12 @@ test('contexto público: salão fixado só pelo nome; sem salão, nulo', async (
   assert.equal(json.includes('configuracaoAgendaId'), false);
   for (const s of [SNAP_V1, SNAP_V2, SNAP_V3_SEM_SALAO]) assert.equal((await contexto(s)).evento.salao, null);
 });
+
+test('F4b (D-F4-5): o prazo do horário vai à página só como texto, e só aguardando assinatura', async () => {
+  const horario = { vencida: false, texto: 'Seu horário está reservado até 11/12 às 12:00 (horário de Brasília). Assine até lá.' };
+  const montar = (status: string) => publico.montarContextoContratoPublico({ id: 'k1', status, assinadoEm: null }, versao(SNAP_V3_COM_SALAO) as never, [], async () => null as never,
+    undefined, null, horario);
+  assert.deepEqual((await montar('AGUARDANDO_ASSINATURA')).horario, horario);
+  for (const status of ['ASSINADO', 'CANCELADO']) assert.equal((await montar(status)).horario, null);
+  assert.equal((await contexto(SNAP_V3_COM_SALAO)).horario, null, 'sem reserva aberta, sem aviso');
+});

@@ -5,6 +5,7 @@ import { jsonNoStore, apiErrorResponse } from '@/lib/http/api-response';
 import { listarContratacoes } from '@/lib/fechamentos/contratacoes';
 import { podeCancelarFechamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { reservasDaLista } from '@/lib/contratos/reservas/leitura-tela';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,7 +18,10 @@ export async function GET(request: NextRequest) {
         // podeCancelarFechamento: condição por empresa da revisão, calculada uma vez por resposta (o DTO dos itens não muda).
         const { itens, podeCancelarFechamento } = await withTenantTransaction(sessao, request.nextUrl.searchParams.get('empresaId'),
             async (tx, tenant) => {
-                const itens = await listarContratacoes(tx, tenant.empresaComprovada, clienteId);
+                const lidos = await listarContratacoes(tx, tenant.empresaComprovada, clienteId);
+                // F4b (21.5): prazo da reserva aberta do horário, quando há contrato com reserva (só leitura).
+                const reservas = await reservasDaLista(tx, tenant.empresaComprovada, lidos.flatMap((i) => i.contratoId ? [i.contratoId] : []));
+                const itens = lidos.map((i) => { const r = i.contratoId ? reservas.get(i.contratoId) : undefined; return r ? { ...i, reserva: r } : i; });
                 const candidato = itens.some((i) => i.status === 'AGUARDANDO_CONTRATO' && i.contratoId === null && i.clienteId);
                 return { itens, podeCancelarFechamento: candidato && await podeCancelarFechamentoNaEmpresa(tx, tenant) };
             });

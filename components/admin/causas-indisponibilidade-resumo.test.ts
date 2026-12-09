@@ -34,3 +34,12 @@ test('resumo: linhas idênticas aparecem uma vez; causas diferentes seguem na or
   assert.equal(resumoDasCausas([festa({ aniversariante: null }), festa({ origem: 'PRE_RESERVA', aniversariante: null, contratante: null, inicio: '19:00', fim: '22:00', regra: 'INTERVALO_MINIMO' })]),
     'Festa de Maria 14:00–18:00 (no mesmo horário); Pré-reserva 19:00–22:00 (dentro do intervalo mínimo entre festas)');
 });
+
+test('F4b: a reserva do contrato aparece como "Reservado (contrato)" com o prazo, nunca "Ocupado" nem "Festa"', () => {
+  const reserva = festa({ origem: 'RESERVA_CONTRATO', garantidaAte: '2026-12-11T15:00:00.000Z' });
+  assert.equal(resumoDasCausas([reserva]), 'Reservado (contrato) de Ana 14:00–18:00, até 11/12/2026 12:00 (no mesmo horário)');
+  assert.equal(resumoDasCausas([festa({ origem: 'RESERVA_CONTRATO', garantidaAte: 'invalido' })]), 'Reservado (contrato) de Ana 14:00–18:00 (no mesmo horário)');
+  assert.equal(resumoDasCausas([festa({ origem: 'RESERVA_CONTRATO' })]), 'Reservado (contrato) de Ana 14:00–18:00 (no mesmo horário)');
+  // O prazo é só da reserva do contrato: a pré-reserva não ganha "até" no resumo.
+  assert.equal(resumoDasCausas([festa({ origem: 'PRE_RESERVA', garantidaAte: 'x' })]), 'Pré-reserva de Ana 14:00–18:00 (no mesmo horário)');
+});

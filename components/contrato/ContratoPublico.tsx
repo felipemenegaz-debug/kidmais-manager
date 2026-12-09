@@ -58,6 +58,8 @@ type ContextoContrato = {
   /** Só existe depois da prova de identidade. */
   marca?: MarcaContrato;
   aceitePermitido: boolean;
+  /** F4b: prazo do horário reservado (texto pronto, horário de Brasília). Ausente ou null: sem aviso. */
+  horario?: { vencida: boolean; texto: string } | null;
 };
 
 type ApiError = {
@@ -559,6 +561,10 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
               <div><span>Versão</span><strong>V{contexto.versao.numero}</strong></div>
               <div><span>Status</span><strong>{contexto.assinatura?.tipo === "PAPEL" ? "Assinado em papel" : contexto.assinaturaPapelCliente ? `Assinado em papel em ${dataCivilBr(contexto.assinaturaPapelCliente.data)}` : contexto.contrato.status === "ASSINADO" ? "Assinado" : "Aguardando assinatura"}</strong></div>
             </section>
+
+            {contexto.horario && (
+              <p className={contexto.horario.vencida ? styles.devWarning : styles.prazoHorario} role="status" data-testid="prazo-horario">{contexto.horario.texto}</p>
+            )}
 
             {contexto.versao.contratoOficial.disponivel && !contexto.versao.contratoOficial.homologadoParaProducao && (
               <div className={styles.devWarning}>

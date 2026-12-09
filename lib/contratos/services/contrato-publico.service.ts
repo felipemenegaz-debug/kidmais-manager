@@ -56,6 +56,8 @@ import type {
 } from "./models";
 import { empresaDoContrato, travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { conferirDestinoDoAceite, lerFontesDoAceite, resolverReservaNoAceite } from "../reservas/aceite";
+import { prazosParaCliente } from '../reservas/leitura-tela';
+import { horarioParaCliente } from '../reservas/situacao';
 
 function acessoNegado(): never {
   throw new ContratoServiceError(
@@ -315,7 +317,9 @@ export async function obterContextoContratoPublico(input: {
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
   const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
   return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
-    await assinaturaPapelClientePublica(versao));
+    await assinaturaPapelClientePublica(versao),
+    // F4b (21.5): prazo da reserva da versão liberada (e o do sinal no mesmo destino), só leitura.
+    contrato.status === 'AGUARDANDO_ASSINATURA' ? horarioParaCliente(await prazosParaCliente(db(), contrato.id, versao.id)) : null);
 }
 
 /**
@@ -341,6 +345,8 @@ export async function montarContextoContratoPublico(
   lerDocumento: typeof documentoParaLeitura = documentoParaLeitura,
   marca: MarcaContrato = MARCA_CONTRATO_NEUTRA,
   assinaturaPapelCliente: { data: string } | null = null,
+  /** F4b (D-F4-5): só o texto do prazo do horário; nada de ids. Null sem reserva aberta da versão. */
+  horario: { vencida: boolean; texto: string } | null = null,
 ) {
   const resumo = gerarResumoContratacaoPdfDaVersao(versao, marca);
   // Contrato histórico assinado em papel: sem documento eletrônico, sem aceite e sem comprovante (nada fictício).
@@ -403,6 +409,7 @@ export async function montarContextoContratoPublico(
         ? { tipo: 'PAPEL_CLIENTE' as const, texto: textoClienteAssinouEmPapel(assinaturaPapelCliente.data) }
         : { tipo: 'ELETRONICA' as const, texto: null },
     assinaturaPapelCliente: assinaturaPapelCliente ? { data: assinaturaPapelCliente.data } : null,
+    horario: papel || contrato.status !== 'AGUARDANDO_ASSINATURA' ? null : horario,
     marca,
     aceitePermitido:
       !papel &&
