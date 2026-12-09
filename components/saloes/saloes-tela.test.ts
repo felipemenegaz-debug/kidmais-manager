@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarComponente, cssFalso, elementos, tique } from '../admin/teste-componente.ts';
 import * as rotas from '../../lib/fechamentos/rota-publica.ts';
+import * as navegacao from '../../lib/pagina-embutida/navegacao.ts';
 import * as saloesTela from './saloes-tela.ts';
 import { diferencas, faixaCombinado, linhaNumeros, mesPorExtenso, organizar, selecaoInicial, seguirSemEtapa, seloAlternativa, textoAvisoSalao, motivoDaRecusa, textoSituacao, type ListaPublica } from './saloes-tela.ts';
 import { candidatoDaEntrada, destinoDaRecusaDoSalao, motivoForaDoSalao, situacaoDoPreferido } from '../fechamento/salao-preferido.ts';
@@ -59,7 +60,7 @@ test('S-D: situação do preferido pela leitura pública (fetch simulado) e paco
 test('S-D: assistente — preferência na URL, pacote fora do salão não conclui, envio com salaoPreferido, textos do contrato', () => {
     const fonte = readFileSync('components/fechamento/FechamentoWizard.tsx', 'utf8');
     assert.match(fonte, /const salaoParam = params\.get\("salao"\);/);
-    assert.match(fonte, /params\.set\("aviso", "salao"\);\s*router\.replace\(`\$\{paginaPublica\("\/saloes", empresa, base, embutida\)\}/, 'salão que não serve: volta à escolha');
+    assert.match(fonte, /params\.set\("aviso", "salao"\);\s*navegar\.replace\(`\$\{paginaPublica\("\/saloes", empresa, base, embutida\)\}/, 'salão que não serve: volta à escolha');
     const bloco = fonte.slice(fonte.indexOf('if (etapa === 0 && salaoPreferido && form.pacote) {'), fonte.indexOf('if (etapa === 0 && pacote?.sobConsulta) {'));
     assert.match(bloco, /if \(fora\) \{ setErro\(`\$\{fora\} Escolha um pacote deste salão ou troque o salão\.`\); return false; \}/, 'pacote fora do salão não conclui');
     assert.match(fonte, /\.\.\.\(salaoPreferido \? \{ salaoPreferido: salaoPreferido\.id \} : \{\}\),/);
@@ -103,6 +104,7 @@ test('Umami: monta a abertura de salões só quando a lista é exibida', async (
                 '@/components/fechamento/MarcaPublica': { useMarcaPublica: () => ({ kidmais: true }), usePaginaEmbutida: () => false, MarcaPublicaCabecalho: () => null },
                 '@/components/disponibilidade/convidados-tela': {},
                 '@/lib/fechamentos/rota-publica': rotas,
+                '@/lib/pagina-embutida/navegacao': navegacao,
                 './saloes-tela': saloesTela,
                 './ConhecaSaloes.module.css': cssFalso,
             });

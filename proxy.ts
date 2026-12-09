@@ -30,8 +30,9 @@ function comIndexacao<T extends NextResponse>(resposta: T): T {
 
 /**
  * Página embutida (/e/<código>/...): next.config.ts tira o X-Frame-Options desses caminhos e quem diz que sites podem
- * mostrá-la num iframe é esta CSP, posta em toda resposta de /e (redirecionamento, 404 e página; a limpeza de
- * /admin/contratos nunca é /e). A lista vem do banco
+ * mostrá-la num iframe é esta CSP, posta em toda resposta de /e (a limpeza de /admin/contratos nunca é /e). A lista do
+ * buffet só vale nas três telas (codigoDoCaminhoEmbutido); qualquer outro caminho sob /e, inclusive a 404 global com links
+ * do painel, sai com 'none'. A lista vem do banco
  * só aqui (import dinâmico: os demais caminhos seguem sem banco), com cache curto e falha fechada ('none').
  */
 async function politicaDaPaginaEmbutida(pathname: string) {

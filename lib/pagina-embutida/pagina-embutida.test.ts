@@ -8,6 +8,7 @@ import { conexaoDescartavelDoPoolPg } from "../db/transacao-com-prazo.ts";
 import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
 import { paginaEmbutida, paginaPublica } from "../fechamentos/rota-publica.ts";
 import { MAXIMO_ORIGENS, ORIGEM_PERMITIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura } from "./moldura.ts";
+import { navegacaoPublica } from "./navegacao.ts";
 import { CACHE_ERRO_MS, CACHE_MS, PRAZO_MS, limparCacheDasOrigens, lerOrigensDoBanco, origensDaPaginaEmbutida } from "./origens.ts";
 
 const { Pool } = pg;
@@ -25,11 +26,17 @@ test("navegação embutida: as três telas ficam em /e/<código>; o resto do flu
   assert.equal(paginaPublica("/orcamento", "buffet-a"), "/b/buffet-a/orcamento");
 });
 
-test("código do caminho: só /e/<código> no formato de empresas.codigo", () => {
+test("código do caminho: só as três telas de /e/<código> no formato de empresas.codigo", () => {
   assert.equal(codigoDoCaminhoEmbutido("/e/buffet-a/disponibilidade"), "buffet-a");
-  assert.equal(codigoDoCaminhoEmbutido("/e/buffet-a"), "buffet-a");
+  assert.equal(codigoDoCaminhoEmbutido("/e/buffet-a/saloes"), "buffet-a");
+  assert.equal(codigoDoCaminhoEmbutido("/e/buffet-a/orcamento"), "buffet-a");
   assert.equal(codigoDoCaminhoEmbutido("/e/buffet%2Da/saloes"), "buffet-a");
-  for (const c of ["/e", "/e/", "/b/buffet-a/disponibilidade", "/e/Buffet/x", "/e/ab/x", "/e/%E0%A4%A/x", "/e/buffet-a%2Fx/y", "/ex/buffet-a", "/e//buffet-a"])
+  // Fora das três telas (inexistente, raiz do código, subcaminho, barra final, tela codificada): ninguém embute, e a 404
+  // global com links do painel nunca fica num iframe de outro site.
+  for (const c of ["/e/buffet-a", "/e/buffet-a/", "/e/buffet-a/x", "/e/buffet-a/admin", "/e/buffet-a/saloes/", "/e/buffet-a/saloes/x",
+    "/e/buffet-a/Saloes", "/e/buffet-a/sal%6Fes", "/e/buffet-a/saloes%2Fx", "/e/buffet-a/meu-pedido", "/e/buffet-a/minha-festa"])
+    assert.equal(codigoDoCaminhoEmbutido(c), null, c);
+  for (const c of ["/e", "/e/", "/b/buffet-a/disponibilidade", "/e/Buffet/saloes", "/e/ab/saloes", "/e/%E0%A4%A/saloes", "/e/buffet-a%2Fx/saloes", "/ex/buffet-a/saloes", "/e//buffet-a/saloes"])
     assert.equal(codigoDoCaminhoEmbutido(c), null, c);
   assert.equal(caminhoEmbutido("/e"), true);
   assert.equal(caminhoEmbutido("/e/x"), true);
@@ -52,7 +59,11 @@ test("política: só origens válidas, sem repetição, no máximo 3; vazia = ni
   for (const ruim of ["*", "'self'", "https:", "http://a.com.br", "https://a.com.br/", "https://A.com.br", "https://a.com.br; script-src *",
     "https://a.com.br https://b.com.br", "https://localhost", "https://a", "https://-a.com.br", "https://a.com.br:0", "javascript:alert(1)", "data:", null, 42])
     assert.equal(politicaDaMoldura([ruim]), POLITICA_FECHADA, String(ruim));
-  assert.equal(politicaDaMoldura(["http://localhost:3000"]), "frame-ancestors http://localhost:3000");
+  assert.equal(politicaDaMoldura(["http://localhost:3000"], true), "frame-ancestors http://localhost:3000");
+  // Build de produção: localhost http nunca sai (liberaria também https://localhost:3000); as https continuam.
+  assert.equal(politicaDaMoldura(["http://localhost:3000"], false), POLITICA_FECHADA);
+  assert.equal(politicaDaMoldura(["http://localhost:3000", "https://a.com.br"], false), "frame-ancestors https://a.com.br");
+  assert.equal(politicaDaMoldura(["http://localhost:3000"]), process.env.NODE_ENV === "production" ? POLITICA_FECHADA : "frame-ancestors http://localhost:3000");
   assert.equal(politicaDaMoldura(["https://a.com.br:65535"]), "frame-ancestors https://a.com.br:65535");
   assert.equal(politicaDaMoldura(["https://a.com.br:65536"]), POLITICA_FECHADA, "porta acima de 65535");
   assert.equal(politicaDaMoldura(["https://buffet.123", "https://10.0.0.1"]), POLITICA_FECHADA, "último rótulo numérico (IP) não vale");
@@ -246,4 +257,33 @@ test("páginas /e: só as três telas, cada uma pela guarda que exige a polític
   assert.equal((config.match(/X-Frame-Options/g) ?? []).length, 1, "XFO só na regra que exclui /e");
   assert.match(config, /source: "\/:path\(e\/\.\*\|e\)",\s*headers: \[\{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" \}\]/,
     "padrão fechado em /e, trocado pelo proxy na página canônica");
+});
+
+test("404 da página embutida: recusa da guarda cai numa página sem nenhum link do painel nem do App Router", () => {
+  const pagina = readFileSync("app/e/[empresa]/not-found.tsx", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(pagina, /<a\b|<Link\b|next\/link|href|\/admin|useRouter/);
+  // A 404 global tem links do painel: por isso ela só aparece em /e com a política 'none' (caminho fora das três telas).
+  assert.match(readFileSync("app/not-found.tsx", "utf8"), /href="\/admin\//);
+  assert.equal(codigoDoCaminhoEmbutido("/e/buffet-a/nao-existe"), null);
+});
+
+test("troca de tela na página embutida carrega o documento de novo; fora dela segue o router", () => {
+  const chamadas: string[] = [];
+  const router = { push: (d: string) => { chamadas.push(`router.push ${d}`); }, replace: (d: string) => { chamadas.push(`router.replace ${d}`); } };
+  const antes = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { location: { assign: (d: string) => chamadas.push(`assign ${d}`), replace: (d: string) => chamadas.push(`replace ${d}`) } };
+  try {
+    navegacaoPublica(true, router).push("/e/buffet-a/saloes");
+    navegacaoPublica(true, router).replace("/e/buffet-a/disponibilidade");
+    navegacaoPublica(false, router).push("/b/buffet-a/saloes");
+    navegacaoPublica(false, router).replace("/b/buffet-a/disponibilidade");
+  } finally {
+    (globalThis as { window?: unknown }).window = antes;
+  }
+  assert.deepEqual(chamadas, ["assign /e/buffet-a/saloes", "replace /e/buffet-a/disponibilidade", "router.push /b/buffet-a/saloes", "router.replace /b/buffet-a/disponibilidade"]);
+  for (const f of ["components/disponibilidade/DisponibilidadePublica.tsx", "components/fechamento/FechamentoWizard.tsx", "components/saloes/ConhecaSaloes.tsx"]) {
+    const fonte = readFileSync(f, "utf8");
+    assert.doesNotMatch(fonte, /router\.(push|replace)\(/, `${f}: toda troca de tela passa por navegacaoPublica`);
+    assert.match(fonte, /navegacaoPublica\(embutida, router\)/, f);
+  }
 });

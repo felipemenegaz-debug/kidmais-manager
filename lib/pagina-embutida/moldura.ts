@@ -30,9 +30,16 @@ export function caminhoEmbutido(pathname: string) {
   return /^\/e(?:\/|$)/i.test(caminho) || /^\/e(?:\/|$)/i.test(pathname);
 }
 
-/** Código do buffet em /e/<código>/...; null se o caminho não for de página embutida ou o código estiver fora do formato. */
+/** As únicas telas que um buffet pode embutir (D-IF-1). */
+export const TELAS_EMBUTIDAS = ["disponibilidade", "saloes", "orcamento"] as const;
+
+/**
+ * Código do buffet em /e/<código>/<tela>, só para as três telas e com o caminho exato. Qualquer outro caminho sob /e
+ * (tela inexistente, raiz do código, subcaminho) devolve null e fica com 'none': a 404 global, que tem links do painel,
+ * nunca pode ficar num iframe de outro site.
+ */
 export function codigoDoCaminhoEmbutido(pathname: string): string | null {
-  const m = /^\/e\/([^/]+)(?:\/|$)/.exec(pathname);
+  const m = /^\/e\/([^/]+)\/(disponibilidade|saloes|orcamento)$/.exec(pathname);
   if (!m) return null;
   let codigo: string;
   try { codigo = decodeURIComponent(m[1]); } catch { return null; }
@@ -42,9 +49,13 @@ export function codigoDoCaminhoEmbutido(pathname: string): string | null {
 /**
  * Política da moldura para a lista guardada pelo buffet. Cada origem é conferida de novo (o banco já confere; isto só
  * impede que um valor estranho vire diretiva). Lista vazia ou sem nenhuma origem válida: ninguém pode embutir.
+ *
+ * http://localhost é só para testes: na CSP, uma origem http também libera o https do mesmo host e porta. No build de
+ * produção (staging e production rodam com NODE_ENV=production) só saem origens https.
  */
-export function politicaDaMoldura(origens: readonly unknown[]): string {
-  const validas = [...new Set(origens.filter((o): o is string => typeof o === "string" && o.length <= 270 && ORIGEM_PERMITIDA.test(o)))]
+export function politicaDaMoldura(origens: readonly unknown[], permitirLocalhost = process.env.NODE_ENV !== "production"): string {
+  const validas = [...new Set(origens.filter((o): o is string => typeof o === "string" && o.length <= 270 && ORIGEM_PERMITIDA.test(o)
+    && (permitirLocalhost || o.startsWith("https://"))))]
     .slice(0, MAXIMO_ORIGENS);
   return validas.length ? `frame-ancestors ${validas.join(" ")}` : POLITICA_FECHADA;
 }

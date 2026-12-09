@@ -22,6 +22,7 @@ import { apiPublica, paginaPublica } from '@/lib/fechamentos/rota-publica';
 import { centavosComerciais, validarPretensaoPix } from "@/lib/comercial/condicao-pagamento";
 import CalendarioDisponibilidade from "./CalendarioDisponibilidade";
 import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "./MarcaPublica";
+import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import { rotuloDescontoPix, textoCondicoesPagamento } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import styles from "./FechamentoWizard.module.css";
@@ -305,6 +306,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   const [regrasAtualizadas, setRegrasAtualizadas] = useState<RegrasPagamento | null>(null);
   const pagamento = regrasAtualizadas ?? (empresa ? marca.pagamento : (regrasDoServidor ?? marca.pagamento));
   const router = useRouter();
+  const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const [etapa, setEtapa] = useState(0);
   const [form, setForm] = useState<FechamentoForm>(FORM_INICIAL);
   const [erro, setErro] = useState("");
@@ -518,12 +520,12 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
 
       // O fluxo público oficial sempre começa em Disponibilidade.
       if (!interna && (!origemDisponibilidade || !convidadosParam)) {
-        router.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
+        navegar.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
         return;
       }
 
       if (origemDisponibilidade && !parametrosDisponibilidadeValidos) {
-        router.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
+        navegar.replace(paginaPublica("/disponibilidade", empresa, base, embutida) + (convidadosParam ? `?convidados=${convidadosParam}` : ""));
         return;
       }
 
@@ -591,7 +593,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             if (situacao.tipo !== "livre") {
               // R-D1: salão que deixou de servir → aviso e volta à escolha (nunca segue com outro em silêncio).
               params.set("aviso", "salao");
-              router.replace(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
+              navegar.replace(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
               return;
             }
             setSalaoPreferido(situacao.salao);
@@ -624,7 +626,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
     return () => {
       cancelado = true;
     };
-  }, [router, empresa, base, embutida, empresaIdMeta]);
+  }, [navegar, empresa, base, embutida, empresaIdMeta]);
 
   // Início e fim do candidato escolhido (a agenda é a fonte; nada é recalculado na tela).
   const intervaloSelecionado = useMemo(
@@ -1574,7 +1576,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         // E2b: salão recusado no envio (genérico ou com motivo) → volta à escolha de salões, sem pré-selecionar nada.
         const volta = destinoDaRecusaDoSalao(base ?? empresa, new URLSearchParams(window.location.search), enviado, falha, embutida && base == null);
         if (volta) {
-          router.replace(volta);
+          navegar.replace(volta);
           return;
         }
         // Regra de pagamento mudou depois que a tela carregou: mostra os valores novos e pede nova confirmação.

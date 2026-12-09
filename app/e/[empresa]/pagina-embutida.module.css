@@ -19,3 +19,26 @@
   color: #2f2a45;
   text-decoration: underline;
 }
+
+/* 404 da página embutida: texto simples, sem links, nas mesmas cores fixas do rodapé. */
+.naoEncontrada {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 48px 16px;
+  text-align: center;
+  background: #ffffff;
+  color: #2f2a45;
+  color-scheme: light;
+}
+
+.naoEncontrada h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.naoEncontrada p {
+  margin: 0;
+  color: #5b5670;
+  font-size: 14px;
+}

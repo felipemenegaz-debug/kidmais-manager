@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "@/components/fechamento/MarcaPublica";
+import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import FundoFesta from "@/components/site/FundoFesta";
@@ -96,6 +97,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const marca = useMarcaPublica();
   const embutida = usePaginaEmbutida();
   const router = useRouter();
+  const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
   const [ano, setAno] = useState(agora.getFullYear());
@@ -255,12 +257,12 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
         .then((r) => r.ok).catch(() => false);
       if (temSaloes) {
         registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "saloes" });
-        router.push(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
+        navegar.push(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
         return;
       }
     }
     registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "orcamento" });
-    router.push(`${paginaPublica("/orcamento", empresa, base, embutida)}?${params.toString()}`);
+    navegar.push(`${paginaPublica("/orcamento", empresa, base, embutida)}?${params.toString()}`);
   }
 
   return (
