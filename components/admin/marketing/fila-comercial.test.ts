@@ -240,6 +240,22 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     leitura.carregando = false;
     assert.deepEqual(status(), ['Origem salva.']);
     assert.equal(focados.length, 2, 'foco em uso não é tomado');
+    // O pedido de foco foi consumido: outra releitura, sem gravação e já com o foco no corpo, não puxa o foco.
+    doc.activeElement = corpo;
+    leitura.carregando = true; render();
+    assert.deepEqual(status(), ['Origem salva.'], 'releitura sem gravação não esvazia nem reanuncia o aviso antigo');
+    leitura.carregando = false; render();
+    assert.deepEqual(status(), ['Origem salva.']);
+    assert.equal(focados.length, 2, 'pedido de foco consumido');
+    // Aviso de gravação do cartão (revisar, adiar, concluir): mesmo caminho, vazio só na releitura que segue a gravação.
+    (cartao().props.confirmar as (t: string) => void)('Revisão salva.');
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['']);
+    leitura.carregando = false;
+    assert.deepEqual(status(), ['Revisão salva.']);
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['Revisão salva.'], 'Atualizar depois de salvar não repete o aviso');
+    leitura.carregando = false; render();
     // Sem elemento ativo (foco perdido de vez), o foco volta ao botão do cartão.
     doc.activeElement = null;
     (cartao().props.aoSalvarOrigem as () => void)();

@@ -54,7 +54,14 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
   // campanha muda (a versão é a chave): sem isso o foco do teclado cairia no início da página. Sem o cartão, vai ao título.
   const uid = useId();
   const focarOrigem = useRef<string | null>(null);
-  const aoSalvarOrigem = (id:string) => { focarOrigem.current = id; setAviso('Origem salva.'); };
+  // O aviso só esvazia (para ser anunciado de novo) na releitura que segue uma gravação: 'espera' ao gravar, 'lendo' quando
+  // essa releitura começa, 'nao' quando termina. Releitura sem gravação (Atualizar, outro painel) deixa o aviso parado, e
+  // o leitor de tela não repete um aviso antigo. Ajuste de estado no próprio render, sem efeito.
+  const [anuncio,setAnuncio] = useState<'nao'|'espera'|'lendo'>('nao');
+  const fase = anuncio==='espera' && carregando ? 'lendo' : anuncio==='lendo' && !carregando ? 'nao' : anuncio;
+  if (fase!==anuncio) setAnuncio(fase);
+  const avisar = (texto:string) => { setAviso(texto); setAnuncio('espera'); };
+  const aoSalvarOrigem = (id:string) => { focarOrigem.current = id; avisar('Origem salva.'); };
   useEffect(()=>{
     const id = focarOrigem.current;
     if (!id || carregando) return;
@@ -68,13 +75,13 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
     return noCopiloto ? <p role="status">Acesso não liberado ao follow-up comercial.</p> : null;
   return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
     <div className={styles.cabecalhoCartao}><h2 id={`${uid}fila`} tabIndex={-1}>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
-    {/* Região sempre montada e vazia durante a releitura: cada gravação troca o texto, e o leitor de tela anuncia de novo
-        mesmo quando o aviso se repete (duas origens salvas em seguida). */}
-    <p role="status" style={aviso && !carregando ? undefined : {margin:0}}>{carregando ? '' : aviso}</p>
+    {/* Região sempre montada e vazia durante a releitura que segue uma gravação: cada gravação troca o texto, e o leitor de
+        tela anuncia de novo mesmo quando o aviso se repete (duas origens salvas em seguida). */}
+    <p role="status" style={aviso && fase!=='lendo' ? undefined : {margin:0}}>{fase==='lendo' ? '' : aviso}</p>
     <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
     {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3 tabIndex={noCopiloto?undefined:-1}>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
-      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}
+      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={avisar}
         marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)}/>)}</section>)}</section>;
 }
 /** Cartão da fila (exportado para o teste do estado ocupado). */
