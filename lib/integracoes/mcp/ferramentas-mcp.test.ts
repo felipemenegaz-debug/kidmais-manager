@@ -636,7 +636,7 @@ test("U2r 7a datas livres: PRINCIPAL no escopo e na observação com texto fixo,
   const r = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, [], comAlcance("PRINCIPAL")));
   assert.equal(r.escopo, "PRINCIPAL");
   assert.ok(saidaDatasLivres.safeParse(r).success, "saída validada pelo schema v1");
-  assert.match(r.observacao, /^Fonte: disponibilidade calculada pelo iA\.Fest \(reservas confirmadas e bloqueios\), da unidade principal, de /);
+  assert.match(r.observacao, /^Fonte: disponibilidade calculada pelo iA\.Fest \(festas, horários reservados e bloqueios\), da unidade principal, de /);
   assert.doesNotMatch(r.observacao, /empresa inteira|todas as unidades|única unidade/);
   // Nenhum nome: a observação do regime é exatamente a de EMPRESA com o alcance trocado (nada interpolado além dele).
   const empresa = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE }, principalA, deps(mundo(), ENV_OK, [], comAlcance("EMPRESA")));
@@ -690,9 +690,9 @@ test("U2r 7a datas livres: agenda não configurada no regime ⇒ mesmo código e
 test("U2r 7a datas livres: EMPRESA e UNIDADE_UNICA com as frases de 575a0b26", async () => {
   const hoje = new Date("2026-10-27T16:15:00Z");
   const empresa = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: HOJE, fim: HOJE, convidados: 80 }, principalA, deps(mundo(), ENV_OK, [], comAlcance("EMPRESA", hoje)));
-  assert.equal(empresa.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), empresa inteira, de ${HOJE} a ${HOJE} (fuso America/Sao_Paulo). Hoje (${HOJE}) só contam inícios depois das 13:15; sem nenhum, o motivo é HORARIO_PASSADO.${CAPACIDADE_LEGADA(80)} É uma consulta: não reserva nem segura a data.`);
+  assert.equal(empresa.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (festas, horários reservados e bloqueios), empresa inteira, de ${HOJE} a ${HOJE} (fuso America/Sao_Paulo). Hoje (${HOJE}) só contam inícios depois das 13:15; sem nenhum, o motivo é HORARIO_PASSADO.${CAPACIDADE_LEGADA(80)} É uma consulta: não reserva nem segura a data.`);
   const unica = await executarFerramentaMcp("kidmais_consultar_datas_livres", { inicio: "2026-10-29", fim: "2026-10-29" }, principalA, deps(mundo(), ENV_OK, [], comAlcance("UNIDADE_UNICA")));
-  assert.equal(unica.observacao, "Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), da única unidade da empresa com agenda ativa, de 2026-10-29 a 2026-10-29 (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.");
+  assert.equal(unica.observacao, "Fonte: disponibilidade calculada pelo iA.Fest (festas, horários reservados e bloqueios), da única unidade da empresa com agenda ativa, de 2026-10-29 a 2026-10-29 (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.");
 });
 
 test("r1 P2-4 agenda truncada: observação separa dias vazios dos não consultados", async () => {

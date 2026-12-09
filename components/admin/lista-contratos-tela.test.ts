@@ -31,12 +31,13 @@ const cancelarCom = (adminFetch: unknown) => moduloReal('components/admin/Cancel
 });
 const cancelar = cancelarCom(async () => { throw new Error('rota não usada neste teste'); });
 
-function montar(responder: (url: string, init?: RequestInit) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista) {
+function montar(responder: (url: string, init?: RequestInit) => Promise<Response>, filtroInicial?: contratoUrl.AbaLista, linhaReal = false) {
   const urls: string[] = [], abertos: string[] = [];
   const adminFetch = async (u: string, init?: RequestInit) => { urls.push(u); return responder(u, init); };
   const cancelar = cancelarCom(adminFetch);
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
     'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    './LinhaReserva': linhaReal ? moduloReal('components/admin/LinhaReserva.tsx', { './contratos-ux.module.css': cssFalso }) : { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch },
   });
   const render = () => tela.render('default', { onAbrir: (s: string) => abertos.push(s), filtroInicial });
@@ -274,7 +275,7 @@ test('lista: busca vai ao servidor, 400 vira orientação, filtro trocado descar
 test('O-1: a lista abre com o filtro da URL e a busca da memória e avisa cada troca para gravá-las', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar, './LinhaReserva': { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   const render = () => tela.render('default', { onAbrir() {}, filtroInicial: 'todas', buscaInicial: 'lucas', onFiltro: (a: string, b: string) => trocas.push([a, b]) });
@@ -302,7 +303,7 @@ test('O-2: contrato cancelado aparece como "Cancelado", mesmo sem versão de ref
 test('O-1 (revisão): a URL que muda com a lista montada (ex.: menu "Contratos") reaplica filtro e busca, sem laço nem leitura dupla', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar, './LinhaReserva': { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   let props = { filtroInicial: 'todas', buscaInicial: 'Helena' };
@@ -330,7 +331,7 @@ test('O-1 (revisão): a URL que muda com a lista montada (ex.: menu "Contratos")
 test('O-1: a primeira busca na lista padrão não se perde enquanto a URL muda, não relê e o menu limpa', async () => {
   const urls: string[] = [], trocas: Array<[string, string]> = [];
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar, './LinhaReserva': { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch: async (u: string) => { urls.push(u); return ok({ itens: [item(1)], proximoCursor: null, contagens, importados: [] }); } },
   });
   let props = { filtroInicial: 'proximas', buscaInicial: '' };
@@ -403,7 +404,7 @@ test('F5 (P3 do Astra): trocar a cliente apaga as contagens da cliente anterior,
     return ok({ itens: [item(1)], proximoCursor: null, contagens: { proximas: 7, aguardando: 7, alteracao: 7, todas: 7, canceladas: 7 }, importados: [], cliente: { id: u.includes(C1) ? C1 : C2, nome: 'Cliente 1' } });
   };
   const tela = carregarComponente('components/admin/ListaContratos.tsx', {
-    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar,
+    'next/link': { default: Link }, './contratos-ux.module.css': cssFalso, './contrato-tela': contratoTela, './contrato-url': contratoUrl, './CancelarFechamento': cancelar, './LinhaReserva': { LinhaReserva: () => null },
     '@/lib/http/admin-fetch': { adminFetch },
   });
   let clienteId = C1;
@@ -431,4 +432,19 @@ test('Etapa 5: Para gerar de base NEGOCIADA mostra "Revisar proposta" ao lado de
     ['Gerar contrato', '/admin/fechamentos/1/revisao'], ['Revisar proposta', proposta],
     ['Gerar contrato', '/admin/fechamentos/2/revisao'],
   ]);
+});
+
+test('F4b (r1, Fable P2): a linha mostra o prazo da reserva com o selo de véspera; vencida em alerta; sem reserva, nada', async () => {
+  const m = montar(async () => ok({ itens: [
+    item(1, { reserva: { texto: 'Horário reservado até 11/12 12:00', selo: 'Vence amanhã', vencida: false } }),
+    item(2, { reserva: { texto: 'Reserva vencida em 08/12 10:00', selo: null, vencida: true } }),
+    item(3),
+  ], proximoCursor: null, contagens, importados: [] }), undefined, true);
+  const r = await m.ciclo();
+  const linhas = elementos(r).filter(e => typeof e.type === 'function' && (e.type as { name: string }).name === 'LinhaReserva')
+    .map(e => (e.type as (p: unknown) => { props: Record<string, unknown> })(e.props));
+  assert.equal(linhas.length, 2, 'só os contratos com reserva');
+  assert.deepEqual(linhas.map(l => texto(l)), ['Horário reservado até 11/12 12:00 Vence amanhã', 'Reserva vencida em 08/12 10:00']);
+  assert.deepEqual(linhas.map(l => l.props['data-vencida']), [undefined, true]);
+  assert.deepEqual(linhas.map(l => l.props.className), ['discreto', 'alertaTexto']);
 });

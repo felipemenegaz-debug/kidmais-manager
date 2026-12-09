@@ -69,6 +69,8 @@ function montar(props: object = {}) {
     // Entrega B: aviso "Não serve para cliente pessoa jurídica" (função pura, módulo real).
     '@/lib/contratos/modelo-empresa/compatibilidade-pj': compatibilidadePjMod,
     '@/lib/contratos/modelo-empresa/edicao': edicaoMod, '@/lib/contratos/modelo-empresa/valores-fixos': fixosMod,
+    // Contagem dos trechos "[escreva aqui …]" no topo (08/12/2026): módulo real.
+    '@/lib/contratos/modelo-empresa/esqueleto': esqueletoMod,
     './modelo-contrato/controleSalvamento': controleMod, './modelo-contrato/protegerSaida': protegerMod, './modelo-contrato/partes': Partes,
     './workspace.module.css': cssFalso, './importacao-tabela.module.css': cssFalso, './modelo-contrato.module.css': cssFalso,
     './AdminPrimaryButton': { AdminPrimaryButton: Botao }, './importacao-tabela': { mensagemAviso: (a: string) => a },
@@ -891,6 +893,11 @@ test('Documentos: sem contrato, "Criar do zero" e "Importar de um PDF"; criar ab
   assert.equal(achar(t.arvore, Botao, 'Publicar modelo').props.disabled, true, 'o esqueleto nunca é publicado como está');
   const itens = t.parte('PainelObrigatorios')!.props.itens as Array<{ clausulas: number[] }>;
   assert.equal(itens.filter((i) => i.clausulas.length).length, 7, 'os 7 obrigatórios já estão no esqueleto');
+  // Topo (08/12/2026): as 5 marcas contam uma a uma e não viram "1 outro problema"; a cidade em branco vai junto.
+  const contador = t.parte('ContadorPublicar')!.props as { aEscrever: number; outrosProblemas: number; pendencias: string[] };
+  assert.equal(contador.aEscrever, 5);
+  assert.equal(contador.outrosProblemas, 0);
+  assert.deepEqual(contador.pendencias, ['cidade_assinatura']);
   assert.ok(t.botao('Voltar a Documentos'));
 });
 

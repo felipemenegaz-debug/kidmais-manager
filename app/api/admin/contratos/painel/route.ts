@@ -5,6 +5,7 @@ import { detalheAdministrativo } from '@/lib/contratos/services/administrativo.s
 import { contratoNoTenant, executarComPosseNoTenant, listarContratosDoTenant } from '@/lib/contratos/services/contrato-tenant';
 import { contratoIntegradoDaImportacao, detalheContratoImportado, listarContratosImportados, origemHistoricaDoContrato } from '@/lib/contratos/importados';
 import { leiturasDaTela } from '@/lib/contratos/services/leituras-tela';
+import { horarioDoContrato } from '@/lib/contratos/reservas/leitura-tela';
 import { lerBaseDocumentoContrato } from '@/lib/contratos/documento/base-documento';
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { apiErrorResponse } from '@/lib/http/api-response';
@@ -32,7 +33,9 @@ export async function GET(request: NextRequest) {
                 // Tela simplificada (fase 1): só leituras (salão e estado da festa), presas à empresa comprovada.
                 // baseDocumento: o que decide a fonte do PDF (três booleanos, sem conteúdo nem versão do modelo); a tela
                 // aplica fonteDoDocumentoContrato ao pacote do alvo de ação para avisar antes do "Gerar PDF".
-                tela: { ...await leiturasDaTela(tx, id, tenant.empresaComprovada), baseDocumento: (await lerBaseDocumentoContrato(tx, tenant.empresaComprovada)).base },
+                // F4b: frase do horário (reserva, sinal, vencida) e as ações que a tela pode oferecer; só leitura, sem trava.
+                tela: { ...await leiturasDaTela(tx, id, tenant.empresaComprovada), horario: await horarioDoContrato(tx, id, tenant.empresaComprovada),
+                    baseDocumento: (await lerBaseDocumentoContrato(tx, tenant.empresaComprovada)).base },
                 // 124: assinatura do cliente em papel — data para o painel; detalhes e o direito de registrar só para a Gestão.
                 assinaturaPapel: await assinaturasPapelDoPainel(tx, id, tenant.empresaComprovada, tenant.papelAtual),
             }));

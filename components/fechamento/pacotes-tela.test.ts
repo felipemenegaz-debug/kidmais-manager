@@ -223,3 +223,21 @@ test('consulta de CEP: ligada por padrão; desligada só com CONSULTA_CEP_EXTERN
     assert.ok(desligado > 0 && desligado < chamada, 'a recusa vem antes da chamada externa');
     assert.match(rota, /SERVICO_CEP_INDISPONIVEL/);
 });
+
+test('cartão do pacote: o texto do desconto diz se vem do dia, da promoção ou dos dois (com o teto de 50%)', async () => {
+    const { origemDescontoCartao } = await import('./pacotes-tela.ts');
+    assert.equal(origemDescontoCartao({ percentual: 40 }), 'desconto do dia de 40%');
+    assert.equal(origemDescontoCartao({ percentual: 15, percentualDia: 0, promocao: { nome: 'Natal Kids', percentual: 15 } }), 'Natal Kids: 15% de desconto');
+    assert.equal(origemDescontoCartao({ percentual: 25, percentualDia: 10, promocao: { nome: 'Natal Kids', percentual: 15 } }),
+        'desconto de 25% (10% do dia + Natal Kids 15%)');
+    assert.equal(origemDescontoCartao({ percentual: 50, percentualDia: 40, promocao: { nome: 'Natal Kids', percentual: 15 } }),
+        'desconto de 50% (40% do dia + Natal Kids 15%, até o limite de 50%)');
+    assert.equal(origemDescontoCartao({ percentual: 12.5 }), 'desconto do dia de 12,5%');
+    // dia já no teto ou acima dele (regra antiga): a promoção não entra e não há limite a citar
+    assert.equal(origemDescontoCartao({ percentual: 60, percentualDia: 60, promocao: { nome: 'Natal Kids', percentual: 15 } }), 'desconto do dia de 60%');
+    assert.equal(origemDescontoCartao({ percentual: 50, percentualDia: 50, promocao: { nome: 'Natal Kids', percentual: 15 } }), 'desconto do dia de 50%');
+    const css = readFileSync('components/fechamento/FechamentoWizard.module.css', 'utf8');
+    assert.match(css, /.packageCard small {[^}]*overflow-wrap: anywhere/);
+    const tela = readFileSync('components/fechamento/EscolhaPacote.tsx', 'utf8');
+    assert.match(tela, /Tabela \$\{numeroParaMoeda\(item\.precoData\.base\)\} · \$\{origemDescontoCartao\(item\.precoData\)\}\./);
+});

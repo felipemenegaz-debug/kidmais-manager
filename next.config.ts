@@ -2,7 +2,6 @@ import type { NextConfig } from "next";
 
 const headersSeguranca = [
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
@@ -39,6 +38,19 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: headersSeguranca,
+      },
+      // Toda página só abre em iframe da própria origem, menos a página embutida do buffet (/e/<código>/...), em que
+      // quem decide é a CSP frame-ancestors posta pelo proxy com a lista do buffet (sem lista: 'none').
+      {
+        source: "/:path((?!e/|e$).*)",
+        headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }],
+      },
+      // Padrão fechado para /e: toda resposta que chega à etapa de cabeçalhos sai com frame-ancestors 'none', e na página
+      // canônica o proxy troca pela lista do buffet (sai um cabeçalho só). O 308 da barra final é emitido pelo Next antes
+      // desta etapa, em qualquer rota, e sai sem cabeçalhos; é vazio, e o navegador aplica a CSP da página de destino.
+      {
+        source: "/:path(e/.*|e)",
+        headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
       },
       ...["/admin/:path*", "/desenvolvedor/:path*", "/acesso/:path*", "/clientes/:path*", "/contrato/:path*", "/convite/:path*", "/convites/:path*", "/api/:path*"].map(
         (source) => ({

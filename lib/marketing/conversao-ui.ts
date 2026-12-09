@@ -87,7 +87,7 @@ export function somaDasLinhasPassaDoTotal(bloco: Pick<BlocoLeitura, "linhas" | "
     return bloco.linhas.reduce((soma, l) => soma + (l.indicadores[indicador]?.quantidade ?? 0), 0) > total.quantidade;
   });
 }
-export const NOTA_SOMA_DAS_LINHAS = "O Total conta cada pessoa uma vez. Quem tem negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.";
+export const NOTA_SOMA_DAS_LINHAS = "O Total conta cada pessoa uma vez. Quem tem contatos ou negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.";
 
 /** Quantidade e, quando o indicador tem valor, o valor (ou o texto de valor indisponível). */
 export function celulaTexto(ind: Indicador | undefined) {

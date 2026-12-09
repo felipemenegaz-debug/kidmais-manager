@@ -21,6 +21,8 @@ function reservaMudou(): never {
     throw new ContratoServiceError('RESERVA_MUDOU', MENSAGENS_RESERVA.reservaMudou, 409);
 }
 
+const CHAVE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** O que a operação conhece da versão: snapshot (D), proposta (P) e as chaves. */
 export type VersaoDaReserva = { id: string; contratoId: string; fechamentoId: string; snapshot: ContratoSnapshot; proposta: RevisaoInicial | null };
 
@@ -167,13 +169,14 @@ export async function renovarReservaNoTx(tx: DbExecutor, v: VersaoDaReserva, ped
 /**
  * "Reservar horário" (21.10.9, 21.10.10, §4.3): contrato liberado antes da reserva automática e sem reserva aberta.
  * `ultimaReservaId` é a última linha do histórico vista na tela (nulo só se nunca houve linha). `chave` é a chave de
- * idempotência do pedido: sob as travas do chamador e ANTES de comparar a tela, a mesma chave devolve a linha já gravada
+ * idempotência do pedido (UUID): sob as travas do chamador e ANTES de comparar a tela, a mesma chave devolve a linha já gravada
  * (repetição depois de resposta perdida); a mesma chave com outra versão é 409. Chave e resultado na mesma transação.
  */
 export async function reservarHorarioNoTx(tx: DbExecutor, v: VersaoDaReserva, pedido: { ultimaReservaId: string | null; chave: string },
     autorId: string): Promise<{ reservaId: string; reutilizado: boolean }> {
-    const chave = pedido.chave?.trim() ?? '';
-    if (!chave || chave.length > 120) throw new ContratoServiceError('CHAVE_IDEMPOTENCIA_INVALIDA', 'Pedido sem chave de idempotência válida.', 422);
+    // F4b (P3 do Astra): formato fechado, um UUID gerado pela tela a cada clique; minúsculo para a comparação no banco.
+    const chave = pedido.chave?.trim().toLowerCase() ?? '';
+    if (!CHAVE_UUID.test(chave)) throw new ContratoServiceError('CHAVE_IDEMPOTENCIA_INVALIDA', 'Pedido sem chave de idempotência válida.', 422);
     const instalada = await reservasInstaladas(tx);
     if (instalada) {
         const ja = (await tx.query<{ id: string; versao: string }>(

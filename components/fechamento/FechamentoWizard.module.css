@@ -89,7 +89,7 @@
 .packageCard > strong { margin: 18px 0 5px; font-size: 18px; }
 .packageCard > b { color: var(--purple); font-size: 15px; }
 .packageCard p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 9px 0; }
-.packageCard small { color: #7c849b; line-height: 1.45; }
+.packageCard small { color: #7c849b; line-height: 1.45; overflow-wrap: anywhere; }
 .packageBadge { position: absolute; top: 15px; right: 15px; border-radius: 999px; background: #fff0df; color: #9a4a00; padding: 6px 9px; font-size: 10px; font-weight: 900; }
 .radioVisual, .checkBox { width: 25px; height: 25px; border-radius: 999px; border: 2px solid #d4d8e4; display: grid; place-items: center; font-size: 12px; font-weight: 900; }
 .packageSelected .radioVisual, .paymentSelected .radioVisual, .additionalSelected .checkBox { color: #fff; border-color: var(--blue); background: var(--blue); }

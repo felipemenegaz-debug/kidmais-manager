@@ -2,7 +2,11 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
-import type { Contratacao } from '@/lib/fechamentos/contratacoes';
+import type { Contratacao as ContratacaoBase } from '@/lib/fechamentos/contratacoes';
+import type { ResumoReserva } from '@/lib/contratos/reservas/situacao';
+import { LinhaReserva } from '@/components/admin/LinhaReserva';
+
+type Contratacao = ContratacaoBase & { reserva?: ResumoReserva };
 import { formatarFormaPagamento, formatarMoeda } from '@/lib/contratos/documento/formatters';
 import OrigemPainel from '@/components/admin/marketing/OrigemPainel';
 import { MENSAGEM_CANCELADO, podeCancelarFechamento, useCancelarFechamento } from '@/components/admin/CancelarFechamento';
@@ -78,6 +82,7 @@ export function ContratacoesLista({ itens, mostrarOrigem = false, aoCancelar, ca
             <p>{new Date(item.data + 'T12:00:00Z').toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })} • {item.inicio.slice(0, 5)}–{item.fim.slice(0, 5)}</p>
             <p>{item.pacote} • {item.convidados} convidados</p>
             <p><strong data-tom={item.tomSituacao} className={item.tomSituacao === 'alerta' ? styles.situacaoAlerta : undefined}>{item.situacao}</strong></p>
+            {item.reserva && <p><LinhaReserva r={item.reserva} /></p>}
             {item.valorContratual !== null && <p>Valor contratual: {formatarMoeda(Number(item.valorContratual))}</p>}
             {item.formaPagamento && <p>{formatarFormaPagamento(item.formaPagamento)}</p>}
             <p>Criado em {new Date(item.criadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>

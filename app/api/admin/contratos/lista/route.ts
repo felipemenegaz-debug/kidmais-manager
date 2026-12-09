@@ -9,6 +9,7 @@ import { podeCancelarFechamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fe
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { reservasDaLista } from '@/lib/contratos/reservas/leitura-tela';
 
 const semCache = { 'Cache-Control': 'no-store' } as const;
 
@@ -56,7 +57,10 @@ export async function GET(request: NextRequest) {
         }));
       const candidato = paraGerar.some((i) => i.status === 'AGUARDANDO_CONTRATO' && i.contratoId === null && i.clienteId);
       const podeCancelarFechamento = candidato && await podeCancelarFechamentoNaEmpresa(tx, tenant);
-      return { ...pagina, importados, paraGerar, podeCancelarFechamento, ...(clienteId ? { cliente: { id: clienteId, nome: cliente?.nome ?? null } } : {}) };
+      // F4b (21.5): prazo da reserva aberta de cada contrato da página (só leitura; ausente quando não há reserva).
+      const reservas = await reservasDaLista(tx, tenant.empresaComprovada, pagina.itens.map((i) => i.id));
+      const itens = pagina.itens.map((i) => { const r = reservas.get(i.id); return r ? { ...i, reserva: r } : i; });
+      return { ...pagina, itens, importados, paraGerar, podeCancelarFechamento, ...(clienteId ? { cliente: { id: clienteId, nome: cliente?.nome ?? null } } : {}) };
     });
     return NextResponse.json({ ok: true, data }, { headers: semCache });
   } catch (e) {

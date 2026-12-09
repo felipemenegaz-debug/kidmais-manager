@@ -21,7 +21,25 @@ export function codigoServidorDoPacoteDaMarca(kidmais: boolean, id: string): str
  * O que /api/fechamentos/pacotes devolve por pacote vigente da empresa do endereço.
  * `disponibilidade`: dias e períodos publicados pela empresa. No endereço Kidmais vêm com a consulta por data.
  */
-type PrecoData = { base: number; liquido: number; percentual: number; faturados: number };
+type PrecoData = { base: number; liquido: number; percentual: number; faturados: number; percentualDia?: number; promocao?: { nome: string; percentual: number } };
+
+const pct = (n: number) => `${(Math.round(n * 100) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
+
+/**
+ * De onde vem o desconto do cartão, depois de "Tabela R$ X · ":
+ *   só o dia      → "desconto do dia de 40%"
+ *   só promoção   → "Natal Kids: 15% de desconto"
+ *   dia + promoção → "desconto de 50% (40% do dia + Natal Kids 15%, até o limite de 50%)"
+ *   dia já no teto ou acima (regra antiga > 50%) → a promoção não soma nada: "desconto do dia de 60%"
+ */
+export function origemDescontoCartao(p: Pick<PrecoData, "percentual" | "percentualDia" | "promocao">): string {
+  if (!p.promocao) return `desconto do dia de ${pct(p.percentual)}`;
+  const dia = p.percentualDia ?? 0;
+  if (!(dia > 0)) return `${p.promocao.nome}: ${pct(p.percentual)} de desconto`;
+  if (p.percentual <= dia) return `desconto do dia de ${pct(p.percentual)}`;
+  const limitado = p.percentual < Math.round((dia + p.promocao.percentual) * 100) / 100;
+  return `desconto de ${pct(p.percentual)} (${pct(dia)} do dia + ${p.promocao.nome} ${pct(p.promocao.percentual)}${limitado ? `, até o limite de ${pct(p.percentual)}` : ""})`;
+}
 export type FatoPacote = { precoData?: PrecoData | null; precoNoMinimo?: number | null; nome: string; descricao: string | null; duracaoMinutos: number | null; convidadosMinimos: number | null; convidadosMaximos: number | null; precoMinimo: string | null; disponibilidade?: RegraPacoteEmpresa[]; comporta?: boolean; noSalao?: boolean };
 export type FatosPacote = Record<string, FatoPacote>;
 

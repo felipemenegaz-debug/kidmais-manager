@@ -223,6 +223,8 @@ test('com a integração ligada, código de teste e gravação sem mudanças pre
     assert.equal(c.linha.erro_credencial, 'HTTP_400:META_190');
     assert.equal(c.linha.varrido_em, c.inicio.toISOString());
   }
+  // 09/12/2026: mesmo ID e token guardado não reconferem com a Meta.
+  assert.equal(c.pedidos.length, 0);
 
   const troca = await c.post({ pixelId: NOVO_PIXEL });
   assert.equal(troca.status, 200);
@@ -249,12 +251,12 @@ test('com a integração ligada, código de teste e gravação sem mudanças pre
   assert.equal((await c.post({ token: NOVO_TOKEN })).status, 200);
   assert.equal(c.linha.ativacao, 3);
   assert.equal(c.linha.erro_credencial, null);
-  assert.equal(c.pedidos[2].headers.get('authorization'), `Bearer ${TOKEN}`);
-  assert.equal(c.pedidos[3].headers.get('authorization'), `Bearer ${NOVO_TOKEN}`);
+  assert.equal(c.pedidos[0].headers.get('authorization'), `Bearer ${TOKEN}`);
+  assert.equal(c.pedidos[1].headers.get('authorization'), `Bearer ${NOVO_TOKEN}`);
   assert.doesNotMatch(JSON.stringify([json, c.auditorias]), /token-sintetico/);
 
   assert.equal((await c.post({ ligado: false })).status, 200);
-  assert.equal(c.pedidos.length, 4);
+  assert.equal(c.pedidos.length, 2);
   assert.equal(c.linha.ligado_em, null);
   assert.equal(c.linha.ativacao, 3);
 });
@@ -278,6 +280,25 @@ test('recusas definitivas da Graph deixam a configuração e a auditoria intacta
     assert.equal(c.linha.versao, 1);
     assert.equal(c.linha.pixel_id, PIXEL);
   }
+});
+
+test('ligada, com o mesmo ID e o token guardado, apagar o código de teste salva mesmo se a Meta negar a leitura do conjunto (09/12)', async () => {
+  const c = cenarioConfiguracao(async () => Response.json({ error: { code: 100, message: TOKEN } }, { status: 400 }));
+  c.linha.codigo_teste = 'TEST16260';
+  const resposta = await c.post({ codigoTeste: null });
+  assert.equal(resposta.status, 200);
+  assert.equal(c.pedidos.length, 0);
+  assert.deepEqual(c.chamadas, ['senha', 'gravar']);
+  assert.equal(c.linha.codigo_teste, null);
+  assert.equal(c.linha.ativacao, 1);
+  assert.equal(c.linha.pixel_id, PIXEL);
+
+  // Desligar e ligar de novo volta a conferir, e a recusa definitiva continua bloqueando.
+  assert.equal((await c.post({ ligado: false })).status, 200);
+  const religar = await c.post({ ligado: true });
+  assert.equal(religar.status, 422);
+  assert.equal((await religar.json()).codigo, 'META_PIXEL_INVALIDO');
+  assert.equal(c.pedidos.length, 1);
 });
 
 test('rede, tempo, 5xx e limite permitem salvar fora da transação de validação, com aviso', async () => {
@@ -328,7 +349,8 @@ test('versão alterada durante uma conferência recusada devolve META_VERSAO, n�
 test('token apagado por outra aba entre as leituras devolve META_VERSAO, não META_INCOMPLETA', async () => {
   const c = cenarioConfiguracao();
   c.simularApagarTokenConcorrente();
-  const resposta = await c.post({ codigoTeste: 'TEST02' });
+  // ID novo com o token guardado: é o caminho que ainda lê o token para conferir (09/12).
+  const resposta = await c.post({ pixelId: NOVO_PIXEL });
   assert.equal(resposta.status, 409);
   assert.equal((await resposta.json()).codigo, 'META_VERSAO');
   assert.deepEqual(c.chamadas, ['senha']);

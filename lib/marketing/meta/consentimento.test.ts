@@ -92,7 +92,7 @@ test('aceite opcional do formulário dispara Lead somente depois da resposta', (
   assert.match(wizard, /e\.target\.checked \? ativacaoMeta : undefined/);
   assert.match(wizard, /ativacaoMeta !== undefined && consentimentoMeta === ativacaoMeta\s+\? \{ consentimentoMeta, fbc: fbcDoNavegador\(empresaIdMeta\) \} : \{\}/);
   const entrada = wizard.slice(wizard.indexOf('const params = new URLSearchParams(window.location.search);'));
-  assert.match(entrada, /setOrigemInterna\(interna\);\s*if \(!interna && empresaIdMeta\) capturarCliqueNoNavegador\(empresaIdMeta, params\);[^]*?router\.replace/);
+  assert.match(entrada, /setOrigemInterna\(interna\);\s*if \(!interna && empresaIdMeta\) capturarCliqueNoNavegador\(empresaIdMeta, params\);[^]*?navegar\.replace/);
   assert.match(wizard, /Aceito que os dados deste pedido sejam enviados à Meta \(Facebook e Instagram\) para medir os anúncios/);
   // 04/12/2026: a caixa fica dentro do cartão da última etapa (Pagamento), desmarcada e opcional, com o Aviso de privacidade.
   const ultimaEtapa = wizard.slice(wizard.indexOf('{etapa === 8 && ('), wizard.indexOf('<ResumoErros id="fechamento-publico-erros"'));
