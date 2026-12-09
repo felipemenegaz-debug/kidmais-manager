@@ -28,11 +28,11 @@ test('ContadorPublicar: "x de 7" e o motivo em texto e ícone', () => {
   assert.match(html('ContadorPublicar', { incluidos: 5, total: 7, outrosProblemas: 0, contratadaErro: false, semPerfil: false }), /! 5 de 7.*! Faltam 2 para publicar\./);
   assert.match(html('ContadorPublicar', { incluidos: 7, total: 7, outrosProblemas: 1, contratadaErro: false, semPerfil: false }), /! Antes de publicar: 1 problema no texto\./);
   assert.match(html('ContadorPublicar', { incluidos: 7, total: 7, outrosProblemas: 2, contratadaErro: false, semPerfil: false }), /! Antes de publicar: 2 problemas no texto\./);
-  // Contrato criado do zero (08/12/2026): cada trecho com "[escreva aqui …]" conta, e os dados da empresa em branco aparecem junto.
+  // Contrato criado do zero (08/12/2026): cada trecho com "[escreva aqui …]" conta, e a razão social e a cidade em branco aparecem junto.
   assert.match(html('ContadorPublicar', { incluidos: 7, total: 7, aEscrever: 5, outrosProblemas: 0, contratadaErro: false, semPerfil: false, pendencias: ['razao_social', 'cidade_assinatura'] }),
-    /! Antes de publicar: 5 trechos a escrever e 2 dados da empresa a preencher\./);
+    /! Antes de publicar: 5 trechos a escrever e 2 dados em branco a preencher\./);
   assert.match(html('ContadorPublicar', { incluidos: 7, total: 7, aEscrever: 1, outrosProblemas: 1, contratadaErro: false, semPerfil: false, pendencias: ['cidade_assinatura'] }),
-    /! Antes de publicar: 1 trecho a escrever, 1 outro problema no texto e 1 dado da empresa a preencher\./);
+    /! Antes de publicar: 1 trecho a escrever, 1 outro problema no texto e 1 dado em branco a preencher\./);
   assert.match(html('ContadorPublicar', { incluidos: 7, total: 7, aEscrever: 3, outrosProblemas: 0, contratadaErro: false, semPerfil: false }), /! Antes de publicar: 3 trechos a escrever\./);
   assert.doesNotMatch(html('ContadorPublicar', { incluidos: 7, total: 7, aEscrever: 3, outrosProblemas: 0, contratadaErro: false, semPerfil: false }), /Pronto para publicar/);
   // Só os dados da empresa em branco: a frase completa de antes, com os nomes dos campos.
