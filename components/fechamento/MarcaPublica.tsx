@@ -20,22 +20,35 @@ export function usePaginaEmbutida() {
 
 /**
  * Troca de tela em andamento: o botão fica ocupado e cliques repetidos são ignorados até a próxima tela abrir (na página
- * embutida é um documento novo inteiro). Volta ao normal se a página reaparecer pelo histórico (pageshow do bfcache).
+ * embutida é um documento novo inteiro). Volta ao normal se a página reaparecer pelo histórico (pageshow do bfcache) ou
+ * se a troca não acontecer em PRAZO_DA_TROCA_MS (carregamento interrompido pelo navegador, rede parada).
  */
+export const PRAZO_DA_TROCA_MS = 10_000;
 export function useTrocaDeTela(): [boolean, () => boolean] {
   const [indo, setIndo] = useState(false);
   const travado = useRef(false);
-  useEffect(() => {
-    const reabrir = (e: PageTransitionEvent) => { if (e.persisted) { travado.current = false; setIndo(false); } };
-    window.addEventListener("pageshow", reabrir);
-    return () => window.removeEventListener("pageshow", reabrir);
+  const prazo = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const soltar = useCallback(() => {
+    if (prazo.current) clearTimeout(prazo.current);
+    prazo.current = null;
+    travado.current = false;
+    setIndo(false);
   }, []);
+  useEffect(() => {
+    const reabrir = (e: PageTransitionEvent) => { if (e.persisted) soltar(); };
+    window.addEventListener("pageshow", reabrir);
+    return () => {
+      window.removeEventListener("pageshow", reabrir);
+      if (prazo.current) clearTimeout(prazo.current);
+    };
+  }, [soltar]);
   const iniciar = useCallback(() => {
     if (travado.current) return false;
     travado.current = true;
     setIndo(true);
+    prazo.current = setTimeout(soltar, PRAZO_DA_TROCA_MS);
     return true;
-  }, []);
+  }, [soltar]);
   return [indo, iniciar];
 }
 

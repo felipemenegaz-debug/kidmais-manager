@@ -288,21 +288,28 @@ test("troca de tela na página embutida carrega o documento de novo; fora dela s
   }
 });
 
-test("domínio personalizado: /e reescrito para outra página nunca leva a lista do buffet", () => {
+test("saídas do proxy: só a página /e (ou o 307 para ela) consulta e leva a lista do buffet", async () => {
   const lista = "frame-ancestors https://a.com.br";
-  assert.equal(politicaDaSaida("passar", lista), lista, "host da plataforma: a página /e recebe a lista");
-  assert.equal(politicaDaSaida("dominio", lista), POLITICA_FECHADA, "reescrita (ex.: /sd/<host>/404): ninguém embute");
-  assert.equal(politicaDaSaida("redirecionar", lista), lista);
-  assert.equal(politicaDaSaida("neutra", lista), lista);
-  assert.equal(politicaDaSaida("dominio", null), null, "fora de /e nada muda");
-  const proxy = readFileSync("proxy.ts", "utf8");
-  assert.match(proxy, /comMoldura\(comIndexacao\(reescrita\), politicaDaSaida\("dominio", politica\)\)/);
-  assert.equal((proxy.match(/comMoldura\(comIndexacao\(reescrita\)/g) ?? []).length, 1);
+  let consultas = 0;
+  const consultar = async () => { consultas++; return lista; };
+  assert.equal(await politicaDaSaida("passar", true, consultar), lista, "host da plataforma: a página /e recebe a lista");
+  assert.equal(await politicaDaSaida("redirecionar", true, consultar), lista, "307 vazio para a mesma página /e");
+  assert.equal(consultas, 2);
+  assert.equal(await politicaDaSaida("dominio", true, consultar), POLITICA_FECHADA, "reescrita (ex.: /sd/<host>/404): ninguém embute");
+  assert.equal(await politicaDaSaida("neutra", true, consultar), POLITICA_FECHADA, "HTML de ajuste (503): ninguém embute");
+  assert.equal(consultas, 2, "saídas fechadas nem consultam o banco");
+  for (const saida of ["passar", "dominio", "redirecionar", "neutra"] as const) assert.equal(await politicaDaSaida(saida, false, consultar), null, "fora de /e nada muda");
+  assert.equal(consultas, 2);
 });
 
 test("404 da página embutida: título neutro, sem a marca Kidmais, e o fundo cobre o iframe", () => {
   const pagina = readFileSync("app/e/[empresa]/not-found.tsx", "utf8");
   assert.match(pagina, /title: "Página indisponível"/);
   assert.match(pagina, /robots: \{ index: false, follow: false \}/);
-  assert.match(readFileSync("app/e/[empresa]/pagina-embutida.module.css", "utf8"), /\.naoEncontrada \{[^}]*min-height: calc\(100svh/);
+  assert.match(readFileSync("app/e/[empresa]/pagina-embutida.module.css", "utf8"), /\.naoEncontrada \{[^}]*flex: 1 0 auto;/);
+  // Botão ocupado: o prazo de segurança solta a trava se a próxima tela não abrir; o botão dos salões esmaece.
+  const marca = readFileSync("components/fechamento/MarcaPublica.tsx", "utf8");
+  assert.match(marca, /prazo\.current = setTimeout\(soltar, PRAZO_DA_TROCA_MS\)/);
+  assert.match(marca, /clearTimeout\(prazo\.current\)/);
+  assert.match(readFileSync("components/saloes/ConhecaSaloes.module.css", "utf8"), /\.barra button:disabled \{[^}]*cursor: progress/);
 });

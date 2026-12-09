@@ -30,14 +30,17 @@ export function caminhoEmbutido(pathname: string) {
   return /^\/e(?:\/|$)/i.test(caminho) || /^\/e(?:\/|$)/i.test(pathname);
 }
 
+export type SaidaDoProxy = "passar" | "dominio" | "redirecionar" | "neutra";
+
 /**
- * Política que a resposta do proxy leva. A lista do buffet só vale quando o pedido segue para a própria página /e da
- * plataforma ("passar"). Numa reescrita de domínio personalizado o destino é outra página (por exemplo a 404 global, com
- * links do painel): ali ninguém embute. Fora de /e (politica null) nada muda.
+ * Política que a resposta do proxy leva em /e. A lista do buffet só é consultada (e só vale) quando o pedido segue para a
+ * própria página /e da plataforma ("passar") ou para o 307 vazio que leva a ela ("redirecionar"). As outras saídas
+ * entregam outra página: a reescrita de domínio personalizado (por exemplo a 404 global, com links do painel) e o HTML
+ * "Endereço em ajuste" (503). Ali ninguém embute, e o banco nem é consultado. Fora de /e nada muda (null).
  */
-export function politicaDaSaida(saida: "passar" | "dominio" | "redirecionar" | "neutra", politica: string | null): string | null {
-  if (politica == null) return null;
-  return saida === "dominio" ? POLITICA_FECHADA : politica;
+export async function politicaDaSaida(saida: SaidaDoProxy, embutida: boolean, consultar: () => Promise<string>): Promise<string | null> {
+  if (!embutida) return null;
+  return saida === "passar" || saida === "redirecionar" ? consultar() : POLITICA_FECHADA;
 }
 
 /** As únicas telas que um buffet pode embutir (D-IF-1). */

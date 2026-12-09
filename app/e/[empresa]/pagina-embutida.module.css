@@ -26,8 +26,9 @@
   gap: 8px;
   justify-items: center;
   align-content: start;
-  /* Cobre o iframe inteiro (o body fica escuro em prefers-color-scheme: dark); o rodapé fica logo abaixo. */
-  min-height: calc(100svh - 52px);
+  /* Cobre o iframe inteiro (o body, flex em coluna com altura toda, fica escuro em prefers-color-scheme: dark): cresce
+     até o rodapé, sem depender da altura dele. */
+  flex: 1 0 auto;
   box-sizing: border-box;
   padding: 48px 16px;
   text-align: center;

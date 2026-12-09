@@ -222,3 +222,30 @@ test('proxy, página embutida: o 307 da troca de host também leva a política',
     assert.equal(r.headers.get(AVISO), null, 'o redirecionamento não monta página');
   });
 });
+
+test('proxy, página embutida (Astra r6): o mesmo /e em dois hosts — só o da plataforma leva a lista e o aviso', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+  await comAmbiente({ ADMIN_AUTH_ORIGIN: A, MARKETING_DOMINIOS_PERSONALIZADOS: 'true' }, async () => {
+    const plataforma = await pedir(`${A}/e/buffet-a/saloes`);
+    assert.equal(plataforma.headers.get('content-security-policy'), 'frame-ancestors https://www.buffet-a.com.br');
+    assert.equal(plataforma.headers.get(AVISO), '1');
+    assert.equal(plataforma.headers.get('x-middleware-rewrite'), null);
+    const antes = bancoFalso.consultas;
+    const personalizado = await pedir('https://www.buffet-a.com.br/e/buffet-a/saloes');
+    assert.match(personalizado.headers.get('x-middleware-rewrite') ?? '', /\/sd\/www\.buffet-a\.com\.br\//, 'reescrito para a página do domínio');
+    assert.equal(personalizado.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    assert.equal(personalizado.headers.get(AVISO), null, 'a página reescrita nunca recebe o aviso');
+    assert.equal(bancoFalso.consultas, antes, 'nem consulta a lista');
+  });
+});
+
+test('proxy, página embutida (Astra r6): o HTML "Endereço em ajuste" (503) nunca leva a lista nem consulta o banco', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+  await comAmbiente({ ...base, ENDERECOS_MODO: 'MODO_QUE_NAO_EXISTE', ADMIN_AUTH_ORIGIN: A }, async () => {
+    const r = await pedir(`${N}/e/buffet-a/disponibilidade`);
+    assert.equal(r.status, 503);
+    assert.equal(r.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    assert.equal(r.headers.get(AVISO), null);
+    assert.equal(bancoFalso.consultas, 0);
+  });
+});
