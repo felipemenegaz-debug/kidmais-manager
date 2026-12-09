@@ -106,9 +106,9 @@ const tituloDocumento = (categoria: string) => categoria === 'CONTRATO' ? 'Contr
  * Aviso da fonte do PDF (plano UX achados Frente C, rev. 3): a MESMA função do gerar_pdf, aplicada ao pacote congelado do
  * alvo de ação. Sem a base (servidor antigo) não afirma nada. Modelo da empresa e modelo oficial da Kidmais: sem aviso.
  */
-function avisoFonteDocumento(base: BaseDocumentoContrato | undefined, pacoteCodigo: string) {
+function avisoFonteDocumento(base: BaseDocumentoContrato | undefined, pacote: { codigo: string; nome: string }) {
   if (!base) return null;
-  const fonte = fonteDoDocumentoContrato({ ...base, pacoteCodigo });
+  const fonte = fonteDoDocumentoContrato({ ...base, pacoteCodigo: pacote.codigo, pacoteNome: pacote.nome });
   if (fonte === 'SEM_MODELO_EMPRESA')
     return <p className={styles.notice} data-fonte-documento={fonte}>{MENSAGEM_SEM_MODELO_EMPRESA} <Link href="/admin/configuracoes/documentos">Abrir Documentos</Link></p>;
   if (fonte === 'SEM_TEMPLATE_OFICIAL')
@@ -655,7 +655,7 @@ export default function ContratoAdmin() {
  <h2>{alteracao ? 'Alteração em andamento' : 'Contrato em preparação'} · {rotuloVersao(v)}</h2>
  {alteracao && <p>{(analise?.campos ?? v.alteracoes?.campos ?? []).filter(d => campoNoResumo(d.campo)).slice(0, 4).map(d => `${rotuloCampo(d.campo, v.snapshot)}: ${valorDiferenca(d.antes, d.campo)} → ${valorDiferenca(d.depois, d.campo)}`).join(' · ') || 'Nenhuma diferença registrada ainda.'}{deltaValor !== 0 && <strong> · Novo valor {formatarMoeda(v.snapshot.comercial.valorFinalContrato)} ({deltaValor > 0 ? '+' : '−'}{formatarMoeda(Math.abs(deltaValor))})</strong>}</p>}
  <p className={styles.discreto} data-testid="aviso-preparacao">{alteracao ? `O contrato assinado (V${ref.numero_versao}) continua valendo. As mudanças só entram em vigor depois das assinaturas da nova versão.` : 'A contratação passa a valer depois das assinaturas.'}</p>
- {avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote.codigo)}
+ {avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote)}
  {reserva && pred.revisaoOperacional && <p className={reserva.alerta ? styles.alertaAgenda : styles.discreto} data-reserva={reserva.tipo}>{reserva.texto}{pred.revisaoOperacional.slot_alterado ? ` · nova data: ${dataPorExtenso(pred.revisaoOperacional.data_evento)}, ${faixaHorario(pred.revisaoOperacional.horario_inicio, pred.revisaoOperacional.horario_fim)}` : ''}{data.tela?.salaoAlteracao ? ` · salão na alteração: ${data.tela.salaoAlteracao}` : ''}</p>}
  {data.tela?.horario && <HorarioDoContrato horario={data.tela.horario} busy={busy} enviar={executar}/>}
  {conferenciaValida && <p role="status" className={styles.discreto}>Destino conferido às {conferenciaValida.em.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>}
@@ -724,7 +724,7 @@ export default function ContratoAdmin() {
  </section>
  <section id="painel-documentos" role="tabpanel" aria-labelledby="aba-documentos" className={styles.panel} hidden={aba !== 'documentos'}>
  <h2 id="documentacao">Documentos</h2>
- {v && avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote.codigo)}
+ {v && avisoFonteDocumento(data.tela?.baseDocumento, v.snapshot.evento.pacote)}
  {v?.estado_edicao === 'EM_ELABORACAO' && <details className={styles.documentDetails} open><summary>Observações do documento</summary><label>Observações exclusivamente documentais<textarea value={note} maxLength={2000} readOnly={busy} aria-busy={busy} onChange={e => { setNote(e.target.value); rascunhoNota.current.editado = true; invalidarConferencia(); }} style={{ width: '100%', minHeight: 90 }}/></label><p>Não use observações para mudar valores, datas, partes ou obrigações operacionais.</p><button type="button" disabled={busy} onClick={() => void salvarComPdf({ acao: 'salvar', revisao: v.revisao, observacoesDocumentais: note })}>Salvar revisão</button></details>}
  {faixa && v && v.id !== ref.id && <><h3>Da alteração · {rotuloVersao(v)}</h3><ListaDocumentos docs={docs} vazio="Nenhum documento gerado nesta alteração." docUrl={docUrl} /><Comprovantes v={v} assinaturas={signatures} docUrl={docUrl} papel={data.assinaturaPapel?.registros.find(r => r.versaoId === v.id)} /></>}
  <h3>{temVigente ? `Contrato que vale hoje · V${ref.numero_versao}` : `Contrato em preparação · V${ref.numero_versao}`}</h3>
