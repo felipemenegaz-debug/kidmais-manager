@@ -199,13 +199,17 @@ export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: A
 }
 
 /**
- * Ponto de entrada da rota, dentro da transação: trava a festa (FOR UPDATE) e SÓ DEPOIS relê a sessão presa (FOR SHARE
- * na pessoa e na sessão). Ordem igual à do painel (festa → sessões): "desconectar todos" que chegou antes faz esta
- * releitura falhar; uma revogação que chega depois espera o COMMIT desta ação.
+ * Ponto de entrada da rota, dentro da transação: pega a empresa em FOR KEY SHARE, trava a festa (FOR UPDATE) e SÓ DEPOIS
+ * relê a sessão presa (FOR SHARE na pessoa e na sessão). Ordem igual à do painel (empresa → festa → sessões): o painel
+ * trava a empresa FOR UPDATE antes de tudo (prova de tenant), e o evento gravado aqui pede KEY SHARE na empresa pela chave
+ * estrangeira; pegá-la antes da festa faz a ação esperar o painel sem segurar a festa (com a 156, o "Desconectar todos"
+ * de outra festa do cadastro também trava esta). "desconectar todos" que chegou antes faz a releitura falhar; uma
+ * revogação que chega depois espera o COMMIT desta ação.
  */
 export async function agirComSessao(
   tx: DbExecutor, empresa: string, token: string, previa: SessaoArea, acao: AcaoFamilia, deps: { pepper: string; hoje: string },
 ): Promise<ResultadoAcao | "SESSAO" | "INDISPONIVEL"> {
+  await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [previa.empresaId]);
   const festa = (await tx.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId])).rowCount;
   if (festa !== 1) return "SESSAO";
   const atual = await lerSessao(tx, empresa, token, { travar: true });

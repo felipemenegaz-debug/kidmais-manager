@@ -34,6 +34,8 @@ const semTransacao = (sql: string) => sql.replace(/^BEGIN( ISOLATION LEVEL READ 
 const acesso = () => carregar<typeof import("./acesso.ts")>("lib/area-familia/acesso.ts");
 const admin = () => carregar<typeof import("./admin.ts")>("lib/area-familia/admin.ts");
 const varias = () => carregar<typeof import("./varias-festas.ts")>("lib/area-familia/varias-festas.ts");
+const tenant = () => carregar<typeof import("../saas/provar-tenant.ts")>("lib/saas/provar-tenant.ts");
+const acoes = () => carregar<typeof import("./acoes.ts")>("lib/area-familia/acoes.ts");
 
 const nativos = new Map<string, Awaited<ReturnType<typeof catalogoNativo>>>();
 async function emTx(corpo: () => Promise<void>) {
@@ -440,15 +442,29 @@ async function gravado<T>(corpo: () => Promise<T>): Promise<T> {
     throw e;
   } finally { nativos.clear(); restaurarAmbiente(); restaurarPool(); }
 }
-async function duasConexoes(corpo: (b: Client) => Promise<void>) {
+/** Conexões a e b e um observador (obs) para ver as esperas no PostgreSQL (pg_blocking_pids), sem depender do relógio. */
+type Esperas = { obs: Client; pidA: number; pidB: number };
+async function duasConexoes(corpo: (b: Client, e: Esperas) => Promise<void>) {
   const b = await conectarDescartavel({ travar: false });
+  const obs = await conectarDescartavel({ travar: false });
+  const pid = async (c: Client) => Number((await c.query<{ p: number }>("SELECT pg_backend_pid() AS p")).rows[0].p);
   try {
-    await corpo(b);
+    await corpo(b, { obs, pidA: await pid(a), pidB: await pid(b) });
   } finally {
     await b.query("ROLLBACK").catch(() => undefined);
     await a.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(b);
+    await encerrarDescartavel(obs);
   }
+}
+/** Espera (no observador) até a conexão `alvo` estar bloqueada pela conexão `por`. */
+async function esperaPor(obs: Client, alvo: number, por: number) {
+  for (let i = 0; i < 400; i++) {
+    const bloqueadores = (await obs.query<{ b: number[] }>("SELECT pg_blocking_pids($1) AS b", [alvo])).rows[0].b.map(Number);
+    if (bloqueadores.includes(por)) return;
+    await new Promise((fim) => setTimeout(fim, 25));
+  }
+  throw new Error(`pid ${alvo} não ficou esperando ${por}`);
 }
 const comecar = async (c: Client) => { await c.query("BEGIN"); await c.query("SET LOCAL statement_timeout = '15s'"); };
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -557,15 +573,16 @@ function acompanhar<T>(p: Promise<T>) {
 
 test("156: duas conexões — transação do painel com a empresa travada × troca: a troca espera na empresa, sem deadlock", { skip: !opt(), timeout: 600_000 }, async (t) => {
   if (!pronto) return t.skip("modelo sem a 125");
-  const { A, B, C, raiz, filha } = await gravado(async () => {
+  const { A, B, C, raiz, filha, outro } = await gravado(async () => {
     const A = await festa(40);
     const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
     const C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+    const outro = await festa(90, A.c); // outro cliente do mesmo buffet
     const raiz = await entrar(A);
     const filha = await ok(await trocar(A, raiz.token, B.festaId));
-    return { A, B, C, raiz, filha };
+    return { A, B, C, raiz, filha, outro };
   });
-  await duasConexoes(async (b) => {
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
     const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
     // P (a): como withTenantTransaction, trava a empresa FOR UPDATE antes de tudo.
     await comecar(a);
@@ -573,7 +590,7 @@ test("156: duas conexões — transação do painel com a empresa travada × tro
     // T (b): a troca B → C pede a empresa em KEY SHARE antes da trava do cadastro: espera P sem segurar nada.
     await comecar(b);
     const troca = acompanhar(varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"));
-    await esperar(300);
+    await esperaPor(obs, pidB, pidA);
     assert.equal(troca.estado.pronto, false, "a troca espera a empresa");
     // P segue: "Desconectar todos" da festa A pega a trava do cadastro e as sessões sem cruzar com T.
     const desc = await admin().desconectarTodos(executor(a), A.ctx, A.festaId);
@@ -581,6 +598,12 @@ test("156: duas conexões — transação do painel com a empresa travada × tro
     await a.query("COMMIT");
     assert.deepEqual(await troca.fim, { ok: false, motivo: "SESSAO" }, "a troca termina depois e encontra a sessão encerrada");
     await b.query("COMMIT");
+    // A mesma sessão encerrada recebe SESSAO seja qual for o destino: fora do cadastro, a própria festa ou outra do cadastro.
+    for (const destino of [outro.festaId, B.festaId, C.festaId, randomUUID()]) {
+      await comecar(b);
+      assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, destino, "Safari no iPhone"), { ok: false, motivo: "SESSAO" }, destino);
+      await b.query("ROLLBACK");
+    }
     for (const id of [raiz.sessaoId, filha.sessaoId]) assert.equal((await linha(id)).revogada, true, id);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
   });
@@ -595,7 +618,7 @@ test("156: duas conexões — ação da família com a festa B travada × sair d
     const filha = await ok(await trocar(A, raiz.token, B.festaId));
     return { B, raiz, filha };
   });
-  await duasConexoes(async (b) => {
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
     const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
     const cadastro = (await varias().cadastroDaSessao(executor(b), autenticada))!;
     // F (a): como agirComSessao, trava a festa B FOR UPDATE; a sessão vem depois.
@@ -604,12 +627,10 @@ test("156: duas conexões — ação da família com a festa B travada × sair d
     // S (b): sair deste aparelho com a filha de B. Espera a festa B antes de prender qualquer sessão.
     await comecar(b);
     const saida = acompanhar(varias().sairDesteAparelho(executor(b), autenticada, cadastro));
-    await esperar(300);
+    await esperaPor(obs, pidB, pidA);
     assert.equal(saida.estado.pronto, false, "a saída espera a festa B");
-    // F pega a sessão da filha sem esperar (S ainda não prendeu sessões) e termina.
-    const inicio = Date.now();
-    await a.query("SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid FOR UPDATE", [filha.sessaoId]);
-    assert.ok(Date.now() - inicio < 250, "a ação não espera pela saída");
+    // F pega as sessões sem esperar (S ainda não prendeu nenhuma): NOWAIT falharia se estivessem presas.
+    await a.query("SELECT 1 FROM area_familia_sessoes WHERE id IN ($1::uuid, $2::uuid) FOR UPDATE NOWAIT", [filha.sessaoId, raiz.sessaoId]);
     await a.query("COMMIT");
     await saida.fim;
     await b.query("COMMIT");
@@ -630,7 +651,7 @@ for (const modo of ["deste aparelho", "de todos"] as const) {
       const outra = await entrar(A); // outro aparelho do mesmo cadastro
       return { B, C, raiz, filha, outra };
     });
-    await duasConexoes(async (b) => {
+    await duasConexoes(async (b, { obs, pidA, pidB }) => {
       // A saída autentica (fora da transação) com o cookie da filha em B.
       const paraSair = (await acesso().lerSessao(executor(a), B.codigo, filha.token))!;
       const cadastro = (await varias().cadastroDaSessao(executor(a), paraSair))!;
@@ -642,7 +663,7 @@ for (const modo of ["deste aparelho", "de todos"] as const) {
       const saida = acompanhar(modo === "deste aparelho"
         ? varias().sairDesteAparelho(executor(a), paraSair, cadastro)
         : varias().sairDeTodosDoCadastro(executor(a), paraSair, cadastro));
-      await esperar(300);
+      await esperaPor(obs, pidA, pidB);
       assert.equal(saida.estado.pronto, false, "a saída espera a troca");
       await b.query("COMMIT");
       await saida.fim;
@@ -654,6 +675,91 @@ for (const modo of ["deste aparelho", "de todos"] as const) {
     });
   });
 }
+
+/** Painel real: prova de tenant (empresa FOR UPDATE) e, dentro dela, para no portão até o teste liberar. */
+function painelComPortao<T>(f: Festa, trabalho: (tx: ReturnType<typeof executor>) => Promise<T>) {
+  let liberar!: () => void;
+  const portao = new Promise<void>((r) => { liberar = r; });
+  let dentro!: () => void;
+  const chegou = new Promise<void>((r) => { dentro = r; });
+  const fim = tenant().executarNoTenant(executor(a), { usuario_id: f.c.usuario, papel: "ADMINISTRATIVO" }, f.ctx.empresaId, async (tx) => {
+    dentro();
+    await portao;
+    return trabalho(tx);
+  });
+  return { chegou, liberar, fim };
+}
+
+test("156: duas conexões — ação da família na festa B × \"Desconectar todos\" da festa A (prova de tenant real): a ação espera na empresa e termina", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { A, B, raiz, seg, pend, segredo } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    await admin().cadastrarSegundo(executor(a), B.ctx, B.festaId, { nome: "Iara Segunda", whatsapp: "11955554444" }, pepper());
+    const seg = await entrar(B, "SEGUNDO_RESPONSAVEL", null);
+    const pend = await id(a, `INSERT INTO festa_pendencias (festa_id, natureza, descricao, prioridade, prazo, criado_por)
+                              VALUES ($1::uuid, 'CLIENTE', 'Enviar a lista de convidados', 'NORMAL', now() + interval '10 days', $2::uuid) RETURNING id`,
+      [B.festaId, B.ctx.usuarioId]);
+    await admin().configurarPendenciaFamilia(executor(a), B.ctx, B.festaId, pend, { visivel: true, texto: "Enviar a lista de convidados" });
+    const raiz = await entrar(A);
+    return { A, B, raiz, seg, pend, segredo: pepper() };
+  });
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
+    const previa = (await acesso().lerSessao(executor(b), B.codigo, seg.token))!;
+    // P (a): "Desconectar todos" de A pelo caminho do painel: a prova de tenant trava a empresa e para no portão.
+    await comecar(a);
+    const painel = painelComPortao(A, (tx) => admin().desconectarTodos(tx, A.ctx, A.festaId));
+    await painel.chegou;
+    // F (b): o segundo responsável de B marca a pendência: pede a empresa antes da festa B e espera P sem segurá-la.
+    await comecar(b);
+    const acao = acompanhar(acoes().agirComSessao(executor(b), B.codigo, seg.token, previa,
+      { acao: "PENDENCIA_FEITA", pendencia: pend }, { pepper: segredo, hoje: new Date().toISOString().slice(0, 10) }));
+    await esperaPor(obs, pidB, pidA);
+    // P segue: trava as festas do cadastro (B inclusive) sem cruzar com F.
+    painel.liberar();
+    assert.equal((await painel.fim).desconectados, 1, "o aparelho do contratante");
+    await a.query("COMMIT");
+    const r = await acao.fim;
+    await b.query("COMMIT");
+    assert.equal(typeof r === "object" && r.ok, true, `a ação termina: ${JSON.stringify(r)}`);
+    assert.equal((await a.query("SELECT feito_em IS NOT NULL AS f FROM festa_pendencias_familia WHERE pendencia_id = $1::uuid", [pend])).rows[0].f, true, "pendência marcada");
+    assert.equal((await linha(raiz.sessaoId)).revogada, true, "o contratante caiu");
+    assert.equal((await linha(seg.sessaoId)).revogada, false, "o segundo de B segue");
+  });
+});
+
+test("156: duas conexões — entrada por código em B sem COMMIT × \"Desconectar todos\" de A (prova de tenant real): o painel espera, derruba e conta a raiz nova", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { A, B, raiz, inicio, codigo, segredo } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const raiz = await entrar(A);
+    const link = await admin().gerarLinkArea(executor(a), B.ctx, B.festaId, "CONTRATANTE");
+    let codigo = "";
+    const deps = { pepper: pepper(), enviarOtp: async (x: { codigo: string }) => { codigo = x.codigo; } };
+    const inicio = await acesso().iniciarEntrada(executor(a), deps as never, { empresaCodigo: B.codigo, token: link.caminho.split("#")[1], documento: B.cpf }) as { ok: boolean; validacaoId: string };
+    assert.equal(inicio.ok, true);
+    return { A, B, raiz, inicio, codigo, segredo: pepper() };
+  });
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
+    // E (b): confirma o código em B e ainda não fez COMMIT (a sessão nova prende a empresa em KEY SHARE).
+    await comecar(b);
+    const entrada = await acesso().confirmarEntrada(executor(b), { pepper: segredo },
+      { empresaCodigo: B.codigo, validacaoId: inicio.validacaoId, codigo, lembrar: false, aparelho: "Chrome no Android" }) as { ok: boolean; sessaoId: string };
+    assert.equal(entrada.ok, true);
+    // P (a): "Desconectar todos" de A: a prova de tenant espera E na empresa.
+    await comecar(a);
+    const painel = painelComPortao(A, (tx) => admin().desconectarTodos(tx, A.ctx, A.festaId));
+    await esperaPor(obs, pidA, pidB);
+    await b.query("COMMIT");
+    await painel.chegou;
+    painel.liberar();
+    const desc = await painel.fim;
+    await a.query("COMMIT");
+    assert.equal(desc.desconectados, 2, "a raiz de A e a raiz nova de B");
+    for (const s of [raiz.sessaoId, entrada.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+  });
+});
 
 test("156: repetirSeTravaOcupada repete só 55P03/40P01, até 3 vezes", async () => {
   let n = 0;

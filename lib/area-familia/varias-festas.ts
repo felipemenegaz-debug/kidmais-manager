@@ -61,7 +61,8 @@ export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoAr
  * Troca para a festa `festaId` (outra do mesmo cadastro, ou de volta à festa de origem). A sessão vem autenticada pela rota
  * (lerSessao fora desta transação, sem travas). Aqui, sempre na mesma ordem (ver travarCadastro):
  *   1. empresa (FOR KEY SHARE) e trava do cadastro: troca, saídas e "Desconectar todos" do mesmo cliente no buffet passam
- *      um de cada vez, e as transações do painel (que travam a empresa primeiro) também;
+ *      um de cada vez, e as transações do painel (que travam a empresa primeiro) também. Logo depois, sem travar sessão,
+ *      confere que a sessão e a raiz seguem ativas: uma sessão encerrada recebe SESSAO seja qual for a festa pedida;
  *   2. confere, pela pessoa da RAIZ (quem provou a identidade), que a festa é do mesmo cliente e do mesmo buffet e está
  *      aberta; trava em FOR KEY SHARE as festas do cadastro e a de destino (em ordem), e em FOR SHARE o cliente e os
  *      contratantes do cadastro, antes de qualquer sessão (a mesma ordem das ações da família e dos gatilhos da 123:
@@ -81,12 +82,21 @@ export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoAr
 export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedida: string, aparelho: string | null): Promise<TrocaDeFesta> {
   if (!(await variasFestasDisponivel(tx))) return { ok: false, motivo: "INDISPONIVEL" };
   if (sessao.papel !== "CONTRATANTE") return { ok: false, motivo: "RECUSADO" };
-  // O validador aceita UUID em maiúsculas; o banco devolve em minúsculas. Normaliza antes de comparar com a festa atual.
-  const festaId = festaPedida.toLowerCase();
-  if (festaId === sessao.festaId) return { ok: false, motivo: "RECUSADO" };
   const cadastro = await cadastroDaSessao(tx, sessao);
   if (!cadastro) return { ok: false, motivo: "SESSAO" };
   await travarEmpresaECadastro(tx, sessao.empresaId, cadastro.clienteId);
+  // Antes de qualquer resposta que dependa da festa pedida: a sessão e a raiz seguem ativas? (Revogadas pelo painel entre a
+  // autenticação e estas travas: SESSAO, seja qual for o destino.) Conferidas de novo, presas, mais abaixo.
+  const ativas = (await tx.query<{ ok: boolean }>(
+    `SELECT coalesce(bool_and(revogada_em IS NULL AND expira_em > clock_timestamp()), false)
+            AND count(*) = CASE WHEN $1::uuid = $2::uuid THEN 1 ELSE 2 END AS ok
+       FROM area_familia_sessoes WHERE id IN ($1::uuid, $2::uuid)`,
+    [sessao.sessaoId, cadastro.raizId],
+  )).rows[0];
+  if (!ativas?.ok) return { ok: false, motivo: "SESSAO" };
+  // O validador aceita UUID em maiúsculas; o banco devolve em minúsculas. Normaliza antes de comparar com a festa atual.
+  const festaId = festaPedida.toLowerCase();
+  if (festaId === sessao.festaId) return { ok: false, motivo: "RECUSADO" };
 
   // A festa de destino, conferida pela pessoa da RAIZ, nunca pelo pedido. Conferida de novo depois das travas.
   const destinoDaRaiz = async () => (await tx.query<{ cliente_id: string; empresa_id: string }>(
@@ -173,8 +183,9 @@ export async function cadastroDaSessao(conexao: DbExecutor, sessao: SessaoArea):
 
 /**
  * Trava do cadastro (cliente + buffet), da transação. Toda operação do app que cria ou derruba sessão de contratante com a
- * 156 (troca de festa, sair deste aparelho, sair de todos, "Desconectar todos" do buffet) a pega PRIMEIRO, antes de
- * qualquer linha: as do mesmo cadastro passam uma de cada vez e nunca cruzam travas entre si.
+ * 156 (troca de festa, sair deste aparelho, sair de todos, "Desconectar todos" do buffet) a pega logo depois da empresa e
+ * antes de qualquer festa, pessoa ou sessão (o "Desconectar todos" já tem a empresa pela prova de tenant): as do mesmo
+ * cadastro passam uma de cada vez e nunca cruzam travas entre si.
  *
  * Ordem completa, antes de qualquer sessão: empresa → cadastro → festas do cadastro → cliente e pessoas → sessões.
  *   - Empresa: as transações do painel travam a empresa FOR UPDATE antes de tudo (withTenantTransaction). Os caminhos da

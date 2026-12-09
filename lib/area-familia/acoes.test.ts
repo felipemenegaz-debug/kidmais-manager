@@ -71,11 +71,11 @@ test("F3: rota da família — ordem das guardas, sessão relida na transação,
     assert.ok(i > ultimo, `${marca} fora de ordem`);
     ultimo = i;
   }
-  // Dentro da transação: festa travada ANTES de reler e prender a sessão (mesma ordem do painel), mesma sessão e festa.
+  // Dentro da transação: empresa (KEY SHARE) e festa travadas ANTES de reler e prender a sessão (mesma ordem do painel).
   const acoes = readFileSync("lib/area-familia/acoes.ts", "utf8");
   const corpo = acoes.slice(acoes.indexOf("export async function agirComSessao("), acoes.indexOf("// Leitura das partes da F3"));
   let antes = -1;
-  for (const marca of ['"SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId]', "lerSessao(tx, empresa, token, { travar: true })",
+  for (const marca of ['"SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [previa.empresaId]', '"SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId]', "lerSessao(tx, empresa, token, { travar: true })",
     "atual.sessaoId !== previa.sessaoId || atual.festaId !== previa.festaId", "acoesInstaladas(tx)", "executarAcaoFamilia(tx, atual,"]) {
     const i = corpo.indexOf(marca);
     assert.ok(i > antes, `agirComSessao: ${marca} fora de ordem`);

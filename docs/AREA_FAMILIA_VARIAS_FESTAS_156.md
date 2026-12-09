@@ -19,9 +19,10 @@ Decisões de Felipe em 08/12/2026 (D-VF-1..5, plano no vault "Plano area da fami
   - a troca não renova o prazo;
   - a filha anterior cai com o motivo `TROCA_DE_FESTA`; o índice único da 156 garante no máximo uma filha ativa por raiz;
   - um pedido feito com o cookie da **raiz** quando ela já tem filha ativa é recusado, sem cookie novo. Dois pedidos que saíram juntos com o cookie da raiz: o primeiro vale. Se o segundo trocasse, a resposta do primeiro poderia chegar por último e deixar no navegador um token já revogado;
-  - **trava do cadastro** (trava consultiva da transação, por cliente e buffet): a troca, o "Sair deste aparelho", o "Sair de todos" e o "Desconectar todos" do buffet pegam essa trava antes de qualquer linha. Operações do mesmo cadastro passam uma de cada vez e não cruzam travas entre si;
-  - **empresa antes do cadastro.** As transações do painel travam a empresa (FOR UPDATE) antes de tudo. A troca e as saídas da família pegam a empresa em FOR KEY SHARE antes da trava do cadastro. Assim, de um lado ou do outro, quem chega depois espera sem segurar nada;
-  - **festas antes das sessões.** As ações da família travam a festa e depois a sessão. A troca, as saídas e o "Desconectar todos" gravam sessões e eventos nas festas do cadastro. Por isso, antes de qualquer sessão, travam em FOR KEY SHARE, em ordem de id, todas as festas do cadastro no buffet e a festa de destino da troca;
+  - **trava do cadastro** (trava consultiva da transação, por cliente e buffet): a troca, o "Sair deste aparelho", o "Sair de todos" e o "Desconectar todos" do buffet pegam essa trava logo depois da empresa e antes de qualquer festa, pessoa ou sessão. Operações do mesmo cadastro passam uma de cada vez e não cruzam travas entre si;
+  - **empresa antes do cadastro.** As transações do painel travam a empresa (FOR UPDATE) antes de tudo. A troca e as saídas da família pegam a empresa em FOR KEY SHARE antes da trava do cadastro, e as ações da família (convidar, marcar pendência, avisar pagamento) a pegam antes de travar a festa. Assim, de um lado ou do outro, quem chega depois espera sem segurar nada;
+  - **sessão conferida antes do destino.** Logo depois das travas da empresa e do cadastro, a troca confere que a sessão e a raiz seguem ativas. Uma sessão encerrada pelo painel no meio do pedido recebe sempre "entre de novo", seja qual for a festa pedida, então a resposta não revela se o destino é do cadastro;
+  - **festas antes das sessões.** As ações da família travam a festa e depois a sessão. A troca, as saídas e o "Desconectar todos" gravam sessões e eventos nas festas do cadastro. Por isso, antes de qualquer sessão, travam em FOR KEY SHARE, em ordem de id, todas as festas do cadastro no buffet e a festa de destino da troca. O "Desconectar todos" trava primeiro a festa escolhida (FOR UPDATE) e depois as demais do cadastro, sempre sob a trava do cadastro;
   - **ordem das travas contra os gatilhos da 123** (troca de contato, pessoa removida, contrato cancelado), que não pegam a trava do cadastro. A troca trava primeiro, como os gatilhos: as festas (FOR KEY SHARE), o cliente e os contratantes do cadastro (FOR SHARE). Só depois trava as sessões. Uma troca de contato que chega no meio espera a troca terminar e derruba também a filha criada nela;
   - **sessões travadas de uma vez.** As revogações andam nos dois sentidos (raiz para filhas e filha para raiz), e não existe ordem fixa de sessões que evite o ciclo com elas. Por isso, a troca, as saídas e o "Desconectar todos" pegam todas as sessões que vão mexer num SELECT ... FOR UPDATE só, com teto de 300 ms para o comando inteiro (`statement_timeout`), antes de derrubar qualquer uma. Quem espera por uma sessão travada nesse SELECT começou a esperar depois que ele começou, e o detector de deadlock do PostgreSQL só age depois de 1 s. Se houver ciclo, quem desiste é a operação daqui, nunca o gatilho. A rota então repete a transação inteira, até 3 vezes;
   - voltar à festa de origem também cria uma filha, porque o cookie guarda um token só.
@@ -56,6 +57,7 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   - `sairDesteAparelho` e `sairDeTodosDoCadastro`: as saídas do contratante pela sessão autenticada (usadas em `api/sair`);
   - `raizDaSessao`: acha a raiz, para o limite;
   - `admin.ts` `desconectarTodos`: empresa (pela prova de tenant da rota), trava do cadastro, a festa, as outras festas do cadastro, sessões de uma vez; a rota do buffet repete a transação inteira se a trava estiver ocupada.
+  - `acoes.ts` `agirComSessao` (ações da família, já existente): pega a empresa em FOR KEY SHARE antes de travar a festa;
   - Sem a 156, a lista é vazia e a troca responde 503 `TROCA_INDISPONIVEL`.
 - **Rota:** `app/b/[empresa]/minha-festa/api/trocar/route.ts`. Ordem dos passos:
   1. área ligada;
@@ -104,7 +106,7 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
 
 - **PostgreSQL descartável:**
   - `lib/area-familia/migration-156.postgres.test.ts`: ciclo da migration;
-  - `lib/area-familia/varias-festas.postgres.test.ts`, 13 testes:
+  - `lib/area-familia/varias-festas.postgres.test.ts`, 15 testes:
     - lista e troca, com o painel (inclui o cookie da raiz recusado com filha ativa);
     - recusas iguais;
     - cascatas: "Sair de todos" e "Sair deste aparelho" autenticados antes de uma troca que termina no meio; cookie substituído ou vencido não autentica; total do "Desconectar todos" (sessão já vencida não conta);
@@ -113,9 +115,12 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
     - duas conexões, troca concluída contra revogação da raiz: a revogação espera e derruba também a filha nova;
     - duas conexões, revogação que prende a filha e pede a raiz contra a troca: a troca desiste em menos de 1 s e a revogação termina;
     - duas conexões, "Desconectar todos" pelas festas A e B do mesmo cadastro: as duas terminam e os dois segundos responsáveis caem;
-    - duas conexões, transação do painel com a empresa travada contra a troca: a troca espera na empresa, sem deadlock;
+    - duas conexões, transação do painel com a empresa travada contra a troca: a troca espera na empresa, sem deadlock, e a sessão encerrada recebe "entre de novo" para qualquer destino;
     - duas conexões, ação da família com a festa travada contra "Sair deste aparelho": a saída espera na festa antes de prender sessões;
     - duas conexões, troca sem COMMIT contra "Sair deste aparelho" e contra "Sair de todos": a saída espera e derruba também a filha nova;
+    - duas conexões, ação da família na festa B contra o "Desconectar todos" da festa A, com a prova de tenant real: a ação espera na empresa e termina;
+    - duas conexões, entrada por código em B sem COMMIT contra o "Desconectar todos" de A, com a prova de tenant real: o painel espera, derruba e conta a raiz nova;
+    - as esperas dos testes de duas conexões são conferidas no PostgreSQL (pg_blocking_pids), não pelo relógio;
     - repetição só em 55P03/40P01;
   - `scripts/registro-migrations-banco.postgres.test.cjs`: caso da 156 no registro;
   - exportação com o modelo "156".
