@@ -4,7 +4,7 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
 import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
-import { variasFestasDisponivel } from "./varias-festas.ts";
+import { travarCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
  * Painel do buffet para a área "Minha festa" (123). Toda função recebe a transação do tenant comprovado
@@ -210,37 +210,52 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
   return { caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
 }
 
-/** Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo. */
+/**
+ * Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo.
+ * 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho da 156
+ * só alcança o cadastro quando cai uma sessão do contratante aqui); o segundo responsável só sai desta festa. Ordem das
+ * travas (ver travarCadastro): cadastro → festa → todas as sessões que vão cair, num SELECT só com espera curta (se
+ * estourar, a rota repete a transação inteira). O total é de aparelhos (raízes distintas) que ESTA operação derrubou,
+ * contado depois das quedas.
+ */
 export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string) {
+  if (!(await variasFestasDisponivel(tx))) {
+    const f = await festaDaEmpresa(tx, ctx, festaId, true);
+    const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+    await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
+    return { desconectados: n };
+  }
+  await travarCadastro(tx, ctx.empresaId, (await festaDaEmpresa(tx, ctx, festaId)).clienteId);
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
-  // 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho
-  // da 156 só alcança o cadastro quando cai uma sessão do contratante aqui). O segundo responsável só sai desta festa.
-  // O total vem ANTES das quedas, um aparelho por raiz (o gatilho derruba as outras festas no meio do caminho).
-  const com156 = await variasFestasDisponivel(tx);
-  const antes = com156 ? (await tx.query<{ n: number }>(
+  const params = [f.festaId, f.clienteId, ctx.empresaId];
+  const alcance = `(s.festa_id = $1::uuid OR (p.papel = 'CONTRATANTE' AND p.cliente_id = $2::uuid AND s.empresa_id = $3::uuid))`;
+  await travarSessoes(tx,
+    `SELECT 1 FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
+      WHERE s.revogada_em IS NULL AND ${alcance} ORDER BY s.id FOR UPDATE OF s`,
+    params);
+  const inicio = (await tx.query<{ t: string }>("SELECT clock_timestamp()::text AS t")).rows[0].t;
+  await tx.query("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU')", [f.festaId]);
+  await tx.query(
+    `WITH u AS (
+       UPDATE area_familia_sessoes s SET revogada_em = clock_timestamp(), motivo_revogacao = 'BUFFET_DESCONECTOU'
+         FROM festa_pessoas p
+        WHERE p.id = s.pessoa_id AND p.papel = 'CONTRATANTE' AND p.cliente_id = $1::uuid AND s.empresa_id = $2::uuid
+          AND s.revogada_em IS NULL
+       RETURNING s.festa_id, s.empresa_id, s.pessoa_id)
+     INSERT INTO area_familia_eventos (festa_id, empresa_id, pessoa_id, tipo, motivo)
+       SELECT DISTINCT festa_id, empresa_id, pessoa_id, 'SESSOES_DERRUBADAS', 'BUFFET_DESCONECTOU' FROM u`,
+    [f.clienteId, ctx.empresaId],
+  );
+  // Só esta operação derruba com BUFFET_DESCONECTOU (ou, pela cascata, ORIGEM_ENCERRADA) as sessões deste alcance depois de
+  // `inicio`: as ativas estavam presas aqui e as outras operações do app no cadastro esperam a trava dele.
+  const n = (await tx.query<{ n: number }>(
     `SELECT count(DISTINCT coalesce(s.origem_sessao_id, s.id))::int AS n
        FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
-      WHERE s.revogada_em IS NULL AND s.expira_em > clock_timestamp()
-        AND (s.festa_id = $1::uuid OR (p.papel = 'CONTRATANTE' AND p.cliente_id = $2::uuid AND s.empresa_id = $3::uuid))`,
-    [f.festaId, f.clienteId, ctx.empresaId],
-  )).rows[0].n : null;
-  const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
-  if (com156) {
-    await tx.query(
-      `WITH u AS (
-         UPDATE area_familia_sessoes s SET revogada_em = clock_timestamp(), motivo_revogacao = 'BUFFET_DESCONECTOU'
-           FROM festa_pessoas p
-          WHERE p.id = s.pessoa_id AND p.papel = 'CONTRATANTE' AND p.cliente_id = $1::uuid AND s.empresa_id = $2::uuid
-            AND s.revogada_em IS NULL
-         RETURNING s.festa_id, s.empresa_id, s.pessoa_id),
-       e AS (INSERT INTO area_familia_eventos (festa_id, empresa_id, pessoa_id, tipo, motivo)
-         SELECT DISTINCT festa_id, empresa_id, pessoa_id, 'SESSOES_DERRUBADAS', 'BUFFET_DESCONECTOU' FROM u)
-       SELECT count(*)::int AS n FROM u`,
-      [f.clienteId, ctx.empresaId],
-    );
-  }
+      WHERE s.revogada_em >= $4::timestamptz AND s.motivo_revogacao IN ('BUFFET_DESCONECTOU', 'ORIGEM_ENCERRADA') AND ${alcance}`,
+    [...params, inicio],
+  )).rows[0].n;
   await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
-  return { desconectados: antes ?? n };
+  return { desconectados: n };
 }
 
 export type NovoSegundo = { nome: string; whatsapp: string; email?: string | null; documento?: string | null };

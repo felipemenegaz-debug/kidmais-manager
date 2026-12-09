@@ -106,7 +106,6 @@ const sessao = (f: Festa, token: string) => acesso().lerSessao(executor(a), f.co
 async function trocar(f: Festa, token: string, destino: string) {
   const s = await sessao(f, token);
   assert.ok(s, "sessão ativa antes da troca");
-  await varias().travarTrocaDaRaiz(executor(a), s.sessaoId); // mesma ordem da rota: fila da raiz antes da troca
   const r = await varias().trocarFesta(executor(a), s, destino, "Safari no iPhone");
   if (r.ok) await validarAgora(a);
   return r;
@@ -281,21 +280,45 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     await acesso().sairDeTodos(executor(a), (await sessao(B, f3.token))!);
     for (const s of [r3.sessaoId, f3.sessaoId, outroAparelho.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
-    // 2b. "Sair de todos" com o cookie de uma filha que uma troca acabou de substituir (TROCA_DE_FESTA): com a raiz
-    // ativa, o cadastro inteiro cai mesmo assim (raiz, filha nova e outro aparelho), pelo cadastro e não pela sessão.
+    // 2b. "Sair de todos" AUTENTICADO com a filha de B, e uma troca termina antes da saída (como na rota, que autentica fora
+    // da transação): o cadastro autenticado conclui a saída (raiz, filha nova e outro aparelho caem).
     await limparLimite();
     const r6 = await entrar(A);
     const f6 = await ok(await trocar(A, r6.token, B.festaId));
+    const autenticada6 = (await sessao(B, f6.token))!;
+    const cadastro6 = (await varias().cadastroDaSessao(executor(a), autenticada6))!;
+    assert.deepEqual([cadastro6.raizId, cadastro6.clienteId], [r6.sessaoId, A.clienteId]);
     const g6 = await ok(await trocar(B, f6.token, A.festaId));
     const outro6 = await entrar(A);
     assert.equal((await linha(f6.sessaoId)).motivo, "TROCA_DE_FESTA");
-    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), B.codigo, f6.token), true);
+    await varias().sairDeTodosDoCadastro(executor(a), autenticada6, cadastro6);
     for (const s of [r6.sessaoId, g6.sessaoId, outro6.sessaoId]) assert.deepEqual(await linha(s).then((l) => [l.revogada, l.motivo]), [true, "SAIR_DE_TODOS"], s);
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
-    // Não se aplica (a rota segue pelo caminho de antes): token desconhecido, sessão que saiu, outro buffet.
-    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), B.codigo, "x".repeat(43)), false);
-    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), A.codigo, r6.token), false, "raiz já revogada");
-    assert.equal(await varias().sairDeTodosDoCadastro(executor(a), "outro-buffet", daEstranha.token), false);
+    // Um pedido NOVO com o cookie substituído (ou vencido) não autentica: a rota não chega a sair (só apaga o cookie).
+    await limparLimite();
+    const r8 = await entrar(A);
+    const f8 = await ok(await trocar(A, r8.token, B.festaId));
+    await ok(await trocar(B, f8.token, A.festaId));
+    assert.equal(await sessao(B, f8.token), null, "cookie substituído pela troca não autentica");
+    const r9 = await entrar(A);
+    await a.query("UPDATE area_familia_sessoes SET expira_em = criado_em + interval '1 millisecond' WHERE id = $1::uuid", [r9.sessaoId]);
+    assert.equal(await sessao(A, r9.token), null, "cookie vencido não autentica");
+    assert.equal(await varias().cadastroDaSessao(executor(a), { ...(await sessao(estranha, daEstranha.token))!, papel: "SEGUNDO_RESPONSAVEL" }), null, "segundo responsável segue pelo caminho de antes");
+
+    // 2c. "Sair deste aparelho" autenticado com a filha de B, e uma troca para A termina antes da saída: cai a RAIZ do
+    // aparelho e, com ela, a filha nova; o outro aparelho do mesmo cadastro continua.
+    await limparLimite();
+    const r10 = await entrar(A);
+    const f10 = await ok(await trocar(A, r10.token, B.festaId));
+    const autenticada10 = (await sessao(B, f10.token))!;
+    const cadastro10 = (await varias().cadastroDaSessao(executor(a), autenticada10))!;
+    const g10 = await ok(await trocar(B, f10.token, A.festaId));
+    const outro10 = await entrar(A);
+    await varias().sairDesteAparelho(executor(a), autenticada10, cadastro10);
+    assert.deepEqual(await linha(r10.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
+    assert.deepEqual(await linha(g10.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"]);
+    assert.equal(await sessao(A, g10.token), null, "o cookie devolvido pela troca não vale mais");
+    assert.ok(await sessao(A, outro10.token), "o outro aparelho segue conectado");
 
     // 3. "Desconectar todos" do buffet na festa B derruba a sessão que entrou pela A, mesmo sem filha em B.
     await limparLimite();
@@ -318,7 +341,7 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     const porB = await entrar(B);
     const desc2 = await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
     for (const s of [porA.sessaoId, porB.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
-    assert.equal(desc2.desconectados, 2, "um por raiz, contado antes das quedas");
+    assert.equal(desc2.desconectados, 2, "um por raiz, das sessões que esta operação derrubou");
     // 3d. Raiz em A com filha em B: um aparelho só.
     await limparLimite();
     const r7 = await entrar(A);
@@ -393,67 +416,140 @@ test("156: o down recusa quando há sessão de outra festa gravada", { skip: !op
   });
 });
 
-test("156: duas conexões — troca pela filha × revogação da raiz: a troca desiste da trava e a revogação termina", { skip: !opt(), timeout: 90_000 }, async (t) => {
-  if (!pronto) return t.skip("modelo sem a 125");
-  // Dados GRAVADOS (a outra conexão precisa vê-los). Último teste do arquivo; o banco da suíte é descartável.
+/**
+ * Testes de duas conexões: os dados ficam GRAVADOS (a outra conexão precisa vê-los). São os últimos do arquivo; o banco da
+ * suíte é descartável. Cada conexão tem statement_timeout de 15 s para nada ficar preso se o teste errar.
+ */
+async function gravado<T>(corpo: () => Promise<T>): Promise<T> {
   await a.query("BEGIN");
   const restaurarPool = poolNaTransacao(a);
   const restaurarAmbiente = ambienteAssinatura();
-  let A: Festa, B: Festa, C: Festa, raiz: Awaited<ReturnType<typeof entrar>>, filha: Extract<Awaited<ReturnType<typeof trocar>>, { ok: true }>;
   try {
-    A = await festa(40);
-    B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
-    C = await festa(80, A.c, doCliente(A), "Carla Sintética");
-    raiz = await entrar(A);
-    filha = await ok(await trocar(A, raiz.token, B.festaId));
+    const r = await corpo();
     await a.query("COMMIT");
+    return r;
   } catch (e) {
     await a.query("ROLLBACK");
     throw e;
   } finally { nativos.clear(); restaurarAmbiente(); restaurarPool(); }
-
+}
+async function duasConexoes(corpo: (b: Client) => Promise<void>) {
   const b = await conectarDescartavel({ travar: false });
   try {
-    // Conexão T (b): a troca, como na rota — fila da raiz, sessão da FILHA presa (FOR SHARE).
-    await b.query("BEGIN");
-    await b.query("SET LOCAL statement_timeout = '15s'"); // nada fica preso se o teste errar
-    await varias().travarTrocaDaRaiz(executor(b), filha.sessaoId);
-    const presa = await acesso().lerSessao(executor(b), B.codigo, filha.token, { travar: true });
-    assert.ok(presa, "a filha está ativa");
-    // Conexão R (a): o buffet/família revoga a RAIZ; a cascata da 156 espera pela filha presa em T.
-    await a.query("BEGIN");
-    await a.query("SET LOCAL statement_timeout = '15s'");
-    const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [raiz.sessaoId]);
-    await new Promise((r) => setTimeout(r, 200));
-    // T agora precisa da raiz (presa por R): ciclo. A troca desiste em 300 ms, antes do detector de deadlock (1 s).
-    await assert.rejects(varias().trocarFesta(executor(b), presa, C.festaId, "Safari no iPhone"), (e) => varias().trocaTravada(e), "a troca desiste");
-    await b.query("ROLLBACK");
-    await revogacao;
-    await a.query("COMMIT");
-    assert.deepEqual(await linha(raiz.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
-    assert.deepEqual(await linha(filha.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"]);
-    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
-    // A repetição da rota relê a sessão: a filha caiu, então a troca termina em "entre de novo".
-    await b.query("BEGIN");
-    await varias().travarTrocaDaRaiz(executor(b), filha.sessaoId);
-    assert.equal(await acesso().lerSessao(executor(b), B.codigo, filha.token, { travar: true }), null);
-    await b.query("ROLLBACK");
+    await corpo(b);
   } finally {
     await b.query("ROLLBACK").catch(() => undefined);
     await a.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(b);
   }
+}
+const comecar = async (c: Client) => { await c.query("BEGIN"); await c.query("SET LOCAL statement_timeout = '15s'"); };
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("156: duas conexões — troca concluída × revogação da raiz: a revogação espera e derruba também a filha nova", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { B, C, raiz, filha } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+    const raiz = await entrar(A);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    return { B, C, raiz, filha };
+  });
+  await duasConexoes(async (b) => {
+    // T (b): a troca B → C termina, com a raiz e a filha presas, e ainda não fez COMMIT.
+    const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
+    await comecar(b);
+    const nova = await ok(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"));
+    // R (a): revoga a RAIZ direto (como o cancelamento do contrato da festa A): espera T.
+    await comecar(a);
+    const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'CONTRATO_CANCELADO' WHERE id = $1::uuid", [raiz.sessaoId]);
+    await esperar(300);
+    await b.query("COMMIT");
+    await revogacao;
+    await a.query("COMMIT");
+    assert.deepEqual(await linha(raiz.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "CONTRATO_CANCELADO"]);
+    assert.deepEqual(await linha(nova.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"], "a filha nova cai pela cascata");
+    assert.equal(await acesso().lerSessao(executor(a), C.codigo, nova.token), null);
+  });
 });
 
-test("156: repetirTrocaSeTravada repete só 55P03/40P01, até 3 vezes", async () => {
+test("156: duas conexões — revogação que prende a filha e pede a raiz × troca: a troca desiste em ≤ 300 ms e a revogação termina", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { B, C, raiz, filha } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+    const raiz = await entrar(A);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    return { B, C, raiz, filha };
+  });
+  await duasConexoes(async (b) => {
+    const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
+    // R (a): prende a FILHA (como a troca de contato, que derruba a filha e depois, pela cascata, a raiz). Depois que T
+    // começa a travar as sessões, R pede a raiz: se T já a tiver, há ciclo, e T precisa desistir antes do detector de R.
+    await comecar(a);
+    await a.query("SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid FOR UPDATE", [filha.sessaoId]);
+    // T (b): a troca B → C entra e trava (raiz e filha no mesmo SELECT, com teto).
+    await comecar(b);
+    const inicio = Date.now();
+    const troca = varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone").then(
+      () => assert.fail("a troca devia desistir"), (e) => ({ e, ms: Date.now() - inicio }));
+    await esperar(100);
+    const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [filha.sessaoId]);
+    const { e, ms } = await troca;
+    assert.ok(varias().travaOcupada(e), `a troca desiste com 55P03: ${String((e as { code?: string }).code)}`);
+    assert.ok(ms < 1000, `desistiu antes do detector de deadlock (${ms} ms)`);
+    await b.query("ROLLBACK");
+    await revogacao;
+    await a.query("COMMIT");
+    assert.deepEqual(await linha(filha.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
+    assert.deepEqual(await linha(raiz.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"], "a cascata filha → raiz terminou");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
+    // A repetição da rota encontra a sessão encerrada: "entre de novo".
+    await comecar(b);
+    assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"), { ok: false, motivo: "SESSAO" });
+    await b.query("ROLLBACK");
+  });
+});
+
+test("156: duas conexões — \"Desconectar todos\" pelas festas A e B do mesmo cadastro ao mesmo tempo: as duas terminam e os dois segundos caem", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { A, B, raiz, filha, segA, segB } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    await admin().cadastrarSegundo(executor(a), A.ctx, A.festaId, { nome: "Gil Segundo", whatsapp: "11944443333" }, pepper());
+    await admin().cadastrarSegundo(executor(a), B.ctx, B.festaId, { nome: "Iara Segunda", whatsapp: "11955554444" }, pepper());
+    const segA = await entrar(A, "SEGUNDO_RESPONSAVEL", null);
+    const segB = await entrar(B, "SEGUNDO_RESPONSAVEL", null);
+    const raiz = await entrar(A);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    return { A, B, raiz, filha, segA, segB };
+  });
+  await duasConexoes(async (b) => {
+    await comecar(a);
+    await comecar(b);
+    const porA = await admin().desconectarTodos(executor(a), A.ctx, A.festaId);
+    const porB = admin().desconectarTodos(executor(b), B.ctx, B.festaId); // espera a trava do cadastro
+    await esperar(300);
+    await a.query("COMMIT");
+    const rB = await porB;
+    await b.query("COMMIT");
+    assert.equal(porA.desconectados, 2, "o segundo de A e o aparelho do contratante (raiz + filha)");
+    assert.equal(rB.desconectados, 1, "só o segundo de B sobrou");
+    for (const s of [raiz.sessaoId, filha.sessaoId, segA.sessaoId, segB.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+  });
+});
+
+test("156: repetirSeTravaOcupada repete só 55P03/40P01, até 3 vezes", async () => {
   let n = 0;
   const travada = Object.assign(new Error("lock timeout"), { code: "55P03" });
-  assert.equal(await varias().repetirTrocaSeTravada(async () => { n++; if (n < 3) throw travada; return "ok"; }), "ok");
+  assert.equal(await varias().repetirSeTravaOcupada(async () => { n++; if (n < 3) throw travada; return "ok"; }), "ok");
   assert.equal(n, 3);
   n = 0;
-  await assert.rejects(varias().repetirTrocaSeTravada(async () => { n++; throw travada; }), /lock timeout/);
+  await assert.rejects(varias().repetirSeTravaOcupada(async () => { n++; throw travada; }), /lock timeout/);
   assert.equal(n, 3);
   n = 0;
-  await assert.rejects(varias().repetirTrocaSeTravada(async () => { n++; throw new Error("outro"); }), /outro/);
+  await assert.rejects(varias().repetirSeTravaOcupada(async () => { n++; throw new Error("outro"); }), /outro/);
   assert.equal(n, 1, "outro erro não repete");
 });
