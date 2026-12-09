@@ -444,7 +444,7 @@ test('rodada 3 do Astra (P3): só MARKETING_VISUALIZAR não abre o editor de ori
 });
 
 test('conversão: a explicação da soma das linhas só aparece quando a soma de uma coluna de pessoas passa do Total',()=>{
-  const NOTA='O Total conta cada pessoa uma vez. Quem tem negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.';
+  const NOTA='O Total conta cada pessoa uma vez. Quem tem contatos ou negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.';
   const render=(dados:unknown)=>renderToStaticMarkup(createElement(carregar(dados).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
   const base=resumo(true);
   assert.ok(!render(base).includes('O Total conta cada pessoa uma vez'),'linhas que somam o Total: sem a frase');
