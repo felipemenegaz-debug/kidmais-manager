@@ -86,24 +86,67 @@ test('envio: multipart só com o arquivo; depois abre a importação pelo docume
   assert.deepEqual(recusa, { ok: false, mensagem: 'A revisão mudou em outra aba. Atualize a página.', codigo: 'IMPORTACAO_DESATUALIZADA' });
 });
 
-test('tela: falha explícita; demonstração exige escolha e liberação abre modo real', async () => {
-  for (const [habilitado, esperado] of [[false, 'Demo'], [true, 'Real']] as const) {
-    const Demo = function Demo() {};
-    const Real = function Real() {};
-    const tela = carregarComponente('components/admin/importacao/ImportacaoContrato.tsx', {
-      'next/navigation': { useRouter: () => ({ replace() {} }) }, 'next/link': { default: 'a' },
-      '@/lib/http/admin-fetch': { adminFetch: async () => new Response() },
-      './ImportarContratoAntigo': { default: Demo },
-      './ImportacaoReal': { default: Real },
-      './cliente-importacao': { verificarImportacao: async () => habilitado ? ({ ok: true, dados: { habilitado: true } }) : ({ ok: false, mensagem: 'Importação desabilitada', codigo: 'INTELIGENCIA_DESATIVADA' }) },
-      './importacao.module.css': cssFalso,
-    });
+type EstadoTela = { ok: true; dados: { habilitado: boolean } } | { ok: false; mensagem: string; codigo: string | null };
+function telaImportacao(verificar: () => Promise<EstadoTela>) {
+  const Real = function Real() {};
+  const tela = carregarComponente('components/admin/importacao/ImportacaoContrato.tsx', {
+    'next/link': { default: 'a' },
+    '@/lib/http/admin-fetch': { adminFetch: async () => new Response() },
+    './ImportacaoReal': { default: Real },
+    './cliente-importacao': { verificarImportacao: verificar },
+    './importacao.module.css': cssFalso,
+  });
+  return { tela, Real, constantes: tela.modulo as { MENSAGEM_NAO_LIBERADA: string; MENSAGEM_FALHA_VERIFICAR: string } };
+}
+
+test('tela: importação desligada diz que não está liberada e não oferece demonstração; liberada abre o modo real', async () => {
+  const NAO_LIBERADA = 'A importação de contratos ainda não está liberada para a sua empresa.';
+  const casos: Array<{ resposta: EstadoTela | 'rede'; esperado: string | null }> = [
+    { resposta: { ok: true, dados: { habilitado: true } }, esperado: null },
+    { resposta: { ok: false, mensagem: 'Copiloto indisponível neste ambiente.', codigo: 'INTELIGENCIA_DESATIVADA' }, esperado: NAO_LIBERADA },
+    { resposta: { ok: true, dados: { habilitado: false } }, esperado: NAO_LIBERADA },
+    { resposta: { ok: false, mensagem: 'A importação ainda não está disponível neste ambiente.', codigo: 'IMPORTACAO_INDISPONIVEL' }, esperado: 'A importação ainda não está disponível neste ambiente.' },
+    { resposta: { ok: false, mensagem: 'Seu acesso não permite importar contratos.', codigo: 'INTELIGENCIA_NAO_AUTORIZADA' }, esperado: 'Seu acesso não permite importar contratos.' },
+    { resposta: { ok: false, mensagem: 'Não foi possível concluir agora.', codigo: null }, esperado: 'Não foi possível concluir agora.' },
+    { resposta: 'rede', esperado: 'Não foi possível verificar a importação. Tente novamente.' },
+  ];
+  for (const caso of casos) {
+    const { tela, Real, constantes } = telaImportacao(async () => { if (caso.resposta === 'rede') throw new TypeError('offline'); return caso.resposta; });
+    assert.equal(constantes.MENSAGEM_NAO_LIBERADA, NAO_LIBERADA);
     tela.render();
     tela.efeitos();
     await tique();
     const arvore = tela.render();
-    if (esperado === 'Real') assert(achar(arvore, Real)); else { assert(!elementos(arvore).some((e) => e.type === Demo)); assert.match(texto(arvore), /Importação desabilitada/); const botao = achar(arvore, 'button', 'Abrir demonstração com dados fictícios'); (botao.props.onClick as () => void)(); assert(achar(tela.render(), Demo)); }
+    if (caso.esperado === null) { assert(achar(arvore, Real)); continue; }
+    assert(!elementos(arvore).some((e) => e.type === Real));
+    assert.equal(texto(achar(arvore, 'p', caso.esperado)), caso.esperado);
+    const t = texto(arvore);
+    assert.doesNotMatch(t, /Copiloto/);
+    assert.doesNotMatch(t, /demonstração|fictícios/i);
+    assert.match(t, /Nenhum arquivo foi lido/);
+    assert.deepEqual(elementos(arvore).filter((e) => e.type === 'button').map((e) => texto(e)), ['Tentar novamente']);
   }
+});
+
+test('tela: Tentar novamente consulta de novo e abre a importação quando ela passa a estar liberada', async () => {
+  const respostas: EstadoTela[] = [
+    { ok: false, mensagem: 'Copiloto indisponível neste ambiente.', codigo: 'INTELIGENCIA_DESATIVADA' },
+    { ok: true, dados: { habilitado: true } },
+  ];
+  let chamadas = 0;
+  const { tela, Real } = telaImportacao(async () => respostas[chamadas++]);
+  tela.render();
+  tela.efeitos();
+  await tique();
+  let arvore = tela.render();
+  assert.equal(chamadas, 1);
+  (achar(arvore, 'button', 'Tentar novamente').props.onClick as () => void)();
+  arvore = tela.render();
+  assert.match(texto(arvore), /Verificando disponibilidade/);
+  tela.efeitos();
+  await tique();
+  assert.equal(chamadas, 2);
+  assert(achar(tela.render(), Real));
 });
 
 test('confirmar o registro não anuncia sucesso: segue para Festa e agenda; importação já registrada reabre a integração', async () => {
