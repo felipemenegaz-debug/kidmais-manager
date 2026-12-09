@@ -25,11 +25,11 @@ export const LIMITES = {
   CONTRATO_PUBLICO_ORIGEM: { nome: "contrato:publico:origem", limite: 40, janelaSegundos: 3600 },
   /** Reserva por e-mail do código: por origem. */
   RESERVA_EMAIL_ORIGEM: { nome: "identidade:reserva-email:origem", limite: 6, janelaSegundos: 3600 },
-  /** Leituras pesadas da área (PDF e Pix): por SESSÃO, não por origem (o sujeito é o id da sessão). */
+  /** Leituras pesadas da área (PDF e Pix): por SESSÃO, não por origem (o sujeito é a sessão raiz; sem a 156, a própria). */
   AREA_LEITURA_SESSAO: { nome: "area:leitura:sessao", limite: 120, janelaSegundos: 3600 },
-  /** Ações da família (F3: já paguei, feito, convite, link, remoção): por SESSÃO. */
+  /** Ações da família (F3: já paguei, feito, convite, link, remoção): por SESSÃO (raiz com a 156). */
   AREA_ACAO_SESSAO: { nome: "area:acao:sessao", limite: 30, janelaSegundos: 3600 },
-  /** Troca de festa do contratante (156): por SESSÃO. Cada troca cria uma sessão nova; a conta segue a sessão de onde saiu. */
+  /** Troca de festa do contratante (156): por SESSÃO RAIZ. Cada troca cria uma sessão nova; a conta segue a raiz. */
   AREA_TROCA_SESSAO: { nome: "area:troca:sessao", limite: 30, janelaSegundos: 3600 },
 } as const satisfies Record<string, RegraLimite>;
 

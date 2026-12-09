@@ -166,10 +166,14 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
           JOIN contratos co ON co.id = fo.contrato_id JOIN fechamentos fe ON fe.id = co.fechamento_id
          WHERE o.id = s.origem_sessao_id AND o.festa_id <> s.festa_id)`
     : "NULL::text";
+  // Com a 156: quem voltou para a festa de origem tem a raiz e a filha de volta na mesma festa; é um aparelho só (a filha).
+  const semRaizDeVolta = porOutraFesta === "NULL::text" ? ""
+    : `AND NOT EXISTS (SELECT 1 FROM area_familia_sessoes d WHERE d.origem_sessao_id = s.id AND d.festa_id = s.festa_id
+         AND d.revogada_em IS NULL AND d.expira_em > clock_timestamp())`;
   const aparelhos = (await tx.query<{ id: string; papel: PapelArea; aparelho: string | null; criado_em: Date; ultimo_uso_em: Date; lembrar: boolean; por_outra_festa: string | null }>(
     `SELECT s.id::text AS id, p.papel, s.aparelho, s.criado_em, s.ultimo_uso_em, s.lembrar, ${porOutraFesta} AS por_outra_festa
        FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
-      WHERE s.festa_id = $1::uuid AND s.revogada_em IS NULL AND s.expira_em > clock_timestamp()
+      WHERE s.festa_id = $1::uuid AND s.revogada_em IS NULL AND s.expira_em > clock_timestamp() ${semRaizDeVolta}
       ORDER BY s.ultimo_uso_em DESC LIMIT 50`,
     [f.festaId],
   )).rows;
@@ -209,7 +213,23 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
 /** Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo. */
 export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string) {
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
-  const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+  let n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+  // 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho
+  // da 156 só alcança o cadastro quando cai uma sessão do contratante aqui). O segundo responsável só sai desta festa.
+  if (await variasFestasDisponivel(tx)) {
+    n += (await tx.query<{ n: number }>(
+      `WITH u AS (
+         UPDATE area_familia_sessoes s SET revogada_em = clock_timestamp(), motivo_revogacao = 'BUFFET_DESCONECTOU'
+           FROM festa_pessoas p
+          WHERE p.id = s.pessoa_id AND p.papel = 'CONTRATANTE' AND p.cliente_id = $1::uuid AND s.empresa_id = $2::uuid
+            AND s.revogada_em IS NULL
+         RETURNING s.festa_id, s.empresa_id, s.pessoa_id),
+       e AS (INSERT INTO area_familia_eventos (festa_id, empresa_id, pessoa_id, tipo, motivo)
+         SELECT DISTINCT festa_id, empresa_id, pessoa_id, 'SESSOES_DERRUBADAS', 'BUFFET_DESCONECTOU' FROM u)
+       SELECT count(*)::int AS n FROM u`,
+      [f.clienteId, ctx.empresaId],
+    )).rows[0].n;
+  }
   await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
   return { desconectados: n };
 }

@@ -547,15 +547,15 @@ function SuasFestas({ base, festas }: { base: string; festas: FestaDoContratante
             key={f.id}
             type="button"
             className={f.atual ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
-            aria-pressed={f.atual}
-            disabled={f.atual || trocando !== null}
-            onClick={() => trocar(f.id)}
+            aria-current={f.atual ? "true" : undefined}
+            aria-disabled={trocando !== null ? "true" : undefined}
+            onClick={() => { if (!f.atual && trocando === null) void trocar(f.id); }}
           >
             {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
-            {trocando === f.id ? <span className={styles.srOnly}>, abrindo</span> : null}
           </button>
         ))}
       </div>
+      <p className={styles.festasTitulo} role="status">{trocando ? "Abrindo a festa…" : ""}</p>
       {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
     </section>
   );

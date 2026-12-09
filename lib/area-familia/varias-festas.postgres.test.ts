@@ -106,6 +106,7 @@ const sessao = (f: Festa, token: string) => acesso().lerSessao(executor(a), f.co
 async function trocar(f: Festa, token: string, destino: string) {
   const s = await sessao(f, token);
   assert.ok(s, "sessão ativa antes da troca");
+  await varias().travarTrocaDaRaiz(executor(a), s.sessaoId); // mesma ordem da rota: fila da raiz antes da troca
   const r = await varias().trocarFesta(executor(a), s, destino, "Safari no iPhone");
   if (r.ok) await validarAgora(a);
   return r;
@@ -169,18 +170,28 @@ test("156: o contratante vê as festas abertas do mesmo cadastro e troca entre e
 
     // A própria festa: recusa. Volta à festa de origem: filha nova em A; a filha de B cai com TROCA_DE_FESTA; a raiz segue.
     assert.deepEqual(await trocar(B, paraB.token, B.festaId), RECUSADO);
+    assert.deepEqual(await trocar(B, paraB.token, B.festaId.toUpperCase()), RECUSADO, "a própria festa em maiúsculas");
     const deVolta = await ok(await trocar(B, paraB.token, A.festaId));
     assert.deepEqual(await linha(paraB.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "TROCA_DE_FESTA"]);
     assert.deepEqual(await linha(deVolta.sessaoId).then((l) => [l.festa, l.origem, l.revogada]), [A.festaId, raiz.sessaoId, false]);
     assert.equal((await linha(raiz.sessaoId)).revogada, false, "a raiz segue sendo a prova do código");
     assert.equal(await sessao(B, paraB.token), null);
     assert.equal((await sessao(A, deVolta.token))?.festaId, A.festaId);
-    // A volta à festa de origem não é "outra festa": nenhuma marca no painel de A; B fica sem aparelho.
-    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), A.ctx, A.festaId)).aparelhos.map((x) => x.porOutraFesta), [null, null]);
+    // A volta à festa de origem não é "outra festa": um aparelho só em A (a filha, sem marca); B fica sem aparelho.
+    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), A.ctx, A.festaId)).aparelhos.map((x) => [x.id, x.porOutraFesta]), [[deVolta.sessaoId, null]]);
     assert.deepEqual((await admin().resumoAreaFamilia(executor(a), B.ctx, B.festaId)).aparelhos, []);
-    // De novo para B: reaproveita o contratante de B (não cria outro).
-    await ok(await trocar(A, deVolta.token, B.festaId));
+    // De novo para B (UUID em maiúsculas também vale): reaproveita o contratante de B (não cria outro).
+    const outraVez = await ok(await trocar(A, deVolta.token, B.festaId.toUpperCase()));
+    assert.equal((await linha(outraVez.sessaoId)).festa, B.festaId);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [B.festaId])).rows[0].n, 1);
+    // Pedido antigo que saiu com o cookie da raiz: a filha anterior cai; nunca duas filhas ativas na mesma raiz.
+    const antigo = await ok(await trocar(A, raiz.token, B.festaId));
+    assert.deepEqual(await linha(outraVez.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "TROCA_DE_FESTA"]);
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE origem_sessao_id = $1::uuid AND revogada_em IS NULL", [raiz.sessaoId])).rows[0].n, 1);
+    assert.equal((await linha(antigo.sessaoId)).revogada, false);
+    await recusaSql(`INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, origem_sessao_id, token_hash, lembrar, expira_em, aparelho)
+                     SELECT pessoa_id, festa_id, empresa_id, origem_sessao_id, $2, lembrar, expira_em, aparelho FROM area_familia_sessoes WHERE id = $1::uuid`,
+      [antigo.sessaoId, randomUUID().replace(/-/g, "").padEnd(64, "0")], /kidmais156_sessoes_origem_ativa_idx/, "segunda filha ativa à mão");
     // O limite conta pela raiz, de qualquer filha.
     assert.equal(await varias().raizDaSessao(executor(a), deVolta.sessaoId), raiz.sessaoId);
     assert.equal(await varias().raizDaSessao(executor(a), raiz.sessaoId), raiz.sessaoId);
@@ -277,6 +288,14 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     const soEmA = await entrar(A);
     await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
     for (const s of [r4.sessaoId, f4.sessaoId, soEmA.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+    assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+    // 3b. Sem nenhuma sessão do contratante em B (nunca entrou lá ou já saiu): o "Desconectar todos" de B alcança A também.
+    await limparLimite();
+    const semB = await entrar(A);
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid AND revogada_em IS NULL", [B.festaId])).rows[0].n, 0);
+    const desc = await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
+    assert.equal((await linha(semB.sessaoId)).revogada, true, "a sessão de A cai pelo cadastro");
+    assert.ok(desc.desconectados >= 1);
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
 
     // 4. Troca de contato do cadastro: tudo cai.

@@ -48,7 +48,13 @@ export default async function MinhaFestaPage({ params }: { params: Promise<{ emp
       const atual = await lerSessao(tx, empresa, token);
       if (!atual || atual.sessaoId !== primeira.sessaoId) return { sessao: null, dados: null, festas: [] };
       // 156: as outras festas abertas do mesmo cadastro (só o contratante; sem a 156, lista vazia).
-      const festas: FestaDoContratante[] = await listarFestasDoContratante(tx, atual);
+      // A lista é acessória: se falhar, a festa abre sem ela (o ponto de salvamento devolve a transação ao estado de antes).
+      await tx.query("SAVEPOINT lista_festas");
+      const festas: FestaDoContratante[] = await listarFestasDoContratante(tx, atual).catch(async (error) => {
+        console.error("[Kidmais Área da família] falha ao listar as festas", error instanceof Error ? error.name : "erro");
+        await tx.query("ROLLBACK TO SAVEPOINT lista_festas");
+        return [];
+      });
       return { sessao: atual, dados: await lerMinhaFesta(tx, atual, hojeBrasilia()), festas };
     }).catch((error) => {
       console.error("[Kidmais Área da família] falha ao ler a festa", error instanceof Error ? error.name : "erro");

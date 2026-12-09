@@ -145,7 +145,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
           <p key={a.id}>{rotulo(a.papel)} • {a.aparelho ?? 'Aparelho'} • entrou em {momento(a.entrouEm)} • último uso {momento(a.ultimoUsoEm)}{a.lembrar ? ' • lembrado' : ''}{a.porOutraFesta ? ` • entrou pela festa de ${diaDaFesta(a.porOutraFesta)}` : ''}</p>
         ))}
         {gestao && dados.aparelhos.length > 0 && <div className={styles.actions}>
-          <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Desconectar todos", 'Desconectar todos os aparelhos desta festa?', undefined, evento.currentTarget)) void acao({ acao: 'DESCONECTAR_TODOS' }); }}>Desconectar todos</button>
+          <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Desconectar todos", 'Desconectar todos os aparelhos desta festa? O contratante também sai das outras festas dele neste buffet.', undefined, evento.currentTarget)) void acao({ acao: 'DESCONECTAR_TODOS' }); }}>Desconectar todos</button>
         </div>}
       </>}
     </section>

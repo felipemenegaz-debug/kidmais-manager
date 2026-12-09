@@ -420,8 +420,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento', 'fechamento_revisoes'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
   '156': congelar({escopo: 'área da família, várias festas do mesmo contratante (subfatia 1): em area_familia_sessoes, coluna nova nula origem_sessao_id (FK para a própria tabela), validacao_id passa a nulo só com origem (CHECK de uma das duas provas), motivos de revogação ORIGEM_ENCERRADA e TROCA_DE_FESTA, índice das filhas ativas, a prova da 123 passa a valer só para a raiz, dois gatilhos/funções novos (filha válida e cascata) e troca o corpo de kidmais_123_festa_pessoas_validar(); nenhuma linha muda; exige, no registro, a 154 (e a 123 e a 125 pelo precheck)',
     arquivos: [['precheck', 'database/checks/20261208_156_precheck.sql', 'f607c354f399c61573eb73837f3454185be3aae2d7e39b6d239559df664ae03a'],
-      ['migration', 'database/migrations/20261208_156_area_familia_varias_festas.sql', 'd82b042625e0876e44e35f3255a493a268e971bed6452f14ad73061510a3292f'],
-      ['postcheck', 'database/checks/20261208_156_postcheck.sql', 'a289651df6e7a1a13078c54b81a050c6b5a7828d5f50345675ba4ceacd9533eb']],
+      ['migration', 'database/migrations/20261208_156_area_familia_varias_festas.sql', 'ebd3af88ddbf999a54c9bec75d6f5e24bf7295152ff379dfc752b65072082748'],
+      ['postcheck', 'database/checks/20261208_156_postcheck.sql', '45d02506110ad4ec0a38fde61c3d4a5bdf1dc9d0eb16cea54fb8ea72dc1909c7']],
     // criados = a coluna, as duas funções e as duas restrições novas (pelo nome, na tabela). Nada é removido por nome: o CHECK de
     // motivos e o gatilho de prova da 123 voltam com o MESMO nome, e o corpo novo de kidmais_123_festa_pessoas_validar() fica para o
     // postcheck (nenhum postcheck anterior fixa esse corpo, então não há cadeia de evidência). Todos presentes = presente; nenhum = ausente

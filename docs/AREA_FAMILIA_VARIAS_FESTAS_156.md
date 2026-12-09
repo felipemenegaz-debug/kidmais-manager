@@ -17,16 +17,18 @@ Decisões de Felipe em 08/12/2026 (D-VF-1..5, plano no vault "Plano area da fami
 - **Sem código novo ao trocar.** A sessão que nasceu do código (a "raiz") continua sendo a prova da entrada. A troca cria uma sessão "filha" na outra festa, ligada à raiz:
   - a filha tem o mesmo "lembrar" da raiz e prazo até o da raiz, nunca maior;
   - a troca não renova o prazo;
-  - a filha anterior cai com o motivo `TROCA_DE_FESTA`;
+  - toda filha ativa da raiz cai com o motivo `TROCA_DE_FESTA` (inclusive a de um pedido antigo feito com o cookie da raiz); o índice único da 156 garante no máximo uma filha ativa por raiz;
+  - trocas da mesma raiz passam uma de cada vez (trava consultiva na transação), sem deadlock entre pedidos simultâneos;
   - voltar à festa de origem também cria uma filha, porque o cookie guarda um token só.
 - **Contratante da outra festa.** Se a festa de destino ainda não tem a linha do contratante, ela é criada na troca, com autoria da pessoa da raiz. O banco só aceita se o autor for o contratante ativo de outra festa do mesmo cliente no mesmo buffet.
 - **Sair e desconectar valem para tudo:**
   - revogar a raiz derruba as filhas (`ORIGEM_ENCERRADA`);
   - encurtar a raiz encurta as filhas;
   - uma filha que sai (sair, sair de todos, desconexão pelo buffet, troca de contato) derruba a raiz;
-  - "Sair de todos os aparelhos" e o "Desconectar todos" do buffet, em qualquer festa, derrubam as sessões do contratante em todas as festas do mesmo cliente no mesmo buffet.
+  - "Sair de todos os aparelhos" e o "Desconectar todos" do buffet, em qualquer festa, derrubam as sessões do contratante em todas as festas do mesmo cliente no mesmo buffet. O "Desconectar todos" alcança o cadastro mesmo quando o contratante não tem sessão na festa escolhida; o segundo responsável sai só daquela festa.
 - **Recusa igual.** Festa de outro cliente, de outro buffet, cancelada, fechada, invalidada, a própria festa ou o segundo responsável: toda recusa responde igual (404 `FESTA_INDISPONIVEL`), sem dizer se a festa existe.
-- **Limite.** 30 trocas por hora, contadas pela raiz (`area:troca:sessao`); ao passar do limite, a rota responde 429.
+- **Limite.** 30 trocas por hora, contadas pela raiz (`area:troca:sessao`); ao passar do limite, a rota responde 429. As ações e as leituras pesadas (PDF, Pix) também contam pela raiz, para que ir e voltar entre festas não dê cota nova. Sem a 156, a rota responde 503 antes de gastar a cota.
+- **Painel na volta à origem.** Quem volta para a festa de origem tem a raiz e a filha na mesma festa; o painel mostra um aparelho só (a filha).
 
 ## Painel do buffet
 
@@ -46,10 +48,12 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   1. área ligada;
   2. origem do pedido;
   3. corpo `{ festa: uuid }`, validado no modo estrito;
-  4. sessão;
-  5. limite pela raiz;
-  6. transação que relê e prende a mesma sessão;
-  7. troca e cookie novo.
+  4. pepper (sem ele, 503 `INDISPONIVEL`);
+  5. sessão;
+  6. 156 aplicada (sem ela, 503 `TROCA_INDISPONIVEL`, sem gastar a cota);
+  7. limite pela raiz;
+  8. transação: fila da raiz (trava consultiva), relê e prende a mesma sessão;
+  9. troca (derruba toda filha ativa da raiz, cria a nova) e cookie novo.
 - **Página e tela:** `app/b/[empresa]/minha-festa/page.tsx` lê a lista na mesma transação da sessão. `components/area-familia/AreaFamilia.tsx` mostra "Suas festas neste buffet".
 - **Painel:** `resumoAreaFamilia` em `lib/area-familia/admin.ts` (campo `porOutraFesta`) e `components/festas/AreaFamiliaPainel.tsx`.
 

@@ -47,7 +47,9 @@ ALTER TABLE public.area_familia_sessoes
     (revogada_em IS NULL AND motivo_revogacao IS NULL)
     OR (revogada_em IS NOT NULL AND motivo_revogacao IN ('SAIR', 'SAIR_DE_TODOS', 'BUFFET_DESCONECTOU', 'CONTATO_ALTERADO',
         'PESSOA_REMOVIDA', 'CONTRATO_CANCELADO', 'FESTA_INVALIDADA', 'ORIGEM_ENCERRADA', 'TROCA_DE_FESTA')));
-CREATE INDEX kidmais156_sessoes_origem_ativa_idx ON public.area_familia_sessoes (origem_sessao_id)
+-- No máximo uma filha ativa por raiz: a troca derruba as filhas antes de criar a nova (pedidos antigos com o cookie da
+-- raiz não deixam duas filhas vivas).
+CREATE UNIQUE INDEX kidmais156_sessoes_origem_ativa_idx ON public.area_familia_sessoes (origem_sessao_id)
   WHERE origem_sessao_id IS NOT NULL AND revogada_em IS NULL;
 
 -- 2. A prova da 123 vale para a raiz; a filha tem a conferência dela.

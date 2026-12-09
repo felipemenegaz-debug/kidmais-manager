@@ -26,7 +26,7 @@ BEGIN
       RAISE EXCEPTION '156: restrição % ausente ou divergente', item.nome;
     END IF;
   END LOOP;
-  IF (SELECT pg_get_indexdef(to_regclass('public.kidmais156_sessoes_origem_ativa_idx'))) IS DISTINCT FROM 'CREATE INDEX kidmais156_sessoes_origem_ativa_idx ON public.area_familia_sessoes USING btree (origem_sessao_id) WHERE ((origem_sessao_id IS NOT NULL) AND (revogada_em IS NULL))' THEN
+  IF (SELECT pg_get_indexdef(to_regclass('public.kidmais156_sessoes_origem_ativa_idx'))) IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais156_sessoes_origem_ativa_idx ON public.area_familia_sessoes USING btree (origem_sessao_id) WHERE ((origem_sessao_id IS NOT NULL) AND (revogada_em IS NULL))' THEN
     RAISE EXCEPTION '156: índice kidmais156_sessoes_origem_ativa_idx ausente ou divergente';
   END IF;
   FOR item IN SELECT * FROM (VALUES

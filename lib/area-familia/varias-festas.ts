@@ -59,15 +59,20 @@ export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoAr
 
 /**
  * Troca para a festa `festaId` (outra do mesmo cadastro, ou de volta à festa de origem). Na transação da rota:
- *   1. trava a sessão atual e acha a raiz (a própria sessão ou a origem dela), ativa e não vencida;
+ *   0. a rota já chamou travarTrocaDaRaiz antes de lerSessao: trocas da mesma raiz passam uma de cada vez;
+ *   1. trava a sessão atual e a raiz (a própria sessão ou a origem dela), ativas e não vencidas;
  *   2. confere de novo, pela pessoa da raiz, que a festa é do mesmo cliente e do mesmo buffet e está aberta;
  *   3. usa o contratante da festa de destino ou o cria (autoria = a pessoa da raiz; o banco aceita só o mesmo cliente);
- *   4. derruba a filha atual (TROCA_DE_FESTA), cria a filha nova e grava ENTRADA na festa de destino.
- * Toda recusa é a mesma (RECUSADO): não diz se a festa existe.
+ *   4. derruba TODA filha ativa da raiz (TROCA_DE_FESTA; inclusive a de um pedido antigo com o cookie da raiz), cria a
+ *      filha nova e grava ENTRADA na festa de destino. O índice único da 156 garante no máximo uma filha ativa por raiz.
+ * Toda recusa é a mesma (RECUSADO): não diz se a festa existe. A disponibilidade vem antes do papel: sem a 156, todo
+ * mundo recebe INDISPONIVEL.
  */
-export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaId: string, aparelho: string | null): Promise<TrocaDeFesta> {
-  if (sessao.papel !== "CONTRATANTE") return { ok: false, motivo: "RECUSADO" };
+export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedida: string, aparelho: string | null): Promise<TrocaDeFesta> {
   if (!(await variasFestasDisponivel(tx))) return { ok: false, motivo: "INDISPONIVEL" };
+  if (sessao.papel !== "CONTRATANTE") return { ok: false, motivo: "RECUSADO" };
+  // O validador aceita UUID em maiúsculas; o banco devolve em minúsculas. Normaliza antes de comparar com a festa atual.
+  const festaId = festaPedida.toLowerCase();
 
   const atual = (await tx.query<{ raiz_id: string; filha: boolean }>(
     `SELECT coalesce(origem_sessao_id, id)::text AS raiz_id, origem_sessao_id IS NOT NULL AS filha
@@ -79,7 +84,7 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaId: s
 
   const raiz = (await tx.query<{ pessoa_id: string; lembrar: boolean }>(
     `SELECT pessoa_id::text AS pessoa_id, lembrar FROM area_familia_sessoes
-      WHERE id = $1::uuid AND origem_sessao_id IS NULL AND revogada_em IS NULL AND expira_em > clock_timestamp() FOR SHARE`,
+      WHERE id = $1::uuid AND origem_sessao_id IS NULL AND revogada_em IS NULL AND expira_em > clock_timestamp() FOR UPDATE`,
     [atual.raiz_id],
   )).rows[0];
   if (!raiz) return { ok: false, motivo: "RECUSADO" };
@@ -107,12 +112,11 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaId: s
   )).rows[0];
   if (!pessoa) return { ok: false, motivo: "RECUSADO" };
 
-  if (atual.filha) {
-    await tx.query(
-      "UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'TROCA_DE_FESTA' WHERE id = $1::uuid AND revogada_em IS NULL",
-      [sessao.sessaoId],
-    );
-  }
+  // Toda filha ativa da raiz cai (a atual e a de um pedido antigo que saiu com o cookie da raiz): uma filha por raiz.
+  await tx.query(
+    "UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'TROCA_DE_FESTA' WHERE origem_sessao_id = $1::uuid AND revogada_em IS NULL",
+    [atual.raiz_id],
+  );
 
   const token = gerarTokenArea();
   const nova = (await tx.query<{ id: string; expira_em: Date }>(
@@ -133,7 +137,19 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaId: s
 }
 
 /**
- * Sujeito do limite de trocas: a RAIZ (cada troca cria uma sessão nova, então contar pela sessão zeraria a conta).
+ * Fila das trocas da mesma raiz (156): trava consultiva da transação, pega ANTES de lerSessao(tx, { travar }). Sem ela,
+ * duas trocas com o mesmo cookie seguram a sessão em FOR SHARE e cada uma espera a outra no FOR UPDATE (deadlock).
+ * Sem a 156, não faz nada (a troca responde INDISPONIVEL).
+ */
+export async function travarTrocaDaRaiz(tx: DbExecutor, sessaoId: string): Promise<void> {
+  if (!(await variasFestasDisponivel(tx))) return;
+  const raiz = await raizDaSessao(tx, sessaoId);
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais156:troca:' || $1::text, 0))", [raiz]);
+}
+
+/**
+ * Sujeito dos limites da área com a 156 (troca, ações e leituras): a RAIZ (cada troca cria uma sessão nova, então contar pela sessão daria
+ * cota nova a cada ida e volta).
  * Sem a 156, a própria sessão.
  */
 export async function raizDaSessao(conexao: DbExecutor, sessaoId: string): Promise<string> {
