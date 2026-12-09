@@ -7,7 +7,7 @@ import { POOL_ORIGENS, observarErrosDoPool } from "../db/postgres.ts";
 import { conexaoDescartavelDoPoolPg } from "../db/transacao-com-prazo.ts";
 import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
 import { paginaEmbutida, paginaPublica } from "../fechamentos/rota-publica.ts";
-import { MAXIMO_ORIGENS, ORIGEM_PERMITIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura } from "./moldura.ts";
+import { MAXIMO_ORIGENS, ORIGEM_PERMITIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura, politicaDaSaida } from "./moldura.ts";
 import { navegacaoPublica } from "./navegacao.ts";
 import { CACHE_ERRO_MS, CACHE_MS, PRAZO_MS, limparCacheDasOrigens, lerOrigensDoBanco, origensDaPaginaEmbutida } from "./origens.ts";
 
@@ -286,4 +286,23 @@ test("troca de tela na página embutida carrega o documento de novo; fora dela s
     assert.doesNotMatch(fonte, /router\.(push|replace)\(/, `${f}: toda troca de tela passa por navegacaoPublica`);
     assert.match(fonte, /navegacaoPublica\(embutida, router\)/, f);
   }
+});
+
+test("domínio personalizado: /e reescrito para outra página nunca leva a lista do buffet", () => {
+  const lista = "frame-ancestors https://a.com.br";
+  assert.equal(politicaDaSaida("passar", lista), lista, "host da plataforma: a página /e recebe a lista");
+  assert.equal(politicaDaSaida("dominio", lista), POLITICA_FECHADA, "reescrita (ex.: /sd/<host>/404): ninguém embute");
+  assert.equal(politicaDaSaida("redirecionar", lista), lista);
+  assert.equal(politicaDaSaida("neutra", lista), lista);
+  assert.equal(politicaDaSaida("dominio", null), null, "fora de /e nada muda");
+  const proxy = readFileSync("proxy.ts", "utf8");
+  assert.match(proxy, /comMoldura\(comIndexacao\(reescrita\), politicaDaSaida\("dominio", politica\)\)/);
+  assert.equal((proxy.match(/comMoldura\(comIndexacao\(reescrita\)/g) ?? []).length, 1);
+});
+
+test("404 da página embutida: título neutro, sem a marca Kidmais, e o fundo cobre o iframe", () => {
+  const pagina = readFileSync("app/e/[empresa]/not-found.tsx", "utf8");
+  assert.match(pagina, /title: "Página indisponível"/);
+  assert.match(pagina, /robots: \{ index: false, follow: false \}/);
+  assert.match(readFileSync("app/e/[empresa]/pagina-embutida.module.css", "utf8"), /\.naoEncontrada \{[^}]*min-height: calc\(100svh/);
 });

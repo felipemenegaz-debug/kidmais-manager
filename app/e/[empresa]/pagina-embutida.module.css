@@ -25,6 +25,10 @@
   display: grid;
   gap: 8px;
   justify-items: center;
+  align-content: start;
+  /* Cobre o iframe inteiro (o body fica escuro em prefers-color-scheme: dark); o rodapé fica logo abaixo. */
+  min-height: calc(100svh - 52px);
+  box-sizing: border-box;
   padding: 48px 16px;
   text-align: center;
   background: #ffffff;

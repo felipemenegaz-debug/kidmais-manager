@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
-import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida, useTrocaDeTela } from "@/components/fechamento/MarcaPublica";
 import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import type { SalaoPublico } from "@/lib/agenda/salao-publico";
@@ -90,6 +90,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const marca = useMarcaPublica();
   const embutida = usePaginaEmbutida();
   const router = useRouter();
+  const [indo, iniciarTroca] = useTrocaDeTela();
   const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const [params, setParams] = useState<URLSearchParams | null>(null);
   const [lista, setLista] = useState<ListaPublica | null>(null);
@@ -146,7 +147,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const mesFotos = mesPorExtenso(lista?.saloes.find((s) => s.mesDasFotos)?.mesDasFotos ?? null);
 
   function continuar() {
-    if (!params || !escolhido) return;
+    if (!params || !escolhido || !iniciarTroca()) return;
     const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
     for (const k of PARAMETROS) { const v = params.get(k); if (v) p.set(k, v); }
     p.set("salao", escolhido.id);
@@ -230,7 +231,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       {escolhido ? (
         <div className={styles.barra}>
           <span>Salão de preferência: <strong>{escolhido.nome}</strong></span>
-          <button type="button" onClick={continuar}>Continuar com {escolhido.nome} →</button>
+          <button type="button" onClick={continuar} disabled={indo} aria-busy={indo || undefined}>{indo ? "Abrindo…" : <>Continuar com {escolhido.nome} →</>}</button>
         </div>
       ) : null}
     </main>

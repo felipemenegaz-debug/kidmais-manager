@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import KidmaisBrand from "@/components/layout/KidmaisBrand";
 import { MARCA_KIDMAIS, textosMarca, type ContatoPublico, type MarcaPublica } from "@/lib/fechamentos/marca-publica";
 import type { RegrasPagamento } from "@/lib/comercial/regras-pagamento";
@@ -16,6 +16,27 @@ export function PaginaEmbutidaProvider({ children }: { children: ReactNode }) {
 
 export function usePaginaEmbutida() {
   return useContext(Embutida);
+}
+
+/**
+ * Troca de tela em andamento: o botão fica ocupado e cliques repetidos são ignorados até a próxima tela abrir (na página
+ * embutida é um documento novo inteiro). Volta ao normal se a página reaparecer pelo histórico (pageshow do bfcache).
+ */
+export function useTrocaDeTela(): [boolean, () => boolean] {
+  const [indo, setIndo] = useState(false);
+  const travado = useRef(false);
+  useEffect(() => {
+    const reabrir = (e: PageTransitionEvent) => { if (e.persisted) { travado.current = false; setIndo(false); } };
+    window.addEventListener("pageshow", reabrir);
+    return () => window.removeEventListener("pageshow", reabrir);
+  }, []);
+  const iniciar = useCallback(() => {
+    if (travado.current) return false;
+    travado.current = true;
+    setIndo(true);
+    return true;
+  }, []);
+  return [indo, iniciar];
 }
 
 /** Só os endereços /b/<código> usam o provedor; sem ele, as telas continuam com a marca Kidmais. */

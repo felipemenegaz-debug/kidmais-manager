@@ -30,6 +30,16 @@ export function caminhoEmbutido(pathname: string) {
   return /^\/e(?:\/|$)/i.test(caminho) || /^\/e(?:\/|$)/i.test(pathname);
 }
 
+/**
+ * Política que a resposta do proxy leva. A lista do buffet só vale quando o pedido segue para a própria página /e da
+ * plataforma ("passar"). Numa reescrita de domínio personalizado o destino é outra página (por exemplo a 404 global, com
+ * links do painel): ali ninguém embute. Fora de /e (politica null) nada muda.
+ */
+export function politicaDaSaida(saida: "passar" | "dominio" | "redirecionar" | "neutra", politica: string | null): string | null {
+  if (politica == null) return null;
+  return saida === "dominio" ? POLITICA_FECHADA : politica;
+}
+
 /** As únicas telas que um buffet pode embutir (D-IF-1). */
 export const TELAS_EMBUTIDAS = ["disponibilidade", "saloes", "orcamento"] as const;
 

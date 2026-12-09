@@ -101,7 +101,7 @@ test('Umami: monta a abertura de salões só quando a lista é exibida', async (
                 'next/navigation': { useRouter: () => ({ replace }) },
                 '@/components/analytics/UmamiPublico': { default: UmamiPublico },
                 '@/components/fechamento/FestaDecoracao': { default: () => null },
-                '@/components/fechamento/MarcaPublica': { useMarcaPublica: () => ({ kidmais: true }), usePaginaEmbutida: () => false, MarcaPublicaCabecalho: () => null },
+                '@/components/fechamento/MarcaPublica': { useMarcaPublica: () => ({ kidmais: true }), usePaginaEmbutida: () => false, useTrocaDeTela: () => [false, () => true], MarcaPublicaCabecalho: () => null },
                 '@/components/disponibilidade/convidados-tela': {},
                 '@/lib/fechamentos/rota-publica': rotas,
                 '@/lib/pagina-embutida/navegacao': navegacao,

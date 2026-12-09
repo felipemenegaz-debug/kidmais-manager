@@ -3,7 +3,7 @@ import { classificarHost, criarContagem, grupoDaRota, type ResultadoProxy } from
 import { decidirEndereco } from "./lib/enderecos/roteamento";
 import { rotear } from "./lib/marketing/dominios/hosts";
 import { pareceListaDeContratos, urlSemBuscaAntiga } from "./components/admin/contrato-url";
-import { CABECALHO_MOLDURA, MOLDURA_CONFERIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura } from "./lib/pagina-embutida/moldura";
+import { CABECALHO_MOLDURA, MOLDURA_CONFERIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura, politicaDaSaida } from "./lib/pagina-embutida/moldura";
 
 const PAGINA_NEUTRA = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endereço em ajuste</title></head><body style="font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#090D1B;color:#F4F4F8;padding:24px;text-align:center"><p>Estamos ajustando o endereço. Tente de novo em alguns minutos.</p></body></html>';
 
@@ -105,7 +105,8 @@ export async function proxy(request: NextRequest) {
   // 127.0.0.1 por localhost na URL e passa a tratar toda reescrita do proxy como externa; use --hostname localhost.
   const destino = new URL(`${rota.destino}${request.nextUrl.search}`, request.url);
   const reescrita = cabecalhos ? NextResponse.rewrite(destino, { request: { headers: cabecalhos } }) : NextResponse.rewrite(destino);
-  return comContagem(comMoldura(comIndexacao(reescrita), politica), request, host, "dominio");
+  // /e num domínio personalizado é reescrito para outra página (ex.: a 404 global com links do painel): sempre 'none'.
+  return comContagem(comMoldura(comIndexacao(reescrita), politicaDaSaida("dominio", politica)), request, host, "dominio");
 }
 
 export const config = {

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida, useTrocaDeTela } from "@/components/fechamento/MarcaPublica";
 import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
@@ -97,6 +97,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
   const marca = useMarcaPublica();
   const embutida = usePaginaEmbutida();
   const router = useRouter();
+  const [indo, iniciarTroca] = useTrocaDeTela();
   const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
@@ -233,6 +234,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
 
   async function continuar() {
     if (!dataSelecionada || !periodoSelecionado || !horarioSelecionado) return;
+    if (!iniciarTroca()) return;
 
     const params = new URLSearchParams({
       origem: "DISPONIBILIDADE",
@@ -569,10 +571,11 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 <button
                   type="button"
                   className={styles.continueButton}
-                  disabled={!horarioSelecionado}
+                  disabled={!horarioSelecionado || indo}
+                  aria-busy={indo || undefined}
                   onClick={() => { void continuar(); }}
                 >
-                  Continuar para escolher o pacote →
+                  {indo ? "Abrindo…" : "Continuar para escolher o pacote →"}
                 </button>
 
                 <p className={styles.reservationNote}>
