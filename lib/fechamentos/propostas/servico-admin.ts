@@ -10,7 +10,7 @@ import { ehDonaDaConfigLegada } from "../../disponibilidade/config-legada.ts";
 import { revalidarHorarioSelecionado } from "../../disponibilidade/services/availability.service.ts";
 import { isAvailabilityServiceError } from "../../disponibilidade/services/errors.ts";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "../../comercial/repositories/index.ts";
-import { codigoDoPacoteDaTela } from "../../comercial/pacotes-v1.ts";
+import { codigoDoPacoteDoPainel } from "../../comercial/pacotes-v1.ts";
 import { obterContextoComercial, precificarAdicionais } from "../../comercial/services/pricing.service.ts";
 import { PricingServiceError } from "../../comercial/services/errors.ts";
 import { observacoesDasEscolhas } from "../../comercial/adicionais-escolhas.ts";
@@ -270,7 +270,7 @@ export type FisicoMantido = { periodoNome: string | null; salao: { id: string; n
 /** Etapa 5 r2: id do pacote vigente da empresa para o código da tela (a mesma tradução de resolverProposta), ou null. */
 export async function pacoteIdDaEntrada(tx: DbExecutor, empresaId: string, pacoteTela: string): Promise<string | null> {
   const dona = await ehDonaDaConfigLegada(tx, empresaId);
-  const codigo = codigoDoPacoteDaTela(pacoteTela, !dona);
+  const codigo = codigoDoPacoteDoPainel(pacoteTela, dona);
   return codigo ? (await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, tx))?.id ?? null : null;
 }
 export async function resolverProposta(tx: DbExecutor, empresaId: string, entrada: EntradaProposta, fisicoMantido: FisicoMantido | null = null): Promise<Resolvido> {
@@ -284,7 +284,7 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
 
   // Pacote vigente da empresa comprovada (mesma tradução da tela do fechamento do painel).
   const dona = await ehDonaDaConfigLegada(tx, empresaId);
-  const codigo = codigoDoPacoteDaTela(entrada.pacote, !dona);
+  const codigo = codigoDoPacoteDoPainel(entrada.pacote, dona);
   const pacote = codigo ? await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, tx) : null;
   if (!codigo || !pacote) recusar("PACOTE_INVALIDO", "Pacote não disponível nesta empresa.", 404);
   if (pacote.convidadosMaximos !== null && entrada.convidados > pacote.convidadosMaximos) {

@@ -203,3 +203,63 @@ test("C2: regras fixas da Kidmais no preço só para a dona (D2)", { timeout: 30
   const pizzaK = await pacoteComCodigoSeLivre(kidmais, "PIZZA_PARTY");
   assert.match(await mensagem(precificar(pizzaK, 10)), /Pizza Party atende de 20 a 100/, "C2: dona mantém a regra do Pizza Party");
 });
+
+test("F1 (09/12/2026): a dona fecha pelo painel o pacote extra dela (P_); código V1, P_ de outra empresa e extra inativo recusados", { timeout: 300_000 }, async (t) => {
+  if (pular()) { t.skip("opt-in ausente"); return; }
+  assert.ok(A && livre, "depende do cenário C1");
+  const id = async (sql: string, v: unknown[]) => (await client.query<{ id: string }>(sql, v)).rows[0].id;
+  const usuarioK = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Harness F1', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`, [`${cod("k")}@example.test`, SENHA]);
+  const mK = await id(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id::text AS id`, [kidmais, usuarioK]);
+  await client.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [mK]);
+  const donaK = { empresa: kidmais, usuario: usuarioK };
+  const criado = await novoPacote(donaK, "Aluguel do Salão", "4490.00", 20, 150);
+  const extra = { id: criado.pacote.id, codigo: criado.pacote.codigo };
+  const outroExtra = await novoPacote(donaK, "Extra Desligado", "1000.00", 20, 150);
+
+  // Agenda do painel: o extra entra à parte; os sete V1 continuam pela regra da Kidmais (fora de pacotesExtras).
+  const { extrasDaDona } = await import("./disponibilidade-pacote-publica.ts");
+  const lidos = await pacotesDaAgendaDaEmpresa(tx, kidmais, listarPacotesContrataveisDaEmpresa);
+  const extras = extrasDaDona(lidos);
+  assert.ok(extras.pacotes.some((p) => p.id === extra.codigo && p.nome === "Aluguel do Salão" && p.convidadosMinimos === 20 && p.convidadosMaximos === 150));
+  assert.ok(extras.pacotes.every((p) => p.id.startsWith("P_")), "nenhum código V1 vira extra");
+  assert.ok((extras.regras[extra.codigo] ?? []).length > 0, "regras de dia/horário do extra vêm do cadastro");
+
+  // Cliente sintético da dona pelo fluxo público com o pacote extra (o fluxo público usa o id interno do pacote).
+  const cpf = cpfValido();
+  const publico = await emTransacao(() => servicos.criarFechamentoPublicoComIdentidade({
+    dataEvento: "2098-10-03", horarioInicio: "11:00", horarioFim: "15:00", configuracaoAgendaId: turnos[0], pacoteId: extra.id,
+    convidados: 40, adicionais: [], valorProposto: 4490, buffetStatus: "PENDENTE", empresaEsperada: kidmais,
+    identidade: { tipo: "NOVO_CLIENTE" },
+    cliente: { nomeCompleto: "Cliente Sintético F1", cpf, telefone: "00000000004", whatsapp: "00000000005",
+      email: `pacote.f1.${cpf}@example.invalid`, cep: "00000000", logradouro: "Avenida Sintética", numero: "200", complemento: null,
+      bairro: "Bairro Sintético", cidade: "Cidade de Homologação", uf: "SP" },
+    aniversariante: { nome: "Aniversariante F1", temaPadrao: "Teste" },
+    cpfSemRevelarCadastro: true,
+  }, tx));
+  const { clienteId, aniversarianteId } = publico.fechamento;
+
+  usuarioAtual = usuarioK; empresaAtual = kidmais;
+  const base = {
+    dataFesta: "2098-10-10", horarioBase: "almoco", ajusteHorario: "0", horarioInicio: "11:00", horarioFim: "15:00",
+    statusDisponibilidade: "disponivel", convidadosPagantes: 40, buffetDefinicao: "depois", adicionaisSelecionados: [],
+    valorCombinado: "4490,00", formaPagamento: "pix_avista", aniversarianteId, idadeAniversariante: 6,
+  };
+  const admin = await emTransacao(() => servicos.criarFechamentoAdministrativo(clienteId, { ...base, pacote: extra.codigo }, { token: "sintetico" }));
+  const gravado = (await client.query<{ pacote_id: string; empresa_id: string }>(
+    `SELECT pacote_id::text AS pacote_id, empresa_id::text AS empresa_id FROM fechamentos WHERE id = $1::uuid`, [admin.fechamentoId])).rows[0];
+  assert.equal(gravado.pacote_id, extra.id, "F1: gravado com a linha vigente do extra da dona");
+  assert.equal(gravado.empresa_id, kidmais);
+
+  const outra = (dataFesta: string, extraCampos: Record<string, unknown>) =>
+    emTransacao(() => servicos.criarFechamentoAdministrativo(clienteId, { ...base, dataFesta, ...extraCampos }, { token: "sintetico" }));
+  await assert.rejects(outra("2098-10-17", { pacote: extra.codigo, convidadosPagantes: 19 }), /Aluguel do Salão possui mínimo de 20 pagantes/, "F1: mínimo do cadastro do extra, não a regra V1 da Kidmais");
+  await assert.rejects(outra("2098-10-17", { pacote: "POCKET" }), /fora do escopo/i, "F1: dona nunca escolhe um V1 pelo código (regras da Kidmais)");
+  await assert.rejects(outra("2098-10-17", { pacote: livre.codigo }), /Pacote não disponível/, "F1: P_ de outra empresa não existe na dona");
+  await client.query(`UPDATE pacotes SET ativo = false WHERE id = $1::uuid`, [outroExtra.pacote.id]);
+  await assert.rejects(outra("2098-10-17", { pacote: outroExtra.pacote.codigo }), /Pacote não disponível/, "F1: extra desligado sai do painel");
+  const depois = extrasDaDona(await pacotesDaAgendaDaEmpresa(tx, kidmais, listarPacotesContrataveisDaEmpresa));
+  assert.ok(!depois.pacotes.some((p) => p.id === outroExtra.pacote.codigo), "F1: extra desligado sai da agenda");
+  // A não vê o extra da dona.
+  const deA = await pacotesDaAgendaDaEmpresa(tx, A.empresa, listarPacotesContrataveisDaEmpresa);
+  assert.ok(!deA.pacotes.some((p) => p.id === extra.codigo));
+});

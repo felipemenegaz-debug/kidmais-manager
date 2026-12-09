@@ -1,4 +1,5 @@
 import { configuracaoModeloOficial } from './oficial/configuracao.ts';
+import { ehAluguelDoSalao } from './oficial/aluguel-salao-perfil.ts';
 
 /**
  * De onde sai o PDF de um contrato novo (regra do `gerar_pdf`, administrativo.service.ts). Uma função só, usada pelo
@@ -13,10 +14,13 @@ export type BaseDocumentoContrato = { migration072: boolean; modeloEmpresaAtivo:
 export const MENSAGEM_SEM_MODELO_EMPRESA = 'Esta empresa ainda não tem contrato próprio. Crie ou importe em Configurações › Documentos › Contrato do buffet.';
 export const MENSAGEM_SEM_TEMPLATE_OFICIAL = 'Pacote sem template oficial disponível.';
 
-export function fonteDoDocumentoContrato(e: BaseDocumentoContrato & { pacoteCodigo: string }): FonteDocumentoContrato {
+/** `pacoteNome`: o Aluguel do Salão da Kidmais é reconhecido pelo nome (código P_… muda por ambiente). */
+export function fonteDoDocumentoContrato(e: BaseDocumentoContrato & { pacoteCodigo: string; pacoteNome?: string | null }): FonteDocumentoContrato {
   if (e.modeloEmpresaAtivo) return 'EMPRESA';
   if (e.migration072 && !e.empresaKidmais) return 'SEM_MODELO_EMPRESA';
-  return configuracaoModeloOficial(e.pacoteCodigo) ? 'OFICIAL_KIDMAIS' : 'SEM_TEMPLATE_OFICIAL';
+  return configuracaoModeloOficial(e.pacoteCodigo) || ehAluguelDoSalao({ codigo: e.pacoteCodigo, nome: e.pacoteNome })
+    ? 'OFICIAL_KIDMAIS'
+    : 'SEM_TEMPLATE_OFICIAL';
 }
 
 /**
