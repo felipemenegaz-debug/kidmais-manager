@@ -537,8 +537,9 @@ test('r10 (Astra P2 da r9): reserva própria vencida, sinal valendo no destino e
         assert.equal(s.prazo, ate);
         assert.equal(s.selo, 'Vence amanhã');
         assert.equal(s.alerta, true);
-        // r11 (Astra P2): a recusa da assinatura nos dois estados da chave; com ela ligada, a reserva da versão não renova.
-        assert.equal(s.detalhe, `O sinal garante até ${prazoCurto(ate)}. ${TEXTOS_HORARIO.aceiteComRevisao}${chaveLigada ? ` ${TEXTOS_HORARIO.semRenovar}` : ''}`);
+        // r11 (Astra P2): a recusa da assinatura nos dois estados da chave. r12 (Fable P3): coberta pelo sinal, a reserva
+        // vencida não teria Renovar, então não se diz que ele sumiu.
+        assert.equal(s.detalhe, `O sinal garante até ${prazoCurto(ate)}. ${TEXTOS_HORARIO.aceiteComRevisao}`);
         assert.match(s.detalhe!, /A assinatura da cliente será recusada/);
         assert.equal(s.acoes.renovar, undefined);
     }
@@ -567,4 +568,53 @@ test('r10 (Astra P2 da r9): preparação, sinal valendo no documento e proposta 
     const sem = com({ momento: 'PREPARACAO', reserva: null, ultimaReservaId: null, versaoParticipou: false, dataProposta: OUTRO.data, sinal: null });
     assert.equal(sem.tipo, 'DATA_DIVERGENTE');
     assert.equal(sem.detalhe, TEXTOS_HORARIO.dataForaDaProposta);
+});
+
+test('r12 (Astra P2): versão legada com proposta em outra data não oferece "Reservar horário" e diz por quê', () => {
+    // Documento e festa em 20/12, proposta em 27/12, sem revisão: o núcleo recusa (fontesEmX confere a proposta).
+    const legada = { reserva: null, ultimaReservaId: null, versaoParticipou: false, dataProposta: OUTRO.data };
+    const s = com(legada);
+    assert.equal(s.tipo, 'TROCA_DE_DATA');
+    assert.equal(s.frase, TEXTOS_HORARIO.propostaEmOutraData);
+    assert.equal(s.acoes.reservar, undefined);
+    // Proposta na data da festa: "Reservar horário" continua.
+    assert.ok(com({ ...legada, dataProposta: D.data }).acoes.reservar);
+    // Versão conferida no aceite com a reserva válida: a recusa da assinatura e sem Renovar.
+    const conferida = com({ dataProposta: OUTRO.data });
+    assert.equal(conferida.tipo, 'RESERVADO');
+    assert.equal(conferida.acoes.renovar, undefined);
+    assert.deepEqual(conferida.detalhes, [TEXTOS_HORARIO.aceiteComProposta, TEXTOS_HORARIO.semRenovar]);
+    // Sem reserva aberta: a frase diz a divergência.
+    const semReserva = com({ reserva: null, dataProposta: OUTRO.data });
+    assert.equal(semReserva.frase, 'Horário não reservado: a data da proposta desta versão é diferente da data da festa.');
+    assert.equal(semReserva.detalhe, TEXTOS_HORARIO.aceiteComProposta);
+});
+
+test('r12 (Fable P3): "não pode ser renovada" só quando o Renovar existiria sem a data fora', () => {
+    const vencida = { agora: '2026-12-12T15:00:00.000Z', revisoes: [OUTRO.data] };
+    // Horário ocupado por outra festa: só a recusa da assinatura.
+    const tomada = com({ ...vencida, ocupanteDepoisDoPrazo: 'Bia' });
+    assert.equal(tomada.tipo, 'VENCIDA_TOMADA');
+    assert.deepEqual(tomada.detalhes, [TEXTOS_HORARIO.vencidaTomada, TEXTOS_HORARIO.aceiteComRevisao]);
+    // Vencida coberta pelo sinal: o Renovar não seria oferecido.
+    const g = '2026-12-14T15:00:00.000Z';
+    const coberta = com({ ...vencida, sinal: { destino: D, ate: g } });
+    assert.equal(coberta.tipo, 'RESERVADO_COM_SINAL');
+    assert.deepEqual(coberta.detalhes, [`O sinal garante até ${prazoCurto(g)}`, TEXTOS_HORARIO.aceiteComRevisao]);
+    // Sinal em outro destino: o núcleo já recusa o Renovar por ele.
+    const fora = com({ revisoes: [OUTRO.data], sinal: { destino: OUTRO, ate: g } });
+    assert.ok(!fora.detalhes?.includes(TEXTOS_HORARIO.semRenovar));
+    // Vencida e livre: o Renovar sumiu pela revisão.
+    assert.deepEqual(com(vencida).detalhes, [TEXTOS_HORARIO.vencidaLivreSemChave, TEXTOS_HORARIO.aceiteComRevisao, TEXTOS_HORARIO.semRenovar]);
+});
+
+test('r12 (Astra P3): reserva da versão anterior vencida e sinal em outro salão: o nome do salão do sinal fica', () => {
+    const semSalao = { ...D, salaoId: null };
+    const g = '2026-12-14T15:00:00.000Z';
+    const s = com({ agora: '2026-12-12T15:00:00.000Z', d: semSalao, reserva: { id: 'r1', versaoId: 'v1', destino: { ...D, salaoId: 'salA' }, validaAte: R },
+        sinal: { destino: { ...D, salaoId: 'salB' }, ate: g, salaoNome: 'Salão Rosa' } });
+    assert.equal(s.tipo, 'RESERVA_OUTRO_DESTINO');
+    assert.equal(s.prazo, g);
+    assert.equal(s.selo, null);
+    assert.equal(s.frase, `Reserva da versão anterior, no mesmo horário, vencida em 11/12 12:00. O sinal garante o salão "Salão Rosa" no mesmo horário até ${prazoCurto(g)}. A versão atual ainda não tem reserva própria.`);
 });
