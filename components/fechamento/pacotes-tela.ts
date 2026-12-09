@@ -40,11 +40,13 @@ const pct = (n: number) => `${(Math.round(n * 100) / 100).toLocaleString("pt-BR"
  *   só o dia      → "desconto do dia de 40%"
  *   só promoção   → "Natal Kids: 15% de desconto"
  *   dia + promoção → "desconto de 50% (40% do dia + Natal Kids 15%, até o limite de 50%)"
+ *   dia já no teto ou acima (regra antiga > 50%) → a promoção não soma nada: "desconto do dia de 60%"
  */
 export function origemDescontoCartao(p: Pick<PrecoData, "percentual" | "percentualDia" | "promocao">): string {
   if (!p.promocao) return `desconto do dia de ${pct(p.percentual)}`;
   const dia = p.percentualDia ?? 0;
   if (!(dia > 0)) return `${p.promocao.nome}: ${pct(p.percentual)} de desconto`;
+  if (p.percentual <= dia) return `desconto do dia de ${pct(p.percentual)}`;
   const limitado = p.percentual < Math.round((dia + p.promocao.percentual) * 100) / 100;
   return `desconto de ${pct(p.percentual)} (${pct(dia)} do dia + ${p.promocao.nome} ${pct(p.promocao.percentual)}${limitado ? `, até o limite de ${pct(p.percentual)}` : ""})`;
 }

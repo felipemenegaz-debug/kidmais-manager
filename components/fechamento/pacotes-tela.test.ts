@@ -266,6 +266,11 @@ test('cartão do pacote: o texto do desconto diz se vem do dia, da promoção ou
     assert.equal(origemDescontoCartao({ percentual: 50, percentualDia: 40, promocao: { nome: 'Natal Kids', percentual: 15 } }),
         'desconto de 50% (40% do dia + Natal Kids 15%, até o limite de 50%)');
     assert.equal(origemDescontoCartao({ percentual: 12.5 }), 'desconto do dia de 12,5%');
+    // dia já no teto ou acima dele (regra antiga): a promoção não entra e não há limite a citar
+    assert.equal(origemDescontoCartao({ percentual: 60, percentualDia: 60, promocao: { nome: 'Natal Kids', percentual: 15 } }), 'desconto do dia de 60%');
+    assert.equal(origemDescontoCartao({ percentual: 50, percentualDia: 50, promocao: { nome: 'Natal Kids', percentual: 15 } }), 'desconto do dia de 50%');
+    const css = readFileSync('components/fechamento/FechamentoWizard.module.css', 'utf8');
+    assert.match(css, /.packageCard small {[^}]*overflow-wrap: anywhere/);
     const tela = readFileSync('components/fechamento/EscolhaPacote.tsx', 'utf8');
     assert.match(tela, /Tabela \$\{numeroParaMoeda\(item\.precoData\.base\)\} · \$\{origemDescontoCartao\(item\.precoData\)\}\./);
 });
