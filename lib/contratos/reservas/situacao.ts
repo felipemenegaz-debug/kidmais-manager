@@ -127,6 +127,9 @@ export const TEXTOS_HORARIO = {
     sinalForaDoisLugares: 'A assinatura da cliente será recusada enquanto os dois lugares forem diferentes. Libere uma versão no lugar do sinal ou espere a garantia vencer.',
     sinalForaDoisDestinos: 'A assinatura da cliente será recusada enquanto os dois destinos forem diferentes. Libere uma versão no destino do sinal ou espere a garantia vencer.',
     legadoSinalFora: '"Reservar horário" fica indisponível enquanto o sinal garantir outro horário ou salão. A assinatura da cliente garante o horário desta versão se ele ainda estiver livre.',
+    legadoSinalTrocaDeData: '"Reservar horário" fica indisponível: esta versão muda a data da festa.',
+    legadoSinalRevisao: '"Reservar horário" fica indisponível: há uma revisão da festa em aberto com outra data.',
+    legadoSinalProposta: '"Reservar horário" fica indisponível: a data da proposta desta versão é diferente da data da festa.',
 } as const;
 
 /**
@@ -337,7 +340,12 @@ function garantiaDoHorario(e: EntradaHorario, d: Destino, c: ContextoHorario): S
     if (sinalNoDestino) {
         const sinal = { ...base, tipo: 'SINAL' as const, prazo: sinalNoDestino.ate, selo: seloVespera(sinalNoDestino.ate, e.agora) };
         if (reservar) return { ...sinal, frase: `Sinal garante até ${prazoCurto(sinalNoDestino.ate)}`, detalhe: TEXTOS_HORARIO.legadoComSinal, acoes: reservar };
-        return { ...sinal, frase: `Horário garantido pelo sinal até ${prazoCurto(sinalNoDestino.ate)}` };
+        // F4b ajustes (Astra r12 P3): versão legada com a data fora (proposta, revisão ou troca): o sinal segue garantindo,
+        // e o detalhe diz por que "Reservar horário" não aparece.
+        const semReservar = !legadaAtiva || !foraDeX ? null
+            : foraDeX === TEXTOS_HORARIO.propostaEmOutraData ? TEXTOS_HORARIO.legadoSinalProposta
+            : foraDeX === TEXTOS_HORARIO.revisaoEmOutraData ? TEXTOS_HORARIO.legadoSinalRevisao : TEXTOS_HORARIO.legadoSinalTrocaDeData;
+        return { ...sinal, frase: `Horário garantido pelo sinal até ${prazoCurto(sinalNoDestino.ate)}`, ...(semReservar ? { detalhe: semReservar } : {}) };
     }
     if (sinalFora) {
         // F4b r9/r10 (Astra P2 e Fable P3): o que o sinal garante aparece com a chave ligada ou desligada, em preparação ou

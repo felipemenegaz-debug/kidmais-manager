@@ -618,3 +618,17 @@ test('r12 (Astra P3): reserva da versão anterior vencida e sinal em outro salã
     assert.equal(s.selo, null);
     assert.equal(s.frase, `Reserva da versão anterior, no mesmo horário, vencida em 11/12 12:00. O sinal garante o salão "Salão Rosa" no mesmo horário até ${prazoCurto(g)}. A versão atual ainda não tem reserva própria.`);
 });
+
+test('ajustes (Astra r12 P3): legada com a data fora e sinal no horário do documento diz por que não há "Reservar horário"', () => {
+    const legada = { reserva: null, ultimaReservaId: null, versaoParticipou: false, sinal: { destino: D, ate: R } };
+    const proposta = com({ ...legada, dataProposta: OUTRO.data });
+    assert.equal(proposta.tipo, 'SINAL');
+    assert.equal(proposta.frase, 'Horário garantido pelo sinal até 11/12 12:00');
+    assert.equal(proposta.detalhe, TEXTOS_HORARIO.legadoSinalProposta);
+    assert.equal(proposta.acoes.reservar, undefined);
+    assert.equal(com({ ...legada, revisoes: [OUTRO.data] }).detalhe, TEXTOS_HORARIO.legadoSinalRevisao);
+    // Chave desligada: nada de "Reservar horário" a explicar.
+    assert.equal(com({ ...legada, dataProposta: OUTRO.data, chaveLigada: false }).detalhe ?? null, null);
+    // Data certa: continua o "Reservar horário" com o detalhe antigo.
+    assert.equal(com({ ...legada, dataProposta: D.data }).detalhe, TEXTOS_HORARIO.legadoComSinal);
+});
