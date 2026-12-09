@@ -418,6 +418,13 @@ const MIGRATIONS = Object.freeze({
     // recusar antes da reserva, não no meio da transação. ALTER TABLE ADD COLUMN em fechamento_revisoes (Astra r4 P2): posse dela.
     // Sem chave nova, sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento', 'fechamento_revisoes'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
+  '155': congelar({escopo: 'sites onde o buffet embute a página pública (iframe): tabela nova pagina_embutida_origens, até 3 origens por empresa; exige a 031 e, no registro, a 146',
+    arquivos: [['precheck', 'database/checks/20261208_155_precheck.sql', '2f777e29be3797c951e44a09bc43f266d9db53307e5c65cfd6b1d8131a293a88'],
+      ['migration', 'database/migrations/20261208_155_pagina_embutida_origens.sql', '8eb3de0da561fd2c75f5dd31b4091c38006bdde0a804378ce254768173650214'],
+      ['postcheck', 'database/checks/20261208_155_postcheck.sql', 'cabc4c512cd17d7491de754f26ff5b140277f202a64716c6a0cad88bf6921760']],
+    criados: [tabela('pagina_embutida_origens'), tabela('kidmais155_empresa_posicao'), tabela('kidmais155_empresa_origem')],
+    // Só cria: tabela nova com FK para empresas (REFERENCES) e dois índices únicos nela; nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -581,7 +588,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153 e a 154 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154 e a 155 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -839,7 +846,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

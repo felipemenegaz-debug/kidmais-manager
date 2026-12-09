@@ -173,6 +173,10 @@ const MODELOS = {
   "153": { banco: "kidmais_v1_modelo_153", ate: "153", sem: ["098"] },
   // Promoção no pacote (fase 2): modelo para o retrato da exportação com as colunas novas (o inventário inteiro até a 154, depois da 153).
   "154": { banco: "kidmais_v1_modelo_154", ate: "154", sem: ["098"] },
+  // Página embutida (155, LOCAL 08/12/2026): o inventário inteiro até a 155 (depois da 146 e da 154).
+  "155": { banco: "kidmais_v1_modelo_155", ate: "155", sem: ["098"] },
+  // Recorte de production com a 155 (r3 P2): o recorte da 146 mais a 155 (a 155 só exige a 146 no registro; a 154 exige a 153 e fica fora).
+  "155-recorte": { banco: "kidmais_v1_modelo_155_recorte", ate: "155", sem: ["098", "147", "148", "151", "152", "153", "154"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
