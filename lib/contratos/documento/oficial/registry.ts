@@ -7,6 +7,8 @@ import { configuracaoModeloOficialV5, renderizarContratoOficialFestasV5 } from '
 import { configuracaoModeloOficialV6, renderizarContratoOficialFestasV6 } from './festas-v6.ts';
 import { configuracaoModeloOficialV7, renderizarContratoOficialFestasV7 } from './festas-v7.ts';
 import { configuracaoModeloOficial } from './configuracao.ts';
+import { renderizarContratoAluguelSalao } from './aluguel-salao.ts';
+import { ehAluguelDoSalao, PERFIL_ALUGUEL_SALAO } from './aluguel-salao-perfil.ts';
 import { CONTRATO_OFICIAL_TEMPLATE_ATUAL, type GerarContratoOficialInput, type ModeloContratoOficial } from "./models.ts";
 
 const FESTA_COMPLETA: ModeloContratoOficial = {
@@ -31,6 +33,12 @@ export function resolverModeloContratoOficial(snapshot: ContratoSnapshot, templa
   if (templateVersao === 1) return snapshot.evento.pacote.codigo === 'COMPLETA' ? FESTA_COMPLETA : null;
   // Documento novo usa a versão atual (V7); assinado re-renderiza na versão registrada (1–6 intactas).
   const versao = templateVersao ?? CONTRATO_OFICIAL_TEMPLATE_ATUAL;
+  // Aluguel do Salão da Kidmais (09/12/2026): contrato próprio, existe a partir da V7 (antes não havia contrato dele).
+  if (ehAluguelDoSalao(snapshot.evento.pacote)) {
+    return versao === PERFIL_ALUGUEL_SALAO.templateVersao
+      ? { ...PERFIL_ALUGUEL_SALAO, pacoteCodigo: snapshot.evento.pacote.codigo, pacoteNome: snapshot.evento.pacote.nome, homologadoParaProducao: true, renderizar: renderizarContratoAluguelSalao }
+      : null;
+  }
   const modelo = Object.hasOwn(MODELOS, versao) ? MODELOS[versao as keyof typeof MODELOS] : null;
   if (!modelo) return null;
   const [configuracao, renderizar] = modelo;

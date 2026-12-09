@@ -104,6 +104,8 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
     const [pacotesEmpresa, setPacotesEmpresa] = useState<PacoteDaEmpresa[] | null | undefined>(undefined);
     const [regrasEmpresa, setRegrasEmpresa] = useState<Record<string, RegraPacoteEmpresa[]> | null>(null);
     const pacotesEmpresaRef = useRef<PacoteDaEmpresa[] | null | undefined>(undefined);
+    // F1 (09/12/2026): na dona, os pacotes extras dela (P_…) depois dos sete V1, com as regras de cada um.
+    const [extrasDona, setExtrasDona] = useState<{ pacotes: PacoteDaEmpresa[]; regras: Record<string, RegraPacoteEmpresa[]> }>({ pacotes: [], regras: {} });
     const formAlterado = useRef(false);
     const consultando = useRef(0);
     const envioEmCurso = useRef(false);
@@ -175,13 +177,13 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
         return ()=>controller.abort();
     },[form.pacote,form.dataFesta,form.convidadosPagantes]);
 
-    /** Pacote escolhido para validação e resumo: dona = catálogo V1 (regras da Kidmais); demais = dados da empresa. */
+    /** Pacote escolhido para validação e resumo: V1 da dona = catálogo (regras da Kidmais); extras da dona e demais = dados da empresa. */
     function pacoteEscolhido(id: string) {
         if (!pacotesEmpresa) {
             const v1 = PACOTES_FECHAMENTO_V1.find(p => p.id === id);
-            return v1 && { nome: v1.nome, minPagantes: v1.minPagantes, maxPagantes: v1.maxPagantes, erro: (n: number) => erroConvidadosFechamento(n, v1) };
+            if (v1) return { nome: v1.nome, minPagantes: v1.minPagantes, maxPagantes: v1.maxPagantes, erro: (n: number) => erroConvidadosFechamento(n, v1) };
         }
-        const p = pacotesEmpresa.find(x => x.id === id);
+        const p = (pacotesEmpresa ?? extrasDona.pacotes).find(x => x.id === id);
         if (!p) return undefined;
         const limites = { nome: p.nome, minPagantes: p.convidadosMinimos ?? 1, maxPagantes: p.convidadosMaximos ?? 150, limiteCadastrado: p.convidadosMaximos !== null };
         return { ...limites, erro: (n: number) => erroConvidadosEmpresa(n, limites) };
@@ -210,6 +212,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
             pacotesEmpresaRef.current = lista;
             setPacotesEmpresa(lista);
             setRegrasEmpresa(body.regrasPacotes ?? null);
+            setExtrasDona(lista === null ? { pacotes: body.pacotesExtras ?? [], regras: body.regrasExtras ?? {} } : { pacotes: [], regras: {} });
             // Valor inicial ('pocket') vira o primeiro pacote da empresa; o que a pessoa ou a preparação escolheu, só se existir.
             setForm(atual => {
                 const naEmpresa = pacoteNaEmpresa(atual, lista, !formAlterado.current);
@@ -546,6 +549,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
                     onChange={e => { formAlterado.current = true; limparAgenda(); campo('pacote', e.target.value); }}>
                     {pacotesEmpresa === undefined && <option value="">Carregando pacotes…</option>}
                     {pacotesEmpresa === null && PACOTES_FECHAMENTO_V1.map(p => <option key={p.id} value={p.id} disabled={p.sobConsulta}>{p.nome}{p.sobConsulta ? ' — sob consulta' : ''}</option>)}
+                    {pacotesEmpresa === null && extrasDona.pacotes.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
                     {pacotesEmpresa && (pacotesEmpresa.length
                         ? [...(form.pacote === '' ? [<option key="" value="" disabled>Escolha um pacote</option>] : []),
                             ...pacotesEmpresa.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)]
@@ -556,7 +560,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
                     <option value="">Selecione</option>{unidades.map(u => <option key={u.id} value={u.id}>{u.nome}</option>)}</select></label>}
                 {/* A data vem do calendário (sem input próprio): o bloco é o alvo do foco e descreve a pendência. */}
                 <div id={idFechamento('dataFesta')} tabIndex={-1} aria-describedby={tentouRevisar && errosCampos.dataFesta ? 'pendencia-dataFesta' : undefined} data-invalido={tentouRevisar && errosCampos.dataFesta ? true : undefined}>
-                {erroCampo('dataFesta')}<CalendarioDisponibilidade pacote={form.pacote} regrasPacote={pacotesEmpresa ? (regrasEmpresa?.[form.pacote] ?? []) : null} configuracaoId={form.configuracaoId ?? ''} dataSelecionada={form.dataFesta} consultar={consultarMes}
+                {erroCampo('dataFesta')}<CalendarioDisponibilidade pacote={form.pacote} regrasPacote={pacotesEmpresa ? (regrasEmpresa?.[form.pacote] ?? []) : extrasDona.pacotes.some(p => p.id === form.pacote) ? (extrasDona.regras[form.pacote] ?? []) : null} configuracaoId={form.configuracaoId ?? ''} dataSelecionada={form.dataFesta} consultar={consultarMes}
                     onSelecionar={(data, _status, _candidatos, periodo) => void selecionarData(data, periodo ? { configuracaoId: periodo.configuracaoId } : undefined)}
                     onTrocarHorario={id => { const periodo = periodos.find(p => p.configuracaoId === id); limparAgenda(); setForm(atual => ({ ...atual, ...horarioDoPeriodo(periodo), configuracaoId: id })); }} />
                 </div>

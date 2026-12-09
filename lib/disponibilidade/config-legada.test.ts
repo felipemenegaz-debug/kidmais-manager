@@ -44,7 +44,8 @@ test('rota da agenda: leitura vazia e gravação recusada fora da dona, antes de
     assert.equal((rota.match(/montarConfigAdmin\(tx, escopo, tenant\.empresaComprovada[,)]/g) ?? []).length, 2);
     const tela = readFileSync('components/admin/AdminDisponibilidade.tsx', 'utf8');
     assert.match(tela, /configuracaoComercial: admin\.configuracaoComercial !== false/);
-    assert.match(tela, /\{configuracaoComercial \? \(<>/);
+    // F1: com pacote extra da dona escolhido, também sem os controles do arquivo (só valem para os sete V1).
+    assert.match(tela, /\{configuracaoComercial && !extraDaDona \? \(<>/);
     assert.match(tela, /não estão disponíveis para esta empresa/);
 });
 

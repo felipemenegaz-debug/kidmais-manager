@@ -4,7 +4,8 @@ import { carregarModulo } from "../acessos/teste-carregador.ts";
 
 /**
  * Fase 1c: adicionais do fechamento ADMINISTRATIVO (`app/api/admin/fechamentos/adicionais`). A empresa é sempre a
- * comprovada pela sessão; a dona da agenda pública usa só os sete ids V1, as demais também o código do pacote (P_…).
+ * comprovada pela sessão; a dona da agenda pública usa os sete ids V1 e o código dos extras dela (P_…, F1 09/12/2026);
+ * as demais, também o código do pacote (P_…).
  */
 const EMPRESA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const LIVRE = "P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A";
@@ -53,15 +54,17 @@ test("adicionais administrativos — buffet comum: código do pacote dele (P_…
   assert.equal(r.pedidos.length, 3);
 });
 
-test("adicionais administrativos — dona da agenda pública: só os sete ids V1, como antes; código livre recusado", async () => {
+test("adicionais administrativos — dona da agenda pública: sete ids V1 como antes e os extras dela (P_…); código V1 recusado", async () => {
   const r = rota(true);
   assert.equal((await r.chamar("pocket")).status, 200);
   assert.equal((await r.chamar("pizza_party_scienza")).status, 200);
-  assert.deepEqual(r.pedidos.map((p) => p.pacoteCodigo), ["POCKET", "PIZZA_PARTY"]);
-  const livre = await r.chamar(LIVRE);
-  assert.equal(livre.status, 400);
-  assert.equal(livre.body.codigo, "DADOS_INVALIDOS");
-  const codigoV1 = await r.chamar("POCKET");
-  assert.equal(codigoV1.status, 400, "dona: o id da tela é o V1, não o código");
-  assert.equal(r.pedidos.length, 2);
+  // F1 (09/12/2026): pacote extra da Kidmais pelo próprio código; a existência na empresa é do serviço do tenant.
+  assert.equal((await r.chamar(LIVRE)).status, 200);
+  assert.deepEqual(r.pedidos.map((p) => [p.empresaId, p.pacoteCodigo]), [[EMPRESA, "POCKET"], [EMPRESA, "PIZZA_PARTY"], [EMPRESA, LIVRE]]);
+  for (const codigoV1 of ["POCKET", "PIZZA_PARTY", "COMPACTA"]) {
+    const recusado = await r.chamar(codigoV1);
+    assert.equal(recusado.status, 400, `dona: ${codigoV1} vai pelo id V1, nunca pelo código`);
+    assert.equal(recusado.body.codigo, "DADOS_INVALIDOS");
+  }
+  assert.equal(r.pedidos.length, 3);
 });
