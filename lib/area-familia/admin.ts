@@ -4,7 +4,7 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
 import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
-import { travarCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
+import { travarCadastro, travarFestasDoCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
  * Painel do buffet para a área "Minha festa" (123). Toda função recebe a transação do tenant comprovado
@@ -214,9 +214,9 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
  * Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo.
  * 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho da 156
  * só alcança o cadastro quando cai uma sessão do contratante aqui); o segundo responsável só sai desta festa. Ordem das
- * travas (ver travarCadastro): cadastro → festa → todas as sessões que vão cair, num SELECT só com espera curta (se
- * estourar, a rota repete a transação inteira). O total é de aparelhos (raízes distintas) que ESTA operação derrubou,
- * contado depois das quedas.
+ * travas (ver travarCadastro): empresa (pela prova de tenant da rota) → cadastro → esta festa → as outras festas do
+ * cadastro → todas as sessões que vão cair, num SELECT só com espera curta (se estourar, a rota repete a transação
+ * inteira). O total é de aparelhos (raízes distintas) ainda no prazo que ESTA operação derrubou, contado depois das quedas.
  */
 export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string) {
   if (!(await variasFestasDisponivel(tx))) {
@@ -227,6 +227,7 @@ export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string
   }
   await travarCadastro(tx, ctx.empresaId, (await festaDaEmpresa(tx, ctx, festaId)).clienteId);
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
+  await travarFestasDoCadastro(tx, ctx.empresaId, f.clienteId);
   const params = [f.festaId, f.clienteId, ctx.empresaId];
   const alcance = `(s.festa_id = $1::uuid OR (p.papel = 'CONTRATANTE' AND p.cliente_id = $2::uuid AND s.empresa_id = $3::uuid))`;
   await travarSessoes(tx,
@@ -251,7 +252,8 @@ export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string
   const n = (await tx.query<{ n: number }>(
     `SELECT count(DISTINCT coalesce(s.origem_sessao_id, s.id))::int AS n
        FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
-      WHERE s.revogada_em >= $4::timestamptz AND s.motivo_revogacao IN ('BUFFET_DESCONECTOU', 'ORIGEM_ENCERRADA') AND ${alcance}`,
+      WHERE s.revogada_em >= $4::timestamptz AND s.expira_em > s.revogada_em
+        AND s.motivo_revogacao IN ('BUFFET_DESCONECTOU', 'ORIGEM_ENCERRADA') AND ${alcance}`,
     [...params, inicio],
   )).rows[0].n;
   await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);

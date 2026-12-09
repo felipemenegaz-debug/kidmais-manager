@@ -60,11 +60,13 @@ export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoAr
 /**
  * Troca para a festa `festaId` (outra do mesmo cadastro, ou de volta à festa de origem). A sessão vem autenticada pela rota
  * (lerSessao fora desta transação, sem travas). Aqui, sempre na mesma ordem (ver travarCadastro):
- *   1. trava do cadastro: troca, saídas e "Desconectar todos" do mesmo cliente no buffet passam um de cada vez;
+ *   1. empresa (FOR KEY SHARE) e trava do cadastro: troca, saídas e "Desconectar todos" do mesmo cliente no buffet passam
+ *      um de cada vez, e as transações do painel (que travam a empresa primeiro) também;
  *   2. confere, pela pessoa da RAIZ (quem provou a identidade), que a festa é do mesmo cliente e do mesmo buffet e está
- *      aberta; trava em FOR SHARE o cliente e os contratantes do cadastro e em FOR KEY SHARE a festa de destino, antes de
- *      qualquer sessão (a mesma ordem dos gatilhos da 123: cliente ou pessoa → sessões; festa → sessões). Uma troca de
- *      contato que chegar agora espera esta transação e derruba também a filha criada aqui;
+ *      aberta; trava em FOR KEY SHARE as festas do cadastro e a de destino (em ordem), e em FOR SHARE o cliente e os
+ *      contratantes do cadastro, antes de qualquer sessão (a mesma ordem das ações da família e dos gatilhos da 123:
+ *      festa → pessoa ou cliente → sessões). Uma troca de contato que chegar agora espera esta transação e derruba também
+ *      a filha criada aqui;
  *   3. trava a raiz e a filha dela num SELECT só, com espera curta (travarSessoes) e confere que a sessão do pedido e a
  *      raiz seguem ativas;
  *   4. pedido com o cookie da RAIZ quando ela já tem filha ativa: RECUSADO, sem cookie novo (dois pedidos que saíram com o
@@ -84,7 +86,7 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedid
   if (festaId === sessao.festaId) return { ok: false, motivo: "RECUSADO" };
   const cadastro = await cadastroDaSessao(tx, sessao);
   if (!cadastro) return { ok: false, motivo: "SESSAO" };
-  await travarCadastro(tx, sessao.empresaId, cadastro.clienteId);
+  await travarEmpresaECadastro(tx, sessao.empresaId, cadastro.clienteId);
 
   // A festa de destino, conferida pela pessoa da RAIZ, nunca pelo pedido. Conferida de novo depois das travas.
   const destinoDaRaiz = async () => (await tx.query<{ cliente_id: string; empresa_id: string }>(
@@ -94,13 +96,13 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedid
   )).rows[0];
   const previa = await destinoDaRaiz();
   if (!previa || previa.empresa_id !== sessao.empresaId || previa.cliente_id !== cadastro.clienteId) return { ok: false, motivo: "RECUSADO" };
+  await travarFestasDoCadastro(tx, sessao.empresaId, cadastro.clienteId, festaId);
   await tx.query("SELECT 1 FROM clientes WHERE id = $1::uuid FOR SHARE", [cadastro.clienteId]);
   await tx.query(
     `SELECT 1 FROM festa_pessoas WHERE cliente_id = $1::uuid AND empresa_id = $2::uuid AND papel = 'CONTRATANTE' AND removido_em IS NULL
       ORDER BY id FOR SHARE`,
     [cadastro.clienteId, sessao.empresaId],
   );
-  await tx.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR KEY SHARE", [festaId]);
 
   const presas = (await travarSessoes<{ id: string; raiz: boolean; ativa: boolean; lembrar: boolean }>(tx,
     `SELECT id::text AS id, origem_sessao_id IS NULL AS raiz, (revogada_em IS NULL AND expira_em > clock_timestamp()) AS ativa, lembrar
@@ -174,14 +176,41 @@ export async function cadastroDaSessao(conexao: DbExecutor, sessao: SessaoArea):
  * 156 (troca de festa, sair deste aparelho, sair de todos, "Desconectar todos" do buffet) a pega PRIMEIRO, antes de
  * qualquer linha: as do mesmo cadastro passam uma de cada vez e nunca cruzam travas entre si.
  *
- * Os caminhos de fora do app (gatilhos da 123: troca de contato, pessoa removida, contrato cancelado) não pegam esta
- * trava. Contra eles, a ordem é a dos gatilhos: cliente, pessoa e festa antes das sessões. As sessões em si não têm ordem
+ * Ordem completa, antes de qualquer sessão: empresa → cadastro → festas do cadastro → cliente e pessoas → sessões.
+ *   - Empresa: as transações do painel travam a empresa FOR UPDATE antes de tudo (withTenantTransaction). Os caminhos da
+ *     família pegam a empresa em FOR KEY SHARE antes da trava do cadastro (travarEmpresaECadastro): de um lado ou de
+ *     outro, quem chega depois espera sem segurar nada.
+ *   - Festas: as ações da família travam a festa FOR UPDATE e depois a sessão; os eventos e sessões gravados aqui (e
+ *     pela cascata da 156) pedem KEY SHARE nas festas do cadastro. Então elas são presas em FOR KEY SHARE, em ordem de
+ *     id, antes das sessões (travarFestasDoCadastro).
+ * Os caminhos de fora do app (gatilhos da 123: troca de contato, pessoa removida, contrato cancelado) não pegam a trava
+ * do cadastro. Contra eles, a ordem é a dos gatilhos: festa, cliente e pessoa antes das sessões. As sessões em si não têm ordem
  * fixa possível (o gatilho da 156 derruba da raiz para a filha e da filha para a raiz), então as operações daqui pegam
  * TODAS as sessões que vão mexer num SELECT ... FOR UPDATE só, com espera curta (travarSessoes), antes de derrubar
  * qualquer uma. Se houver ciclo, quem desiste é sempre a operação daqui, e a rota a repete inteira (repetirSeTravaOcupada).
  */
 export async function travarCadastro(tx: DbExecutor, empresaId: string, clienteId: string): Promise<void> {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais156:cadastro:' || $1::text || ':' || $2::text, 0))", [empresaId, clienteId]);
+}
+
+/** Caminhos da família (troca e saídas): empresa em FOR KEY SHARE e depois a trava do cadastro (ver travarCadastro). */
+export async function travarEmpresaECadastro(tx: DbExecutor, empresaId: string, clienteId: string): Promise<void> {
+  await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [empresaId]);
+  await travarCadastro(tx, empresaId, clienteId);
+}
+
+/**
+ * Festas do cadastro no buffet (as que têm o cliente como contratante, inclusive removido) e, se houver, a de destino de
+ * uma troca, em FOR KEY SHARE e em ordem de id: todas as festas onde esta operação ou a cascata gravam sessão ou evento.
+ */
+export async function travarFestasDoCadastro(tx: DbExecutor, empresaId: string, clienteId: string, festaExtra: string | null = null): Promise<void> {
+  await tx.query(
+    `SELECT 1 FROM festas f
+      WHERE f.id = $3::uuid
+         OR f.id IN (SELECT p.festa_id FROM festa_pessoas p WHERE p.cliente_id = $1::uuid AND p.empresa_id = $2::uuid AND p.papel = 'CONTRATANTE')
+      ORDER BY f.id FOR KEY SHARE`,
+    [clienteId, empresaId, festaExtra],
+  );
 }
 
 /**
@@ -231,7 +260,8 @@ export async function repetirSeTravaOcupada<T>(transacao: () => Promise<T>, tent
  * (outros aparelhos) continuam. A sessão vem autenticada pela rota, fora desta transação.
  */
 export async function sairDesteAparelho(tx: DbExecutor, sessao: SessaoArea, cadastro: CadastroDaSessao): Promise<void> {
-  await travarCadastro(tx, sessao.empresaId, cadastro.clienteId);
+  await travarEmpresaECadastro(tx, sessao.empresaId, cadastro.clienteId);
+  await travarFestasDoCadastro(tx, sessao.empresaId, cadastro.clienteId);
   await travarSessoes(tx,
     "SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid OR (origem_sessao_id = $1::uuid AND revogada_em IS NULL) ORDER BY id FOR UPDATE",
     [cadastro.raizId]);
@@ -258,7 +288,8 @@ export const SQL_SESSOES_DO_CADASTRO = `
  * que uma troca de festa termine no meio. Cookie antigo, substituído ou vencido não chega aqui (lerSessao recusa).
  */
 export async function sairDeTodosDoCadastro(tx: DbExecutor, sessao: SessaoArea, cadastro: CadastroDaSessao): Promise<void> {
-  await travarCadastro(tx, sessao.empresaId, cadastro.clienteId);
+  await travarEmpresaECadastro(tx, sessao.empresaId, cadastro.clienteId);
+  await travarFestasDoCadastro(tx, sessao.empresaId, cadastro.clienteId);
   await travarSessoes(tx, `${SQL_SESSOES_DO_CADASTRO} ORDER BY s.id FOR UPDATE OF s`, [cadastro.clienteId, sessao.empresaId]);
   await tx.query(
     `WITH u AS (

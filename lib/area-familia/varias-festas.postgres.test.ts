@@ -227,7 +227,7 @@ test("156: recusas iguais — outro cliente, outro buffet, contrato cancelado, �
       assert.deepEqual(await trocar(A, raiz.token, destino), RECUSADO, rotulo);
     }
     // O CPF igual em outro buffet é outro cadastro: também recusa.
-    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE origem_sessao_id IS NOT NULL")).rows[0].n, 0, "nenhuma filha criada");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE origem_sessao_id = $1::uuid", [raiz.sessaoId])).rows[0].n, 0, "nenhuma filha criada");
     assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = ANY($1::uuid[])", [[outroCliente.festaId, outroBuffet.festaId, cancelada.festaId, fechada.festaId]])).rows[0].n, 0, "nenhuma pessoa criada");
 
     // Segundo responsável: nem lista nem troca, mesmo com festas do mesmo cadastro abertas.
@@ -347,6 +347,13 @@ test("156: cascatas — sair, sair de todos na festa B, desconectar todos na fes
     const r7 = await entrar(A);
     await ok(await trocar(A, r7.token, B.festaId));
     assert.equal((await admin().desconectarTodos(executor(a), A.ctx, A.festaId)).desconectados, 1, "raiz e filha = um aparelho");
+    // 3e. Raiz já vencida (sem revogação) cai junto, mas não conta: só aparelhos ainda no prazo.
+    await limparLimite();
+    const vencida = await entrar(A);
+    const viva = await entrar(A);
+    await a.query("UPDATE area_familia_sessoes SET expira_em = criado_em + interval '1 millisecond' WHERE id = $1::uuid", [vencida.sessaoId]);
+    assert.equal((await admin().desconectarTodos(executor(a), A.ctx, A.festaId)).desconectados, 1, "só o aparelho no prazo");
+    for (const s of [vencida.sessaoId, viva.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
     assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
 
     // 4. Troca de contato do cadastro: tudo cai.
@@ -540,6 +547,113 @@ test("156: duas conexões — \"Desconectar todos\" pelas festas A e B do mesmo 
     for (const s of [raiz.sessaoId, filha.sessaoId, segA.sessaoId, segB.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
   });
 });
+
+/** Marca quando a promessa termina, para conferir que uma operação segue esperando uma trava. */
+function acompanhar<T>(p: Promise<T>) {
+  const estado = { pronto: false };
+  const fim = p.then((v) => { estado.pronto = true; return v; }, (e) => { estado.pronto = true; throw e; });
+  return { estado, fim };
+}
+
+test("156: duas conexões — transação do painel com a empresa travada × troca: a troca espera na empresa, sem deadlock", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { A, B, C, raiz, filha } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+    const raiz = await entrar(A);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    return { A, B, C, raiz, filha };
+  });
+  await duasConexoes(async (b) => {
+    const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
+    // P (a): como withTenantTransaction, trava a empresa FOR UPDATE antes de tudo.
+    await comecar(a);
+    await a.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [A.ctx.empresaId]);
+    // T (b): a troca B → C pede a empresa em KEY SHARE antes da trava do cadastro: espera P sem segurar nada.
+    await comecar(b);
+    const troca = acompanhar(varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"));
+    await esperar(300);
+    assert.equal(troca.estado.pronto, false, "a troca espera a empresa");
+    // P segue: "Desconectar todos" da festa A pega a trava do cadastro e as sessões sem cruzar com T.
+    const desc = await admin().desconectarTodos(executor(a), A.ctx, A.festaId);
+    assert.equal(desc.desconectados, 1, "raiz e filha = um aparelho");
+    await a.query("COMMIT");
+    assert.deepEqual(await troca.fim, { ok: false, motivo: "SESSAO" }, "a troca termina depois e encontra a sessão encerrada");
+    await b.query("COMMIT");
+    for (const id of [raiz.sessaoId, filha.sessaoId]) assert.equal((await linha(id)).revogada, true, id);
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
+  });
+});
+
+test("156: duas conexões — ação da família com a festa B travada × sair deste aparelho: a saída espera na festa, antes das sessões", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  const { B, raiz, filha } = await gravado(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const raiz = await entrar(A);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    return { B, raiz, filha };
+  });
+  await duasConexoes(async (b) => {
+    const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
+    const cadastro = (await varias().cadastroDaSessao(executor(b), autenticada))!;
+    // F (a): como agirComSessao, trava a festa B FOR UPDATE; a sessão vem depois.
+    await comecar(a);
+    await a.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [B.festaId]);
+    // S (b): sair deste aparelho com a filha de B. Espera a festa B antes de prender qualquer sessão.
+    await comecar(b);
+    const saida = acompanhar(varias().sairDesteAparelho(executor(b), autenticada, cadastro));
+    await esperar(300);
+    assert.equal(saida.estado.pronto, false, "a saída espera a festa B");
+    // F pega a sessão da filha sem esperar (S ainda não prendeu sessões) e termina.
+    const inicio = Date.now();
+    await a.query("SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid FOR UPDATE", [filha.sessaoId]);
+    assert.ok(Date.now() - inicio < 250, "a ação não espera pela saída");
+    await a.query("COMMIT");
+    await saida.fim;
+    await b.query("COMMIT");
+    assert.deepEqual(await linha(raiz.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
+    assert.deepEqual(await linha(filha.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"]);
+  });
+});
+
+for (const modo of ["deste aparelho", "de todos"] as const) {
+  test(`156: duas conexões — troca sem COMMIT × sair ${modo}: a saída espera e derruba também a filha nova`, { skip: !opt(), timeout: 600_000 }, async (t) => {
+    if (!pronto) return t.skip("modelo sem a 125");
+    const { B, C, raiz, filha, outra } = await gravado(async () => {
+      const A = await festa(40);
+      const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+      const C = await festa(80, A.c, doCliente(A), "Carla Sintética");
+      const raiz = await entrar(A);
+      const filha = await ok(await trocar(A, raiz.token, B.festaId));
+      const outra = await entrar(A); // outro aparelho do mesmo cadastro
+      return { B, C, raiz, filha, outra };
+    });
+    await duasConexoes(async (b) => {
+      // A saída autentica (fora da transação) com o cookie da filha em B.
+      const paraSair = (await acesso().lerSessao(executor(a), B.codigo, filha.token))!;
+      const cadastro = (await varias().cadastroDaSessao(executor(a), paraSair))!;
+      // T (b): o mesmo aparelho troca B → C e ainda não fez COMMIT.
+      await comecar(b);
+      const nova = await ok(await varias().trocarFesta(executor(b), (await acesso().lerSessao(executor(b), B.codigo, filha.token))!, C.festaId, "Safari no iPhone"));
+      // S (a): espera a trava do cadastro.
+      await comecar(a);
+      const saida = acompanhar(modo === "deste aparelho"
+        ? varias().sairDesteAparelho(executor(a), paraSair, cadastro)
+        : varias().sairDeTodosDoCadastro(executor(a), paraSair, cadastro));
+      await esperar(300);
+      assert.equal(saida.estado.pronto, false, "a saída espera a troca");
+      await b.query("COMMIT");
+      await saida.fim;
+      await a.query("COMMIT");
+      assert.equal((await linha(raiz.sessaoId)).revogada, true, "a raiz cai");
+      assert.equal((await linha(nova.sessaoId)).revogada, true, "a filha nova (C) cai");
+      assert.equal(await acesso().lerSessao(executor(a), C.codigo, nova.token), null);
+      assert.equal((await linha(outra.sessaoId)).revogada, modo === "de todos", modo === "de todos" ? "o outro aparelho cai" : "o outro aparelho segue");
+    });
+  });
+}
 
 test("156: repetirSeTravaOcupada repete só 55P03/40P01, até 3 vezes", async () => {
   let n = 0;
