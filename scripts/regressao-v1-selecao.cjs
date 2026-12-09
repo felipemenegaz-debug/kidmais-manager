@@ -339,6 +339,8 @@ const ESTADO_POSTGRES = {
   // 15/11/2026 (LOCAL): área "Minha festa" F3 (125): ações da família e do painel, travas do banco, down com dados e ciclo.
   "lib/area-familia/acoes.postgres.test.ts": { descartavel: "125", tambem: ["123"] },
   "lib/area-familia/migration-125.postgres.test.ts": { descartavel: "125" },
+  "lib/area-familia/migration-156.postgres.test.ts": { descartavel: "125" },
+  "lib/area-familia/varias-festas.postgres.test.ts": { descartavel: "125" },
   // 18/11/2026 (LOCAL): MCP etapa 0b (126): ciclo da migration do escopo clientes:read e leitores de festa por nome.
   "lib/integracoes/oauth/migration-126.postgres.test.ts": { descartavel: "126" },
   // 19/11/2026 (LOCAL): guarda dos clientes fase 1a (127): marca de saída por telefone/e-mail.
@@ -484,7 +486,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "156"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

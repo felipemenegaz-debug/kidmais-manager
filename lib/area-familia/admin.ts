@@ -4,6 +4,7 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
 import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
+import { variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
  * Painel do buffet para a área "Minha festa" (123). Toda função recebe a transação do tenant comprovado
@@ -79,7 +80,9 @@ export type ResumoAreaFamilia = {
   aberta: boolean;
   fechaEm: string;
   pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
-  aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean }>;
+  aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean;
+    /** 156: o contratante entrou com o código de OUTRA festa do mesmo cadastro e trocou para esta; data (AAAA-MM-DD) dela. */
+    porOutraFesta: string | null }>;
   /** F3 (125). Sem a 125: { disponivel: false } e listas vazias. */
   acoes: ResumoAcoesPainel;
 };
@@ -156,8 +159,15 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
     lista.push({ id: p.id, papel: p.papel, nome: p.nome ?? "", whatsappMascarado: p.whatsapp ? mascararTelefoneIdentidade(p.whatsapp) : null,
       linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null });
   }
-  const aparelhos = (await tx.query<{ id: string; papel: PapelArea; aparelho: string | null; criado_em: Date; ultimo_uso_em: Date; lembrar: boolean }>(
-    `SELECT s.id::text AS id, p.papel, s.aparelho, s.criado_em, s.ultimo_uso_em, s.lembrar
+  // Com a 156: a sessão filha cuja raiz é de outra festa entrou pela troca (a raiz na própria festa é só a volta à origem).
+  // A data da outra festa vem do fechamento dela (mesmo cliente e mesmo buffet, garantido pelo gatilho da 156).
+  const porOutraFesta = (await variasFestasDisponivel(tx))
+    ? `(SELECT fe.data_evento::text FROM area_familia_sessoes o JOIN festas fo ON fo.id = o.festa_id
+          JOIN contratos co ON co.id = fo.contrato_id JOIN fechamentos fe ON fe.id = co.fechamento_id
+         WHERE o.id = s.origem_sessao_id AND o.festa_id <> s.festa_id)`
+    : "NULL::text";
+  const aparelhos = (await tx.query<{ id: string; papel: PapelArea; aparelho: string | null; criado_em: Date; ultimo_uso_em: Date; lembrar: boolean; por_outra_festa: string | null }>(
+    `SELECT s.id::text AS id, p.papel, s.aparelho, s.criado_em, s.ultimo_uso_em, s.lembrar, ${porOutraFesta} AS por_outra_festa
        FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
       WHERE s.festa_id = $1::uuid AND s.revogada_em IS NULL AND s.expira_em > clock_timestamp()
       ORDER BY s.ultimo_uso_em DESC LIMIT 50`,
@@ -166,7 +176,7 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
   return {
     aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
     aparelhos: aparelhos.map((a) => ({ id: a.id, papel: a.papel, aparelho: a.aparelho, entrouEm: new Date(a.criado_em).toISOString(),
-      ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar })),
+      ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar, porOutraFesta: a.por_outra_festa?.slice(0, 10) ?? null })),
     acoes: await resumoAcoes(tx, f),
   };
 }

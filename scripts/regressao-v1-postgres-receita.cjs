@@ -172,6 +172,8 @@ const MODELOS = {
   "146-recorte": { banco: "kidmais_v1_modelo_146_recorte", ate: "146", sem: ["098", "147", "148", "151", "152", "153"] },
   // Promoção no pacote (fase 2): modelo para o retrato da exportação com as colunas novas (o inventário inteiro até a 154, depois da 146).
   "154": { banco: "kidmais_v1_modelo_154", ate: "154", sem: ["098"] },
+  // Área da família, várias festas (156, LOCAL 08/12/2026): o inventário inteiro até a 156, depois da 154.
+  "156": { banco: "kidmais_v1_modelo_156", ate: "156", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

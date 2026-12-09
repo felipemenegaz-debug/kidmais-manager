@@ -68,3 +68,9 @@ export async function limitarLeituraDaSessao(sessaoId: string, pepper: string) {
   const espera = await consumirLimiteDaSessao(db(), LIMITES.AREA_LEITURA_SESSAO, sessaoId, pepper);
   return espera === null ? null : muitasTentativas(espera);
 }
+
+/** Troca de festa (156) da sessão: null = segue; senão 429. Conta fora da transação do pedido (autocommit). */
+export async function limitarTrocaDaSessao(sessaoId: string, pepper: string) {
+  const espera = await consumirLimiteDaSessao(db(), LIMITES.AREA_TROCA_SESSAO, sessaoId, pepper);
+  return espera === null ? null : muitasTentativas(espera);
+}

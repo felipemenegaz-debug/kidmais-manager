@@ -601,3 +601,7 @@
   .pausa { width: 44px; padding: 8px 0; justify-content: center; }
   .pausaTexto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
+
+/* Várias festas do mesmo contratante (156): mesma pílula das abas, acima delas. */
+.festas { margin: 0 0 6px; }
+.festasTitulo { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }

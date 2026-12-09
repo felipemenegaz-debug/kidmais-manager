@@ -29,6 +29,8 @@ export const LIMITES = {
   AREA_LEITURA_SESSAO: { nome: "area:leitura:sessao", limite: 120, janelaSegundos: 3600 },
   /** Ações da família (F3: já paguei, feito, convite, link, remoção): por SESSÃO. */
   AREA_ACAO_SESSAO: { nome: "area:acao:sessao", limite: 30, janelaSegundos: 3600 },
+  /** Troca de festa do contratante (156): por SESSÃO. Cada troca cria uma sessão nova; a conta segue a sessão de onde saiu. */
+  AREA_TROCA_SESSAO: { nome: "area:troca:sessao", limite: 30, janelaSegundos: 3600 },
 } as const satisfies Record<string, RegraLimite>;
 
 const memoria = criarLimitador();

@@ -1,0 +1,347 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Client } from "pg";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import {
+  ambienteAssinatura, assinarComoCliente, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, dia, executor, id, poolNaTransacao, validarAgora,
+  type Cenario,
+} from "../../scripts/integracao-importados-test-support.ts";
+import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
+
+/**
+ * 156 (várias festas do mesmo contratante) — comportamento no PostgreSQL DESCARTÁVEL do modelo 125, com a 156 aplicada no
+ * before (se o modelo ainda não a tiver). Festas reais (contrato gerado e assinado pelos dois lados). Cobre: lista e troca só
+ * entre festas do mesmo cadastro no mesmo buffet; recusas (outro cliente, outro buffet, contrato cancelado, área fechada,
+ * segundo responsável, a própria festa); volta à festa de origem; cascatas (sair, sair de todos na festa B, desconectar
+ * todos na festa B, troca de contato); prazo e "lembrar" da filha presos aos da raiz; origem imutável; down recusado com
+ * dados. Cada teste termina em ROLLBACK.
+ */
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+let a: Client;
+let pronto = false;
+type Operar = Parameters<typeof congelarEAssinarKidmais>[1];
+const MODELO = {
+  titulo: "Contrato", contratada: { nome: "Buffet Teste Ltda", documento: "12.345.678/0001-90", endereco: "Rua Teste, 2", representante: "Pessoa Teste" },
+  preambulo: [], observacoes: [], cidadeAssinatura: "Cidade Teste",
+  clausulas: [{ titulo: "Objeto", texto: "Festa em {{festa.data}} das {{festa.inicio}} às {{festa.fim}} ({{festa.pacote}}), {{festa.convidados}} convidados, {{valor.total}}, {{pagamento.condicao}}. {{contratante.tipo_documento}} {{contratante.documento}}." }],
+};
+const UP = readFileSync("database/migrations/20261208_156_area_familia_varias_festas.sql", "utf8");
+const DOWN = readFileSync("database/rollback/20261208_156_area_familia_varias_festas_down.sql", "utf8");
+const semTransacao = (sql: string) => sql.replace(/^BEGIN( ISOLATION LEVEL READ COMMITTED)?;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
+
+const acesso = () => carregar<typeof import("./acesso.ts")>("lib/area-familia/acesso.ts");
+const admin = () => carregar<typeof import("./admin.ts")>("lib/area-familia/admin.ts");
+const varias = () => carregar<typeof import("./varias-festas.ts")>("lib/area-familia/varias-festas.ts");
+
+const nativos = new Map<string, Awaited<ReturnType<typeof catalogoNativo>>>();
+async function emTx(corpo: () => Promise<void>) {
+  await a.query("BEGIN");
+  const restaurarPool = poolNaTransacao(a);
+  const restaurarAmbiente = ambienteAssinatura();
+  try { await corpo(); } finally { await a.query("ROLLBACK"); nativos.clear(); restaurarAmbiente(); restaurarPool(); }
+}
+async function recusaSql(sql: string, params: unknown[], re: RegExp, rotulo: string) {
+  await a.query("SAVEPOINT trava");
+  await assert.rejects(a.query(sql, params), (e) => re.test((e as Error).message) || re.test(String((e as { code?: string }).code)), rotulo);
+  await a.query("ROLLBACK TO SAVEPOINT trava");
+}
+const pepper = () => process.env.IDENTIDADE_OTP_PEPPER as string;
+
+type Festa = { c: Cenario; festaId: string; contratoId: string; codigo: string; cpf: string; clienteId: string; ctx: { empresaId: string; usuarioId: string } };
+type Cliente = { clienteId: string; cpf: string };
+
+/**
+ * Festa real: empresa ATIVA com catálogo (ou a de `c`), cliente PF completo (ou o mesmo `cliente`, para a segunda festa do
+ * mesmo cadastro), contrato assinado pelos dois lados: a festa nasce na formalização.
+ */
+async function festa(diasAteFesta: number, c?: Cenario, cliente?: Cliente, aniversariante = "Ana Maria Sintética"): Promise<Festa> {
+  c ??= await cenario(a, 0);
+  let nativo = nativos.get(c.empresa);
+  if (!nativo) {
+    nativo = await catalogoNativo(a, c);
+    nativos.set(c.empresa, nativo);
+    await travarConfiguracaoAgenda(executor(a), c.empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+  }
+  await a.query(`INSERT INTO modelos_contrato_empresa (empresa_id, versao, conteudo, conteudo_sha256, aprovado_por)
+                 SELECT $1::uuid, 1, $2::jsonb, $3, $4::uuid WHERE NOT EXISTS (SELECT 1 FROM modelos_contrato_empresa WHERE empresa_id = $1::uuid)`,
+    [c.empresa, JSON.stringify(MODELO), "a".repeat(64), c.usuario]);
+  const cpf = cliente?.cpf ?? cpfValido();
+  const clienteId = cliente?.clienteId ?? await id(a,
+    `INSERT INTO clientes (nome_completo, cpf, empresa_id, email, telefone, whatsapp, cep, logradouro, numero, bairro, cidade, uf)
+     VALUES ('Maria Contratante Silva', $1, $2::uuid, $3, '11999998888', '11999998888', '01001000', 'Rua Sintética', '1', 'Centro', 'São Paulo', 'SP') RETURNING id`,
+    [cpf, c.empresa, `${randomUUID()}@example.invalid`]);
+  const aniv = await id(a, "INSERT INTO aniversariantes (cliente_id, nome) VALUES ($1::uuid, $2) RETURNING id", [clienteId, aniversariante]);
+  const fechamento = await id(a, `INSERT INTO fechamentos (data_evento, horario_inicio, horario_fim, configuracao_agenda_id, empresa_id, pacote_id, tabela_preco_id, preco_pacote_id,
+        categoria_horario, categoria_preco_aplicada, convidados, convidados_faturados, valor_pacote_base, valor_pacote_aplicado, valor_tabela, origem_fechamento, cliente_id, aniversariante_id, status)
+      SELECT $1::date, '10:00', '22:00', $2::uuid, $3::uuid, p.id, pp.tabela_preco_id, pp.id, 'PADRAO', 'PADRAO', 30, 30, 100, 100, 100, 'ATENDIMENTO_KIDMAIS', $5::uuid, $6::uuid, 'AGUARDANDO_CONTRATO'
+        FROM pacotes p JOIN precos_pacote pp ON pp.pacote_id = p.id WHERE p.id = $4::uuid LIMIT 1 RETURNING fechamentos.id`,
+    [dia(diasAteFesta), nativo.turno, c.empresa, c.pacote, clienteId, aniv]);
+  const contratos = carregar<typeof import("../contratos/services/contrato.service.ts")>("lib/contratos/services/contrato.service.ts");
+  const gerado = await contratos.gerarContrato({ fechamentoId: fechamento } as never, { usuarioId: c.usuario, origem: "SISTEMA", executor: executor(a) } as never) as { contrato: { id: string }; versao: { id: string } };
+  const adm = carregar<typeof import("../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
+  await congelarEAssinarKidmais(a, adm.operarContrato as unknown as Operar, gerado.versao.id, c.empresa, c.token, nativo.tokenRepresentante);
+  await assinarComoCliente(gerado.contrato.id, cpf);
+  const festaId = (await a.query<{ id: string }>("SELECT id::text AS id FROM festas WHERE contrato_id = $1::uuid", [gerado.contrato.id])).rows[0]?.id;
+  assert.ok(festaId, "a festa nasce na formalização");
+  const codigo = (await a.query<{ codigo: string }>("SELECT codigo FROM empresas WHERE id = $1::uuid", [c.empresa])).rows[0].codigo;
+  return { c, festaId, contratoId: gerado.contrato.id, codigo, cpf, clienteId, ctx: { empresaId: c.empresa, usuarioId: c.usuario } };
+}
+const doCliente = (f: Festa): Cliente => ({ clienteId: f.clienteId, cpf: f.cpf });
+
+/** Entrada completa pelo link da festa (código capturado do envio). Devolve o token e a sessão lida. */
+async function entrar(f: Festa, papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL" = "CONTRATANTE", documento: string | null = f.cpf, lembrar = false) {
+  const link = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, papel);
+  let codigo = "";
+  const deps = { pepper: pepper(), enviarOtp: async (x: { codigo: string }) => { codigo = x.codigo; } };
+  const inicio = await acesso().iniciarEntrada(executor(a), deps as never, { empresaCodigo: f.codigo, token: link.caminho.split("#")[1], documento }) as { ok: boolean; validacaoId: string };
+  assert.equal(inicio.ok, true, `entrada recusada: ${JSON.stringify(inicio)}`);
+  const r = await acesso().confirmarEntrada(executor(a), { pepper: pepper() }, { empresaCodigo: f.codigo, validacaoId: inicio.validacaoId, codigo, lembrar, aparelho: "Chrome no Android" }) as { ok: boolean; token: string; sessaoId: string; expiraEm: Date };
+  assert.equal(r.ok, true);
+  await validarAgora(a);
+  return r;
+}
+const sessao = (f: Festa, token: string) => acesso().lerSessao(executor(a), f.codigo, token);
+async function trocar(f: Festa, token: string, destino: string) {
+  const s = await sessao(f, token);
+  assert.ok(s, "sessão ativa antes da troca");
+  const r = await varias().trocarFesta(executor(a), s, destino, "Safari no iPhone");
+  if (r.ok) await validarAgora(a);
+  return r;
+}
+async function ok(r: Awaited<ReturnType<typeof trocar>>) {
+  assert.equal(r.ok, true, `troca recusada: ${JSON.stringify(r)}`);
+  return r as Extract<typeof r, { ok: true }>;
+}
+const RECUSADO = { ok: false, motivo: "RECUSADO" };
+const linha = async (sessaoId: string) => (await a.query<{ festa: string; origem: string | null; revogada: boolean; motivo: string | null; expira: Date; lembrar: boolean }>(
+  `SELECT festa_id::text AS festa, origem_sessao_id::text AS origem, revogada_em IS NOT NULL AS revogada, motivo_revogacao AS motivo, expira_em AS expira, lembrar
+     FROM area_familia_sessoes WHERE id = $1::uuid`, [sessaoId])).rows[0];
+
+test.before(async () => {
+  if (!opt()) return;
+  process.env.FESTA_ENABLED = "true";
+  a = await conectarDescartavel();
+  const com125 = (await a.query("SELECT to_regclass('public.festa_pendencias_familia') IS NOT NULL AS ok")).rows[0].ok;
+  if (!com125) return;
+  const com156 = (await a.query("SELECT to_regprocedure('public.kidmais156_sessao_cascata()') IS NOT NULL AS ok")).rows[0].ok;
+  if (!com156) await a.query(UP);
+  pronto = true;
+});
+test.after(async () => { if (a) await encerrarDescartavel(a); });
+
+test("156: o contratante vê as festas abertas do mesmo cadastro e troca entre elas sem código novo; volta à festa de origem", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40, undefined, undefined, "Ana Maria Sintética");
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const outroCliente = await festa(80, A.c, undefined, "Carla Sintética");
+    const raiz = await entrar(A, "CONTRATANTE", A.cpf, true);
+    const sA = (await sessao(A, raiz.token))!;
+
+    // Lista: as duas festas do mesmo cadastro, por data, a atual marcada; a do outro cliente fica fora.
+    const lista = await varias().listarFestasDoContratante(executor(a), sA);
+    assert.deepEqual(lista.map((x) => [x.id, x.atual, x.aniversariante]), [[A.festaId, true, "Ana"], [B.festaId, false, "Bruno"]]);
+    assert.ok(!lista.some((x) => x.id === outroCliente.festaId));
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = $1::uuid", [B.festaId])).rows[0].n, 0, "listar não cria nada");
+
+    // Troca para B: sessão filha da raiz, mesmo "lembrar", prazo até o da raiz; contratante de B criado pela família.
+    const paraB = await ok(await trocar(A, raiz.token, B.festaId));
+    assert.equal(paraB.lembrar, true);
+    const filhaB = await linha(paraB.sessaoId);
+    assert.equal(filhaB.festa, B.festaId);
+    assert.equal(filhaB.origem, raiz.sessaoId);
+    assert.equal(filhaB.lembrar, true);
+    assert.ok(filhaB.expira.getTime() <= (await linha(raiz.sessaoId)).expira.getTime(), "prazo da filha ≤ o da raiz");
+    const contratanteB = (await a.query("SELECT cliente_id::text AS cliente, criado_por_pessoa_id IS NOT NULL AS pela_familia FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [B.festaId])).rows;
+    assert.deepEqual(contratanteB, [{ cliente: A.clienteId, pela_familia: true }]);
+    const sB = (await sessao(B, paraB.token))!;
+    assert.equal(sB.festaId, B.festaId);
+    assert.equal(sB.papel, "CONTRATANTE");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_eventos WHERE festa_id = $1::uuid AND tipo = 'ENTRADA'", [B.festaId])).rows[0].n, 1);
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM validacoes_identidade_cliente WHERE cliente_id = $1::uuid AND finalidade = 'AREA_FAMILIA'", [A.clienteId])).rows[0].n, 1, "sem código novo");
+    assert.deepEqual((await varias().listarFestasDoContratante(executor(a), sB)).map((x) => [x.id, x.atual]), [[A.festaId, false], [B.festaId, true]]);
+    // Painel do buffet: em B, o aparelho aparece como entrado pela festa A (com a data dela); em A, a raiz não tem marca.
+    const dataA = (await a.query("SELECT fe.data_evento::text AS d FROM contratos c JOIN fechamentos fe ON fe.id = c.fechamento_id WHERE c.id = $1::uuid", [A.contratoId])).rows[0].d.slice(0, 10);
+    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), B.ctx, B.festaId)).aparelhos.map((x) => [x.id, x.porOutraFesta]), [[paraB.sessaoId, dataA]]);
+    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), A.ctx, A.festaId)).aparelhos.map((x) => [x.id, x.porOutraFesta]), [[raiz.sessaoId, null]]);
+
+    // A própria festa: recusa. Volta à festa de origem: filha nova em A; a filha de B cai com TROCA_DE_FESTA; a raiz segue.
+    assert.deepEqual(await trocar(B, paraB.token, B.festaId), RECUSADO);
+    const deVolta = await ok(await trocar(B, paraB.token, A.festaId));
+    assert.deepEqual(await linha(paraB.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "TROCA_DE_FESTA"]);
+    assert.deepEqual(await linha(deVolta.sessaoId).then((l) => [l.festa, l.origem, l.revogada]), [A.festaId, raiz.sessaoId, false]);
+    assert.equal((await linha(raiz.sessaoId)).revogada, false, "a raiz segue sendo a prova do código");
+    assert.equal(await sessao(B, paraB.token), null);
+    assert.equal((await sessao(A, deVolta.token))?.festaId, A.festaId);
+    // A volta à festa de origem não é "outra festa": nenhuma marca no painel de A; B fica sem aparelho.
+    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), A.ctx, A.festaId)).aparelhos.map((x) => x.porOutraFesta), [null, null]);
+    assert.deepEqual((await admin().resumoAreaFamilia(executor(a), B.ctx, B.festaId)).aparelhos, []);
+    // De novo para B: reaproveita o contratante de B (não cria outro).
+    await ok(await trocar(A, deVolta.token, B.festaId));
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [B.festaId])).rows[0].n, 1);
+    // O limite conta pela raiz, de qualquer filha.
+    assert.equal(await varias().raizDaSessao(executor(a), deVolta.sessaoId), raiz.sessaoId);
+    assert.equal(await varias().raizDaSessao(executor(a), raiz.sessaoId), raiz.sessaoId);
+  });
+});
+
+test("156: recusas iguais — outro cliente, outro buffet, contrato cancelado, área fechada, festa invalidada e segundo responsável", { skip: !opt(), timeout: 900_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40);
+    const outroCliente = await festa(60, A.c);
+    const outroBuffet = await festa(70);
+    const cancelada = await festa(80, A.c, doCliente(A), "Caio Sintético");
+    const fechada = await festa(90, A.c, doCliente(A), "Duda Sintética");
+    const invalidada = await festa(100, A.c, doCliente(A), "Enzo Sintético");
+    await a.query("UPDATE fechamentos SET data_evento = current_date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [fechada.contratoId]);
+    // Cancelar e invalidar sem os gatilhos: o banco (019, 124) exige o fluxo de cancelamento e a vigência coerente; aqui só o
+    // predicado da troca está em teste (como na suíte da 123). Antes, as travas adiadas da assinatura rodam com o contrato
+    // ainda assinado.
+    await validarAgora(a);
+    await a.query("SET LOCAL session_replication_role = replica");
+    await a.query("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE id = $1::uuid", [cancelada.contratoId]);
+    await a.query("UPDATE festas SET invalidada_em = clock_timestamp(), invalidada_por = $2::uuid, motivo_invalidacao = 'teste da 156' WHERE id = $1::uuid", [invalidada.festaId, A.ctx.usuarioId]);
+    await a.query("SET LOCAL session_replication_role = origin");
+    const raiz = await entrar(A);
+    const sA = (await sessao(A, raiz.token))!;
+
+    assert.deepEqual((await varias().listarFestasDoContratante(executor(a), sA)).map((x) => x.id), [A.festaId], "só a festa aberta do cadastro");
+    for (const [rotulo, destino] of [
+      ["outro cliente do mesmo buffet", outroCliente.festaId], ["outro buffet", outroBuffet.festaId], ["contrato cancelado", cancelada.festaId],
+      ["área fechada", fechada.festaId], ["festa invalidada", invalidada.festaId], ["festa inexistente", randomUUID()],
+    ] as const) {
+      assert.deepEqual(await trocar(A, raiz.token, destino), RECUSADO, rotulo);
+    }
+    // O CPF igual em outro buffet é outro cadastro: também recusa.
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE origem_sessao_id IS NOT NULL")).rows[0].n, 0, "nenhuma filha criada");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = ANY($1::uuid[])", [[outroCliente.festaId, outroBuffet.festaId, cancelada.festaId, fechada.festaId]])).rows[0].n, 0, "nenhuma pessoa criada");
+
+    // Segundo responsável: nem lista nem troca, mesmo com festas do mesmo cadastro abertas.
+    const B = await festa(110, A.c, doCliente(A), "Fábio Sintético");
+    await admin().cadastrarSegundo(executor(a), A.ctx, A.festaId, { nome: "Gil Segundo", whatsapp: "11944443333" }, pepper());
+    const seg = await entrar(A, "SEGUNDO_RESPONSAVEL", null);
+    const sSeg = (await sessao(A, seg.token))!;
+    assert.deepEqual(await varias().listarFestasDoContratante(executor(a), sSeg), []);
+    assert.deepEqual(await trocar(A, seg.token, B.festaId), RECUSADO);
+    // E o banco recusa filha do segundo responsável mesmo escrita à mão.
+    const contratanteB = await id(a, "INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_usuario_id) VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid) RETURNING id",
+      [B.festaId, A.ctx.empresaId, A.clienteId, A.ctx.usuarioId]);
+    await recusaSql(`INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, origem_sessao_id, token_hash, lembrar, expira_em)
+                     SELECT $1::uuid, $2::uuid, empresa_id, id, $3, lembrar, expira_em FROM area_familia_sessoes WHERE id = $4::uuid`,
+      [contratanteB, B.festaId, "h".repeat(64), seg.sessaoId], /só o contratante troca/, "filha a partir do segundo responsável");
+    // A família não cria contratante de festa de outro cliente.
+    const pessoaA = sA.pessoaId;
+    await recusaSql("INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_pessoa_id) VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid)",
+      [outroCliente.festaId, A.ctx.empresaId, outroCliente.clienteId, pessoaA], /só o contratante da mesma festa cadastra/, "contratante de outro cliente pela família");
+  });
+});
+
+test("156: cascatas — sair, sair de todos na festa B, desconectar todos na festa B e troca de contato derrubam tudo do cadastro", { skip: !opt(), timeout: 900_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const estranha = await festa(80, A.c);
+    const limparLimite = () => a.query("UPDATE validacoes_identidade_cliente SET criado_em = criado_em - interval '2 hours' WHERE cliente_id = $1::uuid OR festa_pessoa_id IS NOT NULL", [A.clienteId]);
+    const daEstranha = await entrar(estranha);
+
+    // 1. Sair na filha: cai a filha, a raiz (SAIR) e as irmãs.
+    const r1 = await entrar(A);
+    const f1 = await ok(await trocar(A, r1.token, B.festaId));
+    await acesso().sair(executor(a), (await sessao(B, f1.token))!);
+    assert.deepEqual(await linha(r1.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "SAIR"]);
+    assert.equal(await sessao(A, r1.token), null);
+    // Sair na raiz: a filha cai com ORIGEM_ENCERRADA.
+    const r2 = await entrar(A);
+    const f2 = await ok(await trocar(A, r2.token, B.festaId));
+    await acesso().sair(executor(a), (await sessao(A, r2.token))!);
+    assert.deepEqual(await linha(f2.sessaoId).then((l) => [l.revogada, l.motivo]), [true, "ORIGEM_ENCERRADA"]);
+    assert.equal(await sessao(B, f2.token), null);
+
+    // 2. "Sair de todos" na festa B derruba a sessão que entrou pela A (outro aparelho) e a filha.
+    await limparLimite();
+    const r3 = await entrar(A);
+    const f3 = await ok(await trocar(A, r3.token, B.festaId));
+    const outroAparelho = await entrar(A);
+    await acesso().sairDeTodos(executor(a), (await sessao(B, f3.token))!);
+    for (const s of [r3.sessaoId, f3.sessaoId, outroAparelho.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+    assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+
+    // 3. "Desconectar todos" do buffet na festa B derruba a sessão que entrou pela A, mesmo sem filha em B.
+    await limparLimite();
+    const r4 = await entrar(A);
+    const f4 = await ok(await trocar(A, r4.token, B.festaId));
+    const soEmA = await entrar(A);
+    await admin().desconectarTodos(executor(a), B.ctx, B.festaId);
+    for (const s of [r4.sessaoId, f4.sessaoId, soEmA.sessaoId]) assert.equal((await linha(s)).revogada, true, s);
+    assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+
+    // 4. Troca de contato do cadastro: tudo cai.
+    await limparLimite();
+    const r5 = await entrar(A);
+    const f5 = await ok(await trocar(A, r5.token, B.festaId));
+    await a.query("UPDATE clientes SET whatsapp = '11911112222' WHERE id = $1::uuid", [A.clienteId]);
+    assert.equal(await sessao(A, r5.token), null);
+    assert.equal(await sessao(B, f5.token), null);
+    assert.ok(await sessao(estranha, daEstranha.token), "o outro cliente segue conectado");
+    // Sessão revogada não volta, nem a filha.
+    await recusaSql("UPDATE area_familia_sessoes SET revogada_em = NULL, motivo_revogacao = NULL WHERE id = $1::uuid", [f5.sessaoId], /23514|revogad/, "filha revogada não volta");
+  });
+});
+
+test("156: travas do banco — prazo e lembrar da filha presos à raiz, encurtar a raiz encurta a filha, origem imutável, sem cadeia", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const raiz = await entrar(A, "CONTRATANTE", A.cpf, true);
+    const filha = await ok(await trocar(A, raiz.token, B.festaId));
+    const pessoaB = (await a.query<{ id: string }>("SELECT id::text AS id FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [B.festaId])).rows[0].id;
+    const inserirFilha = (origem: string, expira: string, lembrar: boolean) => recusaSql(
+      `INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, origem_sessao_id, token_hash, lembrar, expira_em)
+       SELECT $1::uuid, $2::uuid, empresa_id, id, $3, $5, ${expira} FROM area_familia_sessoes WHERE id = $4::uuid`,
+      [pessoaB, B.festaId, randomUUID().replace(/-/g, "").padEnd(64, "0"), origem, lembrar], /sem origem válida/, `filha ${expira} lembrar=${lembrar}`);
+    await inserirFilha(raiz.sessaoId, "expira_em + interval '1 minute'", true);
+    await inserirFilha(raiz.sessaoId, "expira_em", false);
+    await inserirFilha(filha.sessaoId, "expira_em", true); // filha de filha (cadeia)
+    // Sem origem e sem validação: o CHECK da prova recusa.
+    await recusaSql(`INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, token_hash, lembrar, expira_em)
+                     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, false, now() + interval '1 hour')`,
+      [pessoaB, B.festaId, A.ctx.empresaId, "f".repeat(64)], /kidmais156_sessoes_prova_check/, "sem prova nenhuma");
+
+    // Origem imutável (nem para nula, nem para outra).
+    await recusaSql("UPDATE area_familia_sessoes SET origem_sessao_id = NULL WHERE id = $1::uuid", [filha.sessaoId], /origem da sessão é imutável|prova_check/, "origem para nula");
+    const outraRaiz = await entrar(A, "CONTRATANTE", A.cpf, true);
+    await recusaSql("UPDATE area_familia_sessoes SET origem_sessao_id = $2::uuid WHERE id = $1::uuid", [filha.sessaoId, outraRaiz.sessaoId], /origem da sessão é imutável/, "origem trocada");
+
+    // Encurtar a raiz encurta a filha (nunca passa do prazo da raiz).
+    await a.query("UPDATE area_familia_sessoes SET expira_em = clock_timestamp() + interval '1 hour' WHERE id = $1::uuid", [raiz.sessaoId]);
+    const [r, fl] = [await linha(raiz.sessaoId), await linha(filha.sessaoId)];
+    assert.equal(fl.revogada, false);
+    assert.ok(fl.expira.getTime() <= r.expira.getTime(), "filha encurtada junto");
+    assert.ok((fl.expira.getTime() - Date.now()) / 3_600_000 < 1.01);
+    // Raiz vencida não gera filha nova (o prazo vai a 1 ms depois da criação, já no passado pelo relógio).
+    await a.query("UPDATE area_familia_sessoes SET expira_em = criado_em + interval '1 millisecond' WHERE id = $1::uuid", [outraRaiz.sessaoId]);
+    assert.ok((await linha(outraRaiz.sessaoId)).expira.getTime() < Date.now());
+    await inserirFilha(outraRaiz.sessaoId, "expira_em", true);
+    // Raiz revogada também não.
+    const terceira = await entrar(A, "CONTRATANTE", A.cpf, true);
+    await acesso().sair(executor(a), (await sessao(A, terceira.token))!);
+    await inserirFilha(terceira.sessaoId, "expira_em", true);
+  });
+});
+
+test("156: o down recusa quando há sessão de outra festa gravada", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40);
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const raiz = await entrar(A);
+    await ok(await trocar(A, raiz.token, B.festaId));
+    await recusaSql("SET LOCAL kidmais.rollback_156 = 'remover-varias-festas-vazias';" + semTransacao(DOWN), [], /há sessões de outra festa gravadas/, "down com dados");
+    assert.ok((await a.query("SELECT to_regprocedure('public.kidmais156_sessao_cascata()') IS NOT NULL AS ok")).rows[0].ok, "a 156 segue instalada");
+  });
+});

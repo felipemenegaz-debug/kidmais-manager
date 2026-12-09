@@ -418,6 +418,22 @@ const MIGRATIONS = Object.freeze({
     // recusar antes da reserva, não no meio da transação. ALTER TABLE ADD COLUMN em fechamento_revisoes (Astra r4 P2): posse dela.
     // Sem chave nova, sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento', 'fechamento_revisoes'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
+  '156': congelar({escopo: 'área da família, várias festas do mesmo contratante (subfatia 1): em area_familia_sessoes, coluna nova nula origem_sessao_id (FK para a própria tabela), validacao_id passa a nulo só com origem (CHECK de uma das duas provas), motivos de revogação ORIGEM_ENCERRADA e TROCA_DE_FESTA, índice das filhas ativas, a prova da 123 passa a valer só para a raiz, dois gatilhos/funções novos (filha válida e cascata) e troca o corpo de kidmais_123_festa_pessoas_validar(); nenhuma linha muda; exige, no registro, a 154 (e a 123 e a 125 pelo precheck)',
+    arquivos: [['precheck', 'database/checks/20261208_156_precheck.sql', 'f607c354f399c61573eb73837f3454185be3aae2d7e39b6d239559df664ae03a'],
+      ['migration', 'database/migrations/20261208_156_area_familia_varias_festas.sql', 'd82b042625e0876e44e35f3255a493a268e971bed6452f14ad73061510a3292f'],
+      ['postcheck', 'database/checks/20261208_156_postcheck.sql', 'a289651df6e7a1a13078c54b81a050c6b5a7828d5f50345675ba4ceacd9533eb']],
+    // criados = a coluna, as duas funções e as duas restrições novas (pelo nome, na tabela). Nada é removido por nome: o CHECK de
+    // motivos e o gatilho de prova da 123 voltam com o MESMO nome, e o corpo novo de kidmais_123_festa_pessoas_validar() fica para o
+    // postcheck (nenhum postcheck anterior fixa esse corpo, então não há cadeia de evidência). Todos presentes = presente; nenhum = ausente
+    // (o pré confere a 123 íntegra nos pontos que a 156 muda); mistura = parcial.
+    criados: [coluna('area_familia_sessoes', 'origem_sessao_id'), funcao('kidmais156_sessao_filha_valida()'), funcao('kidmais156_sessao_cascata()'),
+      restricaoNaTabela('area_familia_sessoes', 'kidmais156_sessoes_origem_fk'), restricaoNaTabela('area_familia_sessoes', 'kidmais156_sessoes_prova_check')],
+    // ALTER TABLE (coluna, NOT NULL, CHECKs, FK para ela mesma), CREATE INDEX, DROP/CREATE TRIGGER e COMMENT em area_familia_sessoes
+    // (posse dela; a FK referencia a própria tabela); CREATE FUNCTION das duas novas (CREATE no schema); CREATE OR REPLACE de
+    // kidmais_123_festa_pessoas_validar() (posse dela); o gatilho de prova recriado chama kidmais_123_sessao_exige_prova() (EXECUTE).
+    // Sem GRANT, sem tabela nova.
+    privilegios: {criaNoSchema: true, alteradas: ['area_familia_sessoes'], funcoes: ['kidmais_123_festa_pessoas_validar()'],
+      executadas: ['kidmais_123_sessao_exige_prova()'], referenciadas: ['area_familia_sessoes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -581,7 +597,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146 e a 154 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154 e a 156 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -839,7 +855,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '156']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
