@@ -74,12 +74,15 @@ for (const caso of ['contato recorrente','conversão sem responsável','convers�
     assert(!(await ok(undefined,outroDono)).itens.some(i=>i.id===f));
     const evento=(await c.query("SELECT metadata FROM eventos_historico_cliente WHERE cliente_id=$1 AND tipo_evento='OPORTUNIDADE_ACAO_CONVERTIDA'",[cli])).rows[0].metadata;
     assert.equal(evento.responsavelAcaoAnterior,b.usuario);assert.equal(evento.responsavelNegociacaoAnterior,caso==='conversão sem responsável'?null:a.usuario);assert.equal(evento.responsavelId,dono);
-    // Mesmo com uma ação antiga divergente, leitura e destinatário seguem o fechamento.
+    // Critérios antigos (decisão de Felipe, 09/12/2026): com a ação aberta de OUTRO responsável, a lista, o filtro e o
+    // destinatário do resumo seguem o responsável da AÇÃO (o mesmo da fila comercial e do MCP), não o do cartão.
     await c.query('UPDATE oportunidades_acoes SET responsavel_id=$2 WHERE id=$1',[acao,outroDono]);
-    assert.equal((await ok(undefined,dono)).itens.find(i=>i.id===f)?.responsavelId,dono);
+    const divergente=(await ok(undefined,outroDono)).itens.find(i=>i.id===f);
+    assert.equal(divergente?.responsavelId,outroDono,'responsável exibido é o da ação aberta');assert.equal(divergente?.proxima?.responsavelId,outroDono);
+    assert(!(await ok(undefined,dono)).itens.some(i=>i.id===f),'o filtro pelo dono do cartão não traz a ação de outro responsável');
     const resumo=carregar<{enviarResumosDiarios(d:unknown):Promise<{enviados:number;falhas:number}>}>('lib/oportunidades/resumo.ts'),enviados:MensagemEmail[]=[];
     const resultado=await resumo.enviarResumosDiarios({transacao:async<T,>(fn:(x:unknown)=>Promise<T>)=>fn(tx),env:{OPORTUNIDADES_RESUMO_EMAIL:'true'},enviar:async(m:MensagemEmail)=>{enviados.push(m);return {provedor:'arquivo',idExterno:null};}});
-    assert.equal(resultado.falhas,0);assert.equal(enviados.length,1);assert(enviados[0].idempotencia?.includes(dono));
+    assert.equal(resultado.falhas,0);assert.equal(enviados.length,1);assert(enviados[0].idempotencia?.includes(outroDono),'resumo vai para o responsável da ação');
     assert(enviados[0].assunto.includes('Empresa R1 sintética'));assert(enviados[0].texto.startsWith('iA.Fest — Empresa R1 sintética'));
     await c.query("UPDATE fechamentos SET status='CONFIRMADO' WHERE id=$1",[f]);
     assert.equal((await ok(undefined,dono)).contadores.fechadas,1);assert.equal((await ok(undefined,outroDono)).contadores.fechadas,0);
@@ -172,6 +175,78 @@ test('funil real: ciclo, isolamento A/B, perdas, histórico, relatórios e assin
   await ok({acao:'perder',alvo:{tipo:'FECHAMENTO',id:antesAssinatura},esperada:null,perda:{motivo:'Data ocupada'}});
   assert.equal((await c.query('SELECT status FROM contratos WHERE id=$1',[contratoAberto])).rows[0].status,'CANCELADO');
   assert.equal((await c.query('SELECT perda_motivo FROM fechamentos WHERE id=$1',[antesAssinatura])).rows[0].perda_motivo,'Data ocupada');
+  await c.query('ROLLBACK');
+ }finally{await encerrarDescartavel(c);}
+});
+// Critérios antigos (Astra r10; escolha de Felipe em 09/12/2026): o Funil usa os critérios da fila comercial e do painel
+// de Marketing. (1) "Sugerir perda" conta as ações concluídas no contato vinculado à negociação; (2) o filtro de unidade
+// do relatório do Funil (perdas, base do contato, marcos) e da lista de contatos usa a unidade EFETIVA da oportunidade:
+// a da negociação; sem ela (NULL = toda a empresa), a do contato vinculado.
+test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva no relatório e na lista',{timeout:180000},async(t)=>{
+ if(process.env.KIDMAIS_POSTGRES_DESCARTAVEL!=='kidmais_pacotes_v1_descartavel'){t.skip('postgres-descartavel: opt-in ausente');return;}
+ const c=await conectarDescartavel();
+ try{
+  await c.query('BEGIN');
+  const e=await empresa(c,'Funil critérios sintética'),tx=executor(c);
+  const u=(await c.query<{id:string}>("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,'Responsável critérios',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@funil.test',SENHA_FALSA])).rows[0].id;
+  const p=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
+  const cache=new Map(),carregar=<T,>(arq:string)=>carregarComBanco(arq,c,()=>p.sessao,{},cache) as T;
+  const rota=carregar<Rota>('app/api/admin/oportunidades/route.ts');
+  const consultas=carregar<{relatorioFunil(tx:unknown,e:string,de:string,ate:string,u:string|null):Promise<RelatorioFunil>}>('lib/oportunidades/consultas.ts');
+  const contatos=carregar<{executarAcaoContato(tx:unknown,e:string,u:string,v:unknown):Promise<unknown>;listarContatos(tx:unknown,e:string,f:{unidadeId?:string|null}):Promise<Array<{id:string}>>}>('lib/marketing/contatos.ts');
+  const ok=async(body?:unknown)=>{const r=await (body?rota.POST:rota.GET)(pedido('http://127.0.0.1:3000/api/admin/oportunidades',body)),j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j.data as {id:string;hoje:string;itens:Oportunidade[]};};
+  const hoje=(await ok()).hoje,base=await comercial(c,e);
+  const unidade=async(codigo:string)=>(await c.query<{id:string}>("INSERT INTO estabelecimentos(empresa_id,codigo,nome,status) VALUES($1::uuid,$2,$3,'SUSPENSO') RETURNING id::text",[e,codigo+'-'+randomUUID().slice(0,6),'Unidade '+codigo])).rows[0].id;
+  const U1=await unidade('c1'),U2=await unidade('c2');
+  let dia=0;
+  // Contato registrado e negociação do mesmo cliente, vinculados pelo caminho real do Marketing.
+  const oportunidade=async(nome:string,telefone:string,unidadeContato:string|null,unidadeNegociacao:string|null,diasParada=0,antesDoVinculo?:(k:string)=>Promise<void>)=>{
+   const k=(await ok({acao:'registrar',nome,telefone,canal:'TELEFONE',chave:randomUUID()})).id;
+   const cli=(await c.query<{cliente_id:string}>('SELECT cliente_id::text FROM marketing_contatos WHERE id=$1',[k])).rows[0].cliente_id;
+   await c.query('UPDATE marketing_contatos SET estabelecimento_id=$2::uuid WHERE id=$1',[k,unidadeContato]);
+   if(antesDoVinculo) await antesDoVinculo(k);
+   await travarConfiguracaoAgenda(tx,e,{modo:'COMPARTILHADA',linha:'KEY_SHARE'});
+   const f=await fechamento(c,e,base,cli,{data:'2027-11-1'+(dia++),atualizadoHaDias:diasParada});
+   // Unidade fictícia (sem habilitação de agenda): a 062 recusaria; como na conversão por campanha, só este UPDATE sem gatilhos.
+   await c.query('SET session_replication_role = replica');
+   try{await c.query('UPDATE fechamentos SET estabelecimento_id=$2::uuid WHERE id=$1',[f,unidadeNegociacao]);}finally{await c.query('SET session_replication_role = origin');}
+   await contatos.executarAcaoContato(tx,e,u,{acao:'vincular-negociacao',id:k,fechamentoId:f});
+   assert.equal((await c.query('SELECT fechamento_id::text AS f FROM marketing_contatos WHERE id=$1',[k])).rows[0].f,f);
+   return {k,f};
+  };
+
+  // (1) Sugerir perda: negociação parada há 15 dias, mas com uma ação FEITA hoje no contato vinculado (antes da
+  // conversão; a concluída fica com o contato_id, como na fila comercial). Antes contava só a negociação.
+  const parada=await oportunidade('Contato parado sintético','11988880201',null,null,15);
+  const ativa=await oportunidade('Contato ativo sintético','11988880202',null,null,15,async(k)=>{
+   const primeira=(await ok({acao:'agendar',alvo:{tipo:'CONTATO',id:k},esperada:null,proxima:{tipo:'Ligar',data:hoje,responsavelId:u}})).id;
+   await ok({acao:'concluir',alvo:{tipo:'CONTATO',id:k},esperada:primeira,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u}});
+  });
+  assert.equal((await c.query("SELECT count(*)::int AS n FROM oportunidades_acoes WHERE contato_id=$1 AND resultado='FEITA'",[ativa.k])).rows[0].n,1,'a concluída fica no contato');
+  const itens=(await ok()).itens;
+  assert.equal(itens.find(i=>i.id===parada.f)?.sugerirPerda,true,'sem ação concluída, parada há 15 dias sugere perda');
+  assert.equal(itens.find(i=>i.id===ativa.f)?.sugerirPerda,false,'a ação feita no contato vinculado conta como movimento da negociação');
+  assert.equal(itens.find(i=>i.id===ativa.f)?.proxima?.tipo,'WhatsApp','a ação aberta passou para a negociação');
+
+  // (2) Unidade efetiva. A: negociação sem unidade, contato em U1 ⇒ U1. B: negociação em U2, contato em U1 ⇒ U2.
+  const A=await oportunidade('Contato A sintético','11988880203',U1,null),B=await oportunidade('Contato B sintético','11988880204',U1,U2);
+  await ok({acao:'perder',alvo:{tipo:'FECHAMENTO',id:A.f},esperada:null,perda:{motivo:'Preço'}});
+  await ok({acao:'perder',alvo:{tipo:'FECHAMENTO',id:B.f},esperada:null,perda:{motivo:'Data ocupada'}});
+  for(const [f,etapa] of [[A.f,'Proposta'],[A.f,'Contrato'],[B.f,'Proposta']] as const)
+   await c.query('INSERT INTO oportunidades_marcos(empresa_id,fechamento_id,etapa) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[e,f,etapa]);
+  const motivos=(r:RelatorioFunil)=>r.perdas.reduce<Record<string,number>>((m,l)=>({...m,[l.motivo]:(m[l.motivo]??0)+l.quantidade}),{});
+  const r1=await consultas.relatorioFunil(tx,e,hoje,hoje,U1),r2=await consultas.relatorioFunil(tx,e,hoje,hoje,U2),todas=await consultas.relatorioFunil(tx,e,hoje,hoje,null);
+  assert.deepEqual(motivos(r1),{'Preço':1},'U1: a perda da negociação sem unidade conta pela unidade do contato');
+  assert.deepEqual(motivos(r2),{'Data ocupada':1},'U2: a unidade da negociação prevalece sobre a do contato');
+  assert.deepEqual(motivos(todas),{'Preço':1,'Data ocupada':1},'"Todas" não muda');
+  assert.equal(r1.conversoes[0].base,1,'U1: só o contato A (o B segue a negociação em U2)');assert.equal(r2.conversoes[0].base,1,'U2: o contato B');
+  assert.equal(todas.conversoes[0].base,4,'"Todas": os quatro contatos de hoje');
+  const pc=(r:RelatorioFunil)=>r.conversoes.find(l=>l.de==='Proposta')!;
+  assert.deepEqual([pc(r1).base,pc(r1).convertidas],[1,1],'U1: marcos da negociação A');assert.deepEqual([pc(r2).base,pc(r2).convertidas],[1,0],'U2: marcos da negociação B');
+  const ids=async(unidadeId:string|null)=>(await contatos.listarContatos(tx,e,{unidadeId})).map(k=>k.id).sort();
+  assert.deepEqual(await ids(U1),[A.k],'lista de contatos em U1: pela unidade efetiva');
+  assert.deepEqual(await ids(U2),[B.k],'lista de contatos em U2: o contato B pela negociação');
+  assert.deepEqual(await ids(null),[parada.k,ativa.k,A.k,B.k].sort(),'"Todas" não muda');
   await c.query('ROLLBACK');
  }finally{await encerrarDescartavel(c);}
 });
