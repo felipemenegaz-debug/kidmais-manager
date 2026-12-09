@@ -127,9 +127,9 @@ export const TEXTOS_HORARIO = {
     sinalForaDoisLugares: 'A assinatura da cliente será recusada enquanto os dois lugares forem diferentes. Libere uma versão no lugar do sinal ou espere a garantia vencer.',
     sinalForaDoisDestinos: 'A assinatura da cliente será recusada enquanto os dois destinos forem diferentes. Libere uma versão no destino do sinal ou espere a garantia vencer.',
     legadoSinalFora: '"Reservar horário" fica indisponível enquanto o sinal garantir outro horário ou salão. A assinatura da cliente garante o horário desta versão se ele ainda estiver livre.',
-    legadoSinalTrocaDeData: '"Reservar horário" fica indisponível: esta versão muda a data da festa.',
-    legadoSinalRevisao: '"Reservar horário" fica indisponível: há uma revisão da festa em aberto com outra data.',
-    legadoSinalProposta: '"Reservar horário" fica indisponível: a data da proposta desta versão é diferente da data da festa.',
+    legadoSinalTrocaDeData: '"Reservar horário" fica indisponível: a data da festa é diferente da data desta versão. O sinal segue garantindo o horário; para reservar, libere uma nova versão com a data atual da festa.',
+    legadoSinalRevisao: '"Reservar horário" fica indisponível: há uma revisão da festa em aberto com outra data. O sinal segue garantindo o horário; conclua ou descarte a revisão.',
+    legadoSinalProposta: '"Reservar horário" fica indisponível: a data da proposta desta versão é diferente da data da festa. O sinal segue garantindo o horário; para reservar, libere uma nova versão com a data atual da festa.',
 } as const;
 
 /**

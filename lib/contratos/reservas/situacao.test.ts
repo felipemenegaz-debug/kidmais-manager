@@ -626,7 +626,10 @@ test('ajustes (Astra r12 P3): legada com a data fora e sinal no horário do docu
     assert.equal(proposta.frase, 'Horário garantido pelo sinal até 11/12 12:00');
     assert.equal(proposta.detalhe, TEXTOS_HORARIO.legadoSinalProposta);
     assert.equal(proposta.acoes.reservar, undefined);
+    assert.equal(proposta.alerta, false);
     assert.equal(com({ ...legada, revisoes: [OUTRO.data] }).detalhe, TEXTOS_HORARIO.legadoSinalRevisao);
+    // Festa em outra data que o documento (sinal no horário do documento): o terceiro ramo.
+    assert.equal(com({ ...legada, dataDaContratacao: OUTRO.data }).detalhe, TEXTOS_HORARIO.legadoSinalTrocaDeData);
     // Chave desligada: nada de "Reservar horário" a explicar.
     assert.equal(com({ ...legada, dataProposta: OUTRO.data, chaveLigada: false }).detalhe ?? null, null);
     // Data certa: continua o "Reservar horário" com o detalhe antigo.
