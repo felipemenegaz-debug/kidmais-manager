@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { carregarModulo } from "../acessos/teste-carregador.ts";
 import { motivoPacoteNoPeriodo, type OfertaPeriodo } from "./venda-periodo.ts";
-import { erroConvidadosPizzaParty, limitesPizzaParty } from "./pacotes-v1.ts";
+import { CODIGO_PACOTE_LIVRE, erroConvidadosPizzaParty, limitesPizzaParty } from "./pacotes-v1.ts";
 import { aplicarOferta } from "./oferta-intervalo.ts";
 import { estadoDoDia } from "../../components/disponibilidade/convidados-tela.ts";
 
@@ -80,4 +80,28 @@ test("cada horário exige preço aplicável e interseção com um salão livre q
   assert.deepEqual(periodo.horarios.map(h => h.pacotesVendaveis), [[],["POCKET"]]);
   assert.equal(aplicarOferta(dia,[{...pacote,precosAplicaveis:new Set()}],false,30,livres).periodos[0].status,"INDISPONIVEL");
   assert.equal(aplicarOferta(dia,[{...pacote,saloesPermitidos:["C"]}],false,30,livres).periodos[0].status,"INDISPONIVEL");
+});
+
+test("F2: na dona, a oferta do intervalo traz os sete V1 e os extras P_ dela; código fora do padrão nunca entra", async () => {
+  const { ofertasDoIntervalo } = await import("./oferta-intervalo.ts");
+  const EXTRA = "P_BBD06E8F0CCC443BA460AFEF7855BD13";
+  const linhaOferta = (pacote: string, minimo: number, maximo: number) => ({ datas_com_preco: [sabado], saloes: [], pacote, minimo, maximo, configuracao_id: noite, codigo: "TURNO_2", dia_semana: 6, estado: "DISPONIVEL", vigencia_inicio: "2026-01-01", vigencia_fim: null });
+  const pedidos: Array<{ sql: string; params: unknown[] }> = [];
+  const banco = { query: async (sql: string, params: unknown[]) => {
+    pedidos.push({ sql, params });
+    return { rows: [linhaOferta("POCKET", 20, 50), linhaOferta(EXTRA, 20, 100), linhaOferta("festa_x", 1, 500), linhaOferta("pocket", 1, 500)] };
+  } };
+  const dona = await ofertasDoIntervalo(banco as never, "tenant", true, sabado, sabado, 30);
+  assert.deepEqual(dona.map(o => o.codigo), ["POCKET", EXTRA]);
+  assert.deepEqual(pedidos[0].params[3], ["POCKET", "MINI_FESTA", "COMPACTA", "ESSENCIAL", "COMPLETA", "PREMIUM", "PIZZA_PARTY"], "o parâmetro só liga o filtro da dona (o padrão livre já cobre os sete; o corte fino é codigoDaOfertaDaDona)");
+  assert.match(pedidos[0].sql, /p\.codigo = ANY\(\$4::text\[\]\) OR p\.codigo ~ '\^\[A-Z\]\[A-Z0-9_\]\{1,49\}\$'/, "extras pelo padrão de código livre, na empresa do endereço");
+  // SQL literal (a guarda estática resolve o texto); o mesmo padrão de CODIGO_PACOTE_LIVRE no TypeScript.
+  assert.ok(pedidos[0].sql.includes("p.codigo ~ '" + CODIGO_PACOTE_LIVRE.source + "'"), "padrão do SQL = CODIGO_PACOTE_LIVRE");
+  assert.match(pedidos[0].sql, /WHERE p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND p\.arquivado_em IS NULL/, "arquivado, inativo ou fora da vigência fica de fora");
+  const extra = dona[1];
+  assert.equal(motivoPacoteNoPeriodo(extra, true, 30, sabado, noite), null, "extra: regras do cadastro, sem a faixa do Pizza");
+  assert.match(motivoPacoteNoPeriodo(extra, true, 101, sabado, noite)!, /não comporta 101/);
+  const outra = await ofertasDoIntervalo(banco as never, "tenant", false, sabado, sabado, 30);
+  assert.deepEqual(outra.map(o => o.codigo), ["POCKET", EXTRA, "festa_x", "pocket"], "/b: sem filtro de código, como antes");
+  assert.equal(pedidos[1].params[3], null);
 });

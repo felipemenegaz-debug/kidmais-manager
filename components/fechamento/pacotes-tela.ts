@@ -2,6 +2,7 @@ import type { Pacote } from "./data.ts";
 import type { PacoteId } from "./types.ts";
 import { erroConvidadosEmpresa, erroConvidadosFechamento, LIMITE_CONVIDADOS_PEDIDO_ONLINE } from "../../lib/fechamentos/convidados.ts";
 import type { RegraPacoteEmpresa } from "../../lib/agenda/disponibilidade.ts";
+import { pacoteExtraDaDona } from "../../lib/comercial/pacotes-v1.ts";
 
 /** Código do pacote no servidor (pacotes/preços da empresa) para cada id V1 da tela (endereço atual da Kidmais). */
 export const CODIGO_PACOTE: Record<string, string> = { pocket: 'POCKET', mini: 'MINI_FESTA', compacta: 'COMPACTA', essencial: 'ESSENCIAL', completa: 'COMPLETA', premium: 'PREMIUM', pizza_party_scienza: 'PIZZA_PARTY' };
@@ -9,12 +10,21 @@ export const CODIGO_PACOTE: Record<string, string> = { pocket: 'POCKET', mini: '
 /**
  * Código do pacote no servidor para o id da tela, pela MARCA da página (não valida formato nem existência: quem valida é
  * `codigoDoPacoteDaTela` no servidor, que também aceita id V1 em /b).
- * - Kidmais (endereço atual): o id V1 traduzido; id fora dos sete = undefined.
+ * - Kidmais (endereço atual): o id V1 traduzido; extra da dona (P_…, F2) = o próprio código; outro id = undefined.
  * - Outra empresa (/b/<código>): o id da tela JÁ é o código do pacote dela (POCKET, P_9F…), vindo do servidor.
  */
 export function codigoServidorDoPacoteDaMarca(kidmais: boolean, id: string): string | undefined {
     if (!id) return undefined;
-    return kidmais ? CODIGO_PACOTE[id] : id;
+    if (!kidmais) return id;
+    return CODIGO_PACOTE[id] ?? (pacoteExtraDaDona(id) ? id : undefined);
+}
+
+/**
+ * Pacote que segue as regras fixas da Kidmais na tela (limites, Pizza Party, textos dos sete): endereço atual e id que não
+ * é extra da dona. O extra da dona (P_…, F2 09/12/2026) segue os fatos do servidor, como um pacote do /b.
+ */
+export function regrasKidmaisNaTela(kidmais: boolean, id: string): boolean {
+    return kidmais && !pacoteExtraDaDona(id);
 }
 
 /**
@@ -65,13 +75,14 @@ function precoDe(fato: FatoPacote) {
 
 /**
  * Pacotes da etapa de escolha.
- * - Kidmais (endereço atual): o catálogo atual, com nome/preço/descrição publicados quando chegam — inalterado.
+ * - Kidmais (endereço atual): o catálogo atual, com nome/preço/descrição publicados quando chegam — inalterado —, e depois
+ *   os pacotes extras da dona (P_…, F2 09/12/2026) só com os dados do servidor, como em /b.
  * - Outra empresa (/b/<código>): SOMENTE os pacotes que o servidor devolveu para ela, com os dados dela.
  *   Sem resposta ainda (ou falha) → null: a tela mostra carregando/erro, nunca o catálogo da Kidmais.
  */
 export function pacotesExibidos(kidmais: boolean, catalogo: readonly Pacote[], fatos: FatosPacote | null): PacoteExibido[] | null {
     if (kidmais)
-        return catalogo.map((item) => {
+        return [...catalogo.map((item) => {
             const publicado = fatos?.[CODIGO_PACOTE[item.id]!];
             return {
                 ...cobrancaPublicada(publicado), id: item.id, nome: publicado?.nome ?? item.nome,
@@ -79,22 +90,29 @@ export function pacotesExibidos(kidmais: boolean, catalogo: readonly Pacote[], f
                 descricao: publicado ? (publicado.descricao || "Descrição não cadastrada.") : item.descricao,
                 disponibilidade: item.disponibilidade, destaque: item.destaque ?? null,
             };
-        });
+        }), ...exibidosDoServidor(fatos, pacoteExtraDaDona)];
     if (!fatos) return null;
-    // Na ordem do servidor (a da tela de Pacotes da empresa); o id é o código do pacote — inclusive "Novo pacote" (P_…).
-    return Object.entries(fatos).map(([codigo, fato]) => ({
+    return exibidosDoServidor(fatos, () => true);
+}
+
+/**
+ * Cartões só com os dados do servidor, na ordem dele (a da tela de Pacotes da empresa); o id é o código do pacote —
+ * inclusive "Novo pacote" (P_…). Na Kidmais, só os extras da dona (F2), depois dos sete.
+ */
+function exibidosDoServidor(fatos: FatosPacote | null, incluir: (codigo: string) => boolean): PacoteExibido[] {
+    return Object.entries(fatos ?? {}).filter(([codigo]) => incluir(codigo)).map(([codigo, fato]) => ({
         ...cobrancaPublicada(fato), id: codigo, nome: fato.nome, preco: precoDe(fato), descricao: fato.descricao || "Descrição não cadastrada.", disponibilidade: null, destaque: null,
     }));
 }
 
 /**
  * Pacote escolhido, para as etapas seguintes.
- * - Kidmais: o mesmo de antes (catálogo + dados publicados por cima).
+ * - Kidmais: o mesmo de antes (catálogo + dados publicados por cima); extra da dona (P_…, F2) = como outra empresa.
  * - Outra empresa: só se ela oferece o pacote; todos os dados vêm do servidor. Nenhum texto, regra
  *   (sob consulta, observação, buffet, horários) ou limite do catálogo da Kidmais é herdado.
  */
 export function pacoteDaTela(kidmais: boolean, catalogo: readonly Pacote[], fatos: FatosPacote | null, id: string): PacoteDaTela | undefined {
-    if (kidmais) {
+    if (regrasKidmaisNaTela(kidmais, id)) {
         const base = catalogo.find((item) => item.id === id);
         if (!base) return undefined;
         const fato = fatos?.[CODIGO_PACOTE[base.id]!];
@@ -126,12 +144,13 @@ export function pacoteDaTela(kidmais: boolean, catalogo: readonly Pacote[], fato
 
 /**
  * Regras de disponibilidade do pacote para a tela.
- * - Kidmais (endereço atual): regras publicadas para a data. Chamadores legados sem data recebem null.
+ * - Kidmais (endereço atual): regras publicadas para a data. Chamadores legados sem data recebem null. Extra da dona
+ *   (P_…, F2): como outra empresa (o servidor manda as regras dele também sem data).
  * - Outra empresa: as regras dela para o pacote; sem dados ainda (ou pacote que ela não oferece) = [],
  *   isto é, nada disponível pela regra — nunca a regra fixa da Kidmais pelo código do pacote.
  */
 export function regrasDisponibilidadeDaTela(kidmais: boolean, fatos: FatosPacote | null, id: string): RegraPacoteEmpresa[] | null {
-    if (kidmais) return fatos?.[CODIGO_PACOTE[id]!]?.disponibilidade ?? null;
+    if (regrasKidmaisNaTela(kidmais, id)) return fatos?.[CODIGO_PACOTE[id]!]?.disponibilidade ?? null;
     return (id && fatos?.[id]?.disponibilidade) || [];
 }
 
@@ -142,7 +161,7 @@ export function regrasDisponibilidadeDaTela(kidmais: boolean, fatos: FatosPacote
 export function motivoNaoComporta(kidmais: boolean, catalogo: readonly Pacote[], fatos: FatosPacote | null, id: string, convidados: number): string | null {
     const pacote = pacoteDaTela(kidmais, catalogo, fatos, id);
     if (!pacote) return null;
-    return kidmais ? erroConvidadosFechamento(convidados, pacote) : erroConvidadosEmpresa(convidados, pacote);
+    return regrasKidmaisNaTela(kidmais, id) ? erroConvidadosFechamento(convidados, pacote) : erroConvidadosEmpresa(convidados, pacote);
 }
 
 /** S-C: os que comportam primeiro (na ordem de antes); os demais ficam para o "ver mesmo assim". */

@@ -59,14 +59,14 @@ test("catálogo público lista os sete e a API valida o código antes de qualque
   // Endereço atual: os sete do catálogo (pacotesExibidos com a marca Kidmais); outra empresa: só os dela.
   assert.match(wizard, /pacotesExibidos\(marca\.kidmais, PACOTES_FECHAMENTO_V1, fatosPacote\)/);
   assert.match(wizard, /O Pizza Party está sob consulta/);
-  assert.match(wizard, /erroConvidadosFechamento\(convidados, pacote\)/);
+  assert.match(wizard, /regrasKidmaisNaTela\(marca\.kidmais, form\.pacote\) \? erroConvidadosFechamento\(convidados, pacote\)/);
   assert.match(erroConvidadosFechamento(41, { id: 'compacta', nome: 'Compacta', minPagantes: 40, maxPagantes: 150 })!, /Festa Compacta possui valor automático somente para 40 convidados/);
   assert.equal(erroConvidadosFechamento(40, { id: 'compacta', nome: 'Compacta', minPagantes: 40, maxPagantes: 150 }), null);
   // Disponibilidade: a dona da agenda pública vê os sete e os extras dela (F1); outra empresa, só os pacotes que criou (nova = nenhum).
   assert.match(admin, /const opcoesPacote = pacotesEmpresa \?\? \[\.\.\.PACOTES, \.\.\.extrasDona\.pacotes\];/);
   assert.match(admin, /opcoesPacote\.map/);
   // Pacote validado pelo endereço (sem banco) antes de qualquer operação: escopo, unidade e horário vêm depois.
-  const validacao = route.indexOf("const codigoPacote = codigoDoPacoteDaTela(dados.data.pacote, enderecoDaEmpresa);");
+  const validacao = route.indexOf("const codigoPacote = codigoDoPacoteDoEndereco(dados.data.pacote, enderecoDaEmpresa);");
   assert(validacao > 0);
   assert(validacao < route.indexOf("escopo = await escopoCotacaoPublica("));
   assert(validacao < route.indexOf("revalidarHorarioSelecionado({"));

@@ -28,7 +28,7 @@ import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
 import { decidirPreferencia } from "@/lib/agenda/preferencia-salao";
 import { isIdentityServiceError } from "@/lib/identidade/services";
 import { isClienteServiceError } from "@/lib/clientes/services";
-import { codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
+import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
 
 export const runtime = "nodejs";
@@ -137,8 +137,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Pacote antes de qualquer operação, pelo endereço (sem banco): endereço atual (dona da agenda pública) = só os sete
-  // ids V1, como antes (fora deles: 400 "Dados inválidos."); /b/<código> = id V1 ou código do pacote (POCKET, P_…).
+  // Pacote antes de qualquer operação, pelo endereço (sem banco): endereço atual (dona da agenda pública) = os sete
+  // ids V1 e os extras dela P_… (F2; fora deles: 400 "Dados inválidos."); /b/<código> = id V1 ou código (POCKET, P_…).
   let enderecoDaEmpresa: boolean;
   try {
     enderecoDaEmpresa = codigoEmpresaDoPedido(request.nextUrl) !== null;
@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
     }
     return apiErrorResponse(error);
   }
-  const codigoPacote = codigoDoPacoteDaTela(dados.data.pacote, enderecoDaEmpresa);
+  const codigoPacote = codigoDoPacoteDoEndereco(dados.data.pacote, enderecoDaEmpresa);
   if (!codigoPacote) {
     return enderecoDaEmpresa
       ? NextResponse.json(
