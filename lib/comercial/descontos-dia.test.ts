@@ -128,7 +128,7 @@ test('limites estáticos: serviço só toca regras_desconto_pacote e auditoria; 
   const rota = codigo('app/api/disponibilidade/route.ts');
   assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(db\(\)\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
     'endereço atual (Kidmais): arquivo legado + regras da empresa do escopo');
-  assert.match(rota, /descontosEmpresa: descontosPorIdV1\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1');
+  assert.match(rota, /descontosEmpresa: descontosDaDonaNoPainel\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1 (e o código do extra da dona, F2)');
   const admin = codigo('lib/comercial/descontos-dia-admin.ts');
   assert.doesNotMatch(admin, /ehKidmais|"kidmais"|DESCONTO_DIA_KIDMAIS/, 'a tela não trava mais a Kidmais');
   assert.equal((admin.match(/r\.codigo = ANY\(\$2::text\[\]\)/g) ?? []).length, 3, 'versão, linhas e outras regras usam os dois códigos da tela');

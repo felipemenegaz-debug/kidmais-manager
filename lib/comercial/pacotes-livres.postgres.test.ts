@@ -100,7 +100,7 @@ test("L1–L3: Novo pacote (P_…) entra na lista e na agenda da empresa, na ord
   livre = { id: criado.pacote.id, codigo: criado.pacote.codigo };
   assert.match(livre.codigo, /^P_[0-9A-F]{32}$/, "L1: código técnico gerado na criação");
   assert.equal(codigoDoPacoteDaTela(livre.codigo, true), livre.codigo, "L1: o código é aceito como id da tela em /b");
-  assert.equal(codigoDoPacoteDaTela(livre.codigo, false), null, "L1: endereço atual (dona) continua só com os sete");
+  assert.equal(codigoDoPacoteDaTela(livre.codigo, false), null, "L1: no endereço atual a tradução da tela não aceita P_ (o extra da dona passa por codigoDoPacoteDoEndereco, F2)");
   const ordem = (await client.query<{ o: number }>(`SELECT ordem_exibicao AS o FROM pacotes WHERE id = $1::uuid`, [livre.id])).rows[0].o;
   assert.equal(Number(ordem), 1, `L1: primeiro pacote da empresa = ordem 1 (antes: MAX global + 1 = ${maxGlobal + 1})`);
   const segundo = await novoPacote(A, "Festa Noturna", "5200.00");

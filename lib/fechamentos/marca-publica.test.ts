@@ -22,6 +22,8 @@ const PERMITIDAS = [/CONTATO_KIDMAIS/, /ATENDIMENTO_KIDMAIS/, /origemInterna \? 
     // Código do pacote no servidor: id V1 traduzido no endereço atual; na empresa, o próprio código (P_…).
     /codigoServidorDoPacoteDaMarca\(marca\.kidmais, form\.pacote\)/, /\},\[form\.pacote, empresa, marca\.kidmais\]\);/];
 PERMITIDAS.push(/codigoServidorDoPacoteDaMarca\(marca\.kidmais, id\)/, /motivoPacoteNoPeriodo\(.*marca\.kidmais, convidados,/);
+// F2 (09/12/2026): regras fixas só para os sete V1 do endereço atual; o extra da dona usa o cadastro.
+PERMITIDAS.push(/^import \{[^}]*\bregrasKidmaisNaTela\b[^}]*\} from '\.\/pacotes-tela';$/, /regrasKidmaisNaTela\(marca\.kidmais, form\.pacote\)/);
 const PROTEGIDAS = ['Falar com a Kidmais no WhatsApp'];
 for (const arquivo of ['components/fechamento/FechamentoWizard.tsx', 'components/fechamento/CalendarioDisponibilidade.tsx', 'components/disponibilidade/DisponibilidadePublica.tsx']) {
     test(`sem Kidmais fixa para outra empresa: ${arquivo}`, () => {

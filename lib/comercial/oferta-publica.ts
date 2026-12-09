@@ -1,6 +1,6 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { buscarPacoteVigenteDaEmpresaPorCodigo, listarPacotesContrataveisDaEmpresa } from "./repositories/comercial.repository.ts";
-import { PACOTES_CONTRATAVEIS_V1 } from "./pacotes-v1.ts";
+import { PACOTES_CONTRATAVEIS_V1, pacoteExtraDaDona } from "./pacotes-v1.ts";
 import { lerPrecosCorrentes } from "./pacote-precos.ts";
 import type { PacoteRecord } from "./repositories/models.ts";
 
@@ -8,23 +8,25 @@ import type { PacoteRecord } from "./repositories/models.ts";
  * Catálogo efetivo do endereço público, comum à etapa de pacotes (`/api/fechamentos/pacotes`) e à faixa do salão
  * combinado na lista de salões (E2b, P2-E2b-2: lista, faixa e pacotes nunca divergem).
  *   * /b/<código>: todos os pacotes contratáveis da empresa (vigentes, ativos, não arquivados), na ordem da tela de Pacotes;
- *   * endereço atual (dona da agenda pública): os sete V1, na ordem do catálogo.
+ *   * endereço atual (dona da agenda pública): os sete V1, na ordem do catálogo, e depois os pacotes extras dela (P_…,
+ *     F2 09/12/2026), na ordem da tela de Pacotes. Um código V1 nunca entra como extra (sem duplicar o Pocket etc.).
  */
 export async function pacotesDaOfertaPublica(db: DbExecutor, empresaId: string, enderecoDaEmpresa: boolean, emLote = false): Promise<PacoteRecord[]> {
   if (enderecoDaEmpresa) return listarPacotesContrataveisDaEmpresa(empresaId, db);
+  const vigentes = await listarPacotesContrataveisDaEmpresa(empresaId, db);
+  const extras = vigentes.filter(p => pacoteExtraDaDona(p.codigo));
   if (emLote) {
-    const vigentes = await listarPacotesContrataveisDaEmpresa(empresaId, db);
-    return PACOTES_CONTRATAVEIS_V1.flatMap(({ codigo }) => {
+    return [...PACOTES_CONTRATAVEIS_V1.flatMap(({ codigo }) => {
       const encontrados = vigentes.filter(p => p.codigo === codigo);
       return encontrados.length === 1 ? encontrados : [];
-    });
+    }), ...extras];
   }
   const lista: PacoteRecord[] = [];
   for (const { codigo } of PACOTES_CONTRATAVEIS_V1) {
     const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigo, db);
     if (pacote) lista.push(pacote);
   }
-  return lista;
+  return [...lista, ...extras];
 }
 
 export type LinhaPrecoPublico = { pacoteId: string; porConvidado: boolean; min: number; valor: number };

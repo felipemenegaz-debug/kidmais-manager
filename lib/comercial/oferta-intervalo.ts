@@ -1,6 +1,6 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import type { DisponibilidadeDataPublica, HorarioCandidatoPublico } from "../disponibilidade/services/models.ts";
-import { PACOTES_CONTRATAVEIS_V1 } from "./pacotes-v1.ts";
+import { PACOTES_CONTRATAVEIS_V1, codigoDaOfertaDaDona } from "./pacotes-v1.ts";
 import { regrasPublicasDoPacote } from "./disponibilidade-pacote-publica.ts";
 import { motivoPacoteNoPeriodo, type OfertaPeriodo } from "./venda-periodo.ts";
 
@@ -79,6 +79,8 @@ const precosCartao = `(SELECT jsonb_agg(jsonb_build_object(
       AND pp.categoria_horario IN (categoria.categoria_horario, 'GERAL'))`;
 
 export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmais: boolean, inicio: string, fim: string, convidados?: number, porSalao = false, configuracaoCartao?: string, quantidadeCartao?: number) {
+  // $4 só liga o filtro do endereço da dona (null em /b). Desde a F2 todo código V1 também casa com o padrão de código
+  // livre, então na dona o filtro efetivo é "código em maiúsculas" (sete V1 + extras); o corte fino é codigoDaOfertaDaDona.
   const params: unknown[] = [empresa, inicio, fim, kidmais ? PACOTES_CONTRATAVEIS_V1.map(p => p.codigo) : null];
   if (convidados) params.push(convidados);
   const incluirPrecoCartao = !convidados && Boolean(configuracaoCartao);
@@ -101,7 +103,7 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
        AND r.vigencia_inicio <= $3::date AND (r.vigencia_fim IS NULL OR r.vigencia_fim >= $2::date)
       LEFT JOIN configuracao_agenda c ON c.id = r.configuracao_agenda_id
      WHERE p.empresa_id = $1::uuid AND p.ativo AND p.vigente AND p.arquivado_em IS NULL
-       AND ($4::text[] IS NULL OR p.codigo = ANY($4::text[]))
+       AND ($4::text[] IS NULL OR p.codigo = ANY($4::text[]) OR p.codigo ~ '^[A-Z][A-Z0-9_]{1,49}$')
      ORDER BY p.codigo, r.vigencia_inicio`, params);
   // Promoção de pacote (154) no preço do cartão, pela mesma regra da cotação (pricing.service): a maior que vale para a data
   // da festa, somada ao desconto do dia, com teto de 50%. Sem a 154 ou sem promoção, o cartão fica como antes.
@@ -113,6 +115,8 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
   }
   const pacotes = new Map<string, OfertaPeriodo & { precosAplicaveis?: Set<string>; precoNoMinimo?: number | null; precoData?: PrecoCartao | null }>();
   for (const row of rows) {
+    // F2 (09/12/2026): na dona, os sete V1 e os extras dela (P_…); a mesma regra da lista (oferta-publica) e da cotação.
+    if (kidmais && !codigoDaOfertaDaDona(row.pacote)) continue;
     let pacote = pacotes.get(row.pacote);
     if (!pacote) {
       const faturados = Math.max(quantidadeCartao ?? 0, row.minimo ?? 0);

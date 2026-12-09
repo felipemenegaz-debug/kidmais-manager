@@ -259,6 +259,25 @@ test("F1 (09/12/2026): a dona fecha pelo painel o pacote extra dela (P_); códig
   await assert.rejects(outra("2098-10-17", { pacote: outroExtra.pacote.codigo }), /Pacote não disponível/, "F1: extra desligado sai do painel");
   const depois = extrasDaDona(await pacotesDaAgendaDaEmpresa(tx, kidmais, listarPacotesContrataveisDaEmpresa));
   assert.ok(!depois.pacotes.some((p) => p.id === outroExtra.pacote.codigo), "F1: extra desligado sai da agenda");
+
+  // F2 (09/12/2026): o endereço público atual (dona) oferece o extra depois dos V1; desligado ou de outra empresa, nunca.
+  const { pacotesDaOfertaPublica } = await import("./oferta-publica.ts");
+  const { ofertasDoIntervalo } = await import("./oferta-intervalo.ts");
+  const { PACOTES_CONTRATAVEIS_V1 } = await import("./pacotes-v1.ts");
+  const v1 = new Set<string>(PACOTES_CONTRATAVEIS_V1.map((p) => p.codigo));
+  for (const comData of [false, true]) {
+    const oferta = (await pacotesDaOfertaPublica(tx, kidmais, false, comData)).map((p) => p.codigo);
+    assert.ok(oferta.includes(extra.codigo), "F2: o extra da dona está na oferta pública");
+    assert.ok(oferta.slice(oferta.indexOf(extra.codigo)).every((c) => !v1.has(c)), "F2: os extras vêm depois dos sete");
+    assert.ok(!oferta.includes(outroExtra.pacote.codigo), "F2: extra desligado não vai ao site");
+    assert.ok(!oferta.includes(livre.codigo), "F2: P_ de outra empresa nunca no endereço da dona");
+  }
+  const intervalo = (await ofertasDoIntervalo(tx, kidmais, true, "2098-10-03", "2098-10-31", 40)).map((o) => o.codigo);
+  assert.ok(intervalo.includes(extra.codigo), "F2: a agenda pública da dona vende o extra");
+  assert.ok(!intervalo.includes(outroExtra.pacote.codigo) && !intervalo.includes(livre.codigo));
+  // Como o "Arquivar" de pacotes-admin.ts.
+  await client.query(`UPDATE pacotes SET ativo = false, vigente = false, arquivado_em = clock_timestamp() WHERE id = $1::uuid`, [extra.id]);
+  assert.ok(!(await pacotesDaOfertaPublica(tx, kidmais, false, false)).some((p) => p.codigo === extra.codigo), "F2: arquivado sai do site");
   // A não vê o extra da dona.
   const deA = await pacotesDaAgendaDaEmpresa(tx, A.empresa, listarPacotesContrataveisDaEmpresa);
   assert.ok(!deA.pacotes.some((p) => p.id === extra.codigo));
