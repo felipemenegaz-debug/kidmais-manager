@@ -54,9 +54,10 @@
 }
 
 /* Iframe de altura fixa (colado à mão, ou os primeiros 720px do embed.js) maior que o conteúdo: o fundo do documento
-   fica claro, sem o tom escuro do prefers-color-scheme abaixo da tela. Não estica o bloco medido. */
-:global(html:has(.iafest-embutida)),
-:global(body:has(.iafest-embutida)) {
+   fica claro, sem o tom escuro do prefers-color-scheme abaixo da tela. Não estica o bloco medido. Ancorado na
+   classe local .conteudo para o seletor ser puro no CSS Module (webpack recusa html/body sozinhos). */
+:global(html):has(.conteudo),
+:global(body):has(.conteudo) {
   background: #ffffff;
   color-scheme: light;
 }
