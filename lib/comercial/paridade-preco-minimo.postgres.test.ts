@@ -71,7 +71,7 @@ async function semear(cliente: Client) {
 }
 
 type Rota = (request: NextRequest) => Promise<Response>;
-type Cartao = { codigo: string; convidadosMinimos: number; precoNoMinimo: number; precoData: { base: number; liquido: number; percentual: number; faturados: number } };
+type Cartao = { codigo: string; convidadosMinimos: number; precoNoMinimo: number; precoData: { base: number; liquido: number; percentual: number; faturados: number; percentualDia?: number; promocao?: { nome: string; percentual: number } } };
 type Cotacao = {
   convidadosFaturados: number;
   categoria: string;
@@ -116,6 +116,16 @@ test("D-FP-6: preço no mínimo do cartão igual à base da cotação pelas rota
     const { POST: cotar } = exigir(resolve(raiz, "app/api/fechamentos/cotacao/route.ts")) as { POST: Rota };
     let comparacoes = 0;
 
+    // 2ª volta: promoção de pacote (154), base festa, 40% em todos os dias. Sexta: 15% do dia + 40% = teto de 50%;
+    // sábado: só os 40%. O cartão tem de dar o mesmo preço da cotação (bug do teste de tela em staging, 08/12/2026).
+    // Só no modelo com a 154 (selecao: tambem 154); no modelo 094 a 1ª volta prova que, sem a 154, o cartão é o de antes.
+    const com154 = (await cliente.query<{ i: boolean }>("SELECT to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL AS i")).rows[0]?.i === true;
+    t.diagnostic(`migration 154 ${com154 ? "presente: com a volta da promoção" : "ausente: só a volta sem promoção"}`);
+    for (const promocao of com154 ? [false, true] : [false]) {
+    if (promocao) {
+      await cliente.query(`INSERT INTO empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual, pacote_percentual, dias_semana, base, ativa)
+        VALUES ($1::uuid, 'Promo cartão', $2::date, $3::date, 0, 0, 0, 40, '{}'::smallint[], 'festa', true)`, [empresa, ...DATAS]);
+    }
     for (const data of DATAS) {
       const { data: agenda } = await corpo<{ data: DisponibilidadeDataPublica }>(
         await lerAgenda(new NextRequest(`${ORIGEM}/api/disponibilidade?data=${data}&convidados=15`)),
@@ -130,7 +140,7 @@ test("D-FP-6: preço no mínimo do cartão igual à base da cotação pelas rota
           );
           assert.deepEqual(pacotes.map(p => p.codigo).sort(), PACOTES.map(p => p.codigo).sort());
           for (const pacote of PACOTES) {
-            await t.test(`${pacote.tipo} / ${pacote.codigo} / ${data} / ${config.codigo} / N=${convidados}`, async (caso) => {
+            await t.test(`${promocao ? "promoção / " : ""}${pacote.tipo} / ${pacote.codigo} / ${data} / ${config.codigo} / N=${convidados}`, async (caso) => {
               const horario = periodo.horarios.find(h => h.pacotesVendaveis?.includes(pacote.codigo));
               assert.ok(horario, "a agenda deve oferecer um horário vendável para o pacote");
               const cartao = pacotes.find(p => p.codigo === pacote.codigo);
@@ -145,13 +155,18 @@ test("D-FP-6: preço no mínimo do cartão igual à base da cotação pelas rota
                 }),
               })));
               const geral = data === DATAS[1] && config.codigo === "TURNO_2";
-              const percentual = data === DATAS[0] ? 15 : 0;
+              const percentualDia = data === DATAS[0] ? 15 : 0;
+              const percentual = promocao ? Math.min(50, percentualDia + 40) : percentualDia;
               assert.equal(cotacao.categoria, geral ? "GERAL" : "PADRAO");
               assert.equal(cotacao.convidadosFaturados, Math.max(convidados, pacote.minimo));
               assert.equal(cotacao.desconto.percentual, percentual);
               assert.equal(cartao.precoData.faturados, cotacao.convidadosFaturados);
               assert.equal(cartao.precoData.percentual, percentual);
-              if (pacote.tipo === "FIXO" && !geral && percentual === 15 && convidados === 15) {
+              if (promocao) {
+                assert.deepEqual(cartao.precoData.promocao, { nome: "Promo cartão", percentual: 40 });
+                assert.equal(cartao.precoData.percentualDia, percentualDia);
+              } else assert.equal(cartao.precoData.promocao, undefined, "sem promoção o cartão fica como antes");
+              if (!promocao && pacote.tipo === "FIXO" && !geral && percentual === 15 && convidados === 15) {
                 // A fixture cobra R$ 2.020,35 pelo mínimo de 25; sexta tem 15% de desconto.
                 assert.equal(cartao.precoData.base, 2020.35);
                 assert.equal(cartao.precoData.liquido, 1717.30);
@@ -166,7 +181,8 @@ test("D-FP-6: preço no mínimo do cartão igual à base da cotação pelas rota
         }
       }
     }
-    assert.equal(comparacoes, 36);
+    }
+    assert.equal(comparacoes, com154 ? 72 : 36);
   } finally {
     if (extensaoAnterior) extensoes[".ts"] = extensaoAnterior;
     else delete extensoes[".ts"];
