@@ -324,8 +324,10 @@ test('r5 (Astra P2): preparação sem reserva com sinal válido em outro salão 
     assert.equal(com({ ...prep, momento: 'LIBERADO', versaoId: 'v2' }).detalhe, TEXTOS_HORARIO.legadoSinalFora);
     // Liberada que já teve reserva: a assinatura será recusada.
     assert.equal(com({ ...prep, momento: 'LIBERADO', versaoId: 'v2', versaoParticipou: true }).detalhe, TEXTOS_HORARIO.sinalForaLiberado);
-    // Chave desligada: como antes (sem a regra da liberação).
-    assert.equal(com({ ...prep, chaveLigada: false }).frase, TEXTOS_HORARIO.naoReservadoSemChave);
+    // r10: chave desligada, sem a regra da liberação; o que o sinal garante continua na frase.
+    const desligada = com({ ...prep, chaveLigada: false });
+    assert.equal(desligada.frase, s.frase);
+    assert.equal(desligada.detalhe, TEXTOS_HORARIO.naoReservadoSemChave);
 });
 
 test('r5 (Astra P2): reserva vencida da V1 no salão A, V2 e sinal no salão B: prazo e selo pelo sinal, Soltar na reserva da V1', () => {
@@ -350,18 +352,28 @@ test('r7 (Astra P2): versão com nova data e sinal válido na data anterior avis
     assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO');
     assert.equal(s.alerta, true);
     assert.equal(s.frase, `O sinal garante o horário de 20/12/2026, 14:00 às 18:00, até ${prazoCurto(g)}, e não o horário da versão em preparação.`);
-    assert.equal(s.detalhe, TEXTOS_HORARIO.sinalForaPreparacao);
+    // r10: os impedimentos da liberação, na ordem do núcleo (sinal, depois a data do documento).
+    assert.equal(s.detalhe, `${TEXTOS_HORARIO.sinalForaPreparacao} ${TEXTOS_HORARIO.dataSemProposta}`);
     assert.match(s.detalhe!, /horário e o salão do sinal/);
     assert.deepEqual(s.acoes, {});
-    // r9 (Astra P2): liberada sem linha (legada) com nova data: a assinatura não confere o sinal, fica a troca de data.
-    assert.equal(com({ ...prep, momento: 'LIBERADO', ultimaReservaId: 'r0' }).tipo, 'TROCA_DE_DATA');
+    // r10 (Astra P2 e Fable P3 da r9): liberada sem linha (legada) com nova data: o sinal fica na frase, com a chave
+    // ligada ou desligada; a assinatura não confere o sinal.
+    for (const chaveLigada of [true, false]) {
+        const leg = com({ ...prep, momento: 'LIBERADO', ultimaReservaId: 'r0', chaveLigada });
+        assert.equal(leg.tipo, 'SINAL_OUTRO_DESTINO', 'chave ' + chaveLigada);
+        assert.equal(leg.frase, `O sinal garante o horário de 20/12/2026, 14:00 às 18:00, até ${prazoCurto(g)}, e não o horário da versão liberada.`);
+        assert.equal(leg.detalhe, chaveLigada ? TEXTOS_HORARIO.legadoSinalFora : TEXTOS_HORARIO.naoReservadoSemChave);
+        assert.deepEqual(leg.acoes, {});
+    }
     // Liberada que já teve reserva, também com nova data: a assinatura será recusada.
     const lib = com({ ...prep, momento: 'LIBERADO', ultimaReservaId: 'r0', versaoParticipou: true });
     assert.equal(lib.tipo, 'SINAL_OUTRO_DESTINO');
-    assert.equal(lib.detalhe, TEXTOS_HORARIO.sinalForaLiberado);
+    assert.equal(lib.detalhe, `${TEXTOS_HORARIO.sinalForaLiberado} ${TEXTOS_HORARIO.aceiteForaDeX}`);
     assert.deepEqual(lib.acoes, {});
-    // Chave desligada: a troca de data não é aviso de recusa.
-    assert.equal(com({ ...prep, chaveLigada: false }).tipo, 'NAO_RESERVADO');
+    // r10: chave desligada, a troca de data não é aviso de recusa; o sinal continua na frase.
+    const desligada = com({ ...prep, chaveLigada: false });
+    assert.equal(desligada.tipo, 'SINAL_OUTRO_DESTINO');
+    assert.equal(desligada.detalhe, TEXTOS_HORARIO.naoReservadoSemChave);
 });
 
 test('r7 (Astra P2): com o nome do salão, a frase diz qual salão (sem ids)', () => {
@@ -489,4 +501,52 @@ test('r9 (Astra P2): reserva solta, sinal valendo no destino e revisão aberta e
     assert.equal(s.prazo, ate);
     assert.equal(s.selo, 'Vence amanhã');
     assert.equal(s.detalhe, TEXTOS_HORARIO.aceiteComRevisao);
+});
+
+test('r10 (Astra P2 da r9): legada, sinal em outra data e revisão aberta nessa data: o sinal fica com a chave ligada ou desligada', () => {
+    const g = '2026-12-13T12:00:00.000Z';
+    for (const chaveLigada of [true, false]) {
+        const s = com({ reserva: null, ultimaReservaId: null, versaoParticipou: false, chaveLigada, revisoes: [OUTRO.data], sinal: { destino: OUTRO, ate: g } });
+        assert.equal(s.tipo, 'SINAL_OUTRO_DESTINO', 'chave ' + chaveLigada);
+        assert.equal(s.frase, `O sinal garante o horário de 27/12/2026, 14:00 às 18:00, até ${prazoCurto(g)}, e não o horário da versão liberada.`);
+        assert.equal(s.detalhe, chaveLigada ? TEXTOS_HORARIO.legadoSinalFora : TEXTOS_HORARIO.naoReservadoSemChave);
+        assert.equal(s.alerta, true);
+        assert.deepEqual(s.acoes, {});
+    }
+});
+
+test('r10 (Astra P2 da r9): reserva própria vencida, sinal valendo no destino e revisão aberta: prazo e selo do sinal, impedimento e alerta', () => {
+    const ate = '2026-12-09T12:00:00.000Z';
+    const vencida = { ...base.reserva!, validaAte: '2026-12-08T12:00:00.000Z' };
+    for (const chaveLigada of [true, false]) {
+        const s = com({ reserva: vencida, chaveLigada, revisoes: [OUTRO.data], sinal: { destino: D, ate } });
+        assert.equal(s.tipo, 'RESERVADO_COM_SINAL', 'chave ' + chaveLigada);
+        assert.equal(s.prazo, ate);
+        assert.equal(s.selo, 'Vence amanhã');
+        assert.equal(s.alerta, true);
+        assert.equal(s.detalhe, `O sinal garante até ${prazoCurto(ate)}. ${chaveLigada ? TEXTOS_HORARIO.renovarComRevisao : TEXTOS_HORARIO.aceiteComRevisao}`);
+        assert.equal(s.acoes.renovar, undefined);
+    }
+    // Reserva válida com a revisão aberta: o impedimento também acende o alerta.
+    const valida = com({ revisoes: [OUTRO.data] });
+    assert.equal(valida.tipo, 'RESERVADO');
+    assert.equal(valida.alerta, true);
+    assert.equal(valida.detalhe, TEXTOS_HORARIO.renovarComRevisao);
+    // Sem impedimento, sem alerta.
+    assert.equal(com({}).alerta, false);
+});
+
+test('r10 (Astra P2 da r9): preparação, sinal valendo no documento e proposta em outra data: o sinal fica e a recusa vai no detalhe', () => {
+    const ate = '2026-12-09T12:00:00.000Z';
+    const s = com({ momento: 'PREPARACAO', reserva: null, ultimaReservaId: null, versaoParticipou: false, dataProposta: OUTRO.data, sinal: { destino: D, ate } });
+    assert.equal(s.tipo, 'SINAL');
+    assert.equal(s.frase, `Horário garantido pelo sinal até ${prazoCurto(ate)}`);
+    assert.equal(s.prazo, ate);
+    assert.equal(s.selo, 'Vence amanhã');
+    assert.equal(s.alerta, true);
+    assert.equal(s.detalhe, TEXTOS_HORARIO.dataForaDaProposta);
+    // Sem o sinal: a frase diz que a data diverge.
+    const sem = com({ momento: 'PREPARACAO', reserva: null, ultimaReservaId: null, versaoParticipou: false, dataProposta: OUTRO.data, sinal: null });
+    assert.equal(sem.tipo, 'DATA_DIVERGENTE');
+    assert.equal(sem.detalhe, TEXTOS_HORARIO.dataForaDaProposta);
 });
