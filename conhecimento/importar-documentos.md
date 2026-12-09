@@ -39,7 +39,7 @@ Só depois da aprovação o modelo passa a valer para os contratos novos. Contra
 3. Clique em **Registrar dados do contrato e cliente**.
 4. Siga para festa, agenda e pagamentos. Registre só o que foi realmente recebido, com a data real.
 
-Nenhum cadastro é criado ou alterado sem a sua confirmação. Se a importação não estiver disponível para a sua empresa, a tela oferece uma demonstração com dados fictícios, que não grava nada.
+Nenhum cadastro é criado ou alterado sem a sua confirmação. Se a importação ainda não estiver liberada para a sua empresa, a tela avisa, e nenhum arquivo é lido.
 
 ## PDFs escaneados
 
