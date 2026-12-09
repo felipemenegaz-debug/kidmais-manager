@@ -1,0 +1,49 @@
+/* Cores fixas: o fundo do body muda com prefers-color-scheme e as telas têm temas próprios; o rodapé não herda nada. */
+.rodape {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px 18px;
+  font-size: 12px;
+  background: #ffffff;
+  color: #5b5670;
+  color-scheme: light;
+}
+
+.rodape a {
+  color: #5b5670;
+  text-decoration: none;
+}
+
+.rodape a:hover,
+.rodape a:focus-visible {
+  color: #2f2a45;
+  text-decoration: underline;
+}
+
+/* 404 da página embutida: texto simples, sem links, nas mesmas cores fixas do rodapé. */
+.naoEncontrada {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  align-content: start;
+  /* Cobre o iframe inteiro (o body, flex em coluna com altura toda, fica escuro em prefers-color-scheme: dark): cresce
+     até o rodapé, sem depender da altura dele. */
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  padding: 48px 16px;
+  text-align: center;
+  background: #ffffff;
+  color: #2f2a45;
+  color-scheme: light;
+}
+
+.naoEncontrada h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.naoEncontrada p {
+  margin: 0;
+  color: #5b5670;
+  font-size: 14px;
+}

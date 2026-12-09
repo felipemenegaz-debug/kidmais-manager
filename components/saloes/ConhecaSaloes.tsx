@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
-import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida, useTrocaDeTela } from "@/components/fechamento/MarcaPublica";
+import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import type { SalaoPublico } from "@/lib/agenda/salao-publico";
 import { linkContatoBuffet } from "@/components/disponibilidade/convidados-tela";
@@ -87,7 +88,10 @@ function Cartao({ salao, empresa, recomendado, motivo, selecionado, onEscolher, 
 
 export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const marca = useMarcaPublica();
+  const embutida = usePaginaEmbutida();
   const router = useRouter();
+  const [indo, iniciarTroca] = useTrocaDeTela();
+  const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const [params, setParams] = useState<URLSearchParams | null>(null);
   const [lista, setLista] = useState<ListaPublica | null>(null);
   const [erro, setErro] = useState("");
@@ -108,7 +112,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       const seguir = () => {
         const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
         for (const k of PARAMETROS) { const v = atuais.get(k); if (v) p.set(k, v); }
-        router.replace(`${paginaPublica("/orcamento", empresa)}?${p}`);
+        navegar.replace(`${paginaPublica("/orcamento", empresa, null, embutida)}?${p}`);
       };
       try {
         const r = await fetch(apiPublica(`/api/publico/saloes?${consulta}`, empresa), { cache: "no-store" });
@@ -135,7 +139,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       }
     })();
     return () => { cancelado = true; };
-  }, [empresa, router]);
+  }, [empresa, embutida, navegar]);
 
   const organizados = useMemo(() => (lista ? organizar(lista) : null), [lista]);
   const comparacao = useMemo(() => (organizados && organizados.principais.length > 1 ? diferencas(organizados.principais) : []), [organizados]);
@@ -143,14 +147,14 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const mesFotos = mesPorExtenso(lista?.saloes.find((s) => s.mesDasFotos)?.mesDasFotos ?? null);
 
   function continuar() {
-    if (!params || !escolhido) return;
+    if (!params || !escolhido || !iniciarTroca()) return;
     const p = new URLSearchParams({ origem: "DISPONIBILIDADE" });
     for (const k of PARAMETROS) { const v = params.get(k); if (v) p.set(k, v); }
     p.set("salao", escolhido.id);
-    router.push(`${paginaPublica("/orcamento", empresa)}?${p}`);
+    navegar.push(`${paginaPublica("/orcamento", empresa, null, embutida)}?${p}`);
   }
 
-  const voltar = paginaPublica("/disponibilidade", empresa) + (convidados > 0 ? `?convidados=${convidados}` : "");
+  const voltar = paginaPublica("/disponibilidade", empresa, null, embutida) + (convidados > 0 ? `?convidados=${convidados}` : "");
 
   return (
     <main className={styles.page}>
@@ -227,7 +231,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       {escolhido ? (
         <div className={styles.barra}>
           <span>Salão de preferência: <strong>{escolhido.nome}</strong></span>
-          <button type="button" onClick={continuar}>Continuar com {escolhido.nome} →</button>
+          <button type="button" onClick={continuar} disabled={indo} aria-busy={indo || undefined}>{indo ? "Abrindo…" : <>Continuar com {escolhido.nome} →</>}</button>
         </div>
       ) : null}
     </main>

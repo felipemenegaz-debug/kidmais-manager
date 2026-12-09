@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import type { Filtro, FinanceiroLista, ItemLista } from '@/lib/contratos/services/lista-contratos';
 import type { Contratacao } from '@/lib/fechamentos/contratacoes';
+import type { ResumoReserva } from '@/lib/contratos/reservas/situacao';
+import { LinhaReserva } from './LinhaReserva';
 import { dataPorExtenso, tituloFesta } from './contrato-tela';
 import { PREFIXO_IMPORTADO, type AbaLista } from './contrato-url';
 import { MENSAGEM_CANCELADO, podeCancelarFechamento, useCancelarFechamento } from './CancelarFechamento';
@@ -15,7 +17,8 @@ import styles from './contratos-ux.module.css';
  */
 type Importado = { id: string; nome: string | null; data_evento: string | null; pacote: string | null; convidados: number | null };
 type ParaGerar = Pick<Contratacao, 'id' | 'cliente' | 'data' | 'inicio' | 'fim' | 'pacote' | 'convidados' | 'situacao' | 'clienteId' | 'status' | 'contratoId'> & { acao: Pick<Contratacao['acao'], 'href'>; revisarProposta?: Contratacao['revisarProposta'] };
-type Pagina = { itens: ItemLista[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean; cliente?: { id: string; nome: string | null } };
+type ItemComReserva = ItemLista & { reserva?: ResumoReserva };
+type Pagina = { itens: ItemComReserva[]; proximoCursor: string | null; contagens: Record<Filtro, number>; importados: Importado[]; paraGerar: ParaGerar[]; podeCancelarFechamento?: boolean; cliente?: { id: string; nome: string | null } };
 type Aba = AbaLista;
 const ABAS: Array<[Aba, string]> = [['proximas', 'Próximas festas'], ['para-gerar', 'Para gerar'], ['aguardando', 'Aguardando assinatura'], ['alteracao', 'Com alteração'], ['todas', 'Todas'], ['canceladas', 'Canceladas'], ['importados', 'Importados em conferência']];
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -138,7 +141,7 @@ export default function ListaContratos({ onAbrir, filtroInicial = 'proximas', bu
       : (pagina.itens.length ? <>
         <ul className={styles.listaItens}>{pagina.itens.map((i) => { const t = tituloFesta({ contratante: { nomeCompleto: i.contratante ?? 'Contratante não informado' }, aniversariante: { nome: i.aniversariante, idadeNoEvento: i.idade } }), s = i.selo;
           return <li key={i.id}><button type="button" className={styles.linhaContrato} onClick={() => onAbrir(i.id)}>
-            <span><strong>{t.titulo}{t.idade ? ` · ${t.idade}` : ''}</strong><span className={styles.discreto}>{[t.aniversariante ? i.contratante : null, i.dataEvento ? dataPorExtenso(i.dataEvento) : i.dataInvalida ? 'Conferir data' : 'Data não informada', i.pacote, i.convidados != null ? `${i.convidados} convidados` : null].filter(Boolean).join(' · ')}</span></span>
+            <span><strong>{t.titulo}{t.idade ? ` · ${t.idade}` : ''}</strong><span className={styles.discreto}>{[t.aniversariante ? i.contratante : null, i.dataEvento ? dataPorExtenso(i.dataEvento) : i.dataInvalida ? 'Conferir data' : 'Data não informada', i.pacote, i.convidados != null ? `${i.convidados} convidados` : null].filter(Boolean).join(' · ')}</span>{i.reserva && <LinhaReserva r={i.reserva} />}</span>
             <span className={s.tom === 'alerta' ? styles.chipAlerta : styles.chip}>{s.texto}</span>
             <Pagamento f={i.financeiro} />
             <strong className={styles.valorLinha}>{i.valor != null && i.financeiro.tipo !== 'CONFERIR' && !i.referencia.diagnostico ? reais(i.valor) : '—'}</strong>

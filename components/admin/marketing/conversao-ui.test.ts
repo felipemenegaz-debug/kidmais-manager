@@ -442,3 +442,17 @@ test('rodada 3 do Astra (P3): só MARKETING_VISUALIZAR não abre o editor de ori
   assert.equal(botoes(tela(true)),2,'com MARKETING_CAMPANHAS_EDITAR, os dois');
   assert.ok(!tela(true).includes('informada por quem edita campanhas'));
 });
+
+test('conversão: a explicação da soma das linhas só aparece quando a soma de uma coluna de pessoas passa do Total',()=>{
+  const NOTA='O Total conta cada pessoa uma vez. Quem tem contatos ou negociações com origens ou campanhas diferentes aparece em mais de uma linha; por isso a soma das linhas pode passar do Total.';
+  const render=(dados:unknown)=>renderToStaticMarkup(createElement(carregar(dados).modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
+  const base=resumo(true);
+  assert.ok(!render(base).includes('O Total conta cada pessoa uma vez'),'linhas que somam o Total: sem a frase');
+  // A mesma pessoa em duas linhas (cartões com origens diferentes): 2 + 2 nas linhas, 3 pessoas no Total.
+  const ind=(q:number)=>({...base.safra.linhas[0].indicadores,contatos:{unidade:'PESSOA',quantidade:q}});
+  const duas={...base,safra:{...base.safra,linhas:[{...base.safra.linhas[0],indicadores:ind(2)},
+    {...base.safra.linhas[0],chave:'origem:aaaaaaaaaaaa',tipo:'ORIGEM',campanhaId:null,campanhaNome:null,comoConheceu:'INDICACAO',indicadores:ind(2)}]}};
+  const html=render(duas);
+  assert.equal(html.split(NOTA).length-1,1,'uma vez, no bloco de quem entrou em contato');
+  assert.ok(html.indexOf(NOTA)>html.indexOf('Quem entrou em contato no período')&&html.indexOf(NOTA)<html.indexOf('Fechado e recebido no período'),'logo depois da tabela dos contatos');
+});

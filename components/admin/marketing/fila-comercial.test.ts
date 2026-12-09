@@ -164,3 +164,106 @@ test('Fable r9: o modelo é só placeholder; sem edição o cartão devolve o ra
     (globalThis as {window?: unknown}).window = anterior;
   }
 });
+
+test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da releitura, o foco volta ao botão do cartão (ou ao título)', async () => {
+  const {carregarComponente, elementos, texto} = await import('../teste-componente.ts');
+  const anteriorJanela = (globalThis as {window?: unknown}).window, anteriorDoc = (globalThis as {document?: unknown}).document;
+  (globalThis as {window?: unknown}).window = new EventTarget();
+  const focados: string[] = [];
+  let existeBotao = true;
+  const corpo = {};
+  const doc: {body: object; activeElement: object | null; querySelector: (s: string) => unknown; getElementById: (id: string) => unknown} = {
+    body: corpo, activeElement: corpo,
+    querySelector: (seletor: string) => existeBotao ? {focus: () => { focados.push(seletor); }} : null,
+    getElementById: (id: string) => ({focus: () => { focados.push('#' + id); }}),
+  };
+  (globalThis as {document?: unknown}).document = doc;
+  try {
+    const item = {id: '00000000-0000-4000-8000-000000000001', nome: 'Contato', tipo: 'CONTATO', fila: 'Follow-up', motivo: 'Retorno para hoje',
+      versao: 'v1', rascunho: null, responsavelId: 'u', campanha: null, responsavel: 'Equipe', conversa: null};
+    const leitura = {dados: {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: [item]}, falha: null, carregando: false, recarregar: () => undefined};
+    const OrigemPainel = () => null;
+    const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => leitura, enviarMarketing: async () => ({})},
+    });
+    const render = () => { const arvore = h.render('default', {noCopiloto: true}); h.efeitos(); return arvore; };
+    const cartao = () => elementos(render()).find((e) => typeof e.type === 'function' && (e.type as {name: string}).name === 'Cartao')!;
+    const status = () => elementos(render()).filter((e) => e.props.role === 'status').map(texto);
+    const titulo = elementos(render()).find((e) => e.type === 'h2')!;
+    assert.equal(titulo.props.tabIndex, -1, 'o título recebe foco por programa');
+    const marca = cartao().props.marcaOrigem as string;
+    assert.ok(marca.endsWith(':' + item.id));
+    assert.deepEqual(focados, [], 'sem origem salva, nada muda de foco');
+    // O cartão liga o botão e o painel de origem ao que a fila passou.
+    const h2 = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
+      '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
+      './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async () => ({})},
+    });
+    let salvas = 0;
+    const propsCartao = {item, dados: leitura.dados, atualizar: () => undefined, confirmar: () => undefined, marcaOrigem: marca, aoSalvarOrigem: () => { salvas++; }};
+    const botaoOrigem = () => elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === 'button' && texto(e) === 'Origem e campanha')!;
+    assert.equal(botaoOrigem().props['data-origem-de'], marca);
+    assert.equal(botaoOrigem().props['aria-expanded'], false);
+    (botaoOrigem().props.onClick as () => void)();
+    assert.equal(botaoOrigem().props['aria-expanded'], true);
+    const painel = elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === OrigemPainel)!;
+    (painel.props.aoSalvar as () => void)();
+    assert.equal(salvas, 1);
+    // Origem salva: a fila anuncia e espera a releitura para devolver o foco.
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true;
+    assert.deepEqual(status(), [''], 'região sempre montada, vazia durante a releitura');
+    assert.deepEqual(focados, [], 'durante a releitura o foco espera');
+    leitura.carregando = false;
+    assert.deepEqual(status(), ['Origem salva.'], 'anúncio em role="status" quando a releitura termina');
+    assert.deepEqual(focados, ['[data-origem-de="' + marca + '"]'], 'foco no botão "Origem e campanha" do mesmo cartão');
+    render();
+    assert.equal(focados.length, 1, 'uma vez só');
+    // Cartão saiu da fila na releitura: o foco vai ao título da fila.
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true; render();
+    existeBotao = false; leitura.carregando = false; render();
+    assert.equal(focados.length, 2);
+    assert.equal(focados[1], '#' + String(titulo.props.id));
+    // Segunda origem salva em seguida, mesmo texto: a região esvazia e volta a ter o aviso, então o leitor reanuncia.
+    existeBotao = true;
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['']);
+    // A pessoa já levou o teclado a outro campo durante a releitura: o foco não é puxado de volta.
+    doc.activeElement = {};
+    leitura.carregando = false;
+    assert.deepEqual(status(), ['Origem salva.']);
+    assert.equal(focados.length, 2, 'foco em uso não é tomado');
+    // O pedido de foco foi consumido: outra releitura, sem gravação e já com o foco no corpo, não puxa o foco.
+    doc.activeElement = corpo;
+    leitura.carregando = true; render();
+    assert.deepEqual(status(), ['Origem salva.'], 'releitura sem gravação não esvazia nem reanuncia o aviso antigo');
+    leitura.carregando = false; render();
+    assert.deepEqual(status(), ['Origem salva.']);
+    assert.equal(focados.length, 2, 'pedido de foco consumido');
+    // Aviso de gravação do cartão (revisar, adiar, concluir): mesmo caminho, vazio só na releitura que segue a gravação.
+    (cartao().props.confirmar as (t: string) => void)('Revisão salva.');
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['']);
+    leitura.carregando = false;
+    assert.deepEqual(status(), ['Revisão salva.']);
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['Revisão salva.'], 'Atualizar depois de salvar não repete o aviso');
+    leitura.carregando = false; render();
+    // Sem elemento ativo (foco perdido de vez), o foco volta ao botão do cartão.
+    doc.activeElement = null;
+    (cartao().props.aoSalvarOrigem as () => void)();
+    leitura.carregando = true; render();
+    leitura.carregando = false; render();
+    assert.equal(focados.length, 3);
+  } finally {
+    (globalThis as {window?: unknown}).window = anteriorJanela;
+    (globalThis as {document?: unknown}).document = anteriorDoc;
+  }
+});

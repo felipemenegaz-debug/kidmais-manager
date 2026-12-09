@@ -302,6 +302,8 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'marketing/site_versoes', tabela: 'marketing_site_versoes', grupo: 'Marketing', descricao: 'Versões publicadas dos sites.', onde: EMP },
     { arquivo: 'marketing/site_imagens', tabela: 'marketing_site_imagens', grupo: 'Marketing', descricao: 'Imagens dos sites (tamanho e SHA-256).', onde: EMP },
     { arquivo: 'marketing/dominios', tabela: 'marketing_dominios', grupo: 'Marketing', descricao: 'Domínios (sem o código de verificação).', onde: EMP },
+    // Página embutida no site do buffet (155): as origens autorizadas a mostrar a página pública em iframe.
+    { arquivo: 'marketing/pagina_embutida_origens', tabela: 'pagina_embutida_origens', grupo: 'Marketing', descricao: 'Sites onde a página de datas e salões pode aparecer embutida.', onde: EMP, migracao: '155' },
     { arquivo: 'marketing/campanhas', tabela: 'marketing_campanhas', grupo: 'Marketing', descricao: 'Campanhas.', onde: EMP },
     { arquivo: 'marketing/origens_opcoes', tabela: 'marketing_origens_opcoes', grupo: 'Marketing', descricao: 'Opções de origem.', onde: EMP },
     { arquivo: 'marketing/contatos', tabela: 'marketing_contatos', grupo: 'Marketing', descricao: 'Contatos (leads).', onde: EMP },

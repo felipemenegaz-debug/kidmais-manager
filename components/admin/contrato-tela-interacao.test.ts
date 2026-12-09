@@ -48,7 +48,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
     './ListaContratos': { default: Lista },
     './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
     './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
-    './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
+    './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './HorarioDoContrato': { HorarioDoContrato: Filho }, './importacao/IntegracaoContrato': { default: Filho },
     '@/lib/marketing/utm': { hojeSaoPaulo: () => hojeFalso.valor },
     ...extra,
   });

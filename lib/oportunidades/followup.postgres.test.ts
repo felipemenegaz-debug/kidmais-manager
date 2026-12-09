@@ -426,3 +426,57 @@ test('Follow-up: o MCP não cria nem vincula cliente; cartão sem cliente é rec
     assert.deepEqual(await contagem(),vinculado,'o MCP não mexe no cadastro');
   } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
 });
+
+test('Follow-up: UUID em maiúsculas (assistente ou painel) acha o mesmo cartão e não vira troca de responsável',async t=>{
+  if (!process.env.KIDMAIS_POSTGRES_DESCARTAVEL) return t.skip('Somente em cluster descartável.');
+  const c=await conectarDescartavel();
+  try {
+    await c.query('BEGIN');
+    const e=await empresa(c,'Buffet sintético maiúsculas');
+    // UUIDs com letra por construção (um UUID só com dígitos é igual em maiúsculas e não exercitaria nada): o do responsável é
+    // informado no INSERT; o do contato é sorteado pelo servidor, então registra-se outro até sair um com letra.
+    const u=(await c.query("INSERT INTO usuarios_administrativos(id,email,nome,senha_hash,papel,ativo) VALUES($3,$1,'Equipe teste',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id::text",[randomUUID()+'@teste.invalid',SENHA_FALSA,'a'+randomUUID().slice(1)])).rows[0].id as string;
+    const {sessao,membership}=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
+    type Rota={GET:(r:unknown)=>Promise<Resposta>;POST:(r:unknown)=>Promise<Resposta>};
+    const carregar=(nome:string)=>carregarComBanco('app/api/admin/'+nome+'/route.ts',c,()=>sessao) as Rota;
+    const op=carregar('oportunidades'), fila=carregar('marketing/followup');
+    const post=async(rota:Rota,body:unknown)=>{
+      const r=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/teste',body)), j=await r.json();
+      assert.equal(r.status,200,JSON.stringify(j));return j.data;
+    };
+    let id='';
+    for (let n=0; !/[a-f]/.test(id); n++)
+      id=(await post(op,{acao:'registrar',nome:'Contato em maiúsculas',telefone:'119999901'+String(n).padStart(2,'0'),canal:'TELEFONE',chave:randomUUID()}))!.id as string;
+    assert.notEqual(id.toUpperCase(),id,'o id tem letras');
+    assert.notEqual(u.toUpperCase(),u,'o responsável tem letras');
+    const hoje=(await (await fila.GET(pedido('http://127.0.0.1:3000/api/admin/marketing/followup'))).json()).data!.hoje as string;
+    await post(op,{acao:'agendar',alvo:{tipo:'CONTATO',id},esperada:null,proxima:{tipo:'WhatsApp',data:hoje,responsavelId:u}});
+    const {followupNoTenant}=carregarComBanco('lib/integracoes/mcp/followup-tenant.ts',c,()=>sessao) as typeof import('../integracoes/mcp/followup-tenant.ts');
+    const tenant={empresaComprovada:e,usuarioId:u,membershipId:membership,papelAtual:sessao.papel};
+    const lerMcp=async()=>((await followupNoTenant(executor(c),tenant,false,{}) as {itens:Array<{id:string;versao:string}>}).itens.find(i=>i.id===id)!);
+    const revisoes=async()=>(await c.query<{metadata:Record<string,unknown>}>(
+      "SELECT metadata FROM eventos_historico_cliente WHERE entidade_id=$1 AND tipo_evento='OPORTUNIDADE_ACAO_REVISADA'",[id])).rows;
+    const aberta=async()=>(await c.query<{id:string;responsavel:string;rascunho:string|null}>(
+      'SELECT id::text,responsavel_id::text AS responsavel,rascunho_followup AS rascunho FROM oportunidades_acoes WHERE empresa_id=$1 AND contato_id=$2 AND encerrada_em IS NULL',[e,id])).rows;
+    const maiusculas={alvo:{tipo:'CONTATO' as const,id:id.toUpperCase()},responsavelId:u.toUpperCase()};
+    // Assistente, sem mudar nada: antes da correção o cartão "não existia" na fila (409 falso).
+    const acaoAntes=await aberta();
+    assert.deepEqual(await followupNoTenant(executor(c),tenant,true,{operacao:'revisar',...maiusculas,rascunho:null,versao:(await lerMcp()).versao}),{registrada:true});
+    assert.deepEqual(await aberta(),acaoAntes,'mesma ação, mesmo responsável (em minúsculas no banco)');
+    assert.equal((await revisoes()).length,0,'mesmo responsável em maiúsculas não é troca: nada no histórico');
+    // Assistente, com rascunho novo: um registro, sem troca fictícia de responsável.
+    await followupNoTenant(executor(c),tenant,true,{operacao:'revisar',...maiusculas,rascunho:'Rascunho do assistente',versao:(await lerMcp()).versao});
+    const r=await revisoes();
+    assert.equal(r.length,1);
+    assert.deepEqual(r[0].metadata,{acaoId:acaoAntes[0].id,responsavelAnteriorId:u,responsavelAlvoAnteriorId:u,responsavelId:u,rascunhoAlterado:true});
+    // Painel: a mesma entrada em maiúsculas pela rota.
+    await post(fila,{operacao:'revisar',...maiusculas,rascunho:'Rascunho do assistente',versao:(await lerMcp()).versao});
+    assert.equal((await revisoes()).length,1,'sem mudança, sem registro');
+    // Adiar em maiúsculas cria a ação substituta do mesmo cartão, com o responsável gravado em minúsculas.
+    await followupNoTenant(executor(c),tenant,true,{operacao:'adiar',data:'2099-01-01',...maiusculas,rascunho:null,versao:(await lerMcp()).versao});
+    const adiada=await aberta();
+    assert.equal(adiada.length,1);
+    assert.notEqual(adiada[0].id,acaoAntes[0].id);
+    assert.deepEqual([adiada[0].responsavel,adiada[0].rascunho],[u,'Rascunho do assistente']);
+  } finally {await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});

@@ -96,7 +96,7 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
         '@/lib/marketing/utm': { hojeSaoPaulo: () => '2026-12-03' },
         './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
         './contrato-tela': contratoTela, '@/lib/contratos/versao-referencia': versaoReferencia, '@/lib/contratos/assinatura-repeticao': assinaturaRepeticao,
-        './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './importacao/IntegracaoContrato': { default: Filho },
+        './ContratoImportado': { default: Filho }, './OrigemHistoricaContrato': { default: Filho }, './HorarioDoContrato': { HorarioDoContrato: Filho }, './importacao/IntegracaoContrato': { default: Filho },
       });
       tela.render(); tela.efeitos(); await tique();
       const render = () => tela.render();

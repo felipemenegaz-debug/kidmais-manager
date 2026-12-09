@@ -66,8 +66,8 @@ test("D1: a navegação do cliente no endereço do buffet segue para /orcamento"
   for (const arquivo of ["components/disponibilidade/DisponibilidadePublica.tsx", "components/saloes/ConhecaSaloes.tsx"]) {
     const fonte = readFileSync(arquivo, "utf8");
     assert.doesNotMatch(fonte, /paginaPublica\("\/fechamento"/, arquivo);
-    const base = arquivo.includes("DisponibilidadePublica") ? ", base" : "";
-    assert.ok(fonte.includes(`paginaPublica("/orcamento", empresa${base})`), arquivo);
+    const base = arquivo.includes("DisponibilidadePublica") ? ", base" : ", null";
+    assert.ok(fonte.includes(`paginaPublica("/orcamento", empresa${base}, embutida)`), arquivo);
   }
 });
 
@@ -83,7 +83,7 @@ test("as telas usam a base nas páginas e só empresa nas APIs, inclusive quando
         const nome = no.expression.text;
         if (nome === "apiPublica" || nome === "paginaPublica") {
           const argumentosDeEscopo = no.arguments.slice(1).map(arg => arg.getText(ast));
-          assert.deepEqual(argumentosDeEscopo, nome === "apiPublica" ? ["empresa"] : ["empresa", "base"], arquivo);
+          assert.deepEqual(argumentosDeEscopo, nome === "apiPublica" ? ["empresa"] : ["empresa", "base", "embutida"], arquivo);
           chamadas[nome]++;
         }
       }
