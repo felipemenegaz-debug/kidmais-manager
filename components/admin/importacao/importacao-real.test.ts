@@ -86,23 +86,35 @@ test('envio: multipart só com o arquivo; depois abre a importação pelo docume
   assert.deepEqual(recusa, { ok: false, mensagem: 'A revisão mudou em outra aba. Atualize a página.', codigo: 'IMPORTACAO_DESATUALIZADA' });
 });
 
-test('tela: falha explícita; demonstração exige escolha e liberação abre modo real', async () => {
-  for (const [habilitado, esperado] of [[false, 'Demo'], [true, 'Real']] as const) {
-    const Demo = function Demo() {};
+test('tela: importação desligada diz que não está liberada e não oferece demonstração; liberada abre o modo real', async () => {
+  const casos = [
+    { resposta: { ok: true, dados: { habilitado: true } }, real: true, mensagem: null },
+    { resposta: { ok: false, mensagem: 'Copiloto indisponível neste ambiente.', codigo: 'INTELIGENCIA_DESATIVADA' }, real: false, mensagem: /A importação de contratos ainda não está liberada para a sua empresa\./ },
+    { resposta: { ok: true, dados: { habilitado: false } }, real: false, mensagem: /A importação de contratos ainda não está liberada para a sua empresa\./ },
+    { resposta: { ok: false, mensagem: 'A importação ainda não está disponível neste ambiente.', codigo: 'IMPORTACAO_INDISPONIVEL' }, real: false, mensagem: /A importação ainda não está disponível neste ambiente\./ },
+  ] as const;
+  for (const caso of casos) {
     const Real = function Real() {};
     const tela = carregarComponente('components/admin/importacao/ImportacaoContrato.tsx', {
       'next/navigation': { useRouter: () => ({ replace() {} }) }, 'next/link': { default: 'a' },
       '@/lib/http/admin-fetch': { adminFetch: async () => new Response() },
-      './ImportarContratoAntigo': { default: Demo },
       './ImportacaoReal': { default: Real },
-      './cliente-importacao': { verificarImportacao: async () => habilitado ? ({ ok: true, dados: { habilitado: true } }) : ({ ok: false, mensagem: 'Importação desabilitada', codigo: 'INTELIGENCIA_DESATIVADA' }) },
+      './cliente-importacao': { verificarImportacao: async () => caso.resposta },
       './importacao.module.css': cssFalso,
     });
     tela.render();
     tela.efeitos();
     await tique();
     const arvore = tela.render();
-    if (esperado === 'Real') assert(achar(arvore, Real)); else { assert(!elementos(arvore).some((e) => e.type === Demo)); assert.match(texto(arvore), /Importação desabilitada/); const botao = achar(arvore, 'button', 'Abrir demonstração com dados fictícios'); (botao.props.onClick as () => void)(); assert(achar(tela.render(), Demo)); }
+    if (caso.real) { assert(achar(arvore, Real)); continue; }
+    assert(!elementos(arvore).some((e) => e.type === Real));
+    const t = texto(arvore);
+    assert.match(t, caso.mensagem!);
+    assert.doesNotMatch(t, /Copiloto/);
+    assert.doesNotMatch(t, /demonstração|fictícios/i);
+    assert.match(t, /Nenhum arquivo foi lido/);
+    assert(achar(arvore, 'button', 'Tentar novamente'));
+    assert.equal(elementos(arvore).filter((e) => e.type === 'button').length, 1);
   }
 });
 
