@@ -25,7 +25,7 @@ function resumoDoQueFalta(aEscrever: number, outrosProblemas: number, pendencias
   const partes = [
     aEscrever ? contar(aEscrever, 'trecho a escrever', 'trechos a escrever') : '',
     outrosProblemas ? contar(outrosProblemas, aEscrever ? 'outro problema no texto' : 'problema no texto', aEscrever ? 'outros problemas no texto' : 'problemas no texto') : '',
-    pendencias.length ? contar(pendencias.length, 'dado da empresa a preencher', 'dados da empresa a preencher') : '',
+    pendencias.length ? contar(pendencias.length, 'dado em branco a preencher', 'dados em branco a preencher') : '',
   ].filter(Boolean);
   const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}` : partes[0];
   return `! Antes de publicar: ${lista}.`;
