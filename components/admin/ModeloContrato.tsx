@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { camposCurtos, diagnosticoModelo, opcionaisNaoUsados, problemasDoConteudo, type ConteudoModelo } from '@/lib/contratos/modelo-empresa/conteudo';
+import { mensagemMarcas, trechosAEscrever } from '@/lib/contratos/modelo-empresa/esqueleto';
 import { trechosIncompativeisPj } from '@/lib/contratos/modelo-empresa/compatibilidade-pj';
 import { conferidaDe, pendenciasPublicacao, type ContratadaEfetiva } from '@/lib/contratos/modelo-empresa/contratada';
 import {
@@ -451,6 +452,9 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
   const servidor = useMemo(() => (conteudo ? semIds(conteudo) : null), [conteudo]);
   // Marca "[escreva aqui" na contratada: pela EFETIVA quando conhecida (o Perfil substitui a do modelo; revisão Astra r2).
   const problemas = useMemo(() => (servidor ? problemasDoConteudo(servidor, contratada?.valores ?? servidor.contratada) : []), [servidor, contratada]);
+  // Trechos com a marca "[escreva aqui …]", contados um a um no resumo do topo (08/12/2026): a lista de problemas
+  // junta todos numa mensagem só, que antes aparecia como "1 outro problema". Mesmos argumentos de problemasDoConteudo.
+  const aEscrever = useMemo(() => (servidor ? trechosAEscrever({ ...servidor, contratada: contratada?.valores ?? servidor.contratada }) : []), [servidor, contratada]);
   // Razão social e cidade da assinatura vazias no rascunho: pendência pelo valor efetivo (mesma função do servidor).
   // Sem a contratada efetiva (quem não gere a empresa não vê o perfil), a razão social não é pendência confirmada: o
   // perfil pode fornecê-la; a tela só diz que quem gere a empresa confere (revisão Astra r1, P3).
@@ -470,7 +474,8 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
     for (const c of painel?.campos ?? []) m.set(c.grupo, [...(m.get(c.grupo) ?? []), c]);
     return [...m.entries()];
   }, [painel]);
-  const outrosProblemas = problemas.filter((p) => !p.startsWith('Falta nas cláusulas:')).length;
+  const mensagemDasMarcas = aEscrever.length ? mensagemMarcas(aEscrever) : null;
+  const outrosProblemas = problemas.filter((p) => !p.startsWith('Falta nas cláusulas:') && p !== mensagemDasMarcas).length;
   const podePublicar = Boolean(diagnostico && diagnostico.incluidos === diagnostico.total && !problemas.length && !pendencias.length && contratada && contratada.estado !== 'ERRO' && !bloqueado && !ocupado);
 
   const perguntaSaida = saida && <div className={imp.overlay} role="dialog" aria-label="Sair sem salvar">
@@ -581,7 +586,7 @@ export default function ModeloContrato({ rodape }: { rodape?: ReactNode } = {}) 
     <header className={styles.header}><h1>Contrato do buffet</h1><span className={styles.badge}>{rascunho.arquivoNome}</span></header>
     <div className={styles.content}>
       <div className={mc.topo}>
-        <ContadorPublicar incluidos={diagnostico.incluidos} total={diagnostico.total} outrosProblemas={outrosProblemas} contratadaErro={contratada?.estado === 'ERRO'} semPerfil={!contratada} pendencias={pendencias} />
+        <ContadorPublicar incluidos={diagnostico.incluidos} total={diagnostico.total} aEscrever={aEscrever.length} outrosProblemas={outrosProblemas} contratadaErro={contratada?.estado === 'ERRO'} semPerfil={!contratada} pendencias={pendencias} />
         <div className={styles.actions}>
           <button type="button" disabled={ocupado || publicando} onClick={() => void previa()}>Prévia em PDF</button>
           <AdminPrimaryButton disabled={!podePublicar} onClick={() => setConfirmando(true)}>Publicar modelo</AdminPrimaryButton>
