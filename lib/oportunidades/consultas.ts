@@ -1,5 +1,5 @@
 import type { DbExecutor } from '../db/contracts.ts';
-import { SQL_ORIGEM_NEGOCIACAO } from '../marketing/atribuicao.ts';
+import { SQL_ORIGEM_NEGOCIACAO, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade, sqlUnidadeEfetivaOportunidade } from '../marketing/atribuicao.ts';
 import { etapaDoEstado, type Oportunidade } from './modelo.ts';
 import { exigirSchema } from './service.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
@@ -14,8 +14,8 @@ export { ambienteDoDeploy };
 async function tem132(tx: DbExecutor) {
   return !!(await tx.query<{ ok: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok")).rows[0]?.ok;
 }
-/** Corte do contato `k` nos indicadores: fora o cartão do Wall-e de outro ambiente (o parâmetro do ambiente vem a seguir). */
-const corteAmbiente = (parametro: string) => ` AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades wo WHERE wo.contato_id=k.id AND wo.ambiente IS DISTINCT FROM ${parametro}::text)`;
+/** Corte do contato (alias `k` por padrão) nos indicadores: fora o cartão do Wall-e de outro ambiente (o parâmetro do ambiente vem a seguir). */
+const corteAmbiente = (parametro: string, alias = 'k') => sqlCorteAmbienteCartao(alias, parametro);
 const WALLE_132 = {
   colunas: ',k.canal_atendimento AS canal,o.contato_id IS NOT NULL AS walle,o.conversa_id',
   juncao: ' LEFT JOIN whatsapp_atendimento_oportunidades o ON o.contato_id=k.id AND o.empresa_id=k.empresa_id',
@@ -34,13 +34,14 @@ const base = (w: typeof WALLE_132) => `WITH alvos AS (
 )
  SELECT a.id::text,a.tipo,a.nome,a.cliente_id::text AS "clienteId",a.status,a.valor::text,a.data_evento::text AS "dataEvento",
  a.canal,a.walle AS "origemWalle",a.conversa_id::text AS "conversaId",
- (CASE WHEN a.tipo='FECHAMENTO' THEN a.responsavel_id ELSE coalesce(p.responsavel_id,a.responsavel_id) END)::text AS "responsavelId",
- CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object('id',p.id,'tipo',p.tipo,'data',p.data::text,'observacao',p.observacao,'responsavelId',CASE WHEN a.tipo='FECHAMENTO' THEN a.responsavel_id ELSE p.responsavel_id END) END AS proxima,
+ coalesce(p.responsavel_id,a.responsavel_id)::text AS "responsavelId",
+ CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object('id',p.id,'tipo',p.tipo,'data',p.data::text,'observacao',p.observacao,'responsavelId',p.responsavel_id) END AS proxima,
  clock_timestamp()-coalesce((SELECT max(x.encerrada_em) FROM oportunidades_acoes x WHERE x.empresa_id=a.empresa_id AND x.resultado='FEITA'
- AND ((a.tipo='CONTATO' AND x.contato_id=a.id) OR (a.tipo='FECHAMENTO' AND x.fechamento_id=a.id))),a.criada_em)>=interval '14 days' AS "sugerirPerda"
+ AND ((a.tipo='CONTATO' AND x.contato_id=a.id) OR (a.tipo='FECHAMENTO' AND (x.fechamento_id=a.id
+ OR x.contato_id=(SELECT kv.id FROM marketing_contatos kv WHERE kv.empresa_id=a.empresa_id AND kv.fechamento_id=a.id))))),a.criada_em)>=interval '14 days' AS "sugerirPerda"
  FROM alvos a LEFT JOIN oportunidades_acoes p ON p.empresa_id=a.empresa_id AND p.encerrada_em IS NULL
  AND ((a.tipo='CONTATO' AND p.contato_id=a.id) OR (a.tipo='FECHAMENTO' AND p.fechamento_id=a.id))
- WHERE ($2::uuid IS NULL OR (CASE WHEN a.tipo='FECHAMENTO' THEN a.responsavel_id ELSE coalesce(p.responsavel_id,a.responsavel_id) END)=$2::uuid)
+ WHERE ($2::uuid IS NULL OR coalesce(p.responsavel_id,a.responsavel_id)=$2::uuid)
  ORDER BY p.data NULLS FIRST,a.criada_em,a.id`;
 
 export async function listarOportunidades(tx: DbExecutor,empresaId: string,responsavelId: string | null = null,ambiente: string | null = ambienteDoDeploy()): Promise<Oportunidade[]> {
@@ -78,30 +79,40 @@ export async function relatorioFunil(tx: DbExecutor,empresaId: string,de: string
   await exigirSchema(tx);
   const com132 = await tem132(tx);
   const parametros = com132 ? [empresaId,de,ate,unidadeId,ambiente] : [empresaId,de,ate,unidadeId];
-  const perdas = (await tx.query<{motivo: string; origem: string; quantidade: number}>(com132 ? perdasSql(corteAmbiente('$5')) : perdasSql(''),parametros)).rows;
+  const perdas = (await tx.query<{motivo: string; origem: string; quantidade: number}>(com132 ? perdasSql(corteAmbiente('$5'),corteAmbiente('$5','kv')) : perdasSql('',''),parametros)).rows;
   const contato = (await tx.query<{base: number; convertidas: number}>(com132 ? contatoSql(corteAmbiente('$5')) : contatoSql(''),parametros)).rows[0];
-  return {perdas,conversoes:await conversoesDoFunil(tx,empresaId,de,ate,unidadeId,contato)};
+  return {perdas,conversoes:await conversoesDoFunil(tx,empresaId,de,ate,unidadeId,contato,com132 ? ambiente : undefined)};
 }
-const perdasSql = (corte: string) => `WITH perdas AS (
-   SELECT k.perda_motivo AS motivo,k.perdida_em,k.estabelecimento_id,coalesce(a.origem_codigo,'SEM_REGISTRO') AS origem
-   FROM marketing_contatos k LEFT JOIN marketing_atribuicoes a ON a.empresa_id=k.empresa_id AND a.alvo_tipo='CONTATO' AND a.alvo_id=k.id AND a.vigente WHERE k.empresa_id=$1::uuid${corte}
+// Unidade EFETIVA da oportunidade (sqlUnidadeEfetivaOportunidade, a mesma do painel de Marketing e da conversão por
+// campanha): a da negociação; sem ela, ou com a negociação sem unidade, a do contato vinculado. O contato vinculado de
+// outro ambiente (cartão do Wall-e) não fornece unidade, como não fornece origem no painel.
+const perdasSql = (corte: string, corteVinculado: string) => `WITH perdas AS (
+   SELECT k.perda_motivo AS motivo,k.perdida_em,${sqlUnidadeEfetivaOportunidade('fv','k')} AS estabelecimento_id,coalesce(a.origem_codigo,'SEM_REGISTRO') AS origem
+   FROM marketing_contatos k LEFT JOIN fechamentos fv ON fv.empresa_id=k.empresa_id AND fv.id=k.fechamento_id
+   LEFT JOIN marketing_atribuicoes a ON a.empresa_id=k.empresa_id AND a.alvo_tipo='CONTATO' AND a.alvo_id=k.id AND a.vigente WHERE k.empresa_id=$1::uuid${corte}
    UNION ALL
-   SELECT f.perda_motivo,f.perdida_em,f.estabelecimento_id,coalesce(a.origem_codigo,'SEM_REGISTRO') FROM fechamentos f
+   SELECT f.perda_motivo,f.perdida_em,${sqlUnidadeEfetivaOportunidade('f','kv')},coalesce(a.origem_codigo,'SEM_REGISTRO') FROM fechamentos f
+   LEFT JOIN marketing_contatos kv ON kv.empresa_id=f.empresa_id AND kv.fechamento_id=f.id${corteVinculado}
    LEFT JOIN LATERAL (${SQL_ORIGEM_NEGOCIACAO}) a ON true WHERE f.empresa_id=$1::uuid)
    SELECT motivo,origem,count(*)::int AS quantidade FROM perdas WHERE perdida_em>=($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
    AND perdida_em<(($3::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo') AND ($4::uuid IS NULL OR estabelecimento_id=$4::uuid) GROUP BY motivo,origem ORDER BY quantidade DESC,motivo,origem`;
 const contatoSql = (corte: string) => `SELECT count(*)::int AS base,count(*) FILTER(WHERE k.fechamento_id IS NOT NULL OR EXISTS
     (SELECT 1 FROM fechamentos f WHERE f.empresa_id=k.empresa_id AND f.cliente_id=k.cliente_id AND f.iniciado_em>=k.recebido_em))::int AS convertidas
-    FROM marketing_contatos k WHERE k.empresa_id=$1::uuid AND k.recebido_em>=($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
-    AND k.recebido_em<(($3::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo') AND ($4::uuid IS NULL OR k.estabelecimento_id=$4::uuid)${corte}`;
-async function conversoesDoFunil(tx: DbExecutor,empresaId: string,de: string,ate: string,unidadeId: string | null,contato: {base: number; convertidas: number}) {
+    FROM marketing_contatos k LEFT JOIN fechamentos f ON f.empresa_id=k.empresa_id AND f.id=k.fechamento_id
+    WHERE k.empresa_id=$1::uuid AND k.recebido_em>=($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+    AND k.recebido_em<(($3::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo') AND ${sqlFiltroUnidadeOportunidade('$4')}${corte}`;
+/** `ambiente` só com a 132 (sem ela a consulta não cita a tabela nem passa o parâmetro, que ficaria sem tipo). */
+async function conversoesDoFunil(tx: DbExecutor,empresaId: string,de: string,ate: string,unidadeId: string | null,contato: {base: number; convertidas: number},ambiente?: string | null) {
+  const com132 = ambiente !== undefined;
   const conversoes: RelatorioFunil['conversoes'] = [{de:'Novo contato',para:'Proposta',...contato,percentual:contato.base ? contato.convertidas/contato.base*100 : null}];
   for (const [origem,destino] of [['Proposta','Contrato'],['Contrato','Sinal'],['Sinal','Fechada']]) {
     const linha = (await tx.query<{base: number; convertidas: number}>(`SELECT count(*)::int AS base,count(*) FILTER(WHERE EXISTS(
      SELECT 1 FROM oportunidades_marcos n WHERE n.empresa_id=m.empresa_id AND n.fechamento_id=m.fechamento_id AND n.etapa=$6 AND n.ocorrido_em>=m.ocorrido_em))::int AS convertidas
-     FROM oportunidades_marcos m JOIN fechamentos f ON f.empresa_id=m.empresa_id AND f.id=m.fechamento_id WHERE m.empresa_id=$1::uuid AND m.etapa=$5
+     FROM oportunidades_marcos m JOIN fechamentos f ON f.empresa_id=m.empresa_id AND f.id=m.fechamento_id
+     LEFT JOIN marketing_contatos k ON k.empresa_id=f.empresa_id AND k.fechamento_id=f.id${com132 ? corteAmbiente('$7') : ''}
+     WHERE m.empresa_id=$1::uuid AND m.etapa=$5
      AND m.ocorrido_em>=($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo') AND m.ocorrido_em<(($3::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo')
-     AND ($4::uuid IS NULL OR f.estabelecimento_id=$4::uuid)`,[empresaId,de,ate,unidadeId,origem,destino])).rows[0];
+     AND ${sqlFiltroUnidadeOportunidade('$4')}`,com132 ? [empresaId,de,ate,unidadeId,origem,destino,ambiente] : [empresaId,de,ate,unidadeId,origem,destino])).rows[0];
     conversoes.push({de:origem,para:destino,...linha,percentual:linha.base ? linha.convertidas/linha.base*100 : null});
   }
   return conversoes;
