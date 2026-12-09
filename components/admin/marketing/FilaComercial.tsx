@@ -1,7 +1,7 @@
 'use client';
 import OrigemPainel from './OrigemPainel';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ItemFila } from '@/lib/oportunidades/gestao-followup';
 import { EstadoCarga, enviarMarketing, useMarketing } from './comum';
 import { useRecarregarComAtribuicao } from './atribuicao-alterada';
@@ -49,18 +49,33 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
     titulo?.scrollIntoView({block:'start'});
     titulo?.focus();
   },[dados,noCopiloto]);
+  // Origem salva pelo cartão: anúncio em role="status" (o aviso da fila) e, terminada a releitura, o foco volta ao botão
+  // "Origem e campanha" do mesmo cartão. Ao salvar, o botão focado some com o formulário, e o cartão é remontado quando a
+  // campanha muda (a versão é a chave): sem isso o foco do teclado cairia no início da página. Sem o cartão, vai ao título.
+  const uid = useId();
+  const focarOrigem = useRef<string | null>(null);
+  const aoSalvarOrigem = (id:string) => { focarOrigem.current = id; setAviso('Origem salva.'); };
+  useEffect(()=>{
+    const id = focarOrigem.current;
+    if (!id || carregando) return;
+    focarOrigem.current = null;
+    (document.querySelector<HTMLElement>(`[data-origem-de="${uid}:${id}"]`) ?? document.getElementById(`${uid}fila`))?.focus();
+  },[carregando,dados,uid]);
   if (falha?.status === 403 || falha?.status === 402)
     return noCopiloto ? <p role="status">Acesso não liberado ao follow-up comercial.</p> : null;
   return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
-    <div className={styles.cabecalhoCartao}><h2>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
+    <div className={styles.cabecalhoCartao}><h2 id={`${uid}fila`} tabIndex={-1}>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
     {aviso && <p role="status">{aviso}</p>}
     <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
     {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3 tabIndex={noCopiloto?undefined:-1}>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
-      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}/>)}</section>)}</section>;
+      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={setAviso}
+        marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)}/>)}</section>)}</section>;
 }
 /** Cartão da fila (exportado para o teste do estado ocupado). */
-export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void}) {
+export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrigem}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void;
+  /** Marca do botão "Origem e campanha" deste cartão e o aviso de origem salva (anúncio e volta do foco ficam na fila). */
+  marcaOrigem?:string;aoSalvarOrigem?:()=>void}) {
   // Fable r9: o modelo é só sugestão (placeholder), não texto gravado. O campo começa com o rascunho salvo; enquanto o
   // texto não mudar, a gravação devolve o rascunho original (null mantém o cartão sem rascunho) e o histórico não
   // registra mudança de rascunho.
@@ -94,8 +109,8 @@ export function Cartao({item,dados,atualizar,confirmar}:{item:ItemFila;dados:Dad
     <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
     {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
-    {dados.editar && <><button type="button" className={styles.secundario} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
-      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id}/>}</>}
+    {dados.editar && <><button type="button" className={styles.secundario} data-origem-de={marcaOrigem} aria-expanded={origem} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
+      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id} aoSalvar={aoSalvarOrigem}/>}</>}
     {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
       {!podeGravar && <option value='' disabled>Escolha o responsável</option>}
       {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>

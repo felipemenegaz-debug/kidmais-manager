@@ -88,7 +88,11 @@ test('origem salva na fila e em "Para completar os números": fila, resumos, con
 test('os dois pontos de edição usam o painel de origem sem recarga própria: o aviso da página faz a recarga', () => {
   const fila = readFileSync('components/admin/marketing/FilaComercial.tsx', 'utf8');
   const conversao = readFileSync('components/admin/marketing/ConversaoCampanha.tsx', 'utf8');
-  assert.match(fila, /<OrigemPainel alvoTipo=\{item\.tipo\} alvoId=\{item\.id\}\/>/);
+  // Pendências leves (08/12/2026): a fila também passa só o anúncio "Origem salva" e a volta do foco.
+  assert.match(fila, /<OrigemPainel alvoTipo=\{item\.tipo\} alvoId=\{item\.id\} aoSalvar=\{aoSalvarOrigem\}\/>/);
+  const aoSalvarNaFila = fila.match(/const aoSalvarOrigem = \(id:string\) => \{([^}]*)\};/);
+  assert(aoSalvarNaFila, 'aoSalvarOrigem da fila definido em uma linha');
+  assert.doesNotMatch(aoSalvarNaFila[1], /recarregar/);
   // Fable r9: a conversão passa só o anúncio "Origem salva" e a volta do foco; a recarga continua sendo a do aviso.
   assert.match(conversao, /<OrigemPainel alvoTipo=\{i\.alvoTipo\} alvoId=\{i\.id\} aoSalvar=\{aoSalvarOrigem\} \/>/);
   const aoSalvar = conversao.match(/const aoSalvarOrigem = \(\) => \{([^}]*)\};/);
