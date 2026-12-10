@@ -467,7 +467,6 @@ async function esperaPor(obs: Client, alvo: number, por: number) {
   throw new Error(`pid ${alvo} não ficou esperando ${por}`);
 }
 const comecar = async (c: Client) => { await c.query("BEGIN"); await c.query("SET LOCAL statement_timeout = '15s'"); };
-const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 test("156: duas conexões — troca concluída × revogação da raiz: a revogação espera e derruba também a filha nova", { skip: !opt(), timeout: 600_000 }, async (t) => {
   if (!pronto) return t.skip("modelo sem a 125");
@@ -479,7 +478,7 @@ test("156: duas conexões — troca concluída × revogação da raiz: a revoga�
     const filha = await ok(await trocar(A, raiz.token, B.festaId));
     return { B, C, raiz, filha };
   });
-  await duasConexoes(async (b) => {
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
     // T (b): a troca B → C termina, com a raiz e a filha presas, e ainda não fez COMMIT.
     const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
     await comecar(b);
@@ -487,7 +486,7 @@ test("156: duas conexões — troca concluída × revogação da raiz: a revoga�
     // R (a): revoga a RAIZ direto (como o cancelamento do contrato da festa A): espera T.
     await comecar(a);
     const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'CONTRATO_CANCELADO' WHERE id = $1::uuid", [raiz.sessaoId]);
-    await esperar(300);
+    await esperaPor(obs, pidA, pidB);
     await b.query("COMMIT");
     await revogacao;
     await a.query("COMMIT");
@@ -497,7 +496,7 @@ test("156: duas conexões — troca concluída × revogação da raiz: a revoga�
   });
 });
 
-test("156: duas conexões — revogação que prende a filha e pede a raiz × troca: a troca desiste em ≤ 300 ms e a revogação termina", { skip: !opt(), timeout: 600_000 }, async (t) => {
+test("156: duas conexões — revogação que prende a filha e pede a raiz × troca: a troca desiste pelo teto (55P03) e a revogação termina", { skip: !opt(), timeout: 600_000 }, async (t) => {
   if (!pronto) return t.skip("modelo sem a 125");
   const { B, C, raiz, filha } = await gravado(async () => {
     const A = await festa(40);
@@ -507,7 +506,7 @@ test("156: duas conexões — revogação que prende a filha e pede a raiz × tr
     const filha = await ok(await trocar(A, raiz.token, B.festaId));
     return { B, C, raiz, filha };
   });
-  await duasConexoes(async (b) => {
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
     const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
     // R (a): prende a FILHA (como a troca de contato, que derruba a filha e depois, pela cascata, a raiz). Depois que T
     // começa a travar as sessões, R pede a raiz: se T já a tiver, há ciclo, e T precisa desistir antes do detector de R.
@@ -515,14 +514,14 @@ test("156: duas conexões — revogação que prende a filha e pede a raiz × tr
     await a.query("SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid FOR UPDATE", [filha.sessaoId]);
     // T (b): a troca B → C entra e trava (raiz e filha no mesmo SELECT, com teto).
     await comecar(b);
-    const inicio = Date.now();
     const troca = varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone").then(
-      () => assert.fail("a troca devia desistir"), (e) => ({ e, ms: Date.now() - inicio }));
-    await esperar(100);
+      () => assert.fail("a troca devia desistir"), (e: unknown) => e);
+    // A troca já espera a filha presa por R (conferido no PostgreSQL, não pelo relógio).
+    await esperaPor(obs, pidB, pidA);
     const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [filha.sessaoId]);
-    const { e, ms } = await troca;
-    assert.ok(varias().travaOcupada(e), `a troca desiste com 55P03: ${String((e as { code?: string }).code)}`);
-    assert.ok(ms < 1000, `desistiu antes do detector de deadlock (${ms} ms)`);
+    const e = await troca;
+    // Só 55P03: a troca desistiu pelo próprio teto (travarSessoes), não foi escolhida pelo detector de deadlock (40P01).
+    assert.equal((e as { code?: string }).code, "55P03", `a troca desiste pelo teto: ${String((e as { code?: string }).code)}`);
     await b.query("ROLLBACK");
     await revogacao;
     await a.query("COMMIT");
@@ -549,12 +548,12 @@ test("156: duas conexões — \"Desconectar todos\" pelas festas A e B do mesmo 
     const filha = await ok(await trocar(A, raiz.token, B.festaId));
     return { A, B, raiz, filha, segA, segB };
   });
-  await duasConexoes(async (b) => {
+  await duasConexoes(async (b, { obs, pidA, pidB }) => {
     await comecar(a);
     await comecar(b);
     const porA = await admin().desconectarTodos(executor(a), A.ctx, A.festaId);
-    const porB = admin().desconectarTodos(executor(b), B.ctx, B.festaId); // espera a trava do cadastro
-    await esperar(300);
+    const porB = admin().desconectarTodos(executor(b), B.ctx, B.festaId);
+    await esperaPor(obs, pidB, pidA); // B espera a trava do cadastro presa por A
     await a.query("COMMIT");
     const rB = await porB;
     await b.query("COMMIT");
@@ -701,6 +700,9 @@ test("156: duas conexões — ação da família na festa B × \"Desconectar tod
                               VALUES ($1::uuid, 'CLIENTE', 'Enviar a lista de convidados', 'NORMAL', now() + interval '10 days', $2::uuid) RETURNING id`,
       [B.festaId, B.ctx.usuarioId]);
     await admin().configurarPendenciaFamilia(executor(a), B.ctx, B.festaId, pend, { visivel: true, texto: "Enviar a lista de convidados" });
+    // Link do contratante em B, sem entrada: põe o contratante do cadastro em B, e o painel de A passa a travar B também
+    // (travarFestasDoCadastro). Sem isso o painel nem tentaria B e o teste não reproduziria o ciclo da r5.
+    await admin().gerarLinkArea(executor(a), B.ctx, B.festaId, "CONTRATANTE");
     const raiz = await entrar(A);
     return { A, B, raiz, seg, pend, segredo: pepper() };
   });
@@ -715,6 +717,8 @@ test("156: duas conexões — ação da família na festa B × \"Desconectar tod
     const acao = acompanhar(acoes().agirComSessao(executor(b), B.codigo, seg.token, previa,
       { acao: "PENDENCIA_FEITA", pendencia: pend }, { pepper: segredo, hoje: new Date().toISOString().slice(0, 10) }));
     await esperaPor(obs, pidB, pidA);
+    // F espera na empresa sem segurar B: na transação do painel, B está livre (NOWAIT falharia com 55P03 se F a tivesse).
+    await a.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR KEY SHARE NOWAIT", [B.festaId]);
     // P segue: trava as festas do cadastro (B inclusive) sem cruzar com F.
     painel.liberar();
     assert.equal((await painel.fim).desconectados, 1, "o aparelho do contratante");
