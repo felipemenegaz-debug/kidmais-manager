@@ -207,6 +207,8 @@ export function fontesPostgres(ex: DbExecutor, alvo: { empresaId: string; ambien
         const r = await calcularResumoComercial({ data, configuracaoAgendaId: config.id, pacoteId: pacote.id, convidados, empresaId, adicionais: [], empresaEsperada: empresaId }, ex);
         return {
           valor: r.valorTabelaPacoteAplicado, convidadosFaturados: r.pacote.convidadosFaturados, minimoAplicado: r.pacote.minimoFaturavelAplicado,
+          // F3: o Wall-e diz o valor por convidado ("R$ 75,00 por convidado × 40") quando a regra é por convidado.
+          porConvidado: r.pacote.precoRegra.tipoCalculo === 'POR_CONVIDADO' ? { valor: Number(r.pacote.precoRegra.valor), base: Number(r.pacote.valorTabelaBase) } : null,
           desconto: r.pacote.desconto.aplicado ? { percentual: r.pacote.desconto.percentual, titulo: r.pacote.desconto.titulo } : null,
           tabela: { id: r.pacote.tabelaPreco.id, codigo: r.pacote.tabelaPreco.codigo, nome: r.pacote.tabelaPreco.nome },
         };

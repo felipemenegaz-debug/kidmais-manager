@@ -26,7 +26,8 @@ export type PrecoAdicional =
   | { valor: number; unidade: string | null; faixa: { min: number; max: number | null } | null; tabela: string | null }
   | { erro: 'SEM_PRECO' | 'PRECISA_CONVIDADOS' };
 export type PrecoCalculado =
-  | { valor: number; convidadosFaturados: number; minimoAplicado: boolean; desconto: { percentual: number; titulo: string | null } | null; tabela: { id: string; codigo: string; nome: string } }
+  /** F3 (10/12/2026): porConvidado só no preço POR_CONVIDADO: valor de cada convidado e o total antes do desconto (base). */
+  | { valor: number; convidadosFaturados: number; minimoAplicado: boolean; porConvidado?: { valor: number; base: number } | null; desconto: { percentual: number; titulo: string | null } | null; tabela: { id: string; codigo: string; nome: string } }
   | { erro: 'ACIMA_CAPACIDADE' | 'INDISPONIVEL' | 'SOB_CONSULTA' | 'FALHA'; maximo?: number | null };
 export interface FontesWallE {
   contratoDaEmpresa?(): Promise<'OFICIAL_KIDMAIS' | null | { id: string; versao: number; clausulas: { titulo: string | null; texto: string }[] }>;
@@ -292,7 +293,7 @@ async function precoCalculado(e: Estado, perguntarFaltantes: boolean, pacotes?: 
       else { dizer(e, r.erro === 'SOB_CONSULTA' ? `O pacote ${nome} nessa data e período é sob consulta: a equipe confirma o valor.` : `Não consegui calcular o valor do pacote ${nome} para essa data e período pelo sistema.`); passar(e, r.erro === 'SOB_CONSULTA' ? 'NEGOCIACAO' : 'INFORMACAO_INDISPONIVEL'); }
       continue;
     }
-    dizer(e, `${nome} em ${dataBr(e.ctx.data!)}${turnoTexto(e.catalogos, e.ctx.turno) ? `, ${turnoTexto(e.catalogos, e.ctx.turno)!.toLowerCase()}` : ""}, ${e.ctx.convidados} convidados: ${moeda(r.valor)}${r.minimoAplicado ? ` (o pacote cobra no mínimo ${r.convidadosFaturados} convidados)` : ''}${r.desconto ? ` com o desconto “${r.desconto.titulo ?? `${r.desconto.percentual}%`}” já aplicado` : ''}, pela tabela “${r.tabela.nome}”. Valor de tabela, calculado agora; condições finais na contratação.`,
+    dizer(e, `${nome} em ${dataBr(e.ctx.data!)}${turnoTexto(e.catalogos, e.ctx.turno) ? `, ${turnoTexto(e.catalogos, e.ctx.turno)!.toLowerCase()}` : ""}, ${e.ctx.convidados} convidados: ${moeda(r.valor)}${r.porConvidado ? ` (${moeda(r.porConvidado.valor)} por convidado × ${r.convidadosFaturados}${r.minimoAplicado ? `, o mínimo que o pacote cobra` : ''}${r.desconto ? ` = ${moeda(r.porConvidado.base)} antes do desconto` : ''})` : r.minimoAplicado ? ` (o pacote cobra no mínimo ${r.convidadosFaturados} convidados)` : ''}${r.desconto ? ` com o desconto “${r.desconto.titulo ?? `${r.desconto.percentual}%`}” já aplicado` : ''}, pela tabela “${r.tabela.nome}”. Valor de tabela, calculado agora; condições finais na contratação.`,
       [{ tipo: 'TABELA_PRECO', id: r.tabela.id, codigo: r.tabela.codigo }, { tipo: 'PACOTE', codigo, id: codigo }]);
     // Data ou período trocados NESTA mensagem ("e se mudar pra 06/02, fica mais barato?"): compara com a condição
     // anterior, pela mesma tabela (o valor de antes é recalculado agora, nunca lembrado).

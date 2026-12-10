@@ -4967,3 +4967,57 @@ test('U2r 7b V1: sem a marca do regime, os mesmos casos dão a resposta de hoje 
   await resolverWallE({ texto: CASOS_7B[0][1], entendimento: entenderPorRegras(CASOS_7B[0][1], catalogos), contexto: {}, config, catalogos, agora: AGORA_7B }, preco.fontes);
   assert.ok(preco.chamadas.length > 0);
 });
+
+test('F3 (10/12/2026) — extra da dona ("Aluguel do Salão", P_…): fechar e escolher pelo nome; preço por convidado', async () => {
+  const ALUGUEL = { codigo: 'P_ALUGUEL0001', nome: 'Aluguel do Salão' };
+  const cat: Catalogos = { ...catalogos, pacotes: [...catalogos.pacotes, ALUGUEL, { codigo: 'P_JARDIM0002', nome: 'Festa Jardim' }, { codigo: 'P_TOP0003', nome: 'Top+ (fim de semana)' }] };
+  const contrata = (t: string) => entenderPorRegras(t, cat).intencoes.some((i) => i.tipo === 'CONTRATAR');
+  for (const t of ['fecho com o Aluguel do Salão', 'fechado com o aluguel do salao', 'fecha pra mim o aluguel do salão dia 21/11', 'quero o aluguel do salão dia 21 de novembro', 'reserva o aluguel do salão pra mim', 'fexo com o aluguel do salão', 'fecho com a festa jardim'])
+    assert.ok(contrata(t), t);
+  // Hipótese, negação, pergunta de preço e dúvida não são contratação; o Premium continua como antes.
+  for (const t of ['se eu fechar o aluguel do salão tem multa?', 'não vou fechar o aluguel do salão agora', 'quanto fica o aluguel do salão pra 40?', 'o aluguel do salão é bom?', 'aluguel do salão'])
+    assert.ok(!contrata(t), t);
+  assert.ok(entenderPorRegras('fecho com o premium', cat).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  // Revisão Fable F3 (P1-1): nome que começa por "Festa" não desliga o filtro de hipótese, negação e adiamento.
+  for (const t of ['se a gente contratar a festa jardim e desistir tem multa?', 'depois de reservar a festa jardim posso mudar a data?', 'to pensando em reservar a festa jardim'])
+    assert.ok(!contrata(t), t);
+  const dona: Catalogos = { ...catalogos, pacotes: [{ codigo: 'COMPACTA', nome: 'Festa Compacta' }, { codigo: 'PREMIUM', nome: 'Festa Premium' }] };
+  assert.ok(!entenderPorRegras('se eu fechar a festa compacta e desistir, tem multa?', dona).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  // P2-2: "Festa Premium" (nome real) também é marcado; o trecho guarda o nome, não a marca (P3).
+  const premium = entenderPorRegras('fecho com a festa premium', dona).intencoes.find((i) => i.tipo === 'CONTRATAR');
+  assert.ok(premium && !premium.trecho.includes('pacotecadastrado'), JSON.stringify(premium));
+  assert.equal(entenderPorRegras('vamos de festa compacta', dona).escolhaPacote, 'COMPACTA');
+  // P3: nome de uma palavra que as regras usam sozinha não é marcado.
+  const comum: Catalogos = { ...catalogos, pacotes: [...catalogos.pacotes, { codigo: 'P_FESTA0004', nome: 'Festa' }, { codigo: 'P_NOITE0005', nome: 'Noite' }] };
+  assert.equal(entenderPorRegras('vai ser festa pra 50 pessoas', comum).escolhaPacote, undefined);
+  assert.ok(!entenderPorRegras('quero a noite dia 21/11', comum).intencoes.some((i) => i.tipo === 'CONTRATAR'));
+  // Escolha só com um pacote citado e sem dúvida entre dois.
+  assert.equal(entenderPorRegras('vamos de aluguel do salão', cat).escolhaPacote, ALUGUEL.codigo);
+  assert.equal(entenderPorRegras('vou de top+', cat).escolhaPacote, 'P_TOP0003', 'nome com sinal e complemento entre parênteses');
+  assert.equal(entenderPorRegras('vou de aluguel do salão ou premium?', cat).escolhaPacote, undefined);
+  assert.equal(entenderPorRegras('vou de aluguel do salão ou festa jardim?', cat).escolhaPacote, undefined);
+  // Palavra comum no nome do pacote não vira escolha sozinha ("vamos de salão" não é o Aluguel do Salão).
+  assert.equal(entenderPorRegras('vamos de salão', cat).escolhaPacote, undefined);
+
+  // Preço por convidado: o Wall-e diz o valor de cada convidado e a conta (dados do serviço, nada calculado aqui).
+  const base = fontesFake({ pacotes: [{ id: 'pk-a', codigo: ALUGUEL.codigo, nome: ALUGUEL.nome, descricao: null, duracaoMinutos: 240, convidadosMinimos: 30, convidadosMaximos: 120 }] }).fontes;
+  const precoCom = (desconto: boolean): FontesWallE => ({ ...base, async preco(_c, _d, _t, convidados) {
+    const faturados = Math.max(convidados, 30);
+    return { valor: desconto ? 75 * faturados * 0.9 : 75 * faturados, convidadosFaturados: faturados, minimoAplicado: convidados < 30, porConvidado: { valor: 75, base: 75 * faturados },
+      desconto: desconto ? { percentual: 10, titulo: null } : null, tabela: { id: 't-2027', codigo: 'TABELA_2027', nome: 'Tabela 2027' } };
+  } });
+  const pergunta = async (t: string, fontes: FontesWallE) => texto(await resolverWallE({ texto: t, entendimento: entenderPorRegras(t, cat), contexto: {}, config, catalogos: cat, agora: `${HOJE}T12:00:00.000Z` }, fontes));
+  assert.match(await pergunta('Quanto fica o Aluguel do Salão dia 21/11/2026 à noite para 40 convidados?', precoCom(false)),
+    /Aluguel do Salão em 21\/11\/2026, noite \(17h às 21h\), 40 convidados: R\$\s?3\.000,00 \(R\$\s?75,00 por convidado × 40\), pela tabela “Tabela 2027”/);
+  assert.match(await pergunta('Quanto fica o Aluguel do Salão dia 21/11/2026 à noite para 20 convidados?', precoCom(true)),
+    /20 convidados: R\$\s?2\.025,00 \(R\$\s?75,00 por convidado × 30, o mínimo que o pacote cobra = R\$\s?2\.250,00 antes do desconto\) com o desconto “10%” já aplicado/);
+  // Desconto sem mínimo e preço fixo (porConvidado null: o texto de antes, sem "por convidado").
+  assert.match(await pergunta('Quanto fica o Aluguel do Salão dia 21/11/2026 à noite para 40 convidados?', precoCom(true)),
+    /40 convidados: R\$\s?2\.700,00 \(R\$\s?75,00 por convidado × 40 = R\$\s?3\.000,00 antes do desconto\) com o desconto “10%” já aplicado/);
+  const fixo: FontesWallE = { ...base, async preco(_c, _d, _t, convidados) {
+    return { valor: 3000, convidadosFaturados: Math.max(convidados, 30), minimoAplicado: convidados < 30, porConvidado: null, desconto: null, tabela: { id: 't-2027', codigo: 'TABELA_2027', nome: 'Tabela 2027' } };
+  } };
+  const textoFixo = await pergunta('Quanto fica o Aluguel do Salão dia 21/11/2026 à noite para 40 convidados?', fixo);
+  assert.match(textoFixo, /40 convidados: R\$\s?3\.000,00, pela tabela/);
+  assert.doesNotMatch(textoFixo, /por convidado/);
+});

@@ -139,6 +139,8 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
   // leituras do Fechamento administrativo; a IA resolve o pacote informado contra elas (somente leitura).
   "lib/comercial/repositories": ["listarPacotesContrataveisDaEmpresa"],
   "lib/disponibilidade/config-legada": ["ehDonaDaConfigLegada"],
+  // F3 (10/12/2026): regra de convidados da Kidmais só para os sete pacotes V1 da dona (extras usam os limites próprios).
+  "lib/comercial/pacotes-v1": ["pacoteComRegrasKidmais"],
   // 2c-2: almoço/noite da conversa resolvidos nos horários configurados da empresa (função pura, sem SQL).
   // duracaoDoPacoteDaEmpresa: leitura do serviço de disponibilidade (horário livre com a duração do pacote).
   "lib/disponibilidade/services": ["consultarDisponibilidadeData", "duracaoDoPacoteDaEmpresa", "periodoDoTurno"],
