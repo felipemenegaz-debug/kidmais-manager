@@ -56,7 +56,7 @@ function executorInstrumentado(comCapacidade: boolean, antesDeResponder?: (sql: 
     [/SELECT codigo FROM public\.empresas/, [{ codigo: "buffet-a" }]],
     // Carga das empresas ativas do limite público (registro frio).
     [/^SELECT codigo, id::text AS id FROM public\.empresas WHERE status = 'ATIVA'/, [{ codigo: "buffet-a", id: empresaId }]],
-    [/FROM public\.regras_desconto_pacote/, [{ pacote: "POCKET", dia_semana: 6, percentual: "15", titulo: "Sábado",
+    [/JOIN public\.regras_desconto_pacote/, [{ pacote: "POCKET", dia_semana: 6, percentual: "15", titulo: "Sábado",
       vigencia_inicio: inicio, vigencia_fim: null, configuracao_agenda_id: null, prioridade: 1 }]],
     [/LEFT JOIN regras_disponibilidade_pacote/, [{ pacote: "POCKET", minimo: 35, maximo: 50, codigo: "TURNO_2",
       configuracao_id: turnoId, datas_com_preco: [sabado], saloes: [salaoId],
@@ -395,7 +395,7 @@ test("um ramo falha e outro segue consultando: a vaga do pedido só volta quando
   const liberarDesconto = Promise.withResolvers<void>();
   const falhar = Promise.withResolvers<void>();
   const atual = executorInstrumentado(true, sql => {
-    if (/FROM public\.regras_desconto_pacote/.test(sql)) {
+    if (/JOIN public\.regras_desconto_pacote/.test(sql)) {
       iniciouDesconto.resolve();
       return liberarDesconto.promise;
     }

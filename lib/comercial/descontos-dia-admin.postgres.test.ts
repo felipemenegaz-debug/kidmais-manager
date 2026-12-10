@@ -143,7 +143,27 @@ test("D3/D4 no banco: gravação própria, recusas sem escrita, cotação aplica
     assert.equal(pubA.COMPLETA!.length, 7);
     assert.deepEqual(Object.keys(pubA.COMPLETA![0]!).sort(), ["configuracaoId", "dia", "percentual", "prioridade", "titulo", "vigenciaFim", "vigenciaInicio"]);
     assert.deepEqual(pubA.COMPLETA!.map((r) => r.percentual), [10, 10, 10, 10, 10, 10, 10]);
-    assert.deepEqual(await descontosPublicosDaEmpresa(tx, B.empresa), {});
+    // B não tem regra: os pacotes à venda dela entram com lista vazia (P3-1 da F2), sem nenhuma regra.
+    const pubB = (await descontosPublicosDaEmpresa(tx, B.empresa))!;
+    assert.ok(Object.keys(pubB).length > 0, "os pacotes à venda de B entram como chave");
+    assert.deepEqual(Object.values(pubB).flat(), []);
+
+    // Selo do calendário (P3-1 da F2): pacote à venda sem regra entra com lista vazia (a tela mostra "até 10%");
+    // arquivado ou inativo fica de fora.
+    await a.query("SAVEPOINT sem_regra");
+    await a.query(`INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, 'SEM_REGRA', 'Sem regra', 3, true, true)`, [A.empresa]);
+    await a.query(`INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, 'INATIVO', 'Inativo', 4, false, true)`, [A.empresa]);
+    await a.query(`INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, 'REVISAO_ANTIGA', 'Revisão antiga', 5, true, false)`, [A.empresa]);
+    // Regra vencida não some com o pacote: ele fica com lista vazia.
+    await a.query(`UPDATE regras_desconto_pacote SET vigencia_inicio = '2020-01-01', vigencia_fim = '2020-12-31' WHERE pacote_id = $1::uuid`, [outroPacote]);
+    const comSemRegra = (await descontosPublicosDaEmpresa(tx, A.empresa))!;
+    assert.deepEqual(Object.keys(comSemRegra).sort(), ["COMPLETA", "MINI", "SEM_REGRA"], "inativo e revisão não vigente ficam de fora");
+    assert.deepEqual(comSemRegra.MINI, [], "pacote só com regra vencida entra com lista vazia");
+    assert.deepEqual(comSemRegra.SEM_REGRA, []);
+    assert.deepEqual(comSemRegra.COMPLETA, pubA.COMPLETA, "as regras dos outros pacotes não mudam");
+    await a.query(`UPDATE pacotes SET arquivado_em = now() WHERE empresa_id = $1::uuid AND codigo IN ('SEM_REGRA', 'MINI')`, [A.empresa]);
+    assert.deepEqual(Object.keys((await descontosPublicosDaEmpresa(tx, A.empresa))!).sort(), ["COMPLETA"], "arquivado sai, com ou sem regra");
+    await a.query("ROLLBACK TO SAVEPOINT sem_regra");
 
     // Festa fechada com a regra de 10%: mudar o percentual no MESMO início é recusado (409) e nada muda.
     await festaComRegra(A, nativo.turno, dataFesta, r1.pacote.desconto.regraId, 10);

@@ -123,7 +123,8 @@ test('limites estáticos: serviço só toca regras_desconto_pacote e auditoria; 
   assert.match(s, /auditarMutacaoComercial\(/);
   const pub = codigo('lib/comercial/descontos-dia-publico.ts');
   assert.doesNotMatch(pub, /observacoes|r\.id\b/);
-  assert.match(pub, /p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND r\.ativo/);
+  assert.match(pub, /LEFT JOIN public\.regras_desconto_pacote r ON r\.pacote_id = p\.id AND r\.ativo AND r\.percentual > 0/);
+  assert.match(pub, /WHERE p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND p\.arquivado_em IS NULL/, 'todo pacote à venda, com ou sem regra (P3-1)');
   assert.doesNotMatch(pub, /"kidmais"|empresaDonaDaConfigLegada/, 'Kidmais não tem mais caminho próprio (18/11)');
   const rota = codigo('app/api/disponibilidade/route.ts');
   assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(db\(\)\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
