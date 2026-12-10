@@ -153,6 +153,7 @@ export async function atenderImportacao(pedido: { lerCorpo(): Promise<unknown>; 
       const abrir = async (documentoId: string, aberturaId: string | null) => {
         if (!await p.travarDocumento(tx, tenant.empresaComprovada, documentoId)) throw new InteligenciaError("NAO_ENCONTRADO", "Documento não encontrado.", 404);
         const registro = await p.ultimaExtracao(tx, tenant.empresaComprovada, documentoId);
+        if (registro?.eliminada) throw new InteligenciaError("LEITURA_ELIMINADA", "A leitura deste documento foi eliminada pela regra de guarda. Envie o arquivo de novo para uma leitura nova.", 410);
         const extracao = extracaoGuardada(registro);
         if (!registro || !extracao) throw new InteligenciaError("NAO_ENCONTRADO", "Documento não encontrado.", 404);
         const dados: DadosImportacao = { extracao, revisados: [], decisaoCliente: null };

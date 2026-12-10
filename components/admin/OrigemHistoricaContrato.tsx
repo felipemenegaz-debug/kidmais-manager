@@ -1,5 +1,6 @@
 'use client';
 import type { OrigemHistoricaContrato as Origem } from '@/lib/contratos/importados';
+import { textoOriginalEliminado } from '@/lib/contratos/original-eliminado';
 import styles from './contratos-ux.module.css';
 
 /**
@@ -17,10 +18,11 @@ export default function OrigemHistoricaContrato({ origem }: { origem: Origem }) 
     <h2 id="origem-historica">Contrato histórico — assinado em papel</h2>
     <p className={styles.origemImportado}>
       Integrado a partir de importação. Conferido por {origem.conferidoPor ?? 'operador'} ({PAPEL[origem.conferidoPapel] ?? origem.conferidoPapel}) em {instante(origem.conferidoEm)}.
-      Não há assinatura digital, OTP nem comprovante eletrônico: a prova é o documento original.
+      Não há assinatura digital, OTP nem comprovante eletrônico{origem.documento?.eliminadoEm ? '.' : ': a prova é o documento original.'}
     </p>
     {origem.unidade && <p>Unidade: {origem.unidade}</p>}
-    {origem.documento && (origem.podeVerOriginal
+    {origem.documento?.eliminadoEm && <p className={styles.discreto} data-testid="original-eliminado">{textoOriginalEliminado(origem.documento.eliminadoEm)}</p>}
+    {origem.documento && !origem.documento.eliminadoEm && (origem.podeVerOriginal
       ? <div className={styles.actions}><a href={original} target="_blank" rel="noreferrer">Ver documento original</a><a href={`${original}?baixar=1`}>Baixar original</a></div>
       : <p className={styles.notice}>A visualização do original é restrita aos papéis Administrativo e Representante autorizado desta empresa.</p>)}
     {origem.campos.length > 0 && <>

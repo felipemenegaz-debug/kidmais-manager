@@ -29,7 +29,8 @@ export type ContratoImportadoResumo = {
   importadoEm: string | null;
 };
 
-export type DocumentoImportado = { id: string; nome: string; contentType: string; tamanhoBytes: number };
+/** `eliminadoEm`: o original foi eliminado (157); a tela mostra "Original eliminado em …" no lugar dos links. */
+export type DocumentoImportado = { id: string; nome: string; contentType: string; tamanhoBytes: number; eliminadoEm: string | null };
 
 export type ContratoImportadoDetalhe = {
   id: string;
@@ -59,13 +60,22 @@ export function podeVerOriginal(papel: string | null | undefined) {
 }
 
 async function disponibilidade(tx: DbExecutor) {
-  const r = await tx.query<{ ok: boolean; integracao?: boolean }>(
-    "SELECT to_regclass('public.ia_importacoes') IS NOT NULL AND to_regclass('public.ia_documento_originais') IS NOT NULL AS ok, to_regclass('public.contrato_importacoes') IS NOT NULL AS integracao",
+  const r = await tx.query<{ ok: boolean; integracao?: boolean; eliminacao?: boolean }>(
+    "SELECT to_regclass('public.ia_importacoes') IS NOT NULL AND to_regclass('public.ia_documento_originais') IS NOT NULL AS ok, to_regclass('public.contrato_importacoes') IS NOT NULL AS integracao, to_regclass('public.ia_eliminacoes') IS NOT NULL AS eliminacao",
   );
-  return { ok: r.rows[0]?.ok === true, integracao: r.rows[0]?.integracao === true };
+  return { ok: r.rows[0]?.ok === true, integracao: r.rows[0]?.integracao === true, eliminacao: r.rows[0]?.eliminacao === true };
 }
-async function disponivel(tx: DbExecutor) {
-  return (await disponibilidade(tx)).ok;
+
+/** Data da eliminação do original (157); sem a 157 a coluna não existe e vale NULL. */
+const eliminadoEm = (eliminacao: boolean) => eliminacao ? 'o.eliminado_em::text' : 'NULL::text';
+
+type LinhaDocumento = { documento_id: string | null; documento_nome: string | null; documento_tipo: string | null; documento_tamanho: number | string | null; documento_eliminado_em: string | null };
+
+function documentoDaLinha(l: LinhaDocumento): DocumentoImportado | null {
+  if (!l.documento_id) return null;
+  const eliminado = l.documento_eliminado_em ?? null;
+  // Eliminado: o nome guardado virou "eliminado"; a tela não mostra nome nem tamanho, só a data.
+  return { id: l.documento_id, nome: eliminado ? 'documento' : l.documento_nome ?? 'documento', contentType: l.documento_tipo ?? 'application/octet-stream', tamanhoBytes: Number(l.documento_tamanho ?? 0), eliminadoEm: eliminado };
 }
 
 /**
@@ -110,11 +120,12 @@ export type OrigemHistoricaContrato = {
 
 /** Origem histórica de um contrato do Core (já provado no tenant pela rota). Contrato nativo ⇒ null. */
 export async function origemHistoricaDoContrato(tx: DbExecutor, empresaId: string, contratoId: string, papel: string | null | undefined): Promise<OrigemHistoricaContrato | null> {
-  if (!(await disponibilidade(tx)).integracao) return null;
+  const disp = await disponibilidade(tx);
+  if (!disp.integracao) return null;
   const r = await tx.query<{
     importacao_id: string; versao_conferida_id: string; vigente_conferida: boolean; revisao_aberta: boolean; com_pagamento: boolean; conferido_em: string; conferido_por: string | null; conferido_papel: string; declaracao: string; unidade: string | null;
     campos: unknown; contrato_historico: SnapshotHistorico | null; fin_situacao: string | null; fin_recebido: string | null; fin_saldo: string | null;
-    documento_id: string | null; documento_nome: string | null; documento_tipo: string | null; documento_tamanho: number | string | null;
+    documento_id: string | null; documento_nome: string | null; documento_tipo: string | null; documento_tamanho: number | string | null; documento_eliminado_em: string | null;
   }>(
     `SELECT ci.importacao_id::text, ci.contrato_versao_id::text AS versao_conferida_id,
             coalesce((SELECT cf.versao_vigente_id = ci.contrato_versao_id FROM contrato_fluxos cf WHERE cf.contrato_id = ci.contrato_id), false) AS vigente_conferida,
@@ -123,7 +134,8 @@ export async function origemHistoricaDoContrato(tx: DbExecutor, empresaId: strin
             ci.conferido_em::text, u.nome AS conferido_por, ci.conferido_papel, ci.declaracao, e.nome AS unidade,
             ci.decisoes->'resumo'->'campos' AS campos, i.resultado->'contratoHistorico' AS contrato_historico,
             f.situacao AS fin_situacao, f.recebido_centavos::text AS fin_recebido, f.saldo_centavos::text AS fin_saldo,
-            o.id::text AS documento_id, o.nome_original AS documento_nome, o.content_type AS documento_tipo, o.tamanho_bytes AS documento_tamanho
+            o.id::text AS documento_id, o.nome_original AS documento_nome, o.content_type AS documento_tipo, o.tamanho_bytes AS documento_tamanho,
+            ${eliminadoEm(disp.eliminacao)} AS documento_eliminado_em
        FROM contrato_importacoes ci
        JOIN ia_importacoes i ON i.id = ci.importacao_id AND i.empresa_id = ci.empresa_id
        JOIN ia_documento_originais o ON o.id = ci.documento_original_id AND o.empresa_id = ci.empresa_id
@@ -138,7 +150,7 @@ export async function origemHistoricaDoContrato(tx: DbExecutor, empresaId: strin
   const campos = Array.isArray(l.campos) ? (l.campos as OrigemHistoricaContrato['campos']).filter((c) => c && typeof c === 'object' && c.origem !== 'DOCUMENTO') : [];
   return {
     importacaoId: l.importacao_id, conferidoEm: l.conferido_em, conferidoPor: l.conferido_por, conferidoPapel: l.conferido_papel, declaracao: l.declaracao, unidade: l.unidade,
-    documento: l.documento_id ? { id: l.documento_id, nome: l.documento_nome ?? 'documento', contentType: l.documento_tipo ?? 'application/octet-stream', tamanhoBytes: Number(l.documento_tamanho ?? 0) } : null,
+    documento: documentoDaLinha(l),
     podeVerOriginal: podeVerOriginal(papel),
     financeiroPendente: l.fin_situacao === null && !l.com_pagamento,
     // Caminho do financeiro pendente: conferência da v1 enquanto ela é a vigente; depois de revisão, o plano nativo.
@@ -191,7 +203,7 @@ export async function contarEventosImportadosAIntegrar(tx: DbExecutor, empresaId
 
 type LinhaDetalhe = {
   id: string; cliente_id: string; nome: string | null; contrato: SnapshotHistorico | null; pendencias: unknown; importado_em: string | null; importado_por: string | null;
-  documento_id: string | null; documento_nome: string | null; documento_tipo: string | null; documento_tamanho: number | string | null;
+  documento_id: string | null; documento_nome: string | null; documento_tipo: string | null; documento_tamanho: number | string | null; documento_eliminado_em: string | null;
 };
 
 /** Detalhe do contrato importado no tenant comprovado; outra empresa ou inexistente ⇒ null. */
@@ -202,7 +214,8 @@ export async function detalheContratoImportado(tx: DbExecutor, empresaId: string
     `SELECT i.id::text, i.cliente_id::text AS cliente_id, c.nome_completo AS nome,
             i.resultado->'contratoHistorico' AS contrato, i.resultado->'pendencias' AS pendencias,
             i.resultado->>'importadoEm' AS importado_em, u.nome AS importado_por,
-            o.id::text AS documento_id, o.nome_original AS documento_nome, o.content_type AS documento_tipo, o.tamanho_bytes AS documento_tamanho
+            o.id::text AS documento_id, o.nome_original AS documento_nome, o.content_type AS documento_tipo, o.tamanho_bytes AS documento_tamanho,
+            ${eliminadoEm(d.eliminacao)} AS documento_eliminado_em
        FROM ia_importacoes i
        JOIN clientes c ON c.id = i.cliente_id AND c.empresa_id = i.empresa_id
        LEFT JOIN usuarios_administrativos u ON u.id::text = i.resultado->>'importadoPor'
@@ -219,7 +232,7 @@ export async function detalheContratoImportado(tx: DbExecutor, empresaId: string
     situacaoEvento: situacaoEvento(l.contrato.evento?.data, hoje),
     importadoEm: l.importado_em, importadoPor: l.importado_por,
     cliente: { id: l.cliente_id, nome: l.nome ?? 'Cliente' },
-    documento: l.documento_id ? { id: l.documento_id, nome: l.documento_nome ?? 'documento', contentType: l.documento_tipo ?? 'application/octet-stream', tamanhoBytes: Number(l.documento_tamanho ?? 0) } : null,
+    documento: documentoDaLinha(l),
     contrato: l.contrato,
     pendencias,
     podeVerOriginal: podeVerOriginal(papel),
@@ -228,15 +241,18 @@ export async function detalheContratoImportado(tx: DbExecutor, empresaId: string
 }
 
 export type OriginalImportado = { conteudo: Buffer; contentType: string; nome: string };
+/** O original existiu e foi eliminado (157): a rota responde 410, sem bytes. */
+export type OriginalEliminado = { eliminadoEm: string };
 
 /**
  * Bytes do original que a extração da importação confirmada leu (importação → extração → original), no tenant
  * comprovado. A autorização por papel é da rota.
  */
-export async function originalDoContratoImportado(tx: DbExecutor, empresaId: string, importacaoId: string): Promise<OriginalImportado | null> {
-  if (!await disponivel(tx)) return null;
-  const r = await tx.query<{ conteudo: Buffer; content_type: string; nome_original: string }>(
-    `SELECT o.conteudo, o.content_type, o.nome_original
+export async function originalDoContratoImportado(tx: DbExecutor, empresaId: string, importacaoId: string): Promise<OriginalImportado | OriginalEliminado | null> {
+  const d = await disponibilidade(tx);
+  if (!d.ok) return null;
+  const r = await tx.query<{ conteudo: Buffer | null; content_type: string; nome_original: string; eliminado_em: string | null }>(
+    `SELECT o.conteudo, o.content_type, o.nome_original, ${eliminadoEm(d.eliminacao)} AS eliminado_em
        FROM ia_importacoes i
        JOIN ia_extracoes x ON x.id = i.extracao_id AND x.empresa_id = i.empresa_id AND x.documento_id = i.documento_id
        JOIN ia_documento_originais o ON o.id = x.original_id AND o.empresa_id = x.empresa_id AND o.documento_id = x.documento_id
@@ -244,5 +260,7 @@ export async function originalDoContratoImportado(tx: DbExecutor, empresaId: str
     [importacaoId, empresaId],
   );
   const l = r.rows[0];
-  return l ? { conteudo: l.conteudo, contentType: l.content_type, nome: l.nome_original } : null;
+  if (!l) return null;
+  if (l.eliminado_em || !l.conteudo) return { eliminadoEm: l.eliminado_em ?? '' };
+  return { conteudo: l.conteudo, contentType: l.content_type, nome: l.nome_original };
 }

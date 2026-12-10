@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { DbExecutor } from "../db/contracts.ts";
+import { eliminarDocumento, processarRetencao, razaoDoPulo, type AlvoEliminacao, type Transacao } from "./eliminacao.ts";
+import { ESPERA_MS, PRIMEIRA_ESPERA_MS, cicloRetencao, iniciarRetencao, retencaoLigada } from "./retencao-embutida.ts";
+
+const erro157 = (message: string, code = "P0001") => Object.assign(new Error(message), { code });
+const ALVO: AlvoEliminacao = { empresaId: "e1", documentoId: "d1", motivo: "RETENCAO_NAO_CONCLUIDA", escopo: "TUDO" };
+
+/** Transação falsa: cada chamada da 157 consome a próxima resposta (id, null ou erro). */
+function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: Array<{ empresa_id: string; documento_id: string; concluida: boolean }> } = {}) {
+  const chamadas: unknown[][] = [];
+  const tx = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("to_regprocedure")) return { rows: [{ ok: opcoes.disponivel ?? true }] };
+      if (sql.includes("kidmais_157_concluida")) return { rows: opcoes.candidatos ?? [] };
+      if (sql.includes("kidmais_157_eliminar_documento")) {
+        chamadas.push(params);
+        const r = respostas.shift();
+        if (r instanceof Error) throw r;
+        return { rows: [{ id: r ?? null }] };
+      }
+      throw new Error("SQL inesperado");
+    },
+  } as unknown as DbExecutor;
+  const transacao: Transacao = (trabalho) => trabalho(tx);
+  return { transacao, chamadas };
+}
+
+test("razão do pulo: só P0001/P0002 da lista fechada; o resto não é pulo", () => {
+  assert.equal(razaoDoPulo(erro157("Eliminação divergente em ia_extracoes (157).")), "CORRIDA");
+  assert.equal(razaoDoPulo(erro157("ia_importacoes é somente inserção.")), "CORRIDA");
+  assert.equal(razaoDoPulo(erro157("Leitura em andamento: documento ainda não pode ser eliminado (157).")), "LEITURA_EM_ANDAMENTO");
+  assert.equal(razaoDoPulo(erro157("Importação em revisão: a retenção ainda não pode eliminar este documento (157).")), "REVISAO_EM_USO");
+  assert.equal(razaoDoPulo(erro157("Importação concluída: o original fica com o contrato; só a pedido (157).")), "CONCLUIDA_NO_MEIO");
+  assert.equal(razaoDoPulo(erro157("Retenção da leitura vale só para importação concluída (157).")), "CONCLUIDA_NO_MEIO");
+  assert.equal(razaoDoPulo(erro157("Documento não encontrado nesta empresa (157).", "P0002")), "NAO_ENCONTRADO");
+  assert.equal(razaoDoPulo(erro157("Leitura em andamento", "23505")), null, "outro SQLSTATE");
+  assert.equal(razaoDoPulo(erro157("algo novo")), null);
+  assert.equal(razaoDoPulo(null), null);
+});
+
+test("eliminar: corrida repete uma vez; na segunda, pula; recusa de estado pula; erro desconhecido sobe", async () => {
+  const corrida = erro157("Eliminação divergente em ia_importacoes (157).");
+  let f = transacaoFalsa([corrida, "elim-1"]);
+  assert.deepEqual(await eliminarDocumento(f.transacao, ALVO), { tipo: "ELIMINADO", eliminacaoId: "elim-1" });
+  assert.equal(f.chamadas.length, 2);
+  f = transacaoFalsa([corrida, corrida]);
+  assert.deepEqual(await eliminarDocumento(f.transacao, ALVO), { tipo: "PULADO", razao: "CORRIDA" });
+  assert.equal(f.chamadas.length, 2, "só uma repetição");
+  f = transacaoFalsa([erro157("Leitura em andamento: documento ainda não pode ser eliminado (157).")]);
+  assert.deepEqual(await eliminarDocumento(f.transacao, ALVO), { tipo: "PULADO", razao: "LEITURA_EM_ANDAMENTO" });
+  f = transacaoFalsa([null]);
+  assert.deepEqual(await eliminarDocumento(f.transacao, ALVO), { tipo: "SEM_MUDANCA" });
+  f = transacaoFalsa([erro157("falha qualquer", "XX000")]);
+  await assert.rejects(eliminarDocumento(f.transacao, ALVO), /falha qualquer/);
+});
+
+test("eliminar: parâmetros na ordem da função, com protocolo do pedido", async () => {
+  const f = transacaoFalsa(["elim-2"]);
+  await eliminarDocumento(f.transacao, { ...ALVO, motivo: "PEDIDO" }, { pedidoRef: "PED-1", solicitadoPor: "u1" });
+  assert.deepEqual(f.chamadas[0], ["e1", "d1", "PEDIDO", "TUDO", "PED-1", "u1"]);
+});
+
+test("ciclo: sem a 157 devolve null sem chamar nada; com candidatos conta cada resultado e falha não para o ciclo", async () => {
+  assert.equal(await processarRetencao({ transacao: transacaoFalsa([], { disponivel: false }).transacao }), null);
+  const f = transacaoFalsa(["elim-1", null, erro157("Importação em revisão: x"), erro157("boom", "XX000")], {
+    candidatos: [
+      { empresa_id: "e1", documento_id: "d1", concluida: false },
+      { empresa_id: "e1", documento_id: "d2", concluida: true },
+      { empresa_id: "e2", documento_id: "d3", concluida: false },
+      { empresa_id: "e2", documento_id: "d4", concluida: false },
+    ],
+  });
+  assert.deepEqual(await processarRetencao({ transacao: f.transacao }), { candidatos: 4, eliminados: 1, semMudanca: 1, pulados: 1, falhas: 1, codigosFalha: ["XX000"] });
+  assert.deepEqual(f.chamadas.map((c) => c.slice(1, 4)), [
+    ["d1", "RETENCAO_NAO_CONCLUIDA", "TUDO"], ["d2", "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"],
+    ["d3", "RETENCAO_NAO_CONCLUIDA", "TUDO"], ["d4", "RETENCAO_NAO_CONCLUIDA", "TUDO"],
+  ]);
+});
+
+test("rotina embutida: desligada por padrão; ligada agenda 10 min e depois 24 h, com unref", async () => {
+  assert.equal(retencaoLigada({}), false);
+  assert.equal(retencaoLigada({ IMPORTACAO_RETENCAO_EMBUTIDA: "true" }), false);
+  assert.equal(retencaoLigada({ IMPORTACAO_RETENCAO_EMBUTIDA: "on" }), true);
+  const agendados: Array<{ fn: () => void; ms: number; unref: boolean }> = [];
+  const logs: string[] = [];
+  let ciclos = 0;
+  const deps = {
+    processar: async () => { ciclos++; return { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] }; },
+    agendar: (fn: () => void, ms: number) => { const a = { fn, ms, unref: false }; agendados.push(a); return { unref: () => { a.unref = true; } }; },
+    log: (m: string) => logs.push(m),
+  };
+  assert.equal(iniciarRetencao({}, deps), false);
+  assert.equal(agendados.length, 0);
+  assert.equal(iniciarRetencao({ IMPORTACAO_RETENCAO_EMBUTIDA: "on" }, deps), true);
+  assert.deepEqual(agendados.map((a) => [a.ms, a.unref]), [[PRIMEIRA_ESPERA_MS, true]]);
+  agendados[0].fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ciclos, 1);
+  assert.deepEqual(agendados.map((a) => a.ms), [PRIMEIRA_ESPERA_MS, ESPERA_MS], "o próximo só depois do ciclo");
+});
+
+test("ciclo da rotina: sem 157, contagens e erro sem vazar texto", async () => {
+  const logs: string[] = [];
+  const log = (m: string) => logs.push(m);
+  assert.equal(await cicloRetencao({ processar: async () => null, log }), true);
+  assert.equal(await cicloRetencao({ processar: async () => ({ candidatos: 3, eliminados: 2, semMudanca: 0, pulados: 1, falhas: 0, codigosFalha: [] }), log }), true);
+  assert.equal(await cicloRetencao({ processar: async () => ({ candidatos: 2, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 2, codigosFalha: ["42501"] }), log }), true);
+  assert.equal(await cicloRetencao({ processar: async () => { throw new Error("senha=segredo cliente Fulano"); }, log }), false);
+  assert.deepEqual(logs, [
+    "[importação] Retenção sem a 157 no banco; nada eliminado.",
+    "[importação] Retenção: 2 eliminado(s), 0 sem mudança, 1 pulado(s), 0 falha(s).",
+    "[importação] Retenção: 0 eliminado(s), 0 sem mudança, 0 pulado(s), 2 falha(s) (SQLSTATE 42501).",
+    "[importação] Ciclo da retenção falhou.",
+  ]);
+});

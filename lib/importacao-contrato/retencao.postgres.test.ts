@@ -1,0 +1,193 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { Client } from "pg";
+import { conectarDescartavel, encerrarDescartavel, portaDescartavel } from "../comercial/postgres-descartavel.ts";
+import { carregar, cenario, dia, executor, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+import { candidatosRetencao, processarRetencao, type Transacao } from "./eliminacao.ts";
+
+/**
+ * A2 — retenção de 30 dias, script a pedido e leitura do eliminado, no PostgreSQL DESCARTÁVEL. Dados SINTÉTICOS.
+ *   1. sem a 157: a rotina não escreve (null), o original e a última leitura seguem como hoje;
+ *   2. candidatos: não concluída antiga → TUDO, recente → fora; concluída antiga → LEITURA; já eliminada → fora;
+ *   3. o ciclo elimina, repetir não muda nada; a leitura eliminada aparece como eliminada e o PDF concluído fica;
+ *   4. o mesmo arquivo depois de eliminado abre documento novo;
+ *   5. script a pedido: simulação não grava; aplicado elimina o original do contrato, que passa a "eliminado em";
+ *      protocolo do pedido no registro; recusa sai da lista fechada.
+ * Fixture de tempo (atividade antiga) é gravada numa conexão à parte com session_replication_role = replica.
+ */
+const ler = (f: string) => readFileSync(f, "utf8");
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+const exigir = createRequire(import.meta.url);
+type Importados = typeof import("../contratos/importados.ts");
+type Repositorio = typeof import("./repositorio-documentos.ts");
+let a: Client;
+let f: Client;
+let imp: Importados;
+let repo: Repositorio;
+
+test.before(async () => {
+  if (!opt()) return;
+  a = await conectarDescartavel();
+  f = await conectarDescartavel({ travar: false });
+  await f.query("SET session_replication_role = replica");
+  imp = carregar<Importados>("lib/contratos/importados.ts");
+  repo = carregar<Repositorio>("lib/importacao-contrato/repositorio-documentos.ts");
+});
+test.after(async () => {
+  if (f) await encerrarDescartavel(f, false);
+  if (a) await encerrarDescartavel(a);
+});
+
+const transacao: Transacao = async (trabalho) => {
+  await a.query("BEGIN");
+  try {
+    const r = await trabalho(executor(a));
+    await a.query("COMMIT");
+    return r;
+  } catch (e) {
+    await a.query("ROLLBACK");
+    throw e;
+  }
+};
+
+/** Documento lido e em revisão (não concluído), com original, leitura, evidência e importação EM_REVISAO. */
+async function documentoLido(c: Cenario) {
+  const pdf = Buffer.from(`%PDF-1.4\n% A2 ${randomUUID()}\n%%EOF\n`);
+  const sha = createHash("sha256").update(pdf).digest("hex");
+  const doc = await id(a, `INSERT INTO ia_documentos (empresa_id, tipo, status, enviado_por) VALUES ($1::uuid, 'CONTRATO_HISTORICO', 'RECEBIDO', $2::uuid) RETURNING id`, [c.empresa, c.usuario]);
+  const orig = await id(a, `INSERT INTO ia_documento_originais (documento_id, empresa_id, versao, nome_original, content_type, tamanho_bytes, sha256, conteudo, enviado_por)
+     VALUES ($1::uuid, $2::uuid, 1, 'Contrato Ana.pdf', 'application/pdf', $3, $4, $5, $6::uuid) RETURNING id`, [doc, c.empresa, pdf.length, sha, pdf, c.usuario]);
+  const extr = await id(a, `INSERT INTO ia_extracoes (documento_id, empresa_id, original_id, metodo, schema_versao, status, resultado, correlation_id, iniciado_em, concluido_em)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'TEXTO_NATIVO', 1, 'SUCESSO', '{"cliente":{"nome":"Ana"}}'::jsonb, 'a2', now(), now()) RETURNING id`, [doc, c.empresa, orig]);
+  await a.query(`INSERT INTO ia_evidencias (extracao_id, empresa_id, campo, pagina, trecho, conferida) VALUES ($1, $2, 'cliente.nome', 1, 'Ana', true)`, [extr, c.empresa]);
+  await a.query(`UPDATE ia_documentos SET status = 'EXTRAIDO' WHERE id = $1`, [doc]);
+  const i = await id(a, `INSERT INTO ia_importacoes (documento_id, empresa_id, extracao_id, status, versao, dados, criado_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 'EM_REVISAO', 1, '{"cliente":{"nome":"Ana"}}'::jsonb, $4::uuid) RETURNING id`,
+    [doc, c.empresa, extr, c.usuario]);
+  return { doc, orig, extr, imp: i, pdf, sha };
+}
+/** Importação concluída (IMPORTADA, com registro do contrato), com uma evidência e documento EXTRAIDO. */
+async function documentoConcluido(c: Cenario) {
+  const i = await importacao(a, c, { data: dia(40), inicio: "14:00", fim: "18:00" });
+  await a.query(`INSERT INTO ia_evidencias (extracao_id, empresa_id, campo, pagina, trecho, conferida) VALUES ($1, $2, 'cliente.nome', 1, 'Cliente', true)`, [i.extracao, c.empresa]);
+  await a.query(`UPDATE ia_documentos SET status = 'EXTRAIDO' WHERE id = $1`, [i.documento]);
+  return i;
+}
+/** Atividade antiga: envio, leitura e revisão recuam `dias` (sem gatilhos, conexão à parte). */
+async function envelhecer(doc: string, dias: number) {
+  await f.query(`UPDATE ia_documentos SET enviado_em = enviado_em - make_interval(days => $2) WHERE id = $1`, [doc, dias]);
+  await f.query(`UPDATE ia_extracoes SET iniciado_em = iniciado_em - make_interval(days => $2), concluido_em = concluido_em - make_interval(days => $2) WHERE documento_id = $1`, [doc, dias]);
+  await f.query(`UPDATE ia_importacoes SET atualizado_em = atualizado_em - make_interval(days => $2) WHERE documento_id = $1`, [doc, dias]);
+}
+const conteudo = async (doc: string) => (await a.query<{ c: Buffer | null }>(`SELECT conteudo AS c FROM ia_documento_originais WHERE documento_id = $1`, [doc])).rows[0].c;
+const alvosDe = async (docs: string[]) => (await candidatosRetencao(executor(a))).filter((x) => docs.includes(x.documentoId));
+const instalada = async () => (await a.query<{ ok: boolean }>(`SELECT to_regclass('public.ia_eliminacoes') IS NOT NULL AS ok`)).rows[0].ok;
+
+test("A2 sem a 157: a rotina não escreve; original, detalhe e última leitura como hoje", { skip: !opt() }, async () => {
+  assert.equal(await instalada(), false, "o modelo começa sem a 157");
+  const c = await cenario(a);
+  const d = await documentoLido(c);
+  await envelhecer(d.doc, 40);
+  assert.equal(await processarRetencao({ transacao }), null);
+  assert.ok(await conteudo(d.doc));
+  const x = await repo.ultimaExtracao(executor(a), c.empresa, d.doc);
+  assert.ok(x && !x.eliminada);
+  const i = await documentoConcluido(c);
+  const o = await imp.originalDoContratoImportado(executor(a), c.empresa, i.id);
+  assert.ok(o && "conteudo" in o);
+  const det = await imp.detalheContratoImportado(executor(a), c.empresa, dia(0), i.id, "ADMINISTRATIVO");
+  assert.equal(det?.documento?.eliminadoEm, null);
+});
+
+test("A2 com a 157: candidatos, ciclo idempotente, leitura eliminada e arquivo reenviado", { skip: !opt(), timeout: 120_000 }, async () => {
+  await a.query(ler("database/checks/20261210_157_precheck.sql"));
+  await a.query(ler("database/migrations/20261210_157_importacao_eliminacao.sql"));
+  await a.query(ler("database/checks/20261210_157_postcheck.sql"));
+  const c = await cenario(a);
+  const velho = await documentoLido(c);
+  const novo = await documentoLido(c);
+  const concl = await documentoConcluido(c);
+  const outra = await cenario(a);
+  const deOutra = await documentoLido(outra);
+  await envelhecer(velho.doc, 31);
+  await envelhecer(novo.doc, 29);
+  await envelhecer(concl.documento, 31);
+  await envelhecer(deOutra.doc, 31);
+  const docs = [velho.doc, novo.doc, concl.documento, deOutra.doc];
+  assert.deepEqual((await alvosDe(docs)).map((x) => [x.documentoId, x.empresaId, x.motivo, x.escopo]).sort(), [
+    [velho.doc, c.empresa, "RETENCAO_NAO_CONCLUIDA", "TUDO"],
+    [concl.documento, c.empresa, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"],
+    [deOutra.doc, outra.empresa, "RETENCAO_NAO_CONCLUIDA", "TUDO"],
+  ].sort());
+
+  const r1 = await processarRetencao({ transacao });
+  assert.ok(r1 && r1.eliminados >= 3 && r1.falhas === 0, JSON.stringify(r1));
+  assert.equal(await conteudo(velho.doc), null);
+  assert.ok(await conteudo(novo.doc), "recente fica");
+  assert.ok(await conteudo(concl.documento), "o PDF da importação concluída fica com o contrato");
+  assert.equal(await conteudo(deOutra.doc), null);
+  assert.deepEqual(await alvosDe(docs), [], "nada mais a eliminar");
+  const r2 = await processarRetencao({ transacao });
+  assert.ok(r2 && r2.eliminados === 0 && r2.falhas === 0, JSON.stringify(r2));
+  assert.equal(Number((await a.query(`SELECT count(*) AS n FROM ia_eliminacoes WHERE documento_id = ANY($1::uuid[])`, [docs])).rows[0].n), 3);
+
+  // Leitura eliminada: aparece como eliminada (a revisão recusa reabrir); o original da concluída segue legível.
+  const x = await repo.ultimaExtracao(executor(a), c.empresa, concl.documento);
+  assert.ok(x?.eliminada);
+  assert.equal(await repo.lerOriginal(executor(a), c.empresa, velho.doc), null);
+  assert.ok(await repo.lerOriginal(executor(a), c.empresa, concl.documento));
+  const det = await imp.detalheContratoImportado(executor(a), c.empresa, dia(0), concl.id, "ADMINISTRATIVO");
+  assert.equal(det?.documento?.eliminadoEm, null);
+
+  // O mesmo arquivo depois de eliminado abre documento novo; o vivo é reaproveitado.
+  const arquivo = (pdf: Buffer, sha: string) => ({ contentType: "application/pdf" as const, nomeSeguro: "contrato.pdf", tamanhoBytes: pdf.length, sha256: sha, bytes: new Uint8Array(pdf) });
+  const reenviado = await repo.registrarDocumento(executor(a), { empresaId: c.empresa, usuarioId: c.usuario, arquivo: arquivo(velho.pdf, velho.sha) });
+  assert.equal(reenviado.existente, false);
+  assert.notEqual(reenviado.documentoId, velho.doc);
+  const vivo = await repo.registrarDocumento(executor(a), { empresaId: c.empresa, usuarioId: c.usuario, arquivo: arquivo(novo.pdf, novo.sha) });
+  assert.deepEqual([vivo.existente, vivo.documentoId], [true, novo.doc]);
+});
+
+test("A2 script a pedido: simulação não grava; aplicado elimina o original do contrato com protocolo", { skip: !opt(), timeout: 60_000 }, async () => {
+  if (!await instalada()) { await a.query(ler("database/checks/20261210_157_precheck.sql")); await a.query(ler("database/migrations/20261210_157_importacao_eliminacao.sql")); }
+  const script = exigir("../../scripts/importacao-eliminar-pedido.cjs");
+  const { Client } = exigir("pg");
+  const banco = (await a.query<{ db: string }>("SELECT current_database() AS db")).rows[0].db;
+  const ambiente = {
+    nome: "staging",
+    alvo: (app: string) => ({ host: "127.0.0.1", port: portaDescartavel(), user: "kidmais_descartavel", database: banco, password: "", application_name: app }),
+    sqlIdentidade: "SELECT current_database() AS db, inet_server_port() AS port",
+    identidade: (l: { db: string; port: number }) => { if (l.db !== banco || Number(l.port) !== portaDescartavel()) throw new Error("BANCO"); },
+  };
+  const c = await cenario(a);
+  const i = await documentoConcluido(c);
+  const logs: string[] = [];
+  const rodar = (argv: string[]) => script.executar(["--ambiente", "staging", "--empresa", c.empresa, ...argv], {}, { ambiente, Client, log: (t: string) => logs.push(t) });
+
+  assert.deepEqual(await rodar(["--importacao", i.id]), { modo: "LER", documento: i.documento });
+  assert.ok(logs.some((l) => /^DOCUMENTO .* concluida=SIM/.test(l)), logs.join("\n"));
+  assert.ok(await conteudo(i.documento), "simulação não grava");
+
+  const r = await rodar(["--importacao", i.id, "--aplicar-autorizado", "--pedido", "SUP-2026/0042", "--solicitado-por", c.usuario]);
+  assert.equal(r.modo, "APLICAR");
+  assert.match(logs.at(-1)!, /^ELIMINACAO [0-9a-f-]{36} escopo=TUDO originais=1 extracoes=1 evidencias=1 importacoes=0$/);
+  assert.equal(await conteudo(i.documento), null);
+  const reg = (await a.query(`SELECT motivo, escopo, pedido_ref, solicitado_por::text AS por FROM ia_eliminacoes WHERE id = $1`, [r.eliminacao])).rows[0];
+  assert.deepEqual(reg, { motivo: "PEDIDO", escopo: "TUDO", pedido_ref: "SUP-2026/0042", por: c.usuario });
+
+  // O contrato fica; o original passa a "eliminado em" (a rota responde 410 com essa data).
+  const o = await imp.originalDoContratoImportado(executor(a), c.empresa, i.id);
+  assert.ok(o && "eliminadoEm" in o && o.eliminadoEm);
+  const det = await imp.detalheContratoImportado(executor(a), c.empresa, dia(0), i.id, "ADMINISTRATIVO");
+  assert.ok(det?.documento?.eliminadoEm);
+  assert.equal(det?.documento?.nome, "documento");
+
+  // Repetir não muda nada; outra empresa não acha o documento.
+  await rodar(["--documento", i.documento, "--aplicar-autorizado", "--pedido", "SUP-2026/0042"]);
+  assert.match(logs.at(-1)!, /^SEM_MUDANCA/);
+  const outra = await cenario(a);
+  await assert.rejects(script.executar(["--ambiente", "staging", "--empresa", outra.empresa, "--documento", i.documento, "--aplicar-autorizado", "--pedido", "SUP-1"], {}, { ambiente, Client, log: () => {} }),
+    (e: { codigo?: number; saida?: string }) => e.codigo === 1 && /^(DOCUMENTO_NAO_ENCONTRADO|RECUSADO DOCUMENTO_NAO_ENCONTRADO)/.test(String(e.saida)));
+});

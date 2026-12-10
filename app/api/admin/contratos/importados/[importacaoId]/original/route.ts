@@ -23,10 +23,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ imp
     const resultado = await withTenantTransaction(sessao, request.nextUrl.searchParams.get('empresaId'), async (tx, tenant) => {
       if (!podeVerOriginal(tenant.papelAtual)) return { tipo: 'negado' as const };
       const original = await originalDoContratoImportado(tx, tenant.empresaComprovada, id.data.toLowerCase());
-      return original ? { tipo: 'ok' as const, original } : { tipo: 'ausente' as const };
+      if (!original) return { tipo: 'ausente' as const };
+      return 'eliminadoEm' in original ? { tipo: 'eliminado' as const, eliminadoEm: original.eliminadoEm } : { tipo: 'ok' as const, original };
     });
     if (resultado.tipo === 'negado') return NextResponse.json({ ok: false, erro: 'Seu acesso não permite ver o documento original.' }, { status: 403, headers: semCache });
     if (resultado.tipo === 'ausente') return NextResponse.json({ ok: false, erro: 'Documento não encontrado.' }, { status: 404, headers: semCache });
+    // Eliminado (157): o registro mostra que existiu; os bytes não existem mais.
+    if (resultado.tipo === 'eliminado') return NextResponse.json({ ok: false, erro: 'O documento original foi eliminado.', eliminadoEm: resultado.eliminadoEm || null }, { status: 410, headers: semCache });
     const { conteudo, contentType, nome } = resultado.original;
     const tipo = TIPOS.has(contentType) ? contentType : 'application/octet-stream';
     const disposicao = request.nextUrl.searchParams.get('baixar') === '1' || tipo === 'application/octet-stream' ? 'attachment' : 'inline';

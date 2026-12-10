@@ -669,6 +669,8 @@ const ESTADO_POSTGRES = {
   // 10/12/2026 (A1 do plano A, migration 157): eliminação controlada da importação por IA. Modelo 155 (com a 118) e 117
   // (sem a 118; no fim aplica a 118 depois da 157); a suíte aplica a 157, prova down vazio, guardas e a função única.
   "lib/importacao-contrato/eliminacao.postgres.test.ts": { descartavel: "155", tambem: ["117"] },
+  // A2 (rotina de retenção, script a pedido e original eliminado): aplica a 157 no próprio banco.
+  "lib/importacao-contrato/retencao.postgres.test.ts": { descartavel: "155", tambem: ["117"] },
   // 22/10/2026: re-salvar pacote mantendo dia/horário com regra aberta (gatilho de vigência da 006 antes do ON CONFLICT);
   // pacote usado e não usado, manter/remover/acrescentar e casos de borda. Schema vigente (089), sem migration.
   "lib/comercial/pacotes-revigencia.postgres.test.ts": { descartavel: "089" },

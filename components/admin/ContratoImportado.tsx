@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { enderecoFinal } from '@/lib/enderecos/cliente';
 import type { ContratoImportadoDetalhe } from '@/lib/contratos/importados';
+import { textoOriginalEliminado } from '@/lib/contratos/original-eliminado';
 import { MENSAGEM_SEM_ACESSO } from './contrato-url';
 import IntegracaoContrato from './importacao/IntegracaoContrato';
 import styles from './contratos-ux.module.css';
@@ -89,16 +90,18 @@ export default function ContratoImportado({ importacaoId }: { importacaoId: stri
 
     <section className={styles.card} aria-labelledby="importado-documento">
       <h2 id="importado-documento">Documento original</h2>
-      {dados.documento
+      {dados.documento?.eliminadoEm
+        ? <p data-testid="original-eliminado">{textoOriginalEliminado(dados.documento.eliminadoEm)} Os dados do contrato continuam registrados abaixo.</p>
+        : dados.documento
         ? <p>{dados.documento.nome} · {dados.documento.contentType === 'application/pdf' ? 'PDF' : dados.documento.contentType.replace('image/', '').toUpperCase()} · {tamanho(dados.documento.tamanhoBytes)}</p>
         : <p>O arquivo original não está disponível neste ambiente.</p>}
-      {dados.documento && (dados.podeVerOriginal
+      {dados.documento && !dados.documento.eliminadoEm && (dados.podeVerOriginal
         ? <div className={styles.actions}>
           <a href={original} target="_blank" rel="noreferrer">Visualizar ou imprimir</a>
           <a href={`${original}?baixar=1`}>Baixar original</a>
         </div>
         : <p className={styles.notice}>A visualização do original é restrita aos papéis Administrativo e Representante autorizado desta empresa.</p>)}
-      <p className={styles.discreto}>O original é guardado de forma privada nesta empresa e nunca é reescrito.</p>
+      {!dados.documento?.eliminadoEm && <p className={styles.discreto}>O original é guardado de forma privada nesta empresa e nunca é reescrito.</p>}
     </section>
 
     <section className={styles.card} aria-labelledby="importado-contrato">

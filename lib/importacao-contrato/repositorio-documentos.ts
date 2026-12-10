@@ -14,10 +14,14 @@ export async function documentosDisponiveis(tx: DbExecutor) {
   return r.rows[0]?.ok === true;
 }
 
-/** Mesmo arquivo (sha256) na mesma empresa ⇒ reaproveita o documento: upload idempotente. */
+/**
+ * Mesmo arquivo (sha256) na mesma empresa ⇒ reaproveita o documento: upload idempotente. Só o original vivo: um original
+ * eliminado pela 157 tem `conteudo` NULL (antes da 157 a coluna é NOT NULL, então o filtro não muda nada) e o reenvio
+ * abre documento novo (o índice único da 157 vale só entre os não eliminados).
+ */
 export async function registrarDocumento(tx: DbExecutor, entrada: { empresaId: string; usuarioId: string; arquivo: ArquivoValidado }) {
   const existente = await tx.query<{ documento_id: string; id: string }>(
-    `SELECT documento_id::text, id::text FROM ia_documento_originais WHERE empresa_id = $1::uuid AND sha256 = $2`,
+    `SELECT documento_id::text, id::text FROM ia_documento_originais WHERE empresa_id = $1::uuid AND sha256 = $2 AND conteudo IS NOT NULL`,
     [entrada.empresaId, entrada.arquivo.sha256],
   );
   if (existente.rows[0]) return { documentoId: existente.rows[0].documento_id, originalId: existente.rows[0].id, existente: true };
@@ -68,23 +72,28 @@ export async function registrarExtracao(tx: DbExecutor, e: RegistroExtracao) {
   return { extracaoId: id };
 }
 
-export type ExtracaoRegistrada = { extracaoId: string; documentoId: string; metodo: MetodoExtracao; status: StatusExtracao; resultado: Record<string, unknown> | null };
+/** `eliminada`: a leitura foi esvaziada pela retenção ou a pedido (157); `resultado` fica NULL. */
+export type ExtracaoRegistrada = { extracaoId: string; documentoId: string; metodo: MetodoExtracao; status: StatusExtracao; resultado: Record<string, unknown> | null; eliminada?: boolean };
 
 /** Última extração do documento, no tenant comprovado. Outra empresa ou inexistente: null. */
 export async function ultimaExtracao(tx: DbExecutor, empresaId: string, documentoId: string): Promise<ExtracaoRegistrada | null> {
-  const r = await tx.query<{ id: string; documento_id: string; metodo: MetodoExtracao; status: StatusExtracao; resultado: Record<string, unknown> | null }>(
-    `SELECT id::text, documento_id::text, metodo, status, resultado FROM ia_extracoes
-      WHERE documento_id = $1::uuid AND empresa_id = $2::uuid ORDER BY concluido_em DESC, id DESC LIMIT 1`,
+  // A coluna eliminado_em só existe com a 157: lida pelo JSON da linha (sem o resultado), vale com e sem ela.
+  const r = await tx.query<{ id: string; documento_id: string; metodo: MetodoExtracao; status: StatusExtracao; resultado: Record<string, unknown> | null; eliminada: boolean }>(
+    `SELECT x.id::text, x.documento_id::text, x.metodo, x.status, x.resultado,
+            ((to_jsonb(x) - 'resultado') ->> 'eliminado_em') IS NOT NULL AS eliminada
+       FROM ia_extracoes x
+      WHERE x.documento_id = $1::uuid AND x.empresa_id = $2::uuid ORDER BY x.concluido_em DESC, x.id DESC LIMIT 1`,
     [documentoId, empresaId],
   );
   const l = r.rows[0];
-  return l ? { extracaoId: l.id, documentoId: l.documento_id, metodo: l.metodo, status: l.status, resultado: l.resultado } : null;
+  return l ? { extracaoId: l.id, documentoId: l.documento_id, metodo: l.metodo, status: l.status, resultado: l.resultado, ...(l.eliminada ? { eliminada: true } : {}) } : null;
 }
 
+/** Original vivo do documento; eliminado (conteudo NULL, 157) ou inexistente: null. */
 export async function lerOriginal(tx: DbExecutor, empresaId: string, documentoId: string) {
   const r = await tx.query<{ id: string; conteudo: Buffer; content_type: string; nome_original: string; sha256: string }>(
     `SELECT id::text, conteudo, content_type, nome_original, sha256 FROM ia_documento_originais
-      WHERE documento_id = $1::uuid AND empresa_id = $2::uuid ORDER BY versao DESC LIMIT 1`,
+      WHERE documento_id = $1::uuid AND empresa_id = $2::uuid AND conteudo IS NOT NULL ORDER BY versao DESC LIMIT 1`,
     [documentoId, empresaId],
   );
   return r.rows[0] ?? null;
