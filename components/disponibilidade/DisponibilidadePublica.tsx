@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MarcaPublicaCabecalho, useMarcaPublica } from "@/components/fechamento/MarcaPublica";
+import { MarcaPublicaCabecalho, useMarcaPublica, usePaginaEmbutida, useTrocaDeTela } from "@/components/fechamento/MarcaPublica";
+import { navegacaoPublica } from "@/lib/pagina-embutida/navegacao";
 import PacotesPdf from "@/components/fechamento/PacotesPdf";
 import { apiPublica, paginaPublica } from "@/lib/fechamentos/rota-publica";
 import FundoFesta from "@/components/site/FundoFesta";
@@ -100,7 +101,10 @@ class AgendaPublicaIndisponivel extends Error {
 
 export default function DisponibilidadePublica({ empresa = null, base }: { empresa?: string | null; base?: string | null } = {}) {
   const marca = useMarcaPublica();
+  const embutida = usePaginaEmbutida();
   const router = useRouter();
+  const [indo, iniciarTroca] = useTrocaDeTela();
+  const navegar = useMemo(() => navegacaoPublica(embutida, router), [embutida, router]);
   const agora = new Date();
   const [mes, setMes] = useState(agora.getMonth());
   const [ano, setAno] = useState(agora.getFullYear());
@@ -237,6 +241,7 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
 
   async function continuar() {
     if (!dataSelecionada || !periodoSelecionado || !horarioSelecionado) return;
+    if (!iniciarTroca()) return;
 
     const params = new URLSearchParams({
       origem: "DISPONIBILIDADE",
@@ -261,12 +266,12 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
         .then((r) => r.ok).catch(() => false);
       if (temSaloes) {
         registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "saloes" });
-        router.push(`${paginaPublica("/saloes", empresa, base)}?${params.toString()}`);
+        navegar.push(`${paginaPublica("/saloes", empresa, base, embutida)}?${params.toString()}`);
         return;
       }
     }
     registrarEventoPublico("data-escolhida", { empresa: empresaEvento, seguinte: "orcamento" });
-    router.push(`${paginaPublica("/orcamento", empresa, base)}?${params.toString()}`);
+    navegar.push(`${paginaPublica("/orcamento", empresa, base, embutida)}?${params.toString()}`);
   }
 
   return (
@@ -581,10 +586,11 @@ export default function DisponibilidadePublica({ empresa = null, base }: { empre
                 <button
                   type="button"
                   className={styles.continueButton}
-                  disabled={!horarioSelecionado}
+                  disabled={!horarioSelecionado || indo}
+                  aria-busy={indo || undefined}
                   onClick={() => { void continuar(); }}
                 >
-                  Continuar para escolher o pacote →
+                  {indo ? "Abrindo…" : "Continuar para escolher o pacote →"}
                 </button>
 
                 <p className={styles.reservationNote}>

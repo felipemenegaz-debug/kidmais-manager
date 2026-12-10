@@ -52,6 +52,35 @@ export function opcoesDoPool(env: Record<string, string | undefined>) {
   };
 }
 
+/**
+ * Pool PRÓPRIO da lista de origens da página embutida (proxy, só em /e/...). Separado para que um pico de /e nunca
+ * ocupe nem descarte conexões das demais páginas: com o pool cheio, o pedido sai da fila em `connectionTimeoutMillis`
+ * (abaixo do prazo de 2 s da leitura, lib/pagina-embutida/origens.ts), e a conexão que vencer o prazo é descartada
+ * aqui, não no pool principal. Soma 2 conexões por instância ao orçamento de POOL_PADRAO (2 × 32 no deploy sem interrupção).
+ */
+export const POOL_ORIGENS = { max: 2, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 1_500 } as const;
+type GlobalComPoolDasOrigens = typeof globalThis & { __kidmaisPgPoolOrigens?: Pool };
+function getPoolDasOrigens(): Pool {
+  const globalRef = globalThis as GlobalComPoolDasOrigens;
+  if (globalRef.__kidmaisPgPoolOrigens) return globalRef.__kidmaisPgPoolOrigens;
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("DATABASE_URL não configurada.");
+  return (globalRef.__kidmaisPgPoolOrigens = observarErrosDoPool(new Pool({ connectionString, ssl: sslConfig(), application_name: NOME_APLICACAO_WEB, ...POOL_ORIGENS })));
+}
+/**
+ * Conexão parada que o PostgreSQL derruba vira evento `error` no pool (o pg-pool já a tira do pool). Sem quem escute,
+ * o Node trata como exceção não capturada e derruba o processo web inteiro. Só o código do erro vai para o log.
+ */
+export function observarErrosDoPool<T extends { on(evento: "error", ouvinte: (erro: Error) => void): unknown }>(pool: T): T {
+  pool.on("error", (erro) => {
+    console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${(erro as { code?: string }).code ?? "sem código"})`);
+  });
+  return pool;
+}
+export async function conexaoDescartavelDoPoolDasOrigens(registrar?: (conexao: ConexaoDescartavel) => void): Promise<ConexaoDescartavel> {
+  return conexaoDescartavelDoPoolPg(getPoolDasOrigens() as unknown as Parameters<typeof conexaoDescartavelDoPoolPg>[0], registrar);
+}
+
 function getPool(): Pool {
   const globalRef = globalThis as GlobalComPool;
 
@@ -146,7 +175,12 @@ export async function databaseHealthCheck() {
 }
 
 export async function closeDatabasePool() {
-  const globalRef = globalThis as GlobalComPool;
+  const globalRef = globalThis as GlobalComPool & GlobalComPoolDasOrigens;
+  const origens = globalRef.__kidmaisPgPoolOrigens;
+  if (origens) {
+    delete globalRef.__kidmaisPgPoolOrigens;
+    await origens.end();
+  }
   const pool = globalRef.__kidmaisPgPool;
   if (!pool) return;
   await pool.end();

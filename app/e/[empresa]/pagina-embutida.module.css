@@ -1,0 +1,63 @@
+/* Bloco medido para a altura do iframe (E2): não estica até o fim da janela e segura as margens dos filhos. */
+.conteudo {
+  display: flow-root;
+}
+
+/* Cores fixas: o fundo do body muda com prefers-color-scheme e as telas têm temas próprios; o rodapé não herda nada. */
+.rodape {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px 18px;
+  font-size: 12px;
+  background: #ffffff;
+  color: #5b5670;
+  color-scheme: light;
+}
+
+.rodape a {
+  color: #5b5670;
+  text-decoration: none;
+}
+
+.rodape a:hover,
+.rodape a:focus-visible {
+  color: #2f2a45;
+  text-decoration: underline;
+}
+
+/* 404 da página embutida: texto simples, sem links, nas mesmas cores fixas do rodapé. */
+.naoEncontrada {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  align-content: start;
+  /* Com o embed.js o iframe tem a altura do conteúdo (E2) e o fundo branco cobre tudo; a altura mínima cobre o iframe
+     de altura fixa de quem cola o iframe à mão. */
+  min-height: 320px;
+  box-sizing: border-box;
+  padding: 48px 16px;
+  text-align: center;
+  background: #ffffff;
+  color: #2f2a45;
+  color-scheme: light;
+}
+
+.naoEncontrada h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.naoEncontrada p {
+  margin: 0;
+  color: #5b5670;
+  font-size: 14px;
+}
+
+/* Iframe de altura fixa (colado à mão, ou os primeiros 720px do embed.js) maior que o conteúdo: o fundo do documento
+   fica claro, sem o tom escuro do prefers-color-scheme abaixo da tela. Não estica o bloco medido. Ancorado na
+   classe local .conteudo para o seletor ser puro no CSS Module (webpack recusa html/body sozinhos). */
+:global(html):has(.conteudo),
+:global(body):has(.conteudo) {
+  background: #ffffff;
+  color-scheme: light;
+}

@@ -41,11 +41,26 @@ export function hostsDaPlataforma(env: AmbienteDominios) {
   return hosts;
 }
 
+/** O host é um dos endereços configurados da plataforma (painel, site, convites) ou subdomínio de um deles. */
+export function hostDaPlataforma(host: string, env: AmbienteDominios) {
+  for (const p of hostsDaPlataforma(env)) if (host === p || host.endsWith(`.${p}`)) return true;
+  return false;
+}
+
+/**
+ * Domínios do site da Kidmais Festas. Ficam reservados no roteamento (hostReservado), mas a página embutida deixa a
+ * empresa do endereço antigo (a própria Kidmais) liberar o site dela (10/12/2026).
+ */
+const DOMINIOS_DA_KIDMAIS = /(^|\.)(kidmais\.com\.br|kidmaisfestas\.com|kidmaisfestas\.com\.br)$/;
+export function dominioDaKidmais(host: string) {
+  return DOMINIOS_DA_KIDMAIS.test(host);
+}
+
 /** O host pertence à plataforma (ou é subdomínio de um host da plataforma): nunca pode ser cadastrado por empresa. */
 export function hostReservado(host: string, env: AmbienteDominios) {
-  for (const p of hostsDaPlataforma(env)) if (host === p || host.endsWith(`.${p}`)) return true;
+  if (hostDaPlataforma(host, env)) return true;
   // demerzellabs.com.br: site da Demerzel Labs e do iA.Fest (iafest.demerzellabs.com.br), nunca de um buffet.
-  return /(^|\.)(onrender\.com|kidmais\.com\.br|kidmaisfestas\.com|kidmaisfestas\.com\.br|demerzellabs\.com\.br)$/.test(host);
+  return dominioDaKidmais(host) || /(^|\.)(onrender\.com|demerzellabs\.com\.br)$/.test(host);
 }
 
 export function dominiosPersonalizadosAtivos(env: AmbienteDominios) {
