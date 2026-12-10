@@ -192,8 +192,10 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   O arquivo só tem dados: quem lê o valor continua sendo o módulo dono.
 - Cada ficha tem também o campo `leitura`, que descreve exatamente como o código lê o valor: `liga` (um valor liga,
   qualquer outro desliga), `invertida` (ligada salvo um valor), `modo` (lista de valores e padrão), cada uma com trim,
-  caixa e o que acontece com valor fora da lista; `propria` fica com quem tem regra que não cabe nessas formas (ex.:
-  dispensa comparada com outro valor do ambiente). O texto `convencao` continua para quem lê.
+  caixa e o que acontece com valor fora da lista; `propria` fica só com quem compara com outra variável ou com uma
+  expressão (ex.: dispensa comparada com `RENDER_SERVICE_ID`). Comparação com um texto fixo, mesmo numa constante do dono
+  (ex.: `KIDMAIS_STAGING_OTP_DISABLED`, `ORIGEM_CLIENTE_BORDA`), é `liga`, para a conferência da subida acusar grafia
+  errada; as condições extras continuam no dono. O texto `convencao` continua para quem lê.
 - Leitor único: [lib/config/ler.ts](../../lib/config/ler.ts). `flagLigada(nome, env)` e `modoDaFlag(nome, env)`
   interpretam o valor pela ficha, sem cache. O módulo dono continua com a sua função (`inteligenciaAtiva`,
   `flagsCreditos`...) e a regra de negócio entre flags; só a leitura do valor passa pelo leitor. `lib/config` não importa
@@ -214,7 +216,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   sem ficha e arquivo novo de `app/` ou `components/` lendo `process.env`. Catraca do leitor único (regra 8):
   `flagsLidasDireto` da linha de base congela as flags do registro ainda lidas direto do ambiente. Flag fora da lista
   lida direto reprova (migrada que voltou a ser lida direto, ou flag nova que não nasceu no leitor único); flag da lista
-  que já não é lida direto reprova pedindo a remoção. A lista só diminui.
+  que já não é lida direto reprova pedindo a remoção. A lista só diminui, também no gerador: `flags-gerar.ts --gravar`
+  usa a lista gravada como teto e falha, sem gravar, com a mesma mensagem, se houver flag lida direto fora dela. O
+  leitor é reconhecido pelo import de `lib/config/ler` (alias conta; função homônima de outra origem não).
 - O registro não afirma o valor de nenhuma flag em nenhum ambiente. Para saber, confira no Render.
 - Modelo de configuração: [ENV_PRODUCAO_EXEMPLO.txt](../../ENV_PRODUCAO_EXEMPLO.txt).
 

@@ -114,7 +114,8 @@ test("registro: leitura coerente (liga/invertida com valor, modo com valores e p
   for (const f of FLAGS) {
     const l: LeituraFlag = f.leitura;
     formas.set(l.forma, (formas.get(l.forma) ?? 0) + 1);
-    if (l.forma === "liga") assert.ok(l.valor && l.desligado && l.valor !== l.desligado, f.nome);
+    // Sem grafia de desligado só a comparação com texto fixo (convenção "exato"): ausente ou outro valor não liga.
+    if (l.forma === "liga") assert.ok(l.valor && l.valor !== l.desligado && (l.desligado || f.convencao.includes("exato")), f.nome);
     if (l.forma === "invertida") assert.ok(l.desliga && l.ligado && l.desliga !== l.ligado, f.nome);
     if (l.forma === "modo") assert.ok(l.valores.length > 0, f.nome);
     if (l.forma === "propria") assert.ok(l.motivo.trim(), f.nome);

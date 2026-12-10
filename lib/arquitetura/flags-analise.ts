@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import ts from "typescript";
 import type { Flag, TipoFlag } from "../config/flags.ts";
 import { ehCodigo, ehTeste, moduloDeLib, porCodigo, type Repositorio } from "./fronteiras-analise.ts";
@@ -17,7 +18,8 @@ import { ehCodigo, ehTeste, moduloDeLib, porCodigo, type Repositorio } from "./f
  *   em maiúsculas (`/^[A-Z][A-Z0-9_]*$/`), para não confundir com objeto comum que se chame `env`.
  * Escopo: cada identificador é resolvido para a declaração mais próxima (bloco, função, for, catch), então outro `env`
  * que sombreia o alias não conta. `var` declarado em bloco interno não é içado para a função (limite).
- * - leitor único: `flagLigada(NOME, ...)` e `modoDaFlag(NOME, ...)` (lib/config/ler.ts), com o nome literal ou resolvido
+ * - leitor único: `flagLigada(NOME, ...)` e `modoDaFlag(NOME, ...)` importadas de lib/config/ler.ts (o identificador é
+ *   resolvido até o import: alias conta; função homônima de outra origem não), com o nome literal ou resolvido
  *   como o índice calculado (constante, objeto de constantes...). Conta como leitura da flag (registro e dono), mas não
  *   como leitura direta: é o que a catraca "flagsLidasDireto" quer. Chamada com nome que não se resolve fica sem nome.
  * Arquivo "lê o ambiente direto" quando cita `process.env` em qualquer lugar (inclusive só para repassar o objeto).
@@ -40,6 +42,17 @@ export type AmbienteLido = {
 const MAIUSCULO = /^[A-Z][A-Z0-9_]*$/;
 /** Funções do leitor único de flags (lib/config/ler.ts). */
 export const LEITOR_UNICO: ReadonlySet<string> = new Set(["flagLigada", "modoDaFlag"]);
+/** Arquivo do leitor único, sem extensão. */
+export const ARQUIVO_LEITOR_UNICO = "lib/config/ler";
+
+/** O especificador de import, visto de `caminho`, aponta para lib/config/ler (relativo ou `@/`; com ou sem extensão). */
+function apontaParaLeitor(caminho: string, especificador: string): boolean {
+  let alvo: string;
+  if (especificador.startsWith("@/")) alvo = especificador.slice(2);
+  else if (especificador.startsWith(".")) alvo = posix.normalize(posix.join(posix.dirname(caminho), especificador));
+  else return false;
+  return alvo.replace(/\.(ts|tsx|js|mjs)$/, "") === ARQUIVO_LEITOR_UNICO;
+}
 
 function tipoDeScript(caminho: string): ts.ScriptKind {
   if (caminho.endsWith(".tsx")) return ts.ScriptKind.TSX;
@@ -121,6 +134,19 @@ export function lerAmbiente(caminho: string, codigo: string): AmbienteLido {
       if (d) return d;
     }
     return null;
+  };
+  /**
+   * O identificador chamado é flagLigada/modoDaFlag importado de lib/config/ler (o nome local pode ser alias:
+   * `import { flagLigada as ligada }`). Função local homônima, ou importada de outro arquivo, não conta.
+   */
+  const ehLeitorUnico = (id: ts.Identifier): boolean => {
+    const d = declaracaoDe(id);
+    const imp = d?.parent;
+    if (!imp || !ts.isImportSpecifier(imp) || imp.isTypeOnly || !LEITOR_UNICO.has((imp.propertyName ?? imp.name).text)) return false;
+    const declaracao = imp.parent.parent.parent;
+    if (declaracao.importClause?.isTypeOnly) return false;
+    const especificador = literal(declaracao.moduleSpecifier);
+    return especificador !== null && apontaParaLeitor(caminho, especificador);
   };
   /** Bindings que apontam para o ambiente (nó do nome declarado → fonte e forma das leituras por ele). */
   const bindings = new Map<ts.Identifier, { fonte: Fonte; forma: FormaLeitura }>();
@@ -300,7 +326,7 @@ export function lerAmbiente(caminho: string, codigo: string): AmbienteLido {
       const modulo = literal(no.parent.parent.parent.moduleSpecifier);
       if (modulo === "process" || modulo === "node:process") bindings.set(no.name, { fonte: "certa", forma: "alias" });
     }
-    if (ts.isCallExpression(no) && ts.isIdentifier(no.expression) && LEITOR_UNICO.has(no.expression.text) && no.arguments.length) {
+    if (ts.isCallExpression(no) && ts.isIdentifier(no.expression) && ehLeitorUnico(no.expression) && no.arguments.length) {
       for (const nome of new Set(avaliar(no.arguments[0]))) lido.leituras.push({ nome, linha: linhaDe(no), forma: "leitor-unico" });
     }
     if (ts.isPropertyAccessExpression(no) || ts.isElementAccessExpression(no)) {
@@ -409,9 +435,29 @@ export type LinhaDeBaseFlags = {
 /** Ocorrências de leitura direta (qualquer forma fora do leitor único). */
 const diretasDe = (o: readonly OcorrenciaEnv[]) => o.filter((x) => x.forma !== "leitor-unico");
 
-/** Linha de base que corresponde ao repositório analisado (para o gerador; o teste nunca grava). */
-export function linhaDeBaseFlagsDe(r: ResultadoAmbiente, registro: readonly Flag[]): LinhaDeBaseFlags {
+/** Mensagem da regra 8 (flag do registro lida direto fora de "flagsLidasDireto"); a mesma no teste e no gerador. */
+function mensagemLidaDireto(nome: string, diretas: readonly OcorrenciaEnv[], ficha: Flag): string {
+  const leitor = ficha.leitura?.forma === "modo" ? "modoDaFlag" : "flagLigada";
+  return `${ondeEnv(diretas)} lê a flag ${nome} direto do ambiente. Flag do registro é lida pelo leitor único: ` +
+    `use ${leitor}("${nome}", env) de lib/config/ler.ts no módulo dono (a interpretação vem do campo leitura da ficha em ${ARQUIVO_REGISTRO}). ` +
+    `Flag nova já nasce no leitor único; "flagsLidasDireto" de ${ARQUIVO_LINHA_DE_BASE_FLAGS} só diminui.`;
+}
+
+/**
+ * Linha de base que corresponde ao repositório analisado (para o gerador; o teste nunca grava). Com `anterior`, a
+ * lista "flagsLidasDireto" dela é o teto: regenerar só tira nomes. Flag do registro lida direto que não está na lista
+ * anterior (migrada que voltou a ser lida direto, ou flag nova) faz o gerador falhar com a mensagem da regra 8, sem
+ * gravar. Sem `anterior` (ou sem o campo nela) não há teto: só para criar a lista a primeira vez.
+ */
+export function linhaDeBaseFlagsDe(r: ResultadoAmbiente, registro: readonly Flag[], anterior?: Pick<LinhaDeBaseFlags, "flagsLidasDireto"> | null): LinhaDeBaseFlags {
   const flags = new Set(registro.map((f) => f.nome));
+  const lidasDireto = [...r.leituras].filter(([n, o]) => flags.has(n) && diretasDe(o).length).map(([n]) => n).sort(porCodigo);
+  if (anterior?.flagsLidasDireto) {
+    const teto = new Set(anterior.flagsLidasDireto);
+    const fichas = new Map(registro.map((f) => [f.nome, f]));
+    const novas = lidasDireto.filter((n) => !teto.has(n)).map((n) => mensagemLidaDireto(n, diretasDe(r.leituras.get(n)!), fichas.get(n)!));
+    if (novas.length) throw new Error(`Linha de base NÃO gravada: "flagsLidasDireto" só diminui (regra 8).\n- ${novas.join("\n- ")}`);
+  }
   return {
     leiaMe:
       "Catraca de variáveis de ambiente (lib/arquitetura/flags.test.ts). Só diminui: entrada nova aqui é decisão que o revisor vê no diff. " +
@@ -420,7 +466,7 @@ export function linhaDeBaseFlagsDe(r: ResultadoAmbiente, registro: readonly Flag
     variaveis: [...r.leituras.keys()].filter((n) => !flags.has(n)).sort(porCodigo),
     arquivosDiretos: [...r.diretos.keys()].sort(porCodigo),
     leiturasCalculadas: [...r.calculadas.keys()].sort(porCodigo),
-    flagsLidasDireto: [...r.leituras].filter(([n, o]) => flags.has(n) && diretasDe(o).length).map(([n]) => n).sort(porCodigo),
+    flagsLidasDireto: lidasDireto,
   };
 }
 
@@ -464,7 +510,7 @@ export function dataIso(texto: string): number | null {
   return new Date(ms).toISOString().slice(0, 10) === texto ? ms : null;
 }
 
-const ondeEnv = (o: OcorrenciaEnv[]) => `${o[0].arquivo}:${o[0].linha}${o.length > 1 ? ` (e mais ${o.length - 1} leitura(s))` : ""}`;
+const ondeEnv = (o: readonly OcorrenciaEnv[]) => `${o[0].arquivo}:${o[0].linha}${o.length > 1 ? ` (e mais ${o.length - 1} leitura(s))` : ""}`;
 
 /**
  * Compara a análise com a linha de base e o registro. Cada lista vazia (fora `avisos`) = regra cumprida.
@@ -559,11 +605,7 @@ export function compararFlags(r: ResultadoAmbiente, base: LinhaDeBaseFlags, regi
   for (const [nome, ocorrencias] of r.leituras) {
     const diretas = diretasDe(ocorrencias);
     if (!flags.has(nome) || !diretas.length || baseLidas.has(nome)) continue;
-    const forma = flags.get(nome)!.leitura?.forma;
-    const leitor = forma === "modo" ? "modoDaFlag" : "flagLigada";
-    c.lidasDiretoNovas.push(`${ondeEnv(diretas)} lê a flag ${nome} direto do ambiente. Flag do registro é lida pelo leitor único: ` +
-      `use ${leitor}("${nome}", env) de lib/config/ler.ts no módulo dono (a interpretação vem do campo leitura da ficha em ${R}). ` +
-      `Flag nova já nasce no leitor único; "flagsLidasDireto" de ${B} só diminui.`);
+    c.lidasDiretoNovas.push(mensagemLidaDireto(nome, diretas, flags.get(nome)!));
   }
   for (const nome of base.flagsLidasDireto ?? []) {
     const o = r.leituras.get(nome);

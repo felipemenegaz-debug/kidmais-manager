@@ -316,14 +316,32 @@ test("autoteste: registro que lê o ambiente e linha de base fora de ordem repro
   assert.match(dupla.coerencia.join("\n"), /"MODO_X" está em "variaveis" .* e também no registro/);
 });
 
+const IMPORTA_LEITOR = "import { flagLigada, modoDaFlag } from '../config/ler.ts';\n";
+
 test("autoteste: leitor único (flagLigada/modoDaFlag) conta como leitura do nome, não como leitura direta", () => {
   assert.deepEqual(nomes("import { flagLigada } from '../config/ler.ts';\nexport const f = (env = process.env) => flagLigada('A_X', env);"), ["A_X:leitor-unico"]);
-  assert.deepEqual(nomes("const F = { L: 'B_X', R: 'C_X' } as const;\nexport const f = (op: 'L' | 'R') => flagLigada(F[op]);"), ["B_X:leitor-unico", "C_X:leitor-unico"]);
-  assert.deepEqual(nomes("export const m = () => modoDaFlag('D_X') === 'real';"), ["D_X:leitor-unico"]);
-  const r = ler("export const f = () => flagLigada('A_X');");
+  assert.deepEqual(nomes(IMPORTA_LEITOR + "const F = { L: 'B_X', R: 'C_X' } as const;\nexport const f = (op: 'L' | 'R') => flagLigada(F[op]);"), ["B_X:leitor-unico", "C_X:leitor-unico"]);
+  assert.deepEqual(nomes(IMPORTA_LEITOR + "export const m = () => modoDaFlag('D_X') === 'real';"), ["D_X:leitor-unico"]);
+  const r = ler(IMPORTA_LEITOR + "export const f = () => flagLigada('A_X');");
   assert.deepEqual(r.diretas, []);
   assert.deepEqual(r.calculadas, []);
-  assert.deepEqual(ler("export const f = (n: string) => flagLigada(n);").leituras, [], "nome que não se resolve fica sem nome");
+  assert.deepEqual(ler(IMPORTA_LEITOR + "export const f = (n: string) => flagLigada(n);").leituras, [], "nome que não se resolve fica sem nome");
+});
+
+test("autoteste: o leitor único é reconhecido pelo import de lib/config/ler, não pelo nome local", () => {
+  // Alias conta; caminho com @/, sem extensão ou de outra pasta também.
+  assert.deepEqual(nomes("import { flagLigada as ligada } from '../config/ler.ts';\nexport const f = (env = {}) => ligada('A_X', env);"), ["A_X:leitor-unico"]);
+  assert.deepEqual(nomes("import { modoDaFlag as modo } from '@/lib/config/ler';\nexport const m = () => modo('B_X');", "components/x/Y.tsx"), ["B_X:leitor-unico"]);
+  assert.deepEqual(nomes("import { flagLigada } from '../../lib/config/ler';\nexport const f = () => flagLigada('C_X');", "app/x/page.tsx"), ["C_X:leitor-unico"]);
+  // Homônima: função local, import de outro arquivo, sem import nenhum, import só de tipo, sombreada por parâmetro.
+  assert.deepEqual(nomes("function flagLigada(n: string) { return n.length > 0; }\nexport const f = () => flagLigada('A_X');"), []);
+  assert.deepEqual(nomes("import { flagLigada } from '../outro/ler.ts';\nexport const f = () => flagLigada('A_X');"), []);
+  assert.deepEqual(nomes("import { flagLigada } from '../config/flags.ts';\nexport const f = () => flagLigada('A_X');"), []);
+  assert.deepEqual(nomes("export const f = () => flagLigada('A_X');"), []);
+  assert.deepEqual(nomes("import type { flagLigada } from '../config/ler.ts';\nexport const f = (g: typeof flagLigada) => g;\nconst flagLigada2 = 1;"), []);
+  assert.deepEqual(nomes(IMPORTA_LEITOR + "export const f = (flagLigada: (n: string) => boolean) => flagLigada('A_X');"), []);
+  // O alias com o nome de outra função do leitor vale pelo nome importado.
+  assert.deepEqual(nomes("import { flagLigada as modoDaFlag } from '../config/ler.ts';\nexport const f = () => modoDaFlag('D_X');"), ["D_X:leitor-unico"]);
 });
 
 test("autoteste regra 8: flag migrada lida direto reprova; flag nova lida direto reprova; nascida no leitor único passa", () => {
@@ -338,8 +356,33 @@ test("autoteste regra 8: flag migrada lida direto reprova; flag nova lida direto
   assert.deepEqual(falhas(nascida), []);
 });
 
+test("autoteste regra 8 no gerador: a lista anterior é o teto; leitura direta reintroduzida não passa regenerando", () => {
+  const gerar = (arquivos: Record<string, string>, anterior: LinhaDeBaseFlags | null, registro: readonly Flag[] = REGISTRO) =>
+    linhaDeBaseFlagsDe(analisarAmbiente(repositorioEmMemoria({ ...REPO_BASE, ...arquivos })), registro, anterior);
+  // Migrada que volta a ser lida direto: o gerador falha com a mensagem da regra 8 e não devolve linha de base.
+  const anterior = { ...BASE, flagsLidasDireto: ["LIGA_ENABLED"] };
+  assert.throws(() => gerar({}, anterior), (e: Error) => {
+    assert.match(e.message, /^Linha de base NÃO gravada: "flagsLidasDireto" só diminui \(regra 8\)\./);
+    assert.match(e.message, /lib\/m\/b\.ts:2 lê a flag MODO_X direto do ambiente\. Flag do registro é lida pelo leitor único: use flagLigada\("MODO_X", env\)/);
+    return true;
+  });
+  // A mesma mensagem que a regra 8 daria comparando.
+  const msg = (() => { try { gerar({}, anterior); } catch (e) { return (e as Error).message; } return ""; })();
+  assert.ok(msg.includes(comparar({}, anterior).lidasDiretoNovas[0]));
+  // Flag nova lida direto: também falha, mesmo que a leitura nunca tenha estado na lista.
+  const nova = { "lib/m/a.ts": "export const a = () => process.env.VAR_X === process.env.LIGA_ENABLED || process.env.NOVA_ENABLED;" };
+  assert.throws(() => gerar(nova, BASE, [...REGISTRO, ficha("NOVA_ENABLED")]), /lib\/m\/a\.ts:1 lê a flag NOVA_ENABLED direto do ambiente/);
+  // Se o gerador gravasse sem teto, a comparação passaria: é o buraco que o teto fecha.
+  const semTeto = gerar(nova, null, [...REGISTRO, ficha("NOVA_ENABLED")]);
+  assert.deepEqual(semTeto.flagsLidasDireto, ["LIGA_ENABLED", "MODO_X", "NOVA_ENABLED"]);
+  // Tirar nomes é permitido: migrou LIGA_ENABLED, o gerador devolve a lista menor.
+  const migrou = gerar({ "lib/m/a.ts": "import { flagLigada } from '../config/ler.ts';\nexport const a = () => process.env.VAR_X === String(flagLigada('LIGA_ENABLED'));" }, BASE);
+  assert.deepEqual(migrou.flagsLidasDireto, ["MODO_X"]);
+  assert.deepEqual(falhas(comparar({ "lib/m/a.ts": "import { flagLigada } from '../config/ler.ts';\nexport const a = () => process.env.VAR_X === String(flagLigada('LIGA_ENABLED'));" }, migrou)), []);
+});
+
 test("autoteste regra 8: flag da lista que já não é lida direto, ou sem ficha, reprova pedindo a remoção; lista ordenada", () => {
-  const migrou = comparar({ "lib/m/a.ts": "export const a = () => process.env.VAR_X === String(flagLigada('LIGA_ENABLED'));" });
+  const migrou = comparar({ "lib/m/a.ts": "import { flagLigada } from '../config/ler.ts';\nexport const a = () => process.env.VAR_X === String(flagLigada('LIGA_ENABLED'));" });
   assert.deepEqual(falhas(migrou), ["lidasDiretoSumidas"]);
   assert.match(migrou.lidasDiretoSumidas[0], /"LIGA_ENABLED" está em "flagsLidasDireto" .* já não é lida direto .* Remova a linha \(a lista só diminui\)/);
   const semFicha = comparar({}, { ...BASE, flagsLidasDireto: ["LIGA_ENABLED", "MODO_X", "ZZ_ENABLED"] });

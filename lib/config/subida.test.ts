@@ -51,8 +51,34 @@ test("\"True\" numa flag de \"true\" exato: a conferência avisa e flagLigada co
 test("flags propria ficam fora; variável que não é flag também", () => {
   const c = conferirFlagsNaSubida({ IMPORTACAO_COTA_DISPENSADA: "qualquer", WHATSAPP_ATENDIMENTO_RECEPTOR: "x", DATABASE_URL: "postgres://x" });
   assert.deepEqual(c, { conferidas: 0, foraDaConvencao: [] });
+  // Só fica propria a que compara com outra variável ou com uma expressão (texto fixo é liga).
   const proprias = FLAGS.filter((f) => f.leitura.forma === "propria").map((f) => f.nome);
-  assert.ok(proprias.length >= 5);
+  assert.deepEqual(proprias, ["IMPORTACAO_COTA_DISPENSADA", "WHATSAPP_ATENDIMENTO_RECEPTOR", "WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO"]);
+});
+
+test("texto fixo do dono: grafia errada de KIDMAIS_STAGING_OTP_DISABLED e ORIGEM_CLIENTE_BORDA é acusada, sem o valor", () => {
+  const certas = conferirFlagsNaSubida({ KIDMAIS_STAGING_OTP_DISABLED: "SIM", ORIGEM_CLIENTE_BORDA: "render-cloudflare-sobrescreve" });
+  assert.deepEqual(certas, { conferidas: 2, foraDaConvencao: [] });
+  const erradas = conferirFlagsNaSubida({ KIDMAIS_STAGING_OTP_DISABLED: "Sim", ORIGEM_CLIENTE_BORDA: " render-cloudflare-sobrescreve" });
+  assert.deepEqual(erradas.foraDaConvencao.map((f) => f.nome), ["KIDMAIS_STAGING_OTP_DISABLED", "ORIGEM_CLIENTE_BORDA"]);
+  const linhas = linhasDaConferencia(erradas).join("\n");
+  assert.match(linhas, /KIDMAIS_STAGING_OTP_DISABLED: valor fora da convenção \(aceita "SIM", sem trim, diferenciando maiúsculas\)/);
+  assert.match(linhas, /ORIGEM_CLIENTE_BORDA: valor fora da convenção \(aceita "render-cloudflare-sobrescreve", sem trim/);
+  assert.ok(!linhas.includes("Sim\"") && !linhas.includes(" render-cloudflare-sobrescreve\""), "o valor digitado não aparece");
+  // Outras grafias do mesmo erro: espaço no fim, minúsculas.
+  assert.equal(conferirFlagsNaSubida({ KIDMAIS_STAGING_OTP_DISABLED: "SIM " }).foraDaConvencao.length, 1);
+  assert.equal(conferirFlagsNaSubida({ ORIGEM_CLIENTE_BORDA: "Render-Cloudflare-Sobrescreve" }).foraDaConvencao.length, 1);
+});
+
+test("IDENTIDADE_OTP_PROVIDER vazio ou só espaços é acusado (o dono lança erro); ausente fica fora", () => {
+  for (const vazio of ["", "   "]) {
+    const c = conferirFlagsNaSubida({ IDENTIDADE_OTP_PROVIDER: vazio });
+    assert.deepEqual(c.foraDaConvencao, [{ nome: "IDENTIDADE_OTP_PROVIDER", motivo: "valor vazio, que o dono trata como inválido (não como ausente)" }]);
+  }
+  assert.deepEqual(conferirFlagsNaSubida({}), { conferidas: 0, foraDaConvencao: [] });
+  assert.deepEqual(conferirFlagsNaSubida({ IDENTIDADE_OTP_PROVIDER: " WhatsApp_Cloud " }).foraDaConvencao, []);
+  // EMAIL_PROVIDER vazio dá "desativado", como ausente: não é acusado.
+  assert.deepEqual(conferirFlagsNaSubida({ EMAIL_PROVIDER: "" }).foraDaConvencao, []);
 });
 
 test("a linha de log traz nome e motivo, nunca o valor", () => {

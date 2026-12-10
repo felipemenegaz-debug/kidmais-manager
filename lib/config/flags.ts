@@ -23,8 +23,9 @@
  *   - invertida(desliga): ligada por padrão; só `desliga` desliga;
  *   - modo(valores, padrao): um de `valores`; ausente ou valor desconhecido = `padrao` (null = sem modo);
  *     modoOuErro(valores, padrao): igual, mas valor desconhecido é erro ou configuração inválida no dono;
- *   - propria(motivo): comparada com outra coisa (outra variável, constante, expressão). Não passa pelo leitor único
- *     nem pela conferência da subida.
+ *   - propria(motivo): comparada com outra variável ou com uma expressão (não com um texto fixo). Não passa pelo leitor
+ *     único nem pela conferência da subida. Comparação com um texto fixo, mesmo guardado numa constante do dono, é
+ *     liga(texto): a conferência acusa grafia errada; as condições extras (outra variável, ambiente) ficam no dono.
  *   `vazio: "outro"` = o dono trata "" como valor (inválido), não como ausente; o padrão é tratar "" como ausente.
  * Convenção sem "(com trim)" ou "(trim, minúsculas)" = comparação exata, sem trim, diferenciando maiúsculas.
  *
@@ -193,14 +194,14 @@ export const FLAGS = [
   { nome: "CONVITE_LOGO_AUTO", tipo: "liberacao-gradual", dono: "convites", convencao: '"1" liga; ausente desliga', leitura: UM, revisarEm: GRADUAL },
 
   // ---- Identidade, acessos, autenticação e borda ----
-  { nome: "IDENTIDADE_OTP_PROVIDER", tipo: "permanente", dono: "identidade", convencao: "modo: provedor do OTP (console, whatsapp_cloud, gupshup ou disabled; trim, minúsculas); console recusado em produção; ausente ou outro valor é erro fora do local", leitura: modoOuErro(["console", "whatsapp_cloud", "gupshup", "disabled"], null, { trim: true, caixa: "minusculas" }), revisarEm: LONGA, nota: RENDER },
+  { nome: "IDENTIDADE_OTP_PROVIDER", tipo: "permanente", dono: "identidade", convencao: "modo: provedor do OTP (console, whatsapp_cloud, gupshup ou disabled; trim, minúsculas); console recusado em produção; ausente, vazio ou outro valor: modoOtpAmbiente lança erro em qualquer ambiente, inclusive o local", leitura: modoOuErro(["console", "whatsapp_cloud", "gupshup", "disabled"], null, { trim: true, caixa: "minusculas", vazio: "outro" }), revisarEm: LONGA, nota: RENDER },
   { nome: "GUPSHUP_OTP_ENABLED", tipo: "trava-de-seguranca", dono: "identidade", convencao: '"true" ou "false"; outro valor é erro; em production com provedor gupshup exige "true"', leitura: ligaOuErro("true", { vazio: "outro" }), revisarEm: LONGA },
-  { nome: "KIDMAIS_STAGING_OTP_DISABLED", tipo: "trava-de-seguranca", dono: "identidade", convencao: '"SIM" confirma OTP desligado em staging; ausente recusa o provedor disabled', leitura: propria("só o texto exato da constante FLAG_OTP_DESABILITADO_STAGING confirma, junto com o provedor disabled e o staging"), revisarEm: LONGA },
+  { nome: "KIDMAIS_STAGING_OTP_DISABLED", tipo: "trava-de-seguranca", dono: "identidade", convencao: '"SIM" (exato, sem trim) confirma OTP desligado em staging, junto com o provedor disabled e o staging; ausente ou outro valor não confirma (recusa o provedor disabled)', leitura: liga("SIM"), revisarEm: LONGA },
   { nome: "IDENTIDADE_OTP_EMAIL_RESERVA", tipo: "liberacao-gradual", dono: "identidade", convencao: '"ligado" (trim, minúsculas) liga; ausente, vazio ou "desligado" desliga; outro valor é erro', leitura: ligaOuErro("ligado", { trim: true, caixa: "minusculas" }), revisarEm: GRADUAL },
-  { nome: "EMAIL_PROVIDER", tipo: "permanente", dono: "acessos", convencao: 'modo: "arquivo" (só local) ou "resend" (trim, minúsculas); ausente = desativado; outro valor = e-mail não configurado', leitura: modoOuErro(["arquivo", "resend"], "desativado", { trim: true, caixa: "minusculas", vazio: "outro" }), revisarEm: LONGA, nota: RENDER },
+  { nome: "EMAIL_PROVIDER", tipo: "permanente", dono: "acessos", convencao: 'modo: "arquivo" (só local) ou "resend" (trim, minúsculas); ausente ou vazio = desativado; outro valor = e-mail não configurado', leitura: modoOuErro(["arquivo", "resend"], "desativado", { trim: true, caixa: "minusculas" }), revisarEm: LONGA, nota: RENDER },
   { nome: "RECUPERACAO_SENHA_ATIVA", tipo: "permanente", dono: "acessos", convencao: '"true" liga (com e-mail configurado); ausente desliga', leitura: TRUE, revisarEm: LONGA },
   { nome: "USUARIOS_CRIACAO_DIRETA", tipo: "permanente", dono: "autenticacao", convencao: 'ligada por padrão; "desativada" (trim, minúsculas) desliga', leitura: invertida("desativada", { trim: true, caixa: "minusculas" }), revisarEm: LONGA },
-  { nome: "ORIGEM_CLIENTE_BORDA", tipo: "trava-de-seguranca", dono: "http", convencao: 'só "render-cloudflare-sobrescreve" com RENDER=true confia no IP da borda; ausente não confia', leitura: propria("comparada com a constante da borda confirmada, junto com RENDER=true"), revisarEm: LONGA, nota: RENDER },
+  { nome: "ORIGEM_CLIENTE_BORDA", tipo: "trava-de-seguranca", dono: "http", convencao: 'só "render-cloudflare-sobrescreve" (exato, sem trim, constante BORDA_CONFIRMADA) com RENDER=true confia no IP da borda; ausente ou outro valor não confia', leitura: liga("render-cloudflare-sobrescreve"), revisarEm: LONGA, nota: RENDER },
 
   // ---- Banco ----
   { nome: "DATABASE_SSL", tipo: "permanente", dono: "db", convencao: '"true" liga SSL; ausente desliga', leitura: TRUE, revisarEm: LONGA, nota: RENDER },
@@ -238,7 +239,7 @@ export const FLAGS = [
   { nome: "KIDMAIS_DIAGNOSTICO_PG", tipo: "desenvolvimento", dono: "comercial", convencao: '"1" liga o diagnóstico do 57014 nos testes; ausente desliga', leitura: UM, revisarEm: LONGA },
   { nome: "KIDMAIS_PREVIEW_UX", tipo: "desenvolvimento", dono: "site", convencao: '"1" mostra as vitrines /preview-ux; ausente = 404', leitura: UM, revisarEm: LONGA, nota: "lida só em app/preview-ux; ligada por scripts locais de navegador (scripts/*.navegador.cjs, ux-contratos-perfil.test.cjs); dono provisório" },
   { nome: "KIDMAIS_FESTA_ISOLADO", tipo: "desenvolvimento", dono: "festas", convencao: '"true" troca o distDir do Next para .next-festa*; ausente = padrão', leitura: TRUE, revisarEm: LONGA, nota: "lida só em next.config.ts; ligada pelos scripts locais festa-016-*, festa-navegacao-ui e assinatura-*; dono provisório" },
-  { nome: "KIDMAIS_FESTA_AMBIENTE", tipo: "desenvolvimento", dono: "festas", convencao: 'modo: "manual" ou "automated" escolhe o distDir junto com KIDMAIS_FESTA_ISOLADO; ausente = .next-festa', leitura: modo(["manual", "automated"], null), revisarEm: LONGA, nota: "acompanha KIDMAIS_FESTA_ISOLADO; lida só em next.config.ts" },
+  { nome: "KIDMAIS_FESTA_AMBIENTE", tipo: "desenvolvimento", dono: "festas", convencao: 'modo, só com KIDMAIS_FESTA_ISOLADO="true" (sem ela, o distDir padrão): com NODE_ENV="production" é sempre .next-festa, qualquer que seja o modo; fora de production, "manual" = .next-festa-manual, "automated" = .next-festa-auto, ausente ou outro valor = .next-festa-dev', leitura: modo(["manual", "automated"], null), revisarEm: LONGA, nota: "acompanha KIDMAIS_FESTA_ISOLADO; lida só em next.config.ts" },
 ] as const satisfies readonly Flag[];
 
 /** Ficha de uma flag do registro, com nome e leitura literais. */
