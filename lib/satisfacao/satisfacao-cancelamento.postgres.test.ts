@@ -83,8 +83,6 @@ function vigiar(obs: Client, alvo: number, bloqueador: number, aoVer: () => void
 
 test("110: resposta × cancelamento pelas entradas reais (Festa e operarContrato), nas duas ordens", { timeout: 300_000 }, async (t) => {
   if (process.env.KIDMAIS_POSTGRES_DESCARTAVEL !== "kidmais_pacotes_v1_descartavel") { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
-  const festaAntes = process.env.FESTA_ENABLED;
-  process.env.FESTA_ENABLED = "true";
   const c1 = await conectarDescartavel();
   const c2 = await conectarDescartavel({ travar: false });
   const c3 = await conectarDescartavel({ travar: false });
@@ -252,7 +250,6 @@ test("110: resposta × cancelamento pelas entradas reais (Festa e operarContrato
     });
   } finally {
     delete global.__kidmaisPgPool;
-    if (festaAntes === undefined) delete process.env.FESTA_ENABLED; else process.env.FESTA_ENABLED = festaAntes;
     await encerrarDescartavel(c3, false);
     await encerrarDescartavel(c2, false);
     await encerrarDescartavel(c1);

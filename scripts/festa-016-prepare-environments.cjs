@@ -24,7 +24,7 @@ async function main(){
  for(const t of (await db.query("select tablename from pg_tables where schemaname='public' and (tablename='festas' or tablename like 'festa_%')")).rows)assert.equal((await db.query('select count(*) n from "'+t.tablename+'"')).rows[0].n,'0');
  const users=(await db.query('select id,nome,papel from usuarios_administrativos order by nome')).rows;
  reports.push({name,kind,users,hashes:before,precheck:true,postcheck:true,semFixtures:true});
- fs.writeFileSync('.local-festa/'+(kind==='manual'?'manual.env':'clone.env'),'DATABASE_URL='+url+'\nFESTA_ENABLED=true\nKIDMAIS_FESTA_ISOLADO=true\nKIDMAIS_FESTA_AMBIENTE='+kind+'\n');
+ fs.writeFileSync('.local-festa/'+(kind==='manual'?'manual.env':'clone.env'),'DATABASE_URL='+url+'\nKIDMAIS_FESTA_ISOLADO=true\nKIDMAIS_FESTA_AMBIENTE='+kind+'\n');
  await db.end();
  }
  await c.end();fs.writeFileSync('.local-festa/environments.json',JSON.stringify({manual,automated:[automated],checkpoint:state.backup,dumpSha256:digest(fs.readFileSync(dump)),realUsersBefore:realBefore},null,2));fs.writeFileSync('.local-festa/results/environments.json',JSON.stringify(reports,null,2));console.log(JSON.stringify(reports.map(({name,kind,users})=>({name,kind,users})),null,2));

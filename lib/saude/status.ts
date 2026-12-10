@@ -7,7 +7,6 @@ type DiagnosticoComponente = {
   codigo?:
     | "DATABASE_CONNECTION_FAILED"
     | "FESTA_DATABASE_UNAVAILABLE"
-    | "FESTA_DISABLED"
     | "FESTA_INSTALLATION_NOT_VALIDATED"
     | "OTP_STAGING_DISABLED_EXPECTED"
     | "OTP_CONFIG_INVALID";
@@ -27,14 +26,12 @@ type DependenciasProntidao = {
   verificarDatabase: () => Promise<boolean>;
   validarFesta: () => Promise<void>;
   validarOtp: () => StatusOtpAmbiente;
-  festaHabilitada: boolean;
 };
 
 export async function avaliarProntidao({
   verificarDatabase,
   validarFesta,
   validarOtp,
-  festaHabilitada,
 }: DependenciasProntidao): Promise<ResultadoProntidao> {
   let database: DiagnosticoComponente = {
     status: "failed",
@@ -70,8 +67,6 @@ export async function avaliarProntidao({
       status: "failed",
       codigo: "FESTA_DATABASE_UNAVAILABLE",
     };
-  } else if (!festaHabilitada) {
-    festa = { status: "failed", codigo: "FESTA_DISABLED" };
   } else {
     try {
       await validarFesta();

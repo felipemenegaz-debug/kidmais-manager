@@ -109,7 +109,6 @@ async function main() {
   delete process.env.KIDMAIS_DEPLOY_ENV;
   delete process.env.KIDMAIS_STAGING_OTP_DISABLED;
   process.env.CONTRATO_ACEITE_DEV_ENABLED = 'true';
-  process.env.FESTA_ENABLED = 'true';
   global.fetch = async () => { throw Error('Transporte externo proibido nesta regressão'); };
   temp = fs.mkdtempSync(path.join(os.tmpdir(), 'kidmais-catalogo-regressao-')); process.chdir(temp);
   await client.query('BEGIN READ WRITE'); transaction = true;

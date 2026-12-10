@@ -320,7 +320,6 @@ async function chamar(resposta: Promise<unknown>) {
 const RECUSA_HTTP = /^HTTP [45]\d\d /;
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });

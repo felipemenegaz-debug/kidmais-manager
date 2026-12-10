@@ -204,7 +204,6 @@ async function inserirDireto(x: Aguardando, extra: Record<string, unknown> = {})
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   com124 = (await a.query("SELECT to_regclass('public.contrato_assinaturas_papel') IS NOT NULL AS ok")).rows[0].ok;
 });

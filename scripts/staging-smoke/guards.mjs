@@ -74,7 +74,7 @@ export function validate(env, args, git, target) {
   demand(!Object.entries(env).some(([k, v]) => v && /(?:^|_)PRODUCTION(?:_|$)|(?:^|_)PRODUCAO(?:_|$)/i.test(k)), 'PRODUCTION_INDICATOR');
   demand(env.IDENTIDADE_OTP_PROVIDER === 'gupshup' && env.GUPSHUP_OTP_ENABLED === 'false'
     && env.KIDMAIS_STAGING_OTP_DISABLED === 'SIM', 'EXTERNAL_OTP_MUST_STAY_DISABLED');
-  demand(env.FESTA_ENABLED === 'true' && env.NODE_ENV === 'production', 'RUNTIME_MISMATCH');
+  demand(env.NODE_ENV === 'production', 'RUNTIME_MISMATCH');
   demand(/^[a-f0-9]{40}$/.test(args.commit) && args.commit === env.RENDER_GIT_COMMIT, 'REVISION_MISMATCH');
   if (git?.unavailable === true) {
     demand(Object.keys(git).length === 1, 'REVISION_MISMATCH');

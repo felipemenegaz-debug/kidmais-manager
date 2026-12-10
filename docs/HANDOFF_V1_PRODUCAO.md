@@ -20,7 +20,7 @@ O `render.yaml` define o serviço `kidmais-manager-staging`, branch `staging`, r
 - Inicialização: `node scripts/init-staging-data.cjs && npm start`.
 - Health check: `/api/health`.
 - Disco: 1 GB em `/opt/render/project/src/data`.
-- `NODE_ENV=production`, `KIDMAIS_DEPLOY_ENV=staging`, `FESTA_ENABLED=true`.
+- `NODE_ENV=production`, `KIDMAIS_DEPLOY_ENV=staging`. O módulo Festa não depende mais de flag (removida em 10/12/2026).
 - OTP desabilitado explicitamente: `IDENTIDADE_OTP_PROVIDER=disabled` e `KIDMAIS_STAGING_OTP_DISABLED=SIM`.
 - Aceite de desenvolvimento desativado: `CONTRATO_ACEITE_DEV_ENABLED=false`.
 
@@ -39,7 +39,7 @@ Os scripts de reversão estão em `database/rollback/`. A reversão da 018 recus
 
 ## Saúde e limites da verificação
 
-A rota `app/api/health/route.ts` usa Node.js, execução dinâmica e `Cache-Control: no-store`. A implementação em `lib/saude/status.ts` verifica conexão PostgreSQL, habilitação e validação do ambiente Festa e configuração de OTP.
+A rota `app/api/health/route.ts` usa Node.js, execução dinâmica e `Cache-Control: no-store`. A implementação em `lib/saude/status.ts` verifica conexão PostgreSQL, validação do ambiente Festa e configuração de OTP.
 
 - HTTP 200 com `status: ready`: componentes database, festa e otp prontos na avaliação implementada.
 - HTTP 200 com `status: degraded`: staging com OTP explicitamente desabilitado, database e festa prontos.
@@ -52,7 +52,7 @@ O health check valida a configuração do OTP, mas não comprova entrega real de
 1. Concluir a configuração do serviço production já criado, do domínio HTTPS e da origem administrativa. Production usa `npm start`, sem o inicializador exclusivo de staging.
 2. Configurar PostgreSQL, permissões de runtime, TLS e persistência. O YAML atual usa `DATABASE_SSL=false` e `DATABASE_SSL_REJECT_UNAUTHORIZED=false`; revisar esses valores conforme a conexão de produção e o roteiro operacional.
 3. Configurar `DATABASE_URL`, `ADMIN_AUTH_ORIGIN`, `ADMIN_AUTH_SECRET` e `IDENTIDADE_OTP_PEPPER` como variáveis de ambiente do serviço, com proteção adequada aos segredos e sem registrar seus valores no repositório. Seguir as regras de rotação e Environment Variables abaixo.
-4. Usar `KIDMAIS_DEPLOY_ENV=production`, `IDENTIDADE_OTP_PROVIDER=whatsapp_cloud` e remover a exceção `KIDMAIS_STAGING_OTP_DISABLED`. Manter Festa habilitada e aceite de desenvolvimento desabilitado.
+4. Usar `KIDMAIS_DEPLOY_ENV=production`, `IDENTIDADE_OTP_PROVIDER=whatsapp_cloud` e remover a exceção `KIDMAIS_STAGING_OTP_DISABLED`. Manter aceite de desenvolvimento desabilitado.
 5. Configurar `WHATSAPP_CLOUD_API_VERSION`, `WHATSAPP_CLOUD_PHONE_NUMBER_ID`, `WHATSAPP_CLOUD_ACCESS_TOKEN` e `WHATSAPP_OTP_TEMPLATE_NAME`; revisar idioma, país e timeout. Homologar recebimento, expiração, tentativas e uso único no fechamento e aceite de contrato.
 6. Validar separadamente o onboarding Meta e suas variáveis `META_*`, `WHATSAPP_CREDENTIAL_ENCRYPTION_KEY` e `WHATSAPP_CREDENTIAL_KEY_VERSION`, já listadas no YAML. Configurar onboarding não substitui a configuração do emissor de OTP.
 7. Confirmar migrations e executar regressão estática, integrada em clone isolado e navegação desktop/mobile. Registrar resultados com commit e ambiente utilizados.

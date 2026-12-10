@@ -128,7 +128,6 @@ function construirAmbienteFilho(env, configuracao) {
     KIDMAIS_STAGING_DATABASE_NAME: configuracao.databaseName,
     KIDMAIS_STAGING_DATABASE_HOST: configuracao.databaseHost,
     IDENTIDADE_OTP_PEPPER: PEPPER_OTP_STAGING,
-    FESTA_ENABLED: 'true',
   };
   delete filho.KIDMAIS_REGRESSAO_HOMOLOGACAO;
   delete filho.KIDMAIS_HOMOLOGACAO_DATABASE_URL;

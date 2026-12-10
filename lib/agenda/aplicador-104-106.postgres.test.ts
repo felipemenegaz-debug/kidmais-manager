@@ -154,7 +154,6 @@ const hashes = async () => new Map((await a.query<{ id: string; h: string; c: st
   `SELECT id::text, kidmais_hash_revisao_operacional(id) h, conteudo_hash c FROM fechamento_revisoes ORDER BY id`)).rows.map((r) => [r.id, `${r.h}|${r.c}`]));
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });

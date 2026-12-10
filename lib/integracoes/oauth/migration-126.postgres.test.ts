@@ -36,7 +36,6 @@ const semTransacao = (sql: string) => sql.replace(/^BEGIN;\s*$/m, "").replace(/^
 let a: Client;
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   // r3 (P2 #9): o próprio postcheck da 126 (definição EXATA nas 3 tabelas), não um fragmento da definição.
   try {

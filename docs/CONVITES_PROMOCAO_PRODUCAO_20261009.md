@@ -30,7 +30,7 @@ Alvo: exclusivamente o serviço de produção acima e seu banco remoto esperado 
 3. Criar backup custom completo recente no disco persistente, com permissões restritas, SHA-256 e inventário legível. Registrar que conferir inventário não equivale a restaurar o backup. Não copiar dados de clientes para logs ou conversa.
 4. Se ausentes e com prechecks aprovados, aplicar 073 e depois 074 nas respectivas transações; respeitar timeouts de lock, executar postchecks e conferir resultado após COMMIT. A 073 cria nove tabelas; a 074 cria uma tabela e coluna/constraints/índice de famílias. Sem backfill de contratos, sem créditos automáticos, sem apagar registros existentes.
 5. Integrar o PR revisado em `production`, mantendo convites desativados até schema e código compatíveis. Disparar deploy manual e acompanhar build/live/SHA e health.
-6. Habilitar `CONVITES_ENABLED=true`, definir `CONVITES_PUBLIC_ORIGIN` com a origem confirmada e manter `CONVITES_IA_ENABLED=false`. Conferir `FESTA_ENABLED=true`. Alteração de env pode iniciar novo deploy; acompanhar a versão efetivamente live e evitar deploy duplicado.
+6. Habilitar `CONVITES_ENABLED=true`, definir `CONVITES_PUBLIC_ORIGIN` com a origem confirmada e manter `CONVITES_IA_ENABLED=false`. O módulo Festa não depende mais de flag (removida em 10/12/2026). Alteração de env pode iniciar novo deploy; acompanhar a versão efetivamente live e evitar deploy duplicado.
 7. Conferir health, acesso administrativo e controles públicos por leitura. Nenhuma geração paga, mensagem real ou dados de teste no banco de produção fazem parte da operação proposta. Registrar evidências de aplicação, flags e versão.
 
 ## Recuperação

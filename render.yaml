@@ -28,8 +28,6 @@ services:
         value: "1"
       - key: NEXT_MANUAL_SIG_HANDLE
         value: "true"
-      - key: FESTA_ENABLED
-        value: "true"
       - key: DATABASE_SSL
         value: "false"
       - key: DATABASE_SSL_REJECT_UNAUTHORIZED
