@@ -50,6 +50,7 @@ export function buscarNaCentral(corpus: Corpus | null, hoje: string, consulta: s
 export const CONSULTA_COPILOTO_MAX = 300;
 const TRECHOS_COPILOTO = 3;
 const TEXTO_COPILOTO = 1400;
+const LINHA_DE_MIDIA = /^[ \t]*!(?:video)?\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm;
 
 export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string) {
     const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
@@ -60,7 +61,8 @@ export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consult
         secao: r.secao.indice,
         titulo: r.doc.titulo,
         tituloSecao: r.secao.titulo,
-        texto: textoSemMarcacao(r.secao.texto).replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXTO_COPILOTO),
+        // Linha de mídia (imagem ou vídeo) sai inteira: a descrição dela não é instrução e viraria frase solta na resposta.
+        texto: textoSemMarcacao(r.secao.texto.replace(LINHA_DE_MIDIA, '')).replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXTO_COPILOTO),
         destino: rotaDoArtigo(r.doc.id, r.secao.indice),
     }));
 }

@@ -26,23 +26,47 @@ test("ajuda extrativa: trechos viram unidades (passo e item inteiros, parágrafo
   assert.deepEqual(u.map((x) => x.passo), [true, true, true, false, false, false, false, false]);
 });
 
-test("ajuda extrativa: a resposta é só texto do artigo, na ordem do artigo, com os passos renumerados", () => {
-  assert.equal(montarRespostaAjuda([3, 1, 2], TRECHOS), "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Clique em Continuar na Meta.");
-  // Passos 2 e 3 escolhidos sem o 1: renumerados a partir de 1 (não sobra "2." solto).
-  assert.equal(montarRespostaAjuda([2, 3, 4], TRECHOS), "1. Clique em Preparar conexão.\n2. Clique em Continuar na Meta.\nDepois de conectar, a tela avisa que a conta foi conferida.");
+test("ajuda extrativa: a resposta é só texto do artigo, na ordem e com a numeração do artigo", () => {
+  const passos = "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Clique em Continuar na Meta.";
+  assert.equal(montarRespostaAjuda([3, 1, 2], TRECHOS), passos);
   assert.equal(montarRespostaAjuda([6, 7], TRECHOS), "Abra Configurações › Pacotes para criar um pacote.\nCada pacote aceita de 10 a 80 convidados.");
-  // Toda linha da resposta existe, palavra por palavra, em algum trecho (fora a numeração).
+  // Toda linha da resposta existe, palavra por palavra, em algum trecho.
   const fonte = TRECHOS.join("\n");
-  for (const linha of montarRespostaAjuda([1, 2, 3, 4, 5, 6, 7, 8], TRECHOS)!.split("\n")) assert.ok(fonte.includes(linha.replace(/^\d+\. /, "")), linha);
+  for (const linha of montarRespostaAjuda([1, 2, 3, 4, 5, 6, 7, 8], TRECHOS)!.split("\n")) assert.ok(fonte.includes(linha), linha);
 });
 
-test("ajuda extrativa: id inexistente, repetido ou seleção vazia não produzem texto; excesso é cortado no limite", () => {
+test("ajuda extrativa: o servidor completa a lista — nenhum passo do começo ou do meio some, qualquer que seja a seleção", () => {
+  const passos = "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Clique em Continuar na Meta.";
+  // Modelo pulou o passo 2 (1 e 3), ou começou do 2, ou escolheu só o último: saem do 1 até o último escolhido.
+  assert.equal(montarRespostaAjuda([1, 3], TRECHOS), passos);
+  assert.equal(montarRespostaAjuda([3], TRECHOS), passos);
+  assert.equal(montarRespostaAjuda([2, 4], TRECHOS), "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\nDepois de conectar, a tela avisa que a conta foi conferida.");
+  // Passos depois do último escolhido não entram (o modelo decide até onde a resposta vai).
+  assert.equal(montarRespostaAjuda([1], TRECHOS), "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.");
+  // Duas listas na mesma seção (a numeração recomeça em 1): cada uma é completada sozinha, sem fundir.
+  const duas = ["Artigo › Seção:\nPara criar:\n1. Abra a tela.\n2. Clique em Novo.\nPara editar:\n1. Abra o registro.\n2. Clique em Editar.\n3. Salve."];
+  assert.equal(montarRespostaAjuda([7], duas), "Para editar:\n1. Abra o registro.\n2. Clique em Editar.\n3. Salve.");
+  assert.equal(montarRespostaAjuda([3], duas), "Para criar:\n1. Abra a tela.\n2. Clique em Novo.");
+});
+
+test("ajuda extrativa: frase de abertura e itens andam juntos; seções diferentes saem separadas; texto longo aponta o artigo", () => {
+  const lista = ["Pacotes › O que dá para fazer:\nNa lista de pacotes você pode:\n- Criar um pacote.\n- Arquivar um pacote.\nO preço fica na tabela vigente."];
+  // Só a abertura ⇒ a lista inteira; só um item ⇒ a abertura e o item.
+  assert.equal(montarRespostaAjuda([1], lista), "Na lista de pacotes você pode:\n- Criar um pacote.\n- Arquivar um pacote.");
+  assert.equal(montarRespostaAjuda([3], lista), "Na lista de pacotes você pode:\n- Arquivar um pacote.");
+  assert.equal(montarRespostaAjuda([4], lista), "O preço fica na tabela vigente.");
+  // Seções diferentes: linha em branco entre elas.
+  assert.equal(montarRespostaAjuda([2, 6], TRECHOS), "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n\nAbra Configurações › Pacotes para criar um pacote.");
+  // Procedimento que não cabe no limite nunca sai pela metade: a resposta aponta o artigo.
+  const longo = [`Agenda › Como configurar:\n${Array.from({ length: 20 }, (_, i) => `${i + 1}. Passo ${i + 1} com um texto razoavelmente comprido para ocupar bastante espaço na resposta final do Copiloto.`).join("\n")}`];
+  assert.equal(montarRespostaAjuda([20], longo), "O passo a passo é longo e está completo na ajuda, em Agenda › Como configurar. Abra o artigo abaixo.");
+  assert.ok(montarRespostaAjuda([5], longo)!.split("\n").length === 5 && montarRespostaAjuda([5], longo)!.length <= LIMITE_RESPOSTA_AJUDA);
+});
+
+test("ajuda extrativa: id inexistente ou repetido é descartado; sem unidade válida não há texto", () => {
   assert.equal(montarRespostaAjuda([], TRECHOS), null);
   assert.equal(montarRespostaAjuda([0, 99, -3], TRECHOS), null);
-  assert.equal(montarRespostaAjuda([2, 2, 2, 99], TRECHOS), "1. Clique em Preparar conexão.");
-  const longo = [`Artigo › Seção:\n${Array.from({ length: 30 }, (_, i) => `- Item ${i + 1} com um texto razoavelmente comprido para ocupar espaço na resposta final.`).join("\n")}`];
-  const texto = montarRespostaAjuda(Array.from({ length: 30 }, (_, i) => i + 1), longo)!;
-  assert.ok(texto.length <= LIMITE_RESPOSTA_AJUDA && texto.split("\n").length <= 12);
+  assert.equal(montarRespostaAjuda([4, 4, 4, 99], TRECHOS), "Depois de conectar, a tela avisa que a conta foi conferida.");
 });
 
 test("ajuda extrativa: o modelo recebe a pergunta minimizada e no máximo 3 trechos, como unidades numeradas", () => {

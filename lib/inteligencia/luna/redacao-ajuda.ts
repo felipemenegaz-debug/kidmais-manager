@@ -15,6 +15,7 @@ import { prepararTextoParaModelo } from "../texto-modelo.ts";
  *
  * - Se nenhuma unidade responde, o modelo devolve respondeu=false e o Copiloto encaminha ao suporte.
  * - Id fora da lista, repetido ou em excesso é descartado; sem unidade válida ⇒ REPROVADA (fica a sugestão incerta).
+ * - O servidor completa a seleção para que ela nunca engane (passos de uma lista, frase de abertura): ver montarRespostaAjuda.
  */
 export const LIMITE_RESPOSTA_AJUDA = 1200;
 const LIMITE_TRECHOS = 3;
@@ -80,27 +81,60 @@ export function mensagensRedacaoAjuda(e: EntradaRedacaoAjuda) {
   ];
 }
 
+/** Unidade de lista (passo numerado ou item com marcador). */
+const deLista = (u: UnidadeAjuda) => u.passo || ITEM.test(u.texto);
+const numeroDoPasso = (u: UnidadeAjuda) => (u.passo ? Number(/^\d{1,2}/.exec(u.texto)![0]) : null);
+
 /**
- * Monta a resposta SÓ com unidades do artigo, na ordem do artigo. Passos escolhidos são renumerados em sequência
- * (1, 2, 3…) a cada bloco contínuo; o restante do texto é o do artigo, sem alteração. Null ⇒ nada aproveitável.
+ * Listas do artigo: sequências contínuas de passos (uma lista nova começa quando a numeração volta a 1) ou de itens,
+ * na mesma seção. `abertura` é a frase terminada em ":" logo antes da lista ("Na lista de pacotes você pode:").
+ */
+function listasDaAjuda(unidades: readonly UnidadeAjuda[]) {
+  const listas: Array<{ abertura: UnidadeAjuda | null; unidades: UnidadeAjuda[] }> = [];
+  for (let i = 0; i < unidades.length;) {
+    if (!deLista(unidades[i])) { i += 1; continue; }
+    let j = i + 1;
+    while (j < unidades.length && deLista(unidades[j]) && unidades[j].origem === unidades[i].origem && unidades[j].passo === unidades[i].passo && numeroDoPasso(unidades[j]) !== 1) j += 1;
+    const antes = i > 0 ? unidades[i - 1] : null;
+    listas.push({ abertura: antes && antes.origem === unidades[i].origem && !deLista(antes) && /:$/.test(antes.texto) ? antes : null, unidades: unidades.slice(i, j) });
+    i = j;
+  }
+  return listas;
+}
+
+/**
+ * Monta a resposta SÓ com unidades do artigo, na ordem do artigo e com o texto do artigo (inclusive a numeração).
+ *
+ * O servidor completa o que a seleção do modelo deixaria enganoso (nada disso depende de o modelo obedecer):
+ * - passo escolhido ⇒ entram todos os passos da MESMA lista, do primeiro até o último escolhido (nenhum passo do meio
+ *   ou do começo some, e a numeração é a do artigo);
+ * - item ou passo escolhido ⇒ entra a frase de abertura da lista; abertura escolhida sem itens ⇒ entra a lista inteira;
+ * - seções diferentes saem separadas por uma linha em branco.
+ * Se o resultado não cabe no limite, não se entrega procedimento pela metade: a resposta aponta o artigo.
+ * Null ⇒ nenhuma unidade válida.
  */
 export function montarRespostaAjuda(ids: readonly number[], trechos: readonly string[]): string | null {
   const unidades = unidadesDaAjuda(trechos);
-  const escolhidas = unidades.filter((u) => ids.includes(u.id)).slice(0, LIMITE_ESCOLHIDAS);
-  if (!escolhidas.length) return null;
-  const linhas: string[] = [];
-  let passo = 0;
-  let origemAnterior: string | null = null;
-  for (const u of escolhidas) {
-    if (u.origem !== origemAnterior) passo = 0;
-    origemAnterior = u.origem;
-    let linha = u.texto;
-    if (u.passo) linha = `${passo += 1}. ${u.texto.replace(PASSO, "")}`;
-    else passo = 0;
-    if ([...linhas, linha].join("\n").length > LIMITE_RESPOSTA_AJUDA) break;
-    linhas.push(linha);
+  const escolhidas = new Set(unidades.filter((u) => ids.includes(u.id)).slice(0, LIMITE_ESCOLHIDAS).map((u) => u.id));
+  if (!escolhidas.size) return null;
+  for (const lista of listasDaAjuda(unidades)) {
+    const ultimo = lista.unidades.findLastIndex((u) => escolhidas.has(u.id));
+    if (ultimo < 0) {
+      if (lista.abertura && escolhidas.has(lista.abertura.id)) for (const u of lista.unidades) escolhidas.add(u.id);
+      continue;
+    }
+    if (lista.abertura) escolhidas.add(lista.abertura.id);
+    if (lista.unidades[0].passo) for (const u of lista.unidades.slice(0, ultimo + 1)) escolhidas.add(u.id);
   }
-  return linhas.length ? linhas.join("\n") : null;
+  const finais = unidades.filter((u) => escolhidas.has(u.id));
+  const linhas: string[] = [];
+  for (const [n, u] of finais.entries()) {
+    if (n > 0 && u.origem !== finais[n - 1].origem) linhas.push("");
+    linhas.push(u.texto);
+  }
+  const texto = linhas.join("\n");
+  if (texto.length > LIMITE_RESPOSTA_AJUDA) return `O passo a passo é longo e está completo na ajuda, em ${finais[0].origem}. Abra o artigo abaixo.`;
+  return texto;
 }
 
 /** Chamada pelo Model Router (workload REDIGIR_AJUDA). Falha ou seleção inválida ⇒ REPROVADA (fica a sugestão incerta). */

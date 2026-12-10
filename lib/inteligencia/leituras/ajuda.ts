@@ -56,7 +56,7 @@ export const consultarAjuda: Ferramenta<RespostaLeitura> = {
       const suporte = porta?.rotaSuporte ? [{ id: "ajuda:suporte", prioridade: "baixa" as const, titulo: "Falar com o suporte", detalhe: "Canais de atendimento e código de suporte", destino: porta.rotaSuporte }] : [];
       return montarResposta("consultar_ajuda", contexto, {
         estado: "informativo",
-        // Sem a redação conferida (sem modelo, sem orçamento, reprovada), a busca textual NÃO confirma que o trecho
+        // Sem a seleção extrativa (sem modelo, sem orçamento, seleção inválida), a busca textual NÃO confirma que o trecho
         // responde à pergunta: ele sai como sugestão, com a incerteza dita antes e o suporte sempre à mão.
         resumo: cortar(`Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda está em ${nomeDoTrecho(trechos[0])}:\n${trechos[0].texto}`, LIMITE_RESUMO),
         // "Artigo › Seção:" na primeira linha e o texto nas seguintes: a seleção extrativa divide o texto em unidades.

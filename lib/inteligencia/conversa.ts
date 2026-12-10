@@ -1103,7 +1103,7 @@ function portasOrquestracao(e: Execucao, usos: ModelUsage[]): PortasOrquestracao
       if (!copiloto || resposta.tipo !== "resposta") return resposta;
       const dados = resposta.dados;
       const capacidade = "capacidade" in dados ? dados.capacidade : "atencao_hoje";
-      // Ajuda: o único texto de modelo é o da redação conferida (REDIGIR_AJUDA). Sem explicação nem próxima ação genéricas.
+      // Ajuda: nenhum texto de modelo chega à tela (a seleção extrativa só escolhe trechos). Sem explicação nem próxima ação genéricas.
       if (capacidade === CAPACIDADE_AJUDA) return resposta;
       const comprovado = await tenant();
       // Explicação por modelo: só sobre o contexto do Context Builder, montado com o tenant comprovado e com o
@@ -1473,8 +1473,11 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
     // é resposta à pergunta do cálculo. Refaz o MESMO cálculo (mesma festa, só o que foi escrito ou delegado), mantendo a
     // continuação — nunca "não entendi", nunca estimativa sem pedido. A resposta sem dado reconhecida por regra vale qualquer
     // que seja o rótulo da Luna (em staging ela chamou "não estime; só a regra cadastrada" de CONSULTA sem consultas).
-    const semObjetivoNovo = ent.objetivo === "ESCLARECER" || ent.objetivo === "CONVERSA" || ent.objetivo === "FORA_DO_ESCOPO"
-      || (respondeSemDado(e.texto) && !detectarConsumo(e.texto) && !ent.consultas.length);
+    // Copiloto como suporte: "fora do escopo" que é uma DÚVIDA DE USO nova ("Como conecto o WhatsApp?") não é resposta
+    // ao parâmetro do cálculo pendente: segue para a ajuda. Resposta sem dado ("não sei") continua sendo do cálculo.
+    const duvidaDeUsoNova = ent.objetivo === "FORA_DO_ESCOPO" && ajudaCopilotoAtiva(deps.env) && pareceDuvidaDeUso(e.texto) && !respondeSemDado(e.texto);
+    const semObjetivoNovo = !duvidaDeUsoNova && (ent.objetivo === "ESCLARECER" || ent.objetivo === "CONVERSA" || ent.objetivo === "FORA_DO_ESCOPO"
+      || (respondeSemDado(e.texto) && !detectarConsumo(e.texto) && !ent.consultas.length));
     // Com rascunho PAUSADO por esta consulta, a última pergunta feita foi a do cálculo (a UI só manda a continuação logo
     // depois dela): a resposta sem dado vai ao cálculo, não ao rascunho (homologação de c84b597: "não sei" caía no rascunho).
     // Para não desviar uma resposta legítima ao rascunho, com rascunho aberto só vale a resposta sem dado reconhecida por
@@ -1585,6 +1588,13 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
           ent = { ...ent, consultas: efetivas };
           e.luna = ent;
         }
+        // Só a ajuda: vai direto à porta guardada de leitura (flag, Policy, tenant), ANTES de regras, referências e
+        // Planner. "Como consulto os detalhes da próxima festa?" é dúvida de uso: a referência a um registro no texto
+        // não transforma a pergunta numa leitura de dados da empresa.
+        if (efetivas.length === 1 && efetivas[0] === CAPACIDADE_AJUDA) {
+          finalizada = false;
+          return pausa(await responderLeitura(CAPACIDADE_AJUDA, {}, "INTENCAO_MODELO", e));
+        }
         // Duas ou mais consultas INDEPENDENTES (nenhuma precisa de entidade de entrada: "contratos pendentes e quanto
         // recebemos"): cada uma pela mesma porta guardada e a composição determinística junta os fatos. O Planner é para
         // cadeias (âncora → relação) e descarta listagens da resposta. Qualquer leitura que não volte ⇒ caminho anterior.
@@ -1643,7 +1653,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
     async redigir(resposta, ent, possiveis) {
       if (resposta.tipo !== "resposta" || !("fatos" in resposta.dados)) return { resposta, complementos: [] };
       baseDeterministica ??= resposta;
-      // Ajuda: redação própria (passo a passo só com os trechos aprovados). Sem resposta nos trechos ⇒ suporte.
+      // Ajuda: seleção extrativa (o modelo escolhe unidades dos trechos; o servidor monta o texto). Sem resposta ⇒ suporte.
       // Fato da ajuda fora de uma resposta só de ajuda (composição): nenhum modelo redige; fica o texto determinístico.
       const daAjuda = resposta.dados.fatos.filter((f) => f.fonte === FONTE_AJUDA);
       const soAjuda = resposta.dados.capacidade === CAPACIDADE_AJUDA && daAjuda.length === resposta.dados.fatos.length;
@@ -1721,7 +1731,8 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
   const r0 = resultado.entendimento ? avisoEstimativaAusente(resultado.resposta, resultado.entendimento, e.consumo) : resultado.resposta;
   const respostaCiclo: AIResponse = outros && r0.tipo === "rascunho" ? { ...r0, pergunta: `${aviso} ${r0.pergunta}` }
     : outros && r0.tipo === "nao_suportado" ? { ...r0, mensagem: `${r0.mensagem} ${aviso}` }
-      : outros && r0.tipo === "resposta" && "fatos" in r0.dados && resultado.redacao !== "MODELO" ? { ...r0, dados: { ...r0.dados, resumo: `${r0.dados.resumo} ${aviso}` } }
+      // A seleção extrativa da ajuda só devolve ids (não menciona os demais pedidos): o aviso é sempre do servidor.
+      : outros && r0.tipo === "resposta" && "fatos" in r0.dados && (resultado.redacao !== "MODELO" || r0.dados.capacidade === CAPACIDADE_AJUDA) ? { ...r0, dados: { ...r0.dados, resumo: `${r0.dados.resumo}${r0.dados.capacidade === CAPACIDADE_AJUDA ? "\n\n" : " "}${aviso}` } }
         : r0;
   const avisoAjuda = "A dúvida sobre como usar o sistema ficou para depois: mande só ela numa mensagem que eu respondo pela ajuda.";
   const comAjudaAdiada = (r: AIResponse): AIResponse => (!ajudaAdiada ? r

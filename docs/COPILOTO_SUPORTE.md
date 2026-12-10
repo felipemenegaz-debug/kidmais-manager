@@ -22,7 +22,7 @@ Esta parte não depende da flag.
 - A consulta é o **texto do usuário**, posto pelo servidor. O modelo só escolhe a consulta.
 - Fonte: porta `ajuda` montada em `app/api/admin/inteligencia/dependencias.ts`, que lê os artigos `APROVADO`, vigentes e com ACL `PLATAFORMA` de `conhecimento/` (mesma fonte da Central de Ajuda e do MCP) por `trechosParaCopiloto` (`lib/suporte/central.ts`): até 3 seções, com até 1.400 caracteres de cada uma.
 - Resposta: trechos como fatos (fonte `kidmais.ajuda`), artigos como itens com link para `/admin/ajuda/<artigo>#secao-N` e, sempre, o item **Falar com o suporte**.
-- Sem a redação conferida (sem a Luna, sem modelo no nível configurado, sem orçamento, falha ou redação reprovada), a busca textual não confirma que o trecho responde. O texto sai como sugestão: "Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei…", com o trecho cortado em 700 caracteres.
+- Sem a seleção extrativa (sem a Luna, sem modelo no nível configurado, sem orçamento, falha ou seleção inválida), a busca textual não confirma que o trecho responde. O texto sai como sugestão: "Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei…", com o trecho cortado em 700 caracteres.
 - A ajuda nunca se compõe com dados da empresa. Se a mensagem pede as duas coisas, os dados são respondidos e a resposta avisa que a dúvida de uso fica para a mensagem seguinte. A ajuda também fica fora do Planner e do complemento por modelo do Copiloto.
 - Sem trecho, ou com o corpus indisponível: estado `sem_dados`, texto "Não encontrei isso na ajuda…" e o item **Falar com o suporte** (`/admin/ajuda`, onde ficam os canais e o código de suporte).
 - Não lê dado de empresa. Mesmo assim passa pelo gateway (flag, Policy, tenant).
@@ -31,9 +31,11 @@ Esta parte não depende da flag.
 
 - `lib/inteligencia/luna/redacao-ajuda.ts`, workload `REDIGIR_AJUDA` (nível `ECONOMY` por padrão; `AI_WORKLOAD_TIERS` pode mudar).
 - **O modelo não escreve.** O servidor divide os trechos em unidades numeradas (um passo, um item de lista ou uma frase; o cabeçalho "Artigo › Seção" é só contexto) e manda a pergunta (com dados pessoais mascarados) e as unidades. O modelo devolve `respondeu` e os `ids` das unidades que respondem.
-- O servidor monta a resposta (`montarRespostaAjuda`) só com o texto do artigo, na ordem do artigo, renumerando os passos escolhidos. Até 12 unidades e 1.200 caracteres.
+- O servidor monta a resposta (`montarRespostaAjuda`) só com o texto do artigo, na ordem e com a numeração do artigo, e completa a seleção para ela não enganar: passo escolhido traz todos os passos da mesma lista, do primeiro até o último escolhido; item ou passo traz a frase de abertura da lista ("…você pode:"), e a abertura sozinha traz a lista; seções diferentes saem separadas por linha em branco. Linhas de imagem e vídeo não entram nos trechos.
+- Se o texto passa de 1.200 caracteres, não sai procedimento pela metade: a resposta diz que o passo a passo completo está no artigo e aponta o link.
+- Uma dúvida só de uso vai direto à leitura de ajuda, antes de regras, referências e Planner, mesmo citando um registro ("a próxima festa"). Com um cálculo de consumo pendente, uma dúvida de uso nova vai à ajuda; "não sei" continua respondendo ao cálculo. Um segundo pedido na mesma mensagem é avisado pelo servidor.
 - `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte, preservando a indicação de rascunho pausado. O modelo é o filtro de relevância da busca textual.
-- Saída fora do formato (por exemplo, com texto livre), id inexistente ou seleção vazia ⇒ sai a sugestão incerta descrita acima, com o trecho do artigo e o item Falar com o suporte.
+- Id fora da lista ou repetido é descartado. Saída fora do formato (por exemplo, com texto livre) ou sem nenhuma unidade válida ⇒ sai a sugestão incerta descrita acima, com o trecho do artigo e o item Falar com o suporte.
 - Sem a Luna, sem provedor, sem orçamento ou com falha: mesma sugestão incerta.
 - Decisão de Felipe (10/12/2026) depois da revisão do Astra: conferir texto livre (números, menus, links) não impede o modelo de inventar um botão ou um prazo. A D-CS-4 (nível STANDARD) valia para a redação livre.
 

@@ -2233,14 +2233,14 @@ test("suporte — dúvida de uso com artigo: resposta montada só com frases e p
   let recebido: DadosAjuda | null = null;
   const luna = comLuna(a, {
     entender: () => saida({ consultas: ["consultar_ajuda"] }),
-    // O modelo só escolhe unidades: aqui, os passos 2, 3 e 4 do artigo (fora de ordem; o servidor ordena e renumera).
+    // O modelo só escolhe unidades: aqui, os passos 4, 2 e 3 (fora de ordem e sem o 1; o servidor ordena e completa a lista).
     ajuda: (d) => { recebido = d; const id = (t: string) => d.unidades.find((u) => u.texto.includes(t))!.id; return { respondeu: true, ids: [id("Na janela da Meta"), id("Clique em Preparar conexão"), id("clique em Continuar na Meta")] }; },
   });
   const r = await a.enviar("Como eu configuro a Conexão com a Meta?");
   const d = leitura(r.data);
   assert.equal(d.capacidade, "consultar_ajuda");
   assert.equal(d.estado, "informativo");
-  assert.equal(d.resumo, "1. Clique em Preparar conexão.\n2. Quando aparecer o aviso de que está tudo pronto, clique em Continuar na Meta.\n3. Na janela da Meta, entre com a conta que administra o WhatsApp Business e escolha o número.");
+  assert.equal(d.resumo, "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Quando aparecer o aviso de que está tudo pronto, clique em Continuar na Meta.\n4. Na janela da Meta, entre com a conta que administra o WhatsApp Business e escolha o número.");
   assert.equal((r.data as { redacao?: string }).redacao, "MODELO");
   // Fonte: o artigo certo, com link para a Central de Ajuda; os trechos ficam em "Dados usados".
   assert.ok(d.itens.length >= 2 && d.itens.slice(0, -1).every((i) => i.destino?.startsWith("/admin/ajuda/conectar-whatsapp")), JSON.stringify(d.itens));
@@ -2251,7 +2251,7 @@ test("suporte — dúvida de uso com artigo: resposta montada só com frases e p
   const unidades = (recebido as DadosAjuda | null)?.unidades ?? [];
   assert.ok(unidades.some((u) => u.texto === "2. Clique em Preparar conexão." && u.artigo === "Conectar o WhatsApp da empresa › Como conectar"), JSON.stringify(unidades.slice(0, 4)));
   // Toda linha mostrada ao usuário é uma unidade do artigo (fora a renumeração dos passos).
-  for (const linha of d.resumo.split("\n")) assert.ok(unidades.some((u) => u.texto.replace(/^\d+\. /, "") === linha.replace(/^\d+\. /, "")), linha);
+  for (const linha of d.resumo.split("\n")) assert.ok(unidades.some((u) => u.texto === linha), linha);
   assert.deepEqual(luna.chamadas.filter((w) => w !== "CLASSIFICAR_INTENCAO"), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA"]);
 });
 
@@ -2395,4 +2395,41 @@ test("suporte — rodada 3 do Astra: 'onde_encontrar' + dados, FORA_DO_ESCOPO, r
   const r4 = await d.enviar("Como eu configuro a Conexão com a Meta?");
   assert.equal(leitura(r4.data).estado, "sem_dados");
   assert.equal((r4.data as { rascunhoPausado?: { operacaoId: string } }).rascunhoPausado?.operacaoId, d.operacaoAtual());
+});
+
+test("suporte — rodada 4 do Astra: dúvida só de uso não vira leitura de dados; cálculo pendente; segundo pedido avisado", async () => {
+  // 1) "Como consulto os detalhes da próxima festa?": a Luna escolheu SÓ a ajuda. A referência a um registro não leva ao
+  //    Planner nem a leituras da empresa: executa só a ajuda.
+  const a = comAjuda(ambiente({ convidados: 50 }));
+  comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"], festa: "PROXIMA" }) });
+  const r1 = await a.enviar("Como consulto os detalhes da próxima festa?");
+  assert.equal(leitura(r1.data).capacidade, "consultar_ajuda");
+  assert.deepEqual(r1.rastro.ferramentasExecutadas, ["kidmais.ajuda.consultar"]);
+  assert.equal(a.efeitos.leiturasFesta, 0);
+  // 2) Cálculo de consumo pendente + dúvida de uso que a Luna dá como FORA_DO_ESCOPO: vai à ajuda, não volta ao cálculo.
+  const b = comAjuda(ambiente({ convidados: 50 }));
+  const roteiro = [
+    saida({ objetivo: "CALCULO_CONSUMO", festa: "PROXIMA", consumo: { categorias: ["DOCES"] } }),
+    saida({ objetivo: "FORA_DO_ESCOPO" }),
+    saida({ objetivo: "ESCLARECER" }),
+  ];
+  comLuna(b, { entender: (_d, n) => roteiro[n - 1] });
+  const pergunta = await b.enviar("quantos doces para a próxima festa?");
+  assert.ok((pergunta.data as { continuacao?: unknown }).continuacao, "esperava a pergunta do parâmetro de consumo");
+  const r2 = await b.enviar("Como conecto o WhatsApp?", { continuacao: (pergunta.data as { continuacao?: unknown }).continuacao });
+  assert.equal(leitura(r2.data).capacidade, "consultar_ajuda");
+  // ...e a resposta sem dado ao parâmetro continua sendo do cálculo.
+  const r3 = await b.enviar("não sei", { continuacao: (pergunta.data as { continuacao?: unknown }).continuacao });
+  assert.equal(leitura(r3.data).capacidade, "calcular_consumo");
+  // 3) Ajuda + um segundo pedido reconhecido: a resposta extrativa traz o aviso do servidor de que ele não foi feito.
+  const c = comAjuda(ambiente());
+  comLuna(c, {
+    entender: () => saida({ consultas: ["consultar_ajuda"], outrosPedidos: [{ pedido: "criar um pacote", trecho: "Depois crie um pacote." }] }),
+    ajuda: (d) => ({ respondeu: true, ids: [d.unidades.find((u) => u.texto.includes("Clique em Preparar conexão"))!.id] }),
+  });
+  const r4 = await c.enviar("Como eu configuro a Conexão com a Meta? Depois crie um pacote.");
+  const d4 = leitura(r4.data);
+  assert.equal((r4.data as { redacao?: string }).redacao, "MODELO");
+  assert.match(d4.resumo, /^1\. Em Conectar WhatsApp Business[^\n]+\n2\. Clique em Preparar conexão\.\n\nFiz um pedido por vez: comecei por este; o outro que você mencionou ainda não foi feito\.$/);
+  assert.deepEqual(c.efeitos.pacotes, []);
 });
