@@ -7,7 +7,7 @@ BEGIN
   IF (SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || attnotnull, ',' ORDER BY attnum)
         FROM pg_attribute WHERE attrelid = 'public.ia_eliminacoes'::regclass AND attnum > 0 AND NOT attisdropped)
      IS DISTINCT FROM 'id:uuid:true,empresa_id:uuid:true,documento_id:uuid:true,motivo:character varying(32):true,escopo:character varying(8):true,'
-       || 'pedido_ref:character varying(120):false,solicitado_por:uuid:false,executado_em:timestamp with time zone:true,'
+       || 'pedido_ref:character varying(120):false,solicitado_por:uuid:false,executado_em:timestamp with time zone:true,transacao:xid8:true,'
        || 'originais:integer:true,extracoes:integer:true,evidencias:integer:true,importacoes:integer:true' THEN
     RAISE EXCEPTION '157: colunas de ia_eliminacoes divergentes';
   END IF;
@@ -72,6 +72,7 @@ BEGIN
   END IF;
   -- Auxiliares da 157 e as guardas da 055c/064 para onde o rollback reaponta os gatilhos.
   IF to_regprocedure('public.kidmais_157_conferir_alvo(uuid,uuid,text)') IS NULL
+     OR to_regprocedure('public.kidmais_157_concluida(uuid,uuid)') IS NULL
      OR to_regprocedure('public.kidmais_157_registro_da_transacao(uuid,uuid,uuid,timestamptz,boolean)') IS NULL
      OR to_regprocedure('public.kidmais_157_e_eliminacao(text,jsonb,jsonb)') IS NULL
      OR to_regprocedure('public.kidmais_157_marca_intacta(jsonb,jsonb)') IS NULL

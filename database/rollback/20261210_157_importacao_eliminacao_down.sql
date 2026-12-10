@@ -81,5 +81,6 @@ DROP TABLE ia_eliminacoes;
 DROP FUNCTION kidmais_157_registro_imutavel();
 DROP FUNCTION kidmais_157_registro_novo();
 DROP FUNCTION kidmais_157_conferir_alvo(uuid, uuid, text);
+DROP FUNCTION kidmais_157_concluida(uuid, uuid);
 
 COMMIT;

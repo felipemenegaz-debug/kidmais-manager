@@ -427,8 +427,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
   '157': congelar({escopo: 'eliminação controlada da importação por IA: tabela nova ia_eliminacoes (imutável), colunas eliminado_em/eliminacao_id em ia_documentos, ia_documento_originais, ia_extracoes e ia_importacoes, conteudo do original aceita nulo, UNIQUE do hash vira índice só dos vivos, guardas da 055c/064 trocadas pelas da 157 e a função kidmais_157_eliminar_documento; nenhuma linha muda; exige a 055c, a 055d, a 061 e a 064 e, no registro, a 155',
     arquivos: [['precheck', 'database/checks/20261210_157_precheck.sql', 'd4903e5ebc9df0aec0114ed73f4f08c109e974e14d240248f265a334c740982d'],
-      ['migration', 'database/migrations/20261210_157_importacao_eliminacao.sql', '8e8f1f62967934a34d601c55eda986aef5fe02d6e7afd0e9cad518952849cf71'],
-      ['postcheck', 'database/checks/20261210_157_postcheck.sql', 'af21273c608d5fb52f98a6cc3da57a915a0c19f5bcd5d75019e4a5695156d3b5']],
+      ['migration', 'database/migrations/20261210_157_importacao_eliminacao.sql', 'ba6459b9294350750063cb3584e1596ae6496f4ea31e8e575b35ff183e4096ce'],
+      ['postcheck', 'database/checks/20261210_157_postcheck.sql', '5da596f1ba656efdaa1e892e14b02d8ed7d766f4873d7e30f976eb7c22dd01a2']],
     // Todos presentes e o UNIQUE antigo do hash ausente = presente; nenhum criado (e o UNIQUE antigo de pé) = ausente; mistura = parcial.
     criados: [tabela('ia_eliminacoes'), funcao('kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)'),
       coluna('ia_documentos', 'eliminado_em'), coluna('ia_documento_originais', 'eliminado_em'), coluna('ia_extracoes', 'eliminado_em'),

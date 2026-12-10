@@ -15,9 +15,15 @@
 -- ia_eliminacoes. O sha256 passa a ser único só entre os originais não eliminados: reenviar um arquivo eliminado abre um
 -- documento novo. Documento eliminado não recebe original, leitura nem importação nova.
 -- As guardas aceitam a mudança só se (a) a configuração de transação kidmais.eliminacao_157 traz o id do registro, (b) a
--- linha aponta (FK composta) para esse registro do mesmo documento e empresa, criado nesta transação, com a marca igual à
--- data dele e, para original e documento, de escopo TUDO, e (c) a mudança só esvazia: todo o resto = OLD. Todo registro,
--- inserido pela função ou à mão, passa pelas mesmas regras de produto (gatilho de inserção de ia_eliminacoes).
+-- linha aponta (FK composta) para esse registro do mesmo documento e empresa, criado nesta transação (id da transação
+-- gravado nele e data não anterior ao início dela: o xid sozinho pode repetir depois de dump/restore), com a marca igual
+-- à data dele e, para original e documento, de escopo TUDO, (c) o motivo do registro ainda vale no momento da mudança
+-- (retenção só em não concluída; retenção da leitura só em concluída), pelo que já estava commitado ou feito antes na
+-- própria transação, sem trava: pelo SQL manual, esvaziar só o original e confirmar a importação depois, ou uma
+-- confirmação ainda não commitada, escapam; pela função não, porque ela trava e confere tudo — e (d) a mudança só
+-- esvazia: todo o resto = OLD. Todo registro, inserido pela função ou à mão, passa pelas mesmas regras de produto
+-- (gatilho de inserção de ia_eliminacoes). As contagens do registro só são conferidas pela função: um registro inserido à
+-- mão garante o rastro e as regras de produto, não que a eliminação tenha sido completa.
 -- Fora disso, mensagens e regras da 055c/055d/064 seguem iguais. Nenhuma linha existente é alterada por esta migration.
 -- Antes de aplicar: publicar o código com ia_eliminacoes no inventário da exportação (lib/exportacao/entidades.ts), senão
 -- a exportação completa recusa por tabela não classificada.
@@ -67,6 +73,7 @@ CREATE TABLE ia_eliminacoes (
   pedido_ref varchar(120),
   solicitado_por uuid REFERENCES usuarios_administrativos(id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   executado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
+  transacao xid8 NOT NULL DEFAULT pg_current_xact_id(),
   originais integer NOT NULL CHECK (originais >= 0),
   extracoes integer NOT NULL CHECK (extracoes >= 0),
   evidencias integer NOT NULL CHECK (evidencias >= 0),
@@ -137,7 +144,14 @@ ALTER TABLE ia_importacoes
     OR (eliminado_em IS NOT NULL AND eliminacao_id IS NOT NULL AND status = 'DESCARTADA' AND dados = '{}'::jsonb));
 
 -- 3. Regras de produto em qualquer registro, inserido pela função ou à mão: o gatilho de inserção de ia_eliminacoes
---    confere o alvo com as mesmas recusas da função, e a data do registro é sempre a do relógio.
+--    confere o alvo com as mesmas recusas da função; a data do registro é sempre a do relógio e a transação, a corrente.
+-- Concluída = alguma importação IMPORTADA ou com vínculo da 061 (também a DESCARTADA pela 064 depois do cancelamento).
+CREATE FUNCTION kidmais_157_concluida(empresa uuid, documento uuid) RETURNS boolean
+  LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = documento AND i.empresa_id = empresa
+                   AND (i.status = 'IMPORTADA' OR EXISTS (SELECT 1 FROM public.contrato_importacoes ci WHERE ci.importacao_id = i.id)))
+$$;
+
 CREATE FUNCTION kidmais_157_conferir_alvo(empresa uuid, documento uuid, motivo text) RETURNS void
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -151,9 +165,7 @@ BEGIN
   IF d.status = 'RECEBIDO' AND d.enviado_em > clock_timestamp() - interval '1 day' THEN
     RAISE EXCEPTION 'Leitura em andamento: documento ainda não pode ser eliminado (157).' USING ERRCODE = 'P0001';
   END IF;
-  -- Concluída = alguma importação IMPORTADA ou com vínculo da 061 (também a DESCARTADA pela 064 depois do cancelamento).
-  IF EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = documento AND i.empresa_id = empresa
-               AND (i.status = 'IMPORTADA' OR EXISTS (SELECT 1 FROM public.contrato_importacoes ci WHERE ci.importacao_id = i.id))) THEN
+  IF public.kidmais_157_concluida(empresa, documento) THEN
     IF motivo = 'RETENCAO_NAO_CONCLUIDA' THEN
       RAISE EXCEPTION 'Importação concluída: o original fica com o contrato; só a pedido (157).' USING ERRCODE = 'P0001';
     END IF;
@@ -172,14 +184,17 @@ CREATE FUNCTION kidmais_157_registro_novo() RETURNS trigger
 BEGIN
   PERFORM public.kidmais_157_conferir_alvo(NEW.empresa_id, NEW.documento_id, NEW.motivo);
   NEW.executado_em := clock_timestamp();
+  NEW.transacao := pg_current_xact_id();
   RETURN NEW;
 END $$;
 CREATE TRIGGER ia_eliminacoes_157_insercao_trg BEFORE INSERT ON ia_eliminacoes
   FOR EACH ROW EXECUTE FUNCTION kidmais_157_registro_novo();
 
--- 4. A transição de eliminação. Verdadeira só com um registro criado NESTA transação (executado_em não anterior ao início
---    dela), do mesmo documento e empresa, com a marca igual à data do registro e, para original e documento, de escopo
---    TUDO; e com a linha mudando apenas nos campos que esvaziam (todo o resto igual a OLD). Linha eliminada não muda mais.
+-- 4. A transição de eliminação. Verdadeira só com um registro criado NESTA transação (o id da transação gravado nele é o
+--    corrente; um registro commitado por outra transação não serve), do mesmo documento e empresa, com a marca igual à
+--    data do registro, para original e documento de escopo TUDO, e com o motivo ainda válido agora (uma importação
+--    confirmada depois do registro de retenção impede esvaziar); e com a linha mudando apenas nos campos que esvaziam
+--    (todo o resto igual a OLD). Linha eliminada não muda mais.
 CREATE FUNCTION kidmais_157_registro_da_transacao(empresa uuid, documento uuid, eliminacao uuid, marca timestamptz, so_tudo boolean)
   RETURNS boolean
   LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
@@ -187,8 +202,12 @@ CREATE FUNCTION kidmais_157_registro_da_transacao(empresa uuid, documento uuid, 
      AND nullif(current_setting('kidmais.eliminacao_157', true), '') = eliminacao::text
      AND EXISTS (SELECT 1 FROM public.ia_eliminacoes r
                   WHERE r.id = eliminacao AND r.empresa_id = empresa AND r.documento_id = documento
-                    AND r.executado_em >= transaction_timestamp() AND r.executado_em = marca
-                    AND (NOT so_tudo OR r.escopo = 'TUDO'))
+                    AND r.transacao = pg_current_xact_id() AND r.executado_em = marca
+                    AND r.executado_em >= transaction_timestamp()
+                    AND (NOT so_tudo OR r.escopo = 'TUDO')
+                    AND CASE r.motivo WHEN 'PEDIDO' THEN true
+                                      WHEN 'RETENCAO_NAO_CONCLUIDA' THEN NOT public.kidmais_157_concluida(empresa, documento)
+                                      ELSE public.kidmais_157_concluida(empresa, documento) END)
 $$;
 
 CREATE FUNCTION kidmais_157_e_eliminacao(tabela text, velho jsonb, novo jsonb) RETURNS boolean
@@ -389,7 +408,8 @@ CREATE TRIGGER ia_evidencias_157_viva_trg BEFORE INSERT ON ia_evidencias
 -- 6. A função única de eliminação. Devolve o id do registro, ou NULL quando não havia nada a eliminar (repetição).
 --    motivo/escopo: RETENCAO_NAO_CONCLUIDA+TUDO (rotina, importação não concluída), RETENCAO_LEITURA_CONCLUIDA+LEITURA
 --    (rotina, concluída: só a leitura do modelo; o PDF fica com o contrato) e PEDIDO+(TUDO|LEITURA) com referência.
---    Uma confirmação de importação concorrente faz a conferência de contagem falhar ("Eliminação divergente"): tentar de novo.
+--    Uma confirmação de importação concorrente aborta tudo, com "Eliminação divergente" ou, se commitar logo depois da
+--    conferência do alvo, com "<tabela> é somente inserção" (o motivo deixou de valer): conferir o alvo e tentar de novo.
 CREATE FUNCTION kidmais_157_eliminar_documento(empresa uuid, documento uuid, motivo text, escopo text, pedido_ref text, solicitado_por uuid)
   RETURNS uuid
   LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$

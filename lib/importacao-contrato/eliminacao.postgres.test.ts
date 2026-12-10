@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
-import { cenario, dia, existe, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+import { cenario, cpfValido, dia, existe, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
 
 /**
  * A1 — eliminação controlada da importação por IA (migration 157) no PostgreSQL DESCARTÁVEL. Dados SINTÉTICOS.
@@ -23,7 +23,9 @@ import { cenario, dia, existe, id, importacao, type Cenario } from "../../script
  *   8. 118 depois da 157 (só no modelo sem a 118);
  *   9. regras no registro (inserido à mão também), registro antigo reaproveitado, marca diferente da data do registro,
  *      escopo LEITURA no original, PEDIDO LEITURA, revisão recente, concluída só pelo vínculo da 061 (DESCARTADA pela 064),
- *      evidência em leitura eliminada e inserção concorrente com a eliminação.
+ *      evidência em leitura eliminada e inserção concorrente com a eliminação;
+ *  10. registro de outro documento criado na mesma transação, registro commitado por outra transação depois do início
+ *      desta, retenção registrada e importação confirmada antes de esvaziar, e confirmação concorrente com a eliminação.
  * Fixture de tempo (documento RECEBIDO antigo) é gravada numa conexão à parte com session_replication_role = replica.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -68,6 +70,23 @@ const docMarca = async (doc: string) => (await a.query<{ e: string | null }>(`SE
 const registro = async (rid: string) => (await a.query<{ motivo: string; escopo: string; pedido_ref: string | null; originais: number; extracoes: number; evidencias: number; importacoes: number }>(
   `SELECT motivo, escopo, pedido_ref, originais, extracoes, evidencias, importacoes FROM ia_eliminacoes WHERE id = $1`, [rid])).rows[0];
 const evento = () => ({ data: dia(40), inicio: "14:00", fim: "18:00" });
+/** Confirmação da importação como o motor grava (EM_REVISAO → IMPORTADA, cliente e registro do contrato). */
+// Espera outra conexão ficar parada numa trava (pg_stat_activity), em vez de um tempo fixo.
+async function esperarTrava(db: Client) {
+  for (let i = 0; i < 200; i += 1) {
+    await db.query("SELECT pg_stat_clear_snapshot()");
+    const { rows } = await db.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'");
+    if (rows[0].n > 0) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("nenhuma conexão ficou esperando trava em 10 s");
+}
+
+async function confirmar(db: Client, c: Cenario, imp: string) {
+  const cliente = await id(db, `INSERT INTO clientes (nome_completo, empresa_id, telefone, whatsapp, cpf) VALUES ('Cliente 157', $1::uuid, '11999990000', '11999990000', $2) RETURNING id`, [c.empresa, cpfValido()]);
+  await db.query(`UPDATE ia_importacoes SET status = 'IMPORTADA', versao = versao + 1, cliente_id = $2::uuid, resultado = $3::jsonb WHERE id = $1::uuid`,
+    [imp, cliente, JSON.stringify({ clienteId: cliente, clienteAcao: "CRIAR", contratoHistorico: {}, pendencias: [], importadoEm: new Date().toISOString(), importadoPor: c.usuario })]);
+}
 
 /** Documento EXTRAIDO com original (bytes dados), leitura com resultado, duas evidências e importação EM_REVISAO com dados. */
 async function documentoLido(c: Cenario, pdf = Buffer.from(`%PDF-1.4\n% ${randomUUID()}\n%%EOF\n`), revisaoRecente = false) {
@@ -383,11 +402,104 @@ test("157 concorrência: leitura nova espera a eliminação em curso e é recusa
     const concorrente = g.query(`INSERT INTO ia_extracoes (documento_id, empresa_id, original_id, metodo, schema_versao, status, resultado, correlation_id, iniciado_em, concluido_em)
        VALUES ($1::uuid, $2::uuid, $3::uuid, 'TEXTO_NATIVO', 1, 'SUCESSO', '{}'::jsonb, 'e157c', now(), now())`, [d.doc, c.empresa, d.orig])
       .then(() => { terminou = true; return null; }, (e: Error) => { terminou = true; return e; });
-    await new Promise((r) => setTimeout(r, 500));
+    await esperarTrava(a);
     assert.equal(terminou, false, "a inserção espera a trava do documento");
     await a.query("COMMIT");
     const erro = await concorrente;
     assert.match(String(erro?.message), /Documento eliminado não recebe ia_extracoes/);
+  } finally {
+    await encerrarDescartavel(g, false);
+  }
+});
+
+test("157 registro da transação e motivo conferido na mudança (P3-1, P3-2, P3-6)", { skip: !opt(), timeout: 30_000 }, async () => {
+  const c = await cenario(a);
+  const d = await documentoLido(c);
+  const o = await documentoLido(c);
+  // Registro de OUTRO documento criado nesta mesma transação: a data não basta para recusar; o documento recusa.
+  await a.query("BEGIN");
+  const ridO = await id(a, `INSERT INTO ia_eliminacoes (empresa_id, documento_id, motivo, escopo, originais, extracoes, evidencias, importacoes)
+    VALUES ($1, $2, 'RETENCAO_NAO_CONCLUIDA', 'TUDO', 0, 0, 0, 0) RETURNING id`, [c.empresa, o.doc]);
+  const eO = (await a.query<{ e: string }>(`SELECT executado_em::text AS e FROM ia_eliminacoes WHERE id = $1`, [ridO])).rows[0].e;
+  await a.query(`SELECT set_config('kidmais.eliminacao_157', $1, true)`, [ridO]);
+  await assert.rejects(a.query(`UPDATE ia_extracoes SET resultado = NULL, eliminado_em = $3::timestamptz, eliminacao_id = $2 WHERE id = $1`, [d.extr, ridO, eO]),
+    /ia_extracoes_eliminacao_fk|ia_extracoes é somente inserção/);
+  await a.query("ROLLBACK");
+  // Registro commitado por OUTRA transação depois do início desta (P3-1): a data passaria; a transação gravada recusa.
+  const g = await conectarDescartavel({ travar: false });
+  try {
+    await a.query("BEGIN");
+    await a.query("SELECT 1");
+    const ridG = (await g.query<{ id: string }>(`INSERT INTO ia_eliminacoes (empresa_id, documento_id, motivo, escopo, originais, extracoes, evidencias, importacoes)
+      VALUES ($1, $2, 'RETENCAO_NAO_CONCLUIDA', 'TUDO', 0, 0, 0, 0) RETURNING id::text`, [c.empresa, d.doc])).rows[0].id;
+    const eG = (await a.query<{ e: string; depois: boolean }>(`SELECT executado_em::text AS e, executado_em >= transaction_timestamp() AS depois FROM ia_eliminacoes WHERE id = $1`, [ridG])).rows[0];
+    assert.equal(eG.depois, true, "a data do registro alheio é posterior ao início desta transação");
+    await a.query(`SELECT set_config('kidmais.eliminacao_157', $1, true)`, [ridG]);
+    await assert.rejects(a.query(`UPDATE ia_extracoes SET resultado = NULL, eliminado_em = $3::timestamptz, eliminacao_id = $2 WHERE id = $1`, [d.extr, ridG, eG.e]),
+      /ia_extracoes é somente inserção/);
+    await a.query("ROLLBACK");
+  } finally {
+    await encerrarDescartavel(g, false);
+  }
+  // Registro de retenção à mão, importação confirmada em seguida (P3-2): o PDF não sai, nem a leitura.
+  await a.query("BEGIN");
+  const ridR = await id(a, `INSERT INTO ia_eliminacoes (empresa_id, documento_id, motivo, escopo, originais, extracoes, evidencias, importacoes)
+    VALUES ($1, $2, 'RETENCAO_NAO_CONCLUIDA', 'TUDO', 1, 1, 2, 0) RETURNING id`, [c.empresa, d.doc]);
+  const eR = (await a.query<{ e: string }>(`SELECT executado_em::text AS e FROM ia_eliminacoes WHERE id = $1`, [ridR])).rows[0].e;
+  await confirmar(a, c, d.imp);
+  await a.query(`SELECT set_config('kidmais.eliminacao_157', $1, true)`, [ridR]);
+  await assert.rejects(a.query(`UPDATE ia_documento_originais SET conteudo = NULL, nome_original = 'eliminado', eliminado_em = $3::timestamptz, eliminacao_id = $2 WHERE id = $1`, [d.orig, ridR, eR]),
+    /ia_documento_originais é somente inserção/, "retenção não apaga o PDF de importação confirmada depois do registro");
+  await a.query("ROLLBACK");
+  // Mesmo caso pelo vínculo da 061 (fixture), que sempre é possível montar: a retenção registrada antes não esvazia.
+  const v = await documentoLido(c);
+  await a.query("BEGIN");
+  const ridV = await id(a, `INSERT INTO ia_eliminacoes (empresa_id, documento_id, motivo, escopo, originais, extracoes, evidencias, importacoes)
+    VALUES ($1, $2, 'RETENCAO_NAO_CONCLUIDA', 'TUDO', 1, 1, 2, 1) RETURNING id`, [c.empresa, v.doc]);
+  const eV = (await a.query<{ e: string }>(`SELECT executado_em::text AS e FROM ia_eliminacoes WHERE id = $1`, [ridV])).rows[0].e;
+  await a.query(`SET LOCAL session_replication_role = replica`);
+  const origV = (await a.query<{ sha256: string }>(`SELECT sha256 FROM ia_documento_originais WHERE id = $1`, [v.orig])).rows[0].sha256;
+  await a.query(`INSERT INTO contrato_importacoes (empresa_id, importacao_id, cliente_id, fechamento_id, contrato_id, contrato_versao_id, documento_original_id, documento_sha256,
+       situacao_contrato, financeiro_declarado, agenda_a_partir_de, data_evento, horario_inicio, horario_fim, decisoes, declaracao, chave_idempotencia, payload_hash,
+       conferido_por, conferido_papel, conferido_em, request_id)
+     VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $3, $4, 'VIGENTE', 'NAO_CONFERIDO', current_date, current_date, '14:00', '18:00', '{}'::jsonb,
+       'Declaração sintética da fixture 157.', gen_random_uuid(), $4, $5, 'ADMINISTRATIVO', now(), gen_random_uuid())`, [c.empresa, v.imp, v.orig, origV, c.usuario]);
+  await a.query(`SET LOCAL session_replication_role = origin`);
+  await a.query(`SELECT set_config('kidmais.eliminacao_157', $1, true)`, [ridV]);
+  await a.query('SAVEPOINT s157');
+  await assert.rejects(a.query(`UPDATE ia_documento_originais SET conteudo = NULL, nome_original = 'eliminado', eliminado_em = $3::timestamptz, eliminacao_id = $2 WHERE id = $1`, [v.orig, ridV, eV]),
+    /ia_documento_originais é somente inserção/, "PDF da importação concluída depois do registro de retenção fica");
+  await a.query('ROLLBACK TO SAVEPOINT s157');
+  await assert.rejects(a.query(`UPDATE ia_extracoes SET resultado = NULL, eliminado_em = $3::timestamptz, eliminacao_id = $2 WHERE id = $1`, [v.extr, ridV, eV]),
+    /ia_extracoes é somente inserção/);
+  await a.query("ROLLBACK");
+  assert.ok((await original(v.doc))[0].conteudo);
+});
+
+test("157 concorrência: confirmação da importação durante a eliminação dá Eliminação divergente e nada muda", { skip: !opt(), timeout: 30_000 }, async () => {
+  const c = await cenario(a);
+  const d = await documentoLido(c);
+  const g = await conectarDescartavel({ travar: false });
+  try {
+    // A confirmação (EM_REVISAO → IMPORTADA) trava a linha da importação; a eliminação conta a importação como não
+    // concluída, espera a trava no UPDATE e, depois do COMMIT da confirmação, não a acha mais: a contagem diverge.
+    await g.query("BEGIN");
+    await confirmar(g, c, d.imp);
+    let terminou = false;
+    const elim = eliminar(c.empresa, d.doc, "RETENCAO_NAO_CONCLUIDA", "TUDO").then(() => { terminou = true; return null; }, (e: Error) => { terminou = true; return e; });
+    await esperarTrava(g);
+    assert.equal(terminou, false, "a eliminação espera a trava da importação");
+    await g.query("COMMIT");
+    const erro = await elim;
+    assert.match(String(erro?.message), /Eliminação divergente em ia_importacoes/);
+    assert.ok((await original(d.doc))[0].conteudo, "nada eliminado");
+    assert.equal(await evidencias(d.doc), 2);
+    assert.equal((await importacoes(d.doc))[0].status, "IMPORTADA");
+    assert.equal(Number((await a.query(`SELECT count(*) AS n FROM ia_eliminacoes WHERE documento_id = $1`, [d.doc])).rows[0].n), 0, "registro desfeito com a transação");
+    // Depois da confirmação, a retenção do não concluído é recusada de vez; a da leitura passa e o PDF fica.
+    await recusa(eliminar(c.empresa, d.doc, "RETENCAO_NAO_CONCLUIDA", "TUDO"), /Importação concluída/);
+    assert.ok(await eliminar(c.empresa, d.doc, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"));
+    assert.ok((await original(d.doc))[0].conteudo);
   } finally {
     await encerrarDescartavel(g, false);
   }
