@@ -103,6 +103,28 @@
       "versao": "2026-12-07-privacidade",
       "sha256": "9d2433d74a2dae38d90dc39745e1d182ef8c999a441745fa2b7ca565a23c37c4",
       "arquivo": "PRIVACIDADE-2026-12-07-privacidade.txt"
+    },
+    {
+      "documento": "TERMOS_USO",
+      "versao": "2026-12-10-termos",
+      "sha256": "eb580bd46488805e263df153854ea0fb116503e2f4ae7f7f18edf30323961545",
+      "arquivo": "TERMOS_USO-2026-12-10-termos.txt",
+      "dpa": {
+        "versao": "2026-12-10-dpa",
+        "sha256": "772ba791fb6cc760738a56e0a09bcd617c576c7685a291387a386ba03d506aca"
+      }
+    },
+    {
+      "documento": "PRIVACIDADE",
+      "versao": "2026-12-10-privacidade",
+      "sha256": "2736a35a147c2ca6ca2ddb9bf962302781939aef7bdfeb1efc7d3fbb54e29800",
+      "arquivo": "PRIVACIDADE-2026-12-10-privacidade.txt"
+    },
+    {
+      "documento": "DPA",
+      "versao": "2026-12-10-dpa",
+      "sha256": "772ba791fb6cc760738a56e0a09bcd617c576c7685a291387a386ba03d506aca",
+      "arquivo": "DPA-2026-12-10-dpa.txt"
     }
   ]
 }

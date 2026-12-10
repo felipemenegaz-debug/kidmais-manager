@@ -29,7 +29,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '157']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '157', '158']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -69,7 +69,10 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 157 (eliminação controlada da importação por IA) segue a 155 só por ordem da promoção (a 156 é da área da família, em outra
 // branch): exige a 055c, a 055d, a 061 e a 064 (legadas, fora do registro, conferidas pelo precheck). Sem portão: o código só usa as
 // colunas novas na A2, e a exportação já classifica ia_eliminacoes (entidades.ts, migracao 157).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '146': '150', '153': '152', '154': '153', '155': '146', '157': '155'});
+// A 158 (a leitura revisada da importação concluída também é eliminada) tem a 157 como antecessora e só troca corpos de funções
+// dela e o CHECK ia_importacoes_eliminacao_check. Sem portão: a rotina de retenção só procura concluída com leitura quando a
+// função kidmais_158_dados_eliminados existe; sem a 158 tudo segue como na 157.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '146': '150', '153': '152', '154': '153', '155': '146', '157': '155', '158': '157'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
