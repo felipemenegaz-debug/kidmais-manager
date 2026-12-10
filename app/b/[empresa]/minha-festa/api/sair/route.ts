@@ -4,14 +4,21 @@ import { z } from "zod";
 import { lerSessao, sair, sairDeTodos } from "@/lib/area-familia/acesso";
 import { areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, naoEncontrada, origemPublicaValida, responderArea } from "@/lib/area-familia/http";
 import { CODIGO_EMPRESA_AREA, cookieApagado, nomeCookieArea } from "@/lib/area-familia/tokens";
-import { withTransaction } from "@/lib/db/postgres";
+import { cadastroDaSessao, repetirSeTravaOcupada, sairDesteAparelho, sairDeTodosDoCadastro } from "@/lib/area-familia/varias-festas";
+import { db, withTransaction } from "@/lib/db/postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const corpo = z.object({ todos: z.boolean().default(false) }).strict();
 
-/** Sair deste aparelho, ou de todos os aparelhos desta pessoa. Sempre apaga o cookie. */
+/**
+ * Sair deste aparelho, ou de todos os aparelhos desta pessoa. Sempre apaga o cookie. A sessão do cookie é autenticada
+ * primeiro (ativa e no prazo), fora da transação. Com a 156, o contratante sai pelo cadastro autenticado, na trava do
+ * cadastro (a mesma da troca de festa): "deste aparelho" derruba a raiz do aparelho e, com ela, a filha que uma troca
+ * tenha acabado de criar; "de todos" derruba o cadastro inteiro no buffet. Se a espera curta pelas sessões estourar, a
+ * transação inteira se repete (até 3 vezes).
+ */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
@@ -20,12 +27,16 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   if (!dados.success) return responderArea({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   try {
     const token = request.cookies.get(nomeCookieArea(empresa))?.value;
-    await withTransaction(async (tx) => {
-      const sessao = await lerSessao(tx, empresa, token);
-      if (!sessao) return;
-      if (dados.data.todos) await sairDeTodos(tx, sessao);
-      else await sair(tx, sessao);
-    });
+    const sessao = await lerSessao(db(), empresa, token);
+    if (sessao) {
+      const cadastro = await cadastroDaSessao(db(), sessao);
+      await repetirSeTravaOcupada(() => withTransaction(async (tx) => {
+        if (cadastro && dados.data.todos) await sairDeTodosDoCadastro(tx, sessao, cadastro);
+        else if (cadastro) await sairDesteAparelho(tx, sessao, cadastro);
+        else if (dados.data.todos) await sairDeTodos(tx, sessao);
+        else await sair(tx, sessao);
+      }));
+    }
     const resposta = NextResponse.json({ ok: true }, { headers: HEADERS_AREA });
     resposta.cookies.set(cookieApagado(empresa));
     return resposta;

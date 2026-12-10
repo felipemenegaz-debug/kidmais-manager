@@ -5,6 +5,7 @@ import {
   resumoAreaFamilia, salvarAvisoFixo, tratarAvisoPagamento,
 } from "@/lib/area-familia/admin";
 import { areaFamiliaLigada, pepperIdentidade } from "@/lib/area-familia/http";
+import { repetirSeTravaOcupada } from "@/lib/area-familia/varias-festas";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
@@ -62,7 +63,8 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
     const input = acao.parse(await request.json());
     const pepper = pepperIdentidade();
     if (!pepper) return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
-    const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
+    // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.
+    const executar = () => withTenantTransaction(sessao, null, async (tx, tenant) => {
       exigirGestaoNoTenant(tenant, "Só a gestão do buffet gerencia o acesso da família.");
       const ctx = { empresaId: tenant.empresaComprovada, usuarioId: tenant.usuarioId };
       switch (input.acao) {
@@ -76,6 +78,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
         case "AVISO_FIXO": return salvarAvisoFixo(tx, ctx, festaId, input.texto);
       }
     });
+    const data = input.acao === "DESCONECTAR_TODOS" ? await repetirSeTravaOcupada(executar) : await executar();
     return jsonNoStore({ ok: true, data });
   } catch (error) {
     return erro(error);

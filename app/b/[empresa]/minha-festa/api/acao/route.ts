@@ -5,6 +5,7 @@ import { corpoAcaoFamilia, MENSAGENS_ACAO } from "@/lib/area-familia/acoes-http"
 import {
   areaFamiliaLigada, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
+import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   try {
     const sessao = await lerSessao(db(), empresa, token);
     if (!sessao || !token) return SESSAO_ENCERRADA();
-    const limite = await limitarAcaoDaSessao(sessao.sessaoId, pepper);
+    const limite = await limitarAcaoDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, dados.data, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
