@@ -23,11 +23,21 @@ export function formatarMoedaDigitada(valor: string): string {
   return numeroParaMoeda(moedaParaNumero(valor));
 }
 
-/** Sem regras informadas: legado (PIX à vista 10%, parcelado 3%). Endereço de outra empresa: regras dela. */
+/**
+ * Sem regras informadas: legado (PIX à vista 10%, parcelado 3%). Endereço de outra empresa: regras dela. Cartão só tem
+ * desconto durante promoção (`cartaoPercentual`, migration 153); fora dela, 0 como sempre.
+ */
 export function descontoPagamento(forma: FormaPagamento | "", regras: RegrasPagamento = REGRAS_LEGADAS): number {
   if (forma === "pix_avista") return regras.pixAvistaPercentual / 100;
   if (forma === "pix_parcelado") return regras.pixParceladoPercentual / 100;
+  if (forma === "cartao_cielo") return (regras.cartaoPercentual ?? 0) / 100;
   return 0;
+}
+
+/** Subtítulo do card do cartão: o rótulo da empresa e, na promoção, o desconto. */
+export function rotuloCartao(regras: RegrasPagamento): string {
+  const pct = regras.cartaoPercentual ?? 0;
+  return pct > 0 ? `${regras.cartaoRotulo} · ${pct}% de desconto` : regras.cartaoRotulo;
 }
 
 export function calcularTotalPagamento(

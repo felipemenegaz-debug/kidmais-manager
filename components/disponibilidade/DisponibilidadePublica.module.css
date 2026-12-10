@@ -487,6 +487,20 @@
 }
 
 .day { position: relative; }
+/* Promoção de pacote (154): estrela num canto livre do dia (Fable r1: no topo esquerdo cobria o número) e na legenda.
+   Desktop: rodapé esquerdo (selo no topo direito, símbolo no rodapé direito). Até 620px: topo direito (o selo desce ao rodapé). */
+.promoStar {
+  position: absolute;
+  bottom: 9px;
+  left: 10px;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--sky);
+  text-shadow: 0 0 8px #7dd3fc66;
+}
+.promoLegend { font-style: normal; color: var(--sky); }
+.discountOrigins { margin: 4px 0 2px; padding-left: 16px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .dayDiscount { background-image: radial-gradient(ellipse at 100% 0%, #3b1d7a66, transparent 65%); }
 .discountBadge {
   position: absolute;
@@ -551,6 +565,12 @@
   /* Célula estreita: o selo desce para o rodapé (no lugar do símbolo; a cor da célula continua dizendo o estado). */
   .discountBadge { top: auto; right: auto; bottom: 6px; left: 50%; transform: translateX(-50%); padding: 1px 4px; font-size: 8.5px; }
   .dayDiscount small { visibility: hidden; }
+  .promoStar { bottom: auto; left: auto; top: 4px; right: 4px; font-size: 9px; }
+}
+
+/* Telas de ~320px (Fable r4 P3): a ★ menor e no canto, longe do segundo dígito. */
+@media (max-width: 350px) {
+  .promoStar { top: 3px; right: 2px; font-size: 8px; }
 }
 
 /* Botão de pausa da página e "reduzir movimento" do sistema param os efeitos do desconto. */

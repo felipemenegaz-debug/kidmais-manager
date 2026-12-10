@@ -50,6 +50,8 @@ function executorInstrumentado(comCapacidade: boolean, antesDeResponder?: (sql: 
     [/FROM agenda_saloes\s+WHERE/, [{ id: salaoId, ativo: true, combinado: false, membros: null,
       ordem: 1, nome: "Salão", capacidade_convidados: 50, convidados_minimo: 20 }]],
     [/to_regclass\('public\.disponibilidade_config_legada'\)/, [{ ok: true }]],
+    // 154 ausente: a sonda responde e nenhuma outra leitura de promoção é feita.
+    [/kidmais154_promocao_sem_sobreposicao/, [{ instalada: false }]],
     [/FROM disponibilidade_config_legada WHERE/, [{ conteudo: { pacoteOverrides: [{ ...override, motivo: "interno" }], descontos: [desconto] } }]],
     [/SELECT codigo FROM public\.empresas/, [{ codigo: "buffet-a" }]],
     // Carga das empresas ativas do limite público (registro frio).
@@ -116,17 +118,19 @@ async function respostaAnterior(db: () => DbExecutor, codigo: string | null) {
   const { lerConfigLegada } = modulo("lib/disponibilidade/config-legada-armazem.ts") as typeof import("./config-legada-armazem.ts");
   const { descontosPublicosDaEmpresa } = modulo("lib/comercial/descontos-dia-publico.ts") as typeof import("../comercial/descontos-dia-publico.ts");
   const { descontosPorIdV1 } = modulo("lib/comercial/descontos-dia.ts") as typeof import("../comercial/descontos-dia.ts");
+  const { promocoesPublicasDaEmpresa } = modulo("lib/comercial/promocoes-pacote-db.ts") as typeof import("../comercial/promocoes-pacote-db.ts");
   const { ofertasDoIntervalo, aplicarOferta } = modulo("lib/comercial/oferta-intervalo.ts") as typeof import("../comercial/oferta-intervalo.ts");
   const kidmais = codigo === null;
   const incluirCombinados = await combinadosPublicos(db());
   const escopo = kidmais ? await escopoPublico(db) : await escopoCotacaoPublica(db, codigo);
   assert.ok(escopo.empresaId);
   const saloesLivres = new Map<HorarioCandidatoPublico, string[]>();
-  const [dias, legado, descontosEmpresa] = await Promise.all([
+  const [dias, legado, descontosEmpresa, promocoes] = await Promise.all([
     consultarDisponibilidadePeriodo(inicio, fim, undefined, undefined, escopo,
       { convidados, saloesLivres, incluirCombinados, duracaoMinutos: duracaoAceita(null) }),
     kidmais ? lerConfigLegada(db()) : null,
     descontosPublicosDaEmpresa(db(), escopo.empresaId),
+    promocoesPublicasDaEmpresa(db(), escopo.empresaId),
   ]);
   assert.ok(descontosEmpresa);
   const ofertas = await ofertasDoIntervalo(db(), escopo.empresaId, kidmais, inicio, fim, convidados, saloesLivres.size > 0);
@@ -134,16 +138,18 @@ async function respostaAnterior(db: () => DbExecutor, codigo: string | null) {
     pacoteOverrides: legado?.pacoteOverrides.map(({ data, horario, pacote, status }) => ({ data, horario, pacote, status })) ?? [],
     descontos: legado?.descontos.map(({ data, horario, pacote, percentual, titulo }) => ({ data, horario, pacote, percentual, titulo })) ?? [],
     descontosEmpresa: kidmais ? descontosPorIdV1(descontosEmpresa) : descontosEmpresa,
+    ...(promocoes ? { promocoes } : {}),
   } }).json();
 }
 
 for (const { codigo, comCapacidade, antes, depois } of [
   // +1 em cada lado desde a 133 (Agenda lenta F6): a sonda da função de ocupações por empresa.
-  { codigo: null, comCapacidade: false, antes: 20, depois: 15 },
-  { codigo: "buffet-a", comCapacidade: false, antes: 20, depois: 15 },
+  // +1 em cada lado desde a 154 (promoções de pacote): a sonda da função da 154 (sem ela, nenhuma outra leitura).
+  { codigo: null, comCapacidade: false, antes: 21, depois: 16 },
+  { codigo: "buffet-a", comCapacidade: false, antes: 21, depois: 16 },
   // Com configuração de capacidade e combinados. Em /b também passa por plano e assinatura instalados.
-  { codigo: null, comCapacidade: true, antes: 24, depois: 18 },
-  { codigo: "buffet-a", comCapacidade: true, antes: 32, depois: 24 },
+  { codigo: null, comCapacidade: true, antes: 25, depois: 19 },
+  { codigo: "buffet-a", comCapacidade: true, antes: 33, depois: 25 },
 ]) {
   test(`disponibilidade em 61 dias, ${codigo ?? "Kidmais"}: ${antes} → ${depois} consultas`, async t => {
     for (const [chave, valor] of Object.entries({

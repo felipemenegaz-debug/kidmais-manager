@@ -6,6 +6,11 @@ import { motivoPacoteNoPeriodo, type OfertaPeriodo } from "./venda-periodo.ts";
 
 import { descontoSobreBase } from "./descontos-dia.ts";
 import { centavosPorPontos } from "./modelo-preco.ts";
+import { promocaoDoDia, somarDescontos } from "./promocoes-pacote.ts";
+import { lerPromocoesPacote } from "./promocoes-pacote-db.ts";
+
+/** Preço do cartão da etapa Pacote. `percentualDia`/`promocao` só quando uma promoção de pacote vale na data. */
+export type PrecoCartao = { base: number; liquido: number; percentual: number; faturados: number; percentualDia?: number; promocao?: { nome: string; percentual: number } };
 
 type FaixaCartao = { exata: boolean; tipo: string; min: number; max: number | null; valor: string };
 
@@ -100,7 +105,15 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
      WHERE p.empresa_id = $1::uuid AND p.ativo AND p.vigente AND p.arquivado_em IS NULL
        AND ($4::text[] IS NULL OR p.codigo = ANY($4::text[]) OR p.codigo ~ '^[A-Z][A-Z0-9_]{1,49}$')
      ORDER BY p.codigo, r.vigencia_inicio`, params);
-  const pacotes = new Map<string, OfertaPeriodo & { precosAplicaveis?: Set<string>; precoNoMinimo?: number | null; precoData?: { base: number; liquido: number; percentual: number; faturados: number } | null }>();
+  // Promoção de pacote (154) no preço do cartão, pela mesma regra da cotação (pricing.service): a maior que vale para a data
+  // da festa, somada ao desconto do dia, com teto de 50%. Sem a 154 ou sem promoção, o cartão fica como antes.
+  let promocaoCartao: { nome: string; percentual: number } | null = null;
+  if (incluirPrecoCartao && quantidadeCartao) {
+    const { hoje, promocoes } = await lerPromocoesPacote(db, empresa, inicio);
+    const promo = hoje ? promocaoDoDia(promocoes, inicio, hoje) : null;
+    promocaoCartao = promo ? { nome: promo.nome, percentual: promo.percentual } : null;
+  }
+  const pacotes = new Map<string, OfertaPeriodo & { precosAplicaveis?: Set<string>; precoNoMinimo?: number | null; precoData?: PrecoCartao | null }>();
   for (const row of rows) {
     // F2 (09/12/2026): na dona, os sete V1 e os extras dela (P_…); a mesma regra da lista (oferta-publica) e da cotação.
     if (kidmais && !codigoDaOfertaDaDona(row.pacote)) continue;
@@ -109,8 +122,12 @@ export async function ofertasDoIntervalo(db: DbExecutor, empresa: string, kidmai
       const faturados = Math.max(quantidadeCartao ?? 0, row.minimo ?? 0);
       const base = incluirPrecoCartao && quantidadeCartao && (!row.maximo || quantidadeCartao <= row.maximo)
         ? precoDoMinimo(row.precos_cartao ?? [], faturados) : null;
-      const percentual = Number(row.percentual_cartao ?? 0);
-      const precoData = base === null ? null : { base, faturados, percentual, liquido: descontoSobreBase(base, percentual).aplicado };
+      const percentualDia = Number(row.percentual_cartao ?? 0);
+      const percentual = somarDescontos(percentualDia, promocaoCartao?.percentual ?? 0);
+      const precoData: PrecoCartao | null = base === null ? null : {
+        base, faturados, percentual, liquido: descontoSobreBase(base, percentual).aplicado,
+        ...(promocaoCartao ? { percentualDia, promocao: promocaoCartao } : {}),
+      };
       pacote = { ...(incluirPrecoCartao && quantidadeCartao ? { precoData } : {}), codigo: row.pacote, convidadosMinimos: row.minimo, convidadosMaximos: row.maximo, disponibilidade: [],
         ...(incluirPrecoCartao && row.minimo ? { precoNoMinimo: precoDoMinimo(row.precos_cartao ?? [], row.minimo) } : {}),
         saloesPermitidos: row.saloes, ...(convidados ? { precosAplicaveis: new Set<string>() } : {}) };

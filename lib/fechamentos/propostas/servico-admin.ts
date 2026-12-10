@@ -15,7 +15,7 @@ import { obterContextoComercial, precificarAdicionais } from "../../comercial/se
 import { PricingServiceError } from "../../comercial/services/errors.ts";
 import { observacoesDasEscolhas } from "../../comercial/adicionais-escolhas.ts";
 import { ITEM_DE_ESCOLHA_SQL } from "../../comercial/itens-de-escolha.ts";
-import { lerRegrasPagamento, percentualDaForma, REGRAS_LEGADAS } from "../../comercial/regras-pagamento.ts";
+import { lerRegrasPagamento, percentualDaForma, promocaoDaCondicao, REGRAS_LEGADAS, type PromocaoNaCondicao } from "../../comercial/regras-pagamento.ts";
 import type { CondicaoPix } from "../../comercial/condicao-pagamento.ts";
 import { sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.ts";
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
@@ -160,7 +160,11 @@ export type ConteudoProposta = {
     buffet: CategoriaBuffetCongelada[];
     itensEspecificos: Array<{ itemId: string; categoriaId: string | null; codigo: string; nome: string }>;
   };
-  pagamento: { forma: string; descontoPercentual: number; condicaoPix: CondicaoPix | null };
+  /**
+   * `promocao` (153, Astra r1 P2-2): a promoção que definiu o percentual na publicação, congelada com ele; o aceite a copia
+   * para a condição. Ausente fora de promoção e em toda versão anterior (o hash da versão publicada não muda).
+   */
+  pagamento: { forma: string; descontoPercentual: number; condicaoPix: CondicaoPix | null; promocao?: PromocaoNaCondicao };
   referenciaEstrutural: ReferenciaEstrutural;
   validaAte: string;
 };
@@ -393,6 +397,7 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
   // Conta: desconto só da forma de pagamento, com o percentual da regra da empresa NESTE momento (congelado na versão).
   const regras = (await lerRegrasPagamento(tx, empresaId)) ?? REGRAS_LEGADAS;
   const descontoPercentual = percentualDaForma(regras, entrada.formaPagamento);
+  const promocao = promocaoDaCondicao(regras);
   const composicao = comporProposta({
     convidados: entrada.convidados, minimoFaturavel: entrada.minimoFaturavel, cobranca: entrada.cobranca,
     adicionaisCentavos: adicionais.map((a) => a.valorTotalCentavos), forma: entrada.formaPagamento, descontoPercentual,
@@ -447,7 +452,7 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
     composicao,
     adicionais,
     pacoteComposicao,
-    pagamento: { forma: entrada.formaPagamento, descontoPercentual, condicaoPix },
+    pagamento: { forma: entrada.formaPagamento, descontoPercentual, condicaoPix, ...(promocao ? { promocao } : {}) },
     referenciaEstrutural,
     validaAte: validade.normal,
   };

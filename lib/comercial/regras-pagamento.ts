@@ -10,7 +10,16 @@ import type { FormaComercial } from "./condicao-pagamento.ts";
  *
  * O percentual vale no momento em que a condição é criada: ele é gravado na própria condição
  * (`descontoPercentual`) e o contrato usa o gravado. Condição sem o campo (todas as anteriores) usa o legado.
+ *
+ * Promoção: desde a fase 2 (migration 154, modelo A de Felipe em 07/12/2026) a promoção é desconto no PACOTE, somado ao do dia
+ * da semana na cotação (lib/comercial/promocoes-pacote.ts); ela não mexe mais nos percentuais de pagamento, que seguem em
+ * cascata sobre o valor já com desconto. A substituição de Pix e cartão da 153 saiu do código. Condições gravadas durante a
+ * fase 1 (com `promocao {id, nome}` e o percentual dela) continuam valendo como foram gravadas: revisão e contrato usam o gravado.
  */
+export type PromocaoAplicada = { id: string; nome: string; inicio: string; fim: string };
+/** O que fica na condição de pagamento: só o que identifica a promoção (o percentual já vai em `descontoPercentual`). */
+export type PromocaoNaCondicao = { id: string; nome: string };
+
 export type RegrasPagamento = {
   pixAvistaPercentual: number;
   pixParceladoPercentual: number;
@@ -18,6 +27,10 @@ export type RegrasPagamento = {
   cartaoRotulo: string;
   /** Selo automático de -15% de segunda a quinta no calendário público (regra da tela da Kidmais). */
   descontoDiaUtil: boolean;
+  /** Desconto do cartão; existia só durante promoção da fase 1 (153). Hoje nunca é preenchido: o cartão não tem desconto. */
+  cartaoPercentual?: number;
+  /** Promoção da fase 1 que definia os percentuais; hoje nunca é preenchida (ver o cabeçalho). */
+  promocao?: PromocaoAplicada | null;
 };
 
 export const REGRAS_LEGADAS: RegrasPagamento = Object.freeze({
@@ -34,7 +47,19 @@ export const REGRAS_NEUTRAS: RegrasPagamento = Object.freeze({
 export const REGRAS_PUBLICAS_ANTES_DA_077: RegrasPagamento = Object.freeze({ ...REGRAS_LEGADAS, cartaoRotulo: "Cartão de crédito", descontoDiaUtil: false });
 
 export function percentualDaForma(regras: RegrasPagamento, forma: FormaComercial): number {
-  return forma === "PIX_AVISTA" ? regras.pixAvistaPercentual : forma === "PIX_PARCELADO" ? regras.pixParceladoPercentual : 0;
+  return forma === "PIX_AVISTA" ? regras.pixAvistaPercentual : forma === "PIX_PARCELADO" ? regras.pixParceladoPercentual : (regras.cartaoPercentual ?? 0);
+}
+
+/** O que identifica a promoção vigente nas regras (null fora dela). A promoção substitui as três formas. */
+export function promocaoDaCondicao(regras: RegrasPagamento): PromocaoNaCondicao | null {
+  return regras.promocao ? { id: regras.promocao.id, nome: regras.promocao.nome } : null;
+}
+
+/** Campos a gravar na condição: o percentual da forma e, se veio de promoção, o id e o nome dela. */
+function campoDaCondicao(regras: RegrasPagamento, forma: FormaComercial): { descontoPercentual: number; promocao?: PromocaoNaCondicao } {
+  const descontoPercentual = percentualDaForma(regras, forma);
+  const promocao = promocaoDaCondicao(regras);
+  return promocao ? { descontoPercentual, promocao } : { descontoPercentual };
 }
 
 export async function regrasPagamentoInstaladas(tx: DbExecutor) {
@@ -45,6 +70,11 @@ export async function regrasPagamentoInstaladas(tx: DbExecutor) {
 export async function lerRegrasPagamento(tx: DbExecutor, empresaId: string | null): Promise<RegrasPagamento | null> {
   if (!await regrasPagamentoInstaladas(tx)) return null;
   if (!empresaId) return REGRAS_NEUTRAS;
+  return regrasNormais(tx, empresaId);
+}
+
+/** Regras gravadas da empresa (077); neutras sem linha. Supõe a 077 instalada. */
+export async function regrasNormais(tx: DbExecutor, empresaId: string): Promise<RegrasPagamento> {
   const linha = (await tx.query<{ pix_avista_percentual: number; pix_parcelado_percentual: number; cartao_rotulo: string; desconto_dia_util: boolean }>(
     `SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util
        FROM public.empresa_regras_pagamento WHERE empresa_id = $1::uuid`, [empresaId])).rows[0];
@@ -65,10 +95,13 @@ export async function lerRegrasPagamento(tx: DbExecutor, empresaId: string | nul
  * valor; nem a regra vigente nem o legado 10/3 entram (Astra r2, P1, 16/11/2026).
  */
 export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial,
-  anterior: { forma?: string | null; descontoPercentual?: number | null } | null | undefined,
-  formaRegistrada?: string | null) {
+  anterior: { forma?: string | null; descontoPercentual?: number | null; promocao?: PromocaoNaCondicao | null } | null | undefined,
+  formaRegistrada?: string | null): Promise<{ descontoPercentual?: number; promocao?: PromocaoNaCondicao }> {
+  // Mesma forma: o percentual gravado e a promoção que o originou ficam, mesmo depois que ela termina (decisão de 07/12/2026).
   if (anterior && anterior.forma === forma)
-    return typeof anterior.descontoPercentual === "number" ? { descontoPercentual: anterior.descontoPercentual } : {};
+    return typeof anterior.descontoPercentual === "number"
+      ? { descontoPercentual: anterior.descontoPercentual, ...(anterior.promocao ? { promocao: anterior.promocao } : {}) }
+      : {};
   if (!anterior && formaRegistrada === forma) return { descontoPercentual: 0 };
   return regraNaCondicao(tx, empresaId, forma);
 }
@@ -85,7 +118,7 @@ export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string 
     const vigente = percentualDaForma(vigentes, forma);
     if (vigente !== exibido) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes);
   }
-  return regras ? { descontoPercentual: percentualDaForma(regras, forma) } : {};
+  return regras ? campoDaCondicao(regras, forma) : {};
 }
 
 export class RegrasPagamentoMudaramError extends Error {
@@ -105,5 +138,5 @@ export class RegrasPagamentoMudaramError extends Error {
 export async function regraNaCondicao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial) {
   const regras = await lerRegrasPagamento(tx, empresaId);
   if (!regras) return {};
-  return { descontoPercentual: percentualDaForma(regras, forma) };
+  return campoDaCondicao(regras, forma);
 }

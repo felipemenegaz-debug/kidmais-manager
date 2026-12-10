@@ -30,6 +30,7 @@ import type {
   PeriodoDisponibilidadePublica,
 } from "@/lib/disponibilidade/services/models";
 import { textoPercentual } from "@/lib/comercial/descontos-dia";
+import { campoPromocoes } from "@/lib/comercial/promocoes-pacote";
 import styles from "./AdminDisponibilidade.module.css";
 
 const MESES = [
@@ -237,6 +238,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
         descontos: admin.descontos ?? [],
         // Regras de desconto por dia da empresa (as que a cotação cobra). Presente = sem 15% fixo nem desconto por data.
         ...(admin.descontosEmpresa ? { descontosEmpresa: admin.descontosEmpresa } : {}),
+        ...campoPromocoes(admin.promocoes),
       } satisfies DisponibilidadeConfig,
       bloqueios: admin.bloqueios ?? [],
       operacionalPorData: Object.fromEntries(
@@ -980,11 +982,17 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                     </strong>
                     <span>
                       {descontoSelecionado.titulo}
-                      {descontoSelecionado.origem === "personalizado"
-                        ? " • desconto personalizado"
-                        : descontoSelecionado.origem === "empresa"
-                          ? " • desconto por dia da semana"
-                          : " • regra automática de segunda a quinta"}
+                      {descontoSelecionado.origem === "promocao"
+                        ? " • promoção"
+                        : descontoSelecionado.comPromocao
+                          ? " • desconto do dia + promoção"
+                          : descontoSelecionado.origem === "personalizado"
+                            ? " • desconto personalizado"
+                            : descontoSelecionado.origem === "empresa"
+                              ? " • desconto por dia da semana"
+                              : descontoSelecionado.origem === "dia_util"
+                                ? " • regra automática de segunda a quinta"
+                                : ""}
                     </span>
                   </div>
                 )}

@@ -40,6 +40,7 @@ import {
 } from "./data";
 import {
   calcularTotalPagamento,
+  rotuloCartao,
   formatarMoedaDigitada,
   moedaParaNumero,
   numeroParaMoeda,
@@ -61,6 +62,7 @@ import {
   avisoDescontoDoPacote,
 } from "@/lib/comercial/descontos";
 import { descontoSobreBase, textoPercentual, type OrigemDesconto } from "@/lib/comercial/descontos-dia";
+import { campoPromocoes } from "@/lib/comercial/promocoes-pacote";
 import {
   CONFIG_SEM_RESPOSTA,
   DisponibilidadeConfig,
@@ -563,6 +565,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             pacoteOverrides: [],
             descontos: json.comercial?.descontos ?? [],
             ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
+            ...campoPromocoes(json.comercial?.promocoes),
           });
           setCandidatosHorario(candidatosDisponiveis(periodo));
           setPeriodosDoDia(periodos);
@@ -1206,6 +1209,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         pacoteOverrides: origemInterna ? json.comercial?.pacoteOverrides ?? [] : [],
         descontos: json.comercial?.descontos ?? [],
         ...(json.comercial?.descontosEmpresa ? { descontosEmpresa: json.comercial.descontosEmpresa } : {}),
+        ...campoPromocoes(json.comercial?.promocoes),
       });
       setHorarioRecusado(null);
       return true;
@@ -1532,7 +1536,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           // Percentual mostrado para a forma escolhida: se a regra mudou desde então, o servidor recusa (409) e devolve a atual.
           ...(form.formaPagamento ? {
             descontoFormaPagamentoExibido: form.formaPagamento === "pix_avista" ? pagamento.pixAvistaPercentual
-              : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : 0,
+              : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : (pagamento.cartaoPercentual ?? 0),
           } : {}),
           condicaoPixPretendida: form.formaPagamento === "pix_parcelado" ? {
             entrada: form.pixEntrada ? form.pixEntrada.replace(",", ".") : null,
@@ -3322,6 +3326,11 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                 que {marca.a} aprovar o fechamento e disponibilizar o contrato.
               </StepTitle> : <h3>Forma de pagamento</h3>}
 
+              {pagamento.promocao && (
+                <p className={styles.promoBadge} role="status">
+                  <strong>{pagamento.promocao.nome}</strong> · desconto da promoção já aplicado nos valores abaixo
+                </p>
+              )}
               <div className={styles.paymentGrid}>
                 <PaymentCard
                   title="PIX à vista"
@@ -3357,11 +3366,13 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                 />
                 <PaymentCard
                   title="Cartão"
-                  subtitle={pagamento.cartaoRotulo}
+                  subtitle={rotuloCartao(pagamento)}
                   detail="Condições liberadas depois da aprovação."
                   selected={form.formaPagamento === "cartao_cielo"}
                   total={
-                    valorInformado ? numeroParaMoeda(valorInformado) : undefined
+                    valorInformado
+                      ? numeroParaMoeda(calcularTotalPagamento(valorInformado, "cartao_cielo", pagamento).total)
+                      : undefined
                   }
                   onClick={() => atualizar("formaPagamento", "cartao_cielo")}
                 />

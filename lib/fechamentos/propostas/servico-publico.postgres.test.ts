@@ -1617,3 +1617,23 @@ test("r2 P2: prova vencida no meio do preenchimento — a conclusão recusa com 
     assert.equal((await fechamentoDa(pub.propostaId)).length, 1);
   });
 });
+
+test("154 (modelo A, Felipe 07/12): promoção da 153 (só Pix/cartão) não muda mais o pagamento; a proposta congela o Pix normal, sem promoção", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const com153 = (await a.query("SELECT to_regclass('public.empresa_promocoes_pagamento') IS NOT NULL AS ok")).rows[0].ok === true;
+  if (!com153) return t.skip("modelo sem a 153");
+  await emTx(async () => {
+    const f = await montar();
+    await a.query(`INSERT INTO empresa_promocoes_pagamento (empresa_id, nome, inicio, fim, pix_avista_percentual, pix_parcelado_percentual, cartao_percentual)
+       VALUES ($1::uuid, 'Black Friday', (now() AT TIME ZONE 'America/Sao_Paulo')::date, (now() AT TIME ZONE 'America/Sao_Paulo')::date + 3, 15, 0, 5)`, [f.c.empresa]);
+    const pub = await emitida(f);
+    const conteudo = (await a.query<{ c: { pagamento: { descontoPercentual: number; promocao?: unknown } } }>(
+      `SELECT conteudo AS c FROM proposta_fechamento_versoes WHERE id = $1::uuid`, [pub.versaoId])).rows[0].c;
+    assert.deepEqual([conteudo.pagamento.descontoPercentual, conteudo.pagamento.promocao ?? null], [10, null], "Pix normal, a substituição saiu");
+    const v = await abrir(f, pub.token);
+    const r = await concluir(f, conclusao(pub.token, v));
+    assert.equal(r.repetida, false);
+    const [fe] = await fechamentoDa(pub.propostaId);
+    const c = fe.condicao_pagamento as { descontoPercentual: number; promocao?: unknown };
+    assert.deepEqual([c.descontoPercentual, c.promocao ?? null], [10, null]);
+  });
+});

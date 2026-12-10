@@ -69,7 +69,8 @@ const ESTADO_POSTGRES = {
   "lib/comercial/catalogo-buffet-078.postgres.test.ts": { descartavel: "063" },
   // Disponibilidade do pacote por empresa: tela (cotação pública e administração) = servidor; isolamento; legado Kidmais.
   "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094" },
-  "lib/comercial/paridade-preco-minimo.postgres.test.ts": { descartavel: "094" },
+  // 154 (08/12/2026): também no modelo 154, com a volta da promoção de pacote no preço do cartão (igual à cotação).
+  "lib/comercial/paridade-preco-minimo.postgres.test.ts": { descartavel: "094", tambem: ["154"] },
   "lib/comercial/disponibilidade-empresa.postgres.test.ts": { descartavel: "063", tambem: ["094", "b14-P10", "b14-P11", "b14-P12", "b14-P12-sem091"] },
   // F-L: script de fixtures da atualização de staging (scripts/fixture-atualizacao-staging.cjs) no schema de staging (até a 078).
   "lib/comercial/fixture-atualizacao-staging.postgres.test.ts": { descartavel: "078" },
@@ -415,7 +416,7 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
   "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151" },
-  "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "151" },
+  "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "153" },
   // 05/12/2026 (LOCAL): Etapa 5: revisão da proposta concluída (travas, situação do pedido, corridas).
   "lib/fechamentos/propostas/servico-pos-conclusao.postgres.test.ts": { descartavel: "151" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
@@ -481,7 +482,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },
@@ -532,7 +533,10 @@ const ESTADO_POSTGRES = {
   "lib/comercial/servicos-103.postgres.test.ts": { descartavel: "103", tambem: ["102"] },
   // 16/11/2026: D1 Descontos e formas de pagamento: com a 077 (122) e sem ela (075).
   "lib/comercial/regras-pagamento-admin.postgres.test.ts": { descartavel: "122", tambem: ["075"] },
-  "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122" },
+  // 154 (07/12/2026, LOCAL): promoções de pacote — gatilho por base e dias (concorrente), cotação somada com teto, admin entre empresas, fechamento público.
+  "lib/comercial/promocoes-pacote-154.postgres.test.ts": { descartavel: "154" },
+  // 154 (08/12/2026, r5): o desconto na revisão também no modelo 154, onde a revisão operacional grava fechamento_revisoes.desconto_titulo.
+  "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122", tambem: ["154"] },
   // 01/12/2026: F2 prévia do fechamento administrativo prova o tenant sem trava (NOWAIT de outra conexão passa).
   "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
   // 02/12/2026: F1a retomar/cancelar a contratação sem versão utilizável (banco exclusivo do modelo 145, duas conexões).

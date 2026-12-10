@@ -205,7 +205,7 @@ export default function RevisaoComercial({ fechamentoId }: { fechamentoId: strin
         {f.valorNegociado !== null && <p>Base negociada proposta: {formatarMoeda(f.valorNegociado)}</p>}
         <h3>Condição pretendida pelo cliente</h3>
         <p>{formatarCondicaoPix(condicao?.pretendida ?? null)}</p>
-        {previa && <p>Base comercial {formatarMoeda(previa.valorBaseComercial)} · desconto {previa.descontoFormaPagamentoPercentual}% · <strong>Contrato {formatarMoeda(previa.valorFinalContrato)}</strong></p>}
+        {previa && <p>Base comercial {formatarMoeda(previa.valorBaseComercial)} · desconto {previa.descontoFormaPagamentoPercentual}%{condicao?.promocao ? ` (promoção ${condicao.promocao.nome})` : ""} · <strong>Contrato {formatarMoeda(previa.valorFinalContrato)}</strong></p>}
       </section>
       {condicao?.revisaoStatus === "PENDENTE" && f.status === "AGUARDANDO_APROVACAO" && <section className={styles.card}>
         <h2>Decisão do buffet</h2>
