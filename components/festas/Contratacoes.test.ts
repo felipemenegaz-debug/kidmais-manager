@@ -31,6 +31,7 @@ const mocksLista = {
     '@/components/admin/marketing/OrigemPainel': { default: () => React.createElement('div', { 'data-origem': 'sim' }), __esModule: true },
     '@/components/admin/CancelarFechamento': cancelarFechamento,
     '@/components/admin/contrato-url': { urlContratosDaCliente: (id: string) => `/admin/contratos?clienteId=${id}` },
+    '@/components/admin/LinhaReserva': { LinhaReserva: ({ r }: { r: { texto: string } }) => React.createElement('span', { 'data-reserva': '' }, r.texto) },
 };
 test('cards renderizam identificação, pagamento e links reais de revisão/contrato', () => {
     const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
@@ -42,6 +43,15 @@ test('cards renderizam identificação, pagamento e links reais de revisão/cont
     assert.equal((html.match(/Gerar contrato/g) ?? []).length, 1);
     assert.equal((html.match(/Cliente arquivado\/inativo/g) ?? []).length, 1);
     assert.doesNotMatch(html, /Cancelar fechamento/, 'sem aoCancelar a lista não oferece o cancelamento');
+});
+
+test('F4b: o card mostra o prazo da reserva do horário quando o item traz a reserva', () => {
+    const { ContratacoesLista } = carregar('components/festas/Contratacoes.tsx', mocksLista);
+    const base = classificarContratacao({ id: 'f1', clienteId: 'cl', cliente: 'Cliente sintético', clienteStatus: 'ATIVO', data: '2026-09-19', inicio: '11:00', fim: '15:00', pacote: 'Pacote', convidados: 40, criadoEm: '2026-09-16T10:00:00Z', status: 'AGUARDANDO_CONTRATO', contratoId: 'c1', edicaoEstado: 'AGUARDANDO_CLIENTE' } as never)!;
+    const com = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<{ itens: unknown[] }>, { itens: [{ ...base, reserva: { texto: 'Horário reservado até 11/12 12:00', selo: null, vencida: false } }] }));
+    assert.match(com, /data-reserva="">Horário reservado até 11\/12 12:00/);
+    const sem = renderToStaticMarkup(React.createElement(ContratacoesLista as React.ComponentType<{ itens: unknown[] }>, { itens: [base] }));
+    assert.doesNotMatch(sem, /data-reserva/);
 });
 
 test('Em contratação: "Cancelar fechamento" só no item AGUARDANDO_CONTRATO, com cliente e sem contrato', () => {
@@ -85,6 +95,7 @@ for (const permissao of [true, false]) test(`Em contratação: ${permissao ? 'ca
         '@/lib/contratos/documento/formatters': { formatarMoeda: String, formatarFormaPagamento: String },
         '@/components/admin/marketing/OrigemPainel': { default: () => null },
         '@/components/admin/contrato-url': { urlContratosDaCliente: (id: string) => `/admin/contratos?clienteId=${id}` },
+        '@/components/admin/LinhaReserva': { LinhaReserva: () => null },
         '@/components/admin/CancelarFechamento': moduloReal('components/admin/CancelarFechamento.tsx', {
             '@/lib/http/admin-fetch': { adminFetch }, './oportunidades/MotivoPerda': { MotivoPerda }, './CancelarFechamento.module.css': cssFalso,
         }),
@@ -135,13 +146,15 @@ for (const permissao of [true, false]) test(`Em contratação: ${permissao ? 'ca
 
 test('API "Em contratação": podeCancelarFechamento vem da condição por empresa da revisão, uma vez por resposta, sem mudar os itens', async () => {
     const item = (id: string, x: Record<string, unknown> = {}) => ({ id, clienteId: 'cl', status: 'AGUARDANDO_CONTRATO', contratoId: null, ...x });
-    let linhas: unknown[] = [], permitido = true;
+    let linhas: unknown[] = [], permitido = true, reservas = new Map<string, unknown>();
+    const idsReserva: string[][] = [];
     const tenants: unknown[] = [];
     const { GET } = carregar('app/api/admin/fechamentos/contratacoes/route.ts', {
         '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}) },
         '@/lib/http/api-response': { jsonNoStore: (body: unknown) => Response.json(body), apiErrorResponse: (error: Error) => Response.json({ erro: error.message }, { status: 500 }) },
         '@/lib/saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (tx: unknown, t: object) => unknown) => work({}, { empresaComprovada: 'empresa', papelAtual: 'REPRESENTANTE_AUTORIZADO' }) },
         '@/lib/fechamentos/contratacoes': { listarContratacoes: async () => linhas },
+        '@/lib/contratos/reservas/leitura-tela': { reservasDaLista: async (_tx: unknown, _e: unknown, ids: string[]) => { idsReserva.push(ids); return reservas; } },
         '@/lib/oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async (_tx: unknown, tenant: unknown) => { tenants.push(tenant); return permitido; } },
     });
     const ler = async () => (await (GET as (r: { nextUrl: URL }) => Promise<Response>)({ nextUrl: new URL('https://example.invalid/api/admin/fechamentos/contratacoes') })).json();
@@ -154,6 +167,13 @@ test('API "Em contratação": podeCancelarFechamento vem da condição por empre
     permitido = false;
     body = await ler();
     assert.equal(body.data.podeCancelarFechamento, false, 'sem a permissão do servidor');
+    // F4b (21.5): a reserva do horário só entra no item que tem contrato com reserva aberta; os ids pedidos são os contratos.
+    const resumo = { texto: 'Horário reservado até 11/12 12:00', selo: null, vencida: false };
+    reservas = new Map([['k', resumo]]);
+    body = await ler();
+    assert.deepEqual(idsReserva.at(-1), ['k']);
+    assert.deepEqual(body.data.itens, [linhas[0], linhas[1], { ...(linhas[2] as object), reserva: resumo }]);
+    reservas = new Map();
     for (const sem of [[item('a', { status: 'APROVADO' })], [item('a', { contratoId: 'k' })], [item('a', { clienteId: null })], []]) {
         linhas = sem;
         const antes: number = tenants.length;
@@ -193,6 +213,7 @@ test('API exige autorização antes da consulta, valida clienteId e usa no-store
         '@/lib/saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (tx: unknown, t: { empresaComprovada: string }) => unknown) => { consultas++; return work({}, { empresaComprovada: 'empresa-comprovada' }); } },
         '@/lib/fechamentos/contratacoes': { listarContratacoes: async (_db: unknown, empresaId: unknown, clienteId: unknown) => { empresas.push(empresaId); clientes.push(clienteId); return [{ id: 'sintetico' }]; } },
         '@/lib/oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async () => { throw Error('sem item cancelável não consulta'); } },
+        '@/lib/contratos/reservas/leitura-tela': { reservasDaLista: async () => new Map() },
     });
     const get = GET as (r: { nextUrl: URL }) => Promise<Response>;
     const req = (query = '') => ({ nextUrl: new URL('https://example.invalid/api/admin/fechamentos/contratacoes' + query) });

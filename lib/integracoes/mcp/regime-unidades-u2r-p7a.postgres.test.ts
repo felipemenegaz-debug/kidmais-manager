@@ -74,7 +74,7 @@ const ENV = (empresas: string[]) => ({ ...ENV_OK, MCP_TENANT_ALLOWLIST: empresas
 
 type Ferramentas = typeof import('./ferramentas.ts');
 type Disponibilidade = DependenciasFerramentasMcp['disponibilidade'];
-type Versao = { disponibilidade: Disponibilidade; f: Ferramentas };
+type Versao = { disponibilidade: Disponibilidade; f: Ferramentas; antigo: boolean };
 
 /** Blob do git sobre o texto em LF (o mesmo hash com core.autocrlf ligado ou não). */
 function blob(arquivo: string) {
@@ -91,7 +91,7 @@ function carregarVersao(a: Client, antigo: boolean): Versao {
   const mod = carregarComBanco(antigo ? ANTERIOR.dependencias : 'app/api/mcp/dependencias.ts', a, () => null, { 'integracoes/mcp/servidor': capturar }, new Map()) as
     { transporteMcp(): { ferramentas: DependenciasFerramentasMcp } };
   const f = carregarComBanco(antigo ? ANTERIOR.ferramentas : 'lib/integracoes/mcp/ferramentas.ts', a, () => null, {}, new Map()) as Ferramentas;
-  return { disponibilidade: mod.transporteMcp().ferramentas.disponibilidade, f };
+  return { disponibilidade: mod.transporteMcp().ferramentas.disponibilidade, f, antigo };
 }
 
 async function instalarBase(a: Client) {
@@ -216,7 +216,13 @@ async function executar(a: Client, v: Versao, empresaId: string, args: Args, emp
   }
   await a.query('ROLLBACK TO SAVEPOINT p7a');
   await a.query('RELEASE SAVEPOINT p7a');
-  return { saida: JSON.parse(JSON.stringify(saida)) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } }, sql };
+  // F4b: só a frase da fonte mudou (a cópia fixa de 575a0b26 dizia "reservas confirmadas"); r7 (Astra P3): a troca vale só
+  // para a referência, e a saída atual é comparada sem transformar; r8 (Astra P3): só na observação, sem tocar os demais
+  // campos nem os erros.
+  const s = JSON.parse(JSON.stringify(saida)) as { ok?: Saida; erro?: { classe: string; codigo?: string; resultado?: string; mensagem?: string } };
+  if (v.antigo && s.ok && typeof s.ok.observacao === 'string')
+    s.ok = { ...s.ok, observacao: s.ok.observacao.split('(reservas confirmadas e bloqueios)').join('(festas, horários reservados e bloqueios)') };
+  return { saida: s, sql };
 }
 type Saida = ReturnType<Ferramentas['dtoDatasLivres']>;
 
@@ -314,7 +320,7 @@ test('U2r passo 7a: datas livres do MCP no regime de várias unidades', { timeou
       const s = r.structuredContent as unknown as Saida;
       assert.equal(s.escopo, 'PRINCIPAL');
       assert.deepEqual(datas(s.dias), DATAS_PRINCIPAL, 'datas e horários da principal: X livre (bloqueio só de B), Y ocupada (B livre)');
-      assert.equal(s.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), da unidade principal, de ${X} a ${Z} (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.`);
+      assert.equal(s.observacao, `Fonte: disponibilidade calculada pelo iA.Fest (festas, horários reservados e bloqueios), da unidade principal, de ${X} a ${Z} (fuso America/Sao_Paulo). Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO. É uma consulta: não reserva nem segura a data.`);
       // Critério 33: a descrição publicada por tools/list.
       const ferramenta = tools.find((x) => x.name === 'kidmais_consultar_datas_livres');
       assert.ok(ferramenta?.description, 'datas_livres listada com descrição');
