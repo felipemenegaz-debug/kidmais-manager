@@ -3,7 +3,7 @@ import { target, allowsInternalTls } from './check-database-target.mjs';
 function check(env) {
   const r = result('env');
   const requireValue = (key, valid) => { if (!env[key]?.trim()) r.unknown.push('LOCAL:' + key + '_NOT_AVAILABLE'); else if (!valid(env[key])) r.blockers.push('LOCAL:' + key + '_INVALID'); };
-  for (const [key, value] of Object.entries({ NODE_ENV: 'production', NODE_VERSION: '22.23.2', FESTA_ENABLED: 'true', CONTRATO_ACEITE_DEV_ENABLED: 'false' })) requireValue(key, x => x === value);
+  for (const [key, value] of Object.entries({ NODE_ENV: 'production', NODE_VERSION: '22.23.2', CONTRATO_ACEITE_DEV_ENABLED: 'false' })) requireValue(key, x => x === value);
   requireValue('KIDMAIS_DEPLOY_ENV', x => ['staging', 'production'].includes(x));
   const db = target(env);
   r.blockers.push(...db.blockers);

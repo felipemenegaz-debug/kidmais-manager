@@ -89,7 +89,6 @@ async function linhas(db: Client, cpf: string) {
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });

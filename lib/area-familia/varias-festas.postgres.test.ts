@@ -123,7 +123,6 @@ const linha = async (sessaoId: string) => (await a.query<{ festa: string; origem
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   const com125 = (await a.query("SELECT to_regclass('public.festa_pendencias_familia') IS NOT NULL AS ok")).rows[0].ok;
   if (!com125) return;

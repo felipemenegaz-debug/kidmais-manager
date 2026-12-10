@@ -129,7 +129,6 @@ async function chavePix(empresaId: string, usuarioId: string) {
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   com123 = (await a.query("SELECT to_regclass('public.festa_pessoas') IS NOT NULL AS ok")).rows[0].ok;
   com124 = (await a.query("SELECT to_regclass('public.contrato_assinaturas_papel') IS NOT NULL AS ok")).rows[0].ok;

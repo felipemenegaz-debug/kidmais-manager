@@ -83,7 +83,7 @@ async function main() {
     for(const k of ['SystemRoot','SYSTEMROOT','WINDIR','PATH','Path','TEMP','TMP','COMSPEC','PATHEXT']) if(process.env[k]) env[k]=process.env[k];
     Object.assign(env,{NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',DATABASE_URL:`postgresql://kidmais_descartavel@127.0.0.1:${porta}/${receita.TRABALHO[0]}`,
       DATABASE_SSL:'false',ADMIN_AUTH_SECRET:randomBytes(32).toString('hex'),ADMIN_AUTH_ORIGIN:ORIGEM,
-      RENDER:'true',KIDMAIS_DEPLOY_ENV:'staging',FESTA_ENABLED:'true',EMAIL_PROVIDER:'desativado',KIDMAIS_CAPACIDADE_METRICAS:metricas});
+      RENDER:'true',KIDMAIS_DEPLOY_ENV:'staging',EMAIL_PROVIDER:'desativado',KIDMAIS_CAPACIDADE_METRICAS:metricas});
     servidor=spawn(process.execPath,['--require',path.resolve('scripts/capacidade-local-sonda.cjs'),'node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(WEB)],{env,stdio:['ignore',logs,logs],windowsHide:true});
     async function req(url,s=sessoes[0],body) {
       return new Promise((resolve,reject)=>{

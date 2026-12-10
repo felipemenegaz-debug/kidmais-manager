@@ -167,7 +167,6 @@ async function revisaoInicial(c: Cenario, nativo: Nativo, e: Emitida, data: stri
 }
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });
@@ -523,7 +522,7 @@ function reconciliar(nome: string, contrato: string) {
   try {
     const r = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/festa-019-reconciliar.mjs", "--database", nome, "--apply", "--authorize-write", "--contrato", contrato], {
       cwd: raizRepo, encoding: "utf8", timeout: 120_000,
-      env: { ...process.env, FESTA_ENABLED: "true", FESTA_019_RECONCILIACAO_URL: `postgresql://kidmais_descartavel@127.0.0.1:${portaDescartavel()}/${nome}`,
+      env: { ...process.env, FESTA_019_RECONCILIACAO_URL: `postgresql://kidmais_descartavel@127.0.0.1:${portaDescartavel()}/${nome}`,
         NODE_OPTIONS: `--require "${preload}"`, KIDMAIS_GUARDA_SALAO_ARQUIVO: arquivo, KIDMAIS_REGISTRO_TRANSACOES_ARQUIVO: "1" },
     });
     assert.ok(existsSync(arquivo), `registro do filho ausente (status ${r.status}): ${String(r.stderr).slice(-400)}`);

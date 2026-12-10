@@ -237,7 +237,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   processo web carrega filas, imagem, convite por IA e rotas longas. Há estado em memória que não se divide entre
   instâncias (por exemplo, o limitador do canal MCP e o registro das gerações de convite em curso).
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
-- **165 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
+- **163 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
 - **Sem observabilidade estruturada**: `package.json` não tem biblioteca de log estruturado nem de captura de erros; o
   registro é por `console`.

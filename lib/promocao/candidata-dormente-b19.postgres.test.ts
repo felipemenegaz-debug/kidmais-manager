@@ -250,19 +250,13 @@ test("B-19 (104): sem hash_versao; o módulo Festa aceita a estrutura e o health
   assert.equal(await hashVersaoInstalada(tx), false);
   assert.equal((await a.query<{ assinatura: string }>(estruturaFesta016Sql, [tabelasFesta016])).rows[0]!.assinatura, assinaturaEstruturaFestaAtual,
     "assinatura estrutural = a anterior à 104 (o código de production também a aceita)");
-  const anterior = process.env.FESTA_ENABLED;
-  process.env.FESTA_ENABLED = "true";
-  try {
-    await validarAmbienteFesta(tx);
-    const rota = carregarComBanco("app/api/health/route.ts", a, () => null, {
-      "db/postgres": { db: () => tx, databaseHealthCheck: async () => (await a.query<{ ok: number }>("SELECT 1 AS ok")).rows[0]!.ok === 1 },
-      "identidade/delivery": { validarConfiguracaoOtpAmbiente: () => ({ provider: "gupshup", status: "ready", configured: true, enabled: true }) },
-    }, new Map()) as unknown as { GET: () => Promise<Response> };
-    const r = await rota.GET();
-    assert.equal(r.status, 200, await r.text());
-  } finally {
-    if (anterior === undefined) delete process.env.FESTA_ENABLED; else process.env.FESTA_ENABLED = anterior;
-  }
+  await validarAmbienteFesta(tx);
+  const rota = carregarComBanco("app/api/health/route.ts", a, () => null, {
+    "db/postgres": { db: () => tx, databaseHealthCheck: async () => (await a.query<{ ok: number }>("SELECT 1 AS ok")).rows[0]!.ok === 1 },
+    "identidade/delivery": { validarConfiguracaoOtpAmbiente: () => ({ provider: "gupshup", status: "ready", configured: true, enabled: true }) },
+  }, new Map()) as unknown as { GET: () => Promise<Response> };
+  const r = await rota.GET();
+  assert.equal(r.status, 200, await r.text());
 });
 
 test("B-19 (105): transporte MCP desligado = 503 sem tocar dependência; conexões: 503 SchemaMcpAusente sem a 105, lista e 404 com ela", async () => {

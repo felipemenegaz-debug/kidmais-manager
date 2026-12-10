@@ -94,7 +94,6 @@ async function empresa(tipo: "POR_HORARIO" | "POR_SALAO") {
 }
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });

@@ -74,7 +74,7 @@ test("etapa 3 no PG descartável: sessões, ordem, intercalação, rotas reais, 
   const g = globalThis as unknown as Record<string, unknown>;
   const globaisAntes = { fetch: g.fetch, window: g.window, sessionStorage: g.sessionStorage };
   Object.assign(process.env, { NODE_ENV: "test", ADMIN_AUTH_ORIGIN: ORIGEM, ADMIN_AUTH_SECRET: `segredo-sintetico-de-teste-${"x".repeat(24)}`,
-    CONVITES_ENABLED: "true", FESTA_ENABLED: "true", CONVITES_IA_ENABLED: "true", CONVITES_IA_PROVIDER: "openai", OPENAI_API_KEY: "sk-sintetica-de-teste",
+    CONVITES_ENABLED: "true", CONVITES_IA_ENABLED: "true", CONVITES_IA_PROVIDER: "openai", OPENAI_API_KEY: "sk-sintetica-de-teste",
     CONVITES_IA_TETO_DIARIO_MICROUSD: "100000000" });
   delete process.env.RENDER; delete process.env.KIDMAIS_DEPLOY_ENV; delete process.env.CONVITE_LOGO_AUTO;
 

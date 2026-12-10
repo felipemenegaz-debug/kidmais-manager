@@ -17,7 +17,6 @@ export async function GET() {
     verificarDatabase: databaseHealthCheck,
     validarOtp: validarConfiguracaoOtpAmbiente,
     validarFesta: () => validarAmbienteFesta(db()),
-    festaHabilitada: process.env.FESTA_ENABLED === "true",
   });
 
   if (!resultado.disponivel || !resultado.otp) {

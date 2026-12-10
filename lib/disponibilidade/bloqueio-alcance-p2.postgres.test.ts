@@ -80,7 +80,6 @@ async function get(a: Client, sessao: Sessao, consulta: Record<string, string>, 
 }
 
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
-  process.env.FESTA_ENABLED = "true";
   const a = await conectarDescartavel();
   try {
     await a.query("BEGIN");

@@ -9,9 +9,8 @@ import { carregarComBanco, cliente, comercial, fechamento, porTransacao } from '
 
 export async function semear(senhaHash: string, pepper: string) {
   const a = await conectarDescartavel({ travar: false });
-  const antes = { FESTA_ENABLED: process.env.FESTA_ENABLED, CONTRATO_ACEITE_DEV_ENABLED: process.env.CONTRATO_ACEITE_DEV_ENABLED,
+  const antes = { CONTRATO_ACEITE_DEV_ENABLED: process.env.CONTRATO_ACEITE_DEV_ENABLED,
     IDENTIDADE_OTP_PEPPER: process.env.IDENTIDADE_OTP_PEPPER, IDENTIDADE_OTP_PROVIDER: process.env.IDENTIDADE_OTP_PROVIDER };
-  process.env.FESTA_ENABLED = 'true';
   process.env.CONTRATO_ACEITE_DEV_ENABLED = 'true';
   process.env.IDENTIDADE_OTP_PEPPER = pepper;
   delete process.env.IDENTIDADE_OTP_PROVIDER;
