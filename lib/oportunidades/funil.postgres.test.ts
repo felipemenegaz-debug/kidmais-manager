@@ -278,12 +278,13 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   }
 
   // (4) Perda do PRÓPRIO contato vinculado: contato em U1, negociação em U2 ⇒ a perda do contato conta em U2.
-  // Hoje nenhum caminho do sistema chega a este estado: o Marketing e o Funil recusam perder um contato que já tem
-  // negociação, e a 122 proíbe perda em contato CONVERTIDO (o vínculo converte). O teste prova as duas recusas e só então
-  // monta a linha por UPDATE, para o ramo do relatório que a lê continuar coberto se ela existir.
+  // Hoje nenhum caminho do sistema chega a este estado: o vínculo converte o contato (CONVERTIDO), o Marketing e o Funil
+  // recusam perder contato convertido (é a recusa provada abaixo) e a 122 só aceita perda em contato DESCARTADO. O teste
+  // prova as duas recusas e só então monta a linha por UPDATE, para o ramo do relatório que a lê continuar coberto se ela existir.
   const C=await oportunidade('Contato C sintético','11988880205',U1,U2);
-  await assert.rejects(contatos.executarAcaoContato(tx,e,u,{acao:'status',id:C.k,status:'DESCARTADO',perda:{motivo:'Parou de responder'}}),{code:'MARKETING_CONTATO_CONVERTIDO'},'Marketing: contato com negociação não é perdido');
-  assert.equal((await rota.POST(pedido('http://127.0.0.1:3000/api/admin/oportunidades',{acao:'perder',alvo:{tipo:'CONTATO',id:C.k},esperada:null,perda:{motivo:'Parou de responder'}}))).status,409,'Funil: contato com negociação não é perdido');
+  await assert.rejects(contatos.executarAcaoContato(tx,e,u,{acao:'status',id:C.k,status:'DESCARTADO',perda:{motivo:'Parou de responder'}}),{code:'MARKETING_CONTATO_CONVERTIDO'},'Marketing: contato convertido não é perdido');
+  const recusa=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/oportunidades',{acao:'perder',alvo:{tipo:'CONTATO',id:C.k},esperada:null,perda:{motivo:'Parou de responder'}}));
+  assert.equal(recusa.status,409);assert.match(JSON.stringify(await recusa.json()),/já foi encerrada/,'Funil: contato convertido não é perdido');
   await c.query("UPDATE marketing_contatos SET status='DESCARTADO',perda_motivo='Parou de responder',perdida_em=clock_timestamp() WHERE id=$1",[C.k]);
   assert.deepEqual(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U2,'staging')),{'Data ocupada':1,'Parou de responder':1},'U2: a perda do contato segue a unidade da negociação');
   assert.equal(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U1,'staging'))['Parou de responder'],undefined,'U1: a unidade do contato não prevalece');
