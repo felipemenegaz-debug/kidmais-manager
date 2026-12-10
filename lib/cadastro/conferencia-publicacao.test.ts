@@ -72,15 +72,18 @@ test('conferência pré-publicação: o resultado não carrega valores do ambien
     assert.ok(!saida.includes(segredo));
 });
 
-test('conferência pré-publicação (textos 2026-12-10, A3): importação de contratos por IA ligada exige eliminação e só a OpenAI', () => {
+test('conferência pré-publicação (textos 2026-12-10, A3): importação ligada exige eliminação; envio externo só para a OpenAI', () => {
     const RETENCAO = { IMPORTACAO_RETENCAO_EMBUTIDA: 'on' };
     const ia = (importacao: Partial<typeof IMPORTACAO_OK>) => ({ ...DESLIGADA, importacao: { ...IMPORTACAO_OK, ...importacao } });
     assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({})), [], 'ligada, eliminação ligada, OpenAI oficial');
-    assert.deepEqual(falhas(BOM, ia({ ligada: false, provedorOpenAi: false, origemOficial: false })), [], 'desligada não exige nada');
+    assert.deepEqual(falhas(BOM, ia({ ligada: false, envioExterno: false, provedorOpenAi: false, origemOficial: false })), [], 'desligada e sem envio externo não exige nada');
+    // Com a importação desligada, a leitura do modelo de contrato e da tabela de preços ainda envia o arquivo: destino conferido.
+    assert.deepEqual(falhas(BOM, ia({ ligada: false, provedorOpenAi: false })), ['documento-externo-destino'], 'desligada, envio externo, outro provedor');
+    assert.deepEqual(falhas(BOM, ia({ ligada: false, origemOficial: false })), ['documento-externo-destino'], 'desligada, envio externo, outra origem');
     for (const retencao of [undefined, '', 'true', 'ON', ' on'])
         assert.deepEqual(falhas({ ...BOM, IMPORTACAO_RETENCAO_EMBUTIDA: retencao }, ia({})), ['importacao-eliminacao'], `retenção ${JSON.stringify(retencao)}`);
-    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ provedorOpenAi: false })), ['importacao-eliminacao'], 'outro provedor');
-    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ origemOficial: false })), ['importacao-eliminacao'], 'outra origem');
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ provedorOpenAi: false })), ['documento-externo-destino'], 'outro provedor');
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ origemOficial: false })), ['documento-externo-destino'], 'outra origem');
     assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ envioExterno: false, provedorOpenAi: false, origemOficial: false })), [], 'sem envio externo nenhum documento sai');
     // A importação ligada não reprova mais o item do assistente (D-IMP-3: em todos os planos).
     assert.ok(!falhas({ ...BOM, ...RETENCAO }, ia({})).includes('assistente'));

@@ -43,13 +43,15 @@ export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia
             ok: !ligado(env.WHATSAPP_ATENDIMENTO_AUDIO) || (ia.transcricao.provedorOpenAi && ia.transcricao.origemOficial) },
         { id: 'assistente', afirmacao: 'Assistente administrativo (e operacional/Demerzel) fora da contratação',
             ok: !ia.capacidadeForaDaContratacaoAtiva },
-        // Textos 2026-12-10 (A3): a importação de contratos por IA está nos textos com eliminação em 30 dias e só a OpenAI.
-        // Ligada, exige a rotina de eliminação (IMPORTACAO_RETENCAO_EMBUTIDA=on) e, se documentos saem do sistema, provedor
-        // OpenAI na origem oficial. A migration 157 e o reaceite das empresas ATIVA não são lidos aqui: conferir pela
-        // seção 11 de docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md antes de ligar em production.
-        { id: 'importacao-eliminacao', afirmacao: 'Com a importação de contratos por IA ligada: eliminação automática ligada e, com envio de documentos ao provedor, só a OpenAI na origem oficial https://api.openai.com',
-            ok: !ia.importacao.ligada || (env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on'
-                && (!ia.importacao.envioExterno || (ia.importacao.provedorOpenAi && ia.importacao.origemOficial))) },
+        // Textos 2026-12-10 (A3): documentos (contrato importado, modelo de contrato, tabela de preços) só saem do sistema para
+        // a OpenAI na origem oficial. O envio externo vale para a leitura do modelo e da tabela mesmo com a importação
+        // desligada, por isso o destino é conferido sempre que o envio está autorizado.
+        { id: 'documento-externo-destino', afirmacao: 'Com o envio de documentos ao provedor autorizado: só a OpenAI na origem oficial https://api.openai.com',
+            ok: !ia.importacao.envioExterno || (ia.importacao.provedorOpenAi && ia.importacao.origemOficial) },
+        // Importação ligada exige a rotina de eliminação (IMPORTACAO_RETENCAO_EMBUTIDA=on). A migration 157 e o reaceite das
+        // empresas não são lidos aqui: conferir pela seção 11 de docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md antes de ligar em production.
+        { id: 'importacao-eliminacao', afirmacao: 'Com a importação de contratos por IA ligada: eliminação automática ligada',
+            ok: !ia.importacao.ligada || env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on' },
         { id: 'whatsapp-canal-meta', afirmacao: 'O atendimento pelo WhatsApp envia só pela Meta (sem a variável o código envia pela Gupshup, que saiu dos textos)',
             ok: env.WHATSAPP_ATENDIMENTO_CANAL_ENVIO === 'meta' },
         { id: 'otp-meta', afirmacao: 'Os códigos de verificação saem pela Meta (WhatsApp Cloud API), não pela Gupshup',
