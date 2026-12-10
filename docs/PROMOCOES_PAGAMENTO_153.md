@@ -1,6 +1,6 @@
 # Promoções de pagamento por empresa (migration 153), 07/12/2026
 
-**Estado:** preparada e testada só no PostgreSQL descartável. **Não foi aplicada em nenhum ambiente.** Quem aplica é Felipe.
+**Estado:** aplicada em staging (antes da 154). Em production ainda não foi aplicada: quem aplica é Felipe, pelo registro, na ordem 152 → 146 → 153 → 154.
 
 ## O que muda
 
@@ -86,7 +86,7 @@ Aplicação:
   - a recusa do `--conferir-153` com o gatilho desligado.
 - Exportação de dados da empresa:
   - A tabela entra no inventário (`catalogo/promocoes_pagamento`, `migracao: '153'`).
-  - O retrato do modelo 153 fica em `lib/exportacao/colunas-esperadas-153.json`; é o da 151 mais a tabela nova, que não tem segredo.
+  - O retrato do modelo 153 fica em `lib/exportacao/colunas-esperadas-153.json`; em production é o da cadeia até a 146 mais a tabela nova (em staging era o da 151 mais a tabela nova), que não tem segredo.
 
 ## Riscos conhecidos
 
