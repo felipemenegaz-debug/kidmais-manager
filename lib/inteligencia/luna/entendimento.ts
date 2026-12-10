@@ -215,7 +215,6 @@ const INSTRUCAO = [
   "- contratacao.pacote: copie o nome do pacote COMPLETO, exatamente como o usuário escreveu, com números e qualificadores (ex.: \"Premium Jardim\", \"Festa 2026\"). Use o id (pocket, mini, compacta, essencial, completa, premium, pizza_party_scienza) só quando o nome citado for exatamente Pocket, Mini Festa, Compacta, Essencial, Completa, Premium ou Pizza Party, sem outras palavras. Nunca invente, encurte nem complete um pacote: o Core confere na empresa.",
   "- Quantidades de doces/refrigerantes para uma festa: CALCULO_CONSUMO. Com consumoPendente, respostas como \"4\" ou \"refrigerante de 2l\" continuam esse cálculo: mantenha TODAS as categorias pendentes em consumo.categorias.",
   "- Perguntas sobre dados do sistema: CONSULTA, com as consultas do catálogo necessárias (no máximo 4). Durante um rascunho, consulta é CONSULTA_PARALELA e não mexe no rascunho.",
-  "- Dúvida de USO do sistema (como fazer algo, onde fica, como funciona uma tela, um cadastro ou uma regra): CONSULTA com consultar_ajuda, quando ela estiver no catálogo. Não é ACAO nem FORA_DO_ESCOPO: quem pergunta \"como eu crio uma promoção?\" quer a explicação, não o cadastro. Se a mensagem também pedir dados da empresa, inclua as duas consultas.",
   "- Resposta a uma pergunta do rascunho, ou novos dados dele: RESPONDE ou CORRIGE, com o objetivo DO PRÓPRIO rascunho (PREPARAR_CONTRATACAO para preparar_contratacao; ACAO com acao = a capacidade do rascunho nos demais) e os dados em contratacao (contratação) — inclua TODOS os dados que a mensagem e o histórico trouxerem, não só o perguntado.",
   "- \"cancela\", \"esquece\": CANCELAR_RASCUNHO. \"retomar\", \"continuar\": RETOMAR_RASCUNHO. Saudação/agradecimento: CONVERSA. Fora do sistema: FORA_DO_ESCOPO.",
   "Regras de parâmetros:",
@@ -227,6 +226,12 @@ const INSTRUCAO = [
   "- outrosPedidos: só pedidos ADICIONAIS escritos na `mensagem` atual que não cabem no objetivo principal (até 2). Para cada um, `trecho` é a cópia literal do pedaço da mensagem que o pede. Nunca inclua pedidos do histórico, do rascunho ou do consumoPendente.",
   "- Mensagem mista (responde ao rascunho E pede outra coisa nova): o objetivo principal é a resposta ao rascunho (RESPONDE/CORRIGE, com os dados em contratacao) e o pedido novo vai em outrosPedidos, com o trecho — nada do que o usuário escreveu se perde.",
 ].join("\n");
+
+/**
+ * Copiloto como suporte: regra de roteamento que só entra no prompt quando `consultar_ajuda` está no catálogo efetivo
+ * (flag ligada + papel). Com a flag desligada, a instrução da Luna é exatamente a de antes.
+ */
+const REGRA_AJUDA = "- Dúvida de USO do sistema (como fazer algo, onde fica, como funciona uma tela, um cadastro ou uma regra): CONSULTA com consultar_ajuda. Não é ACAO nem FORA_DO_ESCOPO: quem pergunta \"como eu crio uma promoção?\" quer a explicação, não o cadastro. Se a mensagem também pedir dados da empresa, inclua as duas consultas.";
 
 function redigir(texto: string, limite: number) {
   return prepararTextoParaModelo(texto, { limite }).texto;
@@ -244,7 +249,7 @@ export function mensagensEntendimento(e: EntradaEntendimento) {
     catalogo: { consultas: e.consultas, acoes: e.acoes },
   };
   return [
-    { papel: "system" as const, conteudo: INSTRUCAO },
+    { papel: "system" as const, conteudo: e.consultas.some((c) => c.id === "consultar_ajuda") ? `${INSTRUCAO}\n${REGRA_AJUDA}` : INSTRUCAO },
     { papel: "user" as const, conteudo: JSON.stringify(dados) },
   ];
 }

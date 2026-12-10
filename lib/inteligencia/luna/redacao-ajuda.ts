@@ -11,9 +11,9 @@ import { numerosDe } from "./redacao.ts";
  * respondeu (`respondeu=false`) e o Copiloto encaminha ao suporte — nunca completa com conhecimento próprio.
  *
  * Garantias conferidas no servidor (não pedidas ao modelo):
- * - todo número do texto (fora a numeração dos passos) existe nos trechos ou na pergunta;
- * - todo caminho de menu ("Configurações › Pacotes") existe, igual, nos trechos;
- * - sem links, sem HTML, sem marcação; tamanho e número de linhas limitados;
+ * - todo número do texto (fora a numeração dos passos) existe nos trechos (a pergunta não é evidência);
+ * - todo caminho de menu ("Configurações › Pacotes") existe, inteiro, num mesmo trecho;
+ * - sem links, rotas, domínios, HTML ou marcação; tamanho e número de linhas limitados;
  * - qualquer reprovação ⇒ fica o trecho do artigo (texto aprovado), sem modelo.
  */
 export const LIMITE_REDACAO_AJUDA = 1200;
@@ -55,6 +55,8 @@ export function mensagensRedacaoAjuda(e: EntradaRedacaoAjuda) {
 }
 
 const semAcento = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ");
+/** Texto para comparar caminhos de menu: sem acento, minúsculo e com todos os separadores aceitos como " › ". */
+const caminhoNormal = (t: string) => semAcento(t).replace(/\s*(?:->|[›>»→➜])\s*/g, " › ");
 
 /**
  * Texto do modelo ⇒ texto limpo (linhas preservadas) ou null (reprovado). A numeração dos passos no início da linha é
@@ -66,20 +68,33 @@ export function conferirRedacaoAjuda(texto: string, e: EntradaRedacaoAjuda): str
     .filter((l) => l.length > 0);
   const limpo = linhas.join("\n");
   if (!limpo || limpo.length > LIMITE_REDACAO_AJUDA || linhas.length > LIMITE_LINHAS) return null;
-  if (/https?:\/\/|www\.|<\/?[a-z]|\[[^\]]*\]\(|\/admin\/|\/clientes\//i.test(limpo)) return null;
+  // Endereço nunca sai do modelo: os destinos navegáveis são os itens montados pelo servidor. Esquema, www, HTML,
+  // link Markdown, rota (qualquer "/palavra" no início de um termo) e domínio sem esquema que não esteja nos trechos.
+  if (/https?:\/\/|www\.|<\/?[a-z]|\[[^\]]*\]\(/i.test(limpo)) return null;
+  if (/(?:^|[\s("'“])\/[a-z0-9]/im.test(limpo)) return null;
   const fonte = e.trechos.join(" \n ");
-  const permitidos = numerosDe(`${e.pergunta} \n ${fonte}`);
+  const fonteMinuscula = fonte.toLowerCase();
+  for (const m of limpo.toLowerCase().matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g)) if (!fonteMinuscula.includes(m[0])) return null;
+  // Número só vale se estiver nos TRECHOS: um prazo ou valor sugerido na pergunta não vira regra confirmada.
+  const permitidos = numerosDe(fonte);
   const semPassos = linhas.map((l) => l.replace(/^\d{1,2}[.)]\s+/, "")).join(" \n ");
   for (const m of semPassos.matchAll(/\d+(?:[.,]\d+)*/g)) {
     const bruto = m[0];
     const semMilhar = /^\d{1,3}(?:\.\d{3})+$/.test(bruto) ? bruto.replace(/\./g, "") : bruto;
     if (!permitidos.has(bruto) && !permitidos.has(semMilhar) && !permitidos.has(semMilhar.replace(",", "."))) return null;
   }
-  // Caminho de menu ("A › B"): só o que a ajuda escreve. Um caminho montado pelo modelo mandaria o usuário à tela errada.
-  const fonteNormal = semAcento(fonte);
-  // Cada passagem "X › Y" (última palavra antes, primeira depois) precisa existir, igual, em algum trecho.
-  for (const m of semAcento(semPassos).matchAll(/([\p{L}\d]+)\s*›\s*([\p{L}\d]+)/gu)) {
-    if (!fonteNormal.includes(`${m[1]} › ${m[2]}`)) return null;
+  // Caminho de menu ("A › B › C", também com >, », → ou ->): só o que a ajuda escreve, INTEIRO e num mesmo trecho.
+  // Dos extremos valem a última palavra antes do primeiro separador e a primeira depois do último; os nomes do meio
+  // entram completos. "Configurações › Pacotes › Promoções" não passa só porque "Configurações › Pacotes" existe.
+  const trechosNormais = e.trechos.map(caminhoNormal);
+  for (const linha of linhas.map((l) => caminhoNormal(l.replace(/^\d{1,2}[.)]\s+/, "")))) {
+    for (const frase of linha.split(/[.;:!?,()]/)) {
+      const partes = frase.split("›").map((p) => p.trim());
+      if (partes.length < 2) continue;
+      if (partes.some((p) => !p)) return null;
+      const caminho = [partes[0].split(" ").at(-1)!, ...partes.slice(1, -1), partes.at(-1)!.split(" ")[0]].join(" › ");
+      if (!trechosNormais.some((t) => t.includes(caminho))) return null;
+    }
   }
   return limpo;
 }

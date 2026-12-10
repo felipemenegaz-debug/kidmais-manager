@@ -14,11 +14,13 @@ test("redação de ajuda: passo a passo numerado, com nomes dos trechos, é acei
   assert.equal(conferirRedacaoAjuda(texto, e()), "Faça assim:\n1. Digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Clique em Continuar na Meta.");
 });
 
-test("redação de ajuda: a numeração dos passos não conta como número; outros números precisam estar nos trechos ou na pergunta", () => {
+test("redação de ajuda: a numeração dos passos não conta como número; outros números precisam estar nos trechos", () => {
   assert.ok(conferirRedacaoAjuda("1. Abra Configurações › Pacotes.\n2. O pacote aceita de 10 a 80 convidados.", e()));
   assert.equal(conferirRedacaoAjuda("1. Abra Configurações › Pacotes.\n2. O pacote aceita até 120 convidados.", e()), null);
   assert.equal(conferirRedacaoAjuda("A conexão leva 48 horas.", e()), null);
-  assert.ok(conferirRedacaoAjuda("Sim, 3 salões seguem a mesma regra dos pacotes.", e("E com 3 salões?")));
+  // Número da PERGUNTA não é evidência: um prazo sugerido pelo usuário não vira prazo confirmado.
+  assert.equal(conferirRedacaoAjuda("A conexão leva 48 horas.", e("A conexão leva 48 horas?")), null);
+  assert.equal(conferirRedacaoAjuda("Sim, 7 salões seguem a mesma regra dos pacotes.", e("E com 7 salões?")), null);
 });
 
 test("redação de ajuda: caminho de menu só o que a ajuda escreve", () => {
@@ -26,10 +28,21 @@ test("redação de ajuda: caminho de menu só o que a ajuda escreve", () => {
   assert.ok(conferirRedacaoAjuda("Abra configuracoes  ›  pacotes.", e()));
   assert.equal(conferirRedacaoAjuda("Abra Configurações › Promoções.", e()), null);
   assert.equal(conferirRedacaoAjuda("Abra Financeiro › Pacotes.", e()), null);
+  // Sufixo inventado depois de um prefixo válido, e separadores alternativos.
+  assert.equal(conferirRedacaoAjuda("Abra Configurações › Pacotes › Promoções.", e()), null);
+  assert.ok(conferirRedacaoAjuda("Abra Configurações > Pacotes para criar um pacote.", e()));
+  assert.equal(conferirRedacaoAjuda("Abra Configurações > Promoções.", e()), null);
+  assert.equal(conferirRedacaoAjuda("Abra Configurações -> Pacotes -> Promoções.", e()), null);
+  assert.equal(conferirRedacaoAjuda("Abra Configurações → Descontos.", e()), null);
+  // Caminho com nome do meio inteiro, num mesmo trecho.
+  const longo = { pergunta: "onde?", trechos: ["Abra Configurações › Itens do Buffet › Categorias para editar.", "Em Financeiro › Contas a receber ficam as parcelas."] };
+  assert.ok(conferirRedacaoAjuda("Abra Configurações › Itens do Buffet › Categorias.", longo));
+  assert.equal(conferirRedacaoAjuda("Abra Configurações › Itens › Categorias.", longo), null);
+  assert.equal(conferirRedacaoAjuda("Abra Configurações › Itens do Buffet › Contas a receber.", longo), null);
 });
 
 test("redação de ajuda: sem link, endereço, HTML ou rota; tamanho e linhas limitados", () => {
-  for (const ruim of ["Veja https://exemplo.com", "Acesse www.exemplo.com", "Clique <b>aqui</b>", "Veja [o artigo](/x)", "Abra /admin/configuracoes/pacotes", "", "   "]) {
+  for (const ruim of ["Veja https://exemplo.com", "Acesse www.exemplo.com", "Clique <b>aqui</b>", "Veja [o artigo](/x)", "Abra /admin/configuracoes/pacotes", "Abra /configuracoes/pacotes", "Acesse suporte.example.com", "Escreva para ajuda.kidmais.com.br", "", "   "]) {
     assert.equal(conferirRedacaoAjuda(ruim, e()), null, ruim);
   }
   assert.equal(conferirRedacaoAjuda("a".repeat(LIMITE_REDACAO_AJUDA + 1), e()), null);

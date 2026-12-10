@@ -53,13 +53,14 @@ export const consultarAjuda: Ferramenta<RespostaLeitura> = {
       if (!trechos?.length) return respostaSemAjuda(contexto, porta?.rotaSuporte ?? null);
       const artigos = new Map<string, TrechoAjuda>();
       for (const t of trechos) if (!artigos.has(t.destino)) artigos.set(t.destino, t);
+      const suporte = porta?.rotaSuporte ? [{ id: "ajuda:suporte", prioridade: "baixa" as const, titulo: "Falar com o suporte", detalhe: "Canais de atendimento e código de suporte", destino: porta.rotaSuporte }] : [];
       return montarResposta("consultar_ajuda", contexto, {
         estado: "informativo",
-        // Sem modelo, a resposta é o próprio trecho do artigo (texto aprovado), apresentado como resultado da busca:
-        // o Copiloto não afirma que ele responde à pergunta (isso só a redação conferida faz).
-        resumo: cortar(`Encontrei isto na ajuda, em ${nomeDoTrecho(trechos[0])}:\n${trechos[0].texto}`, LIMITE_RESUMO),
+        // Sem a redação conferida (sem modelo, sem orçamento, reprovada), a busca textual NÃO confirma que o trecho
+        // responde à pergunta: ele sai como sugestão, com a incerteza dita antes e o suporte sempre à mão.
+        resumo: cortar(`Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda está em ${nomeDoTrecho(trechos[0])}:\n${trechos[0].texto}`, LIMITE_RESUMO),
         fatos: trechos.map((t) => fato(cortar(`${nomeDoTrecho(t)}: ${t.texto}`, LIMITE_TRECHO), FONTE_AJUDA)),
-        itens: [...artigos.values()].map((t) => ({ id: `ajuda:${t.artigoId}:${t.secao}`.slice(0, 80), prioridade: "baixa" as const, titulo: nomeDoTrecho(t), detalhe: "Abrir o artigo na Ajuda", destino: t.destino })),
+        itens: [...artigos.values()].map((t) => ({ id: `ajuda:${t.artigoId}:${t.secao}`.slice(0, 80), prioridade: "baixa" as const, titulo: nomeDoTrecho(t), detalhe: "Abrir o artigo na Ajuda", destino: t.destino })).concat(suporte),
         fontes: [FONTE_AJUDA],
       });
     };

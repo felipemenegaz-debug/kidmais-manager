@@ -22,7 +22,7 @@
 .evidencias { border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 10px; }
 .evidencias summary { cursor: pointer; width: fit-content; color: var(--km-text-2); font-size: 13px; font-weight: 600; border-radius: 6px; }
 .evidencias ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-.evidencias li { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--km-text); font-size: 13px; }
+.evidencias li { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--km-text); font-size: 13px; white-space: pre-line; }
 .evidencias li span { color: var(--km-text-2); min-width: 150px; }
 .evidencias .observacao { color: var(--km-text-2); }
 .referencia { margin: 0; color: var(--km-text-2); font-size: 12px; }
