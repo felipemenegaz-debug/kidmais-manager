@@ -9,6 +9,7 @@ import { agendaPorEscopoInstalada, capacidadesDaAgenda, unidadesComRegime, unida
 import { lerRegraCapacidadeAgenda, listarConfiguracoesAgendaAtivas } from '../../../disponibilidade/repositories/disponibilidade.repository.ts';
 import { consultarDisponibilidadePeriodo, duracaoDoPacoteDaEmpresa } from '../../../disponibilidade/services/availability.service.ts';
 import { combinadosPublicos } from '../../../agenda/combinados-publicos.ts';
+import { lerRegrasPagamento, REGRAS_PUBLICAS_ANTES_DA_077 } from '../../../comercial/regras-pagamento.ts';
 import type { ConfiguracaoAtendimento } from '../core.ts';
 import type { Finalidade } from '../prontas.ts';
 import type { FontesWallE, PeriodoAgenda, PrecoAdicional, PrecoCalculado, ProntaAutorizada } from './resolver.ts';
@@ -100,6 +101,8 @@ export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: 
   const agenda = lidas.ids;
   const turnos = await horariosDoEscopo(ex, { empresaId, estabelecimentoId: agenda.length === 1 ? agenda[0] : null });
   const itens = await itensBuffet(ex, pacotes.map((p) => p.id));
+  // Formas de pagamento: as mesmas regras que a página pública e o fechamento mostram (sem a 077, o legado público).
+  const pagamento = (await lerRegrasPagamento(ex, empresaId)) ?? REGRAS_PUBLICAS_ANTES_DA_077;
   return {
     pacotes: pacotes.map((p) => ({ codigo: p.codigo, nome: p.nome })),
     unidades: lista,
@@ -109,6 +112,7 @@ export async function catalogosWallE(ex: DbExecutor, empresaId: string, config: 
     perguntas: config.perguntas.map((p) => ({ id: p.id, pergunta: p.pergunta, resposta: p.resposta })),
     itensBuffet: itens,
     hoje,
+    pagamento,
   };
 }
 

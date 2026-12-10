@@ -4,6 +4,7 @@ import * as acessoTela from '../../../lib/whatsapp/atendimento/acesso-tela.ts';
 import * as core from '../../../lib/whatsapp/atendimento/core.ts';
 import * as horario from '../../../lib/whatsapp/atendimento/horario.ts';
 import * as semFonteTexto from '../../../lib/whatsapp/atendimento/sem-fonte-texto.ts';
+import * as sugestaoPagamento from './sugestao-pagamento.ts';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../teste-componente.ts';
 
 // Fatia 7 (desenho novo, Astra r2/r3 P3): pela tela, SEM remontar: o botão "Criar resposta" da lista abre uma pergunta
@@ -27,7 +28,7 @@ function montar(perguntasIniciais: { id: string; pergunta: string; resposta: str
   const deps = { '@/lib/http/admin-fetch': { adminFetch }, '@/lib/whatsapp/atendimento/core': core, '@/lib/whatsapp/atendimento/sem-fonte-texto': semFonteTexto, './atendimento.module.css': cssFalso };
   const tela = carregarComponente('components/admin/atendimento/ConfiguracaoAtendimento.tsx', {
     ...deps, 'next/link': { default: (p: { children?: unknown }) => p.children }, './PerguntasSemFonte': { default: Lista }, './TestarWallE': { default: () => null },
-    '@/lib/whatsapp/atendimento/acesso-tela': acessoTela, '@/lib/whatsapp/atendimento/horario': horario,
+    '@/lib/whatsapp/atendimento/acesso-tela': acessoTela, '@/lib/whatsapp/atendimento/horario': horario, './sugestao-pagamento': sugestaoPagamento,
   });
   const lista = carregarComponente('components/admin/atendimento/PerguntasSemFonte.tsx', deps);
   globalThis.window = { setTimeout, clearTimeout } as never;
@@ -107,4 +108,17 @@ test('sem fonte na tela: pergunta antiga salva com dado pessoal não é marcada 
   t = await m.render();
   [campo] = inputsPergunta(t);
   assert.equal(campo.props['aria-invalid'], true, 'alterada: a tela aponta como o servidor');
+});
+
+test('sugestão de parcelamento na tela: botão abre a pergunta sugerida com resposta vazia e some depois', async () => {
+  const m = montar();
+  let t = await m.render();
+  assert.match(texto(t), /Sugestão: parcelamento/);
+  (achar(t, 'button', new RegExp(sugestaoPagamento.PERGUNTA_SUGERIDA_PARCELAMENTO.replace('?', '\?'))).props.onClick as () => void)();
+  t = await m.render();
+  const [campo] = inputsPergunta(t);
+  assert.equal(campo.props.value, sugestaoPagamento.PERGUNTA_SUGERIDA_PARCELAMENTO);
+  const resposta = elementos(t).find((e) => e.type === 'textarea' && String(e.props.id).startsWith('resposta-')) as Elemento;
+  assert.equal(resposta.props.value, '', 'nada é preenchido como fato: a empresa escreve a resposta');
+  assert.doesNotMatch(texto(t), /Sugestão: parcelamento/);
 });
