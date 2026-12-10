@@ -17,8 +17,10 @@ export function apiPublica(caminho: string, empresa?: string | null) {
 export type PaginaPublica = "/fechamento" | "/orcamento" | "/disponibilidade" | "/saloes";
 
 export function paginaPublica(caminho: PaginaPublica, empresa?: string | null, base?: string | null, embutida = false) {
-  // Página embutida (E1, /e/<código>): só buffets com código próprio; o pedido de orçamento é sempre /orcamento.
-  if (embutida && empresa && base == null) return `${paginaEmbutida(empresa)}${caminho === "/fechamento" ? "/orcamento" : caminho}`;
+  // Página embutida (/e/<código>): o buffet com código próprio e, desde 10/12/2026, a empresa do endereço antigo (base);
+  // o pedido de orçamento é sempre /orcamento.
+  const embutido = base ?? empresa;
+  if (embutida && embutido) return `${paginaEmbutida(embutido)}${caminho === "/fechamento" ? "/orcamento" : caminho}`;
   const codigo = base ?? empresa;
   const destino = caminho === "/orcamento" && (base != null || !empresa) ? "/fechamento" : caminho;
   return codigo ? `${paginaInicialPublica(codigo)}${destino}` : destino;

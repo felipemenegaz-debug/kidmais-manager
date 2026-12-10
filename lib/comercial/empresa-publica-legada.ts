@@ -37,3 +37,8 @@ export async function modoEmpresaPublicaLegada(
   }
   return "RECUSADA";
 }
+
+/** Id da empresa do endereço antigo (AGENDA_PUBLICA_EMPRESA_ID), sem espaços e em minúsculas; vazio vira undefined. */
+export function idDaEmpresaPublicaLegada(env: AmbienteEmpresaLegada = { AGENDA_PUBLICA_EMPRESA_ID: process.env.AGENDA_PUBLICA_EMPRESA_ID }): string | undefined {
+  return env.AGENDA_PUBLICA_EMPRESA_ID?.trim().toLowerCase() || undefined;
+}

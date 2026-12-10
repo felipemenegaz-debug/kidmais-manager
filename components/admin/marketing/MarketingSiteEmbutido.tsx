@@ -2,15 +2,13 @@
 import { useId, useState, type FormEvent } from 'react';
 import { dialogo as janela } from '@/components/JanelaConfirmacao';
 import { MAXIMO_ORIGENS } from '@/lib/pagina-embutida/moldura';
-import { TELAS_DO_CODIGO, codigoParaColar, enderecoLegivel, linkSimples, parDoWww, type TelaDoCodigo } from '@/lib/pagina-embutida/codigo';
+import { codigoParaColar, enderecoLegivel, linkSimples, parDoWww } from '@/lib/pagina-embutida/codigo';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { EstadoCarga, enviarMarketing, useMarketing } from './comum';
 import styles from './marketing.module.css';
-import ed from './site-editor.module.css';
 
 type Cadastro = { disponivel: boolean; origens: string[]; codigo: string; plataforma: string };
 const URL_API = '/api/admin/marketing/site-embutido';
-const ROTULO_TELA: Record<TelaDoCodigo, string> = { disponibilidade: 'Datas livres', saloes: 'Salões' };
 
 /**
  * Aba "No seu site" (E2, D-E2-1..3): até 3 sites em que a agenda do buffet pode aparecer, o código para colar e o link
@@ -22,7 +20,6 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
   const [erro, setErro] = useState<{ texto: string; doCampo: boolean } | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [tela, setTela] = useState<TelaDoCodigo>('disponibilidade');
   const idCampo = useId();
   const idErro = useId();
 
@@ -68,8 +65,8 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
   const ultimo = dados.origens[dados.origens.length - 1];
   const par = ultimo ? parDoWww(ultimo) : null;
   const faltaPar = par && !dados.origens.includes(par) && !cheia ? par : null;
-  const codigo = codigoParaColar(dados.plataforma, dados.codigo, tela);
-  const link = linkSimples(dados.plataforma, dados.codigo, tela);
+  const codigo = codigoParaColar(dados.plataforma, dados.codigo, 'disponibilidade');
+  const link = linkSimples(dados.plataforma, dados.codigo, 'disponibilidade');
 
   return <>
     <section className={styles.cartao} aria-labelledby="titulo-sites">
@@ -107,10 +104,7 @@ export default function AbaNoSeuSite({ podeEditar }: { podeEditar: boolean }) {
 
     <section className={styles.cartao} aria-labelledby="titulo-codigo">
       <h2 id="titulo-codigo">2. Código para colar no seu site</h2>
-      <p className={styles.muted}>Cole este código na página do seu site onde a agenda deve aparecer. A altura se ajusta sozinha. Só funciona nos sites liberados acima.</p>
-      <div className={ed.alternancia} role="group" aria-label="O que mostrar">
-        {TELAS_DO_CODIGO.map((t) => <button key={t} type="button" aria-pressed={tela === t} onClick={() => setTela(t)}>{ROTULO_TELA[t]}</button>)}
-      </div>
+      <p className={styles.muted}>Cole este código na página do seu site onde a agenda deve aparecer. O cliente escolhe a data e pede o orçamento sem sair do seu site. A altura se ajusta sozinha. Só funciona nos sites liberados acima.</p>
       <pre className={styles.codigoColar}><code>{codigo}</code></pre>
       <div className={styles.acoesLinha}>
         <Copiar texto={codigo} rotulo="Copiar código" />
