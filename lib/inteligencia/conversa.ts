@@ -1574,9 +1574,15 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
         // Dúvida de uso + dados da empresa na mesma mensagem: nunca se compõem (os fatos da empresa não vão ao redator
         // da ajuda, e o trecho de artigo não passa pela redação geral). Os dados são respondidos agora; a dúvida de uso
         // fica para a mensagem seguinte, dito com clareza no fim do ciclo.
-        if (ent.consultas.includes(CAPACIDADE_AJUDA) && ent.consultas.some((id) => id !== CAPACIDADE_AJUDA)) {
+        // Capacidade EFETIVA primeiro: "onde fica" sem tema conhecido no texto é respondido pela ajuda (responderLeitura).
+        const ajudaAtiva = ajudaCopilotoAtiva(deps.env);
+        const efetivas = [...new Set(ent.consultas.map((id) => (id === "onde_encontrar" && ajudaAtiva && !temaNavegacao(normalizar(e.texto)) ? CAPACIDADE_AJUDA : id)))];
+        if (efetivas.includes(CAPACIDADE_AJUDA) && efetivas.length > 1) {
           ajudaAdiada = true;
-          ent = { ...ent, consultas: ent.consultas.filter((id) => id !== CAPACIDADE_AJUDA) };
+          ent = { ...ent, consultas: efetivas.filter((id) => id !== CAPACIDADE_AJUDA) };
+          e.luna = ent;
+        } else if (efetivas.join() !== ent.consultas.join()) {
+          ent = { ...ent, consultas: efetivas };
           e.luna = ent;
         }
         // Duas ou mais consultas INDEPENDENTES (nenhuma precisa de entidade de entrada: "contratos pendentes e quanto
@@ -1591,6 +1597,8 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
           for (const [i, id] of ent.consultas.entries()) {
             const lida = await responderLeitura(id, {}, "INTENCAO_MODELO", e);
             if (lida.tipo !== "resposta" || !("fatos" in lida.dados)) break;
+            // Cinto de segurança: uma leitura que voltou como ajuda nunca entra na composição com dados da empresa.
+            if (lida.dados.capacidade === CAPACIDADE_AJUDA) break;
             partes.push({ passoId: `p${i + 1}`, capacidade: id, dados: lida.dados as RespostaLeitura });
           }
           if (partes.length === ent.consultas.length) {
@@ -1609,6 +1617,9 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
         return pausa({ tipo: "nao_suportado", mensagem: ent.esclarecimento ?? ambigua?.mensagem ?? "Pode me dizer um pouco mais do que você quer fazer?", sugestoes: ambigua?.sugestoes ?? [], entendimento: "AMBIGUO" });
       }
       case "FORA_DO_ESCOPO":
+        // Dúvida de uso que a Luna deu como fora do escopo: a ajuda é o último recurso (artigo ou suporte), pela mesma
+        // porta guardada. Decisões explícitas (política, encaminhamento humano) não chegam a este ramo.
+        if (ajudaCopilotoAtiva(deps.env) && pareceDuvidaDeUso(e.texto)) return pausa(await responderLeitura(CAPACIDADE_AJUDA, {}, "INTENCAO_MODELO", e));
         return pausa({ ...naoSuportado(MENSAGEM_NAO_SEI), entendimento: "CAPACIDADE_INDISPONIVEL" });
     }
   }
@@ -1643,8 +1654,10 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
         anotar(a.roteado);
         if (a.redacao.tipo === "SEM_RESPOSTA") {
           rastreio.estado = "sem_dados";
-          // Resposta nova, só com a ausência: nenhum complemento ou texto anterior sobrevive.
-          return { resposta: { tipo: "resposta", dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
+          // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
+          const semComplemento = { ...resposta };
+          delete semComplemento.complemento;
+          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
         }
         if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };
@@ -1713,7 +1726,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
   const avisoAjuda = "A dúvida sobre como usar o sistema ficou para depois: mande só ela numa mensagem que eu respondo pela ajuda.";
   const comAjudaAdiada = (r: AIResponse): AIResponse => (!ajudaAdiada ? r
     : r.tipo === "nao_suportado" || r.tipo === "precisa_contexto" ? { ...r, mensagem: `${r.mensagem} ${avisoAjuda}` }
-      : r.tipo === "resposta" && "fatos" in r.dados ? { ...r, dados: { ...r.dados, resumo: `${r.dados.resumo} ${avisoAjuda}` } }
+      : r.tipo === "resposta" ? ({ ...r, dados: { ...r.dados, resumo: `${r.dados.resumo} ${avisoAjuda}` } } as AIResponse)
         : r);
   if (finalizada) return comAjudaAdiada(respostaCiclo);
   let resposta = finalizar(respostaCiclo, e.texto, rastreio, e.navegacaoPendente, e);

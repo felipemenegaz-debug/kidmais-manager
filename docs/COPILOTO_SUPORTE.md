@@ -1,6 +1,6 @@
 # Copiloto como suporte do sistema
 
-Estado: **F1a implementada em ambiente local** (10/12/2026). Não publicada. Flag `AI_COPILOTO_AJUDA_ENABLED` desligada por padrão.
+Estado: **F1a implementada em ambiente local, em revisão classe A** (10/12/2026). Não publicada. Flag `AI_COPILOTO_AJUDA_ENABLED` desligada por padrão.
 
 Objetivo: o Copiloto responde dúvidas de **uso** do sistema ("como faço uma pré-reserva?", "onde configuro a conexão com a Meta?") a partir dos artigos aprovados da ajuda, mostra a fonte e, quando não sabe, diz que não sabe e encaminha ao suporte.
 
@@ -27,19 +27,22 @@ Esta parte não depende da flag.
 - Sem trecho, ou com o corpus indisponível: estado `sem_dados`, texto "Não encontrei isso na ajuda…" e o item **Falar com o suporte** (`/admin/ajuda`, onde ficam os canais e o código de suporte).
 - Não lê dado de empresa. Mesmo assim passa pelo gateway (flag, Policy, tenant).
 
-### Redação da resposta de ajuda
+### Resposta de ajuda: extrativa
 
-- `lib/inteligencia/luna/redacao-ajuda.ts`, workload novo `REDIGIR_AJUDA` (nível `STANDARD` por padrão; `AI_WORKLOAD_TIERS` pode mudar).
-- O modelo recebe a pergunta (com dados pessoais mascarados) e só os trechos. Devolve `respondeu` e o texto.
-- `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte. O modelo é o filtro de relevância da busca textual.
-- Conferência no servidor (`conferirRedacaoAjuda`): todo número fora da numeração dos passos existe nos trechos (a pergunta não vale como evidência); todo caminho de menu ("A › B › C", também com `>`) existe inteiro num mesmo trecho; sem link, rota, domínio, HTML ou marcação; até 1.200 caracteres e 14 linhas. Reprovada ⇒ fica o trecho do artigo ("Encontrei isto na ajuda, em …").
-- Sem provedor para o nível configurado, sem orçamento ou com falha: mesma saída determinística.
+- `lib/inteligencia/luna/redacao-ajuda.ts`, workload `REDIGIR_AJUDA` (nível `ECONOMY` por padrão; `AI_WORKLOAD_TIERS` pode mudar).
+- **O modelo não escreve.** O servidor divide os trechos em unidades numeradas (um passo, um item de lista ou uma frase; o cabeçalho "Artigo › Seção" é só contexto) e manda a pergunta (com dados pessoais mascarados) e as unidades. O modelo devolve `respondeu` e os `ids` das unidades que respondem.
+- O servidor monta a resposta (`montarRespostaAjuda`) só com o texto do artigo, na ordem do artigo, renumerando os passos escolhidos. Até 12 unidades e 1.200 caracteres.
+- `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte, preservando a indicação de rascunho pausado. O modelo é o filtro de relevância da busca textual.
+- Saída fora do formato (por exemplo, com texto livre), id inexistente ou seleção vazia ⇒ sai a sugestão incerta descrita acima, com o trecho do artigo e o item Falar com o suporte.
+- Sem a Luna, sem provedor, sem orçamento ou com falha: mesma sugestão incerta.
+- Decisão de Felipe (10/12/2026) depois da revisão do Astra: conferir texto livre (números, menus, links) não impede o modelo de inventar um botão ou um prazo. A D-CS-4 (nível STANDARD) valia para a redação livre.
 
 ### Quando a ajuda entra
 
 1. A Luna escolhe `consultar_ajuda` (regra nova na instrução: dúvida de uso é CONSULTA com `consultar_ajuda`).
-2. O classificador de intenção ou o Planner escolhem `consultar_ajuda` (está no catálogo com a flag ligada).
-3. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
+2. O classificador de intenção escolhe `consultar_ajuda` (está no catálogo com a flag ligada; fica fora do Planner).
+3. A Luna escolhe `onde_encontrar` e o texto não tem tema de navegação conhecido, ou classifica uma dúvida de uso como FORA_DO_ESCOPO.
+4. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
 
 ### Tela
 
@@ -51,14 +54,12 @@ Esta parte não depende da flag.
 | Nome | Efeito |
 | --- | --- |
 | `AI_COPILOTO_AJUDA_ENABLED=true` | Liga a consulta de ajuda (exige `INTELIGENCIA_ENABLED` e o grupo READ). Desligada: fora do catálogo e recusada pelo gateway. |
-| `AI_WORKLOAD_TIERS` | Opcional: `{"REDIGIR_AJUDA":"ECONOMY"}` rebaixa o nível do modelo da redação de ajuda. |
-
-O nível `STANDARD` exige `AI_OPENAI_MODEL_STANDARD` (ou o equivalente do provedor) configurado; sem ele a resposta sai determinística.
+| `AI_WORKLOAD_TIERS` | Opcional: `{"REDIGIR_AJUDA":"STANDARD"}` sobe o nível do modelo da seleção de ajuda. |
 
 ## Testes
 
-- `lib/inteligencia/luna/redacao-ajuda.test.ts`: conferência da redação e heurística de dúvida de uso.
-- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, redação reprovada, consulta igual ao texto do usuário.
+- `lib/inteligencia/luna/redacao-ajuda.test.ts`: divisão em unidades, montagem da resposta e heurística de dúvida de uso.
+- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO e rascunho pausado.
 
 ## Fora desta entrega (F1b e seguintes)
 

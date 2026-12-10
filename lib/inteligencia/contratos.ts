@@ -36,7 +36,7 @@ export type Workload =
   | "INTERPRETAR_CONVERSA"
   /** Conversa adaptativa: resposta final em linguagem natural, só sobre fatos verificados (números conferidos). */
   | "REDIGIR_RESPOSTA"
-  /** Copiloto como suporte (F1): passo a passo escrito SÓ a partir dos trechos aprovados da ajuda (texto conferido). */
+  /** Copiloto como suporte (F1): seleção das frases e passos dos trechos aprovados da ajuda que respondem à pergunta. */
   | "REDIGIR_AJUDA"
   /** Wall-e A1: áudio do cliente vira texto (provedor próprio da transcrição; cobrado por minuto, nunca por token). */
   | "TRANSCREVER_AUDIO";
