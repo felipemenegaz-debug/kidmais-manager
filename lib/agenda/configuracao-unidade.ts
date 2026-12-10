@@ -792,6 +792,11 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
   } : null);
   const herdados = antes.horarios.every((h) => h.herdado);
   const gravados: string[] = [];
+  // Códigos já ocupados no escopo: TODOS os horários próprios da projeção, inclusive os removidos (ativo = false) e o
+  // técnico do modo livre, porque o índice único (062) vale para todos; e os escolhidos neste salvamento. Antes eram só os
+  // ativos, e um horário novo na posição de um removido recebia o código dele (10/12/2026, "Já existe um horário com o
+  // código HORARIO_3 nesta unidade.").
+  const usados = new Set(projecao.proprios.map((x) => x.codigo));
   for (const [ordem, h] of input.horarios.entries()) {
     const atual = h.id ? antes.horarios.find((x) => x.id === h.id && !x.herdado) : null;
     if (h.id && !atual && !herdados) recusar("DADOS_INVALIDOS", "Horário não encontrado nesta unidade.");
@@ -817,10 +822,10 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
       );
       id = atual.id;
     } else {
-      // Horário novo do escopo. Vindo do assistente sobre um herdado, mantém o código (TURNO_1/TURNO_2) e copia as
-      // regras de preço, disponibilidade e desconto do herdado; os demais recebem um código próprio.
+      // Horário novo do escopo. Vindo do assistente sobre um herdado, mantém o código (TURNO_1/TURNO_2) se ele estiver
+      // livre no escopo (senão recebe um HORARIO_n) e copia as regras de preço, disponibilidade e desconto do herdado;
+      // os demais recebem um código próprio.
       const origem = h.id && herdados ? antes.horarios.find((x) => x.id === h.id) ?? null : null;
-      const usados = new Set([...antes.horarios.filter((x) => !x.herdado).map((x) => x.codigo)]);
       let codigo = origem?.codigo ?? `HORARIO_${ordem + 1}`;
       for (let n = ordem + 2; usados.has(codigo) || (!origem && /^TURNO_/.test(codigo)); n += 1) codigo = `HORARIO_${n}`;
       // Tolerância e passo do herdado vêm da projeção (os mesmos valores da versão conferida), sem nova leitura.
@@ -840,6 +845,7 @@ export async function salvarAgendaEscopo(tx: DbExecutor, input: SalvarAgenda, ct
       );
       if (!criado.rows[0]) recusar("DADOS_INVALIDOS", `Já existe um horário com o código ${codigo} nesta unidade.`);
       id = criado.rows[0].id;
+      usados.add(codigo);
       await copiarRegras(tx, ctx.empresaId, origem?.id ?? null, id, h.dias, corte);
     }
     await tx.query(`DELETE FROM configuracao_agenda_saloes WHERE configuracao_agenda_id = $1::uuid`, [id]);
