@@ -581,3 +581,8 @@
 @media (prefers-reduced-motion: reduce) {
   .discountBanner::before, .discountBanner strong, .discountBadge, .discountBadge::after { animation: none; }
 }
+
+/* Página embutida (E2): a altura acompanha o conteúdo, porque o site do buffet ajusta o iframe a ela (app/e/[empresa]/layout.tsx). */
+:global(.iafest-embutida) .page {
+  min-height: 0;
+}

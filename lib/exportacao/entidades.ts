@@ -358,6 +358,7 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'ia/importacoes', tabela: 'ia_importacoes', grupo: 'Importações', descricao: 'Importações a partir das extrações.', onde: EMP },
     { arquivo: 'ia/cota_importacao', tabela: 'ia_importacao_cotas', grupo: 'Importações', descricao: 'Cota de leitura de documentos da empresa (início da janela de migração).', onde: EMP, migracao: '118' },
     { arquivo: 'ia/cota_importacao_leituras', tabela: 'ia_importacao_usos', grupo: 'Importações', descricao: 'Leituras contadas na cota (documento, SHA-256, período e situação).', onde: EMP, migracao: '118' },
+    { arquivo: 'ia/eliminacoes', tabela: 'ia_eliminacoes', grupo: 'Importações', descricao: 'Registro das eliminações dos documentos lidos (motivo, escopo, referência do pedido e contagens; sem conteúdo).', onde: EMP, migracao: '157' },
     { arquivo: 'ia/skills', tabela: 'ia_skills', grupo: 'Importações', descricao: 'Instruções (skills) da empresa.', onde: EMP },
 ];
 

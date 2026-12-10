@@ -306,7 +306,11 @@ test("404 da página embutida: título neutro, sem a marca Kidmais, e o fundo co
   const pagina = readFileSync("app/e/[empresa]/not-found.tsx", "utf8");
   assert.match(pagina, /title: "Página indisponível"/);
   assert.match(pagina, /robots: \{ index: false, follow: false \}/);
-  assert.match(readFileSync("app/e/[empresa]/pagina-embutida.module.css", "utf8"), /\.naoEncontrada \{[^}]*flex: 1 0 auto;/);
+  // E2: o embed.js dá ao iframe a altura do conteúdo; o bloco medido não estica (senão a altura cresceria sem fim).
+  const css = readFileSync("app/e/[empresa]/pagina-embutida.module.css", "utf8");
+  assert.match(css, /\.naoEncontrada \{[^}]*min-height: 320px;/);
+  assert.match(css, /\.conteudo \{\s*display: flow-root;\s*\}/);
+  assert.doesNotMatch(css, /flex: 1|100vh|100dvh/);
   // Botão ocupado: o prazo de segurança solta a trava se a próxima tela não abrir; o botão dos salões esmaece.
   const marca = readFileSync("components/fechamento/MarcaPublica.tsx", "utf8");
   assert.match(marca, /prazo\.current = setTimeout\(soltar, PRAZO_DA_TROCA_MS\)/);
