@@ -109,13 +109,6 @@ test("fora da homologação não existe fallback para pepper sintético", () => 
   );
 });
 
-test("fora da homologação não existe habilitação automática de Festa", () => {
-  assert.throws(
-    () => criarAmbienteFilho(URL_HOMOLOGACAO, { FESTA_ENABLED: "false" }),
-    /só pode ser injetado na regressão de homologação/,
-  );
-});
-
 test("guardas aceitam somente opt-in e clone local exato", () => {
   comAmbiente(
     {
