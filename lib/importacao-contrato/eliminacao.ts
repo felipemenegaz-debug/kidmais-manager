@@ -79,7 +79,7 @@ export type ResultadoEliminacao =
   | { tipo: "SEM_MUDANCA" }
   | { tipo: "PULADO"; razao: RazaoPulo };
 
-export type RazaoPulo = "CORRIDA" | "LEITURA_EM_ANDAMENTO" | "REVISAO_EM_USO" | "CONCLUIDA_NO_MEIO" | "NAO_ENCONTRADO";
+export type RazaoPulo = "CORRIDA" | "LEITURA_EM_ANDAMENTO" | "REVISAO_EM_USO" | "CONCLUIDA_NO_MEIO" | "NAO_ENCONTRADO" | "ATIVIDADE_RECENTE";
 
 /** Mensagens da 157 que mudam com o estado do documento: o ciclo pula e tenta de novo no dia seguinte. */
 const RAZOES: Array<[RegExp, RazaoPulo]> = [
@@ -102,8 +102,27 @@ export function razaoDoPulo(erro: unknown): RazaoPulo | null {
 
 type Pedido = { pedidoRef?: string | null; solicitadoPor?: string | null };
 
-async function chamar(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido): Promise<ResultadoEliminacao> {
+/**
+ * Retenção (r4 P2 da A3): a escolha dos candidatos é uma leitura anterior; entre ela e a escrita, a importação pode ganhar
+ * vínculo com a festa (061), uma releitura ou uma revisão. Na MESMA transação da eliminação, antes da função: trava o
+ * documento e as importações dele (FOR UPDATE; o vínculo novo da 061 espera, porque a chave estrangeira pede KEY SHARE na
+ * importação) e recalcula a última atividade. Atividade dentro da janela ⇒ pula sem escrever; volta no ciclo em que
+ * estiver parada há mais da janela. O pedido não passa por aqui: elimina na hora.
+ */
+async function atividadeRecente(tx: DbExecutor, alvo: AlvoEliminacao, dias: number) {
+  await tx.query(`SELECT 1 FROM public.ia_documentos WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [alvo.documentoId, alvo.empresaId]);
+  await tx.query(`SELECT 1 FROM public.ia_importacoes WHERE documento_id = $1::uuid AND empresa_id = $2::uuid ORDER BY id FOR UPDATE`, [alvo.documentoId, alvo.empresaId]);
+  const r = await tx.query<{ recente: boolean }>(
+    `SELECT ${ATIVIDADE} >= clock_timestamp() - make_interval(days => $3::int) AS recente
+       FROM public.ia_documentos d WHERE d.id = $1::uuid AND d.empresa_id = $2::uuid`,
+    [alvo.documentoId, alvo.empresaId, dias],
+  );
+  return r.rows[0]?.recente === true;
+}
+
+async function chamar(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido, dias: number): Promise<ResultadoEliminacao> {
   return transacao(async (tx) => {
+    if (alvo.motivo !== "PEDIDO" && await atividadeRecente(tx, alvo, dias)) return { tipo: "PULADO", razao: "ATIVIDADE_RECENTE" };
     const r = await tx.query<{ id: string | null }>(
       `SELECT public.kidmais_157_eliminar_documento($1::uuid, $2::uuid, $3, $4, $5, $6::uuid)::text AS id`,
       [alvo.empresaId, alvo.documentoId, alvo.motivo, alvo.escopo, pedido.pedidoRef ?? null, pedido.solicitadoPor ?? null],
@@ -116,12 +135,13 @@ async function chamar(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido
 /**
  * Uma eliminação, numa transação própria. A corrida com a confirmação da importação (P3-C da A1) aborta a transação com
  * "Eliminação divergente" ou "<tabela> é somente inserção": repete uma vez, com o estado novo; na segunda, pula.
- * Recusas de estado (leitura em andamento, revisão em uso, concluída no meio) pulam sem erro. O resto sobe.
+ * Recusas de estado (leitura em andamento, revisão em uso, concluída no meio, atividade recente na retenção) pulam sem erro.
+ * O resto sobe.
  */
-export async function eliminarDocumento(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido = {}): Promise<ResultadoEliminacao> {
+export async function eliminarDocumento(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido = {}, opcoes: { dias?: number } = {}): Promise<ResultadoEliminacao> {
   for (let tentativa = 1; ; tentativa++) {
     try {
-      return await chamar(transacao, alvo, pedido);
+      return await chamar(transacao, alvo, pedido, opcoes.dias ?? DIAS_RETENCAO);
     } catch (erro) {
       const razao = razaoDoPulo(erro);
       if (!razao) throw erro;
@@ -146,7 +166,7 @@ export async function processarRetencao(deps: { transacao: Transacao; dias?: num
   const resumo: ResumoRetencao = { candidatos: lidos.length, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
   for (const alvo of lidos) {
     try {
-      const r = await eliminarDocumento(deps.transacao, alvo);
+      const r = await eliminarDocumento(deps.transacao, alvo, {}, { dias: deps.dias });
       if (r.tipo === "ELIMINADO") resumo.eliminados++;
       else if (r.tipo === "SEM_MUDANCA") resumo.semMudanca++;
       else resumo.pulados++;

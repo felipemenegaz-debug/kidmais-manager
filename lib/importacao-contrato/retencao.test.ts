@@ -8,16 +8,21 @@ const erro157 = (message: string, code = "P0001") => Object.assign(new Error(mes
 const ALVO: AlvoEliminacao = { empresaId: "e1", documentoId: "d1", motivo: "RETENCAO_NAO_CONCLUIDA", escopo: "TUDO" };
 
 /** Transação falsa: cada chamada da 157 consome a próxima resposta (id, null ou erro). */
-function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: Array<{ empresa_id: string; documento_id: string; concluida: boolean }> } = {}) {
+function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: Array<{ empresa_id: string; documento_id: string; concluida: boolean }>; recentes?: string[] } = {}) {
   const chamadas: unknown[][] = [];
   const sqls: string[] = [];
+  /** Revalidação da retenção, na ordem: [documento, "trava-doc" | "trava-imp" | "atividade:<dias>" | "funcao"]. */
+  const passos: string[] = [];
   const tx = {
     async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("FOR UPDATE")) { passos.push(`${params[0]}:${sql.includes("ia_importacoes") ? "trava-imp" : "trava-doc"}`); return { rows: [] }; }
+      if (sql.includes("AS recente")) { passos.push(`${params[0]}:atividade:${params[2]}`); return { rows: [{ recente: (opcoes.recentes ?? []).includes(String(params[0])) }] }; }
       // Candidatos primeiro: o SQL deles também cita to_regprocedure (condição da 158).
       if (sql.includes("kidmais_157_concluida")) { sqls.push(sql); return { rows: opcoes.candidatos ?? [] }; }
       if (sql.includes("to_regprocedure")) return { rows: [{ ok: opcoes.disponivel ?? true }] };
       if (sql.includes("kidmais_157_eliminar_documento")) {
         chamadas.push(params);
+        passos.push(`${params[1]}:funcao`);
         const r = respostas.shift();
         if (r instanceof Error) throw r;
         return { rows: [{ id: r ?? null }] };
@@ -26,7 +31,7 @@ function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { dispo
     },
   } as unknown as DbExecutor;
   const transacao: Transacao = (trabalho) => trabalho(tx);
-  return { transacao, chamadas, sqls };
+  return { transacao, chamadas, sqls, passos };
 }
 
 test("razão do pulo: só P0001/P0002 da lista fechada; o resto não é pulo", () => {
@@ -124,4 +129,21 @@ test("candidatos: com a 158 no banco, a concluída que guarda a leitura revisada
   const sql = sqls[0].replace(/\s+/g, " ");
   assert.ok(sql.includes("(SELECT to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)') IS NOT NULL)"));
   assert.ok(sql.includes("i.eliminado_em IS NULL AND (i.dados - 'substituicao') <> '{}'::jsonb"));
+});
+
+test("r4 P2: retenção revalida a atividade sob trava, na transação da escrita; recente pula sem chamar a função; pedido não", async () => {
+  let f = transacaoFalsa(["elim-1"], { recentes: ["d1"] });
+  assert.deepEqual(await eliminarDocumento(f.transacao, ALVO), { tipo: "PULADO", razao: "ATIVIDADE_RECENTE" });
+  assert.equal(f.chamadas.length, 0, "vínculo/atividade nova entre a escolha e a escrita: nada é eliminado");
+  assert.deepEqual(f.passos, ["d1:trava-doc", "d1:trava-imp", "d1:atividade:30"]);
+  f = transacaoFalsa(["elim-2"]);
+  assert.deepEqual(await eliminarDocumento(f.transacao, { ...ALVO, motivo: "RETENCAO_LEITURA_CONCLUIDA", escopo: "LEITURA" }, {}, { dias: 45 }), { tipo: "ELIMINADO", eliminacaoId: "elim-2" });
+  assert.deepEqual(f.passos, ["d1:trava-doc", "d1:trava-imp", "d1:atividade:45", "d1:funcao"], "trava e recálculo antes da função");
+  f = transacaoFalsa(["elim-3"], { recentes: ["d1"] });
+  assert.deepEqual(await eliminarDocumento(f.transacao, { ...ALVO, motivo: "PEDIDO" }, { pedidoRef: "PED-1" }), { tipo: "ELIMINADO", eliminacaoId: "elim-3" });
+  assert.deepEqual(f.passos, ["d1:funcao"], "o pedido elimina na hora");
+  f = transacaoFalsa(["elim-4", "elim-5"], { recentes: ["d2"], candidatos: [
+    { empresa_id: "e1", documento_id: "d1", concluida: false }, { empresa_id: "e1", documento_id: "d2", concluida: true }] });
+  assert.deepEqual(await processarRetencao({ transacao: f.transacao, dias: 31 }), { candidatos: 2, eliminados: 1, semMudanca: 0, pulados: 1, falhas: 0, codigosFalha: [] });
+  assert.ok(f.passos.includes("d1:atividade:31") && f.passos.includes("d2:atividade:31"), "o ciclo usa a mesma janela da escolha");
 });

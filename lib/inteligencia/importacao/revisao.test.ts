@@ -257,6 +257,20 @@ test("A6: importação concluída é consultável por documento e por id, com si
   await consultar(); await consultar();
   assert.equal([...a.importacao.importacoes.values()][0].versao, versaoAntes, "consulta não altera a importação");
 
+  // 158 (r4 P2): leitura da concluída eliminada (dados = {}) ⇒ `ler` responde 410 LEITURA_ELIMINADA, sem 409 de
+  // rascunho inválido; a consulta por documento segue CONCLUIDA com o resultado mínimo. Mesmo com só a `substituicao`.
+  const linha = [...a.importacao.importacoes.values()][0];
+  for (const restante of [{}, { substituicao: { resultado: linha.resultado } }]) {
+    linha.dados = restante;
+    const eliminada = await a.importar({ acao: "ler", importacaoId: importacao.id });
+    assert.equal(eliminada.status, 410);
+    assert.equal((eliminada.corpo as { codigo?: string }).codigo, "LEITURA_ELIMINADA");
+    assert.match((eliminada.corpo as { erro: string }).erro, /contrato importado continua/);
+    assert.deepEqual(consulta(await consultar()), final);
+  }
+  linha.status = "DESCARTADA"; linha.dados = {};
+  assert.equal(((await a.importar({ acao: "ler", importacaoId: importacao.id })).corpo as { codigo?: string }).codigo, "LEITURA_ELIMINADA", "descartada eliminada pela 157 também");
+
   // Acesso negado: outra empresa (mesma resposta de inexistente), papel sem acesso, flag desligada.
   const outra = await consultar(empresaB);
   const inexistente = await a.importar({ acao: "consultar", documentoId: "99999999-9999-4999-8999-999999999999" });

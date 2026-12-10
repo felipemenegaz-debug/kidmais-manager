@@ -74,7 +74,19 @@ export type DependenciasImportacao = DependenciasGateway & {
   acao: FerramentaAcao | null;
 };
 
+/**
+ * Importação encerrada cuja leitura foi eliminada (157 na não concluída; 158 na concluída: `dados` fica `{}` ou só com
+ * a `substituicao` da 064). Não há leitura a mostrar: 410 com o mesmo código da abertura. O resultado mínimo continua
+ * na consulta por documento (`consultar`), que não depende da leitura.
+ */
+const leituraEliminada = (i: ImportacaoLida) => i.status !== "EM_REVISAO" && !(i.dados as { extracao?: unknown }).extracao;
+
 function publico(i: ImportacaoLida): ImportacaoPublica {
+  if (leituraEliminada(i)) {
+    throw new InteligenciaError("LEITURA_ELIMINADA", i.status === "IMPORTADA"
+      ? "A leitura desta importação foi eliminada pela regra de guarda. O contrato importado continua no cadastro do cliente."
+      : "A leitura desta importação foi eliminada pela regra de guarda.", 410);
+  }
   const dados = dadosDaImportacao(i);
   return { id: i.id, documentoId: i.documentoId, versao: i.versao, status: i.status, situacao: SITUACAO[i.status], resultado: resultadoPublico(i), extracao: dados.extracao, revisados: dados.revisados, decisaoCliente: dados.decisaoCliente };
 }
