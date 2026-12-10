@@ -45,6 +45,15 @@ export function codigoBancoDoPacote(id: string): string | null {
   return CODIGO_PACOTE_LIVRE.test(id) ? id : null;
 }
 
+/**
+ * Pacote extra da dona (F3, 10/12/2026): código livre fora dos sete códigos V1 (P_…). Mesma regra de `pacoteExtraDaDona`
+ * em lib/comercial/pacotes-v1 (teste de paridade); a existência na empresa é provada pela porta (busca no tenant).
+ */
+const CODIGOS_BANCO_V1 = new Set<string>(Object.values(CODIGO_BANCO));
+export function extraDaDona(codigo: string): boolean {
+  return CODIGO_PACOTE_LIVRE.test(codigo) && !CODIGOS_BANCO_V1.has(codigo);
+}
+
 /** Nomes que o operador usa para os sete pacotes V1 (fora deles, o nome livre é resolvido no Core pela empresa). */
 const NOMES_PACOTE: ReadonlyArray<[CodigoPacote, RegExp]> = [
   ["pizza_party_scienza", /\bpizza\s*party\b/],
@@ -68,10 +77,10 @@ export type PortaContratacao = {
   pacote(tx: DbExecutor, empresaId: string, codigoBanco: string): Promise<{ id: string; nome: string; minimo: number | null; maximo: number | null } | null>;
   /** Pacotes contratáveis da empresa (código e nome), na ordem da tela de Pacotes — para resolver o pacote pelo nome. */
   pacotes(tx: DbExecutor, empresaId: string): Promise<ReadonlyArray<{ codigo: string; nome: string }>>;
-  /** A empresa é a dona da agenda pública (sete ids V1 e regras da Kidmais)? Mesma decisão do Fechamento administrativo. */
+  /** A empresa é a dona da agenda pública (sete ids V1 com as regras da Kidmais, mais os extras dela)? Mesma decisão do Fechamento administrativo. */
   dona(tx: DbExecutor, empresaId: string): Promise<boolean>;
   /**
-   * Regra OFICIAL de convidados do Fechamento: dona = `erroConvidadosFechamento` (regras da Kidmais); demais =
+   * Regra OFICIAL de convidados do Fechamento: um dos sete V1 na dona = `erroConvidadosFechamento` (regras da Kidmais); demais =
    * `erroConvidadosEmpresa` (só o mínimo e o máximo do pacote). Mensagem humana ou null.
    */
   erroConvidados(codigo: string, pacote: { nome: string; minimo: number | null; maximo: number | null }, convidados: number, dona: boolean): string | null;
@@ -383,7 +392,8 @@ async function resolverCliente(tx: DbExecutor, empresaId: string, nome: string, 
 
 /**
  * Pacote informado → pacote DA EMPRESA comprovada (o Core é a fonte; a IA só repassa o que a pessoa disse).
- * - Dona da agenda pública: só os sete ids V1, como antes (Pizza Party sob consulta).
+ * - Dona da agenda pública: os sete ids V1, como antes (Pizza Party sob consulta), e os pacotes extras dela (P_…, F3)
+ *   pelo código ou pelo nome — nunca no lugar de um dos sete com o mesmo nome.
  * - Demais: id V1 traduzido ou código do pacote (POCKET, P_…); senão, o nome do pacote dela (igual, ou contido sem
  *   ambiguidade). Ambíguo ou inexistente ⇒ pergunta com os nomes reais da empresa; nunca escolhe por palpite.
  * Devolve o id da tela que segue para a revisão: o id V1 (dona) ou o código do pacote (demais).
@@ -478,13 +488,42 @@ export async function resolverPacote(tx: DbExecutor, empresaId: string, informad
   const indisponivel = () => new ErroCampo(["pacote"], "Esse pacote não está disponível nesta empresa.");
   const outraEscolha = (nome: string) => new ErroCampo(["pacote"], `A mensagem cita mais de um pacote (${nome} e outro). Qual pacote? Responda só com o nome.`);
   if (dona) {
-    // Como antes da fase 1d: o pacote da dona é um dos sete, reconhecido pelos mesmos nomes (lista fechada). A evidência é
+    const ehIdV1 = (CODIGOS as readonly string[]).includes(informado);
+    // F3 (10/12/2026): além dos sete, os pacotes extras da dona (P_…), lidos da empresa só quando o informado não é um dos
+    // sete ids. Extra com nome igual a um dos sete ("Premium") não concorre pelo nome — o V1 e as regras da Kidmais vencem;
+    // só o código P_ escolhe esse extra (revisão Fable F3, P1-2).
+    let extras: ReadonlyArray<{ codigo: string; nome: string }> | null = null;
+    const lerExtras = async () => (extras ??= (await porta.pacotes(tx, empresaId)).filter((x) => extraDaDona(x.codigo)));
+    const nomeDeV1 = (nome: string) => NOMES_V1_EXATOS[normalizar(nome)] !== undefined;
+    const evidenciaExtra = [trecho ?? informado, ...clausulasDeEscolha(resto)].join(" ");
+    const doExtra = async (extra: { codigo: string; nome: string }) => {
+      const lista = await lerExtras();
+      // Outro pacote na mesma frase — um dos sete (pelos nomes de sempre) ou outro extra (pelo nome completo) — ou o
+      // escolhido recusado depois: pergunta (Fable F3, P2-1).
+      const palavras = (t: string) => ` ${normalizar(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+      const semEscolhido = palavras(evidenciaExtra).replace(palavras(extra.nome), " ");
+      if (NOMES_PACOTE.some(([, r]) => r.test(semEscolhido)) || outraEscolhaCitada(extra.nome, evidenciaExtra, lista)) throw outraEscolha(extra.nome);
+      if (recusas.length && recusaCitaEscolhido(recusas, extra.nome, lista)) throw outraEscolha(extra.nome);
+      const pacote = await porta.pacote(tx, empresaId, extra.codigo);
+      if (!pacote) throw indisponivel();
+      return { idDaTela: extra.codigo, pacote };
+    };
+    if (!ehIdV1) {
+      const lista = await lerExtras();
+      const porNome = lista.filter((x) => !nomeDeV1(x.nome));
+      const alvo = normalizar(informado.replace(/_/g, " "));
+      const exatos = porNome.filter((x) => normalizar(x.nome) === alvo);
+      if (exatos.length > 1) throw new ErroCampo(["pacote"], `Encontrei ${exatos.length} pacotes com o nome "${informado}". Qual deles? Responda com o nome completo.`);
+      const escolhido = lista.find((x) => x.codigo === informado) ?? (trecho ? pacoteDoTrecho(trecho, porNome) : null) ?? exatos[0];
+      if (escolhido) return doExtra(escolhido);
+    }
+    // Como antes da fase 1d: um dos sete, reconhecido pelos mesmos nomes (lista fechada). A evidência é
     // a frase inteira (informado + trecho + todas as cláusulas do resto que podem ser escolha — fora negação e
     // tema/decoração): dois dos sete ("Premium para Completa", "pacote Premium, 50 convidados, Completa") não é escolha —
     // pergunta. Com trecho, o nome V1 do começo só vale com complemento acessório.
     const evidencia = normalizar([informado.replace(/_/g, " "), trecho ?? "", ...clausulasDeEscolha(resto)].join(" "));
     const citados = new Set(NOMES_PACOTE.filter(([, r]) => r.test(evidencia)).map(([c]) => c));
-    if ((CODIGOS as readonly string[]).includes(informado)) citados.add(informado as CodigoPacote);
+    if (ehIdV1) citados.add(informado as CodigoPacote);
     if (citados.size > 1) throw outraEscolha(informado);
     if (trecho) {
       const palavras = normalizar(trecho).split(/\s+/);
@@ -493,7 +532,21 @@ export async function resolverPacote(tx: DbExecutor, empresaId: string, informad
       if (depois && !COMPLEMENTO_ACESSORIO.test(depois)) throw new ErroCampo(["pacote"], `Não entendi qual pacote em "${trecho}". Qual pacote? Responda só com o nome.`);
     }
     const v1 = [...citados][0];
-    if (!v1) throw indisponivel();
+    if (!v1) {
+      // F3: parte do nome de um extra ("aluguel" → "Aluguel do Salão"), só depois dos sete.
+      const alvo = normalizar(informado.replace(/_/g, " "));
+      const parecidos = !ehIdV1 && alvo.length >= 3 ? (await lerExtras()).filter((x) => !nomeDeV1(x.nome) && normalizar(x.nome).includes(alvo)) : [];
+      // Revisão Fable F3 (P2-1): os nomes dos sete que também contêm o informado ("festa" → Festa Compacta…) contam.
+      const ids = new Set(Object.keys(NOMES_V1_EXATOS).filter((n) => n.includes(alvo)).map((n) => NOMES_V1_EXATOS[n]));
+      const nomesV1 = parecidos.length && ids.size ? (await porta.pacotes(tx, empresaId)).filter((x) => !extraDaDona(x.codigo) && ids.has(NOMES_V1_EXATOS[normalizar(x.nome)] ?? "")).map((x) => x.nome) : [];
+      if (parecidos.length + nomesV1.length > 1) throw new ErroCampo(["pacote"], `Encontrei ${parecidos.length + nomesV1.length} pacotes para "${informado}": ${[...nomesV1, ...parecidos.map((x) => x.nome)].slice(0, 8).join("; ")}. Qual deles? Responda com o nome completo.`);
+      if (parecidos.length === 1) return doExtra(parecidos[0]);
+      throw indisponivel();
+    }
+    // F3: um extra citado pelo nome completo na mesma frase é outra escolha (lê a lista só quando há mais que o id).
+    if (!ehIdV1 || trecho || resto) {
+      if ((await lerExtras()).some((x) => !nomeDeV1(x.nome) && citaNome(evidencia, normalizar(x.nome)))) throw outraEscolha(informado);
+    }
     // A mensagem recusou o próprio escolhido depois ("…, não Premium e sim Completa"): pergunta.
     const regraV1 = NOMES_PACOTE.find(([c]) => c === v1)?.[1];
     if (regraV1 && recusas.some((r) => regraV1.test(r))) throw outraEscolha(informado);
@@ -558,7 +611,8 @@ export async function verificarContratacao(tx: DbExecutor, empresaId: string, p:
 
   const dona = await porta.dona(tx, empresaId);
   const { idDaTela, pacote } = await resolverPacote(tx, empresaId, p.pacote, porta, dona, p.pacoteTexto, p.pacoteResto, p.pacoteRecusas);
-  const erroConvidados = porta.erroConvidados(idDaTela, pacote, p.convidados, dona);
+  // Regras da Kidmais só para os sete ids V1 da dona; extra (P_…) usa o mínimo e o máximo dele (F3; `pacoteComRegrasKidmais`).
+  const erroConvidados = porta.erroConvidados(idDaTela, pacote, p.convidados, dona && (CODIGOS as readonly string[]).includes(idDaTela));
   if (erroConvidados) throw new ErroCampo(["convidados"], erroConvidados);
 
   if (p.data < hoje) throw new ErroCampo(["data"], `A data ${dataCurta(p.data)} já passou.`);
