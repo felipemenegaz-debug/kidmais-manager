@@ -659,3 +659,61 @@ test("horário livre (092–094): a porta de horários recebe o código do pacot
   await verificarContratacao(tx, EMPRESA, { ...base, pacote: "premium" }, porta([pacote("PREMIUM", "Festa Premium")], true, { horarios }).p, "2026-10-22");
   assert.deepEqual(pedidos, [LIVRE, "PREMIUM"]);
 });
+
+test("P3 da revisão Fable F3 (10/12/2026): código livre com palavra V1, extra de palavra comum e nome com parêntese na dona", async () => {
+  const { p } = porta([pacote("PREMIUM", "Festa Premium"), pacote("COMPLETA", "Festa Completa"), pacote("P_SALAO0001", "Salão", 120),
+    pacote("P_TOP0002", "Top+ (fim de semana)"), pacote("P_ALUGUEL0003", "Aluguel do Salão")], true);
+  // (1) Código livre que não é extra desta empresa não vira um dos sete pela palavra que carrega.
+  for (const codigo of ["SALAO_PREMIUM", "P_PREMIUM9999", "FESTA_COMPLETA_X"]) {
+    assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, codigo, p, true)))?.message), /não está disponível nesta empresa/, codigo);
+  }
+  const salaoPremium = porta([pacote("PREMIUM", "Festa Premium"), pacote("SALAO_PREMIUM", "Salão Premium")], true).p;
+  assert.equal((await resolverPacote(tx, EMPRESA, "SALAO_PREMIUM", salaoPremium, true)).idDaTela, "SALAO_PREMIUM", "o código do extra dela resolve o extra");
+  // Os códigos V1 crus continuam com os sete (como antes).
+  assert.equal((await resolverPacote(tx, EMPRESA, "PREMIUM", p, true)).idDaTela, "premium");
+  assert.equal((await resolverPacote(tx, EMPRESA, "MINI_FESTA", porta([pacote("MINI_FESTA", "Mini Festa")], true).p, true)).idDaTela, "mini");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "PIZZA_PARTY", p, true)))?.message), /Pizza Party está sob consulta/);
+  // (2) Extra chamado só "Salão": "salão" na frase de um dos sete não é segunda escolha; "pacote Salão" é.
+  assert.equal((await resolverPacote(tx, EMPRESA, "premium", p, true, "premium no salão de cima")).idDaTela, "premium");
+  assert.equal((await resolverPacote(tx, EMPRESA, "premium", p, true, null, "40 convidados, no salão principal")).idDaTela, "premium");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "premium", p, true, null, "40 convidados, pacote salão")))?.message), /cita mais de um pacote/);
+  assert.equal((await resolverPacote(tx, EMPRESA, "Salão", p, true)).idDaTela, "P_SALAO0001", "o extra pelo nome exato");
+  assert.equal((await resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "40 convidados")).idDaTela, "P_ALUGUEL0003", "o nome maior não conta como o Salão");
+  assert.equal((await resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "40 convidados, no salão de cima")).idDaTela, "P_ALUGUEL0003", "salão à toa depois do extra");
+  // (3) Nome com parêntese e sinal: o complemento não precisa ser dito, e o nome dito conta como outra escolha.
+  assert.equal((await resolverPacote(tx, EMPRESA, "Top+", p, true)).idDaTela, "P_TOP0002");
+  assert.equal((await resolverPacote(tx, EMPRESA, "Top+ (fim de semana)", p, true)).idDaTela, "P_TOP0002");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "premium", p, true, null, "40 convidados, top+")))?.message), /cita mais de um pacote/, "V1 + extra com sinal");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "40 convidados, top+ (fim de semana)")))?.message), /cita mais de um pacote/, "dois extras, um com parêntese");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Top+", p, true, null, "40 convidados, não quero o top+")))?.message), /cita mais de um pacote/, "recusa do escolhido com sinal");
+  // Fora da dona, o nome com parêntese também conta como outra escolha (mesma citação).
+  const outra = porta([pacote("P_TOP0002", "Top+ (fim de semana)"), pacote(LIVRE, "Festa Jardim")], false).p;
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Festa Jardim", outra, false, null, "40 convidados, top+")))?.message), /cita mais de um pacote/);
+});
+
+test("revisão Fable P3 r1 (10/12/2026): palavra comum fora da dona, complemento com nome V1, códigos com _ e homônimos", async () => {
+  // P2-2: fora da dona, pacote de palavra comum (com ou sem parêntese) só conta como outra escolha dito como pacote.
+  const comum = porta([pacote("P_A0001", "Completa"), pacote("P_S0002", "Salão (seg a qui)"), pacote("P_F0003", "Festa (até 30 convidados)")], false).p;
+  for (const [resto, trecho] of [["40 convidados, no salão de cima", null], ["40 convidados, festa da Bia", null], [null, "Completa com 40 na festa"]] as const) {
+    assert.equal((await resolverPacote(tx, EMPRESA, "Completa", comum, false, trecho, resto)).idDaTela, "P_A0001", `${resto ?? trecho}`);
+  }
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Completa", comum, false, null, "40 convidados, pacote do salão")))?.message), /cita mais de um pacote/);
+  // P3-1: extra da dona com nome V1 no complemento resolve pelo nome inteiro.
+  const dona = porta([pacote("PREMIUM", "Festa Premium"), pacote("P_NK0004", "Noite Kids (Premium)"), pacote("P_ALUGUEL0003", "Aluguel do Salão")], true).p;
+  assert.equal((await resolverPacote(tx, EMPRESA, "Noite Kids (Premium)", dona, true)).idDaTela, "P_NK0004");
+  assert.equal((await resolverPacote(tx, EMPRESA, "Noite Kids", dona, true)).idDaTela, "P_NK0004");
+  // P3-2: com "_", nome inteiro dos sete ou id segue como antes; código sem palavra dos sete segue para a parte do nome.
+  for (const [codigo, id] of [["FESTA_PREMIUM", "premium"], ["PACOTE_PREMIUM", "premium"], ["PREMIUM_", "premium"]] as const) {
+    assert.equal((await resolverPacote(tx, EMPRESA, codigo, dona, true)).idDaTela, id, codigo);
+  }
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "PIZZA_PARTY_SCIENZA", dona, true)))?.message), /Pizza Party está sob consulta/);
+  assert.equal((await resolverPacote(tx, EMPRESA, "NOITE_KIDS", dona, true)).idDaTela, "P_NK0004");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "SALAO_PREMIUM", dona, true)))?.message), /não está disponível nesta empresa/);
+  // P3-3: "pacote do salão" também conta como outra escolha na dona.
+  const comSalao = porta([pacote("PREMIUM", "Festa Premium"), pacote("P_SALAO0001", "Salão")], true).p;
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "premium", comSalao, true, null, "40 convidados, pacote do salão")))?.message), /cita mais de um pacote/);
+  // P3-4: homônimos pelo nome citável ("Top" e "Top+ (fim de semana)"): "top" dito de novo pergunta.
+  const homonimos = porta([pacote("P_T0005", "Top"), pacote("P_E0006", "Top+ (fim de semana)")], false).p;
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "P_E0006", homonimos, false, null, "40 convidados, top")))?.message), /cita mais de um pacote/);
+  assert.equal((await resolverPacote(tx, EMPRESA, "Top", homonimos, false, null, "40 convidados")).idDaTela, "P_T0005");
+});

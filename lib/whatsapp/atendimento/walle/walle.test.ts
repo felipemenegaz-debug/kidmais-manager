@@ -5021,3 +5021,32 @@ test('F3 (10/12/2026) — extra da dona ("Aluguel do Salão", P_…): fechar e e
   assert.match(textoFixo, /40 convidados: R\$\s?3\.000,00, pela tabela/);
   assert.doesNotMatch(textoFixo, /por convidado/);
 });
+
+test('P3 da revisão Fable F3 (10/12/2026) — marca fora do item de fora; trecho sem o complemento entre parênteses', () => {
+  const cat: Catalogos = { ...catalogos, pacotes: [...catalogos.pacotes, { codigo: 'P_ALUGUEL0001', nome: 'Aluguel do Salão' }, { codigo: 'P_TOP0003', nome: 'Top+ (fim de semana)' }] };
+  const contratar = (t: string) => entenderPorRegras(t, cat).intencoes.find((i) => i.tipo === 'CONTRATAR') ?? null;
+  // Guarda dentroDoExterno: a frase de fechar dentro do item de fora não contrata, pelo nome fixo nem pelo nome do extra.
+  for (const [premium, extra] of [
+    ['o bolo, fecho com o premium, posso trazer?', 'o bolo, fecho com o aluguel do salão, posso trazer?'],
+    ['posso levar o bolo da minha tia? e fecho com o premium dia 21/11', 'posso levar o bolo da minha tia? e fecho com o aluguel do salão dia 21/11'],
+  ]) {
+    assert.equal(!!contratar(extra), !!contratar(premium), `paridade com o Premium: ${extra}`);
+    assert.ok(entenderPorRegras(extra, cat).intencoes.some((i) => i.tipo === 'EXTERNO'), extra);
+  }
+  assert.equal(contratar('o bolo, fecho com o aluguel do salão, posso trazer?'), null);
+  assert.ok(contratar('posso levar o bolo da minha tia? e fecho com o aluguel do salão dia 21/11'));
+  // O trecho guarda o nome dito, sem o complemento do cadastro ("fim de semana" não foi dito).
+  assert.equal(contratar('fecho com o top+')?.trecho, 'fecho com o top');
+  assert.ok(!/fim de semana/.test(contratar('fecho com o top+')?.trecho ?? ''));
+  assert.equal(contratar('fecho com o aluguel do salão')?.trecho, 'fecho com o aluguel do salao');
+  // Revisão Fable P3 r1 (P2-1): o item de fora é lido no texto real, não no marcado (a marca tem outro tamanho que o nome).
+  const comNome = (nome: string): Catalogos => ({ ...catalogos, pacotes: [...catalogos.pacotes, { codigo: 'P_X0009', nome }] });
+  const contrataCom = (nome: string, x: string) => entenderPorRegras(x, comNome(nome)).intencoes.some((i) => i.tipo === 'CONTRATAR');
+  // Nome curto: a janela do item de fora cobre a frase como cobre a do Premium.
+  assert.equal(contrataCom('Kids', 'o bolo, fecho com o kids amanha, posso trazer?'), contrataCom('Kids', 'o bolo, fecho com o premium amanha, posso trazer?'));
+  assert.equal(contrataCom('Kids', 'o bolo, fecho com o kids amanha, posso trazer?'), false);
+  // Nome longo: no texto real o item de fora não alcança a frase de fechar (no marcado alcançaria).
+  const longo = 'Aluguel do Salão com Decoração Temática';
+  assert.ok(contrataCom(longo, 'o bolo, fecho com o aluguel do salão com decoração temática, posso trazer?'));
+  for (const nome of ['Kids', longo]) assert.ok(contrataCom(nome, `posso levar o bolo da minha tia? e fecho com o ${nome} dia 21/11`), nome);
+});
