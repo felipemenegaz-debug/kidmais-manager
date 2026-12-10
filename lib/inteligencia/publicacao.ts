@@ -58,7 +58,9 @@ export function estadoTranscricaoParaPublicacao(env: Ambiente) {
 
 /**
  * Textos legais 2026-12-10 (A3 do plano A): a importação de contratos e a leitura do modelo de contrato usam o workload
- * EXTRACAO_CONTRATO, que envia o documento inteiro, sem filtros. Os textos só nomeiam a OpenAI.
+ * EXTRACAO_CONTRATO, sem filtros: do contrato importado em PDF vai o texto nativo (até 60 mil caracteres), da imagem vai a
+ * imagem inteira; na leitura do modelo de contrato e da tabela de preços (configuração) vai o PDF inteiro. Os textos só
+ * nomeiam a OpenAI.
  * - ligada: grupo CONTRACT_IMPORT ligado (flags.ts).
  * - envioExterno: AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED (sem ele, nenhum documento sai).
  * - provedorOpenAi: a ordem de provedores do workload só tem a OpenAI (fallback com outro provedor reprova).

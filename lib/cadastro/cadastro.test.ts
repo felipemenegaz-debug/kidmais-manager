@@ -437,12 +437,13 @@ test('textos 2026-12-02: transcrição das mensagens de voz do atendimento (D-TA
     const transferencia = DOCUMENTOS.PRIVACIDADE.secoes.flatMap((x) => x.tabela?.linhas ?? []).filter((l) => l[0] === 'OpenAI' && l[1] === 'Estados Unidos');
     assert.equal(transferencia.length, 1);
     assert.ok(transferencia[0][2].includes('; mensagens de voz do atendimento, sem filtros;'));
-    assert.equal(transferencia[0][3], 'Geração de convites com IA, assistente do atendimento pelo WhatsApp, transcrição de mensagens de voz e importação de contratos');
+    assert.equal(transferencia[0][3], 'Geração de convites com IA, assistente do atendimento pelo WhatsApp, transcrição de mensagens de voz, importação de contratos e leitura do modelo de contrato e da tabela de preços');
     assert.match(transferencia[0][4], /mecanismo do art. 33 da LGPD ainda não demonstrado/, 'mecanismo sem mudança');
     const sub = DOCUMENTOS.DPA.secoes.flatMap((x) => x.tabela?.linhas ?? []).find((l) => l[0] === 'OpenAI');
-    assert.deepEqual(sub?.slice(2), ['Geração de convites com inteligência artificial, assistente do atendimento pelo WhatsApp, transcrição de mensagens de voz do atendimento e leitura de contratos na importação por IA',
+    assert.deepEqual(sub?.slice(2), ['Geração de convites com inteligência artificial, assistente do atendimento pelo WhatsApp, transcrição de mensagens de voz do atendimento e leitura de contratos na importação por IA, leitura do modelo de contrato e da tabela de preços',
         'Dados selecionados da festa e, com confirmação a cada geração, fotografia e imagens da galeria; mensagens da conversa, com filtros; mensagens de voz de até 60 segundos, sem filtros; contratos enviados na importação e o modelo de contrato e a tabela de preços do Contratante, sem filtros',
-        'Ativo para convites com IA e para o atendimento, inclusive a transcrição de voz, quando o Contratante liga o assistente, e para a importação de contratos, quando liberada ao Contratante']);
+        // Revisão r3 (Astra P2, Fable P3): a leitura do modelo e da tabela de preços não depende da liberação da importação.
+        'Ativo para convites com IA e para o atendimento, inclusive a transcrição de voz, quando o Contratante liga o assistente, para a importação de contratos, quando liberada ao Contratante, e para a leitura do modelo de contrato e da tabela de preços sempre que o envio a provedor externo estiver ligado, inclusive sem a importação liberada']);
     assert.ok(DOCUMENTOS.DPA.secoes.find((x) => x.id === 'instrucoes')?.paragrafos.includes('Ao ligar o assistente do atendimento pelo WhatsApp, o Contratante instrui a Demerzel Labs a encaminhar ao suboperador de transcrição as mensagens de voz recebidas de seus clientes, para conversão em texto. Cabe ao Contratante, como controlador, informar seus clientes sobre esse tratamento e definir a base legal aplicável, inclusive quando a gravação contiver dados sensíveis ou de crianças.'));
     assert.ok(termos.includes('um teto mensal de processamento. A transcrição de mensagens de voz faz parte desse atendimento e conta no mesmo teto. Quando um limite'));
     // Nenhuma afirmação nova sobre a OpenAI. r3 (Astra r2, P3): só as afirmações protegidas (treinamento, retenção e
@@ -544,21 +545,25 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
     assert.doesNotMatch(privacidade, /a importação de documentos por IA são anunciados como recursos futuros/, 'a importação saiu dos recursos futuros');
     for (const trecho of [
         'Quando o arquivo tem texto, o texto extraído do arquivo, até o limite de tamanho do sistema, é enviado à OpenAI, junto com as cláusulas do modelo de contrato da própria empresa, se houver; quando é imagem, a imagem inteira é enviada.',
-        'Enquanto o envio a provedor externo estiver desligado, a leitura é feita só por regras dentro do sistema, sem envio.',
+        // Revisão r3 (Astra P2): sem envio externo, só o PDF com texto é lido por regras; a imagem fica manual.
+        'Enquanto o envio a provedor externo estiver desligado, nada é enviado: o PDF com texto é lido só por regras dentro do sistema, e a imagem fica para preenchimento manual.',
         'Esse envio não passa por filtros e inclui os dados pessoais que estiverem no documento',
         'PDFs sem texto, como os digitalizados, não são enviados e ficam para preenchimento manual.',
         'o arquivo e a leitura ficam guardados para a revisão, e nada entra no cadastro da festa sem a revisão de uma pessoa da empresa',
         'fica apenas um registro sem conteúdo do documento (datas, tamanho, impressão digital do arquivo e quem enviou)',
         'Se a importação não for concluída, o arquivo, a leitura e os dados em revisão são eliminados depois de 30 dias sem atividade.',
-        // Revisão r2 (Fable e Astra): a concluída guarda a leitura e os trechos em ia_importacoes.dados; o texto diz isso.
-        'Se for concluída, o arquivo original, a leitura revisada e os trechos usados na revisão ficam guardados com o registro da importação e com o contrato da festa, e seguem a guarda dos contratos.',
+        // Decisão de Felipe depois da r3: a leitura revisada e os trechos da concluída saem em 30 dias (migration 158);
+        // o PDF fica com o contrato. Sem festa vinculada, a guarda conta da conclusão (Astra r3 P2).
+        'Se for concluída, a leitura revisada e os trechos usados na revisão também são eliminados depois de 30 dias sem atividade, e o arquivo original fica guardado com o registro da importação e com o contrato da festa, seguindo a guarda dos contratos; quando nenhuma festa chegar a ser vinculada, essa guarda conta da conclusão da importação.',
         'A empresa cliente pode pedir a eliminação antecipada pelo canal oficial; os clientes dela devem dirigir seus pedidos à própria empresa, que os encaminha.',
-        'A leitura do modelo de contrato e a da tabela de preços da empresa, usadas para configurar o sistema, também enviam esses arquivos à OpenAI',
+        'A leitura do modelo de contrato e a da tabela de preços da empresa, usadas para configurar o sistema, são finalidades próprias: enquanto o envio a provedor externo estiver ligado, elas enviam esses arquivos inteiros à OpenAI, mesmo para empresas sem a importação liberada',
         'O assistente da área administrativa é anunciado como recurso futuro e não faz parte da contratação atual',
     ]) assert.ok(privacidade.includes(trecho), trecho);
     const retencao = DOCUMENTOS.PRIVACIDADE.secoes.find((s) => s.id === 'retencao')?.tabela?.linhas.find((l) => l[0].startsWith('Importação de contratos por IA'));
-    assert.match(retencao?.[1] ?? '', /Não concluída: eliminação de tudo após 30 dias sem atividade; fica um registro sem conteúdo\. Concluída: o arquivo original, a leitura revisada e os trechos ficam com o registro da importação e o contrato da festa/);
-    assert.doesNotMatch(privacidade, /a leitura e os trechos usados na revisão são eliminados/, 'a concluída não promete eliminar a leitura');
+    assert.match(retencao?.[1] ?? '', /Não concluída: eliminação de tudo após 30 dias sem atividade; fica um registro sem conteúdo\. Concluída: leitura revisada e trechos eliminados após 30 dias sem atividade; o arquivo original fica com o registro da importação e o contrato da festa e segue a guarda dos contratos \(sem festa vinculada, contada da conclusão\)/);
+    assert.doesNotMatch(privacidade, /o arquivo original, a leitura revisada e os trechos ficam/, 'a concluída não guarda mais a leitura com o contrato');
+    // A promessa dos 30 dias da concluída depende da 158 (ia_importacoes.dados da IMPORTADA).
+    assert.ok(readFileSync('lib/importacao-contrato/eliminacao.ts', 'utf8').includes("to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)')"));
     const finalidade = DOCUMENTOS.PRIVACIDADE.secoes.find((s) => s.id === 'finalidades')?.tabela?.linhas.find((l) => l[0] === 'Importação de contratos por IA');
     assert.match(finalidade?.[1] ?? '', /^Buffet controlador; Demerzel Labs operadora/);
     assert.match(finalidade?.[2] ?? '', /nada entra no cadastro da festa sem revisão/);

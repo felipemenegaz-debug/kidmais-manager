@@ -10,10 +10,12 @@ const ALVO: AlvoEliminacao = { empresaId: "e1", documentoId: "d1", motivo: "RETE
 /** Transação falsa: cada chamada da 157 consome a próxima resposta (id, null ou erro). */
 function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: Array<{ empresa_id: string; documento_id: string; concluida: boolean }> } = {}) {
   const chamadas: unknown[][] = [];
+  const sqls: string[] = [];
   const tx = {
     async query(sql: string, params: unknown[] = []) {
+      // Candidatos primeiro: o SQL deles também cita to_regprocedure (condição da 158).
+      if (sql.includes("kidmais_157_concluida")) { sqls.push(sql); return { rows: opcoes.candidatos ?? [] }; }
       if (sql.includes("to_regprocedure")) return { rows: [{ ok: opcoes.disponivel ?? true }] };
-      if (sql.includes("kidmais_157_concluida")) return { rows: opcoes.candidatos ?? [] };
       if (sql.includes("kidmais_157_eliminar_documento")) {
         chamadas.push(params);
         const r = respostas.shift();
@@ -24,7 +26,7 @@ function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { dispo
     },
   } as unknown as DbExecutor;
   const transacao: Transacao = (trabalho) => trabalho(tx);
-  return { transacao, chamadas };
+  return { transacao, chamadas, sqls };
 }
 
 test("razão do pulo: só P0001/P0002 da lista fechada; o resto não é pulo", () => {
@@ -114,4 +116,12 @@ test("ciclo da rotina: sem 157, contagens e erro sem vazar texto", async () => {
     "[importação] Retenção: 0 eliminado(s), 0 sem mudança, 0 pulado(s), 2 falha(s) (SQLSTATE 42501).",
     "[importação] Ciclo da retenção falhou.",
   ]);
+});
+
+test("candidatos: com a 158 no banco, a concluída que guarda a leitura revisada (fora a substituicao) também entra", async () => {
+  const { transacao, sqls } = transacaoFalsa([], { candidatos: [] });
+  await processarRetencao({ transacao });
+  const sql = sqls[0].replace(/\s+/g, " ");
+  assert.ok(sql.includes("(SELECT to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)') IS NOT NULL)"));
+  assert.ok(sql.includes("i.eliminado_em IS NULL AND (i.dados - 'substituicao') <> '{}'::jsonb"));
 });

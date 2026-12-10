@@ -42,7 +42,8 @@ const ATIVIDADE = `greatest(
 
 /**
  * Documentos parados há mais de `dias` com algo a eliminar, do mais antigo para o mais novo. Só leitura.
- * Não concluída: o documento ainda não foi eliminado. Concluída: resta leitura viva ou revisão aberta sem contrato.
+ * Não concluída: o documento ainda não foi eliminado. Concluída: resta leitura viva, revisão aberta sem contrato ou, com a
+ * 158 no banco, leitura revisada guardada na importação (dados, fora a substituicao da 064).
  */
 export async function candidatosRetencao(tx: DbExecutor, opcoes: { dias?: number; limite?: number } = {}): Promise<AlvoEliminacao[]> {
   const dias = opcoes.dias ?? DIAS_RETENCAO;
@@ -58,6 +59,11 @@ export async function candidatosRetencao(tx: DbExecutor, opcoes: { dias?: number
               OR EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = c.documento_id AND i.empresa_id = c.empresa_id
                            AND i.eliminado_em IS NULL AND i.status <> 'IMPORTADA'
                            AND NOT EXISTS (SELECT 1 FROM public.contrato_importacoes ci WHERE ci.importacao_id = i.id))
+              -- 158: a concluída que ainda guarda a leitura revisada em dados (fora a substituicao da 064). Sem a 158 no banco,
+              -- a função da 157 não esvazia a concluída, e o documento não volta todo dia como candidato.
+              OR ((SELECT to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)') IS NOT NULL)
+                  AND EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = c.documento_id AND i.empresa_id = c.empresa_id
+                                AND i.eliminado_em IS NULL AND (i.dados - 'substituicao') <> '{}'::jsonb))
             ELSE c.eliminado_em IS NULL END
       ORDER BY c.atividade, c.documento_id
       LIMIT $2::int`,
