@@ -129,11 +129,18 @@ function previaDoConflito(detalhes: unknown): Previa | null {
 /** Conflito de estado (r4) e o código antigo da r1–r3: o mesmo quadro. */
 const CONFLITO = new Set(['PROPOSTA_ALTERADA', 'PROPOSTA_REVISADA']);
 
-/** Pacotes contratáveis da empresa (os mesmos da Agenda); a empresa dona do catálogo antigo usa a lista V1. */
+/** Pacotes contratáveis da empresa (os mesmos da Agenda); a dona usa a lista V1 e os extras dela (F1, 09/12/2026). */
 async function lerPacotes(): Promise<Array<{ id: string }>> {
   const r = await chamar('/api/admin/disponibilidade');
-  const pacotes = r.ok && r.data && typeof r.data === 'object' ? (r.data as { pacotes?: unknown }).pacotes : null;
-  return Array.isArray(pacotes) ? pacotes as Array<{ id: string }> : PACOTES_FECHAMENTO_V1.map((p) => ({ id: p.id }));
+  const corpo = r.ok && r.data && typeof r.data === 'object' ? r.data as Record<string, unknown> : {};
+  return pacotesDaAgenda(corpo);
+}
+
+/** `pacotes` da empresa; na dona (null), os sete V1 e depois `pacotesExtras` (P_…). */
+function pacotesDaAgenda(b: Record<string, unknown>): Array<{ id: string; nome: string }> {
+  if (Array.isArray(b.pacotes)) return b.pacotes as Array<{ id: string; nome: string }>;
+  const extras = Array.isArray(b.pacotesExtras) ? b.pacotesExtras as Array<{ id: string; nome: string }> : [];
+  return [...PACOTES_FECHAMENTO_V1.map((p) => ({ id: p.id, nome: p.nome })), ...extras.map((p) => ({ id: p.id, nome: p.nome }))];
 }
 
 /**
@@ -278,7 +285,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
   const agenda = valorLido(useLeitura<Agenda>(`/api/admin/disponibilidade?${parametrosAgenda}`, (b) => ({
     unidades: Array.isArray(b.unidades) ? b.unidades as Agenda['unidades'] : [],
     regime: b.regime && typeof (b.regime as { principalNome?: unknown }).principalNome === 'string' ? b.regime as Agenda['regime'] : null,
-    pacotes: Array.isArray(b.pacotes) ? b.pacotes as Agenda['pacotes'] : PACOTES_FECHAMENTO_V1.map((p) => ({ id: p.id, nome: p.nome })),
+    pacotes: pacotesDaAgenda(b),
     periodos: Array.isArray(b.dias) && b.dias[0] ? (b.dias[0] as { periodos: Periodo[] }).periodos : null,
   })));
   const parametrosSaloes = new URLSearchParams({ data: form.data });

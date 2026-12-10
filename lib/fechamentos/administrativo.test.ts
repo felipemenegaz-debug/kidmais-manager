@@ -587,7 +587,7 @@ test('busca de pacote pela empresa comprovada: vigente, ativo, não arquivado e 
     await assert.rejects(repositorio.buscarPacoteAtivoPorCodigo('POCKET'), (e: any) => e.code === 'CATALOGO_PUBLICO_INDETERMINADO');
     await assert.rejects(repositorio.buscarPacoteVigenteDaEmpresaPorCodigo('', 'POCKET', { query: async () => { throw Error('não deveria consultar'); } }), (e: any) => e.code === 'CATALOGO_PUBLICO_INDETERMINADO');
 });
-test('fase 1c: empresa que não é a dona usa o código do pacote dela (P_…), sem as regras da Kidmais; a dona continua com os sete', async () => {
+test('fase 1c + F1: empresa comum usa o código do pacote dela (P_…), sem as regras da Kidmais; a dona tem os sete e os extras dela', async () => {
     const LIVRE = 'P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A';
     const comum = ambiente();
     comum.state.dona = empresaB;
@@ -605,15 +605,33 @@ test('fase 1c: empresa que não é a dona usa o código do pacote dela (P_…), 
     const pizza = ambiente(); pizza.state.dona = empresaB;
     assert.equal((await pizza.chamar({ ...payload, pacote: 'pizza_party_scienza' })).status, 404);
     assert.deepEqual(pizza.state.consultasPacote, [{ empresaId: empresaA, codigo: 'PIZZA_PARTY' }]);
-    // Dona: o código livre continua fora (só os sete); o Pizza Party segue sob consulta, sem consultar pacote.
+    // Dona (F1, 09/12/2026): o código livre é um extra dela, buscado na própria empresa (404 se ela não o tem); o código de
+    // um V1 continua fora (vai pelo id V1, com as regras da Kidmais); o Pizza Party segue sob consulta, sem consultar pacote.
+    // O mesmo código existe ativo em outra empresa: a busca é só na empresa da sessão, então continua 404.
     const dona = ambiente();
-    const fora = await dona.chamar({ ...payload, pacote: LIVRE });
+    dona.state.pacotesExtras.push({ ...dona.state.pacote, id: 'pacote-de-outra-empresa', empresaId: empresaB, codigo: LIVRE });
+    assert.equal((await dona.chamar({ ...payload, pacote: LIVRE })).status, 404);
+    assert.deepEqual(dona.state.consultasPacote, [{ empresaId: empresaA, codigo: LIVRE }]);
+    const codigoV1 = ambiente();
+    const fora = await codigoV1.chamar({ ...payload, pacote: 'POCKET' });
     assert.equal(fora.status, 409);
     assert.match(JSON.stringify(await fora.json()), /PACOTE_FORA_ESCOPO_V1/);
+    assert.deepEqual(codigoV1.state.consultasPacote, []);
     const pizzaDona = ambiente();
     assert.equal((await pizzaDona.chamar({ ...payload, pacote: 'pizza_party_scienza' })).status, 409);
     assert.deepEqual(pizzaDona.state.consultasPacote, []);
-    assert.equal(dona.state.fechamentos.length + pizzaDona.state.fechamentos.length, 0);
+    assert.equal(dona.state.fechamentos.length + codigoV1.state.fechamentos.length + pizzaDona.state.fechamentos.length, 0);
+    // Extra da dona cadastrado: fecha pelos limites do cadastro dele, não pelas regras V1 da Kidmais.
+    const extra = ambiente();
+    extra.state.pacote = { ...extra.state.pacote, codigo: LIVRE, nome: 'Aluguel do Salão', convidadosMinimos: 20, convidadosMaximos: 150 };
+    assert.equal((await extra.chamar({ ...payload, pacote: LIVRE, convidadosPagantes: 20 })).status, 201);
+    assert.deepEqual(extra.state.consultasPacote, [{ empresaId: empresaA, codigo: LIVRE }]);
+    const abaixo = ambiente();
+    abaixo.state.pacote = { ...abaixo.state.pacote, codigo: LIVRE, nome: 'Aluguel do Salão', convidadosMinimos: 20, convidadosMaximos: 150 };
+    const recusaExtra = await abaixo.chamar({ ...payload, pacote: LIVRE, convidadosPagantes: 19 });
+    assert.notEqual(recusaExtra.status, 201);
+    assert.match(JSON.stringify(await recusaExtra.json()), /Aluguel do Salão possui mínimo de 20 pagantes/);
+    assert.equal(abaixo.state.fechamentos.length, 0);
 });
 test('adicional novo do banco usa o próprio código; id antigo segue mapeado; escolhas acompanham o item', () => {
     const traduzir = ambiente().load('lib/fechamentos/comercial-input').traduzirAdicionais;

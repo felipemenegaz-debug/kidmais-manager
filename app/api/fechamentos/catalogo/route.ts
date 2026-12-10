@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db/postgres";
 import { codigoEmpresaDoPedido, escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from "@/lib/comercial/repositories";
-import { codigoDoPacoteDaTela, pacoteCodigoContratavelV1 } from "@/lib/comercial/pacotes-v1";
+import { codigoDaOfertaDaDona, codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { limitarPublico } from "@/lib/http/limite-publico";
@@ -18,8 +18,8 @@ export async function GET(request: NextRequest) {
   try {
     const escopo = await escopoCotacaoPublica(db, codigoEmpresaDoPedido(request.nextUrl));
     const pedido = request.nextUrl.searchParams.get("pacote") ?? "";
-    // Endereço atual: os sete códigos, como antes; /b/<código>: id V1 ou código de pacote (a busca abaixo prova a empresa).
-    const codigo = escopo.porCodigo ? codigoDoPacoteDaTela(pedido, true) : (pacoteCodigoContratavelV1(pedido) ? pedido : null);
+    // Endereço atual: os sete códigos e os extras da dona (F2); /b/<código>: id V1 ou código de pacote (a busca prova a empresa).
+    const codigo = escopo.porCodigo ? codigoDoPacoteDaTela(pedido, true) : (codigoDaOfertaDaDona(pedido) ? pedido : null);
     if (!codigo) throw new PacoteAdminError("DADOS_INVALIDOS", "Pacote inválido.", 400);
     const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigo, db());
     if (!pacote) throw new PacoteAdminError("NAO_ENCONTRADO", "Pacote indisponível.", 404);

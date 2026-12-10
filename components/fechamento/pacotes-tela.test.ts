@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CONTATO_KIDMAIS, PACOTES_FECHAMENTO_V1 } from './data.ts';
-import { CODIGO_PACOTE, codigoServidorDoPacoteDaMarca, pacoteDaTela, pacotesExibidos, type FatosPacote } from './pacotes-tela.ts';
+import { CODIGO_PACOTE, codigoServidorDoPacoteDaMarca, motivoNaoComporta, pacoteDaTela, pacotesExibidos, regrasDisponibilidadeDaTela, regrasKidmaisNaTela, type FatosPacote } from './pacotes-tela.ts';
 import { contatoPublicoDe } from '../../lib/fechamentos/marca-publica.ts';
 import { carregarModulo, executorFalso } from '../../lib/acessos/teste-carregador.ts';
 
@@ -54,7 +54,8 @@ test('outra empresa: pacote criado em Novo pacote (P_…) aparece com os dados d
     assert.deepEqual(pacoteDaTela(false, PACOTES_FECHAMENTO_V1, fatos, LIVRE), { id: LIVRE, nome: 'Festa Jardim', precoInicial: 4500, minPagantes: 30, maxPagantes: 80,
         limiteCadastrado: true, descricao: 'Ao ar livre', disponibilidade: '', duracao: '240 minutos', buffet: '' });
     assert.equal(codigoServidorDoPacoteDaMarca(false, LIVRE), LIVRE, 'catálogo do buffet e adicionais pedidos pelo código');
-    assert.equal(codigoServidorDoPacoteDaMarca(true, LIVRE), undefined, 'endereço atual: só os sete');
+    assert.equal(codigoServidorDoPacoteDaMarca(true, LIVRE), LIVRE, 'endereço atual (F2): o extra da dona pelo próprio código');
+    assert.equal(codigoServidorDoPacoteDaMarca(true, 'POCKET'), undefined, 'endereço atual: código V1 cru não é extra');
     assert.equal(codigoServidorDoPacoteDaMarca(true, 'pocket'), 'POCKET');
     assert.equal(codigoServidorDoPacoteDaMarca(false, ''), undefined);
 });
@@ -193,7 +194,39 @@ test('convidados: outra empresa só com mínimo e máximo dela, sem regras nem t
     assert.match(erroConvidadosFechamento(41, { id: 'compacta', nome: 'Compacta', minPagantes: 40, maxPagantes: 150 })!, /Festa Compacta/);
     assert.match(erroConvidadosFechamento(151, { id: 'pocket', nome: 'Pocket', minPagantes: 20, maxPagantes: 150 })!, /Kidmais atende no máximo 150/);
     const fonte = readFileSync('components/fechamento/FechamentoWizard.tsx', 'utf8');
-    assert.match(fonte, /marca\.kidmais \? erroConvidadosFechamento\(convidados, pacote\) : erroConvidadosEmpresa\(convidados, pacote\)/);
+    assert.match(fonte, /regrasKidmaisNaTela\(marca\.kidmais, form\.pacote\) \? erroConvidadosFechamento\(convidados, pacote\) : erroConvidadosEmpresa\(convidados, pacote\)/);
+});
+
+test('F2: na Kidmais, os sete V1 iguais e depois os extras da dona (P_…) pelos dados do servidor, sem duplicar os sete', () => {
+    const EXTRA = 'P_BBD06E8F0CCC443BA460AFEF7855BD13';
+    const regras = [{ diaSemana: 6, estado: 'DISPONIVEL', configuracaoId: 'c1', codigo: 'TURNO_1', vigenciaInicio: '2026-01-01', vigenciaFim: null }] as never;
+    const fatos: FatosPacote = {
+        POCKET: { ...SO_POCKET.POCKET!, nome: 'Kidmais Pocket' },
+        [EXTRA]: { nome: 'Aluguel do Salão', descricao: 'Só o espaço', duracaoMinutos: 240, convidadosMinimos: 20, convidadosMaximos: 100, precoMinimo: '3000.00', disponibilidade: regras },
+    };
+    const semExtra = pacotesExibidos(true, PACOTES_FECHAMENTO_V1, { POCKET: fatos.POCKET! })!;
+    const comExtra = pacotesExibidos(true, PACOTES_FECHAMENTO_V1, fatos)!;
+    assert.deepEqual(semExtra.map((i) => i.id), PACOTES_FECHAMENTO_V1.map((p) => p.id), 'sem extra: os sete de sempre');
+    assert.deepEqual(comExtra.slice(0, PACOTES_FECHAMENTO_V1.length), semExtra, 'os sete continuam exatamente iguais');
+    assert.deepEqual(comExtra.slice(PACOTES_FECHAMENTO_V1.length).map((i) => [i.id, i.nome, i.preco, i.descricao]), [[EXTRA, 'Aluguel do Salão', 3000, 'Só o espaço']]);
+    assert.deepEqual(pacotesExibidos(true, PACOTES_FECHAMENTO_V1, null)!.map((i) => i.id), PACOTES_FECHAMENTO_V1.map((p) => p.id), 'sem resposta: o catálogo, como antes');
+    // Código V1 cru vindo do servidor nunca vira cartão extra (sem duplicar o Pocket).
+    assert.equal(comExtra.filter((i) => i.id === 'POCKET').length, 0);
+    // Extra: limites e regras do cadastro, nunca a regra fixa da Kidmais.
+    assert.equal(regrasKidmaisNaTela(true, 'pocket'), true);
+    assert.equal(regrasKidmaisNaTela(true, ''), true, 'sem pacote: as regras da Kidmais, como antes');
+    assert.equal(regrasKidmaisNaTela(true, EXTRA), false);
+    assert.equal(regrasKidmaisNaTela(false, 'pocket'), false);
+    const extra = pacoteDaTela(true, PACOTES_FECHAMENTO_V1, fatos, EXTRA)!;
+    assert.deepEqual([extra.nome, extra.minPagantes, extra.maxPagantes, extra.limiteCadastrado, extra.sobConsulta], ['Aluguel do Salão', 20, 100, true, undefined]);
+    assert.equal(pacoteDaTela(true, PACOTES_FECHAMENTO_V1, null, EXTRA), undefined, 'lista ainda não chegou: nada escolhido');
+    assert.equal(pacoteDaTela(true, PACOTES_FECHAMENTO_V1, fatos, 'pocket')!.id, 'pocket');
+    assert.deepEqual(regrasDisponibilidadeDaTela(true, fatos, EXTRA), regras);
+    assert.deepEqual(regrasDisponibilidadeDaTela(true, { [EXTRA]: { ...fatos[EXTRA]!, disponibilidade: undefined } }, EXTRA), [], 'extra sem regras: nada disponível, nunca a regra fixa');
+    assert.equal(regrasDisponibilidadeDaTela(true, null, 'pocket'), null, 'os sete sem data: regra fixa, como antes');
+    assert.match(motivoNaoComporta(true, PACOTES_FECHAMENTO_V1, fatos, EXTRA, 101)!, /até 100/);
+    assert.equal(motivoNaoComporta(true, PACOTES_FECHAMENTO_V1, fatos, EXTRA, 100), null);
+    assert.match(motivoNaoComporta(true, PACOTES_FECHAMENTO_V1, fatos, EXTRA, 19)!, /mínimo de 20/);
 });
 
 test('teto de convidados da tela por empresa é o mesmo do servidor (comercial-schema)', async () => {

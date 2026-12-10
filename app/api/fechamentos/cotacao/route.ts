@@ -7,7 +7,7 @@ import { db } from "@/lib/db/postgres";
 import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { isAvailabilityServiceError, revalidarHorarioSelecionado } from "@/lib/disponibilidade/services";
 import { mensagemPeriodoDoPedido, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
-import { codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
+import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { origemDoDescontoCotado } from "@/lib/comercial/descontos-dia";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { traduzirAdicionais } from "@/lib/fechamentos/comercial-input";
@@ -47,8 +47,8 @@ export async function POST(request: NextRequest) {
   const dados = entrada.safeParse(await request.json().catch(() => null));
   if (!dados.success) return NextResponse.json({ ok: false, erro: "Dados da cotação inválidos.", codigo: "DADOS_INVALIDOS" }, { status: 400, headers: semCache });
   try {
-    // Pacote pelo endereço, sem banco: endereço atual = só os sete ids V1 (como antes); /b/<código> = também o código.
-    const codigoPacote = codigoDoPacoteDaTela(dados.data.pacote, codigoEmpresaDoPedido(request.nextUrl) !== null);
+    // Pacote pelo endereço, sem banco: endereço atual = os sete ids V1 e os extras da dona (F2); /b/<código> = também o código.
+    const codigoPacote = codigoDoPacoteDoEndereco(dados.data.pacote, codigoEmpresaDoPedido(request.nextUrl) !== null);
     if (!codigoPacote) return NextResponse.json({ ok: false, erro: "Dados da cotação inválidos.", codigo: "DADOS_INVALIDOS" }, { status: 400, headers: semCache });
     const escopo = await escopoCotacaoPublica(db, codigoEmpresaDoPedido(request.nextUrl));
     const unidade = await escopoDaEmpresa(db(), escopo.empresaId, escopo.estabelecimentoId, { exigirUnidade: true });

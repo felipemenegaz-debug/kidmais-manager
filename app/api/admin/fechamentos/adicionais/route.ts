@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adicionaisDoPacoteNoTenant } from "@/lib/comercial/adicionais-tenant";
 import { idDoAdicionalNaTela } from "@/lib/fechamentos/comercial-input";
-import { codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
+import { codigoDoPacoteDaTela, codigoDoPacoteDoPainel } from "@/lib/comercial/pacotes-v1";
 import { ehDonaDaConfigLegada } from "@/lib/disponibilidade/config-legada";
 import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { apiErrorResponse } from "@/lib/http/api-response";
@@ -23,10 +23,10 @@ export async function GET(request: NextRequest) {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parametros = request.nextUrl.searchParams;
     const pacote = parametros.get("pacote") ?? "";
-    // Forma antes de abrir a transação; a dona da agenda pública só usa os sete ids V1, as demais o código do pacote.
+    // Forma antes de abrir a transação; a dona usa os sete ids V1 e o código dos pacotes extras dela; as demais, o código do pacote.
     if (!codigoDoPacoteDaTela(pacote, true)) return NextResponse.json({ ok: false, erro: "Informe pacote, data e convidados válidos.", codigo: "DADOS_INVALIDOS" }, { status: 400, headers: noStore });
     const adicionais = await withTenantTransaction(sessao, parametros.get("empresaId"), async (tx, tenant) => {
-      const pacoteCodigo = codigoDoPacoteDaTela(pacote, !(await ehDonaDaConfigLegada(tx, tenant.empresaComprovada)));
+      const pacoteCodigo = codigoDoPacoteDoPainel(pacote, await ehDonaDaConfigLegada(tx, tenant.empresaComprovada));
       if (!pacoteCodigo) throw new PacoteAdminError("DADOS_INVALIDOS", "Informe pacote, data e convidados válidos.", 400);
       return adicionaisDoPacoteNoTenant(tx, {
         empresaId: tenant.empresaComprovada,

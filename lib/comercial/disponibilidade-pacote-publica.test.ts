@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lerRegrasDisponibilidadePacote, pacotesDaAgendaDaEmpresa, regrasDosPacotesDaEmpresa, regrasPublicasDoPacote } from "./disponibilidade-pacote-publica.ts";
+import { extrasDaDona, lerRegrasDisponibilidadePacote, pacotesDaAgendaDaEmpresa, regrasDosPacotesDaEmpresa, regrasPublicasDoPacote } from "./disponibilidade-pacote-publica.ts";
 import { PACOTES_CONTRATAVEIS_V1 } from "./pacotes-v1.ts";
 import { regrasDisponibilidadeDaTela, type FatosPacote } from "../../components/fechamento/pacotes-tela.ts";
 import { CONFIG_VAZIA, regraPadraoPacote, statusDataPacote } from "../agenda/disponibilidade.ts";
@@ -158,7 +158,27 @@ test("rota: endereço atual da Kidmais sem o campo e sem ler regras (comportamen
   assert.deepEqual(r.pedidosDeRegra, []);
   assert.ok(r.pacotesPedidos.every(([empresa]) => empresa === KIDMAIS));
   assert.deepEqual(r.pacotesPedidos.map(([, codigo]) => codigo), PACOTES_CONTRATAVEIS_V1.map((p) => p.codigo), "dona: os sete, na ordem do catálogo");
-  assert.deepEqual(r.listasPedidas, [], "dona: nunca a lista livre");
+  assert.deepEqual(r.listasPedidas, [KIDMAIS], "dona (F2): a lista dela, só para os extras P_");
+});
+
+test("rota F2: no endereço atual, os sete como antes e depois os extras P_ da dona com as regras deles; nada de outra empresa", async () => {
+  const LIVRE_K = "55555555-5555-4555-8555-555555555555";
+  const r = rota({ "buffet-a": EMPRESA_A }, { [KIDMAIS]: POCKET_K, [EMPRESA_A]: POCKET_A }, {
+    [POCKET_K]: [linha(6, "TURNO_1")], [LIVRE_K]: [linha(6, "TURNO_2")], [LIVRE_A]: [linha(6, "TURNO_1")],
+  }, {
+    [KIDMAIS]: [{ id: LIVRE_K, codigo: CODIGO_LIVRE, nome: "Aluguel do Salão" }, { id: "66666666-6666-4666-8666-666666666666", codigo: "festa_minuscula", nome: "Fora do padrão" }],
+    [EMPRESA_A]: [{ id: LIVRE_A, codigo: "P_AAAA", nome: "Festa de A" }],
+  });
+  const dona = (await r.chamar("")).body.pacotes;
+  assert.deepEqual(dona.map((p) => p.codigo), ["POCKET", CODIGO_LIVRE], "Pocket (V1) uma vez, depois o extra; código fora do padrão fica de fora");
+  assert.equal("disponibilidade" in dona[0], false, "os sete sem data: como antes, sem o campo");
+  assert.deepEqual(dona[1].disponibilidade, regrasPublicasDoPacote([linha(6, "TURNO_2")]), "o extra leva as regras dele");
+  assert.deepEqual(r.pedidosDeRegra, [[LIVRE_K]], "só as regras do extra da dona");
+  assert.ok(!dona.some((p) => p.codigo === "P_AAAA"), "o extra de outra empresa nunca aparece no endereço atual");
+  const fatos = Object.fromEntries(dona.map((p) => [p.codigo, p])) as FatosPacote;
+  assert.equal(statusDataPacote(CONFIG_VAZIA, CODIGO_LIVRE, "2026-11-14", "noite", regrasDisponibilidadeDaTela(true, fatos, CODIGO_LIVRE)).status, "disponivel");
+  assert.equal(statusDataPacote(CONFIG_VAZIA, CODIGO_LIVRE, "2026-11-14", "almoco", regrasDisponibilidadeDaTela(true, fatos, CODIGO_LIVRE)).status, "indisponivel",
+    "extra da dona: nunca a regra fixa da Kidmais");
 });
 
 test("tela: toda decisão de disponibilidade do pacote no fechamento passa as regras da empresa (nenhuma chamada sem elas)", async () => {
@@ -228,7 +248,8 @@ test("administração: empresa nova sem pacote não herda o catálogo Kidmais no
   assert.deepEqual(comLivre.regras[CODIGO_LIVRE], regrasPublicasDoPacote([linha(6, "TURNO_2")]));
   const tela = (await import("node:fs")).readFileSync("components/admin/AdminDisponibilidade.tsx", "utf8");
   assert.match(tela, /pacotes: admin\.regrasPacotes \? \(admin\.pacotes \?\? \[\]\) : null/);
-  assert.match(tela, /const opcoesPacote = pacotesEmpresa \?\? PACOTES;/);
+  // F1 (09/12/2026): a dona vê os sete V1 e depois os extras dela; as demais, só os pacotes delas.
+  assert.match(tela, /const opcoesPacote = pacotesEmpresa \?\? \[\.\.\.PACOTES, \.\.\.extrasDona\.pacotes\];/);
   assert.match(tela, /opcoesPacote\.map\(\(p\) => <option/);
   assert.doesNotMatch(tela, /\{PACOTES\.map\(/, "o seletor não lista o catálogo fixo diretamente");
   assert.match(tela, /async function carregar\([\s\S]*?aplicarPacotesEmpresa\(dados\.pacotes\);/);
@@ -274,14 +295,20 @@ test("coerência administração = cotação pública: mesmas regras e mesmo sta
 test("administração: dona da agenda pública mantém a regra legada (null); demais empresas recebem as regras delas", async () => {
   const { readFileSync } = await import("node:fs");
   const rota = readFileSync("app/api/admin/disponibilidade/route.ts", "utf8");
-  assert.match(rota, /const daEmpresa = configuracaoComercial\s*\?\s*null\s*:\s*await pacotesDaAgendaDaEmpresa\(tx, empresaComprovada, listarPacotesContrataveisDaEmpresa\);/);
+  assert.match(rota, /const lidosDaEmpresa = await pacotesDaAgendaDaEmpresa\(tx, empresaComprovada, listarPacotesContrataveisDaEmpresa\);/);
+  assert.match(rota, /const daEmpresa = configuracaoComercial \? null : lidosDaEmpresa;/);
+  // F1: na dona, só os extras (P_…) em campos à parte; pacotes/regrasPacotes continuam null para ela.
+  assert.match(rota, /const extras = configuracaoComercial \? extrasDaDona\(lidosDaEmpresa\) : null;/);
+  assert.match(rota, /\.\.\.\(extras \? \{ pacotesExtras: extras\.pacotes, regrasExtras: extras\.regras \} : \{\}\),/);
   assert.match(rota, /const regrasPacotes = daEmpresa \? daEmpresa\.regras : null;/);
   assert.match(rota, /const pacotes = daEmpresa \? daEmpresa\.pacotes : null;/);
-  assert.match(rota, /configuracaoComercial,\s*regrasPacotes,\s*pacotes,[\s\S]{0,260}?telaDoCliente:[^\n]*\n\s*bloqueios,/);
+  assert.match(rota, /configuracaoComercial,\s*regrasPacotes,\s*pacotes,[\s\S]{0,360}?telaDoCliente:[^\n]*\n\s*bloqueios,/);
   assert.doesNotMatch(rota, /(regrasDosPacotesDaEmpresa|pacotesDaAgendaDaEmpresa)\(tx, (q\.|body|alvo|request)/, "empresa só da sessão comprovada");
   const tela = readFileSync("components/admin/AdminDisponibilidade.tsx", "utf8");
   assert.match(tela, /regrasPacotes: admin\.regrasPacotes \?\? null/);
-  assert.match(tela, /const regrasDoPacote = regrasPacotes \? \(regrasPacotes\[pacote\] \?\? \[\]\) : null;/);
+  // Dona: V1 = regra legada (null); extra = as regras dele, como numa empresa comum.
+  assert.match(tela, /const extraDaDona = !regrasPacotes && extrasDona\.pacotes\.some\(\(p\) => p\.id === pacote\);/);
+  assert.match(tela, /const regrasDoPacote = regrasPacotes \? \(regrasPacotes\[pacote\] \?\? \[\]\) : extraDaDona \? \(extrasDona\.regras\[pacote\] \?\? \[\]\) : null;/);
   const chamadas = [...tela.matchAll(/statusDataPacote\(([^)]*)\)/g)].map((m) => m[1]);
   assert.equal(chamadas.length, 2);
   // 2c-1: depois das regras vem só o horário configurado em foco (idHorario).
@@ -304,4 +331,20 @@ test("servidor e leitura pública usam a mesma regra de escolha (ativa, dia ISO,
   const tela = readFileSync("lib/agenda/disponibilidade.ts", "utf8");
   assert.match(tela, /diaSemanaUTC\(dataIso\) \|\| 7/, "dia ISO (domingo = 7)");
   assert.match(tela, /sort\(\(a, b\) => b\.vigenciaInicio\.localeCompare\(a\.vigenciaInicio\)\)\[0\]/, "maior início de vigência");
+});
+
+test("F1: extras da dona = só pacotes fora dos sete V1 (P_…), com as regras de cada um; V1 importado com código fica de fora", () => {
+  const extra = "P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A";
+  const regraExtra = { dia: 1, horario: "almoco" as const, estado: "DISPONIVEL" as const, vigenciaInicio: "2026-01-01", vigenciaFim: null };
+  const lido = {
+    pacotes: [
+      { id: "POCKET", nome: "Kidmais Pocket", convidadosMinimos: 20, convidadosMaximos: 150 },
+      { id: extra, nome: "Aluguel do Salão", convidadosMinimos: 20, convidadosMaximos: 150 },
+    ],
+    regras: { POCKET: [regraExtra], [extra]: [regraExtra] },
+  };
+  const saida = extrasDaDona(lido);
+  assert.deepEqual(saida.pacotes.map((p) => p.id), [extra]);
+  assert.deepEqual(Object.keys(saida.regras), [extra]);
+  assert.deepEqual(extrasDaDona({ pacotes: [{ id: "P_SEMREGRA", nome: "X", convidadosMinimos: null, convidadosMaximos: null }], regras: {} }).regras, { P_SEMREGRA: [] });
 });

@@ -9,7 +9,7 @@
  *   - A escolha de qual regra vale numa data repete a do servidor (`listarDescontosPacoteAplicaveis` + `selecionarDesconto`):
  *     regra do horário antes da genérica, depois a menor prioridade, depois o início de vigência mais recente.
  */
-import { PACOTES_CONTRATAVEIS_V1 } from "./pacotes-v1.ts";
+import { PACOTES_CONTRATAVEIS_V1, pacoteExtraDaDona } from "./pacotes-v1.ts";
 
 export const CODIGO_DESCONTO_DIA = "DIA_SEMANA_BUFFET";
 export const TETO_DESCONTO_DIA = 50;
@@ -67,6 +67,13 @@ export type DescontosEmpresaPublicos = Record<string, RegraDescontoDiaPublica[]>
 export function descontosPorIdV1(porCodigo: DescontosEmpresaPublicos): DescontosEmpresaPublicos {
   const saida: DescontosEmpresaPublicos = {};
   for (const { id, codigo } of PACOTES_CONTRATAVEIS_V1) if (porCodigo[codigo]) saida[id] = porCodigo[codigo]!;
+  return saida;
+}
+
+/** Dona (agenda do painel F1 e endereço público F2, 09/12/2026): os sete V1 pelo id da tela, como antes, e os extras dela pelo código (P_…). */
+export function descontosDaDonaNoPainel(porCodigo: DescontosEmpresaPublicos): DescontosEmpresaPublicos {
+  const saida = descontosPorIdV1(porCodigo);
+  for (const [codigo, regras] of Object.entries(porCodigo)) if (pacoteExtraDaDona(codigo) && regras) saida[codigo] = regras;
   return saida;
 }
 

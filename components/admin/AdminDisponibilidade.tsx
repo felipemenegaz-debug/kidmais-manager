@@ -75,6 +75,9 @@ type AdminPayload = DisponibilidadeConfig & {
   regrasPacotes?: Record<string, RegraPacoteEmpresa[]> | null;
   /** Pacotes que a empresa ativa realmente tem (empresa nova = []); null/ausente = dona da agenda pública (catálogo legado). */
   pacotes?: Array<{ id: string; nome: string }> | null;
+  /** F1 (09/12/2026): só na dona, os pacotes extras dela (P_…) depois dos sete V1, cada um com as regras da tela de Pacotes. */
+  pacotesExtras?: Array<{ id: string; nome: string }>;
+  regrasExtras?: Record<string, RegraPacoteEmpresa[]>;
   /** Endereço público da empresa ativa ("Ver tela do cliente"); null = sem endereço público. */
   telaDoCliente?: string | null;
   unidades?: Array<{ id: string; nome: string }>;
@@ -126,6 +129,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
   const [configuracaoComercial, setConfiguracaoComercial] = useState(true);
   const [regrasPacotes, setRegrasPacotes] = useState<Record<string, RegraPacoteEmpresa[]> | null>(null);
   const [pacotesEmpresa, setPacotesEmpresa] = useState<Array<{ id: string; nome: string }> | null>(null);
+  const [extrasDona, setExtrasDona] = useState<{ pacotes: Array<{ id: string; nome: string }>; regras: Record<string, RegraPacoteEmpresa[]> }>({ pacotes: [], regras: {} });
   // Só depois da carga: antes dela o link não aponta para o endereço de outra empresa (nem para o da Kidmais).
   const [telaDoCliente, setTelaDoCliente] = useState<string | null>(null);
   // D6 (opção A): unidades da empresa e a habilitação explícita para agenda (Representante autorizado, com motivo).
@@ -225,6 +229,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
       configuracaoComercial: admin.configuracaoComercial !== false,
       regrasPacotes: admin.regrasPacotes ?? null,
       pacotes: admin.regrasPacotes ? (admin.pacotes ?? []) : null,
+      extrasDona: admin.regrasPacotes ? { pacotes: [], regras: {} } : { pacotes: admin.pacotesExtras ?? [], regras: admin.regrasExtras ?? {} },
       telaDoCliente: admin.telaDoCliente ?? null,
       config: {
         agenda: [],
@@ -290,6 +295,12 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
       setConfiguracaoComercial(dados.configuracaoComercial);
       setRegrasPacotes(dados.regrasPacotes);
       aplicarPacotesEmpresa(dados.pacotes);
+      setExtrasDona(dados.extrasDona);
+      // Na dona, um extra escolhido que deixou de existir (desligado, arquivado) volta para o primeiro dos sete.
+      if (!dados.pacotes) {
+        const validos = new Set<string>([...PACOTES, ...dados.extrasDona.pacotes].map((p) => p.id));
+        setPacote((atual) => (validos.has(atual) || !PACOTES[0] ? atual : (PACOTES[0].id as PacoteId)));
+      }
       setTelaDoCliente(dados.telaDoCliente);
       if (atualizacao) {
         setRevisaoSaloes((anterior) => anterior + 1);
@@ -445,8 +456,10 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
 
   // Empresa ativa que não é a dona da agenda pública: as regras do pacote configuradas por ela (mesma decisão da
   // cotação em /b/<código>); dona: regra legada (null).
-  const regrasDoPacote = regrasPacotes ? (regrasPacotes[pacote] ?? []) : null;
-  const opcoesPacote = pacotesEmpresa ?? PACOTES;
+  // Dona com pacote extra (P_…): as regras dele, como nas demais empresas; os sete V1 seguem a regra legada (null).
+  const extraDaDona = !regrasPacotes && extrasDona.pacotes.some((p) => p.id === pacote);
+  const regrasDoPacote = regrasPacotes ? (regrasPacotes[pacote] ?? []) : extraDaDona ? (extrasDona.regras[pacote] ?? []) : null;
+  const opcoesPacote = pacotesEmpresa ?? [...PACOTES, ...extrasDona.pacotes];
   // Buffet novo, sem pacote criado: nada comercial para mostrar; o calendário fica só com a ocupação física.
   const semPacotes = opcoesPacote.length === 0;
   const infoComercialSelecionada = selecionada && !semPacotes
@@ -988,7 +1001,7 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                   </small>
                 </div>)}
 
-                {configuracaoComercial ? (<>
+                {configuracaoComercial && !extraDaDona ? (<>
                 {!horario ? (
                   <p className={styles.helpText}>
                     {config.descontosEmpresa
@@ -1113,7 +1126,12 @@ export default function AdminDisponibilidade({ fechamentoNegociado = false }: { 
                 )}
                 </>)}
 
-                </>) : (
+                </>) : extraDaDona ? (
+                  <p className={styles.helpText}>
+                    Este pacote segue os dias e horários configurados em Configurações › Pacotes. Liberação manual e
+                    desconto especial por data valem só para os pacotes padrão. Os bloqueios físicos continuam funcionando.
+                  </p>
+                ) : (
                   <p className={styles.helpText}>
                     Regras comerciais e descontos por data desta agenda valem para a agenda pública da instalação
                     e não estão disponíveis para esta empresa. Os bloqueios físicos continuam funcionando.

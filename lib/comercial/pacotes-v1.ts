@@ -47,3 +47,47 @@ export function codigoDoPacoteDaTela(id: string, porCodigo: boolean): string | n
   if (v1) return v1.codigo;
   return porCodigo && CODIGO_PACOTE_LIVRE.test(id) ? id : null;
 }
+
+/**
+ * Pacote extra da dona (F1, 09/12/2026): pacote próprio da Kidmais criado em "Novo pacote" (P_…), fora dos sete V1. Só a
+ * forma; a existência na empresa é provada pela busca por código no tenant. Um código V1 (POCKET…) nunca é extra: na dona
+ * esses pacotes seguem pelo id V1 e pelas regras da Kidmais, e o código maiúsculo não pode servir de atalho para fugir delas.
+ */
+export function pacoteExtraDaDona(id: string): boolean {
+  return CODIGO_PACOTE_LIVRE.test(id) && !codigos.has(id);
+}
+
+/**
+ * Id do pacote vindo de uma tela do PAINEL (agenda, fechamento administrativo, proposta) → código no banco.
+ * - Dona da agenda pública: os sete ids V1, como antes, e os pacotes extras dela pelo próprio código (P_…).
+ * - Demais empresas: igual a `codigoDoPacoteDaTela(id, true)`.
+ * O endereço público usa `codigoDoPacoteDoEndereco` (F2, 09/12/2026: a dona também vende os extras ao cliente).
+ */
+export function codigoDoPacoteDoPainel(id: string, dona: boolean): string | null {
+  if (!dona) return codigoDoPacoteDaTela(id, true);
+  return codigoDoPacoteDaTela(id, false) ?? (pacoteExtraDaDona(id) ? id : null);
+}
+
+/** Pacote que segue as regras fixas da Kidmais (limites, Pizza Party sob consulta): só os ids V1 na dona. */
+export function pacoteComRegrasKidmais(id: string, dona: boolean): boolean {
+  return dona && ids.has(id);
+}
+
+/**
+ * Id do pacote vindo de uma tela PÚBLICA (cotação, fechamento, adicionais, catálogo) → código no banco (F2, 09/12/2026).
+ * - Endereço da empresa (/b/<código>, `porCodigo`): igual a `codigoDoPacoteDaTela(id, true)`.
+ * - Endereço atual (dona da agenda pública): os sete ids V1, como antes, e os pacotes extras dela pelo próprio código
+ *   (P_…), a mesma regra do painel. Código V1 cru (POCKET) continua recusado: os sete seguem pelo id V1 e pelas regras da
+ *   Kidmais. A existência na empresa é provada pela busca por código no tenant (P_ de outra empresa = não encontrado).
+ */
+export function codigoDoPacoteDoEndereco(id: string, porCodigo: boolean): string | null {
+  return porCodigo ? codigoDoPacoteDaTela(id, true) : codigoDoPacoteDoPainel(id, true);
+}
+
+/**
+ * Código de pacote do banco que o endereço atual oferece (F2): um dos sete códigos V1 ou um extra da dona. Filtra a oferta
+ * pública da dona sem deixar de fora nem duplicar os sete.
+ */
+export function codigoDaOfertaDaDona(codigo: string): boolean {
+  return codigos.has(codigo) || pacoteExtraDaDona(codigo);
+}

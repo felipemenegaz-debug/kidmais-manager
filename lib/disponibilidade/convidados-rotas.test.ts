@@ -114,7 +114,8 @@ test("S-C: /api/fechamentos/pacotes — comporta por pacote, sem filtrar; ausent
   const dentro = (await r.chamar("?empresa=buffet-a&convidados=60")).body.pacotes as Lista;
   assert.equal(dentro[0].comporta, true, "igual ao máximo comporta");
   const dona = (await r.chamar("?convidados=10")).body.pacotes as Lista;
-  assert.deepEqual(dona.map((p) => p.comporta), [false], "endereço atual: abaixo do mínimo");
+  // F2 (09/12/2026): o extra P_ da dona entra depois dos sete, com os limites do cadastro (nulos = abertos).
+  assert.deepEqual(dona.map((p) => [p.codigo, p.comporta]), [["POCKET", false], ["P_LIVRE", true]], "endereço atual: Pocket abaixo do mínimo; extra da dona comporta");
   const escoposAntes = r.escopos();
   for (const invalido of INVALIDOS) {
     const resposta = await r.chamar(`?empresa=buffet-a&convidados=${encodeURIComponent(invalido)}`);
