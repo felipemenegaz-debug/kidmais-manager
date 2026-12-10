@@ -113,14 +113,14 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
     - travas do banco;
     - o down recusa;
     - duas conexões, troca concluída contra revogação da raiz: a revogação espera e derruba também a filha nova;
-    - duas conexões, revogação que prende a filha e pede a raiz contra a troca: a troca desiste em menos de 1 s e a revogação termina;
+    - duas conexões, revogação que prende a filha e pede a raiz contra a troca: a troca desiste pelo próprio teto (55P03, não 40P01) e a revogação termina;
     - duas conexões, "Desconectar todos" pelas festas A e B do mesmo cadastro: as duas terminam e os dois segundos responsáveis caem;
     - duas conexões, transação do painel com a empresa travada contra a troca: a troca espera na empresa, sem deadlock, e a sessão encerrada recebe "entre de novo" para qualquer destino;
     - duas conexões, ação da família com a festa travada contra "Sair deste aparelho": a saída espera na festa antes de prender sessões;
     - duas conexões, troca sem COMMIT contra "Sair deste aparelho" e contra "Sair de todos": a saída espera e derruba também a filha nova;
-    - duas conexões, ação da família na festa B contra o "Desconectar todos" da festa A, com a prova de tenant real: a ação espera na empresa e termina;
+    - duas conexões, ação da família na festa B contra o "Desconectar todos" da festa A, com a prova de tenant real e o contratante também em B (o painel trava B): a ação espera na empresa sem segurar B e termina;
     - duas conexões, entrada por código em B sem COMMIT contra o "Desconectar todos" de A, com a prova de tenant real: o painel espera, derruba e conta a raiz nova;
-    - as esperas dos testes de duas conexões são conferidas no PostgreSQL (pg_blocking_pids), não pelo relógio;
+    - todas as esperas dos testes de duas conexões são conferidas no PostgreSQL (pg_blocking_pids), nenhuma pelo relógio;
     - repetição só em 55P03/40P01;
   - `scripts/registro-migrations-banco.postgres.test.cjs`: caso da 156 no registro;
   - exportação com o modelo "156".
