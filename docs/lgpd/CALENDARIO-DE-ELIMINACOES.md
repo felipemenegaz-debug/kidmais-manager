@@ -2,7 +2,7 @@
 
 **Estado (03/11/2026): procedimento LOCAL, documental, não publicado.** Responsável: Felipe Menegaz, encarregado da Demerzel Labs. Enquanto as rotinas automáticas não existirem, os textos prometem que os prazos são controlados "por procedimento operacional da Demerzel Labs, com registro das eliminações realizadas" (Aviso, "Armazenamento, segurança e retenção"; Termos, "Depois do teste ou da assinatura"). Este calendário é esse procedimento.
 
-Fonte de verdade: tabela de retenção do Aviso `2026-12-07-privacidade` e prazos dos Termos `2026-12-02-termos` e do DPA `2026-12-02-dpa`, em `lib/cadastro/documentos-legais.ts`. Se este calendário divergir dos textos, valem os textos. Nenhum prazo autoriza guardar todos os dados pelo maior prazo.
+Fonte de verdade: tabela de retenção do Aviso `2026-12-10-privacidade` e prazos dos Termos `2026-12-10-termos` e do DPA `2026-12-10-dpa`, em `lib/cadastro/documentos-legais.ts`. Se este calendário divergir dos textos, valem os textos. Nenhum prazo autoriza guardar todos os dados pelo maior prazo.
 
 Índice: [INDICE.md](INDICE.md). Toda eliminação vai para `Registro de copias e eliminacoes LGPD`, sem dados pessoais.
 
@@ -17,6 +17,7 @@ Fonte de verdade: tabela de retenção do Aviso `2026-12-07-privacidade` e prazo
 | Auditoria operacional e segurança adicional | **12 meses**, salvo necessidade específica documentada | Demerzel Labs | A conferir (seção 2, item 5) |
 | Contratos, pagamentos e cobranças dos clientes do buffet | **5 anos** da festa ou do último pagamento (o que for mais tarde); festa cancelada: do cancelamento. Vale mesmo para quem saiu das campanhas | Demerzel Labs (anonimização) | **Não**: procedimento (seção 2, item 8) |
 | Área da família “Minha festa” (pessoas com acesso, sessões, avisos de pagamento e registro das ações) | Acesso até o fechamento da área, **30 dias depois da festa** (antes, se o contrato for cancelado ou a festa invalidada); os registros seguem a guarda do contrato da festa | Demerzel Labs (anonimização, junto com o contrato) | Fechamento do acesso **sim** (pela data); anonimização: procedimento (seção 2, item 8) |
+| Importação de contratos por IA (arquivo, leitura e trechos) | Não concluída: tudo após **30 dias** sem atividade. Concluída: leitura e trechos após **30 dias**; o arquivo original segue a guarda do contrato da festa. Cópias de segurança: até 90 dias | Demerzel Labs (rotina) | **Sim**, quando `IMPORTACAO_RETENCAO_EMBUTIDA=on` (migration 157); pedido antecipado pelo canal oficial |
 | Contato de cliente que contratou festa (campanhas e fidelidade) | Até pedir para sair, ou **5 anos** sem festa nem contato (contato = iniciativa do cliente; campanha sem resposta não renova) | Demerzel Labs (anonimização) | **Não**: procedimento (seção 2, item 8) |
 | Contato de interessado que nunca contratou | **2 anos** sem contato | Demerzel Labs (anonimização) | **Não**: procedimento (seção 2, item 8) |
 | Nome e nascimento da criança para lembrete de aniversário | Só com autorização do responsável; até revogar ou até o fim do prazo do contato. **Lembrete ainda não existe no sistema** | Demerzel Labs (anonimização) | Não se aplica hoje |

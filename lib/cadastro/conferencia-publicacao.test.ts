@@ -9,7 +9,8 @@ const BOM = {
     SITE_RAZAO_SOCIAL: 'Demerzel Labs Ltda.', SITE_CNPJ: '69.938.612/0001-26', ASSINATURA_COMPROVANTE_EMAIL: 'true',
 };
 const IA_OK = { provedorOpenAi: true, tetoEmpresa: true, tetoCapacidade: true };
-const DESLIGADA = { capacidadeForaDaContratacaoAtiva: false, whatsappIa: IA_OK, transcricao: { provedorOpenAi: true, origemOficial: true } };
+const IMPORTACAO_OK = { ligada: true, envioExterno: true, provedorOpenAi: true, origemOficial: true };
+const DESLIGADA = { capacidadeForaDaContratacaoAtiva: false, whatsappIa: IA_OK, transcricao: { provedorOpenAi: true, origemOficial: true }, importacao: { ...IMPORTACAO_OK, ligada: false } };
 const MODELO = { WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO: 'modelo', WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO: 'R6-2026-11-03-ata12' };
 const falhas = (env: Record<string, string | undefined>, ia = DESLIGADA) => conferirPublicacao(env, ia).filter((i) => !i.ok).map((i) => i.id);
 
@@ -40,8 +41,8 @@ test('conferência pré-publicação: cada afirmação falsa do texto reprova o 
     for (const falta of ['provedorOpenAi', 'tetoEmpresa', 'tetoCapacidade'] as const)
         assert.deepEqual(falhas({ ...BOM, ...MODELO }, { ...DESLIGADA, whatsappIa: { ...IA_OK, [falta]: false } }), ['whatsapp-ia'], falta);
     assert.deepEqual(falhas({ ...BOM, ASSINATURA_COMPROVANTE_EMAIL: undefined }), ['comprovante-email']);
-    assert.deepEqual(falhas(BOM, { ...DESLIGADA, capacidadeForaDaContratacaoAtiva: true }), ['assistente-importacao'], 'flags lidas em lib/inteligencia/flags.ts');
-    assert.deepEqual(falhas({ ...BOM, CONTRACT_IMPORT_INTEGRATION_ENABLED: 'true' }), ['importacao-integracao']);
+    assert.deepEqual(falhas(BOM, { ...DESLIGADA, capacidadeForaDaContratacaoAtiva: true }), ['assistente'], 'flags lidas em lib/inteligencia/flags.ts');
+    assert.deepEqual(falhas({ ...BOM, CONTRACT_IMPORT_INTEGRATION_ENABLED: 'true' }), ['importacao-integracao'], 'integração sem a eliminação automática');
     assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_CANAL_ENVIO: undefined }), ['whatsapp-canal-meta'], 'sem a variável o código envia pela Gupshup');
     assert.deepEqual(falhas({ ...BOM, WHATSAPP_ATENDIMENTO_CANAL_ENVIO: 'gupshup' }), ['whatsapp-canal-meta']);
     assert.deepEqual(falhas({ ...BOM, IDENTIDADE_OTP_PROVIDER: 'gupshup' }), ['otp-meta']);
@@ -69,4 +70,20 @@ test('conferência pré-publicação: o resultado não carrega valores do ambien
     const segredo = 'sk-valor-que-nao-pode-vazar';
     const saida = JSON.stringify(conferirPublicacao({ ...BOM, WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO: segredo, CONVITES_OPENAI_API_KEY: segredo }, DESLIGADA));
     assert.ok(!saida.includes(segredo));
+});
+
+test('conferência pré-publicação (textos 2026-12-10, A3): importação de contratos por IA ligada exige eliminação e só a OpenAI', () => {
+    const RETENCAO = { IMPORTACAO_RETENCAO_EMBUTIDA: 'on' };
+    const ia = (importacao: Partial<typeof IMPORTACAO_OK>) => ({ ...DESLIGADA, importacao: { ...IMPORTACAO_OK, ...importacao } });
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({})), [], 'ligada, eliminação ligada, OpenAI oficial');
+    assert.deepEqual(falhas(BOM, ia({ ligada: false, provedorOpenAi: false, origemOficial: false })), [], 'desligada não exige nada');
+    for (const retencao of [undefined, '', 'true', 'ON', ' on'])
+        assert.deepEqual(falhas({ ...BOM, IMPORTACAO_RETENCAO_EMBUTIDA: retencao }, ia({})), ['importacao-eliminacao'], `retenção ${JSON.stringify(retencao)}`);
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ provedorOpenAi: false })), ['importacao-eliminacao'], 'outro provedor');
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ origemOficial: false })), ['importacao-eliminacao'], 'outra origem');
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO }, ia({ envioExterno: false, provedorOpenAi: false, origemOficial: false })), [], 'sem envio externo nenhum documento sai');
+    // A importação ligada não reprova mais o item do assistente (D-IMP-3: em todos os planos).
+    assert.ok(!falhas({ ...BOM, ...RETENCAO }, ia({})).includes('assistente'));
+    // A integração da importação passa com a eliminação automática ligada.
+    assert.deepEqual(falhas({ ...BOM, ...RETENCAO, CONTRACT_IMPORT_INTEGRATION_ENABLED: 'true' }, ia({})), []);
 });

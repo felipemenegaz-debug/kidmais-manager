@@ -1,5 +1,5 @@
 import type { Workload } from "./contratos.ts";
-import type { Ambiente } from "./flags.ts";
+import { envioDocumentoExternoAutorizado, importacaoContratosAtiva, type Ambiente } from "./flags.ts";
 import { orcamentoDoAmbiente } from "./modelos/orcamento.ts";
 import { ordemProvedores, politicaDoAmbiente } from "./modelos/roteador.ts";
 import { baseDaTranscricaoOpenAI, provedorDeTranscricao } from "./modelos/transcricao.ts";
@@ -54,4 +54,22 @@ export function estadoTranscricaoParaPublicacao(env: Ambiente) {
     origemOficial = url.origin === ORIGEM_OFICIAL_OPENAI && url.username === "" && url.password === "";
   }
   return { provedorOpenAi: provedorDeTranscricao(env) === "OPENAI", origemOficial };
+}
+
+/**
+ * Textos legais 2026-12-10 (A3 do plano A): a importação de contratos e a leitura do modelo de contrato usam o workload
+ * EXTRACAO_CONTRATO, que envia o documento inteiro, sem filtros. Os textos só nomeiam a OpenAI.
+ * - ligada: grupo CONTRACT_IMPORT ligado (flags.ts).
+ * - envioExterno: AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED (sem ele, nenhum documento sai).
+ * - provedorOpenAi: a ordem de provedores do workload só tem a OpenAI (fallback com outro provedor reprova).
+ * - origemOficial: o adaptador OPENAI usa AI_OPENAI_BASE_URL, a mesma base lida pela transcrição; só a origem oficial aprova.
+ */
+export function estadoImportacaoParaPublicacao(env: Ambiente) {
+  const ordem = ordemProvedores(politicaDoAmbiente(env), "EXTRACAO_CONTRATO");
+  return {
+    ligada: importacaoContratosAtiva(env),
+    envioExterno: envioDocumentoExternoAutorizado(env),
+    provedorOpenAi: ordem.length > 0 && ordem.every((id) => id === "OPENAI"),
+    origemOficial: estadoTranscricaoParaPublicacao(env).origemOficial,
+  };
 }
