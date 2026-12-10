@@ -1,6 +1,6 @@
 # Proposta de persistência — revisão comercial e PIX
 
-Status atualizado: proposta autorizada pelo usuário; Migration 012 criada e aplicada em 09/09/2026. A validação final está documentada em `README_VALIDACAO_AJUSTE_PIX.md`. O texto abaixo preserva a proposta que fundamentou a autorização; não é uma instrução para reaplicar a migration.
+Status atualizado: proposta autorizada pelo usuário; Migration 012 criada e aplicada em 09/09/2026. A validação final está documentada em [`docs/historico/README_VALIDACAO_AJUSTE_PIX.md`](docs/historico/README_VALIDACAO_AJUSTE_PIX.md). O texto abaixo preserva a proposta que fundamentou a autorização; não é uma instrução para reaplicar a migration.
 
 ## 1. Por que a migration é necessária para a solução proposta
 
