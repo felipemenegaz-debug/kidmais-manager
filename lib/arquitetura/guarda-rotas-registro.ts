@@ -50,7 +50,7 @@ const GATEWAY_IA = "app/api/admin/inteligencia/dependencias#dependenciasGateway"
 export const GUARDAS: readonly Guarda[] = [
   // ---- Sessão administrativa ---------------------------------------------------------------------------------------
   {
-    nome: "exigirApiAdminCrmDisponivel", modulo: "lib/http/admin-crm-api", tipo: "SESSAO_ADMIN", liga: [SESSAO],
+    nome: "exigirApiAdminCrmDisponivel", modulo: "lib/http/admin-crm-api", tipo: "SESSAO_ADMIN", liga: [SESSAO], aceitaComoArgumento: true,
     motivo: "Guarda administrativa padrão: sessão, empresa da página, origem + CSRF fora de GET/HEAD, situação comercial.",
   },
   // `consultarSessao` NÃO é guarda (só primitiva): lê a sessão, mas não confere origem + CSRF nem a situação comercial.
@@ -84,37 +84,37 @@ export const GUARDAS: readonly Guarda[] = [
   // dependências E o consumidor; a fábrica precisa chegar à guarda administrativa; o consumidor precisa chamar o método.
   {
     nome: "dependenciasGateway", modulo: "app/api/admin/inteligencia/dependencias", tipo: "SESSAO_ADMIN", liga: [ADMIN],
-    consumidor: { ref: "lib/inteligencia/gateway#atenderInteligencia", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/gateway#atenderInteligencia", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (gateway): autenticar = exigirApiAdminCrmDisponivel(request), chamado por atenderInteligencia.",
   },
   {
     nome: "dependenciasCustos", modulo: "app/api/admin/inteligencia/dependencias", tipo: "SESSAO_ADMIN", liga: [GATEWAY_IA],
-    consumidor: { ref: "lib/inteligencia/custos#atenderCustos", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/custos#atenderCustos", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (custos): herda autenticar de dependenciasGateway.",
   },
   {
     nome: "dependenciasConversa", modulo: "app/api/admin/inteligencia/dependencias", tipo: "SESSAO_ADMIN", liga: [GATEWAY_IA],
-    consumidor: { ref: "lib/inteligencia/conversa#atenderConversa", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/conversa#atenderConversa", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (conversa): herda autenticar de dependenciasGateway.",
   },
   {
     nome: "dependenciasDocumento", modulo: "app/api/admin/inteligencia/documentos/composicao", tipo: "SESSAO_ADMIN", liga: [GATEWAY_IA],
-    consumidor: { ref: "lib/inteligencia/documentos/upload#atenderDocumento", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/documentos/upload#atenderDocumento", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (documentos): herda autenticar de dependenciasGateway.",
   },
   {
     nome: "dependenciasImportacao", modulo: "app/api/admin/inteligencia/importacoes/composicao", tipo: "SESSAO_ADMIN", liga: [GATEWAY_IA],
-    consumidor: { ref: "lib/inteligencia/importacao/revisao#atenderImportacao", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/importacao/revisao#atenderImportacao", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (importações): herda autenticar de dependenciasGateway.",
   },
   {
     nome: "dependenciasOperacao", modulo: "app/api/admin/inteligencia/operacoes/composicao", tipo: "SESSAO_ADMIN", liga: [GATEWAY_IA],
-    consumidor: { ref: "lib/inteligencia/acoes/operacoes#atenderOperacao", propriedades: ["autenticar"] },
+    consumidor: { ref: "lib/inteligencia/acoes/operacoes#atenderOperacao", parametro: 1, propriedades: ["autenticar"] },
     motivo: "IA (operações): herda autenticar de dependenciasGateway.",
   },
   {
     nome: "dependenciasPreparacao", modulo: "app/api/admin/inteligencia/operacoes/composicao", tipo: "SESSAO_ADMIN", liga: [ADMIN],
-    consumidor: { ref: "lib/inteligencia/acoes/preparacoes#atenderPreparacao", propriedades: ["noEscopo", "concluir"] },
+    consumidor: { ref: "lib/inteligencia/acoes/preparacoes#atenderPreparacao", parametro: 1, propriedades: ["noEscopo", "concluir"] },
     motivo: "IA (preparação): noEscopo e concluir chamam exigirApiAdminCrmDisponivel; atenderPreparacao só age por eles.",
   },
   // ---- Sessão da família ---------------------------------------------------------------------------------------------
