@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import FestaDecoracao from "@/components/fechamento/FestaDecoracao";
@@ -144,6 +144,18 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
   const organizados = useMemo(() => (lista ? organizar(lista) : null), [lista]);
   const comparacao = useMemo(() => (organizados && organizados.principais.length > 1 ? diferencas(organizados.principais) : []), [organizados]);
   const escolhido = organizados?.principais.find((s) => s.id === selecionado) ?? null;
+  // Página embutida: a barra não é fixa (o iframe tem a altura do conteúdo). Só depois de um CLIQUE em escolher leva o
+  // visitante até ela; a pré-seleção da carga (salão único livre, ?salao= na volta) nunca rola o site de fora. A rolagem
+  // espera o site de fora ajustar a altura do iframe à barra recém-criada (ResizeObserver → postMessage → embed.js).
+  const barra = useRef<HTMLDivElement>(null);
+  const rolarAteBarra = useRef(false);
+  const escolhidoId = escolhido?.id ?? null;
+  useEffect(() => {
+    if (!embutida || !escolhidoId || !rolarAteBarra.current) return;
+    rolarAteBarra.current = false;
+    const prazo = window.setTimeout(() => barra.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 200);
+    return () => window.clearTimeout(prazo);
+  }, [embutida, escolhidoId]);
   const mesFotos = mesPorExtenso(lista?.saloes.find((s) => s.mesDasFotos)?.mesDasFotos ?? null);
 
   function continuar() {
@@ -195,7 +207,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
             {organizados.principais.map((s) => (
               <Cartao key={s.id} salao={s} empresa={empresa} recomendado={s.id === lista?.recomendado?.id}
                 motivo={s.id === lista?.recomendado?.id ? lista?.recomendado?.motivo ?? null : null}
-                selecionado={s.id === selecionado} onEscolher={() => setSelecionado(s.id)} visita={contato} />
+                selecionado={s.id === selecionado} onEscolher={() => { rolarAteBarra.current = true; setSelecionado(s.id); }} visita={contato} />
             ))}
           </div>
         ) : null}
@@ -229,7 +241,7 @@ export default function ConhecaSaloes({ empresa }: { empresa: string }) {
       </div>
 
       {escolhido ? (
-        <div className={styles.barra}>
+        <div ref={barra} className={styles.barra}>
           <span>Salão de preferência: <strong>{escolhido.nome}</strong></span>
           <button type="button" onClick={continuar} disabled={indo} aria-busy={indo || undefined}>{indo ? "Abrindo…" : <>Continuar com {escolhido.nome} →</>}</button>
         </div>
