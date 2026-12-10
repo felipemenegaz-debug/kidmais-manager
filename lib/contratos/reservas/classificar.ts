@@ -32,6 +32,9 @@ export const MENSAGENS_RESERVA = {
     reservaMudou: 'A reserva mudou. Atualize a tela.',
     versaoNaoLiberada: 'Esta versão não é a liberada à cliente agora. Atualize a tela.',
     aceiteNaoCorresponde: 'O horário reservado não corresponde ao contrato. O buffet vai enviar uma nova versão.',
+    // F4b ajustes (roteiro de 09/12): depois de 'O horário de ... está ocupado.' no Reservar horário e no Renovar.
+    ocupadoAoReservar: 'A reserva não foi feita. Para outro horário, edite a festa e libere uma nova versão.',
+    ocupadoAoRenovar: 'A reserva não foi renovada. Para outro horário, edite a festa e libere uma nova versão.',
 } as const;
 
 export type Classificacao =

@@ -13,15 +13,17 @@ function recusar(message: string): never {
  * Conflito, elegibilidade e bloqueio pela E (21.8.2, 12.3), com o destino por parâmetro; exclui o próprio fechamento.
  * Depois, passo 7 do salão concreto da E (21.16.1, 21.18.1): no regime por salão, o salão serve à festa simulada
  * (pacote e convidados capturados no SAVEPOINT). Mensagens de ocupado sem titular (F4b detalha o texto, 21.2).
+ * `seOcupado`: a orientação depois de "está ocupado"; "Reservar horário" e "Renovar" não pedem nova versão.
  */
-export async function conferirDestinoReservavel(tx: DbExecutor, f: FechamentoDaReserva, simulado: DestinoSimulado) {
+export async function conferirDestinoReservavel(tx: DbExecutor, f: FechamentoDaReserva, simulado: DestinoSimulado,
+    seOcupado = 'Ajuste a festa e gere a versão de novo.') {
     const e = simulado.destino;
     const motivo = (await tx.query<{ motivo: string | null }>(
         `SELECT public.kidmais146_destino_reservavel($1::uuid, $2::date, $3::time, $4::time, $5::uuid, $6::uuid, $7::uuid, $8::uuid) AS motivo`,
         [f.id, e.data, e.inicio, e.fim, f.empresaId, e.unidadeId, e.configuracaoId, e.salaoId])).rows[0]?.motivo ?? null;
     if (motivo === 'UNIDADE_SEM_HABILITACAO') recusar('A unidade desta festa não está habilitada para a agenda. Ajuste a festa e gere a versão de novo.');
     if (motivo === 'SALAO_INELEGIVEL') recusar('O salão desta festa não está disponível para reserva. Ajuste a festa e gere a versão de novo.');
-    if (motivo === 'CONFLITO' || motivo === 'BLOQUEIO') recusar(`O horário de ${rotuloDestino(e)} está ocupado. Ajuste a festa e gere a versão de novo.`);
+    if (motivo === 'CONFLITO' || motivo === 'BLOQUEIO') recusar(`O horário de ${rotuloDestino(e)} está ocupado. ${seOcupado}`);
     if (motivo !== null) throw new Error(`F4a: motivo desconhecido de kidmais146_destino_reservavel: ${motivo}`);
     if (e.salaoId && e.configuracaoId && await escopoPorSalao(tx, f.empresaId, e.unidadeId)) {
         const serve = await salaoServeNoDestino(tx, { fechamentoId: f.id, data: e.data, inicio: e.inicio, fim: e.fim,
