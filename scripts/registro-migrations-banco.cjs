@@ -97,7 +97,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AMBIENTES_VALIDOS = Object.freeze(['production', 'staging']);
 /** Chave da trava advisory (sessão ou transação) de uma migration: a mesma para o registro e para o adaptador genérico de staging. */
 const chaveTrava = (amb, id) => { assert.ok(AMBIENTES_VALIDOS.includes(amb), 'AMBIENTE_INVALIDO'); return amb + ':' + id; };
-/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 146, 153 e 154 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
+/** Chaves que o registro trava (129 no bootstrap, 130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 146, 153, 154 e 155 pela ORDEM), nos dois ambientes: insumo do teste de colisão de hashtext. */
 const CHAVES_TRAVA = Object.freeze(AMBIENTES_VALIDOS.flatMap(a => ['129', ...ORDEM].map(id => chaveTrava(a, id))));
 const raizPadrao = path.resolve(__dirname, '..');
 const curta = e => String(e?.message ?? e).replace(/postgres(?:ql)?:\/\/\S+/gi, '<url>').replace(/\s+/g, ' ').slice(0, 300);

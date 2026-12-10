@@ -1461,14 +1461,14 @@ test('154: exige a 153; aplica e repete; 153 vigente pela 154 no registro e no g
 });
 
 // Recorte de production (10/12/2026, Astra r1 P3): a sequência real de production no mesmo catálogo, pelo registro.
-test('ordem de production 152 → 146 → 153 → 154 no mesmo banco: todas aplicam e a conferência conjunta passa', {skip: pular}, async () => {
+test('ordem de production 152 → 146 → 153 → 154 → 155 no mesmo banco: todas aplicam e a conferência conjunta passa', {skip: pular}, async () => {
   const b = await comRegistro();
   await ate140(b);
-  for (const id of ['145', '147', '150', '148', '151', '152', '146', '153', '154']) {
+  for (const id of ['145', '147', '150', '148', '151', '152', '146', '153', '154', '155']) {
     ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
   }
-  ok(await rodar(b, ['--conferir-registro', '--ids', '152,146,153,154']),
-    /POSTCHECK 152 PASS[\s\S]*POSTCHECK 146 PASS[\s\S]*POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '152,146,153,154,155']),
+    /POSTCHECK 152 PASS[\s\S]*POSTCHECK 146 PASS[\s\S]*POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*POSTCHECK 155 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
 });
 
 test('146 (reserva ao liberar, F4a): exige a 150; aplica pelo registro; 131, 133, 139 e 150 vigentes pela 146 (por objeto); CONTROLE_146 LIGADA e SUSPENSA = PASS; sem a linha = FALHOU; INSERT duplicado recusado; 146 parcial = SUCESSORA_PARCIAL; deriva na 131 e na 150 ainda reprova; genérico recusa aplicar; down recusa com tentativa ativa', {skip: pular}, async () => {
