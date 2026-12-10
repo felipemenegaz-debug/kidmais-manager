@@ -425,6 +425,22 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('pagina_embutida_origens'), tabela('kidmais155_empresa_posicao'), tabela('kidmais155_empresa_origem')],
     // Só cria: tabela nova com FK para empresas (REFERENCES) e dois índices únicos nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
+  '156': congelar({escopo: 'área da família, várias festas do mesmo contratante (subfatia 1): em area_familia_sessoes, coluna nova nula origem_sessao_id (FK para a própria tabela), validacao_id passa a nulo só com origem (CHECK de uma das duas provas), motivos de revogação ORIGEM_ENCERRADA e TROCA_DE_FESTA, índice das filhas ativas, a prova da 123 passa a valer só para a raiz, dois gatilhos/funções novos (filha válida e cascata) e troca o corpo de kidmais_123_festa_pessoas_validar(); nenhuma linha muda; exige, no registro, a 154 (e a 123 e a 125 pelo precheck)',
+    arquivos: [['precheck', 'database/checks/20261208_156_precheck.sql', 'f607c354f399c61573eb73837f3454185be3aae2d7e39b6d239559df664ae03a'],
+      ['migration', 'database/migrations/20261208_156_area_familia_varias_festas.sql', 'ebd3af88ddbf999a54c9bec75d6f5e24bf7295152ff379dfc752b65072082748'],
+      ['postcheck', 'database/checks/20261208_156_postcheck.sql', '45d02506110ad4ec0a38fde61c3d4a5bdf1dc9d0eb16cea54fb8ea72dc1909c7']],
+    // criados = a coluna, as duas funções e as duas restrições novas (pelo nome, na tabela). Nada é removido por nome: o CHECK de
+    // motivos e o gatilho de prova da 123 voltam com o MESMO nome, e o corpo novo de kidmais_123_festa_pessoas_validar() fica para o
+    // postcheck (nenhum postcheck anterior fixa esse corpo, então não há cadeia de evidência). Todos presentes = presente; nenhum = ausente
+    // (o pré confere a 123 íntegra nos pontos que a 156 muda); mistura = parcial.
+    criados: [coluna('area_familia_sessoes', 'origem_sessao_id'), funcao('kidmais156_sessao_filha_valida()'), funcao('kidmais156_sessao_cascata()'),
+      restricaoNaTabela('area_familia_sessoes', 'kidmais156_sessoes_origem_fk'), restricaoNaTabela('area_familia_sessoes', 'kidmais156_sessoes_prova_check')],
+    // ALTER TABLE (coluna, NOT NULL, CHECKs, FK para ela mesma), CREATE INDEX, DROP/CREATE TRIGGER e COMMENT em area_familia_sessoes
+    // (posse dela; a FK referencia a própria tabela); CREATE FUNCTION das duas novas (CREATE no schema); CREATE OR REPLACE de
+    // kidmais_123_festa_pessoas_validar() (posse dela); o gatilho de prova recriado chama kidmais_123_sessao_exige_prova() (EXECUTE).
+    // Sem GRANT, sem tabela nova.
+    privilegios: {criaNoSchema: true, alteradas: ['area_familia_sessoes'], funcoes: ['kidmais_123_festa_pessoas_validar()'],
+      executadas: ['kidmais_123_sessao_exige_prova()'], referenciadas: ['area_familia_sessoes']}}),
   '157': congelar({escopo: 'eliminação controlada da importação por IA: tabela nova ia_eliminacoes (imutável), colunas eliminado_em/eliminacao_id em ia_documentos, ia_documento_originais, ia_extracoes e ia_importacoes, conteudo do original aceita nulo, UNIQUE do hash vira índice só dos vivos, guardas da 055c/064 trocadas pelas da 157 e a função kidmais_157_eliminar_documento; nenhuma linha muda; exige a 055c, a 055d, a 061 e a 064 e, no registro, a 155',
     arquivos: [['precheck', 'database/checks/20261210_157_precheck.sql', 'd4903e5ebc9df0aec0114ed73f4f08c109e974e14d240248f265a334c740982d'],
       ['migration', 'database/migrations/20261210_157_importacao_eliminacao.sql', 'ba6459b9294350750063cb3584e1596ae6496f4ea31e8e575b35ff183e4096ce'],
@@ -602,7 +618,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155 e a 157 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156 e a 157 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -860,7 +876,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '157']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

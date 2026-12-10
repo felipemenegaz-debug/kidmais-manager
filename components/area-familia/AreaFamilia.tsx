@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { comLink, comMarca, marcasIniciais, marcasVigentes } from "@/lib/area-familia/visita";
 import { abasVisiveis, contagem, dataCurta, dataPorExtenso, reais, ROTULO_ESTADO, type Aba } from "@/lib/area-familia/formato";
 import type { MinhaFesta, ParcelaFamilia } from "@/lib/area-familia/leitura";
+import type { FestaDoContratante } from "@/lib/area-familia/varias-festas";
 import { useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import FundoFesta from "@/components/site/FundoFesta";
 import { PausaGlobal } from "@/components/site/PausaGlobal";
@@ -29,7 +30,9 @@ async function postar(url: string, corpo: unknown) {
  * Visual iA.Fest (Parte 1): fundo animado do site atrás do conteúdo e pausa única (PausaGlobal) na raiz
  * [data-site-venda], que pausa canvas, bordas, halo e pseudo-elementos (AF-LK-7). O logo do buffet vem do servidor.
  */
-export default function AreaFamilia({ empresa, sessao, dados = null, logo = null }: { empresa: string; sessao: Sessao; dados?: Dados; logo?: string | null }) {
+export default function AreaFamilia({ empresa, sessao, dados = null, logo = null, festas = [] }: {
+  empresa: string; sessao: Sessao; dados?: Dados; logo?: string | null; festas?: FestaDoContratante[];
+}) {
   const base = `/b/${empresa}/minha-festa`;
   return (
     <main className={styles.page} data-site-venda data-area-familia>
@@ -37,7 +40,7 @@ export default function AreaFamilia({ empresa, sessao, dados = null, logo = null
       <FundoFesta />
       <Topo logo={logo} />
       <div className={sessao ? styles.shell : `${styles.shell} ${styles.shellEstreito}`}>
-        {sessao ? <Logado base={base} sessao={sessao} dados={dados} /> : <section className={styles.cartao}><Entrada base={base} /></section>}
+        {sessao ? <Logado base={base} sessao={sessao} dados={dados} festas={festas} /> : <section className={styles.cartao}><Entrada base={base} /></section>}
       </div>
     </main>
   );
@@ -85,7 +88,7 @@ type AcoesDaVisita = {
   mudouSegundo: (link: { url: string; linkId: string } | null) => void;
 };
 
-function Logado({ base, sessao, dados }: { base: string; sessao: NonNullable<Sessao>; dados: Dados }) {
+function Logado({ base, sessao, dados, festas }: { base: string; sessao: NonNullable<Sessao>; dados: Dados; festas: FestaDoContratante[] }) {
   const marca = useMarcaPublica();
   const [aba, setAba] = useState<Aba>("inicio");
   const [ocupado, setOcupado] = useState(false);
@@ -126,6 +129,7 @@ function Logado({ base, sessao, dados }: { base: string; sessao: NonNullable<Ses
         </div>
         {festa ? <strong className={styles.contagem}>{contagem(festa.diasAteFesta)}</strong> : null}
       </section>
+      {festas.length > 1 ? <SuasFestas base={base} festas={festas} /> : null}
       {!dados ? (
         <div className={styles.bloco}><div className={styles.vazio}>Não conseguimos carregar os dados da festa agora. Tente de novo em alguns minutos.</div></div>
       ) : (
@@ -515,5 +519,44 @@ function Entrada({ base }: { base: string }) {
       <button className={styles.botao} type="submit" disabled={ocupado || codigo.length !== 6}>Entrar</button>
       <button type="button" className={styles.secundario} disabled={ocupado} onClick={() => { setValidacao(null); setCodigo(""); setErro(null); }}>Pedir outro código</button>
     </form>
+  );
+}
+
+/**
+ * Várias festas do mesmo contratante (156): só aparece com duas ou mais festas abertas do mesmo cadastro neste buffet.
+ * Trocar troca o cookie no servidor e recarrega a página inteira (as marcações da visita são da festa anterior).
+ */
+function SuasFestas({ base, festas }: { base: string; festas: FestaDoContratante[] }) {
+  const [trocando, setTrocando] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  async function trocar(id: string) {
+    setTrocando(id);
+    setErro(null);
+    const r = await postar(`${base}/api/trocar`, { festa: id }).catch(() => null);
+    if (r?.ok) { window.location.replace(base); return; }
+    if (r?.json && (r.json as { codigo?: string }).codigo === "SESSAO_ENCERRADA") { window.location.replace(base); return; }
+    setTrocando(null);
+    setErro(r?.json?.erro ?? "Não foi possível trocar de festa agora. Tente novamente.");
+  }
+  return (
+    <section className={styles.festas} aria-label="Suas festas neste buffet">
+      <p className={styles.festasTitulo}>Suas festas neste buffet</p>
+      <div className={styles.abas}>
+        {festas.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className={f.atual ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
+            aria-current={f.atual ? "true" : undefined}
+            aria-disabled={trocando !== null ? "true" : undefined}
+            onClick={() => { if (!f.atual && trocando === null) void trocar(f.id); }}
+          >
+            {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
+          </button>
+        ))}
+      </div>
+      <p className={styles.festasAviso} role="status" aria-live="polite">{trocando ? "Abrindo a festa…" : ""}</p>
+      {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
+    </section>
   );
 }

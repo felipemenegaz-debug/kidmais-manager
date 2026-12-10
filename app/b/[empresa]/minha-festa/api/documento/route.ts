@@ -5,6 +5,7 @@ import { lerSessao } from "@/lib/area-familia/acesso";
 import {
   areaFamiliaLigada, HEADERS_AREA, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
+import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { adquirirDocumentoFamilia, materializarDocumentoFamilia, type PedidoDocumento } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
@@ -37,7 +38,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
   try {
     const sessao = await lerSessao(db(), empresa, token);
     if (!sessao) return responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
-    const limite = await limitarLeituraDaSessao(sessao.sessaoId, pepper);
+    const limite = await limitarLeituraDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const adquirido = await withTransaction(async (tx) => {
       // Revalida na transação: a sessão pode ter caído entre a contagem e a leitura.
