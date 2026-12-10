@@ -38,6 +38,8 @@ export const MENSAGENS_RESERVA = {
     // P3 da Fable (#752): unidade ou salão fora, no Reservar horário e no Renovar, com a mesma orientação.
     inelegivelAoReservar: 'A reserva não foi feita. Edite a festa e libere uma nova versão.',
     inelegivelAoRenovar: 'A reserva não foi renovada. Edite a festa e libere uma nova versão.',
+    unidadeAoReservar: 'A reserva não foi feita. Habilite a unidade em Disponibilidade e tente de novo, ou edite a festa e libere uma nova versão.',
+    unidadeAoRenovar: 'A reserva não foi renovada. Habilite a unidade em Disponibilidade e tente de novo, ou edite a festa e libere uma nova versão.',
 } as const;
 
 export type Classificacao =
