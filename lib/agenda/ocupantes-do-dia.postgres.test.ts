@@ -49,7 +49,6 @@ const executor = (db: Client): DbExecutor => ({
 const agora = () => new Date().toISOString();
 
 async function comTransacao(corpo: (a: Client, s: ServicoOcupantes) => Promise<void>) {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   const a = await conectarDescartavel();
   try {

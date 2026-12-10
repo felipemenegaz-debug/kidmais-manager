@@ -75,7 +75,6 @@ async function emTransacao<T>(corpo: () => Promise<T>, fim: "COMMIT" | "ROLLBACK
 }
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });

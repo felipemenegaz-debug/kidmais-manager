@@ -56,7 +56,7 @@ function ambiente(chave) {
   return Object.assign(env, {
     NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', DATABASE_URL: `postgresql://kidmais_descartavel@127.0.0.1:${porta}/${receita.TRABALHO[0]}`,
     DATABASE_SSL: 'false', ADMIN_AUTH_SECRET: SEGREDO, ADMIN_AUTH_ORIGIN: BASE, SITE_URL: BASE, RENDER: 'true', KIDMAIS_DEPLOY_ENV: 'staging',
-    FESTA_ENABLED: 'true', EMAIL_PROVIDER: 'desativado', IDENTIDADE_OTP_PEPPER: PEPPER, AGENDA_PUBLICA_EMPRESA_ID: ids.empresa,
+    EMAIL_PROVIDER: 'desativado', IDENTIDADE_OTP_PEPPER: PEPPER, AGENDA_PUBLICA_EMPRESA_ID: ids.empresa,
     ...(chave ? { PRE_RESERVA_COMPROVANTE: 'on' } : {}),
   });
 }

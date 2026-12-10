@@ -95,8 +95,7 @@ async function entrarNoRegime(a: Client, empresa: string, principal: string, b: 
 /** Transação desfeita com o pool global na mesma conexão (BEGIN/COMMIT dos serviços viram SAVEPOINT) e o ambiente dos fluxos nativos. */
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
   const a = await conectarDescartavel();
-  const env = { FESTA_ENABLED: process.env.FESTA_ENABLED, CONTRACT_IMPORT_INTEGRATION_ENABLED: process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED };
-  process.env.FESTA_ENABLED = 'true';
+  const env = { CONTRACT_IMPORT_INTEGRATION_ENABLED: process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED };
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = 'true';
   const restaurarPool = poolNaTransacao(a);
   const restaurarAmbiente = ambienteAssinatura();

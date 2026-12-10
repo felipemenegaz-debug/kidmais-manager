@@ -115,7 +115,6 @@ async function entrarComo(f: Festa, papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   b = await conectarDescartavel({ travar: false });
   gestao = await conectarDescartavel({ travar: false });

@@ -5,7 +5,6 @@ import { assinaturasEstruturaFestaAceitas, estruturaFesta016Sql, tabelasFesta016
 
 /** Falha fechada: apenas leitura dos catálogos; nunca executa instalação automática. */
 export async function validarAmbienteFesta(tx: DbExecutor) {
-    if (process.env.FESTA_ENABLED !== 'true') throw new FestaError('Módulo Festa indisponível neste ambiente.', 503);
     try {
         const result = await tx.query<{ assinatura: string }>(estruturaFesta016Sql, [tabelasFesta016]);
         if (!assinaturasEstruturaFestaAceitas.includes(result.rows[0]?.assinatura ?? '')) throw new Error('Estrutura incompatível');

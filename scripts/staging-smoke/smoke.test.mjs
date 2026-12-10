@@ -36,7 +36,7 @@ function config() {
     origin: 'https://kidmais-manager-staging.onrender.com', branch: 'staging', database: 'kidmais_staging_1z91', hosts: [host] };
   const env = { NODE_ENV: 'production', RENDER: 'true', KIDMAIS_DEPLOY_ENV: 'staging',
     RENDER_SERVICE_ID: target.serviceId, RENDER_SERVICE_NAME: target.serviceName, RENDER_GIT_BRANCH: 'staging', RENDER_GIT_COMMIT: commit,
-    IDENTIDADE_OTP_PROVIDER: 'gupshup', GUPSHUP_OTP_ENABLED: 'false', KIDMAIS_STAGING_OTP_DISABLED: 'SIM', FESTA_ENABLED: 'true',
+    IDENTIDADE_OTP_PROVIDER: 'gupshup', GUPSHUP_OTP_ENABLED: 'false', KIDMAIS_STAGING_OTP_DISABLED: 'SIM',
     IDENTIDADE_OTP_PEPPER: randomBytes(32).toString('hex'),
     KIDMAIS_STAGING_DATABASE_URL: testDatabaseUrl(host, 'kidmais_staging_1z91') };
   return { env, target, args: { execute: true, commit, smokeId, contractId: '00000000-0000-4000-8000-000000000001' },
@@ -45,6 +45,15 @@ function config() {
 const goodHealth = { ok: true, status: 'degraded', components: { database: 'ready', festa: 'ready', otp: 'unavailable' }, otp: { provider: 'gupshup', configured: true, enabled: false, reason: 'staging_disabled' } };
 const goodIdentity = { database: 'kidmais_staging_1z91', port: 5432, tls: true, superuser: false, create_db: false, create_role: false, replication: false, bypass_rls: false };
 
+// FESTA_ENABLED foi removida em 10/12/2026 e ainda pode estar definida no Render: presente ou ausente, não pesa; NODE_ENV continua exigido.
+test('FESTA_ENABLED no longer gates the runtime check; NODE_ENV still does', () => {
+  for (const valor of [undefined, 'true', 'false']) {
+    const c = config(); if (valor !== undefined) c.env.FESTA_ENABLED = valor;
+    assert.doesNotThrow(() => validate(c.env, c.args, c.git, c.target), String(valor));
+  }
+  const c = config(); c.env.NODE_ENV = 'development';
+  assert.throws(() => validate(c.env, c.args, c.git, c.target), /RUNTIME_MISMATCH/);
+});
 test('exact internal staging requires TLS with a self-signed certificate', () => {
   const c = config(), p = validate(c.env, c.args, c.git, c.target);
   assert.equal(p.host, c.target.hosts[0]); assert.equal(p.database, c.target.database); assert.equal(p.ssl.rejectUnauthorized, false);

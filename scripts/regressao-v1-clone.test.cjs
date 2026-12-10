@@ -102,26 +102,9 @@ test("pepper real do ambiente pai não é necessário em homologação", () => {
   );
 });
 
-test("homologação habilita Festa somente no ambiente-filho", () => {
-  const ambientePai = {
-    KIDMAIS_REGRESSAO_HOMOLOGACAO: "SIM",
-  };
-  const ambienteFilho = criarAmbienteFilho(URL_HOMOLOGACAO, ambientePai);
-
-  assert.equal(ambientePai.FESTA_ENABLED, undefined);
-  assert.equal(ambienteFilho.FESTA_ENABLED, "true");
-});
-
 test("fora da homologação não existe fallback para pepper sintético", () => {
   assert.throws(
     () => criarAmbienteFilho(URL_HOMOLOGACAO, {}),
-    /só pode ser injetado na regressão de homologação/,
-  );
-});
-
-test("fora da homologação não existe habilitação automática de Festa", () => {
-  assert.throws(
-    () => criarAmbienteFilho(URL_HOMOLOGACAO, { FESTA_ENABLED: "false" }),
     /só pode ser injetado na regressão de homologação/,
   );
 });

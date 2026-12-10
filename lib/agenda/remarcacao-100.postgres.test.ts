@@ -119,7 +119,6 @@ async function turnoDaFesta(c: Cenario, nativo: Awaited<ReturnType<typeof catalo
 }
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });

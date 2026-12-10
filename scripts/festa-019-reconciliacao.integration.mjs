@@ -18,7 +18,7 @@ const execute = id => {
     const args = ['--experimental-strip-types', 'scripts/festa-019-reconciliar.mjs', '--database', expected];
     if (id) args.push('--apply', '--authorize-write', '--contrato', id);
     const r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 40000,
-        env: { ...process.env, FESTA_ENABLED: 'true', FESTA_019_RECONCILIACAO_URL: url.toString() } });
+        env: { ...process.env, FESTA_019_RECONCILIACAO_URL: url.toString() } });
     return { status: r.status, data: r.stdout.trim() ? JSON.parse(r.stdout) : null };
 };
 try {

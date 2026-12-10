@@ -43,7 +43,6 @@ test("062: agenda por empresa e unidade — compatibilidade por etapa, isolament
   assert.equal(process.env.DATABASE_URL, undefined, "o runner remove DATABASE_URL: só as conexões descartáveis existem");
   const a = await conectarDescartavel();
   const b = await conectarDescartavel({ travar: false });
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   try {
     const disp = carregar<Disponibilidade>("lib/disponibilidade/services/availability.service.ts");

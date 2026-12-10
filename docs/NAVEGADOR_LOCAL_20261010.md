@@ -65,15 +65,15 @@ sem cópia. Se Felipe precisar manter um `.env.local` nesta worktree, o servidor
 
 ### Lista exata do ambiente do servidor (somente nomes)
 
-> **Desde o código do pacote de etapas** ([HOMOLOGACAO_COTACAO_ETAPAS_20261010.md](HOMOLOGACAO_COTACAO_ETAPAS_20261010.md) §2): 45 explícitas — mais `AGENDA_PUBLICA_EMPRESA_ID` (id da `kidmais` da 046, lido em transação somente leitura do banco descartável; habilita o endereço legado) e `CONSULTA_CEP_EXTERNA=desligada` (sem ViaCEP). `AGENDA_PUBLICA_UNIDADE_ID` continua ausente e recusado.
+> **Desde o código do pacote de etapas** ([HOMOLOGACAO_COTACAO_ETAPAS_20261010.md](HOMOLOGACAO_COTACAO_ETAPAS_20261010.md) §2): 45 explícitas (44 desde 10/12/2026, pela mesma remoção) — mais `AGENDA_PUBLICA_EMPRESA_ID` (id da `kidmais` da 046, lido em transação somente leitura do banco descartável; habilita o endereço legado) e `CONSULTA_CEP_EXTERNA=desligada` (sem ViaCEP). `AGENDA_PUBLICA_UNIDADE_ID` continua ausente e recusado.
 
-Explícitas (43, até a candidata 121d49c): `NEXT_FONT_GOOGLE_MOCKED_RESPONSES` (caminho absoluto de `scripts/navegador-local-fontes-mock.cjs`; exigido pela autoverificação), `ADMIN_AUTH_ORIGIN`, `ADMIN_AUTH_SECRET`, `AI_ADMIN_ACTIONS_ENABLED`, `AI_CONTRACT_IMPORT_ENABLED`,
+Explícitas (43 até a candidata 121d49c; 42 desde 10/12/2026, quando a flag do módulo Festa foi removida): `NEXT_FONT_GOOGLE_MOCKED_RESPONSES` (caminho absoluto de `scripts/navegador-local-fontes-mock.cjs`; exigido pela autoverificação), `ADMIN_AUTH_ORIGIN`, `ADMIN_AUTH_SECRET`, `AI_ADMIN_ACTIONS_ENABLED`, `AI_CONTRACT_IMPORT_ENABLED`,
 `AI_COPILOTO_MODEL_ENABLED`, `AI_DEMERZEL_ENABLED`, `AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED`, `AI_FALLBACK_ENABLED`, `AI_JEV_ENABLED`,
 `AI_JEV_MODEL_ENABLED`, `AI_OPERACIONAL_ENABLED`, `AI_READ_ENABLED`, `AI_SKILLS_EMPRESA_ENABLED`, `ASAAS_AMBIENTE`, `ASAAS_API_KEY`,
 `ASAAS_WEBHOOK_TOKEN`, `ASSINATURA_PLANOS_ATIVOS`, `CADASTRO_PUBLICO_ATIVO`, `CONTRACT_IMPORT_INTEGRATION_ENABLED`,
 `CONTRATO_ACEITE_DEV_ENABLED`, `CONVITES_ENABLED`, `CONVITES_IA_ENABLED`, `CONVITES_PUBLIC_ORIGIN`, `COTACAO_PUBLICA_POR_EMPRESA`,
 `DATABASE_CONNECTION_TIMEOUT_MS`, `DATABASE_IDLE_TIMEOUT_MS`, `DATABASE_POOL_MAX`, `DATABASE_SSL`, `DATABASE_SSL_REJECT_UNAUTHORIZED`,
-`DATABASE_URL`, `EMAIL_ARQUIVO_DIR`, `EMAIL_PROVIDER`, `EMAIL_REMETENTE`, `FESTA_ENABLED`, `IDENTIDADE_OTP_PEPPER`,
+`DATABASE_URL`, `EMAIL_ARQUIVO_DIR`, `EMAIL_PROVIDER`, `EMAIL_REMETENTE`, `IDENTIDADE_OTP_PEPPER`,
 `IDENTIDADE_OTP_PROVIDER`, `INTELIGENCIA_ENABLED`, `KIDMAIS_DEPLOY_ENV`, `NEXT_TELEMETRY_DISABLED`, `NODE_ENV`,
 `RECUPERACAO_SENHA_ATIVA`, `SITE_URL`.
 
@@ -82,7 +82,7 @@ Valores não secretos relevantes: `NODE_ENV=development`, `KIDMAIS_DEPLOY_ENV=lo
 `ASAAS_API_KEY=local-desligado-sem-prefixo-sandbox` (Asaas **desligado**, mas ofertas visíveis — `novosPlanosLigados` exige
 `ASSINATURA_PLANOS_ATIVOS=true` e `ASAAS_AMBIENTE=sandbox`), `EMAIL_PROVIDER=arquivo` em `.local-navegador/emails`,
 `IDENTIDADE_OTP_PROVIDER=console`, `COTACAO_PUBLICA_POR_EMPRESA=true`, IA/convites de festa/importação/aceite dev em `false`,
-`FESTA_ENABLED=true` (como staging), `NEXT_TELEMETRY_DISABLED=1`.
+`NEXT_TELEMETRY_DISABLED=1` (a flag do módulo Festa foi removida em 10/12/2026).
 
 Herdadas do sistema (lista fechada, sem caixa): `PATH`, `PATHEXT`, `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`, `COMSPEC`, `TEMP`, `TMP`,
 `TMPDIR`, `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`,

@@ -175,7 +175,6 @@ function criarAmbienteFilho(databaseUrl, ambientePai = process.env) {
     DATABASE_URL: databaseUrl,
     KIDMAIS_REGRESSAO_HOMOLOGACAO: "SIM",
     IDENTIDADE_OTP_PEPPER: OTP_PEPPER_HOMOLOGACAO,
-    FESTA_ENABLED: "true",
   };
 }
 

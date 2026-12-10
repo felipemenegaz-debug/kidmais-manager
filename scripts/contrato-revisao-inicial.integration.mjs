@@ -21,7 +21,7 @@ try {
     const target=(await pool.query('SELECT current_database() db,current_user usuario,host(inet_server_addr()) host,inet_server_port() porta')).rows[0]; assert.deepEqual(target,{db:database,usuario:'smoke_patch_test',host:'127.0.0.1',porta:55439}); console.log(JSON.stringify(target));
 
     Object.assign(process.env, { NODE_ENV: 'test', RENDER: 'false', KIDMAIS_DEPLOY_ENV: 'test', DATABASE_URL: url.toString(),
-        DATABASE_SSL: 'false', FESTA_ENABLED: 'true', CONTRATO_ACEITE_DEV_ENABLED: 'true', IDENTIDADE_OTP_PEPPER: randomBytes(32).toString('hex') });
+        DATABASE_SSL: 'false', CONTRATO_ACEITE_DEV_ENABLED: 'true', IDENTIDADE_OTP_PEPPER: randomBytes(32).toString('hex') });
     globalThis.__kidmaisPgPool = pool;
     // Existing offline TypeScript loader; no connection or fixture is created on import.
     await import('./pagamentos-test-support.cjs');

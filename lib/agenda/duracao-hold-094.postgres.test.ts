@@ -90,8 +90,7 @@ const instalada = async () => (await a.query<{ ok: boolean }>(
   `SELECT to_regprocedure('public.kidmais094_conflito_ocupacao(uuid,date,time without time zone,time without time zone,uuid,uuid,uuid,uuid)') IS NOT NULL AS ok`)).rows[0].ok;
 
 test.before(async () => {
-  // Como a suíte 062: módulo Festa e integração de importados ligados só neste processo de teste.
-  process.env.FESTA_ENABLED = "true";
+  // Como a suíte 062: integração de importados ligada só neste processo de teste.
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
   tx = executor(a);

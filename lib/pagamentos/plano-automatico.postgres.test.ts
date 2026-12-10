@@ -88,7 +88,6 @@ const auditorias = async (acao: string, entidadeId: string) => (await a.query(
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });

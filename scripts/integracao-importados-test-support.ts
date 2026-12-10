@@ -260,9 +260,8 @@ export function poolNaTransacao(db: Client) {
 
 /** Ambiente dos fluxos nativos de assinatura (o mesmo dos scripts de integração). Devolve a restauração. */
 export function ambienteAssinatura() {
-  const nomes = ["FESTA_ENABLED", "CONTRATO_ACEITE_DEV_ENABLED", "IDENTIDADE_OTP_PEPPER", "IDENTIDADE_OTP_PROVIDER"] as const;
+  const nomes = ["CONTRATO_ACEITE_DEV_ENABLED", "IDENTIDADE_OTP_PEPPER", "IDENTIDADE_OTP_PROVIDER"] as const;
   const antes = Object.fromEntries(nomes.map((n) => [n, process.env[n]]));
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRATO_ACEITE_DEV_ENABLED = "true";
   process.env.IDENTIDADE_OTP_PEPPER = randomBytes(32).toString("hex");
   delete process.env.IDENTIDADE_OTP_PROVIDER;

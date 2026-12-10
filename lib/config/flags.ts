@@ -143,7 +143,6 @@ export const FLAGS: readonly Flag[] = [
 
   // ---- Desenvolvimento e a remover ----
   { nome: "KIDMAIS_DIAGNOSTICO_PG", tipo: "desenvolvimento", dono: "comercial", convencao: '"1" liga o diagnóstico do 57014 nos testes; ausente desliga', revisarEm: LONGA },
-  { nome: "FESTA_ENABLED", tipo: "a-remover", dono: "festas", convencao: '"true" liga o módulo Festa; ausente desliga', revisarEm: GRADUAL, nota: 'render.yaml declara "true"; conferir valor no Render antes de remover' },
   { nome: "KIDMAIS_PREVIEW_UX", tipo: "desenvolvimento", dono: "site", convencao: '"1" mostra as vitrines /preview-ux; ausente = 404', revisarEm: LONGA, nota: "lida só em app/preview-ux; ligada por scripts locais de navegador (scripts/*.navegador.cjs, ux-contratos-perfil.test.cjs); dono provisório" },
   { nome: "KIDMAIS_FESTA_ISOLADO", tipo: "desenvolvimento", dono: "festas", convencao: '"true" troca o distDir do Next para .next-festa*; ausente = padrão', revisarEm: LONGA, nota: "lida só em next.config.ts; ligada pelos scripts locais festa-016-*, festa-navegacao-ui e assinatura-*; dono provisório" },
   { nome: "KIDMAIS_FESTA_AMBIENTE", tipo: "desenvolvimento", dono: "festas", convencao: 'modo: "manual" ou "automated" escolhe o distDir junto com KIDMAIS_FESTA_ISOLADO; ausente = .next-festa', revisarEm: LONGA, nota: "acompanha KIDMAIS_FESTA_ISOLADO; lida só em next.config.ts" },

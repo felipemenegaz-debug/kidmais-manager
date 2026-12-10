@@ -104,7 +104,6 @@ const ultimaAprovacao = async (fechamento: string, forma = "PIX_AVISTA") =>
   (await a.query<{ c: Condicao }>(`SELECT condicao_pagamento c FROM aprovacoes_negociacao WHERE fechamento_id = $1::uuid AND condicao_pagamento->>'forma' = $2`, [fechamento, forma])).rows[0].c;
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });
