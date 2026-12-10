@@ -408,7 +408,9 @@ test("as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED
   const leitores = [...arquivos(join(raiz, "lib")), ...arquivos(join(raiz, "app")), ...arquivos(join(raiz, "components"))]
     .filter((arquivo) => !arquivo.endsWith(".test.ts") && /INTELIGENCIA_ENABLED|AI_(READ|ADMIN_ACTIONS|CONTRACT_IMPORT|JEV)_ENABLED|AI_TENANT_ALLOWLIST/.test(readFileSync(arquivo, "utf8")))
     .map((arquivo) => relative(raiz, arquivo).replaceAll("\\", "/"));
-  assert.deepEqual(leitores, ["lib/inteligencia/flags.ts"]);
+  // lib/config/flags.ts é o registro das flags (só dados: nome, tipo, dono); cita os nomes, mas não lê o ambiente.
+  assert.deepEqual(leitores, ["lib/config/flags.ts", "lib/inteligencia/flags.ts"]);
+  assert.doesNotMatch(readFileSync(join(raiz, "lib", "config", "flags.ts"), "utf8"), /process\s*\.\s*env|^\s*import\s|\brequire\s*\(/m);
 });
 
 /**
