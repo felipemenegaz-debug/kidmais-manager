@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
 import * as assinaturaPapel from '../../lib/contratos/assinatura-papel.ts';
+import * as originalEliminado from '../../lib/contratos/original-eliminado.ts';
 
 /**
  * Página pública do contrato HISTÓRICO (assinado em papel), renderizada de verdade com as APIs simuladas: CPF → código →
@@ -72,7 +73,7 @@ test('página pública histórica: "assinado em papel", sem aceite eletrônico, 
 });
 
 test('acesso ao original pelo caminho apropriado: só no Admin, rota protegida, para papel autorizado', () => {
-  const card = carregarComponente('components/admin/OrigemHistoricaContrato.tsx', { './contratos-ux.module.css': cssFalso });
+  const card = carregarComponente('components/admin/OrigemHistoricaContrato.tsx', { './contratos-ux.module.css': cssFalso, '@/lib/contratos/original-eliminado': originalEliminado });
   const origem = (podeVerOriginal: boolean) => ({ importacaoId: 'imp1', conferidoEm: '2026-10-02T12:00:00Z', conferidoPor: 'Ana', conferidoPapel: 'ADMINISTRATIVO', declaracao: 'x', unidade: null,
     documento: { id: 'd', nome: 'contrato.pdf', contentType: 'application/pdf', tamanhoBytes: 10 }, podeVerOriginal, financeiroPendente: false, caminhoFinanceiro: 'CONCLUIDO', financeiro: null, campos: [], contratoHistorico: null });
   const links = (arvore: unknown) => elementos(arvore).filter((e) => e.type === 'a').map((e) => String(e.props.href));
@@ -83,4 +84,8 @@ test('acesso ao original pelo caminho apropriado: só no Admin, rota protegida, 
   const restrito = card.render('default', { origem: origem(false) });
   assert.deepEqual(links(restrito), []);
   assert.match(texto(restrito), /restrita aos papéis Administrativo e Representante autorizado/);
+  // Original eliminado (157): sem links nem nome; a data no lugar, e os dados do contrato continuam.
+  const eliminado = card.render('default', { origem: { ...origem(true), documento: { id: 'd', nome: 'documento', contentType: 'application/pdf', tamanhoBytes: 0, eliminadoEm: '2026-12-10T15:00:00Z' } } });
+  assert.deepEqual(links(eliminado), []);
+  assert.match(texto(eliminado), /Original eliminado em 10\/12\/2026\./);
 });

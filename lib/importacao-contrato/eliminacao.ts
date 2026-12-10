@@ -1,0 +1,155 @@
+import type { DbExecutor } from "../db/contracts.ts";
+
+/**
+ * Eliminação controlada da importação por IA (A2 do plano A; banco da migration 157).
+ * A única escrita é `kidmais_157_eliminar_documento`: os gatilhos da 157 recusam qualquer outra mudança nas tabelas
+ * da importação. Sem a 157, nada aqui escreve: `eliminacaoDisponivel` é falso e a rotina não roda.
+ *
+ * Regra (D-IMP-1 = 30 dias; D-IMP-2 pela recomendação: o PDF da importação concluída fica com o contrato):
+ * - importação não concluída, parada há mais de 30 dias: elimina tudo (PDF, leitura, trechos, dados revisados);
+ * - importação concluída, parada há mais de 30 dias: elimina só a leitura e os trechos; o PDF fica com o contrato;
+ * - a pedido (script de suporte): motivo PEDIDO, com protocolo.
+ */
+
+export const DIAS_RETENCAO = 30;
+export const LIMITE_POR_CICLO = 200;
+
+export type Motivo = "RETENCAO_NAO_CONCLUIDA" | "RETENCAO_LEITURA_CONCLUIDA" | "PEDIDO";
+export type Escopo = "TUDO" | "LEITURA";
+export type AlvoEliminacao = { empresaId: string; documentoId: string; motivo: Motivo; escopo: Escopo };
+
+export type Transacao = <T>(trabalho: (tx: DbExecutor) => Promise<T>) => Promise<T>;
+
+export const ASSINATURA_157 = "public.kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)";
+
+export async function eliminacaoDisponivel(tx: DbExecutor) {
+  const r = await tx.query<{ ok: boolean }>(
+    `SELECT to_regprocedure('${ASSINATURA_157}') IS NOT NULL AND to_regclass('public.ia_eliminacoes') IS NOT NULL AS ok`,
+  );
+  return r.rows[0]?.ok === true;
+}
+
+/**
+ * Última atividade do documento: envio, leituras, revisões e o vínculo do contrato (061). A conclusão conta como
+ * atividade, e uma releitura depois dela também, para a retenção nunca esvaziar uma leitura recém-feita.
+ */
+const ATIVIDADE = `greatest(
+    d.enviado_em,
+    (SELECT max(x.concluido_em) FROM public.ia_extracoes x WHERE x.documento_id = d.id AND x.empresa_id = d.empresa_id),
+    (SELECT max(i.atualizado_em) FROM public.ia_importacoes i WHERE i.documento_id = d.id AND i.empresa_id = d.empresa_id),
+    (SELECT max(ci.conferido_em) FROM public.contrato_importacoes ci JOIN public.ia_importacoes i ON i.id = ci.importacao_id
+      WHERE i.documento_id = d.id AND i.empresa_id = d.empresa_id))`;
+
+/**
+ * Documentos parados há mais de `dias` com algo a eliminar, do mais antigo para o mais novo. Só leitura.
+ * Não concluída: o documento ainda não foi eliminado. Concluída: resta leitura viva ou revisão aberta sem contrato.
+ */
+export async function candidatosRetencao(tx: DbExecutor, opcoes: { dias?: number; limite?: number } = {}): Promise<AlvoEliminacao[]> {
+  const dias = opcoes.dias ?? DIAS_RETENCAO;
+  const limite = opcoes.limite ?? LIMITE_POR_CICLO;
+  const r = await tx.query<{ empresa_id: string; documento_id: string; concluida: boolean }>(
+    `SELECT c.empresa_id::text, c.documento_id::text, c.concluida
+       FROM (SELECT d.empresa_id, d.id AS documento_id, d.eliminado_em,
+                    public.kidmais_157_concluida(d.empresa_id, d.id) AS concluida, ${ATIVIDADE} AS atividade
+               FROM public.ia_documentos d) c
+      WHERE c.atividade < clock_timestamp() - make_interval(days => $1::int)
+        AND CASE WHEN c.concluida THEN
+              EXISTS (SELECT 1 FROM public.ia_extracoes x WHERE x.documento_id = c.documento_id AND x.empresa_id = c.empresa_id AND x.eliminado_em IS NULL)
+              OR EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = c.documento_id AND i.empresa_id = c.empresa_id
+                           AND i.eliminado_em IS NULL AND i.status <> 'IMPORTADA'
+                           AND NOT EXISTS (SELECT 1 FROM public.contrato_importacoes ci WHERE ci.importacao_id = i.id))
+            ELSE c.eliminado_em IS NULL END
+      ORDER BY c.atividade, c.documento_id
+      LIMIT $2::int`,
+    [dias, limite],
+  );
+  return r.rows.map((l) => l.concluida
+    ? { empresaId: l.empresa_id, documentoId: l.documento_id, motivo: "RETENCAO_LEITURA_CONCLUIDA", escopo: "LEITURA" }
+    : { empresaId: l.empresa_id, documentoId: l.documento_id, motivo: "RETENCAO_NAO_CONCLUIDA", escopo: "TUDO" });
+}
+
+export type ResultadoEliminacao =
+  | { tipo: "ELIMINADO"; eliminacaoId: string }
+  | { tipo: "SEM_MUDANCA" }
+  | { tipo: "PULADO"; razao: RazaoPulo };
+
+export type RazaoPulo = "CORRIDA" | "LEITURA_EM_ANDAMENTO" | "REVISAO_EM_USO" | "CONCLUIDA_NO_MEIO" | "NAO_ENCONTRADO";
+
+/** Mensagens da 157 que mudam com o estado do documento: o ciclo pula e tenta de novo no dia seguinte. */
+const RAZOES: Array<[RegExp, RazaoPulo]> = [
+  [/^Eliminação divergente/, "CORRIDA"],
+  [/ é somente inserção/, "CORRIDA"],
+  [/^Leitura em andamento/, "LEITURA_EM_ANDAMENTO"],
+  [/^Importação em revisão/, "REVISAO_EM_USO"],
+  [/^Importação concluída: o original fica com o contrato/, "CONCLUIDA_NO_MEIO"],
+  [/^Retenção da leitura vale só para importação concluída/, "CONCLUIDA_NO_MEIO"],
+  [/^Documento não encontrado nesta empresa/, "NAO_ENCONTRADO"],
+];
+
+export function razaoDoPulo(erro: unknown): RazaoPulo | null {
+  const e = erro as { code?: unknown; message?: unknown } | null;
+  if (!e || (e.code !== "P0001" && e.code !== "P0002") || typeof e.message !== "string") return null;
+  const msg = e.message;
+  for (const [padrao, razao] of RAZOES) if (padrao.test(msg)) return razao;
+  return null;
+}
+
+type Pedido = { pedidoRef?: string | null; solicitadoPor?: string | null };
+
+async function chamar(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido): Promise<ResultadoEliminacao> {
+  return transacao(async (tx) => {
+    const r = await tx.query<{ id: string | null }>(
+      `SELECT public.kidmais_157_eliminar_documento($1::uuid, $2::uuid, $3, $4, $5, $6::uuid)::text AS id`,
+      [alvo.empresaId, alvo.documentoId, alvo.motivo, alvo.escopo, pedido.pedidoRef ?? null, pedido.solicitadoPor ?? null],
+    );
+    const id = r.rows[0]?.id ?? null;
+    return id ? { tipo: "ELIMINADO", eliminacaoId: id } : { tipo: "SEM_MUDANCA" };
+  });
+}
+
+/**
+ * Uma eliminação, numa transação própria. A corrida com a confirmação da importação (P3-C da A1) aborta a transação com
+ * "Eliminação divergente" ou "<tabela> é somente inserção": repete uma vez, com o estado novo; na segunda, pula.
+ * Recusas de estado (leitura em andamento, revisão em uso, concluída no meio) pulam sem erro. O resto sobe.
+ */
+export async function eliminarDocumento(transacao: Transacao, alvo: AlvoEliminacao, pedido: Pedido = {}): Promise<ResultadoEliminacao> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await chamar(transacao, alvo, pedido);
+    } catch (erro) {
+      const razao = razaoDoPulo(erro);
+      if (!razao) throw erro;
+      if (razao === "CORRIDA" && tentativa === 1) continue;
+      return { tipo: "PULADO", razao };
+    }
+  }
+}
+
+export type ResumoRetencao = { candidatos: number; eliminados: number; semMudanca: number; pulados: number; falhas: number; codigosFalha: string[] };
+
+/** Só o SQLSTATE (5 caracteres), nunca a mensagem: a mensagem pode carregar dados do banco. */
+function sqlstate(erro: unknown) {
+  const c = (erro as { code?: unknown } | null)?.code;
+  return typeof c === "string" && /^[0-9A-Z]{5}$/.test(c) ? c : "SEM_CODIGO";
+}
+
+/** Um ciclo da retenção: escolhe os candidatos numa leitura e elimina um por vez, cada um na sua transação. */
+export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number }): Promise<ResumoRetencao | null> {
+  const lidos = await deps.transacao(async (tx) => (await eliminacaoDisponivel(tx)) ? candidatosRetencao(tx, deps) : null);
+  if (!lidos) return null;
+  const resumo: ResumoRetencao = { candidatos: lidos.length, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
+  for (const alvo of lidos) {
+    try {
+      const r = await eliminarDocumento(deps.transacao, alvo);
+      if (r.tipo === "ELIMINADO") resumo.eliminados++;
+      else if (r.tipo === "SEM_MUDANCA") resumo.semMudanca++;
+      else resumo.pulados++;
+    } catch (erro) {
+      // Só o SQLSTATE (ex.: 42501 sem privilégio na função): o texto pode carregar dados do banco. Volta no ciclo seguinte.
+      resumo.falhas++;
+      const c = sqlstate(erro);
+      if (!resumo.codigosFalha.includes(c) && resumo.codigosFalha.length < 5) resumo.codigosFalha.push(c);
+    }
+  }
+  return resumo;
+}
