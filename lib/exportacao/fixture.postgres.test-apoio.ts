@@ -47,6 +47,12 @@ export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151 e 152; reconhecido pela tabela das reservas SEM
 // propostas_fechamento. Retrato próprio: sem as tabelas da 147/151 e sem as colunas que elas põem em tabelas antigas.
 export const RETRATO_146_RECORTE = "lib/exportacao/colunas-esperadas-146-recorte.json";
+// Promoções de pagamento (153): em production a 153 vem depois da 146, então o modelo 153 = cadeia até a 146 + 153, reconhecido
+// pela tabela empresa_promocoes_pagamento; o retrato é o da 146 com a tabela nova (sem segredo: nome, período, percentuais e situação).
+export const RETRATO_153 = "lib/exportacao/colunas-esperadas-153.json";
+// Promoção no pacote (154): modelo 154 = modelo 153 + 154 (a cadeia inteira), reconhecido pela coluna empresa_promocoes_pagamento.pacote_percentual (a
+// 154 não cria tabela); o retrato é o da 153 com pacote_percentual, dias_semana e base no fim da tabela de promoções (sem segredo), e fechamento_revisoes.desconto_titulo.
+export const RETRATO_154 = "lib/exportacao/colunas-esperadas-154.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {

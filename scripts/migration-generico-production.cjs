@@ -391,6 +391,33 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais094_ocupacoes(date,date)', 'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
       referenciadas: ['configuracao_agenda', 'fechamentos', 'contratos', 'contrato_versoes', 'estabelecimentos', 'agenda_saloes', 'memberships'],
       bloqueadas: ['pre_reserva_recebimentos', 'fechamentos', 'configuracao_agenda']}}),
+  '153': congelar({escopo: 'promoções de pagamento por empresa: tabela nova com gatilho sem sobreposição; exige a 031 e, no registro, a 152 (em production vem depois da 146 só por ordem de chegada)',
+    arquivos: [['precheck', 'database/checks/20261207_153_precheck.sql', 'f1ef3d39e9aaab7dfb4be6801f85d45b7b4fa768835270bdfb5c9e601b37af21'],
+      ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', 'bba63eac11c05defd560cd50bda152acbf5524f53e0c54c7e9e2da63d6be152d'],
+      ['postcheck', 'database/checks/20261207_153_postcheck.sql', 'a6736731ed7732f4c2199dacf7e108770e4f186b984474e34bbf6562614db9e0']],
+    // Como os corpos substituídos na 139, a função do gatilho NÃO é sentinela: a 154 a remove (e o gatilho dela). Com ela como
+    // sentinela, a 153 ficaria parcial depois da 154 e a evidência vigente nunca seria lida. A função continua conferida pelo postcheck
+    // (o da 153 ou, com a 154 presente, o da 154, que exige a ausência dela); o precheck da 153 continua recusando-a já presente.
+    criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx')],
+    // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
+  '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154 e uma coluna nova nula em fechamento_revisoes (desconto_titulo); nenhuma linha muda de valor; exige, no registro, a 153',
+    arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', 'a6414789e82fd7a6609a7f38d3fafa1f784a8d00de4de0674dfe235159aa3822'],
+      ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'a9370055b0345596a3347fb565457c458634ef8e5990f53df3730b7fc9b75f97'],
+      ['postcheck', 'database/checks/20261208_154_postcheck.sql', 'e937f3529654b9853e3213dc7fd96e949c18b0b5b80f144fe49fafd2ec7a23e4']],
+    // Como a 150: criados = as três colunas, a função nova e os três CHECKs novos (pelo nome, na tabela); removidos = a função da 153 e
+    // o CHECK de percentuais dela (o gatilho da 153 cai junto com a função; o postcheck da 154 confere a ausência dos dois). Todos
+    // presentes e nenhum removido = presente; nenhum criado = ausente (o pré confere a 153 íntegra); mistura = parcial.
+    criados: [coluna('empresa_promocoes_pagamento', 'pacote_percentual'), coluna('empresa_promocoes_pagamento', 'dias_semana'),
+      coluna('empresa_promocoes_pagamento', 'base'), funcao('kidmais154_promocao_sem_sobreposicao()'),
+      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_percentuais'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_dias'),
+      restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais154_base'), coluna('fechamento_revisoes', 'desconto_titulo')],
+    removidos: [funcao('kidmais153_promocao_sem_sobreposicao()'), restricaoNaTabela('empresa_promocoes_pagamento', 'kidmais153_percentuais')],
+    // ALTER TABLE (colunas e CHECKs) e DROP/CREATE TRIGGER em empresa_promocoes_pagamento (posse da tabela), CREATE FUNCTION da nova
+    // (CREATE no schema). O DROP FUNCTION da 153 exige a posse dela (Astra r1 P2): declarada em `funcoes`, para a falta de posse
+    // recusar antes da reserva, não no meio da transação. ALTER TABLE ADD COLUMN em fechamento_revisoes (Astra r4 P2): posse dela.
+    // Sem chave nova, sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['empresa_promocoes_pagamento', 'fechamento_revisoes'], funcoes: ['kidmais153_promocao_sem_sobreposicao()'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -487,10 +514,24 @@ function derivarResto(sql, assinaturas) {
   return {resto: linhas.join('\n').replace(/\n+$/, '') + '\n', tirados};
 }
 /**
+ * Sucessora de POSTCHECK (154, fase 2 das promoções; antes era o '153' de SUCESSORA_DE_CORPO): a 154 remove a função, o gatilho e o
+ * CHECK de percentuais da 153 e cria os dela com OUTRO nome; não é troca de corpo da mesma assinatura, então não cabe na CADEIA_DE_CORPO.
+ * Com a 154 PRESENTE, o postcheck histórico da 153 falharia; a evidência vigente da 153 é o postcheck INTEIRO da 154 (via 154).
+ * 154 parcial = SUCESSORA_PARCIAL; ausente = o postcheck da própria 153. O estado da 153 não muda (a função dela não é sentinela).
+ */
+const SUCESSORA_DE_POSTCHECK = Object.freeze({'153': '154'});
+/**
  * Corpos vigentes do id: {corpos} (histórico) | {corpos, via} (resto + blocos das donas) | {falha}. `lerLinha(sql)` lê UMA linha de
  * sentinelas (só catálogo). O próprio id é PRESENTE (só se resolve com o id presente), sem leitura; cada outro membro é lido uma vez.
  */
 async function corposVigentes(lerLinha, raiz, id) {
+  const suc = SUCESSORA_DE_POSTCHECK[id];
+  if (suc) {
+    assert.ok(!EVIDENCIA_POR_OBJETO[id], 'SUCESSORA_E_OBJETO ' + id);
+    const e = lerEstado(suc, await lerLinha(sqlEstado(suc)));
+    if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${suc} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+    return e.situacao === 'presente' ? {corpos: carregar(raiz, suc), via: suc} : {corpos: carregar(raiz, id)};
+  }
   const ev = EVIDENCIA_POR_OBJETO[id];
   if (!ev) return {corpos: carregar(raiz, id)};
   const estados = {[id]: {situacao: 'presente'}};
@@ -540,7 +581,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152 e a 146 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153 e a 154 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -798,7 +839,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
@@ -900,6 +941,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, avaliarCheck147, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};
