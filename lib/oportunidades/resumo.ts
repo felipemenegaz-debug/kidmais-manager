@@ -16,11 +16,10 @@ export function mensagemResumo(para:string,empresaId:string,usuarioId:string,hoj
 export async function enviarResumosDiarios(deps:{transacao:Transacao;enviar:EnviarEmail;env:Record<string,string|undefined>;tenant?:typeof withTenantTransaction}) {
   if (deps.env.OPORTUNIDADES_RESUMO_EMAIL!=='true') return {desligado:true,enviados:0,falhas:0};
   const hoje=hojeSaoPaulo(),tenantTx=deps.tenant??withTenantTransaction;
-  const candidatos=await deps.transacao(async tx=>(await tx.query<{empresa_id:string;usuario_id:string}>(`SELECT DISTINCT a.empresa_id::text,(CASE WHEN a.fechamento_id IS NOT NULL THEN f.usuario_responsavel_id ELSE a.responsavel_id END)::text AS usuario_id
+  // Destinatário = responsável da AÇÃO aberta (decisão de Felipe para a lista e o MCP), o mesmo filtro de listarOportunidades.
+  const candidatos=await deps.transacao(async tx=>(await tx.query<{empresa_id:string;usuario_id:string}>(`SELECT DISTINCT a.empresa_id::text,a.responsavel_id::text AS usuario_id
     FROM oportunidades_acoes a JOIN empresas e ON e.id=a.empresa_id AND e.status='ATIVA'
-    LEFT JOIN fechamentos f ON f.empresa_id=a.empresa_id AND f.id=a.fechamento_id
-    WHERE a.encerrada_em IS NULL AND a.data<=$1::date
-    AND (CASE WHEN a.fechamento_id IS NOT NULL THEN f.usuario_responsavel_id ELSE a.responsavel_id END) IS NOT NULL ORDER BY 1,2`,[hoje])).rows);
+    WHERE a.encerrada_em IS NULL AND a.data<=$1::date ORDER BY 1,2`,[hoje])).rows);
   let enviados=0,falhas=0;
   for (const c of candidatos) {
     try {
