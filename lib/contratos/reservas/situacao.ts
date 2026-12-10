@@ -109,7 +109,7 @@ export const TEXTOS_HORARIO = {
     legadoComSinal: 'Sem reserva automática (liberado antes da reserva).',
     vencidaLivre: 'A reserva venceu, mas o horário ainda está livre. Renove para segurar de novo.',
     vencidaLivreSemChave: 'A reserva venceu, mas o horário ainda está livre.',
-    vencidaTomada: 'Edite a festa e libere nova versão.',
+    vencidaTomada: 'Edite a festa e libere uma nova versão.',
     soltar: 'O horário volta a ficar livre na agenda. O link da cliente continua valendo, mas a assinatura depende de o horário ainda estar livre.',
     soltarTomada: 'Encerra a reserva vencida. O horário continua ocupado na agenda.',
     trocaDeData: 'Horário não reservado: esta versão muda a data da festa. A nova data fica garantida quando a cliente assinar, se ainda estiver livre.',
