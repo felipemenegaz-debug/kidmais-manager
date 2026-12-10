@@ -9,4 +9,5 @@ test('Central de Festas: "Em contratação" usa a caixa de botão das abas', () 
   const css = readFileSync('components/festas/festa.module.css', 'utf8');
   assert.match(css, /\.page a\.button\{[^}]*text-decoration:none/);
   assert.match(css, /\.tabs a\b[^}]*flex:1 1 130px/);
+  assert.match(css, /\.tabs a\.button\{[^}]*border:2px solid #39657e/);
 });
