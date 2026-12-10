@@ -270,6 +270,10 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.match(recusa(['--ambiente', 'production', '--aplicar-154', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-154-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '154', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-154']), {ambiente: 'staging', modo: 'conferir-id', id: '154'});
+  // A 157 (eliminação controlada da importação por IA) segue a 155 só por ordem da promoção, sem portão, e é a última da ORDEM.
+  assert.equal(r.ANTECESSORA['157'], '155'); assert.equal(r.PORTOES['157'], undefined); assert.equal(r.ORDEM.at(-1), '157');
+  assert.match(recusa(['--ambiente', 'production', '--aplicar-157', ...B]), /BACKUP_OBRIGATORIO/);
+  assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-157-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '157', backup: B[1]});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {
     assert.equal(r.validarPortao(ruim), null, JSON.stringify(ruim));

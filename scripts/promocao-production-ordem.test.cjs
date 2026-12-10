@@ -31,12 +31,12 @@ test('a ordem bate com approvedFiles do inventário: mesma ordem relativa a part
   // Fora da cadeia: só a 098 (excluída) e a 099/105 (já aplicadas), marcadas explicitamente e sem aplicador.
   const fora = o.ORDEM.filter(p => p.situacao !== 'APLICAR');
   assert.deepEqual(fora.map(p => [p.id, p.situacao, p.aplicador]), [['098', 'EXCLUIDA', null], ['099', 'JA_APLICADA', null], ['105', 'JA_APLICADA', null],
-    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null], ['151', 'PELO_REGISTRO', null], ['152', 'PELO_REGISTRO', null], ['153', 'PELO_REGISTRO', null], ['146', 'PELO_REGISTRO', null], ['154', 'PELO_REGISTRO', null], ['155', 'PELO_REGISTRO', null]]);
+    ['129', 'PELO_REGISTRO', null], ['130', 'PELO_REGISTRO', null], ['131', 'PELO_REGISTRO', null], ['132', 'PELO_REGISTRO', null], ['133', 'PELO_REGISTRO', null], ['134', 'PELO_REGISTRO', null], ['135', 'PELO_REGISTRO', null], ['136', 'PELO_REGISTRO', null], ['138', 'PELO_REGISTRO', null], ['139', 'PELO_REGISTRO', null], ['140', 'PELO_REGISTRO', null], ['143', 'PELO_REGISTRO', null], ['144', 'PELO_REGISTRO', null], ['145', 'PELO_REGISTRO', null], ['147', 'PELO_REGISTRO', null], ['149', 'PELO_REGISTRO', null], ['150', 'PELO_REGISTRO', null], ['148', 'PELO_REGISTRO', null], ['151', 'PELO_REGISTRO', null], ['152', 'PELO_REGISTRO', null], ['153', 'PELO_REGISTRO', null], ['146', 'PELO_REGISTRO', null], ['154', 'PELO_REGISTRO', null], ['155', 'PELO_REGISTRO', null], ['157', 'PELO_REGISTRO', null]]);
   for (const p of fora.filter(x => x.situacao === 'PELO_REGISTRO')) { assert.equal(p.registro, o.REGISTRO); assert.ok(p.escopo.includes(o.REGISTRO + ' --ambiente production --aplicar-' + (p.id === '129' ? '129-bootstrap' : p.id) + '-autorizado'), p.id); }
   assert.match(fora[0].escopo, /nunca entra/); assert.match(fora[0].escopo, /a 102 e a 108 recusam/);
   // Os passos que rodam, achatados, são o inventário sem 098, 099 e 105, NA MESMA ORDEM.
   const executadas = o.PASSOS.flatMap(p => p.migrations);
-  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155'].includes(id)));
+  assert.deepEqual(executadas, daPromocao.filter(id => !['098', '099', '105', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '157'].includes(id)));
   assert.ok(!executadas.includes('098') && !o.PASSOS.some(p => /098/.test(p.id) || /098/.test(arquivoDe(p))));
   // A cadeia pedida, passo a passo.
   assert.deepEqual(o.PASSOS.map(p => p.id), ['089', '090', '091', '092-093', '094', '095', '096', '097', '100', '102-103', '104-106', '107-108', '109',
@@ -170,7 +170,7 @@ test('147 vai pelo registro e mantém o escopo, a antecessora e a autorização 
   assert.match(p147.escopo, /exige, no registro, a 145/);
   assert.ok(p147.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-147-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('147')));
-  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-10), ['147', '149', '150', '148', '151', '152', '153', '146', '154', '155']);
+  assert.deepEqual(o.IDS_PELO_REGISTRO.slice(-11), ['147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '157']);
   assert.ok(o.roteiro().includes('| 147 | PELO_REGISTRO | Conversions API da Meta'));
 });
 
@@ -178,7 +178,7 @@ test('148 vai pelo registro depois da 150, com os CHECKs NOT VALID e a validaç�
   const p148 = o.ORDEM.find(p => p.id === '148');
   assert.deepEqual([p148.situacao, p148.aplicador, p148.registro, p148.migrations], ['PELO_REGISTRO', null, o.REGISTRO, ['148']]);
   // Ordem de chegada do inventário: a 148 vem depois da 150, embora o nome a ponha entre a 147 e a 149; a 151, a 152, a 153, a 146, a 154 e a 155 vêm depois dela.
-  assert.equal(o.ORDEM.at(-7), p148);
+  assert.equal(o.ORDEM.at(-8), p148);
   assert.match(p148.escopo, /exige a 122 e a 126 e, no registro, a 150/);
   assert.match(p148.escopo, /NOT VALID/);
   assert.match(p148.escopo, /VALIDATE CONSTRAINT/); assert.match(p148.escopo, /decisão de Felipe/); assert.match(p148.escopo, /nenhum aplicador/);
@@ -190,7 +190,7 @@ test('148 vai pelo registro depois da 150, com os CHECKs NOT VALID e a validaç�
 test('151 vai pelo registro depois da 148, com as exigências e a trava de fechamentos no escopo', () => {
   const p151 = o.ORDEM.find(p => p.id === '151');
   assert.deepEqual([p151.situacao, p151.aplicador, p151.registro, p151.migrations], ['PELO_REGISTRO', null, o.REGISTRO, ['151']]);
-  assert.equal(o.ORDEM.at(-6), p151);
+  assert.equal(o.ORDEM.at(-7), p151);
   assert.match(p151.escopo, /exige a 043, a 053, a 061, a 078 e a 147 e, no registro, a 148/);
   assert.match(p151.escopo, /ACCESS EXCLUSIVE/); assert.match(p151.escopo, /padrão TABELA/);
   assert.ok(p151.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-151-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
@@ -199,14 +199,14 @@ test('151 vai pelo registro depois da 148, com as exigências e a trava de fecha
 });
 
 test('152 vai pelo registro depois da 151 e exige a fila da 147', () => {
-  const p152 = o.ORDEM.at(-5);
+  const p152 = o.ORDEM.at(-6);
   assert.deepEqual([p152.id, p152.situacao, p152.aplicador, p152.registro], ['152', 'PELO_REGISTRO', null, o.REGISTRO]);
   assert.match(p152.escopo, /exige a 147 e, no registro, a 151/);
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('152')));
 });
 
 test('153 vai pelo registro depois da 152, só cria a tabela de promoções', () => {
-  const p153 = o.ORDEM.at(-4);
+  const p153 = o.ORDEM.at(-5);
   assert.deepEqual([p153.id, p153.situacao, p153.aplicador, p153.registro, p153.migrations], ['153', 'PELO_REGISTRO', null, o.REGISTRO, ['153']]);
   assert.match(p153.escopo, /exige a 031 e, no registro, a 152/);
   assert.ok(p153.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-153-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
@@ -217,7 +217,7 @@ test('153 vai pelo registro depois da 152, só cria a tabela de promoções', ()
 test('146 vai pelo registro depois da 153 (ordem de chegada) e antes da 154, com a 150 como antecessora e as travas no escopo', () => {
   const p146 = o.ORDEM.find(p => p.id === '146');
   assert.deepEqual([p146.situacao, p146.aplicador, p146.registro, p146.migrations], ['PELO_REGISTRO', null, o.REGISTRO, ['146']]);
-  assert.equal(o.ORDEM.at(-3), p146);
+  assert.equal(o.ORDEM.at(-4), p146);
   assert.match(p146.escopo, /exige, no registro, a 150/); assert.match(p146.escopo, /SHARE UPDATE EXCLUSIVE/);
   assert.match(p146.escopo, /CONTRATO_RESERVA_AO_LIBERAR desligada/);
   assert.ok(p146.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-146-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
@@ -226,7 +226,7 @@ test('146 vai pelo registro depois da 153 (ordem de chegada) e antes da 154, com
 });
 
 test('154 vai pelo registro depois da 146 (e antes da 155), exige a 153 e é a sucessora de postcheck dela', () => {
-  const p154 = o.ORDEM.at(-2);
+  const p154 = o.ORDEM.at(-3);
   assert.deepEqual([p154.id, p154.situacao, p154.aplicador, p154.registro, p154.migrations], ['154', 'PELO_REGISTRO', null, o.REGISTRO, ['154']]);
   assert.match(p154.escopo, /exige, no registro, a 153/);
   assert.match(p154.escopo, /evidência vigente da 153 é o postcheck da 154/);
@@ -235,13 +235,23 @@ test('154 vai pelo registro depois da 146 (e antes da 155), exige a 153 e é a s
   assert.ok(o.roteiro().includes('| 154 | PELO_REGISTRO | promoção como desconto no pacote'));
 });
 
-test('155 vai pelo registro por último (depois da 146 e da 154), só cria a tabela dos sites da página embutida', () => {
-  const p155 = o.ORDEM.at(-1);
+test('155 vai pelo registro depois da 146 e da 154 (e antes da 157), só cria a tabela dos sites da página embutida', () => {
+  const p155 = o.ORDEM.at(-2);
   assert.deepEqual([p155.id, p155.situacao, p155.aplicador, p155.registro, p155.migrations], ['155', 'PELO_REGISTRO', null, o.REGISTRO, ['155']]);
   assert.match(p155.escopo, /exige a 031 e, no registro, a 146/);
   assert.ok(p155.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-155-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(p => p.migrations.includes('155')));
   assert.ok(o.roteiro().includes('| 155 | PELO_REGISTRO | sites onde o buffet embute a página pública'));
+});
+
+test('157 vai pelo registro por último (depois da 155), com as exigências da 055c/055d/061/064 e a trava no escopo', () => {
+  const p157 = o.ORDEM.at(-1);
+  assert.deepEqual([p157.id, p157.situacao, p157.aplicador, p157.registro, p157.migrations], ['157', 'PELO_REGISTRO', null, o.REGISTRO, ['157']]);
+  assert.match(p157.escopo, /exige a 055c, a 055d, a 061 e a 064 e, no registro, a 155/);
+  assert.match(p157.escopo, /ACCESS EXCLUSIVE/); assert.match(p157.escopo, /nenhuma linha muda/);
+  assert.ok(p157.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-157-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
+  assert.ok(!o.PASSOS.some(p => p.migrations.includes('157')));
+  assert.ok(o.roteiro().includes('| 157 | PELO_REGISTRO | eliminação controlada da importação por IA'));
 });
 
 test('SEM_APLICADOR sintética: bloqueio visível em cada EXECUTAR, no roteiro e ao fim da cadeia', () => {
