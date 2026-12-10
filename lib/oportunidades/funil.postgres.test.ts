@@ -138,6 +138,13 @@ test('funil real: ciclo, isolamento A/B, perdas, histórico, relatórios e assin
   assert.equal((await resumo.enviarResumosDiarios(deps)).enviados,1);assert.equal(enviados.length,1);
   assert(enviados[0].texto.includes('Contato B sintético'));assert(!enviados[0].texto.includes('Contato A sintético'));
   assert.equal((await resumo.enviarResumosDiarios(deps)).enviados,0,'resumo é diário e idempotente');
+  // P3 (10/12): responsável sem MARKETING_VISUALIZAR na empresa, pelo caminho real da prova de acesso, é ignorado, não falha.
+  await c.query('SAVEPOINT sem_marketing');
+  const cSem=await novo('Contato sem Marketing sintético');
+  await c.query("INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por) VALUES($1,$2,$3,'Ligar',$5::date,$4)",[a,cSem,semAcesso.usuario,pa.usuario,hoje]);
+  const r=await resumo.enviarResumosDiarios(deps) as {enviados:number;falhas:number;ignorados:number};
+  assert.deepEqual([r.enviados,r.falhas,r.ignorados],[0,0,1],'sem Marketing: ignorado');assert.equal(enviados.length,1);
+  await c.query('ROLLBACK TO SAVEPOINT sem_marketing');
   sessao=pb.sessao;const bDepois=await ok();assert.equal(bDepois.itens[0].proxima?.id,ab,'ação B preservada');assert.equal(bDepois.contadores.perdidas,0);
   assert.equal((await chamar({acao:'perder',alvo:{tipo:'CONTATO',id:ca},esperada:null,perda:{motivo:'Outro',observacao:'Motivo sintético do teste'}})).status,404);
   await c.query('SAVEPOINT fk');
@@ -192,7 +199,7 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   const p=await vincular(c,e,u,'REPRESENTANTE_AUTORIZADO');
   const cache=new Map(),carregar=<T,>(arq:string)=>carregarComBanco(arq,c,()=>p.sessao,{},cache) as T;
   const rota=carregar<Rota>('app/api/admin/oportunidades/route.ts');
-  const consultas=carregar<{relatorioFunil(tx:unknown,e:string,de:string,ate:string,u:string|null):Promise<RelatorioFunil>}>('lib/oportunidades/consultas.ts');
+  const consultas=carregar<{relatorioFunil(tx:unknown,e:string,de:string,ate:string,u:string|null,ambiente?:string|null):Promise<RelatorioFunil>}>('lib/oportunidades/consultas.ts');
   const contatos=carregar<{executarAcaoContato(tx:unknown,e:string,u:string,v:unknown):Promise<unknown>;listarContatos(tx:unknown,e:string,f:{unidadeId?:string|null}):Promise<Array<{id:string}>>}>('lib/marketing/contatos.ts');
   const ok=async(body?:unknown)=>{const r=await (body?rota.POST:rota.GET)(pedido('http://127.0.0.1:3000/api/admin/oportunidades',body)),j=await r.json();assert.equal(r.status,200,JSON.stringify(j));return j.data as {id:string;hoje:string;itens:Oportunidade[]};};
   const hoje=(await ok()).hoje,base=await comercial(c,e);
@@ -200,8 +207,8 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   const U1=await unidade('c1'),U2=await unidade('c2');
   let dia=0;
   // Contato registrado e negociação do mesmo cliente, vinculados pelo caminho real do Marketing.
-  const oportunidade=async(nome:string,telefone:string,unidadeContato:string|null,unidadeNegociacao:string|null,diasParada=0,antesDoVinculo?:(k:string)=>Promise<void>)=>{
-   const k=(await ok({acao:'registrar',nome,telefone,canal:'TELEFONE',chave:randomUUID()})).id;
+  const oportunidade=async(nome:string,telefone:string,unidadeContato:string|null,unidadeNegociacao:string|null,diasParada=0,antesDoVinculo?:(k:string)=>Promise<void>,canal='TELEFONE')=>{
+   const k=(await ok({acao:'registrar',nome,telefone,canal,chave:randomUUID()})).id;
    const cli=(await c.query<{cliente_id:string}>('SELECT cliente_id::text FROM marketing_contatos WHERE id=$1',[k])).rows[0].cliente_id;
    await c.query('UPDATE marketing_contatos SET estabelecimento_id=$2::uuid WHERE id=$1',[k,unidadeContato]);
    if(antesDoVinculo) await antesDoVinculo(k);
@@ -229,7 +236,8 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   assert.equal(itens.find(i=>i.id===ativa.f)?.proxima?.tipo,'WhatsApp','a ação aberta passou para a negociação');
 
   // (2) Unidade efetiva. A: negociação sem unidade, contato em U1 ⇒ U1. B: negociação em U2, contato em U1 ⇒ U2.
-  const A=await oportunidade('Contato A sintético','11988880203',U1,null),B=await oportunidade('Contato B sintético','11988880204',U1,U2);
+  // A nasce no WhatsApp para poder virar cartão do Wall-e no item (3) (a 132 exige o canal; a 085 o torna imutável).
+  const A=await oportunidade('Contato A sintético','11988880203',U1,null,0,undefined,'WHATSAPP'),B=await oportunidade('Contato B sintético','11988880204',U1,U2);
   await ok({acao:'perder',alvo:{tipo:'FECHAMENTO',id:A.f},esperada:null,perda:{motivo:'Preço'}});
   await ok({acao:'perder',alvo:{tipo:'FECHAMENTO',id:B.f},esperada:null,perda:{motivo:'Data ocupada'}});
   for(const [f,etapa] of [[A.f,'Proposta'],[A.f,'Contrato'],[B.f,'Proposta']] as const)
@@ -247,6 +255,27 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   assert.deepEqual(await ids(U1),[A.k],'lista de contatos em U1: pela unidade efetiva');
   assert.deepEqual(await ids(U2),[B.k],'lista de contatos em U2: o contato B pela negociação');
   assert.deepEqual(await ids(null),[parada.k,ativa.k,A.k,B.k].sort(),'"Todas" não muda');
+
+  // (3) Corte de ambiente do contato vinculado (P3 da revisão de 09/12): o contato A vira cartão do Wall-e de production.
+  // Neste deploy (staging) ele não fornece unidade: a perda e os marcos da negociação A (sem unidade própria) saem de U1.
+  // No modelo 122 (sem a 132) a suíte roda sem este item, para o ramo sem a tabela do Wall-e seguir coberto.
+  if((await c.query("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS tem")).rows[0].tem){
+  await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id) VALUES($1::uuid,'production',$2::uuid)",[e,A.k]);
+  const naStaging=await consultas.relatorioFunil(tx,e,hoje,hoje,U1,'staging'),naProduction=await consultas.relatorioFunil(tx,e,hoje,hoje,U1,'production');
+  assert.deepEqual(motivos(naStaging),{},'staging: o cartão de production não leva a perda da negociação A para U1');
+  assert.deepEqual([pc(naStaging).base,pc(naStaging).convertidas],[0,0],'staging: os marcos da negociação A saem de U1');
+  assert.equal(naStaging.conversoes[0].base,0,'staging: o próprio cartão de production não conta como contato');
+  assert.deepEqual(motivos(naProduction),{'Preço':1},'production: o mesmo contato segue levando a perda para U1');
+  assert.deepEqual([pc(naProduction).base,pc(naProduction).convertidas],[1,1],'production: marcos da negociação A em U1');
+  assert.equal(naProduction.conversoes[0].base,1,'production: o cartão conta como contato de U1');
+  assert.deepEqual(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,null,'staging')),{'Preço':1,'Data ocupada':1},'"Todas": a perda da negociação continua contada');
+  }
+
+  // (4) Perda do PRÓPRIO contato vinculado: contato em U1, negociação em U2 ⇒ a perda do contato conta em U2.
+  const C=await oportunidade('Contato C sintético','11988880205',U1,U2);
+  await c.query("UPDATE marketing_contatos SET status='DESCARTADO',perda_motivo='Parou de responder',perdida_em=clock_timestamp() WHERE id=$1",[C.k]);
+  assert.deepEqual(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U2,'staging')),{'Data ocupada':1,'Parou de responder':1},'U2: a perda do contato segue a unidade da negociação');
+  assert.equal(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U1,'staging'))['Parou de responder'],undefined,'U1: a unidade do contato não prevalece');
   await c.query('ROLLBACK');
  }finally{await encerrarDescartavel(c);}
 });

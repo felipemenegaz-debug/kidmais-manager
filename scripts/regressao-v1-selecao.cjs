@@ -58,7 +58,9 @@ const ESTADO_POSTGRES = {
   "lib/oportunidades/fila-comercial.postgres.test.ts": { descartavel: "148" },
   // Conversão por campanha (F1, 03/12/2026): lê 122 (ações/marcos/perdas), 130 (pré-reserva) e o WhatsApp — modelo 148.
   "lib/marketing/conversao-campanha.postgres.test.ts": { descartavel: "148" },
-  "lib/oportunidades/funil.postgres.test.ts": { descartavel: "122" },
+  // Funil (10/12/2026): o corte de ambiente do contato vinculado lê a tabela do Wall-e (132) — modelo 148; o 122 segue
+  // cobrindo o ramo sem a 132 de consultas.ts.
+  "lib/oportunidades/funil.postgres.test.ts": { descartavel: "148", tambem: ["122"] },
     "lib/oportunidades/atribuicao.postgres.test.ts": { descartavel: "122" },
   // Postcheck da 122 reprova os CHECKs de perda ausentes, NOT VALID ou trocados (Astra, 15/11/2026, P2).
   "lib/oportunidades/postcheck-122.postgres.test.ts": { descartavel: "122" },
