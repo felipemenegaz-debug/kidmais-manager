@@ -72,7 +72,7 @@ export async function planejarReservaDaLiberacao(tx: DbExecutor, v: VersaoDaRese
  * "Reservar horário". `esperado` (renovação): E precisa ser igual a R.
  */
 async function destinoConferido(tx: DbExecutor, ctx: Extract<ContextoReserva, { modo: 'HABILITADA' }>, v: VersaoDaReserva, d: Destino,
-    esperado?: Destino, seOcupado?: string) {
+    esperado?: Destino, orientacao?: { seOcupado: string; seInelegivel: string }) {
     await adquirirLockConfirmacaoAgenda(ctx.f.data, tx);
     const simulado = await simularDestino(tx, { contratoId: v.contratoId, versaoId: v.id, fechamentoId: v.fechamentoId, snapshot: v.snapshot, proposta: v.proposta });
     const e = simulado.destino;
@@ -81,7 +81,7 @@ async function destinoConferido(tx: DbExecutor, ctx: Extract<ContextoReserva, { 
     if (esperado && !mesmoDestino(esperado, e)) conflito(MENSAGENS_RESERVA.festaMudou);
     if (!destinoConfere(d, e, 'DOCUMENTO'))
         conflito(`O documento mostra ${rotuloDestino(d)}, mas a festa ficaria em ${rotuloDestino(e)}. Gere a versão de novo.`);
-    await conferirDestinoReservavel(tx, ctx.f, simulado, seOcupado);
+    await conferirDestinoReservavel(tx, ctx.f, simulado, orientacao);
     return e;
 }
 
@@ -159,7 +159,8 @@ export async function renovarReservaNoTx(tx: DbExecutor, v: VersaoDaReserva, ped
     if (!aberta || aberta.id !== pedido.reservaId || aberta.versaoId !== pedido.versaoId || v.id !== pedido.versaoId) reservaMudou();
     await exigirPreparacaoLiberada(tx, v);
     const { ctx, fontes } = await criacaoHabilitada(tx, v);
-    const e = await destinoConferido(tx, ctx, v, fontes.d, aberta.destino, MENSAGENS_RESERVA.ocupadoAoRenovar);
+    const e = await destinoConferido(tx, ctx, v, fontes.d, aberta.destino,
+        { seOcupado: MENSAGENS_RESERVA.ocupadoAoRenovar, seInelegivel: MENSAGENS_RESERVA.inelegivelAoRenovar });
     const t = await lerInstante(tx);
     const nova = await sucederReserva(tx, { anterior: aberta, motivo: 'RENOVADA', t, autorId, versaoId: v.id, destino: e, manterPrazo: false });
     await auditarReserva(tx, v, autorId, 'CONTRATO_RESERVA_RENOVADA', { reservaId: aberta.id, validaAte: aberta.validaAte },
@@ -193,7 +194,8 @@ export async function reservarHorarioNoTx(tx: DbExecutor, v: VersaoDaReserva, pe
     if ((ultima?.id ?? null) !== pedido.ultimaReservaId || (ultima && ultima.encerramento === null)) reservaMudou();
     await exigirPreparacaoLiberada(tx, v);
     const { ctx, fontes } = await criacaoHabilitada(tx, v);
-    const e = await destinoConferido(tx, ctx, v, fontes.d, undefined, MENSAGENS_RESERVA.ocupadoAoReservar);
+    const e = await destinoConferido(tx, ctx, v, fontes.d, undefined,
+        { seOcupado: MENSAGENS_RESERVA.ocupadoAoReservar, seInelegivel: MENSAGENS_RESERVA.inelegivelAoReservar });
     const t = await lerInstante(tx);
     const reservaId = await criarReserva(tx, { f: ctx.f, contratoId: v.contratoId, versaoId: v.id, destino: e, autorId, t, chave });
     await auditarReserva(tx, v, autorId, 'CONTRATO_RESERVA_CRIADA_MANUAL', null,

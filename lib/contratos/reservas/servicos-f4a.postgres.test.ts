@@ -487,6 +487,10 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
         const q = await emitido(a, c, data);
         await assinado(a, c, operar, q);
         assert.ok((await liberar(a, c, operar, q) as { reservaId?: string }).reservaId, "a outra contratação reserva o horário solto");
+        // P3 da Fable (#752): "Reservar horário" com o horário ocupado diz que a reserva não foi feita e como seguir; nada gravado.
+        await falha(noNucleo(a, c, p, (tx, v) => nucleo.reservarHorarioNoTx(tx, v, { ultimaReservaId: rp.reservaId, chave: "00000000-0000-4000-8000-00000000000a" }, c.usuario)),
+          409, /está ocupado\. A reserva não foi feita\. Para outro horário, edite a festa e libere uma nova versão\./);
+        assert.deepEqual((await linhas(a, p.contrato)).map((x) => x.encerramento), ["SOLTA_OPERADOR"], "Reservar recusado não grava");
         const hoje = (await a.query<{ d: string }>("SELECT (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
         // f4a-r2 nº 3: o código é o da recusa da agenda (FORMALIZACAO_AGENDA_RECUSADA), não DADOS_CONTRATUAIS_INCONSISTENTES.
         const recusaPapel = await falha(confirmado(a, () => papel.registrarAssinaturaPapelCliente(p.v1, { chaveIdempotencia: randomUUID(), dataDeclarada: hoje }, null, c.nativo.tokenRepresentante, ctx(), c.empresa)),
@@ -516,6 +520,10 @@ test("F4a f4a-r2 P2-1/P2-2/P2-3/P2-5/P2-6: papel com o horário tomado para ante
         assert.equal(recusaVencida.code, "FORMALIZACAO_AGENDA_RECUSADA");
         assert.equal((await a.query<{ n: number }>("SELECT count(*)::int n FROM contrato_assinaturas_papel WHERE contrato_versao_id = $1::uuid", [pv.v1])).rows[0].n, 0, "nenhuma prova de papel gravada (vencida)");
         assert.deepEqual((await linhas(a, pv.contrato)).map((x) => [x.id, x.encerramento]), [[rv.reservaId, null]], "reserva vencida intacta");
+        // P3 da Fable (#752): "Renovar" da vencida com o horário tomado: o texto do Renovar, e a reserva fica como estava.
+        await falha(noNucleo(a, c, pv, (tx, v) => nucleo.renovarReservaNoTx(tx, v, { reservaId: rv.reservaId, versaoId: pv.v1 }, c.usuario)),
+          409, /está ocupado\. A reserva não foi renovada\. Para outro horário, edite a festa e libere uma nova versão\./);
+        assert.deepEqual((await linhas(a, pv.contrato)).map((x) => [x.id, x.encerramento]), [[rv.reservaId, null]], "Renovar recusado não grava");
 
         // P2-5: contratação cancelada recusa "Reservar horário" e "renovar" mesmo com a tela atual.
         await a.query("INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, 'FESTA_CORRIGIR', $3::uuid, 'Gestão F4a')",
