@@ -13,16 +13,19 @@ function recusar(message: string): never {
  * Conflito, elegibilidade e bloqueio pela E (21.8.2, 12.3), com o destino por parâmetro; exclui o próprio fechamento.
  * Depois, passo 7 do salão concreto da E (21.16.1, 21.18.1): no regime por salão, o salão serve à festa simulada
  * (pacote e convidados capturados no SAVEPOINT). Mensagens de ocupado sem titular (F4b detalha o texto, 21.2).
- * `seOcupado`: a orientação depois de "está ocupado"; "Reservar horário" e "Renovar" não pedem nova versão.
+ * `orientacao`: o que dizer depois do motivo. Na liberação e no aceite, "gere a versão de novo"; no "Reservar horário"
+ * e no "Renovar" (`seOcupado` e `seInelegivel`), que a reserva não foi feita/renovada e como seguir.
  */
 export async function conferirDestinoReservavel(tx: DbExecutor, f: FechamentoDaReserva, simulado: DestinoSimulado,
-    seOcupado = 'Ajuste a festa e gere a versão de novo.') {
+    orientacao: { seOcupado?: string; seInelegivel?: string } = {}) {
+    const seOcupado = orientacao.seOcupado ?? 'Ajuste a festa e gere a versão de novo.';
+    const seInelegivel = orientacao.seInelegivel ?? 'Ajuste a festa e gere a versão de novo.';
     const e = simulado.destino;
     const motivo = (await tx.query<{ motivo: string | null }>(
         `SELECT public.kidmais146_destino_reservavel($1::uuid, $2::date, $3::time, $4::time, $5::uuid, $6::uuid, $7::uuid, $8::uuid) AS motivo`,
         [f.id, e.data, e.inicio, e.fim, f.empresaId, e.unidadeId, e.configuracaoId, e.salaoId])).rows[0]?.motivo ?? null;
-    if (motivo === 'UNIDADE_SEM_HABILITACAO') recusar('A unidade desta festa não está habilitada para a agenda. Ajuste a festa e gere a versão de novo.');
-    if (motivo === 'SALAO_INELEGIVEL') recusar('O salão desta festa não está disponível para reserva. Ajuste a festa e gere a versão de novo.');
+    if (motivo === 'UNIDADE_SEM_HABILITACAO') recusar('A unidade desta festa não está habilitada para a agenda. ' + seInelegivel);
+    if (motivo === 'SALAO_INELEGIVEL') recusar('O salão desta festa não está disponível para reserva. ' + seInelegivel);
     if (motivo === 'CONFLITO' || motivo === 'BLOQUEIO') recusar(`O horário de ${rotuloDestino(e)} está ocupado. ${seOcupado}`);
     if (motivo !== null) throw new Error(`F4a: motivo desconhecido de kidmais146_destino_reservavel: ${motivo}`);
     if (e.salaoId && e.configuracaoId && await escopoPorSalao(tx, f.empresaId, e.unidadeId)) {
@@ -31,7 +34,7 @@ export async function conferirDestinoReservavel(tx: DbExecutor, f: FechamentoDaR
             convidados: simulado.convidados }, e.salaoId);
         if (!serve) {
             const nome = (await tx.query<{ nome: string }>('SELECT nome FROM agenda_saloes WHERE id = $1::uuid', [e.salaoId])).rows[0]?.nome ?? '';
-            recusar(`O ${rotuloSalao(nome)} não serve a esta festa (convidados, pacote ou horário). Ajuste a festa e gere a versão de novo.`);
+            recusar(`O ${rotuloSalao(nome)} não serve a esta festa (convidados, pacote ou horário). ` + seInelegivel);
         }
     }
 }

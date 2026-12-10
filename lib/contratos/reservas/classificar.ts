@@ -35,6 +35,9 @@ export const MENSAGENS_RESERVA = {
     // F4b ajustes (roteiro de 09/12): depois de 'O horário de ... está ocupado.' no Reservar horário e no Renovar.
     ocupadoAoReservar: 'A reserva não foi feita. Para outro horário, edite a festa e libere uma nova versão.',
     ocupadoAoRenovar: 'A reserva não foi renovada. Para outro horário, edite a festa e libere uma nova versão.',
+    // P3 da Fable (#752): unidade ou salão fora, no Reservar horário e no Renovar, com a mesma orientação.
+    inelegivelAoReservar: 'A reserva não foi feita. Edite a festa e libere uma nova versão.',
+    inelegivelAoRenovar: 'A reserva não foi renovada. Edite a festa e libere uma nova versão.',
 } as const;
 
 export type Classificacao =
