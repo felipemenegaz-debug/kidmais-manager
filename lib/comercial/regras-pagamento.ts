@@ -27,6 +27,12 @@ export const REGRAS_NEUTRAS: RegrasPagamento = Object.freeze({
   pixAvistaPercentual: 0, pixParceladoPercentual: 0, cartaoRotulo: "Cartão de crédito", descontoDiaUtil: false,
 });
 
+/**
+ * O que se mostra ao cliente antes da 077: o servidor aplica o legado (PIX 10%/3%) a toda condição, mas sem o selo de
+ * -15% de dia útil nem o rótulo “Cielo”, que são da Kidmais. Usado pela página pública e pelo Wall-e.
+ */
+export const REGRAS_PUBLICAS_ANTES_DA_077: RegrasPagamento = Object.freeze({ ...REGRAS_LEGADAS, cartaoRotulo: "Cartão de crédito", descontoDiaUtil: false });
+
 export function percentualDaForma(regras: RegrasPagamento, forma: FormaComercial): number {
   return forma === "PIX_AVISTA" ? regras.pixAvistaPercentual : forma === "PIX_PARCELADO" ? regras.pixParceladoPercentual : 0;
 }

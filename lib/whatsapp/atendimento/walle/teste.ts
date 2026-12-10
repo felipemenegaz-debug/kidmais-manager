@@ -40,6 +40,7 @@ export function rotuloFonte(f: Fonte, config: ConfiguracaoAtendimento, titulos: 
     case 'CATALOGO_BUFFET': return `Buffet do pacote ${pacote(f.pacote)}`;
     case 'CONFIGURACAO': { const p = config.perguntas.find((x) => x.id === f.perguntaId); return p ? `Resposta aprovada: “${p.pergunta}”` : 'Resposta aprovada'; }
     case 'PERIODOS_AGENDA': return 'Horários cadastrados na agenda';
+    case 'REGRAS_PAGAMENTO': return 'Descontos e formas de pagamento';
     case 'LINK_CONTRATO': return 'Link protegido do contrato';
     case 'LINK_DISPONIBILIDADE': return 'Link público de disponibilidade';
     case 'ADICIONAL': return `Adicional do pacote ${pacote(f.pacote)}`;

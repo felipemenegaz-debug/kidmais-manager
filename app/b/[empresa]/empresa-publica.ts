@@ -5,7 +5,7 @@ import { marcaDoBuffet } from "@/lib/convites/logo-buffet";
 import { db } from "@/lib/db/postgres";
 import { escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
 import { modoEmpresaPublicaLegada } from "@/lib/comercial/empresa-publica-legada";
-import { lerRegrasPagamento, REGRAS_LEGADAS, type RegrasPagamento } from "@/lib/comercial/regras-pagamento";
+import { lerRegrasPagamento, REGRAS_PUBLICAS_ANTES_DA_077, type RegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import { nomePublicoDaEmpresa } from "@/lib/perfil/nome-publico";
 import { contatoPublicoDaEmpresa } from "@/lib/perfil/contato-publico";
 
@@ -43,11 +43,8 @@ export async function redirecionarAtalhoDoPainel(searchParams: BuscaFechamento) 
   }
 }
 
-/**
- * Antes da 077 o servidor aplica o legado (PIX 10%/3%) a toda condição: a tela mostra o mesmo, mas sem o selo
- * de -15% de dia útil nem o rótulo “Cielo”, que são da Kidmais. Com a 077, as regras da própria empresa.
- */
-const ANTES_DA_077: RegrasPagamento = Object.freeze({ ...REGRAS_LEGADAS, cartaoRotulo: "Cartão de crédito", descontoDiaUtil: false });
+/** Antes da 077, o legado mostrado ao cliente (REGRAS_PUBLICAS_ANTES_DA_077); com a 077, as regras da própria empresa. */
+const ANTES_DA_077: RegrasPagamento = REGRAS_PUBLICAS_ANTES_DA_077;
 
 /**
  * A página do endereço da empresa só abre se o servidor atenderia a cotação dela (mesma regra das APIs).
