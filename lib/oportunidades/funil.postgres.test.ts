@@ -144,6 +144,12 @@ test('funil real: ciclo, isolamento A/B, perdas, histórico, relatórios e assin
   await c.query("INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por) VALUES($1,$2,$3,'Ligar',$5::date,$4)",[a,cSem,semAcesso.usuario,pa.usuario,hoje]);
   const r=await resumo.enviarResumosDiarios(deps) as {enviados:number;falhas:number;ignorados:number};
   assert.deepEqual([r.enviados,r.falhas,r.ignorados],[0,0,1],'sem Marketing: ignorado');assert.equal(enviados.length,1);
+  // Responsável que saiu da empresa (usuário desativado): a prova do tenant recusa (TENANT_NAO_COMPROVADO); também é ignorado.
+  const saiu=await pessoa(a),cSaiu=await novo('Contato de quem saiu sintético');
+  await c.query("INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por) VALUES($1,$2,$3,'Ligar',$5::date,$4)",[a,cSaiu,saiu.usuario,pa.usuario,hoje]);
+  await c.query('UPDATE usuarios_administrativos SET ativo=false WHERE id=$1',[saiu.usuario]);
+  const r2=await resumo.enviarResumosDiarios(deps) as {enviados:number;falhas:number;ignorados:number};
+  assert.deepEqual([r2.enviados,r2.falhas,r2.ignorados],[0,0,2],'quem saiu da empresa: ignorado');assert.equal(enviados.length,1);
   await c.query('ROLLBACK TO SAVEPOINT sem_marketing');
   sessao=pb.sessao;const bDepois=await ok();assert.equal(bDepois.itens[0].proxima?.id,ab,'ação B preservada');assert.equal(bDepois.contadores.perdidas,0);
   assert.equal((await chamar({acao:'perder',alvo:{tipo:'CONTATO',id:ca},esperada:null,perda:{motivo:'Outro',observacao:'Motivo sintético do teste'}})).status,404);
@@ -272,7 +278,13 @@ test('critérios antigos: sugerir perda pelo contato vinculado e unidade efetiva
   }
 
   // (4) Perda do PRÓPRIO contato vinculado: contato em U1, negociação em U2 ⇒ a perda do contato conta em U2.
+  // Hoje nenhum caminho do sistema chega a este estado: o vínculo converte o contato (CONVERTIDO), o Marketing e o Funil
+  // recusam perder contato convertido (é a recusa provada abaixo) e a 122 só aceita perda em contato DESCARTADO. O teste
+  // prova as duas recusas e só então monta a linha por UPDATE, para o ramo do relatório que a lê continuar coberto se ela existir.
   const C=await oportunidade('Contato C sintético','11988880205',U1,U2);
+  await assert.rejects(contatos.executarAcaoContato(tx,e,u,{acao:'status',id:C.k,status:'DESCARTADO',perda:{motivo:'Parou de responder'}}),{code:'MARKETING_CONTATO_CONVERTIDO'},'Marketing: contato convertido não é perdido');
+  const recusa=await rota.POST(pedido('http://127.0.0.1:3000/api/admin/oportunidades',{acao:'perder',alvo:{tipo:'CONTATO',id:C.k},esperada:null,perda:{motivo:'Parou de responder'}}));
+  assert.equal(recusa.status,409);assert.match(JSON.stringify(await recusa.json()),/já foi encerrada/,'Funil: contato convertido não é perdido');
   await c.query("UPDATE marketing_contatos SET status='DESCARTADO',perda_motivo='Parou de responder',perdida_em=clock_timestamp() WHERE id=$1",[C.k]);
   assert.deepEqual(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U2,'staging')),{'Data ocupada':1,'Parou de responder':1},'U2: a perda do contato segue a unidade da negociação');
   assert.equal(motivos(await consultas.relatorioFunil(tx,e,hoje,hoje,U1,'staging'))['Parou de responder'],undefined,'U1: a unidade do contato não prevalece');
