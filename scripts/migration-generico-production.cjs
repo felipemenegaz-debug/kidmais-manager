@@ -458,7 +458,7 @@ const MIGRATIONS = Object.freeze({
   '158': congelar({escopo: 'eliminação da leitura revisada da importação concluída: duas funções novas (kidmais_158_importacao_concluida e kidmais_158_dados_eliminados), troca dos corpos de kidmais_157_e_eliminacao e kidmais_157_eliminar_documento e do CHECK ia_importacoes_eliminacao_check (marca aceita IMPORTADA sem leitura); nenhuma linha muda; exige a 157 e, no registro, a 157',
     arquivos: [['precheck', 'database/checks/20261210_158_precheck.sql', 'c2b229373be7bcae9556f9b6d7eac4d36a5f3d879728b66c3739dbb8a18d9a6a'],
       ['migration', 'database/migrations/20261210_158_importacao_concluida_eliminacao.sql', '029a8cc0ab39bb7d56342b8c2971223e83fe7f7f611c1e870a9f60c96ad12d9f'],
-      ['postcheck', 'database/checks/20261210_158_postcheck.sql', '3d1e4ba92737cc105444113c9feb03f548922a80a720648095cd1f310a0e10d8']],
+      ['postcheck', 'database/checks/20261210_158_postcheck.sql', 'fdd361d27277e6f2b1ebfb711b761bbc8dd3d032a977bce27d83db14578cac56']],
     // criados = as duas funções novas. O CHECK volta com o MESMO nome e os corpos trocados ficam para o postcheck (o postcheck da 157
     // não fixa esses corpos nem a definição do CHECK, então não há cadeia de evidência). Ambas = presente; nenhuma = ausente.
     criados: [funcao('kidmais_158_importacao_concluida(text,uuid)'), funcao('kidmais_158_dados_eliminados(jsonb)')],

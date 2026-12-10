@@ -41,14 +41,16 @@ BEGIN
      OR public.kidmais_158_importacao_concluida('EM_REVISAO', '00000000-0000-4000-8000-0000000000ff') IS NOT FALSE THEN
     RAISE EXCEPTION '158: kidmais_158_importacao_concluida divergente';
   END IF;
-  -- Transição: concluída marcada que guarda a leitura (ou muda o status) é recusada antes de olhar o registro.
+  -- Transição: concluída marcada que guarda a leitura (ou muda o status) é recusada ANTES de olhar o registro. A marca
+  -- 'nao-e-uuid' prova isso: se o ramo da importação deixasse passar, a conversão para uuid na consulta do registro
+  -- falharia e o postcheck pararia com erro, em vez de aceitar a recusa pelo motivo errado (falta de registro).
   velho := jsonb_build_object('id', '00000000-0000-4000-8000-0000000000ff', 'empresa_id', '00000000-0000-4000-8000-0000000000fe',
              'documento_id', '00000000-0000-4000-8000-0000000000fd', 'status', 'IMPORTADA', 'versao', 3, 'dados', leitura,
              'eliminado_em', NULL, 'eliminacao_id', NULL);
   IF public.kidmais_157_e_eliminacao('ia_importacoes', velho, velho || jsonb_build_object('versao', 4, 'eliminado_em', now(),
-       'eliminacao_id', '00000000-0000-4000-8000-0000000000fc'))
+       'eliminacao_id', 'nao-e-uuid'))
      OR public.kidmais_157_e_eliminacao('ia_importacoes', velho, velho || jsonb_build_object('versao', 4, 'dados', '{}'::jsonb,
-       'status', 'DESCARTADA', 'eliminado_em', now(), 'eliminacao_id', '00000000-0000-4000-8000-0000000000fc')) THEN
+       'status', 'DESCARTADA', 'eliminado_em', now(), 'eliminacao_id', 'nao-e-uuid')) THEN
     RAISE EXCEPTION '158: transição aceita concluída sem esvaziar a leitura ou com status trocado';
   END IF;
 END $$;

@@ -195,6 +195,9 @@ export async function atenderImportacao(pedido: { lerCorpo(): Promise<unknown>; 
           && await p.substituirImportacaoCancelada(tx, tenant.empresaComprovada, aberta, sessao.usuario_id)) {
           aberta = await nova();
         }
+        // 158 (r5 P2): concluída (ou encerrada) cuja leitura revisada já foi eliminada e que a 064 não substituiu ⇒ volta
+        // como está pela resposta, que devolve 410 LEITURA_ELIMINADA; nunca chega a ler a revisão vazia como rascunho.
+        if (leituraEliminada(aberta)) return resposta(aberta);
         const anterior = dadosDaImportacao(aberta);
         // Recupera só revisão vazia e intocada. Edições, decisões e importações concluídas são preservadas.
         if (aberta.status === "EM_REVISAO" && aberta.extracaoId !== registro.extracaoId && anterior.revisados.length === 0 && anterior.decisaoCliente === null && !extracaoTemDados(anterior.extracao) && extracaoTemDados(extracao)) {

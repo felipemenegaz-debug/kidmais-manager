@@ -496,6 +496,38 @@ test("064: contrato integrado cancelado libera o documento; o mesmo arquivo abre
   assert.equal(a.importacao.clientesCriados.length, 1, "nenhum cliente novo até a nova confirmação");
 });
 
+test("158 (r5 P2): reenviar o PDF de concluída com a leitura eliminada responde 410 LEITURA_ELIMINADA; com o contrato cancelado, a 064 abre revisão nova", async () => {
+  const a = ambiente();
+  let importacao = await a.abrir();
+  for (const c of importacao.extracao.secoes.flatMap((s) => s.campos).filter((x) => x.estado === "PRECISA_REVISAO")) {
+    importacao = dados(await a.importar({ acao: "revisar", importacaoId: importacao.id, versao: importacao.versao, campoId: c.id, confirmarDivergencia: true })).importacao;
+  }
+  const preview = (dados(await a.importar({ acao: "preparar", importacaoId: importacao.id, versao: importacao.versao })).gate as { rascunho: RascunhoPublico }).rascunho;
+  assert.equal((await a.decidir(preview)).status, 200);
+  type Consulta = { situacao: string; importacao: ImportacaoPublica | null };
+  const consultar = async () => ((await a.importar({ acao: "consultar", documentoId: importacao.documentoId })).corpo as { data: Consulta }).data;
+  const antes = await consultar();
+  assert.equal(antes.situacao, "CONCLUIDA");
+  const linha = a.importacao.importacoes.get(importacao.id)!;
+  linha.dados = {}; // retenção da 158: a leitura revisada sai, o resultado fica
+  const versao = linha.versao;
+  for (const aberturaId of [undefined, "aaaaaaaa-0000-4000-8000-000000000900"]) {
+    const r = await a.importar({ acao: "abrir", documentoId: importacao.documentoId, ...(aberturaId ? { aberturaId } : {}) });
+    assert.equal(r.status, 410);
+    assert.equal((r.corpo as { codigo?: string }).codigo, "LEITURA_ELIMINADA");
+    assert.match((r.corpo as { erro: string }).erro, /contrato importado continua/);
+  }
+  assert.deepEqual(await consultar(), antes, "consulta segue CONCLUIDA com o resultado mínimo");
+  assert.equal(a.importacao.importacoes.size, 1, "nada novo é criado");
+  assert.deepEqual([a.importacao.importacoes.get(importacao.id)!.versao, a.importacao.importacoes.get(importacao.id)!.dados], [versao, {}]);
+  // Contrato cancelado: a 064 roda antes e o mesmo arquivo abre revisão nova; a antiga guarda só a substituição.
+  a.importacao.contratosCancelados.add(importacao.id);
+  const nova = await a.abrir();
+  assert.notEqual(nova.id, importacao.id);
+  assert.equal(nova.status, "EM_REVISAO");
+  assert.deepEqual(Object.keys(a.importacao.importacoes.get(importacao.id)!.dados), ["substituicao"]);
+});
+
 /* ---------------------------------------------------------------- Lote L1 (plano rev. 5.1) */
 const ab = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const aberturasNa = (a: ReturnType<typeof ambiente>, id: string) => ((a.importacao.importacoes.get(id)!.dados as { aberturas?: string[] }).aberturas ?? []);
