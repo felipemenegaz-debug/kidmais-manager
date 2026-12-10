@@ -430,8 +430,8 @@ const clausulasDeEscolha = (resto: string | null) => evidenciaDoResto(resto).esc
  * não recusa o Premium).
  */
 function recusaCitaEscolhido(recusas: readonly string[], escolhido: string, lista: ReadonlyArray<{ nome: string }>) {
-  const nome = normalizar(escolhido);
-  const maiores = lista.map((x) => normalizar(x.nome)).filter((x) => x !== nome && citaNome(x, nome));
+  const nome = nomeCitavel(escolhido);
+  const maiores = lista.map((x) => nomeCitavel(x.nome)).filter((x) => x !== nome && citaNome(x, nome));
   return recusas.some((r) => {
     let texto = ` ${r.replace(/[^\p{L}\p{N}]+/gu, " ")} `;
     for (const maior of maiores) texto = texto.split(` ${maior} `).join(" ");
@@ -439,8 +439,30 @@ function recusaCitaEscolhido(recusas: readonly string[], escolhido: string, list
   });
 }
 
-/** O nome (normalizado) aparece como palavras inteiras no texto (normalizado). */
-const citaNome = (texto: string, nome: string) => ` ${texto.replace(/[^\p{L}\p{N}]+/gu, " ")} `.includes(` ${nome} `);
+/**
+ * Nome do cadastro como ele é dito: normalizado, sem o complemento entre parênteses ("Top+ (fim de semana)" → "top") e com
+ * sinais virando espaço — mesma regra do `citado` do Wall-e (P3 da revisão Fable F3: nome com parêntese ou sinal).
+ */
+function nomeCitavel(nome: string) {
+  const limpar = (t: string) => normalizar(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return limpar(nome.replace(/\([^)]*\)/g, " ")) || limpar(nome);
+}
+/** O nome aparece como palavras inteiras no texto (normalizado). */
+const citaNome = (texto: string, nome: string) => {
+  const alvo = nomeCitavel(nome);
+  return !!alvo && ` ${normalizar(texto).replace(/[^\p{L}\p{N}]+/gu, " ")} `.includes(` ${alvo} `);
+};
+/**
+ * Pacote com nome (citável) de uma palavra só que a frase usa à toa ("Salão", "Festa (até 30)"): "Premium no salão de
+ * cima" não é segunda escolha. Esse pacote só conta como outra escolha dito como pacote ("pacote Salão", "pacote do
+ * Salão") — P3 da revisão Fable F3; vale para todas as empresas (revisão Fable P3 r1, P2-2).
+ */
+const NOME_COMUM = /^(?:salao|espaco|area|local|festa|festinha|niver|aniversario|noite|almoco|tarde|manha|jantar|sabado|domingo|data|dia|pacote|plano|buffet|unidade|turno|horario|periodo)$/u;
+const citaPacote = (texto: string, nome: string) => {
+  const alvo = nomeCitavel(nome);
+  if (!NOME_COMUM.test(alvo)) return citaNome(texto, nome);
+  return ["pacote", "pacote do", "pacote da", "pacote de"].some((p) => citaNome(texto, `${p} ${alvo}`));
+};
 
 /** Complemento que pode seguir o nome do pacote sem ser outra escolha: quantidade/idade/data, "com …", "do/da …", turno. */
 const COMPLEMENTO_ACESSORIO = /^(?:(?:para|pra|com|de|e)\s+)?\d|^(?:com|no|na|nos|nas|em|dia|do|da|dos|das|ao|aos|a|as)\b/u;
@@ -451,12 +473,22 @@ const COMPLEMENTO_ACESSORIO = /^(?:(?:para|pra|com|de|e)\s+)?\d|^(?:com|no|na|no
  * um nome menor citado à parte ("pacote Premium Jardim, depois Premium") conta como outra escolha.
  */
 function outraEscolhaCitada(escolhido: string, evidencia: string, lista: ReadonlyArray<{ nome: string }>) {
-  const nomeEscolhido = normalizar(escolhido);
-  const resto = ` ${normalizar(evidencia).replace(/[^\p{L}\p{N}]+/gu, " ")} `.replace(` ${nomeEscolhido} `, " ");
-  return lista.find((x) => {
-    const outro = normalizar(x.nome);
-    return outro !== nomeEscolhido && resto.includes(` ${outro} `);
-  }) ?? null;
+  // Homônimos pelo nome citável ("Top" e "Top+ (fim de semana)") seguem distintos: só o próprio escolhido sai da lista, e o
+  // nome curto dito ("top") não é tirado da evidência — pode ser qualquer um dos dois (revisão Fable P3 r1, P3-4).
+  const homonimo = lista.some((x) => normalizar(x.nome) !== normalizar(escolhido) && nomeCitavel(x.nome) === nomeCitavel(escolhido));
+  const resto = semONome(evidencia, escolhido, !homonimo);
+  return lista.find((x) => normalizar(x.nome) !== normalizar(escolhido) && citaPacote(resto, x.nome)) ?? null;
+}
+/**
+ * A evidência sem a ocorrência que forma o nome escolhido: primeiro o nome inteiro com o complemento ("Noite Kids
+ * (Premium)"), senão o nome como é dito ("Noite Kids") — revisão Fable P3 r1, P3-1.
+ */
+function semONome(evidencia: string, nome: string, curto = true) {
+  const palavras = (t: string) => ` ${normalizar(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const texto = palavras(evidencia);
+  const inteiro = palavras(nome);
+  if (texto.includes(inteiro)) return texto.replace(inteiro, " ");
+  return curto ? texto.replace(` ${nomeCitavel(nome)} `, " ") : texto;
 }
 
 function pacoteDoTrecho(trecho: string, lista: ReadonlyArray<{ codigo: string; nome: string }>) {
@@ -500,9 +532,7 @@ export async function resolverPacote(tx: DbExecutor, empresaId: string, informad
       const lista = await lerExtras();
       // Outro pacote na mesma frase — um dos sete (pelos nomes de sempre) ou outro extra (pelo nome completo) — ou o
       // escolhido recusado depois: pergunta (Fable F3, P2-1).
-      const palavras = (t: string) => ` ${normalizar(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-      const semEscolhido = palavras(evidenciaExtra).replace(palavras(extra.nome), " ");
-      if (NOMES_PACOTE.some(([, r]) => r.test(semEscolhido)) || outraEscolhaCitada(extra.nome, evidenciaExtra, lista)) throw outraEscolha(extra.nome);
+      if (NOMES_PACOTE.some(([, r]) => r.test(semONome(evidenciaExtra, extra.nome))) || outraEscolhaCitada(extra.nome, evidenciaExtra, lista)) throw outraEscolha(extra.nome);
       if (recusas.length && recusaCitaEscolhido(recusas, extra.nome, lista)) throw outraEscolha(extra.nome);
       const pacote = await porta.pacote(tx, empresaId, extra.codigo);
       if (!pacote) throw indisponivel();
@@ -516,6 +546,15 @@ export async function resolverPacote(tx: DbExecutor, empresaId: string, informad
       if (exatos.length > 1) throw new ErroCampo(["pacote"], `Encontrei ${exatos.length} pacotes com o nome "${informado}". Qual deles? Responda com o nome completo.`);
       const escolhido = lista.find((x) => x.codigo === informado) ?? (trecho ? pacoteDoTrecho(trecho, porNome) : null) ?? exatos[0];
       if (escolhido) return doExtra(escolhido);
+      // P3 da revisão Fable F3: código livre que não é extra desta empresa ("SALAO_PREMIUM", P_ de outra) não vira um dos
+      // sete pela palavra que carrega — os nomes V1 abaixo valem para nome dito, não para código.
+      // Revisão Fable P3 r1 (P3-2): o que, com espaço no lugar do "_", é um nome inteiro dos sete ("FESTA_PREMIUM") ou o id
+      // ("PIZZA_PARTY_SCIENZA") segue como antes; código sem palavra dos sete ("NOITE_KIDS") segue para a parte do nome.
+      if (informado.includes("_") && extraDaDona(informado)) {
+        const comoNome = normalizar(informado.replace(/_/g, " ")).trim().replace(/^pacote\s+/u, "");
+        const nomeV1 = NOMES_V1_EXATOS[comoNome] !== undefined || (CODIGOS as readonly string[]).includes(informado.toLowerCase());
+        if (!nomeV1 && NOMES_PACOTE.some(([, r]) => r.test(comoNome))) throw indisponivel();
+      }
     }
     // Como antes da fase 1d: um dos sete, reconhecido pelos mesmos nomes (lista fechada). A evidência é
     // a frase inteira (informado + trecho + todas as cláusulas do resto que podem ser escolha — fora negação e
@@ -545,7 +584,7 @@ export async function resolverPacote(tx: DbExecutor, empresaId: string, informad
     }
     // F3: um extra citado pelo nome completo na mesma frase é outra escolha (lê a lista só quando há mais que o id).
     if (!ehIdV1 || trecho || resto) {
-      if ((await lerExtras()).some((x) => !nomeDeV1(x.nome) && citaNome(evidencia, normalizar(x.nome)))) throw outraEscolha(informado);
+      if ((await lerExtras()).some((x) => !nomeDeV1(x.nome) && citaPacote(evidencia, x.nome))) throw outraEscolha(informado);
     }
     // A mensagem recusou o próprio escolhido depois ("…, não Premium e sim Completa"): pergunta.
     const regraV1 = NOMES_PACOTE.find(([c]) => c === v1)?.[1];
