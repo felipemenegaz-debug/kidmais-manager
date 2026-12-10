@@ -14,20 +14,22 @@ import { planejarPorRegras } from "./planejador/regras.ts";
 import type { CatalogoSkills, ClassificadorAuxiliar, Complementador, ContextoExtensao, FinalidadeSkill, ModuloAcoes, NivelSkill, Orquestrador, PortaModeloClassificacao, PortaPlanejador, PortasOrquestracao, RegistroAgentes, SaidaPlanejador, SituacaoRascunho } from "./extensoes.ts";
 import { construirContextoAutorizado, construirContextoModelo } from "./contexto/construtor.ts";
 import { ContextoRecusado } from "./contexto/contrato.ts";
-import { CAPACIDADES_OPERACIONAIS, ferramentaRegistrada, ferramentas } from "./ferramentas.ts";
+import { CAPACIDADE_AJUDA, CAPACIDADES_OPERACIONAIS, ferramentaRegistrada, ferramentas } from "./ferramentas.ts";
+import { LIMITE_CONSULTA_AJUDA, respostaSemAjuda } from "./leituras/ajuda.ts";
 import { ROTULO_PENDENTE, parametrosEscritosConsumo } from "./leituras/operacional.ts";
 import { CATEGORIAS_CONSUMO, detectarConsumo, extrairParametros, respondeSemDado, type CategoriaConsumo, type ParametrosConsumo } from "./operacional/consumo.ts";
 import { coordenarRascunho, pedeContaPagar, type DecisaoRascunho } from "./operacional/objetivo.ts";
 import { LIMITE_HISTORICO as LIMITE_HISTORICO_LUNA, VERSAO_LUNA, entenderComModelo, type Categoria, type ConsumoPendente, type Entendimento, type RascunhoParaLuna, type TrocaHistorico } from "./luna/entendimento.ts";
 import { redigirComModelo } from "./luna/redacao.ts";
+import { redigirAjudaComModelo } from "./luna/redacao-ajuda.ts";
 import type { PassoPlano } from "./planejador/plano.ts";
-import { copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
+import { ajudaCopilotoAtiva, copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
 import {
   classificar, comEstabelecimento, executarLeitura, exigirGrupoNaEmpresa, pedidoInvalido, recursoDesativado, unidadeDe,
   type DependenciasGateway, type PedidoGateway, type RespostaGateway,
 } from "./gateway.ts";
 import { explicarResposta, mensagemIndisponivel, mensagemNavegacaoSemDestino, mensagemPrecisaContexto, objetivoDaCapacidade, objetivoDoTexto } from "./entendimento.ts";
-import { criacaoAmbigua, interpretarComModelo, interpretarDeterministico, pedeAutonomia, type CapacidadeCatalogo, type Intencao } from "./intencao.ts";
+import { criacaoAmbigua, interpretarComModelo, interpretarDeterministico, pedeAutonomia, temaNavegacao, type CapacidadeCatalogo, type Intencao } from "./intencao.ts";
 import type { ResultadoRoteado, RoteadorModelos } from "./modelos/roteador.ts";
 import { InteligenciaError, avaliarPolitica } from "./politica.ts";
 import { decidirPolitica } from "./politica-v1.ts";
@@ -125,6 +127,7 @@ export function catalogoDisponivel(env: DependenciasGateway["env"], papel: strin
   const leituras = Object.values(ferramentas)
     .filter((f) => !SO_POR_REGRA.has(f.capacidade) && manifestoLeitura(f) !== null && grupoAtivo(env, f.grupo) && avaliarPolitica({ papel }, f, "LEITURA") === "PERMITIDO")
     .filter((f) => !CAPACIDADES_OPERACIONAIS.has(f.capacidade) || operacionalAtivo(env))
+    .filter((f) => f.capacidade !== CAPACIDADE_AJUDA || ajudaCopilotoAtiva(env))
     .map((f): CapacidadeCatalogo => ({ id: f.capacidade, descricao: f.descricao, tipo: "leitura", ...(f.entidade ? { entidade: f.entidade } : {}), ...((manifestoLeitura(f)?.produz.length ?? 0) ? { produz: manifestoLeitura(f)!.produz } : {}) }));
   const doModulo = (acoes?.todas() ?? [])
     .filter((a) => a.origem !== "TELA" && manifestoAcao(a) !== null)
@@ -148,6 +151,17 @@ const SUGESTOES_PADRAO = ["O que precisa da minha atenção hoje?", "Quais contr
 
 function naoSuportado(mensagem: string): AIResponse {
   return { tipo: "nao_suportado", mensagem, sugestoes: SUGESTOES_PADRAO };
+}
+
+const MENSAGEM_NAO_SEI = "Ainda não sei responder isso pelo Copiloto. Veja o que consigo fazer agora:";
+
+/**
+ * Copiloto como suporte: pergunta com cara de dúvida de uso ("como…", "onde…", "o que é…", "tem como…", ou terminada
+ * em "?"). Só decide se uma mensagem que NINGUÉM entendeu (regras, JEV, modelo) vale uma busca na ajuda antes do "não sei".
+ */
+const DUVIDA_DE_USO = /^(?:(?:oi|ola|bom dia|boa tarde|boa noite|por favor|kidmais)[,!. ]+)*(?:como|onde|o que|oque|qual|quais|para que|pra que|por que|porque|posso|consigo|da para|da pra|tem como|existe|preciso|quero saber|gostaria de saber|nao consigo|nao sei|nao entendi|me explic\w*|explic\w*|me ensin\w*|ensin\w*)\b/;
+export function pareceDuvidaDeUso(texto: string): boolean {
+  return /\?\s*$/.test(texto) || DUVIDA_DE_USO.test(normalizar(texto));
 }
 
 
@@ -260,6 +274,16 @@ async function responderLeitura(capacidade: string, parametros: Record<string, u
   e.rastreio.intencao = origem;
   const ferramenta = ferramentaRegistrada(capacidade);
   if (!ferramenta) return naoSuportado("Essa análise ainda não está disponível no Copiloto.");
+  // Copiloto como suporte: a consulta da ajuda é o TEXTO DO USUÁRIO, posto aqui pelo servidor. O modelo (Luna, intenção,
+  // Planner) só escolhe a consulta; nunca escreve o parâmetro.
+  if (capacidade === CAPACIDADE_AJUDA) parametros = { consulta: e.texto.trim().slice(0, LIMITE_CONSULTA_AJUDA) };
+  // "Onde fica" escolhido por modelo chega sem tema (o modelo não preenche parâmetro): o tema sai do texto, pela mesma
+  // regra da intenção determinística. Sem tema conhecido, quem responde é a ajuda (ou o "não sei"), nunca um erro.
+  if (capacidade === "onde_encontrar" && typeof parametros.tema !== "string") {
+    const tema = temaNavegacao(normalizar(e.texto));
+    if (tema) parametros = { ...parametros, tema };
+    else if (ajudaCopilotoAtiva(e.deps.env)) return responderLeitura(CAPACIDADE_AJUDA, {}, origem, e);
+  }
   // IA operacional: os parâmetros que o operador ESCREVEU entram só no cálculo (schema estrito da ferramenta valida).
   if (capacidade === "calcular_consumo" && e.consumo) {
     const categoria = parametros.categoria as CategoriaConsumo | undefined;
@@ -267,6 +291,15 @@ async function responderLeitura(capacidade: string, parametros: Record<string, u
     if (escritos) parametros = { ...parametros, ...escritos };
     const estimada = categoria ? e.consumo.estimativa?.[categoria] : undefined;
     if (estimada && Object.keys(estimada).length) parametros = { ...parametros, estimativa: estimada };
+  }
+  // Parâmetro montado por regra ou escolhido por modelo que não passa no schema da ferramenta NÃO é erro de quem
+  // perguntou: responde "não sei" (antes virava 400 "Dados inválidos." na tela — prints de Felipe, 10/12/2026). O 400 fica
+  // só para pedido malformado vindo da tela (pedidoSchema da conversa e o endpoint de capacidade).
+  if (!ferramenta.entrada.safeParse(parametros).success) {
+    e.rastreio.capacidade = capacidade;
+    e.rastreio.ferramenta = ferramenta.nome;
+    e.rastreio.estado = "nao_suportado";
+    return { ...naoSuportado(MENSAGEM_NAO_SEI), entendimento: "CAPACIDADE_INDISPONIVEL" };
   }
   e.leiturasFeitas = (e.leiturasFeitas ?? 0) + 1;
   const tela = CAPACIDADES_NAVEGACAO.has(capacidade) ? (capacidade === "abrir_festa" ? "festa" : String(parametros.tela ?? "")) as TelaNavegacao : null;
@@ -986,7 +1019,7 @@ async function responderIntencao(intencao: Intencao, contexto: ContextoTela | nu
   }
   if (intencao.tipo === "nenhuma") {
     rastreio.estado = "nao_suportado";
-    return naoSuportado("Ainda não sei responder isso pelo Copiloto. Veja o que consigo fazer agora:");
+    return naoSuportado(MENSAGEM_NAO_SEI);
   }
   if (intencao.tipo === "precisa_contexto") {
     rastreio.capacidade = intencao.capacidade;
@@ -1167,6 +1200,12 @@ async function atenderNovo(e: Execucao): Promise<AIResponse> {
       const respondida = await responderIntencao(intencao, contexto, e);
       resposta = finalizar(planejado ? await concluirPlano(e, respondida) : respondida, texto, rastreio, undefined, e);
     }
+  }
+  // Copiloto como suporte: ninguém entendeu (regras, JEV, modelo, Planner) e a mensagem é uma dúvida de uso ⇒ a ajuda
+  // responde com o artigo ou encaminha ao suporte, pela mesma porta guardada. Recusas (política, ação negada,
+  // ambiguidade, falta de dado) não passam por aqui: só o "não entendi".
+  if (resposta.tipo === "nao_suportado" && resposta.entendimento === "NAO_ENTENDIDO" && ajudaCopilotoAtiva(deps.env) && pareceDuvidaDeUso(texto)) {
+    resposta = finalizar(await responderLeitura(CAPACIDADE_AJUDA, {}, "INTENCAO_DETERMINISTICA", e), texto, rastreio, undefined, e);
   }
   const continuacao = continuacaoDa(resposta, e);
   return continuacao ? { ...resposta, continuacao } : resposta;
@@ -1548,7 +1587,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
         return pausa({ tipo: "nao_suportado", mensagem: ent.esclarecimento ?? ambigua?.mensagem ?? "Pode me dizer um pouco mais do que você quer fazer?", sugestoes: ambigua?.sugestoes ?? [], entendimento: "AMBIGUO" });
       }
       case "FORA_DO_ESCOPO":
-        return pausa({ ...naoSuportado("Ainda não sei responder isso pelo Copiloto. Veja o que consigo fazer agora:"), entendimento: "CAPACIDADE_INDISPONIVEL" });
+        return pausa({ ...naoSuportado(MENSAGEM_NAO_SEI), entendimento: "CAPACIDADE_INDISPONIVEL" });
     }
   }
 
@@ -1571,6 +1610,18 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
     async redigir(resposta, ent, possiveis) {
       if (resposta.tipo !== "resposta" || !("fatos" in resposta.dados)) return { resposta, complementos: [] };
       baseDeterministica ??= resposta;
+      // Ajuda: redação própria (passo a passo só com os trechos aprovados). Sem resposta nos trechos ⇒ suporte.
+      if (resposta.dados.capacidade === CAPACIDADE_AJUDA) {
+        if (resposta.dados.estado === "sem_dados" || !deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        const a = await redigirAjudaComModelo({ pergunta: e.texto, trechos: resposta.dados.fatos.map((f) => f.texto) }, deps.roteador!, await alvo("luna_redigir_ajuda"));
+        anotar(a.roteado);
+        if (a.redacao.tipo === "SEM_RESPOSTA") {
+          rastreio.estado = "sem_dados";
+          return { resposta: { ...resposta, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
+        }
+        if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };
+      }
       const r = await redigirComModelo({
         pergunta: e.texto, resposta: resposta.dados, complementos: possiveis,
         faltando: rastreio.plano?.composicao?.faltando ?? [], outrosPedidos: ent.outrosPedidos,

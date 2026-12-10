@@ -42,6 +42,29 @@ export function buscarNaCentral(corpus: Corpus | null, hoje: string, consulta: s
     }));
 }
 
+/**
+ * Trechos para o Copiloto responder dúvidas de uso (lib/inteligencia/leituras/ajuda.ts): as seções mais relevantes,
+ * com o texto INTEIRO da seção (o passo a passo não pode vir cortado) e o link do artigo. Mesmo filtro da Central:
+ * só documento APROVADO, vigente e com ACL PLATAFORMA. Nada aqui depende de empresa.
+ */
+export const CONSULTA_COPILOTO_MAX = 300;
+const TRECHOS_COPILOTO = 3;
+const TEXTO_COPILOTO = 1400;
+
+export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string) {
+    const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
+    if (!corpus || !q) return [];
+    const publicos: Corpus = { documentos: corpus.documentos.filter((doc) => naCentral(doc, hoje)) };
+    return buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, TRECHOS_COPILOTO).map((r) => ({
+        artigoId: r.doc.id,
+        secao: r.secao.indice,
+        titulo: r.doc.titulo,
+        tituloSecao: r.secao.titulo,
+        texto: textoSemMarcacao(r.secao.texto).replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXTO_COPILOTO),
+        destino: rotaDoArtigo(r.doc.id, r.secao.indice),
+    }));
+}
+
 export function rotaDoArtigo(id: string, secao?: number) {
     return `${ROTA_AJUDA}/${id}${secao === undefined ? '' : `#secao-${secao}`}`;
 }

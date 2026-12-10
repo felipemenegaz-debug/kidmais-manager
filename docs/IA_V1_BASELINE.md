@@ -38,6 +38,7 @@ Arquitetura e operação: [IA_V1_ARQUITETURA.md](IA_V1_ARQUITETURA.md). Seguran�
 | `AI_JEV_ENABLED` / `AI_JEV_MODEL_ENABLED` | Classificador auxiliar / modelo do JEV | mestra; modelo exige orçamento |
 | `AI_DEMERZEL_ENABLED` | Orquestradora + agentes | mestra |
 | `AI_COPILOTO_MODEL_ENABLED` | Explicação por modelo | mestra + orçamento + provedor |
+| `AI_COPILOTO_AJUDA_ENABLED` | Dúvidas de uso respondidas pela ajuda aprovada (`docs/COPILOTO_SUPORTE.md`) | mestra |
 | `AI_FALLBACK_ENABLED` | Troca de provedor em falha | — |
 | `AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED` | Documento a provedor externo | decisão explícita |
 
