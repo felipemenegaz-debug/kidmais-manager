@@ -200,14 +200,14 @@
       "arquivo": "importar-documentos.md",
       "id": "importar-documentos",
       "titulo": "Documentos: contrato do buffet e importação em PDF",
-      "versao": 4,
+      "versao": 5,
       "vigenteDesde": "2026-11-07",
       "vigenteAte": null,
       "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
-      "sha256": "4d9abb6e65619a56c382f4617c312cfd670887e2d049d245d1a700a3b8ef8873"
+      "sha256": "790b44f16d27600909b9de3870fa0b4b34f97766bf3bbf776d81c6d7b127aedd"
     },
     {
       "arquivo": "marketing.md",
