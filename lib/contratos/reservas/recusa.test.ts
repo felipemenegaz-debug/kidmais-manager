@@ -54,7 +54,7 @@ test('recusa do salão na simulação troca a orientação da cliente pela do bu
     assert.equal(v.httpStatus, 409);
     assert.deepEqual(v.details, { motivo: 'VERSAO_DESATUALIZADA' });
     assert.equal((orientarRecusa(recusa('Horário indisponível: formalização não concluída'), RESERVAR) as Error).message,
-        'O horário está ocupado. A reserva não foi feita. Para outro horário, edite a festa e libere uma nova versão.');
+        'O horário desta festa não está disponível. A reserva não foi feita. Para outro horário, edite a festa e libere uma nova versão.');
 });
 
 test('sem orientação, ou erro que não é recusa 409, passa como veio', () => {
@@ -62,6 +62,10 @@ test('sem orientação, ou erro que não é recusa 409, passa como veio', () => 
     assert.equal(orientarRecusa(salao), salao);
     const interno = new ContratoServiceError('INCONSISTENCIA_DESTINO_RESERVA', 'Inconsistência interna no destino da reserva.', 500);
     assert.equal(orientarRecusa(interno, RESERVAR), interno);
+    const documental = recusa('O estado do contrato não permite definir o salão da festa agora. Recarregue a página; se continuar, fale com o suporte.');
+    assert.equal(orientarRecusa(documental, RESERVAR), documental);
+    const sinal = recusa('O destino da festa não pode ser reservado.');
+    assert.equal(orientarRecusa(sinal, RENOVAR), sinal);
     const outro = new Error('x');
     assert.equal(orientarRecusa(outro, RESERVAR), outro);
 });

@@ -18,12 +18,14 @@ const ORIENTACAO_ANTIGA = /\s*[.;]?\s*(o buffet vai enviar uma nova versão|ajus
 /**
  * No "Reservar horário" e no "Renovar", quem lê é o buffet. A recusa do salão na simulação (regime por salão) vem de
  * módulos que também falam com a cliente ("o buffet vai enviar uma nova versão"): troca esse fim pela orientação do
- * buffet; "Horário indisponível" vira a orientação de ocupado. Sem orientação, ou erro que não é recusa 409, devolve o
- * erro como veio.
+ * buffet; "Horário indisponível" vira a orientação de ocupado. Qualquer outro erro (sem orientação, não 409, ou 409 com
+ * texto próprio, como o estado documental) volta como veio.
  */
 export function orientarRecusa(erro: unknown, o?: OrientacaoDaRecusa): unknown {
     if (!o?.seInelegivel || !o.seOcupado || !(erro instanceof ContratoServiceError) || erro.httpStatus !== 409) return erro;
-    const base = erro.message.replace(ORIENTACAO_ANTIGA, '').replace(/[.:;\s]+$/, '');
-    const texto = /^horário indisponível/i.test(base) ? 'O horário está ocupado. ' + o.seOcupado : base + '. ' + o.seInelegivel;
-    return new ContratoServiceError(erro.code, texto, erro.httpStatus, erro.details);
+    let texto: string;
+    if (/^horário indisponível/i.test(erro.message)) texto = 'O horário desta festa não está disponível. ' + o.seOcupado;
+    else if (ORIENTACAO_ANTIGA.test(erro.message)) texto = erro.message.replace(ORIENTACAO_ANTIGA, '').replace(/[.:;\s]+$/, '') + '. ' + o.seInelegivel;
+    else return erro; // outra recusa (estado documental, sinal...): já traz a própria orientação.
+    return Object.assign(new ContratoServiceError(erro.code, texto, erro.httpStatus, erro.details), { cause: erro });
 }
