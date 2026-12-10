@@ -12,6 +12,7 @@ import { escopoDaEmpresa } from "@/lib/disponibilidade/escopo";
 import { erroConvidadosEmpresa, erroConvidadosFechamento } from "@/lib/fechamentos/convidados";
 import { ehDonaDaConfigLegada } from "@/lib/disponibilidade/config-legada";
 import { listarPacotesContrataveisDaEmpresa } from "@/lib/comercial/repositories";
+import { pacoteComRegrasKidmais } from "@/lib/comercial/pacotes-v1";
 import { clienteParaPreparacao, criarFechamentoAdministrativo, obterContextoFechamentoAdministrativo } from "@/lib/fechamentos/services/fechamento-administrativo.service";
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import type { DependenciasPreparacao } from "@/lib/inteligencia/acoes/preparacoes";
@@ -76,8 +77,9 @@ export const portaContratacao: PortaContratacao = {
     return (await listarPacotesContrataveisDaEmpresa(empresaId, tx)).map((p) => ({ codigo: p.codigo, nome: p.nome }));
   },
   dona: (tx, empresaId) => ehDonaDaConfigLegada(tx, empresaId),
-  // Mesma regra do Fechamento administrativo: dona com as regras da Kidmais; demais só com o mínimo e o máximo do pacote.
-  erroConvidados: (codigo, pacote, convidados, dona) => dona
+  // Mesma regra do Fechamento administrativo: os sete V1 da dona com as regras da Kidmais; extras da dona (P_…) e demais
+  // empresas só com o mínimo e o máximo do pacote (F3, `pacoteComRegrasKidmais`).
+  erroConvidados: (codigo, pacote, convidados, dona) => pacoteComRegrasKidmais(codigo, dona)
     ? erroConvidadosFechamento(convidados, { id: codigo, nome: pacote.nome, minPagantes: pacote.minimo ?? 1, maxPagantes: pacote.maximo ?? 150 })
     : erroConvidadosEmpresa(convidados, { nome: pacote.nome, minPagantes: pacote.minimo ?? 1, maxPagantes: pacote.maximo ?? 150, limiteCadastrado: pacote.maximo !== null }),
   async horarios(tx, empresaId, data, turno, pacoteCodigo) {

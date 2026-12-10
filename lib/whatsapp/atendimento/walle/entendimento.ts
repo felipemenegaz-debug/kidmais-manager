@@ -1370,6 +1370,29 @@ function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
   return achadas;
 }
 
+/**
+ * F3 (10/12/2026): pacote do catálogo com nome próprio ("Aluguel do Salão", "Festa Jardim"). As frases de fechar e de
+ * escolher que valem para o Premium ("fecho com o Premium", "vamos de Premium", "fecha pra mim o Premium") valem para ele:
+ * com UM pacote citado cujo nome não é um dos fixos, o nome vira a marca PACOTE_MARCA numa cópia do texto, e as regras
+ * derivadas (as mesmas, com a marca no lugar do Premium) leem a cópia. REGRAS fica igual.
+ */
+const PACOTE_MARCA = 'pacotecadastrado';
+// Revisão Fable F3 (P2-2): só o nome que É um dos fixos fica de fora ("Festa Premium" é marcado). Nome de uma palavra
+// que as regras usam sozinha ("Festa", "Noite", "Salão") também não: "vai ser festa pra 50" não escolhe pacote (P3).
+const NOME_FIXO = /^(?:essencial|completa|completo|premium|premiun|festa|festinha|niver|aniversario|noite|almoco|tarde|manha|jantar|sabado|domingo|data|dia|salao|espaco|pacote|plano|buffet|unidade|turno|horario|periodo)$/;
+const comMarca = (re: RegExp) => new RegExp(re.source.replace(/\|premium\b/g, `|premium|${PACOTE_MARCA}`), re.flags);
+const CONTRATAR_MARCA = comMarca(REGRAS.find(([tipo]) => tipo === 'CONTRATAR')![1]);
+const ESCOLHA_PACOTE_MARCA = comMarca(ESCOLHA_PACOTE);
+/** O texto (sem acento) com o nome do único pacote citado trocado pela marca; null se não couber (nome fixo, dois pacotes, só por erro de digitação). */
+export function textoComPacoteMarcado(t: string, citados: ReadonlyArray<{ nome: string }>): string | null {
+  if (citados.length !== 1) return null;
+  const alvo = limpo(citados[0].nome.replace(/\([^)]*\)/g, ' '));
+  if (alvo.length < 3 || NOME_FIXO.test(alvo) || alvo.includes(PACOTE_MARCA)) return null;
+  const re = new RegExp(`(^|[^a-z0-9])${alvo.split(' ').join('[^a-z0-9]+')}(?=[^a-z0-9]|$)`, 'g');
+  const marcado = t.replace(re, (_m, antes: string) => `${antes}${PACOTE_MARCA}`);
+  return marcado === t ? null : marcado;
+}
+
 /** Pratos do buffet CADASTRADO citados na mensagem ("tem coxinha?"), pelo nome do catálogo da empresa (plural aceito). */
 export function itensCitados(texto: string, itens: string[] = []) {
   const t = ` ${limpo(texto)} `;
@@ -1644,6 +1667,12 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (direto?.intencao === 'HUMANO') intencoes.push({ tipo: 'HUMANO', trecho: texto.trim().slice(0, 300) });
   // Na ordem em que aparecem na mensagem ("me manda a tabela e consegue desconto?": primeiro a tabela).
   const achadas = intencoesPorRegras(t).filter((x) => !intencoes.some((i) => i.tipo === x.i.tipo));
+  // F3: "fecho com o Aluguel do Salão" como "fecho com o Premium" (mesmas regras, nome do catálogo marcado).
+  const marcado = textoComPacoteMarcado(t, catalogos.pacotes.filter((p) => pacoteCitado(texto, p)));
+  const nomeMarcado = marcado ? catalogos.pacotes.find((p) => pacoteCitado(texto, p))!.nome : '';
+  const pelaMarca = marcado && !achadas.some((x) => x.i.tipo === 'CONTRATAR') && !intencoes.some((i) => i.tipo === 'CONTRATAR')
+    && !(FORNECEDOR_EXTERNO.test(t)) ? CONTRATAR_MARCA.exec(marcado.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1')) : null;
+  if (pelaMarca) achadas.push({ pos: pelaMarca.index, i: { tipo: 'CONTRATAR', trecho: pelaMarca[0].replace(PACOTE_MARCA, limpo(nomeMarcado)), tema: null } });
   intencoes.push(...achadas.sort((a, b) => a.pos - b.pos).map((x) => x.i));
   semContratoGeral(intencoes, texto);
   // Rodada 42: "quero essa (opção)", "fico com a do dia 21" com uma opção já apresentada na conversa é pedido de contratação.
@@ -1685,13 +1714,15 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // ("se tiver vaga já reserva pra mim" continua pedido). "Não tem como reservar?" é pedido ao buffet, não negação.
   const iContratar = intencoes.findIndex((i) => i.tipo === 'CONTRATAR');
   if (iContratar >= 0) {
-    const tc = t.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1');
+    // Revisão Fable F3 (P1-1): a cópia marcada só decide quando o CONTRATAR veio dela; "se eu fechar a festa jardim e
+    // desistir" (CONTRATAR das regras de sempre) continua lido no texto original.
+    const tc = (pelaMarca ? marcado! : t).replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1');
     const sujeito = String.raw`(?:(?:eu|a gente|nos|voce|vc|voces|vcs)\s+)?`;
     const hipotese = new RegExp(String.raw`\b(?:se|caso|quando)\s+${sujeito}(?:(?:for|formos|fosse|quiser|quisermos|quisesse|resolver|resolvermos|decidir|decidirmos)\s+)?(?:(?:pra|para|de)\s+)?$|\b(?:depois de|antes de|apos)\s+${sujeito}$`);
     const negacao = /\b(?:nao|nem|n|nunca)\s+(?:(?:ainda|mais|vou|vamos|quero|queremos|queria|pretendo|pretendemos|posso|podemos|consigo|conseguimos|iria|ia|vai|to|estou|preciso|precisamos)\s+){0,2}$/;
     const adiamento = /\b(?:depois|mais tarde|mais pra frente|mais para frente|outra hora|outro dia|qualquer hora|qualquer dia|um dia|talvez|quem sabe|pensando em|penso em|pensei em|pensamos em|cogitando|vou ver se|vou pensar se)\s+(?:(?:eu|a gente|nos)\s+)?$/;
     const agenda = /\bou (?:ja )?(?:(?:ta|esta|estiver|foi) )?(?:tomad|ocupad|reservad|fechad|vendid|pegad|lotad)\w*|\bou ja (?:foi|era|fecharam|reservaram|pegaram|tem (?:festa|gente|reserva))\b/;
-    const mencoes = [...tc.matchAll(new RegExp(REGRAS.find(([tipo]) => tipo === 'CONTRATAR')![1].source, 'g'))].map((m) => {
+    const mencoes = [...tc.matchAll(new RegExp((pelaMarca ? CONTRATAR_MARCA : REGRAS.find(([tipo]) => tipo === 'CONTRATAR')![1]).source, 'g'))].map((m) => {
       const antes = tc.slice(0, m.index);
       const ini = Math.max(...['.', '!', '?', '\n'].map((p) => antes.lastIndexOf(p))) + 1;
       const fim = tc.slice(m.index).search(/[.!?\n]/);
@@ -1842,11 +1873,12 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Com uma data na mensagem ("o dia 14 já tá reservado?") é a agenda daquela data, não a reserva do cliente.
   const perguntaReserva = PERGUNTA_RESERVA.test(t) && !entidades.data && !intencoes.some((i) => ['CONTRATO_PROPRIO', 'PAGAMENTO', 'CONTRATAR'].includes(i.tipo));
   if (PERGUNTA_RESERVA.test(t) && entidades.data && intencoes.every((i) => i.tipo === 'OUTRO')) intencoes.splice(0, intencoes.length, { tipo: 'DISPONIBILIDADE', trecho: texto.trim().slice(0, 300) });
-  const escolhaDoMesmo = ESCOLHA_PACOTE.test(t) && entidades.pacotes.length === 1 && entidades.pacotes[0] === contexto.pacote
+  const escolhe = ESCOLHA_PACOTE.test(t) || (!!marcado && ESCOLHA_PACOTE_MARCA.test(marcado));
+  const escolhaDoMesmo = escolhe && entidades.pacotes.length === 1 && entidades.pacotes[0] === contexto.pacote
     && intencoes.length > 0 && intencoes.every((i) => (i.tipo === 'PRECOS' && i.continuacao) || ['SAUDACAO', 'CONFIRMACAO'].includes(i.tipo));
   if (escolhaDoMesmo) intencoes.splice(0, intencoes.length, ...intencoes.filter((i) => i.tipo !== 'PRECOS'));
   if (escolhaDoMesmo && !intencoes.length) intencoes.push({ tipo: 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId: null });
-  const escolha = ESCOLHA_PACOTE.test(t) && entidades.pacotes.length === 1 && !intencoes.some((i) => ['CONTRATAR', 'PRECOS', 'PACOTES', 'NEGOCIACAO'].includes(i.tipo)) ? entidades.pacotes[0] : null;
+  const escolha = escolhe && entidades.pacotes.length === 1 && !intencoes.some((i) => ['CONTRATAR', 'PRECOS', 'PACOTES', 'NEGOCIACAO'].includes(i.tipo)) ? entidades.pacotes[0] : null;
   const finais = limitar(combinarIntencoes(semPrecoDeItem((cardapioDispensado(t) && !itens.length && !semCadastro ? intencoes.filter((i) => i.tipo !== 'CARDAPIO') : intencoes).filter((i) => !(i.tipo === 'PRECOS' && !i.continuacao && tabelaDispensada(t))), texto, entidades), texto));
   const cobertasRegras = [...intencoes.filter((i) => i.continuacao).map((i) => i.trecho), ...(referencia ? [referencia] : []), ...cobreFazemSolto(texto, entidades.tema)];
   const aceitasRegras = finais.map((i) => i.perguntaId);
