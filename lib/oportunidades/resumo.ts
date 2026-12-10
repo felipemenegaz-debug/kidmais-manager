@@ -8,10 +8,13 @@ import { exigirRecursoPlano } from '../assinatura/recursos-plano.ts';
 import { exigirCapacidadeMarketing } from '../marketing/capacidades.ts';
 
 type Transacao = <T>(work:(tx:DbExecutor)=>Promise<T>)=>Promise<T>;
-/** Responsável sem Marketing nesta empresa (ou empresa sem o recurso no plano): não é falha de envio, só não recebe o resumo. */
+/**
+ * Responsável sem Marketing nesta empresa, empresa sem o recurso no plano, ou responsável que saiu da empresa
+ * (usuário inativo ou sem vínculo ativo nela: a prova do tenant recusa): não é falha de envio, só não recebe o resumo.
+ */
 export function semAcessoAoResumo(erro:unknown):boolean {
   const code=(erro as {code?:unknown}|null)?.code;
-  return code==='MARKETING_SEM_PERMISSAO'||code==='RECURSO_FORA_DO_PLANO';
+  return code==='MARKETING_SEM_PERMISSAO'||code==='RECURSO_FORA_DO_PLANO'||code==='TENANT_NAO_COMPROVADO';
 }
 export function mensagemResumo(para:string,empresaId:string,usuarioId:string,hoje:string,itens:Oportunidade[],empresaNome:string):MensagemEmail {
   const texto=`iA.Fest — ${empresaNome} — ações para ${hoje.split('-').reverse().join('/')}\n\n`+itens.map(i=>`${i.proxima!.data<hoje?'Atrasada':'Hoje'} · ${i.proxima!.tipo} · ${i.nome} · ${i.proxima!.data}`).join('\n')+'\n\nConfira os próximos passos em Oportunidades no painel.';
