@@ -9,10 +9,11 @@ const regra = (dia: number, percentual: number, extra: Partial<RegraDescontoDiaP
 });
 const kidmais = [1, 2, 3, 4].map((d) => regra(d, 15));
 
-function dia(data: string, periodos: { status?: string; configuracaoId?: string | null; motivoComercial?: string | null }[]): DisponibilidadeDataPublica {
+function dia(data: string, periodos: { status?: string; configuracaoId?: string | null; motivoComercial?: string | null; horarios?: { status?: string; pacotesVendaveis?: string[] }[] }[]): DisponibilidadeDataPublica {
   return {
     data,
-    periodos: periodos.map((p, i) => ({ codigo: `P${i}`, status: p.status ?? "DISPONIVEL", configuracaoId: p.configuracaoId ?? `cfg${i}`, motivoComercial: p.motivoComercial ?? null })),
+    periodos: periodos.map((p, i) => ({ codigo: `P${i}`, status: p.status ?? "DISPONIVEL", configuracaoId: p.configuracaoId ?? `cfg${i}`, motivoComercial: p.motivoComercial ?? null,
+      horarios: (p.horarios ?? []).map((h) => ({ status: h.status ?? "DISPONIVEL", ...(h.pacotesVendaveis ? { pacotesVendaveis: h.pacotesVendaveis } : {}) })) })),
   } as unknown as DisponibilidadeDataPublica;
 }
 
@@ -64,4 +65,29 @@ test("faixa da agenda junta as regras de todos os pacotes", () => {
   assert.equal(avisoDescontoAgenda(undefined, "2026-11-23"), null);
   assert.equal(avisoDescontoAgenda({ a: [] }, "2026-11-23"), null);
   assert.equal(avisoDescontoAgenda({ a: [regra(2, 15, { vigenciaFim: "2026-11-01" })] }, "2026-11-23"), null);
+});
+
+// P3-1 da F2 (10/12/2026): só os pacotes que o período vende contam no selo.
+test("pacote sem desconto que o horário vende vira 'até'; o que ele não vende não conta", () => {
+  // Dona: V1 pelo id da tela, extra pelo código. Aluguel (P_X) sem regra.
+  const mapa = { essencial: kidmais, completa: kidmais, P_X: [] };
+  const comAluguel = dia("2026-11-24", [{ horarios: [{ pacotesVendaveis: ["ESSENCIAL", "COMPLETA", "P_X"] }] }]);
+  assert.equal(descontoDoDia(mapa, comAluguel)?.selo, "até 15%");
+  const semAluguel = dia("2026-11-24", [{ horarios: [{ pacotesVendaveis: ["ESSENCIAL", "COMPLETA"] }] }]);
+  assert.equal(descontoDoDia(mapa, semAluguel)?.selo, "-15%");
+  // Horário ocupado não entra na união dos vendáveis.
+  const ocupado = dia("2026-11-24", [{ horarios: [{ pacotesVendaveis: ["COMPLETA"] }, { status: "INDISPONIVEL", pacotesVendaveis: ["P_X"] }] }]);
+  assert.equal(descontoDoDia(mapa, ocupado)?.selo, "-15%");
+  // Só o Aluguel vendável: nenhum desconto.
+  assert.equal(descontoDoDia(mapa, dia("2026-11-24", [{ horarios: [{ pacotesVendaveis: ["P_X"] }] }])), null);
+  // Nenhuma chave vendável (mapa e oferta divergentes): conta tudo.
+  assert.equal(descontoDoDia(mapa, dia("2026-11-24", [{ horarios: [{ pacotesVendaveis: ["OUTRO"] }] }]))?.selo, "até 15%");
+  // Sem a marca da oferta: todos os pacotes do mapa contam, como antes.
+  assert.equal(descontoDoDia(mapa, dia("2026-11-24", [{ horarios: [{}] }]))?.selo, "até 15%");
+});
+
+test("Kidmais: Pocket sem regra só vira 'até' quando o horário o vende", () => {
+  const mapa = { pocket: [], completa: kidmais };
+  assert.equal(descontoDoDia(mapa, dia("2026-12-08", [{ horarios: [{ pacotesVendaveis: ["POCKET", "COMPLETA"] }] }]))?.selo, "até 15%");
+  assert.equal(descontoDoDia(mapa, dia("2026-12-08", [{ horarios: [{ pacotesVendaveis: ["COMPLETA"] }] }]))?.selo, "-15%");
 });

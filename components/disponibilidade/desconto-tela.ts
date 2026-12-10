@@ -5,13 +5,15 @@
  * calendário do assistente fazia antes do fluxo "convidados primeiro". Usa só `comercial.descontosEmpresa`, as mesmas
  * regras que a cotação do servidor cobra; sem o campo (agenda sem empresa no escopo), não mostra desconto nenhum.
  *
- * Nesta tela o pacote ainda não foi escolhido. Por isso o dia olha todos os pacotes nos períodos livres:
+ * Nesta tela o pacote ainda não foi escolhido. Por isso o dia olha, em cada período livre, todos os pacotes que ele vende
+ * (`pacotesVendaveis` da oferta; P3-1 da F2, 10/12/2026), inclusive os sem regra de desconto:
  *   - mesmo percentual em todos → "-15%";
  *   - percentuais diferentes (ou algum pacote/período sem desconto) → "até 15%".
  * O valor de cada pacote só aparece na escolha do pacote, pela cotação.
  */
 import { avisoEconomize, regraDoDia, textoPercentual, type DescontosEmpresaPublicos } from "../../lib/comercial/descontos-dia.ts";
-import type { DisponibilidadeDataPublica } from "../../lib/disponibilidade/services/models.ts";
+import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from "../../lib/disponibilidade/services/models.ts";
+import { PACOTES_CONTRATAVEIS_V1 } from "../../lib/comercial/pacotes-v1.ts";
 
 export type DescontoDoDia = {
   /** Maior percentual do dia, em pontos (15 = 15%). */
@@ -26,16 +28,34 @@ export type DescontoDoDia = {
   regra: string | null;
 };
 
+/** Código do pacote da chave do mapa: na dona os sete V1 vêm pelo id da tela ("pocket"), os demais já pelo código. */
+const CODIGO_POR_ID_V1 = new Map<string, string>(PACOTES_CONTRATAVEIS_V1.map(({ id, codigo }) => [id, codigo]));
+
+/**
+ * Pacotes que o período vende (P3-1 da F2, 10/12/2026): a oferta marca em cada horário livre os pacotes vendáveis para
+ * os convidados e o salão (`pacotesVendaveis`). Sem a marca (oferta não aplicada), vale todo pacote do mapa.
+ */
+function vendeNoPeriodo(periodo: PeriodoDisponibilidadePublica): (chave: string) => boolean {
+  const horarios = (periodo.horarios ?? []).filter((h) => h.status === "DISPONIVEL");
+  if (!horarios.length || horarios.some((h) => !h.pacotesVendaveis)) return () => true;
+  const codigos = new Set(horarios.flatMap((h) => h.pacotesVendaveis ?? []));
+  return (chave) => codigos.has(CODIGO_POR_ID_V1.get(chave) ?? chave);
+}
+
 /** Desconto da data nos períodos que o cliente pode escolher (livres e sem bloqueio comercial). */
 export function descontoDoDia(regras: DescontosEmpresaPublicos | null | undefined, dia: DisponibilidadeDataPublica | undefined): DescontoDoDia | null {
   if (!regras || !dia) return null;
   const livres = dia.periodos.filter((p) => p.status === "DISPONIVEL" && !p.motivoComercial);
-  const listas = Object.values(regras);
+  const listas = Object.entries(regras);
   if (!livres.length || !listas.length) return null;
 
   const achados: { pontos: number; titulo: string | null }[] = [];
-  for (const lista of listas) {
-    for (const periodo of livres) {
+  for (const periodo of livres) {
+    const vende = vendeNoPeriodo(periodo);
+    // Pacote que o período não vende (convidados, salão) não conta: nem o desconto dele, nem a falta dele. Se nenhuma
+    // chave do mapa for vendável (mapa e oferta divergentes), conta tudo.
+    const doPeriodo = listas.filter(([chave]) => vende(chave));
+    for (const [, lista] of doPeriodo.length ? doPeriodo : listas) {
       const regra = regraDoDia(lista, dia.data, periodo.configuracaoId);
       const pontos = regra ? Math.max(0, Math.min(100, regra.percentual)) : 0;
       achados.push({ pontos, titulo: regra?.titulo ?? null });
