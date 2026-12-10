@@ -164,7 +164,7 @@ test("B1: original pela extração em simulação, conclusão, vínculo, detalhe
       const v1 = await originalDaExtracao(a, i.extracao);
       await segundaVersao(a, c, i.documento);
       const o = await imp.originalDoContratoImportado(executor(a), c.empresa, i.id);
-      assert.ok(o);
+      assert.ok(o && "conteudo" in o);
       assert.equal(createHash("sha256").update(o.conteudo).digest("hex"), v1.sha256);
       assert.equal(o.nome, "contrato.pdf");
       // Outra empresa: nada.

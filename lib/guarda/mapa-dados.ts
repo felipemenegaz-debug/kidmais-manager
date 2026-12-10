@@ -164,6 +164,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   ia_credito_reservas: { EMPRESA: "estado operacao_id recurso versao_precos" },
   ia_documento_originais: { CONTRATO: "conteudo nome_original", SEM_DADO_PESSOAL: "content_type sha256" },
   ia_documentos: { SEM_DADO_PESSOAL: "status tipo" },
+  // 157: pedido_ref é protocolo (o script de suporte recusa espaço e nome); nunca dado de cliente.
+  ia_eliminacoes: { SEM_DADO_PESSOAL: "escopo motivo pedido_ref" },
   ia_evidencias: { CONTRATO: "trecho", SEM_DADO_PESSOAL: "campo" },
   ia_extracoes: { CONTRATO: "erro resultado", SEM_DADO_PESSOAL: "correlation_id metodo modelo provedor status" },
   ia_importacao_usos: { SEM_DADO_PESSOAL: "estado periodo sha256" },

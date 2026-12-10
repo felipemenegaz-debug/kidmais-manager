@@ -95,7 +95,7 @@ test('detalhe: snapshot do documento, cliente, documento e pagamentos previstos;
   assert.equal(d.status, 'IMPORTADO');
   assert.equal(d.situacaoEvento, 'FUTURO');
   assert.deepEqual(d.cliente, { id: 'c1', nome: 'Cliente exemplo' });
-  assert.deepEqual(d.documento, { id: 'd1', nome: 'contrato.pdf', contentType: 'application/pdf', tamanhoBytes: 1234 });
+  assert.deepEqual(d.documento, { id: 'd1', nome: 'contrato.pdf', contentType: 'application/pdf', tamanhoBytes: 1234, eliminadoEm: null });
   assert.equal(d.contrato.valores.total, 500000);
   assert.equal(d.contrato.pagamentosPrevistos.natureza, 'PREVISTO');
   assert.deepEqual(d.pendencias, ['Festa pendente']);
@@ -110,7 +110,7 @@ test('detalhe: snapshot do documento, cliente, documento e pagamentos previstos;
 test('original: bytes só da importação confirmada da empresa; papéis autorizados são os que podem importar', async () => {
   const { tx } = banco();
   const o = await originalDoContratoImportado(tx, 'a', 'i1');
-  assert.ok(o);
+  assert.ok(o && 'conteudo' in o);
   assert.equal(o.contentType, 'application/pdf');
   assert.equal(o.nome, 'contrato.pdf');
   assert.equal(await originalDoContratoImportado(tx, 'a', 'i2'), null, 'outra empresa');
