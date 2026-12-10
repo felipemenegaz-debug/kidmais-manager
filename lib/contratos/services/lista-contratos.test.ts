@@ -161,6 +161,7 @@ test('rota da lista, "Para gerar": só os campos previstos e podeCancelarFechame
     'http/api-response': { apiErrorResponse: (e: Error) => Response.json({ erro: e.message }, { status: 500 }) },
     'saas/provar-tenant': { withTenantTransaction: (_s: unknown, _e: unknown, work: (tx: unknown, t: typeof tenant) => unknown) => work({}, tenant) },
     'oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async (_tx: unknown, t: unknown) => { consultas.push(t); return permitido; } },
+    'contratos/reservas/leitura-tela': { reservasDaLista: async () => new Map() },
   });
   const ler = async (query = '') => (await (rota.GET as (r: { nextUrl: URL }) => Promise<Response>)({ nextUrl: new URL('http://localhost/api/admin/contratos/lista' + query) })).json();
   linhas = [completo('a'), completo('b'), completo('c', { status: 'APROVADO' })];
@@ -224,4 +225,26 @@ test('F1a: classificação da lista — sem versão utilizável sai de Cancelada
   // Contrato sem nenhuma versão (prioridade nula) não é "sem versão utilizável" (a regra SQL exige versão).
   const vazio = { query: async (sql: string) => ({ rows: sql.includes('count(*) FILTER') || sql.includes('FROM pg JOIN qtd') ? [] : [{ id: UUID, status: 'AGUARDANDO_ASSINATURA', prioridade: null, snapshot: null }] }) };
   assert.equal((await listarContratosPaginados(vazio as never, EMPRESA, { filtro: 'todas', busca: interpretarBusca(null), cursor: null, hoje: '2026-12-01' })).itens[0].semVersao, false);
+});
+
+test('F4b (r1, Fable P2): a rota da lista junta o prazo da reserva só nos contratos que têm reserva aberta', async () => {
+  const pedidas: unknown[] = [];
+  const tenant = { empresaComprovada: EMPRESA, papelAtual: 'REPRESENTANTE_AUTORIZADO' };
+  const reserva = { texto: 'Horário reservado até 11/12 12:00', selo: 'Vence amanhã', vencida: false };
+  const rota = carregarModulo('app/api/admin/contratos/lista/route.ts', {
+    'next/server': { NextResponse: Response },
+    'http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}) },
+    'contratos/services/lista-contratos': { ...listaContratos, listarContratosPaginados: async () => ({ itens: [{ id: 'k1', contratante: 'A' }, { id: 'k2', contratante: 'B' }], proximoCursor: null, contagens: {} }) },
+    'contratos/importados': { listarContratosImportados: async () => [] },
+    'fechamentos/contratacoes': { listarContratacoesParaGerar: async () => [] },
+    'financeiro/calculos': { hojeBrasilia: () => '2026-12-05' },
+    'http/api-response': { apiErrorResponse: (e: Error) => Response.json({ erro: e.message }, { status: 500 }) },
+    'saas/provar-tenant': { withTenantTransaction: (_s: unknown, _e: unknown, work: (tx: unknown, t: typeof tenant) => unknown) => work({}, tenant) },
+    'oportunidades/cancelar-fechamento': { podeCancelarFechamentoNaEmpresa: async () => false },
+    'contratos/reservas/leitura-tela': { reservasDaLista: async (_tx: unknown, empresa: string, ids: string[]) => { pedidas.push({ empresa, ids }); return new Map([['k1', reserva]]); } },
+  });
+  const body = await (await (rota.GET as (r: { nextUrl: URL }) => Promise<Response>)({ nextUrl: new URL('http://localhost/api/admin/contratos/lista') })).json();
+  assert.deepEqual(pedidas, [{ empresa: EMPRESA, ids: ['k1', 'k2'] }], 'uma leitura por página, presa à empresa comprovada');
+  assert.deepEqual(body.data.itens[0].reserva, reserva);
+  assert.equal('reserva' in body.data.itens[1], false, 'sem reserva, sem a chave');
 });

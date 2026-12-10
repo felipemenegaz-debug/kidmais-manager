@@ -781,7 +781,7 @@ export function dtoDatasLivres(
   const alcanceTexto = alcance === "PRINCIPAL" ? "da unidade principal"
     : alcance === "UNIDADE_UNICA" ? "da única unidade da empresa com agenda ativa" : "empresa inteira";
   const hojeTexto = incluiHoje ? ` Hoje (${agora.hoje}) só contam inícios depois das ${agora.hora}; sem nenhum, o motivo é HORARIO_PASSADO.` : "";
-  const base = `Fonte: disponibilidade calculada pelo iA.Fest (reservas confirmadas e bloqueios), ${alcanceTexto}, de ${inicio} a ${fim} (fuso America/Sao_Paulo).${hojeTexto}`;
+  const base = `Fonte: disponibilidade calculada pelo iA.Fest (festas, horários reservados e bloqueios), ${alcanceTexto}, de ${inicio} a ${fim} (fuso America/Sao_Paulo).${hojeTexto}`;
   const capacidade = convidados === null
     ? " Sem número de convidados: o motivo é só OK (há horário livre) ou OCUPADO."
     : capacidadeConferida

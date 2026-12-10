@@ -34,6 +34,10 @@ import { perdaSchema } from '../../oportunidades/modelo';
 import { encerrarGarantia } from '../../pre-reserva/destinacao.ts';
 import { gravarPerda } from '../../oportunidades/perda';
 import { MENSAGEM_CHAVE_JA_USADA, chaveDeAssinaturaJaUsada, repeticaoDaAssinatura } from '../assinatura-repeticao';
+import { concluirReservaDaLiberacao, planejarReservaDaLiberacao, renovarReservaNoTx, reservarHorarioNoTx, type VersaoDaReserva } from '../reservas/liberacao';
+import { preTravasDaReserva, type ContextoReserva } from '../reservas/pre-travas';
+import { encerrarReservaPorCancelamento, encerrarReservaPorDescarte, soltarReservaPeloOperador } from '../reservas/encerrar';
+import { MENSAGENS_RESERVA } from '../reservas/classificar';
 const uuid=z.string().uuid().transform(value=>value.toLowerCase());
 const perdaInformada=z.object({motivo:z.enum(['Preço','Data ocupada','Fechou com outro buffet','Desistiu da festa','Parou de responder','Outro']),observacao:z.string().trim().max(1000).optional()}).strict();
 export const acaoContratoSchema = z.discriminatedUnion('acao', [
@@ -55,6 +59,11 @@ export const acaoContratoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('assinar_e_liberar'), revisao: z.number().int().positive(), documentoId: uuid, chaveIdempotencia: uuid }).strict(),
     z.object({ acao: z.literal('nova_versao'), tipo: z.enum(['NOVA_VERSAO', 'RETIFICACAO', 'ADITIVO']), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid.optional() }).strict(),
     z.object({ acao: z.literal('substituir_preparacao'), motivo: z.string().trim().min(3).max(500), chaveCriacao: uuid }).strict(),
+    // F4b: reserva do horário vista na tela (linha aberta e a versão dela); "Reservar horário" com a última linha do histórico
+    // vista (null = nunca houve) e chave UUID por clique (P3 do Astra: formato fechado).
+    z.object({ acao: z.literal('renovar_reserva'), reservaId: uuid, versaoId: uuid }).strict(),
+    z.object({ acao: z.literal('soltar_reserva'), reservaId: uuid, versaoId: uuid }).strict(),
+    z.object({ acao: z.literal('reservar_horario'), ultimaReservaId: uuid.nullable(), chaveIdempotencia: uuid }).strict(),
 ]);
 /** F1a: ações pelo contrato quando não há versão utilizável; esperado = o que a tela viu (última versão e estado "sem versão"). */
 const esperadoSemVersao = z.object({ ultimaVersaoId: uuid, semVersaoUtilizavel: z.literal(true) }).strict();
@@ -191,6 +200,8 @@ async function cancelarContratacaoInicial(tx: DbExecutor, a: { c: { id: string; 
     await tx.query("UPDATE contratos SET status='CANCELADO',cancelado_em=clock_timestamp() WHERE id=$1",[c.id]);
     await tx.query("UPDATE fechamentos SET status='CANCELADO' WHERE id=$1",[c.fechamento_id]);
     await encerrarGarantia(tx, empresaAutorizada, c.fechamento_id, 'RECUSA');
+    // F4a (21.32.7): toda reserva aberta do contrato sai como SOLTA_CANCELAMENTO, na mesma transação; sem trava de data.
+    await encerrarReservaPorCancelamento(tx, c.id, s.usuario_id);
     await gravarPerda(tx,empresaAutorizada,s.usuario_id,{tipo:'FECHAMENTO',id:c.fechamento_id},v.snapshot.contratante.clienteId,perda);
     await evento(tx,v,s,'CONTRATO_CANCELADO_ANTES_DA_FORMALIZACAO',{contratoId:c.id,motivo:a.motivo,...context});
     return {cancelada:true};
@@ -357,15 +368,51 @@ async function assinarNoTx(tx: DbExecutor, a: { v: ContratoVersaoRecord; e: Edic
     return { assinaturaId: id };
 }
 
-/** Liberação ao cliente: só depois da assinatura do buffet; já liberada devolve sem evento novo. */
-async function liberarNoTx(tx: DbExecutor, v: ContratoVersaoRecord, e: Edicao, s: SessaoAdmin): Promise<{ liberado?: true; reutilizado?: true }> {
+/** F4a: a versão como a reserva a conhece (D = snapshot, P = proposta da edição). */
+function versaoDaReserva(v: ContratoVersaoRecord, e: Edicao, fechamentoId: string): VersaoDaReserva {
+    return { id: v.id, contratoId: v.contratoId, fechamentoId, snapshot: v.snapshot, proposta: e.dados_fonte?.revisaoInicial ?? null };
+}
+/**
+ * Liberação ao cliente: só depois da assinatura do buffet; já liberada devolve sem evento novo (E0, antes de qualquer
+ * leitura da F4). F4a (21.30.2, 21.32.2, 21.36.2): só na primeira formalização (`reserva` presente = sem vigente);
+ * plano (pré-travas, fontes e casos 1 a 6) ANTES do UPDATE, sem data; caso 7 depois do UPDATE, sob D(X). Chave
+ * desligada, tabela ausente ou criação suspensa = liberação de hoje. `ja` = pré-travas já feitas pela composta nativa.
+ */
+async function liberarNoTx(tx: DbExecutor, v: ContratoVersaoRecord, e: Edicao, s: SessaoAdmin,
+    reserva?: { fechamentoId: string; ja?: ContextoReserva }): Promise<{ liberado?: true; reutilizado?: true; reservaId?: string }> {
     if (e.estado === 'AGUARDANDO_CLIENTE')
         return { reutilizado: true };
     if (e.estado !== 'ASSINADA_KIDMAIS')
         conflito('A assinatura do buffet deve existir antes da liberação.');
+    const plano = reserva ? await planejarReservaDaLiberacao(tx, versaoDaReserva(v, e, reserva.fechamentoId), s.usuario_id, reserva.ja) : null;
     await tx.query("UPDATE contrato_edicoes SET estado='AGUARDANDO_CLIENTE',liberado_por_usuario_id=$2,liberado_em=clock_timestamp(),atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1", [v.id, s.usuario_id]);
-    await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE');
-    return { liberado: true };
+    const criada = await concluirReservaDaLiberacao(tx, plano, s.usuario_id);
+    await evento(tx, v, s, 'CONTRATO_LIBERADO_CLIENTE', criada ? { reservaId: criada } : {});
+    return criada ? { liberado: true, reservaId: criada } : { liberado: true };
+}
+
+/**
+ * F4b (21.2, 21.8.2, 21.10.9): Renovar, Soltar e "Reservar horário", depois de sessão → tenant → empresa → configuração →
+ * fechamento → contrato → fluxo (travarContratacao) e da versão travada. Os serviços da F4a conferem a linha vista na tela
+ * (RESERVA_MUDOU) e, para criar, pegam C, recebimento, catálogo, habilitação e a data. Soltar roda com a chave ligada ou
+ * desligada (só precisa da tabela) e fica auditado como as outras duas (D-F4-7).
+ */
+type AcaoReserva = Extract<z.infer<typeof acaoContratoSchema>, { acao: 'renovar_reserva' | 'soltar_reserva' | 'reservar_horario' }>;
+async function operarReserva(tx: DbExecutor, a: { c: { id: string; fechamento_id: string }; v: ContratoVersaoRecord; s: SessaoAdmin; input: AcaoReserva }) {
+    const { c, v, s, input } = a;
+    if (input.acao === 'soltar_reserva') {
+        // r1 (Astra P2): a versão da URL é a da reserva (a tela manda as duas iguais); a auditoria e o histórico ficam nela.
+        if (input.versaoId !== v.id) conflito(MENSAGENS_RESERVA.reservaMudou);
+        const solta = await soltarReservaPeloOperador(tx, c.id, { reservaId: input.reservaId, versaoId: input.versaoId }, s.usuario_id);
+        await evento(tx, v, s, 'CONTRATO_RESERVA_SOLTA', { reservaId: solta.soltaId, versaoDaReserva: input.versaoId });
+        return { soltaId: solta.soltaId };
+    }
+    const e = await edicaoDaVersao(v.id, tx);
+    if (!e) conflito(MENSAGENS_RESERVA.versaoNaoLiberada);
+    const alvo = versaoDaReserva(v, e, c.fechamento_id);
+    if (input.acao === 'renovar_reserva')
+        return { reservaId: await renovarReservaNoTx(tx, alvo, { reservaId: input.reservaId, versaoId: input.versaoId }, s.usuario_id) };
+    return reservarHorarioNoTx(tx, alvo, { ultimaReservaId: input.ultimaReservaId, chave: input.chaveIdempotencia }, s.usuario_id);
 }
 
 export async function operarContrato(versaoId: string, input: z.infer<typeof acaoContratoSchema>, token: string, context: {
@@ -394,6 +441,8 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             conflito('O snapshot da versão não corresponde ao hash preservado.');
         if(input.acao==='cancelar_contratacao')
             return cancelarContratacaoInicial(tx,{c,f,v,s,tenant,empresaAutorizada,statusAtual,rc,context,motivo:input.motivo,perda:input.perda});
+        if(input.acao==='renovar_reserva'||input.acao==='reservar_horario'||input.acao==='soltar_reserva')
+            return operarReserva(tx,{c,v,s,input});
         if(input.acao==='substituir_preparacao') {
             const anterior=(await tx.query<{usuario_id:string;dados_depois:{origem:string;motivo:string;versaoId:string}}>(
                 "SELECT usuario_id,dados_depois FROM auditoria WHERE acao='CONTRATO_PREPARACAO_SUBSTITUIDA' AND entidade_id=$1 AND dados_depois->>'chaveCriacao'=$2",[v.id,input.chaveCriacao])).rows[0];
@@ -485,7 +534,10 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         if (!e || e.revisao !== input.revisao)
             conflito('Revisão mudou ou versão legada sem edição. Atualize a tela.');
         if(input.acao==='cancelar_revisao' && input.esperado && !await trocaConfere(tx, preparacao!, input.esperado)) mudouDesdeATela(MUDOU_DESDE_A_TELA);
-        if(input.acao==='cancelar_revisao'){if(!preparacao){if(!e.origem_versao_id||!['EM_ELABORACAO','ASSINADA_KIDMAIS','AGUARDANDO_CLIENTE'].includes(e.estado)||f?.versao_em_preparacao_id!==v.id)conflito('Sem proposta legada aberta para cancelar.');await tx.query("UPDATE contrato_edicoes SET estado='CANCELADA',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1",[v.id,s.usuario_id]);await tx.query("UPDATE contrato_versoes SET status='CANCELADA' WHERE id=$1",[v.id]);await tx.query('UPDATE contrato_fluxos SET versao_em_preparacao_id=NULL WHERE contrato_id=$1',[c.id]);await evento(tx,v,s,'CONTRATO_PROPOSTA_LEGADA_CANCELADA',{motivo:input.motivo,...context});return {cancelada:true};}return cancelarPreparacao(tx,preparacao,rc,input.motivo);}
+        if(input.acao==='cancelar_revisao'){if(!preparacao){if(!e.origem_versao_id||!['EM_ELABORACAO','ASSINADA_KIDMAIS','AGUARDANDO_CLIENTE'].includes(e.estado)||f?.versao_em_preparacao_id!==v.id)conflito('Sem proposta legada aberta para cancelar.');await tx.query("UPDATE contrato_edicoes SET estado='CANCELADA',atualizado_por_usuario_id=$2 WHERE contrato_versao_id=$1",[v.id,s.usuario_id]);await tx.query("UPDATE contrato_versoes SET status='CANCELADA' WHERE id=$1",[v.id]);await tx.query('UPDATE contrato_fluxos SET versao_em_preparacao_id=NULL WHERE contrato_id=$1',[c.id]);
+            // F4a (D-F4-1): descartar a única versão antes da primeira formalização solta a reserva aberta do contrato.
+            if(!f?.versao_vigente_id)await encerrarReservaPorDescarte(tx,c.id,s.usuario_id);
+            await evento(tx,v,s,'CONTRATO_PROPOSTA_LEGADA_CANCELADA',{motivo:input.motivo,...context});return {cancelada:true};}return cancelarPreparacao(tx,preparacao,rc,input.motivo);}
         if(input.acao==='recusar_comercial'){if(!preparacao)conflito('Sem preparação operacional.');return recusarComercialPreparacao(tx,preparacao,rc,input.chaveDecisao,input.motivo);}
         if(input.acao==='revalidar_destino'){if(!preparacao||!['EM_ELABORACAO','CONGELADA'].includes(preparacao.estado))conflito('Sem preparação aberta.');const relida=(await revalidarAgendaRevisao(tx,preparacao,rc)).revisao;
             // S-E (R3-E4/R41-2): trocar só o salão do destino muda o hash v2; o documento em elaboração é recomposto (nova conferência e assinatura).
@@ -496,7 +548,13 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
         // (P2-2 do Astra r1) e a preparação congelada é conferida logo antes da primeira liberação.
         const conferePreparacao=['gerar_pdf','revisar','liberar'].includes(input.acao)||((input.acao==='assinar'||input.acao==='assinar_e_liberar')&&e.estado==='EM_ELABORACAO');
         if(preparacao && conferePreparacao)await conferirPreparacao(tx,preparacao,v,rc);
-        if(!f?.versao_vigente_id && !preparacao && !e.dados_fonte?.revisaoInicial && e.estado==='EM_ELABORACAO' && ['gerar_pdf','revisar','assinar','assinar_e_liberar'].includes(input.acao)) {
+        // F4a (21.36.2, 21.37): primeira formalização = sem vigente. Na composta nativa em elaboração, as pré-travas da
+        // reserva vêm ANTES do bloco abaixo, que pega D(X) em salaoDaEmissao; liberarNoTx reaproveita o contexto.
+        const reservaDaLiberacao = f?.versao_vigente_id ? undefined : { fechamentoId: c.fechamento_id } as { fechamentoId: string; ja?: ContextoReserva };
+        const nativaEmElaboracao = !f?.versao_vigente_id && !preparacao && !e.dados_fonte?.revisaoInicial && e.estado==='EM_ELABORACAO';
+        if(reservaDaLiberacao && nativaEmElaboracao && input.acao==='assinar_e_liberar')
+            reservaDaLiberacao.ja = await preTravasDaReserva(tx, { fechamentoId: c.fechamento_id, proposta: null });
+        if(nativaEmElaboracao && ['gerar_pdf','revisar','assinar','assinar_e_liberar'].includes(input.acao)) {
             await tx.query('SELECT id FROM clientes WHERE id=$1 FOR UPDATE',[v.snapshot.contratante.clienteId]);
             await tx.query('SELECT id FROM aniversariantes WHERE id=$1 FOR UPDATE',[v.snapshot.aniversariante.id]);
             // S-E: a conferência refaz a emissão (o salão do documento fica se ainda serve; se não, o documento está velho).
@@ -537,7 +595,7 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
             return assinarNoTx(tx, { v, e, s, tenant, preparacao, rc, context, empresaAutorizada, documentoId: input.documentoId, chave: input.chaveIdempotencia });
         }
         if (input.acao === 'liberar')
-            return liberarNoTx(tx, v, e, s);
+            return liberarNoTx(tx, v, e, s, reservaDaLiberacao);
         if (input.acao === 'assinar_e_liberar') {
             // F3b: as duas etapas no mesmo `tx`; erro em qualquer uma desfaz tudo. Mesma pessoa e documento já assinados =
             // repetição (por exemplo depois de "Só assinar"): libera uma vez; já liberada, devolve o que existe sem evento novo.
@@ -554,8 +612,8 @@ export async function operarContrato(versaoId: string, input: z.infer<typeof aca
                 const congelada = await buscarRevisaoDaVersao(v.id, tx, true);
                 if (congelada) await conferirPreparacao(tx, congelada, v, rc);
             }
-            await liberarNoTx(tx, v, relida, s);
-            return { assinaturaId: assinatura.assinaturaId, liberado: true, ...reutilizado };
+            const liberacao = await liberarNoTx(tx, v, relida, s, reservaDaLiberacao);
+            return { assinaturaId: assinatura.assinaturaId, liberado: true, ...reutilizado, ...(liberacao.reservaId ? { reservaId: liberacao.reservaId } : {}) };
         }
         if (e.estado !== 'EM_ELABORACAO' || f?.versao_em_preparacao_id !== v.id)
             conflito('Versão congelada. Crie outra versão para alterar conteúdo.');

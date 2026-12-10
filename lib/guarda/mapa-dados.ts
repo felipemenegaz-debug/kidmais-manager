@@ -86,6 +86,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   contrato_assinaturas_papel: { CONTRATO: "arquivo observacao", SEM_DADO_PESSOAL: "arquivo_sha256 arquivo_tipo payload_hash" },
   contrato_documentos: { CONTRATO: "conteudo_pdf", SEM_DADO_PESSOAL: "categoria pdf_hash snapshot_hash template_codigo" },
   contrato_edicoes: { CONTRATO: "alteracoes dados_fonte", SEM_DADO_PESSOAL: "estado tipo" },
+  // 146 (F4a): motivo do encerramento da reserva do horário (código fixo) e chave de idempotência da gravação.
+  contrato_reservas_horario: { SEM_DADO_PESSOAL: "chave_idempotencia encerramento" },
   contrato_importacao_financeiro: { CONTRATO: "decisoes", SEM_DADO_PESSOAL: "conferido_papel payload_hash situacao" },
   contrato_importacoes: { CONTRATO: "decisoes declaracao financeiro_declarado", SEM_DADO_PESSOAL: "conferido_papel documento_sha256 payload_hash situacao_contrato" },
   contrato_pendencias_financeiras: { CONTRATO: "diferencas motivo" },

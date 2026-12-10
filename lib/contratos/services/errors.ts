@@ -35,7 +35,15 @@ export type ContratoServiceErrorCode =
   | "BASE_DO_FECHAMENTO_MUDOU"
   | "CONTRATACAO_SEM_FLUXO"
   // 151 (R2-17): fechamento negociado não passa pela edição que recalcula pela tabela.
-  | "FECHAMENTO_NEGOCIADO";
+  | "FECHAMENTO_NEGOCIADO"
+  // F4a (reserva do horário ao liberar): controle ausente (503), reserva diferente da tela, horário reservado divergente
+  // no aceite, previsão diferente da gravação real (erro interno).
+  | "RESERVA_INDISPONIVEL"
+  | "RESERVA_MUDOU"
+  | "CHAVE_IDEMPOTENCIA_INVALIDA"
+  | "CHAVE_IDEMPOTENCIA_REUTILIZADA"
+  | "RESERVA_NAO_CORRESPONDE"
+  | "INCONSISTENCIA_DESTINO_RESERVA";
 
 export class ContratoServiceError extends Error {
   public readonly code: ContratoServiceErrorCode;

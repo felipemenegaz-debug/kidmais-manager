@@ -41,6 +41,12 @@ export const RETRATO_143 = "lib/exportacao/colunas-esperadas-143.json";
 // Fechamento negociado (151): modelo 151 = cadeia até a 151 sem a 098, reconhecido pela tabela propostas_fechamento; o
 // retrato traz as 4 tabelas da proposta (sem token_hash nem chave_conclusao) e base_preco/proposta_* em fechamentos.
 export const RETRATO_151 = "lib/exportacao/colunas-esperadas-151.json";
+// Reserva do horário ao liberar (146, F4a): modelo 146 = cadeia até a 152 + 146, reconhecido pela tabela
+// contrato_reservas_horario; o retrato é o da 151 mais o histórico das reservas (a tabela de controle fica fora do escopo).
+export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
+// Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151 e 152; reconhecido pela tabela das reservas SEM
+// propostas_fechamento. Retrato próprio: sem as tabelas da 147/151 e sem as colunas que elas põem em tabelas antigas.
+export const RETRATO_146_RECORTE = "lib/exportacao/colunas-esperadas-146-recorte.json";
 
 export function transacaoDo(c: Client): Transacao {
   return async (work) => {

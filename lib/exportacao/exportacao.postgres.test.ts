@@ -9,7 +9,7 @@ import { provarTenantParaExportacao, empresasSuspensasExportaveis } from "./guar
 import { ENTIDADES, FORA_DO_ESCOPO, SEGREDO } from "./entidades.ts";
 import { lerZip } from "./zip.ts";
 import type { Client } from "pg";
-import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_151, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
+import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
 
 /** Identidade sintética da suíte (senha em formato válido que não autentica). */
 const criarIdentidade: CriarIdentidade = (db, email, nome) =>
@@ -151,7 +151,9 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     // já eram exportadas e não tinham modelo nesta suíte); sem ela, a escolha anterior fica idêntica.
     const tem143 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.configuracao_agenda') AND attname = 'tolerancia_inicio_depois_minutos' AND NOT attisdropped")).rowCount === 1;
     // A 151 cria propostas_fechamento e é detectada antes da 143 (o modelo 151 também tem a coluna da 143).
-    const retrato = tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
+    // A 146 (F4a) cria contrato_reservas_horario e é detectada antes da 151 (o modelo 146 vem depois da 152); sem
+    // propostas_fechamento é o recorte de production (150 + 146 sem 147/148/151/152), com retrato próprio (f4a-r1 P2-14).
+    const retrato = tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
     if (process.env.KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO === "1") writeFileSync(retrato, `${JSON.stringify(colunas, null, 2)}\n`);
     assert.deepEqual(colunas, JSON.parse(readFileSync(retrato, "utf8")), "colunas exportadas mudaram: revise segredos e atualize o retrato");
     // Só as entidades de migrations posteriores à 089 ficam ausentes, com o motivo no manifesto.
@@ -299,6 +301,81 @@ test("exportação: propostas negociadas (151) nos quatro CSVs, isoladas entre A
         assert.ok(!cab.includes("token_hash") && !cab.includes("chave_conclusao"), `${arquivo}: sem segredo`);
       }
     }
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});
+
+/**
+ * Reserva do horário (146, F4a; sem a tabela, a suíte pula) — plano 21.14.1:
+ *   - empresa sem reserva: o CSV das reservas existe com 0 linhas e a tabela de controle nunca entra no pacote;
+ *   - depois de reservas criadas e encerradas como na volta do web (SOLTA_DESLIGAMENTO): as linhas saem no pacote da
+ *     empresa dona, com o encerramento, e nenhuma linha da outra empresa;
+ *   - o inventário anterior à F4a (sem as duas linhas) deixaria as duas tabelas sem classificação, e uma tabela pública
+ *     sem classificação recusa o pacote inteiro com 503: por isso a volta do web mira a F4a ou posterior.
+ */
+test("exportação: reservas do horário (146) no pacote da empresa dona, controle fora e inventário anterior recusado", { timeout: 300_000 }, async (t) => {
+  if (!opt()) { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c = await conectarDescartavel();
+  try {
+    if ((await c.query(`SELECT to_regclass('public.contrato_reservas_horario') AS t`)).rows[0].t === null) { t.skip("schema sem a 146"); return; }
+    assert.equal(Number((await c.query(`SELECT count(*) AS n FROM contrato_reservas_controle WHERE id`)).rows[0].n), 1, "linha de controle da 146");
+    await c.query("BEGIN");
+    const A = await montarEmpresa(c, "ResA"), B = await montarEmpresa(c, "ResB"), V = await montarEmpresa(c, "ResVazia");
+    const { gerarPacote } = await import("./pacote.ts");
+    const pacoteDe = async (empresa: string) => {
+      const p = await gerarPacote(c as unknown as DbExecutor, empresa);
+      try { return { zip: lerZip(readFileSync(p.zipCaminho)), manifesto: p.manifesto }; } finally { await p.limpar(); }
+    };
+    const CSV = "dados/contratos/contrato_reservas_horario.csv";
+    // Sem reserva: arquivo presente com 0 linhas; controle fora do pacote e fora das ausentes.
+    const vazio = await pacoteDe(V.empresa);
+    assert.ok(vazio.zip.has(CSV), "CSV das reservas no pacote mesmo vazio");
+    assert.equal(lerCsv(vazio.zip.get(CSV)!.toString("utf8")).length, 1, "só o cabeçalho");
+    assert.ok(!vazio.manifesto.arquivos.some((a) => a.tabela === "contrato_reservas_controle"), "controle fora do pacote");
+    assert.ok(!vazio.manifesto.entidadesAusentes.some((a) => a.tabela === "contrato_reservas_horario"), "146 aplicada: não é ausente");
+
+    // Reserva aberta e depois encerrada como o script de volta encerra (SOLTA_DESLIGAMENTO), em A e em B.
+    const reservar = async (f: typeof A) => {
+      const r = (await c.query<{ fechamento: string; cliente: string; contrato: string; versao: string; config: string }>(
+        `SELECT f.id AS fechamento, f.cliente_id AS cliente, ct.id AS contrato, cv.id AS versao, f.configuracao_agenda_id AS config
+           FROM fechamentos f JOIN contratos ct ON ct.fechamento_id = f.id JOIN contrato_versoes cv ON cv.contrato_id = ct.id
+          WHERE f.empresa_id = $1::uuid ORDER BY cv.numero_versao LIMIT 1`, [f.empresa])).rows[0];
+      const reserva = await id(c, `INSERT INTO contrato_reservas_horario (empresa_id, fechamento_id, cliente_id, contrato_id, contrato_versao_id, data_evento,
+          horario_inicio, horario_fim, configuracao_agenda_id, reservada_em, valida_ate, autor_id)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '2026-09-01', '14:00', '18:00', $6::uuid, clock_timestamp(), clock_timestamp() + interval '3 days', $7::uuid) RETURNING id`,
+        [f.empresa, r.fechamento, r.cliente, r.contrato, r.versao, r.config, f.gestao]);
+      const solta = await c.query(`UPDATE contrato_reservas_horario SET encerramento = 'SOLTA_DESLIGAMENTO', encerrada_em = clock_timestamp()
+         WHERE id = $1::uuid AND encerramento IS NULL RETURNING id`, [reserva]);
+      assert.equal(solta.rowCount, 1);
+      return reserva;
+    };
+    const rA = await reservar(A), rB = await reservar(B);
+    for (const [eu, minha, outra] of [[A, rA, rB], [B, rB, rA]] as const) {
+      const { zip, manifesto } = await pacoteDe(eu.empresa);
+      const bruto = zip.get(CSV);
+      assert.ok(bruto, `CSV das reservas no pacote de ${eu.marca}`);
+      const [cab, ...linhas] = lerCsv(bruto.toString("utf8"));
+      assert.deepEqual(linhas.map((l) => l[cab.indexOf("id")]), [minha], `só a reserva de ${eu.marca}`);
+      assert.equal(linhas[0][cab.indexOf("encerramento")], "SOLTA_DESLIGAMENTO");
+      assert.equal(linhas[0][cab.indexOf("empresa_id")], eu.empresa);
+      assert.ok(!bruto.toString("utf8").includes(outra), "reserva da outra empresa ausente");
+      assert.ok(!manifesto.arquivos.some((a) => a.tabela === "contrato_reservas_controle"), "controle fora do pacote");
+    }
+
+    // Inventário anterior à F4a: sem as duas linhas, as duas tabelas ficariam sem classificação…
+    const antigas = new Set([...ENTIDADES.map((e) => e.tabela), ...Object.keys(FORA_DO_ESCOPO)]);
+    antigas.delete("contrato_reservas_horario");
+    antigas.delete("contrato_reservas_controle");
+    const tabelas = (await c.query<{ t: string }>(`SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)).rows.map((r) => r.t);
+    assert.deepEqual(tabelas.filter((x) => !antigas.has(x)).sort(), ["contrato_reservas_controle", "contrato_reservas_horario"]);
+    // …e tabela pública sem classificação recusa o pacote inteiro com 503 (o mesmo efeito, provado com uma tabela de teste).
+    await c.query("SAVEPOINT sem_classificacao");
+    await c.query("CREATE TABLE public.kidmais_teste_sem_classificacao (id int)");
+    await assert.rejects(gerarPacote(c as unknown as DbExecutor, A.empresa), (e: unknown) =>
+      (e as { code?: string }).code === "EXPORTACAO_INVENTARIO_DESATUALIZADO" && (e as { httpStatus?: number }).httpStatus === 503);
+    await c.query("ROLLBACK TO SAVEPOINT sem_classificacao");
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(c);
