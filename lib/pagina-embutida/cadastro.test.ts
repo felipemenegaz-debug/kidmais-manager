@@ -7,7 +7,7 @@ import { CODIGO_EMPRESA_PUBLICA } from "../http/empresas-publicas.ts";
 import { MarketingError } from "../marketing/erros.ts";
 import { ALTURA_MAXIMA, ALTURA_MINIMA, TIPO_MENSAGEM_ALTURA, mensagemDeAltura } from "./altura.ts";
 import { esquemaSalvarOrigens, lerCadastro, normalizarOrigem, salvarCadastro } from "./cadastro.ts";
-import { codigoParaColar, enderecoLegivel, linkSimples, parDoWww } from "./codigo.ts";
+import { TELAS_DO_CODIGO, codigoParaColar, enderecoLegivel, linkSimples, parDoWww } from "./codigo.ts";
 import { ORIGEM_PERMITIDA } from "./moldura.ts";
 
 const ENV = { SITE_URL: "https://iafest.demerzellabs.com.br" };
@@ -61,6 +61,26 @@ test("normalizar: recusa http, página, busca, usuário, IP, localhost e endere�
   }
 });
 
+test("site da Kidmais Festas: só a empresa do endereço antigo libera; a plataforma continua recusada para todos", () => {
+  const KIDMAIS = "d6d038c2-8e3a-47bb-a80a-d66908664a0c";
+  const env = { ...ENV, AGENDA_PUBLICA_EMPRESA_ID: ` ${KIDMAIS.toUpperCase()} ` };
+  for (const site of ["kidmaisfestas.com", "www.kidmaisfestas.com", "kidmaisfestas.com.br", "www.kidmais.com.br"]) {
+    assert.equal(normalizarOrigem(site, env, KIDMAIS), `https://${site}`, site);
+    for (const [quem, id] of [["outra empresa", EMPRESA], ["sem empresa", undefined]] as const) {
+      const e = erroDe(() => normalizarOrigem(site, env, id));
+      assert.ok(e instanceof MarketingError && /é do iA\.Fest/.test(e.message), `${site} (${quem})`);
+    }
+    const semConfig = erroDe(() => normalizarOrigem(site, ENV, KIDMAIS));
+    assert.ok(semConfig instanceof MarketingError, `${site}: sem AGENDA_PUBLICA_EMPRESA_ID ninguém libera`);
+  }
+  for (const site of ["iafest.demerzellabs.com.br", "kidmais-manager.onrender.com", "staging.demerzellabs.com.br"]) {
+    assert.ok(erroDe(() => normalizarOrigem(site, env, KIDMAIS)) instanceof MarketingError, `${site}: nem a Kidmais libera`);
+  }
+  const plataformaNaKidmais = { ...env, SITE_URL: "https://app.kidmais.com.br" };
+  assert.ok(erroDe(() => normalizarOrigem("app.kidmais.com.br", plataformaNaKidmais, KIDMAIS)) instanceof MarketingError,
+    "endereço da plataforma num domínio da Kidmais continua recusado");
+});
+
 test("par do www: lembra o outro jeito só para o domínio principal", () => {
   assert.equal(parDoWww("https://www.buffet.com.br"), "https://buffet.com.br");
   assert.equal(parDoWww("https://buffet.com.br"), "https://www.buffet.com.br");
@@ -72,8 +92,9 @@ test("par do www: lembra o outro jeito só para o domínio principal", () => {
 });
 
 test("código e link: endereço do iA.Fest, código do buffet e tela", () => {
-  assert.equal(codigoParaColar("https://iafest.demerzellabs.com.br", "buffet-a", "saloes"),
-    '<script src="https://iafest.demerzellabs.com.br/embed.js" data-buffet="buffet-a" data-pagina="saloes"></script>');
+  assert.equal(codigoParaColar("https://iafest.demerzellabs.com.br", "buffet-a", "disponibilidade"),
+    '<script src="https://iafest.demerzellabs.com.br/embed.js" data-buffet="buffet-a" data-pagina="disponibilidade"></script>');
+  assert.deepEqual([...TELAS_DO_CODIGO], ["disponibilidade"], "Salões sozinho não tem o que mostrar sem a data");
   assert.equal(linkSimples("https://iafest.demerzellabs.com.br", "buffet-a", "disponibilidade"),
     "https://iafest.demerzellabs.com.br/b/buffet-a/disponibilidade?origem=site");
 });
@@ -95,6 +116,17 @@ function txFalsa(opcoes: { tabela?: boolean; atuais?: string[] } = {}) {
   } as unknown as DbExecutor;
   return { tx, consultas };
 }
+
+test("salvar: o site da Kidmais Festas grava só na empresa do endereço antigo", async () => {
+  const KIDMAIS = "d6d038c2-8e3a-47bb-a80a-d66908664a0c";
+  const env = { ...ENV, AGENDA_PUBLICA_EMPRESA_ID: KIDMAIS };
+  const kidmais = txFalsa();
+  const r = await salvarCadastro(kidmais.tx, KIDMAIS, { anteriores: [], origens: ["kidmaisfestas.com"] }, env);
+  assert.deepEqual(r.origens, ["https://kidmaisfestas.com"]);
+  const outra = txFalsa();
+  await assert.rejects(salvarCadastro(outra.tx, EMPRESA, { anteriores: [], origens: ["kidmaisfestas.com"] }, env), /é do iA\.Fest/);
+  assert.equal(outra.consultas.filter((c) => c.sql.startsWith("INSERT")).length, 0, "outra empresa não grava nada");
+});
 
 test("salvar: confere a lista da tela, trava por empresa e grava na ordem, sempre filtrando a empresa", async () => {
   const { tx, consultas } = txFalsa({ atuais: ["https://www.buffet.com.br"] });

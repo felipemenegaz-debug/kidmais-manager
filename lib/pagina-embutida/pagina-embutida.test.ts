@@ -19,9 +19,12 @@ test("navegação embutida: as três telas ficam em /e/<código>; o resto do flu
   assert.equal(paginaPublica("/saloes", "buffet-a", undefined, true), "/e/buffet-a/saloes");
   assert.equal(paginaPublica("/orcamento", "buffet-a", null, true), "/e/buffet-a/orcamento");
   assert.equal(paginaPublica("/fechamento", "buffet-a", null, true), "/e/buffet-a/orcamento", "na embutida o pedido é sempre /orcamento");
-  // Sem empresa, ou com a base do endereço antigo, a embutida não se aplica (a página /e/ recusa esses casos).
+  // Sem empresa nem base, a embutida não se aplica. A empresa do endereço antigo (base) fica em /e/<base> (10/12/2026).
   assert.equal(paginaPublica("/orcamento", null, null, true), "/fechamento");
-  assert.equal(paginaPublica("/disponibilidade", null, "kidmais", true), "/b/kidmais/disponibilidade");
+  assert.equal(paginaPublica("/disponibilidade", null, "kidmais", true), "/e/kidmais/disponibilidade");
+  assert.equal(paginaPublica("/fechamento", null, "kidmais", true), "/e/kidmais/orcamento");
+  assert.equal(paginaPublica("/disponibilidade", null, "kidmais", false), "/b/kidmais/disponibilidade", "fora da embutida, o legado não muda");
+  assert.equal(paginaPublica("/fechamento", null, "kidmais"), "/b/kidmais/fechamento");
   assert.equal(paginaPublica("/orcamento", "buffet-a", null, false), "/b/buffet-a/orcamento");
   assert.equal(paginaPublica("/orcamento", "buffet-a"), "/b/buffet-a/orcamento");
 });
@@ -239,15 +242,21 @@ test("pedidos simultâneos do mesmo código esperam a mesma leitura", async () =
   assert.equal(chamadas, 1);
 });
 
-test("páginas /e: só as três telas, cada uma pela guarda que exige a política do proxy; legado e /b intocados", () => {
+test("páginas /e: só as três telas, cada uma pela guarda que exige a política do proxy; o legado abre Datas livres e pedido", () => {
   const guarda = readFileSync("app/e/[empresa]/pagina-embutida.ts", "utf8");
   assert.match(guarda, /\(await headers\(\)\)\.get\(CABECALHO_MOLDURA\) !== MOLDURA_CONFERIDA\) notFound\(\);/);
-  assert.match(guarda, /if \(await codigoDaEmpresaLegada\(params\)\) notFound\(\);/);
-  assert.match(guarda, /return exigirEmpresaPublica\(params\);/);
-  for (const pagina of ["disponibilidade", "saloes", "orcamento"]) {
+  assert.equal((guarda.match(/await exigirMoldura\(\);/g) ?? []).length, 2, "as duas guardas exigem a política do proxy primeiro");
+  assert.match(guarda, /if \(legada\) return \{ tipo: "legada", codigo: legada \} as const;\s*return \{ tipo: "empresa", empresa: await exigirEmpresaPublica\(params\) \} as const;/);
+  assert.match(guarda, /if \(await codigoDaEmpresaLegada\(params\)\) notFound\(\);\s*return exigirEmpresaPublica\(params\);/, "Salões: legado fora, como em /b/");
+  const saloes = readFileSync("app/e/[empresa]/saloes/page.tsx", "utf8");
+  assert.match(saloes, /const empresa = await exigirPaginaEmbutida\(params\);/);
+  for (const pagina of ["disponibilidade", "orcamento"]) {
     const fonte = readFileSync(`app/e/[empresa]/${pagina}/page.tsx`, "utf8");
-    assert.match(fonte, /const empresa = await exigirPaginaEmbutida\(params\);/, pagina);
-    assert.match(fonte, /export \{ metadata \} from "\.\.\/pagina-embutida";/, pagina);
+    assert.match(fonte, /const pagina = await exigirPaginaEmbutidaOuLegada\(params\);/, pagina);
+    assert.match(fonte, /if \(pagina\.tipo === "legada"\) \{[\s\S]*?base=\{pagina\.codigo\}/, `${pagina}: legado com a base, igual a /b/`);
+  }
+  for (const pagina of ["disponibilidade", "saloes", "orcamento"]) {
+    assert.match(readFileSync(`app/e/[empresa]/${pagina}/page.tsx`, "utf8"), /export \{ metadata \} from "\.\.\/pagina-embutida";/, pagina);
   }
   const layout = readFileSync("app/e/[empresa]/layout.tsx", "utf8");
   assert.match(layout, /<PaginaEmbutidaProvider>/);
