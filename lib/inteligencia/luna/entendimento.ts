@@ -23,7 +23,8 @@ export type ObjetivoLuna = (typeof OBJETIVOS)[number];
 export const RELACOES = ["SEM_RASCUNHO", "RESPONDE", "CORRIGE", "TROCA_OBJETIVO", "CONSULTA_PARALELA"] as const;
 export const FESTAS = ["NENHUMA", "PROXIMA", "DA_TELA", "DA_CONVERSA", "POR_DATA"] as const;
 export const CATEGORIAS = ["DOCES", "REFRIGERANTES"] as const;
-/** Ids V1 dos sete pacotes do catálogo da Kidmais; outro pacote vem como o nome dito pelo usuário (o Core resolve na empresa). */
+/** Ids V1 dos sete pacotes do catálogo da Kidmais; outro pacote (de outra empresa ou extra da Kidmais, P_…) vem como o nome
+ * dito pelo usuário (o Core resolve na empresa). */
 export const PACOTES = ["pocket", "mini", "compacta", "essencial", "completa", "premium", "pizza_party_scienza"] as const;
 export const LIMITE_HISTORICO = 4;
 

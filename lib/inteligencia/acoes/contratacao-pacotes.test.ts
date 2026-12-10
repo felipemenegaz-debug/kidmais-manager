@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DbExecutor } from "../../db/contracts.ts";
-import { codigoDoPacoteDaTela } from "../../comercial/pacotes-v1.ts";
+import { codigoDoPacoteDaTela, pacoteComRegrasKidmais, pacoteExtraDaDona } from "../../comercial/pacotes-v1.ts";
 import {
-  codigoBancoDoPacote, combinarContratacao, contratacaoDoModelo, extrairContratacao, resolverPacote, validarContratacao, verificarContratacao, type PortaContratacao,
+  codigoBancoDoPacote, combinarContratacao, extraDaDona, contratacaoDoModelo, extrairContratacao, resolverPacote, validarContratacao, verificarContratacao, type PortaContratacao,
 } from "./contratacao.ts";
 import { ErroCampo } from "./human-gate.ts";
 import { lerPacote, pacoteDoTexto, pacoteInformado } from "../pacote-informado.ts";
@@ -50,6 +50,14 @@ test("código do pacote no banco: mesma regra do Core (codigoDoPacoteDaTela com 
   }
 });
 
+test("F3: extra da dona e regras da Kidmais com a mesma regra do Core (paridade, sem a IA importar o Core)", () => {
+  for (const id of ["pocket", "premium", "POCKET", "MINI_FESTA", "PIZZA_PARTY", LIVRE, "P_X1", "FESTA_JARDIM", "", "p_minusculo", "../P_X", "A".repeat(51), "Aluguel do Salão"]) {
+    assert.equal(extraDaDona(id), pacoteExtraDaDona(id), JSON.stringify(id));
+    // A verificação usa `dona && id é um dos sete` para escolher a regra de convidados: igual a pacoteComRegrasKidmais.
+    assert.equal(["pocket", "mini", "compacta", "essencial", "completa", "premium", "pizza_party_scienza"].includes(id), pacoteComRegrasKidmais(id, true), JSON.stringify(id));
+  }
+});
+
 test("extração: os sete V1 como antes; outro pacote pelo nome dito, até o próximo dado; pergunta direta aceita o nome", () => {
   assert.equal(extrairContratacao("crie uma festa do cliente Felipe, pacote premium, 50 convidados", null).pacote, "premium");
   assert.equal(extrairContratacao("crie uma festa do cliente Felipe, pacote festa jardim, 50 convidados", null).pacote, "festa jardim");
@@ -69,18 +77,55 @@ test("modelo (Luna): nome livre curto aceito; id V1 continua; pontuação ou tex
   assert.equal(validarContratacao({ cliente: "Felipe", pacote: "festa jardim", convidados: 40, aniversariante: "Beatriz", data: "2098-12-12", turno: "almoco" }).pacote, "festa jardim");
 });
 
-test("dona da agenda pública: só os sete ids V1, Pizza Party sob consulta, regra de convidados da Kidmais (como antes)", async () => {
+test("dona da agenda pública: os sete ids V1 como antes, Pizza Party sob consulta; os sete ids não leem a lista", async () => {
   const { p, chamadas } = porta([pacote("PREMIUM", "Festa Premium"), pacote(LIVRE, "Festa Jardim")], true);
   assert.deepEqual(await resolverPacote(tx, EMPRESA, "premium", p, true), { idDaTela: "premium", pacote: { id: "id-PREMIUM", nome: "Festa Premium", minimo: 10, maximo: 80 } });
   assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "pizza_party_scienza", p, true)))?.message), /Pizza Party está sob consulta/);
-  for (const fora of [LIVRE, "festa jardim"]) {
-    assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, fora, p, true)))?.message), /não está disponível nesta empresa/, fora);
-  }
+  assert.equal(chamadas.pacotes, 0, "id V1 sem mais texto não lê a lista de pacotes");
   // Como antes da fase 1d: na dona, o nome passa pelos reconhecedores dos sete ("pacote PREMIUM", "Festa Premium Jardim").
   for (const comoAntes of ["PREMIUM", "Festa Premium", "Festa Premium Jardim"]) {
     assert.equal((await resolverPacote(tx, EMPRESA, comoAntes, p, true)).idDaTela, "premium", comoAntes);
   }
-  assert.equal(chamadas.pacotes, 0, "dona nunca resolve por nome");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "festa infinita", p, true)))?.message), /não está disponível nesta empresa/);
+});
+
+test("F3: extras da dona (P_…) pelo código, pelo nome ou por parte dele; nunca no lugar de um dos sete", async () => {
+  const ALUGUEL = "P_ALUGUEL0001";
+  const { p } = porta([pacote("POCKET", "Kidmais Pocket"), pacote("PREMIUM", "Festa Premium"), pacote("PIZZA_PARTY", "Pizza Party"), pacote(ALUGUEL, "Aluguel do Salão", 120),
+    pacote("P_PREMIUM0002", "Premium"), pacote("P_PIZZA0003", "Pizza Party"), pacote(LIVRE, "Festa Jardim")], true);
+  const r = await resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true);
+  assert.deepEqual(r, { idDaTela: ALUGUEL, pacote: { id: `id-${ALUGUEL}`, nome: "Aluguel do Salão", minimo: 10, maximo: 120 } });
+  assert.equal((await resolverPacote(tx, EMPRESA, ALUGUEL, p, true)).idDaTela, ALUGUEL, "código P_");
+  assert.equal((await resolverPacote(tx, EMPRESA, "aluguel do salao", p, true)).idDaTela, ALUGUEL, "sem acento e minúsculo");
+  assert.equal((await resolverPacote(tx, EMPRESA, "aluguel", p, true)).idDaTela, ALUGUEL, "parte do nome");
+  assert.equal((await resolverPacote(tx, EMPRESA, "Festa Jardim", p, true)).idDaTela, LIVRE);
+  // Revisão Fable F3 (P2-1): parte do nome que também está nos sete ("festa", "kidmais") pergunta, listando todos.
+  for (const parte of ["festa", "Festa"]) assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, parte, p, true)))?.message), /Encontrei \d+ pacotes para "[Ff]esta": Festa Premium; Festa Jardim\./, parte);
+  assert.equal((await resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, "Aluguel do Salão 40 convidados")).idDaTela, ALUGUEL, "trecho com complemento");
+  // Extra com o nome de um dos sete: o V1 vence pelo nome (regras da Kidmais); só o código P_ escolhe o extra (Fable F3 P1-2).
+  assert.equal((await resolverPacote(tx, EMPRESA, "Premium", p, true)).idDaTela, "premium");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Pizza Party", p, true)))?.message), /Pizza Party está sob consulta/);
+  assert.equal((await resolverPacote(tx, EMPRESA, "P_PREMIUM0002", p, true)).idDaTela, "P_PREMIUM0002");
+  assert.equal((await resolverPacote(tx, EMPRESA, "POCKET", p, true)).idDaTela, "pocket", "POCKET cru segue o V1");
+  // Extra e um dos sete na mesma frase, nos dois sentidos: pergunta (Fable F3 P2-1).
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "50 convidados, premium")))?.message), /cita mais de um pacote/);
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "premium", p, true, null, "50 convidados, aluguel do salão")))?.message), /cita mais de um pacote/);
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "50 convidados, festa jardim")))?.message), /cita mais de um pacote/, "dois extras");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, null, "50 convidados, não quero o aluguel do salão")))?.message), /cita mais de um pacote/, "recusa do escolhido");
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "Aluguel do Salão", p, true, "Aluguel do Salão Premium")))?.message), /Não entendi qual pacote/, "extra seguido de nome V1");
+  // Isolamento: P_ de outra empresa (a porta só responde pela empresa comprovada).
+  assert.match(String((await erroDe(resolverPacote(tx, OUTRA, ALUGUEL, p, true)))?.message), /não está disponível nesta empresa/);
+  assert.match(String((await erroDe(resolverPacote(tx, OUTRA, "Aluguel do Salão", p, true)))?.message), /não está disponível nesta empresa/);
+  assert.match(String((await erroDe(resolverPacote(tx, EMPRESA, "P_OUTRA9999", p, true)))?.message), /não está disponível nesta empresa/);
+});
+
+test("F3: extra da dona usa o mínimo e o máximo dele (regras da Kidmais só para os sete)", async () => {
+  const ALUGUEL = "P_ALUGUEL0001";
+  const { p, chamadas } = porta([pacote("PREMIUM", "Festa Premium"), pacote(ALUGUEL, "Aluguel do Salão", 120)], true);
+  for (const nome of ["Aluguel do Salão", "premium"]) {
+    await verificarContratacao(tx, EMPRESA, { cliente: "Felipe Souza", pacote: nome, convidados: 40, aniversariante: "Beatriz", data: "2098-12-12", turno: "almoco" } as never, p, "2026-12-10");
+  }
+  assert.deepEqual(chamadas.convidados, [[ALUGUEL, false], ["premium", true]]);
 });
 
 test("buffet comum: código, id V1 traduzido ou nome do pacote DELE; ambíguo/inexistente pergunta com os nomes reais", async () => {

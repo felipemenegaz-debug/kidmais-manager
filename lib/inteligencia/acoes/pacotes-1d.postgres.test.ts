@@ -6,6 +6,7 @@ import type { DbExecutor } from "../../db/contracts.ts";
 import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import { salvarPacoteComercial } from "../../comercial/pacote-comercial.ts";
 import { listarPacotesContrataveisDaEmpresa } from "../../comercial/repositories/comercial.repository.ts";
+import { pacoteComRegrasKidmais } from "../../comercial/pacotes-v1.ts";
 import { ehDonaDaConfigLegada } from "../../disponibilidade/config-legada.ts";
 import { erroConvidadosEmpresa, erroConvidadosFechamento } from "../../fechamentos/convidados.ts";
 import { carregarModulo } from "../../acessos/teste-carregador.ts";
@@ -18,7 +19,8 @@ import { resolverPacote, validarContratacao, verificarContratacao, type PortaCon
  *
  *  I1 buffet comum: "festa jardim" (nome) e o código P_ resolvem para o pacote "Novo pacote" dele; o payload da revisão
  *     leva o código e o valor de tabela do serviço comercial; outro buffet não alcança o pacote;
- *  I2 dona (kidmais, 046): só os sete ids V1 — nome ou código livre recusados; Pizza Party sob consulta.
+ *  I2 dona (kidmais, 046): os sete ids V1; Pizza Party sob consulta; F3 (10/12/2026): o extra DELA (P_…) pelo nome e pelo
+ *     código, com o máximo do próprio pacote; o pacote de outra empresa continua recusado.
  *
  * Só pelo check:v1:postgres com opt-in. Dados sintéticos; nenhuma rede, nenhum modelo.
  */
@@ -80,7 +82,7 @@ test.before(async () => {
     },
     pacotes: async (t, empresaId) => (await listarPacotesContrataveisDaEmpresa(empresaId, t)).map((p) => ({ codigo: p.codigo, nome: p.nome })),
     dona: (t, empresaId) => ehDonaDaConfigLegada(t, empresaId),
-    erroConvidados: (codigo, p, n, dona) => dona
+    erroConvidados: (codigo, p, n, dona) => pacoteComRegrasKidmais(codigo, dona)
       ? erroConvidadosFechamento(n, { id: codigo, nome: p.nome, minPagantes: p.minimo ?? 1, maxPagantes: p.maximo ?? 150 })
       : erroConvidadosEmpresa(n, { nome: p.nome, minPagantes: p.minimo ?? 1, maxPagantes: p.maximo ?? 150, limiteCadastrado: p.maximo !== null }),
     horarios: async () => ({ configuracaoId: turnos[0], horarios: [{ inicio: "11:00", fim: "15:00" }] }),
@@ -133,8 +135,20 @@ test("I1/I2: a IA resolve o pacote contra os pacotes reais da empresa; a dona co
   await assert.rejects(resolverPacote(tx, B.empresa, livre, porta, false), /ainda não tem pacotes cadastrados/);
   await assert.rejects(resolverPacote(tx, B.empresa, "festa jardim", porta, false), /ainda não tem pacotes cadastrados/);
 
-  // I2: dona — nome livre ou código recusados; Pizza Party sob consulta; id V1 resolvido se o pacote existir no modelo.
+  // I2: dona — nome ou código de pacote que não é dela recusados; Pizza Party sob consulta; id V1 resolvido se o pacote existir no modelo.
   assert.equal(await ehDonaDaConfigLegada(tx, kidmais), true);
+  // F3: extra da dona ("Aluguel do Salão", P_…) criado por quem é membro dela; a IA resolve pelo nome e pelo código.
+  const m = (await client.query<{ id: string }>(`INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id::text AS id`, [kidmais, A.usuario])).rows[0].id;
+  await client.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [m]);
+  const aluguel = await emTransacao(() => salvarPacoteComercial(tx, {
+    nome: `Aluguel do Salão ${sufixo}`, descricao: null, duracaoMinutos: 240, convidadosMinimos: 20, convidadosMaximos: 60,
+    disponibilidade: todosOsDias(), faixas: [{ convidadosMin: 20, convidadosMax: 60, valor: "3000.00" }], categorias: [],
+  }, { empresaId: kidmais, usuarioId: A.usuario, requestId: randomUUID(), motivo: "Criação administrativa" }));
+  const extra = aluguel.pacote.codigo;
+  assert.equal((await resolverPacote(tx, kidmais, `aluguel do salão ${sufixo}`, porta, true)).idDaTela, extra, "F3: extra da dona pelo nome");
+  assert.equal((await resolverPacote(tx, kidmais, extra, porta, true)).idDaTela, extra, "F3: extra da dona pelo código");
+  await assert.rejects(resolverPacote(tx, B.empresa, extra, porta, false), /ainda não tem pacotes cadastrados/, "F3: outra empresa não alcança o extra da dona");
+  await assert.rejects(resolverPacote(tx, A.empresa, extra, porta, false), /Não encontrei o pacote/, "F3: nem a empresa A");
   for (const fora of ["festa jardim", livre]) await assert.rejects(resolverPacote(tx, kidmais, fora, porta, true), /não está disponível nesta empresa/, fora);
   await assert.rejects(resolverPacote(tx, kidmais, "pizza_party_scienza", porta, true), /Pizza Party está sob consulta/);
   const premiumDaDona = (await listarPacotesContrataveisDaEmpresa(kidmais, tx)).some((p) => p.codigo === "PREMIUM");
