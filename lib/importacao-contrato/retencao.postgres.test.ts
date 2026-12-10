@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel, portaDescartavel } from "../comercial/postgres-descartavel.ts";
 import { carregar, cenario, dia, executor, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
-import { candidatosRetencao, processarRetencao, type Transacao } from "./eliminacao.ts";
+import { candidatosRetencao, eliminarDocumento, processarRetencao, type Transacao } from "./eliminacao.ts";
 
 /**
  * A2 — retenção de 30 dias, script a pedido e leitura do eliminado, no PostgreSQL DESCARTÁVEL. Dados SINTÉTICOS.
@@ -15,7 +15,8 @@ import { candidatosRetencao, processarRetencao, type Transacao } from "./elimina
  *   3. o ciclo elimina, repetir não muda nada; a leitura eliminada aparece como eliminada e o PDF concluído fica;
  *   4. o mesmo arquivo depois de eliminado abre documento novo;
  *   5. script a pedido: simulação não grava; aplicado elimina o original do contrato, que passa a "eliminado em";
- *      protocolo do pedido no registro; recusa sai da lista fechada.
+ *      protocolo do pedido no registro; recusa sai da lista fechada;
+ *   6. com a 158: a concluída que a 157 deixou com a leitura revisada volta a ser candidata e perde só dados.
  * Fixture de tempo (atividade antiga) é gravada numa conexão à parte com session_replication_role = replica.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -190,4 +191,61 @@ test("A2 script a pedido: simulação não grava; aplicado elimina o original do
   const outra = await cenario(a);
   await assert.rejects(script.executar(["--ambiente", "staging", "--empresa", outra.empresa, "--documento", i.documento, "--aplicar-autorizado", "--pedido", "SUP-1"], {}, { ambiente, Client, log: () => {} }),
     (e: { codigo?: number; saida?: string }) => e.codigo === 1 && /^(DOCUMENTO_NAO_ENCONTRADO|RECUSADO DOCUMENTO_NAO_ENCONTRADO)/.test(String(e.saida)));
+});
+
+test("A2 com a 158: a concluída que guarda a leitura revisada volta a ser candidata e perde só dados", { skip: !opt(), timeout: 120_000 }, async () => {
+  if (!await instalada()) {
+    await a.query(ler("database/checks/20261210_157_precheck.sql"));
+    await a.query(ler("database/migrations/20261210_157_importacao_eliminacao.sql"));
+  }
+  const tem158 = async () => (await a.query<{ ok: boolean }>(`SELECT to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)') IS NOT NULL AS ok`)).rows[0].ok;
+  assert.equal(await tem158(), false, "a suíte aplica a 158 aqui");
+  const c = await cenario(a);
+  const x = await documentoConcluido(c);
+  await f.query(`UPDATE ia_importacoes SET dados = '{"cliente":{"nome":"Ana Revisada"}}'::jsonb WHERE id = $1`, [x.id]);
+  await envelhecer(x.documento, 31);
+  // Só a 157 (como em staging hoje): o ciclo leva a leitura, a importação concluída fica com dados e o documento sai da lista.
+  assert.deepEqual((await alvosDe([x.documento])).map((t) => t.motivo), ["RETENCAO_LEITURA_CONCLUIDA"]);
+  await processarRetencao({ transacao });
+  assert.deepEqual(await alvosDe([x.documento]), []);
+  const dados = async () => (await a.query<{ dados: unknown; status: string }>(`SELECT dados, status FROM ia_importacoes WHERE id = $1`, [x.id])).rows[0];
+  assert.deepEqual(await dados(), { dados: { cliente: { nome: "Ana Revisada" } }, status: "IMPORTADA" });
+  // Com a 158: volta como candidata (LEITURA) e o ciclo esvazia só a leitura revisada; repetir não muda nada.
+  await a.query(ler("database/checks/20261210_158_precheck.sql"));
+  await a.query(ler("database/migrations/20261210_158_importacao_concluida_eliminacao.sql"));
+  await a.query(ler("database/checks/20261210_158_postcheck.sql"));
+  assert.deepEqual((await alvosDe([x.documento])).map((t) => [t.motivo, t.escopo]), [["RETENCAO_LEITURA_CONCLUIDA", "LEITURA"]]);
+  const r = await processarRetencao({ transacao });
+  assert.ok(r && r.eliminados >= 1 && r.falhas === 0, JSON.stringify(r));
+  assert.deepEqual(await dados(), { dados: {}, status: "IMPORTADA" });
+  assert.ok(await conteudo(x.documento), "o PDF fica com o contrato");
+  const reg = (await a.query(`SELECT importacoes, extracoes FROM ia_eliminacoes WHERE documento_id = $1 ORDER BY executado_em DESC LIMIT 1`, [x.documento])).rows[0];
+  assert.deepEqual(reg, { importacoes: 1, extracoes: 0 });
+  assert.deepEqual(await alvosDe([x.documento]), []);
+  const det = await imp.detalheContratoImportado(executor(a), c.empresa, dia(0), x.id, "ADMINISTRATIVO");
+  assert.ok(det, "o contrato importado segue na tela");
+  assert.equal(det?.documento?.eliminadoEm, null);
+
+  // r4 P2 (corrida): concluída parada há 31 dias é escolhida; ANTES da escrita, a importação ganha o vínculo com a festa
+  // (061, conferido agora). A eliminação revalida a atividade sob trava, na sua transação: pula, e a leitura revisada fica.
+  const y = await documentoConcluido(c);
+  await f.query(`UPDATE ia_importacoes SET dados = '{"cliente":{"nome":"Bia Revisada"}}'::jsonb WHERE id = $1`, [y.id]);
+  await envelhecer(y.documento, 31);
+  const [alvo] = await alvosDe([y.documento]);
+  assert.deepEqual([alvo?.motivo, alvo?.escopo], ["RETENCAO_LEITURA_CONCLUIDA", "LEITURA"]);
+  const orig = (await a.query<{ id: string; sha256: string }>(`SELECT id::text, sha256 FROM ia_documento_originais WHERE documento_id = $1`, [y.documento])).rows[0];
+  await f.query(`INSERT INTO contrato_importacoes (empresa_id, importacao_id, cliente_id, fechamento_id, contrato_id, contrato_versao_id, documento_original_id, documento_sha256,
+       situacao_contrato, financeiro_declarado, agenda_a_partir_de, data_evento, horario_inicio, horario_fim, decisoes, declaracao, chave_idempotencia, payload_hash,
+       conferido_por, conferido_papel, conferido_em, request_id)
+     VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $4, $5, 'VIGENTE', 'NAO_CONFERIDO', current_date, current_date, '14:00', '18:00', '{}'::jsonb,
+       'Declaração sintética da corrida.', gen_random_uuid(), $5, $6, 'ADMINISTRATIVO', now(), gen_random_uuid())`,
+    [c.empresa, y.id, y.cliente, orig.id, orig.sha256, c.usuario]);
+  const eliminacoesAntes = (await a.query<{ n: number }>(`SELECT count(*)::int AS n FROM ia_eliminacoes WHERE documento_id = $1`, [y.documento])).rows[0].n;
+  assert.deepEqual(await eliminarDocumento(transacao, alvo), { tipo: "PULADO", razao: "ATIVIDADE_RECENTE" });
+  assert.deepEqual((await a.query(`SELECT dados, status FROM ia_importacoes WHERE id = $1`, [y.id])).rows[0], { dados: { cliente: { nome: "Bia Revisada" } }, status: "IMPORTADA" });
+  assert.equal((await a.query<{ n: number }>(`SELECT count(*)::int AS n FROM ia_eliminacoes WHERE documento_id = $1`, [y.documento])).rows[0].n, eliminacoesAntes, "nada registrado");
+  assert.deepEqual(await alvosDe([y.documento]), [], "com a atividade nova, sai da lista até ficar parado de novo");
+  // O pedido não espera a janela: elimina na hora.
+  assert.equal((await eliminarDocumento(transacao, { ...alvo, motivo: "PEDIDO" }, { pedidoRef: "PED-CORRIDA" })).tipo, "ELIMINADO");
+  assert.deepEqual((await a.query(`SELECT dados, status FROM ia_importacoes WHERE id = $1`, [y.id])).rows[0], { dados: {}, status: "IMPORTADA" });
 });

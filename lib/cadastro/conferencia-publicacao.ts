@@ -19,6 +19,8 @@ export type EstadoIa = {
      * efetiva de AI_OPENAI_BASE_URL, lida pela mesma função do transcritor).
      */
     transcricao: { provedorOpenAi: boolean; origemOficial: boolean };
+    /** Textos 2026-12-10 (A3): calculado por lib/inteligencia/publicacao.ts (estadoImportacaoParaPublicacao). */
+    importacao: { ligada: boolean; envioExterno: boolean; provedorOpenAi: boolean; origemOficial: boolean };
 };
 
 const ligado = (v: string | undefined) => v === 'true';
@@ -39,14 +41,23 @@ export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia
         // assistente (docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md, seção 10).
         { id: 'whatsapp-audio-transcricao', afirmacao: 'Com a transcrição das mensagens de voz ligada (WHATSAPP_ATENDIMENTO_AUDIO): provedor de transcrição OpenAI, na origem oficial https://api.openai.com',
             ok: !ligado(env.WHATSAPP_ATENDIMENTO_AUDIO) || (ia.transcricao.provedorOpenAi && ia.transcricao.origemOficial) },
-        { id: 'assistente-importacao', afirmacao: 'Assistente administrativo e importação de documentos por IA fora da contratação',
+        { id: 'assistente', afirmacao: 'Assistente administrativo (e operacional/Demerzel) fora da contratação',
             ok: !ia.capacidadeForaDaContratacaoAtiva },
+        // Textos 2026-12-10 (A3): documentos (contrato importado, modelo de contrato, tabela de preços) só saem do sistema para
+        // a OpenAI na origem oficial. O envio externo vale para a leitura do modelo e da tabela mesmo com a importação
+        // desligada, por isso o destino é conferido sempre que o envio está autorizado.
+        { id: 'documento-externo-destino', afirmacao: 'Com o envio de documentos ao provedor autorizado: só a OpenAI na origem oficial https://api.openai.com',
+            ok: !ia.importacao.envioExterno || (ia.importacao.provedorOpenAi && ia.importacao.origemOficial) },
+        // Importação ligada exige a rotina de eliminação (IMPORTACAO_RETENCAO_EMBUTIDA=on). A migration 157 e o reaceite das
+        // empresas não são lidos aqui: conferir pela seção 11 de docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md antes de ligar em production.
+        { id: 'importacao-eliminacao', afirmacao: 'Com a importação de contratos por IA ligada: eliminação automática ligada',
+            ok: !ia.importacao.ligada || env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on' },
         { id: 'whatsapp-canal-meta', afirmacao: 'O atendimento pelo WhatsApp envia só pela Meta (sem a variável o código envia pela Gupshup, que saiu dos textos)',
             ok: env.WHATSAPP_ATENDIMENTO_CANAL_ENVIO === 'meta' },
         { id: 'otp-meta', afirmacao: 'Os códigos de verificação saem pela Meta (WhatsApp Cloud API), não pela Gupshup',
             ok: (env.IDENTIDADE_OTP_PROVIDER ?? '').trim().toLowerCase() === 'whatsapp_cloud' && env.GUPSHUP_OTP_ENABLED !== 'true' },
-        { id: 'importacao-integracao', afirmacao: 'Integração de importação de contratos desligada',
-            ok: !ligado(env.CONTRACT_IMPORT_INTEGRATION_ENABLED) },
+        { id: 'importacao-integracao', afirmacao: 'Integração de importação de contratos só com a eliminação automática ligada',
+            ok: !ligado(env.CONTRACT_IMPORT_INTEGRATION_ENABLED) || env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on' },
         { id: 'comprovante-email', afirmacao: 'A cópia do comprovante da contratação é enviada por e-mail',
             ok: ligado(env.ASSINATURA_COMPROVANTE_EMAIL) },
         { id: 'site-responsavel', afirmacao: 'Site identifica a Demerzel Labs Ltda., CNPJ 69.938.612/0001-26',

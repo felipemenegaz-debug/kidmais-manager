@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estadoTranscricaoParaPublicacao, estadoWhatsappIaParaPublicacao, ORIGEM_OFICIAL_OPENAI } from "./publicacao.ts";
+import { estadoImportacaoParaPublicacao, estadoTranscricaoParaPublicacao, estadoWhatsappIaParaPublicacao, ORIGEM_OFICIAL_OPENAI } from "./publicacao.ts";
 import { criarTranscritorDoAmbiente, criarTranscritorOpenAI } from "./modelos/transcricao.ts";
 
 const ORCAMENTO = JSON.stringify({ moeda: "USD", porEmpresa: { custoMensal: 30 }, porCapacidade: { whatsapp_atendimento: { tokensDiario: 200000, tokensMensal: 4000000 } } });
@@ -85,4 +85,18 @@ test("textos 2026-12-02 r2: a origem conferida é a mesma para onde o transcrito
     const u = new URL(destinos[0]);
     assert.equal(u.origin === ORIGEM_OFICIAL_OPENAI && !u.username && !u.password, conferida, JSON.stringify(b));
   }
+});
+
+test("textos 2026-12-10 (A3): estado da importação de contratos para a conferência", () => {
+  const LIGADA = { INTELIGENCIA_ENABLED: "true", AI_CONTRACT_IMPORT_ENABLED: "true", AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED: "true", AI_PROVIDER_PRIMARY: "OPENAI" };
+  assert.deepEqual(estadoImportacaoParaPublicacao(LIGADA), { ligada: true, envioExterno: true, provedorOpenAi: true, origemOficial: true });
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, INTELIGENCIA_ENABLED: undefined }).ligada, false, "sem a chave-mestra");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_CONTRACT_IMPORT_ENABLED: "1" }).ligada, false, "só liga com true");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED: undefined }).envioExterno, false);
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_PROVIDER_PRIMARY: "DEEPSEEK" }).provedorOpenAi, false, "outro provedor");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_PROVIDER_PRIMARY: undefined }).provedorOpenAi, false, "sem provedor");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_PROVIDER_ECONOMY: "DEEPSEEK", AI_WORKLOAD_TIERS: JSON.stringify({ EXTRACAO_CONTRATO: "ECONOMY" }) }).provedorOpenAi, false, "workload movido para o econômico DeepSeek");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_FALLBACK_ENABLED: "true" }).provedorOpenAi, true, "a leitura de contrato nunca troca de provedor");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_OPENAI_BASE_URL: "https://proxy.exemplo.com/v1" }).origemOficial, false, "outra origem");
+  assert.equal(estadoImportacaoParaPublicacao({ ...LIGADA, AI_OPENAI_BASE_URL: `${ORIGEM_OFICIAL_OPENAI}/v1` }).origemOficial, true);
 });

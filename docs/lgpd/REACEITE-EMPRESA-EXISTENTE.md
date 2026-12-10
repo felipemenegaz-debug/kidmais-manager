@@ -10,13 +10,15 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 
 | Documento | Versão | Endereço |
 |---|---|---|
-| Termos de uso do iA.Fest | `2026-12-02-termos` | `/termos` |
-| Aviso de privacidade do iA.Fest | `2026-12-07-privacidade` | `/privacidade` |
-| Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-02-dpa` | `/acordo-de-tratamento` |
+| Termos de uso do iA.Fest | `2026-12-10-termos` | `/termos` |
+| Aviso de privacidade do iA.Fest | `2026-12-10-privacidade` | `/privacidade` |
+| Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-10-dpa` | `/acordo-de-tratamento` |
 
 As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/textos-legais/manifesto.json`. **Não copiar os hashes para este documento**: eles ainda podem mudar até a publicação. No dia do reaceite, ler os valores do manifesto **no commit que estiver em produção** (seção 4).
 
-Antes delas vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de desconto do 13º mês em diante, sem interrupção; variante 9.2), com o DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` inalterados. Os Termos 2026-12-02 são os 2026-12-01 com a frase da transcrição de voz no parágrafo do atendimento com IA e o DPA 2026-12-02 incorporado. O Aviso 2026-12-07 é o 2026-12-02 com a área da família “Minha festa” (seção própria, cookie da sessão da família, até 12 h ou 30 dias com “lembrar”, e linha na tabela de retenção); Termos e DPA não mudaram.
+As versões 2026-12-10 (importação de contratos por IA, A3 do plano A, aprovadas por Felipe em 10/12/2026) mudam **os três documentos**. O Aviso descreve a importação (o que vai à OpenAI, sem filtros, inclusive a leitura do modelo de contrato e da tabela de preços da empresa; 30 dias sem atividade para a importação não concluída e para a leitura revisada e os trechos da concluída; o arquivo original da concluída fica com o contrato; pedidos), com linhas novas nas tabelas de finalidades e de retenção. O DPA ganhou uma instrução nova (encaminhar ao suboperador o contrato enviado e o modelo de contrato, sem filtros, e guardar ou eliminar nos prazos do Aviso) e uma **finalidade nova da OpenAI**, a leitura de contratos. A OpenAI **não é suboperadora nova**. Os Termos só mudam pela versão e pela impressão digital do DPA incorporado. Para quem já aceitou as versões 2026-12-02, vale a variante 9.4 (termo novo, comunicação curta); para os demais, o fluxo completo. A ativação da importação em production depende da seção 11.
+
+Antes das 2026-12-10 vieram os Termos `2026-12-01-termos` (condição Fundador: 20% de desconto do 13º mês em diante, sem interrupção; variante 9.2), com o DPA `2026-11-17-dpa` e o Aviso `2026-11-17-privacidade` inalterados. Os Termos 2026-12-02 são os 2026-12-01 com a frase da transcrição de voz no parágrafo do atendimento com IA e o DPA 2026-12-02 incorporado. O Aviso 2026-12-07 é o 2026-12-02 com a área da família “Minha festa” (seção própria, cookie da sessão da família, até 12 h ou 30 dias com “lembrar”, e linha na tabela de retenção); Termos e DPA não mudaram.
 
 As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
@@ -103,9 +105,9 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 |---|---|
 | Identificador | `REACEITE-AAAAMMDD-NN` |
 | Empresa | id da empresa em produção |
-| Termos | `2026-12-02-termos` · SHA-256 do manifesto |
-| DPA | `2026-12-02-dpa` · SHA-256 do manifesto |
-| Aviso (ciência) | `2026-12-07-privacidade` · SHA-256 do manifesto |
+| Termos | `2026-12-10-termos` · SHA-256 do manifesto |
+| DPA | `2026-12-10-dpa` · SHA-256 do manifesto |
+| Aviso (ciência) | `2026-12-10-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
 | PDF assinado | SHA-256 · local da guarda |
 | Assinaturas | empresa: cargo, data, método · Demerzel Labs: cargo, data, método |
@@ -133,8 +135,8 @@ Fora desta entrega:
 >
 > | Documento | Versão | SHA-256 | Endereço |
 > |---|---|---|---|
-> | Termos de uso | 2026-12-02-termos | [64 caracteres, do manifesto] | [URL]/termos |
-> | Acordo de Tratamento de Dados (integra os Termos) | 2026-12-02-dpa | [64 caracteres, do manifesto] | [URL]/acordo-de-tratamento |
+> | Termos de uso | 2026-12-10-termos | [64 caracteres, do manifesto] | [URL]/termos |
+> | Acordo de Tratamento de Dados (integra os Termos) | 2026-12-10-dpa | [64 caracteres, do manifesto] | [URL]/acordo-de-tratamento |
 >
 > *Escolha da cláusula 1 (conferir na preparação do termo, olhando a vigência das tarifas da Meta dos Termos 2026-11-25 para a Empresa na data da última assinatura). Usar o texto geral acima **só** se essas tarifas já valem para a Empresa no momento da preparação, pela vigência efetiva do que ela já aceitou (ela aceitou os Termos 2026-11-25 **ou** os Termos 2026-12-01, que também trazem essas tarifas, por termo assinado ou pelo cadastro, e a data de início que vale para ela já passou) **e** não há com ela data de início ainda futura comunicada ou pactuada para outra versão (por exemplo, termo ou comunicação da variante 9.2 dos Termos 2026-12-01). Assim o termo novo não antecipa nada. Em **qualquer outro caso**, usar a variante abaixo, seja qual for a versão aceita antes, inclusive quando ela serve só para preservar uma data futura da condição Fundador com as tarifas já em vigor: último aceite das versões 2026-11-17; Termos 2026-11-25 assinados com início ainda futuro; Termos 2026-12-01 assinados com início ainda futuro; ou comunicação com data de início futura já enviada (variante 9.1, variante 9.2 ou seção 9). Na dúvida, usar a variante: assinada depois da data, ela produz o mesmo efeito do texto geral.*
 >
@@ -146,7 +148,7 @@ Fora desta entrega:
 >
 > **3. Papéis.** Para os dados pessoais que a Empresa insere ou recebe no iA.Fest, a Empresa é controladora e a Demerzel Labs é operadora, nos termos do Acordo de Tratamento de Dados. Para dados de conta, assinatura, cobrança, suporte e segurança da plataforma, a Demerzel Labs é controladora.
 >
-> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-07-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
+> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-10-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
 >
 > **5. Exportação e acesso.** Este aceite não condiciona o acesso aos dados nem a exportação, que permanecem disponíveis nos termos dos documentos.
 >
@@ -168,9 +170,9 @@ Fora desta entrega:
 >
 > Publicamos novas versões dos documentos do iA.Fest:
 >
-> - **Termos de uso**, versão 2026-12-02-termos — [link]
-> - **Acordo de Tratamento de Dados**, versão 2026-12-02-dpa — [link]
-> - **Aviso de privacidade**, versão 2026-12-07-privacidade — [link]
+> - **Termos de uso**, versão 2026-12-10-termos — [link]
+> - **Acordo de Tratamento de Dados**, versão 2026-12-10-dpa — [link]
+> - **Aviso de privacidade**, versão 2026-12-10-privacidade — [link]
 >
 > Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**[*, e nunca antes de [data de início comunicada]* (só quando o termo usa a variante da cláusula 1; ver abaixo)]. Até lá, continuam valendo os documentos que você já aceitou.
 >
@@ -180,6 +182,8 @@ Fora desta entrega:
 > - Em regra, a resposta automática a uma mensagem de voz transcrita inclui um aviso de transcrição.
 > - Mensagens de voz mais longas ou maiores, em outro formato, ou de empresa sem o assistente ligado não são enviadas à OpenAI e passam para a sua equipe.
 > - [Pontos adicionais, se houver, sempre conferidos no texto publicado.]
+>
+> **Também muda (2026-12-10): importação de contratos por IA.** Quando liberada para a sua empresa, a importação lê um contrato já assinado (PDF com texto, JPG ou PNG) e sugere os dados para cadastrar a festa. O texto extraído do contrato, ou a imagem inteira, vai à OpenAI **sem filtros**, junto com as cláusulas do modelo de contrato da sua empresa, se houver; PDF sem texto não é enviado. A leitura do modelo de contrato e a da tabela de preços também enviam esses arquivos à OpenAI. Nada entra no cadastro da festa sem a revisão de uma pessoa da sua empresa. Importação não concluída: tudo é eliminado depois de 30 dias sem atividade. Concluída: a leitura revisada e os trechos também são eliminados depois de 30 dias sem atividade; o arquivo original fica com o contrato da festa e segue a guarda dos contratos (sem festa vinculada, contada da conclusão da importação). Sua empresa é a controladora desses dados e deve informar os clientes dela.
 >
 > **Também muda no Aviso de privacidade (2026-12-07): área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa. Termos e DPA não mudaram por isso.
 >
@@ -191,9 +195,9 @@ Fora desta entrega:
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-07-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-10-privacidade".
 >
-> Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
+> Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz, e a importação de contratos por IA não é liberada para a sua empresa. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
 > Dúvidas e pedidos sobre seus dados: contato@demerzellabs.com.br (encarregado: Felipe Menegaz).
 
@@ -323,6 +327,39 @@ Comunicação:
 
 O envio é mensagem real a cliente: quem envia é Felipe.
 
+### 9.4 Variante para quem já aceitou as versões 2026-12-02 (importação de contratos por IA)
+
+As versões 2026-12-10 mudam o DPA (finalidade nova da OpenAI: leitura de contratos), e os Termos incorporam o DPA por versão e impressão digital. Por isso a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **assina termo novo** (seção 8, com as versões 2026-12-10) para ter a importação. A comunicação é curta.
+
+- **Pré-condições (seção 4):** todas, com as versões 2026-12-10.
+- **Passos 1 a 8 (seção 5):** como no fluxo completo, com a comunicação abaixo no lugar da seção 9.
+- **Sem a assinatura:** nada muda no uso; a empresa só fica sem a importação (seção 11).
+
+Comunicação:
+
+> **Assunto:** iA.Fest: novos Termos e Acordo de Tratamento de Dados (importação de contratos por IA)
+>
+> Olá, [nome].
+>
+> Publicamos novas versões dos documentos do iA.Fest: **Termos de uso** 2026-12-10-termos — [link]; **Acordo de Tratamento de Dados** 2026-12-10-dpa — [link]; **Aviso de privacidade** 2026-12-10-privacidade — [link]/privacidade. Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**.
+>
+> **O que muda: importação de contratos por IA.** Quando liberada para a sua empresa, a importação lê um contrato já assinado (PDF com texto, JPG ou PNG) e sugere os dados para cadastrar a festa.
+> - O texto extraído do contrato, ou a imagem inteira, vai à OpenAI **sem filtros**, com os dados pessoais que estiverem nele, junto com as cláusulas do modelo de contrato da sua empresa, se houver. PDF sem texto não é enviado.
+> - A leitura do modelo de contrato e a da tabela de preços da sua empresa, usadas para configurar o sistema, também enviam esses arquivos à OpenAI; eles não devem conter dados de clientes.
+> - O arquivo e a leitura ficam guardados para a revisão; nada entra no cadastro da festa sem a revisão de uma pessoa da sua empresa.
+> - Importação não concluída: o arquivo, a leitura e os dados em revisão são eliminados depois de 30 dias sem atividade; fica só um registro sem conteúdo. Concluída: a leitura revisada e os trechos também são eliminados depois de 30 dias sem atividade; o arquivo original fica com o contrato da festa e segue a guarda dos contratos (sem festa vinculada, contada da conclusão da importação).
+> - Sua empresa é a controladora desses dados: cabe a ela informar os clientes e revisar o resultado antes de gravar, inclusive quando houver dados de crianças. Os clientes dela fazem os pedidos à sua empresa, que os encaminha a nós.
+>
+> **O que você precisa fazer:**
+> - **Representante legal:** assinar o termo de aceite anexo.
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-10-privacidade".
+>
+> Sem a assinatura, nada muda no uso: só a importação de contratos por IA não é liberada para a sua empresa. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
+>
+> Dúvidas e pedidos sobre seus dados: contato@demerzellabs.com.br (encarregado: Felipe Menegaz).
+
+O envio é mensagem real a cliente: quem envia é Felipe.
+
 ## 10. Ativação da transcrição de voz (WHATSAPP_ATENDIMENTO_AUDIO)
 
 A chave `WHATSAPP_ATENDIMENTO_AUDIO` é **global do ambiente**: ligada, vale para toda empresa com direito ao atendimento com IA e assistente ligado. O worker **não** confere as evidências do passo 2 por empresa. A conferência pré-publicação (`whatsapp-audio-transcricao`) só confere provedor e origem da transcrição (OpenAI na origem oficial `https://api.openai.com`).
@@ -338,7 +375,7 @@ Antes de ligar a chave em **production** (Felipe; nenhum agente liga a chave):
    Plano, concessão, assistente desligado e falta de conexão **não** são exceção: a própria empresa (ou uma mudança de plano) os altera sem passar por esta conferência.
 2. **Conferir a evidência de cada empresa para as versões 2026-12-02.** Para empresas clientes, é obrigatório comprovar o aceite vigente. Para conta interna de teste da Demerzel Labs, conferir as condições da terceira evidência.
    - **Termo de aceite** das versões `2026-12-02-termos` e `2026-12-02-dpa` assinado pelas duas partes (seção 6) e já em vigor para ela (quando o termo usou a variante da cláusula 1, a data definida nela já passou).
-   - **Cadastro que já incorporou as versões vigentes:** empresa criada pelo cadastro público depois da publicação das versões 2026-12-02, com aceite de origem `NOVA_EMPRESA` vinculado a ela em `aceites_documentos_legais`, de `TERMOS_USO` `2026-12-02-termos` com o hash do manifesto (os Termos incorporam o DPA `2026-12-02-dpa` por versão e hash). Aceite (no cadastro ou por termo) dos Termos `2026-12-01-termos` da condição Fundador **não** vale: eles incorporam o DPA `2026-11-17-dpa`, sem a transcrição. Empresa cliente criada pelo painel do desenvolvedor (provisionamento de contratante) **não** grava aceite da empresa na criação: precisa do termo de aceite.
+   - **Cadastro que já incorporou as versões vigentes:** empresa criada pelo cadastro público depois da publicação das versões 2026-12-02, com aceite de origem `NOVA_EMPRESA` vinculado a ela em `aceites_documentos_legais`, de `TERMOS_USO` `2026-12-02-termos` com o hash do manifesto (os Termos incorporam o DPA `2026-12-02-dpa` por versão e hash). Aceite das versões 2026-12-10 (cadastro ou termo) também vale: o DPA 2026-12-10 mantém a transcrição. Aceite (no cadastro ou por termo) dos Termos `2026-12-01-termos` da condição Fundador **não** vale: eles incorporam o DPA `2026-11-17-dpa`, sem a transcrição. Empresa cliente criada pelo painel do desenvolvedor (provisionamento de contratante) **não** grava aceite da empresa na criação: precisa do termo de aceite.
    - **Conta interna de teste da Demerzel Labs.** A declaração do modelo da seção 10.1 vale como evidência para a ativação somente se **todas** as condições abaixo forem cumpridas:
      1. No painel do desenvolvedor, abrir **Contratantes** (`/desenvolvedor/empresas`), localizar a conta pelo código e conferir **Uso da empresa: Interna** na ficha. A ação **Marcar como interna…** da ficha, com motivo e confirmação, grava `uso = 'INTERNA'` para o `empresa_id` em `plataforma_empresas_uso` (migration 134). `lib/desenvolvedor/empresas.ts` grava a marca em `alterarUsoEmpresa` e lê o uso para a lista e a ficha. Sem a tabela ou sem linha para a empresa, o uso é `CLIENTE`.
      2. Conferir a declaração assinada eletronicamente pelo representante legal da Demerzel Labs (gov.br ou ICP-Brasil) e validar a assinatura conforme o passo 4 da seção 5. Conferir se o código coincide com o da ficha e se a declaração identifica a conta como própria da Demerzel Labs, sem cliente, contratante ou terceiro titular da conta, com dados de contratante fictícios. A declaração deve afirmar que a Demerzel Labs é a única responsável (controladora) pelos dados da conta. Conferir as versões e os SHA-256 completos dos Termos, do DPA e do Aviso vigentes conforme a seção 4. A declaração deve restringir o uso a testes da própria Demerzel Labs, com número de WhatsApp não divulgado a clientes e mensagens só de pessoas da Demerzel Labs ou previamente informadas do teste e da transcrição.
@@ -350,7 +387,7 @@ Antes de ligar a chave em **production** (Felipe; nenhum agente liga a chave):
 5. **Registrar a ativação** na nota da tarefa no vault. Anotar data e hora, a lista de empresas `ATIVA` e a evidência de cada uma, as empresas fora da lista e o motivo (status `SUSPENSA`/`DESATIVADA` ou modo `PILOTO`), e o resultado da conferência pré-publicação. Para cada evidência, anotar o termo assinado e a data de vigência, o aceite do cadastro e sua data, ou o código da conta interna, a data da conferência da marca `INTERNA` e as referências à declaração assinada e ao relatório de validação guardados na pasta privada.
 6. **Depois de ligada:**
    - **mudança de plano**, concessão, assistente ligado ou número conectado por uma empresa já conferida dispensam nova conferência enquanto a evidência do passo 2 continuar válida;
-   - **empresa nova pelo cadastro público** não exige nova conferência: o cadastro grava o aceite das versões vigentes (2026-12-02, enquanto não houver outras);
+   - **empresa nova pelo cadastro público** não exige nova conferência: o cadastro grava o aceite das versões vigentes (2026-12-02 ou posteriores; hoje, 2026-12-10);
    - **exigem a conferência do passo 2 antes**, porque passam pelo operador: reativar empresa suspensa, passar para o modo `MULTI` ou trocar a empresa piloto, e provisionar empresa pelo painel do desenvolvedor. Com a chave ligada, o provisionamento de empresa cliente exige o termo de aceite assinado. Para conta interna de teste, cumprir todas as condições do passo 2 antes de ela ser alcançada;
    - a evidência de conta interna perde a validade se a conta for cedida a cliente, usada em atendimento real ou perder a marca `INTERNA`. Se a conta já estiver alcançada ou vier a ser alcançada, desligar a chave para o ambiente inteiro até haver aceite vigente do contratante;
    - se uma empresa alcançada não tiver nenhuma das evidências aplicáveis do passo 2, desligar a chave para o ambiente inteiro até cumprir o passo 2.
@@ -374,3 +411,25 @@ Antes de ligar a chave em **production** (Felipe; nenhum agente liga a chave):
 > [Local], [data].
 >
 > [Assinatura eletrônica do representante legal da Demerzel Labs, via gov.br ou ICP-Brasil]
+
+## 11. Ativação da importação de contratos por IA (AI_CONTRACT_IMPORT_ENABLED)
+
+A importação é ligada no ambiente por `INTELIGENCIA_ENABLED=true` e `AI_CONTRACT_IMPORT_ENABLED=true`. A diferença para a transcrição (seção 10): o operador escolhe as empresas pela `AI_TENANT_ALLOWLIST` (`grupoAtivoParaEmpresa` em `lib/inteligencia/flags.ts`). **Vazia ou ausente, a lista libera todas as empresas.** Com a lista definida e válida, só as empresas listadas têm a importação. Lista com qualquer entrada inválida (os ids vão separados por vírgula) bloqueia **todas** as empresas, e a mesma lista vale também para os grupos de leitura e de ações administrativas da IA: conferir a lista depois de gravar a variável. A própria empresa não entra na lista sozinha: mudar a lista é mudar variável do ambiente, papel do operador.
+
+Antes de ligar em **production** (Felipe; nenhum agente liga a chave):
+
+1. **Pré-requisitos do ambiente:**
+   - textos 2026-12-10 no ar em production, com o SHA-256 conferido no manifesto do commit no ar (seção 4);
+   - migrations 157 e 158 **registradas** no banco de production (conferir no registro de migrations, não pelo arquivo na branch); sem a 158, a leitura revisada da importação concluída não é eliminada em 30 dias, como os textos prometem;
+   - `IMPORTACAO_RETENCAO_EMBUTIDA=on` (rotina de eliminação dos 30 dias);
+   - conferência pré-publicação (`node --experimental-strip-types scripts/conferir-publicacao-textos-legais.mjs` no shell do serviço de production) sem falhas, inclusive os itens `documento-externo-destino` (com `AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED=true`, só a OpenAI na origem oficial `https://api.openai.com`), `importacao-eliminacao` (eliminação ligada) e `importacao-integracao`. A conferência lê só o ambiente: a 157, a 158 e as evidências do passo 3 são conferidas à mão.
+   - **envio externo de documentos:** `AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED=true` libera, para **todas** as empresas e fora da `AI_TENANT_ALLOWLIST`, a leitura do modelo de contrato e a da tabela de preços (o mesmo caminho da importação). Por isso essa variável só fica `true` em production com a evidência 2026-12-10 de **toda** empresa `ATIVA` (seção 10, passo 2, com as versões 2026-12-10). Conferir o valor no painel do Render antes de começar; se já estiver `true`, desligar antes de publicar as 2026-12-10 e só religar com o reaceite de toda empresa `ATIVA`, salvo decisão expressa de Felipe registrada na nota da tarefa, com prazo para concluir o reaceite.
+2. **Definir a `AI_TENANT_ALLOWLIST`** com os ids das empresas que vão receber a importação. Recomendado: nunca ligar com a lista vazia em production, porque ela alcançaria toda empresa do ambiente, inclusive as criadas depois.
+3. **Conferir a evidência de cada empresa da lista para as versões 2026-12-10**, como no passo 2 da seção 10, trocando as versões:
+   - termo de aceite das versões `2026-12-10-termos` e `2026-12-10-dpa` assinado pelas duas partes e já em vigor (variante 9.4 para quem tinha as 2026-12-02);
+   - cadastro público feito depois da publicação das 2026-12-10, com aceite `NOVA_EMPRESA` de `TERMOS_USO` `2026-12-10-termos` e o hash do manifesto. Aceite das versões 2026-12-02 ou anteriores **não** vale: o DPA delas não tem a leitura de contratos;
+   - conta interna de teste da Demerzel Labs: as condições da seção 10 (marca `INTERNA` e declaração da seção 10.1 com as versões e SHA-256 2026-12-10). Os contratos usados nela devem ser fictícios ou da própria Demerzel Labs.
+   A ciência do Aviso pelos demais usuários não é condição para ligar.
+4. **Ligar só com todas as empresas da lista conferidas.** Empresa pendente fica fora da lista; as demais seguem sem a importação, com acesso, consulta e exportação normais.
+5. **Registrar a ativação** na nota da tarefa no vault: data e hora, a lista (por código da empresa, sem dados pessoais), a evidência de cada empresa, o registro da 157 e da 158 e o resultado da conferência pré-publicação.
+6. **Depois de ligada:** acrescentar empresa à lista exige antes o passo 3 para ela. Se a evidência de uma empresa da lista deixar de valer (conta interna cedida a cliente, por exemplo), tirar a empresa da lista. Esvaziar a lista libera todas: só com todas as empresas `ATIVA` conferidas.
