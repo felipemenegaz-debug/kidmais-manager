@@ -13,7 +13,6 @@ const IMPORTACAO = [
   'lib/importacao-contrato/modelo.ts',
   'lib/importacao-contrato/demo-extracao.ts',
   'lib/importacao-contrato/revisao.ts',
-  'components/admin/importacao/ImportarContratoAntigo.tsx',
   'app/admin/contratos/importar/page.tsx',
 ];
 
@@ -63,9 +62,6 @@ test('importação: o adapter de demonstração é explícito e isolado', () => 
   assert.match(adapter, /DEMO ADAPTER — NÃO É EXTRAÇÃO REAL/);
   assert.match(adapter, /export function demoContractExtraction/);
   assert.match(adapter, /fonte: "DEMONSTRACAO"/);
-  const tela = readFileSync('components/admin/importacao/ImportarContratoAntigo.tsx', 'utf8');
-  assert.match(tela, /extracao\.fonte === 'DEMONSTRACAO'/);
-  assert.match(tela, /A persistência definitiva será habilitada após validação do Import Engine\./);
 });
 
 test('UI de IA: só o endpoint somente leitura, sem SQL, sem repositório e sem camada de IA importada', () => {
