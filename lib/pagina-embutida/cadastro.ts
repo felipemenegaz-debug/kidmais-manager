@@ -10,7 +10,7 @@
 import { z } from "zod";
 import type { DbExecutor } from "../db/contracts.ts";
 import { MarketingError, conflito } from "../marketing/erros.ts";
-import { hostReservado, type AmbienteDominios } from "../marketing/dominios/hosts.ts";
+import { dominioDaKidmais, hostDaPlataforma, hostReservado, type AmbienteDominios } from "../marketing/dominios/hosts.ts";
 import { MAXIMO_ORIGENS, ORIGEM_PERMITIDA } from "./moldura.ts";
 
 const MENSAGEM_FORMATO = "Escreva só o endereço do site, sem página. Exemplo: www.seusite.com.br";
@@ -22,9 +22,10 @@ function recusar(mensagem: string): never {
 /**
  * Transforma o que o buffet digitou numa origem da 155 (https://host[:porta], minúsculas, sem barra).
  * Aceita "www.site.com.br", "https://www.site.com.br/" e acentos (vira o endereço técnico do navegador). Recusa http,
- * página, busca, usuário, IP, localhost e endereços do próprio iA.Fest.
+ * página, busca, usuário, IP, localhost e endereços do próprio iA.Fest. Os domínios do site da Kidmais Festas só passam
+ * para a empresa do endereço antigo (AGENDA_PUBLICA_EMPRESA_ID), que é a própria Kidmais (10/12/2026).
  */
-export function normalizarOrigem(digitado: string, env: AmbienteDominios = process.env): string {
+export function normalizarOrigem(digitado: string, env: AmbienteDominios = process.env, empresaId?: string): string {
   let texto = digitado.trim().toLowerCase();
   if (!texto) recusar("Escreva o endereço do site.");
   if (texto.length > 300) recusar(MENSAGEM_FORMATO);
@@ -45,8 +46,14 @@ export function normalizarOrigem(digitado: string, env: AmbienteDominios = proce
   const origem = `https://${host}`;
   if (!ORIGEM_PERMITIDA.test(origem) || origem.length > 270) recusar("Esse endereço não parece um site. Confira e tente de novo.");
   const nome = host.replace(/:\d+$/, "");
-  if (hostReservado(nome, env)) recusar("Esse endereço é do iA.Fest. Cadastre o endereço do site do seu buffet.");
+  if (hostReservado(nome, env) && !siteDaPropriaKidmais(nome, env, empresaId)) recusar("Esse endereço é do iA.Fest. Cadastre o endereço do site do seu buffet.");
   return origem;
+}
+
+function siteDaPropriaKidmais(host: string, env: AmbienteDominios, empresaId?: string) {
+  const idDaKidmais = env.AGENDA_PUBLICA_EMPRESA_ID?.trim().toLowerCase();
+  return Boolean(empresaId && idDaKidmais && empresaId.toLowerCase() === idDaKidmais)
+    && dominioDaKidmais(host) && !hostDaPlataforma(host, env);
 }
 
 export type CadastroPaginaEmbutida = {
@@ -87,7 +94,7 @@ export const esquemaSalvarOrigens = z.object({
 export type SalvarOrigens = z.infer<typeof esquemaSalvarOrigens>;
 
 export async function salvarCadastro(tx: DbExecutor, empresaId: string, pedido: SalvarOrigens, env: AmbienteDominios = process.env) {
-  const novas = [...new Set(pedido.origens.map((o) => normalizarOrigem(o, env)))];
+  const novas = [...new Set(pedido.origens.map((o) => normalizarOrigem(o, env, empresaId)))];
   if (novas.length > MAXIMO_ORIGENS) recusar(`Cadastre até ${MAXIMO_ORIGENS} sites.`);
   if (!(await tabelaExiste(tx))) {
     throw new MarketingError("PAGINA_EMBUTIDA_INDISPONIVEL", "Esta função ainda não está disponível. Tente de novo mais tarde.", 409);
