@@ -31,17 +31,17 @@ import {
   duracaoAceita,
   duracaoDoPacoteDaEmpresa,
 } from "@/lib/disponibilidade/services";
-import { codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
+import { codigoDoPacoteDoPainel } from "@/lib/comercial/pacotes-v1";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
 import { listarPacotesContrataveisDaEmpresa } from "@/lib/comercial/repositories";
 import { paginaPublica } from "@/lib/fechamentos/rota-publica";
 import { escopoCotacaoPublica } from "@/lib/comercial/cotacao-publica";
-import { pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponibilidade-pacote-publica";
+import { extrasDaDona, pacotesDaAgendaDaEmpresa } from "@/lib/comercial/disponibilidade-pacote-publica";
 import { pertencimentoComprovado } from "@/lib/agenda/ocupantes-do-dia";
 import { descontosPublicosDaEmpresa } from "@/lib/comercial/descontos-dia-publico";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
-import { descontosPorIdV1 } from "@/lib/comercial/descontos-dia";
+import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import {
   bloqueioLegadoSemDono,
   liberarBloqueioLegadoPelaEmpresa,
@@ -282,9 +282,11 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
   // empresas, as regras configuradas por ELAS — a mesma leitura da cotação pública em /b/<código> e do servidor.
   // O seletor de pacote dessas empresas lista só os pacotes que elas têm (empresa nova = nenhum, sem catálogo Kidmais),
   // inclusive os criados por "Novo pacote"; o id de cada um é o código do pacote no banco (POCKET, P_…).
-  const daEmpresa = configuracaoComercial
-    ? null
-    : await pacotesDaAgendaDaEmpresa(tx, empresaComprovada, listarPacotesContrataveisDaEmpresa);
+  const lidosDaEmpresa = await pacotesDaAgendaDaEmpresa(tx, empresaComprovada, listarPacotesContrataveisDaEmpresa);
+  const daEmpresa = configuracaoComercial ? null : lidosDaEmpresa;
+  // F1 (09/12/2026): a dona continua com os sete V1 pela regra legada e passa a ver também os pacotes extras dela (P_…,
+  // "Novo pacote"), com as regras da tela de Pacotes, em campos à parte (`pacotes`/`regrasPacotes` seguem null para ela).
+  const extras = configuracaoComercial ? extrasDaDona(lidosDaEmpresa) : null;
   const regrasPacotes = daEmpresa ? daEmpresa.regras : null;
   const pacotes = daEmpresa ? daEmpresa.pacotes : null;
   // Astra r1, P2: a agenda do painel mostra o desconto por dia que a cotação do servidor cobra (regras da empresa,
@@ -293,7 +295,7 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
   // Código da empresa lido uma vez: serve aos descontos e ao endereço público (antes, duas idas iguais).
   const codigo = (await tx.query<{ codigo: string }>("SELECT codigo FROM public.empresas WHERE id = $1::uuid", [empresaComprovada])).rows[0]?.codigo ?? null;
   const regrasDia = await descontosPublicosDaEmpresa(tx, empresaComprovada, codigo);
-  const descontosEmpresa = regrasDia ? (configuracaoComercial ? descontosPorIdV1(regrasDia) : regrasDia) : null;
+  const descontosEmpresa = regrasDia ? (configuracaoComercial ? descontosDaDonaNoPainel(regrasDia) : regrasDia) : null;
   // Fase 2 (154): as promoções de pacote, como em /api/disponibilidade, para o painel somar ao desconto do dia.
   const promocoes = await promocoesPublicasDaEmpresa(tx, empresaComprovada);
 
@@ -312,6 +314,7 @@ async function montarConfigAdmin(tx: DbExecutor, escopo: EscopoAgenda, empresaCo
     configuracaoComercial,
     regrasPacotes,
     pacotes,
+    ...(extras ? { pacotesExtras: extras.pacotes, regrasExtras: extras.regras } : {}),
     // "Ver tela do cliente": a dona continua no endereço atual; as demais, no endereço público delas (/b/<código>).
     telaDoCliente: configuracaoComercial ? telaDoClienteGlobal(process.env) : await telaDoClienteDaEmpresa(tx, empresaComprovada, codigo),
     bloqueios,
@@ -353,9 +356,9 @@ export async function GET(request: NextRequest) {
       const lido = await escopoEUnidadesDaEmpresa(tx, tenant.empresaComprovada, unidadeSchema.parse(q.get("unidadeId") || null));
       const escopo = lido.escopo;
       const dona = await ehDonaDaConfigLegada(tx, tenant.empresaComprovada);
-      // Id da tela → código, como no fechamento administrativo: dona da agenda pública = ids V1; demais = código próprio.
+      // Id da tela → código, como no fechamento administrativo: dona = ids V1 e código dos extras; demais = código próprio.
       const pacoteDaTela = q.get("pacote");
-      const pacoteCodigo = pacoteDaTela ? codigoDoPacoteDaTela(pacoteDaTela, !dona) ?? undefined : undefined;
+      const pacoteCodigo = pacoteDaTela ? codigoDoPacoteDoPainel(pacoteDaTela, dona) ?? undefined : undefined;
       const opcoes = { duracaoMinutos: duracaoAceita(q.get("duracao")) ?? await duracaoDoPacoteDaEmpresa(tx, tenant.empresaComprovada, pacoteCodigo), incluirCombinados: true };
       // Horários calculados do recurso (substitui, no painel, a API pública sem tenant).
       const dias = data

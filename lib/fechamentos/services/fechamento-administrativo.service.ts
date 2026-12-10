@@ -10,7 +10,7 @@ import { validarCadastroBasicoCliente, camposFaltantesParaContrato } from '../..
 import { revalidarHorarioSelecionado } from '../../disponibilidade/services';
 import { escopoDaEmpresa } from '../../disponibilidade/escopo';
 import { buscarPacoteVigenteDaEmpresaPorCodigo } from '../../comercial/repositories';
-import { codigoDoPacoteDaTela } from '../../comercial/pacotes-v1';
+import { codigoDoPacoteDoPainel, pacoteComRegrasKidmais } from '../../comercial/pacotes-v1';
 import { FORMA_PAGAMENTO_BANCO, moedaParaNumeroServidor, traduzirAdicionais } from '../comercial-input';
 import { erroConvidadosEmpresa, erroConvidadosFechamento } from '../convidados';
 import { ehDonaDaConfigLegada } from '../../disponibilidade/config-legada';
@@ -251,16 +251,17 @@ type PedidoPainel = ReturnType<typeof fechamentoAdministrativoSchema.parse>;
 
 /** Pacote (empresa comprovada), convidados e unidade: as mesmas conferências na criação e na prévia. */
 async function pacoteDoPainel(input: PedidoPainel, empresaId: string, tx: DbExecutor) {
-    // Dona da agenda pública: os sete ids V1 e as regras da Kidmais (Pizza Party sob consulta, Compacta com 40), como
-    // antes. Demais empresas: o código do pacote delas (POCKET, P_…), com só o mínimo e o máximo cadastrados.
+    // Dona da agenda pública: os sete ids V1 com as regras da Kidmais (Pizza Party sob consulta, Compacta com 40), como
+    // antes, e os pacotes extras dela (P_…) como os de qualquer empresa. Demais empresas: o código do pacote delas
+    // (POCKET, P_…), com só o mínimo e o máximo cadastrados.
     const dona = await ehDonaDaConfigLegada(tx, empresaId);
-    const codigoPacote = codigoDoPacoteDaTela(input.pacote, !dona);
+    const codigoPacote = codigoDoPacoteDoPainel(input.pacote, dona);
     if (!codigoPacote) throw new FechamentoServiceError('PACOTE_FORA_ESCOPO_V1', 'Pacote fora do escopo V1.', 409);
     if (dona && input.pacote === 'pizza_party_scienza') throw new FechamentoServiceError('DADOS_INVALIDOS', 'O Pizza Party está sob consulta. Confirme com a equipe antes de continuar.', 409);
     // Pacote da empresa COMPROVADA (Tenant Context), nunca do catálogo público sem tenant (que continua recusado).
     const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(empresaId, codigoPacote, tx);
     if (!pacote) throw new FechamentoServiceError('DADOS_INVALIDOS', 'Pacote não disponível.', 404);
-    const erroConvidados = dona
+    const erroConvidados = pacoteComRegrasKidmais(input.pacote, dona)
         ? erroConvidadosFechamento(input.convidadosPagantes, {
             id: input.pacote, nome: pacote.nome, minPagantes: pacote.convidadosMinimos ?? 1, maxPagantes: pacote.convidadosMaximos ?? 150,
         })

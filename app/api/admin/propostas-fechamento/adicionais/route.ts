@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { adicionaisDoPacoteNoTenant } from "@/lib/comercial/adicionais-tenant";
-import { codigoDoPacoteDaTela } from "@/lib/comercial/pacotes-v1";
+import { codigoDoPacoteDoPainel } from "@/lib/comercial/pacotes-v1";
 import { ehDonaDaConfigLegada } from "@/lib/disponibilidade/config-legada";
 import { LIMITE_CONVIDADOS } from "@/lib/fechamentos/propostas/composicao";
 import { PropostaError } from "@/lib/fechamentos/propostas/erros";
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     await exigirPropostasInstaladas(tx);
     const f = filtrosDaConsulta(request, ["pacote", "data", "convidados"] as const);
     const convidados = /^[0-9]{1,6}$/.test(f.convidados ?? "") ? Number(f.convidados) : NaN;
-    const pacoteCodigo = codigoDoPacoteDaTela(f.pacote ?? "", !(await ehDonaDaConfigLegada(tx, tenant.empresaComprovada)));
+    const pacoteCodigo = codigoDoPacoteDoPainel(f.pacote ?? "", (await ehDonaDaConfigLegada(tx, tenant.empresaComprovada)));
     // Data de calendário (r3): "2027-02-30" é 400, não erro interno no cast do banco.
     if (!pacoteCodigo || !f.data || !dataIsoValida(f.data) || !Number.isInteger(convidados) || convidados < 1 || convidados > LIMITE_CONVIDADOS) {
       throw new PropostaError("DADOS_INVALIDOS", "Informe pacote, data e convidados válidos.", 400);

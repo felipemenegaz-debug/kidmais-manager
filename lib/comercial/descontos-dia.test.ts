@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
+import { descontosDaDonaNoPainel, descontosPorIdV1 } from './descontos-dia.ts';
 import { aindaPodeValer, avisoEconomize, descontoSobreBase, origemDoDescontoCotado, textoPercentual, diaSemanaIso, regraDoDia, rotuloDias, tituloDescontoDia, TETO_DESCONTO_DIA, type RegraDescontoDiaPublica } from './descontos-dia.ts';
 
 /**
@@ -122,12 +123,13 @@ test('limites estáticos: serviço só toca regras_desconto_pacote e auditoria; 
   assert.match(s, /auditarMutacaoComercial\(/);
   const pub = codigo('lib/comercial/descontos-dia-publico.ts');
   assert.doesNotMatch(pub, /observacoes|r\.id\b/);
-  assert.match(pub, /p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND r\.ativo/);
+  assert.match(pub, /LEFT JOIN public\.regras_desconto_pacote r ON r\.pacote_id = p\.id AND r\.ativo AND r\.percentual > 0/);
+  assert.match(pub, /WHERE p\.empresa_id = \$1::uuid AND p\.ativo AND p\.vigente AND p\.arquivado_em IS NULL/, 'todo pacote à venda, com ou sem regra (P3-1)');
   assert.doesNotMatch(pub, /"kidmais"|empresaDonaDaConfigLegada/, 'Kidmais não tem mais caminho próprio (18/11)');
   const rota = codigo('app/api/disponibilidade/route.ts');
   assert.match(rota, /codigo === null\s*\? Promise\.all\(\[lerComercialPublico\(db\(\)\), escopo\.empresaId \? descontosPublicosDaEmpresa\(db\(\), escopo\.empresaId\) : Promise\.resolve\(null\)\]\)/,
     'endereço atual (Kidmais): arquivo legado + regras da empresa do escopo');
-  assert.match(rota, /descontosEmpresa: descontosPorIdV1\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1');
+  assert.match(rota, /descontosEmpresa: descontosDaDonaNoPainel\(descontosEmpresa\)/, 'no endereço atual a chave é o id V1 (e o código do extra da dona, F2)');
   const admin = codigo('lib/comercial/descontos-dia-admin.ts');
   assert.doesNotMatch(admin, /ehKidmais|"kidmais"|DESCONTO_DIA_KIDMAIS/, 'a tela não trava mais a Kidmais');
   assert.equal((admin.match(/r\.codigo = ANY\(\$2::text\[\]\)/g) ?? []).length, 3, 'versão, linhas e outras regras usam os dois códigos da tela');
@@ -331,7 +333,7 @@ test('Astra r1 da Kidmais na tela: linha do tempo, rascunho que não muda preço
   // Painel: a rota manda as regras da empresa (ids V1 para a dona da agenda pública) e a tela as usa.
   const rota = codigo('app/api/admin/disponibilidade/route.ts');
   assert.match(rota, /descontosPublicosDaEmpresa\(tx, empresaComprovada, codigo\)/);
-  assert.match(rota, /configuracaoComercial \? descontosPorIdV1\(regrasDia\) : regrasDia/);
+  assert.match(rota, /configuracaoComercial \? descontosDaDonaNoPainel\(regrasDia\) : regrasDia/);
   assert.match(rota, /\.\.\.\(descontosEmpresa \? \{ descontosEmpresa \} : \{\}\),\s*configuracaoComercial,/);
   const painel = codigo('components/admin/AdminDisponibilidade.tsx');
   assert.match(painel, /descontosEmpresa: admin\.descontosEmpresa/);
@@ -342,4 +344,15 @@ test('Astra r1 da Kidmais na tela: linha do tempo, rascunho que não muda preço
   assert.match(tela2, /estado\.desligaEm && <li>/);
   // Salvar igual não grava (mesma versão): a tela não diz "Salvo".
   assert.match(tela2, /if \(novo\.disponivel && novo\.versao === estado\.versao\) setAviso\(\{ tipo: 'ok', texto: 'Nada mudou: isso já é o que vale\. Nada foi gravado\.' \}\);\s*else setAviso\(\{ tipo: 'ok', texto: pct === 0 \?/);
+});
+
+test('F1: descontos do painel da dona = sete V1 pelo id (como antes) + extras dela pelo código; código V1 nunca fica cru', () => {
+  const regra = (percentual: number): RegraDescontoDiaPublica => ({ dia: 1, percentual, titulo: null, vigenciaInicio: '2026-01-01', vigenciaFim: null, configuracaoId: null, prioridade: 0 });
+  const extra = 'P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A';
+  const porCodigo = { POCKET: [regra(15)], COMPACTA: [regra(10)], [extra]: [regra(20)] };
+  const saida = descontosDaDonaNoPainel(porCodigo);
+  assert.deepEqual(Object.keys(saida).sort(), ['P_9F2C4E1A7B3D4C5E8F6A0B1C2D3E4F5A', 'compacta', 'pocket']);
+  assert.equal(saida[extra]![0]!.percentual, 20);
+  const v1 = Object.fromEntries(Object.entries(saida).filter(([chave]) => chave !== extra));
+  assert.deepEqual(v1, descontosPorIdV1(porCodigo));
 });

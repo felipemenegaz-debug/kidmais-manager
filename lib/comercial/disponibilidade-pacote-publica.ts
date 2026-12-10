@@ -1,6 +1,7 @@
 import type { HorarioBase } from "../../components/fechamento/types.ts";
 import type { RegraPacoteEmpresa } from "../agenda/disponibilidade.ts";
 import type { DbExecutor } from "../db/contracts.ts";
+import { pacoteExtraDaDona } from "./pacotes-v1.ts";
 
 type Linha = {
   dia_semana: number;
@@ -111,6 +112,16 @@ export async function pacotesDaAgendaDaEmpresa(
     });
   }
   return { pacotes, regras };
+}
+
+/**
+ * F1 (09/12/2026): só os pacotes extras da dona da agenda pública (P_…, fora dos sete V1), com as regras de cada um. Os
+ * sete V1 continuam na tela pelo catálogo e pela regra legada da Kidmais; um pacote V1 importado com o código (POCKET…)
+ * nunca entra aqui, para não aparecer duas vezes nem fugir das regras da Kidmais.
+ */
+export function extrasDaDona(lido: PacotesDaAgendaDaEmpresa): PacotesDaAgendaDaEmpresa {
+  const pacotes = lido.pacotes.filter((pacote) => pacoteExtraDaDona(pacote.id));
+  return { pacotes, regras: Object.fromEntries(pacotes.map((pacote) => [pacote.id, lido.regras[pacote.id] ?? []])) };
 }
 
 /** Regras de disponibilidade de TODOS os pacotes contratáveis da empresa, por código (ver `pacotesDaAgendaDaEmpresa`). */

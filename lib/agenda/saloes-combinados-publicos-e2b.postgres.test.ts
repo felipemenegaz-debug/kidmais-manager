@@ -577,14 +577,19 @@ test("E2b (revisão de código): PARCIAL com as flags, motivos restantes, escopo
   await minimoDoAB(null);
   assert.deepEqual(await decidir(), { resultado: "ACEITA" });
 
-  // Universo por endereço (D-E2b-4): o único pacote vira P_ (fora dos sete V1). No endereço atual (só V1) o combinado
-  // fica sem universo e some; em /b/<código> (contratáveis da empresa) aparece. Os simples não dependem disso.
+  // Universo por endereço (D-E2b-4): o único pacote vira P_ (fora dos sete V1). Desde a F2 (09/12/2026) o endereço atual
+  // também oferece os extras P_ da dona, então o combinado servido pelo P_ aparece nos dois; um código fora do padrão
+  // (nem V1 nem P_ válido) segue sem universo no endereço atual e só aparece em /b/<código>. Os simples não dependem disso.
   const ids = async (enderecoDaEmpresa: boolean) =>
     (await listarSaloesPublicos(tx, escopo(c), consulta(d, tarde, 40), LIGADO, { enderecoDaEmpresa })).saloes.map((s) => s.id);
   assert.deepEqual(await ids(false), [A, B, AB], "controle: COMPLETA é V1");
   await dentro(`UPDATE pacotes SET codigo = 'P_SO_DA_EMPRESA' WHERE id = $1::uuid`, [c.pacote], async () => {
-    assert.deepEqual(await ids(false), [A, B], "endereço atual: sem pacote V1, sem universo");
+    assert.deepEqual(await ids(false), [A, B, AB], "endereço atual (F2): o extra P_ da dona serve o combinado");
     assert.deepEqual(await ids(true), [A, B, AB], "/b/<código>: o P_ da empresa serve o combinado");
+  });
+  await dentro(`UPDATE pacotes SET codigo = 'so_da_empresa' WHERE id = $1::uuid`, [c.pacote], async () => {
+    assert.deepEqual(await ids(false), [A, B], "endereço atual: nem V1 nem extra P_, sem universo");
+    assert.deepEqual(await ids(true), [A, B, AB], "/b/<código>: todo contratável da empresa");
   });
 
   // Escopo: unidade concreta × salão da empresa sem unidade (NULL) e outra empresa — genérica, nunca motivo.

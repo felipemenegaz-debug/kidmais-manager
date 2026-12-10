@@ -7,7 +7,10 @@
  *   - Buffet novo, sem pacote: o seletor não traz o catálogo Kidmais ("Nenhum pacote criado", desabilitado) e a tela
  *     aponta para Configurações → Pacotes; o calendário continua com a ocupação física.
  *   - Buffet com um pacote (código POCKET, nome próprio): o seletor lista só ele, com o nome do buffet.
- *   - Dona da agenda pública (AGENDA_PUBLICA_EMPRESA_ID): continua com os sete pacotes do catálogo legado.
+ *   - Dona da agenda pública (AGENDA_PUBLICA_EMPRESA_ID): continua com os sete pacotes do catálogo legado e, depois deles,
+ *     os pacotes extras dela (P_…, F1 09/12/2026) com as regras do cadastro; o wizard do painel fecha com o extra; o
+ *     endereço público da dona vende o extra (F2 09/12/2026): lista depois dos sete, cartão em /fechamento, cotação e
+ *     envio pelo HTTP real gravando com o extra; P_ de outra empresa = 404.
  *   - Pacote criado do zero pela tela (Configurações → Pacotes → "Novo pacote", código P_…): entra no seletor da
  *     Disponibilidade com as regras dele; aparece na cotação pública /b/<código> (cartão, sem nada da Kidmais); a cotação e
  *     o envio do fechamento por HTTP gravam com esse pacote (COTACAO_PUBLICA_POR_EMPRESA=true só neste servidor local).
@@ -90,7 +93,8 @@ async function principal() {
     const DONA = await empresa('Buffet Dona da Agenda UI');
     const NOVA = await empresa('Buffet Novo UI');
     const COM = await empresa('Buffet Com Pacote UI');
-    await vinculo(DONA, await pessoa('gestao-dona-ui@exemplo.test', 'Gestão Dona UI'), 'REPRESENTANTE_AUTORIZADO');
+    const gestaoDona = await pessoa('gestao-dona-ui@exemplo.test', 'Gestão Dona UI');
+    await vinculo(DONA, gestaoDona, 'REPRESENTANTE_AUTORIZADO');
     await vinculo(NOVA, await pessoa('gestao-nova-ui@exemplo.test', 'Gestão Nova UI'), 'REPRESENTANTE_AUTORIZADO');
     await vinculo(COM, await pessoa('gestao-com-ui@exemplo.test', 'Gestão Com Pacote UI'), 'REPRESENTANTE_AUTORIZADO');
     await client.query(
@@ -179,6 +183,181 @@ async function principal() {
       resultados.push('Buffet com pacote: seletor lista só "Festinha do Buffet UI"');
       console.log('E2E_DISPONIBILIDADE_COM_PACOTE_OK');
     }
+    // Dona da agenda pública antes dos roteiros do buffet comum: independe deles (empresa, datas e cliente próprios).
+    {
+      const { contexto, page } = await entrar('gestao-dona-ui@exemplo.test');
+      const { opcoes } = await seletorDePacote(page);
+      assert.deepEqual(opcoes, ['Kidmais Pocket', 'Mini Festa Kidmais', 'Festa Compacta', 'Festa Essencial', 'Festa Completa', 'Festa Premium', 'Pizza Party Scienza']);
+      await contexto.close();
+      console.log('E2E_DISPONIBILIDADE_DONA_SEM_EXTRA_OK');
+    }
+    // F1 (09/12/2026) — pacote extra da dona (como o "Aluguel do Salão"): criado pelo serviço real de Pacotes, só sábado,
+    // 20 a 150 convidados. Entra depois dos sete no painel, com as regras dele; os sete seguem pela regra da Kidmais.
+    const turnos = (await client.query("SELECT id::text AS id FROM configuracao_agenda WHERE codigo IN ('TURNO_1','TURNO_2') AND ativo ORDER BY codigo")).rows.map((r) => r.id);
+    const pacoteMod = carregar('lib/comercial/pacote-comercial.ts');
+    await client.query('BEGIN');
+    const extraCriado = await pacoteMod.salvarPacoteComercial(client, {
+      nome: 'Aluguel do Salão UI', descricao: 'Extra da dona no E2E', duracaoMinutos: 240, convidadosMinimos: 20, convidadosMaximos: 150,
+      disponibilidade: turnos.map((horarioId) => ({ dia: 6, horarioId })), faixas: [{ convidadosMin: 20, convidadosMax: 150, valor: '4490.00' }], categorias: [],
+    }, { empresaId: DONA, usuarioId: gestaoDona, requestId: require('node:crypto').randomUUID(), motivo: 'E2E extra da dona' });
+    await client.query('COMMIT');
+    const extraDona = { id: extraCriado.pacote.id, codigo: extraCriado.pacote.codigo };
+    assert.match(extraDona.codigo, /^P_[0-9A-F]{32}$/);
+    {
+      const { contexto, page } = await entrar('gestao-dona-ui@exemplo.test');
+      const carga = page.waitForResponse((r) => r.url().includes('/api/admin/disponibilidade') && r.request().method() === 'GET');
+      const { seletor, opcoes } = await seletorDePacote(page);
+      const dados = ((c) => c.data ?? c)(await (await carga).json());
+      assert.deepEqual(opcoes, ['Kidmais Pocket', 'Mini Festa Kidmais', 'Festa Compacta', 'Festa Essencial', 'Festa Completa', 'Festa Premium', 'Pizza Party Scienza', 'Aluguel do Salão UI']);
+      assert.equal(dados.pacotes, null, 'dona: os sete continuam pelo catálogo legado');
+      assert.equal(dados.regrasPacotes, null);
+      assert.deepEqual(dados.pacotesExtras.map((p) => p.id), [extraDona.codigo]);
+      assert.deepEqual([...new Set(dados.regrasExtras[extraDona.codigo].map((r) => r.dia))], [6], 'extra: só sábado, pelo cadastro');
+      const ajuda = 'Este pacote segue os dias e horários configurados em Configurações › Pacotes.';
+      // O painel do dia aparece ao escolher uma data (dia 28 existe em todo mês).
+      await page.locator('button').filter({ has: page.locator('span', { hasText: /^28$/ }) }).first().click();
+      await page.getByText('Status comercial do pacote', { exact: true }).waitFor();
+      assert.equal(await page.getByText(ajuda, { exact: false }).count(), 0, 'pacote V1: ajuda do extra ausente');
+      await seletor.selectOption(extraDona.codigo);
+      await page.getByText(ajuda, { exact: false }).waitFor();
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: path.join(relatorios, 'dona-extra-disponibilidade.png'), fullPage: true });
+      await contexto.close();
+      resultados.push('Dona com pacote extra: seletor com os sete e "Aluguel do Salão UI" no fim; API com pacotes/regrasPacotes null e o extra em pacotesExtras (só sábado); ao escolher o extra, aviso de que segue Configurações › Pacotes');
+      console.log('E2E_DISPONIBILIDADE_DONA_EXTRA_OK');
+    }
+    {
+      // F2 (09/12/2026) — endereço público da dona: o extra é vendido ao cliente, depois dos sete.
+      const hoje = new Date();
+      const sabado = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth(), hoje.getUTCDate() + 120));
+      while (sabado.getUTCDay() !== 6 || sabado.getUTCDate() > 26) sabado.setUTCDate(sabado.getUTCDate() + 1);
+      const turno = turno1;
+      const horario = { horarioBase: 'almoco', ajusteHorario: '0', horarioInicio: turno.inicio.slice(0, 5), horarioFim: turno.fim.slice(0, 5) };
+      const lista = await fetch(`${base}/api/fechamentos/pacotes`);
+      assert.equal(lista.status, 200);
+      const listados = (await lista.json()).pacotes;
+      assert.equal(listados.at(-1).codigo, extraDona.codigo, 'F2: o extra depois dos sete');
+      assert.equal(listados.at(-1).nome, 'Aluguel do Salão UI');
+      assert.deepEqual([...new Set(listados.at(-1).disponibilidade.map((r) => r.dia))], [6], 'F2: regras do cadastro (só sábado)');
+      // A dona sintética não tem os sete no banco (o painel usa o catálogo legado); a lista pública traz o que ela tem.
+      assert.ok(listados.slice(0, -1).every((p) => !p.codigo.startsWith('P_')), 'F2: nenhum outro extra antes');
+      const sabadoHttp = new Date(sabado); sabadoHttp.setUTCDate(sabadoHttp.getUTCDate() - 14);
+      const dataHttp = sabadoHttp.toISOString().slice(0, 10);
+      const cotacaoDona = await fetch(`${base}/api/fechamentos/cotacao`, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ pacote: extraDona.codigo, dataFesta: dataHttp, ...horario, convidados: 40 }) });
+      const corpoCotacao = await cotacaoDona.text();
+      assert.equal(cotacaoDona.status, 200, 'F2: cotação do extra no endereço da dona: ' + corpoCotacao);
+      assert.equal(Number(JSON.parse(corpoCotacao).data.valor), 4490, 'F2: preço do cadastro do extra');
+      // Cartão no /fechamento público da dona, como chega da Disponibilidade (sábado, primeiro período).
+      {
+        const publicoDona = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+        publicoDona.setDefaultTimeout(90000);
+        const pagina = await publicoDona.newPage();
+        const daDisponibilidade = new URLSearchParams({ origem: 'DISPONIBILIDADE', data: dataHttp, periodo: 'almoco', codigoPeriodo: 'TURNO_1',
+          configuracaoId: turno.id, inicio: horario.horarioInicio, fim: horario.horarioFim, ajuste: '0', convidados: '40' });
+        await pagina.goto(`${base}/fechamento?${daDisponibilidade}`);
+        await pagina.getByText('Aluguel do Salão UI', { exact: true }).first().waitFor({ timeout: 30000 }).catch(async (erro) => {
+          await pagina.screenshot({ path: path.join(relatorios, 'dona-extra-publico-falha.png'), fullPage: true });
+          throw Error(erro.message.split('\n')[0] + ' | página: ' + (await pagina.locator('body').innerText()).slice(0, 300).replace(/\s+/g, ' '));
+        });
+        const textoDona = await pagina.locator('body').innerText();
+        fs.writeFileSync(path.join(relatorios, 'dona-extra-publico.txt'), textoDona);
+        await pagina.screenshot({ path: path.join(relatorios, 'dona-extra-publico-lista.png'), fullPage: true });
+        // A dona sintética não tem preço dos sete no banco: eles ficam em "Ver outros pacotes" (indisponíveis para 40).
+        assert.match(textoDona, /7 pacotes indisponíveis para 40 convidados/, 'F2: os sete continuam no /fechamento');
+        await pagina.getByText('Ver outros pacotes', { exact: true }).first().click();
+        await pagina.getByText('Kidmais Pocket', { exact: false }).first().waitFor({ timeout: 15000 });
+        await pagina.getByText('Aluguel do Salão UI', { exact: true }).first().click();
+        await pagina.waitForTimeout(500);
+        await pagina.screenshot({ path: path.join(relatorios, 'dona-extra-publico.png'), fullPage: true });
+        await publicoDona.close();
+      }
+      const cpfHttp = cpfValido();
+      const envioDona = await fetch(`${base}/api/fechamentos`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        identidadeTipo: 'NOVO_CLIENTE', dataFesta: dataHttp, ...horario, statusDisponibilidade: 'disponivel', pacote: extraDona.codigo, convidadosPagantes: 40,
+        buffetDefinicao: 'depois', adicionaisSelecionados: [], valorCombinado: '4490,00', formaPagamento: 'pix_avista',
+        nomeCliente: 'Cliente Sintético Dona HTTP', cpf: cpfHttp, email: `e2e.dona.http.${cpfHttp}@example.invalid`, whatsapp: '61999990001', cep: '70000000',
+        logradouro: 'Rua Sintética', numero: '2', bairro: 'Centro', cidade: 'Brasília', uf: 'DF', nomeAniversariante: 'Aniversariante Dona HTTP', idadeAniversariante: 6,
+      }) });
+      const corpoEnvio = await envioDona.text();
+      assert.equal(envioDona.status, 201, 'F2: envio do extra no endereço da dona: ' + corpoEnvio);
+      const gravadoHttp = (await client.query('SELECT p.codigo, f.empresa_id FROM fechamentos f JOIN pacotes p ON p.id = f.pacote_id WHERE f.id = $1', [JSON.parse(corpoEnvio).fechamentoId])).rows[0];
+      assert.equal(gravadoHttp.codigo, extraDona.codigo);
+      assert.equal(gravadoHttp.empresa_id, DONA);
+
+      // Cliente sintético da dona pelo serviço real do fechamento público, com o id interno do extra (nenhum HTTP público).
+      const publicoMod = carregar('lib/fechamentos/services/fechamento-publico.service.ts');
+      const cpf = cpfValido();
+      const sabadoPublico = new Date(sabado); sabadoPublico.setUTCDate(sabadoPublico.getUTCDate() - 7);
+      await client.query('BEGIN');
+      const publico = await publicoMod.criarFechamentoPublicoComIdentidade({
+        dataEvento: sabadoPublico.toISOString().slice(0, 10), horarioInicio: horario.horarioInicio, horarioFim: horario.horarioFim, configuracaoAgendaId: turno.id,
+        pacoteId: extraDona.id, convidados: 40, adicionais: [], valorProposto: 4490, buffetStatus: 'PENDENTE', empresaEsperada: DONA,
+        identidade: { tipo: 'NOVO_CLIENTE' },
+        cliente: { nomeCompleto: 'Cliente Sintético Dona', cpf, telefone: '00000000006', whatsapp: '00000000007', email: `e2e.dona.${cpf}@example.invalid`,
+          cep: '00000000', logradouro: 'Avenida Sintética', numero: '300', complemento: null, bairro: 'Bairro Sintético', cidade: 'Cidade de Homologação', uf: 'SP' },
+        aniversariante: { nome: 'Aniversariante Dona', temaPadrao: 'Teste' },
+        cpfSemRevelarCadastro: true,
+      }, client);
+      await client.query('COMMIT');
+      const clienteDona = publico.fechamento.clienteId;
+
+      const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+      const segunda = new Date(sabado); segunda.setUTCDate(segunda.getUTCDate() + 2);
+      const { contexto, page } = await entrar('gestao-dona-ui@exemplo.test');
+      await page.goto(`${base}/admin/clientes/${clienteDona}/fechamento`);
+      const seletor = page.getByLabel('Pacote', { exact: true });
+      await page.waitForFunction(() => {
+        const s = document.querySelector('select[aria-label="Pacote"]');
+        return s && [...s.options].some((o) => o.textContent.includes('Aluguel do Salão UI'));
+      });
+      const opcoesWizard = (await seletor.locator('option').allInnerTexts()).map((t) => t.trim());
+      assert.equal(opcoesWizard[opcoesWizard.length - 1], 'Aluguel do Salão UI', 'wizard da dona: extra depois dos sete');
+      assert.ok(opcoesWizard.some((t) => t.includes('Pocket')), 'wizard da dona: os sete continuam');
+      await seletor.selectOption(extraDona.codigo);
+      const alvo = `${MESES[sabado.getUTCMonth()]} de ${sabado.getUTCFullYear()}`;
+      for (let i = 0; i < 8 && !(await page.getByText(alvo, { exact: true }).count()); i++) await page.getByRole('button', { name: 'Próximo mês' }).click();
+      const rotulo = (d) => `${d.getUTCDate()} de ${MESES[d.getUTCMonth()]}`;
+      await page.waitForFunction((r) => { const b = document.querySelector(`button[aria-label^="${r}:"]`); return b && !b.getAttribute('aria-label').includes('não carregada'); }, rotulo(sabado));
+      const diaSabado = page.locator(`button[aria-label^="${rotulo(sabado)}:"]`);
+      assert.match(await diaSabado.getAttribute('aria-label'), /Disponível$/, 'sábado liberado pela regra do extra');
+      await page.waitForFunction((r) => { const b = document.querySelector(`button[aria-label^="${r}:"]`); return b && !b.getAttribute('aria-label').includes('não carregada'); }, rotulo(segunda));
+      const rotuloSegunda = await page.locator(`button[aria-label^="${rotulo(segunda)}:"]`).getAttribute('aria-label');
+      assert.match(rotuloSegunda, /Indisponível$/, 'segunda fechada: o extra não herda a regra fixa da Kidmais: ' + rotuloSegunda);
+      await diaSabado.click();
+      await page.waitForFunction(() => (document.querySelector('select[aria-label="Horário disponível"]')?.options.length ?? 0) > 1);
+      await page.getByLabel('Horário disponível', { exact: true }).selectOption({ index: 1 });
+      await page.getByLabel('Convidados pagantes', { exact: true }).fill('40');
+      await page.getByLabel('Aniversariante', { exact: true }).selectOption({ index: 1 });
+      await page.getByLabel('Valor comercial proposto (R$)', { exact: true }).fill('4490,00');
+      await page.waitForFunction(() => !document.body.innerText.includes('Selecione data, pacote e co'));
+      await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Revisar contratação', exact: true }).click();
+      const criado = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/admin/clientes/${clienteDona}/fechamentos` && r.request().method() === 'POST');
+      await page.getByRole('button', { name: 'Confirmar e criar fechamento', exact: true }).click();
+      const resposta = await criado;
+      assert.equal(resposta.status(), 201, await resposta.text());
+      await page.getByRole('heading', { name: 'Fechamento criado' }).waitFor();
+      await page.screenshot({ path: path.join(relatorios, 'dona-extra-fechamento-admin.png'), fullPage: true });
+      const gravado = (await client.query(`SELECT p.codigo, f.empresa_id FROM fechamentos f JOIN pacotes p ON p.id = f.pacote_id
+        WHERE f.cliente_id = $1 ORDER BY f.criado_em DESC LIMIT 1`, [clienteDona])).rows[0];
+      assert.equal(gravado.codigo, extraDona.codigo);
+      assert.equal(gravado.empresa_id, DONA);
+      await contexto.close();
+      resultados.push('Dona com pacote extra (wizard do painel): extra depois dos sete, calendário pelas regras dele (sábado livre, segunda fechada), fechamento criado com o extra; F2: endereço público da dona lista o extra depois dos sete (só sábado), mostra o cartão em /fechamento, cota R$ 4.490 e o envio HTTP grava com o extra');
+      console.log('E2E_FECHAMENTO_ADMIN_DONA_EXTRA_OK');
+    }
+    {
+      const { contexto, page } = await entrar('gestao-dona-ui@exemplo.test');
+      await seletorDePacote(page);
+      assert.equal(await page.getByRole('link', { name: 'Ver tela do cliente →', exact: true }).getAttribute('href'), '/disponibilidade');
+      await page.screenshot({ path: path.join(relatorios, 'dona-da-agenda.png'), fullPage: true });
+      await page.goto(`${base}/admin/configuracoes/tabela-pacotes`);
+      await page.locator('input[type=file]').waitFor({ state: 'attached' });
+      await contexto.close();
+      resultados.push('Dona da agenda pública: os sete pacotes do catálogo legado, como antes; "Ver tela do cliente" no endereço atual; PDF de pacotes com envio');
+      console.log('E2E_DISPONIBILIDADE_DONA_OK');
+    }
     {
       // Novo pacote pela tela real de Pacotes: sábado nos dois períodos, uma faixa de preço.
       const { contexto, page } = await entrar('gestao-com-ui@exemplo.test');
@@ -251,7 +430,7 @@ async function principal() {
       publico.setDefaultTimeout(90000);
       const pagina = await publico.newPage();
       const daDisponibilidade = new URLSearchParams({ origem: 'DISPONIBILIDADE', data: dataFesta, periodo: 'almoco', codigoPeriodo: 'TURNO_1',
-        configuracaoId: turno1.id, inicio: horario.horarioInicio, fim: horario.horarioFim, ajuste: '0' });
+        configuracaoId: turno1.id, inicio: horario.horarioInicio, fim: horario.horarioFim, ajuste: '0', convidados: '40' });
       await pagina.goto(`${base}/b/${codigoCom}/fechamento?${daDisponibilidade}`);
       await pagina.getByText('Festa Jardim UI', { exact: true }).first().waitFor({ timeout: 30000 }).catch(async (erro) => {
         await pagina.screenshot({ path: path.join(relatorios, 'cotacao-publica-falha.png'), fullPage: true });
@@ -259,6 +438,10 @@ async function principal() {
         const corpo = (await pagina.locator('body').innerText()).slice(0, 300).replace(/\s+/g, ' ');
         throw Error(`${erro.message.split('\n')[0]} | página: ${corpo} | API ${api.status()}: ${(await api.text()).slice(0, 300)}`);
       });
+      // Pacote sem preço para a data fica em "Ver outros pacotes" (indisponível para 40); abre a lista inteira.
+      const outros = pagina.getByText('Ver outros pacotes', { exact: true });
+      if (await outros.count()) await outros.first().click();
+      await pagina.getByText('Festinha do Buffet UI', { exact: false }).first().waitFor({ timeout: 15000 });
       const textoPublico = await pagina.locator('body').innerText();
       assert.ok(textoPublico.includes('Festinha do Buffet UI'));
       for (const nome of ['Kidmais Pocket', 'Mini Festa Kidmais', 'Pizza Party Scienza', 'Festa Compacta']) assert.ok(!textoPublico.includes(nome), nome);
@@ -271,7 +454,7 @@ async function principal() {
       assert.equal(cotacao.status(), 200, await cotacao.text());
       assert.equal(Number((await cotacao.json()).data.valor), 4500);
       const naDona = await pagina.request.post(`${base}/api/fechamentos/cotacao`, { data: { pacote: codigoLivre, dataFesta, ...horario, convidados: 40 } });
-      assert.equal(naDona.status(), 400, 'endereço atual (dona): só os sete');
+      assert.equal(naDona.status(), 404, 'endereço atual (dona): o P_ de outra empresa não existe na dona (F2)');
       const cpf = cpfValido();
       const envio = await pagina.request.post(`${base}/api/fechamentos?empresa=${codigoCom}`, { data: {
         identidadeTipo: 'NOVO_CLIENTE', dataFesta, ...horario, statusDisponibilidade: 'disponivel', pacote: codigoLivre, convidadosPagantes: 40,
@@ -285,7 +468,7 @@ async function principal() {
       assert.equal(gravado.codigo, codigoLivre);
       assert.equal(gravado.empresa_id, COM);
       await publico.close();
-      resultados.push(`Cotação pública /b/${codigoCom}: cartão "Festa Jardim UI" sem nomes Kidmais; cotação 200 (R$ 4.500), envio 201 gravado com o pacote novo; endereço atual recusa (400)`);
+      resultados.push(`Cotação pública /b/${codigoCom}: cartão "Festa Jardim UI" sem nomes Kidmais; cotação 200 (R$ 4.500), envio 201 gravado com o pacote novo; endereço atual não acha o P_ do buffet (404)`);
       console.log('E2E_COTACAO_PUBLICA_PACOTE_LIVRE_OK');
 
       // Fase 1c — fechamento ADMINISTRATIVO do buffet comum com o pacote novo: a lista e as regras de disponibilidade vêm
@@ -324,7 +507,8 @@ async function principal() {
         await page.waitForFunction(() => !document.body.innerText.includes('Selecione data, pacote e co'));
         await page.waitForLoadState('networkidle');
         await page.getByRole('button', { name: 'Revisar contratação', exact: true }).click();
-        const criado = page.waitForResponse((r) => r.url().includes(`/api/admin/clientes/${clienteId}/fechamentos`) && r.request().method() === 'POST');
+        // Só a criação: a cotação (…/fechamentos/cotacao) também é POST e pode chegar antes.
+        const criado = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/admin/clientes/${clienteId}/fechamentos` && r.request().method() === 'POST');
         await page.getByRole('button', { name: 'Confirmar e criar fechamento', exact: true }).click();
         const respostaAdmin = await criado;
         assert.equal(respostaAdmin.status(), 201, await respostaAdmin.text());
@@ -360,18 +544,6 @@ async function principal() {
         resultados.push('IA (Perguntar ao Copiloto): "pacote Festa Jardim UI" abre a revisão preparada com o código P_ do buffet, sem gravar nada');
         console.log('E2E_IA_PACOTE_LIVRE_OK');
       }
-    }
-    {
-      const { contexto, page } = await entrar('gestao-dona-ui@exemplo.test');
-      const { opcoes } = await seletorDePacote(page);
-      assert.deepEqual(opcoes, ['Kidmais Pocket', 'Mini Festa Kidmais', 'Festa Compacta', 'Festa Essencial', 'Festa Completa', 'Festa Premium', 'Pizza Party Scienza']);
-      assert.equal(await page.getByRole('link', { name: 'Ver tela do cliente →', exact: true }).getAttribute('href'), '/disponibilidade');
-      await page.screenshot({ path: path.join(relatorios, 'dona-da-agenda.png'), fullPage: true });
-      await page.goto(`${base}/admin/configuracoes/tabela-pacotes`);
-      await page.locator('input[type=file]').waitFor({ state: 'attached' });
-      await contexto.close();
-      resultados.push('Dona da agenda pública: os sete pacotes do catálogo legado, como antes; "Ver tela do cliente" no endereço atual; PDF de pacotes com envio');
-      console.log('E2E_DISPONIBILIDADE_DONA_OK');
     }
     fs.writeFileSync(path.join(relatorios, 'resultados.txt'), `${resultados.join('\n')}\n`);
     console.log(`E2E_DISPONIBILIDADE_PACOTES_OK (${resultados.length} roteiros)`);

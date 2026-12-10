@@ -8,6 +8,7 @@ import { limitarPublico } from "@/lib/http/limite-publico";
 import { pacotesDaOfertaPublica, precoMinimo, precosPublicosDeHoje } from "@/lib/comercial/oferta-publica";
 import { lerRegrasPagamento } from "@/lib/comercial/regras-pagamento";
 import { lerRegrasDisponibilidadePacote } from "@/lib/comercial/disponibilidade-pacote-publica";
+import { pacoteExtraDaDona } from "@/lib/comercial/pacotes-v1";
 import { convidadosDaConsulta, pacoteComporta } from "@/lib/fechamentos/convidados-consulta";
 import { pacotesElegiveisDoSalao } from "@/lib/agenda/salao-pacotes";
 
@@ -39,8 +40,8 @@ export async function GET(request: NextRequest) {
     const escopo = await escopoCotacaoPublica(db, codigoEmpresaDoPedido(request.nextUrl));
     const doSalao = salao ? new Set(await pacotesElegiveisDoSalao(db(), escopo.empresaId, salao.toLowerCase())) : null;
     const enderecoDaEmpresa = codigoEmpresaDoPedido(request.nextUrl) !== null;
-    // "A partir de" e catálogo efetivo do endereço (endereço atual: os sete V1; /b/<código>: todos os contratáveis da
-    // empresa): os mesmos da faixa do salão combinado (E2b, lib/comercial/oferta-publica).
+    // "A partir de" e catálogo efetivo do endereço (endereço atual: os sete V1 e os extras da dona, F2; /b/<código>: todos
+    // os contratáveis da empresa): os mesmos da faixa do salão combinado (E2b, lib/comercial/oferta-publica).
     const precos = await precosPublicosDeHoje(db(), escopo.empresaId);
     const ofertas = data ? await ofertasDoIntervalo(db(), escopo.empresaId, !enderecoDaEmpresa, data, data, undefined, false, configuracao ?? undefined, convidados ?? undefined) : null;
     const pacotes = [];
@@ -54,8 +55,9 @@ export async function GET(request: NextRequest) {
         precoMinimo: precoMinimo(precos.filter((p) => p.pacoteId === pacote.id)),
         ...(convidados ? { comporta: pacoteComporta(pacote, convidados) } : {}),
         ...(doSalao ? { noSalao: doSalao.has(pacote.id) } : {}),
-        // Com data, ambos os endereços recebem as regras comerciais do intervalo.
-        ...(ofertas ? { disponibilidade: oferta?.disponibilidade ?? [] } : enderecoDaEmpresa ? { disponibilidade: await lerRegrasDisponibilidadePacote(db(), pacote.id) } : {}),
+        // Com data, ambos os endereços recebem as regras comerciais do intervalo. Sem data, o extra da dona (F2) recebe as
+        // regras dele como em /b: a tela não tem regra fixa da Kidmais para ele.
+        ...(ofertas ? { disponibilidade: oferta?.disponibilidade ?? [] } : enderecoDaEmpresa || pacoteExtraDaDona(pacote.codigo) ? { disponibilidade: await lerRegrasDisponibilidadePacote(db(), pacote.id) } : {}),
       });
     }
     // Regras de pagamento da empresa do endereço (077); null = antes da 077 (a tela usa o legado, como o servidor).

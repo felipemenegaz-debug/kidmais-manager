@@ -514,6 +514,8 @@ const ESTADO_POSTGRES = {
   // leitura, valor legado mantido, recusa sem gravar, disponibilidade com 0/60/90/120 e isolamento por empresa.
   "lib/agenda/ajuste-inicio.postgres.test.ts": { descartavel: "114", tambem: ["136", "143"] },
   "lib/agenda/ajuste-inicio-h2.postgres.test.ts": { descartavel: "136" },
+  // 10/12/2026: o código HORARIO_n do horário novo evita os códigos de horários removidos (inativos) e os já escolhidos no mesmo salvamento.
+  "lib/agenda/codigo-horario-novo.postgres.test.ts": { descartavel: "143" },
   // 23/10/2026: salão combinado (098, fase 1 dos salões) aplicado pela suíte sobre o modelo 097 (inventário inteiro antes dela): SQL direto, guardas,
   // concorrência real nas duas ordens, paridade SQL × Core, faixa de 21h–24h de São Paulo, rollback e manifesto.
   "lib/agenda/saloes-combinados-098.postgres.test.ts": { descartavel: "097-sem-087", semGuardaSalao: { modelos: ["097-sem-087"], motivo: RETRATO_COM_GATILHOS } },

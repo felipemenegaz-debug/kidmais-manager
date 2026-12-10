@@ -1,6 +1,6 @@
 # Promoções de pacote por data (migration 154), 07/12/2026
 
-**Estado:** preparada e testada só no PostgreSQL descartável. **Não foi aplicada em nenhum ambiente.** Quem aplica é Felipe, depois da 153.
+**Estado:** aplicada em staging por Felipe em 08/12/2026 (tentativa cca727c6, pelo registro, depois da 153). **Ainda não aplicada em production**: quem aplica é Felipe, pelo registro, depois da 153 e da 146.
 
 Decisão de Felipe em 07/12/2026 (modelo A): a promoção deixa de substituir os percentuais de Pix e cartão (fase 1, ver `PROMOCOES_PAGAMENTO_153.md`). Agora ela é um **desconto no pacote**, somado ao desconto do dia da semana.
 
@@ -46,7 +46,7 @@ O plano previa as colunas `promocao_pacote_id` e `promocao_pacote_percentual` em
 
 - Migration: `database/migrations/20261208_154_promocoes_pacote.sql` (exige a 153 íntegra e recusa reaplicação).
 - Conferências: `database/checks/20261208_154_precheck.sql` e `database/checks/20261208_154_postcheck.sql`.
-- Ordem: só pelo registro, a última da fila, depois da 146 (que chegou antes em staging). No registro, a antecessora é a 153. Com a 154 aplicada, a 153 passa a ser conferida pelo postcheck inteiro da 154 (`SUCESSORA_DE_POSTCHECK`), porque a 154 remove a função e o CHECK da 153.
+- Ordem: só pelo registro, depois da 146 (que chegou antes em staging) e antes da 155. No registro, a antecessora é a 153. Com a 154 aplicada, a 153 passa a ser conferida pelo postcheck inteiro da 154 (`SUCESSORA_DE_POSTCHECK`), porque a 154 remove a função e o CHECK da 153.
 - Rollback: `database/rollback/20261208_154_promocoes_pacote_down.sql`. Antes de desfazer, desative as promoções de pacote; o rollback recusa:
   - se houver linha com pacote > 0;
   - se duas promoções antigas ativas da mesma empresa cruzarem o período (a 154 permite, a 153 não). Desative uma delas antes;
