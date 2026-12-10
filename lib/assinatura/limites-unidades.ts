@@ -1,3 +1,4 @@
+import { flagLigada } from '../config/ler.ts';
 import type { DbExecutor } from '../db/contracts';
 import { lerEstadoComercial, type EstadoComercial } from './estado.ts';
 import { empresaIsenta, schemaPlanosInstalado } from './ofertas.ts';
@@ -15,7 +16,7 @@ export const LIMITE_UNIDADES_TESTE = 2;
 export const TABELA_UNIDADES = 'empresa_unidades_liberacao';
 
 type Ambiente = Record<string, string | undefined>;
-export const unidadesLigadas = (env: Ambiente = process.env) => env.UNIDADES_MULTIPLAS === 'true';
+export const unidadesLigadas = (env: Ambiente = process.env) => flagLigada('UNIDADES_MULTIPLAS', env);
 
 export type EstadoUnidades = 'SEM_ASSINATURA' | 'ISENTA' | 'CONTRATO' | 'TESTE_VIGENTE' | 'TESTE_VENCIDO' | 'SEM_PLANO_CONFIRMADO';
 export type Liberacao = { podeCriar: boolean; unidades: number; revisao: number; atualizadoEm: string };

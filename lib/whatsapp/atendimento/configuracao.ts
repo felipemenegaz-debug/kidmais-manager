@@ -1,3 +1,4 @@
+import { flagLigada, modoDaFlag } from '../../config/ler.ts';
 export type AmbienteAtendimento = 'staging' | 'production';
 export function ambienteAtendimento(env: NodeJS.ProcessEnv = process.env): AmbienteAtendimento {
   if (env.KIDMAIS_DEPLOY_ENV !== 'staging' && env.KIDMAIS_DEPLOY_ENV !== 'production') throw new Error('ATENDIMENTO_AMBIENTE_INVALIDO');
@@ -32,7 +33,7 @@ export function receptorDoNumero(env: NodeJS.ProcessEnv = process.env) {
 export const FORMATO_AUTORIZACAO_IA = /^R6-[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/;
 export type ModoEntendimento = { modo: 'REGRAS' | 'MODELO'; motivo: 'PADRAO_REGRAS' | 'SEM_AUTORIZACAO_R6' | 'SEM_LISTA_DE_CONTATOS' | 'AUTORIZADO' };
 export function modoEntendimento(env: NodeJS.ProcessEnv = process.env): ModoEntendimento {
-  if (env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO !== 'modelo') return { modo: 'REGRAS', motivo: 'PADRAO_REGRAS' };
+  if (modoDaFlag('WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO', env) !== 'modelo') return { modo: 'REGRAS', motivo: 'PADRAO_REGRAS' };
   if (!FORMATO_AUTORIZACAO_IA.test(env.WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO ?? '')) return { modo: 'REGRAS', motivo: 'SEM_AUTORIZACAO_R6' };
   if (env.KIDMAIS_DEPLOY_ENV !== 'production' && !(env.WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS ?? '').trim()) return { modo: 'REGRAS', motivo: 'SEM_LISTA_DE_CONTATOS' };
   return { modo: 'MODELO', motivo: 'AUTORIZADO' };
@@ -43,16 +44,16 @@ export function entendimentoSoRegras(env: NodeJS.ProcessEnv = process.env) { ret
  * para registrar STATUS de saídas já existentes, em qualquer modo e depois do rollback sem piloto configurada.
  */
 export function recepcaoTecnicaAtiva(env: NodeJS.ProcessEnv = process.env) {
-  return env.WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED === 'true' && receptorDoNumero(env);
+  return flagLigada('WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED', env) && receptorDoNumero(env);
 }
 /** Sem empresa piloto válida a recepção fica desligada (só metadados): erro de configuração não vira 503 eterno. */
 export function recepcaoAtiva(env: NodeJS.ProcessEnv = process.env) {
-  if (env.WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED !== 'true' || !receptorDoNumero(env)) return false;
+  if (!flagLigada('WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED', env) || !receptorDoNumero(env)) return false;
   // E-ME1: com WHATSAPP_ATENDIMENTO_MULTIEMPRESA=true a piloto é opcional (Meta por empresa; o Gupshup sem piloto confirma
   // sem gravar). A decisão por empresa (modo efetivo, C1, C2, C4) é tomada na transação da recepção.
   try { empresaPiloto(env); return true; } catch { return env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA === 'true'; }
 }
-export function atendimentoAtivo(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_ENABLED === 'true' && receptorDoNumero(env); }
+export function atendimentoAtivo(env: NodeJS.ProcessEnv = process.env) { return flagLigada('WHATSAPP_ATENDIMENTO_ENABLED', env) && receptorDoNumero(env); }
 
 /**
  * Canal de ENVIO do atendimento, separado da conexão (WHATSAPP_ATENDIMENTO_CANAL_ENVIO). Conectar um número Meta não troca
@@ -72,18 +73,18 @@ export function canalEnvio(env: NodeJS.ProcessEnv = process.env): CanalEnvio {
  * disso o webhook continua conferindo a assinatura e responde 200 SEM processar: os eventos (mensagens e status) são
  * DESCARTADOS e a Meta não os reenvia; não há recuperação posterior pelo Kidmais.
  */
-export function recepcaoMetaAtiva(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_RECEPCAO_META === 'true'; }
+export function recepcaoMetaAtiva(env: NodeJS.ProcessEnv = process.env) { return flagLigada('WHATSAPP_ATENDIMENTO_RECEPCAO_META', env); }
 /**
  * Ecos do app WhatsApp Business (F1, só histórico): as respostas que a equipe manda pelo app do número conectado entram no
  * histórico do Atendimento como "Equipe · Enviada pelo app". Desligada por padrão; exige também a recepção da Meta.
  */
-export function ecosMetaAtivos(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_ECOS_META === 'true'; }
+export function ecosMetaAtivos(env: NodeJS.ProcessEnv = process.env) { return flagLigada('WHATSAPP_ATENDIMENTO_ECOS_META', env); }
 /**
  * Wall-e A1 (áudio vira texto): WHATSAPP_ATENDIMENTO_AUDIO. Só exatamente "true" liga; ausente ou qualquer outro valor =
  * desligada, e o áudio vai para a equipe como antes. Ligada, ainda dependem a 144, o modo modelo, o direito da empresa e o
  * orçamento (preço por minuto e teto de custo).
  */
-export function audioAtivo(env: NodeJS.ProcessEnv = process.env) { return env.WHATSAPP_ATENDIMENTO_AUDIO === 'true'; }
+export function audioAtivo(env: NodeJS.ProcessEnv = process.env) { return flagLigada('WHATSAPP_ATENDIMENTO_AUDIO', env); }
 
 /**
  * Contatos que o canal pode receber e responder (WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS: números com DDI, só

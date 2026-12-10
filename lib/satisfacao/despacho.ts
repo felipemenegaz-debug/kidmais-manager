@@ -1,3 +1,4 @@
+import { flagLigada } from "../config/ler.ts";
 import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { origemPublica } from "../acessos/email.ts";
@@ -51,7 +52,7 @@ export function contextoPesquisaDoAmbiente(conexao: () => DbExecutor, env: { [no
   try { origem = origemPublica({ ADMIN_AUTH_ORIGIN: env.ADMIN_AUTH_ORIGIN, NODE_ENV: env.NODE_ENV }) || null; } catch { origem = null; }
   return {
     // Mesmo critério de pesquisaLigada (http.ts), sem importar next/server no worker.
-    habilitada: env.SATISFACAO_PESQUISA_ENABLED === "true" && automacoesHabilitadas(env),
+    habilitada: flagLigada("SATISFACAO_PESQUISA_ENABLED", env) && automacoesHabilitadas(env),
     anel: lerAnel(env),
     origem,
     transportes: transportesDoAmbiente(conexao, env),
