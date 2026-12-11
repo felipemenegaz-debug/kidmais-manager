@@ -1334,11 +1334,15 @@ export function pedeIntencao(texto: string, tipo: TipoIntencao) {
   const regra = REGRAS.find(([t]) => t === tipo);
   return !!regra && regra[1].test(semAcento(texto));
 }
-function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
+/** O texto como as REGRAS o leem (mesma cópia para a passada da marca do pacote, F3). */
+function textoParaRegras(texto: string) {
   // Grafia de conversa: "fexar", "fexo" = fechar.
   // "Mesa do bolo", "mesa de doces", "mesa do parabéns": a mesa temática da decoração, não pedido de bolo ou doce.
   // Rodada 24: "no segundo horário" é o período escolhido, não a cláusula de horários (pedido de pix citava a cláusula 8).
-  const t = texto.replace(/\b(primeiro|segundo|terceiro|[123][oº]?)\s+(horario|turno|periodo)\b/g, '$1 turno').replace(/\bhorario d[oa] (almoco|noite|manha|tarde)\b/g, 'turno $1').replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1').replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
+  return texto.replace(/\b(primeiro|segundo|terceiro|[123][oº]?)\s+(horario|turno|periodo)\b/g, '$1 turno').replace(/\bhorario d[oa] (almoco|noite|manha|tarde)\b/g, 'turno $1').replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1').replace(/\bmesas? d[eo]s? (bolo|bolos|doces?|docinhos|parabens)\b/g, 'mesa tematica');
+}
+function intencoesPorRegras(texto: string): { pos: number; i: Intencao }[] {
+  const t = textoParaRegras(texto);
   const achadas: { pos: number; i: Intencao }[] = [];
   // Item/fornecedor de fora: o "bolo" de "levar o bolo da minha tia" não é pergunta do cardápio.
   const externo = EXTERNO.exec(t);
@@ -1383,14 +1387,47 @@ const NOME_FIXO = /^(?:essencial|completa|completo|premium|premiun|festa|festinh
 const comMarca = (re: RegExp) => new RegExp(re.source.replace(/\|premium\b/g, `|premium|${PACOTE_MARCA}`), re.flags);
 const CONTRATAR_MARCA = comMarca(REGRAS.find(([tipo]) => tipo === 'CONTRATAR')![1]);
 const ESCOLHA_PACOTE_MARCA = comMarca(ESCOLHA_PACOTE);
+/**
+ * Primeira frase de fechar com a marca FORA do item/fornecedor de fora — a mesma guarda `dentroDoExterno` das REGRAS
+ * ("o bolo, fecho com o Premium, posso trazer?" não contrata pelas regras; com o nome de um extra, também não). P3 Fable F3.
+ * O item de fora é procurado no texto das REGRAS (não no marcado: a marca muda o tamanho e a janela do EXTERNO), e a
+ * posição de cada frase da cópia marcada volta para esse texto (revisão Fable P3 r1, P2-1).
+ */
+function contratarPelaMarca(base: string, citados: ReadonlyArray<{ nome: string }>): RegExpExecArray | null {
+  const marcado = marcarPacote(base, citados);
+  if (!marcado) return null;
+  const externo = EXTERNO.exec(base);
+  const naBase = (p: number) => {
+    let desvio = 0;
+    for (const o of marcado.ocorrencias) {
+      if (o.inicio - desvio >= p) break;
+      desvio += o.tamanho - PACOTE_MARCA.length;
+    }
+    return p + desvio;
+  };
+  const dentro = (i: number) => !!externo && i >= externo.index && i < externo.index + externo[0].length;
+  const todas = new RegExp(CONTRATAR_MARCA.source, 'g');
+  let m = todas.exec(marcado.texto);
+  while (m && dentro(naBase(m.index))) m = todas.exec(marcado.texto);
+  if (m) m.index = naBase(m.index);
+  return m;
+}
 /** O texto (sem acento) com o nome do único pacote citado trocado pela marca; null se não couber (nome fixo, dois pacotes, só por erro de digitação). */
 export function textoComPacoteMarcado(t: string, citados: ReadonlyArray<{ nome: string }>): string | null {
+  return marcarPacote(t, citados)?.texto ?? null;
+}
+/** A cópia marcada e, para cada nome trocado, onde ele começa no texto original e quantos caracteres tinha. */
+function marcarPacote(t: string, citados: ReadonlyArray<{ nome: string }>): { texto: string; ocorrencias: Array<{ inicio: number; tamanho: number }> } | null {
   if (citados.length !== 1) return null;
   const alvo = limpo(citados[0].nome.replace(/\([^)]*\)/g, ' '));
   if (alvo.length < 3 || NOME_FIXO.test(alvo) || alvo.includes(PACOTE_MARCA)) return null;
   const re = new RegExp(`(^|[^a-z0-9])${alvo.split(' ').join('[^a-z0-9]+')}(?=[^a-z0-9]|$)`, 'g');
-  const marcado = t.replace(re, (_m, antes: string) => `${antes}${PACOTE_MARCA}`);
-  return marcado === t ? null : marcado;
+  const ocorrencias: Array<{ inicio: number; tamanho: number }> = [];
+  const texto = t.replace(re, (m: string, antes: string, posicao: number) => {
+    ocorrencias.push({ inicio: posicao + antes.length, tamanho: m.length - antes.length });
+    return `${antes}${PACOTE_MARCA}`;
+  });
+  return ocorrencias.length ? { texto, ocorrencias } : null;
 }
 
 /** Pratos do buffet CADASTRADO citados na mensagem ("tem coxinha?"), pelo nome do catálogo da empresa (plural aceito). */
@@ -1668,11 +1705,13 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Na ordem em que aparecem na mensagem ("me manda a tabela e consegue desconto?": primeiro a tabela).
   const achadas = intencoesPorRegras(t).filter((x) => !intencoes.some((i) => i.tipo === x.i.tipo));
   // F3: "fecho com o Aluguel do Salão" como "fecho com o Premium" (mesmas regras, nome do catálogo marcado).
-  const marcado = textoComPacoteMarcado(t, catalogos.pacotes.filter((p) => pacoteCitado(texto, p)));
-  const nomeMarcado = marcado ? catalogos.pacotes.find((p) => pacoteCitado(texto, p))!.nome : '';
+  const citadosNoTexto = catalogos.pacotes.filter((p) => pacoteCitado(texto, p));
+  const marcado = textoComPacoteMarcado(t, citadosNoTexto);
+  const nomeMarcado = marcado ? citadosNoTexto[0].nome : '';
   const pelaMarca = marcado && !achadas.some((x) => x.i.tipo === 'CONTRATAR') && !intencoes.some((i) => i.tipo === 'CONTRATAR')
-    && !(FORNECEDOR_EXTERNO.test(t)) ? CONTRATAR_MARCA.exec(marcado.replace(/\bfex(a|o|ar|amos|ou|ei|ando|ado|ada)\b/g, 'fech$1')) : null;
-  if (pelaMarca) achadas.push({ pos: pelaMarca.index, i: { tipo: 'CONTRATAR', trecho: pelaMarca[0].replace(PACOTE_MARCA, limpo(nomeMarcado)), tema: null } });
+    && !(FORNECEDOR_EXTERNO.test(t)) ? contratarPelaMarca(textoParaRegras(t), citadosNoTexto) : null;
+  // O trecho guarda o nome como foi dito: sem o complemento entre parênteses do cadastro (P3 da revisão Fable F3).
+  if (pelaMarca) achadas.push({ pos: pelaMarca.index, i: { tipo: 'CONTRATAR', trecho: pelaMarca[0].replace(PACOTE_MARCA, limpo(nomeMarcado.replace(/\([^)]*\)/g, ' '))), tema: null } });
   intencoes.push(...achadas.sort((a, b) => a.pos - b.pos).map((x) => x.i));
   semContratoGeral(intencoes, texto);
   // Rodada 42: "quero essa (opção)", "fico com a do dia 21" com uma opção já apresentada na conversa é pedido de contratação.
