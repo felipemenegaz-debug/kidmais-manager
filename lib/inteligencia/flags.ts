@@ -121,11 +121,20 @@ export function cotaImportacaoDispensada(env: Ambiente) {
 }
 
 /**
- * R-5 (textos legais): o texto publicado afirma que assistente administrativo, importação por IA, operacional e
- * Demerzel estão fora da contratação. A conferência pré-publicação (scripts/conferir-publicacao-textos-legais.mjs)
- * pergunta aqui, para que só este arquivo leia as flags da IA.
+ * R-5 (textos legais): o texto publicado afirma que assistente administrativo, operacional e Demerzel estão fora da
+ * contratação. A conferência pré-publicação (scripts/conferir-publicacao-textos-legais.mjs) pergunta aqui, para que só
+ * este arquivo leia as flags da IA. Textos 2026-12-10 (A3 do plano A): a importação de contratos por IA passou a ser
+ * descrita nos textos e saiu desta lista; ela tem conferência própria (importacaoContratosAtiva).
  */
 export function capacidadeForaDaContratacaoAtiva(env: Ambiente) {
-  return grupoAtivo(env, "READ") || grupoAtivo(env, "ADMIN_ACTIONS") || grupoAtivo(env, "CONTRACT_IMPORT")
+  return grupoAtivo(env, "READ") || grupoAtivo(env, "ADMIN_ACTIONS")
     || operacionalAtivo(env) || demerzelAtivo(env);
+}
+
+/**
+ * Textos 2026-12-10 (A3): a importação de contratos por IA está ligada no ambiente (chave-mestra e grupo
+ * CONTRACT_IMPORT). Conservador: não olha a AI_TENANT_ALLOWLIST; ligada para qualquer empresa já exige a conferência.
+ */
+export function importacaoContratosAtiva(env: Ambiente) {
+  return grupoAtivo(env, "CONTRACT_IMPORT");
 }

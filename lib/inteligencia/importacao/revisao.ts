@@ -74,7 +74,19 @@ export type DependenciasImportacao = DependenciasGateway & {
   acao: FerramentaAcao | null;
 };
 
+/**
+ * Importação encerrada cuja leitura foi eliminada (157 na não concluída; 158 na concluída: `dados` fica `{}` ou só com
+ * a `substituicao` da 064). Não há leitura a mostrar: 410 com o mesmo código da abertura. O resultado mínimo continua
+ * na consulta por documento (`consultar`), que não depende da leitura.
+ */
+const leituraEliminada = (i: ImportacaoLida) => i.status !== "EM_REVISAO" && !(i.dados as { extracao?: unknown }).extracao;
+
 function publico(i: ImportacaoLida): ImportacaoPublica {
+  if (leituraEliminada(i)) {
+    throw new InteligenciaError("LEITURA_ELIMINADA", i.status === "IMPORTADA"
+      ? "A leitura desta importação foi eliminada pela regra de guarda. O contrato importado continua no cadastro do cliente."
+      : "A leitura desta importação foi eliminada pela regra de guarda.", 410);
+  }
   const dados = dadosDaImportacao(i);
   return { id: i.id, documentoId: i.documentoId, versao: i.versao, status: i.status, situacao: SITUACAO[i.status], resultado: resultadoPublico(i), extracao: dados.extracao, revisados: dados.revisados, decisaoCliente: dados.decisaoCliente };
 }
@@ -153,6 +165,7 @@ export async function atenderImportacao(pedido: { lerCorpo(): Promise<unknown>; 
       const abrir = async (documentoId: string, aberturaId: string | null) => {
         if (!await p.travarDocumento(tx, tenant.empresaComprovada, documentoId)) throw new InteligenciaError("NAO_ENCONTRADO", "Documento não encontrado.", 404);
         const registro = await p.ultimaExtracao(tx, tenant.empresaComprovada, documentoId);
+        if (registro?.eliminada) throw new InteligenciaError("LEITURA_ELIMINADA", "A leitura deste documento foi eliminada pela regra de guarda. Envie o arquivo de novo para uma leitura nova.", 410);
         const extracao = extracaoGuardada(registro);
         if (!registro || !extracao) throw new InteligenciaError("NAO_ENCONTRADO", "Documento não encontrado.", 404);
         const dados: DadosImportacao = { extracao, revisados: [], decisaoCliente: null };
@@ -182,6 +195,9 @@ export async function atenderImportacao(pedido: { lerCorpo(): Promise<unknown>; 
           && await p.substituirImportacaoCancelada(tx, tenant.empresaComprovada, aberta, sessao.usuario_id)) {
           aberta = await nova();
         }
+        // 158 (r5 P2): concluída (ou encerrada) cuja leitura revisada já foi eliminada e que a 064 não substituiu ⇒ volta
+        // como está pela resposta, que devolve 410 LEITURA_ELIMINADA; nunca chega a ler a revisão vazia como rascunho.
+        if (leituraEliminada(aberta)) return resposta(aberta);
         const anterior = dadosDaImportacao(aberta);
         // Recupera só revisão vazia e intocada. Edições, decisões e importações concluídas são preservadas.
         if (aberta.status === "EM_REVISAO" && aberta.extracaoId !== registro.extracaoId && anterior.revisados.length === 0 && anterior.decisaoCliente === null && !extracaoTemDados(anterior.extracao) && extracaoTemDados(extracao)) {

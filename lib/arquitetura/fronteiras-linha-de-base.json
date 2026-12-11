@@ -239,6 +239,7 @@
     "identidade -> integracoes",
     "importacao-contrato -> assinatura",
     "importacao-contrato -> cadastro",
+    "importacao-contrato -> config",
     "importacao-contrato -> db",
     "integracoes -> assinatura",
     "integracoes -> autenticacao",

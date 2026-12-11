@@ -39,4 +39,16 @@ export async function register() {
       log: (m) => console.info(m),
     });
   }
+  // Retenção de 30 dias da importação por IA (157) no próprio web: só com IMPORTACAO_RETENCAO_EMBUTIDA=on.
+  const { retencaoLigada, iniciarRetencao } = await import('./lib/importacao-contrato/retencao-embutida');
+  if (retencaoLigada(process.env)) {
+    const [{ withTransaction }, { processarRetencao }] = await Promise.all([
+      import('./lib/db/postgres'), import('./lib/importacao-contrato/eliminacao'),
+    ]);
+    iniciarRetencao(process.env, {
+      processar: (inicio) => processarRetencao({ transacao: withTransaction, inicio }),
+      agendar: (fn, ms) => setTimeout(fn, ms),
+      log: (m) => console.info(m),
+    });
+  }
 }

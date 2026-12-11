@@ -425,6 +425,31 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('pagina_embutida_origens'), tabela('kidmais155_empresa_posicao'), tabela('kidmais155_empresa_origem')],
     // Só cria: tabela nova com FK para empresas (REFERENCES) e dois índices únicos nela; nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
+  '157': congelar({escopo: 'eliminação controlada da importação por IA: tabela nova ia_eliminacoes (imutável), colunas eliminado_em/eliminacao_id em ia_documentos, ia_documento_originais, ia_extracoes e ia_importacoes, conteudo do original aceita nulo, UNIQUE do hash vira índice só dos vivos, guardas da 055c/064 trocadas pelas da 157 e a função kidmais_157_eliminar_documento; nenhuma linha muda; exige a 055c, a 055d, a 061 e a 064 e, no registro, a 155',
+    arquivos: [['precheck', 'database/checks/20261210_157_precheck.sql', 'd4903e5ebc9df0aec0114ed73f4f08c109e974e14d240248f265a334c740982d'],
+      ['migration', 'database/migrations/20261210_157_importacao_eliminacao.sql', 'ba6459b9294350750063cb3584e1596ae6496f4ea31e8e575b35ff183e4096ce'],
+      ['postcheck', 'database/checks/20261210_157_postcheck.sql', '5da596f1ba656efdaa1e892e14b02d8ed7d766f4873d7e30f976eb7c22dd01a2']],
+    // Todos presentes e o UNIQUE antigo do hash ausente = presente; nenhum criado (e o UNIQUE antigo de pé) = ausente; mistura = parcial.
+    criados: [tabela('ia_eliminacoes'), funcao('kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)'),
+      coluna('ia_documentos', 'eliminado_em'), coluna('ia_documento_originais', 'eliminado_em'), coluna('ia_extracoes', 'eliminado_em'),
+      coluna('ia_importacoes', 'eliminado_em'), tabela('ia_documento_originais_hash_vivo_uk')],
+    removidos: [restricaoNaTabela('ia_documento_originais', 'ia_documento_originais_hash_uk')],
+    // ALTER TABLE (colunas, CHECKs, NOT NULL, troca do UNIQUE) em ia_documentos, ia_documento_originais, ia_extracoes e ia_importacoes e
+    // CREATE OR REPLACE TRIGGER nessas e em ia_evidencias (posse das cinco); CREATE TABLE/FUNCTION no schema; chaves da tabela nova para
+    // ia_documentos e usuarios_administrativos (REFERENCES). As funções da 055c/064 ficam (só os gatilhos mudam de função). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['ia_documentos', 'ia_documento_originais', 'ia_extracoes', 'ia_evidencias', 'ia_importacoes'], funcoes: [],
+      referenciadas: ['ia_documentos', 'usuarios_administrativos']}}),
+  '158': congelar({escopo: 'eliminação da leitura revisada da importação concluída: duas funções novas (kidmais_158_importacao_concluida e kidmais_158_dados_eliminados), troca dos corpos de kidmais_157_e_eliminacao e kidmais_157_eliminar_documento e do CHECK ia_importacoes_eliminacao_check (marca aceita IMPORTADA sem leitura); nenhuma linha muda; exige a 157 e, no registro, a 157',
+    arquivos: [['precheck', 'database/checks/20261210_158_precheck.sql', 'c2b229373be7bcae9556f9b6d7eac4d36a5f3d879728b66c3739dbb8a18d9a6a'],
+      ['migration', 'database/migrations/20261210_158_importacao_concluida_eliminacao.sql', '029a8cc0ab39bb7d56342b8c2971223e83fe7f7f611c1e870a9f60c96ad12d9f'],
+      ['postcheck', 'database/checks/20261210_158_postcheck.sql', 'fdd361d27277e6f2b1ebfb711b761bbc8dd3d032a977bce27d83db14578cac56']],
+    // criados = as duas funções novas. O CHECK volta com o MESMO nome e os corpos trocados ficam para o postcheck (o postcheck da 157
+    // não fixa esses corpos nem a definição do CHECK, então não há cadeia de evidência). Ambas = presente; nenhuma = ausente.
+    criados: [funcao('kidmais_158_importacao_concluida(text,uuid)'), funcao('kidmais_158_dados_eliminados(jsonb)')],
+    // ALTER TABLE (troca do CHECK) em ia_importacoes (posse dela); CREATE FUNCTION das duas novas (CREATE no schema); CREATE OR REPLACE
+    // e REVOKE das duas funções da 157 (posse delas). Sem GRANT, sem tabela nova.
+    privilegios: {criaNoSchema: true, alteradas: ['ia_importacoes'],
+      funcoes: ['kidmais_157_e_eliminacao(text,jsonb,jsonb)', 'kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -588,7 +613,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154 e a 155 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154, a 155, a 157 e a 158 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -846,7 +871,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '157', '158']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
