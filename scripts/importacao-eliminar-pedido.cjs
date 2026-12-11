@@ -140,12 +140,19 @@ async function conectar(ctx, app) {
   // evento derruba o processo antes de o COMMIT perdido imprimir INDETERMINADO com o id. A consulta rejeitada já leva a falha.
   db.on('error', () => {});
   await db.connect();
-  const id = (await db.query(ctx.ambiente.sqlIdentidade)).rows?.[0];
-  try { ctx.ambiente.identidade(id); } catch (e) { await db.end().catch(() => {}); throw new Parada('IDENTIDADE_RECUSADA ' + String(e?.message ?? e).slice(0, 60)); }
-  // Prazos: com uma transação do web presa no documento, recusa em vez de travar o Shell sem fim.
-  await db.query("SET lock_timeout = '10s'");
-  await db.query("SET statement_timeout = '60s'");
-  return db;
+  // r3 P3 do recorte A4: qualquer falha antes de entregar o cliente (identidade, SETs) fecha a conexão; senão o CLI fica
+  // preso no socket aberto depois de imprimir o erro.
+  try {
+    const id = (await db.query(ctx.ambiente.sqlIdentidade)).rows?.[0];
+    try { ctx.ambiente.identidade(id); } catch (e) { throw new Parada('IDENTIDADE_RECUSADA ' + String(e?.message ?? e).slice(0, 60)); }
+    // Prazos: com uma transação do web presa no documento, recusa em vez de travar o Shell sem fim.
+    await db.query("SET lock_timeout = '10s'");
+    await db.query("SET statement_timeout = '60s'");
+    return db;
+  } catch (e) {
+    await db.end().catch(() => {});
+    throw e;
+  }
 }
 
 async function rollbackQuieto(db) { try { await db.query('ROLLBACK'); } catch { /* conexão perdida */ } }
