@@ -13,10 +13,15 @@ import type { DbExecutor } from "../db/contracts.ts";
 
 export const DIAS_RETENCAO = 30;
 export const LIMITE_POR_CICLO = 200;
+/** Lotes de LIMITE_POR_CICLO por ciclo (P2 do recorte A4): o acúmulo vencido sai no mesmo dia, com teto para o ciclo terminar. */
+export const MAX_LOTES_POR_CICLO = 50;
 
 export type Motivo = "RETENCAO_NAO_CONCLUIDA" | "RETENCAO_LEITURA_CONCLUIDA" | "PEDIDO";
 export type Escopo = "TUDO" | "LEITURA";
 export type AlvoEliminacao = { empresaId: string; documentoId: string; motivo: Motivo; escopo: Escopo };
+/** Posição de um candidato na ordem da retenção (atividade, documento): o lote seguinte começa depois dela. */
+export type PosicaoRetencao = { atividade: string; documentoId: string };
+export type CandidatoRetencao = AlvoEliminacao & { posicao: PosicaoRetencao };
 
 export type Transacao = <T>(trabalho: (tx: DbExecutor) => Promise<T>) => Promise<T>;
 
@@ -45,15 +50,22 @@ const ATIVIDADE = `greatest(
  * Não concluída: o documento ainda não foi eliminado. Concluída: resta leitura viva, revisão aberta sem contrato ou, com a
  * 158 no banco, leitura revisada guardada na importação (dados, fora a substituicao da 064).
  */
-export async function candidatosRetencao(tx: DbExecutor, opcoes: { dias?: number; limite?: number } = {}): Promise<AlvoEliminacao[]> {
+export async function candidatosRetencao(
+  tx: DbExecutor,
+  opcoes: { dias?: number; limite?: number; depois?: PosicaoRetencao | null } = {},
+): Promise<CandidatoRetencao[]> {
   const dias = opcoes.dias ?? DIAS_RETENCAO;
   const limite = opcoes.limite ?? LIMITE_POR_CICLO;
-  const r = await tx.query<{ empresa_id: string; documento_id: string; concluida: boolean }>(
-    `SELECT c.empresa_id::text, c.documento_id::text, c.concluida
+  const depois = opcoes.depois ?? null;
+  const r = await tx.query<{ empresa_id: string; documento_id: string; concluida: boolean; atividade: string }>(
+    `SELECT c.empresa_id::text, c.documento_id::text, c.concluida, c.atividade::text AS atividade
        FROM (SELECT d.empresa_id, d.id AS documento_id, d.eliminado_em,
                     public.kidmais_157_concluida(d.empresa_id, d.id) AS concluida, ${ATIVIDADE} AS atividade
                FROM public.ia_documentos d) c
       WHERE c.atividade < clock_timestamp() - make_interval(days => $1::int)
+        -- Paginação estável (P2 do recorte A4): o lote seguinte começa depois do último lido; o pulado e o que falhou
+        -- não voltam no mesmo ciclo.
+        AND ($3::timestamptz IS NULL OR (c.atividade, c.documento_id) > ($3::timestamptz, $4::uuid))
         AND CASE WHEN c.concluida THEN
               EXISTS (SELECT 1 FROM public.ia_extracoes x WHERE x.documento_id = c.documento_id AND x.empresa_id = c.empresa_id AND x.eliminado_em IS NULL)
               OR EXISTS (SELECT 1 FROM public.ia_importacoes i WHERE i.documento_id = c.documento_id AND i.empresa_id = c.empresa_id
@@ -67,11 +79,16 @@ export async function candidatosRetencao(tx: DbExecutor, opcoes: { dias?: number
             ELSE c.eliminado_em IS NULL END
       ORDER BY c.atividade, c.documento_id
       LIMIT $2::int`,
-    [dias, limite],
+    [dias, limite, depois?.atividade ?? null, depois?.documentoId ?? null],
   );
-  return r.rows.map((l) => l.concluida
-    ? { empresaId: l.empresa_id, documentoId: l.documento_id, motivo: "RETENCAO_LEITURA_CONCLUIDA", escopo: "LEITURA" }
-    : { empresaId: l.empresa_id, documentoId: l.documento_id, motivo: "RETENCAO_NAO_CONCLUIDA", escopo: "TUDO" });
+  return r.rows.map((l): CandidatoRetencao => ({
+    empresaId: l.empresa_id,
+    documentoId: l.documento_id,
+    ...(l.concluida
+      ? { motivo: "RETENCAO_LEITURA_CONCLUIDA" as const, escopo: "LEITURA" as const }
+      : { motivo: "RETENCAO_NAO_CONCLUIDA" as const, escopo: "TUDO" as const }),
+    posicao: { atividade: l.atividade, documentoId: l.documento_id },
+  }));
 }
 
 export type ResultadoEliminacao =
@@ -159,23 +176,38 @@ function sqlstate(erro: unknown) {
   return typeof c === "string" && /^[0-9A-Z]{5}$/.test(c) ? c : "SEM_CODIGO";
 }
 
-/** Um ciclo da retenção: escolhe os candidatos numa leitura e elimina um por vez, cada um na sua transação. */
-export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number }): Promise<ResumoRetencao | null> {
-  const lidos = await deps.transacao(async (tx) => (await eliminacaoDisponivel(tx)) ? candidatosRetencao(tx, deps) : null);
-  if (!lidos) return null;
-  const resumo: ResumoRetencao = { candidatos: lidos.length, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
-  for (const alvo of lidos) {
-    try {
-      const r = await eliminarDocumento(deps.transacao, alvo, {}, { dias: deps.dias });
-      if (r.tipo === "ELIMINADO") resumo.eliminados++;
-      else if (r.tipo === "SEM_MUDANCA") resumo.semMudanca++;
-      else resumo.pulados++;
-    } catch (erro) {
-      // Só o SQLSTATE (ex.: 42501 sem privilégio na função): o texto pode carregar dados do banco. Volta no ciclo seguinte.
-      resumo.falhas++;
-      const c = sqlstate(erro);
-      if (!resumo.codigosFalha.includes(c) && resumo.codigosFalha.length < 5) resumo.codigosFalha.push(c);
+/**
+ * Um ciclo da retenção: lê os candidatos em lotes de `limite` e elimina um por vez, cada um na sua transação. Lote cheio
+ * ⇒ lê o seguinte, depois do último (atividade, documento) lido, até acabar o vencido ou chegar a `maxLotes` (P2 do
+ * recorte A4: com só um lote por dia, o acúmulo crescia sempre que vencessem mais de 200 documentos num dia).
+ */
+export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number; maxLotes?: number }): Promise<ResumoRetencao | null> {
+  const limite = deps.limite ?? LIMITE_POR_CICLO;
+  // O teto vale sempre (r1 P3): um valor maior não passa de MAX_LOTES_POR_CICLO; menor só nos testes.
+  const maxLotes = Math.min(deps.maxLotes ?? MAX_LOTES_POR_CICLO, MAX_LOTES_POR_CICLO);
+  const resumo: ResumoRetencao = { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
+  let depois: PosicaoRetencao | null = null;
+  for (let lote = 1; lote <= maxLotes; lote++) {
+    const posicao: PosicaoRetencao | null = depois;
+    const lidos: CandidatoRetencao[] | null = await deps.transacao(async (tx): Promise<CandidatoRetencao[] | null> =>
+      (await eliminacaoDisponivel(tx)) ? candidatosRetencao(tx, { dias: deps.dias, limite, depois: posicao }) : null);
+    if (!lidos) return lote === 1 ? null : resumo;
+    resumo.candidatos += lidos.length;
+    for (const alvo of lidos) {
+      try {
+        const r = await eliminarDocumento(deps.transacao, alvo, {}, { dias: deps.dias });
+        if (r.tipo === "ELIMINADO") resumo.eliminados++;
+        else if (r.tipo === "SEM_MUDANCA") resumo.semMudanca++;
+        else resumo.pulados++;
+      } catch (erro) {
+        // Só o SQLSTATE (ex.: 42501 sem privilégio na função): o texto pode carregar dados do banco. Volta no ciclo seguinte.
+        resumo.falhas++;
+        const c = sqlstate(erro);
+        if (!resumo.codigosFalha.includes(c) && resumo.codigosFalha.length < 5) resumo.codigosFalha.push(c);
+      }
     }
+    if (lidos.length === 0 || lidos.length < limite) break;
+    depois = lidos[lidos.length - 1].posicao;
   }
   return resumo;
 }
