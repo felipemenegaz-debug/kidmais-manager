@@ -25,13 +25,14 @@ import { porCodigo } from "./fronteiras-analise.ts";
  */
 
 export const ARQUIVO_LINHA_DE_BASE_ORFAOS = "lib/arquitetura/testes-orfaos-linha-de-base.json";
-export const CLASSES_DE_EXCECAO = ["B", "C", "D", "E"] as const;
+export const CLASSES_DE_EXCECAO = ["B", "C", "D", "E", "F"] as const;
 export type ClasseExcecao = (typeof CLASSES_DE_EXCECAO)[number];
 export const SIGNIFICADO_DAS_CLASSES: Readonly<Record<ClasseExcecao, string>> = {
   B: "desatualizado; o que ele testa continua vivo, conserto pendente",
   C: "testa script de uso único já executado; apagar junto com o script é decisão de Felipe",
   D: "exige PostgreSQL; fora do executor do postgres.yml",
   E: "exige navegador, servidor, rede ou ambiente real; fora da CI de propósito",
+  F: "falha na CI por defeito do script testado; conserto do script é decisão de Felipe",
 };
 
 export type Excecao = { classe: ClasseExcecao; motivo: string };

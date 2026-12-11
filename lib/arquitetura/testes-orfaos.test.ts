@@ -27,7 +27,7 @@ import {
  * Regras:
  * 1. Todo arquivo de teste do repositório (`*.test.{ts,tsx,mts,cts,js,mjs,cjs}`) é executado por um comando (passo `run:`
  *    de .github/workflows, `npm run` expandido, check:v1:static, check:v1:postgres ou script do package.json) ou está
- *    nas exceções de testes-orfaos-linha-de-base.json com classe (B, C, D, E) e motivo.
+ *    nas exceções de testes-orfaos-linha-de-base.json com classe (B, C, D, E, F) e motivo.
  * 2. Exceção que já é executada, ou cujo arquivo sumiu, reprova pedindo a remoção: a lista só diminui (o gerador
  *    testes-orfaos-gerar.ts --gravar recusa entrada nova).
  * 3. Comando que cita arquivo de teste inexistente reprova.

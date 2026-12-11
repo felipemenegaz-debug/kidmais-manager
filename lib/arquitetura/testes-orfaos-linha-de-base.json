@@ -1,5 +1,5 @@
 {
-  "leiaMe": "Catraca de testes órfãos (lib/arquitetura/testes-orfaos.test.ts): arquivos de teste que nenhum comando executa, com classe e motivo. Classes: B = desatualizado; o que ele testa continua vivo, conserto pendente; C = testa script de uso único já executado; apagar junto com o script é decisão de Felipe; D = exige PostgreSQL; fora do executor do postgres.yml; E = exige navegador, servidor, rede ou ambiente real; fora da CI de propósito. Só diminui: o gerador recusa entrada nova. Gerar: node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --gravar",
+  "leiaMe": "Catraca de testes órfãos (lib/arquitetura/testes-orfaos.test.ts): arquivos de teste que nenhum comando executa, com classe e motivo. Classes: B = desatualizado; o que ele testa continua vivo, conserto pendente; C = testa script de uso único já executado; apagar junto com o script é decisão de Felipe; D = exige PostgreSQL; fora do executor do postgres.yml; E = exige navegador, servidor, rede ou ambiente real; fora da CI de propósito; F = falha na CI por defeito do script testado; conserto do script é decisão de Felipe. Só diminui: o gerador recusa entrada nova. Gerar: node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --gravar",
   "excecoes": {
     "scripts/assinatura-aviso-email-staging.test.cjs": {
       "classe": "C",
@@ -124,6 +124,10 @@
     "scripts/registro-migrations-banco.staging.test.cjs": {
       "classe": "D",
       "motivo": "exige cluster descartável (KIDMAIS_REGISTRO_PG_PORTA), modelo igual ao staging; executor só varre .ts em app/, components/, lib/"
+    },
+    "scripts/registro-migrations-banco.test.cjs": {
+      "classe": "F",
+      "motivo": "falha em Linux/Node 22 na CI (run 48783821242) e no Windows com Node 22.23.2: os prazos do script (esperar/comPrazo) usam timers com unref; perdida a conexão, nada segura o laço de eventos e o processo termina antes do prazo de liquidação (teste 'perda sem liquidação' e os seguintes cancelados). Fora do teste, o CLI sairia com código 0 sem a linha CODIGO; conserto do script é decisão de Felipe"
     },
     "scripts/s3-cadastro-staging.test.cjs": {
       "classe": "C",

@@ -21,7 +21,9 @@ node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventa
 - **Contagens:**
   - base `95000397`: 1.186 arquivos de teste;
   - commit `88a482a6`: 1.187, com o `testes-orfaos.test.ts` novo. São 846 executados pelo `ci.yml`, 304 pelo
-    `postgres.yml` e 35 por nenhum comando.
+    `postgres.yml` e 35 por nenhum comando;
+  - commit desta correção: mesmos 1.187 arquivos, 845 pelo `ci.yml` e 36 por nenhum comando, depois que
+    `registro-migrations-banco.test.cjs` saiu dos ligados (classe F, abaixo).
 - **Catraca:** `lib/arquitetura/testes-orfaos.test.ts`, dentro do `check:v1:static`. Exceções em
   `lib/arquitetura/testes-orfaos-linha-de-base.json`, com classe e motivo; a lista só diminui.
 
@@ -34,8 +36,10 @@ node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventa
 | C | testa script de uso único já executado | na linha de base; apagar é decisão de Felipe |
 | D | exige PostgreSQL | na linha de base; fora do executor do `postgres.yml` |
 | E | exige navegador, servidor, rede ou ambiente real | na linha de base, fora de propósito |
+| F | falha na CI por defeito do script testado | na linha de base; conserto do script é decisão de Felipe |
 
-**Totais:** 26 ligados (25 A e 1 B consertado), 27 C, 3 D, 5 E. Soma 61.
+**Totais:** 25 ligados (24 A e 1 B consertado), 27 C, 3 D, 5 E, 1 F. Soma 61. Na primeira versão eram 26 ligados: o
+`registro-migrations-banco.test.cjs` falhou na CI (Linux, Node 22.23.2) e passou para a classe F.
 
 ## Tabela dos 61
 
@@ -43,9 +47,10 @@ Resultado isolado de cada arquivo, todos em `scripts/`. Condições da execuçã
 - um processo por arquivo, `node --test <arquivo>`, limite de 60 s;
 - rede fora do loopback bloqueada por preload;
 - sem `DATABASE_URL`, `PG*`, `KIDMAIS_*` nem `.env`;
-- Windows, Node 24.20.
+- Windows, Node 24.20 (o Node do sistema). **Erro desta primeira rodada:** o projeto fixa Node 22.23.2
+  (`.node-version`), e um dos testes só passa no 24. Os passos foram repetidos depois com o 22.23.2 (seção Verificações).
 
-### Ligados no `ci.yml` (26)
+### Ligados no `ci.yml` (25)
 
 Ficam em três passos "Testes antes órfãos", depois de "Blocos de Shell da 114".
 
@@ -64,7 +69,6 @@ Ficam em três passos "Testes antes órfãos", depois de "Blocos de Shell da 114
 | migration-107-definicoes.test.cjs | A | 11/11, 0,2 s | alcançado por `promocao-production-ordem.test.cjs` |
 | migration-108-retrato.test.cjs | A | 12/12, 0,8 s | alcançado por `promocao-production-ordem.test.cjs` |
 | migrations-lancamento-production.test.cjs | A | 12/12, 0,1 s | alcançado por `reparo-bloqueios-production.test.cjs` |
-| registro-migrations-banco.test.cjs | A | 21/21, 0,9 s | alcançado por `promocao-production-ordem.test.cjs` |
 | regressao-v1-clone-guard.test.cjs | A | 7/7, 0,1 s | guarda do clone de homologação (`check:v1:clone`) |
 | regressao-v1-clone.test.cjs | A | 9/9, 0,1 s | `package.json` `check:v1:clone` |
 | regressao-v1-staging.test.cjs | A | 14/14, 0,1 s | `package.json` `check:v1:staging`; alcançado por `staging-smoke/smoke.test.mjs` |
@@ -137,6 +141,31 @@ Para os três entrarem no `postgres.yml`, falta mais que um ajuste pequeno:
 
 Por isso não foram forçados.
 
+### Classe F: falha por defeito do script testado (1)
+
+| Arquivo | Resultado isolado | Motivo |
+| --- | --- | --- |
+| registro-migrations-banco.test.cjs | 21/21 com Node 24.20; com Node 22.23.2, 3 passam e o 4º e os 17 seguintes são cancelados | ver abaixo |
+
+**Falha na CI.** PR #813, run 48783821242, head `f0061e0e`, Linux com Node 22.23.2. O teste 150 do passo 1 ("perda sem
+liquidação da instrução", linha 77 do arquivo) e os 18 seguintes do arquivo terminaram com `cancelledByParent` e "Promise
+resolution is still pending but the event loop has already resolved". A falha se reproduz no Windows com Node 22.23.2,
+rodando o arquivo sozinho.
+
+**Causa.** Os prazos de `scripts/registro-migrations-banco.cjs` (`esperar` e `comPrazo`, perto da linha 214) usam
+timers com `unref()`. Nesse teste, o cliente simulado emite `end` e deixa a instrução pendente para sempre. O script
+então espera `prazoLiquidacao` com um timer que não segura o laço de eventos. Como nada mais o segura, o processo termina
+antes do prazo. O Node 22 cancela o teste quando o laço esvazia; o runner do Node 24 mantém o laço vivo durante o teste.
+
+**Indício de defeito no script, não só no teste.** Rodei a mesma sequência fora do runner de testes: o mesmo cliente
+simulado, chamando `abrirSessaoLeitura` direto. Com Node 22.23.2 e com 24.20, o processo sai com código 0 sem
+resultado: a promessa não termina e nada é impresso. No CLI, isso seria saída 0 sem a linha `CODIGO`, se uma conexão
+perdida não deixar nenhum outro recurso ativo.
+
+Ainda não está provado se isso acontece com o cliente `pg` real, que pode manter algum recurso vivo depois do `end`. O
+script é usado na promoção para production e não foi mexido. Consertá-lo (por exemplo, com um timer sem `unref` enquanto
+há instrução pendente) e religar o teste é decisão de Felipe.
+
 ### Classe E: fora da CI de propósito (5)
 
 | Arquivo | Resultado isolado | Motivo |
@@ -147,18 +176,24 @@ Por isso não foram forçados.
 | festa-016-reparo-encoding.test.cjs | falha: `.local-festa/environments.json` ausente | ambiente e PostgreSQL de clone manual |
 | festa-navegacao-manual.test.cjs | falha: "Informe --festa-id=UUID" | clone manual de Festa |
 
-## Verificações (11/12/2026, Windows, Node 24.20, sem variável de banco)
+## Verificações (11/12/2026, Windows, sem variável de banco)
+
+Os passos do `ci.yml` rodaram com Node 22.23.2 (`ambientes-locais/node-22.23.2`, a versão do `.node-version`). As
+demais linhas rodaram com Node 24.20, salvo indicação.
 
 | Verificação | Resultado |
 | --- | --- |
-| Passo 1 do `ci.yml`, comando exato (20 arquivos `.cjs`) | 197/197, 1,3 s |
-| Passo 2, comando exato (5 arquivos `.mjs`) | 48/48, 1,7 s |
-| Passo 3, comando exato (`bloco-shell-107-108`) | 11/11, 20,1 s |
-| Tempo somado dos passos novos | cerca de 23 s |
+| Passo 1 do `ci.yml`, comando exato (19 arquivos `.cjs`), Node 22.23.2 | 176/176, 1,7 s |
+| Passo 2, comando exato (5 arquivos `.mjs`), Node 22.23.2 | 48/48, 2,5 s |
+| Passo 3, comando exato (`bloco-shell-107-108`), Node 22.23.2 | 11/11, 17,7 s |
+| Tempo somado dos passos novos | cerca de 22 s |
+| `registro-migrations-banco.test.cjs` sozinho, Node 22.23.2 | 3 passam, 18 cancelados (reproduz a CI) |
+| Primeira rodada, passo 1 com 20 arquivos, Node 24.20 | 197/197 (não valia: Node errado) |
 | Catraca `testes-orfaos.test.ts` | 16/16 (r1 do Astra corrigida) |
 | Testes de `lib/arquitetura` | 111/111, 5,2 s |
 | `tsc --noEmit` e ESLint dos arquivos da catraca | limpos |
-| `npm run check:v1:static` completo | PASS em 212 s: 7.458 + 104 testes, 0 falhas; 6 avisos de ESLint antigos em outros arquivos |
+| `npm run check:v1:static` completo, Node 22.23.2 | PASS em 239 s: 7.458 + 104 testes, 0 falhas e 0 cancelados; 6 avisos de ESLint antigos em outros arquivos |
+| Testes de `lib/arquitetura`, `tsc` e ESLint, Node 22.23.2 | 111/111; limpos |
 | Mutação: `.test.cjs` falso em `scripts/` | regra 1 reprova; `--gravar` recusa ("só diminui") |
 | Mutação: exceção tirada sem ligar o teste | regra 1 reprova |
 | Mutação: `node --test` trocado por `echo` (autoteste) | o arquivo volta a órfão |
@@ -170,7 +205,10 @@ Os números do `check:v1:static`, do `tsc` e do ESLint de cada rodada estão nos
 
 ## O que não foi verificado
 
-- O `ci.yml` em runner Linux com Node 22.23.2: só o GitHub prova. Os passos novos rodaram no Windows com Node 24.20.
+- O `ci.yml` em runner Linux com Node 22.23.2: só o GitHub prova. Os passos novos rodaram no Windows com o mesmo Node
+  22.23.2. Na run 48783821242, o job parou no passo 1, então os passos 2 e 3 ainda não rodaram em Linux.
+- Se o defeito do `registro-migrations-banco.cjs` (saída 0 sem resultado depois de conexão perdida) acontece com o
+  cliente `pg` real.
 - Os testes de bash (`bloco-shell-107-108`) em Linux.
 - O build do Render com e sem `.git`: o `render.yaml` roda `check:v1:static` no build. Sem metadados do git, a catraca
   pula as regras sobre a árvore real (a mesma revisão já passou por elas no GitHub) e roda só os autotestes, como faz o

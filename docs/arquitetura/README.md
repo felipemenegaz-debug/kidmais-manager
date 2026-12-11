@@ -263,10 +263,10 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
 - Testes órfãos (fatia 7c, 11/12/2026): o inventário sai de
   `node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventario` (cada teste e quem o executa).
-  Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado). Os 35 que ficaram fora estão na
+  Dos 61 que nenhum comando rodava, 25 passaram a rodar no `ci.yml` (um deles consertado). Os 36 que ficaram fora estão na
   [linha de base](../../lib/arquitetura/testes-orfaos-linha-de-base.json), com classe e motivo: 27 testam script de uso
-  único já executado (C), 3 precisam de PostgreSQL descartável (D) e 5 precisam de navegador ou ambiente real (E). A
-  lista só diminui: `--gravar` recusa órfão novo. Só conta como execução o arquivo passado ao node (`node --test`, direto ou
+  único já executado (C), 3 precisam de PostgreSQL descartável (D), 5 precisam de navegador ou ambiente real (E) e 1
+  falha no Node 22 por defeito do script testado (F: `registro-migrations-banco`, timers com `unref`). A lista só diminui: `--gravar` recusa órfão novo. Só conta como execução o arquivo passado ao node (`node --test`, direto ou
   por `npm run`); a lista de arquivos vem do `git ls-files`. Tabela dos 61, resultados e o que não foi verificado:
   [CI_TESTES_ORFAOS_20261211.md](../CI_TESTES_ORFAOS_20261211.md).
 
@@ -283,9 +283,11 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
-- **35 testes fora de qualquer comando**, listados com motivo na linha de base de `testes-orfaos` (seção 8). Os 27 de
+- **36 testes fora de qualquer comando**, listados com motivo na linha de base de `testes-orfaos` (seção 8). Os 27 de
   uso único (C) esperam decisão de Felipe sobre apagar. Os 3 de PostgreSQL (`scripts/registro-migrations-banco.*`) são
-  `.cjs` em `scripts/` e o executor do `postgres.yml` só varre `.ts` em `app/`, `components/` e `lib/`.
+  `.cjs` em `scripts/` e o executor do `postgres.yml` só varre `.ts` em `app/`, `components/` e `lib/`. O teste sem banco
+  do mesmo script (F) foi cancelado no Node 22: depois de conexão perdida, os prazos com `unref` deixam o processo sair
+  sem resultado. O script não foi mexido.
 
 ## 10. Onde achar o resto
 
