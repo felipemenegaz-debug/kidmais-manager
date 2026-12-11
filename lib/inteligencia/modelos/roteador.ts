@@ -34,6 +34,8 @@ export const TIERS_PADRAO: Readonly<Record<Workload, TierModelo>> = {
   // Suporte: o modelo só escolhe QUAL seção do artigo responde (não escreve). JSON pequeno e fechado:
   // ECONOMY basta. A D-CS-4 (nível acima) valia para a redação livre, que não existe mais; AI_WORKLOAD_TIERS pode subir.
   REDIGIR_AJUDA: "ECONOMY",
+  // F1c: o modelo só devolve números de uma lista de títulos; a seleção de sempre confirma sobre o texto. ECONOMY basta.
+  INDICAR_AJUDA: "ECONOMY",
   // A1: a transcrição não passa pelo roteador de texto (adaptador próprio em transcricao.ts); a entrada só fecha o Record.
   TRANSCREVER_AUDIO: "ECONOMY",
 };
@@ -52,6 +54,7 @@ export const FALLBACK_PADRAO: Readonly<Record<Workload, boolean>> = {
   INTERPRETAR_CONVERSA: true,
   REDIGIR_RESPOSTA: true,
   REDIGIR_AJUDA: true,
+  INDICAR_AJUDA: true,
   // Áudio do cliente não muda de provedor: o de transcrição é escolhido à parte (AI_TRANSCRIPTION_PROVIDER).
   TRANSCREVER_AUDIO: false,
 };

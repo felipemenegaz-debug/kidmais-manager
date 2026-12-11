@@ -38,6 +38,8 @@ export type Workload =
   | "REDIGIR_RESPOSTA"
   /** Copiloto como suporte (F1): o modelo só escolhe QUAL seção aprovada da ajuda responde à pergunta (ou diz que nenhuma responde). */
   | "REDIGIR_AJUDA"
+  /** Copiloto como suporte (F1c): o modelo só indica, pelo índice de TÍTULOS, até 3 seções da ajuda que podem responder (ou nenhuma). */
+  | "INDICAR_AJUDA"
   /** Wall-e A1: áudio do cliente vira texto (provedor próprio da transcrição; cobrado por minuto, nunca por token). */
   | "TRANSCREVER_AUDIO";
 

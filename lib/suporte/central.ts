@@ -54,11 +54,11 @@ export const CONSULTA_COPILOTO_MAX = 300;
 const SECOES_COPILOTO = 3;
 const LINHA_DE_MIDIA = /^[ \t]*!(?:video)?\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm;
 
-export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string, maxTexto = Number.POSITIVE_INFINITY) {
-    const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
-    if (!corpus || !q) return [];
-    const publicos: Corpus = { documentos: corpus.documentos.filter((doc) => naCentral(doc, hoje)) };
-    return buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, Number.MAX_SAFE_INTEGER).filter((r) => r.secao.texto.length < LIMITE_SECAO).map((r) => ({
+type Entregavel = { doc: DocumentoConhecimento; secao: DocumentoConhecimento['secoes'][number] };
+
+/** O que a conversa pode mostrar de uma lista de seções: inteira, sem as linhas de mídia, não vazia e até `maxTexto`. */
+function entregaveis(lista: readonly Entregavel[], maxTexto: number) {
+    return lista.filter((r) => r.secao.texto.length < LIMITE_SECAO).map((r) => ({
         artigoId: r.doc.id,
         secao: r.secao.indice,
         titulo: r.doc.titulo,
@@ -66,7 +66,25 @@ export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consult
         // Linha de mídia (imagem ou vídeo) sai inteira: a descrição dela não é instrução e viraria frase solta na resposta.
         texto: textoSemMarcacao(r.secao.texto.replace(LINHA_DE_MIDIA, '')).replace(/\n{3,}/g, '\n\n').trim(),
         destino: rotaDoArtigo(r.doc.id, r.secao.indice),
-    })).filter((t) => t.texto.length > 0 && t.texto.length <= maxTexto).slice(0, SECOES_COPILOTO);
+    })).filter((t) => t.texto.length > 0 && t.texto.length <= maxTexto);
+}
+
+export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string, maxTexto = Number.POSITIVE_INFINITY) {
+    const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
+    if (!corpus || !q) return [];
+    const publicos: Corpus = { documentos: corpus.documentos.filter((doc) => naCentral(doc, hoje)) };
+    return entregaveis(buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, Number.MAX_SAFE_INTEGER), maxTexto).slice(0, SECOES_COPILOTO);
+}
+
+/**
+ * Índice da ajuda para o Copiloto (F1c): TODAS as seções que a conversa pode mostrar, com os mesmos filtros de
+ * `trechosParaCopiloto` (aprovado, vigente, ACL PLATAFORMA, seção não cortada, texto não vazio e até `maxTexto`), na
+ * ordem dos artigos (por id) e das seções. O modelo indica pelo título; o texto entregue é o daqui.
+ */
+export function indiceParaCopiloto(corpus: Corpus | null, hoje: string, maxTexto = Number.POSITIVE_INFINITY) {
+    if (!corpus) return [];
+    const publicos = corpus.documentos.filter((doc) => naCentral(doc, hoje)).sort((a, b) => a.id.localeCompare(b.id));
+    return entregaveis(publicos.flatMap((doc) => doc.secoes.map((secao) => ({ doc, secao }))), maxTexto);
 }
 
 export function rotaDoArtigo(id: string, secao?: number) {

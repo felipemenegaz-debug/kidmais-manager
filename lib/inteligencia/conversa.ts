@@ -15,7 +15,8 @@ import type { CatalogoSkills, ClassificadorAuxiliar, Complementador, ContextoExt
 import { construirContextoAutorizado, construirContextoModelo } from "./contexto/construtor.ts";
 import { ContextoRecusado } from "./contexto/contrato.ts";
 import { CAPACIDADE_AJUDA, CAPACIDADES_OPERACIONAIS, ferramentaRegistrada, ferramentas } from "./ferramentas.ts";
-import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, respostaSemAjuda } from "./leituras/ajuda.ts";
+import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, cabe, nomeDoTrecho, respostaComAjuda, respostaSemAjuda, textoDaSecao } from "./leituras/ajuda.ts";
+import { indicarSecoesComModelo } from "./luna/indice-ajuda.ts";
 import { ROTULO_PENDENTE, parametrosEscritosConsumo } from "./leituras/operacional.ts";
 import { CATEGORIAS_CONSUMO, detectarConsumo, extrairParametros, respondeSemDado, type CategoriaConsumo, type ParametrosConsumo } from "./operacional/consumo.ts";
 import { coordenarRascunho, pedeContaPagar, type DecisaoRascunho } from "./operacional/objetivo.ts";
@@ -23,7 +24,7 @@ import { LIMITE_HISTORICO as LIMITE_HISTORICO_LUNA, VERSAO_LUNA, entenderComMode
 import { redigirComModelo } from "./luna/redacao.ts";
 import { redigirAjudaComModelo } from "./luna/redacao-ajuda.ts";
 import type { PassoPlano } from "./planejador/plano.ts";
-import { ajudaCopilotoAtiva, copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
+import { ajudaCopilotoAtiva, ajudaIndiceAtiva, copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
 import {
   classificar, comEstabelecimento, executarLeitura, exigirGrupoNaEmpresa, pedidoInvalido, recursoDesativado, unidadeDe,
   type DependenciasGateway, type PedidoGateway, type RespostaGateway,
@@ -1664,10 +1665,39 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       const soAjuda = resposta.dados.capacidade === CAPACIDADE_AJUDA && daAjuda.length === resposta.dados.fatos.length;
       if (!soAjuda && (daAjuda.length > 0 || resposta.dados.capacidade === CAPACIDADE_AJUDA)) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
       if (soAjuda) {
-        if (resposta.dados.estado === "sem_dados" || !deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        /**
+         * F1c: a busca por palavras não respondeu (voltou vazia, ou a Luna recusou as seções). O modelo indica até 3
+         * seções pelo índice de TÍTULOS e a seleção de sempre confirma sobre o texto inteiro. Só vale resposta
+         * confirmada; qualquer outra saída (flag desligada, sem modelo, nada indicado, nada confirmado) devolve null e a
+         * conversa segue para o suporte, como antes. `recusadas`: seções que a Luna já viu e recusou nesta pergunta.
+         */
+        const pelaIndicacao = async (recusadas: readonly string[]) => {
+          const roteador = deps.roteador!;
+          if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA")) return null;
+          const referencia = resposta.dados.referencia;
+          const vistas = new Set(recusadas);
+          const candidatas = (deps.portas?.ajuda?.indice?.(referencia.hoje) ?? []).filter((t) => cabe(t) && !vistas.has(textoDaSecao(t)));
+          if (candidatas.length === 0) return null;
+          const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, await alvo("luna_indicar_ajuda"));
+          anotar(indicacao.roteado);
+          const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
+          if (indicadas.length === 0) return null;
+          const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, await alvo("luna_redigir_ajuda"));
+          anotar(confirmacao.roteado);
+          if (confirmacao.redacao.tipo !== "TEXTO") return null;
+          const semComplemento = { ...resposta };
+          delete semComplemento.complemento;
+          const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);
+          rastreio.estado = dados.estado;
+          return { resposta: { ...semComplemento, dados: { ...dados, resumo: confirmacao.redacao.texto }, redacao: "MODELO" as const }, complementos: [] };
+        };
+        if (resposta.dados.estado === "sem_dados") return (await pelaIndicacao([])) ?? { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        if (!deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         const a = await redigirAjudaComModelo({ pergunta: e.texto, trechos: daAjuda.map((f) => f.texto) }, deps.roteador!, await alvo("luna_redigir_ajuda"));
         anotar(a.roteado);
         if (a.redacao.tipo === "SEM_RESPOSTA") {
+          const indicada = await pelaIndicacao(daAjuda.map((f) => f.texto));
+          if (indicada) return indicada;
           rastreio.estado = "sem_dados";
           // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
           const semComplemento = { ...resposta };

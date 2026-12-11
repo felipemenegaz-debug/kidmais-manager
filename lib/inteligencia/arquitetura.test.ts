@@ -107,7 +107,7 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
   "lib/assinatura/recursos-plano": ["exigirRecursoPlano", "recursoIncluido"],
   // Copiloto como suporte (F1, 10/12/2026): a porta de ajuda lê os artigos APROVADOS (mesma fonte da Central e do MCP).
   "lib/conhecimento/carregar": ["carregarCorpusAprovado"],
-  "lib/suporte/central": ["trechosParaCopiloto"],
+  "lib/suporte/central": ["indiceParaCopiloto", "trechosParaCopiloto"],
   "lib/suporte/rota": ["ROTA_AJUDA"],
   "next/server": ["NextRequest"],
   "node:crypto": ["randomUUID"],

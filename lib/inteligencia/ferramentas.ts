@@ -110,6 +110,11 @@ export type PortaAjuda = {
   /** Rota da Central de Ajuda (canais de suporte e código de suporte), para o encaminhamento a uma pessoa. */
   rotaSuporte: string;
   buscar(consulta: string, hoje: string): readonly TrechoAjuda[] | null;
+  /**
+   * F1c: TODAS as seções que a conversa pode mostrar (mesmos filtros de `buscar`), em ordem estável. O modelo indica
+   * pelo título e o servidor entrega o texto daqui. Ausente ou null ⇒ sem indicação (segue para o suporte).
+   */
+  indice?(hoje: string): readonly TrechoAjuda[] | null;
 };
 
 export type PortasDominio = {
