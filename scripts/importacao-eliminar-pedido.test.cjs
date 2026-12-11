@@ -50,17 +50,21 @@ test('recusa: lista fechada; o texto cru do banco nunca sai', () => {
 function bancoFalso({ instalada = true, tem158 = false, concluidas = 0, estado = {}, eliminar = 'elim-1', documentoDaImportacao = D, commit = null } = {}) {
   const sqls = [];
   class Client {
+    constructor() { this.ouvintes = {}; }
+    on(evento, fn) { this.ouvintes[evento] = fn; sqls.push('ON ' + evento); }
     async connect() {}
     async end() { sqls.push('END'); }
     async query(sql, params = []) {
       sqls.push(sql.split(/\s+/).slice(0, 3).join(' '));
       if (sql === 'IDENTIDADE') return { rows: [{ ok: true }] };
       if (sql.includes('to_regprocedure')) return { rows: [{ ok: instalada, tem158 }] };
-      if (sql.includes('AS n FROM ia_importacoes')) { assert.ok(tem158, 'sem a 158 a função dela não existe'); return { rows: [{ n: concluidas }] }; }
-      if (sql === 'COMMIT' && commit) throw commit;
+      // Como o pg na queda: emite 'error' no cliente (sem ouvinte, derrubaria o processo) e rejeita a consulta.
+      if (sql === 'COMMIT' && commit) { if (!commit.code || !commit.severity) { assert.ok(this.ouvintes.error, 'ouvinte de error registrado'); this.ouvintes.error(commit); } throw commit; }
+      if (sql.includes('kidmais_158_importacao_concluida')) { assert.ok(tem158, 'sem a 158 a função dela não existe'); sqls.push('ESTADO_158'); }
       if (sql.includes('FROM ia_importacoes WHERE id')) return { rows: documentoDaImportacao ? [{ documento_id: documentoDaImportacao }] : [] };
       if (sql.includes('kidmais_157_concluida')) return { rows: estado === null ? [] : [{ id: params[0], status: 'LIDO', eliminado_em: null, concluida: false,
-        originais_vivos: 1, originais_eliminados: 0, extracoes_vivas: 1, evidencias: 4, importacoes_abertas: 1, eliminacoes_anteriores: 0, ...estado }] };
+        originais_vivos: 1, originais_eliminados: 0, extracoes_vivas: 1, evidencias: 4, importacoes_abertas: 1, eliminacoes_anteriores: 0,
+        concluidas_com_leitura: sql.includes('kidmais_158_importacao_concluida') ? concluidas : 0, ...estado }] };
       if (sql.includes('kidmais_157_eliminar_documento')) { if (eliminar instanceof Error) throw eliminar; sqls.push(JSON.stringify(params)); return { rows: [{ id: eliminar }] }; }
       if (sql.includes('FROM ia_eliminacoes WHERE id')) return { rows: [{ originais: 1, extracoes: 1, evidencias: 4, importacoes: 1 }] };
       return { rows: [] };
@@ -110,7 +114,7 @@ test('executar: identidade recusada para antes de qualquer leitura', async () =>
   const b = bancoFalso();
   b.ambiente.identidade = () => { throw new Error('BANCO'); };
   await assert.rejects(executar([...base, '--documento', D], {}, { ...b, log: () => {} }), e => e instanceof Parada && /^IDENTIDADE_RECUSADA BANCO/.test(e.saida));
-  assert.deepEqual(b.sqls, ['IDENTIDADE', 'END']);
+  assert.deepEqual(b.sqls, ['ON error', 'IDENTIDADE', 'END']);
 });
 
 test('P2 do recorte A4: com a 158, a prévia conta a concluída que ainda guarda a leitura revisada; sem a 158, nem consulta', async () => {
@@ -128,7 +132,11 @@ test('P2 do recorte A4: com a 158, a prévia conta a concluída que ainda guarda
   b = bancoFalso({ tem158: false, estado: concluido }); logs = [];
   await executar([...base, '--documento', D], {}, { ...b, log: t => logs.push(t) });
   assert.ok(logs[0].includes('importacoes_concluidas_com_leitura=0') && logs[0].endsWith('migration_158=NAO'));
-  assert.ok(!b.sqls.some(q => q.startsWith('SELECT count(*)::int AS')), 'sem a 158 a consulta dela não roda');
+  assert.ok(!b.sqls.includes('ESTADO_158'), 'sem a 158 a função dela não é citada');
+  b = bancoFalso({ tem158: true, concluidas: 1, estado: concluido });
+  await executar([...base, '--documento', D], {}, { ...b, log: () => {} });
+  assert.equal(b.sqls.filter(q => q.startsWith('SELECT d.id::text,')).length, 1, 'r1 P2: abertas e concluídas na mesma leitura');
+  assert.ok(b.sqls.includes('ESTADO_158'));
 });
 
 test('P2 do recorte A4: conexão perdida no COMMIT sai INDETERMINADO com o id; recusa do servidor no COMMIT continua RECUSADO', async () => {
@@ -137,6 +145,7 @@ test('P2 do recorte A4: conexão perdida no COMMIT sai INDETERMINADO com o id; r
   await assert.rejects(executar(aplicar, {}, { ...b, log: () => {} }),
     e => e instanceof Parada && e.codigo === 1 && /^INDETERMINADO eliminacao=elim-1: .*ia_eliminacoes/.test(e.saida));
   assert.ok(!b.sqls.includes('ROLLBACK'), 'sem conexão não há rollback a fazer');
+  assert.equal(b.sqls[0], 'ON error', 'r1 P2: ouvinte antes de conectar');
   assert.equal(b.sqls.at(-1), 'END');
 
   b = bancoFalso({ eliminar: null, commit: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });

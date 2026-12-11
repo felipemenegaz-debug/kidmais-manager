@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DbExecutor } from "../db/contracts.ts";
-import { eliminarDocumento, processarRetencao, razaoDoPulo, type AlvoEliminacao, type Transacao } from "./eliminacao.ts";
+import { MAX_LOTES_POR_CICLO, eliminarDocumento, processarRetencao, razaoDoPulo, type AlvoEliminacao, type Transacao } from "./eliminacao.ts";
 import { ESPERA_MS, PRIMEIRA_ESPERA_MS, cicloRetencao, iniciarRetencao, retencaoLigada } from "./retencao-embutida.ts";
 
 const erro157 = (message: string, code = "P0001") => Object.assign(new Error(message), { code });
@@ -192,4 +192,14 @@ test("P2 do recorte A4: o ciclo para no teto de lotes e num lote incompleto", as
   f = transacaoFalsa(Array.from({ length: 30 }, () => null), { candidatos, paginar: true });
   assert.equal((await processarRetencao({ transacao: f.transacao, limite: 10 }))?.candidatos, 30);
   assert.equal(f.lotes.length, 4, "lote cheio pede o seguinte; o 4º vem vazio e encerra");
+});
+
+test("r1 P3: teto de lotes não passa de MAX_LOTES_POR_CICLO; limite 0 encerra sem erro", async () => {
+  const candidatos = Array.from({ length: 60 }, (_, n) => ({ empresa_id: "e1", documento_id: `d${String(n).padStart(2, "0")}`, concluida: false, atividade: `2026-10-01 00:00:${String(n).padStart(2, "0")}+00` }));
+  let f = transacaoFalsa(Array.from({ length: 60 }, () => null), { candidatos, paginar: true });
+  assert.equal((await processarRetencao({ transacao: f.transacao, limite: 1, maxLotes: MAX_LOTES_POR_CICLO + 1 }))?.candidatos, MAX_LOTES_POR_CICLO);
+  assert.equal(f.lotes.length, MAX_LOTES_POR_CICLO);
+  f = transacaoFalsa([], { candidatos, paginar: true });
+  assert.deepEqual(await processarRetencao({ transacao: f.transacao, limite: 0 }), { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] });
+  assert.equal(f.lotes.length, 1);
 });

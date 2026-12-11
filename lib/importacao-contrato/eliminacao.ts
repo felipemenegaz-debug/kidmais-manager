@@ -183,7 +183,8 @@ function sqlstate(erro: unknown) {
  */
 export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number; maxLotes?: number }): Promise<ResumoRetencao | null> {
   const limite = deps.limite ?? LIMITE_POR_CICLO;
-  const maxLotes = deps.maxLotes ?? MAX_LOTES_POR_CICLO;
+  // O teto vale sempre (r1 P3): um valor maior não passa de MAX_LOTES_POR_CICLO; menor só nos testes.
+  const maxLotes = Math.min(deps.maxLotes ?? MAX_LOTES_POR_CICLO, MAX_LOTES_POR_CICLO);
   const resumo: ResumoRetencao = { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
   let depois: PosicaoRetencao | null = null;
   for (let lote = 1; lote <= maxLotes; lote++) {
@@ -205,7 +206,7 @@ export async function processarRetencao(deps: { transacao: Transacao; dias?: num
         if (!resumo.codigosFalha.includes(c) && resumo.codigosFalha.length < 5) resumo.codigosFalha.push(c);
       }
     }
-    if (lidos.length < limite) break;
+    if (lidos.length === 0 || lidos.length < limite) break;
     depois = lidos[lidos.length - 1].posicao;
   }
   return resumo;
