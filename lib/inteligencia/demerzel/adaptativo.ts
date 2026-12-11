@@ -97,6 +97,18 @@ export async function atenderAdaptativo(
     const primeira = await exec.passo("REDACAO_MODELO", "1", () => portas.redigir(resposta, ent, possiveis), (r) => (r.resposta.redacao === "MODELO" ? "REDIGIDA" : "DETERMINISTICA"));
     resposta = primeira.resposta;
     redacao = resposta.redacao === "MODELO" ? "MODELO" : "DETERMINISTICA";
+    // F1c: a ajuda ficou sem resposta. O "não encontrei" JÁ é a resposta; a indicação pelo índice é um passo opcional,
+    // com o teto de chamadas e a folga de prazo conferidos aqui e antes de cada chamada. Prazo vencido no meio ⇒ fica o
+    // "não encontrei" (nunca a seção que a Luna recusou).
+    if (primeira.ajudaSemResposta && portas.indicarAjuda && podeModelo()) {
+      const recusadas = primeira.ajudaSemResposta;
+      const semResposta = resposta;
+      const indicada = await exec.passo("REDACAO_MODELO", "ajuda-indice", () => portas.indicarAjuda!(semResposta, recusadas, podeModelo), (r) => (r ? "REDIGIDA" : "DETERMINISTICA"));
+      if (indicada) {
+        resposta = indicada;
+        redacao = "MODELO";
+      }
+    }
     const restantes = limites.leituras - portas.leiturasFeitas();
     if (primeira.complementos.length && restantes > 0 && podeModelo()) {
       const ids = primeira.complementos;

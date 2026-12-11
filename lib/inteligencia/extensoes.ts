@@ -249,7 +249,16 @@ export type PortasAdaptativas = {
   /** Consultas complementares autorizadas e possíveis agora (âncora única devolvida pelo Core). */
   complementosPossiveis(resposta: AIResponse): ReadonlyArray<{ id: string; descricao: string }>;
   /** Luna: redação final + lacunas (1 chamada). Sem texto aprovado, a resposta volta como veio. */
-  redigir(resposta: AIResponse, entendimento: Entendimento, complementos: ReadonlyArray<{ id: string; descricao: string }>): Promise<{ resposta: AIResponse; complementos: string[] }>;
+  redigir(resposta: AIResponse, entendimento: Entendimento, complementos: ReadonlyArray<{ id: string; descricao: string }>): Promise<{
+    resposta: AIResponse; complementos: string[];
+    /** F1c: a dúvida de uso ficou sem resposta (a `resposta` já é o "não encontrei"); as seções que a Luna recusou. Presente ⇒ a indicação pelo índice pode tentar. */
+    ajudaSemResposta?: readonly string[];
+  }>;
+  /**
+   * F1c: passo OPCIONAL depois do "não encontrei" da ajuda. O modelo indica seções pelo índice de títulos e a seleção
+   * confirma (até 2 chamadas; `podeModelo` é conferido antes de cada uma). null ⇒ fica o "não encontrei".
+   */
+  indicarAjuda?(resposta: AIResponse, recusadas: readonly string[], podeModelo: () => boolean): Promise<AIResponse | null>;
   /** Lê os complementos pedidos (contados, Policy em cada leitura) e recompõe a resposta. */
   complementar(resposta: AIResponse, ids: readonly string[], maxLeituras: number): Promise<AIResponse>;
 };

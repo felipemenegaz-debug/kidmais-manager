@@ -69,20 +69,24 @@ A busca (`lib/conhecimento/busca.ts`), a Central de Ajuda e o MCP não mudam. O 
 
 Nesses casos:
 
-1. **Indicar** (`lib/inteligencia/luna/indice-ajuda.ts`, workload `INDICAR_AJUDA`, nível ECONOMY): o modelo recebe a pergunta, com os dados pessoais mascarados, e a lista numerada dos títulos "Artigo › Seção" de todas as seções que a conversa pode mostrar. Ele não recebe o texto das seções. Devolve até 3 números, ou nenhum.
-2. O servidor pega essas seções no índice da porta de ajuda (`indiceParaCopiloto`, em `lib/suporte/central.ts`), que usa os mesmos filtros da busca: artigo aprovado, vigente e público, seção não cortada, texto não vazio e de até 1.400 caracteres. Seção que a Luna já recusou nesta pergunta não entra na lista.
+1. O servidor monta a lista de seções a partir do índice da porta de ajuda (`indiceParaCopiloto`, em `lib/suporte/central.ts`), que usa os mesmos filtros da busca: artigo aprovado, vigente e público, seção não cortada, texto não vazio e de até 1.400 caracteres. Seção que a Luna já recusou nesta pergunta não entra na lista.
+2. **Indicar** (`lib/inteligencia/luna/indice-ajuda.ts`, workload `INDICAR_AJUDA`, nível ECONOMY): o modelo recebe a pergunta, com os dados pessoais mascarados, e os títulos "Artigo › Seção" dessa lista, numerados. Ele não recebe o texto das seções. Devolve até 3 números, ou nenhum.
 3. **Confirmar**: a seleção de sempre (`REDIGIR_AJUDA`) roda sobre o texto inteiro das seções indicadas. Se confirmar uma, a resposta é essa seção inteira, com os links das seções indicadas e o do suporte. Se não confirmar, a resposta é "não encontrei", com o suporte.
 
 O que não muda:
 
 - Pergunta que a busca já responde: mesma resposta e mesmas chamadas de modelo. O índice nem é lido.
-- O modelo nunca escreve. Número repetido, fora da lista ou acima de 3 é descartado. O texto mostrado é o do artigo aprovado.
+- O modelo nunca escreve. Número repetido ou fora da lista é descartado; dos válidos, só os 3 primeiros contam. O texto mostrado é o do artigo aprovado.
+- O "não encontrei" já é a resposta quando a indicação começa. Ela é um passo à parte da orquestradora (`lib/inteligencia/demerzel/adaptativo.ts`), que confere o teto de chamadas de modelo do pedido e a folga de prazo antes de cada uma das duas chamadas. Se o teto ou o prazo acabar no meio, sai o "não encontrei", nunca a seção que a Luna recusou.
 - Flag desligada, modelo indisponível, orçamento esgotado, porta sem índice ou saída inválida: "não encontrei" com o suporte, como antes.
 - Nenhum dado da empresa vai ao modelo além da pergunta já mascarada. Títulos e seções são conteúdo público da plataforma.
 
-Custo: até 2 chamadas ECONOMY a mais, só quando a resposta seria "não encontrei". A indicação lê a lista de títulos (144 em 11/12/2026, cerca de 6.500 caracteres).
+Custo: até 2 chamadas ECONOMY a mais, só quando a resposta seria "não encontrei". A indicação lê a lista de títulos (139 seções em 11/12/2026, cerca de 6.200 caracteres de títulos e perto de 10 mil no JSON enviado).
 
-Limite conhecido: quando a busca traz seções de outro assunto e a Luna aceita uma delas, a indicação não é chamada. Isso já era assim antes desta entrega.
+Limites conhecidos:
+
+- Quando a busca traz seções de outro assunto e a Luna aceita uma delas, a indicação não é chamada. Isso já era assim antes desta entrega.
+- A indicação só vale para a pergunta que é só dúvida de uso. Ajuda combinada com dados da empresa continua como antes.
 
 Antes de ligar em production: medir na staging, com o modelo real, as 51 perguntas do banco e os 20 controles de assunto que a ajuda não tem. Critério: nenhuma resposta errada confirmada nos controles.
 
@@ -98,10 +102,9 @@ Antes de ligar em production: medir na staging, com o modelo real, as 51 pergunt
 
 - `lib/inteligencia/luna/redacao-ajuda.test.ts`: seção escolhida sem alteração, número inválido, mensagens ao modelo e heurística de dúvida de uso.
 - `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção no limite, seção acima do limite ou cortada pelo corpus (não oferecidas) e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
-
 - `lib/inteligencia/luna/indice-ajuda.test.ts`: o modelo recebe só títulos numerados e a pergunta mascarada; números inválidos são descartados.
 - `lib/suporte/central.test.ts`, teste "índice para o Copiloto": mesmos filtros da busca, ordem estável, corpus real.
-- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1c)": busca vazia com indicação confirmada, recusa da Luna seguida de indicação, indicação inválida ou não confirmada, flag desligada, porta sem índice, conversa sem modelo, pergunta já respondida e texto de injeção.
+- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1c)": busca vazia com indicação confirmada, recusa da Luna seguida de indicação, indicação inválida ou não confirmada, flag desligada, porta sem índice, conversa sem modelo, pergunta já respondida, texto de injeção, teto de chamadas e prazo esgotado.
 
 ## Fora desta entrega (F1b e seguintes)
 

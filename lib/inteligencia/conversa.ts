@@ -1665,44 +1665,18 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       const soAjuda = resposta.dados.capacidade === CAPACIDADE_AJUDA && daAjuda.length === resposta.dados.fatos.length;
       if (!soAjuda && (daAjuda.length > 0 || resposta.dados.capacidade === CAPACIDADE_AJUDA)) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
       if (soAjuda) {
-        /**
-         * F1c: a busca por palavras não respondeu (voltou vazia, ou a Luna recusou as seções). O modelo indica até 3
-         * seções pelo índice de TÍTULOS e a seleção de sempre confirma sobre o texto inteiro. Só vale resposta
-         * confirmada; qualquer outra saída (flag desligada, sem modelo, nada indicado, nada confirmado) devolve null e a
-         * conversa segue para o suporte, como antes. `recusadas`: seções que a Luna já viu e recusou nesta pergunta.
-         */
-        const pelaIndicacao = async (recusadas: readonly string[]) => {
-          const roteador = deps.roteador!;
-          if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA")) return null;
-          const referencia = resposta.dados.referencia;
-          const vistas = new Set(recusadas);
-          const candidatas = (deps.portas?.ajuda?.indice?.(referencia.hoje) ?? []).filter((t) => cabe(t) && !vistas.has(textoDaSecao(t)));
-          if (candidatas.length === 0) return null;
-          const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, await alvo("luna_indicar_ajuda"));
-          anotar(indicacao.roteado);
-          const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
-          if (indicadas.length === 0) return null;
-          const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, await alvo("luna_redigir_ajuda"));
-          anotar(confirmacao.roteado);
-          if (confirmacao.redacao.tipo !== "TEXTO") return null;
-          const semComplemento = { ...resposta };
-          delete semComplemento.complemento;
-          const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);
-          rastreio.estado = dados.estado;
-          return { resposta: { ...semComplemento, dados: { ...dados, resumo: confirmacao.redacao.texto }, redacao: "MODELO" as const }, complementos: [] };
-        };
-        if (resposta.dados.estado === "sem_dados") return (await pelaIndicacao([])) ?? { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        // F1c: sem resposta na busca, a indicação pelo índice pode tentar (passo à parte da orquestradora).
+        const indice = ajudaIndiceAtiva(deps.env);
+        if (resposta.dados.estado === "sem_dados") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [], ...(indice ? { ajudaSemResposta: [] } : {}) };
         if (!deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         const a = await redigirAjudaComModelo({ pergunta: e.texto, trechos: daAjuda.map((f) => f.texto) }, deps.roteador!, await alvo("luna_redigir_ajuda"));
         anotar(a.roteado);
         if (a.redacao.tipo === "SEM_RESPOSTA") {
-          const indicada = await pelaIndicacao(daAjuda.map((f) => f.texto));
-          if (indicada) return indicada;
           rastreio.estado = "sem_dados";
           // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
           const semComplemento = { ...resposta };
           delete semComplemento.complemento;
-          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
+          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [], ...(indice ? { ajudaSemResposta: daAjuda.map((f) => f.texto) } : {}) };
         }
         if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };
@@ -1714,6 +1688,30 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       anotar(r.roteado);
       if (!r.redacao.texto) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: r.redacao.complementos };
       return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: r.redacao.texto }, redacao: "MODELO" }, complementos: r.redacao.complementos };
+    },
+    /**
+     * F1c: a busca por palavras não respondeu (voltou vazia, ou a Luna recusou as seções) e a resposta já é o "não
+     * encontrei". O modelo indica até 3 seções pelo índice de TÍTULOS e a seleção de sempre confirma sobre o texto
+     * inteiro. Só vale resposta confirmada; qualquer outra saída (flag desligada, sem modelo, teto de chamadas ou prazo,
+     * nada indicado, nada confirmado) devolve null e fica o "não encontrei". `recusadas`: seções que a Luna já recusou.
+     */
+    async indicarAjuda(resposta, recusadas, podeModelo) {
+      const roteador = deps.roteador!;
+      if (resposta.tipo !== "resposta" || !("fatos" in resposta.dados) || resposta.dados.capacidade !== CAPACIDADE_AJUDA || resposta.dados.estado !== "sem_dados") return null;
+      if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA") || !podeModelo()) return null;
+      const referencia = resposta.dados.referencia;
+      const vistas = new Set(recusadas);
+      const candidatas = (deps.portas?.ajuda?.indice?.(referencia.hoje) ?? []).filter((t) => cabe(t) && !vistas.has(textoDaSecao(t)));
+      if (candidatas.length === 0) return null;
+      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, await alvo("luna_indicar_ajuda"));
+      anotar(indicacao.roteado);
+      const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
+      if (indicadas.length === 0 || !podeModelo()) return null;
+      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, await alvo("luna_redigir_ajuda"));
+      anotar(confirmacao.roteado);
+      if (confirmacao.redacao.tipo !== "TEXTO") return null;
+      const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);
+      return { ...resposta, dados: { ...dados, resumo: confirmacao.redacao.texto }, redacao: "MODELO" };
     },
     async complementar(resposta, ids, maxLeituras) {
       // Recompõe a partir da resposta DETERMINÍSTICA (a redação anterior não entra como fato).
@@ -1752,6 +1750,9 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
     fallback: resultado.resposta ? null : resultado.parada,
     duracaoMs: Math.max(0, Math.round(relogio() - inicio)),
   };
+  // Ajuda: o rastreio guarda o estado da resposta que de fato saiu (a indicação pelo índice pode trocar o "não encontrei"
+  // por uma seção confirmada; se o prazo vencer no meio, o que saiu continua sendo o "não encontrei").
+  if (resultado.resposta?.tipo === "resposta" && "fatos" in resultado.resposta.dados && resultado.resposta.dados.capacidade === CAPACIDADE_AJUDA) rastreio.estado = resultado.resposta.dados.estado;
   if (!resultado.resposta) {
     // Caminho anterior a seguir: o estado de execução volta ao que era antes do ciclo.
     e.luna = undefined;

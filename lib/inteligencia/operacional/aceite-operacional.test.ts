@@ -2665,3 +2665,59 @@ test("suporte F1c — texto de injeção num título não muda o que pode ser mo
   assert.equal(rb.data?.tipo, "nao_suportado");
   assert.ok(!lunaB.chamadas.includes("INDICAR_AJUDA") && !lunaB.chamadas.includes("REDIGIR_AJUDA"));
 });
+
+test("suporte F1c — teto de chamadas e prazo do pedido valem antes de cada chamada extra; saída mista aproveita o número válido", async () => {
+  // Teto de 2 chamadas de modelo no pedido: a indicação (que pode precisar de mais duas) nem começa.
+  const a = comIndice(comAjuda(ambiente(), () => []));
+  const luna = comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }), limites: { chamadasModelo: 2 } });
+  const d = leitura((await a.enviar("Como cadastro um pacote?")).data);
+  assert.equal(d.estado, "sem_dados");
+  assert.deepEqual(d.itens.map((i) => i.destino), ["/admin/ajuda"]);
+  assert.ok(!JSON.stringify(d).includes("Texto"));
+  assert.deepEqual(soModelo(luna.chamadas), ["INTERPRETAR_CONVERSA"]);
+  // Teto de 3: entender, indicar e confirmar cabem, e nenhuma chamada passa do teto.
+  const a3 = comIndice(comAjuda(ambiente(), () => []));
+  const luna3 = comLuna(a3, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }), limites: { chamadasModelo: 3 } });
+  assert.equal(leitura((await a3.enviar("Como cadastro um pacote?")).data).resumo, "a › Passos:\nTexto A.");
+  assert.deepEqual(soModelo(luna3.chamadas), ["INTERPRETAR_CONVERSA", "INDICAR_AJUDA", "REDIGIR_AJUDA"]);
+  // Teto de 3 com a recusa da Luna antes: entender, recusar e indicar gastam as 3; a confirmação não é chamada.
+  const a4 = comIndice(comAjuda(ambiente(), () => [INDICE[3]]));
+  const luna4 = comLuna(a4, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => ({ respondeu: false, secao: 0 }), indice: () => ({ secoes: [1] }), limites: { chamadasModelo: 3 } });
+  const d4 = leitura((await a4.enviar("Como cadastro um pacote?")).data);
+  assert.equal(d4.estado, "sem_dados");
+  assert.ok(!JSON.stringify(d4).includes("Texto"));
+  assert.deepEqual(soModelo(luna4.chamadas), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA", "INDICAR_AJUDA"]);
+  // Teto de 1 chamada: idem.
+  const b = comIndice(comAjuda(ambiente(), () => []));
+  const lunaB = comLuna(b, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }), limites: { chamadasModelo: 1 } });
+  assert.equal(leitura((await b.enviar("Como cadastro um pacote?")).data).estado, "sem_dados");
+  assert.deepEqual(soModelo(lunaB.chamadas), ["INTERPRETAR_CONVERSA"]);
+  // A Luna recusa a seção da busca e o prazo do pedido se esgota durante a indicação: sai o "não encontrei", nunca a
+  // seção recusada, e a confirmação não é chamada.
+  const c = comIndice(comAjuda(ambiente(), () => [INDICE[0]]));
+  let t = 0;
+  c.amb.deps.relogio = () => t;
+  const lunaC = comLuna(c, {
+    entender: () => saida({ consultas: ["consultar_ajuda"] }),
+    ajuda: () => ({ respondeu: false, secao: 0 }),
+    indice: () => { t += 60_000; return { secoes: [1] }; },
+  });
+  const rc = await c.enviar("Como cadastro um pacote?");
+  const dc = leitura(rc.data);
+  assert.equal(dc.estado, "sem_dados");
+  assert.deepEqual(dc.itens.map((i) => i.destino), ["/admin/ajuda"]);
+  assert.ok(!JSON.stringify(dc).includes("Texto A"));
+  assert.deepEqual(soModelo(lunaC.chamadas), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA", "INDICAR_AJUDA"]);
+  // Prazo já sem folga depois da recusa: a indicação nem começa.
+  const e2 = comIndice(comAjuda(ambiente(), () => [INDICE[0]]));
+  let t2 = 0;
+  e2.amb.deps.relogio = () => t2;
+  const lunaE = comLuna(e2, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => { t2 += 60_000; return { respondeu: false, secao: 0 }; }, indice: () => ({ secoes: [1] }) });
+  const de = leitura((await e2.enviar("Como cadastro um pacote?")).data);
+  assert.equal(de.estado, "sem_dados");
+  assert.ok(!JSON.stringify(de).includes("Texto A") && !lunaE.chamadas.includes("INDICAR_AJUDA"));
+  // Saída com um número quebrado no meio: o válido ainda vale.
+  const f = comIndice(comAjuda(ambiente(), () => []));
+  comLuna(f, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [2, 1.5] }) });
+  assert.equal(leitura((await f.enviar("Como cadastro um pacote?")).data).resumo, "b › Passos:\nTexto B.");
+});
