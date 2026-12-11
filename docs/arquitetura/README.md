@@ -279,8 +279,14 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
 - **163 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
-- **Sem observabilidade estruturada**: `package.json` não tem biblioteca de log estruturado nem de captura de erros; o
-  registro é por `console`.
+- **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a
+  (11/12/2026) o erro vai para o log pelo sanitizador único `lib/db/erro-seguro.ts` (nome, código, constraint/tabela/
+  coluna do pg e mensagem curta com e-mail, números longos e query de URL mascarados; nunca detail, query, parâmetros
+  nem stack), reexportado para `app/` por `lib/http/erros-do-servidor.ts`. Os funis de 500 o usam com a referência na
+  mesma linha; `instrumentation.ts` registra `onRequestError` e uma linha sanitizada por rejeição não tratada; o pool
+  principal tem ouvinte de `error`. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova `console.error/warn` novo
+  com erro cru. Falta: o Next continua imprimindo a própria linha crua de erro não tratado; sem id de requisição, tempo
+  nem log estruturado (6b) e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
