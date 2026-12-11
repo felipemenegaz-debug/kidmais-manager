@@ -301,7 +301,7 @@ Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTE
 
 Decisão de Felipe em 08/12/2026: a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **recebe só a comunicação** do Aviso `2026-12-07-privacidade`. Não há termo novo nem assinatura, porque Termos e DPA não mudaram. Em 11/12/2026 a variante passou a valer para o Aviso `2026-12-11-privacidade` (várias festas na área da família; decisão D-VF-3 de Felipe, 08/12/2026), também para quem já aceitou os Termos `2026-12-10-termos` e o DPA `2026-12-10-dpa`. Uma comunicação só cobre as duas mudanças. Ciência não é consentimento e a resposta não é condição para ligar a área da família.
 
-- **Pré-condições (seção 4):** valem só o Aviso `2026-12-11-privacidade` no ar em production e o SHA-256 conferido no manifesto do commit no ar. Representante com poderes e método de assinatura não se aplicam.
+- **Pré-condições (seção 4):** valem só o Aviso `2026-12-11-privacidade` no ar em production, o SHA-256 conferido no manifesto do commit no ar e a migration 156 CONCLUIDA no registro de production, com o postcheck PASS (sem a 156 a troca entre festas que a comunicação anuncia ainda não aparece). Representante com poderes e método de assinatura não se aplicam.
 - **Passos 1, 2 e 4 (preencher o termo, gerar o PDF, assinar):** omitir.
 - **Passo 3 (comunicar):** aos mesmos destinatários, de contato@demerzellabs.com.br, com a comunicação abaixo e sem anexo.
 - **Passo 5 (ciência do Aviso):** pedir a todos os destinatários, inclusive o representante, a resposta "Li e estou ciente" e guardá-la com data e hora, se vier. Reenviar uma vez depois de 7 dias, como no passo 5. Sem resposta, nada muda no uso.
@@ -331,7 +331,7 @@ O envio é mensagem real a cliente: quem envia é Felipe.
 
 As versões 2026-12-10 mudam o DPA (finalidade nova da OpenAI: leitura de contratos), e os Termos incorporam o DPA por versão e impressão digital. Por isso a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **assina termo novo** (seção 8, com as versões 2026-12-10) para ter a importação. A comunicação é curta.
 
-- **Pré-condições (seção 4):** todas, com as versões 2026-12-10.
+- **Pré-condições (seção 4):** todas, com as versões 2026-12-10; quando a comunicação levar a frase das várias festas (Aviso `2026-12-11-privacidade`), também a migration 156 CONCLUIDA no registro de production, com o postcheck PASS.
 - **Passos 1 a 8 (seção 5):** como no fluxo completo, com a comunicação abaixo no lugar da seção 9.
 - **Sem a assinatura:** nada muda no uso; a empresa só fica sem a importação (seção 11).
 

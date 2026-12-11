@@ -68,7 +68,7 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // 154 (gen.SUCESSORA_DE_POSTCHECK 153 → 154: o postcheck inteiro, não por objeto). Sem portão: o código confere o catálogo (as colunas novas) antes de usá-las.
 // A 156 (área da família, várias festas do mesmo contratante) vem depois da 155, por ordem de chegada, e tem a 154 como antecessora
 // (não depende da 155); o precheck dela exige a 123 e a 125 íntegras nos pontos que ela muda. Sem portão: o código confere o catálogo
-// (kidmais156_sessao_cascata) antes de mostrar a troca de festa. Nenhum postcheck anterior fixa o que ela troca, então não há sucessora de postcheck.
+// (coluna area_familia_sessoes.origem_sessao_id, variasFestasDisponivel) antes de mostrar a troca de festa; o postcheck confere a função e o gatilho. Nenhum postcheck anterior fixa o que ela troca, então não há sucessora de postcheck.
 // A 157 (eliminação controlada da importação por IA) segue a 155 só por ordem da promoção e vem depois da 156 (área da família), da qual não
 // depende: exige a 055c, a 055d, a 061 e a 064 (legadas, fora do registro, conferidas pelo precheck). Sem portão: o código só usa as
 // colunas novas na A2, e a exportação já classifica ia_eliminacoes (entidades.ts, migracao 157).
