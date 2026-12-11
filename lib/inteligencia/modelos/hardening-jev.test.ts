@@ -251,10 +251,31 @@ test("prazo total do pedido: vencido, nenhuma chamada nova começa, nem depois d
   assert.equal(envios, 0);
   assert.deepEqual([b.ok ? null : b.causa, b.usos.length], ["TIMEOUT", 0]);
   assert.equal([...base.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0);
+  // Virada do prazo logo depois da reserva: o relógio anda a cada leitura (5 ms) e o prazo vence entre a conferência e
+  // o envio. Uma leitura só decide: zero envios, reserva liberada.
+  for (const prazo of [5, 10, 15, 20, 25, 30, 35, 40]) {
+    let tv = 0;
+    const antes: number = envios;
+    const baseV = criarRegistroUsoEmMemoria();
+    const v = await roteador([provedor], { registro: baseV, relogio: () => (tv += 5) }).r.executar({ ...pedido(), prazoTotalMs: prazo }, alvo);
+    // Ou o envio aconteceu com saldo positivo e terminou bem, ou não houve envio nenhum e a causa é TIMEOUT.
+    if (v.ok) assert.equal(envios, antes + 1, String(prazo));
+    else {
+      assert.deepEqual([v.causa, envios, v.usos.length], ["TIMEOUT", antes, 0], String(prazo));
+      assert.equal([...baseV.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0, String(prazo));
+    }
+  }
+  // A preparação do pedido (barreira de dados pessoais sobre as mensagens) consome o saldo: TIMEOUT sem reserva nem envio.
+  let tp = 0;
+  const antesP: number = envios;
+  const p = roteador([provedor], { relogio: () => tp });
+  const pedidoLento = { ...pedido(), prazoTotalMs: 1, mensagens: [{ papel: "system" as const, conteudo: "sistema" }, { papel: "user" as const, get conteudo() { tp += 2; return "pergunta"; } }] };
+  const rp = await p.r.executar(pedidoLento, alvo);
+  assert.deepEqual([rp.ok ? null : rp.causa, envios, p.registro.reservas.size], ["TIMEOUT", antesP, 0]);
   // Prazo já vencido na entrada: nem reserva.
   const c = roteador([provedor], { relogio: () => 0 });
   const rc = await c.r.executar({ ...pedido(), prazoTotalMs: 0 }, alvo);
-  assert.equal(envios, 0);
+  assert.equal(envios, antesP);
   assert.equal(c.registro.reservas.size, 0);
   assert.equal(rc.ok ? null : rc.causa, "TIMEOUT");
 });

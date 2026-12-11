@@ -248,6 +248,8 @@ export class RoteadorModelos {
   }
 
   async executar<T>(pedidoOriginal: PedidoModelo<T>, alvo: AlvoRoteamento): Promise<ResultadoRoteado<T>> {
+    // Prazo total (prazoTotalMs): conta da ENTRADA no roteador, antes de qualquer preparação do pedido.
+    const inicioPedido = this.deps.relogio();
     // Barreira de PII do roteador: TODA mensagem de usuário de qualquer chamador passa pela preparação canônica
     // (ocultos + CPF/CNPJ/e-mail/telefone/ids) antes de chegar a qualquer provedor, primário ou fallback. Única
     // exceção: EXTRACAO_CONTRATO, cujo propósito é ler o documento e que só roda com
@@ -266,7 +268,6 @@ export class RoteadorModelos {
     let recusaOrcamento: { recusa: RecusaReserva; tokens: number } | null = null;
     // Teto de chamadas do pedido (retry e fallback somados) e prazo total: conferidos antes de cada chamada.
     let chamadasFeitas = 0;
-    const inicioPedido = relogio();
     const restantePedido = () => (pedido.prazoTotalMs === undefined ? null : pedido.prazoTotalMs - (relogio() - inicioPedido));
     const semPrazo = () => { const r = restantePedido(); return r !== null && r <= 0; };
     /** Nenhuma chamada nova: teto do pedido (antes da 1ª chamada, a causa é ORCAMENTO, o saldo do pedido) ou prazo total (TIMEOUT). */
@@ -293,8 +294,10 @@ export class RoteadorModelos {
         // RESERVA antes de cada chamada: o teto vale por tentativa, não por pedido.
         const reserva = await this.reservar(pedido as PedidoModelo<unknown>, alvo, adaptador, modelo);
         if (typeof reserva !== "string") { causa = "ORCAMENTO"; recusaOrcamento = reserva; break; }
-        // A reserva pode ter consumido o prazo total: sem envio, e a reserva é liberada (uso zero, conhecido).
-        if (semPrazo()) {
+        // A reserva pode ter consumido o prazo total: sem envio, e a reserva é liberada (uso zero, conhecido). UMA leitura
+        // do saldo decide o envio e o limite da chamada: não há segunda leitura que possa encontrar o prazo já vencido.
+        const resta = restantePedido();
+        if (resta !== null && resta <= 0) {
           const zero = custoEstimado(this.deps.precos, adaptador.id, modelo, { entrada: 0, saida: 0, cache: null });
           await this.persistir(this.uso(base, { duracaoMs: 0, erro: "TIMEOUT", tokensEntrada: 0, tokensSaida: 0, custoEstimadoMicros: zero?.micros ?? null, moeda: zero?.moeda ?? null }), reserva, "LIBERAR", alertas);
           causa = "TIMEOUT";
@@ -305,9 +308,8 @@ export class RoteadorModelos {
         const inicio = relogio();
         const controle = new AbortController();
         const porChamada = pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs;
-        const resta = restantePedido();
-        // Com prazo total, a chamada nunca passa do tempo que resta até ele.
-        const timer = setTimeout(() => controle.abort(), resta === null ? porChamada : Math.max(1, Math.min(porChamada, resta)));
+        // Com prazo total, a chamada nunca passa do tempo que restava na leitura acima (sempre positivo aqui).
+        const timer = setTimeout(() => controle.abort(), resta === null ? porChamada : Math.min(porChamada, resta));
         try {
           const bruta = await adaptador.gerar(pedido as PedidoModelo<unknown>, modelo, controle.signal, { tier });
           const duracaoMs = Math.max(0, Math.round(relogio() - inicio));
