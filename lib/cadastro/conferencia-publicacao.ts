@@ -6,6 +6,7 @@
  * As flags da IA só podem ser lidas por lib/inteligencia/flags.ts e o Core não importa a IA; por isso o estado das
  * capacidades de IA fora da contratação chega pronto, calculado pelo script com `capacidadeForaDaContratacaoAtiva`.
  */
+import { flagLigada } from '../config/ler.ts';
 import { FORMATO_AUTORIZACAO_IA } from '../whatsapp/atendimento/configuracao.ts';
 
 export type Ambiente = Readonly<Record<string, string | undefined>>;
@@ -24,6 +25,8 @@ export type EstadoIa = {
 };
 
 const ligado = (v: string | undefined) => v === 'true';
+/** Rotina de eliminação da importação: lida pelo leitor único, com a mesma ficha da rotina (lib/importacao-contrato/retencao-embutida.ts). */
+const retencaoLigada = (env: Ambiente) => flagLigada('IMPORTACAO_RETENCAO_EMBUTIDA', env);
 
 export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia[] {
     return [
@@ -51,13 +54,13 @@ export function conferirPublicacao(env: Ambiente, ia: EstadoIa): ItemConferencia
         // Importação ligada exige a rotina de eliminação (IMPORTACAO_RETENCAO_EMBUTIDA=on). A migration 157 e o reaceite das
         // empresas não são lidos aqui: conferir pela seção 11 de docs/lgpd/REACEITE-EMPRESA-EXISTENTE.md antes de ligar em production.
         { id: 'importacao-eliminacao', afirmacao: 'Com a importação de contratos por IA ligada: eliminação automática ligada',
-            ok: !ia.importacao.ligada || env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on' },
+            ok: !ia.importacao.ligada || retencaoLigada(env) },
         { id: 'whatsapp-canal-meta', afirmacao: 'O atendimento pelo WhatsApp envia só pela Meta (sem a variável o código envia pela Gupshup, que saiu dos textos)',
             ok: env.WHATSAPP_ATENDIMENTO_CANAL_ENVIO === 'meta' },
         { id: 'otp-meta', afirmacao: 'Os códigos de verificação saem pela Meta (WhatsApp Cloud API), não pela Gupshup',
             ok: (env.IDENTIDADE_OTP_PROVIDER ?? '').trim().toLowerCase() === 'whatsapp_cloud' && env.GUPSHUP_OTP_ENABLED !== 'true' },
         { id: 'importacao-integracao', afirmacao: 'Integração de importação de contratos só com a eliminação automática ligada',
-            ok: !ligado(env.CONTRACT_IMPORT_INTEGRATION_ENABLED) || env.IMPORTACAO_RETENCAO_EMBUTIDA === 'on' },
+            ok: !ligado(env.CONTRACT_IMPORT_INTEGRATION_ENABLED) || retencaoLigada(env) },
         { id: 'comprovante-email', afirmacao: 'A cópia do comprovante da contratação é enviada por e-mail',
             ok: ligado(env.ASSINATURA_COMPROVANTE_EMAIL) },
         { id: 'site-responsavel', afirmacao: 'Site identifica a Demerzel Labs Ltda., CNPJ 69.938.612/0001-26',

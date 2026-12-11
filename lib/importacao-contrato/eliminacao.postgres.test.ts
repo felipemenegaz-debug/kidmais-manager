@@ -10,7 +10,8 @@ import { lerImportacao, substituirImportacaoCancelada } from "./repositorio-impo
 /**
  * A1 — eliminação controlada da importação por IA (migration 157) no PostgreSQL DESCARTÁVEL. Dados SINTÉTICOS.
  * Roda no modelo 155 (com a 118) e no 117 (sem a 118; no fim aplica a 118 DEPOIS da 157). A suíte aplica a 157.
- *   1. precheck, aplicação, postcheck, reaplicação recusada, down vazio aceito (guardas voltam à 055c/064) e reaplicação;
+ *   1. precheck, aplicação, postcheck, reaplicação recusada, down com a 158 instalada recusado mesmo com ia_eliminacoes
+ *      vazia, down vazio aceito depois do down da 158 (guardas voltam à 055c/064) e reaplicação;
  *   2. não concluída → TUDO: bytes e nome somem, leitura e evidências somem, importação vira DESCARTADA com dados vazios;
  *      registro com as contagens; repetição devolve NULL;
  *   3. concluída → LEITURA (rotina) guarda PDF e registro do contrato; retenção TUDO recusada; PEDIDO TUDO apaga o PDF e
@@ -36,6 +37,11 @@ const PRE = ler("database/checks/20261210_157_precheck.sql");
 const UP = ler("database/migrations/20261210_157_importacao_eliminacao.sql");
 const POS = ler("database/checks/20261210_157_postcheck.sql");
 const DOWN = ler("database/rollback/20261210_157_importacao_eliminacao_down.sql");
+// 158: usados no caso 1 (antes da 1ª eliminação) e no caso 11.
+const PRE158 = ler("database/checks/20261210_158_precheck.sql");
+const UP158 = ler("database/migrations/20261210_158_importacao_concluida_eliminacao.sql");
+const POS158 = ler("database/checks/20261210_158_postcheck.sql");
+const DOWN158 = ler("database/rollback/20261210_158_importacao_concluida_eliminacao_down.sql");
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 let a: Client;
 let f: Client;
@@ -121,6 +127,17 @@ test("157: precheck, aplicação, postcheck, reaplicação recusada, down vazio 
   await recusa(a.query(UP), /157 já aplicada/);
   await recusa(a.query(PRE), /157 já presente ou divergente/);
   assert.equal(await funcaoDoGatilho("ia_importacoes", "ia_importacoes_055_guarda_trg"), "kidmais_157_importacao_guarda()");
+  // P3 da A4 (Astra r4/r5): antes da 1ª eliminação (ia_eliminacoes vazia), o down da 157 com a 158 instalada recusa pela
+  // 158, não pela eliminação feita; revertida a 158, o mesmo down passa.
+  await a.query(PRE158);
+  await a.query(UP158);
+  await a.query(POS158);
+  assert.equal((await a.query<{ n: number }>(`SELECT count(*)::int AS n FROM ia_eliminacoes`)).rows[0].n, 0);
+  await recusa(a.query(DOWN), /Rollback 157: a 158 está instalada; rodar antes o rollback da 158/);
+  assert.equal((await a.query(`SELECT to_regprocedure('kidmais_158_dados_eliminados(jsonb)') IS NOT NULL AND to_regclass('ia_eliminacoes') IS NOT NULL AS ok`)).rows[0].ok, true);
+  await a.query(DOWN158);
+  assert.equal((await a.query(`SELECT to_regprocedure('kidmais_158_dados_eliminados(jsonb)') IS NULL AS n`)).rows[0].n, true);
+  await a.query(POS);
   await a.query(DOWN);
   assert.equal(await funcaoDoGatilho("ia_documentos", "ia_documentos_055_guarda_trg"), "kidmais_055_documento_guarda()");
   assert.equal(await funcaoDoGatilho("ia_evidencias", "ia_evidencias_055_imutavel_trg"), "kidmais_055_somente_insercao()");
@@ -531,10 +548,6 @@ test("157 com a 118: antes (modelo 155) ou aplicada depois (modelo 117)", { skip
 // ---------------------------------------------------------------------------------------------------------------------
 // 158 (leitura revisada da importação concluída): aplicada depois de todos os casos da 157 acima, que seguem provando a
 // 157 sozinha. A concluída perde dados (menos a substituicao da 064); status, resultado, vínculo e PDF ficam.
-const PRE158 = ler("database/checks/20261210_158_precheck.sql");
-const UP158 = ler("database/migrations/20261210_158_importacao_concluida_eliminacao.sql");
-const POS158 = ler("database/checks/20261210_158_postcheck.sql");
-const DOWN158 = ler("database/rollback/20261210_158_importacao_concluida_eliminacao_down.sql");
 const LEITURA_REVISADA = { cliente: { nome: "Lia Souza", cpf: "52998224725" }, evento: { data: "2027-02-10" } };
 const checkDaImportacao = async () => (await a.query<{ d: string }>(
   `SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'ia_importacoes'::regclass AND conname = 'ia_importacoes_eliminacao_check'`)).rows[0].d;
