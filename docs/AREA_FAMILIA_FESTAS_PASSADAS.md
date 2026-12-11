@@ -1,6 +1,6 @@
 # Área da família: festas passadas só para consulta (subfatia 2), 10/12/2026
 
-**Estado:** implementada e testada só localmente (PostgreSQL descartável). **Sem migration.** Nada publicado.
+**Estado (11/12/2026):** LIVE em staging (#800). **Sem migration.** Em production ainda não: o recorte está em revisão. Desde 11/12/2026 todo link de documento leva a festa exibida (ver "Festa exibida e troca recuperável" em AREA_FAMILIA_VARIAS_FESTAS_156.md).
 
 Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area da familia varias festas 20261208", seção da subfatia 2). Não muda D-VF-1..5 nem depende da 156: funciona com ou sem ela.
 

@@ -52,9 +52,13 @@ test("página: festa passada lida pela sessão revalidada, na mesma transação,
   assert.ok(!s.includes("cookies()).set") && !s.includes("trocarFesta"), "ler uma festa passada não troca cookie nem sessão");
 });
 
-test("rota de documento: `festa` opcional e estrito, conferido pela sessão revalidada; recusa é o mesmo 404", () => {
+test("rota de documento: `festa` obrigatória e estrita, conferida pela sessão revalidada; recusa é o mesmo 404", () => {
   const s = readFileSync("app/b/[empresa]/minha-festa/api/documento/route.ts", "utf8");
-  assert.match(s, /const festa = z\.string\(\)\.uuid\(\)\.optional\(\);/);
+  assert.match(s, /const festa = z\.string\(\)\.uuid\(\);/);
+  assert.ok(!s.includes("festaPedida === undefined"), "sem festa não há atalho para a festa do cookie");
+  const daSessao = s.indexOf("if (festaPedida.toLowerCase() === atual.festaId) return adquirirDocumentoFamilia(tx, atual,");
+  assert.ok(daSessao > s.indexOf("atual.sessaoId !== sessao.sessaoId") && daSessao < s.indexOf("alvoDaFestaPassada(tx, atual, festaPedida)"),
+    "a festa da sessão só quando é a pedida, depois da revalidação; outra festa só como passada");
   assert.equal((s.match(/\.strict\(\)/g) ?? []).length, 3, "os três pedidos continuam estritos");
   assert.ok(s.indexOf("alvoDaFestaPassada(tx, atual, festaPedida)") > s.indexOf("atual.sessaoId !== sessao.sessaoId"), "conferida depois da revalidação");
   assert.match(s, /if \(!passada\) return \{ ok: false as const, motivo: "NAO_ENCONTRADO" as const \};/);
@@ -79,7 +83,7 @@ test("tela: festa passada só para consulta, sem contagem, sem Início, com volt
   tem("festa && !consulta ? <strong className={styles.contagem}>", "sem contagem na consulta");
   tem('useState<Aba>(consulta ? "festa" : "inicio")', "abre na aba Festa");
   tem("href={`${base}?festa=${encodeURIComponent(f.id)}`}", "festa anterior por GET, sem trocar cookie");
-  tem("&festa=${encodeURIComponent(dados.consulta.festaId)}", "documento pede a mesma festa");
+  tem("&festa=${encodeURIComponent(dados.festaId)}", "documento pede sempre a festa exibida");
   tem("festas.length + passadas.length > 1", "lista com mais de uma festa no total");
 });
 

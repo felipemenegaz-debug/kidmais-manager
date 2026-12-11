@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { lerSessao } from "@/lib/area-familia/acesso";
-import { agirComSessao } from "@/lib/area-familia/acoes";
+import { agirComSessao, type AcaoFamilia } from "@/lib/area-familia/acoes";
 import { corpoAcaoFamilia, MENSAGENS_ACAO } from "@/lib/area-familia/acoes-http";
 import {
   areaFamiliaLigada, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
@@ -34,7 +34,8 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (!sessao || !token) return SESSAO_ENCERRADA();
     const limite = await limitarAcaoDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
-    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, dados.data, { pepper, hoje: hojeBrasilia() }));
+    const { festa, ...acao } = dados.data;
+    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
     if (r === "INDISPONIVEL") return responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {

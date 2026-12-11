@@ -1,6 +1,6 @@
 # Área da família: várias festas do mesmo contratante (migration 156), 09/12/2026
 
-**Estado:** preparada e testada só no PostgreSQL descartável. **Não foi aplicada em nenhum ambiente.** Quem aplica é Felipe, depois da 154.
+**Estado (11/12/2026):** LIVE em staging (#750 e #780); a 156 foi aplicada em staging em 10/12/2026 16:56Z. Em production ainda não: o recorte está em revisão, e a 156 lá é aplicada por Felipe logo depois do deploy. A correção da festa exibida e da troca recuperável (seção no fim) é de 11/12/2026.
 
 Decisões de Felipe em 08/12/2026 (D-VF-1..5, plano no vault "Plano area da familia varias festas 20261208"). Esta é a subfatia 1: festas **abertas** e a troca entre elas. As festas passadas só para leitura (subfatia 2) e a fidelidade (subfatia 3) ficam para depois. A frase nova do Aviso de privacidade (D-VF-3) só é publicada quando o texto cobrir o que já estiver entregue.
 
@@ -126,3 +126,11 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   - exportação com o modelo "156".
 - **Regressão:** `lib/area-familia/area-familia.postgres.test.ts` (modelos 123 e 125) e `lib/area-familia/acoes.postgres.test.ts`.
 - **Sem banco:** `lib/area-familia/painel-rota.test.ts` e os testes dos scripts de registro e promoção.
+
+## Festa exibida e troca recuperável (11/12/2026)
+
+O cookie é um por empresa e vale para todas as abas. Por isso:
+
+- **Ações** (`/api/acao`) levam `festa`, a festa que a tela mostra, obrigatória. `agirComSessao` compara com a festa da sessão já presa e, se outra aba trocou de festa, recusa com `FESTA_TROCADA` (409, "Atualize a página") sem gravar nada.
+- **Documentos** (`/api/documento`) levam sempre `festa`. Igual à da sessão: a festa aberta; diferente: só uma festa passada do mesmo cadastro. Outra festa recebe o mesmo 404; um link da festa A nunca entrega o documento da festa B.
+- **Troca** (`/api/trocar`) leva `chave`, sorteada pela tela e guardada no sessionStorage até a resposta chegar. O token da sessão nova é `derivarTokenTroca` (HMAC com o pepper do cookie que pediu e da chave), não sorteado. Se a resposta se perde, a mesma troca repetida recupera a sessão já criada (`recuperarTroca`, sem gravar), seja com o cookie da raiz, seja com o da filha que a troca derrubou (`TROCA_DE_FESTA` há menos de 10 minutos). Chave já usada é recusada antes de gravar. Sem migration.

@@ -6,23 +6,31 @@ import {
   areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, limitarTrocaDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, nomeCookieArea, rotuloAparelho } from "@/lib/area-familia/tokens";
-import { raizDaSessao, repetirSeTravaOcupada, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
+import { raizDaSessao, recuperarTroca, repetirSeTravaOcupada, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const corpo = z.object({ festa: z.string().uuid() }).strict();
+// chave: sorteada pela tela para esta troca e repetida se a resposta se perder (recuperarTroca).
+const corpo = z.object({ festa: z.string().uuid(), chave: z.string().uuid() }).strict();
 
 const TROCA_INDISPONIVEL = () => responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
 const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
+
+function comCookie(empresa: string, s: { token: string; lembrar: boolean; expiraEm: Date }) {
+  const resposta = NextResponse.json({ ok: true }, { headers: HEADERS_AREA });
+  resposta.cookies.set(cookieDaSessao(empresa, s.token, s.lembrar, s.expiraEm));
+  return resposta;
+}
 
 /**
  * Trocar de festa (156): só o contratante, para outra festa aberta do mesmo cadastro no mesmo buffet. Ordem: área ligada →
  * origem → corpo (zod estrito) → pepper → sessão → 156 aplicada (senão 503, sem gastar a cota) → limite pela raiz (fora
  * da transação) → transação da troca, que pega a trava do cadastro e confere de novo, já com as travas, que a sessão
  * segue ativa (ver trocarFesta). Se a espera curta pelas sessões estourar, a transação inteira se repete (até 3 vezes).
- * O cookie passa a ter o token da sessão nova. Nada de token em log.
+ * O cookie passa a ter o token da sessão nova. Antes da transação, a mesma troca já gravada (mesma chave, resposta perdida)
+ * é recuperada sem gravar nada (recuperarTroca), inclusive com o cookie da filha que ela derrubou. Nada de token em log.
  */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -34,19 +42,31 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
   try {
+    if (!token) return SESSAO_ENCERRADA();
+    const pedido = { token, chave: dados.data.chave, pepper };
     const sessao = await lerSessao(db(), empresa, token);
-    if (!sessao || !token) return SESSAO_ENCERRADA();
+    const recuperada = await recuperarTroca(db(), empresa, pedido, dados.data.festa);
+    if (recuperada) {
+      const limite = await limitarTrocaDaSessao(recuperada.raizId, pepper);
+      if (limite) return limite;
+      return comCookie(empresa, recuperada);
+    }
+    if (!sessao) return SESSAO_ENCERRADA();
     if (!(await variasFestasDisponivel(db()))) return TROCA_INDISPONIVEL();
     const limite = await limitarTrocaDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const aparelho = rotuloAparelho(request.headers.get("user-agent"));
-    const r = await repetirSeTravaOcupada(() => withTransaction((tx) => trocarFesta(tx, sessao, dados.data.festa, aparelho)));
+    const r = await repetirSeTravaOcupada(() => withTransaction((tx) => trocarFesta(tx, sessao, dados.data.festa, aparelho, pedido)));
+    // Recusa por sessão ou por filha já ativa: pode ser a mesma troca, repetida enquanto a primeira gravava (outra aba ou
+    // nova tentativa da tela). Se a troca desta chave já está gravada, devolve a dela.
+    if (!r.ok && (r.motivo === "SESSAO" || r.motivo === "RECUSADO")) {
+      const gravada = await recuperarTroca(db(), empresa, pedido, dados.data.festa);
+      if (gravada) return comCookie(empresa, gravada);
+    }
     if (!r.ok && r.motivo === "SESSAO") return SESSAO_ENCERRADA();
     if (!r.ok && r.motivo === "INDISPONIVEL") return TROCA_INDISPONIVEL();
     if (!r.ok) return responderArea({ ok: false, erro: "Não foi possível abrir esta festa.", codigo: "FESTA_INDISPONIVEL" }, 404);
-    const resposta = NextResponse.json({ ok: true }, { headers: HEADERS_AREA });
-    resposta.cookies.set(cookieDaSessao(empresa, r.token, r.lembrar, r.expiraEm));
-    return resposta;
+    return comCookie(empresa, r);
   } catch (error) {
     console.error("[Kidmais Área da família] falha ao trocar de festa", error instanceof Error ? error.name : "erro");
     return responderArea({ ok: false, erro: "Não foi possível trocar de festa agora. Tente novamente.", codigo: "ERRO_TROCAR" }, 503);
