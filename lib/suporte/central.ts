@@ -1,5 +1,5 @@
 import { buscar, semEnderecoDeMidia, trechoDe, termos } from '../conhecimento/busca.ts';
-import { visivel, type Corpus, type DocumentoConhecimento } from '../conhecimento/corpus.ts';
+import { LIMITE_SECAO, visivel, type Corpus, type DocumentoConhecimento } from '../conhecimento/corpus.ts';
 import { ROTA_AJUDA } from './rota.ts';
 
 /**
@@ -43,20 +43,20 @@ export function buscarNaCentral(corpus: Corpus | null, hoje: string, consulta: s
 }
 
 /**
- * Trechos para o Copiloto responder dúvidas de uso (lib/inteligencia/leituras/ajuda.ts): as seções mais relevantes,
- * com o texto INTEIRO da seção, sem corte (quem decide se a seção cabe na conversa é a ferramenta, que nunca mostra
- * seção pela metade) e o link do artigo. Mesmo filtro da Central:
- * só documento APROVADO, vigente e com ACL PLATAFORMA. Nada aqui depende de empresa.
+ * Seções para o Copiloto responder dúvidas de uso (lib/inteligencia/leituras/ajuda.ts): as mais relevantes, cada uma com
+ * o texto INTEIRO, sem corte, e o link do artigo. Seção que o corpus pode ter cortado (chegou ao teto do corpus) não é
+ * entregue: o Copiloto nunca mostra seção pela metade. Quem decide quantas usar e se cada uma cabe na conversa é a
+ * ferramenta. Mesmo filtro da Central: só documento APROVADO, vigente e com ACL PLATAFORMA. Nada aqui depende de empresa.
  */
 export const CONSULTA_COPILOTO_MAX = 300;
-const TRECHOS_COPILOTO = 3;
+const CANDIDATAS_COPILOTO = 8;
 const LINHA_DE_MIDIA = /^[ \t]*!(?:video)?\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm;
 
 export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string) {
     const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
     if (!corpus || !q) return [];
     const publicos: Corpus = { documentos: corpus.documentos.filter((doc) => naCentral(doc, hoje)) };
-    return buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, TRECHOS_COPILOTO).map((r) => ({
+    return buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, CANDIDATAS_COPILOTO).filter((r) => r.secao.texto.length < LIMITE_SECAO).map((r) => ({
         artigoId: r.doc.id,
         secao: r.secao.indice,
         titulo: r.doc.titulo,

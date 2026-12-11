@@ -1672,7 +1672,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
           // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
           const semComplemento = { ...resposta };
           delete semComplemento.complemento;
-          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null, resposta.dados.itens), redacao: "MODELO" }, complementos: [] };
+          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
         }
         if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carregarCorpusAprovado } from "../../conhecimento/carregar.ts";
+import { segmentar } from "../../conhecimento/corpus.ts";
 import { trechosParaCopiloto } from "../../suporte/central.ts";
 import { LIMITE_SECAO_AJUDA } from "../leituras/ajuda.ts";
 import type { PortaAjuda } from "../ferramentas.ts";
@@ -2261,49 +2262,40 @@ test("suporte — dúvida de uso com artigo: a resposta é a seção inteira do 
   assert.deepEqual(luna.chamadas.filter((w) => w !== "CLASSIFICAR_INTENCAO"), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA"]);
 });
 
-test("suporte — seção nunca sai pela metade: no limite sai inteira; um caractere acima vira aviso que aponta o artigo", async () => {
-  const corpus = carregarCorpusAprovado();
-  // Fronteira: 1.400 caracteres saem inteiros; 1.401 viram o aviso, com o destino do artigo.
-  const secao = (n: number): PortaAjuda["buscar"] => () => [{ artigoId: "guia", secao: 1, titulo: "Guia", tituloSecao: "Passos", texto: "x".repeat(n), destino: "/admin/ajuda/guia#secao-1" }];
-  const noLimite = comAjuda(ambiente(), secao(LIMITE_SECAO_AJUDA));
+test("suporte — seção nunca sai pela metade: no limite sai inteira; acima do limite (ou cortada pelo corpus) não é oferecida", async () => {
+  const secao = (id: string, texto: string) => ({ artigoId: id, secao: 1, titulo: id, tituloSecao: "Passos", texto, destino: `/admin/ajuda/${id}#secao-1` });
+  // Fronteira: 1.400 caracteres saem inteiros.
+  const noLimite = comAjuda(ambiente(), () => [secao("guia", "x".repeat(LIMITE_SECAO_AJUDA))]);
   comLuna(noLimite, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
-  const dLimite = leitura((await noLimite.enviar("Como faço isso?")).data);
-  assert.equal(dLimite.resumo, `Guia › Passos:\n${"x".repeat(LIMITE_SECAO_AJUDA)}`);
-  const acima = comAjuda(ambiente(), secao(LIMITE_SECAO_AJUDA + 1));
-  comLuna(acima, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
-  const dAcima = leitura((await acima.enviar("Como faço isso?")).data);
-  assert.equal(dAcima.resumo, "Guia › Passos:\nEsta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo.");
-  assert.equal(dAcima.itens[0].destino, "/admin/ajuda/guia#secao-1");
-  assert.ok(!JSON.stringify(dAcima).includes("xxxx"));
-  // Sub-itens dentro de um passo (convites › Criar um convite) e item longo (importar documentos) saem como estão no artigo.
-  const convite = trechosParaCopiloto(corpus, "2026-12-10", "como criar um convite").find((t) => t.artigoId === "convites");
+  assert.equal(leitura((await noLimite.enviar("Como faço isso?")).data).resumo, `guia › Passos:\n${"x".repeat(LIMITE_SECAO_AJUDA)}`);
+  // 1.401: a seção não é oferecida. Sozinha ⇒ "não encontrei" com o suporte, sem chamar o modelo, com ou sem a Luna.
+  for (const operacional of [true, false]) {
+    const acima = comAjuda(ambiente({ operacional }), () => [secao("guia", "y".repeat(LIMITE_SECAO_AJUDA + 1))]);
+    const luna = operacional ? comLuna(acima, { entender: () => saida({ consultas: ["consultar_ajuda"] }) }) : null;
+    const d = leitura((await acima.enviar("Como faço isso?")).data);
+    assert.equal(d.estado, "sem_dados");
+    assert.deepEqual(d.itens.map((i) => i.destino), ["/admin/ajuda"]);
+    assert.ok(!JSON.stringify(d).includes("yyyy"));
+    assert.ok(!luna?.chamadas.includes("REDIGIR_AJUDA"));
+  }
+  // Longa + três que cabem + uma quarta: só as três primeiras que cabem são oferecidas, na ordem da busca.
+  let vistas: string[] = [];
+  const mista = comAjuda(ambiente(), () => [secao("longa", "y".repeat(3000)), secao("a", "Texto A."), secao("vazia", "  "), secao("b", "Texto B."), secao("c", "Texto C."), secao("d", "Texto D.")]);
+  comLuna(mista, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: (d) => { vistas = d.secoes.map((x) => x.texto); return { respondeu: true, secao: 2 }; } });
+  const dm = leitura((await mista.enviar("Como faço isso?")).data);
+  assert.deepEqual(vistas, ["a › Passos: Texto A.", "b › Passos: Texto B.", "c › Passos: Texto C."]);
+  assert.equal(dm.resumo, "b › Passos:\nTexto B.");
+  assert.deepEqual(dm.itens.map((i) => i.destino), ["/admin/ajuda/a#secao-1", "/admin/ajuda/b#secao-1", "/admin/ajuda/c#secao-1", "/admin/ajuda"]);
+  assert.ok(!JSON.stringify(dm).includes("yyyy") && !JSON.stringify(dm).includes("longa"));
+  // Do Markdown à resposta: seção que o corpus cortou (teto de 8.000) não é entregue, mesmo que o texto visível coubesse.
+  const midia = "![Painel do sistema](/ajuda/imagens/painel.png)\n".repeat(200);
+  const corpus = { documentos: [{ ...carregarCorpusAprovado()!.documentos[0], id: "teste", titulo: "Teste", secoes: segmentar(`# Teste\n\n## Cortada\n1. Primeiro passo do zurbo.\n${midia}2. Último passo do zurbo.\n\n## Inteira\n1. Abra o zurbo.\n2. Feche o zurbo.\n`) }] };
+  assert.ok(corpus.documentos[0].secoes[0].texto.length === 8000 && !corpus.documentos[0].secoes[0].texto.includes("Último passo"));
+  const entregues = trechosParaCopiloto(corpus, "2026-12-10", "passo do zurbo");
+  assert.deepEqual(entregues.map((t) => [t.tituloSecao, t.texto]), [["Inteira", "1. Abra o zurbo.\n2. Feche o zurbo."]]);
+  // Corpus real: sub-itens dentro de um passo (convites › Criar um convite) saem como estão no artigo, desde o passo 1.
+  const convite = trechosParaCopiloto(carregarCorpusAprovado(), "2026-12-10", "como criar um convite").find((t) => t.artigoId === "convites");
   assert.ok(convite && /^1\. /m.test(convite.texto), "esperava a seção de convites com a lista desde o passo 1");
-  // Seção maior que o limite: nem cortada, nem resumida. O aviso é o mesmo com ou sem a Luna.
-  const longa: PortaAjuda["buscar"] = () => [{ artigoId: "manual", secao: 2, titulo: "Manual", tituloSecao: "Tudo", texto: `1. Primeiro passo.\n${"2. Passo muito comprido. ".repeat(80)}`, destino: "/admin/ajuda/manual#secao-2" }];
-  const esperado = "Manual › Tudo:\nEsta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo.";
-  const a = comAjuda(ambiente(), longa);
-  comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
-  const d = leitura((await a.enviar("Como faço tudo?")).data);
-  assert.equal(d.resumo, esperado);
-  assert.deepEqual(d.fatos.map((f) => f.texto), [esperado]);
-  assert.equal(d.itens[0].destino, "/admin/ajuda/manual#secao-2");
-  assert.ok(!JSON.stringify(d).includes("Primeiro passo"));
-  const b = comAjuda(ambiente({ operacional: false }), longa);
-  const d2 = leitura((await b.enviar("Como faço tudo?")).data);
-  assert.ok(d2.resumo.endsWith(esperado) && !JSON.stringify(d2).includes("Primeiro passo"));
-  // O modelo diz que nada responde: a resposta é SEMPRE o "não encontrei" com o suporte. A seção longa (que ele não pôde
-  // conferir) deixa só o link, dito como tal; a seção curta que ele rejeitou não aparece.
-  const curtaELonga: PortaAjuda["buscar"] = () => [
-    { artigoId: "outro", secao: 0, titulo: "Outro assunto", tituloSecao: "Resumo", texto: "Texto de outro assunto.", destino: "/admin/ajuda/outro#secao-0" },
-    ...longa("x", "2026-12-10")!,
-  ];
-  const c = comAjuda(ambiente(), curtaELonga);
-  comLuna(c, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => ({ respondeu: false, secao: 0 }) });
-  const d3 = leitura((await c.enviar("Como faço tudo?")).data);
-  assert.equal(d3.estado, "sem_dados");
-  assert.equal(d3.resumo, "Não encontrei isso na ajuda do sistema e prefiro não responder sem ter certeza. Fale com o suporte: na Ajuda estão os canais de atendimento e o seu código de suporte. Há também um artigo longo que não consegui conferir aqui: o link está abaixo.");
-  assert.deepEqual(d3.itens.map((i) => [i.titulo, i.destino]), [["Manual › Tudo", "/admin/ajuda/manual#secao-2"], ["Falar com o suporte", "/admin/ajuda"]]);
-  assert.ok(!JSON.stringify(d3).includes("outro assunto") && !JSON.stringify(d3).includes("Outro assunto"));
 });
 
 test("suporte — sem artigo ou com trechos que não respondem: diz que não sabe e encaminha ao suporte", async () => {
