@@ -190,6 +190,7 @@ export async function processarRetencao(deps: { transacao: Transacao; dias?: num
   const maxLotes = Math.min(deps.maxLotes ?? MAX_LOTES_POR_CICLO, MAX_LOTES_POR_CICLO);
   const resumo: ResumoRetencao = { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
   let depois: PosicaoRetencao | null = deps.inicio ?? null;
+  let cheio = false; // r1 P3 da correção: `continuar` só depois de um lote cheio lido NESTA chamada (teto 0 não devolve o início).
   for (let lote = 1; lote <= maxLotes; lote++) {
     const posicao: PosicaoRetencao | null = depois;
     const lidos: CandidatoRetencao[] | null = await deps.transacao(async (tx): Promise<CandidatoRetencao[] | null> =>
@@ -211,8 +212,9 @@ export async function processarRetencao(deps: { transacao: Transacao; dias?: num
     }
     if (lidos.length === 0 || lidos.length < limite) return resumo;
     depois = lidos[lidos.length - 1].posicao;
+    cheio = true;
   }
   // Teto com o último lote cheio: pode haver mais vencido depois dele.
-  if (depois) resumo.continuar = depois;
+  if (cheio && depois) resumo.continuar = depois;
   return resumo;
 }

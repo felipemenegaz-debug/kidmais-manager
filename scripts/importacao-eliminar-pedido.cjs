@@ -125,10 +125,11 @@ function previsao(est, escopo) {
 const SQLSTATE_INDETERMINADO = /^(08[0-9A-Z]{3}|40003|57P0[123])$/;
 
 /** O COMMIT pode ter chegado ao banco: sem resposta do servidor (erro do pg traz severity e SQLSTATE; EPIPE, ECONNRESET
- * e afins não) ou com um SQLSTATE de desfecho desconhecido. Só um erro que confirma o aborto vira RECUSADO. */
+ * e afins não), com um SQLSTATE de desfecho desconhecido, ou com severidade FATAL/PANIC (r1 P2 da correção: o servidor
+ * pode cair depois de gravar o commit e antes de confirmar). Só um ERROR que confirma o aborto vira RECUSADO. */
 function semRespostaDoBanco(e) {
   const comSqlstate = typeof e?.severity === 'string' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code);
-  return !comSqlstate || SQLSTATE_INDETERMINADO.test(e.code);
+  return !comSqlstate || SQLSTATE_INDETERMINADO.test(e.code) || ['FATAL', 'PANIC'].includes(e.severity);
 }
 
 async function conectar(ctx, app) {
@@ -188,11 +189,11 @@ async function executar(argv, env = process.env, deps = {}) {
     try {
       await db.query('COMMIT');
     } catch (e) {
-      // P2 do recorte A4: conexão perdida no COMMIT ⇒ a eliminação pode ter sido gravada. Nunca dizer RECUSADO aqui.
+      // P2 do recorte A4: desfecho do COMMIT desconhecido ⇒ a eliminação pode ter sido gravada. Nunca dizer RECUSADO aqui.
       if (semRespostaDoBanco(e)) {
         throw new Parada(id
-          ? `INDETERMINADO eliminacao=${id}: a conexão caiu no COMMIT; conferir em ia_eliminacoes por esse id antes de repetir`
-          : 'INDETERMINADO sem eliminação a gravar: a conexão caiu no COMMIT; rodar a leitura de novo', 1);
+          ? `INDETERMINADO eliminacao=${id}: desfecho do COMMIT desconhecido; conferir em ia_eliminacoes por esse id antes de repetir`
+          : 'INDETERMINADO sem eliminação a gravar: desfecho do COMMIT desconhecido; rodar a leitura de novo', 1);
       }
       await rollbackQuieto(db);
       throw new Parada('RECUSADO ' + recusa(e), 1);

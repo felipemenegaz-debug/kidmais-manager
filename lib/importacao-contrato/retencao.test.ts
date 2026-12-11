@@ -239,3 +239,10 @@ test("r2 P2 do recorte A4: a rotina agenda a continuação em 15 min a partir da
   await rodar(2);
   assert.deepEqual(inicios, [null, pos, null], "o diário recomeça do início e retenta o que falhou");
 });
+
+test("r1 P3 da correção: teto 0 com início preenchido não devolve o próprio início em continuar", async () => {
+  const f = transacaoFalsa([], { candidatos: [], paginar: true });
+  const r = await processarRetencao({ transacao: f.transacao, limite: 10, maxLotes: 0, inicio: { atividade: "2026-10-01 00:00:00+00", documentoId: "d00" } });
+  assert.deepEqual(r, { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] });
+  assert.equal(f.lotes.length, 0);
+});
