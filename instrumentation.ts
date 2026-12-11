@@ -46,7 +46,7 @@ export async function register() {
       import('./lib/db/postgres'), import('./lib/importacao-contrato/eliminacao'),
     ]);
     iniciarRetencao(process.env, {
-      processar: () => processarRetencao({ transacao: withTransaction }),
+      processar: (inicio) => processarRetencao({ transacao: withTransaction, inicio }),
       agendar: (fn, ms) => setTimeout(fn, ms),
       log: (m) => console.info(m),
     });

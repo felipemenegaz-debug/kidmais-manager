@@ -168,7 +168,8 @@ export async function eliminarDocumento(transacao: Transacao, alvo: AlvoEliminac
   }
 }
 
-export type ResumoRetencao = { candidatos: number; eliminados: number; semMudanca: number; pulados: number; falhas: number; codigosFalha: string[] };
+/** `continuar` só aparece quando o ciclo parou no teto com lote cheio: é a posição de onde a continuação retoma. */
+export type ResumoRetencao = { candidatos: number; eliminados: number; semMudanca: number; pulados: number; falhas: number; codigosFalha: string[]; continuar?: PosicaoRetencao };
 
 /** Só o SQLSTATE (5 caracteres), nunca a mensagem: a mensagem pode carregar dados do banco. */
 function sqlstate(erro: unknown) {
@@ -180,13 +181,16 @@ function sqlstate(erro: unknown) {
  * Um ciclo da retenção: lê os candidatos em lotes de `limite` e elimina um por vez, cada um na sua transação. Lote cheio
  * ⇒ lê o seguinte, depois do último (atividade, documento) lido, até acabar o vencido ou chegar a `maxLotes` (P2 do
  * recorte A4: com só um lote por dia, o acúmulo crescia sempre que vencessem mais de 200 documentos num dia).
+ * `inicio` retoma depois de uma posição (r2 P2 do recorte): no teto com lote cheio, o resumo devolve `continuar` e o
+ * agendador roda uma continuação dali, em vez de recomeçar do início e reler os mesmos lotes que falham todo dia.
  */
-export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number; maxLotes?: number }): Promise<ResumoRetencao | null> {
+export async function processarRetencao(deps: { transacao: Transacao; dias?: number; limite?: number; maxLotes?: number; inicio?: PosicaoRetencao | null }): Promise<ResumoRetencao | null> {
   const limite = deps.limite ?? LIMITE_POR_CICLO;
   // O teto vale sempre (r1 P3): um valor maior não passa de MAX_LOTES_POR_CICLO; menor só nos testes.
   const maxLotes = Math.min(deps.maxLotes ?? MAX_LOTES_POR_CICLO, MAX_LOTES_POR_CICLO);
   const resumo: ResumoRetencao = { candidatos: 0, eliminados: 0, semMudanca: 0, pulados: 0, falhas: 0, codigosFalha: [] };
-  let depois: PosicaoRetencao | null = null;
+  let depois: PosicaoRetencao | null = deps.inicio ?? null;
+  let cheio = false; // r1 P3 da correção: `continuar` só depois de um lote cheio lido NESTA chamada (teto 0 não devolve o início).
   for (let lote = 1; lote <= maxLotes; lote++) {
     const posicao: PosicaoRetencao | null = depois;
     const lidos: CandidatoRetencao[] | null = await deps.transacao(async (tx): Promise<CandidatoRetencao[] | null> =>
@@ -206,8 +210,11 @@ export async function processarRetencao(deps: { transacao: Transacao; dias?: num
         if (!resumo.codigosFalha.includes(c) && resumo.codigosFalha.length < 5) resumo.codigosFalha.push(c);
       }
     }
-    if (lidos.length === 0 || lidos.length < limite) break;
+    if (lidos.length === 0 || lidos.length < limite) return resumo;
     depois = lidos[lidos.length - 1].posicao;
+    cheio = true;
   }
+  // Teto com o último lote cheio: pode haver mais vencido depois dele.
+  if (cheio && depois) resumo.continuar = depois;
   return resumo;
 }
