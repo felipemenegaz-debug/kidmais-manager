@@ -32,6 +32,7 @@ const SQL = Object.freeze({
 /** Estado do documento numa leitura só; `concluidas` é a expressão de importacoes concluídas com leitura revisada. */
 function estadoSql(concluidas) {
   return `SELECT d.id::text, d.status, d.eliminado_em::text, public.kidmais_157_concluida(d.empresa_id, d.id) AS concluida,
+                  (d.status = 'RECEBIDO' AND d.enviado_em > clock_timestamp() - interval '1 day') AS leitura_em_andamento,
                   (SELECT count(*)::int FROM ia_documento_originais o WHERE o.documento_id = d.id AND o.empresa_id = d.empresa_id AND o.eliminado_em IS NULL) AS originais_vivos,
                   (SELECT count(*)::int FROM ia_documento_originais o WHERE o.documento_id = d.id AND o.empresa_id = d.empresa_id AND o.eliminado_em IS NOT NULL) AS originais_eliminados,
                   (SELECT count(*)::int FROM ia_extracoes x WHERE x.documento_id = d.id AND x.empresa_id = d.empresa_id AND x.eliminado_em IS NULL) AS extracoes_vivas,
@@ -62,13 +63,21 @@ class Parada extends Error {
 function lerArgumentos(argv) {
   const conhecidos = new Set(['--ambiente', '--empresa', '--documento', '--importacao', '--pedido', '--escopo', '--solicitado-por', '--aplicar-autorizado']);
   for (const a of argv) if (a.startsWith('--') && !conhecidos.has(a)) throw new Parada('ARGUMENTO_DESCONHECIDO ' + a.split('=')[0].slice(0, 30), 2);
+  // r2 P2 do recorte: todo argumento tem de ser uma opção conhecida ou o valor dela. Uma palavra solta (ex.: LEITURA sem
+  // --escopo) recusa antes de conectar, em vez de cair no escopo padrão TUDO e eliminar também o original.
+  const consumidos = new Set();
   const valor = nome => {
     const i = argv.indexOf(nome);
     if (i < 0) return undefined;
     if (argv.indexOf(nome, i + 1) >= 0) throw new Parada('ARGUMENTO_REPETIDO ' + nome, 2);
     const v = argv[i + 1];
     if (v === undefined || v.startsWith('--')) throw new Parada('VALOR_AUSENTE ' + nome, 2);
+    consumidos.add(i).add(i + 1);
     return v;
+  };
+  const sobra = () => {
+    const i = argv.findIndex((a, j) => !consumidos.has(j) && a !== '--aplicar-autorizado');
+    if (i >= 0) throw new Parada('ARGUMENTO_SOLTO na posição ' + (i + 1) + ': use --opcao valor (ex.: --escopo LEITURA)', 2);
   };
   const ambiente = valor('--ambiente');
   if (!['staging', 'production'].includes(ambiente)) throw new Parada('AMBIENTE_INVALIDO: informe --ambiente staging ou production', 2);
@@ -82,6 +91,7 @@ function lerArgumentos(argv) {
   const pedido = valor('--pedido');
   const escopo = valor('--escopo');
   const solicitadoPor = valor('--solicitado-por');
+  sobra();
   if (!aplicar && (pedido !== undefined || escopo !== undefined || solicitadoPor !== undefined))
     throw new Parada('MODO_AMBIGUO: --pedido, --escopo e --solicitado-por só valem com --aplicar-autorizado', 2);
   if (aplicar && !PROTOCOLO.test(pedido ?? '')) throw new Parada('PROTOCOLO_INVALIDO: --pedido "<protocolo>" (3 a 120; letras, números, . _ / -; sem espaço)', 2);
@@ -102,15 +112,26 @@ function recusa(e) {
 
 /** O que a eliminação apagaria, a partir do estado (texto para a leitura). */
 function previsao(est, escopo) {
+  // r2 P3 do recorte: o mesmo predicado da 157 (RECEBIDO enviado há menos de 1 dia) recusa os dois escopos.
+  if (est.leitura_em_andamento) return `${escopo}: RECUSARIA LEITURA_EM_ANDAMENTO (documento RECEBIDO há menos de 1 dia); nada seria eliminado`;
   const concluidas = `importacoes_concluidas_com_leitura=${est.concluidas_com_leitura ?? 0}`;
   if (escopo === 'LEITURA') return `LEITURA: extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} ${concluidas}; original fica`;
   return `TUDO: originais=${est.originais_vivos} extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} ${concluidas}`;
 }
 
-/** Sem resposta do servidor (erro do pg traz severity e SQLSTATE; EPIPE, ECONNRESET e afins não), a falha é da conexão:
- * não dá para saber se o COMMIT chegou ao banco. */
+/** SQLSTATEs em que o servidor responde, mas o desfecho do COMMIT fica desconhecido (r2 P2 do recorte): 40003
+ * (statement_completion_unknown), a classe 08 (conexão; 08007 = transaction_resolution_unknown) e o servidor
+ * encerrando a sessão (57P01..57P03). */
+const SQLSTATE_INDETERMINADO = /^(08[0-9A-Z]{3}|40003|57P0[123])$/;
+
+/** O COMMIT pode ter chegado ao banco, salvo prova do contrário. RECUSADO só com severidade exatamente ERROR (a sessão
+ * segue viva e a transação abortou) e um SQLSTATE que não seja de desfecho desconhecido. Todo o resto é INDETERMINADO:
+ * sem resposta do servidor (EPIPE, ECONNRESET...), FATAL/PANIC (o servidor pode cair depois de gravar o commit) e
+ * severidade traduzida ou desconhecida (r2 P2 da correção: lc_messages em português manda S=PÂNICO; na dúvida, conferir
+ * pelo id custa pouco, e dizer RECUSADO de uma eliminação gravada é o erro caro). */
 function semRespostaDoBanco(e) {
-  return !(typeof e?.severity === 'string' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code));
+  const recusaConfirmada = e?.severity === 'ERROR' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) && !SQLSTATE_INDETERMINADO.test(e.code);
+  return !recusaConfirmada;
 }
 
 async function conectar(ctx, app) {
@@ -170,11 +191,11 @@ async function executar(argv, env = process.env, deps = {}) {
     try {
       await db.query('COMMIT');
     } catch (e) {
-      // P2 do recorte A4: conexão perdida no COMMIT ⇒ a eliminação pode ter sido gravada. Nunca dizer RECUSADO aqui.
+      // P2 do recorte A4: desfecho do COMMIT desconhecido ⇒ a eliminação pode ter sido gravada. Nunca dizer RECUSADO aqui.
       if (semRespostaDoBanco(e)) {
         throw new Parada(id
-          ? `INDETERMINADO eliminacao=${id}: a conexão caiu no COMMIT; conferir em ia_eliminacoes por esse id antes de repetir`
-          : 'INDETERMINADO sem eliminação a gravar: a conexão caiu no COMMIT; rodar a leitura de novo', 1);
+          ? `INDETERMINADO eliminacao=${id}: desfecho do COMMIT desconhecido; conferir em ia_eliminacoes por esse id antes de repetir`
+          : 'INDETERMINADO sem eliminação a gravar: desfecho do COMMIT desconhecido; rodar a leitura de novo', 1);
       }
       await rollbackQuieto(db);
       throw new Parada('RECUSADO ' + recusa(e), 1);
