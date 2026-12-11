@@ -143,6 +143,7 @@ export const FLAGS = [
   { nome: "AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED", tipo: "trava-de-seguranca", dono: "inteligencia", convencao: '"true" autoriza enviar documento a provedor externo; ausente desliga', leitura: TRUE, revisarEm: LONGA, nota: RENDER },
   { nome: "IMPORTACAO_COTA_DISPENSADA", tipo: "trava-de-seguranca", dono: "inteligencia", convencao: "dispensa só com valor igual ao RENDER_SERVICE_ID, RENDER=true e serviço da lista de staging; ausente = cota obrigatória", leitura: propria("comparada com RENDER_SERVICE_ID, junto com RENDER e a lista de serviços de staging"), revisarEm: LONGA },
   { nome: "AI_TRANSCRIPTION_PROVIDER", tipo: "permanente", dono: "inteligencia", convencao: "modo: nome do provedor de transcrição (com trim, levado a maiúsculas); ausente = OPENAI; provedor sem adaptador = transcrição indisponível", leitura: modoOuErro(["OPENAI"], "OPENAI", { trim: true, caixa: "maiusculas", vazio: "outro" }), revisarEm: LONGA },
+  { nome: "IMPORTACAO_RETENCAO_EMBUTIDA", tipo: "liberacao-gradual", dono: "importacao-contrato", convencao: '"on" liga; ausente desliga', leitura: ON, revisarEm: GRADUAL },
 
   // ---- Assinatura e créditos ----
   { nome: "ASAAS_AMBIENTE", tipo: "permanente", dono: "assinatura", convencao: 'modo: "sandbox" ou "producao" (com trim); ausente ou outro valor desliga a cobrança', leitura: modoOuErro(["sandbox", "producao"], null, { trim: true }), revisarEm: LONGA, nota: RENDER },
