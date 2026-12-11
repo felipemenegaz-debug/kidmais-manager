@@ -111,7 +111,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   empresa_membership_capacidades: { EMPRESA: "capacidade motivo motivo_revogacao" },
   empresa_pix_recebimento: { EMPRESA: "chave cidade_recebedor nome_recebedor tipo_chave" },
   // 153: nome da promoção de pagamento, escrito pelo buffet (modelo 146 inclui a 153).
-  empresa_promocoes_pagamento: { EMPRESA: "nome" },
+  // 154 (classificada em 11/12/2026, quando o teste passou ao modelo 158): base é o código do período (festa | fechamento).
+  empresa_promocoes_pagamento: { EMPRESA: "nome", SEM_DADO_PESSOAL: "base" },
   empresa_regras_pagamento: { EMPRESA: "cartao_rotulo motivo" },
   empresa_representacoes: { EMPRESA: "descricao_evidencia motivo_decisao qualificacao situacao" },
   empresa_socios: { EMPRESA: "fonte nome qualificacao" },
@@ -126,7 +127,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   fechamento_pacote_itens_especificos: { SEM_DADO_PESSOAL: "codigo_aplicado nome_aplicado" },
   fechamento_pacote_snapshots: { CONTRATO: "motivo", SEM_DADO_PESSOAL: "categoria_horario categoria_preco_aplicada categoria_preco_linha codigo_aplicado codigo_regra_desconto descricao_aplicada nome_aplicado tabela_codigo_aplicado tabela_nome_aplicado tipo_calculo titulo_regra_desconto base_preco" },
   fechamento_revisao_adicionais: { CONTRATO: "observacoes", SEM_DADO_PESSOAL: "nome_aplicado unidade_cobranca_aplicada" },
-  fechamento_revisoes: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo motivo_cancelamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada congelado_snapshot_hash conteudo_hash estado fonte_base_hash forma_pagamento_pretendida origem" },
+  // 154 (11/12/2026): desconto_titulo é o título da cotação (nome da promoção do buffet), copiado do catálogo da empresa.
+  fechamento_revisoes: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo motivo_cancelamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada congelado_snapshot_hash conteudo_hash estado fonte_base_hash forma_pagamento_pretendida origem desconto_titulo" },
   fechamentos: { CONTRATO: "alteracoes_pacote condicao_pagamento motivo_negociacao observacoes_cliente observacoes_equipe observacoes_negociacao perda_motivo perda_observacao tema_festa", SEM_DADO_PESSOAL: "buffet_bebidas buffet_bolo buffet_bombom buffet_doces buffet_empratado buffet_lembrancinha buffet_outros buffet_salgados buffet_status categoria_horario categoria_preco_aplicada forma_pagamento_pretendida origem_fechamento status base_preco" },
   festa_areas: { SEM_DADO_PESSOAL: "nome" },
   festa_buffet: { SEM_DADO_PESSOAL: "bebidas bolo bombom doces empratado lembrancinha salgados" },
@@ -238,6 +240,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   pagamento_planos: { CONTRATO: "motivo_substituicao observacoes", SEM_DADO_PESSOAL: "meio_pagamento modalidade provedor_preferido status" },
   pagamento_recebimentos: { CONTRATO: "metadata_provedor observacoes", SEM_DADO_PESSOAL: "chave_idempotencia meio_pagamento provedor_codigo referencia_externa status" },
   pagamento_tratamentos: { CONTRATO: "motivo_encerramento", SEM_DADO_PESSOAL: "estado posicao_base_hash" },
+  // 155 (11/12/2026): origem é o endereço do site do próprio buffet (esquema + host), autorizado a embutir as páginas.
+  pagina_embutida_origens: { EMPRESA: "origem" },
   pagamentos: { SEM_DADO_PESSOAL: "moeda reserva_status status" },
   perfil_empresa_concessoes: { EMPRESA: "capacidade motivo motivo_revogacao referencia_autorizacao" },
   perfil_empresa_revisoes: { EMPRESA: "conteudo estado motivo" },
