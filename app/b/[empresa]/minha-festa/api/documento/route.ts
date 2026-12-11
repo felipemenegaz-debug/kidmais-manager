@@ -5,6 +5,7 @@ import { lerSessao } from "@/lib/area-familia/acesso";
 import {
   areaFamiliaLigada, HEADERS_AREA, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
+import { alvoDaFestaPassada } from "@/lib/area-familia/festas-passadas";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { adquirirDocumentoFamilia, materializarDocumentoFamilia, type PedidoDocumento } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
@@ -13,10 +14,12 @@ import { db, withTransaction } from "@/lib/db/postgres";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// `festa` (subfatia 2): opcional, só escolhe uma festa passada do mesmo cadastro; a regra é conferida pela sessão.
+const festa = z.string().uuid().optional();
 const pedido = z.discriminatedUnion("tipo", [
-  z.object({ tipo: z.literal("contrato") }).strict(),
-  z.object({ tipo: z.literal("resumo") }).strict(),
-  z.object({ tipo: z.literal("comprovante"), id: z.string().uuid() }).strict(),
+  z.object({ tipo: z.literal("contrato"), festa }).strict(),
+  z.object({ tipo: z.literal("resumo"), festa }).strict(),
+  z.object({ tipo: z.literal("comprovante"), id: z.string().uuid(), festa }).strict(),
 ]);
 
 const indisponivel = () =>
@@ -25,6 +28,7 @@ const indisponivel = () =>
 /**
  * PDF da festa pela SESSÃO da área (F2): sem o token HMAC de 30 min do link público. A festa, o contrato e a versão
  * vêm da sessão; o pedido só escolhe o tipo (e o comprovante, conferido contra a versão vigente do mesmo contrato).
+ * Com `festa`: uma festa passada do mesmo cadastro (alvoDaFestaPassada, na mesma transação); recusada, 404 igual.
  */
 export async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -44,7 +48,11 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
       // Revalida na transação: a sessão pode ter caído entre a contagem e a leitura.
       const atual = await lerSessao(tx, empresa, token);
       if (!atual || atual.sessaoId !== sessao.sessaoId) return null;
-      return adquirirDocumentoFamilia(tx, atual, dados.data as PedidoDocumento);
+      const { festa: festaPedida, ...documento } = dados.data;
+      if (festaPedida === undefined) return adquirirDocumentoFamilia(tx, atual, documento as PedidoDocumento);
+      const passada = await alvoDaFestaPassada(tx, atual, festaPedida);
+      if (!passada) return { ok: false as const, motivo: "NAO_ENCONTRADO" as const };
+      return adquirirDocumentoFamilia(tx, atual, documento as PedidoDocumento, passada);
     });
     if (!adquirido) return responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
     if (!adquirido.ok) return adquirido.motivo === "INDISPONIVEL" ? indisponivel() : naoEncontrada();

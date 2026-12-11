@@ -608,3 +608,8 @@
 .festasAviso { margin: 0; min-height: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .festasAviso:not(:empty) { margin-top: 8px; }
 .festas .aba[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+
+/* Festas anteriores (subfatia 2): a pílula vira link (GET ?festa=) e a faixa "só para consulta" fica acima das abas. */
+a.aba { text-decoration: none; }
+.consulta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 16px; background: #03071299; color: var(--muted); font-size: 14px; font-weight: 600; }
+.consulta a { display: inline-flex; align-items: center; text-decoration: none; }
