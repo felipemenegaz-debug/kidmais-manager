@@ -32,7 +32,7 @@ const EXEMPLO: Record<string, NomeFlagLigavel> = {
   "true exato": "INTELIGENCIA_ENABLED",
   "true com trim": "CREDITOS_COMPRA_ATIVA",
   "true trim minúsculas": "CADASTRO_PUBLICO_ATIVO",
-  "on exato": "IMPORTACAO_RETENCAO_EMBUTIDA",
+  "on exato": "META_CAPI_EMBUTIDO",
   "1 exato": "CONVITE_LOGO_AUTO",
   "invertida false": "ENDERECOS_CONTAGEM",
   "invertida desligada trim minúsculas": "CONSULTA_CEP_EXTERNA",

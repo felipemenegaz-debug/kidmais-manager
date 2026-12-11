@@ -51,7 +51,7 @@ lib/<módulo>  ─── regras de negócio, SQL e integrações
 
 Quem cobra: [lib/arquitetura/fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts). A dívida de hoje está
 congelada em [fronteiras-linha-de-base.json](../../lib/arquitetura/fronteiras-linha-de-base.json) e só pode diminuir:
-304 pares módulo→módulo, 11 imports de `http` para domínio, 55 arquivos de `app/` e `components/` que importam o banco
+314 pares módulo→módulo, 11 imports de `http` para domínio, 54 arquivos de `app/` e `components/` que importam o banco
 direto e um bloco cíclico de 32 módulos. Par novo, ciclo maior ou arquivo novo com banco fora de `lib/` reprova. É
 proteção contra piora por descuido, não fronteira de segurança.
 
@@ -262,7 +262,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   processo web carrega filas, imagem, convite por IA e rotas longas. Há estado em memória que não se divide entre
   instâncias (por exemplo, o limitador do canal MCP e o registro das gerações de convite em curso).
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
-- **163 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
+- **164 arquivos leem `process.env` direto** (linha de base de `flags`); 51 flags do registro ainda são lidas direto, fora do leitor único (`flagsLidasDireto`).
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
 - **Sem observabilidade estruturada**: `package.json` não tem biblioteca de log estruturado nem de captura de erros; o
   registro é por `console`.
