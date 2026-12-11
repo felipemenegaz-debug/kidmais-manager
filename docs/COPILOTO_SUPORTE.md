@@ -77,7 +77,7 @@ O que não muda:
 
 - Pergunta que a busca já responde: mesma resposta e mesmas chamadas de modelo. O índice nem é lido.
 - O modelo nunca escreve. Número repetido ou fora da lista é descartado; dos válidos, só os 3 primeiros contam. O texto mostrado é o do artigo aprovado.
-- O "não encontrei" já é a resposta quando a indicação começa. Ela é um passo à parte da orquestradora (`lib/inteligencia/demerzel/adaptativo.ts`), que confere o teto de chamadas de modelo do pedido e a folga de prazo antes de cada uma das duas chamadas. Se o teto ou o prazo acabar no meio, sai o "não encontrei", nunca a seção que a Luna recusou.
+- O "não encontrei" já é a resposta quando a indicação começa. Ela é um passo à parte da orquestradora (`lib/inteligencia/demerzel/adaptativo.ts`), que confere o saldo do pedido imediatamente antes de cada uma das duas chamadas: quantas chamadas ao provedor ainda cabem e quanto tempo resta. Índice e empresa provada ficam prontos antes dessa conferência. Cada envio leva esse saldo ao roteador (`maxTentativas` e `prazoMs`), então retry e fallback também contam no teto. Se o teto ou o prazo acabar no meio, sai o "não encontrei", nunca a seção que a Luna recusou.
 - Flag desligada, modelo indisponível, orçamento esgotado, porta sem índice ou saída inválida: "não encontrei" com o suporte, como antes.
 - Nenhum dado da empresa vai ao modelo além da pergunta já mascarada. Títulos e seções são conteúdo público da plataforma.
 

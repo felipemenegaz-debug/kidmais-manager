@@ -256,9 +256,11 @@ export type PortasAdaptativas = {
   }>;
   /**
    * F1c: passo OPCIONAL depois do "não encontrei" da ajuda. O modelo indica seções pelo índice de títulos e a seleção
-   * confirma (até 2 chamadas; `podeModelo` é conferido antes de cada uma). null ⇒ fica o "não encontrei".
+   * confirma (até 2 chamadas). `saldo` diz, na hora, quantas chamadas ao provedor ainda cabem no pedido e quanto tempo
+   * resta (null ⇒ não cabe mais nenhuma): é conferido imediatamente antes de cada envio, e o envio leva esse teto de
+   * chamadas (retry e fallback incluídos) e esse prazo. null ⇒ fica o "não encontrei".
    */
-  indicarAjuda?(resposta: AIResponse, recusadas: readonly string[], podeModelo: () => boolean): Promise<AIResponse | null>;
+  indicarAjuda?(resposta: AIResponse, recusadas: readonly string[], saldo: () => { maxTentativas: number; prazoMs: number } | null): Promise<AIResponse | null>;
   /** Lê os complementos pedidos (contados, Policy em cada leitura) e recompõe a resposta. */
   complementar(resposta: AIResponse, ids: readonly string[], maxLeituras: number): Promise<AIResponse>;
 };

@@ -185,6 +185,22 @@ test("H2: sem retry storm — retries são limitados e cada tentativa conta uma 
   assert.equal(r.usos.length, 3);
 });
 
+test("teto de chamadas do pedido (maxTentativas): retry e fallback somados nunca passam dele", async () => {
+  for (const [teto, esperado] of [[1, 1], [2, 2], [5, 3]] as const) {
+    let chamadas = 0;
+    const provedor = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { chamadas += 1; return new ErroModelo("HTTP_5XX", true); } });
+    const r = await roteador([provedor], { circuito: new Circuito(10, 60_000) }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar({ ...pedido(), maxTentativas: teto }, alvo);
+    assert.equal(chamadas, esperado, String(teto));
+    assert.equal(r.usos.length, esperado, String(teto));
+    assert.equal(r.ok, false);
+  }
+  // Sem o campo, vale só a política (comportamento de sempre).
+  let livres = 0;
+  const provedor = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { livres += 1; return new ErroModelo("HTTP_5XX", true); } });
+  await roteador([provedor], { circuito: new Circuito(10, 60_000) }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar(pedido(), alvo);
+  assert.equal(livres, 3);
+});
+
 // ---------------------------------------------------------------- H3: erro HTTP saneado
 
 test("H3: 4xx/5xx carregam só status + type/code/param saneados; mensagem, prompt e chave nunca saem", async () => {

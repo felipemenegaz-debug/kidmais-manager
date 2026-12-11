@@ -1695,19 +1695,27 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
      * inteiro. Só vale resposta confirmada; qualquer outra saída (flag desligada, sem modelo, teto de chamadas ou prazo,
      * nada indicado, nada confirmado) devolve null e fica o "não encontrei". `recusadas`: seções que a Luna já recusou.
      */
-    async indicarAjuda(resposta, recusadas, podeModelo) {
+    async indicarAjuda(resposta, recusadas, saldo) {
       const roteador = deps.roteador!;
       if (resposta.tipo !== "resposta" || !("fatos" in resposta.dados) || resposta.dados.capacidade !== CAPACIDADE_AJUDA || resposta.dados.estado !== "sem_dados") return null;
-      if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA") || !podeModelo()) return null;
+      if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA") || !saldo()) return null;
+      // Tudo o que não é a chamada ao modelo (índice, alvo com a empresa provada) fica pronto ANTES da conferência do
+      // saldo: entre a conferência e o envio não há espera.
       const referencia = resposta.dados.referencia;
       const vistas = new Set(recusadas);
       const candidatas = (deps.portas?.ajuda?.indice?.(referencia.hoje) ?? []).filter((t) => cabe(t) && !vistas.has(textoDaSecao(t)));
       if (candidatas.length === 0) return null;
-      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, await alvo("luna_indicar_ajuda"));
+      const alvoIndicar = await alvo("luna_indicar_ajuda");
+      const alvoConfirmar = await alvo("luna_redigir_ajuda");
+      const paraIndicar = saldo();
+      if (!paraIndicar) return null;
+      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, alvoIndicar, paraIndicar);
       anotar(indicacao.roteado);
       const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
-      if (indicadas.length === 0 || !podeModelo()) return null;
-      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, await alvo("luna_redigir_ajuda"));
+      if (indicadas.length === 0) return null;
+      const paraConfirmar = saldo();
+      if (!paraConfirmar) return null;
+      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, alvoConfirmar, paraConfirmar);
       anotar(confirmacao.roteado);
       if (confirmacao.redacao.tipo !== "TEXTO") return null;
       const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);

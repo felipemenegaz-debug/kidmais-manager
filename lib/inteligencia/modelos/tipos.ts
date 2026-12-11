@@ -21,6 +21,11 @@ export type PedidoModelo<T> = {
   maxTokensSaida: number;
   /** Prazo deste pedido (ms), para leituras longas de documento. Sem ele vale AI_MODEL_TIMEOUT_MS. Teto de 180 s. */
   prazoMs?: number;
+  /**
+   * Teto de chamadas ao provedor NESTE pedido, somando retry e fallback (padrão: sem teto próprio, vale a política).
+   * Para quem tem um saldo de chamadas a respeitar (Copiloto, F1c). 0 ou menos ⇒ nenhuma chamada.
+   */
+  maxTentativas?: number;
   /** Validação determinística da saída. Lança se inválida; o roteador trata como RESPOSTA_INVALIDA. */
   validar(texto: string): T;
 };

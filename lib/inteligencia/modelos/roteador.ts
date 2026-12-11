@@ -264,6 +264,9 @@ export class RoteadorModelos {
     let causa: CausaModelo = "SEM_CHAVE";
     let tentouAlgum = false;
     let recusaOrcamento: { recusa: RecusaReserva; tokens: number } | null = null;
+    // Teto de chamadas do pedido (retry e fallback somados): conferido antes de cada chamada, antes da reserva.
+    let chamadasFeitas = 0;
+    const noTeto = () => pedido.maxTentativas !== undefined && chamadasFeitas >= pedido.maxTentativas;
 
     for (const [indice, adaptador] of this.candidatos(pedido.workload).entries()) {
       const modelo = adaptador.modeloPara(tier);
@@ -274,12 +277,16 @@ export class RoteadorModelos {
       // H2: circuito por provedor + modelo + workload (falhas do JEV não fecham o Copiloto).
       const chave = chaveCircuito(adaptador.id, modelo, pedido.workload);
 
+      if (noTeto()) break;
       for (let tentativa = 0; tentativa <= politica.tentativasExtras; tentativa += 1) {
+        // No teto: a causa fica a da última chamada feita (ou a inicial, se nenhuma foi feita).
+        if (noTeto()) break;
         if (!circuito.permite(chave, relogio())) { causa = "CIRCUITO_ABERTO"; break; }
         // RESERVA antes de cada chamada: o teto vale por tentativa, não por pedido.
         const reserva = await this.reservar(pedido as PedidoModelo<unknown>, alvo, adaptador, modelo);
         if (typeof reserva !== "string") { causa = "ORCAMENTO"; recusaOrcamento = reserva; break; }
         tentouAlgum = true;
+        chamadasFeitas += 1;
         const inicio = relogio();
         const controle = new AbortController();
         const timer = setTimeout(() => controle.abort(), pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs);

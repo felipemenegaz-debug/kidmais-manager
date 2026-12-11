@@ -1038,6 +1038,8 @@ function comLuna(a: ReturnType<typeof ambiente>, o: {
   indice?: (d: DadosIndice) => Record<string, unknown> | ErroModelo;
   plano?: unknown;
   limites?: Record<string, number>;
+  /** AI_MODEL_MAX_RETRIES do roteador (padrão "0": sem retry). */
+  retries?: string;
   /** AI_BUDGET_JSON do roteador (padrão: teto diário folgado). */
   orcamento?: string;
   /** Resposta do classificador de intenção antigo (caminho sem a Luna); padrão "nenhuma". */
@@ -1083,7 +1085,7 @@ function comLuna(a: ReturnType<typeof ambiente>, o: {
   });
   let n = 0;
   a.amb.deps.roteador = new RoteadorModelos({
-    politica: politicaDoAmbiente({ AI_PROVIDER_PRIMARY: "OPENAI", AI_MODEL_MAX_RETRIES: "0" }),
+    politica: politicaDoAmbiente({ AI_PROVIDER_PRIMARY: "OPENAI", AI_MODEL_MAX_RETRIES: o.retries ?? "0" }),
     adaptadores: new Map([["OPENAI", provedor as AdaptadorProvedor]]), precos: null,
     orcamento: orcamentoDoAmbiente({ AI_BUDGET_JSON: o.orcamento ?? JSON.stringify({ porEmpresa: { tokensDiario: 1_000_000 } }) }),
     registro: criarRegistroUsoEmMemoria(), circuito: new Circuito(), agora: () => new Date("2026-09-30T15:00:00Z"), relogio: () => 0,
@@ -2720,4 +2722,40 @@ test("suporte F1c — teto de chamadas e prazo do pedido valem antes de cada cha
   const f = comIndice(comAjuda(ambiente(), () => []));
   comLuna(f, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [2, 1.5] }) });
   assert.equal(leitura((await f.enviar("Como cadastro um pacote?")).data).resumo, "b › Passos:\nTexto B.");
+});
+
+test("suporte F1c — o teto de chamadas vale por tentativa no provedor (retry incluído) e a preparação não fura o prazo", async () => {
+  // Teto de 3, retry ligado: entender (1), indicar (2) e a confirmação falha com 5xx retentável (3). O retry seria a 4ª
+  // chamada do pedido e não acontece: "não encontrei" com o suporte, depois de exatamente três chamadas.
+  const a = comIndice(comAjuda(ambiente(), () => []));
+  const luna = comLuna(a, {
+    entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }),
+    ajuda: () => new ErroModelo("HTTP_5XX", true), limites: { chamadasModelo: 3 }, retries: "1",
+  });
+  const d = leitura((await a.enviar("Como cadastro um pacote?")).data);
+  assert.equal(d.estado, "sem_dados");
+  assert.deepEqual(d.itens.map((i) => i.destino), ["/admin/ajuda"]);
+  assert.deepEqual(soModelo(luna.chamadas), ["INTERPRETAR_CONVERSA", "INDICAR_AJUDA", "REDIGIR_AJUDA"]);
+  // Com folga no teto (4), o mesmo 5xx é tentado de novo, como em qualquer chamada: o retry continua existindo.
+  const b = comIndice(comAjuda(ambiente(), () => []));
+  let n = 0;
+  const lunaB = comLuna(b, {
+    entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }),
+    ajuda: () => (++n === 1 ? new ErroModelo("HTTP_5XX", true) : { respondeu: true, secao: 1 }), limites: { chamadasModelo: 4 }, retries: "1",
+  });
+  assert.equal(leitura((await b.enviar("Como cadastro um pacote?")).data).resumo, "a › Passos:\nTexto A.");
+  assert.deepEqual(soModelo(lunaB.chamadas), ["INTERPRETAR_CONVERSA", "INDICAR_AJUDA", "REDIGIR_AJUDA", "REDIGIR_AJUDA"]);
+  // A indicação falha com 5xx retentável no teto de 2 chamadas extras... e o retry dela também conta: teto 3, a
+  // indicação gasta a 2ª e a 3ª; a confirmação não é chamada.
+  const c = comIndice(comAjuda(ambiente(), () => []));
+  const lunaC = comLuna(c, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => new ErroModelo("HTTP_5XX", true), limites: { chamadasModelo: 3 }, retries: "2" });
+  assert.equal(leitura((await c.enviar("Como cadastro um pacote?")).data).estado, "sem_dados");
+  assert.deepEqual(soModelo(lunaC.chamadas), ["INTERPRETAR_CONVERSA", "INDICAR_AJUDA", "INDICAR_AJUDA"]);
+  // A preparação (ler o índice) consome a folga de prazo: nenhuma chamada extra começa.
+  let t = 0;
+  const e2 = comIndice(comAjuda(ambiente(), () => []), () => { t += 60_000; return INDICE; });
+  e2.amb.deps.relogio = () => t;
+  const lunaE = comLuna(e2, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }) });
+  assert.equal(leitura((await e2.enviar("Como cadastro um pacote?")).data).estado, "sem_dados");
+  assert.deepEqual(soModelo(lunaE.chamadas), ["INTERPRETAR_CONVERSA"]);
 });
