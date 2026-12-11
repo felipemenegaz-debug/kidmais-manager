@@ -234,6 +234,9 @@ test("156: festa exibida — ação de uma aba que mostra outra festa é recusad
     const rec = await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId);
     assert.deepEqual(rec && { token: rec.token, lembrar: rec.lembrar }, { token: paraB.token, lembrar: paraB.lembrar });
     assert.deepEqual(await usos(), usosAntes, "recuperar não marca uso");
+    // A rota lê a sessão sem marcar uso (marcarUso: false); a leitura comum marca.
+    assert.equal((await acesso().lerSessao(executor(a), A.codigo, raiz.token, { marcarUso: false }))?.festaId, A.festaId);
+    assert.deepEqual(await usos(), usosAntes, "leitura da rota da troca não marca uso");
     assert.equal(rec?.expiraEm.getTime(), paraB.expiraEm.getTime());
     assert.equal((await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId.toUpperCase()))?.token, paraB.token, "UUID em maiúsculas");
     assert.deepEqual(await sessoes(), fotografia, "recuperar não cria nem revoga sessão");

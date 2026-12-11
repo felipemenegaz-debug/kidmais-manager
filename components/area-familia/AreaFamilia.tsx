@@ -582,7 +582,31 @@ function esquecerChaveDaTroca(id: string, definitiva: boolean) {
 function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas: FestaDoContratante[]; passadas: FestaPassada[]; consulta: string | null }) {
   const [trocando, setTrocando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // A festa da sessão, que esta tela mostra: o servidor recusa a troca se o cookie já for de outra (troca de outra aba).
+  const origem = festas.find((f) => f.atual)?.id ?? "";
+  /**
+   * Um pedido de troca por vez entre as abas (Web Locks, onde houver): duas respostas com Set-Cookie fora de ordem
+   * poderiam trocar um cookie válido por um já derrubado.
+   */
+  async function emFila<T>(fazer: () => Promise<T>): Promise<T> {
+    const travas = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
+    return travas ? travas.request(`${CHAVE_TROCA}${base}`, fazer) as Promise<T> : fazer();
+  }
+  /** Trocas guardadas sem resposta (outra festa desta lista): a gravada bloqueia novas trocas até ser recuperada. */
+  function pendentes(id: string) {
+    try {
+      return festas.filter((f) => f.id !== id && !f.atual && window.localStorage.getItem(CHAVE_TROCA + f.id));
+    } catch {
+      return [];
+    }
+  }
+  function codigoDe(r: Awaited<ReturnType<typeof postar>> | null) {
+    return (r?.json as { codigo?: string } | null)?.codigo;
+  }
   async function trocar(id: string) {
+    await emFila(() => trocarAgora(id));
+  }
+  async function trocarAgora(id: string) {
     setTrocando(id);
     setErro(null);
     // Uma chave por troca, guardada até a resposta chegar: repetir a troca (de novo ou depois de recarregar) com a mesma
@@ -595,11 +619,21 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
       setErro("Não foi possível trocar de festa neste navegador. Atualize a página e tente de novo.");
       return;
     }
-    const pedir = () => postar(`${base}/api/trocar`, { festa: id, chave }).catch(() => null);
-    const r = (await pedir()) ?? (await pedir());
-    if (r) esquecerChaveDaTroca(id, r.ok || (r.json as { codigo?: string } | null)?.codigo === "FESTA_INDISPONIVEL");
+    const pedir = (festa: string, chaveDela: string) =>
+      postar(`${base}/api/trocar`, { festa, chave: chaveDela, origem }).catch(() => null);
+    let r = (await pedir(id, chave)) ?? (await pedir(id, chave));
+    // Recusada com uma troca anterior guardada sem resposta: ela pode estar gravada e bloqueando. Repete aquela (recupera
+    // o cookie dela) e abre a festa dela; dali a família escolhe de novo.
+    if (codigoDe(r) === "FESTA_INDISPONIVEL") {
+      for (const f of pendentes(id)) {
+        const p = await pedir(f.id, chaveDaTroca(f.id));
+        if (p) esquecerChaveDaTroca(f.id, p.ok || ["FESTA_INDISPONIVEL", "FESTA_TROCADA"].includes(codigoDe(p) ?? ""));
+        if (p?.ok) { r = p; break; }
+      }
+    }
+    if (r) esquecerChaveDaTroca(id, r.ok || ["FESTA_INDISPONIVEL", "FESTA_TROCADA"].includes(codigoDe(r) ?? ""));
     if (r?.ok) { window.location.replace(base); return; }
-    if (r?.json && (r.json as { codigo?: string }).codigo === "SESSAO_ENCERRADA") { window.location.replace(base); return; }
+    if (["SESSAO_ENCERRADA", "FESTA_TROCADA"].includes(codigoDe(r) ?? "")) { window.location.replace(base); return; }
     setTrocando(null);
     setErro(r?.json?.erro ?? "Não foi possível trocar de festa agora. Tente novamente.");
   }

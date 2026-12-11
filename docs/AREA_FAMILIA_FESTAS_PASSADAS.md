@@ -15,7 +15,7 @@ Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area d
 - **Recusa igual.** Festa fora do prazo, de outro cadastro, de outro buffet, cancelada, invalidada, sem versão assinada, inexistente, a própria festa da sessão, ou valor que não é um UUID: a página mostra a festa da sessão, sem dizer o motivo. Na rota de documento, `festa` igual à da sessão entrega o documento da festa aberta; qualquer outra recusada responde `NAO_ENCONTRADO`.
 - **O que se vê.** Só as abas Festa, Pagamentos e Documentos, com a faixa "Festa de dd/mm/aaaa, só para consulta" e o link "Voltar para a festa atual". Pagamentos sem Pix; nenhuma ação (convidados, pendências, aviso de pagamento). A contagem regressiva não aparece.
 - **Documentos.** Contrato, resumo e comprovantes da versão vigente da festa passada, pedidos com `festa=<id>`. O comprovante de uma festa só sai junto com essa festa.
-- **Pix e ações** continuam presos ao contrato da festa da sessão (rotas `pix` e `acao` não mudaram).
+- **Pix e ações** continuam presos ao contrato da festa da sessão: a rota `pix` não mudou; a `acao` exige a festa exibida e recusa `FESTA_TROCADA` se ela não for a da sessão (ver "Festa exibida e troca recuperável" em `AREA_FAMILIA_VARIAS_FESTAS_156.md`).
 
 ## Pontos únicos
 

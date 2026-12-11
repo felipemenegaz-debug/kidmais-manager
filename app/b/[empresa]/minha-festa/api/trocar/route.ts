@@ -12,10 +12,12 @@ import { db, withTransaction } from "@/lib/db/postgres";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// chave: sorteada pela tela para esta troca e repetida se a resposta se perder (recuperarTroca).
-const corpo = z.object({ festa: z.string().uuid(), chave: z.string().uuid() }).strict();
+// chave: sorteada pela tela para esta troca e repetida se a resposta se perder (recuperarTroca). origem: a festa que a
+// tela mostrava ao pedir; o cookie de outra festa (troca feita em outra aba) recusa sem trocar.
+const corpo = z.object({ festa: z.string().uuid(), chave: z.string().uuid(), origem: z.string().uuid() }).strict();
 
 const TROCA_INDISPONIVEL = () => responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
+const FESTA_TROCADA = () => responderArea({ ok: false, erro: "Esta página mostra outra festa. Atualize a página antes de continuar.", codigo: "FESTA_TROCADA" }, 409);
 const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
 
 function comCookie(empresa: string, s: { token: string; lembrar: boolean; expiraEm: Date }) {
@@ -26,12 +28,13 @@ function comCookie(empresa: string, s: { token: string; lembrar: boolean; expira
 
 /**
  * Trocar de festa (156): só o contratante, para outra festa aberta do mesmo cadastro no mesmo buffet. Ordem: área ligada →
- * origem → corpo (zod estrito) → pepper → sessão → 156 aplicada (senão 503, sem gastar a cota) → limite pela raiz (fora
- * da transação) → transação da troca, que pega a trava do cadastro e confere de novo, já com as travas, que a sessão
- * segue ativa (ver trocarFesta). Se a espera curta pelas sessões estourar, a transação inteira se repete (até 3 vezes).
- * O cookie passa a ter o token da sessão nova. Antes da transação, a mesma troca já gravada (mesma chave, resposta perdida)
- * é recuperada sem gravar nada e sem contar no limite (recuperarTroca), inclusive com o cookie da filha que ela derrubou;
- * cookie que já é o da festa pedida responde ok sem cookie novo. Nada de token em log.
+ * origem do pedido → corpo (zod estrito) → pepper → recuperação da mesma troca já gravada (mesma chave, resposta perdida;
+ * recuperarTroca não grava nada, nem a marca de uso, e não conta no limite; vale também com o cookie da filha que ela
+ * derrubou) → sessão lida sem marcar uso → 156 aplicada (senão 503, sem gastar a cota) → cookie que já é o da festa pedida:
+ * ok sem cookie novo → cookie de outra festa que não a mostrada na tela (troca feita em outra aba): 409 FESTA_TROCADA →
+ * limite pela raiz (fora da transação) → transação da troca, que pega a trava do cadastro e confere de novo, já com as
+ * travas, que a sessão segue ativa (ver trocarFesta). Se a espera curta pelas sessões estourar, a transação inteira se
+ * repete (até 3 vezes). O cookie passa a ter o token da sessão nova. Nada de token em log.
  */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -45,16 +48,18 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   try {
     if (!token) return SESSAO_ENCERRADA();
     const pedido = { token, chave: dados.data.chave, pepper };
-    const sessao = await lerSessao(db(), empresa, token);
     // Recuperar não grava nem conta no limite: devolve a troca que já foi contada quando gravou.
     const recuperada = await recuperarTroca(db(), empresa, pedido, dados.data.festa);
     if (recuperada) return comCookie(empresa, recuperada);
+    const sessao = await lerSessao(db(), empresa, token, { marcarUso: false });
     if (!sessao) return SESSAO_ENCERRADA();
+    if (!(await variasFestasDisponivel(db()))) return TROCA_INDISPONIVEL();
     // O cookie já é da festa pedida (o navegador guardou o cookie da troca e perdeu o corpo): troca feita, nada a mudar.
     if (sessao.papel === "CONTRATANTE" && sessao.festaId === dados.data.festa.toLowerCase()) {
       return NextResponse.json({ ok: true }, { headers: HEADERS_AREA });
     }
-    if (!(await variasFestasDisponivel(db()))) return TROCA_INDISPONIVEL();
+    // O cookie é de outra festa que não a da tela: outra aba trocou depois. Repetir aqui desfaria aquela troca.
+    if (sessao.festaId !== dados.data.origem.toLowerCase()) return FESTA_TROCADA();
     const limite = await limitarTrocaDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const aparelho = rotuloAparelho(request.headers.get("user-agent"));

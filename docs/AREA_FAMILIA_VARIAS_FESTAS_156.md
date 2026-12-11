@@ -62,10 +62,10 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
 - **Rota:** `app/b/[empresa]/minha-festa/api/trocar/route.ts`. Ordem dos passos:
   1. área ligada;
   2. origem do pedido;
-  3. corpo `{ festa: uuid, chave: uuid }`, validado no modo estrito;
+  3. corpo `{ festa: uuid, chave: uuid, origem: uuid }` (origem: a festa que a tela mostra), validado no modo estrito;
   4. pepper (sem ele, 503 `INDISPONIVEL`);
-  5. recuperação da mesma troca já gravada (`recuperarTroca`, sem gravar e sem contar no limite; ver "Festa exibida e troca recuperável"); depois, a sessão; cookie que já é o da festa pedida responde ok sem cookie novo;
-  6. 156 aplicada (sem ela, 503 `TROCA_INDISPONIVEL`, sem gastar a cota);
+  5. recuperação da mesma troca já gravada (`recuperarTroca`: não grava nada, nem a marca de uso, e não conta no limite; ver "Festa exibida e troca recuperável"); depois, a sessão, lida sem marcar uso;
+  6. 156 aplicada (sem ela, 503 `TROCA_INDISPONIVEL`, sem gastar a cota); cookie que já é o da festa pedida responde ok sem cookie novo; cookie de outra festa que não a `origem` (troca feita em outra aba) responde 409 `FESTA_TROCADA`, sem trocar;
   7. limite pela raiz;
   8. transação da troca, repetida até 3 vezes se desistir de uma trava: empresa e trava do cadastro, festas, travas na ordem dos gatilhos, sessões de uma vez e nova conferência da sessão (caiu: 401 `SESSAO_ENCERRADA`);
   9. troca (recusa o cookie da raiz com filha ativa e a chave já usada, derruba a filha anterior, cria a nova com o token derivado) e cookie novo; recusada por sessão ou filha ativa, tenta de novo `recuperarTroca`.
@@ -133,4 +133,4 @@ O cookie é um por empresa e vale para todas as abas. Por isso:
 
 - **Ações** (`/api/acao`) levam `festa`, a festa que a tela mostra, obrigatória. `agirComSessao` compara com a festa da sessão já presa e, se outra aba trocou de festa, recusa com `FESTA_TROCADA` (409, "Atualize a página") sem gravar nada.
 - **Documentos** (`/api/documento`) levam sempre `festa`. Igual à da sessão: a festa aberta; diferente: só uma festa passada do mesmo cadastro. Outra festa recebe o mesmo 404; um link da festa A nunca entrega o documento da festa B.
-- **Troca** (`/api/trocar`) leva `chave`, sorteada pela tela e guardada no localStorage (vale para todas as abas) até a resposta chegar. O token da sessão nova é `derivarTokenTroca` (HMAC com o pepper do cookie que pediu e da chave), não sorteado. Se a resposta se perde, a mesma troca repetida recupera a sessão já criada (`recuperarTroca`, sem gravar), seja com o cookie da raiz, seja com o da filha que a troca derrubou (`TROCA_DE_FESTA` há menos de 10 minutos). Chave já usada é recusada antes de gravar. Sem migration.
+- **Troca** (`/api/trocar`) leva `chave`, sorteada pela tela e guardada no localStorage (vale para todas as abas) até a resposta chegar. O token da sessão nova é `derivarTokenTroca` (HMAC com o pepper do cookie que pediu e da chave), não sorteado. Se a resposta se perde, a mesma troca repetida recupera a sessão já criada (`recuperarTroca`, sem gravar), seja com o cookie da raiz, seja com o da filha que a troca derrubou (`TROCA_DE_FESTA` há menos de 10 minutos). Chave já usada é recusada antes de gravar. A tela faz um pedido de troca por vez entre as abas (Web Locks) e, recusada com outra troca guardada sem resposta, repete aquela antes. Sem migration.
