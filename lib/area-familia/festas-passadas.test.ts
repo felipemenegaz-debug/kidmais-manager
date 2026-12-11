@@ -40,7 +40,8 @@ test("abas da festa passada: Festa, Pagamentos e Documentos, para qualquer papel
 test("página: festa passada lida pela sessão revalidada, na mesma transação, protegida por ponto de salvamento", () => {
   const s = readFileSync("app/b/[empresa]/minha-festa/page.tsx", "utf8");
   const ordem = ["lerSessao(tx, empresa, token)", "atual.sessaoId !== primeira.sessaoId", 'SAVEPOINT lista_passadas', "listarFestasPassadas(tx, atual)",
-    "alvoDaFestaPassada(tx, atual, pedida)", "ROLLBACK TO SAVEPOINT lista_passadas", "lerMinhaFesta(tx, atual, hojeBrasilia(), passada)"];
+    "alvoDaFestaPassada(tx, atual, pedida)", "ROLLBACK TO SAVEPOINT lista_passadas", "SAVEPOINT leitura_passada", "lerMinhaFesta(tx, atual, hojeBrasilia(), passada)",
+    "ROLLBACK TO SAVEPOINT leitura_passada", "dados ??= await lerMinhaFesta(tx, atual, hojeBrasilia(), null)"];
   let ultimo = -1;
   for (const marco of ordem) {
     const i = s.indexOf(marco);
@@ -58,6 +59,8 @@ test("rota de documento: `festa` opcional e estrito, conferido pela sessão reva
   assert.ok(s.indexOf("alvoDaFestaPassada(tx, atual, festaPedida)") > s.indexOf("atual.sessaoId !== sessao.sessaoId"), "conferida depois da revalidação");
   assert.match(s, /if \(!passada\) return \{ ok: false as const, motivo: "NAO_ENCONTRADO" as const \};/);
   assert.ok(s.indexOf("limitarLeituraDaSessao(") < s.indexOf("alvoDaFestaPassada("), "o limite continua pela raiz, antes da leitura");
+  const repetido = s.indexOf("new Set(request.nextUrl.searchParams.keys()).size !== [...request.nextUrl.searchParams.keys()].length) return naoEncontrada();");
+  assert.ok(repetido > 0 && repetido < s.indexOf("pedido.safeParse("), "parâmetro repetido (?festa=a&festa=b) é recusado antes de validar");
 });
 
 test("Pix e ações continuam presos à festa da sessão: não recebem festa", () => {
@@ -78,4 +81,14 @@ test("tela: festa passada só para consulta, sem contagem, sem Início, com volt
   tem("href={`${base}?festa=${encodeURIComponent(f.id)}`}", "festa anterior por GET, sem trocar cookie");
   tem("&festa=${encodeURIComponent(dados.consulta.festaId)}", "documento pede a mesma festa");
   tem("festas.length + passadas.length > 1", "lista com mais de uma festa no total");
+});
+
+test("tela: festa passada marcada no herói, faixa sem região viva, cardápio sem promessa, volta por link e links travados na troca", () => {
+  const s = readFileSync("components/area-familia/AreaFamilia.tsx", "utf8");
+  assert.match(s, /consulta \? "Você está vendo uma festa anterior" : "Esta é a área da sua festa"/);
+  assert.match(s, /<p className=\{styles\.consulta\} data-testid="festa-consulta">/, "faixa sem role=status");
+  assert.match(s, /dados\.consulta \? "Cardápio não registrado\." : "O buffet ainda vai combinar o cardápio com você\."/);
+  assert.match(s, /f\.atual && consulta \? \(\s*<a key=\{f\.id\} className=\{styles\.aba\} href=\{base\}>/, "em consulta, a festa da sessão é link");
+  assert.ok(!s.includes("window.location.assign(base)"), "sem botão que navega");
+  assert.match(s, /onClick=\{\(e\) => \{ if \(trocando !== null\) e\.preventDefault\(\); \}\}/, "links travados durante a troca");
 });

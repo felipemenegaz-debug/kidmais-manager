@@ -36,6 +36,8 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
   if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  // Parâmetro repetido (?festa=a&festa=b) é recusado: Object.fromEntries ficaria só com o último.
+  if (new Set(request.nextUrl.searchParams.keys()).size !== [...request.nextUrl.searchParams.keys()].length) return naoEncontrada();
   const dados = pedido.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!dados.success) return naoEncontrada();
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;

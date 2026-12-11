@@ -122,7 +122,7 @@ function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessa
       <section className={styles.heroi}>
         <div className={styles.heroiTexto}>
           <h1 className={styles.titulo}>{sessao.primeiroNome ? `Olá, ${sessao.primeiroNome}!` : "Olá!"}</h1>
-          <p className={styles.texto}>Esta é a área da sua festa{marca.kidmais ? "" : ` com ${marca.nome}`}.</p>
+          <p className={styles.texto}>{consulta ? "Você está vendo uma festa anterior" : "Esta é a área da sua festa"}{marca.kidmais ? "" : ` com ${marca.nome}`}.</p>
           {festa ? (
             <p className={styles.quando}>
               <span>{dataPorExtenso(festa.data)}{festa.horarioInicio ? `, das ${festa.horarioInicio}${festa.horarioFim ? ` às ${festa.horarioFim}` : ""}` : ""}</span>
@@ -133,7 +133,7 @@ function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessa
         {festa && !consulta ? <strong className={styles.contagem}>{contagem(festa.diasAteFesta)}</strong> : null}
       </section>
       {consulta && festa ? (
-        <p className={styles.consulta} role="status" data-testid="festa-consulta">
+        <p className={styles.consulta} data-testid="festa-consulta">
           <span>Festa de {dataCurta(festa.data)}, só para consulta</span>
           <a className={styles.pequeno} href={base}>Voltar para a festa atual</a>
         </p>
@@ -229,7 +229,7 @@ function Festa({ dados }: { dados: MinhaFesta }) {
           {festa.buffet.map((b) => <div key={b.campo}><dt>{b.campo}</dt><dd className={styles.textoLivre}>{b.texto}</dd></div>)}
         </dl>
       ) : (
-        <p className={styles.texto}>O buffet ainda vai combinar o cardápio com você.</p>
+        <p className={styles.texto}>{dados.consulta ? "Cardápio não registrado." : "O buffet ainda vai combinar o cardápio com você."}</p>
       )}
     </div>
   );
@@ -554,7 +554,11 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
     <section className={styles.festas} aria-label="Suas festas neste buffet">
       <p className={styles.festasTitulo}>Suas festas neste buffet</p>
       <div className={styles.abas}>
-        {festas.map((f) => (
+        {festas.map((f) => f.atual && consulta ? (
+          <a key={f.id} className={styles.aba} href={base}>
+            {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
+          </a>
+        ) : (
           <button
             key={f.id}
             type="button"
@@ -563,8 +567,7 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
             aria-disabled={trocando !== null ? "true" : undefined}
             onClick={() => {
               if (trocando !== null) return;
-              // Vendo uma festa anterior, tocar na festa da sessão só volta para ela (GET, sem troca).
-              if (f.atual) { if (consulta) window.location.assign(base); return; }
+              if (f.atual) return;
               void trocar(f.id);
             }}
           >
@@ -581,6 +584,8 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
                 key={f.id}
                 className={consulta === f.id ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
                 aria-current={consulta === f.id ? "true" : undefined}
+                aria-disabled={trocando !== null ? "true" : undefined}
+                onClick={(e) => { if (trocando !== null) e.preventDefault(); }}
                 href={`${base}?festa=${encodeURIComponent(f.id)}`}
               >
                 {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}

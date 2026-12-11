@@ -7,7 +7,7 @@ Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area d
 ## Regras
 
 - **Só o contratante.** O segundo responsável não vê a lista nem abre uma festa passada.
-- **Entra pela festa aberta.** A festa passada é lida com a sessão da festa aberta (raiz ou filha da 156). Não há sessão nova, cookie novo, código novo nem gravação. Sem festa aberta, não há área para entrar, então nenhuma passada aparece.
+- **Entra pela festa aberta.** A festa passada é lida com a sessão da festa aberta (raiz ou filha da 156). Não há sessão nova, cookie novo, código novo nem gravação de dados da festa. A única escrita é a que já existia para qualquer PDF da área: abrir um documento (da festa aberta ou da passada) conta uma leitura no limite por sessão raiz (`limites_contadores`, via `limitarLeituraDaSessao`), como manda o plano ("o limite continua contado pela raiz"). A página não conta nada. Sem festa aberta, não há área para entrar, então nenhuma passada aparece.
 - **Quais festas aparecem** em "Festas anteriores": as do mesmo cadastro (`cliente_id`) no mesmo buffet, com a mesma junção da 156 (festa válida, contrato não cancelado, versão vigente assinada, contratante ativo), mas com o prazo trocado:
   - a área daquela festa já fechou (31 dias depois da festa, fuso de São Paulo, a mesma regra de `SQL_FECHAMENTO_AREA`);
   - até o fim do dia `data_evento + 5 anos` em São Paulo.
@@ -28,7 +28,7 @@ Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area d
 ## Testes
 
 - `lib/area-familia/festas-passadas.test.ts` (sem banco): UUID estrito, prazo, abas, ordem das chamadas na página e na rota, rotas Pix e ação intocadas, textos da tela.
-- `lib/area-familia/festas-passadas.postgres.test.ts` (descartável, modelos 125 e 156): limites de 30/31 dias e de 5 anos (o último dia entra, o seguinte não), todas as recusas, mesmo CPF em outro buffet, segundo responsável (também com papel forjado), sessão revogada, leitura e documentos da passada sem gravar nada, Pix e aviso de pagamento presos à festa da sessão, filha da 156 igual à raiz (modelo 156) e funcionamento sem a 156 (modelo 125).
+- `lib/area-familia/festas-passadas.postgres.test.ts` (descartável, modelos 125 e 156): limites de 30/31 dias e de 5 anos (o último dia entra, o seguinte não), todas as recusas, mesmo CPF em outro buffet, segundo responsável (também com papel forjado), sessão revogada, leitura e documentos da passada sem gravar nada (o teste mede a leitura na transação; o contador de limite da rota fica fora, por ser o mesmo de sempre), fim do prazo com datas fixas (inclusive 29/02), Pix e aviso de pagamento presos à festa da sessão, filha da 156 igual à raiz (modelo 156) e funcionamento sem a 156 (modelo 125).
 
 ## Rollback
 

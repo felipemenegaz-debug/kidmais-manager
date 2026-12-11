@@ -136,6 +136,14 @@ test.before(async () => {
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });
 
+test("passadas: fim do prazo com datas fixas (SP, inclusive 29/02)", { skip: !opt(), timeout: 120_000 }, async () => {
+  const fim = async (data: string) => (await a.query<{ f: string }>(
+    `SELECT to_char(${passadas().SQL_FIM_DA_CONSULTA.replaceAll("fe.data_evento", "$1::date")} AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS f`, [data])).rows[0].f;
+  assert.equal(await fim("2021-06-15"), "2026-06-16 03:00", "até o fim do dia data + 5 anos em São Paulo");
+  assert.equal(await fim("2024-02-29"), "2029-03-01 03:00", "29/02 + 5 anos = fim de 28/02");
+  assert.equal(await fim("2023-02-28"), "2028-02-29 03:00", "28/02 visto num ano bissexto acaba no fim de 28/02");
+});
+
 test("passadas: só as do mesmo cadastro e buffet, área fechada, até o fim do dia data_evento + 5 anos (SP); recusas iguais", { skip: !opt(), timeout: 900_000 }, async (t) => {
   if (!pronto) return t.skip("modelo sem a 125");
   await emTx(async () => {
@@ -153,9 +161,11 @@ test("passadas: só as do mesmo cadastro e buffet, área fechada, até o fim do 
     const outroBuffet = await festa(140);
     // Mesmo CPF em outro buffet é outro cadastro.
     const mesmoCpfOutroBuffet = await festa(150, undefined, undefined);
-    await a.query("SAVEPOINT cpf");
-    await a.query("UPDATE clientes SET cpf = $2 WHERE id = $1::uuid", [mesmoCpfOutroBuffet.clienteId, A.cpf])
-      .catch(async () => { await a.query("ROLLBACK TO SAVEPOINT cpf"); });
+    const trocaCpf = await a.query("UPDATE clientes SET cpf = $2 WHERE id = $1::uuid", [mesmoCpfOutroBuffet.clienteId, A.cpf]);
+    assert.equal(trocaCpf.rowCount, 1, "o cliente do outro buffet recebe o mesmo CPF");
+    const cpfs = (await a.query<{ cpf: string }>("SELECT cpf FROM clientes WHERE id = ANY($1::uuid[]) ORDER BY id", [[A.clienteId, mesmoCpfOutroBuffet.clienteId]])).rows;
+    assert.equal(cpfs.length, 2);
+    assert.equal(cpfs[0].cpf, cpfs[1].cpf, "mesmo CPF nos dois buffets");
 
     await noPassado(recente, "$2::date - 31", hoje);
     await noPassado(quase5, "$2::date - interval '4 years 11 months'", hoje);
@@ -173,18 +183,21 @@ test("passadas: só as do mesmo cadastro e buffet, área fechada, até o fim do 
     const { s } = await entrar(A);
     const p = passadas();
     const lista = await p.listarFestasPassadas(executor(a), s);
-    assert.deepEqual(lista.map((x) => x.id), [recente.festaId, quase5.festaId, limite.festaId], "data decrescente; o último dia dos 5 anos entra");
-    assert.deepEqual(lista.map((x) => x.aniversariante), ["Bia", "Caio", "Duda"], "só o primeiro nome");
-    assert.equal(lista[2].data, (await a.query<{ d: string }>("SELECT ($1::date - interval '5 years')::date::text AS d", [hoje])).rows[0].d);
+    // Em 29/02, hoje - 5 anos cai em 28/02, cujo prazo acabou ontem (28/02 + 5 anos = 28/02): a Duda sai da lista.
+    const hoje29fev = hoje.endsWith("-02-29");
+    const entram = hoje29fev ? [recente, quase5] : [recente, quase5, limite];
+    assert.deepEqual(lista.map((x) => x.id), entram.map((f) => f.festaId), "data decrescente; o último dia dos 5 anos entra");
+    assert.deepEqual(lista.map((x) => x.aniversariante), hoje29fev ? ["Bia", "Caio"] : ["Bia", "Caio", "Duda"], "só o primeiro nome");
+    if (!hoje29fev) assert.equal(lista[2].data, (await a.query<{ d: string }>("SELECT ($1::date - interval '5 years')::date::text AS d", [hoje])).rows[0].d);
 
     // Abre: a passada, inclusive com o id em maiúsculas.
-    for (const f of [recente, quase5, limite]) {
+    for (const f of entram) {
       const alvo = await p.alvoDaFestaPassada(executor(a), s, f.festaId.toUpperCase());
       assert.deepEqual(alvo && [alvo.festaId, alvo.contratoId, alvo.versao.id], [f.festaId, f.contratoId, f.versaoId]);
     }
     // Recusa igual (null) para tudo o mais.
     for (const [rotulo, pedido] of [
-      ["fora dos 5 anos (um dia depois)", fora.festaId], ["área ainda aberta", aindaAberta.festaId], ["a própria festa da sessão", A.festaId],
+      ["fora dos 5 anos (um dia depois)", fora.festaId], ...(hoje29fev ? [["28/02 de 5 anos atrás, visto em 29/02", limite.festaId] as const] : []), ["área ainda aberta", aindaAberta.festaId], ["a própria festa da sessão", A.festaId],
       ["contrato cancelado", cancelada.festaId], ["festa invalidada", invalidada.festaId], ["vigente não assinada", semAssinada.festaId],
       ["outro cliente do mesmo buffet", outroCliente.festaId], ["outro buffet", outroBuffet.festaId], ["mesmo CPF em outro buffet", mesmoCpfOutroBuffet.festaId],
       ["inexistente", randomUUID()], ["não é UUID", "abc"], ["lista", [quase5.festaId]],
