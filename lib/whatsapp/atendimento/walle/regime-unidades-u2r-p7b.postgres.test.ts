@@ -198,6 +198,8 @@ async function chamar(v: Versao, empresaId: string, texto: string, contexto: unk
  * a consulta de unidades elegíveis de antes por ela (mesma posição). Devolve quantas posições trocaram.
  */
 type PagamentoEsperado = { com077: boolean; empresa: string } | null;
+/** O mesmo texto de MARCA_TURNOS_DO_DIA (fontes-postgres.ts), repetido aqui para não carregar o módulo fora do carregador. */
+const MARCA_TURNOS_DO_DIA = '/* walle:turnos-do-dia */ ';
 function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, regime: string | null, pagamento: PagamentoEsperado) {
   // O nome do savepoint do harness é um contador global (mk_sp_N): só o número muda entre as versões.
   const semContador = (l: string[]) => l.map((s) => s.replace(/\bmk_sp_\d+\b/g, 'mk_sp_N'));
@@ -221,6 +223,15 @@ function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, re
     assert.deepEqual(brutaNova.slice(iSonda, iSonda + esperado.length).map(normal), esperado, `${caso}: bloco das regras de pagamento`);
     assert.equal(comTabela.length, esperado.length, `${caso}: ${esperado.length} ida(s) às regras de pagamento`);
     nova = [...brutaNova.slice(0, iSonda), ...brutaNova.slice(iSonda + esperado.length)];
+  }
+  // Turno do dia (production 11/12/2026): com data e turno do catálogo na conversa, a versão nova lê os horários do escopo
+  // e os filtra pela data (fontesPostgres.turnosDoDia). As idas levam MARCA_TURNOS_DO_DIA, formam um único bloco contíguo
+  // e só leem horários; fora desse bloco, tudo igual às cópias fixas.
+  const doDia = nova.map((s, i) => (s.startsWith(MARCA_TURNOS_DO_DIA) ? i : -1)).filter((i) => i >= 0);
+  if (doDia.length) {
+    assert.deepEqual(doDia, doDia.map((_, k) => doDia[0] + k), `${caso}: idas do turno do dia num bloco só`);
+    for (const i of doDia) assert.doesNotMatch(nova[i], /\b(INSERT|UPDATE|DELETE)\b/i, `${caso}: o turno do dia só lê`);
+    nova = nova.filter((s) => !s.startsWith(MARCA_TURNOS_DO_DIA));
   }
   const antiga = semContador(antigaBruta);
   assert.equal(nova.length, antiga.length, `${caso}: mesmo número de idas`);

@@ -5,7 +5,7 @@ import { pedidoDeParar } from '../opt-out.ts';
 import { mesclarContexto, lerContexto } from './contexto.ts';
 import { CLAUSULAS_POR_TEMA, clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
 import { linkDisponibilidadeDaEmpresa, linkDisponibilidadePublica } from './link-disponibilidade.ts';
-import { DESISTE_CONTRATAR, entenderPorRegras, extrairConvidados, extrairTurno, itensCitados, juntarSinais, limitar, limparTema, pratoSemCadastro, registroDoBloqueio, revalidarEntendimento, type SaidaModelo } from './entendimento.ts';
+import { DESISTE_CONTRATAR, entenderPorRegras, extrairConvidados, extrairTurno, itensCitados, juntarSinais, limitar, limparTema, pratoSemCadastro, registroDoBloqueio, revalidarEntendimento, turnoNoDia, type SaidaModelo } from './entendimento.ts';
 import { LIMITE_MENSAGEM, partirMensagem, resolverWallE, type Composicao, type FontesWallE, type PeriodoAgenda, type PrecoAdicional, type ProntaAutorizada } from './resolver.ts';
 import type { Catalogos, ContextoWallE, EscopoAgendaConsultado, Intencao, ResultadoWallE } from './tipos.ts';
 import { PASSAGEM_AO_CLIENTE, type MotivoPassagem } from './tipos.ts';
@@ -5049,4 +5049,103 @@ test('P3 da revisão Fable F3 (10/12/2026) — marca fora do item de fora; trech
   const longo = 'Aluguel do Salão com Decoração Temática';
   assert.ok(contrataCom(longo, 'o bolo, fecho com o aluguel do salão com decoração temática, posso trazer?'));
   for (const nome of ['Kids', longo]) assert.ok(contrataCom(nome, `posso levar o bolo da minha tia? e fecho com o ${nome} dia 21/11`), nome);
+});
+
+test('Production 11/12/2026 — "à noite" num domingo anota o turno noturno do DOMINGO (turnos diferentes no fim de semana)', async () => {
+  // Kidmais: a noite do domingo é 17h às 21h; a dos outros dias, "Noite 3", 19h às 22h. O catálogo da empresa tem as duas.
+  const cat: Catalogos = { ...catalogos, pacotes: [...catalogos.pacotes, { codigo: 'P_ALUGUEL0001', nome: 'Aluguel do Salão' }],
+    turnos: [...catalogos.turnos, { codigo: 'TURNO_3', nome: 'Noite 3', inicio: '19:00', fim: '22:00' }] };
+  const NOITE3: PeriodoAgenda = { codigo: 'TURNO_3', nome: 'Noite 3', inicio: '19:00', fim: '22:00', disponivel: true };
+  const domingo = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay() === 0;
+  const doDia = (d: string): PeriodoAgenda[] => domingo(d) ? [periodo('TURNO_1', true), periodo('TURNO_2', true)] : [periodo('TURNO_1', true), NOITE3];
+  const fontesDoDia = (): { fontes: FontesWallE; chamadas: string[] } => {
+    const { fontes, chamadas } = fontesFake();
+    return { chamadas, fontes: { ...fontes,
+      async disponibilidade(data, unidade) { chamadas.push(`agenda:${data}:${unidade ?? '-'}`); return { periodos: doDia(data), escopo: { tipo: 'EMPRESA' } }; },
+      async turnosDoDia(data) { chamadas.push(`turnos-do-dia:${data}`); return doDia(data).map(({ codigo, nome, inicio, fim }) => ({ codigo, nome, inicio, fim })); } } };
+  };
+  const rodar = async (t: string, fontes: FontesWallE, contexto: ContextoWallE = {}) =>
+    resolverWallE({ texto: t, entendimento: entenderPorRegras(t, cat, contexto), contexto, config, catalogos: cat, agora: `${HOJE}T12:00:00.000Z` }, fontes);
+
+  // O caso de production: fechar no domingo 27/12 à noite.
+  const { fontes } = fontesDoDia();
+  const r = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', fontes);
+  assert.equal(r.contexto.turno, 'TURNO_2');
+  assert.match(texto(r), /27\/12\/2026 \(domingo\), noite \(17h às 21h\), está disponível/);
+  assert.match(texto(r), /Anotei: 27\/12\/2026, noite \(17h às 21h\)/);
+  assert.doesNotMatch(texto(r), /19h às 22h/);
+  // Dia de semana: a noite continua sendo a do catálogo (19h às 22h), sem mudança.
+  const semana = await rodar('Quero fechar com o Aluguel do Salão dia 23/12/2026 à noite para 40 convidados', fontesDoDia().fontes);
+  assert.equal(semana.contexto.turno, 'TURNO_3');
+  assert.match(texto(semana), /noite 3 \(19h às 22h\), está disponível/);
+  // Preço no domingo: calculado com o turno do domingo.
+  const preco = fontesDoDia();
+  await rodar('Quanto fica o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados?', preco.fontes);
+  assert.ok(preco.chamadas.includes('preco:P_ALUGUEL0001:2026-12-27:TURNO_2:40'), preco.chamadas.join(' '));
+  // Turno da conversa e data nova: a noite da quarta vira a noite do domingo (mesma posição: o último do dia).
+  const troca = await rodar('e dia 27/12/2026?', fontesDoDia().fontes, { ...semana.contexto });
+  assert.equal(troca.contexto.turno, 'TURNO_2');
+  assert.match(texto(troca), /noite \(17h às 21h\), está disponível/);
+  // Manhã/almoço: o primeiro do dia; ordinal pela ordem DO DIA.
+  assert.equal(turnoNoDia('dia 27/12 no almoço', 'TURNO_1', cat.turnos, doDia('2026-12-27')), 'TURNO_1');
+  assert.equal(turnoNoDia('dia 27/12 no segundo horário', 'TURNO_2', cat.turnos, doDia('2026-12-27')), 'TURNO_2');
+  assert.equal(turnoNoDia('dia 27/12 à noite', 'TURNO_3', cat.turnos, doDia('2026-12-27')), 'TURNO_2');
+  // Turno do meio fora do dia e sem referência na mensagem: não adivinha (o período é perguntado).
+  assert.equal(turnoNoDia('e dia 27?', 'TURNO_2', cat.turnos, [periodo('TURNO_1', true), NOITE3]), null);
+  // Dia sem períodos ou turno do dia: nada muda.
+  assert.equal(turnoNoDia('à noite', 'TURNO_3', cat.turnos, []), 'TURNO_3');
+  assert.equal(turnoNoDia('à noite', 'TURNO_2', cat.turnos, doDia('2026-12-27')), 'TURNO_2');
+  // Revisão Fable r1 (P1-1): sem período da mesma faixa no dia, nada é trocado por outro tipo de período.
+  const ALMOCO = { codigo: 'TURNO_1', nome: 'Almoço', inicio: '11:00', fim: '15:00' }, NOITE_SEMANA = { codigo: 'TURNO_3', nome: 'Noite 3', inicio: '19:00', fim: '22:00' };
+  assert.equal(turnoNoDia('dia 27/12 à noite', 'TURNO_3', cat.turnos, [ALMOCO]), null, 'noite num dia só com almoço');
+  assert.equal(turnoNoDia('dia 23/12 no almoço', 'TURNO_1', [{ codigo: 'TURNO_0', nome: 'Manhã', inicio: '09:00', fim: '12:00' }, ...cat.turnos], [NOITE_SEMANA]), null, 'almoço num dia só com noite');
+  assert.equal(turnoNoDia('e dia 23/12?', 'TURNO_0', [{ codigo: 'TURNO_0', nome: 'Manhã', inicio: '09:00', fim: '12:00' }, ...cat.turnos], [NOITE_SEMANA]), null, 'turno da conversa sem par na faixa');
+  assert.equal(turnoNoDia('dia 27/12 à noite', 'TURNO_3', cat.turnos, [ALMOCO, { codigo: 'TURNO_T', nome: 'Tarde', inicio: '13:00', fim: '17:00' }]), null, 'último do dia é à tarde');
+  // P3-1: ordinal pela ordem DO DIA, mesmo quando o código do catálogo também existe no dia.
+  const sab1 = { codigo: 'SAB1', nome: 'Sábado 1', inicio: '10:00', fim: '13:00' }, sem1 = { codigo: 'SEM1', nome: 'Semana 1', inicio: '11:00', fim: '14:00' };
+  const sab2 = { codigo: 'SAB2', nome: 'Sábado 2', inicio: '15:00', fim: '18:00' }, sem2 = { codigo: 'SEM2', nome: 'Semana 2', inicio: '17:00', fim: '20:00' };
+  assert.equal(turnoNoDia('quarta no segundo horário', 'SEM1', [sab1, sem1, sab2, sem2], [sem1, sem2]), 'SEM2');
+  assert.equal(turnoNoDia('quarta no terceiro horário', 'SAB2', [sab1, sem1, sab2, sem2], [sem1, sem2]), null);
+  // P3-2: "e no outro horário?" não volta por posição ao mesmo período.
+  assert.equal(turnoNoDia('e no outro horário?', 'TURNO_1', catalogos.turnos, [periodo('TURNO_2', true)].map(({ codigo, nome, inicio, fim }) => ({ codigo, nome, inicio, fim }))), null);
+  // P3-7: o horário livre técnico não substitui um turno fixo.
+  assert.equal(turnoNoDia('dia 27/12 no almoço', 'TURNO_0', [{ codigo: 'TURNO_0', nome: 'Manhã', inicio: '09:00', fim: '12:00' }, ...cat.turnos], [{ codigo: 'HORARIO_LIVRE', nome: 'Horário livre', inicio: '00:00', fim: '23:59' }]), null);
+  // Revisão Fable r2 (P3-1): ordinal num dia só com o horário livre não troca o turno fixo pelo livre.
+  assert.equal(turnoNoDia('dia 27/12 no primeiro horário', 'TURNO_1', cat.turnos, [{ codigo: 'HORARIO_LIVRE', nome: 'Horário livre', inicio: '00:00', fim: '23:59' }]), null);
+  // Resolver: "à noite" num domingo só com almoço não afirma o almoço; lista a agenda do dia.
+  const soAlmoco = fontesDoDia();
+  const almocoSo = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', { ...soAlmoco.fontes,
+    async disponibilidade() { return { periodos: [periodo('TURNO_1', true)], escopo: { tipo: 'EMPRESA' } }; }, async turnosDoDia() { return [ALMOCO]; } });
+  assert.equal(almocoSo.contexto.turno ?? null, null);
+  assert.doesNotMatch(texto(almocoSo), /Anotei: [^.]*almoço/);
+  assert.match(texto(almocoSo), /está livre o período almoço \(11h às 15h\)/);
+  // P2-2: conferido de novo numa mensagem seguinte quando a leitura anterior falhou (e em conversas de antes da correção).
+  const reTenta = fontesDoDia();
+  let falhar = true;
+  const fontesInstaveis: FontesWallE = { ...reTenta.fontes, async turnosDoDia(data) { if (falhar) throw new Error('AGENDA'); return reTenta.fontes.turnosDoDia!(data, null); } };
+  const r1 = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', fontesInstaveis);
+  assert.equal(r1.contexto.turno, 'TURNO_3');
+  falhar = false;
+  const r2 = await rodar('ok', fontesInstaveis, r1.contexto);
+  assert.equal(r2.contexto.turno, 'TURNO_2');
+  // Unidade escolhida depois (várias unidades com agenda): conferido quando a unidade chega, sem data nem turno novos.
+  const varias: Catalogos = { ...cat, unidadesAgenda: ['u-asa-sul', 'u-aguas-claras'] };
+  const semUnidade = fontesDoDia();
+  const texto1 = 'Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados';
+  const u1 = await resolverWallE({ texto: texto1, entendimento: entenderPorRegras(texto1, varias, {}), contexto: {}, config, catalogos: varias, agora: `${HOJE}T12:00:00.000Z` }, semUnidade.fontes);
+  assert.equal(u1.contexto.turno, 'TURNO_3');
+  assert.ok(!semUnidade.chamadas.some((c) => c.startsWith('turnos-do-dia')), 'sem unidade: não confere');
+  const u2 = await resolverWallE({ texto: 'na Asa Sul', entendimento: entenderPorRegras('na Asa Sul', varias, u1.contexto), contexto: u1.contexto, config, catalogos: varias, agora: `${HOJE}T12:00:00.000Z` }, semUnidade.fontes);
+  assert.equal(u2.contexto.unidade, 'u-asa-sul');
+  assert.equal(u2.contexto.turno, 'TURNO_2');
+  // Código fora do catálogo (memória antiga): fica como está.
+  assert.equal(turnoNoDia('quanto custa pra 60?', 'TURNO_ANTIGO', cat.turnos, doDia('2026-12-27')), 'TURNO_ANTIGO');
+  // Sem a porta turnosDoDia (fontes antigas): o comportamento de antes, sem consulta extra.
+  const antiga = fontesFake();
+  const semPorta = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', antiga.fontes);
+  assert.equal(semPorta.contexto.turno, 'TURNO_3');
+  // Falha na leitura dos turnos do dia: a resposta segue como antes.
+  const falha = fontesDoDia();
+  const comFalha = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', { ...falha.fontes, async turnosDoDia() { throw new Error('AGENDA'); } });
+  assert.equal(comFalha.contexto.turno, 'TURNO_3');
 });
