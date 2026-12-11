@@ -511,6 +511,15 @@ test("158 (r5 P2): reenviar o PDF de concluída com a leitura eliminada responde
   const linha = a.importacao.importacoes.get(importacao.id)!;
   linha.dados = {}; // retenção da 158: a leitura revisada sai, o resultado fica
   const versao = linha.versao;
+  // Reenvio real (Astra r6 P3): a retenção também esvazia a leitura do documento (resultado NULL, como no repositório),
+  // então o mesmo PDF é lido de novo e gera uma leitura nova, com outro extracaoId; o 410 vale mesmo assim.
+  const leituraAntiga = a.documentos.extracoes.find((x) => x.extracaoId === linha.extracaoId)!;
+  leituraAntiga.resultado = null as unknown as typeof leituraAntiga.resultado;
+  const extracoesAntes = a.documentos.extracoes.length;
+  assert.equal((await a.enviar()).documentoId, importacao.documentoId, "mesmo arquivo, mesmo documento");
+  assert.equal(a.documentos.extracoes.length, extracoesAntes + 1, "o reenvio registra uma leitura nova");
+  const extracaoNova = a.documentos.extracoes.at(-1)!.extracaoId;
+  assert.notEqual(extracaoNova, linha.extracaoId, "a leitura nova não é a da importação concluída");
   for (const aberturaId of [undefined, "aaaaaaaa-0000-4000-8000-000000000900"]) {
     const r = await a.importar({ acao: "abrir", documentoId: importacao.documentoId, ...(aberturaId ? { aberturaId } : {}) });
     assert.equal(r.status, 410);

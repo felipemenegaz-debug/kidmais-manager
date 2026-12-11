@@ -104,6 +104,7 @@
     "cadastro -> assinatura",
     "cadastro -> autenticacao",
     "cadastro -> clientes",
+    "cadastro -> config",
     "cadastro -> db",
     "cadastro -> desenvolvedor",
     "cadastro -> saas",
