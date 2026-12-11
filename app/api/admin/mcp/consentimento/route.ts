@@ -30,6 +30,9 @@ function falha(error: unknown) {
     registrarFalhaDeServico("[Kidmais MCP consentimento]", error, error.status);
     return jsonNoStore({ ok: false, erro: error.message, codigo: error.codigo }, { status: error.status });
   }
+  if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido || error instanceof SchemaMcpAusente) {
+    registrarFalhaDeServico("[Kidmais MCP consentimento]", error, 503);
+  }
   if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido) return jsonNoStore({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "INDISPONIVEL" }, { status: 503 });
   if (error instanceof SchemaMcpAusente) return jsonNoStore({ ok: false, erro: "Conexão com assistentes externos indisponível.", codigo: "INDISPONIVEL" }, { status: 503 });
   return apiErrorResponse(error);

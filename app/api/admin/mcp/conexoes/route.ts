@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { conexoesDaPessoa } from "@/lib/integracoes/oauth/conexoes";
 import { identidadeOuNulo } from "@/lib/integracoes/oauth/identidade-sessao";
@@ -20,6 +21,9 @@ const revogarSchema = z.object({ concessaoId: z.string().uuid() }).strict();
 const corpoRecusado = (status: number) => jsonNoStore({ ok: false, erro: "Pedido inválido.", codigo: "CORPO_INVALIDO" }, { status });
 
 function falha(error: unknown) {
+  if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido || error instanceof SchemaMcpAusente) {
+    registrarFalhaDeServico("[Kidmais MCP conexões]", error, 503);
+  }
   if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido) return jsonNoStore({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "INDISPONIVEL" }, { status: 503 });
   if (error instanceof SchemaMcpAusente) return jsonNoStore({ ok: false, erro: "Conexões com assistentes ainda não estão disponíveis neste ambiente.", codigo: "INDISPONIVEL" }, { status: 503 });
   return apiErrorResponse(error);

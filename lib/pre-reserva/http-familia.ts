@@ -41,8 +41,8 @@ export async function rotaMeuPedido(request: NextRequest, executar: (contexto: C
     if (isAvailabilityServiceError(error)) return respostaRecusaPublica(error);
     if (isIdentityServiceError(error) && error.httpStatus < 500)
       return responderArea({ ok: false, codigo: error.code, erro: error.message }, error.httpStatus);
-    // Provedor e PostgreSQL podem trazer identificadores ou valores no objeto de erro.
-    console.error('[Meu pedido] falha na rota pública:', error instanceof Error ? error.name : 'erro');
+    // Provedor e PostgreSQL podem trazer identificadores ou valores no objeto de erro: só o resumo sanitizado.
+    registrarFalhaDeServico('[Meu pedido]', error, 503);
     return responderArea({ ok: false, codigo: 'PRE_RESERVA_INDISPONIVEL', erro: 'Meu pedido está indisponível no momento.' }, 503);
   }
 }

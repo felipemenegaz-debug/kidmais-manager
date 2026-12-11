@@ -52,8 +52,10 @@ export function falhar(error: unknown) {
     }
     if (error instanceof SyntaxError)
         return responder({ ok: false, erro: 'Dados inválidos.', codigo: 'DADOS_INVALIDOS' }, 400);
-    if (tabelaAusente(error))
+    if (tabelaAusente(error)) {
+        registrarFalhaDeServico('[Kidmais Acessos API]', error, 503);
         return responder({ ok: false, erro: 'Recurso indisponível neste ambiente: a migration 063 ainda não foi aplicada.', codigo: 'PAINEL_INDISPONIVEL' }, 503);
+    }
     console.error('[acessos] erro não tratado', error instanceof Error ? error.name : typeof error);
     return responder({ ok: false, erro: 'Não foi possível concluir a operação. Nada foi alterado além do que a tela mostrar.', codigo: 'ERRO_INTERNO' }, 500);
 }

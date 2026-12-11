@@ -1,7 +1,7 @@
 // Observabilidade 6a: o sanitizador único de erro do servidor (lib/db/erro-seguro.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copiaSeguraDoErro, erroParaLog, erroSeguro, mascararTexto, mascararTextoLivre, LIMITE_MENSAGEM } from './erro-seguro.ts';
+import { erroParaLog, erroSeguro, mascararTexto, LIMITE_MENSAGEM } from './erro-seguro.ts';
 
 const EMAIL = 'fulano@exemplo.com';
 
@@ -89,37 +89,4 @@ test('r2: espaço não separável (e afins) entre dígitos e e-mail com parte lo
     assert.ok(!/ana|example\.com/.test(linha), linha);
     assert.match(linha, /destino <email> recusado/);
   }
-});
-
-test('r3: texto livre do console: e-mail, 8+ dígitos, URL com query/credencial mascarados; data, linhas e JSON preservados; sem nada a mascarar, o mesmo texto', () => {
-  assert.equal(mascararTextoLivre('linha 1\n  linha 2 sem dado'), 'linha 1\n  linha 2 sem dado');
-  assert.equal(mascararTextoLivre('para ana@example.com\nCPF 123.456.789-09 em 2026-12-11 e 11/12/2026'), 'para <email>\nCPF <numero> em 2026-12-11 e 11/12/2026');
-  assert.equal(mascararTextoLivre('postgres://usuario:senha@host/db?sslmode=require'), 'postgres://<credencial>@host/db?<query>');
-  assert.equal(mascararTextoLivre('pedido 1234 de 7 itens'), 'pedido 1234 de 7 itens');
-  const json = JSON.stringify({ email: '"ana"@example.com', outro: 'bia@example.com"', tel: '61 99999-8888', n: 42 });
-  const mascarado = mascararTextoLivre(json);
-  assert.ok(!/ana|bia|example/.test(mascarado), mascarado);
-  assert.deepEqual(JSON.parse(mascarado), { email: '<email>', outro: '<email>"', tel: '<numero>', n: 42 });
-});
-
-test('r3: quadros da pilha só com o cabeçalho exato; quadro forjado na mensagem multilinha nunca vira quadro', () => {
-  const forjado = new Error('falhou\n    at sint@example.test (origem.js:1:1)');
-  const pilha = copiaSeguraDoErro(forjado).stack!;
-  assert.ok(!/sint|example\.test/.test(pilha), pilha);
-  assert.match(pilha, /^Error: falhou at <email> \(origem\.js:1:1\)\n {4}at /, 'mensagem mascarada numa linha só; os quadros reais ficam');
-  assert.ok(pilha.split('\n').slice(1).every((l) => /^ {4}at \S/.test(l)), pilha);
-  // Mensagem trocada antes de a pilha ser lida: o V8 usa a mensagem nova no cabeçalho, e o corte continua exato.
-  const trocado = new Error('original');
-  trocado.message = 'trocada\n    at sint@example.test (x.js:1:1)';
-  assert.ok(!/sint/.test(copiaSeguraDoErro(trocado).stack!), copiaSeguraDoErro(trocado).stack);
-  // Pilha que não começa com o cabeçalho (mensagem trocada depois da leitura, pilha montada por outro): nenhum quadro.
-  const depois = new Error('a');
-  void depois.stack;
-  depois.message = 'b';
-  assert.equal(copiaSeguraDoErro(depois).stack, 'Error: b');
-  const outro = Object.assign(new Error('x'), { stack: 'texto qualquer\n    at sint@example.test (y.js:1:1)' });
-  assert.equal(copiaSeguraDoErro(outro).stack, 'Error: x');
-  // Quadro real com e-mail ou número longo no caminho: mascarado.
-  const caminho = Object.assign(new Error('x'), { stack: 'Error: x\n    at f (/srv/app/12345678901.js:1:1)\n    at g (/home/ana@example.com/a.js:2:2)' });
-  assert.equal(copiaSeguraDoErro(caminho).stack, 'Error: x\n    at f (/srv/app/<numero>.js:1:1)\n    at g (<email>)');
 });

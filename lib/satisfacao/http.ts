@@ -10,7 +10,7 @@ import type { ContextoPublico } from "./publico.ts";
 
 /**
  * HTTP das rotas públicas da pesquisa (plano R8). Toda resposta: no-store, noindex, no-referrer. Nada do corpo é
- * registrado (token, notas, comentário); erro inesperado registra só o nome do erro. Desligada
+ * registrado (token, notas, comentário); erro inesperado registra só o resumo sanitizado (erroParaLog). Desligada
  * (SATISFACAO_PESQUISA_ENABLED diferente de "true"): 503 genérico, antes de ler o corpo.
  */
 export const CABECALHOS_PUBLICOS: Record<string, string> = {
@@ -42,7 +42,7 @@ export function falharPublico(error: unknown) {
   }
   if (error instanceof SyntaxError) return responderPublico({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   if (isClienteServiceError(error) && error.httpStatus === 403) return responderPublico({ ok: false, erro: "Origem da requisição recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
-  console.error("[satisfacao] erro não tratado", error instanceof Error ? error.name : typeof error);
+  registrarFalhaDeServico("[satisfacao]", error, 500);
   return responderPublico({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "ERRO_INTERNO" }, 500);
 }
 

@@ -102,6 +102,7 @@ export function respostaErroProposta(error: unknown) {
     return jsonNoStore({ ok: false, codigo: "DADOS_INVALIDOS", erro: "Dados inválidos.", detalhes: { campos } }, { status: 400 });
   }
   if ((error as { code?: unknown } | null)?.code === "42P01") {
+    registrarFalhaDeServico("[Kidmais Proposta API]", error, 503);
     return jsonNoStore({ ok: false, codigo: "NAO_INSTALADO", erro: "O fechamento negociado ainda não está instalado.", detalhes: null }, { status: 503 });
   }
   return apiErrorResponse(error);

@@ -33,8 +33,10 @@ function fail(error: unknown) {
         registrarFalhaDeServico('[Kidmais Usuários API]', error, error.httpStatus);
         return comRetryAfter(json({ ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null }, error.httpStatus), error.httpStatus, error.details);
     }
-    if (tabelaAusente(error))
+    if (tabelaAusente(error)) {
+        registrarFalhaDeServico('[Kidmais Usuários API]', error, 503);
         return json({ ok: false, erro: 'Convites ainda não estão disponíveis neste ambiente.', codigo: 'CONVITES_INDISPONIVEIS' }, 503);
+    }
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.' }, 409);

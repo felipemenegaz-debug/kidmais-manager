@@ -279,37 +279,35 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
 - **163 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
-- **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a
-  (11/12/2026) o erro vai para o log pelo sanitizador único `lib/db/erro-seguro.ts` (nome, código, constraint/tabela/
-  coluna do pg e mensagem curta com e-mail, números longos e query de URL mascarados; nunca detail, query, parâmetros
-  nem stack), reexportado para `app/` por `lib/http/erros-do-servidor.ts`. Os funis de 500 o usam com a referência na
-  mesma linha, e erro de serviço reconhecido que vira 5xx (ex.: `FALHA_ENVIO_OTP`, 503) ganha uma linha
-  (`registrarFalhaDeServico`) sem mudar a resposta. `instrumentation.ts` registra `onRequestError` com o MODELO da rota
-  (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto. O pool principal tem
-  ouvinte de `error`. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova `console.error/warn` novo com erro cru.
-  As linhas que o próprio Next 16.3.4 imprime (rejeição não tratada, exceção não capturada e o erro da requisição,
-  logado antes do `onRequestError`) passam todas por `console.error`: no `register()` o console é embrulhado
-  (`protegerConsoleDeErros`, em error/warn/log/info/debug) e todo argumento é tratado como desconhecido: `Error` vira uma
-  cópia com o mesmo protótipo, nome, código, digest e nomes do schema, mensagem mascarada e pilha só com os quadros
-  (cortados só quando a pilha começa exatamente com `nome: mensagem`; quadro forjado em mensagem multilinha não passa),
-  sem detail/where; objeto com cara de erro (detail, where, severity, message com code) vira o resumo seguro; texto,
-  inclusive a string de formato `%s`/`%o` e linha JSON, passa pela máscara de texto livre (e-mail, 8+ dígitos fora de
-  data, URL com credencial ou query), sem cortar nem juntar linhas; objeto simples e array são copiados com os textos
-  mascarados e sem detail/where/hint/query/parameters/internalQuery; o que falhar vira `[omitido]`. Ouvintes do
-  processo, o filtro do Next e a vida do processo não mudam: provado em processo filho com os ouvintes reais do Next e
-  o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError` do
-  `instrumentation.ts` de verdade), em `lib/http/erros-do-servidor.test.ts`; o teste não sobe o servidor HTTP nem o
-  build. Os ramos que devolvem o status do próprio erro de serviço registram a falha (varredura no mesmo teste).
-  Continua de fora: instância de classe que não é erro (Map, URL, Request, Buffer) passa como veio; qualquer código que
-  reatribua `console.error` depois do `register()`; número de 8+ dígitos sem dado pessoal (id numérico, timestamp em
-  ms) também vira `<numero>` em todo log; e-mail num caminho de arquivo do quadro apaga o quadro inteiro. Ramos sem a
-  linha, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela rota),
-  conversões para erro 4xx da IA (`throw`), o erro com `httpStatus` das rotas de leitura da IA
-  (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`, cuja lista fechada de imports em
-  `lib/inteligencia/arquitetura.test.ts` não inclui o log) e 500/503 fixos que já tinham linha própria ou só o nome do erro
-  (consentimento MCP com canal ocupado, logo do perfil, catch-all de `lib/pre-reserva/http-familia.ts` e de
-  `lib/satisfacao/http.ts`). Falta: sem id de requisição, tempo nem log estruturado (6b) e sem prazo global de consulta
-  (6c).
+- **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a-1
+  (11/12/2026) o NOSSO código manda o erro para o log só por funis explícitos, todos pelo sanitizador único
+  `lib/db/erro-seguro.ts` (nome, código, constraint/tabela/coluna do pg e mensagem curta com e-mail, números longos e
+  query de URL mascarados; nunca detail, query, parâmetros nem stack), reexportado para `app/` por
+  `lib/http/erros-do-servidor.ts`. A máscara vale só para o texto de erro que o sanitizador produz; nada intercepta o
+  `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos saem legíveis.
+  Os funis: os 500 de cada rota, com a referência na mesma linha; `registrarFalhaDeServico` nos ramos que devolvem
+  5xx (erro de serviço reconhecido, tabela ausente 42P01 com o SQLSTATE no log, infraestrutura do MCP, 500/503 fixos de
+  `catch` que engoliam a exceção), sem mudar a resposta; `onRequestError` em `instrumentation.ts`, com o MODELO da rota
+  (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto; ouvinte de `error` do pool
+  principal; e uma linha sanitizada adicional de rejeição não tratada (`[Kidmais processo] rejeição não tratada`), só
+  quando o Next já tem ouvinte, sem mudar a vida do processo. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova
+  `console.error/warn` novo com erro cru. Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
+  sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
+  Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
+  do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
+  **Resíduo aceito, fatia 6a-2 pendente**: as linhas que o próprio Next 16.3.4 imprime (o erro da requisição, logado
+  antes do `onRequestError`, a rejeição não tratada e a exceção não capturada) continuam cruas, com detail/where do pg.
+  A tentativa de proteger o `console` globalmente (reprovada na r3 do Astra) está guardada na branch local
+  `codex/observabilidade-6a2-console-20261211` (97938f57).
+  Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
+  rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as rotas de leitura da IA
+  (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`), cuja lista fechada de imports em
+  `lib/inteligencia/arquitetura.test.ts` não inclui o log (já registram o nome do erro); catch-all que já tem linha
+  própria só com o nome ou o código do erro, sem dado cru (`lib/acessos/http.ts`, usuários, perfil da empresa, festas,
+  cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do Marketing, contagem do limite da área
+  da família); 503 de configuração ausente sem exceção (pepper da área da família, segredo do Marketing simulado) e a
+  recusa por carga da disponibilidade (`DISPONIBILIDADE_OCUPADA`). Falta: sem id de requisição, tempo nem log
+  estruturado (6b) e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

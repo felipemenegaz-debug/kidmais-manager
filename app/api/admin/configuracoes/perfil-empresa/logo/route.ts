@@ -17,6 +17,7 @@ function fail(error: unknown) {
         registrarFalhaDeServico('[Kidmais Perfil API]', error, error.httpStatus);
         return json({ ok:false, erro:error.message, codigo:error.code },error.httpStatus);
     }
+    registrarFalhaDeServico('[Kidmais Perfil API]', error, 500);
     return json({ ok:false, erro:'Não foi possível preparar a logo.' },500);
 }
 

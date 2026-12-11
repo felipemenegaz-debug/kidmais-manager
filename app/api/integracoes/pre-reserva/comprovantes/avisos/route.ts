@@ -3,6 +3,7 @@ import { withTransaction } from '@/lib/db/postgres';
 import { criarEnviarEmail, origemPublica } from '@/lib/acessos/email';
 import { secretMatches } from '@/lib/integracoes/gupshup/webhook';
 import { processarAvisosComprovantes } from '@/lib/pre-reserva/comprovante-avisos';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,5 +19,8 @@ export async function POST(request: NextRequest) {
   try {
     const data = await processarAvisosComprovantes({ transacao: withTransaction, enviar: criarEnviarEmail(), env: process.env, origem: origemPublica() });
     return responder({ ok: true, data });
-  } catch { return responder({ ok: false, codigo: 'AVISOS_FALHARAM' }, 500); }
+  } catch (error) {
+    registrarFalhaDeServico('[Kidmais Avisos do comprovante]', error, 500);
+    return responder({ ok: false, codigo: 'AVISOS_FALHARAM' }, 500);
+  }
 }

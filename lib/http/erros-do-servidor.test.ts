@@ -11,6 +11,7 @@ import * as errosDoServidor from './erros-do-servidor.ts';
 import { linhaDoErroDaRequisicao, PREFIXO_ERRO_DA_REQUISICAO } from './erros-do-servidor.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
+import { tabelaAusente } from '../acessos/erros.ts';
 import { exportarPacoteCompleto } from '../exportacao/servico.ts';
 import { respostaDeErroAtendimento } from '../whatsapp/atendimento/erros.ts';
 import { closeDatabasePool, db, observarErrosDoPool } from '../db/postgres.ts';
@@ -20,7 +21,7 @@ import * as instrumentacao from '../../instrumentation.ts';
 const req = createRequire(import.meta.url);
 const { NextRequest, NextResponse } = req('next/server') as typeof import('next/server');
 // Pelo namespace: no código anterior à r2 estes exports não existiam, e cada teste falha sozinho.
-const { copiaSeguraDoErro, protegerConsoleDeErros, registrarFalhaDeServico, ROTA_SEM_MODELO } = errosDoServidor as Partial<typeof errosDoServidor> as typeof errosDoServidor;
+const { instalarRegistroDeRejeicoes, PREFIXO_REJEICAO, registrarErroDaRequisicao, registrarFalhaDeServico, ROTA_SEM_MODELO } = errosDoServidor as Partial<typeof errosDoServidor> as typeof errosDoServidor;
 const EMAIL = 'fulano@exemplo.com';
 const erroDoPg = () => Object.assign(new Error('duplicate key value violates unique constraint "clientes_email_uk"'), {
   name: 'error', code: '23505', detail: `Key (email)=(${EMAIL}) already exists.`, where: `contexto ${EMAIL}`, hint: EMAIL, internalQuery: `SELECT '${EMAIL}'`,
@@ -167,94 +168,49 @@ test('onRequestError do instrumentation.ts: prefixo fixo, digest, método, MODEL
   assert.doesNotThrow(() => linhaDoErroDaRequisicao(new Proxy({}, { get() { throw new Error('boom'); } }), null as never, undefined as never));
 });
 
-test('cópia segura do erro: mesmo protótipo, nome, código, digest e marca do React; mensagem mascarada; sem detail/where; original intacto', () => {
-  const original = Object.assign(erroDoPg(), { digest: 'abc123', $$typeof: Symbol.for('react.postpone') });
-  original.message = `falhou para ${EMAIL} e 98765 4321`;
-  const copia = copiaSeguraDoErro(Object.assign(original, { cause: Object.assign(new Error(`causa ${EMAIL}`), { detail: EMAIL }) }));
-  assert.ok(copia instanceof Error);
-  assert.equal(Object.getPrototypeOf(copia), Object.getPrototypeOf(original));
-  assert.equal((copia as { $$typeof?: symbol }).$$typeof, Symbol.for('react.postpone'), 'o filtro de postpone do Next continua reconhecendo');
-  const impresso = format(copia);
-  assert.ok(!impresso.includes(EMAIL) && !impresso.includes('98765') && !/detail|where|hint|internalQuery/.test(impresso), impresso);
-  assert.match(impresso, /code: '23505'/);
-  assert.match(impresso, /constraint: 'clientes_email_uk'/);
-  assert.match(impresso, /digest: 'abc123'/);
-  assert.match(impresso, /\n\s+at /, 'os quadros da pilha (arquivo:linha) ficam');
-  assert.equal((original as { detail?: string }).detail, `Key (email)=(${EMAIL}) already exists.`, 'o original não é mutado');
-  const agregado = copiaSeguraDoErro(new AggregateError([erroDoPg(), `texto ${EMAIL}`], 'varios'));
-  assert.ok(!format(agregado).includes(EMAIL), format(agregado));
-  const hostil = Object.defineProperty(new Error('x'), 'message', { get() { throw new Error('boom'); } });
-  assert.doesNotThrow(() => copiaSeguraDoErro(hostil));
-  assert.doesNotThrow(() => copiaSeguraDoErro(new Proxy(new Error('x'), { getPrototypeOf() { throw new Error('boom'); } })));
-});
-
-test('proteção do console: Error vira cópia segura em error/warn/log/info; texto passa igual; uma vez só; nunca lança', () => {
-  const saida: unknown[][] = [];
-  const falso = {
-    error: (...a: unknown[]) => { saida.push(a); }, warn: (...a: unknown[]) => { saida.push(a); },
-    log: (...a: unknown[]) => { saida.push(a); }, info: (...a: unknown[]) => { saida.push(a); },
-  };
-  assert.equal(protegerConsoleDeErros(falso), true);
-  const embrulhado = falso.error;
-  assert.equal(protegerConsoleDeErros(falso), false, 'segunda chamada (hot reload) não embrulha de novo');
-  assert.equal(falso.error, embrulhado);
-  const erro = erroDoPg();
-  for (const metodo of ['error', 'warn', 'log', 'info'] as const) falso[metodo]('⨯', erro, 'texto', 7);
-  assert.equal(saida.length, 4);
-  for (const args of saida) {
-    assert.equal(args[0], '⨯');
-    assert.notEqual(args[1], erro);
-    assert.deepEqual(args.slice(2), ['texto', 7]);
-    assert.ok(!format(...args).includes(EMAIL), format(...args));
-  }
-  assert.equal(erro.detail, `Key (email)=(${EMAIL}) already exists.`, 'o erro original continua igual para quem o tratar');
-  const hostil = new Proxy(new Error('x'), { getPrototypeOf() { throw new Error('boom'); }, get() { throw new Error('boom'); } });
-  assert.doesNotThrow(() => falso.error(hostil));
-  assert.doesNotThrow(() => protegerConsoleDeErros(new Proxy({}, { get() { throw new Error('boom'); } }) as never));
-  // register(): só no runtime node, sem ouvinte novo no processo.
+test('rejeição não tratada: só instala se já houver ouvinte (o do Next), uma vez por processo, linha sanitizada', (t) => {
+  const linhas = capturar(t);
+  const chave = Symbol.for('kidmais.registroDeRejeicoes');
+  const global = globalThis as Record<symbol, unknown>;
+  delete global[chave];
+  const semOuvinte = { on: () => assert.fail('não pode acrescentar ouvinte: mudaria a saída do processo'), listenerCount: () => 0 };
+  assert.equal(instalarRegistroDeRejeicoes(semOuvinte), false, 'sem ouvinte nenhum, não registra (o Node derrubaria; nós não mudamos isso)');
+  const ouvintes: Array<(m: unknown) => void> = [];
+  const comOuvinte = { on: (_e: 'unhandledRejection', o: (m: unknown) => void) => { ouvintes.push(o); }, listenerCount: () => 1 + ouvintes.length };
+  assert.equal(instalarRegistroDeRejeicoes(comOuvinte), true);
+  assert.equal(instalarRegistroDeRejeicoes(comOuvinte), false, 'segunda chamada (hot reload) não duplica');
+  assert.equal(ouvintes.length, 1);
+  ouvintes[0](erroDoPg());
+  semDadoDoPg(linhas);
+  assert.ok(linhas[0].startsWith(`${PREFIXO_REJEICAO} {`), linhas[0]);
+  // O ouvinte nunca lança, mesmo com log quebrado (no filtro do Next, ouvinte que lança vira exceção não capturada).
+  delete global[chave];
+  const outros: Array<(m: unknown) => void> = [];
+  instalarRegistroDeRejeicoes({ on: (_e, o) => { outros.push(o); }, listenerCount: () => 1 }, () => { throw new Error('log quebrado'); });
+  assert.doesNotThrow(() => outros[0](new Error('x')));
+  delete global[chave];
   const fonte = readFileSync('instrumentation.ts', 'utf8');
   const register = fonte.slice(fonte.indexOf('export async function register()'));
-  assert.ok(register.indexOf("if (process.env.NEXT_RUNTIME !== 'nodejs') return;") < register.indexOf('protegerConsoleDeErros();'), 'só no runtime node');
-  assert.doesNotMatch(fonte, /uncaughtException|unhandledRejection'|process\.on\(/);
+  assert.ok(register.indexOf("if (process.env.NEXT_RUNTIME !== 'nodejs') return;") < register.indexOf('instalarRegistroDeRejeicoes(process);'), 'só no runtime node');
+  assert.doesNotMatch(fonte, /uncaughtException|process\.on\(/);
 });
 
-test('proteção do console: todo argumento é unknown (texto, objeto simples, parecido com erro, formato %s/%o, JSON); marcador fixo na falha', () => {
-  const { argumentosSegurosDoConsole, ARGUMENTO_OMITIDO } = errosDoServidor as Partial<typeof errosDoServidor> as typeof errosDoServidor;
-  const saida: unknown[][] = [];
-  const falso = { error: (...a: unknown[]) => { saida.push(a); }, debug: (...a: unknown[]) => { saida.push(a); } };
-  protegerConsoleDeErros(falso);
-  // Texto e string de formato: a máscara vale no texto e o formato fica (nunca é descartado).
-  falso.error('falhou %s para %o em ' + EMAIL, `usuário ${EMAIL}`, { detail: EMAIL, codigo: 'X' });
-  const [formato, texto, objeto] = saida[0];
-  assert.equal(formato, 'falhou %s para %o em <email>');
-  assert.equal(texto, 'usuário <email>');
-  assert.ok(!format(...saida[0]).includes(EMAIL), format(...saida[0]));
-  assert.match(format(...saida[0]), /^falhou usuário <email> para /);
-  assert.ok(!('detail' in (objeto as object)));
-  // Rejeição com objeto simples {code, detail}: o resumo seguro.
-  falso.debug({ code: '23505', detail: `Key (email)=(${EMAIL}) already exists.`, severity: 'ERROR' });
-  assert.deepEqual(saida[1], [{ nome: 'object', codigo: '23505' }]);
-  // Objeto simples comum: estrutura igual, textos mascarados, chaves perigosas fora, sem mutar o original.
-  const simples = { rota: '/api/x', tentativas: 3, ok: false, dono: EMAIL, query: `SELECT '${EMAIL}'`, parameters: [EMAIL], aninhado: { lista: [EMAIL, 2], hint: EMAIL } };
-  const [copia] = argumentosSegurosDoConsole([simples]);
-  assert.deepEqual(copia, { rota: '/api/x', tentativas: 3, ok: false, dono: '<email>', aninhado: { lista: ['<email>', 2] } });
-  assert.equal(simples.dono, EMAIL, 'o original não é mutado');
-  // Linha JSON: continua JSON válido, sem o e-mail nem o número longo; dados sem PII passam iguais.
-  const json = JSON.stringify({ evento: 'pedido', email: EMAIL, telefone: '+55 61 99999-8888', data: '2026-12-11', total: 4500 });
-  const [linhaJson] = argumentosSegurosDoConsole([json]) as string[];
-  assert.deepEqual(JSON.parse(linhaJson), { evento: 'pedido', email: '<email>', telefone: '<numero>', data: '2026-12-11', total: 4500 });
-  assert.deepEqual(argumentosSegurosDoConsole(['sem dado nenhum', 42, true, null, undefined]), ['sem dado nenhum', 42, true, null, undefined]);
-  // Circular e instância de classe: não quebram; Map passa igual (fora do escopo, ver README).
-  const circular: Record<string, unknown> = { nome: 'a' };
-  circular.eu = circular;
-  assert.deepEqual(argumentosSegurosDoConsole([circular]), [{ nome: 'a', eu: '[circular]' }]);
-  const mapa = new Map();
-  assert.equal(argumentosSegurosDoConsole([mapa])[0], mapa);
-  // Falha dentro da proteção: marcador fixo, nunca o original; a chamada segue.
-  const hostil = new Proxy({}, { getPrototypeOf() { throw new Error('boom'); }, has() { throw new Error('boom'); } });
-  assert.deepEqual(argumentosSegurosDoConsole(['ok', hostil]), ['ok', ARGUMENTO_OMITIDO]);
-  falso.error(hostil);
-  assert.deepEqual(saida.at(-1), [ARGUMENTO_OMITIDO]);
+test('6a-1: o console não é interceptado (nenhuma linha legítima muda); referência e digest numéricos saem legíveis nas nossas linhas', async (t) => {
+  // Nada no funil troca métodos do console: a linha de quem loga (JSON com URL e query, número longo) sai como foi escrita.
+  for (const arquivo of ['instrumentation.ts', 'lib/http/erros-do-servidor.ts', 'lib/db/erro-seguro.ts']) {
+    assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /console\s*\[|console\.(error|warn|log|info|debug)\s*=[^=]|defineProperty\(\s*console/, arquivo);
+  }
+  const linhas = capturar(t);
+  // Referência só com dígitos (o hexadecimal pode sair assim): a mesma na resposta e na linha.
+  t.mock.method(globalThis.crypto, 'randomUUID', () => '12345678-9abc-4def-8000-000000000000');
+  const { apiErrorResponse } = carregar('lib/http/api-response.ts', {}) as { apiErrorResponse: (e: unknown) => Response };
+  const r = await corpo(apiErrorResponse(erroDoPg()));
+  assert.equal(r.json.referencia, '12345678');
+  assert.ok(linhas[0].startsWith('[Kidmais CRM API] erro não tratado (ref 12345678) {'), linhas[0]);
+  // Digest numérico do Next: legível no campo digest.
+  registrarErroDaRequisicao(Object.assign(erroDoPg(), { digest: '1234567890' }), { method: 'GET' }, { routePath: '/api/teste', routeType: 'route' });
+  assert.equal(JSON.parse(linhas[1].slice(PREFIXO_ERRO_DA_REQUISICAO.length + 1)).digest, '1234567890');
+  semDadoDoPg(linhas);
 });
 
 /**
@@ -264,7 +220,11 @@ test('proteção do console: todo argumento é unknown (texto, objeto simples, p
  * <projeto>/<distDir>/server/instrumentation.js e chama o onRequestError dele. Esse arquivo, num projeto temporário,
  * reexporta o instrumentation.ts real do app: o gancho da aplicação é o de verdade.
  * Não chega a: servidor HTTP, roteamento e build do Next (o RouteModule é montado à mão), nem register() (ele importa
- * módulos sem extensão que só o bundler resolve); no modo protegido a proteção é instalada como register() faria.
+ * módulos sem extensão que só o bundler resolve); no modo "app" o registro das rejeições é instalado como register() faz.
+ *
+ * RESÍDUO ACEITO (6a-1; fatia 6a-2 pendente): o próprio Next continua imprimindo a linha crua dele, com o objeto de
+ * erro (detail do pg com e-mail), na rejeição não tratada, na exceção não capturada e no erro de requisição, como já
+ * acontece hoje. Este teste NÃO exige ausência do e-mail nessa linha crua; confere só as linhas do NOSSO código.
  */
 const CENARIO_DO_NEXT = `
 import { createRequire } from 'node:module';
@@ -283,53 +243,54 @@ mkdirSync(path.join(projeto, 'dist-teste', 'server'), { recursive: true });
 writeFileSync(path.join(projeto, 'dist-teste', 'server', 'instrumentation.js'), 'module.exports = require(' + JSON.stringify(path.join(raiz, 'instrumentation.ts')) + ');\\n');
 process.chdir(projeto);
 process.on('exit', () => { process.chdir(raiz); rmSync(projeto, { recursive: true, force: true }); });
-if (process.argv[2] === 'protegido') (await import(pathToFileURL(path.join(raiz, 'lib/http/erros-do-servidor.ts')).href)).protegerConsoleDeErros();
-function erroPg(mensagem = 'duplicate key value violates unique constraint "clientes_email_uk"') {
-  const e = new DatabaseError(mensagem, 0, 'error');
+if (process.argv[2] === 'app') (await import(pathToFileURL(path.join(raiz, 'lib/http/erros-do-servidor.ts')).href)).instalarRegistroDeRejeicoes(process);
+function erroPg() {
+  const e = new DatabaseError('duplicate key value violates unique constraint "clientes_email_uk"', 0, 'error');
   return Object.assign(e, { severity: 'ERROR', code: '23505', detail: 'Key (email)=(ana.vazou@example.com) already exists.', schema: 'public', table: 'clientes', constraint: 'clientes_email_uk', where: 'SQL ana.vazou@example.com' });
 }
 const modulo = new RouteModule({ userland: {}, definition: { kind: 'APP_ROUTE', page: '/api/clientes/[id]/route', pathname: '/api/clientes/[id]', filename: '', bundlePath: '' }, distDir: 'dist-teste', relativeProjectDir: '' });
+console.log(JSON.stringify({ evento: 'legitimo', url: 'https://example.test/p?q=x&r=1', ref: '12345678', ok: true }));
 Promise.reject(erroPg());
 Promise.reject({ code: '23505', detail: 'Key (email)=(ana.vazou@example.com) already exists.', severity: 'ERROR' });
 Promise.reject('falhou para ana.vazou@example.com');
-Promise.reject(erroPg('falhou\\n    at sint@example.test (origem.js:1:1)'));
 setTimeout(async () => {
-  await modulo.onRequestError({ url: '/api/clientes/ana%40exemplo.com?x=ana.vazou@example.com', method: 'POST', headers: {} }, erroPg(), { routerKind: 'App Router', routePath: '/api/clientes/[id]', routeType: 'route', revalidateReason: undefined }, false, undefined);
+  await modulo.onRequestError({ url: '/api/clientes/ana%40exemplo.com?x=ana.vazou@example.com', method: 'POST', headers: {} }, Object.assign(erroPg(), { digest: '1234567890' }), { routerKind: 'App Router', routePath: '/api/clientes/[id]', routeType: 'route', revalidateReason: undefined }, false, undefined);
   setTimeout(() => { throw erroPg(); }, 10);
   setTimeout(() => { console.log('VIVO'); }, 60);
 }, 30);
 `;
 
-test('processo com os ouvintes reais do Next: rejeições (erro, objeto simples, texto, mensagem com quadro forjado), manipulador real do erro de requisição com o gancho do app e exceção não capturada saem sem o e-mail; saída do processo igual', () => {
+test('processo com os ouvintes reais do Next: as linhas do NOSSO código (gancho do erro de requisição pelo manipulador real, rejeições) saem sanitizadas; linha legítima intacta; saída do processo igual', () => {
   const rodar = (modo: string) => {
     const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', CENARIO_DO_NEXT, process.cwd(), modo], {
       encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production' }, timeout: 30_000,
     });
-    return { status: r.status, saida: `${r.stdout}\n${r.stderr}` };
+    return { status: r.status, linhas: `${r.stdout}\n${r.stderr}`.split('\n') };
   };
-  const cru = rodar('cru');
-  assert.ok(cru.saida.includes('ana.vazou@example.com'), `sem a proteção o Next imprime o detail (a reprodução vale): ${cru.saida}`);
-  assert.match(cru.saida, /unhandledRejection: falhou para ana\.vazou@example\.com/, 'a rejeição com texto vaza sem a proteção');
-  assert.match(cru.saida, /\n {4}at sint@example\.test \(origem\.js:1:1\)/, 'o quadro forjado na mensagem vaza sem a proteção');
-  const protegido = rodar('protegido');
-  // Saída completa (stdout + stderr): nenhum e-mail, nem do detail, nem do texto, nem do quadro forjado.
-  assert.ok(!/ana\.vazou|sint@|@example/.test(protegido.saida), protegido.saida);
-  assert.equal(protegido.status, cru.status, 'mesmo código de saída');
-  assert.equal(protegido.status, 0);
-  for (const r of [cru, protegido]) {
-    assert.match(r.saida, /VIVO/, 'o processo sobrevive igual');
-    // O gancho do app rodou pelo manipulador real do Next: uma linha, modelo da rota, sem caminho nem query.
-    const ganchos = r.saida.split('\n').filter((l) => l.startsWith(PREFIXO_ERRO_DA_REQUISICAO));
-    assert.equal(ganchos.length, 1, r.saida);
+  const soNext = rodar('so-next');
+  const app = rodar('app');
+  assert.equal(app.status, soNext.status, 'mesmo código de saída');
+  assert.equal(app.status, 0);
+  const legitima = JSON.stringify({ evento: 'legitimo', url: 'https://example.test/p?q=x&r=1', ref: '12345678', ok: true });
+  for (const r of [soNext, app]) {
+    assert.ok(r.linhas.includes('VIVO'), 'o processo sobrevive igual');
+    assert.ok(r.linhas.includes(legitima), 'a linha JSON legítima sai igual (o console não é interceptado)');
+    // O gancho do app rodou pelo manipulador real do Next: uma linha, modelo da rota, digest legível, sem caminho nem e-mail.
+    const ganchos = r.linhas.filter((l) => l.startsWith(PREFIXO_ERRO_DA_REQUISICAO));
+    assert.equal(ganchos.length, 1, r.linhas.join('\n'));
+    assert.ok(!/ana|@example|exemplo/.test(ganchos[0]), ganchos[0]);
     const dados = JSON.parse(ganchos[0].slice(PREFIXO_ERRO_DA_REQUISICAO.length + 1));
-    assert.deepEqual({ ...dados, erro: undefined }, { digest: null, metodo: 'POST', rota: '/api/clientes/[id]', tipo: 'route', erro: undefined });
+    assert.deepEqual({ ...dados, erro: undefined }, { digest: '1234567890', metodo: 'POST', rota: '/api/clientes/[id]', tipo: 'route', erro: undefined });
     assert.equal(dados.erro.codigo, '23505');
   }
-  assert.match(protegido.saida, /unhandledRejection: error: duplicate key value violates unique constraint "clientes_email_uk"/);
-  assert.match(protegido.saida, /unhandledRejection: \{ nome: 'object', codigo: '23505' \}/, 'objeto simples vira o resumo seguro');
-  assert.match(protegido.saida, /unhandledRejection: falhou para <email>/, 'texto mascarado, linha mantida');
-  assert.match(protegido.saida, /unhandledRejection: error: falhou at <email> \(origem\.js:1:1\)\n {4}at erroPg /, 'a mensagem fica no cabeçalho, mascarada; o quadro forjado não vira quadro');
-  assert.equal(protegido.saida.match(/code: '23505'/g)?.length, 4, 'as linhas do Next com o erro continuam, com o SQLSTATE');
+  // Rejeições: só no modo do app, uma linha sanitizada por rejeição, além da linha crua do Next (resíduo 6a-2).
+  assert.equal(soNext.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).length, 0);
+  const rejeicoes = app.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).map((l) => JSON.parse(l.slice(PREFIXO_REJEICAO.length + 1)));
+  assert.deepEqual(rejeicoes, [
+    { nome: 'error', codigo: '23505', schema: 'public', tabela: 'clientes', restricao: 'clientes_email_uk', mensagem: 'duplicate key value violates unique constraint "clientes_email_uk"' },
+    { nome: 'object', codigo: '23505' },
+    { nome: 'string', mensagem: 'falhou para <email>' },
+  ]);
 });
 
 test('erro de serviço 5xx (FALHA_ENVIO_OTP 503 no receber-por-email): uma linha sanitizada; status, corpo e cabeçalhos iguais', async (t) => {
@@ -658,6 +619,169 @@ for (const ramo of RAMOS_5XX) {
     assert.equal(linhas.length, 1, linhas.join('\n'));
     assert.ok(linhas[0].startsWith(`${ramo.prefixo} falha de serviço (status 503) {`), linhas[0]);
     assert.ok(!linhas[0].includes(EMAIL) && !/Key \(email\)|\n\s+at /.test(linhas[0]), linhas[0]);
+  });
+}
+
+/** Tabela ausente (42P01) com `detail` sintético: o SQLSTATE vai ao log, o detail não. */
+const erroTabelaAusente = () => Object.assign(new Error('relation "convites_acesso" does not exist'), {
+  name: 'error', code: '42P01', detail: `Key (email)=(${EMAIL}) faltando.`, where: `contexto ${EMAIL}`,
+});
+/** Erros de infraestrutura do MCP (dublês com e-mail na mensagem e no detail; nenhum dos dois pode ir ao log). */
+class CanalOcupadoDuble extends Error { detail = EMAIL; constructor() { super(`canal ocupado ${EMAIL}`); } }
+class PrazoVencidoDuble extends Error { detail = EMAIL; constructor() { super(`prazo vencido ${EMAIL}`); } }
+class SchemaMcpAusenteDuble extends Error { detail = EMAIL; constructor() { super(`schema ausente ${EMAIL}`); } }
+const dublesMcp = (erro: () => unknown) => ({
+  '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erro) },
+  '@/lib/http/api-response': carregar('lib/http/api-response.ts', {}),
+  '@/lib/integracoes/mcp/admissao': { CanalOcupado: CanalOcupadoDuble },
+  '@/lib/db/transacao-com-prazo': { PrazoDaTransacaoVencido: PrazoVencidoDuble },
+  '@/lib/integracoes/oauth/postgres': { SchemaMcpAusente: SchemaMcpAusenteDuble },
+});
+const SEGREDO_WORKER = 's'.repeat(40);
+function comAmbiente(t: TestContext, valores: Record<string, string>) {
+  const antes = Object.fromEntries(Object.keys(valores).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, valores);
+  t.after(() => { for (const [k, v] of Object.entries(antes)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+}
+const pedidoDoWorker = (url: string) => new NextRequest(`https://local.test${url}`, { method: 'POST', headers: { 'x-kidmais-worker-secret': SEGREDO_WORKER } });
+const SO_NO_STORE = [['cache-control', 'no-store']];
+const LOGO = [['cache-control', 'no-store'], ['content-type', 'application/json'], ['x-content-type-options', 'nosniff']];
+
+/**
+ * 6a-1 (P2 de registro da r3 e varredura dos 500/503 fixos): cada ramo que engolia a exceção sem linha passa a
+ * registrar uma linha sanitizada `<prefixo> falha de serviço (status N)`; a resposta é exatamente a de antes (status,
+ * corpo e cabeçalhos escritos à mão a partir do código anterior). Tirar a chamada de qualquer ramo reprova o caso dele.
+ */
+const REGISTROS_6A1: Array<{
+  nome: string; prefixo: string; status: number; cabecalhos: string[][]; corpo: unknown; codigo?: string;
+  rodar: (t: TestContext) => Promise<Response> | Response;
+}> = [
+  {
+    nome: 'logo do perfil: 500 inesperado', prefixo: '[Kidmais Perfil API]', status: 500, cabecalhos: LOGO, codigo: '23505',
+    corpo: { ok: false, erro: 'Não foi possível preparar a logo.' },
+    rodar: () => (carregar('app/api/admin/configuracoes/perfil-empresa/logo/route.ts', {
+      '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: falhaDoPg },
+    }).GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/configuracoes/perfil-empresa/logo', null, 'GET')),
+  },
+  ...([
+    ['CanalOcupado', () => new CanalOcupadoDuble(), 'Não foi possível concluir agora. Tente de novo em instantes.'],
+    ['PrazoDaTransacaoVencido', () => new PrazoVencidoDuble(), 'Não foi possível concluir agora. Tente de novo em instantes.'],
+    ['SchemaMcpAusente', () => new SchemaMcpAusenteDuble(), null],
+  ] as const).flatMap(([nome, erro, mensagem]) => [
+    {
+      nome: `MCP consentimento: ${nome} (503)`, prefixo: '[Kidmais MCP consentimento]', status: 503, cabecalhos: JSON_NO_STORE,
+      corpo: { ok: false, erro: mensagem ?? 'Conexão com assistentes externos indisponível.', codigo: 'INDISPONIVEL' },
+      rodar: () => (carregar('app/api/admin/mcp/consentimento/route.ts', dublesMcp(erro)).GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/mcp/consentimento?pedido=x', null, 'GET')),
+    },
+    {
+      nome: `MCP conexões: ${nome} (503)`, prefixo: '[Kidmais MCP conexões]', status: 503, cabecalhos: JSON_NO_STORE,
+      corpo: { ok: false, erro: mensagem ?? 'Conexões com assistentes ainda não estão disponíveis neste ambiente.', codigo: 'INDISPONIVEL' },
+      rodar: () => (carregar('app/api/admin/mcp/conexoes/route.ts', dublesMcp(erro)).GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/mcp/conexoes', null, 'GET')),
+    },
+  ]),
+  {
+    nome: 'proposta: tabela ausente (42P01 → NAO_INSTALADO)', prefixo: '[Kidmais Proposta API]', status: 503, cabecalhos: JSON_NO_STORE, codigo: '42P01',
+    corpo: { ok: false, codigo: 'NAO_INSTALADO', erro: 'O fechamento negociado ainda não está instalado.', detalhes: null },
+    rodar: () => (carregar('lib/fechamentos/propostas/http.ts', { '../../http/api-response.ts': carregar('lib/http/api-response.ts', {}) })
+      .respostaErroProposta as (e: unknown) => Response)(erroTabelaAusente()),
+  },
+  {
+    nome: 'acessos: tabela ausente (42P01 → PAINEL_INDISPONIVEL)', prefixo: '[Kidmais Acessos API]', status: 503, cabecalhos: JSON_NO_STORE, codigo: '42P01',
+    corpo: { ok: false, erro: 'Recurso indisponível neste ambiente: a migration 063 ainda não foi aplicada.', codigo: 'PAINEL_INDISPONIVEL' },
+    rodar: () => (carregar('lib/acessos/http.ts', { './erros.ts': parcial({ tabelaAusente }) }).falhar as (e: unknown) => Response)(erroTabelaAusente()),
+  },
+  {
+    nome: 'usuários: tabela ausente (42P01 → CONVITES_INDISPONIVEIS)', prefixo: '[Kidmais Usuários API]', status: 503, cabecalhos: JSON_NO_STORE, codigo: '42P01',
+    corpo: { ok: false, erro: 'Convites ainda não estão disponíveis neste ambiente.', codigo: 'CONVITES_INDISPONIVEIS' },
+    rodar: () => (carregar('app/api/admin/configuracoes/usuarios/route.ts', {
+      '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erroTabelaAusente) },
+      '@/lib/acessos/erros': parcial({ tabelaAusente }),
+    }).GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/configuracoes/usuarios', null, 'GET')),
+  },
+  {
+    // A linha sai no início do ramo: a recusa do salão (409) não esconde mais a falha de servidor original.
+    nome: 'fechamentos: 5xx da revalidação + preferência recusada (mesmo 409)', prefixo: '[Kidmais Fechamentos API]', status: 409,
+    cabecalhos: [['content-type', 'application/json']],
+    corpo: { ok: false, erro: 'Escolha outro salão.', codigo: 'SALAO_INDISPONIVEL', detalhes: { voltarParaSaloes: true } },
+    rodar: () => (carregar('app/api/fechamentos/route.ts', {
+      ...dublesDoFechamento({
+        revalidar: lancar(() => new ErroDisp503('Horário indisponível.')), buscar: async () => ({ id: 'pacote-1' }), criar: async () => assert.fail('não grava'),
+      }),
+      '@/lib/db/postgres': { db: () => ({}), withTransaction: async () => ({ resultado: 'RECUSA' }) },
+      '@/lib/fechamentos/services': parcial({
+        isFechamentoServiceError: () => false,
+        salaoIndisponivelE2b: () => ({ message: 'Escolha outro salão.', code: 'SALAO_INDISPONIVEL', details: { voltarParaSaloes: true }, httpStatus: 409 }),
+      }),
+    }).POST as (r: unknown) => Promise<Response>)(pedidoJson('/api/fechamentos?empresa=buffet-a', {
+      ...FECHAMENTO, configuracaoId: '22222222-2222-4222-8222-222222222222', salaoPreferido: '33333333-3333-4333-8333-333333333333',
+    })),
+  },
+  {
+    nome: 'tabela de pacotes pública (HEAD): 503 fixo', prefixo: '[Kidmais Tabela de pacotes]', status: 503, cabecalhos: SO_NO_STORE, codigo: '23505', corpo: null,
+    rodar: () => (carregar('app/api/fechamentos/tabela-pacotes/route.ts', { '@/lib/catalogo/documento-publico': { documentoVigente: falhaDoPg } })
+      .HEAD as (r: unknown) => Promise<Response>)(new Request('https://local.test/api/fechamentos/tabela-pacotes', { method: 'HEAD' })),
+  },
+  {
+    nome: 'tabela de pacotes pública (GET): 503 fixo', prefixo: '[Kidmais Tabela de pacotes]', status: 503, cabecalhos: JSON_NO_STORE, codigo: '23505',
+    corpo: { erro: 'Tabela indisponível no momento.' },
+    rodar: () => (carregar('app/api/fechamentos/tabela-pacotes/route.ts', { '@/lib/catalogo/documento-publico': { lerPdfVigente: falhaDoPg } })
+      .GET as (r: unknown) => Promise<Response>)(new Request('https://local.test/api/fechamentos/tabela-pacotes')),
+  },
+  {
+    nome: 'resumo diário de oportunidades (worker): 500 fixo', prefixo: '[Kidmais Resumo de oportunidades]', status: 500, cabecalhos: JSON_NO_STORE, codigo: '23505',
+    corpo: { ok: false, codigo: 'RESUMO_FALHOU' },
+    rodar: (t) => {
+      comAmbiente(t, { OPORTUNIDADES_RESUMO_SECRET: SEGREDO_WORKER, OPORTUNIDADES_RESUMO_EMAIL: 'true' });
+      return (carregar('app/api/integracoes/oportunidades/resumo/route.ts', {
+        '@/lib/integracoes/gupshup/webhook': { secretMatches: (a: string, b: string) => a === b },
+        '@/lib/oportunidades/resumo': { enviarResumosDiarios: falhaDoPg },
+      }).POST as (r: unknown) => Promise<Response>)(pedidoDoWorker('/api/integracoes/oportunidades/resumo'));
+    },
+  },
+  {
+    nome: 'avisos do comprovante (worker): 500 fixo', prefixo: '[Kidmais Avisos do comprovante]', status: 500, cabecalhos: JSON_NO_STORE, codigo: '23505',
+    corpo: { ok: false, codigo: 'AVISOS_FALHARAM' },
+    rodar: (t) => {
+      comAmbiente(t, { PRE_RESERVA_COMPROVANTE_AVISOS_SECRET: SEGREDO_WORKER });
+      return (carregar('app/api/integracoes/pre-reserva/comprovantes/avisos/route.ts', {
+        '@/lib/integracoes/gupshup/webhook': { secretMatches: (a: string, b: string) => a === b },
+        '@/lib/pre-reserva/comprovante-avisos': { processarAvisosComprovantes: falhaDoPg },
+      }).POST as (r: unknown) => Promise<Response>)(pedidoDoWorker('/api/integracoes/pre-reserva/comprovantes/avisos'));
+    },
+  },
+  {
+    nome: 'pesquisa de satisfação: catch-all 500', prefixo: '[satisfacao]', status: 500, cabecalhos: PUBLICOS, codigo: '23505',
+    corpo: { ok: false, erro: 'Não foi possível concluir agora. Tente de novo em instantes.', codigo: 'ERRO_INTERNO' },
+    rodar: () => (carregar('lib/satisfacao/http.ts', { './erros.ts': parcial({ isSatisfacaoError: () => false }) }).falharPublico as (e: unknown) => Response)(erroDoPg()),
+  },
+  {
+    nome: 'meu pedido: catch-all 503', prefixo: '[Meu pedido]', status: 503, cabecalhos: PUBLICOS, codigo: '23505',
+    corpo: { ok: false, codigo: 'PRE_RESERVA_INDISPONIVEL', erro: 'Meu pedido está indisponível no momento.' },
+    rodar: () => (carregar('lib/pre-reserva/http-familia.ts', {
+      '../area-familia/http.ts': parcial({
+        leituraPermitida: () => true,
+        responderArea: (c: unknown, s: number) => NextResponse.json(c, { status: s, headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow, noarchive' } }),
+      }),
+      '../http/limite-publico.ts': { limitarPublico: async () => null },
+      './meu-pedido.ts': { exigirSchemaMeuPedido: falhaDoPg },
+      '../comercial/pacotes-admin.ts': { PacoteAdminError },
+    }).rotaMeuPedido as (r: unknown, e: unknown) => Promise<Response>)(pedidoJson('/api/meu-pedido', null, 'GET'), async () => assert.fail('não executa')),
+  },
+];
+
+for (const ramo of REGISTROS_6A1) {
+  test(`6a-1 ${ramo.nome}: uma linha sanitizada; status, corpo e cabeçalhos de antes`, async (t) => {
+    const linhas = capturar(t);
+    const resposta = await ramo.rodar(t);
+    assert.equal(resposta.status, ramo.status);
+    assert.deepEqual([...resposta.headers], ramo.cabecalhos);
+    if (ramo.corpo === null) assert.equal(await resposta.text(), '');
+    else assert.deepEqual(await resposta.json(), ramo.corpo);
+    assert.equal(linhas.length, 1, linhas.join('\n'));
+    const status = ramo.status === 409 ? 503 : ramo.status;
+    assert.ok(linhas[0].startsWith(`${ramo.prefixo} falha de serviço (status ${status}) {`), linhas[0]);
+    assert.ok(!linhas[0].includes(EMAIL) && !/Key \(email\)|faltando|\n\s+at /.test(linhas[0]), linhas[0]);
+    if (ramo.codigo) assert.ok(linhas[0].includes(`"codigo":"${ramo.codigo}"`), linhas[0]);
   });
 }
 

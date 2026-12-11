@@ -205,6 +205,8 @@ export async function POST(request: NextRequest) {
     }, undefined, { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId });
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      // Antes do diagnóstico: a falha de servidor original fica no log mesmo quando a resposta é a recusa do salão.
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       // E2b (R2-P2-2): com salão de preferência, a recusa do salão sai antes do erro de disponibilidade.
       // Falha da leitura do diagnóstico: vale o erro original (nada foi gravado).
       const preferencia = escopoResolvido
@@ -214,7 +216,6 @@ export async function POST(request: NextRequest) {
         })
         : null;
       if (preferencia) return preferencia;
-      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code },
         { status: error.httpStatus },
