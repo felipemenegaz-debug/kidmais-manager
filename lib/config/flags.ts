@@ -134,6 +134,7 @@ export const FLAGS = [
   { nome: "AI_ADMIN_ACTIONS_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AI_CONTRACT_IMPORT_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AI_COPILOTO_MODEL_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
+  { nome: "AI_COPILOTO_AJUDA_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "AI_DEMERZEL_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "AI_JEV_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige INTELIGENCIA_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "AI_JEV_MODEL_ENABLED", tipo: "liberacao-gradual", dono: "inteligencia", convencao: '"true" liga (exige AI_JEV_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },

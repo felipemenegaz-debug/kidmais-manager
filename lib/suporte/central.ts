@@ -1,5 +1,5 @@
 import { buscar, semEnderecoDeMidia, trechoDe, termos } from '../conhecimento/busca.ts';
-import { visivel, type Corpus, type DocumentoConhecimento } from '../conhecimento/corpus.ts';
+import { LIMITE_SECAO, visivel, type Corpus, type DocumentoConhecimento } from '../conhecimento/corpus.ts';
 import { ROTA_AJUDA } from './rota.ts';
 
 /**
@@ -40,6 +40,33 @@ export function buscarNaCentral(corpus: Corpus | null, hoje: string, consulta: s
         href: rotaDoArtigo(r.doc.id, r.secao.indice),
         trecho: trechoDe(textoSemMarcacao(r.secao.texto), chaves, TRECHO),
     }));
+}
+
+/**
+ * Seções para o Copiloto responder dúvidas de uso (lib/inteligencia/leituras/ajuda.ts): as mais relevantes, cada uma com
+ * o texto INTEIRO, sem corte, e o link do artigo. Seção que o corpus pode ter cortado (chegou ao teto do corpus) não é
+ * entregue: o Copiloto nunca mostra seção pela metade. A seleção percorre o ranking INTEIRO, na ordem de relevância, e
+ * só depois de descartar o que não serve (seção no teto do corpus, texto vazio depois de tirar a mídia, texto maior que
+ * `maxTexto`) aplica o limite de quantidade: uma seção boa nunca fica de fora por causa de seções inúteis à frente dela.
+ * Mesmo filtro da Central: só documento APROVADO, vigente e com ACL PLATAFORMA. Nada aqui depende de empresa.
+ */
+export const CONSULTA_COPILOTO_MAX = 300;
+const SECOES_COPILOTO = 3;
+const LINHA_DE_MIDIA = /^[ \t]*!(?:video)?\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm;
+
+export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string, maxTexto = Number.POSITIVE_INFINITY) {
+    const q = consulta.trim().slice(0, CONSULTA_COPILOTO_MAX);
+    if (!corpus || !q) return [];
+    const publicos: Corpus = { documentos: corpus.documentos.filter((doc) => naCentral(doc, hoje)) };
+    return buscar(publicos, LEITOR_SEM_EMPRESA, hoje, q, Number.MAX_SAFE_INTEGER).filter((r) => r.secao.texto.length < LIMITE_SECAO).map((r) => ({
+        artigoId: r.doc.id,
+        secao: r.secao.indice,
+        titulo: r.doc.titulo,
+        tituloSecao: r.secao.titulo,
+        // Linha de mídia (imagem ou vídeo) sai inteira: a descrição dela não é instrução e viraria frase solta na resposta.
+        texto: textoSemMarcacao(r.secao.texto.replace(LINHA_DE_MIDIA, '')).replace(/\n{3,}/g, '\n\n').trim(),
+        destino: rotaDoArtigo(r.doc.id, r.secao.indice),
+    })).filter((t) => t.texto.length > 0 && t.texto.length <= maxTexto).slice(0, SECOES_COPILOTO);
 }
 
 export function rotaDoArtigo(id: string, secao?: number) {

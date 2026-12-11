@@ -105,6 +105,10 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
   "lib/financeiro/servico": ["criarContaPagar", "listarCategoriasDespesa"],
   // Barreira de plano no servidor: a ação de conta a pagar respeita o mesmo plano das rotas de Contas a pagar.
   "lib/assinatura/recursos-plano": ["exigirRecursoPlano", "recursoIncluido"],
+  // Copiloto como suporte (F1, 10/12/2026): a porta de ajuda lê os artigos APROVADOS (mesma fonte da Central e do MCP).
+  "lib/conhecimento/carregar": ["carregarCorpusAprovado"],
+  "lib/suporte/central": ["trechosParaCopiloto"],
+  "lib/suporte/rota": ["ROTA_AJUDA"],
   "next/server": ["NextRequest"],
   "node:crypto": ["randomUUID"],
   "lib/http/admin-crm-api": ["exigirApiAdminCrmDisponivel", "tokenAdmin"],

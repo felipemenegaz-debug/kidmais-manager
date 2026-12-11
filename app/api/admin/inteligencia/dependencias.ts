@@ -1,6 +1,10 @@
 import type { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { recursoIncluido } from "@/lib/assinatura/recursos-plano";
+import { carregarCorpusAprovado } from "@/lib/conhecimento/carregar";
+import { ROTA_AJUDA } from "@/lib/suporte/rota";
+import { LIMITE_SECAO_AJUDA } from "@/lib/inteligencia/leituras/ajuda";
+import { trechosParaCopiloto } from "@/lib/suporte/central";
 import { buscarClientesCrm, obterClienteBase } from "@/lib/clientes/services";
 import { listarPacotesAdmin } from "@/lib/comercial/pacotes-admin";
 import { detalheAdministrativo } from "@/lib/contratos/services/administrativo.service";
@@ -99,6 +103,15 @@ export function portasDominio(request: NextRequest): PortasDominio {
           if (error instanceof AlteracaoFinanceiraError && error.code === "OBRIGACAO_NAO_DISPONIVEL") return "SEM_OBRIGACAO";
           throw error;
         }
+      },
+    },
+    // Copiloto como suporte: artigos APROVADOS da ajuda (mesma fonte da Central e do MCP), relidos a cada pergunta.
+    // Corpus indisponível (hash divergente, leitura falhou) ⇒ null: a consulta responde "não encontrei" e encaminha.
+    ajuda: {
+      rotaSuporte: ROTA_AJUDA,
+      buscar(consulta, hoje) {
+        const corpus = carregarCorpusAprovado();
+        return corpus ? trechosParaCopiloto(corpus, hoje, consulta, LIMITE_SECAO_AJUDA) : null;
       },
     },
     // IA operacional: regra de consumo VIGENTE da empresa comprovada (serviço da 059, somente leitura). Sem a tabela,
