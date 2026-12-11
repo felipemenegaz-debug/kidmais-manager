@@ -203,6 +203,7 @@ const ESTADO_POSTGRES = {
   "lib/whatsapp/atendimento/walle/preco-adicional.postgres.test.ts": { descartavel: "082" },
   // F3 (10/12/2026): o Wall-e diz o valor por convidado; mapeamento porConvidado do fontesPostgres no schema atual.
   "lib/whatsapp/atendimento/walle/preco-por-convidado.postgres.test.ts": { descartavel: "155" },
+  "lib/whatsapp/atendimento/walle/turno-do-dia.postgres.test.ts": { descartavel: "155" },
   // 12/10: estado misto (060 aplicada antes de 061…079, 065 ausente) × ordem do inventário; rollback.
   "lib/whatsapp/atendimento/estado-misto.postgres.test.ts": { descartavel: "079-sem-065", rollback: "082" },
   // 12/10 (M2): corrida revogação × envio, determinística (travas do banco como barreiras).

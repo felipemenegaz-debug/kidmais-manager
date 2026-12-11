@@ -273,6 +273,43 @@ export function extrairTurno(texto: string, turnos: Catalogos['turnos']): string
   return nomeado?.codigo ?? null;
 }
 /**
+ * Production 11/12/2026 (Kidmais): "dia 27/12 à noite" num domingo anotava "noite 3 (19h às 22h)", turno de outro dia da
+ * semana — `extrairTurno` escolhe pela palavra/ordem no catálogo INTEIRO da empresa. Com a data conhecida, o turno vale
+ * só se existe naquele dia (`doDia`: os turnos da agenda na data). Fora do dia: a referência da mensagem (palavra,
+ * ordinal, hora ou nome) resolvida contra os turnos do dia; sem referência (turno vindo da conversa), a mesma posição
+ * (o primeiro do catálogo vira o primeiro do dia, o último vira o último). Revisão Fable r1 (P1-1): a troca só vale na
+ * MESMA faixa — noite (início a partir das 16h) ou dia (antes) — da palavra citada ou do turno original; "à noite" num dia
+ * só com almoço não vira almoço. Sem par: null (o período é perguntado e a agenda do dia é listada). Ordinal ("segundo
+ * horário") é sempre pela ordem do dia (P3-1); "e no outro horário?" não volta por posição ao mesmo turno (P3-2); o
+ * horário livre técnico (093) não substitui um turno fixo (P3-7). Dia sem turnos: nada muda.
+ */
+const NOITE_PALAVRA = /\b(noite|fim de tarde|fim da tarde|tardinha|anoitecer)\b/, DIA_PALAVRA = /\b(manha|almoco|meio dia|meio-dia)\b/;
+const ORDINAL_TURNO = /\b(primeiro|segundo|terceiro|[123][oº])\s+(?:horario|turno|periodo)\b/;
+const faixaTurno = (t: { inicio: string }) => (t.inicio.slice(0, 5) >= '16:00' ? 'NOITE' : 'DIA');
+export function turnoNoDia(texto: string, codigo: string | null, catalogo: Catalogos['turnos'], doDia: Catalogos['turnos']): string | null {
+  // Código fora do catálogo (memória antiga da conversa, de antes de uma mudança de cadastro) não veio desta escolha por
+  // palavra/ordem: fica como está (U2r 7b, inércia contra 8a222af3).
+  if (!codigo || !doDia.length || !catalogo.some((x) => x.codigo === codigo)) return codigo;
+  const t = semAcento(texto).replace(/\b(bom dia|boa tarde|boa noite)\b/g, ' ');
+  const fixos = doDia.filter((p) => p.codigo !== 'HORARIO_LIVRE');
+  if (ORDINAL_TURNO.test(t) && !/\d{1,2}\s*(?:h\b|horas|:\d{2})/.test(t)) return extrairTurno(texto, doDia.filter((p) => p.codigo !== 'HORARIO_LIVRE')) ?? null;
+  if (doDia.some((p) => p.codigo === codigo)) return codigo;
+  if (!fixos.length) return null;
+  const palavra = NOITE_PALAVRA.test(t) ? 'NOITE' : DIA_PALAVRA.test(t) ? 'DIA' : null;
+  const pelaMensagem = extrairTurno(texto, fixos);
+  if (pelaMensagem) {
+    const escolhido = fixos.find((p) => p.codigo === pelaMensagem)!;
+    return palavra && faixaTurno(escolhido) !== palavra ? null : pelaMensagem;
+  }
+  if (/\boutro (?:horario|turno|periodo)\b/.test(t)) return null;
+  const original = catalogo.find((x) => x.codigo === codigo)!;
+  const ordem = [...catalogo].sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const dia = [...fixos].sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const i = ordem.findIndex((x) => x.codigo === codigo);
+  const par = i === ordem.length - 1 ? dia.at(-1)! : i === 0 ? dia[0] : null;
+  return par && faixaTurno(par) === faixaTurno(original) ? par.codigo : null;
+}
+/**
  * "À tarde", "de tarde", "sábado de tarde" (rodada 18): com dois ou mais períodos cadastrados, a tarde não define
  * qual (o primeiro termina às 15h, o segundo começa às 17h). O período fica sem valor e é confirmado com o cliente.
  */
