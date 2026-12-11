@@ -1,7 +1,7 @@
 import type { DbExecutor } from "../db/contracts.ts";
-import { lerSessao, SQL_ACESSO_ABERTO, SQL_FECHAMENTO_AREA, SQL_JUNCAO_FESTA, type SessaoArea } from "./acesso.ts";
+import { SQL_ACESSO_ABERTO, SQL_FECHAMENTO_AREA, SQL_JUNCAO_FESTA, type SessaoArea } from "./acesso.ts";
 import { primeiroNome } from "./formato.ts";
-import { derivarTokenTroca, hashTokenArea } from "./tokens.ts";
+import { CODIGO_EMPRESA_AREA, derivarTokenTroca, FORMATO_TOKEN_AREA, hashTokenArea } from "./tokens.ts";
 
 /**
  * Várias festas do mesmo contratante (156, D-VF-1..2 de Felipe, 08/12/2026). Só o CONTRATANTE vê, pela mesma entrada,
@@ -185,31 +185,35 @@ export async function trocarFesta(
 export const JANELA_RECUPERAR_TROCA = "10 minutes";
 
 /**
- * Recupera uma troca já gravada cuja resposta não chegou ao navegador (o cookie ficou com o token anterior). Sem travas e
- * sem gravar nada além da marca de uso de lerSessao: a filha é a sessão do token derivarTokenTroca(cookie, chave), lida por lerSessao (ativa, no prazo, área
- * aberta), na festa pedida, e filha da raiz do cookie. O cookie pode ser a raiz ativa (primeira troca) ou a filha que esta
- * troca derrubou (TROCA_DE_FESTA há menos de JANELA_RECUPERAR_TROCA). Qualquer outra situação: null (a rota segue o
- * caminho normal). Devolve também a raiz, para o limite de trocas.
+ * Recupera uma troca já gravada cuja resposta não chegou ao navegador (o cookie ficou com o token anterior). Uma consulta
+ * só, sem travas e sem gravar nada (nem a marca de uso): a filha é a sessão do token derivarTokenTroca(cookie, chave),
+ * ativa e no prazo, de contratante, na festa pedida, da empresa do endereço, com o acesso aberto, com a raiz ativa, e
+ * filha da raiz do cookie, tudo visto no mesmo instante (uma troca posterior que já a derrubou faz a consulta falhar). O
+ * cookie pode ser a raiz ativa (primeira troca) ou a filha que esta troca derrubou (TROCA_DE_FESTA há menos de `janela`).
+ * Qualquer outra situação: null (a rota segue o caminho normal).
  */
 export async function recuperarTroca(
   conexao: DbExecutor, empresaCodigo: string, pedido: { token: string; chave: string; pepper: string }, festaPedida: string,
   janela: string = JANELA_RECUPERAR_TROCA,
-): Promise<{ token: string; expiraEm: Date; lembrar: boolean; raizId: string } | null> {
+): Promise<{ token: string; expiraEm: Date; lembrar: boolean } | null> {
+  if (!FORMATO_TOKEN_AREA.test(pedido.token) || !CODIGO_EMPRESA_AREA.test(empresaCodigo)) return null;
   if (!(await variasFestasDisponivel(conexao))) return null;
   const token = derivarTokenTroca(pedido.token, pedido.chave, pedido.pepper);
-  const filha = await lerSessao(conexao, empresaCodigo, token);
-  if (!filha || filha.papel !== "CONTRATANTE" || filha.festaId !== festaPedida.toLowerCase()) return null;
-  const r = (await conexao.query<{ raiz: string; expira_em: Date; lembrar: boolean }>(
-    `SELECT c.origem_sessao_id::text AS raiz, c.expira_em, c.lembrar
-       FROM area_familia_sessoes c
-       JOIN area_familia_sessoes s ON s.token_hash = $2 AND s.empresa_id = c.empresa_id
-        AND coalesce(s.origem_sessao_id, s.id) = c.origem_sessao_id
-      WHERE c.id = $1::uuid
+  const r = (await conexao.query<{ expira_em: Date; lembrar: boolean }>(
+    `SELECT fi.expira_em, fi.lembrar
+       FROM area_familia_sessoes fi
+       JOIN empresas e ON e.id = fi.empresa_id AND e.codigo = $2 AND e.status = 'ATIVA'
+       JOIN festa_pessoas p ON p.id = fi.pessoa_id
+       ${SQL_JUNCAO_FESTA}
+       JOIN area_familia_sessoes r ON r.id = fi.origem_sessao_id AND r.revogada_em IS NULL AND r.expira_em > clock_timestamp()
+       JOIN area_familia_sessoes s ON s.token_hash = $3 AND s.empresa_id = fi.empresa_id AND coalesce(s.origem_sessao_id, s.id) = r.id
+      WHERE fi.token_hash = $1 AND fi.revogada_em IS NULL AND fi.expira_em > clock_timestamp()
+        AND p.papel = 'CONTRATANTE' AND p.festa_id = $4::uuid AND ${SQL_ACESSO_ABERTO}
         AND (s.revogada_em IS NULL
-             OR (s.motivo_revogacao = 'TROCA_DE_FESTA' AND s.revogada_em > clock_timestamp() - $3::interval))`,
-    [filha.sessaoId, hashTokenArea(pedido.token), janela],
+             OR (s.motivo_revogacao = 'TROCA_DE_FESTA' AND s.revogada_em > clock_timestamp() - $5::interval))`,
+    [hashTokenArea(token), empresaCodigo, hashTokenArea(pedido.token), festaPedida.toLowerCase(), janela],
   )).rows[0];
-  return r ? { token, expiraEm: new Date(r.expira_em), lembrar: r.lembrar, raizId: r.raiz } : null;
+  return r ? { token, expiraEm: new Date(r.expira_em), lembrar: r.lembrar } : null;
 }
 
 /** Cadastro de uma sessão de contratante com a 156: a raiz dela, a pessoa da raiz e o cliente. Sem travas. */

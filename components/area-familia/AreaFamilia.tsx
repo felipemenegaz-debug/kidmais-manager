@@ -539,16 +539,29 @@ function Entrada({ base }: { base: string }) {
 
 const CHAVE_TROCA = "kmaf-troca:";
 
-/** Chave da troca para a festa `id`: a guardada (troca anterior sem resposta) ou uma nova. */
+/** UUID v4 também onde crypto.randomUUID não existe (navegador antigo, contexto sem HTTPS). */
+function uuidNovo() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
+ * Chave da troca para a festa `id`: a guardada (troca anterior sem resposta) ou uma nova. No localStorage, para valer em
+ * todas as abas: a aba fechada ou outra aba repete a mesma troca e recupera a que já foi gravada.
+ */
 function chaveDaTroca(id: string) {
   try {
-    const guardada = window.sessionStorage.getItem(CHAVE_TROCA + id);
+    const guardada = window.localStorage.getItem(CHAVE_TROCA + id);
     if (guardada) return guardada;
-    const nova = crypto.randomUUID();
-    window.sessionStorage.setItem(CHAVE_TROCA + id, nova);
+    const nova = uuidNovo();
+    window.localStorage.setItem(CHAVE_TROCA + id, nova);
     return nova;
   } catch {
-    return crypto.randomUUID();
+    return uuidNovo();
   }
 }
 
@@ -558,7 +571,7 @@ function chaveDaTroca(id: string) {
  */
 function esquecerChaveDaTroca(id: string, definitiva: boolean) {
   if (!definitiva) return;
-  try { window.sessionStorage.removeItem(CHAVE_TROCA + id); } catch { /* sem armazenamento: nada guardado */ }
+  try { window.localStorage.removeItem(CHAVE_TROCA + id); } catch { /* sem armazenamento: nada guardado */ }
 }
 
 /**
@@ -574,7 +587,14 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
     setErro(null);
     // Uma chave por troca, guardada até a resposta chegar: repetir a troca (de novo ou depois de recarregar) com a mesma
     // chave recupera a troca já gravada cuja resposta se perdeu. Sem resposta, tenta mais uma vez com a mesma chave.
-    const chave = chaveDaTroca(id);
+    let chave: string;
+    try {
+      chave = chaveDaTroca(id);
+    } catch {
+      setTrocando(null);
+      setErro("Não foi possível trocar de festa neste navegador. Atualize a página e tente de novo.");
+      return;
+    }
     const pedir = () => postar(`${base}/api/trocar`, { festa: id, chave }).catch(() => null);
     const r = (await pedir()) ?? (await pedir());
     if (r) esquecerChaveDaTroca(id, r.ok || (r.json as { codigo?: string } | null)?.codigo === "FESTA_INDISPONIVEL");

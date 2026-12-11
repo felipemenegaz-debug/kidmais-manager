@@ -30,7 +30,8 @@ function comCookie(empresa: string, s: { token: string; lembrar: boolean; expira
  * da transação) → transação da troca, que pega a trava do cadastro e confere de novo, já com as travas, que a sessão
  * segue ativa (ver trocarFesta). Se a espera curta pelas sessões estourar, a transação inteira se repete (até 3 vezes).
  * O cookie passa a ter o token da sessão nova. Antes da transação, a mesma troca já gravada (mesma chave, resposta perdida)
- * é recuperada sem gravar nada (recuperarTroca), inclusive com o cookie da filha que ela derrubou. Nada de token em log.
+ * é recuperada sem gravar nada e sem contar no limite (recuperarTroca), inclusive com o cookie da filha que ela derrubou;
+ * cookie que já é o da festa pedida responde ok sem cookie novo. Nada de token em log.
  */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -45,13 +46,14 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (!token) return SESSAO_ENCERRADA();
     const pedido = { token, chave: dados.data.chave, pepper };
     const sessao = await lerSessao(db(), empresa, token);
+    // Recuperar não grava nem conta no limite: devolve a troca que já foi contada quando gravou.
     const recuperada = await recuperarTroca(db(), empresa, pedido, dados.data.festa);
-    if (recuperada) {
-      const limite = await limitarTrocaDaSessao(recuperada.raizId, pepper);
-      if (limite) return limite;
-      return comCookie(empresa, recuperada);
-    }
+    if (recuperada) return comCookie(empresa, recuperada);
     if (!sessao) return SESSAO_ENCERRADA();
+    // O cookie já é da festa pedida (o navegador guardou o cookie da troca e perdeu o corpo): troca feita, nada a mudar.
+    if (sessao.papel === "CONTRATANTE" && sessao.festaId === dados.data.festa.toLowerCase()) {
+      return NextResponse.json({ ok: true }, { headers: HEADERS_AREA });
+    }
     if (!(await variasFestasDisponivel(db()))) return TROCA_INDISPONIVEL();
     const limite = await limitarTrocaDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
