@@ -137,7 +137,8 @@ export function resolver(especificador: string, importador: string, repo: Pick<R
   return { tipo: "nao-resolvido" };
 }
 
-function normalizar(caminho: string): string {
+/** Normaliza um caminho do repositório (tira `.` e vazios, aplica `..`). Usado também por testes-afetados.ts. */
+export function normalizar(caminho: string): string {
   const partes: string[] = [];
   for (const parte of caminho.split("/")) {
     if (parte === "" || parte === ".") continue;
