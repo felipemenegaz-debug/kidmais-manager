@@ -124,6 +124,10 @@ test("157 rollback: trava, recusa com eliminação feita e devolve as guardas e 
   assert.match(down, /FOR EACH ROW EXECUTE FUNCTION kidmais_064_importacao_guarda\(\);/);
   assert.equal((down.match(/EXECUTE FUNCTION kidmais_055_somente_insercao\(\)/g) ?? []).length, 3);
   assert.ok(down.indexOf("157 ausente") < down.indexOf("LOCK TABLE"), "confere a 157 antes de travar");
+  // r3 P2 do recorte A4: com a 158 instalada o down da 157 recusa (depois do LOCK, antes de qualquer outra guarda).
+  const guarda158 = down.indexOf("a 158 está instalada; rodar antes o rollback da 158");
+  assert.ok(guarda158 > down.indexOf("LOCK TABLE") && guarda158 < down.indexOf("guardas da 055c/064 ausentes"), "guarda da 158 primeiro, sob o LOCK");
+  for (const fn of ["kidmais_158_importacao_concluida(text,uuid)", "kidmais_158_dados_eliminados(jsonb)"]) assert.ok(down.includes(`to_regprocedure('public.${fn}') IS NOT NULL`), fn);
   assert.match(down, /SET LOCAL statement_timeout = /);
   for (const fn of ["kidmais_157_original_guarda()", "kidmais_157_evidencia_viva()", "kidmais_157_registro_novo()", "kidmais_157_conferir_alvo(uuid, uuid, text)", "kidmais_157_concluida(uuid, uuid)",
     "kidmais_157_registro_da_transacao(uuid, uuid, uuid, timestamptz, boolean)"]) assert.ok(down.includes(`DROP FUNCTION ${fn};`), fn);

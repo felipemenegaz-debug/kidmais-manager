@@ -571,6 +571,10 @@ test("158: precheck, aplicação, postcheck, reaplicação recusada, down antes 
   await a.query(POS158);
   await recusa(a.query(UP158), /158 já aplicada/);
   await recusa(a.query(PRE158), /158 já presente ou divergente/);
+  // r3 P2 do recorte A4: o down da 157 com a 158 instalada recusa pela 158 (a guarda vem antes da de eliminação feita) e
+  // não muda nada: as funções da 158 seguem lá.
+  await recusa(a.query(DOWN), /Rollback 157: a 158 está instalada; rodar antes o rollback da 158/);
+  assert.equal((await a.query(`SELECT to_regprocedure('kidmais_158_dados_eliminados(jsonb)') IS NOT NULL AND to_regclass('ia_eliminacoes') IS NOT NULL AS ok`)).rows[0].ok, true);
   assert.match(await checkDaImportacao(), /IMPORTADA/);
   // Down sem concluída eliminada: volta o CHECK e os corpos da 157; as funções da 158 somem.
   await a.query(DOWN158);

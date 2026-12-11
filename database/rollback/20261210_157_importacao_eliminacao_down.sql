@@ -19,6 +19,12 @@ END $$;
 LOCK TABLE ia_documentos, ia_documento_originais, ia_extracoes, ia_evidencias, ia_importacoes, ia_eliminacoes IN ACCESS EXCLUSIVE MODE;
 
 DO $$ BEGIN
+  -- A 158 depende das estruturas da 157: com ela instalada, este down deixaria as funções da 158 sem base e o precheck
+  -- da 158 recusaria a reaplicação. Ordem obrigatória: rollback da 158 primeiro.
+  IF to_regprocedure('public.kidmais_158_importacao_concluida(text,uuid)') IS NOT NULL
+     OR to_regprocedure('public.kidmais_158_dados_eliminados(jsonb)') IS NOT NULL THEN
+    RAISE EXCEPTION 'Rollback 157: a 158 está instalada; rodar antes o rollback da 158.';
+  END IF;
   IF to_regprocedure('public.kidmais_055_documento_guarda()') IS NULL OR to_regprocedure('public.kidmais_055_somente_insercao()') IS NULL
      OR to_regprocedure('public.kidmais_064_importacao_guarda()') IS NULL THEN
     RAISE EXCEPTION 'Rollback 157: guardas da 055c/064 ausentes; nada a reapontar.';

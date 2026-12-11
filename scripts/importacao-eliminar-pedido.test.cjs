@@ -47,7 +47,7 @@ test('recusa: lista fechada; o texto cru do banco nunca sai', () => {
   assert.equal(recusa(e('connect ECONNREFUSED', 'ECONNREFUSED')), 'ERRO_BANCO');
 });
 
-function bancoFalso({ instalada = true, tem158 = false, concluidas = 0, estado = {}, eliminar = 'elim-1', documentoDaImportacao = D, commit = null } = {}) {
+function bancoFalso({ instalada = true, tem158 = false, concluidas = 0, estado = {}, eliminar = 'elim-1', documentoDaImportacao = D, commit = null, falhaEm = null } = {}) {
   const sqls = [];
   class Client {
     constructor() { this.ouvintes = {}; }
@@ -56,6 +56,7 @@ function bancoFalso({ instalada = true, tem158 = false, concluidas = 0, estado =
     async end() { sqls.push('END'); }
     async query(sql, params = []) {
       sqls.push(sql.split(/\s+/).slice(0, 3).join(' '));
+      if (falhaEm && sql.startsWith(falhaEm)) throw Object.assign(new Error('falha em ' + falhaEm), { code: '42501', severity: 'ERROR' });
       if (sql === 'IDENTIDADE') return { rows: [{ ok: true }] };
       if (sql.includes('to_regprocedure')) return { rows: [{ ok: instalada, tem158 }] };
       // Como o pg na queda: emite 'error' no cliente (sem ouvinte, derrubaria o processo) e rejeita a consulta.
@@ -197,4 +198,17 @@ test('r2 P3 do recorte A4: documento RECEBIDO há menos de 1 dia, a prévia anun
   const l2 = [];
   await executar([...base, '--documento', D], {}, { ...ok, log: t => l2.push(t) });
   assert.match(l2.find(l => l.startsWith('PREVISAO TUDO')), /^PREVISAO TUDO: originais=1 /);
+});
+
+test('r3 P3 do recorte A4: falha na identidade ou nos SETs fecha a conexão antes de propagar', async () => {
+  for (const falhaEm of ['IDENTIDADE', 'SET lock_timeout', 'SET statement_timeout']) {
+    const b = bancoFalso({ falhaEm });
+    await assert.rejects(executar([...base, '--documento', D], {}, { ...b, log: () => {} }), /falha em/, falhaEm);
+    assert.equal(b.sqls.at(-1), 'END', falhaEm);
+    assert.equal(b.sqls.filter(x => x === 'END').length, 1, falhaEm);
+  }
+  const b = bancoFalso();
+  b.ambiente.identidade = () => { throw new Error('outro banco'); };
+  await assert.rejects(executar([...base, '--documento', D], {}, { ...b, log: () => {} }), e => e instanceof Parada && /^IDENTIDADE_RECUSADA/.test(e.saida));
+  assert.equal(b.sqls.filter(x => x === 'END').length, 1);
 });
