@@ -157,3 +157,44 @@ test('P2 do recorte A4: conexão perdida no COMMIT sai INDETERMINADO com o id; r
   await assert.rejects(executar(aplicar, {}, { ...b, log: () => {} }), e => e instanceof Parada && e.saida === 'RECUSADO ERRO_BANCO 40001');
   assert.ok(b.sqls.includes('ROLLBACK'));
 });
+
+test('r2 P2 do recorte A4: argumento solto recusa antes de conectar (LEITURA sem --escopo não vira TUDO)', async () => {
+  const aplicar = [...base, '--documento', D, '--aplicar-autorizado', '--pedido', 'PED-7'];
+  parada([...aplicar, 'LEITURA'], /^ARGUMENTO_SOLTO na posição 10/);
+  parada(['LEITURA', ...aplicar], /^ARGUMENTO_SOLTO na posição 1/);
+  parada([...base, '--documento', D, 'extra'], /^ARGUMENTO_SOLTO/);
+  parada([...aplicar, '--escopo', 'LEITURA', 'TUDO'], /^ARGUMENTO_SOLTO/);
+  assert.equal(lerArgumentos([...aplicar, '--escopo', 'LEITURA']).escopo, 'LEITURA');
+  assert.equal(lerArgumentos(['--aplicar-autorizado', ...base, '--pedido', 'PED-7', '--documento', D]).escopo, 'TUDO', 'a flag sem valor em qualquer posição');
+  const b = bancoFalso();
+  await assert.rejects(executar([...aplicar, 'LEITURA'], {}, { ...b, log: () => {} }), e => e instanceof Parada && e.codigo === 2 && /^ARGUMENTO_SOLTO/.test(e.saida));
+  assert.deepEqual(b.sqls, [], 'nenhuma conexão aberta');
+});
+
+test('r2 P2 do recorte A4: COMMIT com SQLSTATE de desfecho desconhecido sai INDETERMINADO com o id, sem ROLLBACK', async () => {
+  const aplicar = [...base, '--documento', D, '--aplicar-autorizado', '--pedido', 'PED-7'];
+  for (const code of ['08007', '40003', '08006', '57P01']) {
+    const b = bancoFalso({ commit: Object.assign(new Error('desfecho desconhecido'), { code, severity: 'FATAL' }) });
+    await assert.rejects(executar(aplicar, {}, { ...b, log: () => {} }),
+      e => e instanceof Parada && /^INDETERMINADO eliminacao=elim-1: .*ia_eliminacoes/.test(e.saida), code);
+    assert.ok(!b.sqls.includes('ROLLBACK'), code + ': desfecho desconhecido não faz rollback');
+  }
+  for (const code of ['40001', '40P01', '23505', 'XX000']) {
+    const b = bancoFalso({ commit: Object.assign(new Error('abortada'), { code, severity: 'ERROR' }) });
+    await assert.rejects(executar(aplicar, {}, { ...b, log: () => {} }), e => e instanceof Parada && e.saida === 'RECUSADO ERRO_BANCO ' + code, code);
+  }
+});
+
+test('r2 P3 do recorte A4: documento RECEBIDO há menos de 1 dia, a prévia anuncia a recusa da 157 nos dois escopos', async () => {
+  const linhas = [];
+  const b = bancoFalso({ estado: { status: 'RECEBIDO', leitura_em_andamento: true } });
+  await executar([...base, '--documento', D], {}, { ...b, log: t => linhas.push(t) });
+  assert.deepEqual(linhas.filter(l => l.startsWith('PREVISAO')), [
+    'PREVISAO TUDO: RECUSARIA LEITURA_EM_ANDAMENTO (documento RECEBIDO há menos de 1 dia); nada seria eliminado',
+    'PREVISAO LEITURA: RECUSARIA LEITURA_EM_ANDAMENTO (documento RECEBIDO há menos de 1 dia); nada seria eliminado',
+  ]);
+  const ok = bancoFalso({ estado: { leitura_em_andamento: false } });
+  const l2 = [];
+  await executar([...base, '--documento', D], {}, { ...ok, log: t => l2.push(t) });
+  assert.match(l2.find(l => l.startsWith('PREVISAO TUDO')), /^PREVISAO TUDO: originais=1 /);
+});
