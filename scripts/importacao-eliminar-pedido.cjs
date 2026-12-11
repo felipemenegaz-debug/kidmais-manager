@@ -9,25 +9,39 @@
 //
 // O protocolo é só um identificador (letras, números, ponto, barra, hífen, sublinhado; 3 a 120; sem espaço; ao menos um dígito): nunca o
 // nome de quem pediu. Conexão e identidade do banco: as do registro de migrations (conexao-staging/conexao-production).
-// Saída: 0 = feito ou nada a fazer; 1 = recusa do banco ou erro operacional; 2 = argumentos.
+// Com a 158 no banco, a leitura e a prévia contam também a importação concluída que ainda guarda a leitura revisada
+// (a eliminação a esvazia, fora o registro da substituição da 064).
+// Saída: 0 = feito ou nada a fazer; 1 = recusa do banco, erro operacional ou resultado INDETERMINADO (conexão perdida no
+// COMMIT: conferir em ia_eliminacoes pelo id impresso); 2 = argumentos.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROTOCOLO = /^(?=[^0-9]*[0-9])[A-Za-z0-9][A-Za-z0-9._/-]{2,119}$/;
 
 const SQL = Object.freeze({
-  instalada: "SELECT to_regprocedure('public.kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)') IS NOT NULL AND to_regclass('public.ia_eliminacoes') IS NOT NULL AS ok",
+  instalada: "SELECT to_regprocedure('public.kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)') IS NOT NULL AND to_regclass('public.ia_eliminacoes') IS NOT NULL AS ok, " +
+    "to_regprocedure('public.kidmais_158_importacao_concluida(text,uuid)') IS NOT NULL AS tem158",
   documentoDaImportacao: 'SELECT documento_id::text FROM ia_importacoes WHERE id = $1::uuid AND empresa_id = $2::uuid',
-  estado: `SELECT d.id::text, d.status, d.eliminado_em::text, public.kidmais_157_concluida(d.empresa_id, d.id) AS concluida,
+  estado: estadoSql('0'),
+  // Só com a 158 (a função dela não existe antes). As duas contagens no MESMO SELECT (r1 P2): uma importação concluída
+  // entre duas leituras não aparece como aberta e como concluída ao mesmo tempo.
+  estado158: estadoSql(`(SELECT count(*)::int FROM ia_importacoes i WHERE i.documento_id = d.id AND i.empresa_id = d.empresa_id AND i.eliminado_em IS NULL
+                     AND public.kidmais_158_importacao_concluida(i.status, i.id) AND (i.dados - 'substituicao') <> '{}'::jsonb)`),
+  eliminar: "SELECT public.kidmais_157_eliminar_documento($1::uuid, $2::uuid, 'PEDIDO', $3, $4, $5::uuid)::text AS id",
+  registro: 'SELECT originais, extracoes, evidencias, importacoes FROM ia_eliminacoes WHERE id = $1::uuid',
+});
+
+/** Estado do documento numa leitura só; `concluidas` é a expressão de importacoes concluídas com leitura revisada. */
+function estadoSql(concluidas) {
+  return `SELECT d.id::text, d.status, d.eliminado_em::text, public.kidmais_157_concluida(d.empresa_id, d.id) AS concluida,
                   (SELECT count(*)::int FROM ia_documento_originais o WHERE o.documento_id = d.id AND o.empresa_id = d.empresa_id AND o.eliminado_em IS NULL) AS originais_vivos,
                   (SELECT count(*)::int FROM ia_documento_originais o WHERE o.documento_id = d.id AND o.empresa_id = d.empresa_id AND o.eliminado_em IS NOT NULL) AS originais_eliminados,
                   (SELECT count(*)::int FROM ia_extracoes x WHERE x.documento_id = d.id AND x.empresa_id = d.empresa_id AND x.eliminado_em IS NULL) AS extracoes_vivas,
                   (SELECT count(*)::int FROM ia_evidencias e JOIN ia_extracoes x ON x.id = e.extracao_id AND x.empresa_id = e.empresa_id WHERE x.documento_id = d.id AND x.empresa_id = d.empresa_id) AS evidencias,
                   (SELECT count(*)::int FROM ia_importacoes i WHERE i.documento_id = d.id AND i.empresa_id = d.empresa_id AND i.eliminado_em IS NULL AND i.status <> 'IMPORTADA'
                      AND NOT EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.importacao_id = i.id)) AS importacoes_abertas,
+                  ${concluidas} AS concluidas_com_leitura,
                   (SELECT count(*)::int FROM ia_eliminacoes r WHERE r.documento_id = d.id AND r.empresa_id = d.empresa_id) AS eliminacoes_anteriores
-             FROM ia_documentos d WHERE d.id = $1::uuid AND d.empresa_id = $2::uuid`,
-  eliminar: "SELECT public.kidmais_157_eliminar_documento($1::uuid, $2::uuid, 'PEDIDO', $3, $4, $5::uuid)::text AS id",
-  registro: 'SELECT originais, extracoes, evidencias, importacoes FROM ia_eliminacoes WHERE id = $1::uuid',
-});
+             FROM ia_documentos d WHERE d.id = $1::uuid AND d.empresa_id = $2::uuid`;
+}
 
 /** Recusas conhecidas da 157 (lista fechada); o resto sai só com o SQLSTATE, nunca com o texto cru. */
 const RECUSAS = Object.freeze([
@@ -88,12 +102,22 @@ function recusa(e) {
 
 /** O que a eliminação apagaria, a partir do estado (texto para a leitura). */
 function previsao(est, escopo) {
-  if (escopo === 'LEITURA') return `LEITURA: extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas}; original fica`;
-  return `TUDO: originais=${est.originais_vivos} extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas}`;
+  const concluidas = `importacoes_concluidas_com_leitura=${est.concluidas_com_leitura ?? 0}`;
+  if (escopo === 'LEITURA') return `LEITURA: extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} ${concluidas}; original fica`;
+  return `TUDO: originais=${est.originais_vivos} extracoes=${est.extracoes_vivas} evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} ${concluidas}`;
+}
+
+/** Sem resposta do servidor (erro do pg traz severity e SQLSTATE; EPIPE, ECONNRESET e afins não), a falha é da conexão:
+ * não dá para saber se o COMMIT chegou ao banco. */
+function semRespostaDoBanco(e) {
+  return !(typeof e?.severity === 'string' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code));
 }
 
 async function conectar(ctx, app) {
   const db = new ctx.Client(ctx.ambiente.alvo(app));
+  // r1 P2: o pg emite 'error' no cliente quando a conexão cai (além de rejeitar a consulta em andamento). Sem ouvinte, o
+  // evento derruba o processo antes de o COMMIT perdido imprimir INDETERMINADO com o id. A consulta rejeitada já leva a falha.
+  db.on('error', () => {});
   await db.connect();
   const id = (await db.query(ctx.ambiente.sqlIdentidade)).rows?.[0];
   try { ctx.ambiente.identidade(id); } catch (e) { await db.end().catch(() => {}); throw new Parada('IDENTIDADE_RECUSADA ' + String(e?.message ?? e).slice(0, 60)); }
@@ -112,17 +136,20 @@ async function executar(argv, env = process.env, deps = {}) {
   const ctx = { ambiente, Client: deps.Client ?? require('pg').Client, log: deps.log ?? (t => console.log(t)) };
   const db = await conectar(ctx, `kidmais-importacao-eliminar-${ambiente.nome}`);
   try {
-    if (!(await db.query(SQL.instalada)).rows[0]?.ok) throw new Parada('MIGRATION_157_AUSENTE: nada eliminado', 1);
+    const inst = (await db.query(SQL.instalada)).rows[0];
+    if (!inst?.ok) throw new Parada('MIGRATION_157_AUSENTE: nada eliminado', 1);
+    const tem158 = inst.tem158 === true;
     let documento = args.documento;
     if (!documento) {
       documento = (await db.query(SQL.documentoDaImportacao, [args.importacao, args.empresa])).rows[0]?.documento_id;
       if (!documento) throw new Parada('IMPORTACAO_NAO_ENCONTRADA nesta empresa', 1);
     }
-    const est = (await db.query(SQL.estado, [documento, args.empresa])).rows[0];
+    const est = (await db.query(tem158 ? SQL.estado158 : SQL.estado, [documento, args.empresa])).rows[0];
     if (!est) throw new Parada('DOCUMENTO_NAO_ENCONTRADO nesta empresa', 1);
     ctx.log(`DOCUMENTO ${est.id} status=${est.status} concluida=${est.concluida ? 'SIM' : 'NAO'} eliminado_em=${est.eliminado_em ?? '-'} ` +
       `originais_vivos=${est.originais_vivos} originais_eliminados=${est.originais_eliminados} extracoes_vivas=${est.extracoes_vivas} ` +
-      `evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} eliminacoes_anteriores=${est.eliminacoes_anteriores}`);
+      `evidencias=${est.evidencias} importacoes_abertas=${est.importacoes_abertas} importacoes_concluidas_com_leitura=${est.concluidas_com_leitura} ` +
+      `eliminacoes_anteriores=${est.eliminacoes_anteriores} migration_158=${tem158 ? 'SIM' : 'NAO'}`);
     if (!args.aplicar) {
       ctx.log('PREVISAO ' + previsao(est, 'TUDO'));
       ctx.log('PREVISAO ' + previsao(est, 'LEITURA'));
@@ -136,8 +163,19 @@ async function executar(argv, env = process.env, deps = {}) {
       id = (await db.query(SQL.eliminar, [args.empresa, documento, args.escopo, args.pedido, args.solicitadoPor])).rows[0]?.id ?? null;
       // As contagens são lidas antes do COMMIT: depois dele, uma falha de leitura perderia o id da eliminação feita.
       registro = id ? (await db.query(SQL.registro, [id])).rows[0] ?? {} : null;
+    } catch (e) {
+      await rollbackQuieto(db);
+      throw new Parada('RECUSADO ' + recusa(e), 1);
+    }
+    try {
       await db.query('COMMIT');
     } catch (e) {
+      // P2 do recorte A4: conexão perdida no COMMIT ⇒ a eliminação pode ter sido gravada. Nunca dizer RECUSADO aqui.
+      if (semRespostaDoBanco(e)) {
+        throw new Parada(id
+          ? `INDETERMINADO eliminacao=${id}: a conexão caiu no COMMIT; conferir em ia_eliminacoes por esse id antes de repetir`
+          : 'INDETERMINADO sem eliminação a gravar: a conexão caiu no COMMIT; rodar a leitura de novo', 1);
+      }
       await rollbackQuieto(db);
       throw new Parada('RECUSADO ' + recusa(e), 1);
     }
@@ -161,4 +199,4 @@ async function cli() {
 }
 
 if (require.main === module) cli();
-module.exports = { SQL, PROTOCOLO, RECUSAS, Parada, lerArgumentos, recusa, previsao, executar };
+module.exports = { SQL, PROTOCOLO, RECUSAS, Parada, lerArgumentos, recusa, previsao, semRespostaDoBanco, executar };
