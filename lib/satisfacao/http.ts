@@ -1,3 +1,4 @@
+import { flagLigada } from "../config/ler.ts";
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
 import { verificarOrigem } from "../http/admin-crm-api.ts";
@@ -18,7 +19,7 @@ export const CABECALHOS_PUBLICOS: Record<string, string> = {
 };
 
 export function pesquisaLigada(env: Record<string, string | undefined> = process.env) {
-  return env.SATISFACAO_PESQUISA_ENABLED === "true";
+  return flagLigada("SATISFACAO_PESQUISA_ENABLED", env);
 }
 
 export function responderPublico(data: unknown, status = 200) {

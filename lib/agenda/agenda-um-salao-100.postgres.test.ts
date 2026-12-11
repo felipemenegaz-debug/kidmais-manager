@@ -110,8 +110,7 @@ async function integradaComRevisao(c: Cenario, ev: Evento, unidade: string | nul
 }
 
 test.before(async () => {
-  // Como as suítes 062/094: módulo Festa e integração de importados ligados só neste processo de teste.
-  process.env.FESTA_ENABLED = "true";
+  // Como as suítes 062/094: integração de importados ligada só neste processo de teste.
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
   tx = { async query<Row extends object>(text: string, values?: readonly unknown[]) { const r = await a.query(text, values as unknown[]); return { rows: r.rows as Row[], rowCount: r.rowCount }; } };

@@ -6,12 +6,13 @@
  * Troca CPF → CNPJ não é autoatendimento: documento_teste e documento_beneficiario são snapshots imutáveis (068/074a).
  * A continuidade assistida (D5, 091) registra o documento novo à parte; o VIGENTE é o da última continuidade.
  */
+import { flagLigada } from '../config/ler.ts';
 import type { DbExecutor } from '../db/contracts';
 import { erroAcesso } from '../acessos/erros.ts';
 import { documentoFiscalValido, tipoDocumentoFiscal, type TipoDocumentoFiscal } from '../acessos/validacao.ts';
 
 type Ambiente = Record<string, string | undefined>;
-export const cpfContratacaoLigado = (env: Ambiente = process.env) => env.ASSINATURA_CPF_ATIVO === 'true';
+export const cpfContratacaoLigado = (env: Ambiente = process.env) => flagLigada('ASSINATURA_CPF_ATIVO', env);
 /** Namespace único de trava por documento em TODOS os pontos de entrada (nome histórico mantido: código antigo usa o mesmo). */
 export const TRAVA_DOCUMENTO = 'kidmais:cnpj:';
 
@@ -50,7 +51,7 @@ export function exigirNomeCivil(documento: string | null | undefined, nomeEmpres
 }
 
 /** Continuidade assistida (D5): registro pelo painel só com a 091 E ASSINATURA_CONTINUIDADE_ATIVA=true. A leitura vale sempre. */
-export const continuidadeLigada = (env: Ambiente = process.env) => env.ASSINATURA_CONTINUIDADE_ATIVA === 'true';
+export const continuidadeLigada = (env: Ambiente = process.env) => flagLigada('ASSINATURA_CONTINUIDADE_ATIVA', env);
 export async function continuidadeInstalada(tx: DbExecutor) {
     return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.empresa_documento_continuidades') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }

@@ -103,8 +103,6 @@ async function festa(db: Client, empresaId: string, criador: string) {
 const TODAS = ["FESTA_CONSULTAR", "FESTA_CRIAR", "FESTA_OPERAR", "FESTA_CORRIGIR", "FESTA_CONFIGURAR_AREAS"];
 
 test("E1/056 real: identidade global, membership por empresa, papel e capacidade de A nunca valem em B, Festa e áreas no tenant", { timeout: 120_000 }, async (t) => {
-  const anterior = process.env.FESTA_ENABLED;
-  process.env.FESTA_ENABLED = "true";
   const client = await conectarDescartavel();
   const db = client as unknown as Client;
   try {
@@ -282,7 +280,6 @@ test("E1/056 real: identidade global, membership por empresa, papel e capacidade
     });
   } finally {
     delete (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool;
-    if (anterior == null) delete process.env.FESTA_ENABLED; else process.env.FESTA_ENABLED = anterior;
     await encerrarDescartavel(client);
   }
 });

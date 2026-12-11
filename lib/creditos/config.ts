@@ -17,21 +17,21 @@
  * aprovação registrada (`aprovacao`, revisada em PR) e que CREDITOS_CATALOGO_APROVADO repita exatamente essa versão.
  * O catálogo de demonstração desta entrega não tem aprovação: em produção a venda fica recusada qualquer que seja a flag.
  */
+import { flagLigada } from '../config/ler.ts';
 import { atendimentoAtivo, modoEntendimento } from '../whatsapp/atendimento/configuracao.ts';
 import type { Catalogo } from './catalogo.ts';
 
 type Ambiente = Record<string, string | undefined>;
-const ligada = (v: string | undefined) => v?.trim() === 'true';
 
 export type FlagsCreditos = { catalogo: boolean; compra: boolean; consumoConvites: boolean; consumoWalle: boolean; estorno: boolean; franquiaPlano: boolean };
 export function flagsCreditos(env: Ambiente = process.env): FlagsCreditos {
     return {
-        catalogo: ligada(env.CREDITOS_CATALOGO_ATIVO),
-        compra: ligada(env.CREDITOS_COMPRA_ATIVA),
-        consumoConvites: ligada(env.CREDITOS_CONVITES_CONSUMO_ATIVO),
-        consumoWalle: ligada(env.CREDITOS_WALLE_CONSUMO_ATIVO),
-        estorno: ligada(env.CREDITOS_ESTORNO_ATIVO),
-        franquiaPlano: ligada(env.CREDITOS_FRANQUIA_PLANO_ATIVO),
+        catalogo: flagLigada('CREDITOS_CATALOGO_ATIVO', env),
+        compra: flagLigada('CREDITOS_COMPRA_ATIVA', env),
+        consumoConvites: flagLigada('CREDITOS_CONVITES_CONSUMO_ATIVO', env),
+        consumoWalle: flagLigada('CREDITOS_WALLE_CONSUMO_ATIVO', env),
+        estorno: flagLigada('CREDITOS_ESTORNO_ATIVO', env),
+        franquiaPlano: flagLigada('CREDITOS_FRANQUIA_PLANO_ATIVO', env),
     };
 }
 

@@ -21,7 +21,7 @@ try {
     assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db, database);
     assert.equal((await pool.query('SELECT count(*)::int n FROM contratos')).rows[0].n, 0, 'Requires synthetic empty business data, schema/catalog through 019 installed separately');
     Object.assign(process.env, { NODE_ENV: 'test', RENDER: 'false', KIDMAIS_DEPLOY_ENV: 'test', DATABASE_URL: url.toString(),
-        DATABASE_SSL: 'false', FESTA_ENABLED: 'true', CONTRATO_ACEITE_DEV_ENABLED: 'true', IDENTIDADE_OTP_PEPPER: randomBytes(32).toString('hex') });
+        DATABASE_SSL: 'false', CONTRATO_ACEITE_DEV_ENABLED: 'true', IDENTIDADE_OTP_PEPPER: randomBytes(32).toString('hex') });
     globalThis.__kidmaisPgPool = pool;
     // Existing offline TypeScript loader; no connection or fixture is created on import.
     await import('./pagamentos-test-support.cjs');

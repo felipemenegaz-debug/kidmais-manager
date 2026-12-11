@@ -64,7 +64,6 @@ const codigo = (esperado: string) => (e: unknown) => (e as { code?: string }).co
 
 test.before(async () => {
   if (!opt()) return;
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });

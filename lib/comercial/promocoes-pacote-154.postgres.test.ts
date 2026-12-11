@@ -83,7 +83,6 @@ const descontoDia = async (c: Cenario, percentual: number) => {
 const instalada = async () => (await regrasPagamentoInstaladas(tx)) && (await promocoesPacoteInstaladas(tx));
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   a = await conectarDescartavel();
   b = await conectarDescartavel({ travar: false });
   tx = executor(a);

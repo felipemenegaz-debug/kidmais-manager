@@ -40,7 +40,6 @@ test("Gupshup configurado e desabilitado em staging mantém saúde degradada dis
       enabled: false,
       reason: "staging_disabled",
     }),
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, true);
@@ -82,7 +81,6 @@ test("Gupshup habilitado aparece pronto sem revelar configuração privada", asy
     verificarDatabase: async () => true,
     validarFesta: async () => undefined,
     validarOtp: () => configuracao,
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, true);
@@ -101,7 +99,6 @@ test("OTP disabled autorizado mantém prontidão em estado degradado", async () 
     verificarDatabase: async () => true,
     validarFesta: async () => undefined,
     validarOtp: () => ({ provider: "disabled", status: "unavailable" }),
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, true);
@@ -125,7 +122,6 @@ test("falha de banco produz diagnóstico sanitizado e não consulta Festa", asyn
       festaConsultada = true;
     },
     validarOtp: () => ({ provider: "disabled", status: "unavailable" }),
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, false);
@@ -148,7 +144,6 @@ test("assinatura inválida de Festa recusa prontidão com código seguro", async
       throw new Error("assinatura observada e detalhes internos");
     },
     validarOtp: () => ({ provider: "whatsapp_cloud", status: "ready" }),
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, false);
@@ -162,21 +157,6 @@ test("assinatura inválida de Festa recusa prontidão com código seguro", async
   );
 });
 
-test("Festa desabilitada é distinguida de assinatura inválida", async () => {
-  const resultado = await avaliarProntidao({
-    verificarDatabase: async () => true,
-    validarFesta: async () => undefined,
-    validarOtp: () => ({ provider: "whatsapp_cloud", status: "ready" }),
-    festaHabilitada: false,
-  });
-
-  assert.equal(resultado.disponivel, false);
-  assert.deepEqual(resultado.componentes.festa, {
-    status: "failed",
-    codigo: "FESTA_DISABLED",
-  });
-});
-
 test("configuração OTP inválida recusa prontidão sem expor a exceção", async () => {
   const resultado = await avaliarProntidao({
     verificarDatabase: async () => true,
@@ -184,7 +164,6 @@ test("configuração OTP inválida recusa prontidão sem expor a exceção", asy
     validarOtp: () => {
       throw new Error("token-super-secreto");
     },
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, false);
@@ -213,7 +192,6 @@ test("Gupshup com configuração inválida continua indisponível com diagnósti
     validarOtp: () => {
       throw new Error(`Gupshup: ${segredos.join(" ")}`);
     },
-    festaHabilitada: true,
   });
 
   assert.equal(resultado.disponivel, false);

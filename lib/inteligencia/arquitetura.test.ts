@@ -88,6 +88,8 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
   "lib/contratos/modelo-empresa/leitura": ["INSTRUCAO_LEITURA_CONTRATO", "LEITURA_CONTRATO_JSON_SCHEMA", "leituraContratoSchema", "LeituraContrato"],
   // Porta financeira única: papel que lê valores em reais, a mesma das rotas GET do Financeiro (atencao_hoje).
   "lib/financeiro/leitura": ["PAPEIS_LEITURA_FINANCEIRA"],
+  // Leitor único das flags (fatia 3b-2): flagLigada interpreta pela ficha de lib/config/flags.ts, sem regra de negócio.
+  "lib/config/ler": ["flagLigada"],
 };
 
 /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */
@@ -410,7 +412,9 @@ test("as flags só são lidas pela IA; o Core não consulta INTELIGENCIA_ENABLED
   const leitores = [...arquivos(join(raiz, "lib")), ...arquivos(join(raiz, "app")), ...arquivos(join(raiz, "components"))]
     .filter((arquivo) => !arquivo.endsWith(".test.ts") && /INTELIGENCIA_ENABLED|AI_(READ|ADMIN_ACTIONS|CONTRACT_IMPORT|JEV)_ENABLED|AI_TENANT_ALLOWLIST/.test(readFileSync(arquivo, "utf8")))
     .map((arquivo) => relative(raiz, arquivo).replaceAll("\\", "/"));
-  assert.deepEqual(leitores, ["lib/inteligencia/flags.ts"]);
+  // lib/config/flags.ts é o registro das flags (só dados: nome, tipo, dono); cita os nomes, mas não lê o ambiente.
+  assert.deepEqual(leitores, ["lib/config/flags.ts", "lib/inteligencia/flags.ts"]);
+  assert.doesNotMatch(readFileSync(join(raiz, "lib", "config", "flags.ts"), "utf8"), /process\s*\.\s*env|^\s*import\s|\brequire\s*\(/m);
 });
 
 /**

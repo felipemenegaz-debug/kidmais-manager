@@ -203,7 +203,6 @@ async function controlesDaGuarda(revisaoId: string, legado: { base: string; adic
 }
 
 test.before(async () => {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   a = await conectarDescartavel();
 });

@@ -72,7 +72,6 @@ async function novaUnidade(a: Client, empresa: string, nome: string) {
   return id(a, `INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, $3, 'SUSPENSO') RETURNING id`, [empresa, `u-${randomUUID().slice(0, 8)}`, nome]);
 }
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
-  process.env.FESTA_ENABLED = "true";
   process.env.CONTRACT_IMPORT_INTEGRATION_ENABLED = "true";
   const a = await conectarDescartavel();
   try {

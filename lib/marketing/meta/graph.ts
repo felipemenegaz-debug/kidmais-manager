@@ -1,3 +1,4 @@
+import { modoDaFlag } from '../../config/ler.ts';
 /**
  * Cliente da Graph API para a Conversions API. Duas proteções contra envio real por engano:
  *   - modo SIMULADO por padrão: só `META_CAPI_ENVIO=real` chama a rede; no simulado o evento é marcado como enviado
@@ -14,7 +15,7 @@ export const TEMPO_LIMITE_MS = 10_000;
 export type ModoEnvio = 'SIMULADO' | 'REAL';
 
 export function modoEnvio(env: Record<string, string | undefined> = process.env): ModoEnvio {
-  return env.META_CAPI_ENVIO === 'real' ? 'REAL' : 'SIMULADO';
+  return modoDaFlag('META_CAPI_ENVIO', env) === 'real' ? 'REAL' : 'SIMULADO';
 }
 
 export type ResultadoEnvio =

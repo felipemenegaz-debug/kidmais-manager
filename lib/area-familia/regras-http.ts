@@ -1,9 +1,10 @@
+import { flagLigada } from "../config/ler.ts";
 /**
  * Regras puras da borda HTTP da área "Minha festa" (sem Next nem banco), testadas em area-familia.test.ts.
  * lib/area-familia/http.ts reexporta tudo.
  */
 export function areaFamiliaLigada(env: Record<string, string | undefined> = process.env) {
-  return env.AREA_FAMILIA_ENABLED === "true";
+  return flagLigada("AREA_FAMILIA_ENABLED", env);
 }
 
 export function origemPublicaValida(request: Request, env: Record<string, string | undefined> = process.env) {

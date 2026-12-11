@@ -1,3 +1,4 @@
+import { flagLigada } from '../../config/ler.ts';
 import type { DbExecutor } from '../../db/contracts';
 import { registrarAuditoria } from '../../clientes/repositories';
 import { buscarContratoPorFechamentoId, buscarVersaoCorrente } from '../../contratos/repositories';
@@ -15,7 +16,7 @@ import { derivarPlanoAutomatico, type ResultadoPlanoAutomatico } from './plano-a
  * "Criar plano financeiro".
  */
 export function planoFinanceiroAutomaticoLigado(env: Record<string, string | undefined> = process.env) {
-  return env.PLANO_FINANCEIRO_AUTOMATICO_ENABLED === 'true';
+  return flagLigada('PLANO_FINANCEIRO_AUTOMATICO_ENABLED', env);
 }
 
 export const ORIGEM_PLANO_AUTOMATICO = 'PLANO_FINANCEIRO_AUTOMATICO';

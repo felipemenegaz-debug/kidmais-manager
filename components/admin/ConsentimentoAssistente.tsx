@@ -8,7 +8,7 @@ import { ESCOPOS_INICIAIS, ORDEM_ESCOPOS, ROTULO_ESCOPO } from '@/components/adm
 import { adminFetch, lerCorpoOuNulo, mensagemDoEndereco } from '@/lib/http/admin-fetch';
 import { fimDaTrocaEmCurso, guardarAvisoDeContexto, marcaDaSessao, sessaoObsoletaDesde } from '@/lib/http/contexto-empresa-cliente';
 import { formatarDataHora } from '@/lib/integracoes/oauth/situacao-conexao';
-import { escritaSemLeitura } from '@/lib/integracoes/mcp/config';
+import { escritaSemLeitura } from '@/lib/integracoes/mcp/escopos-conexao';
 import { loginComRetorno } from '@/lib/http/retorno-login';
 
 /**
