@@ -1,6 +1,15 @@
 /** Uma linha ao iniciar o processo com o estado da troca de host (plano D4), sem o valor de nenhuma variável. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  // Flags com valor fora da convenção (lib/config/flags.ts): só avisa, com nome e motivo, nunca o valor; nunca derruba.
+  try {
+    const { conferirFlagsNaSubida, linhasDaConferencia } = await import('./lib/config/subida');
+    const conferencia = conferirFlagsNaSubida(process.env);
+    const avisar = conferencia.foraDaConvencao.length > 0;
+    for (const linha of linhasDaConferencia(conferencia)) (avisar ? console.warn : console.info)(linha);
+  } catch {
+    console.warn('[flags] conferência das flags na subida falhou; a subida continua.');
+  }
   const { linhaDeLogDoEndereco } = await import('./lib/enderecos/diagnostico');
   console.info(linhaDeLogDoEndereco(process.env));
   // Com NEXT_MANUAL_SIG_HANDLE, o desligamento espera as gerações de convite em curso (lib/convites/desligamento.ts).
@@ -37,7 +46,7 @@ export async function register() {
       import('./lib/db/postgres'), import('./lib/importacao-contrato/eliminacao'),
     ]);
     iniciarRetencao(process.env, {
-      processar: () => processarRetencao({ transacao: withTransaction }),
+      processar: (inicio) => processarRetencao({ transacao: withTransaction, inicio }),
       agendar: (fn, ms) => setTimeout(fn, ms),
       log: (m) => console.info(m),
     });

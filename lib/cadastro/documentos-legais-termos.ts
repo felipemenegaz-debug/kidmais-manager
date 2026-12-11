@@ -4,7 +4,7 @@ import { DPA } from './documentos-legais-dpa.ts';
 // Termos de uso vigentes (parte de documentos-legais.ts, separada em 01/12/2026 para cada arquivo caber num bloco do B-14: o texto foi
 // movido sem mudar um caractere; o hash do aceite cobre o texto canônico, não o arquivo). Importe sempre de documentos-legais.ts.
 export const TERMOS: TextoLegal = {
-    documento: 'TERMOS_USO', titulo: 'Termos de uso do iA.Fest', versao: '2026-12-02-termos', minuta: false, rota: '/termos',
+    documento: 'TERMOS_USO', titulo: 'Termos de uso do iA.Fest', versao: '2026-12-10-termos', minuta: false, rota: '/termos',
     secoes: [
         { titulo: 'Quem presta o serviço', id: 'responsavel', paragrafos: [
             `O iA.Fest é prestado por ${RESPONSAVEL} (“Demerzel Labs”).`,

@@ -201,6 +201,9 @@ const ESTADO_POSTGRES = {
   // 11/10: o Wall-e no catálogo do buffet por empresa (078 do staging): cada empresa só vê o próprio buffet.
   "lib/whatsapp/atendimento/walle/catalogo-por-empresa.postgres.test.ts": { descartavel: "082" },
   "lib/whatsapp/atendimento/walle/preco-adicional.postgres.test.ts": { descartavel: "082" },
+  // F3 (10/12/2026): o Wall-e diz o valor por convidado; mapeamento porConvidado do fontesPostgres no schema atual.
+  "lib/whatsapp/atendimento/walle/preco-por-convidado.postgres.test.ts": { descartavel: "155" },
+  "lib/whatsapp/atendimento/walle/turno-do-dia.postgres.test.ts": { descartavel: "155" },
   // 12/10: estado misto (060 aplicada antes de 061…079, 065 ausente) × ordem do inventário; rollback.
   "lib/whatsapp/atendimento/estado-misto.postgres.test.ts": { descartavel: "079-sem-065", rollback: "082" },
   // 12/10 (M2): corrida revogação × envio, determinística (travas do banco como barreiras).
@@ -344,6 +347,8 @@ const ESTADO_POSTGRES = {
   "lib/area-familia/migration-125.postgres.test.ts": { descartavel: "125" },
   "lib/area-familia/migration-156.postgres.test.ts": { descartavel: "125" },
   "lib/area-familia/varias-festas.postgres.test.ts": { descartavel: "125" },
+  // 10/12/2026 (LOCAL): festas passadas, só leitura (subfatia 2, sem migration); sem a 156 (125) e com ela (156).
+  "lib/area-familia/festas-passadas.postgres.test.ts": { descartavel: "125", tambem: ["156"] },
   // 18/11/2026 (LOCAL): MCP etapa 0b (126): ciclo da migration do escopo clientes:read e leitores de festa por nome.
   "lib/integracoes/oauth/migration-126.postgres.test.ts": { descartavel: "126" },
   // 19/11/2026 (LOCAL): guarda dos clientes fase 1a (127): marca de saída por telefone/e-mail.
@@ -670,8 +675,9 @@ const ESTADO_POSTGRES = {
   "lib/importacao-contrato/aplicador-118.postgres.test.ts": { descartavel: "117" },
   // 10/12/2026 (A1 do plano A, migration 157): eliminação controlada da importação por IA. Modelo 155 (com a 118) e 117
   // (sem a 118; no fim aplica a 118 depois da 157); a suíte aplica a 157, prova down vazio, guardas e a função única.
+  // A3 (migration 158): no fim, a mesma suíte aplica a 158 (leitura revisada da importação concluída), prova down e a 064.
   "lib/importacao-contrato/eliminacao.postgres.test.ts": { descartavel: "155", tambem: ["117"] },
-  // A2 (rotina de retenção, script a pedido e original eliminado): aplica a 157 no próprio banco.
+  // A2 (rotina de retenção, script a pedido e original eliminado): aplica a 157 no próprio banco; no fim, a 158 (A3).
   "lib/importacao-contrato/retencao.postgres.test.ts": { descartavel: "155", tambem: ["117"] },
   // 22/10/2026: re-salvar pacote mantendo dia/horário com regra aberta (gatilho de vigência da 006 antes do ON CONFLICT);
   // pacote usado e não usado, manter/remover/acrescentar e casos de borda. Schema vigente (089), sem migration.

@@ -170,6 +170,7 @@ export const INFRAESTRUTURA: Readonly<Record<string, string>> = {
   http: "respostas, origem, CSRF, fetch do painel e guardas das rotas; base de toda rota (hoje com dívida congelada)",
   imagens: "normalização técnica de imagem (sharp → WebP) compartilhada por site e salões, sem regra de negócio; hoje sem imports de módulos",
   ui: "mecanismo único de erros de formulário das telas, sem regra de negócio; hoje sem imports de módulos",
+  config: "registro de flags e leitor único (flagLigada, modoDaFlag, conferência da subida); todo módulo lê flag por ele, então não importa nenhum outro módulo",
   // Ficaram como domínio (na dúvida): saas (provisionar-tenant usa pacotes de comercial), analytics (rotas e locais do
   // site), endereco (adaptador do ViaCEP ligado a uma regra de ambiente), admin (menu com rotas e permissões) e
   // arquitetura (ferramenta de teste, não camada do app).
@@ -178,8 +179,11 @@ export const INFRAESTRUTURA: Readonly<Record<string, string>> = {
 /** Alvos de servidor que um componente client não pode alcançar por imports de valor (regra 6). */
 export const ALVOS_SERVIDOR = {
   pacotes: ["pg", "server-only", "next/headers", "node:fs", "node:child_process", "node:worker_threads"],
-  /** Arquivos, sem extensão. */
-  arquivos: ["lib/db/postgres"],
+  /**
+   * Arquivos, sem extensão. lib/config (fatia 3b-2): o registro de flags tem nomes, convenções e notas internas
+   * (donos, "conferir valor no Render") e o leitor único lê o ambiente do servidor; nada disso vai para o navegador.
+   */
+  arquivos: ["lib/db/postgres", "lib/config/flags", "lib/config/ler", "lib/config/subida"],
 } as const;
 
 /** Raízes varridas: `lib` para o grafo de módulos, `app` e `components` para banco fora de lib e componentes client. */

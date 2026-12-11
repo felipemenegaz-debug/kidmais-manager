@@ -1,3 +1,4 @@
+import { flagLigada } from "../../config/ler.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { DbExecutor } from "../../db/contracts.ts";
@@ -150,6 +151,6 @@ export async function siteDoHost(tx: DbExecutor, host: string, env: AmbienteDomi
        FROM marketing_dominios d WHERE d.host = $1 AND d.status = 'ATIVO'`, [host]);
   const d = r.rows[0];
   if (!d) return null;
-  if (d.simulado && env.MARKETING_DOMINIO_SIMULADO_SERVIR?.trim() !== "true") return null;
+  if (d.simulado && !flagLigada("MARKETING_DOMINIO_SIMULADO_SERVIR", env)) return null;
   return { siteId: d.site_id, empresaId: d.empresa_id, simulado: d.simulado, principalHost: d.principal_host ?? host, ehPrincipal: d.principal || !d.principal_host };
 }

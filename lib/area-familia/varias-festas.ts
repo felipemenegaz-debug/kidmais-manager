@@ -33,11 +33,13 @@ export async function variasFestasDisponivel(tx: DbExecutor): Promise<boolean> {
 }
 
 /**
- * Festas que a pessoa da sessão (contratante) alcança: mesmo cliente e mesmo buffet, festa válida, contrato não
- * cancelado, área aberta e versão vigente ASSINADA. A festa da sessão entra marcada como atual. Ordem: data da festa.
+ * Junção comum das festas do mesmo cadastro (contratante $1): mesmo cliente e mesmo buffet, festa válida, contrato não
+ * cancelado e versão vigente ASSINADA. Sem prazo: quem usa acrescenta o seu (área aberta aqui; festas passadas em
+ * festas-passadas.ts), para a regra das duas listas nunca divergir.
  */
-const SQL_FESTAS_DO_CLIENTE = `
-  SELECT f.id::text AS id, fe.data_evento::text AS data, coalesce(v.snapshot #>> '{aniversariante,nome}', '') AS nome
+export const SQL_FESTAS_DO_CADASTRO = `
+  SELECT f.id::text AS id, fe.data_evento::text AS data, coalesce(v.snapshot #>> '{aniversariante,nome}', '') AS nome,
+         c.id::text AS contrato_id, v.id::text AS versao_id
     FROM festa_pessoas eu
     JOIN fechamentos fe ON fe.cliente_id = eu.cliente_id
     JOIN pacotes pac ON pac.id = fe.pacote_id AND pac.empresa_id = eu.empresa_id
@@ -45,7 +47,13 @@ const SQL_FESTAS_DO_CLIENTE = `
     JOIN festas f ON f.contrato_id = c.id AND f.invalidada_em IS NULL
     JOIN contrato_fluxos fl ON fl.contrato_id = c.id
     JOIN contrato_versoes v ON v.id = fl.versao_vigente_id AND v.contrato_id = c.id AND v.status = 'ASSINADA'
-   WHERE eu.id = $1::uuid AND eu.papel = 'CONTRATANTE' AND eu.removido_em IS NULL AND eu.cliente_id IS NOT NULL
+   WHERE eu.id = $1::uuid AND eu.papel = 'CONTRATANTE' AND eu.removido_em IS NULL AND eu.cliente_id IS NOT NULL`;
+
+/**
+ * Festas abertas do cadastro (156): a junção comum com a área ainda aberta. A festa da sessão entra marcada como atual.
+ * Ordem: data da festa.
+ */
+const SQL_FESTAS_DO_CLIENTE = `${SQL_FESTAS_DO_CADASTRO}
      AND clock_timestamp() < ${SQL_FECHAMENTO_AREA}`;
 
 export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoArea): Promise<FestaDoContratante[]> {

@@ -88,6 +88,8 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
   "lib/contratos/modelo-empresa/leitura": ["INSTRUCAO_LEITURA_CONTRATO", "LEITURA_CONTRATO_JSON_SCHEMA", "leituraContratoSchema", "LeituraContrato"],
   // Porta financeira única: papel que lê valores em reais, a mesma das rotas GET do Financeiro (atencao_hoje).
   "lib/financeiro/leitura": ["PAPEIS_LEITURA_FINANCEIRA"],
+  // Leitor único das flags (fatia 3b-2): flagLigada interpreta pela ficha de lib/config/flags.ts, sem regra de negócio.
+  "lib/config/ler": ["flagLigada"],
 };
 
 /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */

@@ -29,12 +29,13 @@ import {
  * 2. Pares módulo→módulo congelados: par novo reprova; par da linha de base que sumiu reprova pedindo a remoção. A
  *    contagem de imports por par não entra (evita conflito entre PRs paralelas).
  * 3. Módulo novo em lib/ precisa ser acrescentado em "modulos", e seus pares em "pares", de propósito.
- * 4. Infraestrutura (INFRAESTRUTURA em fronteiras-analise.ts: db, http, imagens, ui) não importa domínio: as violações
+ * 4. Infraestrutura (INFRAESTRUTURA em fronteiras-analise.ts: db, http, imagens, ui, config) não importa domínio: as violações
  *    de hoje estão em "dividaInfraestrutura"; nova reprova com mensagem própria.
  * 5. Arquivo de app/ ou components/ que importa `pg` ou `lib/db/**` por valor (import direto): lista congelada em
  *    "bancoForaDeLib"; arquivo novo reprova; arquivo que saiu reprova pedindo a remoção.
  * 6. Arquivo com "use client" (em lib/, app/ ou components/) não alcança, por imports de valor transitivos, pg,
- *    lib/db/postgres, server-only, next/headers, node:fs, node:child_process nem node:worker_threads (subcaminhos
+ *    lib/db/postgres, lib/config/flags, lib/config/ler, lib/config/subida (registro e leitor único das flags), server-only,
+ *    next/headers, node:fs, node:child_process nem node:worker_threads (subcaminhos
  *    contam: node:fs/promises, pg/...). Sem linha de base: hoje zero. A mensagem traz a cadeia inteira.
  * 7. O maior bloco cíclico entre módulos não cresce; quando cai, o número da linha de base precisa descer junto.
  *
@@ -285,6 +286,14 @@ test("autoteste: client alcançando servidor, com a cadeia inteira; import de ti
   // server-only e next/headers por "fs" sem prefixo também casam.
   const direto = analisarSint({ "components/Outro.tsx": '"use client";\nimport "server-only";\nexport const O = 1;', "app/x/Cli.tsx": '"use client";\nimport { readFileSync } from "fs";\nexport const C = readFileSync;' });
   assert.deepEqual(direto.c.clientes.map((m) => m.split(" por ")[0]), ['app/x/Cli.tsx ("use client") alcança node:fs', 'components/Outro.tsx ("use client") alcança server-only']);
+  // Leitor único e registro de flags (lib/config): nomes, convenções e notas internas não vão para o navegador.
+  const config = analisarSint({
+    "lib/config/flags.ts": 'export const FLAGS = [] as const;',
+    "lib/config/ler.ts": 'import { FLAGS } from "./flags.ts";\nexport const flagLigada = (n: string) => FLAGS.length > 0 && !!n;',
+    "components/Painel.tsx": '"use client";\nimport { flagLigada } from "@/lib/config/ler";\nexport const P = flagLigada;',
+    "components/Registro.tsx": '"use client";\nimport { FLAGS } from "@/lib/config/flags";\nexport const R = FLAGS;',
+  }, (b) => ({ ...b, modulos: [...b.modulos, "config"].sort() }));
+  assert.deepEqual(config.c.clientes.map((m) => m.split(" por ")[0]), ['components/Painel.tsx ("use client") alcança lib/config/ler', 'components/Registro.tsx ("use client") alcança lib/config/flags']);
 });
 
 test("autoteste: linha de base fora de ordem ou repetida é incoerente", () => {

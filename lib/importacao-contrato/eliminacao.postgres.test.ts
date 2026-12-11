@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
-import { cenario, cpfValido, dia, existe, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+import { cenario, cpfValido, dia, executor, existe, id, importacao, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+import { lerImportacao, substituirImportacaoCancelada } from "./repositorio-importacao.ts";
 
 /**
  * A1 — eliminação controlada da importação por IA (migration 157) no PostgreSQL DESCARTÁVEL. Dados SINTÉTICOS.
@@ -26,6 +27,8 @@ import { cenario, cpfValido, dia, existe, id, importacao, type Cenario } from ".
  *      evidência em leitura eliminada e inserção concorrente com a eliminação;
  *  10. registro de outro documento criado na mesma transação, registro commitado por outra transação depois do início
  *      desta, retenção registrada e importação confirmada antes de esvaziar, e confirmação concorrente com a eliminação.
+ *  11. 158 (no fim, depois dos casos da 157): precheck/pós/down, concluída que a 157 deixou vira candidata, leitura revisada
+ *      da concluída sai com status/resultado/PDF, substituicao da 064 preservada e cancelamento depois da eliminação.
  * Fixture de tempo (documento RECEBIDO antigo) é gravada numa conexão à parte com session_replication_role = replica.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
@@ -523,4 +526,155 @@ test("157 com a 118: antes (modelo 155) ou aplicada depois (modelo 117)", { skip
   await a.query(`INSERT INTO ia_importacao_cotas (empresa_id) VALUES ($1) ON CONFLICT DO NOTHING`, [c.empresa]);
   assert.ok(await eliminar(c.empresa, d.doc, "RETENCAO_NAO_CONCLUIDA", "TUDO"));
   await documentoLido(c, d.pdf);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 158 (leitura revisada da importação concluída): aplicada depois de todos os casos da 157 acima, que seguem provando a
+// 157 sozinha. A concluída perde dados (menos a substituicao da 064); status, resultado, vínculo e PDF ficam.
+const PRE158 = ler("database/checks/20261210_158_precheck.sql");
+const UP158 = ler("database/migrations/20261210_158_importacao_concluida_eliminacao.sql");
+const POS158 = ler("database/checks/20261210_158_postcheck.sql");
+const DOWN158 = ler("database/rollback/20261210_158_importacao_concluida_eliminacao_down.sql");
+const LEITURA_REVISADA = { cliente: { nome: "Lia Souza", cpf: "52998224725" }, evento: { data: "2027-02-10" } };
+const checkDaImportacao = async () => (await a.query<{ d: string }>(
+  `SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'ia_importacoes'::regclass AND conname = 'ia_importacoes_eliminacao_check'`)).rows[0].d;
+/** Concluída (IMPORTADA, registro do contrato em resultado) com a leitura revisada em dados, como a tela grava. */
+async function concluidaComLeitura(c: Cenario) {
+  const i = await documentoConcluido(c);
+  await f.query(`UPDATE ia_importacoes SET dados = $2::jsonb WHERE id = $1`, [i.id, JSON.stringify(LEITURA_REVISADA)]);
+  return i;
+}
+/** Vínculo da 061 (fixture com replica, como no caso da 157 acima). */
+async function vinculo061(c: Cenario, i: { id: string; documento: string; cliente: string }) {
+  const orig = (await a.query<{ id: string; sha256: string }>(`SELECT id::text, sha256 FROM ia_documento_originais WHERE documento_id = $1`, [i.documento])).rows[0];
+  await f.query(`INSERT INTO contrato_importacoes (empresa_id, importacao_id, cliente_id, fechamento_id, contrato_id, contrato_versao_id, documento_original_id, documento_sha256,
+       situacao_contrato, financeiro_declarado, agenda_a_partir_de, data_evento, horario_inicio, horario_fim, decisoes, declaracao, chave_idempotencia, payload_hash,
+       conferido_por, conferido_papel, conferido_em, request_id)
+     VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $4, $5, 'VIGENTE', 'NAO_CONFERIDO', current_date, current_date, '14:00', '18:00', '{}'::jsonb,
+       'Declaração sintética da fixture 158.', gen_random_uuid(), $5, $6, 'ADMINISTRATIVO', now(), gen_random_uuid())`,
+    [c.empresa, i.id, i.cliente, orig.id, orig.sha256, c.usuario]);
+}
+/** Cancelamento como o código da 064: dados || {substituicao: resultado}, resultado e cliente nulos (fixture com replica; o CHECK vale igual). */
+const cancelar064 = (imp: string) =>
+  f.query(`UPDATE ia_importacoes SET status = 'DESCARTADA', versao = versao + 1, dados = dados || jsonb_build_object('substituicao', resultado), resultado = NULL, cliente_id = NULL WHERE id = $1`, [imp]);
+
+test("158: precheck, aplicação, postcheck, reaplicação recusada, down antes da 1ª concluída, e a concluída que a 157 deixou vira candidata", { skip: !opt(), timeout: 120_000 }, async () => {
+  // Como em staging: concluída com a leitura já eliminada pela 157 e dados ainda cheios.
+  const c = await cenario(a);
+  const x = await concluidaComLeitura(c);
+  const r157 = (await eliminar(c.empresa, x.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  assert.equal((await registro(r157)).importacoes, 0);
+  assert.deepEqual((await importacoes(x.documento))[0].dados, LEITURA_REVISADA);
+  assert.equal(await eliminar(c.empresa, x.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"), null);
+  await a.query(PRE158);
+  await a.query(UP158);
+  await a.query(POS158);
+  await recusa(a.query(UP158), /158 já aplicada/);
+  await recusa(a.query(PRE158), /158 já presente ou divergente/);
+  // r3 P2 do recorte A4: o down da 157 com a 158 instalada recusa pela 158 (a guarda vem antes da de eliminação feita) e
+  // não muda nada: as funções da 158 seguem lá.
+  await recusa(a.query(DOWN), /Rollback 157: a 158 está instalada; rodar antes o rollback da 158/);
+  assert.equal((await a.query(`SELECT to_regprocedure('kidmais_158_dados_eliminados(jsonb)') IS NOT NULL AND to_regclass('ia_eliminacoes') IS NOT NULL AS ok`)).rows[0].ok, true);
+  assert.match(await checkDaImportacao(), /IMPORTADA/);
+  // Down sem concluída eliminada: volta o CHECK e os corpos da 157; as funções da 158 somem.
+  await a.query(DOWN158);
+  assert.doesNotMatch(await checkDaImportacao(), /IMPORTADA/);
+  assert.equal((await a.query(`SELECT to_regprocedure('kidmais_158_dados_eliminados(jsonb)') IS NULL AS n`)).rows[0].n, true);
+  assert.equal(await eliminar(c.empresa, x.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"), null);
+  await a.query(PRE158);
+  await a.query(UP158);
+  await a.query(POS158);
+  // Com a 158, a mesma concluída tem o que eliminar: só a leitura revisada da importação.
+  const antes = (await importacoes(x.documento))[0];
+  const r158 = (await eliminar(c.empresa, x.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  assert.ok(r158);
+  assert.deepEqual(await registro(r158), { motivo: "RETENCAO_LEITURA_CONCLUIDA", escopo: "LEITURA", pedido_ref: null, originais: 0, extracoes: 0, evidencias: 0, importacoes: 1 });
+  const [depois] = await importacoes(x.documento);
+  assert.deepEqual([depois.status, depois.versao, depois.dados, depois.eliminacao_id], ["IMPORTADA", antes.versao + 1, {}, r158]);
+  assert.deepEqual(depois.resultado, antes.resultado);
+  assert.ok((await original(x.documento))[0].conteudo);
+  assert.equal(await docMarca(x.documento), null);
+  assert.equal(await eliminar(c.empresa, x.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"), null);
+  // Down recusado: a leitura revisada da concluída não volta.
+  await recusa(a.query(DOWN158), /há importação concluída eliminada/);
+  await a.query(POS158);
+  await a.query(POS);
+});
+
+test("158 concluída: uma eliminação leva leitura, evidências e a leitura revisada; status, resultado e PDF ficam; TUDO segue recusado", { skip: !opt() }, async () => {
+  const c = await cenario(a);
+  const i = await concluidaComLeitura(c);
+  const antes = (await importacoes(i.documento))[0];
+  await recusa(eliminar(c.empresa, i.documento, "RETENCAO_NAO_CONCLUIDA", "TUDO"), /Importação concluída: o original fica com o contrato/);
+  const rid = (await eliminar(c.empresa, i.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  assert.deepEqual(await registro(rid), { motivo: "RETENCAO_LEITURA_CONCLUIDA", escopo: "LEITURA", pedido_ref: null, originais: 0, extracoes: 1, evidencias: 1, importacoes: 1 });
+  const [depois] = await importacoes(i.documento);
+  assert.deepEqual([depois.status, depois.versao, depois.dados, depois.eliminacao_id], ["IMPORTADA", antes.versao + 1, {}, rid]);
+  assert.deepEqual(depois.resultado?.contratoHistorico, JSON.parse(JSON.stringify(i.snapshot)));
+  assert.equal((await extracoes(i.documento))[0].resultado, null);
+  assert.equal(await evidencias(i.documento), 0);
+  assert.equal((await original(i.documento))[0].nome_original, "contrato.pdf");
+  // A importação eliminada não muda mais por fora (a guarda da 064 recusa antes) e, mesmo sem os gatilhos, o CHECK
+  // da 158 não deixa a leitura voltar.
+  await recusa(a.query(`UPDATE ia_importacoes SET versao = versao + 1, dados = '{"x":1}'::jsonb WHERE id = $1`, [i.id]), /Importação encerrada não muda|eliminacao_check|Eliminação/);
+  await recusa(f.query(`UPDATE ia_importacoes SET dados = '{"x":1}'::jsonb WHERE id = $1`, [i.id]), /ia_importacoes_eliminacao_check/);
+  // PEDIDO TUDO depois: só o PDF sai; a importação já está sem leitura e não conta de novo.
+  const pedido = (await eliminar(c.empresa, i.documento, "PEDIDO", "TUDO", "titular pediu em 10/12", c.usuario))!;
+  assert.deepEqual(await registro(pedido), { motivo: "PEDIDO", escopo: "TUDO", pedido_ref: "titular pediu em 10/12", originais: 1, extracoes: 0, evidencias: 0, importacoes: 0 });
+  assert.equal((await importacoes(i.documento))[0].status, "IMPORTADA");
+  await a.query(POS158);
+});
+
+test("158 com a 064: substituicao preservada; cancelamento depois da eliminação passa pelo CHECK", { skip: !opt() }, async () => {
+  // (a) cancelada antes: DESCARTADA com vínculo, dados = leitura + substituicao → fica só a substituicao.
+  const c = await cenario(a);
+  const i = await concluidaComLeitura(c);
+  await vinculo061(c, i);
+  await cancelar064(i.id);
+  const antes = (await importacoes(i.documento))[0];
+  assert.equal(antes.status, "DESCARTADA");
+  await recusa(eliminar(c.empresa, i.documento, "RETENCAO_NAO_CONCLUIDA", "TUDO"), /Importação concluída/);
+  const rid = (await eliminar(c.empresa, i.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  assert.equal((await registro(rid)).importacoes, 1);
+  const [depois] = await importacoes(i.documento);
+  const substituicao = (antes.dados as { substituicao: unknown }).substituicao;
+  assert.ok(substituicao);
+  assert.deepEqual([depois.status, depois.dados, depois.eliminacao_id], ["DESCARTADA", { substituicao }, rid]);
+  // (b) cancelada depois: IMPORTADA eliminada pela 158 e depois cancelada pelo CÓDIGO da 064 (substituirImportacaoCancelada),
+  //     na conexão normal, com a guarda da 157/064 e o CHECK da 158 ativos (r4 P3). Só o predicado "contrato cancelado?" é
+  //     trocado dentro da transação (o vínculo da fixture aponta para um contrato sintético), como no teste L1; ROLLBACK no fim.
+  const j = await concluidaComLeitura(c);
+  await vinculo061(c, j);
+  const r2 = (await eliminar(c.empresa, j.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  const marcada = (await importacoes(j.documento))[0];
+  assert.deepEqual([marcada.status, marcada.dados, marcada.eliminacao_id], ["IMPORTADA", {}, r2]);
+  await a.query("BEGIN");
+  try {
+    assert.equal((await a.query<{ r: string }>("SELECT current_setting('session_replication_role') AS r")).rows[0].r, "origin", "gatilhos ativos");
+    await a.query(`CREATE OR REPLACE FUNCTION kidmais064_contrato_cancelado(importacao uuid) RETURNS boolean
+      LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$ SELECT importacao = '${j.id}'::uuid $$`);
+    const db = executor(a);
+    const lida = (await lerImportacao(db, c.empresa, j.id, true))!;
+    assert.equal(await substituirImportacaoCancelada(db, c.empresa, lida, c.usuario), true, "064 escreveu na eliminada");
+    const [k] = await importacoes(j.documento);
+    assert.deepEqual([k.status, k.versao, k.eliminacao_id, k.resultado], ["DESCARTADA", marcada.versao + 1, r2, null]);
+    assert.deepEqual(Object.keys(k.dados as object), ["substituicao"]);
+    const sub = (k.dados as { substituicao: { resultado: unknown; clienteId: string } }).substituicao;
+    assert.deepEqual(sub.resultado, marcada.resultado, "o registro do contrato cancelado fica na substituicao");
+    assert.equal(JSON.stringify(k.dados).includes("Lia Souza"), false, "a leitura revisada não volta");
+    // Pela conexão normal, a eliminada cancelada não recebe leitura de volta (guarda ou CHECK) nem muda o status de novo.
+    await a.query("SAVEPOINT s1");
+    await assert.rejects(a.query(`UPDATE ia_importacoes SET versao = versao + 1, dados = dados || '{"extracao":{}}'::jsonb WHERE id = $1`, [j.id]), /Importação encerrada não muda|eliminacao_check/);
+    await a.query("ROLLBACK TO SAVEPOINT s1");
+    assert.equal(await eliminar(c.empresa, j.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"), null);
+  } finally {
+    await a.query("ROLLBACK");
+  }
+  assert.equal((await importacoes(j.documento))[0].status, "IMPORTADA", "ROLLBACK devolveu o predicado e a linha");
+  // (c) concluída sem leitura revisada (dados vazios): nada a eliminar na importação.
+  const z = await documentoConcluido(c);
+  const r3 = (await eliminar(c.empresa, z.documento, "RETENCAO_LEITURA_CONCLUIDA", "LEITURA"))!;
+  assert.equal((await registro(r3)).importacoes, 0);
+  assert.equal((await importacoes(z.documento))[0].eliminacao_id, null);
+  await a.query(POS158);
 });

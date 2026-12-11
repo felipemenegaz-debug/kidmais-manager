@@ -7,7 +7,7 @@ import { calcularResumoComercial } from '../../../comercial/services/pricing.ser
 import { lerPrecosCorrentes } from '../../../comercial/pacote-precos.ts';
 import { agendaPorEscopoInstalada, capacidadesDaAgenda, unidadesComRegime, unidadesDaEmpresa, type EscopoAgenda } from '../../../disponibilidade/escopo.ts';
 import { lerRegraCapacidadeAgenda, listarConfiguracoesAgendaAtivas } from '../../../disponibilidade/repositories/disponibilidade.repository.ts';
-import { consultarDisponibilidadePeriodo, duracaoDoPacoteDaEmpresa } from '../../../disponibilidade/services/availability.service.ts';
+import { consultarDisponibilidadePeriodo, duracaoDoPacoteDaEmpresa, horarioValeNaData } from '../../../disponibilidade/services/availability.service.ts';
 import { combinadosPublicos } from '../../../agenda/combinados-publicos.ts';
 import { lerRegrasPagamento, REGRAS_PUBLICAS_ANTES_DA_077 } from '../../../comercial/regras-pagamento.ts';
 import type { ConfiguracaoAtendimento } from '../core.ts';
@@ -45,6 +45,8 @@ async function unidadesAgenda(ex: DbExecutor, empresaId: string): Promise<{ ids:
  *  - unidade pedida SEM agenda própria: a empresa inteira, todas as unidades (EMPRESA) — nunca a de outra unidade;
  *  - sem unidade pedida: a única unidade com agenda, se houver só uma; senão a empresa inteira.
  */
+/** Production 11/12/2026: marca (comentário SQL) das idas de `turnosDoDia`, para os testes de inércia contarem o bloco. */
+export const MARCA_TURNOS_DO_DIA = '/* walle:turnos-do-dia */ ';
 export async function escopoDaConsulta(ex: DbExecutor, empresaId: string, unidade: string | null): Promise<{ escopo: EscopoAgenda; consultado: EscopoAgendaConsultado }> {
   if (!(await agendaPorEscopoInstalada(ex))) return { escopo: { empresaId, estabelecimentoId: null }, consultado: { tipo: 'GERAL' } };
   const agenda = (await unidadesDaEmpresa(ex, empresaId)).map((u) => u.id);
@@ -223,6 +225,17 @@ export function fontesPostgres(ex: DbExecutor, alvo: { empresaId: string; ambien
       const [dia] = await consultarDisponibilidadePeriodo(data, data, ex, undefined, e, { duracaoMinutos: await duracaoDoPacoteDaEmpresa(ex, empresaId, pacote ?? undefined),
         ...((await combinadosPublicos(ex)) ? { incluirCombinados: true } : {}) });
       return { periodos: periodos(dia), escopo: consultado };
+    },
+    // Production 11/12/2026: os turnos da agenda NA DATA — os mesmos horários do escopo que o catálogo usa (horariosDoEscopo,
+    // com o horário livre do modo LIVRE) filtrados pela mesma regra de dia da semana e desativação da disponibilidade
+    // (horarioValeNaData). Revisão Fable r1 (P3-5): leitura leve, sem ocupações, bloqueios nem duração do pacote.
+    async turnosDoDia(data, unidade) {
+      // As idas desta leitura levam a marca MARCA_TURNOS_DO_DIA (comentário SQL): a inércia do U2r 7b as reconhece como o
+      // bloco acrescentado por esta correção, como fez com as regras de pagamento.
+      const marcado: DbExecutor = { query: (sql, valores) => ex.query(`${MARCA_TURNOS_DO_DIA}${sql}`, valores) };
+      const lista = await horariosDoEscopo(marcado, await escopo(marcado, empresaId, unidade));
+      return lista.filter((c) => c.codigo === 'HORARIO_LIVRE' || horarioValeNaData(c, data))
+        .map((c) => ({ codigo: c.codigo, nome: c.nome, inicio: c.horarioInicioPadrao.slice(0, 5), fim: c.horarioFimPadrao.slice(0, 5) }));
     },
     async alternativas(data, unidade, turno, quantas, pacote) {
       const inicio = data > alvo.hoje ? (somarDias(data, -7) > alvo.hoje ? somarDias(data, -7) : alvo.hoje) : alvo.hoje;
