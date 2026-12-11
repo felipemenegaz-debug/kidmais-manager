@@ -1,11 +1,12 @@
 import type { Instrumentation } from 'next';
-import { instalarRegistroDeRejeicoes, registrarErroDaRequisicao } from './lib/http/erros-do-servidor.ts';
+import { protegerConsoleDeErros, registrarErroDaRequisicao } from './lib/http/erros-do-servidor.ts';
 
 /** Uma linha ao iniciar o processo com o estado da troca de host (plano D4), sem o valor de nenhuma variável. */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
-  // Rejeição não tratada: linha sanitizada além da do Next; só registra se o Next já tem ouvinte (não muda vida/morte do processo).
-  instalarRegistroDeRejeicoes(process);
+  // Erro que o Next imprime cru (rejeição, exceção não capturada, erro de requisição): o console recebe a cópia
+  // sanitizada. Não mexe nos ouvintes do processo nem na vida/morte dele (lib/http/erros-do-servidor.ts).
+  protegerConsoleDeErros();
   // Flags com valor fora da convenção (lib/config/flags.ts): só avisa, com nome e motivo, nunca o valor; nunca derruba.
   try {
     const { conferirFlagsNaSubida, linhasDaConferencia } = await import('./lib/config/subida');

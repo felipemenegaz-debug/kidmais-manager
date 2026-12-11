@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { enviarOtpComAmbiente } from "@/lib/identidade/delivery";
@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     if (isIdentityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Identidade API]", error, error.httpStatus);
       return noStore(
         NextResponse.json(
           {

@@ -1,4 +1,4 @@
-import { erroParaLog } from "./erros-do-servidor.ts";
+import { erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isContratoServiceError } from "../contratos/services/errors";
@@ -28,6 +28,7 @@ export function apiErrorResponse(error: unknown) {
   const marketingSemSchema = schemaAusente(error);
   if (marketingSemSchema) error = marketingSemSchema;
   if (isClienteServiceError(error) || isContratoServiceError(error) || error instanceof FechamentoServiceError || error instanceof PricingServiceError || error instanceof AvailabilityServiceError || error instanceof PacoteAdminError || isPagamentoServiceError(error) || error instanceof MarketingError) {
+    registrarFalhaDeServico("[Kidmais CRM API]", error, error.httpStatus);
     return NextResponse.json(
       {
         ok: false,

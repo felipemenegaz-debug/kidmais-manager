@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { isContratoServiceError } from "@/lib/contratos/services";
 import { isIdentityServiceError } from "@/lib/identidade/services";
@@ -35,6 +35,7 @@ export function erroContratoPublico(error: unknown) {
     return noStoreContrato(NextResponse.json({ ok: false, erro: 'A formalização não foi concluída: conflito de agenda ou alteração concorrente. Atualize o contrato e tente novamente.', codigo: 'FORMALIZACAO_CONFLITO' }, { status: 409 }));
   }
   if (isContratoServiceError(error) || isIdentityServiceError(error)) {
+    registrarFalhaDeServico("[Kidmais Contrato Público]", error, error.httpStatus);
     return noStoreContrato(
       NextResponse.json(
         {

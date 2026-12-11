@@ -77,3 +77,16 @@ test('nunca lança: getter que lança, Proxy hostil, JSON impossível', () => {
   assert.doesNotThrow(() => erroParaLog(proxy));
   assert.equal(typeof erroParaLog(proxy), 'string');
 });
+
+test('r2: espaço não separável (e afins) entre dígitos e e-mail com parte local entre aspas também são mascarados', () => {
+  for (const sep of [' ', ' ', ' ', ' ', '　', '​', '‑']) {
+    const linha = erroParaLog(new Error(`telefone 98765${sep}4321 e CPF 123${sep}456${sep}789${sep}09`));
+    assert.ok(!/98765|4321|123.?456/.test(linha), `separador U+${sep.codePointAt(0)!.toString(16)}: ${linha}`);
+    assert.match(linha, /telefone <numero> e CPF <numero>/);
+  }
+  for (const email of ['"ana"@example.com', '"ana maria"@example.com', '"ana@casa"@example.com']) {
+    const linha = erroParaLog(new Error(`destino ${email} recusado`));
+    assert.ok(!/ana|example\.com/.test(linha), linha);
+    assert.match(linha, /destino <email> recusado/);
+  }
+});

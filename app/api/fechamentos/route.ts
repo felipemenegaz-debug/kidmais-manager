@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
@@ -102,7 +102,8 @@ function requestMetadata(request: NextRequest) {
  */
 async function recusaDaPreferencia(d: z.infer<typeof fechamentoSchema>, escopo: EscopoCotacaoPublica, codigoPacote: string) {
   if (!d.salaoPreferido || !d.configuracaoId || !(await combinadosPublicos(db()))) return null;
-  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db()).catch(() => null);
+  // Falha do banco aqui sobe até o .catch de quem chama, que a registra e devolve null (vale o erro original).
+  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   if (!pacote) return null;
   const decisao = await withTransaction(async (tx) => {
     await tx.query("SET TRANSACTION READ ONLY");
@@ -393,6 +394,7 @@ export async function POST(request: NextRequest) {
       isIdentityServiceError(error) ||
       isClienteServiceError(error)
     ) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,

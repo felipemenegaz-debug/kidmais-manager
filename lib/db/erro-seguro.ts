@@ -47,14 +47,19 @@ function identificador(valor: unknown, max = 63): string | undefined {
 export function mascararTexto(valor: string, max = LIMITE_MENSAGEM): string {
   return valor
     .slice(0, LIMITE_ENTRADA)
+    // Todo separador de espaço (U+00A0, U+202F, U+2000–U+200A...) e os de largura zero viram espaço comum antes das
+    // máscaras: senão "98765<U+00A0>4321" escaparia da máscara de números.
+    .replace(/[\s​-‍⁠]+/g, " ")
     // URL: credencial (usuario:senha@) e query/fragmento saem; esquema, host e caminho ficam (dígitos longos caem abaixo).
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1<credencial>@")
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#][^\s]*/gi, "$1?<query>")
+    // E-mail com a parte local entre aspas ("ana maria"@exemplo.com), antes da forma comum.
+    .replace(/"[^"\n]{0,64}"@[^\s@"'<>()]+/g, "<email>")
     .replace(/[^\s@"'<>()]+@[^\s@"'<>()]+/g, "<email>")
     // Valor de entrada citado pelo Postgres (invalid input syntax for type uuid: "..."). Identificador citado fica.
     .replace(/: "[^"]*"/g, ': "<valor>"')
-    // 8 ou mais dígitos, com ou sem separador (CPF, CNPJ, telefone, CEP, cartão).
-    .replace(/\+?\d[\d.\-/() ]*\d/g, (trecho) => (trecho.replace(/\D/g, "").length >= 8 ? "<numero>" : trecho))
+    // 8 ou mais dígitos, com ou sem separador (CPF, CNPJ, telefone, CEP, cartão); hífens tipográficos contam.
+    .replace(/\+?\d[\d.\-‐-―/() ]*\d/g, (trecho) => (trecho.replace(/\D/g, "").length >= 8 ? "<numero>" : trecho))
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max);
@@ -85,6 +90,59 @@ export function erroSeguro(erro: unknown, profundidade = PROFUNDIDADE_CAUSA): Er
     return seguro(erro, profundidade);
   } catch {
     return { nome: "ERRO_ILEGIVEL" };
+  }
+}
+
+/** Propriedades que continuam visíveis na cópia: códigos e nomes de objeto do schema (nunca valores) e o digest do Next. */
+const CAMPOS_DA_COPIA = ["code", "severity", "schema", "table", "column", "dataType", "constraint", "digest"] as const;
+const LIMITE_QUADROS = 30;
+const LIMITE_ERROS_AGREGADOS = 10;
+
+function fixar(alvo: object, chave: string | symbol, valor: unknown) {
+  Object.defineProperty(alvo, chave, { value: valor, enumerable: false, writable: true, configurable: true });
+}
+
+function copia(erro: Error, profundidade: number): Error {
+  const resultado = Object.create(Object.getPrototypeOf(erro) ?? Error.prototype) as Error;
+  const nome = identificador(ler(erro, "name"), 60) ?? "Error";
+  const textoDaMensagem = ler(erro, "message");
+  const mensagem = typeof textoDaMensagem === "string" ? mascararTexto(textoDaMensagem) : "";
+  const pilha = ler(erro, "stack");
+  // Só os quadros "at ..." (arquivo:linha); o cabeçalho da pilha repete a mensagem crua e é refeito com a mascarada.
+  const quadros = typeof pilha === "string" ? pilha.split("\n").filter((l) => /^\s+at /.test(l)).slice(0, LIMITE_QUADROS) : [];
+  fixar(resultado, "name", nome);
+  fixar(resultado, "message", mensagem);
+  fixar(resultado, "stack", [`${nome}: ${mensagem}`, ...quadros].join("\n"));
+  for (const campo of CAMPOS_DA_COPIA) {
+    const valor = identificador(ler(erro, campo), campo === "code" ? 40 : 63);
+    if (valor !== undefined) (resultado as unknown as Record<string, unknown>)[campo] = valor;
+  }
+  // Marca do React que os filtros do Next consultam (postpone): mantida para a cópia ser tratada igual ao original.
+  const tipoReact = ler(erro, "$$typeof");
+  if (typeof tipoReact === "symbol") fixar(resultado, "$$typeof", tipoReact);
+  const causa = ler(erro, "cause");
+  if (causa !== undefined && causa !== erro && profundidade > 1) {
+    fixar(resultado, "cause", causa instanceof Error ? copia(causa, profundidade - 1) : erroParaLog(causa));
+  }
+  const agregados = ler(erro, "errors");
+  if (Array.isArray(agregados)) {
+    fixar(resultado, "errors", agregados.slice(0, LIMITE_ERROS_AGREGADOS).map((e) => (e instanceof Error && profundidade > 1 ? copia(e, profundidade - 1) : erroParaLog(e))));
+  }
+  return resultado;
+}
+
+/**
+ * Cópia do erro que pode ir inteira ao console: mesmo protótipo (instanceof e o formatador do Next continuam valendo),
+ * mesmo nome, código, digest e nomes de objeto do pg; mensagem mascarada; pilha só com os quadros; nenhuma outra
+ * propriedade (detail, where, hint, internalQuery, query, parameters...). O original não é tocado. Nunca lança.
+ */
+export function copiaSeguraDoErro(erro: Error, profundidade = PROFUNDIDADE_CAUSA): Error {
+  try {
+    return copia(erro, profundidade);
+  } catch {
+    const ilegivel = new Error("ERRO_ILEGIVEL");
+    fixar(ilegivel, "stack", "Error: ERRO_ILEGIVEL");
+    return ilegivel;
   }
 }
 

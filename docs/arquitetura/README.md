@@ -283,10 +283,18 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   (11/12/2026) o erro vai para o log pelo sanitizador único `lib/db/erro-seguro.ts` (nome, código, constraint/tabela/
   coluna do pg e mensagem curta com e-mail, números longos e query de URL mascarados; nunca detail, query, parâmetros
   nem stack), reexportado para `app/` por `lib/http/erros-do-servidor.ts`. Os funis de 500 o usam com a referência na
-  mesma linha; `instrumentation.ts` registra `onRequestError` e uma linha sanitizada por rejeição não tratada; o pool
-  principal tem ouvinte de `error`. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova `console.error/warn` novo
-  com erro cru. Falta: o Next continua imprimindo a própria linha crua de erro não tratado; sem id de requisição, tempo
-  nem log estruturado (6b) e sem prazo global de consulta (6c).
+  mesma linha, e erro de serviço reconhecido que vira 5xx (ex.: `FALHA_ENVIO_OTP`, 503) ganha uma linha
+  (`registrarFalhaDeServico`) sem mudar a resposta. `instrumentation.ts` registra `onRequestError` com o MODELO da rota
+  (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto. O pool principal tem
+  ouvinte de `error`. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova `console.error/warn` novo com erro cru.
+  As linhas que o próprio Next 16.3.4 imprime (rejeição não tratada, exceção não capturada e o erro da requisição,
+  logado antes do `onRequestError`) passam todas por `console.error`: no `register()` o console é embrulhado
+  (`protegerConsoleDeErros`) e todo argumento `Error` vira uma cópia com o mesmo protótipo, nome, código, digest e nomes
+  do schema, mensagem mascarada e pilha só com os quadros, sem detail/where. Ouvintes do processo, o filtro do Next e a
+  vida do processo não mudam (provado em processo filho com os ouvintes reais do Next, em
+  `lib/http/erros-do-servidor.test.ts`). Continua vazando: texto (string) com dado pessoal rejeitado ou logado cru, que
+  não é `Error` e passa como veio; e qualquer código que reatribua `console.error` depois do `register()`. Falta: sem id
+  de requisição, tempo nem log estruturado (6b) e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

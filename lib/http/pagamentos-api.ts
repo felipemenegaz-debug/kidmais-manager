@@ -1,4 +1,4 @@
-import { erroParaLog } from "./erros-do-servidor.ts";
+import { erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isPagamentoServiceError } from "../pagamentos/services";
@@ -17,6 +17,7 @@ export function erroPagamentoApi(error: unknown) {
   if (error instanceof ResumoTenantError || error instanceof PacoteAdminError) return apiErrorResponse(error);
   if (error instanceof AlteracaoFinanceiraError) return noStore(NextResponse.json({ok:false,erro:error.message,codigo:error.code},{status:error.status}));
   if (isPagamentoServiceError(error) || isClienteServiceError(error)) {
+    registrarFalhaDeServico("[Kidmais Pagamentos API]", error, error.httpStatus);
     return noStore(NextResponse.json({
       ok: false,
       erro: error.message,
