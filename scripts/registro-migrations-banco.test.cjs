@@ -386,6 +386,54 @@ test('lerEmC: postcheck com P0001 e ROLLBACK sem resposta = estouro propagado (C
   assert.equal(enviados.at(-1), 'ROLLBACK');
 });
 
+/**
+ * CLI num processo filho (11/12): troca só o módulo pg (cliente simulado sem nenhum recurso do Node) e o alvo/identidade de
+ * staging. Antes do conserto, os dois casos saíam com código 0 e sem a linha CODIGO (prazos com unref, laço vazio).
+ */
+function rodarCliFilho(caso) {
+  const {spawnSync} = require('node:child_process');
+  const filho = `
+    const path = require('node:path');
+    const {EventEmitter} = require('node:events');
+    const dir = process.argv[1], caso = process.argv[2];
+    let n = 0;
+    class Client extends EventEmitter {
+      constructor() { super(); this.n = n++; }
+      async connect() { if (this.n > 0) throw Object.assign(new Error('connect ECONNREFUSED'), {code: 'ECONNREFUSED'}); }
+      query() { if (caso === 'perda') setImmediate(() => this.emit('end')); return new Promise(() => {}); }
+      async end() {}
+    }
+    require.cache[require.resolve('pg', {paths: [dir]})] = {exports: {Client}, loaded: true};
+    const s116 = require(path.join(dir, 'migration-116-staging.cjs'));
+    const stg = require(path.join(dir, 'conexao-staging.cjs'));
+    s116.alvo = () => ({host: '127.0.0.1', port: 1});
+    stg.conferirIdentidade = () => {};
+    const r = require(path.join(dir, 'registro-migrations-banco.cjs'));
+    process.argv = [process.argv[0], 'registro-migrations-banco.cjs', '--ambiente', 'staging', '--conferir-registro', '--ids', '130'];
+    r.cli();`;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(PG|DATABASE_|KIDMAIS_)/.test(k)));
+  const inicio = Date.now();
+  const res = spawnSync(process.execPath, ['-e', filho, __dirname, caso], {encoding: 'utf8', env, timeout: 60000, windowsHide: true});
+  return {...res, ms: Date.now() - inicio};
+}
+
+test('CLI: conexão cai com a instrução pendente e sem liquidação = espera o prazo, imprime o resultado e sai com código 1 (nunca 0 calado)', () => {
+  const res = rodarCliFilho('perda');
+  assert.equal(res.signal, null, 'terminou sozinho, sem o limite do teste');
+  assert.match(res.stdout, /^ERRO_VERIFICACAO REGISTRO IDENTIDADE sqlstate=indisponivel$/m, res.stdout + res.stderr);
+  assert.match(res.stdout, /^CODIGO 1$/m, res.stdout + res.stderr);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.ok(res.ms >= 9000, 'esperou o prazo de liquidação (10 s), não saiu antes: ' + res.ms + ' ms');
+});
+
+test('CLI: operação pendente sem nenhum recurso vivo = rede de segurança RECUSADO SEM_RESULTADO e código 1', () => {
+  const res = rodarCliFilho('pendente');
+  assert.equal(res.signal, null, 'terminou sozinho, sem o limite do teste');
+  assert.match(res.stderr, /^RECUSADO SEM_RESULTADO /m, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /^CODIGO /m, 'sem resultado não há linha CODIGO');
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+});
+
 test('lerEmC: postcheck com P0001 e ROLLBACK respondido = reprovação normal (aprovado false)', async () => {
   const db = {query: texto => (texto === 'POSTCHECK_FALSO' ? Promise.reject(erroPg('P0001', 'ERROR', 'postcheck reprovado')) : Promise.resolve({rows: []}))};
   const res = await r._teste.postcheckEmC(db, {postcheck: 'POSTCHECK_FALSO'});
