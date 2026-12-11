@@ -57,7 +57,7 @@ export function montarRespostaAjuda(secao: number, trechos: readonly string[]): 
 }
 
 /** Chamada pelo Model Router (workload REDIGIR_AJUDA). Falha ou escolha inválida ⇒ REPROVADA (fica a sugestão incerta). */
-export async function redigirAjudaComModelo(e: EntradaRedacaoAjuda, roteador: RoteadorModelos, alvo: AlvoRoteamento, limite: { maxTentativas?: number; prazoMs?: number } = {}): Promise<{ redacao: RedacaoAjuda; roteado: ResultadoRoteado<unknown> }> {
+export async function redigirAjudaComModelo(e: EntradaRedacaoAjuda, roteador: RoteadorModelos, alvo: AlvoRoteamento, limite: { maxTentativas?: number; prazoTotalMs?: number } = {}): Promise<{ redacao: RedacaoAjuda; roteado: ResultadoRoteado<unknown> }> {
   const roteado = await roteador.executar({
     workload: "REDIGIR_AJUDA",
     mensagens: mensagensRedacaoAjuda(e),

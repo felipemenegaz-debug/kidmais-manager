@@ -1709,13 +1709,13 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       const alvoConfirmar = await alvo("luna_redigir_ajuda");
       const paraIndicar = saldo();
       if (!paraIndicar) return null;
-      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, alvoIndicar, paraIndicar);
+      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, alvoIndicar, { maxTentativas: paraIndicar.maxTentativas, prazoTotalMs: paraIndicar.prazoMs });
       anotar(indicacao.roteado);
       const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
       if (indicadas.length === 0) return null;
       const paraConfirmar = saldo();
       if (!paraConfirmar) return null;
-      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, alvoConfirmar, paraConfirmar);
+      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, alvoConfirmar, { maxTentativas: paraConfirmar.maxTentativas, prazoTotalMs: paraConfirmar.prazoMs });
       anotar(confirmacao.roteado);
       if (confirmacao.redacao.tipo !== "TEXTO") return null;
       const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);

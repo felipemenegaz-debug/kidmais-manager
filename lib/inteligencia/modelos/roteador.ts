@@ -264,9 +264,17 @@ export class RoteadorModelos {
     let causa: CausaModelo = "SEM_CHAVE";
     let tentouAlgum = false;
     let recusaOrcamento: { recusa: RecusaReserva; tokens: number } | null = null;
-    // Teto de chamadas do pedido (retry e fallback somados): conferido antes de cada chamada, antes da reserva.
+    // Teto de chamadas do pedido (retry e fallback somados) e prazo total: conferidos antes de cada chamada.
     let chamadasFeitas = 0;
-    const noTeto = () => pedido.maxTentativas !== undefined && chamadasFeitas >= pedido.maxTentativas;
+    const inicioPedido = relogio();
+    const restantePedido = () => (pedido.prazoTotalMs === undefined ? null : pedido.prazoTotalMs - (relogio() - inicioPedido));
+    const semPrazo = () => { const r = restantePedido(); return r !== null && r <= 0; };
+    /** Nenhuma chamada nova: teto do pedido (antes da 1ª chamada, a causa é ORCAMENTO, o saldo do pedido) ou prazo total (TIMEOUT). */
+    const esgotou = () => {
+      if (pedido.maxTentativas !== undefined && chamadasFeitas >= pedido.maxTentativas) { if (!tentouAlgum) causa = "ORCAMENTO"; return true; }
+      if (semPrazo()) { causa = "TIMEOUT"; return true; }
+      return false;
+    };
 
     for (const [indice, adaptador] of this.candidatos(pedido.workload).entries()) {
       const modelo = adaptador.modeloPara(tier);
@@ -277,19 +285,29 @@ export class RoteadorModelos {
       // H2: circuito por provedor + modelo + workload (falhas do JEV não fecham o Copiloto).
       const chave = chaveCircuito(adaptador.id, modelo, pedido.workload);
 
-      if (noTeto()) break;
+      if (esgotou()) break;
       for (let tentativa = 0; tentativa <= politica.tentativasExtras; tentativa += 1) {
-        // No teto: a causa fica a da última chamada feita (ou a inicial, se nenhuma foi feita).
-        if (noTeto()) break;
+        // No teto de chamadas, a causa fica a da última chamada feita.
+        if (esgotou()) break;
         if (!circuito.permite(chave, relogio())) { causa = "CIRCUITO_ABERTO"; break; }
         // RESERVA antes de cada chamada: o teto vale por tentativa, não por pedido.
         const reserva = await this.reservar(pedido as PedidoModelo<unknown>, alvo, adaptador, modelo);
         if (typeof reserva !== "string") { causa = "ORCAMENTO"; recusaOrcamento = reserva; break; }
+        // A reserva pode ter consumido o prazo total: sem envio, e a reserva é liberada (uso zero, conhecido).
+        if (semPrazo()) {
+          const zero = custoEstimado(this.deps.precos, adaptador.id, modelo, { entrada: 0, saida: 0, cache: null });
+          await this.persistir(this.uso(base, { duracaoMs: 0, erro: "TIMEOUT", tokensEntrada: 0, tokensSaida: 0, custoEstimadoMicros: zero?.micros ?? null, moeda: zero?.moeda ?? null }), reserva, "LIBERAR", alertas);
+          causa = "TIMEOUT";
+          break;
+        }
         tentouAlgum = true;
         chamadasFeitas += 1;
         const inicio = relogio();
         const controle = new AbortController();
-        const timer = setTimeout(() => controle.abort(), pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs);
+        const porChamada = pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs;
+        const resta = restantePedido();
+        // Com prazo total, a chamada nunca passa do tempo que resta até ele.
+        const timer = setTimeout(() => controle.abort(), resta === null ? porChamada : Math.max(1, Math.min(porChamada, resta)));
         try {
           const bruta = await adaptador.gerar(pedido as PedidoModelo<unknown>, modelo, controle.signal, { tier });
           const duracaoMs = Math.max(0, Math.round(relogio() - inicio));

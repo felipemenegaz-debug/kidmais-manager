@@ -26,6 +26,12 @@ export type PedidoModelo<T> = {
    * Para quem tem um saldo de chamadas a respeitar (Copiloto, F1c). 0 ou menos ⇒ nenhuma chamada.
    */
   maxTentativas?: number;
+  /**
+   * Prazo TOTAL deste pedido (ms), contado da entrada no roteador e somando reserva, retry e fallback. Vencido, nenhuma
+   * chamada nova começa (a reserva já feita é liberada sem envio) e cada chamada tem como limite o tempo que resta.
+   * Para quem responde dentro de um prazo próprio (Copiloto, F1c). Padrão: sem prazo total, vale o limite por chamada.
+   */
+  prazoTotalMs?: number;
   /** Validação determinística da saída. Lança se inválida; o roteador trata como RESPOSTA_INVALIDA. */
   validar(texto: string): T;
 };

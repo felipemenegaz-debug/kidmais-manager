@@ -54,7 +54,7 @@ export function posicoesIndicadas(secoes: readonly number[], total: number): num
 }
 
 /** Chamada pelo Model Router (workload INDICAR_AJUDA). Falha ou saída inválida ⇒ nenhuma indicação. */
-export async function indicarSecoesComModelo(e: EntradaIndiceAjuda, roteador: RoteadorModelos, alvo: AlvoRoteamento, limite: { maxTentativas?: number; prazoMs?: number } = {}): Promise<{ indicadas: number[]; roteado: ResultadoRoteado<unknown> }> {
+export async function indicarSecoesComModelo(e: EntradaIndiceAjuda, roteador: RoteadorModelos, alvo: AlvoRoteamento, limite: { maxTentativas?: number; prazoTotalMs?: number } = {}): Promise<{ indicadas: number[]; roteado: ResultadoRoteado<unknown> }> {
   const roteado = await roteador.executar({
     workload: "INDICAR_AJUDA",
     mensagens: mensagensIndiceAjuda(e),
