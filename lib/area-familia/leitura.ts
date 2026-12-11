@@ -41,6 +41,8 @@ export type DocumentoFamilia =
   | { tipo: "comprovante"; id: string; titulo: string };
 
 export type MinhaFesta = {
+  /** A festa exibida (a da sessão ou, em consulta, a passada): vai em toda ação e em todo link de documento. */
+  festaId: string;
   festa: {
     data: string;
     horarioInicio: string;
@@ -177,6 +179,7 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
   // Festa passada: só consulta. Nenhuma parcela oferece Pix (a rota do Pix também só atende a festa da sessão).
   if (passada) for (const p of pagamentos.parcelas) p.pix = false;
   return {
+    festaId,
     festa: {
       data: s.evento.data.slice(0, 10),
       horarioInicio: (s.evento.horarioInicio ?? "").slice(0, 5),

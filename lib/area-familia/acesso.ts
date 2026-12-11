@@ -245,13 +245,15 @@ export type SessaoArea = {
 
 /**
  * Sessão do cookie: ativa, da empresa do endereço e com o acesso ainda aberto. Prazo vencido só recusa (não há motivo
- * PRAZO). Marca o uso no máximo a cada 5 minutos.
+ * PRAZO). Marca o uso no máximo a cada 5 minutos (`marcarUso: false`: só lê, sem gravar).
  *
  * Com `travar` (dentro de transação), prende a pessoa e a sessão (FOR SHARE) até o fim da transação: quem tenta revogar
  * (sair, troca de contato, remoção, desconectar todos) espera o COMMIT, e uma revogação já confirmada durante a espera
  * faz a releitura falhar (o PostgreSQL reavalia o WHERE na versão nova da linha).
  */
-export async function lerSessao(conexao: DbExecutor, empresaCodigo: string, token: string | null | undefined, opcoes?: { travar?: boolean }): Promise<SessaoArea | null> {
+export async function lerSessao(
+  conexao: DbExecutor, empresaCodigo: string, token: string | null | undefined, opcoes?: { travar?: boolean; marcarUso?: boolean },
+): Promise<SessaoArea | null> {
   if (!token || !FORMATO_TOKEN_AREA.test(token) || !CODIGO_EMPRESA_AREA.test(empresaCodigo)) return null;
   const { rows } = await conexao.query<{
     id: string; pessoa_id: string; festa_id: string; empresa_id: string; papel: SessaoArea["papel"]; nome: string | null; tocar: boolean;
@@ -275,7 +277,7 @@ export async function lerSessao(conexao: DbExecutor, empresaCodigo: string, toke
       "SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid AND revogada_em IS NULL AND expira_em > clock_timestamp() FOR SHARE", [s.id]);
     if (pessoa.rowCount !== 1 || sessao.rowCount !== 1) return null;
   }
-  if (s.tocar) {
+  if (s.tocar && opcoes?.marcarUso !== false) {
     await conexao.query("UPDATE area_familia_sessoes SET ultimo_uso_em = clock_timestamp() WHERE id = $1::uuid AND revogada_em IS NULL", [s.id]);
   }
   return {

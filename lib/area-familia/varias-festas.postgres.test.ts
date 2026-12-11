@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
@@ -50,6 +50,8 @@ async function recusaSql(sql: string, params: unknown[], re: RegExp, rotulo: str
   await a.query("ROLLBACK TO SAVEPOINT trava");
 }
 const pepper = () => process.env.IDENTIDADE_OTP_PEPPER as string;
+/** Pedido de troca (cookie e chave da tela): token qualquer quando o teste não exercita a recuperação. */
+const pedido = (token = randomBytes(32).toString("base64url"), chave: string = randomUUID()) => ({ token, chave, pepper: pepper() ?? "pepper-sintetico-da-troca" });
 
 type Festa = { c: Cenario; festaId: string; contratoId: string; codigo: string; cpf: string; clienteId: string; ctx: { empresaId: string; usuarioId: string } };
 type Cliente = { clienteId: string; cpf: string };
@@ -105,10 +107,10 @@ async function entrar(f: Festa, papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL" = "
   return r;
 }
 const sessao = (f: Festa, token: string) => acesso().lerSessao(executor(a), f.codigo, token);
-async function trocar(f: Festa, token: string, destino: string) {
+async function trocar(f: Festa, token: string, destino: string, chave: string = randomUUID()) {
   const s = await sessao(f, token);
   assert.ok(s, "sessão ativa antes da troca");
-  const r = await varias().trocarFesta(executor(a), s, destino, "Safari no iPhone");
+  const r = await varias().trocarFesta(executor(a), s, destino, "Safari no iPhone", pedido(token, chave));
   if (r.ok) await validarAgora(a);
   return r;
 }
@@ -196,6 +198,77 @@ test("156: o contratante vê as festas abertas do mesmo cadastro e troca entre e
     // O limite conta pela raiz, de qualquer filha.
     assert.equal(await varias().raizDaSessao(executor(a), deVolta.sessaoId), raiz.sessaoId);
     assert.equal(await varias().raizDaSessao(executor(a), raiz.sessaoId), raiz.sessaoId);
+  });
+});
+
+test("156: festa exibida — ação de uma aba que mostra outra festa é recusada sem gravar; troca com chave recupera a resposta perdida", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!pronto) return t.skip("modelo sem a 125");
+  await emTx(async () => {
+    const A = await festa(40, undefined, undefined, "Ana Maria Sintética");
+    const B = await festa(60, A.c, doCliente(A), "Bruno Sintético");
+    const raiz = await entrar(A);
+    const deps = { pepper: pepper(), hoje: new Date().toISOString().slice(0, 10) };
+    const eventos = async () => (await a.query("SELECT count(*)::int AS n FROM area_familia_eventos WHERE festa_id IN ($1::uuid, $2::uuid)", [A.festaId, B.festaId])).rows[0].n;
+    const sessoes = async () => (await a.query("SELECT count(*)::int AS n, count(*) FILTER (WHERE revogada_em IS NULL)::int AS ativas FROM area_familia_sessoes WHERE id = $1::uuid OR origem_sessao_id = $1::uuid", [raiz.sessaoId])).rows[0];
+
+    // Aba 1 mostra A; a aba 2 troca para B (o cookie, um por empresa, passa a ser o da filha em B).
+    const chave1 = randomUUID();
+    const paraB = await ok(await trocar(A, raiz.token, B.festaId, chave1));
+    const sB = (await sessao(B, paraB.token))!;
+    // A aba 1 age com a festa que mostra (A): recusada antes de gravar, em toda ação, mesmo a que não tem alvo no corpo.
+    const antes = await eventos();
+    for (const acao of [{ acao: "REMOVER_SEGUNDO" }, { acao: "LINK_SEGUNDO" }, { acao: "CONVIDAR_SEGUNDO", nome: "João Sintético", whatsapp: "21988887777" }] as const) {
+      assert.deepEqual(await acoes().agirComSessao(executor(a), B.codigo, paraB.token, sB, A.festaId, acao as never, deps), { ok: false, motivo: "FESTA_TROCADA" }, acao.acao);
+    }
+    assert.equal(await eventos(), antes, "nada gravado");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'SEGUNDO_RESPONSAVEL'", [B.festaId])).rows[0].n, 0, "nenhum segundo criado em B");
+    // A festa exibida igual à da sessão (inclusive em maiúsculas) segue para a ação.
+    assert.notDeepEqual(await acoes().agirComSessao(executor(a), B.codigo, paraB.token, sB, B.festaId.toUpperCase(), { acao: "REMOVER_SEGUNDO" }, deps), { ok: false, motivo: "FESTA_TROCADA" });
+
+    // Resposta da troca perdida: o navegador ficou com o cookie da raiz. A mesma chave recupera a filha, sem gravar nada,
+    // nem a marca de uso (último uso de 6 minutos atrás continua igual; lerSessao o atualizaria).
+    await a.query("UPDATE area_familia_sessoes SET ultimo_uso_em = clock_timestamp() - interval '6 minutes' WHERE id IN ($1::uuid, $2::uuid)", [paraB.sessaoId, raiz.sessaoId]);
+    const usos = async () => (await a.query("SELECT id::text AS id, ultimo_uso_em FROM area_familia_sessoes WHERE id IN ($1::uuid, $2::uuid) ORDER BY id", [paraB.sessaoId, raiz.sessaoId])).rows;
+    const usosAntes = await usos();
+    const fotografia = await sessoes();
+    const rec = await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId);
+    assert.deepEqual(rec && { token: rec.token, lembrar: rec.lembrar }, { token: paraB.token, lembrar: paraB.lembrar });
+    assert.deepEqual(await usos(), usosAntes, "recuperar não marca uso");
+    // A rota lê a sessão sem marcar uso (marcarUso: false); a leitura comum marca.
+    assert.equal((await acesso().lerSessao(executor(a), A.codigo, raiz.token, { marcarUso: false }))?.festaId, A.festaId);
+    assert.deepEqual(await usos(), usosAntes, "leitura da rota da troca não marca uso");
+    assert.equal(rec?.expiraEm.getTime(), paraB.expiraEm.getTime());
+    assert.equal((await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId.toUpperCase()))?.token, paraB.token, "UUID em maiúsculas");
+    assert.deepEqual(await sessoes(), fotografia, "recuperar não cria nem revoga sessão");
+    // Outra chave, outra festa, outro cookie ou outro buffet: nada a recuperar.
+    assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token), B.festaId), null, "outra chave");
+    assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), A.festaId), null, "outra festa");
+    assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(undefined, chave1), B.festaId), null, "outro cookie");
+    assert.equal(await varias().recuperarTroca(executor(a), A.codigo, { ...pedido(raiz.token, chave1), pepper: "outro" }, B.festaId), null, "sem o pepper");
+    assert.equal(await varias().recuperarTroca(executor(a), "outro-buffet", pedido(raiz.token, chave1), B.festaId), null, "outro buffet");
+    // Repetir a troca com a raiz e a mesma chave enquanto a filha está ativa: recusada sem gravar (a rota então recupera).
+    assert.deepEqual(await trocar(A, raiz.token, B.festaId, chave1), RECUSADO);
+    assert.deepEqual(await sessoes(), fotografia);
+
+    // Troca a partir da filha (B → A), resposta perdida: o cookie ficou com a filha revogada (TROCA_DE_FESTA). A mesma
+    // chave ainda recupera a filha nova; a filha revogada não recupera a troca anterior (chave1) nem abre nada sozinha.
+    const chave2 = randomUUID();
+    const deVolta = await ok(await trocar(B, paraB.token, A.festaId, chave2));
+    assert.equal(await sessao(B, paraB.token), null);
+    assert.equal((await varias().recuperarTroca(executor(a), B.codigo, pedido(paraB.token, chave2), A.festaId))?.token, deVolta.token);
+    assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId), null, "a filha de chave1 caiu");
+    // Fora da janela (a sessão da área só registra uso e revogação; a janela vem por parâmetro), a filha revogada não recupera.
+    assert.equal(varias().JANELA_RECUPERAR_TROCA, "10 minutes");
+    assert.equal(await varias().recuperarTroca(executor(a), B.codigo, pedido(paraB.token, chave2), A.festaId, "0 seconds"), null, "fora da janela");
+
+    // Chave já usada com a raiz sem filha ativa (forçado: a filha cai sem cascata, só ela): a troca é recusada antes de
+    // gravar qualquer coisa (o token derivado já existe).
+    await a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'TROCA_DE_FESTA' WHERE id = $1::uuid", [deVolta.sessaoId]);
+    assert.equal((await linha(raiz.sessaoId)).revogada, false, "a raiz segue ativa");
+    const semFilha = await sessoes();
+    assert.deepEqual(await trocar(A, raiz.token, B.festaId, chave1), RECUSADO, "chave1 já gerou uma sessão");
+    assert.deepEqual(await sessoes(), semFilha, "nada gravado");
+    assert.ok((await ok(await trocar(A, raiz.token, B.festaId))).token !== paraB.token, "chave nova troca normalmente");
   });
 });
 
@@ -481,7 +554,7 @@ test("156: duas conexões — troca concluída × revogação da raiz: a revoga�
     // T (b): a troca B → C termina, com a raiz e a filha presas, e ainda não fez COMMIT.
     const autenticada = (await acesso().lerSessao(executor(b), B.codigo, filha.token))!;
     await comecar(b);
-    const nova = await ok(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"));
+    const nova = await ok(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone", pedido()));
     // R (a): revoga a RAIZ direto (como o cancelamento do contrato da festa A): espera T.
     await comecar(a);
     const revogacao = a.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'CONTRATO_CANCELADO' WHERE id = $1::uuid", [raiz.sessaoId]);
@@ -513,7 +586,7 @@ test("156: duas conexões — revogação que prende a filha e pede a raiz × tr
     await a.query("SELECT 1 FROM area_familia_sessoes WHERE id = $1::uuid FOR UPDATE", [filha.sessaoId]);
     // T (b): a troca B → C entra e trava (raiz e filha no mesmo SELECT, com teto).
     await comecar(b);
-    const troca = varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone").then(
+    const troca = varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone", pedido()).then(
       () => assert.fail("a troca devia desistir"), (e: unknown) => e);
     // A troca já espera a filha presa por R (conferido no PostgreSQL, não pelo relógio).
     await esperaPor(obs, pidB, pidA);
@@ -529,7 +602,7 @@ test("156: duas conexões — revogação que prende a filha e pede a raiz × tr
     assert.equal((await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [C.festaId])).rows[0].n, 0, "nenhuma sessão em C");
     // A repetição da rota encontra a sessão encerrada: "entre de novo".
     await comecar(b);
-    assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"), { ok: false, motivo: "SESSAO" });
+    assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone", pedido()), { ok: false, motivo: "SESSAO" });
     await b.query("ROLLBACK");
   });
 });
@@ -587,7 +660,7 @@ test("156: duas conexões — transação do painel com a empresa travada × tro
     await a.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [A.ctx.empresaId]);
     // T (b): a troca B → C pede a empresa em KEY SHARE antes da trava do cadastro: espera P sem segurar nada.
     await comecar(b);
-    const troca = acompanhar(varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone"));
+    const troca = acompanhar(varias().trocarFesta(executor(b), autenticada, C.festaId, "Safari no iPhone", pedido()));
     await esperaPor(obs, pidB, pidA);
     assert.equal(troca.estado.pronto, false, "a troca espera a empresa");
     // P segue: "Desconectar todos" da festa A pega a trava do cadastro e as sessões sem cruzar com T.
@@ -599,7 +672,7 @@ test("156: duas conexões — transação do painel com a empresa travada × tro
     // A mesma sessão encerrada recebe SESSAO seja qual for o destino: fora do cadastro, a própria festa ou outra do cadastro.
     for (const destino of [outro.festaId, B.festaId, C.festaId, randomUUID()]) {
       await comecar(b);
-      assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, destino, "Safari no iPhone"), { ok: false, motivo: "SESSAO" }, destino);
+      assert.deepEqual(await varias().trocarFesta(executor(b), autenticada, destino, "Safari no iPhone", pedido()), { ok: false, motivo: "SESSAO" }, destino);
       await b.query("ROLLBACK");
     }
     for (const id of [raiz.sessaoId, filha.sessaoId]) assert.equal((await linha(id)).revogada, true, id);
@@ -655,7 +728,7 @@ for (const modo of ["deste aparelho", "de todos"] as const) {
       const cadastro = (await varias().cadastroDaSessao(executor(a), paraSair))!;
       // T (b): o mesmo aparelho troca B → C e ainda não fez COMMIT.
       await comecar(b);
-      const nova = await ok(await varias().trocarFesta(executor(b), (await acesso().lerSessao(executor(b), B.codigo, filha.token))!, C.festaId, "Safari no iPhone"));
+      const nova = await ok(await varias().trocarFesta(executor(b), (await acesso().lerSessao(executor(b), B.codigo, filha.token))!, C.festaId, "Safari no iPhone", pedido()));
       // S (a): espera a trava do cadastro.
       await comecar(a);
       const saida = acompanhar(modo === "deste aparelho"
@@ -713,7 +786,7 @@ test("156: duas conexões — ação da família na festa B × \"Desconectar tod
     await painel.chegou;
     // F (b): o segundo responsável de B marca a pendência: pede a empresa antes da festa B e espera P sem segurá-la.
     await comecar(b);
-    const acao = acompanhar(acoes().agirComSessao(executor(b), B.codigo, seg.token, previa,
+    const acao = acompanhar(acoes().agirComSessao(executor(b), B.codigo, seg.token, previa, B.festaId,
       { acao: "PENDENCIA_FEITA", pendencia: pend }, { pepper: segredo, hoje: new Date().toISOString().slice(0, 10) }));
     await esperaPor(obs, pidB, pidA);
     // F espera na empresa sem segurar B: na transação do painel, B está livre (NOWAIT falharia com 55P03 se F a tivesse).

@@ -16,6 +16,23 @@ export function gerarTokenArea() {
   return randomBytes(32).toString("base64url");
 }
 
+/**
+ * Token da sessão criada por uma troca de festa (156): HMAC com o pepper do token do cookie que pediu a troca e da chave
+ * sorteada pela tela para aquela troca. A mesma troca repetida (resposta perdida) chega ao mesmo token e recupera a sessão
+ * já criada; sem o pepper, conhecer o cookie e a chave não basta para calcular o token. Mesmo formato de gerarTokenArea.
+ */
+export function derivarTokenTroca(tokenDoPedido: string, chave: string, pepper: string) {
+  return createHmac("sha256", pepper).update("area-familia:troca|").update(tokenDoPedido).update("|").update(chave.toLowerCase()).digest("base64url");
+}
+
+/**
+ * Referência opaca da sessão que a tela mostra (vai na página e volta no pedido de troca). Não abre nada: só prova que
+ * o pedido saiu de uma tela desta mesma sessão; outra sessão da mesma festa (A → B → A) tem outra referência.
+ */
+export function referenciaDaSessao(sessaoId: string, pepper: string) {
+  return createHmac("sha256", pepper).update("area-familia:origem|").update(sessaoId.toLowerCase()).digest("base64url");
+}
+
 export function hashTokenArea(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }

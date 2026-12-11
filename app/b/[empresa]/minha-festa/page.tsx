@@ -5,11 +5,11 @@ import AreaFamilia from "@/components/area-familia/AreaFamilia";
 import { MarcaPublicaProvider } from "@/components/fechamento/MarcaPublica";
 import { fonteTexto, fonteTitulo } from "@/components/site/fonte";
 import { empresaDaArea, lerSessao } from "@/lib/area-familia/acesso";
-import { areaFamiliaLigada } from "@/lib/area-familia/http";
+import { areaFamiliaLigada, pepperIdentidade } from "@/lib/area-familia/http";
 import { alvoDaFestaPassada, festaDaSessaoNaLista, listarFestasPassadas, type FestaPassada } from "@/lib/area-familia/festas-passadas";
 import { lerMinhaFesta, type MinhaFesta } from "@/lib/area-familia/leitura";
 import { listarFestasDoContratante, type FestaDoContratante } from "@/lib/area-familia/varias-festas";
-import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
+import { CODIGO_EMPRESA_AREA, nomeCookieArea, referenciaDaSessao } from "@/lib/area-familia/tokens";
 import { REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { marcaDoBuffet } from "@/lib/convites/logo-buffet";
 import { db, withTransaction } from "@/lib/db/postgres";
@@ -95,10 +95,13 @@ export default async function MinhaFestaPage({ params, searchParams }: {
     })
     : { sessao: null, dados: null, festas: [], passadas: [] };
   const { sessao, dados, festas, passadas } = lido;
+  // 156: referência opaca desta sessão, conferida na troca de festa (sem o pepper, a troca já responde 503).
+  const pepper = pepperIdentidade();
+  const referencia = sessao && pepper ? referenciaDaSessao(sessao.sessaoId, pepper) : "";
   return (
     <MarcaPublicaProvider nome={nome} pagamento={{ ...REGRAS_LEGADAS }} contato={contato}>
       <div className={`${fonteTitulo.variable} ${fonteTexto.variable}`}>
-        <AreaFamilia empresa={empresa} sessao={sessao ? { papel: sessao.papel, primeiroNome: sessao.primeiroNome } : null} dados={dados} logo={logo} festas={festas} passadas={passadas} />
+        <AreaFamilia empresa={empresa} sessao={sessao ? { papel: sessao.papel, primeiroNome: sessao.primeiroNome, referencia } : null} dados={dados} logo={logo} festas={festas} passadas={passadas} />
       </div>
     </MarcaPublicaProvider>
   );

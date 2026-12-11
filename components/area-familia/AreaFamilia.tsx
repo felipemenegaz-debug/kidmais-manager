@@ -15,7 +15,7 @@ import styles from "./AreaFamilia.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import { marcarEntradaMinhaFesta } from "@/lib/analytics/umami-publico";
 
-type Sessao = { papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"; primeiroNome: string } | null;
+type Sessao = { papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"; primeiroNome: string; referencia?: string } | null;
 type Dados = MinhaFesta | null;
 
 async function postar(url: string, corpo: unknown) {
@@ -68,9 +68,12 @@ function Topo({ logo }: { logo: string | null }) {
   );
 }
 
-/** Ação da família (F3). Devolve o JSON da rota; `ok` só quando a ação foi gravada. */
-async function agir(base: string, corpo: Record<string, unknown>) {
-  const r = await fetch(`${base}/api/acao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo), credentials: "same-origin" }).catch(() => null);
+/**
+ * Ação da família (F3). Devolve o JSON da rota; `ok` só quando a ação foi gravada. Leva a festa exibida: se outra aba
+ * trocou de festa, o servidor recusa (FESTA_TROCADA) em vez de agir na festa do cookie.
+ */
+async function agir(base: string, festa: string, corpo: Record<string, unknown>) {
+  const r = await fetch(`${base}/api/acao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, festa }), credentials: "same-origin" }).catch(() => null);
   const json = r ? (await r.json().catch(() => null)) as { ok?: boolean; erro?: string; caminho?: string; expiraEm?: string; linkId?: string } | null : null;
   return { ok: Boolean(r?.ok && json?.ok === true), erro: json?.erro ?? "Não foi possível concluir agora. Tente novamente.", json };
 }
@@ -138,7 +141,7 @@ function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessa
           <a className={styles.pequeno} href={base}>Voltar para a festa atual</a>
         </p>
       ) : null}
-      {festas.length + passadas.length > 1 ? <SuasFestas base={base} festas={festas} passadas={passadas} consulta={consulta?.festaId ?? null} /> : null}
+      {festas.length + passadas.length > 1 ? <SuasFestas base={base} festas={festas} passadas={passadas} consulta={consulta?.festaId ?? null} origem={sessao.referencia ?? ""} /> : null}
       {!dados ? (
         <div className={styles.bloco}><div className={styles.vazio}>Não conseguimos carregar os dados da festa agora. Tente de novo em alguns minutos.</div></div>
       ) : (
@@ -279,7 +282,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
               <strong>{reais(p.estado === "PAGA" ? p.valorCentavos : p.saldoCentavos)}</strong>
               {p.pix ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero)}>Pagar com Pix</button> : null}
             </div>
-            {dados.acoes.disponivel && p.pix ? <JaPaguei base={base} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
+            {dados.acoes.disponivel && p.pix ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
             {aberto === p.id ? (
               <div className={styles.pix}>
                 {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
@@ -303,7 +306,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
 }
 
 /** "Já paguei: avisar o buffet". Só avisa: a baixa continua com a equipe. Um aviso pendente por parcela. */
-function JaPaguei({ base, parcela, avisada, aoAvisar }: { base: string; parcela: ParcelaFamilia; avisada: boolean; aoAvisar: (parcelaId: string) => void }) {
+function JaPaguei({ base, festa, parcela, avisada, aoAvisar }: { base: string; festa: string; parcela: ParcelaFamilia; avisada: boolean; aoAvisar: (parcelaId: string) => void }) {
   const [aberto, setAberto] = useState(false);
   const [observacao, setObservacao] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -311,7 +314,7 @@ function JaPaguei({ base, parcela, avisada, aoAvisar }: { base: string; parcela:
   async function enviar(e: FormEvent) {
     e.preventDefault();
     setOcupado(true);
-    const r = await agir(base, { acao: "AVISAR_PAGAMENTO", parcela: parcela.id, observacao: observacao.trim() || null });
+    const r = await agir(base, festa, { acao: "AVISAR_PAGAMENTO", parcela: parcela.id, observacao: observacao.trim() || null });
     setOcupado(false);
     if (!r.ok) { setErro(r.erro); return; }
     setErro(null); setAberto(false); setObservacao("");
@@ -338,7 +341,7 @@ function Pendencias({ base, dados, visita }: { base: string; dados: MinhaFesta; 
   const [ocupado, setOcupado] = useState<string | null>(null);
   async function marcar(id: string) {
     setOcupado(id); setErro(null);
-    const r = await agir(base, { acao: "PENDENCIA_FEITA", pendencia: id });
+    const r = await agir(base, dados.festaId, { acao: "PENDENCIA_FEITA", pendencia: id });
     setOcupado(null);
     if (r.ok) visita.marcarFeita(id); else setErro(r.erro);
   }
@@ -376,7 +379,7 @@ function Pessoas({ base, dados, visita }: { base: string; dados: MinhaFesta; vis
   const [copiado, setCopiado] = useState(false);
   async function executar(corpo: Record<string, unknown>) {
     setOcupado(true); setErro(null); setCopiado(false);
-    const r = await agir(base, corpo);
+    const r = await agir(base, dados.festaId, corpo);
     setOcupado(false);
     if (!r.ok) { setErro(r.erro); return; }
     // Remoção apaga o link mostrado; convite e link novo mostram o link (uma vez) e os dados do segundo vêm do servidor.
@@ -424,8 +427,9 @@ function Pessoas({ base, dados, visita }: { base: string; dados: MinhaFesta; vis
 }
 
 function Documentos({ base, dados }: { base: string; dados: MinhaFesta }) {
-  // Festa passada: o documento pede a mesma festa (o servidor confere de novo pela sessão).
-  const daFesta = dados.consulta ? `&festa=${encodeURIComponent(dados.consulta.festaId)}` : "";
+  // Todo documento pede a festa exibida (aberta ou passada); o servidor confere de novo pela sessão. Se outra aba trocou
+  // de festa, o link desta página não entrega o documento da outra.
+  const daFesta = `&festa=${encodeURIComponent(dados.festaId)}`;
   const url = (d: MinhaFesta["documentos"][number]) =>
     (d.tipo === "comprovante" ? `${base}/api/documento?tipo=comprovante&id=${encodeURIComponent(d.id)}` : `${base}/api/documento?tipo=${d.tipo}`) + daFesta;
   return (
@@ -533,20 +537,114 @@ function Entrada({ base }: { base: string }) {
   );
 }
 
+const CHAVE_TROCA = "kmaf-troca:";
+
+/** UUID v4 também onde crypto.randomUUID não existe (navegador antigo, contexto sem HTTPS). */
+function uuidNovo() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
+ * Chave da troca para a festa `id`: a guardada (troca anterior sem resposta) ou uma nova. No localStorage, para valer em
+ * todas as abas: a aba fechada ou outra aba repete a mesma troca e recupera a que já foi gravada.
+ */
+function chaveDaTroca(id: string) {
+  try {
+    const guardada = window.localStorage.getItem(CHAVE_TROCA + id);
+    if (guardada) return guardada;
+    const nova = uuidNovo();
+    window.localStorage.setItem(CHAVE_TROCA + id, nova);
+    return nova;
+  } catch {
+    return uuidNovo();
+  }
+}
+
+/**
+ * Troca feita ou recusada (FESTA_INDISPONIVEL): a chave não serve mais. Qualquer outra resposta guarda a chave para repetir;
+ * guardada a mais não faz mal, porque o token da troca depende também do cookie, que muda a cada troca e a cada entrada.
+ */
+function esquecerChaveDaTroca(id: string, definitiva: boolean) {
+  if (!definitiva) return;
+  try { window.localStorage.removeItem(CHAVE_TROCA + id); } catch { /* sem armazenamento: nada guardado */ }
+}
+
 /**
  * Várias festas do mesmo contratante (156): só aparece com duas ou mais festas do mesmo cadastro neste buffet (abertas e
  * anteriores). Trocar de festa aberta troca o cookie no servidor e recarrega a página inteira (as marcações da visita são
  * da festa anterior). Festa anterior (subfatia 2): link GET `?festa=<id>`, só consulta, sem cookie novo.
  */
-function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas: FestaDoContratante[]; passadas: FestaPassada[]; consulta: string | null }) {
+function SuasFestas({ base, festas, passadas, consulta, origem }: {
+  base: string; festas: FestaDoContratante[]; passadas: FestaPassada[]; consulta: string | null; origem: string;
+}) {
   const [trocando, setTrocando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // origem: referência opaca da sessão que esta tela mostra; o servidor recusa a troca se o cookie já for de outra sessão.
+  /**
+   * Um pedido de troca por vez entre as abas (Web Locks): duas respostas com Set-Cookie fora de ordem poderiam trocar um
+   * cookie válido por um já derrubado. Sem Web Locks (navegador antigo), a troca não é feita: null.
+   */
+  function travasEntreAbas() {
+    return typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks ?? null : null;
+  }
+  /** Trocas guardadas sem resposta (outra festa desta lista): a gravada bloqueia novas trocas até ser recuperada. */
+  function pendentes(id: string) {
+    try {
+      return festas.filter((f) => f.id !== id && !f.atual && window.localStorage.getItem(CHAVE_TROCA + f.id));
+    } catch {
+      return [];
+    }
+  }
+  function codigoDe(r: Awaited<ReturnType<typeof postar>> | null) {
+    return (r?.json as { codigo?: string } | null)?.codigo;
+  }
   async function trocar(id: string) {
-    setTrocando(id);
     setErro(null);
-    const r = await postar(`${base}/api/trocar`, { festa: id }).catch(() => null);
+    const travas = travasEntreAbas();
+    if (!travas || !origem) {
+      setErro("Para trocar de festa, atualize o navegador (ou use outro) e entre de novo.");
+      return;
+    }
+    // Marca antes de esperar a vez: enquanto outra aba troca, esta já mostra "Abrindo a festa…" e não aceita outro clique.
+    setTrocando(id);
+    try {
+      await travas.request(`${CHAVE_TROCA}${base}`, () => trocarAgora(id));
+    } catch {
+      setTrocando(null);
+      setErro("Não foi possível trocar de festa agora. Tente novamente.");
+    }
+  }
+  async function trocarAgora(id: string) {
+    // Uma chave por troca, guardada até a resposta chegar: repetir a troca (de novo ou depois de recarregar) com a mesma
+    // chave recupera a troca já gravada cuja resposta se perdeu. Sem resposta, tenta mais uma vez com a mesma chave.
+    let chave: string;
+    try {
+      chave = chaveDaTroca(id);
+    } catch {
+      setTrocando(null);
+      setErro("Não foi possível trocar de festa neste navegador. Atualize a página e tente de novo.");
+      return;
+    }
+    const pedir = (festa: string, chaveDela: string, soRecuperar?: true) =>
+      postar(`${base}/api/trocar`, { festa, chave: chaveDela, origem, ...(soRecuperar ? { soRecuperar } : {}) }).catch(() => null);
+    let r = (await pedir(id, chave)) ?? (await pedir(id, chave));
+    // Recusada com uma troca anterior guardada sem resposta: ela pode estar gravada e bloqueando. Só a recupera (nunca
+    // grava uma troca nova) e abre a festa dela; dali a família escolhe de novo.
+    if (codigoDe(r) === "FESTA_INDISPONIVEL") {
+      for (const f of pendentes(id)) {
+        const p = await pedir(f.id, chaveDaTroca(f.id), true);
+        if (p) esquecerChaveDaTroca(f.id, p.ok || ["NADA_A_RECUPERAR", "FESTA_INDISPONIVEL", "FESTA_TROCADA"].includes(codigoDe(p) ?? ""));
+        if (p?.ok) { r = p; break; }
+      }
+    }
+    if (r) esquecerChaveDaTroca(id, r.ok || ["FESTA_INDISPONIVEL", "FESTA_TROCADA"].includes(codigoDe(r) ?? ""));
     if (r?.ok) { window.location.replace(base); return; }
-    if (r?.json && (r.json as { codigo?: string }).codigo === "SESSAO_ENCERRADA") { window.location.replace(base); return; }
+    if (["SESSAO_ENCERRADA", "FESTA_TROCADA"].includes(codigoDe(r) ?? "")) { window.location.replace(base); return; }
     setTrocando(null);
     setErro(r?.json?.erro ?? "Não foi possível trocar de festa agora. Tente novamente.");
   }

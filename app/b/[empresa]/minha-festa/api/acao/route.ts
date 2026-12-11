@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { lerSessao } from "@/lib/area-familia/acesso";
-import { agirComSessao } from "@/lib/area-familia/acoes";
+import { agirComSessao, type AcaoFamilia } from "@/lib/area-familia/acoes";
 import { corpoAcaoFamilia, MENSAGENS_ACAO } from "@/lib/area-familia/acoes-http";
 import {
   areaFamiliaLigada, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
@@ -17,7 +17,8 @@ const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão ter
 
 /**
  * Ações da família (F3, 125): "Já paguei", "Feito" numa pendência, convidar / novo link / remover o segundo responsável.
- * Ordem: área ligada → origem → corpo (zod estrito) → pepper → sessão → limite por sessão (fora da transação) →
+ * Ordem: área ligada → origem → corpo (zod estrito) → pepper → sessão (lida sem marcar uso) → festa da tela diferente da
+ * da sessão: 409 FESTA_TROCADA, sem gastar a cota → limite por sessão (fora da transação) →
  * transação que trava a festa, relê e prende a MESMA sessão (agirComSessao) e executa. Sem a 125: 503, nada gravado. Nada de CPF, telefone ou token em log.
  */
 export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
@@ -30,11 +31,17 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
   try {
-    const sessao = await lerSessao(db(), empresa, token);
+    const sessao = await lerSessao(db(), empresa, token, { marcarUso: false });
     if (!sessao || !token) return SESSAO_ENCERRADA();
+    const { festa, ...acao } = dados.data;
+    // A tela mostra outra festa (troca feita em outra aba): recusa antes da cota; a transação confere de novo, presa.
+    if (festa.toLowerCase() !== sessao.festaId) {
+      const [erro, status] = MENSAGENS_ACAO.FESTA_TROCADA;
+      return responderArea({ ok: false, erro, codigo: "FESTA_TROCADA" }, status);
+    }
     const limite = await limitarAcaoDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
-    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, dados.data, { pepper, hoje: hojeBrasilia() }));
+    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
     if (r === "INDISPONIVEL") return responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {

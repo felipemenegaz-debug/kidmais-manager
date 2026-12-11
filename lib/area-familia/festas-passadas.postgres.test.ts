@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import {
@@ -42,6 +42,8 @@ async function emTx(corpo: () => Promise<void>) {
   try { await corpo(); } finally { await a.query("ROLLBACK"); nativos.clear(); restaurarAmbiente(); restaurarPool(); }
 }
 const pepper = () => process.env.IDENTIDADE_OTP_PEPPER as string;
+/** Pedido de troca (cookie e chave da tela): token qualquer quando o teste não exercita a recuperação. */
+const pedido = (token = randomBytes(32).toString("base64url"), chave: string = randomUUID()) => ({ token, chave, pepper: pepper() ?? "pepper-sintetico-da-troca" });
 const com156 = async () => (await a.query("SELECT to_regprocedure('public.kidmais156_sessao_cascata()') IS NOT NULL AS ok")).rows[0].ok === true;
 /** Hoje no fuso de São Paulo (a mesma régua do prazo de 5 anos e do fechamento da área). */
 const hojeSp = async () => (await a.query<{ d: string }>("SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
@@ -299,7 +301,7 @@ test("passadas com a 156: a filha (na festa B) vê e abre o mesmo que a raiz", {
     const raiz = await entrar(A);
     const p = passadas();
     const daRaiz = await p.listarFestasPassadas(executor(a), raiz.s);
-    const troca = await varias().trocarFesta(executor(a), raiz.s, B.festaId, "Safari no iPhone");
+    const troca = await varias().trocarFesta(executor(a), raiz.s, B.festaId, "Safari no iPhone", pedido());
     assert.equal(troca.ok, true, JSON.stringify(troca));
     if (!troca.ok) return;
     await validarAgora(a);

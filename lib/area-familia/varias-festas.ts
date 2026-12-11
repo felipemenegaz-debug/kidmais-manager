@@ -1,7 +1,7 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { SQL_ACESSO_ABERTO, SQL_FECHAMENTO_AREA, SQL_JUNCAO_FESTA, type SessaoArea } from "./acesso.ts";
 import { primeiroNome } from "./formato.ts";
-import { gerarTokenArea, hashTokenArea } from "./tokens.ts";
+import { CODIGO_EMPRESA_AREA, derivarTokenTroca, FORMATO_TOKEN_AREA, hashTokenArea } from "./tokens.ts";
 
 /**
  * Várias festas do mesmo contratante (156, D-VF-1..2 de Felipe, 08/12/2026). Só o CONTRATANTE vê, pela mesma entrada,
@@ -84,10 +84,15 @@ export async function listarFestasDoContratante(tx: DbExecutor, sessao: SessaoAr
  *   5. usa o contratante da festa de destino ou o cria (autoria = a pessoa da raiz; o banco aceita só o mesmo cliente);
  *   6. derruba a filha ativa da raiz (TROCA_DE_FESTA), cria a filha nova e grava ENTRADA na festa de destino. O índice
  *      único da 156 garante no máximo uma filha ativa por raiz.
+ * O token da filha não é sorteado: vem de derivarTokenTroca(cookie do pedido, chave da troca), para que a mesma troca,
+ * repetida depois de a resposta se perder, recupere a filha já criada (recuperarTroca, chamada pela rota antes daqui). Uma
+ * chave já usada (existe sessão com aquele token) é RECUSADO: a tela sorteia outra.
  * Toda recusa é a mesma (RECUSADO): não diz se a festa existe. SESSAO: a sessão do pedido caiu antes da troca. A
  * disponibilidade vem antes do papel: sem a 156, todo mundo recebe INDISPONIVEL.
  */
-export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedida: string, aparelho: string | null): Promise<TrocaDeFesta> {
+export async function trocarFesta(
+  tx: DbExecutor, sessao: SessaoArea, festaPedida: string, aparelho: string | null, pedido: { token: string; chave: string; pepper: string },
+): Promise<TrocaDeFesta> {
   if (!(await variasFestasDisponivel(tx))) return { ok: false, motivo: "INDISPONIVEL" };
   if (sessao.papel !== "CONTRATANTE") return { ok: false, motivo: "RECUSADO" };
   const cadastro = await cadastroDaSessao(tx, sessao);
@@ -130,6 +135,10 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedid
   const atual = presas.find((s) => s.id === sessao.sessaoId);
   if (!raiz?.ativa || !atual?.ativa) return { ok: false, motivo: "SESSAO" };
   if (atual.raiz && presas.some((s) => !s.raiz && s.ativa)) return { ok: false, motivo: "RECUSADO" };
+  // Chave já usada (esta troca já foi gravada): nada muda aqui; a rota recupera a troca gravada (recuperarTroca).
+  const token = derivarTokenTroca(pedido.token, pedido.chave, pedido.pepper);
+  const usada = (await tx.query("SELECT 1 FROM area_familia_sessoes WHERE token_hash = $1", [hashTokenArea(token)])).rowCount;
+  if (usada) return { ok: false, motivo: "RECUSADO" };
 
   const destino = await destinoDaRaiz();
   if (!destino || destino.empresa_id !== sessao.empresaId || destino.cliente_id !== cadastro.clienteId) return { ok: false, motivo: "RECUSADO" };
@@ -155,7 +164,6 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedid
     [cadastro.raizId],
   );
 
-  const token = gerarTokenArea();
   const nova = (await tx.query<{ id: string; expira_em: Date }>(
     `INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, origem_sessao_id, token_hash, lembrar, expira_em, aparelho)
      SELECT p.id, p.festa_id, p.empresa_id, r.id, $3, r.lembrar, LEAST(r.expira_em, ${SQL_FECHAMENTO_AREA}), $4
@@ -171,6 +179,41 @@ export async function trocarFesta(tx: DbExecutor, sessao: SessaoArea, festaPedid
     [festaId, destino.empresa_id, pessoa.id],
   );
   return { ok: true, token, sessaoId: nova.id, expiraEm: new Date(nova.expira_em), lembrar: raiz.lembrar };
+}
+
+/** Janela em que o cookie substituído por uma troca ainda pode recuperar a filha que ela criou (resposta perdida). */
+export const JANELA_RECUPERAR_TROCA = "10 minutes";
+
+/**
+ * Recupera uma troca já gravada cuja resposta não chegou ao navegador (o cookie ficou com o token anterior). Uma consulta
+ * só, sem travas e sem gravar nada (nem a marca de uso): a filha é a sessão do token derivarTokenTroca(cookie, chave),
+ * ativa e no prazo, de contratante, na festa pedida, da empresa do endereço, com o acesso aberto, com a raiz ativa, e
+ * filha da raiz do cookie, tudo visto no mesmo instante (uma troca posterior que já a derrubou faz a consulta falhar). O
+ * cookie pode ser a raiz ativa (primeira troca) ou a filha que esta troca derrubou (TROCA_DE_FESTA há menos de `janela`).
+ * Qualquer outra situação: null (a rota segue o caminho normal).
+ */
+export async function recuperarTroca(
+  conexao: DbExecutor, empresaCodigo: string, pedido: { token: string; chave: string; pepper: string }, festaPedida: string,
+  janela: string = JANELA_RECUPERAR_TROCA,
+): Promise<{ token: string; expiraEm: Date; lembrar: boolean } | null> {
+  if (!FORMATO_TOKEN_AREA.test(pedido.token) || !CODIGO_EMPRESA_AREA.test(empresaCodigo)) return null;
+  if (!(await variasFestasDisponivel(conexao))) return null;
+  const token = derivarTokenTroca(pedido.token, pedido.chave, pedido.pepper);
+  const r = (await conexao.query<{ expira_em: Date; lembrar: boolean }>(
+    `SELECT fi.expira_em, fi.lembrar
+       FROM area_familia_sessoes fi
+       JOIN empresas e ON e.id = fi.empresa_id AND e.codigo = $2 AND e.status = 'ATIVA'
+       JOIN festa_pessoas p ON p.id = fi.pessoa_id
+       ${SQL_JUNCAO_FESTA}
+       JOIN area_familia_sessoes r ON r.id = fi.origem_sessao_id AND r.revogada_em IS NULL AND r.expira_em > clock_timestamp()
+       JOIN area_familia_sessoes s ON s.token_hash = $3 AND s.empresa_id = fi.empresa_id AND coalesce(s.origem_sessao_id, s.id) = r.id
+      WHERE fi.token_hash = $1 AND fi.revogada_em IS NULL AND fi.expira_em > clock_timestamp()
+        AND p.papel = 'CONTRATANTE' AND p.festa_id = $4::uuid AND ${SQL_ACESSO_ABERTO}
+        AND (s.revogada_em IS NULL
+             OR (s.motivo_revogacao = 'TROCA_DE_FESTA' AND s.revogada_em > clock_timestamp() - $5::interval))`,
+    [hashTokenArea(token), empresaCodigo, hashTokenArea(pedido.token), festaPedida.toLowerCase(), janela],
+  )).rows[0];
+  return r ? { token, expiraEm: new Date(r.expira_em), lembrar: r.lembrar } : null;
 }
 
 /** Cadastro de uma sessão de contratante com a 156: a raiz dela, a pessoa da raiz e o cliente. Sem travas. */
