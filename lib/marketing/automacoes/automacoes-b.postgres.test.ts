@@ -38,6 +38,10 @@ type Regras = {
 type Pref = { alterarPreferencia(tx: unknown, e: string, u: string, i: unknown): Promise<{ canceladas: number }> };
 type Transp = { transporteSimulado(c: () => unknown): unknown };
 
+// Datas das festas relativas a hoje (São Paulo): a regra PROPOSTA_PARADA só considera festa futura. As datas fixas
+// (2026-12-05/10/26) venceram em 05/12/2026 e derrubaram a suíte desde então.
+const diaFuturo = (dias: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() + dias * 86_400_000));
+
 const JANELA = { janelaInicio: "00:00", janelaFim: "23:59", fuso: "America/Sao_Paulo", fimDeSemana: true };
 const regraMensagem = (texto: string, versao = 0) => ({ acao: "salvar-regra", tipo: "PROPOSTA_PARADA", versao, acaoRegra: "MENSAGEM_WHATSAPP", esperaDias: 3, ...JANELA,
   limiteFrequenciaDias: 30, maxTentativas: 3, templateTexto: texto, templateProvedor: "retomar_proposta_v1" });
@@ -66,7 +70,7 @@ test("Entrega B: disparo elegível, idempotência, supressões, falhas recuperá
     const A = await empresa(c, "Automação A sintética"), B = await empresa(c, "Automação B sintética");
     const g = await pessoa(c, A, "REPRESENTANTE_AUTORIZADO"), gb = await pessoa(c, B, "REPRESENTANTE_AUTORIZADO");
     const base = await comercial(c, A);
-    const novoAlvo = async (nome: string, telefone: string, autorizar: boolean, data = "2026-12-05") => {
+    const novoAlvo = async (nome: string, telefone: string, autorizar: boolean, data = diaFuturo(60)) => {
       const cl = await cliente(c, A, nome, telefone);
       if (autorizar) await pref.alterarPreferencia(tx, A, g.usuario, { acao: "preferencia", clienteId: cl, operacao: "autorizar", destino: telefone, confirmacao: "Autorizou por telefone (sintético)" });
       const f = await fechamento(c, A, base, cl, { data, status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
@@ -160,7 +164,7 @@ test("Entrega B: disparo elegível, idempotência, supressões, falhas recuperá
     });
 
     await t.test("frequência por cliente e pausa da regra (cancela pendentes, nada sai)", async () => {
-      await fechamento(c, A, base, alvos.ok.cl, { data: "2026-12-26", status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
+      await fechamento(c, A, base, alvos.ok.cl, { data: diaFuturo(81), status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
       await motor.executarCiclo(banco, transporte, new Date(), { empresaId: A });
       assert.deepEqual([(await estadoDe(alvos.ok.cl)).estado, (await estadoDe(alvos.ok.cl)).motivo], ["SUPRIMIDA", "LIMITE_FREQUENCIA"]);
       const nova = await novoAlvo("Antes da Pausa", "5511988887775", true);
@@ -212,7 +216,7 @@ test("Entrega B: concorrência com duas conexões (dados commitados): reserva se
       const telefone = `55119888770${i}${i}`.slice(0, 13);
       const cl = await cliente(c1, E, `Concorrente ${i}`, telefone);
       await m1.pref.alterarPreferencia(tx1, E, g.usuario, { acao: "preferencia", clienteId: cl, operacao: "autorizar", destino: telefone, confirmacao: "Autorizou (sintético)" });
-      await fechamento(c1, E, base, cl, { data: "2026-12-10", status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
+      await fechamento(c1, E, base, cl, { data: diaFuturo(65), status: "AGUARDANDO_CONTRATO", atualizadoHaDias: 10 });
       clientes.push(cl);
     }
     const r = await m1.regras.salvarRegra(tx1, E, g.usuario, regraMensagem(m1.regras.CATALOGO_REGRAS.PROPOSTA_PARADA.texto));
