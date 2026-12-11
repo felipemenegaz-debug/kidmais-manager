@@ -30,8 +30,8 @@ export const TIERS_PADRAO: Readonly<Record<Workload, TierModelo>> = {
   // Conversa adaptativa: saída estruturada estrita e revalidada (entendimento) e texto curto conferido (redação).
   INTERPRETAR_CONVERSA: "ECONOMY",
   REDIGIR_RESPOSTA: "ECONOMY",
-  // Suporte: seleção extrativa (o modelo só escolhe unidades numeradas do artigo; não escreve). JSON pequeno e fechado:
-  // ECONOMY basta. A D-CS-4 (nível acima) valia para a redação livre, trocada pela extrativa; AI_WORKLOAD_TIERS pode subir.
+  // Suporte: o modelo só escolhe QUAL seção do artigo responde (não escreve). JSON pequeno e fechado:
+  // ECONOMY basta. A D-CS-4 (nível acima) valia para a redação livre, que não existe mais; AI_WORKLOAD_TIERS pode subir.
   REDIGIR_AJUDA: "ECONOMY",
   // A1: a transcrição não passa pelo roteador de texto (adaptador próprio em transcricao.ts); a entrada só fecha o Record.
   TRANSCREVER_AUDIO: "ECONOMY",

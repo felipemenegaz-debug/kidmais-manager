@@ -44,12 +44,12 @@ export function buscarNaCentral(corpus: Corpus | null, hoje: string, consulta: s
 
 /**
  * Trechos para o Copiloto responder dúvidas de uso (lib/inteligencia/leituras/ajuda.ts): as seções mais relevantes,
- * com o texto INTEIRO da seção (o passo a passo não pode vir cortado) e o link do artigo. Mesmo filtro da Central:
+ * com o texto INTEIRO da seção, sem corte (quem decide se a seção cabe na conversa é a ferramenta, que nunca mostra
+ * seção pela metade) e o link do artigo. Mesmo filtro da Central:
  * só documento APROVADO, vigente e com ACL PLATAFORMA. Nada aqui depende de empresa.
  */
 export const CONSULTA_COPILOTO_MAX = 300;
 const TRECHOS_COPILOTO = 3;
-const TEXTO_COPILOTO = 1400;
 const LINHA_DE_MIDIA = /^[ \t]*!(?:video)?\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm;
 
 export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consulta: string) {
@@ -62,7 +62,7 @@ export function trechosParaCopiloto(corpus: Corpus | null, hoje: string, consult
         titulo: r.doc.titulo,
         tituloSecao: r.secao.titulo,
         // Linha de mídia (imagem ou vídeo) sai inteira: a descrição dela não é instrução e viraria frase solta na resposta.
-        texto: textoSemMarcacao(r.secao.texto.replace(LINHA_DE_MIDIA, '')).replace(/\n{3,}/g, '\n\n').trim().slice(0, TEXTO_COPILOTO),
+        texto: textoSemMarcacao(r.secao.texto.replace(LINHA_DE_MIDIA, '')).replace(/\n{3,}/g, '\n\n').trim(),
         destino: rotaDoArtigo(r.doc.id, r.secao.indice),
     }));
 }

@@ -1,6 +1,6 @@
 # Copiloto como suporte do sistema
 
-Estado: **F1a implementada em ambiente local, em revisão classe A** (10/12/2026). Não publicada. Flag `AI_COPILOTO_AJUDA_ENABLED` desligada por padrão.
+Estado: **F1a implementada em ambiente local, em revisão classe A** (desenho simplificado em 11/12/2026: resposta por seção inteira e ajuda só em conversa limpa). Não publicada. Flag `AI_COPILOTO_AJUDA_ENABLED` desligada por padrão.
 
 Objetivo: o Copiloto responde dúvidas de **uso** do sistema ("como faço uma pré-reserva?", "onde configuro a conexão com a Meta?") a partir dos artigos aprovados da ajuda, mostra a fonte e, quando não sabe, diz que não sabe e encaminha ao suporte.
 
@@ -10,7 +10,7 @@ Objetivo: o Copiloto responde dúvidas de **uso** do sistema ("como faço uma pr
 
 Quando o modelo escolhia a consulta `onde_encontrar`, a leitura seguia sem o parâmetro `tema` (o modelo não preenche parâmetro) e o gateway devolvia 400 `DADOS_INVALIDOS` ao usuário. Agora, em `responderLeitura` (`lib/inteligencia/conversa.ts`):
 
-- `onde_encontrar` sem tema tira o tema do texto pela mesma regra determinística (`temaNavegacao`); sem tema conhecido, a ajuda responde (flag ligada) ou vem o "não sei";
+- `onde_encontrar` sem tema tira o tema do texto pela mesma regra determinística (`temaNavegacao`); sem tema conhecido, a ajuda responde (flag ligada e conversa limpa) ou vem o "não sei";
 - qualquer parâmetro montado por regra ou escolhido por modelo que não passa no schema da ferramenta vira "não sei" (HTTP 200), nunca erro do usuário;
 - o 400 continua só para pedido malformado vindo da tela (schema do pedido e endpoint de capacidade).
 
@@ -20,26 +20,33 @@ Esta parte não depende da flag.
 
 - Ferramenta de leitura em `lib/inteligencia/leituras/ajuda.ts`, registrada em `ferramentas.ts` e no manifesto (`registro-ferramentas.ts`, domínio PLATAFORMA).
 - A consulta é o **texto do usuário**, posto pelo servidor. O modelo só escolhe a consulta.
-- Fonte: porta `ajuda` montada em `app/api/admin/inteligencia/dependencias.ts`, que lê os artigos `APROVADO`, vigentes e com ACL `PLATAFORMA` de `conhecimento/` (mesma fonte da Central de Ajuda e do MCP) por `trechosParaCopiloto` (`lib/suporte/central.ts`): até 3 seções, com até 1.400 caracteres de cada uma.
-- Resposta: trechos como fatos (fonte `kidmais.ajuda`), artigos como itens com link para `/admin/ajuda/<artigo>#secao-N` e, sempre, o item **Falar com o suporte**.
-- Sem a seleção extrativa (sem a Luna, sem modelo no nível configurado, sem orçamento, falha ou seleção inválida), a busca textual não confirma que o trecho responde. O texto sai como sugestão: "Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei…", com o trecho cortado em 700 caracteres.
+- Fonte: porta `ajuda` montada em `app/api/admin/inteligencia/dependencias.ts`, que lê os artigos `APROVADO`, vigentes e com ACL `PLATAFORMA` de `conhecimento/` (mesma fonte da Central de Ajuda e do MCP) por `trechosParaCopiloto` (`lib/suporte/central.ts`): até 3 seções, cada uma com o texto inteiro (sem corte) e sem as linhas de imagem e vídeo.
+- Cada seção sai **inteira ou não sai**: a ferramenta nunca corta texto. Seção com mais de 1.400 caracteres (`LIMITE_SECAO_AJUDA`; hoje a maior seção aprovada tem cerca de 1.250, e um teste confere o corpus inteiro) vira o aviso "Esta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo."
+- Resposta: uma seção por fato ("Artigo › Seção:" na primeira linha; fonte `kidmais.ajuda`), artigos como itens com link para `/admin/ajuda/<artigo>#secao-N` e, sempre, o item **Falar com o suporte**.
+- Sem a escolha do modelo (sem a Luna, sem modelo no nível configurado, sem orçamento, falha ou escolha inválida), a busca textual não confirma que a seção responde. O texto sai como sugestão: "Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda foi:", seguido da primeira seção inteira.
 - A ajuda nunca se compõe com dados da empresa. Se a mensagem pede as duas coisas, os dados são respondidos e a resposta avisa que a dúvida de uso fica para a mensagem seguinte. A ajuda também fica fora do Planner e do complemento por modelo do Copiloto.
 - Sem trecho, ou com o corpus indisponível: estado `sem_dados`, texto "Não encontrei isso na ajuda…" e o item **Falar com o suporte** (`/admin/ajuda`, onde ficam os canais e o código de suporte).
 - Não lê dado de empresa. Mesmo assim passa pelo gateway (flag, Policy, tenant).
 
-### Resposta de ajuda: extrativa
+### Resposta de ajuda: a seção inteira
 
 - `lib/inteligencia/luna/redacao-ajuda.ts`, workload `REDIGIR_AJUDA` (nível `ECONOMY` por padrão; `AI_WORKLOAD_TIERS` pode mudar).
-- **O modelo não escreve.** O servidor divide os trechos em unidades numeradas (um passo, um item de lista ou uma frase; o cabeçalho "Artigo › Seção" é só contexto) e manda a pergunta (com dados pessoais mascarados) e as unidades. O modelo devolve `respondeu` e os `ids` das unidades que respondem.
-- O servidor monta a resposta (`montarRespostaAjuda`) só com o texto do artigo, na ordem e com a numeração do artigo, e completa a seleção para ela não enganar: passo escolhido traz todos os passos da mesma lista, do primeiro até o último escolhido; item ou passo traz a frase de abertura da lista ("…você pode:"), e a abertura sozinha traz a lista; seções diferentes saem separadas por linha em branco. Linhas de imagem e vídeo não entram nos trechos.
-- Se o texto passa de 1.200 caracteres, não sai procedimento pela metade: a resposta diz que o passo a passo completo está no artigo e aponta o link.
-- Uma dúvida só de uso vai direto à leitura de ajuda, antes de regras, referências e Planner, mesmo citando um registro ("a próxima festa"). Com um cálculo de consumo pendente, uma dúvida de uso nova vai à ajuda; "não sei" continua respondendo ao cálculo. Um segundo pedido na mesma mensagem é avisado pelo servidor.
-- `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte, preservando a indicação de rascunho pausado. O modelo é o filtro de relevância da busca textual.
-- Id fora da lista ou repetido é descartado. Saída fora do formato (por exemplo, com texto livre) ou sem nenhuma unidade válida ⇒ sai a sugestão incerta descrita acima, com o trecho do artigo e o item Falar com o suporte.
-- Sem a Luna, sem provedor, sem orçamento ou com falha: mesma sugestão incerta.
-- Decisão de Felipe (10/12/2026) depois da revisão do Astra: conferir texto livre (números, menus, links) não impede o modelo de inventar um botão ou um prazo. A D-CS-4 (nível STANDARD) valia para a redação livre.
+- **O modelo não escreve.** Ele recebe a pergunta (com dados pessoais mascarados) e as seções numeradas, e devolve `respondeu` e o número da `secao` que responde.
+- O servidor mostra a seção escolhida exatamente como a ferramenta a entregou (`montarRespostaAjuda`): o mesmo texto do fato, sem recorte e sem remontagem. Não existe mais escolha de passos ou frases, nem lógica de completar listas.
+- `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte. O modelo é o filtro de relevância da busca textual.
+- Número fora das seções oferecidas ou saída fora do formato (por exemplo, com texto livre) ⇒ sai a sugestão incerta descrita acima, com o item Falar com o suporte.
+- Um segundo pedido na mesma mensagem é avisado pelo servidor.
+- Histórico das decisões de Felipe: 10/12/2026, resposta extrativa (conferir texto livre não impede o modelo de inventar um botão ou um prazo); 11/12/2026, seção inteira (escolher passos e frases dentro do artigo exigia o servidor completar listas, aberturas e sub-itens, e cada formato novo de artigo abria um defeito). A D-CS-4 (nível STANDARD) valia para a redação livre.
+
+### Ajuda só em conversa limpa
+
+- Decisão de Felipe em 11/12/2026, para esta fatia: pedido que chega com rascunho apontado (`operacaoId`) ou com cálculo pendente (`continuacao`) segue **exatamente como era antes da ajuda existir**.
+- Em `atenderConversa` (`lib/inteligencia/conversa.ts`), esse pedido é atendido com `AI_COPILOTO_AJUDA_ENABLED` desligada para o pedido inteiro. Não há caminho próprio: catálogos, classificador, Luna (catálogo e instrução), Planner e gateway se comportam como com a flag desligada, que já é o estado de produção. `responderLeitura` ainda devolve o "não sei" se algo pedir a ajuda com ela desligada.
+- Consequência conhecida: com um rascunho aberto ou logo depois de uma pergunta de cálculo, uma dúvida de uso recebe a resposta de antes (o "não sei", a consulta que a regra escolher ou a retomada do cálculo). O usuário é atendido pela ajuda quando a conversa não tem rascunho nem cálculo pendente. Reabrir isso pede fatia e revisão próprias.
 
 ### Quando a ajuda entra
+
+Sempre em conversa limpa (seção acima):
 
 1. A Luna escolhe `consultar_ajuda` (regra nova na instrução: dúvida de uso é CONSULTA com `consultar_ajuda`).
 2. O classificador de intenção escolhe `consultar_ajuda` (está no catálogo com a flag ligada; fica fora do Planner).
@@ -60,8 +67,8 @@ Esta parte não depende da flag.
 
 ## Testes
 
-- `lib/inteligencia/luna/redacao-ajuda.test.ts`: divisão em unidades, montagem da resposta e heurística de dúvida de uso.
-- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO e rascunho pausado.
+- `lib/inteligencia/luna/redacao-ajuda.test.ts`: seção escolhida sem alteração, número inválido, mensagens ao modelo e heurística de dúvida de uso.
+- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção longa demais (e o corpus inteiro dentro do limite) e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
 
 ## Fora desta entrega (F1b e seguintes)
 

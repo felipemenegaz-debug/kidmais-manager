@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carregarCorpusAprovado } from "../../conhecimento/carregar.ts";
-import { trechosParaCopiloto } from "../../suporte/central.ts";
+import { textoSemMarcacao, trechosParaCopiloto } from "../../suporte/central.ts";
+import { LIMITE_SECAO_AJUDA } from "../leituras/ajuda.ts";
 import type { PortaAjuda } from "../ferramentas.ts";
 import { atenderInteligencia } from "../gateway.ts";
 import { criarAmbiente, EMPRESA_A, EMPRESA_B, IDS, MARCADOR_B } from "../../../scripts/ia-benchmark/ambiente.ts";
@@ -1019,7 +1020,7 @@ function saida(parcial: Omit<Partial<SaidaLuna>, "consumo" | "contratacao"> & { 
 }
 
 type DadosLuna = { mensagem: string; historico: Array<{ usuario: string; kidmais: string }>; rascunho: { capacidade: string } | null; consumoPendente: unknown };
-type DadosAjuda = { pergunta: string; unidades: Array<{ id: number; artigo: string; texto: string }> };
+type DadosAjuda = { pergunta: string; secoes: Array<{ numero: number; texto: string }> };
 type DadosRedacao = { pergunta: string; resumoDoSistema: string; fatos: Array<{ tipo: string; texto: string }>; complementosDisponiveis: Array<{ id: string }> };
 
 /**
@@ -1029,7 +1030,7 @@ type DadosRedacao = { pergunta: string; resumoDoSistema: string; fatos: Array<{ 
 function comLuna(a: ReturnType<typeof ambiente>, o: {
   entender: (d: DadosLuna, n: number) => SaidaLuna | ErroModelo;
   redigir?: (d: DadosRedacao, n: number) => { resposta: string; complementos: string[] } | ErroModelo;
-  /** Copiloto como suporte: seleção extrativa da ajuda (workload REDIGIR_AJUDA). Padrão: escolhe a 1ª unidade. */
+  /** Copiloto como suporte: escolha da seção da ajuda (workload REDIGIR_AJUDA). Padrão: escolhe a 1ª seção. */
   ajuda?: (d: DadosAjuda) => Record<string, unknown> | ErroModelo;
   plano?: unknown;
   limites?: Record<string, number>;
@@ -1064,7 +1065,7 @@ function comLuna(a: ReturnType<typeof ambiente>, o: {
         return r instanceof ErroModelo ? r : respostaFake(JSON.stringify(r), { entrada: 900, saida: 80 });
       }
       if (p.workload === "REDIGIR_AJUDA") {
-        const r = o.ajuda ? o.ajuda(dados as DadosAjuda) : { respondeu: true, ids: [1] };
+        const r = o.ajuda ? o.ajuda(dados as DadosAjuda) : { respondeu: true, secao: 1 };
         return r instanceof ErroModelo ? r : respostaFake(JSON.stringify(r), { entrada: 1500, saida: 200 });
       }
       if (p.workload === "PLANEJAR" && o.plano) return respostaFake(JSON.stringify(o.plano));
@@ -2228,31 +2229,59 @@ test("suporte — flag desligada: a ajuda não entra no catálogo da Luna e o ga
   assert.equal(buscas, 1);
 });
 
-test("suporte — dúvida de uso com artigo: resposta montada só com frases e passos do artigo, com o artigo como fonte", async () => {
+test("suporte — dúvida de uso com artigo: a resposta é a seção inteira do artigo, sem alteração, com o artigo como fonte", async () => {
   const a = comAjuda(ambiente());
   let recebido: DadosAjuda | null = null;
   const luna = comLuna(a, {
     entender: () => saida({ consultas: ["consultar_ajuda"] }),
-    // O modelo só escolhe unidades: aqui, os passos 4, 2 e 3 (fora de ordem e sem o 1; o servidor ordena e completa a lista).
-    ajuda: (d) => { recebido = d; const id = (t: string) => d.unidades.find((u) => u.texto.includes(t))!.id; return { respondeu: true, ids: [id("Na janela da Meta"), id("Clique em Preparar conexão"), id("clique em Continuar na Meta")] }; },
+    // O modelo só escolhe QUAL seção responde.
+    ajuda: (d) => { recebido = d; return { respondeu: true, secao: d.secoes.find((x) => x.texto.includes("Clique em Preparar conexão"))!.numero }; },
   });
   const r = await a.enviar("Como eu configuro a Conexão com a Meta?");
   const d = leitura(r.data);
   assert.equal(d.capacidade, "consultar_ajuda");
   assert.equal(d.estado, "informativo");
-  assert.equal(d.resumo, "1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.\n2. Clique em Preparar conexão.\n3. Quando aparecer o aviso de que está tudo pronto, clique em Continuar na Meta.\n4. Na janela da Meta, entre com a conta que administra o WhatsApp Business e escolha o número.");
+  // A seção inteira, do primeiro ao último passo, com a numeração do artigo e o nome do artigo na primeira linha.
+  assert.match(d.resumo, /^Conectar o WhatsApp da empresa › Como conectar:\n/);
+  for (const passo of ["1. Em Conectar WhatsApp Business, digite sua senha no campo Confirme sua senha.", "2. Clique em Preparar conexão.", "3. Quando aparecer o aviso de que está tudo pronto, clique em Continuar na Meta.", "4. Na janela da Meta, entre com a conta que administra o WhatsApp Business e escolha o número."]) assert.ok(d.resumo.split("\n").includes(passo), passo);
+  // É exatamente um dos fatos (a seção como a ferramenta entregou) e exatamente o que o modelo viu: nada cortado, nada remontado.
+  assert.ok(d.fatos.some((f) => f.texto === d.resumo));
+  const secoes = (recebido as DadosAjuda | null)?.secoes ?? [];
+  // (O roteador entrega o texto ao modelo com os espaços normalizados; o conteúdo é o mesmo.)
+  const plano = (t: string) => t.replace(/\s+/g, " ");
+  assert.ok(secoes.length >= 1 && secoes.length <= 3 && secoes.some((x) => plano(x.texto) === plano(d.resumo)));
+  assert.deepEqual(secoes.map((x) => plano(x.texto)), d.fatos.map((f) => plano(f.texto)));
+  assert.ok(!d.resumo.includes("…"));
   assert.equal((r.data as { redacao?: string }).redacao, "MODELO");
-  // Fonte: o artigo certo, com link para a Central de Ajuda; os trechos ficam em "Dados usados".
+  // Fonte: o artigo certo, com link para a Central de Ajuda; as seções ficam em "Dados usados".
   assert.ok(d.itens.length >= 2 && d.itens.slice(0, -1).every((i) => i.destino?.startsWith("/admin/ajuda/conectar-whatsapp")), JSON.stringify(d.itens));
   assert.deepEqual([d.itens.at(-1)!.titulo, d.itens.at(-1)!.destino], ["Falar com o suporte", "/admin/ajuda"]);
   assert.ok(d.fatos.every((f) => f.fonte === "kidmais.ajuda" && f.natureza === "FATO"));
   assert.deepEqual(r.rastro.ferramentasExecutadas, ["kidmais.ajuda.consultar"]);
-  // O modelo recebeu a pergunta e só os trechos aprovados (nenhum dado da empresa).
-  const unidades = (recebido as DadosAjuda | null)?.unidades ?? [];
-  assert.ok(unidades.some((u) => u.texto === "2. Clique em Preparar conexão." && u.artigo === "Conectar o WhatsApp da empresa › Como conectar"), JSON.stringify(unidades.slice(0, 4)));
-  // Toda linha mostrada ao usuário é uma unidade do artigo (fora a renumeração dos passos).
-  for (const linha of d.resumo.split("\n")) assert.ok(unidades.some((u) => u.texto === linha), linha);
   assert.deepEqual(luna.chamadas.filter((w) => w !== "CLASSIFICAR_INTENCAO"), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA"]);
+});
+
+test("suporte — seção nunca sai pela metade: todas as seções aprovadas cabem inteiras; seção longa demais vira aviso que aponta o artigo", async () => {
+  // Corpus real: nenhuma seção aprovada passa do limite (se um artigo novo passar, este teste avisa quem o escreveu).
+  const corpus = carregarCorpusAprovado();
+  assert.ok(corpus && corpus.documentos.length > 0);
+  for (const doc of corpus.documentos) for (const secao of doc.secoes) assert.ok(textoSemMarcacao(secao.texto).length <= LIMITE_SECAO_AJUDA, `${doc.titulo} › ${secao.titulo}: ${secao.texto.length}`);
+  // Sub-itens dentro de um passo (convites › Criar um convite) e item longo (importar documentos) saem como estão no artigo.
+  const convite = trechosParaCopiloto(corpus, "2026-12-10", "como criar um convite").find((t) => t.artigoId === "convites");
+  assert.ok(convite && /^1\. /m.test(convite.texto), "esperava a seção de convites com a lista desde o passo 1");
+  // Seção maior que o limite: nem cortada, nem resumida. O aviso é o mesmo com ou sem a Luna.
+  const longa: PortaAjuda["buscar"] = () => [{ artigoId: "manual", secao: 2, titulo: "Manual", tituloSecao: "Tudo", texto: `1. Primeiro passo.\n${"2. Passo muito comprido. ".repeat(80)}`, destino: "/admin/ajuda/manual#secao-2" }];
+  const esperado = "Manual › Tudo:\nEsta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo.";
+  const a = comAjuda(ambiente(), longa);
+  comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
+  const d = leitura((await a.enviar("Como faço tudo?")).data);
+  assert.equal(d.resumo, esperado);
+  assert.deepEqual(d.fatos.map((f) => f.texto), [esperado]);
+  assert.equal(d.itens[0].destino, "/admin/ajuda/manual#secao-2");
+  assert.ok(!JSON.stringify(d).includes("Primeiro passo"));
+  const b = comAjuda(ambiente({ operacional: false }), longa);
+  const d2 = leitura((await b.enviar("Como faço tudo?")).data);
+  assert.ok(d2.resumo.endsWith(esperado) && !JSON.stringify(d2).includes("Primeiro passo"));
 });
 
 test("suporte — sem artigo ou com trechos que não respondem: diz que não sabe e encaminha ao suporte", async () => {
@@ -2267,7 +2296,7 @@ test("suporte — sem artigo ou com trechos que não respondem: diz que não sab
   assert.ok(!lunaA.chamadas.includes("REDIGIR_AJUDA"));
   // 2) A busca acha um trecho de outro assunto e o modelo diz que ele não responde: mesma saída, nada inventado.
   const b = comAjuda(ambiente());
-  comLuna(b, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => ({ respondeu: false, ids: [] }) });
+  comLuna(b, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => ({ respondeu: false, secao: 0 }) });
   const r2 = await b.enviar("Como funciona a tela Resultados?");
   const d2 = leitura(r2.data);
   assert.equal(d2.estado, "sem_dados");
@@ -2279,12 +2308,15 @@ test("suporte — sem artigo ou com trechos que não respondem: diz que não sab
   assert.equal(leitura((await c.enviar("Como eu configuro a Conexão com a Meta?")).data).estado, "sem_dados");
 });
 
-test("suporte — o modelo não escreve: texto livre, id inexistente ou seleção vazia não chegam à tela; fica a sugestão incerta", async () => {
+test("suporte — o modelo não escreve: texto livre ou seção inexistente não chegam à tela; fica a sugestão incerta", async () => {
   for (const saidaModelo of [
-    { respondeu: true, ids: [], resposta: "Clique em Restaurar conexão e aguarde 48 horas." },
+    { respondeu: true, secao: 1, resposta: "Clique em Restaurar conexão e aguarde 48 horas." },
     { respondeu: true, resposta: "Abra Configurações › Integrações › Meta." },
-    { respondeu: true, ids: [999, -1] },
-    { respondeu: true, ids: [] },
+    { respondeu: true, secao: 99 },
+    { respondeu: true, secao: 0 },
+    { respondeu: true, secao: -1 },
+    { respondeu: true, secao: 1.5 },
+    { respondeu: true, ids: [1] },
   ]) {
     const a = comAjuda(ambiente());
     comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => saidaModelo });
@@ -2292,7 +2324,7 @@ test("suporte — o modelo não escreve: texto livre, id inexistente ou seleçã
     const d = leitura(r.data);
     const caso = JSON.stringify(saidaModelo);
     assert.equal((r.data as { redacao?: string }).redacao, "DETERMINISTICA", caso);
-    assert.match(d.resumo, /^Não tenho certeza de que isto responde à sua pergunta\. Se não for isso, fale com o suporte\. O mais próximo que encontrei na ajuda está em Conectar o WhatsApp da empresa/, caso);
+    assert.match(d.resumo, /^Não tenho certeza de que isto responde à sua pergunta\. Se não for isso, fale com o suporte\. O mais próximo que encontrei na ajuda foi:\n\nConectar o WhatsApp da empresa › [^\n]+:\n/, caso);
     assert.equal(d.itens.at(-1)!.destino, "/admin/ajuda");
     assert.ok(!JSON.stringify(r.data).includes("Restaurar conexão") && !JSON.stringify(r.data).includes("48 horas") && !JSON.stringify(r.data).includes("Integrações"), caso);
   }
@@ -2315,7 +2347,7 @@ test("suporte — dúvida de uso + dados da empresa: nunca se compõem; os dados
   for (const consultas of [["contratos_pendentes", "consultar_ajuda"], ["consultar_ajuda", "contratos_pendentes"]]) {
     const a = comAjuda(ambiente());
     let pedidosAjuda = 0;
-    const luna = comLuna(a, { entender: () => saida({ consultas }), ajuda: () => { pedidosAjuda += 1; return { respondeu: false, ids: [] }; } });
+    const luna = comLuna(a, { entender: () => saida({ consultas }), ajuda: () => { pedidosAjuda += 1; return { respondeu: false, secao: 0 }; } });
     const r = await a.enviar("Quais contratos estão pendentes e como eu conecto o WhatsApp?");
     const d = leitura(r.data);
     assert.equal(d.capacidade, "contratos_pendentes", consultas.join());
@@ -2356,7 +2388,7 @@ test("suporte — sem a Luna, trecho de outro assunto sai como sugestão incerta
   assert.ok(!luna.chamadas.includes("TEXTO_CURTO"));
 });
 
-test("suporte — rodada 3 do Astra: 'onde_encontrar' + dados, FORA_DO_ESCOPO, resumo do dia e rascunho pausado", async () => {
+test("suporte — rodada 3 do Astra: 'onde_encontrar' + dados, FORA_DO_ESCOPO e resumo do dia", async () => {
   // 1) "onde fica" sem tema conhecido + dados da empresa: a capacidade efetiva é a ajuda, então ela é adiada (com aviso).
   const a = comAjuda(ambiente());
   const lunaA = comLuna(a, { entender: () => saida({ consultas: ["contratos_pendentes", "onde_encontrar"] }) });
@@ -2383,21 +2415,55 @@ test("suporte — rodada 3 do Astra: 'onde_encontrar' + dados, FORA_DO_ESCOPO, r
   const r3 = await c.enviar("O que precisa da minha atenção hoje e como conecto o WhatsApp?");
   assert.equal(r3.data?.tipo, "resposta");
   assert.match((r3.data as { dados: { resumo: string } }).dados.resumo, /A dúvida sobre como usar o sistema ficou para depois/);
-  // 4) Rascunho aberto + ajuda sem resposta nos trechos: a indicação do rascunho pausado continua na resposta.
-  const d = comAjuda(ambiente());
+});
+
+test("suporte — conversa limpa: com rascunho aberto ou cálculo pendente a ajuda não existe e a conversa segue como antes", async () => {
+  // 1) Rascunho aberto: a Luna nem vê a ajuda (catálogo e instrução), e mesmo que a escolha, nada é buscado.
+  let buscas = 0;
+  const contar: PortaAjuda["buscar"] = () => { buscas += 1; return []; };
+  const d = comAjuda(ambiente(), contar);
   const roteiro = [
     saida({ objetivo: "PREPARAR_CONTRATACAO", contratacao: { cliente: "Felipe", convidados: 50, pacote: "premium" } }),
     saida({ objetivo: "CONSULTA", relacaoRascunho: "CONSULTA_PARALELA", consultas: ["consultar_ajuda"] }),
+    saida({ objetivo: "FORA_DO_ESCOPO", relacaoRascunho: "CONSULTA_PARALELA" }),
+    saida({ objetivo: "CONSULTA", relacaoRascunho: "CONSULTA_PARALELA", consultas: ["onde_encontrar"] }),
   ];
-  comLuna(d, { entender: (_d, n) => roteiro[n - 1], ajuda: () => ({ respondeu: false, ids: [] }) });
+  const luna = comLuna(d, { entender: (_d, n) => roteiro[n - 1] });
   await d.enviar(FRASE);
   assert.ok(d.operacaoAtual());
-  const r4 = await d.enviar("Como eu configuro a Conexão com a Meta?");
-  assert.equal(leitura(r4.data).estado, "sem_dados");
-  assert.equal((r4.data as { rascunhoPausado?: { operacaoId: string } }).rascunhoPausado?.operacaoId, d.operacaoAtual());
+  assert.ok(luna.recebidos[0].includes("consultar_ajuda") && luna.sistema[0].includes("consultar_ajuda"));
+  for (const pergunta of ["Como eu configuro a Conexão com a Meta?", "Como conecto o WhatsApp?", "Como eu faço uma pré reserva?"]) {
+    const r = await d.enviar(pergunta);
+    assert.equal(r.status, 200, pergunta);
+    assert.ok(!JSON.stringify(r.data).includes("kidmais.ajuda"), pergunta);
+    assert.ok(!r.rastro.ferramentasExecutadas.includes("kidmais.ajuda.consultar"), pergunta);
+    assert.ok(!luna.recebidos.at(-1)!.includes("consultar_ajuda") && !luna.sistema.at(-1)!.includes("consultar_ajuda"), pergunta);
+  }
+  assert.equal(buscas, 0);
+  assert.ok(!luna.chamadas.includes("REDIGIR_AJUDA"));
+  // 2) Cálculo pendente: "Como conecto o WhatsApp?" e "Não sei como conectar o WhatsApp" seguem como antes da ajuda existir.
+  const b = comAjuda(ambiente({ convidados: 50 }), contar);
+  const passos = [saida({ objetivo: "CALCULO_CONSUMO", festa: "PROXIMA", consumo: { categorias: ["DOCES"] } }), saida({ objetivo: "FORA_DO_ESCOPO" }), saida({ objetivo: "FORA_DO_ESCOPO" }), saida({ objetivo: "ESCLARECER" })];
+  comLuna(b, { entender: (_d, n) => passos[n - 1] });
+  const pergunta = await b.enviar("quantos doces para a próxima festa?");
+  const continuacao = (pergunta.data as { continuacao?: unknown }).continuacao;
+  assert.ok(continuacao, "esperava a pergunta do parâmetro de consumo");
+  for (const texto of ["Como conecto o WhatsApp?", "Não sei como conectar o WhatsApp", "não sei"]) {
+    const r = await b.enviar(texto, { continuacao });
+    assert.equal(leitura(r.data).capacidade, "calcular_consumo", texto);
+  }
+  assert.equal(buscas, 0);
+  // 3) Sem a Luna, com cálculo pendente apontado pela tela: o fallback da ajuda também não roda.
+  const c = comAjuda(ambiente({ operacional: false }), contar);
+  const r3 = await c.enviar("Como funcionam as regras de promoções?", { continuacao });
+  assert.ok(!r3.rastro.ferramentasExecutadas.includes("kidmais.ajuda.consultar"));
+  assert.equal(buscas, 0);
+  // ...e a mesma pergunta em conversa limpa busca na ajuda.
+  await c.enviar("Como funcionam as regras de promoções?");
+  assert.equal(buscas, 1);
 });
 
-test("suporte — rodada 4 do Astra: dúvida só de uso não vira leitura de dados; cálculo pendente; segundo pedido avisado", async () => {
+test("suporte — rodada 4 do Astra: dúvida só de uso não vira leitura de dados; segundo pedido avisado", async () => {
   // 1) "Como consulto os detalhes da próxima festa?": a Luna escolheu SÓ a ajuda. A referência a um registro não leva ao
   //    Planner nem a leituras da empresa: executa só a ajuda.
   const a = comAjuda(ambiente({ convidados: 50 }));
@@ -2406,30 +2472,15 @@ test("suporte — rodada 4 do Astra: dúvida só de uso não vira leitura de dad
   assert.equal(leitura(r1.data).capacidade, "consultar_ajuda");
   assert.deepEqual(r1.rastro.ferramentasExecutadas, ["kidmais.ajuda.consultar"]);
   assert.equal(a.efeitos.leiturasFesta, 0);
-  // 2) Cálculo de consumo pendente + dúvida de uso que a Luna dá como FORA_DO_ESCOPO: vai à ajuda, não volta ao cálculo.
-  const b = comAjuda(ambiente({ convidados: 50 }));
-  const roteiro = [
-    saida({ objetivo: "CALCULO_CONSUMO", festa: "PROXIMA", consumo: { categorias: ["DOCES"] } }),
-    saida({ objetivo: "FORA_DO_ESCOPO" }),
-    saida({ objetivo: "ESCLARECER" }),
-  ];
-  comLuna(b, { entender: (_d, n) => roteiro[n - 1] });
-  const pergunta = await b.enviar("quantos doces para a próxima festa?");
-  assert.ok((pergunta.data as { continuacao?: unknown }).continuacao, "esperava a pergunta do parâmetro de consumo");
-  const r2 = await b.enviar("Como conecto o WhatsApp?", { continuacao: (pergunta.data as { continuacao?: unknown }).continuacao });
-  assert.equal(leitura(r2.data).capacidade, "consultar_ajuda");
-  // ...e a resposta sem dado ao parâmetro continua sendo do cálculo.
-  const r3 = await b.enviar("não sei", { continuacao: (pergunta.data as { continuacao?: unknown }).continuacao });
-  assert.equal(leitura(r3.data).capacidade, "calcular_consumo");
-  // 3) Ajuda + um segundo pedido reconhecido: a resposta extrativa traz o aviso do servidor de que ele não foi feito.
+  // 2) Ajuda + um segundo pedido reconhecido: a resposta traz o aviso do servidor de que ele não foi feito.
   const c = comAjuda(ambiente());
   comLuna(c, {
     entender: () => saida({ consultas: ["consultar_ajuda"], outrosPedidos: [{ pedido: "criar um pacote", trecho: "Depois crie um pacote." }] }),
-    ajuda: (d) => ({ respondeu: true, ids: [d.unidades.find((u) => u.texto.includes("Clique em Preparar conexão"))!.id] }),
+    ajuda: (d) => ({ respondeu: true, secao: d.secoes.find((x) => x.texto.includes("Clique em Preparar conexão"))!.numero }),
   });
   const r4 = await c.enviar("Como eu configuro a Conexão com a Meta? Depois crie um pacote.");
   const d4 = leitura(r4.data);
   assert.equal((r4.data as { redacao?: string }).redacao, "MODELO");
-  assert.match(d4.resumo, /^1\. Em Conectar WhatsApp Business[^\n]+\n2\. Clique em Preparar conexão\.\n\nFiz um pedido por vez: comecei por este; o outro que você mencionou ainda não foi feito\.$/);
+  assert.match(d4.resumo, /^Conectar o WhatsApp da empresa › Como conectar:\n1\. Em Conectar WhatsApp Business[^]+\n\nFiz um pedido por vez: comecei por este; o outro que você mencionou ainda não foi feito\.$/);
   assert.deepEqual(c.efeitos.pacotes, []);
 });

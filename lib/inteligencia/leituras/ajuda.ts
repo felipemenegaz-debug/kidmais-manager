@@ -10,18 +10,25 @@ import { PAPEIS_ADMIN, ausencia, fato, montarResposta } from "./comum.ts";
  * - Não lê dado de negócio nem de empresa; mesmo assim passa pelo caminho único do gateway (flag, Policy, tenant).
  * - A consulta é o TEXTO DO USUÁRIO, posto pelo servidor: o modelo escolhe a consulta, nunca o parâmetro.
  * - Sem trecho suficiente (ou corpus indisponível): ausência + encaminhamento ao suporte. Nunca resposta genérica.
+ * - Cada seção sai INTEIRA ou não sai: seção maior que o limite vira um aviso que aponta o artigo (nunca texto cortado).
  */
 export const FONTE_AJUDA = "kidmais.ajuda";
 export const LIMITE_CONSULTA_AJUDA = 300;
-const LIMITE_TRECHO = 1500;
-const LIMITE_RESUMO = 700;
+/** Maior seção mostrada na conversa. Hoje a maior seção aprovada tem cerca de 1.250 caracteres. */
+export const LIMITE_SECAO_AJUDA = 1400;
+const LIMITE_SECOES = 3;
+const SECAO_LONGA = "Esta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo.";
 
 const parametros = z.object({ consulta: z.string().trim().min(1).max(LIMITE_CONSULTA_AJUDA) }).strict();
 
-const cortar = (texto: string, max: number) => (texto.length > max ? `${texto.slice(0, max - 1).replace(/\s+\S*$/, "")}…` : texto);
-
 function nomeDoTrecho(t: TrechoAjuda) {
   return t.tituloSecao && t.tituloSecao !== t.titulo ? `${t.titulo} › ${t.tituloSecao}` : t.titulo;
+}
+
+/** "Artigo › Seção:" na primeira linha e a seção inteira nas seguintes (ou o aviso de seção longa). */
+function textoDaSecao(t: TrechoAjuda) {
+  const texto = t.texto.trim();
+  return `${nomeDoTrecho(t)}:\n${texto.length > LIMITE_SECAO_AJUDA ? SECAO_LONGA : texto}`;
 }
 
 type Referencia = Pick<ContextoFerramenta, "hoje" | "geradoEm">;
@@ -49,18 +56,18 @@ export const consultarAjuda: Ferramenta<RespostaLeitura> = {
     const { consulta } = parametros.parse(bruto);
     return async (_tx, _tenant, contexto) => {
       const porta = contexto.portas.ajuda ?? null;
-      const trechos = porta?.buscar(consulta, contexto.hoje) ?? null;
+      const trechos = porta?.buscar(consulta, contexto.hoje)?.filter((t) => t.texto.trim()).slice(0, LIMITE_SECOES) ?? null;
       if (!trechos?.length) return respostaSemAjuda(contexto, porta?.rotaSuporte ?? null);
       const artigos = new Map<string, TrechoAjuda>();
       for (const t of trechos) if (!artigos.has(t.destino)) artigos.set(t.destino, t);
       const suporte = porta?.rotaSuporte ? [{ id: "ajuda:suporte", prioridade: "baixa" as const, titulo: "Falar com o suporte", detalhe: "Canais de atendimento e código de suporte", destino: porta.rotaSuporte }] : [];
       return montarResposta("consultar_ajuda", contexto, {
         estado: "informativo",
-        // Sem a seleção extrativa (sem modelo, sem orçamento, seleção inválida), a busca textual NÃO confirma que o trecho
-        // responde à pergunta: ele sai como sugestão, com a incerteza dita antes e o suporte sempre à mão.
-        resumo: cortar(`Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda está em ${nomeDoTrecho(trechos[0])}:\n${trechos[0].texto}`, LIMITE_RESUMO),
-        // "Artigo › Seção:" na primeira linha e o texto nas seguintes: a seleção extrativa divide o texto em unidades.
-        fatos: trechos.map((t) => fato(cortar(`${nomeDoTrecho(t)}:\n${t.texto}`, LIMITE_TRECHO), FONTE_AJUDA)),
+        // Sem a escolha do modelo (sem modelo, sem orçamento, escolha inválida), a busca textual NÃO confirma que a seção
+        // responde à pergunta: ela sai como sugestão, com a incerteza dita antes e o suporte sempre à mão.
+        resumo: `Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda foi:\n\n${textoDaSecao(trechos[0])}`,
+        // Um fato por seção, inteira. A Luna só escolhe qual delas responde; o texto mostrado é exatamente o do fato.
+        fatos: trechos.map((t) => fato(textoDaSecao(t), FONTE_AJUDA)),
         itens: [...artigos.values()].map((t) => ({ id: `ajuda:${t.artigoId}:${t.secao}`.slice(0, 80), prioridade: "baixa" as const, titulo: nomeDoTrecho(t), detalhe: "Abrir o artigo na Ajuda", destino: t.destino })).concat(suporte),
         fontes: [FONTE_AJUDA],
       });
