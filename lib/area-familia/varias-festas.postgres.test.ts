@@ -225,10 +225,15 @@ test("156: festa exibida — ação de uma aba que mostra outra festa é recusad
     // A festa exibida igual à da sessão (inclusive em maiúsculas) segue para a ação.
     assert.notDeepEqual(await acoes().agirComSessao(executor(a), B.codigo, paraB.token, sB, B.festaId.toUpperCase(), { acao: "REMOVER_SEGUNDO" }, deps), { ok: false, motivo: "FESTA_TROCADA" });
 
-    // Resposta da troca perdida: o navegador ficou com o cookie da raiz. A mesma chave recupera a filha, sem gravar nada.
+    // Resposta da troca perdida: o navegador ficou com o cookie da raiz. A mesma chave recupera a filha, sem gravar nada,
+    // nem a marca de uso (último uso de 6 minutos atrás continua igual; lerSessao o atualizaria).
+    await a.query("UPDATE area_familia_sessoes SET ultimo_uso_em = clock_timestamp() - interval '6 minutes' WHERE id IN ($1::uuid, $2::uuid)", [paraB.sessaoId, raiz.sessaoId]);
+    const usos = async () => (await a.query("SELECT id::text AS id, ultimo_uso_em FROM area_familia_sessoes WHERE id IN ($1::uuid, $2::uuid) ORDER BY id", [paraB.sessaoId, raiz.sessaoId])).rows;
+    const usosAntes = await usos();
     const fotografia = await sessoes();
     const rec = await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId);
-    assert.deepEqual(rec && { token: rec.token, raiz: rec.raizId, lembrar: rec.lembrar }, { token: paraB.token, raiz: raiz.sessaoId, lembrar: paraB.lembrar });
+    assert.deepEqual(rec && { token: rec.token, lembrar: rec.lembrar }, { token: paraB.token, lembrar: paraB.lembrar });
+    assert.deepEqual(await usos(), usosAntes, "recuperar não marca uso");
     assert.equal(rec?.expiraEm.getTime(), paraB.expiraEm.getTime());
     assert.equal((await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), B.festaId.toUpperCase()))?.token, paraB.token, "UUID em maiúsculas");
     assert.deepEqual(await sessoes(), fotografia, "recuperar não cria nem revoga sessão");
@@ -237,6 +242,7 @@ test("156: festa exibida — ação de uma aba que mostra outra festa é recusad
     assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(raiz.token, chave1), A.festaId), null, "outra festa");
     assert.equal(await varias().recuperarTroca(executor(a), A.codigo, pedido(undefined, chave1), B.festaId), null, "outro cookie");
     assert.equal(await varias().recuperarTroca(executor(a), A.codigo, { ...pedido(raiz.token, chave1), pepper: "outro" }, B.festaId), null, "sem o pepper");
+    assert.equal(await varias().recuperarTroca(executor(a), "outro-buffet", pedido(raiz.token, chave1), B.festaId), null, "outro buffet");
     // Repetir a troca com a raiz e a mesma chave enquanto a filha está ativa: recusada sem gravar (a rota então recupera).
     assert.deepEqual(await trocar(A, raiz.token, B.festaId, chave1), RECUSADO);
     assert.deepEqual(await sessoes(), fotografia);

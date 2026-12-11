@@ -12,7 +12,7 @@ Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area d
   - a área daquela festa já fechou (31 dias depois da festa, fuso de São Paulo, a mesma regra de `SQL_FECHAMENTO_AREA`);
   - até o fim do dia `data_evento + 5 anos` em São Paulo.
   - Ordem: data da festa decrescente. Mostra o primeiro nome da criança e a data.
-- **Recusa igual.** Festa fora do prazo, de outro cadastro, de outro buffet, cancelada, invalidada, sem versão assinada, inexistente, a própria festa da sessão, ou valor que não é um UUID: a página mostra a festa da sessão, sem dizer o motivo. Os documentos respondem `NAO_ENCONTRADO`.
+- **Recusa igual.** Festa fora do prazo, de outro cadastro, de outro buffet, cancelada, invalidada, sem versão assinada, inexistente, a própria festa da sessão, ou valor que não é um UUID: a página mostra a festa da sessão, sem dizer o motivo. Na rota de documento, `festa` igual à da sessão entrega o documento da festa aberta; qualquer outra recusada responde `NAO_ENCONTRADO`.
 - **O que se vê.** Só as abas Festa, Pagamentos e Documentos, com a faixa "Festa de dd/mm/aaaa, só para consulta" e o link "Voltar para a festa atual". Pagamentos sem Pix; nenhuma ação (convidados, pendências, aviso de pagamento). A contagem regressiva não aparece.
 - **Documentos.** Contrato, resumo e comprovantes da versão vigente da festa passada, pedidos com `festa=<id>`. O comprovante de uma festa só sai junto com essa festa.
 - **Pix e ações** continuam presos ao contrato da festa da sessão (rotas `pix` e `acao` não mudaram).
@@ -23,7 +23,7 @@ Decisões de Felipe em 10/12/2026 (D-VP-1 e D-VP-2, plano no vault "Plano area d
 - `lib/area-familia/festas-passadas.ts`: `SQL_FIM_DA_CONSULTA`, `listarFestasPassadas`, `festaDaSessaoNaLista`, `alvoDaFestaPassada` (a única porta para ler uma passada).
 - `lib/area-familia/leitura.ts`: `lerMinhaFesta(..., passada)` e `adquirirDocumentoFamilia(..., passada)`; com `passada`, `consulta` vem preenchido, Pix desligado e ações vazias.
 - `app/b/[empresa]/minha-festa/page.tsx`: lê `?festa=` depois de revalidar a sessão, dentro de `SAVEPOINT lista_passadas` (uma falha volta para a festa da sessão, sem passadas).
-- `app/b/[empresa]/minha-festa/api/documento/route.ts`: campo opcional `festa` (UUID), conferido por `alvoDaFestaPassada` depois da sessão.
+- `app/b/[empresa]/minha-festa/api/documento/route.ts`: campo obrigatório `festa` (UUID, a festa exibida), conferido depois da sessão revalidada: igual à da sessão, a festa aberta; diferente, só por `alvoDaFestaPassada`.
 
 ## Testes
 
