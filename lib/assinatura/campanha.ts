@@ -5,6 +5,8 @@
  * Sem a 090 instalada, ou sem campanha ativada, vale a regra anterior (20 primeiros, origem LEGADO).
  * Nada aqui cria, ativa ou altera campanha: isso é operação própria, com decisões D1–D3 e autorização registradas.
  */
+import { flagLigada } from '../config/ler.ts';
+import { REGRA_APROVADA } from './regra-campanha.ts';
 import type { DbExecutor } from '../db/contracts';
 
 export const FUSO_CAMPANHA = 'America/Sao_Paulo';
@@ -12,7 +14,7 @@ export const FUSO_CAMPANHA = 'America/Sao_Paulo';
 export const TRAVA_FUNDADORES = 'kidmais:fundadores:2026';
 
 type Ambiente = Record<string, string | undefined>;
-export const campanhaFundadorLigada = (env: Ambiente = process.env) => env.ASSINATURA_CAMPANHA_FUNDADOR_ATIVA === 'true';
+export const campanhaFundadorLigada = (env: Ambiente = process.env) => flagLigada('ASSINATURA_CAMPANHA_FUNDADOR_ATIVA', env);
 
 export type Contagem = 'CALENDARIO_LOCAL' | 'HORARIO_EXATO';
 export type CampanhaFundador = {
@@ -22,8 +24,7 @@ export type CampanhaFundador = {
 };
 export type FaseCampanha = 'ANTES' | 'JANELA' | 'POS_JANELA' | 'ENCERRADA';
 
-/** Regra decidida por Felipe em 22/10/2026 (D1, D2, D3). O banco fixa D1 e D3; D2 é fixada aqui, na ativação. */
-export const REGRA_APROVADA = Object.freeze({ elegibilidade: 'OFERTA_PERSISTIDA', contagem: 'CALENDARIO_LOCAL', validadeDias: 7, decididaEm: '2026-10-22' } as const);
+export { REGRA_APROVADA };
 
 /**
  * Ativação autorizada de uma campanha em rascunho com a regra aprovada. NÃO é chamada por nenhum fluxo do produto:

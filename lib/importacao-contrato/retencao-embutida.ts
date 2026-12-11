@@ -4,6 +4,7 @@
 // Dois processos ao mesmo tempo (troca de deploy) não se atrapalham: a função da 157 trava o documento (FOR UPDATE) e a
 // segunda chamada não acha nada a eliminar. Sem a 157 no banco, o ciclo não escreve nada.
 
+import { flagLigada } from "../config/ler.ts";
 import type { ResumoRetencao } from "./eliminacao.ts";
 
 export const PRIMEIRA_ESPERA_MS = 10 * 60_000;
@@ -18,7 +19,7 @@ export type DependenciasRetencao = {
 };
 
 export function retencaoLigada(env: Record<string, string | undefined>) {
-  return env.IMPORTACAO_RETENCAO_EMBUTIDA === "on";
+  return flagLigada("IMPORTACAO_RETENCAO_EMBUTIDA", env);
 }
 
 export async function cicloRetencao(deps: Pick<DependenciasRetencao, "processar" | "log">) {

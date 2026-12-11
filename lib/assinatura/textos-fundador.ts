@@ -6,7 +6,7 @@
  * Um único lugar para site, tela de assinatura e mensagens de domínio: nada aqui decide data, estoque ou prazo de retorno.
  */
 import { condicoesComerciais } from './planos-comerciais.ts';
-import { REGRA_APROVADA } from './campanha.ts';
+import { REGRA_APROVADA } from './regra-campanha.ts';
 
 const DIAS = REGRA_APROVADA.validadeDias;
 const { meses } = condicoesComerciais.fundador;

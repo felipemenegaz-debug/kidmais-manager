@@ -1,3 +1,4 @@
+import { flagLigada } from "../config/ler.ts";
 import type { DbExecutor } from "../db/contracts.ts";
 import type { EscopoAgenda } from "../disponibilidade/escopo.ts";
 import { situacaoDosSaloesNoHorario, type SituacaoSalao } from "../disponibilidade/services/availability.service.ts";
@@ -25,7 +26,7 @@ import { pacoteComporta } from "../fechamentos/convidados-consulta.ts";
 
 /** D-D1: a tela pública só existe com a flag ligada (desligada por padrão). */
 export function saloesPublicosLigados(env: { SALOES_PUBLICOS?: string } = process.env as { SALOES_PUBLICOS?: string }) {
-  return env.SALOES_PUBLICOS?.trim() === "true";
+  return flagLigada("SALOES_PUBLICOS", env);
 }
 
 export class SalaoPublicoIndisponivel extends Error {

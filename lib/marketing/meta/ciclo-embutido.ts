@@ -1,3 +1,4 @@
+import { flagLigada } from '../../config/ler.ts';
 // Fila da Conversions API rodando dentro do próprio servidor web, como os avisos do comprovante
 // (lib/pre-reserva/comprovante-avisos-embutido.ts). Só começa com META_CAPI_EMBUTIDO=on. Sem sobreposição: o próximo
 // ciclo só é agendado quando o anterior termina; o timer não segura o processo no desligamento (unref). O envio real à
@@ -16,7 +17,7 @@ export type DependenciasCicloMeta = {
 };
 
 export function cicloMetaLigado(env: Record<string, string | undefined>) {
-  return env.META_CAPI_EMBUTIDO === 'on';
+  return flagLigada('META_CAPI_EMBUTIDO', env);
 }
 
 export async function cicloMeta(deps: Pick<DependenciasCicloMeta, 'processar' | 'log'>) {

@@ -1,3 +1,4 @@
+import { flagLigada } from "../../config/ler.ts";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { MarketingError } from "../erros.ts";
@@ -60,7 +61,7 @@ export function transporteDoAmbiente(conexao: () => DbExecutor, env: { [nome: st
 
 /** Processamento só com MARKETING_AUTOMACOES_ENABLED=true (interruptor global; desligado por padrão). */
 export function automacoesHabilitadas(env: { [nome: string]: string | undefined } = process.env) {
-  return env.MARKETING_AUTOMACOES_ENABLED?.trim() === "true";
+  return flagLigada("MARKETING_AUTOMACOES_ENABLED", env);
 }
 
 /** Assinatura do retorno de status do provedor simulado: HMAC-SHA256 hex do corpo com o segredo local. */

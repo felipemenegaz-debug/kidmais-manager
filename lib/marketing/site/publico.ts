@@ -1,3 +1,4 @@
+import { flagLigada } from "../../config/ler.ts";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { lerEstadoComercial } from "../../assinatura/estado.ts";
 import { recursoIncluido } from "../../assinatura/recursos-plano.ts";
@@ -19,7 +20,7 @@ export type SitePublico = {
 };
 
 export function sitesPublicosAtivos(env: AmbientePublico = process.env as AmbientePublico) {
-  return env.MARKETING_SITES_PUBLICOS?.trim() === "true";
+  return flagLigada("MARKETING_SITES_PUBLICOS", env);
 }
 
 export type DependenciasPublico = { recursoIncluido: typeof recursoIncluido; lerEstadoComercial: typeof lerEstadoComercial };
@@ -58,7 +59,7 @@ export async function sitePublicoPorSlug(tx: DbExecutor, slug: string, env: Ambi
 }
 
 export async function sitePublicoPorHost(tx: DbExecutor, host: string, env: AmbientePublico = process.env as AmbientePublico, deps = PADRAO) {
-  if (!sitesPublicosAtivos(env) || env.MARKETING_DOMINIOS_PERSONALIZADOS?.trim() !== "true") return null;
+  if (!sitesPublicosAtivos(env) || !flagLigada("MARKETING_DOMINIOS_PERSONALIZADOS", env)) return null;
   const dominio = await siteDoHost(tx, host, env);
   if (!dominio) return null;
   const site = await montar(tx, { siteId: dominio.siteId }, deps);
