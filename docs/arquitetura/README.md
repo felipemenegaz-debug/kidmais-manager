@@ -190,10 +190,35 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - Registro: [lib/config/flags.ts](../../lib/config/flags.ts). Cada flag tem nome, tipo (`trava-de-seguranca`,
   `liberacao-gradual`, `permanente`, `desenvolvimento`, `a-remover`), módulo dono, convenção de valor e data de revisão.
   O arquivo só tem dados: quem lê o valor continua sendo o módulo dono.
+- Cada ficha tem também o campo `leitura`, que descreve exatamente como o código lê o valor: `liga` (um valor liga,
+  qualquer outro desliga), `invertida` (ligada salvo um valor), `modo` (lista de valores e padrão), cada uma com trim,
+  caixa e o que acontece com valor fora da lista; `propria` fica só com quem compara com outra variável ou com uma
+  expressão (ex.: dispensa comparada com `RENDER_SERVICE_ID`). Comparação com um texto fixo, mesmo numa constante do dono
+  (ex.: `KIDMAIS_STAGING_OTP_DISABLED`, `ORIGEM_CLIENTE_BORDA`), é `liga`, para a conferência da subida acusar grafia
+  errada; as condições extras continuam no dono. O texto `convencao` continua para quem lê.
+- Leitor único: [lib/config/ler.ts](../../lib/config/ler.ts). `flagLigada(nome, env)` e `modoDaFlag(nome, env)`
+  interpretam o valor pela ficha, sem cache. O módulo dono continua com a sua função (`inteligenciaAtiva`,
+  `flagsCreditos`...) e a regra de negócio entre flags; só a leitura do valor passa pelo leitor. `lib/config` não importa
+  nenhum outro módulo de `lib/` (é infraestrutura em
+  [fronteiras-analise.ts](../../lib/arquitetura/fronteiras-analise.ts)). Registro, leitor e conferência são de servidor:
+  a regra 6 de [fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts) reprova componente `"use client"` que os
+  alcance por import de valor (os nomes, as convenções e as notas internas iriam para o JS do navegador). Função pura
+  que a tela usa fica num arquivo irmão sem o leitor (ex.: `lib/integracoes/mcp/escopos-conexao.ts`,
+  `lib/assinatura/regra-campanha.ts`). Flag em que valor fora da lista é erro do dono
+  (ex.: `GUPSHUP_OTP_ENABLED`, `EMAIL_PROVIDER`) não passa pelo leitor: o tipo de `flagLigada` só aceita as que cabem.
+- Conferência na subida: [lib/config/subida.ts](../../lib/config/subida.ts), chamada em
+  [instrumentation.ts](../../instrumentation.ts). Lista as flags DEFINIDAS cujo valor o dono não reconhece (ex.: `True`
+  numa flag de `"true"` exato). Só avisa no log: uma linha por flag com nome e motivo, nunca o valor; sem nenhuma, uma
+  linha com a contagem. Não derruba a subida nem muda o que a flag faz.
 - As variáveis que não são flags (segredos, URLs, ajustes) estão em `variaveis` de
   [flags-linha-de-base.json](../../lib/arquitetura/flags-linha-de-base.json).
 - [lib/arquitetura/flags.test.ts](../../lib/arquitetura/flags.test.ts) reprova variável nova fora do inventário, flag
-  sem ficha e arquivo novo de `app/` ou `components/` lendo `process.env`.
+  sem ficha e arquivo novo de `app/` ou `components/` lendo `process.env`. Catraca do leitor único (regra 8):
+  `flagsLidasDireto` da linha de base congela as flags do registro ainda lidas direto do ambiente. Flag fora da lista
+  lida direto reprova (migrada que voltou a ser lida direto, ou flag nova que não nasceu no leitor único); flag da lista
+  que já não é lida direto reprova pedindo a remoção. A lista só diminui, também no gerador: `flags-gerar.ts --gravar`
+  usa a lista gravada como teto e falha, sem gravar, com a mesma mensagem, se houver flag lida direto fora dela. O
+  leitor é reconhecido pelo import de `lib/config/ler` (alias conta; função homônima de outra origem não).
 - O registro não afirma o valor de nenhuma flag em nenhum ambiente. Para saber, confira no Render.
 - Modelo de configuração: [ENV_PRODUCAO_EXEMPLO.txt](../../ENV_PRODUCAO_EXEMPLO.txt).
 

@@ -1,3 +1,4 @@
+import { flagLigada } from "../../config/ler.ts";
 /**
  * Configuração do canal MCP externo (docs/MCP_ASSINATURAS_V1.md). Único lugar que lê as variáveis do canal.
  *
@@ -64,16 +65,10 @@ export function escopoValido(valor: string): valor is EscopoMcp {
   return (ESCOPOS_MCP as readonly string[]).includes(valor);
 }
 
-/**
- * `oportunidades:write` só funciona junto com `oportunidades:read` (registrarFollowup exige as duas). A escrita sozinha
- * criaria uma conexão com uma permissão que não serve para nada: a tela e o servidor recusam essa combinação.
- */
-export function escritaSemLeitura(escopos: readonly string[]) {
-  return escopos.includes("oportunidades:write") && !escopos.includes("oportunidades:read");
-}
+export { escritaSemLeitura } from "./escopos-conexao.ts";
 
 export function mcpAtivo(env: AmbienteMcp) {
-  return env.MCP_ENABLED === "true";
+  return flagLigada("MCP_ENABLED", env);
 }
 
 /** Allowlist obrigatória do piloto: sem lista válida, nenhuma empresa usa o canal. */

@@ -1,3 +1,4 @@
+import { flagLigada } from "../../config/ler.ts";
 /**
  * Host e roteamento de domínio personalizado. Puro (sem banco): usado pelo proxy.ts e pelos testes.
  *
@@ -64,11 +65,11 @@ export function hostReservado(host: string, env: AmbienteDominios) {
 }
 
 export function dominiosPersonalizadosAtivos(env: AmbienteDominios) {
-  return env.MARKETING_DOMINIOS_PERSONALIZADOS?.trim() === "true";
+  return flagLigada("MARKETING_DOMINIOS_PERSONALIZADOS", env);
 }
 
 export function servirDominioSimulado(env: AmbienteDominios) {
-  return env.MARKETING_DOMINIO_SIMULADO_SERVIR?.trim() === "true";
+  return flagLigada("MARKETING_DOMINIO_SIMULADO_SERVIR", env);
 }
 
 /** Caminhos que um domínio personalizado atende; o resto vira 404 (painel e APIs internas nunca abrem por ele). */

@@ -1,3 +1,4 @@
+import { flagLigada } from "../config/ler.ts";
 import type { DbExecutor } from "../db/contracts.ts";
 import { estadoCombinados } from "./estado-combinados.ts";
 
@@ -10,7 +11,7 @@ import { estadoCombinados } from "./estado-combinados.ts";
 type EnvCombinados = { SALOES_PUBLICOS?: string; SALOES_COMBINADOS_PUBLICOS?: string };
 
 export function combinadosPublicosLigados(env: EnvCombinados = process.env as EnvCombinados) {
-  return env.SALOES_PUBLICOS?.trim() === "true" && env.SALOES_COMBINADOS_PUBLICOS?.trim() === "true";
+  return flagLigada("SALOES_PUBLICOS", env) && flagLigada("SALOES_COMBINADOS_PUBLICOS", env);
 }
 
 /** As três condições. AUSENTE, ANTIGA e PARCIAL = false (ANTIGA/PARCIAL continuam recusando onde já recusavam). */

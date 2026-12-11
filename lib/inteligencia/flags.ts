@@ -1,9 +1,11 @@
+import { flagLigada } from "../config/ler.ts";
 import type { GrupoFlag } from "./contratos.ts";
 
 /**
  * Feature flags do Kidmais Intelligence. Único lugar que lê as flags da IA.
  *
- * Todas falham fechadas: só o texto exato "true" liga. Ausente, vazio, "1", "TRUE" ⇒ desligado.
+ * Todas falham fechadas: só o texto exato "true" liga. Ausente, vazio, "1", "TRUE" ⇒ desligado. O valor é lido pelo leitor
+ * único (flagLigada de lib/config/ler.ts, convenção na ficha de lib/config/flags.ts); a regra entre as flags fica aqui.
  *
  * - INTELIGENCIA_ENABLED: chave-mestra. Desligada, nenhuma rota da IA abre sessão ou banco.
  * - AI_READ_ENABLED: novas capacidades READ e perguntas em texto livre.
@@ -18,23 +20,23 @@ import type { GrupoFlag } from "./contratos.ts";
  */
 export type Ambiente = Readonly<Record<string, string | undefined>>;
 
-const VARIAVEL: Readonly<Record<Exclude<GrupoFlag, "FUNDACAO">, string>> = {
+const VARIAVEL = {
   READ: "AI_READ_ENABLED",
   ADMIN_ACTIONS: "AI_ADMIN_ACTIONS_ENABLED",
   CONTRACT_IMPORT: "AI_CONTRACT_IMPORT_ENABLED",
-};
+} as const satisfies Readonly<Record<Exclude<GrupoFlag, "FUNDACAO">, string>>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function inteligenciaAtiva(env: Ambiente) {
-  return env.INTELIGENCIA_ENABLED === "true";
+  return flagLigada("INTELIGENCIA_ENABLED", env);
 }
 
 /** Checagem global, antes de sessão e banco. */
 export function grupoAtivo(env: Ambiente, grupo: GrupoFlag) {
   if (!inteligenciaAtiva(env)) return false;
   if (grupo === "FUNDACAO") return true;
-  return env[VARIAVEL[grupo]] === "true";
+  return flagLigada(VARIAVEL[grupo], env);
 }
 
 /**
@@ -53,12 +55,12 @@ export function grupoAtivoParaEmpresa(env: Ambiente, grupo: GrupoFlag, empresaId
 
 /** Documento real só vai a provedor externo com autorização explícita do ambiente (Human Gate operacional). */
 export function envioDocumentoExternoAutorizado(env: Ambiente) {
-  return env.AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED === "true";
+  return flagLigada("AI_DOCUMENT_EXTERNAL_PROVIDER_ALLOWED", env);
 }
 
 /** Classificador auxiliar (JEV): só com a chave-mestra ligada. Fail-safe: desligado não muda nada. */
 export function jevAtivo(env: Ambiente) {
-  return inteligenciaAtiva(env) && env.AI_JEV_ENABLED === "true";
+  return inteligenciaAtiva(env) && flagLigada("AI_JEV_ENABLED", env);
 }
 
 /**
@@ -66,7 +68,7 @@ export function jevAtivo(env: Ambiente) {
  * ligado. Mesmo ligado, sem provedor, orçamento aplicável ou pricing, o JEV segue só com regras (fail-closed).
  */
 export function jevModeloAtivo(env: Ambiente) {
-  return jevAtivo(env) && env.AI_JEV_MODEL_ENABLED === "true";
+  return jevAtivo(env) && flagLigada("AI_JEV_MODEL_ENABLED", env);
 }
 
 /**
@@ -74,7 +76,7 @@ export function jevModeloAtivo(env: Ambiente) {
  * AI_READ_ENABLED (a conversa já exige). Desligada, a conversa segue o caminho da Foundation, sem mudança.
  */
 export function demerzelAtivo(env: Ambiente) {
-  return inteligenciaAtiva(env) && env.AI_DEMERZEL_ENABLED === "true";
+  return inteligenciaAtiva(env) && flagLigada("AI_DEMERZEL_ENABLED", env);
 }
 
 /**
@@ -83,7 +85,7 @@ export function demerzelAtivo(env: Ambiente) {
  * orçamento aplicável, o Copiloto responde só com os dados e a próxima ação sugerida.
  */
 export function copilotoModeloAtivo(env: Ambiente) {
-  return inteligenciaAtiva(env) && env.AI_COPILOTO_MODEL_ENABLED === "true";
+  return inteligenciaAtiva(env) && flagLigada("AI_COPILOTO_MODEL_ENABLED", env);
 }
 
 /**
@@ -92,7 +94,7 @@ export function copilotoModeloAtivo(env: Ambiente) {
  * para a camada da unidade, exige unidade COMPROVADA no Tenant Context.
  */
 export function skillsEmpresaAtivas(env: Ambiente) {
-  return inteligenciaAtiva(env) && env.AI_SKILLS_EMPRESA_ENABLED === "true";
+  return inteligenciaAtiva(env) && flagLigada("AI_SKILLS_EMPRESA_ENABLED", env);
 }
 
 /**
@@ -101,7 +103,7 @@ export function skillsEmpresaAtivas(env: Ambiente) {
  * Exige a chave-mestra. Desligada, a conversa segue exatamente como antes (rollback por flag, sem apagar dados).
  */
 export function operacionalAtivo(env: Ambiente) {
-  return inteligenciaAtiva(env) && env.AI_OPERACIONAL_ENABLED === "true";
+  return inteligenciaAtiva(env) && flagLigada("AI_OPERACIONAL_ENABLED", env);
 }
 
 /** Serviços web de STAGING que podem dispensar a cota de importação (lista fechada no código; plano rev. 2, R2-2). */

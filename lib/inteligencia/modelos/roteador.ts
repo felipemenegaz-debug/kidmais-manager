@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { flagLigada } from "../../config/ler.ts";
 import type { CausaModelo, IdProvedor, ModelUsage, RecusaModeloRastreio, TierModelo, Workload } from "../contratos.ts";
 import type { Ambiente } from "../flags.ts";
 import { barreiraTextoModelo } from "../texto-modelo.ts";
@@ -83,7 +84,7 @@ export function politicaDoAmbiente(env: Ambiente): PoliticaRoteamento {
     }
   }
   // Fail-closed: fallback para outro provedor só com AI_FALLBACK_ENABLED=true explícito.
-  const semFallback = env.AI_FALLBACK_ENABLED !== "true";
+  const semFallback = !flagLigada("AI_FALLBACK_ENABLED", env);
   const fallback = Object.fromEntries(
     (Object.keys(FALLBACK_PADRAO) as Workload[]).map((w) => [w, !semFallback && FALLBACK_PADRAO[w]]),
   ) as Record<Workload, boolean>;
