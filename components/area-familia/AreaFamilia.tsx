@@ -68,9 +68,12 @@ function Topo({ logo }: { logo: string | null }) {
   );
 }
 
-/** Ação da família (F3). Devolve o JSON da rota; `ok` só quando a ação foi gravada. */
-async function agir(base: string, corpo: Record<string, unknown>) {
-  const r = await fetch(`${base}/api/acao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo), credentials: "same-origin" }).catch(() => null);
+/**
+ * Ação da família (F3). Devolve o JSON da rota; `ok` só quando a ação foi gravada. Leva a festa exibida: se outra aba
+ * trocou de festa, o servidor recusa (FESTA_TROCADA) em vez de agir na festa do cookie.
+ */
+async function agir(base: string, festa: string, corpo: Record<string, unknown>) {
+  const r = await fetch(`${base}/api/acao`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpo, festa }), credentials: "same-origin" }).catch(() => null);
   const json = r ? (await r.json().catch(() => null)) as { ok?: boolean; erro?: string; caminho?: string; expiraEm?: string; linkId?: string } | null : null;
   return { ok: Boolean(r?.ok && json?.ok === true), erro: json?.erro ?? "Não foi possível concluir agora. Tente novamente.", json };
 }
@@ -279,7 +282,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
               <strong>{reais(p.estado === "PAGA" ? p.valorCentavos : p.saldoCentavos)}</strong>
               {p.pix ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero)}>Pagar com Pix</button> : null}
             </div>
-            {dados.acoes.disponivel && p.pix ? <JaPaguei base={base} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
+            {dados.acoes.disponivel && p.pix ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
             {aberto === p.id ? (
               <div className={styles.pix}>
                 {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
@@ -303,7 +306,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
 }
 
 /** "Já paguei: avisar o buffet". Só avisa: a baixa continua com a equipe. Um aviso pendente por parcela. */
-function JaPaguei({ base, parcela, avisada, aoAvisar }: { base: string; parcela: ParcelaFamilia; avisada: boolean; aoAvisar: (parcelaId: string) => void }) {
+function JaPaguei({ base, festa, parcela, avisada, aoAvisar }: { base: string; festa: string; parcela: ParcelaFamilia; avisada: boolean; aoAvisar: (parcelaId: string) => void }) {
   const [aberto, setAberto] = useState(false);
   const [observacao, setObservacao] = useState("");
   const [erro, setErro] = useState<string | null>(null);
@@ -311,7 +314,7 @@ function JaPaguei({ base, parcela, avisada, aoAvisar }: { base: string; parcela:
   async function enviar(e: FormEvent) {
     e.preventDefault();
     setOcupado(true);
-    const r = await agir(base, { acao: "AVISAR_PAGAMENTO", parcela: parcela.id, observacao: observacao.trim() || null });
+    const r = await agir(base, festa, { acao: "AVISAR_PAGAMENTO", parcela: parcela.id, observacao: observacao.trim() || null });
     setOcupado(false);
     if (!r.ok) { setErro(r.erro); return; }
     setErro(null); setAberto(false); setObservacao("");
@@ -338,7 +341,7 @@ function Pendencias({ base, dados, visita }: { base: string; dados: MinhaFesta; 
   const [ocupado, setOcupado] = useState<string | null>(null);
   async function marcar(id: string) {
     setOcupado(id); setErro(null);
-    const r = await agir(base, { acao: "PENDENCIA_FEITA", pendencia: id });
+    const r = await agir(base, dados.festaId, { acao: "PENDENCIA_FEITA", pendencia: id });
     setOcupado(null);
     if (r.ok) visita.marcarFeita(id); else setErro(r.erro);
   }
@@ -376,7 +379,7 @@ function Pessoas({ base, dados, visita }: { base: string; dados: MinhaFesta; vis
   const [copiado, setCopiado] = useState(false);
   async function executar(corpo: Record<string, unknown>) {
     setOcupado(true); setErro(null); setCopiado(false);
-    const r = await agir(base, corpo);
+    const r = await agir(base, dados.festaId, corpo);
     setOcupado(false);
     if (!r.ok) { setErro(r.erro); return; }
     // Remoção apaga o link mostrado; convite e link novo mostram o link (uma vez) e os dados do segundo vêm do servidor.
@@ -424,8 +427,9 @@ function Pessoas({ base, dados, visita }: { base: string; dados: MinhaFesta; vis
 }
 
 function Documentos({ base, dados }: { base: string; dados: MinhaFesta }) {
-  // Festa passada: o documento pede a mesma festa (o servidor confere de novo pela sessão).
-  const daFesta = dados.consulta ? `&festa=${encodeURIComponent(dados.consulta.festaId)}` : "";
+  // Todo documento pede a festa exibida (aberta ou passada); o servidor confere de novo pela sessão. Se outra aba trocou
+  // de festa, o link desta página não entrega o documento da outra.
+  const daFesta = `&festa=${encodeURIComponent(dados.festaId)}`;
   const url = (d: MinhaFesta["documentos"][number]) =>
     (d.tipo === "comprovante" ? `${base}/api/documento?tipo=comprovante&id=${encodeURIComponent(d.id)}` : `${base}/api/documento?tipo=${d.tipo}`) + daFesta;
   return (
@@ -533,6 +537,30 @@ function Entrada({ base }: { base: string }) {
   );
 }
 
+const CHAVE_TROCA = "kmaf-troca:";
+
+/** Chave da troca para a festa `id`: a guardada (troca anterior sem resposta) ou uma nova. */
+function chaveDaTroca(id: string) {
+  try {
+    const guardada = window.sessionStorage.getItem(CHAVE_TROCA + id);
+    if (guardada) return guardada;
+    const nova = crypto.randomUUID();
+    window.sessionStorage.setItem(CHAVE_TROCA + id, nova);
+    return nova;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+/**
+ * Troca feita ou recusada (FESTA_INDISPONIVEL): a chave não serve mais. Qualquer outra resposta guarda a chave para repetir;
+ * guardada a mais não faz mal, porque o token da troca depende também do cookie, que muda a cada troca e a cada entrada.
+ */
+function esquecerChaveDaTroca(id: string, definitiva: boolean) {
+  if (!definitiva) return;
+  try { window.sessionStorage.removeItem(CHAVE_TROCA + id); } catch { /* sem armazenamento: nada guardado */ }
+}
+
 /**
  * Várias festas do mesmo contratante (156): só aparece com duas ou mais festas do mesmo cadastro neste buffet (abertas e
  * anteriores). Trocar de festa aberta troca o cookie no servidor e recarrega a página inteira (as marcações da visita são
@@ -544,7 +572,12 @@ function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas
   async function trocar(id: string) {
     setTrocando(id);
     setErro(null);
-    const r = await postar(`${base}/api/trocar`, { festa: id }).catch(() => null);
+    // Uma chave por troca, guardada até a resposta chegar: repetir a troca (de novo ou depois de recarregar) com a mesma
+    // chave recupera a troca já gravada cuja resposta se perdeu. Sem resposta, tenta mais uma vez com a mesma chave.
+    const chave = chaveDaTroca(id);
+    const pedir = () => postar(`${base}/api/trocar`, { festa: id, chave }).catch(() => null);
+    const r = (await pedir()) ?? (await pedir());
+    if (r) esquecerChaveDaTroca(id, r.ok || (r.json as { codigo?: string } | null)?.codigo === "FESTA_INDISPONIVEL");
     if (r?.ok) { window.location.replace(base); return; }
     if (r?.json && (r.json as { codigo?: string }).codigo === "SESSAO_ENCERRADA") { window.location.replace(base); return; }
     setTrocando(null);

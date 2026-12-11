@@ -14,8 +14,9 @@ import { db, withTransaction } from "@/lib/db/postgres";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// `festa` (subfatia 2): opcional, só escolhe uma festa passada do mesmo cadastro; a regra é conferida pela sessão.
-const festa = z.string().uuid().optional();
+// `festa`: obrigatória, a festa que a tela mostra. A da sessão (festa aberta) ou uma festa passada do mesmo cadastro
+// (subfatia 2); qualquer outra (ex.: outra aba trocou a festa do cookie depois que esta página carregou) recebe 404.
+const festa = z.string().uuid();
 const pedido = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("contrato"), festa }).strict(),
   z.object({ tipo: z.literal("resumo"), festa }).strict(),
@@ -28,7 +29,8 @@ const indisponivel = () =>
 /**
  * PDF da festa pela SESSÃO da área (F2): sem o token HMAC de 30 min do link público. A festa, o contrato e a versão
  * vêm da sessão; o pedido só escolhe o tipo (e o comprovante, conferido contra a versão vigente do mesmo contrato).
- * Com `festa`: uma festa passada do mesmo cadastro (alvoDaFestaPassada, na mesma transação); recusada, 404 igual.
+ * `festa` igual à da sessão: a festa aberta. Diferente: uma festa passada do mesmo cadastro (alvoDaFestaPassada, na mesma
+ * transação); recusada, 404 igual. Um link da festa A nunca entrega o documento da festa B.
  */
 export async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
@@ -51,7 +53,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
       const atual = await lerSessao(tx, empresa, token);
       if (!atual || atual.sessaoId !== sessao.sessaoId) return null;
       const { festa: festaPedida, ...documento } = dados.data;
-      if (festaPedida === undefined) return adquirirDocumentoFamilia(tx, atual, documento as PedidoDocumento);
+      if (festaPedida.toLowerCase() === atual.festaId) return adquirirDocumentoFamilia(tx, atual, documento as PedidoDocumento);
       const passada = await alvoDaFestaPassada(tx, atual, festaPedida);
       if (!passada) return { ok: false as const, motivo: "NAO_ENCONTRADO" as const };
       return adquirirDocumentoFamilia(tx, atual, documento as PedidoDocumento, passada);

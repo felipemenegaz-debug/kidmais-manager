@@ -425,7 +425,7 @@ test("F3: concorrência — festa travada antes da sessão; revogação confirma
   await gestao.query("BEGIN");
   await gestao.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [f.festaId]);
   await b.query("BEGIN");
-  const acaoA = acoes().agirComSessao(executor(b), f.codigo, s1.token, s1, { acao: "PENDENCIA_FEITA", pendencia: ps[0] }, deps);
+  const acaoA = acoes().agirComSessao(executor(b), f.codigo, s1.token, s1, s1.festaId, { acao: "PENDENCIA_FEITA", pendencia: ps[0] }, deps);
   await esperaPor(pidB, pidGestao);
   await gestao.query("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU')", [f.festaId]);
   await gestao.query("COMMIT");
@@ -448,7 +448,7 @@ test("F3: concorrência — festa travada antes da sessão; revogação confirma
     await gestao.query("BEGIN");
     await revogar(s);
     await b.query("BEGIN");
-    const acao = acoes().agirComSessao(executor(b), f.codigo, s.token, s, { acao: "PENDENCIA_FEITA", pendencia: ps[1 + i] }, deps);
+    const acao = acoes().agirComSessao(executor(b), f.codigo, s.token, s, s.festaId, { acao: "PENDENCIA_FEITA", pendencia: ps[1 + i] }, deps);
     await esperaPor(pidB, pidGestao);
     await gestao.query("COMMIT");
     assert.equal(await acao, "SESSAO", `${nome}: revogação confirmada na espera, ação recusada`);
@@ -460,7 +460,7 @@ test("F3: concorrência — festa travada antes da sessão; revogação confirma
   for (const [i, [nome, revogar]] of revogacoes.entries()) {
     const s = await entrar();
     await b.query("BEGIN");
-    assert.deepEqual(await acoes().agirComSessao(executor(b), f.codigo, s.token, s, { acao: "PENDENCIA_FEITA", pendencia: ps[3 + i] }, deps),
+    assert.deepEqual(await acoes().agirComSessao(executor(b), f.codigo, s.token, s, s.festaId, { acao: "PENDENCIA_FEITA", pendencia: ps[3 + i] }, deps),
       { ok: true, acao: "PENDENCIA_FEITA" }, nome);
     await gestao.query("BEGIN");
     const saida = revogar(s);
