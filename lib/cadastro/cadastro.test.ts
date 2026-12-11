@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { DOCUMENTOS, DOCUMENTOS_COM_ACEITE, hashDocumento, MARCADORES, marcadoresPendentes, textoCanonico, versaoVigente, type TextoLegal } from './documentos-legais.ts';
 import { conferirManifesto, type EntradaManifesto } from './manifesto-legal.ts';
+import { VERSOES_PUBLICADAS } from './documentos-legais-historico.ts';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 import { rotaSemprePermitida } from '../assinatura/paywall.ts';
 
@@ -53,7 +54,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-10-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-11-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -508,7 +509,7 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
 
 test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-10-privacidade');
+    assert.equal(p.versao, '2026-12-11-privacidade');
     const titulos = p.secoes.map((s) => s.titulo);
     const area = p.secoes.find((s) => s.id === 'area-familia');
     assert.ok(area, 'seção própria com âncora');
@@ -576,4 +577,26 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
     // Os limites descritos são os do código: 30 dias, PDF/JPG/PNG.
     const eliminacao = readFileSync('lib/importacao-contrato/eliminacao.ts', 'utf8');
     assert.ok(eliminacao.includes("export const DIAS_RETENCAO = 30;"));
+});
+
+test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área da família, sem mudar Termos nem DPA', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-11-privacidade');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
+    const area = p.secoes.find((s) => s.id === 'area-familia');
+    assert.ok(area);
+    const texto = area.paragrafos.join('\n');
+    for (const trecho of [
+        'Quem contratou mais de uma festa no mesmo buffet, com o mesmo cadastro, vê pela mesma entrada as festas com a área aberta e passa de uma para outra sem novo código.',
+        'só para consulta, as festas anteriores dos últimos 5 anos, contados da data de cada festa',
+        'dados da festa, resumo dos pagamentos e documentos, sem nenhuma ação',
+        'As festas anteriores só aparecem enquanto houver uma festa com a área aberta naquele buffet; nenhum registro é copiado de uma festa para outra.',
+        'O segundo responsável vê apenas a festa em que foi cadastrado.',
+        'com mais de uma festa, cada uma tem o seu prazo',
+    ]) assert.ok(texto.includes(trecho), trecho);
+    const linha = p.secoes.flatMap((s) => s.tabela?.linhas ?? []).find((l) => l[0].startsWith('Área da família ('));
+    assert.ok(linha?.[1].includes('as festas anteriores dos últimos 5 anos ficam visíveis ao contratante, só para consulta, enquanto houver festa com a área aberta no mesmo buffet'), 'linha da retenção');
+    const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-10-privacidade');
+    assert.equal(anterior?.hash, '2736a35a147c2ca6ca2ddb9bf962302781939aef7bdfeb1efc7d3fbb54e29800', 'o Aviso 2026-12-10 publicado fica no histórico');
 });
