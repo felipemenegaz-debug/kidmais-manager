@@ -250,10 +250,15 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   - job `b23-bases`: refaz a prova funcional das bases antigas e compara com `docs/evidencias/b23-bases-antigas`.
 - [.github/workflows/postgres.yml](../../.github/workflows/postgres.yml): os `*.postgres.test.ts` num PostgreSQL 18
   descartável, em 6 partes, todo dia às 06:00 UTC sobre `staging`, por disparo manual ou em push que muda o próprio gate.
-  Não roda em PR. Plano em [docs/CI_POSTGRES.md](../CI_POSTGRES.md).
+  Em PR para `staging`, `main` e `production`, roda só os testes que o diff alcança
+  ([lib/arquitetura/testes-afetados.ts](../../lib/arquitetura/testes-afetados.ts)), de nenhum (check `postgres-pr` verde
+  em segundos) até a rodada completa, num job paralelo ao `ci`. Plano em [docs/CI_POSTGRES.md](../CI_POSTGRES.md),
+  seção 14.
 - Testes de arquitetura, dentro do `check:v1:static`: [fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts)
   (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota) e
-  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente). A IA tem ainda o seu
+  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente) e
+  [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR). A IA tem
+  ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
 
 ## 9. Riscos conhecidos e dívida
@@ -267,7 +272,8 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Sem observabilidade estruturada**: `package.json` não tem biblioteca de log estruturado nem de captura de erros; o
   registro é por `console`.
 - **Sem schema consolidado** do banco (seção 7).
-- **Testes com Postgres só à noite**, depois do merge (seção 8).
+- **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
+  como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
 
 ## 10. Onde achar o resto
 

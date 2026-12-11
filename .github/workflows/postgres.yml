@@ -13,6 +13,11 @@ name: PostgreSQL descartável
 # roda pg_dump/pg_restore do BINDIR que o próprio servidor informa, que num contêiner não existe no runner. Por isso o
 # PostgreSQL 18 é instalado no runner (pacotes oficiais PGDG) e o cluster é criado com o mesmo initdb e o mesmo
 # postgresql.conf do script local (scripts/pg-descartavel-061.cjs), num diretório temporário do job.
+#
+# Na PR (seção 14 de docs/CI_POSTGRES.md): o job `selecao` lê o diff da PR contra a base e escolhe as suítes alcançadas
+# (lib/arquitetura/testes-afetados.ts). Nenhuma: `postgres` nem roda e o check `postgres-pr` fica verde em segundos.
+# Algumas: 1 a 6 partes só com elas (KIDMAIS_POSTGRES_SOMENTE). Mudança no executor, na receita, em database/ ou no
+# ambiente: as 6 partes da rodada completa. Noturno, push e manual continuam com a rodada completa (ou o `somente`).
 
 on:
   schedule:
@@ -29,6 +34,8 @@ on:
       - scripts/regressao-v1-postgres-receita.cjs
       - scripts/regressao-v1-postgres-falhas.cjs
       - scripts/regressao-v1-selecao.cjs
+  pull_request:
+    branches: [staging, main, production]
   workflow_dispatch:
     inputs:
       somente:
@@ -39,19 +46,83 @@ on:
 permissions:
   contents: read
 
+# Na PR, um commit novo cancela a rodada anterior da mesma PR. Fora dela (noturno, push, manual), nada é cancelado.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  selecao:
+    name: selecao
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tipo: ${{ steps.saida.outputs.tipo }}
+      total: ${{ steps.saida.outputs.total }}
+      partes: ${{ steps.saida.outputs.partes }}
+      somente: ${{ steps.saida.outputs.somente }}
+    steps:
+      # Commit de merge da PR (refs/pull/N/merge) com o pai 1 = ponta da base: o diff é exatamente o que a PR traz.
+      - name: Checkout (PR)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Node do projeto (PR)
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .node-version
+
+      # O seletor só precisa do typescript (na versão do package-lock), não do npm ci inteiro.
+      - name: Instalar só o typescript (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          versao=$(node -p "require('./package-lock.json').packages['node_modules/typescript'].version")
+          npm install --prefix "$RUNNER_TEMP/ts" --no-save --no-audit --no-fund "typescript@$versao"
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/ts/node_modules/typescript" node_modules/typescript
+
+      - name: Escolher as suítes pelo diff da PR
+        id: saida
+        env:
+          EVENTO: ${{ github.event_name }}
+          SOMENTE_PEDIDO: ${{ inputs.somente }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENTO" != "pull_request" ]; then
+            # Noturno, push em staging e manual: rodada completa, ou as suítes pedidas no disparo manual.
+            {
+              echo "tipo=completa"
+              echo "total=6"
+              echo "partes=[1,2,3,4,5,6]"
+              echo "somente=$SOMENTE_PEDIDO"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/alterados.txt"
+          echo "arquivos alterados: $(wc -l < "$RUNNER_TEMP/alterados.txt")"
+          extra=()
+          if grep -qx 'scripts/regressao-v1-selecao.cjs' "$RUNNER_TEMP/alterados.txt" \
+            && git cat-file -e HEAD^1:scripts/regressao-v1-selecao.cjs 2>/dev/null; then
+            git show HEAD^1:scripts/regressao-v1-selecao.cjs > "$RUNNER_TEMP/selecao-base.cjs"
+            extra=("--selecao-base=$RUNNER_TEMP/selecao-base.cjs")
+          fi
+          node --experimental-strip-types lib/arquitetura/testes-afetados-cli.ts --formato=texto "${extra[@]}" \
+            --github="$GITHUB_OUTPUT" --resumo="$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/alterados.txt"
+
   postgres:
-    name: postgres (parte ${{ matrix.parte }}/6)
+    name: postgres (parte ${{ matrix.parte }}/${{ needs.selecao.outputs.total }})
+    needs: selecao
+    if: needs.selecao.outputs.total != '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        parte: [1, 2, 3, 4, 5, 6]
+        parte: ${{ fromJSON(needs.selecao.outputs.partes) }}
     env:
       NEXT_TELEMETRY_DISABLED: '1'
       PG_BIN: /usr/lib/postgresql/18/bin
@@ -109,13 +180,13 @@ jobs:
             *) echo "::error::servidor não é o cluster descartável esperado (PostgreSQL 18)"; exit 1 ;;
           esac
 
-      - name: Regressão PostgreSQL (parte ${{ matrix.parte }} de 6)
+      - name: Regressão PostgreSQL (parte ${{ matrix.parte }} de ${{ needs.selecao.outputs.total }})
         env:
           KIDMAIS_POSTGRES_DESCARTAVEL: kidmais_pacotes_v1_descartavel
           KIDMAIS_DESCARTAVEL_PORTA: '55498'
           KIDMAIS_DESCARTAVEL_AUTORIZACAO: 127.0.0.1:55498/kidmais_pacotes_v1_descartavel
-          KIDMAIS_POSTGRES_PARTE: ${{ matrix.parte }}/6
-          KIDMAIS_POSTGRES_SOMENTE: ${{ inputs.somente }}
+          KIDMAIS_POSTGRES_PARTE: ${{ matrix.parte }}/${{ needs.selecao.outputs.total }}
+          KIDMAIS_POSTGRES_SOMENTE: ${{ needs.selecao.outputs.somente }}
           KIDMAIS_POSTGRES_RESULTADOS: ${{ runner.temp }}/resultados.json
         run: |
           set -o pipefail
@@ -125,7 +196,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### PostgreSQL descartável — parte ${{ matrix.parte }}/6"
+            echo "### PostgreSQL descartável — parte ${{ matrix.parte }}/${{ needs.selecao.outputs.total }}"
             echo '```'
             sed -n '/=== Resumo PostgreSQL descartável ===/,$p' "$RUNNER_TEMP/check-v1-postgres.log" 2>/dev/null | head -n 400 || true
             echo '```'
@@ -138,3 +209,26 @@ jobs:
       - name: Encerrar o cluster descartável
         if: always()
         run: '"$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/pg-descartavel" stop -m fast -w || true'
+
+  # Check de nome estável para exigir na proteção da branch: verde quando a seleção deu certo e as partes passaram, ou
+  # quando não havia suíte a rodar.
+  postgres-pr:
+    name: postgres-pr
+    needs: [selecao, postgres]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Resultado
+        env:
+          SELECAO: ${{ needs.selecao.result }}
+          POSTGRES: ${{ needs.postgres.result }}
+          TIPO: ${{ needs.selecao.outputs.tipo }}
+          TOTAL: ${{ needs.selecao.outputs.total }}
+        run: |
+          echo "seleção: $SELECAO ($TIPO, $TOTAL parte(s)); postgres: $POSTGRES"
+          if [ "$SELECAO" != "success" ]; then echo "::error::a seleção das suítes falhou"; exit 1; fi
+          if [ "$POSTGRES" = "success" ]; then exit 0; fi
+          if [ "$POSTGRES" = "skipped" ] && [ "$TOTAL" = "0" ]; then echo "nenhuma suíte com banco afetada"; exit 0; fi
+          echo "::error::regressão PostgreSQL: $POSTGRES"
+          exit 1

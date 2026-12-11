@@ -75,6 +75,8 @@ no código: um job que apontasse para outro servidor seria recusado do mesmo jei
   branch escolhida, com campo opcional `somente` para repetir suítes exatas).
 - **Push para `staging` só quando muda o próprio gate** (o workflow, o executor, a receita, o seletor ou a lista de
   falhas): a mudança no gate se prova nele mesmo, e a primeira rodada acontece no merge em `staging`.
+- **PR para `staging`, `main` e `production`** (desde 11/12/2026): só as suítes que o diff alcança, de nenhuma até a
+  rodada completa (seção 14). O check de nome estável é `postgres-pr`.
 - **Push para `staging` em geral: não por enquanto.** A rodada inteira ocupa 6 runners por dezenas de minutos (seção 8); o
   sinal noturno pega a regressão no dia seguinte. Se Felipe quiser no push, basta acrescentar
   `push: branches: [staging]` ao `on:` — os pushes em `staging` não disparam deploy (Render com auto-deploy OFF em
@@ -206,3 +208,134 @@ As três falhas que o pedido citava, e o que a rodada mostrou sobre cada uma:
 
 As falhas novas da base que esta rodada encontrou são `comprovante-096`, `mapa-dados`, `candidata-dormente-b19` e
 `sem-fonte`. Elas apareceram depois de 30/11. Corrigi-las é trabalho à parte, e nenhuma suíte foi alterada aqui.
+
+## 14. Testes com banco na PR, escolhidos pelo diff (11/12/2026)
+
+### 14.1 Desenho
+
+- **Seletor:** [lib/arquitetura/testes-afetados.ts](../lib/arquitetura/testes-afetados.ts), com a linha de comando
+  [testes-afetados-cli.ts](../lib/arquitetura/testes-afetados-cli.ts) e os testes em
+  [testes-afetados.test.ts](../lib/arquitetura/testes-afetados.test.ts) (entram no `check:v1:static`). Entrada: a lista de
+  arquivos alterados (entrada padrão ou argumentos; nada de variável de ambiente). Saída: `nenhum`, `completa` (com o
+  motivo) ou a lista de `*.postgres.test.ts`, com o número de execuções e de partes.
+- **Fecho de cada teste**, arquivo por arquivo, com a mesma leitura e resolução de imports da catraca de fronteiras
+  (`lerImports` e `resolver` de `fronteiras-analise.ts`, sem mudar o comportamento dela), mais o que o grafo de imports
+  não vê:
+  - strings literais que são caminho de arquivo do repositório (relativo à raiz, à pasta do arquivo, com `./`, `../` ou
+    `@/`): `readFileSync` de fonte como texto (guardas textuais), carregador estrito, `spawn` de script, `import()` com
+    `pathToFileURL`;
+  - moldes com parte calculada (`scripts/migration-${n}-staging.cjs`): casam com todos os arquivos que encaixam, desde que
+    a parte fixa antes do primeiro `${}` nomeie uma pasta;
+  - pastas citadas por um arquivo que lista pastas (`readdirSync`, `opendir`, `glob`): tudo sob elas vira dependência.
+    Pasta de primeiro nível (`lib`, `app`, `scripts`...) só conta quando listada pelo próprio teste (hoje
+    `correlacao-entradas` e `kidmais-gratuidade`, que varrem `lib/` e `app/` como texto).
+- **Paradas do fecho:** outro arquivo de teste citado por caminho entra, mas o que ele importa não; arquivos em
+  `LISTAS_DE_CAMINHOS` (hoje só `scripts/guarda-salao-excecoes.cjs`, que cita centenas de arquivos como dado) entram sem
+  seguir o que citam; e o fecho do executor é folha (mudança nele já é rodada completa).
+- **Workflow:** o mesmo [postgres.yml](../.github/workflows/postgres.yml) ganhou `pull_request` (`staging`, `main`,
+  `production`) e três jobs:
+  - `selecao` (leve): checkout do commit de merge da PR com `fetch-depth: 2`, Node do projeto, só o `typescript` da
+    versão do `package-lock` (sem `npm ci`), `git diff --no-renames --name-only HEAD^1 HEAD` e o CLI, que escreve
+    `tipo`, `total`, `partes`, `execucoes` e `somente` em `$GITHUB_OUTPUT` e o resumo em `$GITHUB_STEP_SUMMARY`. Fora de
+    PR, devolve a rodada completa (ou o `somente` do disparo manual), sem ler diff;
+  - `postgres`: o job de antes, com a matriz vinda de `selecao` (`KIDMAIS_POSTGRES_PARTE=k/total` e
+    `KIDMAIS_POSTGRES_SOMENTE` com a lista). Com 0 partes, nem roda (nem instala o PostgreSQL);
+  - `postgres-pr`: check de nome estável, verde quando a seleção deu certo e as partes passaram, ou quando não havia
+    suíte. Para ele barrar merge, Felipe precisa marcá-lo como obrigatório na proteção da branch (decisão dele).
+- **Partes:** 1 parte a cada 25 execuções (`EXECUCOES_POR_PARTE`), no máximo 6; a rodada completa usa as 6 de sempre. O
+  executor não mudou: `KIDMAIS_POSTGRES_SOMENTE` já aceitava lista separada por vírgula; o teste prova que a saída do CLI
+  passa por `filtrarSuites` e `parteDaRodada` sem perder nem repetir execução.
+- **Concorrência:** grupo por número da PR, com `cancel-in-progress` só em PR. Noturno, push em `staging` e manual ficam
+  como estavam (o `schedule`, os `paths` do push e o campo `somente` não mudaram).
+
+### 14.2 Critério da rodada completa
+
+Derivado do que o executor e a receita leem para todas as suítes. Lista em `RODADA_COMPLETA`, cada item com o motivo:
+
+- `database/**` (migrations, checks, rollback, repairs): a receita constrói todos os modelos a partir deles;
+- o executor, a receita, a lista de falhas, `regressao-v1-selecao.cjs`, a guarda de salão (`guarda-salao-harness.cjs` e
+  `guarda-salao-preload.cjs`), `scripts/production/check-migrations.mjs` e o que ele importa, `lib/comercial/registro-limpeza.cjs`.
+  Uma trava confere que **todo** arquivo do fecho do executor está nesta lista;
+- o ambiente: `.github/workflows/postgres.yml`, `package.json`, `package-lock.json`, `.node-version`;
+- o próprio seletor (`testes-afetados.ts`, o CLI, `fronteiras-analise.ts`, `guarda-rotas-analise.ts`): um erro nele
+  esconderia testes. Outra trava confere o fecho do CLI;
+- arquivo alcançado por 90% ou mais dos testes, ou seleção que soma 90% ou mais (`LIMIAR_COMPLETA`). Hoje cai aqui
+  `lib/comercial/postgres-descartavel.ts` e os apoios dele (303 ou 304 de 304).
+
+Exceção: mudança em `regressao-v1-selecao.cjs` **só dentro da tabela `ESTADO_POSTGRES`** (declarar suíte nova, trocar
+modelo) roda só as suítes cujo estado mudou. O job compara com a cópia da base (`git show HEAD^1:...`, opção
+`--selecao-base`); qualquer mudança fora da tabela continua rodada completa. Sem isso, 5 das 25 PRs simuladas cairiam na
+rodada completa só por declarar a própria suíte.
+
+### 14.3 Simulação sobre as últimas 25 PRs mergeadas em `staging`
+
+Diff de cada merge (`git log --first-parent --merges`, `git diff --no-renames --name-only M^1 M`) contra a árvore de
+`staging` em `1c183288` (não a árvore de cada PR). 304 suítes, 470 execuções na rodada completa.
+
+| PR | Arquivos | Seleção | Testes | Execuções | Partes |
+|---|---|---|---|---|---|
+| #808 | 9 | completa (receita) | 304 | 470 | 6 |
+| #806 | 22 | completa (`package.json`) | 304 | 470 | 6 |
+| #805 | 7 | lista | 69 | 119 | 5 |
+| #803 | 5 | completa (`database/`) | 304 | 470 | 6 |
+| #801 | 7 | lista | 3 | 5 | 1 |
+| #800 | 13 | lista | 7 | 12 | 1 |
+| #799 | 5 | lista | 3 | 5 | 1 |
+| #798 | 41 | completa (`fronteiras-analise.ts`) | 304 | 470 | 6 |
+| #796 | 1 | lista | 13 | 32 | 2 |
+| #794 | 4 | lista | 74 | 131 | 6 |
+| #792 | 5 | lista | 115 | 186 | 6 |
+| #791 | 2 | lista | 3 | 4 | 1 |
+| #790 | 46 | completa (`database/`) | 304 | 470 | 6 |
+| #787 | 74 | lista | 245 | 381 | 6 |
+| #784 | 3 | lista | 3 | 5 | 1 |
+| #783 | 1 | lista (`lib/config/flags.ts`) | 245 | 381 | 6 |
+| #782 | 66 | nenhum | 0 | 0 | 0 |
+| #780 | 2 | lista | 3 | 4 | 1 |
+| #779 | 11 | lista | 63 | 73 | 3 |
+| #778 | 10 | lista | 83 | 145 | 6 |
+| #777 | 5 | lista | 115 | 186 | 6 |
+| #776 | 4 | lista | 3 | 5 | 1 |
+| #775 | 7 | lista | 245 | 381 | 6 |
+| #773 | 4 | completa (`fronteiras-analise.ts`) | 304 | 470 | 6 |
+| #772 | 23 | lista | 67 | 108 | 5 |
+
+Resumo: 6 completas, 1 nenhum, 18 listas (7 com 1 parte, 1 com 2, 1 com 3, 2 com 5, 7 com 6). Os pontos que mais
+espalham: `lib/config/flags.ts` (245 testes), `lib/contratos/reservas/*` (115), `lib/whatsapp/atendimento/walle/entendimento.ts` (69).
+
+### 14.4 Custo e alternativas (para Felipe decidir)
+
+Em 13 das 25 PRs o job ocuparia 6 runners (6 completas e 7 listas grandes). O repositório é público (minutos não
+cobrados); o custo é tempo de espera da PR: a rodada completa leva ~31 min de relógio, puxada pela parte com
+`conferidor-g-vazio` (~22 min sozinho); uma lista grande sem ele deve ficar bem abaixo disso, mas só o GitHub mede.
+Alternativas, sem escolha feita aqui:
+
+1. **Como está:** o `postgres-pr` reflete tudo o que o diff alcança.
+2. **Teto na PR:** acima de N execuções (por exemplo 150), a PR roda só as suítes que mudaram de fato e deixa o resto para
+   o noturno; troca segurança na PR por tempo.
+3. **Não exigir o `postgres-pr`** na proteção da branch nas primeiras semanas, só observar tempo e falhas.
+
+### 14.5 Buracos conhecidos da seleção
+
+1. **Caminho montado sem parte fixa com pasta** (`join(raiz, pasta, nome)` com variáveis, `${a}/${b}`): não é visto.
+2. **Pasta de primeiro nível listada por apoio** (não pelo próprio teste) é ignorada. Medido: `guarda-salao-estatica.cjs`
+   varre `app`, `lib` e `scripts` numa função que `manifesto-salao-d` não chama, e os aplicadores `migration-*-comum.cjs`
+   listam pastas temporárias de marcadores, não `scripts/`. Se um apoio passar a varrer a árvore de verdade, o seletor não vê.
+3. **Imports e `require` não literais:** 14 pontos nos fechos; todos têm o caminho também escrito como texto no
+   arquivo (coberto pela leitura de literais), menos `require(process.env.KM_PG)`, que é o pacote `pg` (`package-lock`).
+4. **O que `LISTAS_DE_CAMINHOS` cita** e **o que um teste citado por caminho importa** não são seguidos (decisão para o
+   fecho não explodir; a trava de tamanho, 1500 arquivos por teste, avisa se aparecer outra lista).
+5. **Arquivo apagado ou renomeado na PR:** a análise roda na árvore da PR; se um teste ainda lia o arquivo apagado como
+   texto, nada o seleciona (import quebrado de TypeScript o `tsc` do job `ci` pega).
+6. **Dependências fora do código:** variáveis de ambiente, versões do PostgreSQL e pacotes do sistema não entram; pacotes
+   npm só pelo `package-lock` (rodada completa).
+7. **Dados citados só por nome de pasta** (`data/`, `public/`) entram só quando o teste lista a pasta ou cita o arquivo.
+
+### 14.6 Só se prova no GitHub
+
+- O gatilho `pull_request`, a matriz dinâmica (`fromJSON`), o job pulado com 0 partes e o `postgres-pr` verde nesse caso.
+- A instalação só do `typescript` e o tempo do job `selecao` (localmente, a análise leva de 3 a 12 s).
+- O tempo das partes de uma lista parcial.
+
+Rollback: tirar `pull_request` do `on:` volta ao comportamento anterior (com `total=6` e `somente` vazios fora de PR,
+os jobs ficam iguais aos de antes).
