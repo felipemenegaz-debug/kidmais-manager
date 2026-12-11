@@ -155,12 +155,12 @@ export function formatoDaOrigem(request: Cabecalhos, env: Ambiente = ambienteDaO
 }
 
 /**
- * Causa de um 500 para o log, sem corpo da requisição: nome, código do driver e mensagem curta mascarada. Mesmo
- * sanitizador dos demais erros do servidor (lib/db/erro-seguro.ts); aqui só no formato antigo de três campos.
+ * Causa de um 500 para o log, sem corpo da requisição: nome, código do driver e local no código (`arquivo:linha`), nunca
+ * a mensagem (r5). Mesmo sanitizador dos demais erros do servidor (lib/db/erro-seguro.ts), em três campos.
  */
 export function causaDoErro(error: unknown) {
     const s = erroSeguro(error);
-    return { nome: s.nome, codigo: s.codigo ?? null, mensagem: s.mensagem ?? null };
+    return { nome: s.nome, codigo: s.codigo ?? null, onde: s.onde ?? null };
 }
 
 /**

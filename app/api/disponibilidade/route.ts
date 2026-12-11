@@ -1,4 +1,4 @@
-import { criarRegistroLimitado, erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import type { HorarioCandidatoPublico } from "@/lib/disponibilidade/services/models";
 import { aplicarOferta, ofertasDoIntervalo } from "@/lib/comercial/oferta-intervalo";
 import { NextRequest, NextResponse } from "next/server";
@@ -37,9 +37,10 @@ const consultasDeCatalogo = [
 // máximo 4 em voo somando todos os pedidos, inclusive a carga de empresas do limite público.
 const pedidosAdmitidos = new WeakMap<object, PedidoLimitado>();
 
-// Recusas sem erro (fila cheia, pedido cancelado): motivo fixo, no máximo uma linha por motivo a cada 10 s, com a
-// contagem das suprimidas. A fila cheia acontece justamente sob carga; uma linha por recusa inundaria o log.
-const registrarRecusa = criarRegistroLimitado("[Kidmais Disponibilidade API]");
+// Recusas sem erro que viram 5xx (fila cheia, pedido cancelado): uma linha de motivo fixo por resposta, sem dado do pedido.
+function registrarRecusa(motivo: string) {
+  console.error(`[Kidmais Disponibilidade API] ${motivo}`);
+}
 
 function disponibilidadeOcupada() {
   registrarRecusa("fila cheia (503 DISPONIBILIDADE_OCUPADA)");

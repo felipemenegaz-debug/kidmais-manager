@@ -9,6 +9,7 @@ import {
 import { LIMITES } from "@/lib/area-familia/limites";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     resposta.cookies.set(cookieDaSessao(empresa, r.token, r.lembrar, r.expiraEm));
     return resposta;
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao confirmar entrada", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao confirmar entrada", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível entrar agora. Tente novamente.", codigo: "ERRO_CONFIRMAR" }, 503);
   }
 }

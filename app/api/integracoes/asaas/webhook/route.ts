@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 /** Webhook público do Asaas (sandbox). Token em tempo constante, corpo ≤ 64 KB, só ids gravados, 200 rápido. */
 export async function POST(request: Request) {
     try {
-        return await receberWebhookAsaas(request, {
+        const resposta = await receberWebhookAsaas(request, {
             env: process.env,
             ip: ipDaRequisicao(request),
             withTransaction,
@@ -20,6 +20,9 @@ export async function POST(request: Request) {
             // Créditos (095): depois do processamento, os e-mails do outbox (pagamento confirmado) saem em melhor esforço.
             agendar: (id) => after(async () => { await processarEventoAgendado(id); await drenarNotificacoesCreditos(); }),
         });
+        // 5xx montado pelo serviço (ex.: 503 sem configuração): linha de motivo fixo; a resposta é a mesma.
+        if (resposta.status >= 500) console.error(`[Asaas webhook] serviço respondeu ${resposta.status}`);
+        return resposta;
     }
     catch (error) {
         // Sem 200 o provedor reentrega o mesmo evento (mesmo id): nada se perde.

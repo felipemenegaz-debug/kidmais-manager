@@ -282,25 +282,28 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a-1
   (11/12/2026) o NOSSO código manda o erro para o log só por funis explícitos, todos pelo sanitizador único
   `lib/db/erro-seguro.ts`, reexportado para `app/` por
-  `lib/http/erros-do-servidor.ts`. O sanitizador fecha por LISTA DE PERMISSÃO, com formato estrito por finalidade
-  (r4): nome = identificador; código = SQLSTATE (5 caracteres `[0-9A-Z]`) ou código de aplicação/Node
-  (`^[A-Z][A-Z0-9_]{2,63}$`); severidade; nomes do schema (`schema`, `table`, `column`, `dataType`, `constraint`,
-  `routine`) = identificador SQL. Fora do formato, ou valor que não é string, o campo é omitido; nada com 8 dígitos
-  seguidos passa. **Erro do Postgres não leva mensagem ao log**: com SQLSTATE vão só nome, código, severidade e os
-  nomes do schema, porque várias classes (22xxx, 23xxx...) ecoam o valor de entrada na mensagem. Nos demais erros, a
-  mensagem vai curta, mascarada ANTES do corte (e-mail, números longos, valor citado, query/credencial de URL), e o
-  trecho entre aspas que o corte deixar aberto sai inteiro. Nunca detail, where, hint, query, parâmetros nem stack. Linhas
-  de recusa sem erro que podem vir em rajada (fila cheia da disponibilidade, configuração ausente em rota pública) saem
-  por `criarRegistroLimitado`: motivo fixo, uma linha por motivo a cada 10 s, com a contagem das suprimidas, sem
-  timer. A máscara vale só para o texto de erro que o sanitizador produz; nada intercepta o
-  `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos saem legíveis.
+  `lib/http/erros-do-servidor.ts`. **Regra (r5): nenhuma mensagem de erro em texto livre vai ao log; só nome, código,
+  local.** Mensagens ecoam valor de entrada, URL com credencial e dado pessoal, e nenhuma máscara fecha todos os casos
+  (a máscara de texto foi removida). O sanitizador fecha por LISTA DE PERMISSÃO, com formato estrito por finalidade:
+  nome = identificador; código = SQLSTATE (5 caracteres `[0-9A-Z]`) ou código de aplicação/Node
+  (`^[A-Z][A-Z0-9_]{2,63}$`, ex.: `FALHA_ENVIO_OTP`, `EPIPE`); severidade; nomes do schema (`schema`, `table`,
+  `column`, `dataType`, `constraint`, `routine`) = identificador SQL; e `onde` = o primeiro quadro da pilha em código
+  do projeto (fora de `node_modules`), como `arquivo:linha` relativo (`lib/agenda/servico.ts:42`). Os quadros só são
+  lidos DEPOIS do cabeçalho exato `nome: mensagem` da pilha; cabeçalho que não confere (nome que não é identificador,
+  mensagem diferente) recusa a pilha inteira, então um quadro forjado dentro da mensagem nunca vira `onde`. Fora do
+  formato, ou valor que não é string, o campo é omitido; nada com 8 dígitos seguidos passa. String lançada sai só como
+  `{"nome":"string"}`. Nunca mensagem, detail, where, hint, query, parâmetros nem stack. Recusas sem erro que viram 5xx
+  (fila cheia e cancelamentos da disponibilidade, configuração ausente em rota pública, 503 do canal MCP, 5xx montado
+  pelo serviço dos webhooks Asaas/Resend) saem com uma linha de motivo fixo por resposta, sem limitador. Nada
+  intercepta o `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos
+  saem legíveis. O modelo da rota no `onRequestError` passa por formato estrito (segmentos, `[parametro]`, `(grupo)`).
   Os funis: os 500 de cada rota, com a referência na mesma linha; `registrarFalhaDeServico` nos ramos que devolvem
   5xx (erro de serviço reconhecido, tabela ausente 42P01 com o SQLSTATE no log, infraestrutura do MCP, 500/503 fixos de
   `catch` que engoliam a exceção), sem mudar a resposta; `onRequestError` em `instrumentation.ts`, com o MODELO da rota
   (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto; ouvinte de `error` do pool
   principal; e uma linha sanitizada adicional de rejeição não tratada (`[Kidmais processo] rejeição não tratada`), só
   quando o Next já tem ouvinte, sem mudar a vida do processo. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova
-  `console.error/warn` novo com erro cru. Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
+  `console.*` novo com erro cru, inclusive `.message`, `.name`, `.code` e `.status` de um identificador de erro (r5). Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
   sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
   Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
   do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
@@ -311,15 +314,17 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
   rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as rotas de leitura da IA
   (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`), cuja lista fechada de imports em
-  `lib/inteligencia/arquitetura.test.ts` não inclui o log (já registram o nome do erro); as linhas auxiliares que
-  imprimem só `error instanceof Error ? error.name : ...` fora dos catch-alls de rota (área da família em
-  `app/b/[empresa]/minha-festa`, assinatura, cobrança, créditos/franquias), a converter numa fatia própria. Na r4
-  passaram pelo sanitizador os catch-alls que imprimiam nome ou código sem validação (`lib/acessos/http.ts`, usuários,
-  perfil da empresa, festas, cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do
-  Marketing, contagem do limite da área da família), e ganharam linha de código fixo os 503 de configuração ausente
-  (pepper da área da família; segredo do Marketing simulado, limitada) e as recusas da disponibilidade (fila cheia
-  `DISPONIBILIDADE_OCUPADA` e os dois cancelamentos que devolvem 500, limitadas). Falta: sem id de requisição, tempo nem log
-  estruturado (6b) e sem prazo global de consulta (6c).
+  `lib/inteligencia/arquitetura.test.ts` não inclui o sanitizador: o nome do erro passa por regex de identificador
+  inline e o 5xx conhecido sai com status e código validados (linha de base da catraca); as recusas anônimas do OAuth
+  do MCP (`lib/integracoes/oauth/rotas.ts`), que já saem num agregado por período com a contagem de cada código
+  (desenho A10, anterior a esta fatia); o diagnóstico opcional do cluster descartável de teste
+  (`lib/comercial/diagnostico-timeout.ts`, `KIDMAIS_DIAGNOSTICO_PG=1`), que registra SQL e mensagem por desenho e não
+  roda no servidor; e as CLIs locais da linha de base (`lib/arquitetura/*-gerar.ts`). Na r4 e na r5 passaram pelo
+  sanitizador os catch-alls que imprimiam nome ou código sem validação (`lib/acessos/http.ts`, usuários, perfil da
+  empresa, festas, cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do Marketing, contagem
+  do limite da área da família, rotas e página de `app/b/[empresa]/minha-festa`, assinatura, cobrança, devolução,
+  avisos, créditos e franquias, aviso do pool das origens). Falta: sem id de requisição, tempo nem log estruturado (6b)
+  e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

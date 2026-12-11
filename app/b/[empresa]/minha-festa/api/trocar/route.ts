@@ -8,6 +8,7 @@ import {
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, nomeCookieArea, referenciaDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { raizDaSessao, recuperarTroca, repetirSeTravaOcupada, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (!r.ok) return responderArea({ ok: false, erro: "Não foi possível abrir esta festa.", codigo: "FESTA_INDISPONIVEL" }, 404);
     return comCookie(empresa, r);
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao trocar de festa", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao trocar de festa", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível trocar de festa agora. Tente novamente.", codigo: "ERRO_TROCAR" }, 503);
   }
 }

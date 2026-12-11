@@ -290,7 +290,8 @@ test('processo com os ouvintes reais do Next: as linhas do NOSSO código (gancho
     // Erro do Postgres (SQLSTATE): sem a mensagem (r4).
     { nome: 'error', codigo: '23505', severidade: 'ERROR', schema: 'public', tabela: 'clientes', restricao: 'clientes_email_uk' },
     { nome: 'object', codigo: '23505', severidade: 'ERROR' },
-    { nome: 'string', mensagem: 'falhou para <email>' },
+    // String lançada é texto livre: só o tipo (r5).
+    { nome: 'string' },
   ]);
 });
 
@@ -860,8 +861,10 @@ for (const caso of CATCH_ALLS_R4) {
     assert.deepEqual(await resposta.json(), caso.corpo);
     assert.equal(linhas.length, 1, linhas.join('\n'));
     assert.ok(linhas[0].startsWith(`${caso.prefixo} {`), linhas[0]);
-    assert.deepEqual(JSON.parse(linhas[0].slice(linhas[0].indexOf('{'))), { nome: 'Error', mensagem: 'falhou para <email>' });
-    assert.ok(!/fulano|123\.456|Key \(email\)|object Object/.test(linhas[0]), linhas[0]);
+    // r5: sem mensagem. Sem `onde` também: o cabeçalho da pilha leva o name com CPF, que não é identificador, então
+    // a pilha inteira é recusada.
+    assert.deepEqual(JSON.parse(linhas[0].slice(linhas[0].indexOf('{'))), { nome: 'Error' });
+    assert.ok(!/fulano|123\.456|Key \(email\)|object Object|falhou/.test(linhas[0]), linhas[0]);
   });
 }
 
@@ -882,7 +885,7 @@ test('r4 configuração ausente (pepper da área da família): uma linha com có
   assert.deepEqual(linhas, ['[Kidmais Área da família] configuração ausente (503 CONFIGURACAO_INDISPONIVEL)']);
 });
 
-test('r4 configuração ausente (segredo do Marketing simulado): linha com código fixo, limitada; mesma resposta', async (t) => {
+test('r5 configuração ausente (segredo do Marketing simulado): uma linha de código fixo por resposta; mesma resposta', async (t) => {
   const antes = process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
   delete process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
   t.after(() => { if (antes !== undefined) process.env.MARKETING_SIMULADO_CALLBACK_SECRET = antes; });
@@ -894,30 +897,10 @@ test('r4 configuração ausente (segredo do Marketing simulado): linha com códi
     assert.deepEqual([...resposta.headers], [['cache-control', 'no-store'], ['content-type', 'application/json'], ['x-robots-tag', 'noindex']]);
     assert.deepEqual(await resposta.json(), { ok: false, codigo: 'INDISPONIVEL' });
   }
-  assert.deepEqual(linhas, ['[marketing-simulado] configuração ausente (503 INDISPONIVEL)'], 'uma linha para a rajada');
+  assert.deepEqual(linhas, Array(3).fill('[marketing-simulado] configuração ausente (503 INDISPONIVEL)'), '3 respostas 503 = 3 linhas');
 });
 
-test('r4 registro limitado: uma linha por motivo a cada intervalo, contagem das suprimidas, relógio injetado, nunca lança', () => {
-  const linhas: string[] = [];
-  let agora = 1_000;
-  const registrar = errosDoServidor.criarRegistroLimitado('[x]', 10_000, () => agora, (l) => linhas.push(l));
-  registrar('fila cheia');
-  registrar('fila cheia');
-  registrar('fila cheia');
-  registrar('cancelado');
-  agora += 9_999;
-  registrar('fila cheia');
-  agora += 1;
-  registrar('fila cheia');
-  registrar('fila cheia');
-  agora += 10_000;
-  registrar('fila cheia');
-  assert.deepEqual(linhas, ['[x] fila cheia', '[x] cancelado', '[x] fila cheia (+3 suprimidas desde a linha anterior)', '[x] fila cheia (+1 suprimidas desde a linha anterior)']);
-  const quebrado = errosDoServidor.criarRegistroLimitado('[x]', 10, () => { throw new Error('relógio'); });
-  assert.doesNotThrow(() => quebrado('m'));
-});
-
-test('r4 disponibilidade: fila cheia (503) e cancelamentos (500) com linha de motivo fixo, limitada; respostas iguais', async (t) => {
+test('r5 disponibilidade: fila cheia (503) e cancelamentos (500) com uma linha de motivo fixo por resposta; respostas iguais', async (t) => {
   const linhas = capturar(t);
   const CANCELADA = new Error('cancelada');
   const rota = (entrarPedido: () => unknown, convidados: () => unknown = () => { throw CANCELADA; }) => carregar('app/api/disponibilidade/route.ts', {
@@ -926,7 +909,7 @@ test('r4 disponibilidade: fila cheia (503) e cancelamentos (500) com linha de mo
     '@/lib/http/limite-publico': { limitarPublico: async () => null, carregarEmpresasAtivasPor: async () => [] },
   }).GET as (r: unknown) => Promise<Response>;
   const url = 'https://local.test/api/disponibilidade?data=2027-01-10';
-  // Fila cheia: rajada de 3 recusas = 1 linha.
+  // Fila cheia: rajada de 3 recusas = 3 linhas (sem limitador, r5).
   const cheia = rota(() => null);
   for (let i = 0; i < 3; i++) {
     const r = await cheia(new NextRequest(url));
@@ -945,6 +928,8 @@ test('r4 disponibilidade: fila cheia (503) e cancelamentos (500) com linha de mo
   }
   assert.deepEqual(linhas, [
     '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
+    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
+    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
     '[Kidmais Disponibilidade API] pedido cancelado antes da admissão (500)',
     '[Kidmais Disponibilidade API] consulta cancelada pelo cliente (500)',
   ]);
@@ -954,4 +939,52 @@ test('r4 disponibilidade: fila cheia (503) e cancelamentos (500) com linha de mo
   assert.equal(falha.status, 500);
   assert.equal(linhas.length, 1, linhas.join('\n'));
   assert.ok(linhas[0].startsWith('[Kidmais Disponibilidade API] erro não tratado {'), linhas[0]);
+});
+
+/** r5 P2: 5xx montado pelo serviço do webhook (sem segredo/configuração) sai com linha de motivo fixo; a resposta é a MESMA instância. */
+const WEBHOOKS_R5 = [
+  { nome: 'Resend', arquivo: 'app/api/integracoes/resend/webhook/route.ts', modulo: '@/lib/assinatura/renovacao-entrega', funcao: 'receberWebhookResend', prefixo: '[Resend webhook]' },
+  { nome: 'Asaas', arquivo: 'app/api/integracoes/asaas/webhook/route.ts', modulo: '@/lib/assinatura/webhook-asaas', funcao: 'receberWebhookAsaas', prefixo: '[Asaas webhook]' },
+] as const;
+for (const w of WEBHOOKS_R5) {
+  test(`r5 webhook ${w.nome}: sem configuração (503 do serviço) e com exceção, uma linha em cada; resposta igual`, async (t) => {
+    const linhas = capturar(t);
+    const doServico = new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    const semConfig = carregar(w.arquivo, { [w.modulo]: { [w.funcao]: async () => doServico } });
+    const r1 = await (semConfig.POST as (r: unknown) => Promise<Response>)(new Request('https://local.test/webhook', { method: 'POST', body: '{}' }));
+    assert.equal(r1, doServico, 'a mesma instância devolvida pelo serviço');
+    assert.deepEqual(linhas, [`${w.prefixo} serviço respondeu 503`]);
+    // 2xx/4xx do serviço: nenhuma linha.
+    linhas.length = 0;
+    for (const status of [200, 401]) {
+      const ok = new Response(null, { status });
+      assert.equal(await (carregar(w.arquivo, { [w.modulo]: { [w.funcao]: async () => ok } }).POST as (r: unknown) => Promise<Response>)(new Request('https://local.test/webhook', { method: 'POST', body: '{}' })), ok);
+    }
+    assert.deepEqual(linhas, []);
+    // Exceção: o 500 de sempre e uma linha sanitizada (sem a mensagem nem o detail do pg).
+    const comErro = carregar(w.arquivo, { [w.modulo]: { [w.funcao]: lancar(erroDoPg) } });
+    const r2 = await (comErro.POST as (r: unknown) => Promise<Response>)(new Request('https://local.test/webhook', { method: 'POST', body: '{}' }));
+    assert.equal(r2.status, 500);
+    assert.deepEqual([...r2.headers], [['cache-control', 'no-store']]);
+    assert.equal(linhas.length, 1, linhas.join('\n'));
+    const linha = (linhas as string[])[0];
+    assert.ok(linha.startsWith(`${w.prefixo} falha ao registrar {`), linha);
+    semDadoDoPg(linhas);
+  });
+}
+
+test('r5 P2 pool das origens: código vindo do sanitizador (SQLSTATE sai; CPF e objeto viram "sem código"), prefixo mantido', (t) => {
+  const linhas = capturar(t);
+  const falso = { ouvinte: null as null | ((e: Error) => void), on(_e: 'error', o: (e: Error) => void) { this.ouvinte = o; } };
+  observarErrosDoPool(falso);
+  falso.ouvinte!(Object.assign(new Error(`terminating connection ${EMAIL}`), { code: '57P01' }));
+  falso.ouvinte!(Object.assign(new Error('x'), { code: '123.456.789-09' }));
+  falso.ouvinte!(Object.assign(new Error('x'), { code: { detail: EMAIL } }));
+  falso.ouvinte!(new Error('x'));
+  assert.deepEqual(linhas, [
+    '[pagina-embutida] conexão parada do pool das origens caiu (57P01)',
+    '[pagina-embutida] conexão parada do pool das origens caiu (sem código)',
+    '[pagina-embutida] conexão parada do pool das origens caiu (sem código)',
+    '[pagina-embutida] conexão parada do pool das origens caiu (sem código)',
+  ]);
 });

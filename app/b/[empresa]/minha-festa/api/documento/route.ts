@@ -10,6 +10,7 @@ import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { adquirirDocumentoFamilia, materializarDocumentoFamilia, type PedidoDocumento } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
       },
     });
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao abrir documento", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao abrir documento", erroParaLog(error));
     return indisponivel();
   }
 }

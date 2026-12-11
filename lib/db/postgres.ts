@@ -1,7 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import type { DbExecutor, DbQueryResult } from "./contracts";
 import { conexaoDescartavelDoPoolPg, type ConexaoDescartavel } from "./transacao-com-prazo.ts";
-import { erroParaLog } from "./erro-seguro.ts";
+import { erroParaLog, erroSeguro } from "./erro-seguro.ts";
 
 type GlobalComPool = typeof globalThis & {
   __kidmaisPgPool?: Pool;
@@ -84,7 +84,8 @@ export function observarErrosDoPool<T extends { on(evento: "error", ouvinte: (er
   return pool;
 }
 function avisarQuedaNoPoolDasOrigens(erro: Error) {
-  console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${(erro as { code?: string }).code ?? "sem código"})`);
+  // Código validado pelo sanitizador (lista de permissão); fora do formato, "sem código".
+  console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${erroSeguro(erro).codigo ?? "sem código"})`);
 }
 export function avisarQuedaNoPoolPrincipal(erro: Error) {
   console.warn("[db] conexão parada do pool principal caiu", erroParaLog(erro));

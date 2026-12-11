@@ -8,6 +8,7 @@
  * Nenhuma leitura devolve senha, documento ou valores; o e-mail só sai na mensagem gravada.
  */
 import type { DbExecutor } from '../db/contracts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import { origemPublica } from '../acessos/email.ts';
 import { prazosDeAcesso } from './configuracao.ts';
 import { lerEstadoComercial } from './estado.ts';
@@ -104,7 +105,7 @@ export async function registrarAvisosDaTransicao(tx: DbExecutor, empresaId: stri
     catch (error) {
         await tx.query('ROLLBACK TO SAVEPOINT kidmais_avisos_assinatura');
         await tx.query('RELEASE SAVEPOINT kidmais_avisos_assinatura');
-        console.warn('[avisos da assinatura] intenção não registrada; a sincronização segue', error instanceof Error ? error.name : typeof error);
+        console.warn('[avisos da assinatura] intenção não registrada; a sincronização segue', erroParaLog(error));
         return 0;
     }
 }

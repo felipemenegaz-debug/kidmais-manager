@@ -8,6 +8,7 @@ import {
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 
 export const runtime = "nodejs";
@@ -50,7 +51,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     }
     return responderArea(r);
   } catch (error) {
-    console.error("[Kidmais Área da família] falha na ação", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha na ação", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível concluir agora. Tente novamente.", codigo: "ERRO_ACAO" }, 503);
   }
 }

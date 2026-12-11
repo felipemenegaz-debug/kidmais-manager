@@ -8,6 +8,7 @@ import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { contratoDaSessao } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
 
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
       recebedor: { nome: r.recebedor.nome, chaveMascarada: r.recebedor.chaveMascarada },
     });
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao montar Pix", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao montar Pix", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível montar o Pix agora. Tente novamente.", codigo: "ERRO_PIX" }, 503);
   }
 }

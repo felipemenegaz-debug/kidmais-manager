@@ -3,6 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import type { SessaoAdmin } from "../autenticacao/service.ts";
 import { exigirRecursoPlano } from "../assinatura/recursos-plano.ts";
 import { apiErrorResponse, jsonNoStore } from "../http/api-response.ts";
+import { registrarFalhaDeServico } from "../http/erros-do-servidor.ts";
 import { withTenantTransaction, type TenantComprovado } from "../saas/provar-tenant.ts";
 import { isSatisfacaoError, SatisfacaoError } from "./erros.ts";
 import { pesquisaLigada } from "./http.ts";
@@ -21,10 +22,12 @@ export type GuardaAdmin = (request: NextRequest) => Promise<SessaoAdmin>;
 
 export function respostaErroSatisfacaoAdmin(error: unknown) {
   if (isSatisfacaoError(error)) {
+    registrarFalhaDeServico("[satisfacao admin]", error, error.httpStatus);
     const exemplos = Array.isArray(error.details?.exemplos) ? { exemplos: error.details.exemplos } : {};
     return jsonNoStore({ ok: false, erro: error.message, codigo: error.code, ...exemplos }, { status: error.httpStatus });
   }
   if ((error as { code?: unknown })?.code === "42P01") {
+    registrarFalhaDeServico("[satisfacao admin]", error, 503);
     return jsonNoStore({ ok: false, erro: "Este recurso da pesquisa ainda não está instalado.", codigo: "NAO_INSTALADO" }, { status: 503 });
   }
   return apiErrorResponse(error);

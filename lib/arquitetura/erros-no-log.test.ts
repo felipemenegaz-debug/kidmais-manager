@@ -5,10 +5,11 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 
 /**
- * Catraca da observabilidade 6a (11/12/2026): erro do servidor não vai cru para o log. Reprova `console.error` ou
- * `console.warn` em `app/api` e `lib` (sem testes) que receba como argumento um identificador de erro (`error`, `erro`,
- * `err`, `e`, `falha`, `cause`, `reason`... nomes da lista abaixo), o `.message`/`.stack` dele (e, desde a r4,
- * `detail`/`where`/`hint`/`query`/`internalQuery`/`parameters`, por ponto ou por colchetes), ou
+ * Catraca da observabilidade 6a (11/12/2026): erro do servidor não vai cru para o log. Reprova `console.*` (desde a r5:
+ * error, warn, log, info, debug) em `app/api` e `lib` (sem testes) que receba como argumento um identificador de erro
+ * (`error`, `erro`, `err`, `e`, `falha`, `cause`, `reason`... nomes da lista abaixo), o `.message`/`.stack` dele (r4:
+ * `detail`/`where`/`hint`/`query`/`internalQuery`/`parameters`; r5: `code`/`name`/`status`/`statusCode`, por ponto ou
+ * por colchetes), ou
  * que o interpole num template. O caminho é `erroParaLog(erro)` (lib/http/erros-do-servidor.ts, que reexporta
  * lib/db/erro-seguro.ts) ou um código fechado já sanitizado (`motivoSeguro`, `categoriaDaFalhaDeLeitura`).
  *
@@ -21,6 +22,9 @@ const NOMES_DE_ERRO = /^(e|err|erro|error|ex|exc|exception|falha|cause|reason|pr
 const LINHA_DE_BASE: Record<string, string> = {
   "lib/arquitetura/flags-gerar.ts": "CLI local de geração da linha de base (tsx no terminal de quem desenvolve), fora do servidor",
   "lib/arquitetura/testes-orfaos-gerar.ts": "CLI local de geração da linha de base, fora do servidor",
+  // r5: lista de imports fechada (lib/inteligencia/arquitetura.test.ts) impede o sanitizador; o name passa por regex de identificador inline.
+  "app/api/admin/inteligencia/modelo-contrato/route.ts": "rota de IA com imports fechados; error.name validado inline como identificador",
+  "app/api/admin/inteligencia/tabela-precos/route.ts": "rota de IA com imports fechados; error.name validado inline como identificador",
 };
 
 function arquivos(dir: string): string[] {
@@ -31,7 +35,9 @@ function arquivos(dir: string): string[] {
   });
 }
 
-const PROPRIEDADES_CRUAS = /^(message|stack|detail|where|hint|query|internalQuery|parameters)$/;
+// r5: também `code`, `name`, `status` e `statusCode` sem validação (o `name` pode ser qualquer texto; o `code` pode ser
+// objeto ou CPF). Nome e código saem só pelo sanitizador, que valida o formato.
+const PROPRIEDADES_CRUAS = /^(message|stack|detail|where|hint|query|internalQuery|parameters|code|name|status|statusCode)$/;
 
 const ehErro = (n: ts.Node): boolean => {
   if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n)) return ehErro(n.expression);
@@ -56,7 +62,7 @@ export function errosCrusNoLog(raiz: string): string[] {
     const fonte = ts.createSourceFile(arquivo, readFileSync(arquivo, "utf8"), ts.ScriptTarget.Latest, true);
     const visitar = (n: ts.Node) => {
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression) &&
-        n.expression.expression.text === "console" && /^(error|warn)$/.test(n.expression.name.text) && n.arguments.some(ehErro)) {
+        n.expression.expression.text === "console" && /^(error|warn|log|info|debug)$/.test(n.expression.name.text) && n.arguments.some(ehErro)) {
         achados.push(`${relative(raiz, arquivo).replace(/\\/g, "/")}:${fonte.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
       }
       ts.forEachChild(n, visitar);
@@ -88,10 +94,19 @@ test("a catraca pega as formas comuns e deixa passar as sanitizadas", () => {
       [`console.error('[x]', e["${p}"]);`, true],
       [`console.error('[x]', (err as PgErro)['${p}']);`, true],
     ]),
+    // r5: name, code e status crus também reprovam (inclusive por console.log/info).
+    ...["code", "name", "status", "statusCode"].flatMap((p): Array<[string, boolean]> => [
+      [`console.error('[x]', error.${p});`, true],
+      [`console.log(\`[x] \${erro?.${p}}\`);`, true],
+      [`console.info('[x]', (e as { ${p}?: string }).${p} ?? 'sem');`, true],
+    ]),
+    ["console.error('[x]', error instanceof Error ? error.name : typeof error);", true],
+    ["console.warn(`[x] (${(erro as { code?: string }).code ?? 'sem código'})`);", true],
     ["console.error('[x]', resultado.detail);", false],
+    ["console.error(`[x] serviço respondeu ${resposta.status}`);", false],
     ["console.error('[x]', erroParaLog(error));", false],
+    ["console.warn(`[x] (${erroSeguro(erro).codigo ?? 'sem código'})`);", false],
     ["console.warn('[x] %s', motivoSeguro(erro));", false],
-    ["console.error('[x]', error instanceof Error ? error.name : typeof error);", false],
     ["console.error(`[x] ${categoriaDaFalhaDeLeitura(e)}`);", false],
   ];
   for (const [codigo, reprova] of casos) {

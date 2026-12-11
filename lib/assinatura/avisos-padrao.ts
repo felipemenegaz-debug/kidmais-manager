@@ -1,5 +1,6 @@
 import { criarEnviarEmail, origemPublica, situacaoEmail } from '../acessos/email.ts';
 import { withTransaction } from '../db/postgres.ts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import { avisosLigados } from './avisos.ts';
 import { enviarPendentes, type DepsAvisos } from './avisos-envio.ts';
 import { repositorioAvisos } from './avisos-repositorio.ts';
@@ -26,6 +27,6 @@ export async function enviarAvisosDaEmpresaAgora(empresaId: string, env: Record<
             await enviarPendentes(deps, empresaId);
     }
     catch (error) {
-        console.warn('[avisos da assinatura] envio adiado para o job diário', error instanceof Error ? error.name : typeof error);
+        console.warn('[avisos da assinatura] envio adiado para o job diário', erroParaLog(error));
     }
 }

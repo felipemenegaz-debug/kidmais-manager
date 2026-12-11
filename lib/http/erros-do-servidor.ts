@@ -1,4 +1,4 @@
-import { erroParaLog, mascararTexto } from "../db/erro-seguro.ts";
+import { erroParaLog } from "../db/erro-seguro.ts";
 
 /**
  * Erros do servidor no log, sem objeto cru (observabilidade 6a, 11/12/2026). O sanitizador mora em lib/db/erro-seguro.ts;
@@ -32,7 +32,8 @@ export function linhaDoErroDaRequisicao(erro: unknown, pedido: PedidoComErro, co
     const dados = {
       digest: typeof digest === "string" && /^[\w-]{1,64}$/.test(digest) ? digest : null,
       metodo: typeof pedido?.method === "string" && /^[A-Z]{1,10}$/.test(pedido.method) ? pedido.method : null,
-      rota: typeof modelo === "string" && modelo.startsWith("/") ? mascararTexto(modelo.split(/[?#]/, 1)[0], 200) : ROTA_SEM_MODELO,
+      // Modelo de rota em formato estrito (segmentos, [parametro], (grupo)); qualquer outra coisa vira o marcador fixo.
+      rota: typeof modelo === "string" && /^\/[A-Za-z0-9_./()[\]-]{0,199}$/.test(modelo) && !/\d{8}/.test(modelo) ? modelo : ROTA_SEM_MODELO,
       tipo: typeof contexto?.routeType === "string" && /^[a-z]{1,20}$/.test(contexto.routeType) ? contexto.routeType : null,
     };
     return `${PREFIXO_ERRO_DA_REQUISICAO} ${JSON.stringify(dados).slice(0, -1)},"erro":${erroParaLog(erro)}}`;
@@ -60,29 +61,6 @@ export function registrarFalhaDeServico(prefixo: string, erro: unknown, status: 
   } catch {
     // O registro nunca muda a resposta.
   }
-}
-
-/**
- * Linha de recusa sem erro (motivo FIXO, nunca dado do pedido) que pode se repetir em rajada, como a fila cheia sob
- * carga: no máximo uma linha por motivo a cada `intervaloMs`; as recusas do intervalo são contadas e saem na próxima
- * linha daquele motivo. Sem timer (nada segura o processo); o relógio é injetável para teste. Nunca lança.
- */
-export function criarRegistroLimitado(prefixo: string, intervaloMs = 10_000, agora: () => number = Date.now, log: (linha: string) => void = console.warn) {
-  const ultimas = new Map<string, { em: number; suprimidas: number }>();
-  return (motivo: string) => {
-    try {
-      const instante = agora();
-      const ultima = ultimas.get(motivo);
-      if (ultima && instante - ultima.em < intervaloMs) {
-        ultima.suprimidas += 1;
-        return;
-      }
-      ultimas.set(motivo, { em: instante, suprimidas: 0 });
-      log(`${prefixo} ${motivo}${ultima?.suprimidas ? ` (+${ultima.suprimidas} suprimidas desde a linha anterior)` : ""}`);
-    } catch {
-      // O registro nunca muda a resposta.
-    }
-  };
 }
 
 type ProcessoComEventos = {

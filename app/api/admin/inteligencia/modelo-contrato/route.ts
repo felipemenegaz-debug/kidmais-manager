@@ -57,9 +57,12 @@ async function atender(request: NextRequest, importacaoId: string | null) {
     // Sessão ausente, expirada ou sem acesso: os erros do projeto trazem code e httpStatus.
     const conhecido = error as { code?: unknown; httpStatus?: unknown; message?: string };
     if (typeof conhecido.code === "string" && typeof conhecido.httpStatus === "number") {
+      // 5xx conhecido (ex.: 503 INTELIGENCIA_DESATIVADA): linha com status e código validados, nunca a mensagem.
+      if (conhecido.httpStatus >= 500) console.error(`[Kidmais IA] leitura do contrato indisponível (${conhecido.httpStatus})`, /^[A-Z][A-Z0-9_]{2,63}$/.test(conhecido.code) ? conhecido.code : "sem código");
       return jsonNoStore({ ok: false, erro: conhecido.message, codigo: conhecido.code }, { status: conhecido.httpStatus });
     }
-    console.error("[Kidmais IA] leitura do contrato falhou", error instanceof Error ? error.name : "erro");
+    // Só o nome, em formato de identificador (lista de imports fechada: sem o sanitizador; nunca a mensagem).
+    console.error("[Kidmais IA] leitura do contrato falhou", error instanceof Error && /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(error.name) ? error.name : "erro");
     return jsonNoStore({ ok: false, erro: "Não foi possível ler o contrato agora.", codigo: "ERRO_INTERNO" }, { status: 500 });
   } finally {
     liberar();
