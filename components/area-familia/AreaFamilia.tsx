@@ -7,6 +7,7 @@ import { comLink, comMarca, marcasIniciais, marcasVigentes } from "@/lib/area-fa
 import { abasVisiveis, contagem, dataCurta, dataPorExtenso, reais, ROTULO_ESTADO, type Aba } from "@/lib/area-familia/formato";
 import type { MinhaFesta, ParcelaFamilia } from "@/lib/area-familia/leitura";
 import type { FestaDoContratante } from "@/lib/area-familia/varias-festas";
+import type { FestaPassada } from "@/lib/area-familia/festas-passadas";
 import { useMarcaPublica } from "@/components/fechamento/MarcaPublica";
 import FundoFesta from "@/components/site/FundoFesta";
 import { PausaGlobal } from "@/components/site/PausaGlobal";
@@ -30,8 +31,8 @@ async function postar(url: string, corpo: unknown) {
  * Visual iA.Fest (Parte 1): fundo animado do site atrás do conteúdo e pausa única (PausaGlobal) na raiz
  * [data-site-venda], que pausa canvas, bordas, halo e pseudo-elementos (AF-LK-7). O logo do buffet vem do servidor.
  */
-export default function AreaFamilia({ empresa, sessao, dados = null, logo = null, festas = [] }: {
-  empresa: string; sessao: Sessao; dados?: Dados; logo?: string | null; festas?: FestaDoContratante[];
+export default function AreaFamilia({ empresa, sessao, dados = null, logo = null, festas = [], passadas = [] }: {
+  empresa: string; sessao: Sessao; dados?: Dados; logo?: string | null; festas?: FestaDoContratante[]; passadas?: FestaPassada[];
 }) {
   const base = `/b/${empresa}/minha-festa`;
   return (
@@ -40,7 +41,7 @@ export default function AreaFamilia({ empresa, sessao, dados = null, logo = null
       <FundoFesta />
       <Topo logo={logo} />
       <div className={sessao ? styles.shell : `${styles.shell} ${styles.shellEstreito}`}>
-        {sessao ? <Logado base={base} sessao={sessao} dados={dados} festas={festas} /> : <section className={styles.cartao}><Entrada base={base} /></section>}
+        {sessao ? <Logado key={dados?.consulta?.festaId ?? "atual"} base={base} sessao={sessao} dados={dados} festas={festas} passadas={passadas} /> : <section className={styles.cartao}><Entrada base={base} /></section>}
       </div>
     </main>
   );
@@ -88,9 +89,11 @@ type AcoesDaVisita = {
   mudouSegundo: (link: { url: string; linkId: string } | null) => void;
 };
 
-function Logado({ base, sessao, dados, festas }: { base: string; sessao: NonNullable<Sessao>; dados: Dados; festas: FestaDoContratante[] }) {
+function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessao: NonNullable<Sessao>; dados: Dados; festas: FestaDoContratante[]; passadas: FestaPassada[] }) {
   const marca = useMarcaPublica();
-  const [aba, setAba] = useState<Aba>("inicio");
+  // Festa passada (subfatia 2): só consulta, sem Início, sem contagem e sem ações; a sessão segue na festa aberta.
+  const consulta = dados?.consulta ?? null;
+  const [aba, setAba] = useState<Aba>(consulta ? "festa" : "inicio");
   const [ocupado, setOcupado] = useState(false);
   const router = useRouter();
   // Resultado das ações desta visita, guardado aqui (acima das abas): trocar de aba não volta ao estado anterior. Depois
@@ -119,7 +122,7 @@ function Logado({ base, sessao, dados, festas }: { base: string; sessao: NonNull
       <section className={styles.heroi}>
         <div className={styles.heroiTexto}>
           <h1 className={styles.titulo}>{sessao.primeiroNome ? `Olá, ${sessao.primeiroNome}!` : "Olá!"}</h1>
-          <p className={styles.texto}>Esta é a área da sua festa{marca.kidmais ? "" : ` com ${marca.nome}`}.</p>
+          <p className={styles.texto}>{consulta ? "Você está vendo uma festa anterior" : "Esta é a área da sua festa"}{marca.kidmais ? "" : ` com ${marca.nome}`}.</p>
           {festa ? (
             <p className={styles.quando}>
               <span>{dataPorExtenso(festa.data)}{festa.horarioInicio ? `, das ${festa.horarioInicio}${festa.horarioFim ? ` às ${festa.horarioFim}` : ""}` : ""}</span>
@@ -127,9 +130,15 @@ function Logado({ base, sessao, dados, festas }: { base: string; sessao: NonNull
             </p>
           ) : null}
         </div>
-        {festa ? <strong className={styles.contagem}>{contagem(festa.diasAteFesta)}</strong> : null}
+        {festa && !consulta ? <strong className={styles.contagem}>{contagem(festa.diasAteFesta)}</strong> : null}
       </section>
-      {festas.length > 1 ? <SuasFestas base={base} festas={festas} /> : null}
+      {consulta && festa ? (
+        <p className={styles.consulta} data-testid="festa-consulta">
+          <span>Festa de {dataCurta(festa.data)}, só para consulta</span>
+          <a className={styles.pequeno} href={base}>Voltar para a festa atual</a>
+        </p>
+      ) : null}
+      {festas.length + passadas.length > 1 ? <SuasFestas base={base} festas={festas} passadas={passadas} consulta={consulta?.festaId ?? null} /> : null}
       {!dados ? (
         <div className={styles.bloco}><div className={styles.vazio}>Não conseguimos carregar os dados da festa agora. Tente de novo em alguns minutos.</div></div>
       ) : (
@@ -220,7 +229,7 @@ function Festa({ dados }: { dados: MinhaFesta }) {
           {festa.buffet.map((b) => <div key={b.campo}><dt>{b.campo}</dt><dd className={styles.textoLivre}>{b.texto}</dd></div>)}
         </dl>
       ) : (
-        <p className={styles.texto}>O buffet ainda vai combinar o cardápio com você.</p>
+        <p className={styles.texto}>{dados.consulta ? "Cardápio não registrado." : "O buffet ainda vai combinar o cardápio com você."}</p>
       )}
     </div>
   );
@@ -415,8 +424,10 @@ function Pessoas({ base, dados, visita }: { base: string; dados: MinhaFesta; vis
 }
 
 function Documentos({ base, dados }: { base: string; dados: MinhaFesta }) {
+  // Festa passada: o documento pede a mesma festa (o servidor confere de novo pela sessão).
+  const daFesta = dados.consulta ? `&festa=${encodeURIComponent(dados.consulta.festaId)}` : "";
   const url = (d: MinhaFesta["documentos"][number]) =>
-    d.tipo === "comprovante" ? `${base}/api/documento?tipo=comprovante&id=${encodeURIComponent(d.id)}` : `${base}/api/documento?tipo=${d.tipo}`;
+    (d.tipo === "comprovante" ? `${base}/api/documento?tipo=comprovante&id=${encodeURIComponent(d.id)}` : `${base}/api/documento?tipo=${d.tipo}`) + daFesta;
   return (
     <div className={styles.secao}>
       {dados.assinadoEmPapel ? <p className={styles.texto}>Seu contrato foi assinado em papel. O original fica com você e com o buffet.</p> : null}
@@ -523,10 +534,11 @@ function Entrada({ base }: { base: string }) {
 }
 
 /**
- * Várias festas do mesmo contratante (156): só aparece com duas ou mais festas abertas do mesmo cadastro neste buffet.
- * Trocar troca o cookie no servidor e recarrega a página inteira (as marcações da visita são da festa anterior).
+ * Várias festas do mesmo contratante (156): só aparece com duas ou mais festas do mesmo cadastro neste buffet (abertas e
+ * anteriores). Trocar de festa aberta troca o cookie no servidor e recarrega a página inteira (as marcações da visita são
+ * da festa anterior). Festa anterior (subfatia 2): link GET `?festa=<id>`, só consulta, sem cookie novo.
  */
-function SuasFestas({ base, festas }: { base: string; festas: FestaDoContratante[] }) {
+function SuasFestas({ base, festas, passadas, consulta }: { base: string; festas: FestaDoContratante[]; passadas: FestaPassada[]; consulta: string | null }) {
   const [trocando, setTrocando] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   async function trocar(id: string) {
@@ -542,19 +554,46 @@ function SuasFestas({ base, festas }: { base: string; festas: FestaDoContratante
     <section className={styles.festas} aria-label="Suas festas neste buffet">
       <p className={styles.festasTitulo}>Suas festas neste buffet</p>
       <div className={styles.abas}>
-        {festas.map((f) => (
+        {festas.map((f) => f.atual && consulta ? (
+          <a key={f.id} className={styles.aba} href={base}>
+            {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
+          </a>
+        ) : (
           <button
             key={f.id}
             type="button"
-            className={f.atual ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
-            aria-current={f.atual ? "true" : undefined}
+            className={f.atual && !consulta ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
+            aria-current={f.atual && !consulta ? "true" : undefined}
             aria-disabled={trocando !== null ? "true" : undefined}
-            onClick={() => { if (!f.atual && trocando === null) void trocar(f.id); }}
+            onClick={() => {
+              if (trocando !== null) return;
+              if (f.atual) return;
+              void trocar(f.id);
+            }}
           >
             {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
           </button>
         ))}
       </div>
+      {passadas.length ? (
+        <>
+          <p className={styles.festasTitulo}>Festas anteriores</p>
+          <div className={styles.abas}>
+            {passadas.map((f) => (
+              <a
+                key={f.id}
+                className={consulta === f.id ? `${styles.aba} ${styles.abaAtiva}` : styles.aba}
+                aria-current={consulta === f.id ? "true" : undefined}
+                aria-disabled={trocando !== null ? "true" : undefined}
+                onClick={(e) => { if (trocando !== null) e.preventDefault(); }}
+                href={`${base}?festa=${encodeURIComponent(f.id)}`}
+              >
+                {f.aniversariante ? `${f.aniversariante} · ${dataCurta(f.data)}` : dataCurta(f.data)}
+              </a>
+            ))}
+          </div>
+        </>
+      ) : null}
       <p className={styles.festasAviso} role="status" aria-live="polite">{trocando ? "Abrindo a festa…" : ""}</p>
       {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
     </section>
