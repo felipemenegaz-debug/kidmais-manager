@@ -1,3 +1,4 @@
+import { erroParaLog } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isPagamentoServiceError } from "../pagamentos/services";
@@ -40,7 +41,7 @@ export function erroPagamentoApi(error: unknown) {
     }, { status: 409 }));
   }
 
-  console.error("[Kidmais Pagamentos API] erro não tratado", error);
+  console.error("[Kidmais Pagamentos API] erro não tratado", erroParaLog(error));
   return noStore(NextResponse.json({
     ok: false,
     erro: "Não foi possível processar Pagamentos agora.",

@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import type { HorarioCandidatoPublico } from "@/lib/disponibilidade/services/models";
 import { aplicarOferta, ofertasDoIntervalo } from "@/lib/comercial/oferta-intervalo";
 import { NextRequest, NextResponse } from "next/server";
@@ -244,7 +245,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro a registrar.
-    if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", error);
+    if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", erroParaLog(error));
     return erroDaConsulta();
   } finally {
     // Depois da 1ª falha do Promise.all, os ramos pendentes não iniciam consultas novas; a vaga do pedido volta quando

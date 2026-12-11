@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
@@ -206,7 +207,7 @@ export async function POST(request: NextRequest) {
       // Falha da leitura do diagnóstico: vale o erro original (nada foi gravado).
       const preferencia = escopoResolvido
         ? await recusaDaPreferencia(dados.data, escopoResolvido, codigoPacote).catch((erro) => {
-          console.error("[Kidmais Fechamentos API] diagnóstico da preferência falhou", erro);
+          console.error("[Kidmais Fechamentos API] diagnóstico da preferência falhou", erroParaLog(erro));
           return null;
         })
         : null;
@@ -403,7 +404,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Fechamentos API] erro não tratado", error);
+    console.error("[Kidmais Fechamentos API] erro não tratado", erroParaLog(error));
     return NextResponse.json(
       { ok: false, erro: "Não foi possível concluir o Fechamento agora.", codigo: "ERRO_FECHAMENTO" },
       { status: 500 },

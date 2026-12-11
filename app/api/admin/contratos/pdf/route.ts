@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest) {
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },
       );
     }
-    console.error("[Kidmais Contratos PDF Admin] erro não tratado", error);
+    console.error("[Kidmais Contratos PDF Admin] erro não tratado", erroParaLog(error));
     return NextResponse.json(
       { ok: false, erro: "Não foi possível gerar o PDF.", codigo: "ERRO_PDF_CONTRATO" },
       { status: 500, headers: { "Cache-Control": "no-store" } },

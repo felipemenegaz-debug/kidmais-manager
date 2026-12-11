@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { enviarOtpComAmbiente } from "@/lib/identidade/delivery";
@@ -94,7 +95,7 @@ export async function POST(request: NextRequest) {
 
     console.error(
       "[Kidmais Identidade API] erro não tratado ao enviar o código por e-mail",
-      error,
+      erroParaLog(error),
     );
 
     return noStore(

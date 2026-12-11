@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -48,7 +49,7 @@ function erroContrato(error: unknown) {
     );
   }
 
-  console.error("[Kidmais Contratos API] erro não tratado", error);
+  console.error("[Kidmais Contratos API] erro não tratado", erroParaLog(error));
   return noStore(
     NextResponse.json(
       {

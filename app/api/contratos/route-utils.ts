@@ -1,3 +1,4 @@
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { isContratoServiceError } from "@/lib/contratos/services";
 import { isIdentityServiceError } from "@/lib/identidade/services";
@@ -47,7 +48,7 @@ export function erroContratoPublico(error: unknown) {
     );
   }
 
-  console.error("[Kidmais Contrato Público] erro não tratado", error);
+  console.error("[Kidmais Contrato Público] erro não tratado", erroParaLog(error));
   return noStoreContrato(
     NextResponse.json(
       {

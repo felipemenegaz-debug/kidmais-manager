@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
 import { withTransaction } from '../db/postgres.ts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import type { SessaoParaTenant } from '../saas/provar-tenant.ts';
 import { provarTenantParaExportacao, revalidarTenantExportacao, type OpcoesGuarda } from './guarda.ts';
@@ -58,7 +59,7 @@ async function auditarRecusa(deps: DepsExportacao, sessao: SessaoParaTenant, emp
                 JSON.stringify({ tipo: 'completa', codigo, empresaInformada: empresa !== null }), requestId]));
     } catch (erro) {
         // A recusa continua recusa mesmo se o registro falhar; só o motivo técnico vai ao log.
-        console.error('[exportacao] falha ao auditar recusa', erro instanceof Error ? erro.message : erro);
+        console.error('[exportacao] falha ao auditar recusa', erroParaLog(erro));
     }
 }
 

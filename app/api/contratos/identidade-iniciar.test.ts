@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
 import { z } from 'zod';
+import * as errosDoServidor from '../../../lib/http/erros-do-servidor.ts';
 
 const requireLocal = createRequire(import.meta.url);
 const contratoId = '00000000-0000-4000-8000-000000000001';
@@ -42,6 +43,7 @@ function ambiente() {
     '@/lib/contratos/services': services,
     '@/lib/identidade/services': { isIdentityServiceError: () => false },
     '@/lib/festas/domain': { FestaError: class extends Error {} },
+    '@/lib/http/erros-do-servidor': errosDoServidor,
   });
   // Entrega B (R2-1): o campo do documento (CPF ou CNPJ) vem do módulo real, que só depende do zod.
   const documentoRota = carregar(new URL('../../../lib/identidade/documento-rota.ts', import.meta.url), { zod: { z } });
