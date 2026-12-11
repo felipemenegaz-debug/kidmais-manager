@@ -281,9 +281,18 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
 - **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a-1
   (11/12/2026) o NOSSO código manda o erro para o log só por funis explícitos, todos pelo sanitizador único
-  `lib/db/erro-seguro.ts` (nome, código, constraint/tabela/coluna do pg e mensagem curta com e-mail, números longos e
-  query de URL mascarados; nunca detail, query, parâmetros nem stack), reexportado para `app/` por
-  `lib/http/erros-do-servidor.ts`. A máscara vale só para o texto de erro que o sanitizador produz; nada intercepta o
+  `lib/db/erro-seguro.ts`, reexportado para `app/` por
+  `lib/http/erros-do-servidor.ts`. O sanitizador fecha por LISTA DE PERMISSÃO, com formato estrito por finalidade
+  (r4): nome = identificador; código = SQLSTATE (5 caracteres `[0-9A-Z]`) ou código de aplicação/Node
+  (`^[A-Z][A-Z0-9_]{2,63}$`); severidade; nomes do schema (`schema`, `table`, `column`, `dataType`, `constraint`,
+  `routine`) = identificador SQL. Fora do formato, ou valor que não é string, o campo é omitido; nada com 8 dígitos
+  seguidos passa. **Erro do Postgres não leva mensagem ao log**: com SQLSTATE vão só nome, código, severidade e os
+  nomes do schema, porque várias classes (22xxx, 23xxx...) ecoam o valor de entrada na mensagem. Nos demais erros, a
+  mensagem vai curta, mascarada ANTES do corte (e-mail, números longos, valor citado, query/credencial de URL), e o
+  trecho entre aspas que o corte deixar aberto sai inteiro. Nunca detail, where, hint, query, parâmetros nem stack. Linhas
+  de recusa sem erro que podem vir em rajada (fila cheia da disponibilidade, configuração ausente em rota pública) saem
+  por `criarRegistroLimitado`: motivo fixo, uma linha por motivo a cada 10 s, com a contagem das suprimidas, sem
+  timer. A máscara vale só para o texto de erro que o sanitizador produz; nada intercepta o
   `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos saem legíveis.
   Os funis: os 500 de cada rota, com a referência na mesma linha; `registrarFalhaDeServico` nos ramos que devolvem
   5xx (erro de serviço reconhecido, tabela ausente 42P01 com o SQLSTATE no log, infraestrutura do MCP, 500/503 fixos de
@@ -302,11 +311,14 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
   rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as rotas de leitura da IA
   (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`), cuja lista fechada de imports em
-  `lib/inteligencia/arquitetura.test.ts` não inclui o log (já registram o nome do erro); catch-all que já tem linha
-  própria só com o nome ou o código do erro, sem dado cru (`lib/acessos/http.ts`, usuários, perfil da empresa, festas,
-  cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do Marketing, contagem do limite da área
-  da família); 503 de configuração ausente sem exceção (pepper da área da família, segredo do Marketing simulado) e a
-  recusa por carga da disponibilidade (`DISPONIBILIDADE_OCUPADA`). Falta: sem id de requisição, tempo nem log
+  `lib/inteligencia/arquitetura.test.ts` não inclui o log (já registram o nome do erro); as linhas auxiliares que
+  imprimem só `error instanceof Error ? error.name : ...` fora dos catch-alls de rota (área da família em
+  `app/b/[empresa]/minha-festa`, assinatura, cobrança, créditos/franquias), a converter numa fatia própria. Na r4
+  passaram pelo sanitizador os catch-alls que imprimiam nome ou código sem validação (`lib/acessos/http.ts`, usuários,
+  perfil da empresa, festas, cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do
+  Marketing, contagem do limite da área da família), e ganharam linha de código fixo os 503 de configuração ausente
+  (pepper da área da família; segredo do Marketing simulado, limitada) e as recusas da disponibilidade (fila cheia
+  `DISPONIBILIDADE_OCUPADA` e os dois cancelamentos que devolvem 500, limitadas). Falta: sem id de requisição, tempo nem log
   estruturado (6b) e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos

@@ -1,5 +1,6 @@
 import { after } from 'next/server';
 import { withTransaction } from '@/lib/db/postgres';
+import { erroParaLog } from '@/lib/http/erros-do-servidor';
 import { consumirLimite } from '@/lib/autenticacao/service';
 import { ipDaRequisicao } from '@/lib/acessos/http';
 import { receberWebhookAsaas } from '@/lib/assinatura/webhook-asaas';
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
     }
     catch (error) {
         // Sem 200 o provedor reentrega o mesmo evento (mesmo id): nada se perde.
-        console.error('[Asaas webhook] falha ao registrar', error instanceof Error ? error.name : typeof error);
+        console.error('[Asaas webhook] falha ao registrar', erroParaLog(error));
         return new Response(null, { status: 500, headers: { 'Cache-Control': 'no-store' } });
     }
 }

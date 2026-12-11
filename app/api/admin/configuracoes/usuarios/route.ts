@@ -7,7 +7,7 @@ import { alterarConviteNaEmpresa, convidarNaEmpresa, listarConvitesNaEmpresa } f
 import { contextoDaRequisicao, comRetryAfter } from '@/lib/acessos/http';
 import { isAcessoServiceError, tabelaAusente } from '@/lib/acessos/erros';
 import { apiErrorResponse } from '@/lib/http/api-response';
-import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
+import { erroParaLog, registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
 
@@ -40,7 +40,7 @@ function fail(error: unknown) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.' }, 409);
-    console.error('[UsuariosAdmin]', code || 'erro');
+    console.error('[UsuariosAdmin]', erroParaLog(error));
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 

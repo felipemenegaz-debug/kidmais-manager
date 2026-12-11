@@ -4,7 +4,7 @@ import { ZodError } from 'zod';
 import { isClienteServiceError } from '../clientes/services/errors.ts';
 import { isAcessoServiceError, tabelaAusente } from './erros.ts';
 import { ambienteDaOrigem, origemConfiavel } from '../http/origem-cliente.ts';
-import { registrarFalhaDeServico } from '../http/erros-do-servidor.ts';
+import { erroParaLog, registrarFalhaDeServico } from '../http/erros-do-servidor.ts';
 
 /**
  * HTTP comum dos fluxos de acesso (painel do desenvolvedor, perfil, convite e recuperação).
@@ -56,7 +56,7 @@ export function falhar(error: unknown) {
         registrarFalhaDeServico('[Kidmais Acessos API]', error, 503);
         return responder({ ok: false, erro: 'Recurso indisponível neste ambiente: a migration 063 ainda não foi aplicada.', codigo: 'PAINEL_INDISPONIVEL' }, 503);
     }
-    console.error('[acessos] erro não tratado', error instanceof Error ? error.name : typeof error);
+    console.error('[acessos] erro não tratado', erroParaLog(error));
     return responder({ ok: false, erro: 'Não foi possível concluir a operação. Nada foi alterado além do que a tela mostrar.', codigo: 'ERRO_INTERNO' }, 500);
 }
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ipDaRequisicao } from "../acessos/http.ts";
 import { db } from "../db/postgres.ts";
+import { erroParaLog } from "../http/erros-do-servidor.ts";
 import { otpDesabilitadoNoStaging } from "../identidade/configuracao-otp.ts";
 import { consumirLimite, consumirLimiteDaSessao, LIMITES, type RegraLimite } from "./limites.ts";
 import { pepperIdentidade } from "./regras-http.ts";
@@ -52,7 +53,7 @@ export async function limitarRotaPublicaNoBanco(request: Request, regra: RegraLi
   try {
     return await limitarArea(request, regra, escopo, pepper);
   } catch (error) {
-    console.error("[limite no banco] falha ao contar", error instanceof Error ? error.name : "erro");
+    console.error("[limite no banco] falha ao contar", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível continuar agora.", codigo: "LIMITE_INDISPONIVEL" }, 503);
   }
 }

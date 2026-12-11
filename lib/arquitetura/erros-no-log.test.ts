@@ -7,7 +7,8 @@ import ts from "typescript";
 /**
  * Catraca da observabilidade 6a (11/12/2026): erro do servidor não vai cru para o log. Reprova `console.error` ou
  * `console.warn` em `app/api` e `lib` (sem testes) que receba como argumento um identificador de erro (`error`, `erro`,
- * `err`, `e`, `falha`, `cause`, `reason`... nomes da lista abaixo), o `.message`/`.stack` dele, ou
+ * `err`, `e`, `falha`, `cause`, `reason`... nomes da lista abaixo), o `.message`/`.stack` dele (e, desde a r4,
+ * `detail`/`where`/`hint`/`query`/`internalQuery`/`parameters`, por ponto ou por colchetes), ou
  * que o interpole num template. O caminho é `erroParaLog(erro)` (lib/http/erros-do-servidor.ts, que reexporta
  * lib/db/erro-seguro.ts) ou um código fechado já sanitizado (`motivoSeguro`, `categoriaDaFalhaDeLeitura`).
  *
@@ -30,10 +31,17 @@ function arquivos(dir: string): string[] {
   });
 }
 
+const PROPRIEDADES_CRUAS = /^(message|stack|detail|where|hint|query|internalQuery|parameters)$/;
+
 const ehErro = (n: ts.Node): boolean => {
   if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n)) return ehErro(n.expression);
   if (ts.isIdentifier(n)) return NOMES_DE_ERRO.test(n.text);
-  if (ts.isPropertyAccessExpression(n) && /^(message|stack)$/.test(n.name.text)) return ehErro(n.expression);
+  // Propriedades que carregam texto livre ou valores (o `pg` põe valor de coluna e SQL em detail/where/hint/query...):
+  // proibidas por ponto, por ponto opcional e por colchetes com chave literal.
+  if (ts.isPropertyAccessExpression(n) && PROPRIEDADES_CRUAS.test(n.name.text)) return ehErro(n.expression);
+  if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) && PROPRIEDADES_CRUAS.test(n.argumentExpression.text)) {
+    return ehErro(n.expression);
+  }
   if (ts.isConditionalExpression(n)) return ehErro(n.whenTrue) || ehErro(n.whenFalse);
   if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return ehErro(n.left) || ehErro(n.right);
   if (ts.isTemplateExpression(n)) return n.templateSpans.some((s) => ehErro(s.expression));
@@ -74,6 +82,13 @@ test("a catraca pega as formas comuns e deixa passar as sanitizadas", () => {
     ["console.error('[x]', erro instanceof Error ? erro.message : erro);", true],
     ["console.error(`[x] ${e}`);", true],
     ["console.error('[x]', String(err));", true],
+    ...["detail", "where", "hint", "query", "internalQuery", "parameters", "stack"].flatMap((p): Array<[string, boolean]> => [
+      [`console.error('[x]', error.${p});`, true],
+      [`console.warn('[x]', erro?.${p});`, true],
+      [`console.error('[x]', e["${p}"]);`, true],
+      [`console.error('[x]', (err as PgErro)['${p}']);`, true],
+    ]),
+    ["console.error('[x]', resultado.detail);", false],
     ["console.error('[x]', erroParaLog(error));", false],
     ["console.warn('[x] %s', motivoSeguro(erro));", false],
     ["console.error('[x]', error instanceof Error ? error.name : typeof error);", false],

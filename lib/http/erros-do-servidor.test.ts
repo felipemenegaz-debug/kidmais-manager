@@ -287,8 +287,9 @@ test('processo com os ouvintes reais do Next: as linhas do NOSSO código (gancho
   assert.equal(soNext.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).length, 0);
   const rejeicoes = app.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).map((l) => JSON.parse(l.slice(PREFIXO_REJEICAO.length + 1)));
   assert.deepEqual(rejeicoes, [
-    { nome: 'error', codigo: '23505', schema: 'public', tabela: 'clientes', restricao: 'clientes_email_uk', mensagem: 'duplicate key value violates unique constraint "clientes_email_uk"' },
-    { nome: 'object', codigo: '23505' },
+    // Erro do Postgres (SQLSTATE): sem a mensagem (r4).
+    { nome: 'error', codigo: '23505', severidade: 'ERROR', schema: 'public', tabela: 'clientes', restricao: 'clientes_email_uk' },
+    { nome: 'object', codigo: '23505', severidade: 'ERROR' },
     { nome: 'string', mensagem: 'falhou para <email>' },
   ]);
 });
@@ -825,3 +826,132 @@ for (const funil of FUNIS) {
     assert.ok(linhas[0].startsWith(funil.prefixo), linhas[0]);
   });
 }
+
+/**
+ * r4 (Astra 0/1/4/1): os catch-alls que imprimiam `error.name`/`error.code` sem validação passam pelo sanitizador
+ * (prefixo mantido). O erro hostil tem `code` objeto com `detail`, `name` com CPF e mensagem com e-mail: nada disso sai.
+ */
+const CPF_FORMATADO = '123.456.789-09';
+const erroHostil = () => Object.assign(new Error(`falhou para ${EMAIL}`), { name: CPF_FORMATADO, code: { detail: `Key (email)=(${EMAIL})` } });
+const CATCH_ALLS_R4: Array<{ nome: string; prefixo: string; status: number; corpo: unknown; rodar: () => Promise<Response> | Response }> = [
+  {
+    nome: 'festas: 500 genérico', prefixo: '[Festa]', status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
+    rodar: () => (carregar('app/api/admin/festas/route.ts', { '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erroHostil), tokenAdmin: () => 't' } })
+      .GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/festas', null, 'GET')),
+  },
+  {
+    nome: 'usuários: 500 genérico', prefixo: '[UsuariosAdmin]', status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
+    rodar: () => (carregar('app/api/admin/configuracoes/usuarios/route.ts', {
+      '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erroHostil) },
+      '@/lib/acessos/erros': parcial({ tabelaAusente }),
+    }).GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/configuracoes/usuarios', null, 'GET')),
+  },
+  {
+    nome: 'acessos: erro não tratado', prefixo: '[acessos] erro não tratado', status: 500,
+    corpo: { ok: false, erro: 'Não foi possível concluir a operação. Nada foi alterado além do que a tela mostrar.', codigo: 'ERRO_INTERNO' },
+    rodar: () => (carregar('lib/acessos/http.ts', { './erros.ts': parcial({ tabelaAusente }) }).falhar as (e: unknown) => Response)(erroHostil()),
+  },
+];
+for (const caso of CATCH_ALLS_R4) {
+  test(`r4 ${caso.nome}: linha pelo sanitizador (code objeto com detail, name com CPF); resposta igual`, async (t) => {
+    const linhas = capturar(t);
+    const resposta = await caso.rodar();
+    assert.equal(resposta.status, caso.status);
+    assert.deepEqual(await resposta.json(), caso.corpo);
+    assert.equal(linhas.length, 1, linhas.join('\n'));
+    assert.ok(linhas[0].startsWith(`${caso.prefixo} {`), linhas[0]);
+    assert.deepEqual(JSON.parse(linhas[0].slice(linhas[0].indexOf('{'))), { nome: 'Error', mensagem: 'falhou para <email>' });
+    assert.ok(!/fulano|123\.456|Key \(email\)|object Object/.test(linhas[0]), linhas[0]);
+  });
+}
+
+test('r4 configuração ausente (pepper da área da família): uma linha com código fixo, sem segredo; mesma resposta', async (t) => {
+  const linhas = capturar(t);
+  const api = carregar('lib/http/api-response.ts', {});
+  const rota = carregar('app/api/admin/festas/[festaId]/area-familia/route.ts', {
+    '@/lib/area-familia/http': { areaFamiliaLigada: () => true, pepperIdentidade: () => undefined },
+    '@/lib/http/api-response': api,
+    '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ usuarioId: 'u' }) },
+  });
+  const resposta = await (rota.POST as (r: unknown, c: unknown) => Promise<Response>)(
+    pedidoJson('/api/admin/festas/f/area-familia', { acao: 'DESCONECTAR_TODOS' }), { params: Promise.resolve({ festaId: 'f' }) });
+  const antes = (api.jsonNoStore as (d: unknown, i: unknown) => Response)({ ok: false, erro: 'Indisponível agora.', codigo: 'CONFIGURACAO_INDISPONIVEL' }, { status: 503 });
+  assert.equal(resposta.status, 503);
+  assert.deepEqual([...resposta.headers], [...antes.headers]);
+  assert.deepEqual(await resposta.json(), await antes.json());
+  assert.deepEqual(linhas, ['[Kidmais Área da família] configuração ausente (503 CONFIGURACAO_INDISPONIVEL)']);
+});
+
+test('r4 configuração ausente (segredo do Marketing simulado): linha com código fixo, limitada; mesma resposta', async (t) => {
+  const antes = process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
+  delete process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
+  t.after(() => { if (antes !== undefined) process.env.MARKETING_SIMULADO_CALLBACK_SECRET = antes; });
+  const linhas = capturar(t);
+  const rota = carregar('app/api/integracoes/marketing/simulado/status/route.ts', {});
+  for (let i = 0; i < 3; i++) {
+    const resposta = await (rota.POST as (r: unknown) => Promise<Response>)(pedidoJson('/api/integracoes/marketing/simulado/status', {}));
+    assert.equal(resposta.status, 503);
+    assert.deepEqual([...resposta.headers], [['cache-control', 'no-store'], ['content-type', 'application/json'], ['x-robots-tag', 'noindex']]);
+    assert.deepEqual(await resposta.json(), { ok: false, codigo: 'INDISPONIVEL' });
+  }
+  assert.deepEqual(linhas, ['[marketing-simulado] configuração ausente (503 INDISPONIVEL)'], 'uma linha para a rajada');
+});
+
+test('r4 registro limitado: uma linha por motivo a cada intervalo, contagem das suprimidas, relógio injetado, nunca lança', () => {
+  const linhas: string[] = [];
+  let agora = 1_000;
+  const registrar = errosDoServidor.criarRegistroLimitado('[x]', 10_000, () => agora, (l) => linhas.push(l));
+  registrar('fila cheia');
+  registrar('fila cheia');
+  registrar('fila cheia');
+  registrar('cancelado');
+  agora += 9_999;
+  registrar('fila cheia');
+  agora += 1;
+  registrar('fila cheia');
+  registrar('fila cheia');
+  agora += 10_000;
+  registrar('fila cheia');
+  assert.deepEqual(linhas, ['[x] fila cheia', '[x] cancelado', '[x] fila cheia (+3 suprimidas desde a linha anterior)', '[x] fila cheia (+1 suprimidas desde a linha anterior)']);
+  const quebrado = errosDoServidor.criarRegistroLimitado('[x]', 10, () => { throw new Error('relógio'); });
+  assert.doesNotThrow(() => quebrado('m'));
+});
+
+test('r4 disponibilidade: fila cheia (503) e cancelamentos (500) com linha de motivo fixo, limitada; respostas iguais', async (t) => {
+  const linhas = capturar(t);
+  const CANCELADA = new Error('cancelada');
+  const rota = (entrarPedido: () => unknown, convidados: () => unknown = () => { throw CANCELADA; }) => carregar('app/api/disponibilidade/route.ts', {
+    '@/lib/disponibilidade/limite-consultas': { limiteDaDisponibilidade: { entrarPedido }, consultaCancelada: (e: unknown) => e === CANCELADA },
+    '@/lib/fechamentos/convidados-consulta': { convidadosDaConsulta: convidados },
+    '@/lib/http/limite-publico': { limitarPublico: async () => null, carregarEmpresasAtivasPor: async () => [] },
+  }).GET as (r: unknown) => Promise<Response>;
+  const url = 'https://local.test/api/disponibilidade?data=2027-01-10';
+  // Fila cheia: rajada de 3 recusas = 1 linha.
+  const cheia = rota(() => null);
+  for (let i = 0; i < 3; i++) {
+    const r = await cheia(new NextRequest(url));
+    assert.equal(r.status, 503);
+    assert.deepEqual([...r.headers], [['cache-control', 'no-store'], ['content-type', 'application/json'], ['retry-after', '5']]);
+    assert.equal(((await r.json()) as { codigo: string }).codigo, 'DISPONIBILIDADE_OCUPADA');
+  }
+  // Cancelado antes da admissão e cancelado durante a consulta: 500 de sempre, uma linha de motivo fixo cada.
+  const pedido = { executor: () => ({}), encerrar: () => {} };
+  const cancelada = rota(() => pedido);
+  const abortado = new AbortController();
+  abortado.abort();
+  for (const r of [await cancelada(new NextRequest(url, { signal: abortado.signal })), await cancelada(new NextRequest(url))]) {
+    assert.equal(r.status, 500);
+    assert.deepEqual(await r.json(), { ok: false, erro: 'Não foi possível consultar a disponibilidade agora. Tente novamente.', codigo: 'ERRO_CONSULTA_DISPONIBILIDADE' });
+  }
+  assert.deepEqual(linhas, [
+    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
+    '[Kidmais Disponibilidade API] pedido cancelado antes da admissão (500)',
+    '[Kidmais Disponibilidade API] consulta cancelada pelo cliente (500)',
+  ]);
+  // Erro real da consulta: continua a linha própria (sem duplicar com a de recusa).
+  linhas.length = 0;
+  const falha = await rota(() => pedido, () => { throw erroDoPg(); })(new NextRequest(url));
+  assert.equal(falha.status, 500);
+  assert.equal(linhas.length, 1, linhas.join('\n'));
+  assert.ok(linhas[0].startsWith('[Kidmais Disponibilidade API] erro não tratado {'), linhas[0]);
+});
