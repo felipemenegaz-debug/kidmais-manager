@@ -185,6 +185,107 @@ test("H2: sem retry storm — retries são limitados e cada tentativa conta uma 
   assert.equal(r.usos.length, 3);
 });
 
+test("teto de chamadas do pedido (maxTentativas): retry e fallback somados nunca passam dele", async () => {
+  for (const [teto, esperado] of [[1, 1], [2, 2], [5, 3]] as const) {
+    let chamadas = 0;
+    const provedor = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { chamadas += 1; return new ErroModelo("HTTP_5XX", true); } });
+    const r = await roteador([provedor], { circuito: new Circuito(10, 60_000) }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar({ ...pedido(), maxTentativas: teto }, alvo);
+    assert.equal(chamadas, esperado, String(teto));
+    assert.equal(r.usos.length, esperado, String(teto));
+    assert.equal(r.ok, false);
+  }
+  // Sem o campo, vale só a política (comportamento de sempre).
+  let livres = 0;
+  const provedor = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { livres += 1; return new ErroModelo("HTTP_5XX", true); } });
+  await roteador([provedor], { circuito: new Circuito(10, 60_000) }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar(pedido(), alvo);
+  assert.equal(livres, 3);
+});
+
+test("teto de chamadas do pedido: o fallback só usa o saldo que sobrou; teto zero não reserva nem envia", async () => {
+  const env = { AI_MODEL_MAX_RETRIES: "1", AI_FALLBACK_ENABLED: "true", AI_PROVIDER_PRIMARY: "OPENAI", AI_PROVIDER_ECONOMY: "OPENAI" };
+  const dois = (teto: number) => {
+    const feitas = { OPENAI: 0, DEEPSEEK: 0 };
+    const falha = (id: "OPENAI" | "DEEPSEEK") => criarProvedorFake({ id, modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { feitas[id] += 1; return new ErroModelo("HTTP_5XX", true); } });
+    const { r, registro } = roteador([falha("OPENAI"), falha("DEEPSEEK")], { circuito: new Circuito(10, 60_000) }, env);
+    return { feitas, registro, resultado: r.executar({ ...pedido(), maxTentativas: teto }, alvo) };
+  };
+  // Sem teto próprio: 2 no primário + 2 no fallback.
+  const livre = dois(99);
+  await livre.resultado;
+  assert.deepEqual(livre.feitas, { OPENAI: 2, DEEPSEEK: 2 });
+  // Teto 3: o primário gasta 2 e o fallback só 1. Teto 2: o fallback não é chamado.
+  const tres = dois(3);
+  assert.equal((await tres.resultado).usos.length, 3);
+  assert.deepEqual(tres.feitas, { OPENAI: 2, DEEPSEEK: 1 });
+  const duas = dois(2);
+  await duas.resultado;
+  assert.deepEqual(duas.feitas, { OPENAI: 2, DEEPSEEK: 0 });
+  // Teto zero: nenhuma reserva, nenhum envio, e o rastreio diz que foi o saldo do pedido (não falta de chave).
+  const zero = dois(0);
+  const rz = await zero.resultado;
+  assert.deepEqual(zero.feitas, { OPENAI: 0, DEEPSEEK: 0 });
+  assert.equal(zero.registro.reservas.size, 0);
+  assert.equal(rz.ok, false);
+  assert.deepEqual([rz.ok ? null : rz.causa, rz.usos.length], ["ORCAMENTO", 0]);
+});
+
+test("prazo total do pedido: vencido, nenhuma chamada nova começa, nem depois da reserva nem no retry", async () => {
+  // 5xx retentável que esgota o prazo: o retry não acontece.
+  let t = 0;
+  let chamadas = 0;
+  const lento = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { chamadas += 1; t += 10_000; return new ErroModelo("HTTP_5XX", true); } });
+  const a = await roteador([lento], { circuito: new Circuito(10, 60_000), relogio: () => t }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar({ ...pedido(), prazoTotalMs: 5_000 }, alvo);
+  assert.equal(chamadas, 1);
+  assert.deepEqual([a.ok ? null : a.causa, a.usos.length], ["TIMEOUT", 1]);
+  // Com prazo de sobra, o retry continua existindo.
+  t = 0; chamadas = 0;
+  await roteador([lento], { circuito: new Circuito(10, 60_000), relogio: () => t }, { AI_MODEL_MAX_RETRIES: "2" }).r.executar({ ...pedido(), prazoTotalMs: 25_000 }, alvo);
+  assert.equal(chamadas, 3);
+  // A RESERVA consome o prazo: nenhum envio, e a reserva é liberada (nada fica preso no orçamento).
+  let t2 = 0;
+  let envios = 0;
+  const provedor = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { envios += 1; return respostaFake(JSON.stringify({ ok: true })); } });
+  const base = criarRegistroUsoEmMemoria();
+  const registro = { ...base, reservar: async (p: Parameters<typeof base.reservar>[0]) => { const r = await base.reservar(p); t2 += 10_000; return r; } };
+  const b = await roteador([provedor], { registro, relogio: () => t2 }).r.executar({ ...pedido(), prazoTotalMs: 5_000 }, alvo);
+  assert.equal(envios, 0);
+  assert.deepEqual([b.ok ? null : b.causa, b.usos.length], ["TIMEOUT", 0]);
+  assert.equal([...base.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0);
+  // Virada do prazo logo depois da reserva: o relógio anda a cada leitura (5 ms) e o prazo vence entre a conferência e
+  // o envio. Uma leitura só decide: zero envios, reserva liberada.
+  for (const prazo of [1, 5, 10, 15, 20, 25, 30, 35, 40, 60]) {
+    let tv = 0;
+    const antes: number = envios;
+    // O provedor anota o relógio na ENTRADA, sem avançá-lo: é o instante em que o envio de fato começou.
+    const entradas: number[] = [];
+    const cronometrado = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { entradas.push(tv); envios += 1; return respostaFake(JSON.stringify({ ok: true })); } });
+    const baseV = criarRegistroUsoEmMemoria();
+    const v = await roteador([cronometrado], { registro: baseV, relogio: () => (tv += 5) }).r.executar({ ...pedido(), prazoTotalMs: prazo }, alvo);
+    // O pedido entrou no instante 5 (primeira leitura): todo envio começa ESTRITAMENTE antes do vencimento (5 + prazo).
+    for (const entrada of entradas) assert.ok(entrada < 5 + prazo, `prazo ${prazo}: envio em ${entrada}`);
+    // Ou houve um envio com saldo positivo e ele terminou bem, ou não houve envio nenhum e a causa é TIMEOUT.
+    if (v.ok) assert.deepEqual([envios, entradas.length], [antes + 1, 1], String(prazo));
+    else {
+      assert.equal(entradas.length, 0, String(prazo));
+      assert.deepEqual([v.causa, envios, v.usos.length], ["TIMEOUT", antes, 0], String(prazo));
+      assert.equal([...baseV.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0, String(prazo));
+    }
+  }
+  // A preparação do pedido (barreira de dados pessoais sobre as mensagens) consome o saldo: TIMEOUT sem reserva nem envio.
+  let tp = 0;
+  const antesP: number = envios;
+  const p = roteador([provedor], { relogio: () => tp });
+  const pedidoLento = { ...pedido(), prazoTotalMs: 1, mensagens: [{ papel: "system" as const, conteudo: "sistema" }, { papel: "user" as const, get conteudo() { tp += 2; return "pergunta"; } }] };
+  const rp = await p.r.executar(pedidoLento, alvo);
+  assert.deepEqual([rp.ok ? null : rp.causa, envios, p.registro.reservas.size], ["TIMEOUT", antesP, 0]);
+  // Prazo já vencido na entrada: nem reserva.
+  const c = roteador([provedor], { relogio: () => 0 });
+  const rc = await c.r.executar({ ...pedido(), prazoTotalMs: 0 }, alvo);
+  assert.equal(envios, antesP);
+  assert.equal(c.registro.reservas.size, 0);
+  assert.equal(rc.ok ? null : rc.causa, "TIMEOUT");
+});
+
 // ---------------------------------------------------------------- H3: erro HTTP saneado
 
 test("H3: 4xx/5xx carregam só status + type/code/param saneados; mensagem, prompt e chave nunca saem", async () => {

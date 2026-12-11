@@ -115,6 +115,15 @@ export function ajudaCopilotoAtiva(env: Ambiente) {
   return inteligenciaAtiva(env) && flagLigada("AI_COPILOTO_AJUDA_ENABLED", env);
 }
 
+/**
+ * Ajuda pelo índice (AI_COPILOTO_AJUDA_INDICE_ENABLED, F1c): quando a busca por palavras não responde, o modelo indica
+ * seções pelo índice de títulos e a seleção de sempre confirma sobre o texto. Exige a ajuda do Copiloto ligada.
+ * Desligada, a dúvida sem resposta segue para o suporte, exatamente como antes.
+ */
+export function ajudaIndiceAtiva(env: Ambiente) {
+  return ajudaCopilotoAtiva(env) && flagLigada("AI_COPILOTO_AJUDA_INDICE_ENABLED", env);
+}
+
 /** Serviços web de STAGING que podem dispensar a cota de importação (lista fechada no código; plano rev. 2, R2-2). */
 export const SERVICOS_DISPENSA_COTA_IMPORTACAO: readonly string[] = Object.freeze(["srv-daif418ae00c73e8k2gg"]);
 

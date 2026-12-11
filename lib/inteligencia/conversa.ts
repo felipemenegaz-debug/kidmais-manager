@@ -15,7 +15,8 @@ import type { CatalogoSkills, ClassificadorAuxiliar, Complementador, ContextoExt
 import { construirContextoAutorizado, construirContextoModelo } from "./contexto/construtor.ts";
 import { ContextoRecusado } from "./contexto/contrato.ts";
 import { CAPACIDADE_AJUDA, CAPACIDADES_OPERACIONAIS, ferramentaRegistrada, ferramentas } from "./ferramentas.ts";
-import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, respostaSemAjuda } from "./leituras/ajuda.ts";
+import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, cabe, nomeDoTrecho, respostaComAjuda, respostaSemAjuda, textoDaSecao } from "./leituras/ajuda.ts";
+import { indicarSecoesComModelo } from "./luna/indice-ajuda.ts";
 import { ROTULO_PENDENTE, parametrosEscritosConsumo } from "./leituras/operacional.ts";
 import { CATEGORIAS_CONSUMO, detectarConsumo, extrairParametros, respondeSemDado, type CategoriaConsumo, type ParametrosConsumo } from "./operacional/consumo.ts";
 import { coordenarRascunho, pedeContaPagar, type DecisaoRascunho } from "./operacional/objetivo.ts";
@@ -23,7 +24,7 @@ import { LIMITE_HISTORICO as LIMITE_HISTORICO_LUNA, VERSAO_LUNA, entenderComMode
 import { redigirComModelo } from "./luna/redacao.ts";
 import { redigirAjudaComModelo } from "./luna/redacao-ajuda.ts";
 import type { PassoPlano } from "./planejador/plano.ts";
-import { ajudaCopilotoAtiva, copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
+import { ajudaCopilotoAtiva, ajudaIndiceAtiva, copilotoModeloAtivo, skillsEmpresaAtivas, demerzelAtivo, grupoAtivo, grupoAtivoParaEmpresa, inteligenciaAtiva, jevAtivo, jevModeloAtivo, operacionalAtivo } from "./flags.ts";
 import {
   classificar, comEstabelecimento, executarLeitura, exigirGrupoNaEmpresa, pedidoInvalido, recursoDesativado, unidadeDe,
   type DependenciasGateway, type PedidoGateway, type RespostaGateway,
@@ -1664,7 +1665,10 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       const soAjuda = resposta.dados.capacidade === CAPACIDADE_AJUDA && daAjuda.length === resposta.dados.fatos.length;
       if (!soAjuda && (daAjuda.length > 0 || resposta.dados.capacidade === CAPACIDADE_AJUDA)) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
       if (soAjuda) {
-        if (resposta.dados.estado === "sem_dados" || !deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
+        // F1c: sem resposta na busca, a indicação pelo índice pode tentar (passo à parte da orquestradora).
+        const indice = ajudaIndiceAtiva(deps.env);
+        if (resposta.dados.estado === "sem_dados") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [], ...(indice ? { ajudaSemResposta: [] } : {}) };
+        if (!deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         const a = await redigirAjudaComModelo({ pergunta: e.texto, trechos: daAjuda.map((f) => f.texto) }, deps.roteador!, await alvo("luna_redigir_ajuda"));
         anotar(a.roteado);
         if (a.redacao.tipo === "SEM_RESPOSTA") {
@@ -1672,7 +1676,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
           // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
           const semComplemento = { ...resposta };
           delete semComplemento.complemento;
-          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
+          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [], ...(indice ? { ajudaSemResposta: daAjuda.map((f) => f.texto) } : {}) };
         }
         if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };
@@ -1684,6 +1688,38 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       anotar(r.roteado);
       if (!r.redacao.texto) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: r.redacao.complementos };
       return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: r.redacao.texto }, redacao: "MODELO" }, complementos: r.redacao.complementos };
+    },
+    /**
+     * F1c: a busca por palavras não respondeu (voltou vazia, ou a Luna recusou as seções) e a resposta já é o "não
+     * encontrei". O modelo indica até 3 seções pelo índice de TÍTULOS e a seleção de sempre confirma sobre o texto
+     * inteiro. Só vale resposta confirmada; qualquer outra saída (flag desligada, sem modelo, teto de chamadas ou prazo,
+     * nada indicado, nada confirmado) devolve null e fica o "não encontrei". `recusadas`: seções que a Luna já recusou.
+     */
+    async indicarAjuda(resposta, recusadas, saldo) {
+      const roteador = deps.roteador!;
+      if (resposta.tipo !== "resposta" || !("fatos" in resposta.dados) || resposta.dados.capacidade !== CAPACIDADE_AJUDA || resposta.dados.estado !== "sem_dados") return null;
+      if (!ajudaIndiceAtiva(deps.env) || !roteador.disponivelPara("INDICAR_AJUDA") || !roteador.disponivelPara("REDIGIR_AJUDA") || !saldo()) return null;
+      // Tudo o que não é a chamada ao modelo (índice, alvo com a empresa provada) fica pronto ANTES da conferência do
+      // saldo: entre a conferência e o envio não há espera.
+      const referencia = resposta.dados.referencia;
+      const vistas = new Set(recusadas);
+      const candidatas = (deps.portas?.ajuda?.indice?.(referencia.hoje) ?? []).filter((t) => cabe(t) && !vistas.has(textoDaSecao(t)));
+      if (candidatas.length === 0) return null;
+      const alvoIndicar = await alvo("luna_indicar_ajuda");
+      const alvoConfirmar = await alvo("luna_redigir_ajuda");
+      const paraIndicar = saldo();
+      if (!paraIndicar) return null;
+      const indicacao = await indicarSecoesComModelo({ pergunta: e.texto, titulos: candidatas.map(nomeDoTrecho) }, roteador, alvoIndicar, { maxTentativas: paraIndicar.maxTentativas, prazoTotalMs: paraIndicar.prazoMs });
+      anotar(indicacao.roteado);
+      const indicadas = indicacao.indicadas.map((n) => candidatas[n]);
+      if (indicadas.length === 0) return null;
+      const paraConfirmar = saldo();
+      if (!paraConfirmar) return null;
+      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, alvoConfirmar, { maxTentativas: paraConfirmar.maxTentativas, prazoTotalMs: paraConfirmar.prazoMs });
+      anotar(confirmacao.roteado);
+      if (confirmacao.redacao.tipo !== "TEXTO") return null;
+      const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);
+      return { ...resposta, dados: { ...dados, resumo: confirmacao.redacao.texto }, redacao: "MODELO" };
     },
     async complementar(resposta, ids, maxLeituras) {
       // Recompõe a partir da resposta DETERMINÍSTICA (a redação anterior não entra como fato).
@@ -1722,6 +1758,9 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
     fallback: resultado.resposta ? null : resultado.parada,
     duracaoMs: Math.max(0, Math.round(relogio() - inicio)),
   };
+  // Ajuda: o rastreio guarda o estado da resposta que de fato saiu (a indicação pelo índice pode trocar o "não encontrei"
+  // por uma seção confirmada; se o prazo vencer no meio, o que saiu continua sendo o "não encontrei").
+  if (resultado.resposta?.tipo === "resposta" && "fatos" in resultado.resposta.dados && resultado.resposta.dados.capacidade === CAPACIDADE_AJUDA) rastreio.estado = resultado.resposta.dados.estado;
   if (!resultado.resposta) {
     // Caminho anterior a seguir: o estado de execução volta ao que era antes do ciclo.
     e.luna = undefined;
