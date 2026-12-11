@@ -8,17 +8,31 @@ const erro157 = (message: string, code = "P0001") => Object.assign(new Error(mes
 const ALVO: AlvoEliminacao = { empresaId: "e1", documentoId: "d1", motivo: "RETENCAO_NAO_CONCLUIDA", escopo: "TUDO" };
 
 /** Transação falsa: cada chamada da 157 consome a próxima resposta (id, null ou erro). */
-function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: Array<{ empresa_id: string; documento_id: string; concluida: boolean }>; recentes?: string[] } = {}) {
+type LinhaCandidato = { empresa_id: string; documento_id: string; concluida: boolean; atividade?: string };
+
+function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { disponivel?: boolean; candidatos?: LinhaCandidato[]; recentes?: string[]; paginar?: boolean } = {}) {
   const chamadas: unknown[][] = [];
   const sqls: string[] = [];
   /** Revalidação da retenção, na ordem: [documento, "trava-doc" | "trava-imp" | "atividade:<dias>" | "funcao"]. */
   const passos: string[] = [];
+  /** Parâmetros de cada leitura de candidatos: [dias, limite, atividade depois, documento depois]. */
+  const lotes: unknown[][] = [];
   const tx = {
     async query(sql: string, params: unknown[] = []) {
       if (sql.includes("FOR UPDATE")) { passos.push(`${params[0]}:${sql.includes("ia_importacoes") ? "trava-imp" : "trava-doc"}`); return { rows: [] }; }
       if (sql.includes("AS recente")) { passos.push(`${params[0]}:atividade:${params[2]}`); return { rows: [{ recente: (opcoes.recentes ?? []).includes(String(params[0])) }] }; }
       // Candidatos primeiro: o SQL deles também cita to_regprocedure (condição da 158).
-      if (sql.includes("kidmais_157_concluida")) { sqls.push(sql); return { rows: opcoes.candidatos ?? [] }; }
+      if (sql.includes("kidmais_157_concluida")) {
+        sqls.push(sql);
+        lotes.push(params);
+        if (!opcoes.paginar) return { rows: opcoes.candidatos ?? [] };
+        // Como o banco: ordem (atividade, documento), depois da posição $3/$4, até $2 linhas.
+        const [, limite, atividade, documento] = params as [number, number, string | null, string | null];
+        const chave = (l: LinhaCandidato) => `${l.atividade}|${l.documento_id}`;
+        const rows = [...(opcoes.candidatos ?? [])].sort((x, y) => chave(x).localeCompare(chave(y)))
+          .filter((l) => atividade === null || chave(l) > `${atividade}|${documento}`).slice(0, limite);
+        return { rows };
+      }
       if (sql.includes("to_regprocedure")) return { rows: [{ ok: opcoes.disponivel ?? true }] };
       if (sql.includes("kidmais_157_eliminar_documento")) {
         chamadas.push(params);
@@ -31,7 +45,7 @@ function transacaoFalsa(respostas: Array<string | null | Error>, opcoes: { dispo
     },
   } as unknown as DbExecutor;
   const transacao: Transacao = (trabalho) => trabalho(tx);
-  return { transacao, chamadas, sqls, passos };
+  return { transacao, chamadas, sqls, passos, lotes };
 }
 
 test("razão do pulo: só P0001/P0002 da lista fechada; o resto não é pulo", () => {
@@ -146,4 +160,36 @@ test("r4 P2: retenção revalida a atividade sob trava, na transação da escrit
     { empresa_id: "e1", documento_id: "d1", concluida: false }, { empresa_id: "e1", documento_id: "d2", concluida: true }] });
   assert.deepEqual(await processarRetencao({ transacao: f.transacao, dias: 31 }), { candidatos: 2, eliminados: 1, semMudanca: 0, pulados: 1, falhas: 0, codigosFalha: [] });
   assert.ok(f.passos.includes("d1:atividade:31") && f.passos.includes("d2:atividade:31"), "o ciclo usa a mesma janela da escolha");
+});
+
+test("P2 do recorte A4: com mais de 200 vencidos, o ciclo lê o lote seguinte depois do último lido, sem repetir o pulado", async () => {
+  const atividade = (n: number) => `2026-10-01 00:00:${String(Math.floor(n / 10)).padStart(2, "0")}.${String(n % 10).padStart(6, "0")}+00`;
+  const candidatos = Array.from({ length: 450 }, (_, n) => ({
+    empresa_id: "e1", documento_id: `d${String(n).padStart(3, "0")}`, concluida: n % 2 === 1, atividade: atividade(n),
+  }));
+  // O 1º pula (revisão em uso) e o 2º falha: nenhum dos dois volta no mesmo ciclo.
+  const respostas: Array<string | null | Error> = [erro157("Importação em revisão: x"), erro157("boom", "XX000"), ...Array.from({ length: 448 }, (_, n) => `elim-${n}`)];
+  const f = transacaoFalsa(respostas, { candidatos, paginar: true });
+  assert.deepEqual(await processarRetencao({ transacao: f.transacao }),
+    { candidatos: 450, eliminados: 448, semMudanca: 0, pulados: 1, falhas: 1, codigosFalha: ["XX000"] });
+  assert.equal(f.chamadas.length, 450, "cada documento uma vez");
+  assert.equal(new Set(f.chamadas.map((c) => c[1])).size, 450);
+  assert.deepEqual(f.lotes.map((p) => p.slice(1)), [
+    [200, null, null],
+    [200, atividade(199), "d199"],
+    [200, atividade(399), "d399"],
+  ], "3 lotes: 200 + 200 + 50, cada um depois do último lido");
+  assert.ok(f.sqls[0].replace(/\s+/g, " ").includes("(c.atividade, c.documento_id) > ($3::timestamptz, $4::uuid)"));
+  assert.ok(f.sqls[0].includes("ORDER BY c.atividade, c.documento_id"), "a paginação segue a mesma ordem");
+});
+
+test("P2 do recorte A4: o ciclo para no teto de lotes e num lote incompleto", async () => {
+  const candidatos = Array.from({ length: 30 }, (_, n) => ({ empresa_id: "e1", documento_id: `d${String(n).padStart(2, "0")}`, concluida: false, atividade: `2026-10-01 00:00:${String(n).padStart(2, "0")}+00` }));
+  let f = transacaoFalsa(Array.from({ length: 30 }, () => null), { candidatos, paginar: true });
+  assert.deepEqual(await processarRetencao({ transacao: f.transacao, limite: 10, maxLotes: 2 }),
+    { candidatos: 20, eliminados: 0, semMudanca: 20, pulados: 0, falhas: 0, codigosFalha: [] });
+  assert.equal(f.lotes.length, 2, "teto: o resto fica para o ciclo seguinte");
+  f = transacaoFalsa(Array.from({ length: 30 }, () => null), { candidatos, paginar: true });
+  assert.equal((await processarRetencao({ transacao: f.transacao, limite: 10 }))?.candidatos, 30);
+  assert.equal(f.lotes.length, 4, "lote cheio pede o seguinte; o 4º vem vazio e encerra");
 });
