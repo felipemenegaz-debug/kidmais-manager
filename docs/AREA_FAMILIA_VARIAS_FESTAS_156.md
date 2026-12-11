@@ -85,9 +85,10 @@ O plano dizia "na festa de origem aparece 'entrou por outra festa'". A marca fic
   - **Funções:** novas `kidmais156_sessao_filha_valida()` e `kidmais156_sessao_cascata()`; `kidmais_123_festa_pessoas_validar()` recebe corpo novo.
   - Nenhuma linha existente muda.
 - **Conferências:** `database/checks/20261208_156_precheck.sql` e `database/checks/20261208_156_postcheck.sql`.
-- **Ordem:** só pelo registro (`scripts/registro-migrations-banco.cjs --aplicar-156-autorizado`; o genérico recusa), com a 154 como antecessora no registro (sem portão). Na fila, a ordem registrada nos dois ambientes é 154, 155, 156, 157, 158.
+- **Ordem:** só pelo registro (`scripts/registro-migrations-banco.cjs --aplicar-156-autorizado`; o genérico recusa), com a 154 como antecessora no registro (sem portão). Na lista ORDEM do registro, a mesma para os dois ambientes, a sequência é 154, 155, 156, 157, 158.
   - Não há sucessora de postcheck: os pós congelados da 123 e da 125 continuam passando com a 156 presente (provado no PostgreSQL descartável).
-  - A 155 (página do buffet) entrou antes da 156 na fila, sem trocar de antecessora. A 157 e a 158 (importação por IA) vêm depois e não dependem da 156.
+  - A 155 (página do buffet) está antes da 156 na lista, sem trocar de antecessora.
+  - A 157 e a 158 (importação por IA) vêm depois na lista, mas não dependem da 156: a antecessora da 157 é a 155, então podem ser aplicadas antes dela. Em production foi assim: a 157 e a 158 foram aplicadas antes, e a 156 só em 11/12/2026 21:37Z.
 - **Privilégios:** antes de reservar, o registro confere:
   - a posse de `area_familia_sessoes` e de `kidmais_123_festa_pessoas_validar()`;
   - EXECUTE em `kidmais_123_sessao_exige_prova()`;
