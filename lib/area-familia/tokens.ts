@@ -25,6 +25,14 @@ export function derivarTokenTroca(tokenDoPedido: string, chave: string, pepper: 
   return createHmac("sha256", pepper).update("area-familia:troca|").update(tokenDoPedido).update("|").update(chave.toLowerCase()).digest("base64url");
 }
 
+/**
+ * Referência opaca da sessão que a tela mostra (vai na página e volta no pedido de troca). Não abre nada: só prova que
+ * o pedido saiu de uma tela desta mesma sessão; outra sessão da mesma festa (A → B → A) tem outra referência.
+ */
+export function referenciaDaSessao(sessaoId: string, pepper: string) {
+  return createHmac("sha256", pepper).update("area-familia:origem|").update(sessaoId.toLowerCase()).digest("base64url");
+}
+
 export function hashTokenArea(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
