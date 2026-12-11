@@ -5,7 +5,7 @@ import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
 import { consultaDeFormas, FATO_DE_PAGAMENTO, OCORRENCIA_DE_PAGAMENTO, PAGAMENTO_PESSOAL, textoDePagamento, CONSULTA_DE_FORMAS, textoFormasPagamento } from './formas-pagamento.ts';
-import { CONTRATO_PARA_ASSINAR, DESISTE_CONTRATAR, ENTRADA_CONVIDADOS, cardapioDispensado, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, unidadesDeDestino } from './entendimento.ts';
+import { CONTRATO_PARA_ASSINAR, DESISTE_CONTRATAR, ENTRADA_CONVIDADOS, cardapioDispensado, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, turnoNoDia, unidadesDeDestino } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
 /**
@@ -42,6 +42,11 @@ export interface FontesWallE {
   disponibilidade(data: string, unidade: string | null, pacote?: string | null): Promise<{ periodos: PeriodoAgenda[]; escopo: EscopoAgendaConsultado }>;
   /** Datas próximas com período livre, no MESMO escopo (e com o mesmo pacote) da consulta principal. */
   alternativas(data: string, unidade: string | null, turno: string | null, quantas: number, pacote?: string | null): Promise<{ data: string; periodos: PeriodoAgenda[] }[]>;
+  /**
+   * Production 11/12/2026: os turnos que a agenda tem NA DATA (os dias da semana podem ter turnos diferentes). Ausente: o
+   * turno escolhido pelo catálogo da empresa fica como veio (comportamento anterior).
+   */
+  turnosDoDia?(data: string, unidade: string | null): Promise<Catalogos['turnos']>;
   linkContratoProprio(): Promise<string | null>;
   /** Rodada 40: link público de disponibilidade/fechamento da empresa (null/ausente: sem página pública para ela). */
   linkDisponibilidade?(): string | null;
@@ -1298,6 +1303,29 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // para a pergunta nova; o dia é pedido antes de consultar a agenda ou calcular o preço.
   if (entendimento.mesCitado && !entendimento.entidades.data && e.ctx.data && Number(e.ctx.data.slice(5, 7)) !== entendimento.mesCitado
     && !entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO')) e.ctx = { ...e.ctx, data: null };
+  // Production 11/12/2026 (Kidmais): o turno escolhido pela palavra ("à noite") ou pela ordem vem do catálogo inteiro da
+  // empresa; com a data conhecida, ele precisa existir NAQUELE dia (turnos diferentes no fim de semana). Revisão Fable r1
+  // (P2-2): conferido em toda mensagem com data e turno (leitura leve dos horários do escopo), e não só quando eles mudam —
+  // unidade escolhida depois, falha de leitura numa mensagem anterior e conversas de antes da correção também passam, sem
+  // marca nova na memória da conversa. Falha na leitura não muda nada (a resposta segue como antes).
+  // Turno fora do catálogo (memória antiga) não veio da escolha por palavra/ordem: sem leitura (fica como está).
+  if (fontes.turnosDoDia && !entendimento.parar && e.ctx.data && e.ctx.turno && catalogos.turnos.length > 1 && e.ctx.data >= catalogos.hoje
+    && catalogos.turnos.some((x) => x.codigo === e.ctx.turno)
+    && !((catalogos.unidadesAgenda ?? []).length > 1 && !e.ctx.unidade)) {
+    try {
+      const doDia = await fontes.turnosDoDia(e.ctx.data, e.ctx.unidade ?? null);
+      const antes = e.ctx.turno;
+      const certo = turnoNoDia(entrada.texto, antes, catalogos.turnos, doDia);
+      if (certo !== antes) {
+        // A correção registrada nesta mensagem passa a apontar o turno do dia; "de noite para noite" não é correção.
+        const novas = (entrada.contexto.correcoes ?? []).length;
+        const correcoes = (e.ctx.correcoes ?? []).map((c, i) => i >= novas && c.campo === 'turno' && c.para === antes ? { ...c, para: certo } : c)
+          .filter((c, i) => !(i >= novas && c.campo === 'turno' && (c.para === null || c.para === c.de)));
+        e.ctx = { ...e.ctx, turno: certo, correcoes };
+        e.correcoesNovas = correcoes.slice(novas);
+      }
+    } catch { /* sem a agenda do dia, o turno fica como veio; a consulta principal trata a falha */ }
+  }
   // Pedido de parar vem antes de tudo e nada é respondido: INEQUÍVOCO ⇒ o worker bloqueia a conversa (definitivo) e
   // cancela o que estiver na fila; AMBÍGUO ⇒ a equipe recebe a conversa sem nenhuma mensagem automática.
   // Rodada 18: com reclamação junto, o bloqueio é o mesmo e a reclamação fica registrada para a equipe (sem contato).
