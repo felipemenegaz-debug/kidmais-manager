@@ -35,7 +35,7 @@ Esta parte não depende da flag.
 - O servidor mostra a seção escolhida exatamente como a ferramenta a entregou (`montarRespostaAjuda`): o mesmo texto do fato, sem recorte e sem remontagem. Não existe mais escolha de passos ou frases, nem lógica de completar listas.
 - `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte. O modelo é o filtro de relevância da busca textual.
 - Número fora das seções oferecidas ou saída fora do formato (por exemplo, com texto livre) ⇒ sai a sugestão incerta descrita acima, com o item Falar com o suporte.
-- Seção longa entre as oferecidas: o modelo só vê o aviso dela, não o texto. Se ele disser que nada responde, a resposta não vira "não encontrei": fica a sugestão incerta, com o link de todos os artigos e o suporte.
+- Seção longa entre as oferecidas: o modelo só vê o aviso dela, não o texto. Se ele disser que nada responde, a resposta é o mesmo "não encontrei" com o suporte, acrescida do link do artigo longo e da frase "Há também um artigo longo que não consegui conferir aqui: o link está abaixo." Nenhuma seção rejeitada pelo modelo é mostrada.
 - Um segundo pedido na mesma mensagem é avisado pelo servidor.
 - Histórico das decisões de Felipe: 10/12/2026, resposta extrativa (conferir texto livre não impede o modelo de inventar um botão ou um prazo); 11/12/2026, seção inteira (escolher passos e frases dentro do artigo exigia o servidor completar listas, aberturas e sub-itens, e cada formato novo de artigo abria um defeito). A D-CS-4 (nível STANDARD) valia para a redação livre.
 
@@ -52,8 +52,7 @@ Sempre em conversa limpa (seção acima):
 1. A Luna escolhe `consultar_ajuda` (regra nova na instrução: dúvida de uso é CONSULTA com `consultar_ajuda`).
 2. O classificador de intenção escolhe `consultar_ajuda` (está no catálogo com a flag ligada; fica fora do Planner).
 3. A Luna escolhe `onde_encontrar` e o texto não tem tema de navegação conhecido, ou classifica uma dúvida de uso como FORA_DO_ESCOPO.
-4. A mensagem é um **pedido de explicação** de como fazer algo ("me explique como criar uma conta a pagar", "quero saber como cadastrar um item", "me ensina a criar uma festa") que as regras leriam como ação (`pedeExplicacao` em `lib/inteligencia/operacional/objetivo.ts`; `explicacaoParaAjuda` em `conversa.ts`). A ajuda responde e nenhum rascunho é aberto. Comando continua comando ("crie um pacote chamado Como Criar Memórias"). Com a ajuda desligada no pedido, a regra antiga vale.
-5. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
+4. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
 
 ### Tela
 
@@ -70,9 +69,11 @@ Sempre em conversa limpa (seção acima):
 ## Testes
 
 - `lib/inteligencia/luna/redacao-ajuda.test.ts`: seção escolhida sem alteração, número inválido, mensagens ao modelo e heurística de dúvida de uso.
-- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção no limite e um caractere acima, seção longa com o modelo dizendo que não responde, pedido de explicação que não abre rascunho e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
+- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção no limite e um caractere acima, seção longa com o modelo dizendo que não responde e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
 
 ## Fora desta entrega (F1b e seguintes)
+
+- **Pedido de explicação lido como comando** (decisão de Felipe, 11/12/2026): "Me explique como criar uma conta a pagar", sem interrogação, abre o rascunho de conta a pagar. A regra (`pedeContaPagar`, e as regras de ação de `interpretarDeterministico` para pacote, festa e item) é anterior a esta entrega e se comporta igual em staging. Uma correção por regra de texto foi tentada e retirada na revisão (falsos positivos em comandos reais). Fica para uma entrega própria, com revisão própria.
 
 - Registro de perguntas sem resposta (pede migration; D-CS-2).
 - Liberação da ajuda ao nível Equipe (D-CS-3): a Policy decide pelo `Papel` (ADMINISTRATIVO e REPRESENTANTE_AUTORIZADO); Equipe e Gestão são níveis de `lib/acessos`. Falta mapear como o nível chega à Policy.

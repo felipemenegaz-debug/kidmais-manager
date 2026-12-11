@@ -15,10 +15,10 @@ import type { CatalogoSkills, ClassificadorAuxiliar, Complementador, ContextoExt
 import { construirContextoAutorizado, construirContextoModelo } from "./contexto/construtor.ts";
 import { ContextoRecusado } from "./contexto/contrato.ts";
 import { CAPACIDADE_AJUDA, CAPACIDADES_OPERACIONAIS, ferramentaRegistrada, ferramentas } from "./ferramentas.ts";
-import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, respostaSemAjuda, temSecaoLonga } from "./leituras/ajuda.ts";
+import { FONTE_AJUDA, LIMITE_CONSULTA_AJUDA, respostaSemAjuda } from "./leituras/ajuda.ts";
 import { ROTULO_PENDENTE, parametrosEscritosConsumo } from "./leituras/operacional.ts";
 import { CATEGORIAS_CONSUMO, detectarConsumo, extrairParametros, respondeSemDado, type CategoriaConsumo, type ParametrosConsumo } from "./operacional/consumo.ts";
-import { coordenarRascunho, pedeContaPagar, pedeExplicacao, type DecisaoRascunho } from "./operacional/objetivo.ts";
+import { coordenarRascunho, pedeContaPagar, type DecisaoRascunho } from "./operacional/objetivo.ts";
 import { LIMITE_HISTORICO as LIMITE_HISTORICO_LUNA, VERSAO_LUNA, entenderComModelo, type Categoria, type ConsumoPendente, type Entendimento, type RascunhoParaLuna, type TrocaHistorico } from "./luna/entendimento.ts";
 import { redigirComModelo } from "./luna/redacao.ts";
 import { redigirAjudaComModelo } from "./luna/redacao-ajuda.ts";
@@ -1196,19 +1196,9 @@ function portasOrquestracao(e: Execucao, usos: ModelUsage[]): PortasOrquestracao
   }
 }
 
-/**
- * Copiloto como suporte: com a ajuda ativa neste pedido, um pedido de explicação de como fazer algo ("me explique como
- * criar um pacote") que as regras leriam como AÇÃO é dúvida de uso. Sem a ajuda (flag desligada, rascunho apontado ou
- * cálculo pendente), nada muda.
- */
-const explicacaoParaAjuda = (e: Pick<Execucao, "deps" | "texto" | "contexto">) =>
-  ajudaCopilotoAtiva(e.deps.env) && pedeExplicacao(e.texto) && interpretarDeterministico(e.texto, e.contexto).tipo === "acao";
-
 /** Pedido novo (sem rascunho, ou consulta no meio de um): orquestradora ou caminho da Foundation, como sempre. */
 async function atenderNovo(e: Execucao): Promise<AIResponse> {
   const { deps, rastreio, contexto, texto } = e;
-  // Explicação pedida ≠ comando: a ajuda responde e nenhum rascunho é aberto (pela mesma porta guardada de leitura).
-  if (explicacaoParaAjuda(e)) return finalizar(await responderLeitura(CAPACIDADE_AJUDA, {}, "INTENCAO_DETERMINISTICA", e), texto, rastreio, undefined, e);
   let resposta: AIResponse;
   // Orquestradora (Demerzel): decide o caminho com as mesmas portas guardadas (inclusive o Planner, depois do JEV).
   // Qualquer erro dela cai no fallback seguro da conversa — nunca no caminho sem guardas.
@@ -1430,9 +1420,8 @@ function complementosDe(e: Execucao, resposta: AIResponse, feitas: ReadonlySet<s
  * quando a Luna não entendeu (indisponível, prazo, saída inválida): o caminho anterior responde, como antes.
  */
 async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[], continuacao: ContinuacaoConsumo | undefined, operacaoId: string | null): Promise<AIResponse | null> {
-  // Pedido explícito segue o extrator e coordenador do Core, mesmo com outro rascunho aberto. Com a ajuda ativa, pedido
-  // de EXPLICAÇÃO ("me explique como criar uma conta a pagar") não é comando: a Luna entende a mensagem, como as demais.
-  if (pedeContaPagar(e.texto) && !explicacaoParaAjuda(e)) return null;
+  // Pedido explícito segue o extrator e coordenador do Core, mesmo com outro rascunho aberto.
+  if (pedeContaPagar(e.texto)) return null;
   const { deps, sessao, pedido, rastreio } = e;
   const relogio = deps.relogio ?? (() => performance.now());
   const inicio = relogio();
@@ -1678,15 +1667,12 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
         if (resposta.dados.estado === "sem_dados" || !deps.roteador!.disponivelPara("REDIGIR_AJUDA")) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         const a = await redigirAjudaComModelo({ pergunta: e.texto, trechos: daAjuda.map((f) => f.texto) }, deps.roteador!, await alvo("luna_redigir_ajuda"));
         anotar(a.roteado);
-        // Seção longa entre as oferecidas: o modelo só viu o aviso dela, não o texto, e não pode descartá-la. O "não
-        // responde" dele não vira "não encontrei": fica a sugestão incerta, com o link de todos os artigos e o suporte.
-        if (a.redacao.tipo === "SEM_RESPOSTA" && temSecaoLonga(daAjuda.map((f) => f.texto))) return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         if (a.redacao.tipo === "SEM_RESPOSTA") {
           rastreio.estado = "sem_dados";
           // Só os dados mudam para a ausência: os metadados da conversa (rascunho pausado, foco) ficam; o complemento sai.
           const semComplemento = { ...resposta };
           delete semComplemento.complemento;
-          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null), redacao: "MODELO" }, complementos: [] };
+          return { resposta: { ...semComplemento, dados: respostaSemAjuda(resposta.dados.referencia, deps.portas?.ajuda?.rotaSuporte ?? null, resposta.dados.itens), redacao: "MODELO" }, complementos: [] };
         }
         if (a.redacao.tipo === "REPROVADA") return { resposta: { ...resposta, redacao: "DETERMINISTICA" }, complementos: [] };
         return { resposta: { ...resposta, dados: { ...resposta.dados, resumo: a.redacao.texto }, redacao: "MODELO" }, complementos: [] };

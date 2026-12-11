@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pareceDuvidaDeUso } from "../conversa.ts";
-import { pedeExplicacao } from "../operacional/objetivo.ts";
 import { mensagensRedacaoAjuda, montarRespostaAjuda } from "./redacao-ajuda.ts";
 
 const SECOES = [
@@ -36,13 +35,4 @@ test("dúvida de uso: perguntas de como/onde/o que e mensagens terminadas em '?'
     assert.equal(pareceDuvidaDeUso(sim), true, sim);
   }
   for (const nao of ["blablabla xyz", "crie um pacote Premium", "contratos pendentes", "obrigado"]) assert.equal(pareceDuvidaDeUso(nao), false, nao);
-});
-
-test("pedido de explicação: 'como/ensina a + verbo' sem comando antes; comando com 'como criar' depois continua comando", () => {
-  for (const sim of ["Me explique como criar uma conta a pagar", "quero saber como cadastrar um item", "Me ensina a criar uma festa", "explica como adicionar uma conta a pagar", "não sei como eu faço para criar um pacote", "Como criar um pacote"]) {
-    assert.equal(pedeExplicacao(sim), true, sim);
-  }
-  for (const nao of ["crie uma conta a pagar de 200 reais", "crie um pacote chamado Como Criar Memórias", "adicione uma conta a pagar como a do mês passado", "Me explique os contratos pendentes", "como está o financeiro"]) {
-    assert.equal(pedeExplicacao(nao), false, nao);
-  }
 });

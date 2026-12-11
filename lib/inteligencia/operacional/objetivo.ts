@@ -104,20 +104,6 @@ export function ehPergunta(texto: string) {
   return PERGUNTA.test(n) || /\?\s*$/.test(texto.trim());
 }
 
-/**
- * Pedido de EXPLICAÇÃO de como fazer algo ("me explique como criar uma conta a pagar", "quero saber como cadastrar um
- * item", "me ensina a criar uma festa"): quem pergunta quer a instrução, não o cadastro. Vale quando "como" (ou
- * "ensina/explica a") vem seguido de um verbo no infinitivo e NADA antes disso é um comando — "crie um pacote chamado
- * Como Criar Memórias" continua sendo comando.
- */
-const COMO_FAZER = /\b(?:como|(?:ensin\w*|explic\w*)(?: me)? a)\s+(?:(?:eu|se|a gente|que eu|faco para|faz para|fazer para|posso|devo|consigo|da para|da pra)\s+)*[a-z]+(?:ar|er|ir)\b/;
-const COMANDO_ANTES = /\b(?:crie|cria|criar|cadastr\w*|adicion\w*|inclu\w*|mont\w*|edit\w*|alter\w*|mud\w*|renome\w*|troc\w*|atualiz\w*|ajust\w*|fech\w*|prepar\w*|agend\w*|marqu\w*|salv\w*|registr\w*|nov[oa]s?)\b/;
-export function pedeExplicacao(texto: string): boolean {
-  const n = normalizar(texto);
-  const m = COMO_FAZER.exec(n);
-  return m !== null && !COMANDO_ANTES.test(n.slice(0, m.index));
-}
-
 export type DecisaoRascunho =
   | { tipo: "RESPOSTA_CAMPO" }
   | { tipo: "CORRECAO" }
