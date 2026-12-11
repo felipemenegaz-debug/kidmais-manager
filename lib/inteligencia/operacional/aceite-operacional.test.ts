@@ -2182,7 +2182,7 @@ test('Luna: comando explícito de conta mensal troca o rascunho mesmo se o model
 function comAjuda(a: ReturnType<typeof ambiente>, buscar?: PortaAjuda["buscar"]) {
   a.amb.deps.env = { ...a.amb.deps.env, AI_COPILOTO_AJUDA_ENABLED: "true" };
   a.amb.deps.portas!.ajuda = { rotaSuporte: "/admin/ajuda", // O relógio do ambiente de teste (30/09/2026) é anterior à vigência dos artigos: a busca usa uma data em que valem.
-  buscar: buscar ?? ((consulta) => trechosParaCopiloto(carregarCorpusAprovado(), "2026-12-10", consulta)) };
+  buscar: buscar ?? ((consulta) => trechosParaCopiloto(carregarCorpusAprovado(), "2026-12-10", consulta, LIMITE_SECAO_AJUDA)) };
   return a;
 }
 
@@ -2293,6 +2293,14 @@ test("suporte — seção nunca sai pela metade: no limite sai inteira; acima do
   assert.ok(corpus.documentos[0].secoes[0].texto.length === 8000 && !corpus.documentos[0].secoes[0].texto.includes("Último passo"));
   const entregues = trechosParaCopiloto(corpus, "2026-12-10", "passo do zurbo");
   assert.deepEqual(entregues.map((t) => [t.tituloSecao, t.texto]), [["Inteira", "1. Abra o zurbo.\n2. Feche o zurbo."]]);
+  // Seções inúteis à frente no ranking (só imagem, ou longas demais) não escondem a seção que responde: o limite de
+  // quantidade vale depois do filtro. Aqui a seção boa é a 13ª mais relevante.
+  const imagem = "![Como conectar o zurbo](/ajuda/imagens/zurbo.png)";
+  const inuteis = [...Array.from({ length: 9 }, (_, i) => `## Como conectar o zurbo ${i + 1}\n${imagem}\n`), ...Array.from({ length: 3 }, (_, i) => `## Como conectar o zurbo longo ${i + 1}\n${"Como conectar o zurbo. ".repeat(70)}\n`)];
+  const comInuteis = { documentos: [{ ...carregarCorpusAprovado()!.documentos[0], id: "teste", titulo: "Teste", secoes: segmentar(`# Teste\n\n${inuteis.join("\n")}\n## Passos\n1. Abra o zurbo.\n2. Clique em Conectar.\n`) }] };
+  assert.deepEqual(trechosParaCopiloto(comInuteis, "2026-12-10", "Como conectar o zurbo?", LIMITE_SECAO_AJUDA).map((t) => [t.tituloSecao, t.texto]), [["Passos", "1. Abra o zurbo.\n2. Clique em Conectar."]]);
+  // No máximo 3 seções entregues, na ordem de relevância.
+  assert.ok(trechosParaCopiloto(carregarCorpusAprovado(), "2026-12-10", "festa", LIMITE_SECAO_AJUDA).length <= 3);
   // Corpus real: sub-itens dentro de um passo (convites › Criar um convite) saem como estão no artigo, desde o passo 1.
   const convite = trechosParaCopiloto(carregarCorpusAprovado(), "2026-12-10", "como criar um convite").find((t) => t.artigoId === "convites");
   assert.ok(convite && /^1\. /m.test(convite.texto), "esperava a seção de convites com a lista desde o passo 1");
