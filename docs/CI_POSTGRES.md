@@ -229,16 +229,26 @@ As falhas novas da base que esta rodada encontrou são `comprovante-096`, `mapa-
   - pastas citadas por um arquivo que lista pastas (`readdirSync`, `opendir`, `glob`): tudo sob elas vira dependência.
     Pasta de primeiro nível (`lib`, `app`, `scripts`...) só conta quando listada pelo próprio teste (hoje
     `correlacao-entradas` e `kidmais-gratuidade`, que varrem `lib/` e `app/` como texto).
+- **Arquivos apagados ou renomeados na PR** (status `D` do diff e a origem de renomeação; também qualquer alterado que
+  não existe na árvore): voltam à árvore como **fantasmas** (`comRemovidos`): existem para a resolução de imports,
+  literais, moldes e pastas, mas não têm conteúdo nem contam como teste. Quem ainda os cita continua a alcançá-los e é
+  selecionado (caso real: apagar `scripts/hg8-provisionar-tenant.ts`, lido por `lib/saas/hg8-provisionar.postgres.test.ts`,
+  seleciona essa suíte). Por que basta, sem calcular o fecho na base: na base, o teste chegava ao arquivo apagado por uma
+  cadeia de arquivos; o primeiro arquivo da cadeia que a PR mexeu (alterado, apagado ou o próprio fantasma) continua
+  alcançado pelos que ela não mexeu, cujas arestas são as mesmas da base, e seleciona o teste.
 - **Paradas do fecho:** outro arquivo de teste citado por caminho entra, mas o que ele importa não; arquivos em
   `LISTAS_DE_CAMINHOS` (hoje só `scripts/guarda-salao-excecoes.cjs`, que cita centenas de arquivos como dado) entram sem
   seguir o que citam; e o fecho do executor é folha (mudança nele já é rodada completa).
 - **Workflow:** o mesmo [postgres.yml](../.github/workflows/postgres.yml) ganhou `pull_request` (`staging`, `main`,
   `production`) e três jobs:
-  - `selecao` (leve): checkout do commit de merge da PR com `fetch-depth: 2`, Node do projeto, só o `typescript` da
-    versão do `package-lock` (sem `npm ci`), `git diff --no-renames --name-only HEAD^1 HEAD` e o CLI, que escreve
+  - `selecao` (leve): checkout do commit de merge da PR (`github.sha`) com `fetch-depth: 2`, Node do projeto, só o
+    `typescript` da versão do `package-lock` (sem `npm ci`), `git diff --no-renames --name-status -z HEAD^1 HEAD`
+    (separado por NUL: nomes com acento ou espaço chegam intactos, sem as aspas e escapes da saída por linha) e o CLI com
+    `--status-z`, que escreve
     `tipo`, `total`, `partes`, `execucoes` e `somente` em `$GITHUB_OUTPUT` e o resumo em `$GITHUB_STEP_SUMMARY`. Fora de
     PR, devolve a rodada completa (ou o `somente` do disparo manual), sem ler diff;
-  - `postgres`: o job de antes, com a matriz vinda de `selecao` (`KIDMAIS_POSTGRES_PARTE=k/total` e
+  - `postgres`: o job de antes, com checkout do MESMO `github.sha` na PR (a referência de merge anda se a base ou a PR
+    mudarem; noturno e manual como antes), a matriz vinda de `selecao` (`KIDMAIS_POSTGRES_PARTE=k/total` e
     `KIDMAIS_POSTGRES_SOMENTE` com a lista). Com 0 partes, nem roda (nem instala o PostgreSQL);
   - `postgres-pr`: check de nome estável, verde quando a seleção deu certo e as partes passaram, ou quando não havia
     suíte. Para ele barrar merge, Felipe precisa marcá-lo como obrigatório na proteção da branch (decisão dele).
@@ -262,15 +272,20 @@ Derivado do que o executor e a receita leem para todas as suítes. Lista em `ROD
 - arquivo alcançado por 90% ou mais dos testes, ou seleção que soma 90% ou mais (`LIMIAR_COMPLETA`). Hoje cai aqui
   `lib/comercial/postgres-descartavel.ts` e os apoios dele (303 ou 304 de 304).
 
-Exceção: mudança em `regressao-v1-selecao.cjs` **só dentro da tabela `ESTADO_POSTGRES`** (declarar suíte nova, trocar
-modelo) roda só as suítes cujo estado mudou. O job compara com a cópia da base (`git show HEAD^1:...`, opção
-`--selecao-base`); qualquer mudança fora da tabela continua rodada completa. Sem isso, 5 das 25 PRs simuladas cairiam na
+Exceção: mudança em `regressao-v1-selecao.cjs` **só dentro da tabela `ESTADO_POSTGRES` e só acrescentando ou alterando
+entradas** (declarar suíte nova, trocar modelo) roda só as suítes cujo estado mudou, desde que haja ao menos uma e todas
+tenham o arquivo na árvore da PR. O job compara com a cópia da base (`git show HEAD^1:...`, opção `--selecao-base`).
+Continua rodada completa: mudança fora da tabela, **entrada removida** (a suíte que ficou passaria a ser recusada pelo
+executor), suíte declarada sem arquivo e tabela mexida sem nenhuma suíte mudada. Sem isso, 5 das 25 PRs simuladas cairiam na
 rodada completa só por declarar a própria suíte.
 
 ### 14.3 Simulação sobre as últimas 25 PRs mergeadas em `staging`
 
-Diff de cada merge (`git log --first-parent --merges`, `git diff --no-renames --name-only M^1 M`) contra a árvore de
-`staging` em `1c183288` (não a árvore de cada PR). 304 suítes, 470 execuções na rodada completa.
+Diff de cada merge (`git log --first-parent --merges`, `git diff --no-renames --name-status -z M^1 M`, com os apagados
+como fantasmas e a exceção da tabela pelas regras da r2) contra a árvore de `staging` em `1c183288` (não a árvore de cada
+PR). 304 suítes, 470 execuções na rodada completa. Refeita na r2 (correções do Astra r1): resultado idêntico, PR a PR. A
+única PR com arquivos apagados (#782, 31 relatórios `.md` da raiz movidos para `docs/historico`) continua `nenhum`,
+porque nenhum teste com banco cita esses arquivos; nenhuma das 25 removeu entrada de `ESTADO_POSTGRES`.
 
 | PR | Arquivos | Seleção | Testes | Execuções | Partes |
 |---|---|---|---|---|---|
@@ -325,15 +340,14 @@ Alternativas, sem escolha feita aqui:
    arquivo (coberto pela leitura de literais), menos `require(process.env.KM_PG)`, que é o pacote `pg` (`package-lock`).
 4. **O que `LISTAS_DE_CAMINHOS` cita** e **o que um teste citado por caminho importa** não são seguidos (decisão para o
    fecho não explodir; a trava de tamanho, 1500 arquivos por teste, avisa se aparecer outra lista).
-5. **Arquivo apagado ou renomeado na PR:** a análise roda na árvore da PR; se um teste ainda lia o arquivo apagado como
-   texto, nada o seleciona (import quebrado de TypeScript o `tsc` do job `ci` pega).
-6. **Dependências fora do código:** variáveis de ambiente, versões do PostgreSQL e pacotes do sistema não entram; pacotes
+5. **Dependências fora do código:** variáveis de ambiente, versões do PostgreSQL e pacotes do sistema não entram; pacotes
    npm só pelo `package-lock` (rodada completa).
-7. **Dados citados só por nome de pasta** (`data/`, `public/`) entram só quando o teste lista a pasta ou cita o arquivo.
+6. **Dados citados só por nome de pasta** (`data/`, `public/`) entram só quando o teste lista a pasta ou cita o arquivo.
 
 ### 14.6 Só se prova no GitHub
 
 - O gatilho `pull_request`, a matriz dinâmica (`fromJSON`), o job pulado com 0 partes e o `postgres-pr` verde nesse caso.
+- O checkout de `github.sha` com `fetch-depth: 2` na seleção e nas partes (o mesmo commit de merge nos dois jobs).
 - A instalação só do `typescript` e o tempo do job `selecao` (localmente, a análise leva de 3 a 12 s).
 - O tempo das partes de uma lista parcial.
 

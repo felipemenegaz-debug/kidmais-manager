@@ -30,12 +30,16 @@ import { ehCodigo, ehTeste, lerImports, normalizar, porCodigo, resolver, type Re
  *
  * Limites (o que NÃO enxerga; também na doc): caminho montado por partes separadas (`join(raiz, "lib", "x.ts")`) ou
  * vindo de variável sem literal no fecho; `import()`/`require()` com nome calculado; leitura de arquivo fora do
- * repositório; arquivo apagado só é visto por quem lista a pasta dele (quem o importava teve de mudar o import, e então
- * é selecionado por essa mudança). Puro sobre uma Arvore: o teste prova com árvores em memória e com a árvore real.
+ * repositório. Arquivo apagado ou renomeado na PR (comRemovidos): entra na árvore como "fantasma" (existe, sem conteúdo),
+ * de modo que quem ainda o cita, importa, casa por molde ou lista a pasta continua a alcançá-lo e é selecionado. Puro
+ * sobre uma Arvore: o teste prova com árvores em memória e com a árvore real.
  */
 
-/** Uma árvore do repositório: todos os arquivos (não só código) e as pastas, com `/`, relativos à raiz. */
-export type Arvore = { repo: Repositorio; arquivos: readonly string[]; pastas: ReadonlySet<string> };
+/**
+ * Uma árvore do repositório: todos os arquivos (não só código) e as pastas, com `/`, relativos à raiz. `removidos`: os
+ * arquivos apagados pela PR, mantidos como fantasmas (comRemovidos).
+ */
+export type Arvore = { repo: Repositorio; arquivos: readonly string[]; pastas: ReadonlySet<string>; removidos?: ReadonlySet<string> };
 
 const PASTAS_IGNORADAS = new Set(["node_modules", ".git", ".next", ".turbo", "coverage"]);
 
@@ -67,7 +71,27 @@ export function arvoreEmMemoria(conteudo: Record<string, string>): Arvore {
   return montarArvore(Object.keys(conteudo), pastas, (c) => conteudo[c]);
 }
 
-function montarArvore(lista: string[], pastas: Set<string>, ler: (c: string) => string): Arvore {
+/**
+ * A árvore da PR com os arquivos que ela apagou (ou renomeou: a origem) de volta como fantasmas: existem para a resolução
+ * de imports, literais, moldes e pastas, mas não têm conteúdo (nada a seguir a partir deles) e não contam como teste.
+ * Por que basta: na base, um teste alcançava o arquivo apagado por um caminho de arquivos; o primeiro arquivo desse caminho
+ * que a PR mexeu (alterado, apagado ou o próprio fantasma) continua alcançado pelos que ela não mexeu, cujas arestas são
+ * as mesmas da base, e seleciona o teste.
+ */
+export function comRemovidos(arvore: Arvore, removidos: Iterable<string>): Arvore {
+  const fantasmas = new Set([...removidos].filter(Boolean));
+  if (!fantasmas.size) return arvore;
+  const pastas = new Set(arvore.pastas);
+  for (const c of fantasmas) {
+    const partes = c.split("/");
+    for (let i = 1; i < partes.length; i += 1) pastas.add(partes.slice(0, i).join("/"));
+  }
+  const base = arvore.repo;
+  const nova = montarArvore([...new Set([...arvore.arquivos, ...fantasmas])], pastas, (c) => (fantasmas.has(c) ? null : base.ler(c)));
+  return { ...nova, removidos: fantasmas };
+}
+
+function montarArvore(lista: string[], pastas: Set<string>, ler: (c: string) => string | null): Arvore {
   const arquivos = [...lista].sort(porCodigo);
   const conjunto = new Set(arquivos);
   const repo: Repositorio = {
@@ -263,7 +287,7 @@ export function analisar(arvore: Arvore): Analise {
     for (const c of fechoDe(EXECUTOR, arestas, new Set(), new Set()).arquivos) if (!ehTeste(c)) executor.add(c);
   }
   const dinamicos = new Set<string>();
-  const testes = arvore.arquivos.filter((c) => /^(app|components|lib)\//.test(c) && ehTestePostgres(c));
+  const testes = arvore.arquivos.filter((c) => /^(app|components|lib)\//.test(c) && ehTestePostgres(c) && !arvore.removidos?.has(c));
   const dependencias = new Map(testes.map((t) => [t, fechoDe(t, arestas, dinamicos, executor)]));
   return { arvore, testes, dependencias, executor, dinamicos: [...dinamicos].sort(porCodigo) };
 }
@@ -309,19 +333,49 @@ export type Selecao =
 
 const casaPadrao = (arquivo: string, padrao: string) => (padrao.endsWith("/") ? arquivo.startsWith(padrao) : arquivo === padrao);
 
-/** Normaliza a lista de alterados (barra invertida, `./`, vazios, repetidos). */
+/** Normaliza a lista de alterados (barra invertida, `./`, vazios, repetidos). Sem trim: espaço faz parte do nome. */
 export function normalizarAlterados(alterados: readonly string[]): string[] {
-  return [...new Set(alterados.map((a) => normalizar(a.trim().replace(/\\/g, "/"))).filter(Boolean))].sort(porCodigo);
+  return [...new Set(alterados.map((a) => normalizar(a.replace(/\\/g, "/"))).filter(Boolean))].sort(porCodigo);
+}
+
+/**
+ * Lê a saída de `git diff --name-status -z` (campos separados por NUL, sem aspas nem escapes, nomes intactos). Devolve os
+ * alterados (todos os caminhos, inclusive a origem e o destino de renomeação ou cópia) e os removidos (apagados e origem de
+ * renomeação). Status desconhecido é erro: melhor o job falhar do que selecionar errado.
+ */
+export function lerDiffStatusZ(saida: string): { alterados: string[]; removidos: string[] } {
+  const campos = saida.split("\0");
+  if (campos.at(-1) === "") campos.pop();
+  const alterados: string[] = [];
+  const removidos: string[] = [];
+  for (let i = 0; i < campos.length;) {
+    const status = campos[i];
+    if (/^[RC]\d*$/.test(status)) {
+      const [origem, destino] = [campos[i + 1], campos[i + 2]];
+      if (origem === undefined || destino === undefined) throw new Error(`diff truncado depois de ${status}`);
+      alterados.push(origem, destino);
+      if (status.startsWith("R")) removidos.push(origem);
+      i += 3;
+    } else if (/^[ADMTUX]$/.test(status)) {
+      const caminho = campos[i + 1];
+      if (caminho === undefined) throw new Error(`diff truncado depois de ${status}`);
+      alterados.push(caminho);
+      if (status === "D") removidos.push(caminho);
+      i += 2;
+    } else throw new Error(`status desconhecido no diff: ${JSON.stringify(status)}`);
+  }
+  return { alterados: normalizarAlterados(alterados), removidos: normalizarAlterados(removidos) };
 }
 
 export const SELECAO = "scripts/regressao-v1-selecao.cjs";
 const BLOCO_ESTADO = /\nconst ESTADO_POSTGRES = \{\n[\s\S]*?\n\};\n/;
 
 /**
- * Quando a PR mexe em scripts/regressao-v1-selecao.cjs só dentro da tabela ESTADO_POSTGRES (o caso comum: declarar a suíte
- * nova ou trocar o modelo de uma), devolve as suítes cujo estado declarado mudou ou entrou; elas rodam no lugar da rodada
- * completa. Qualquer mudança fora da tabela (filtro, partes, ambiente, constantes que a tabela usa) devolve `null`:
- * rodada completa. Suíte retirada da tabela não pede nada (o arquivo dela saiu ou vai falhar na lista do executor).
+ * Quando a PR mexe em scripts/regressao-v1-selecao.cjs só dentro da tabela ESTADO_POSTGRES e só para ACRESCENTAR ou
+ * ALTERAR entradas (declarar a suíte nova, trocar o modelo de uma), devolve as suítes cujo estado declarado mudou ou
+ * entrou; elas rodam no lugar da rodada completa (selecionar ainda exige que os arquivos delas existam). Qualquer outra
+ * coisa devolve `null` (rodada completa): mudança fora da tabela (filtro, partes, ambiente, constantes que a tabela usa) e
+ * entrada removida (a suíte, se o arquivo ficou, passa a ser recusada pelo executor).
  */
 export function suitesComEstadoMudado(
   textoAntes: string,
@@ -333,6 +387,7 @@ export function suitesComEstadoMudado(
   const [antes, depois] = [normal(textoAntes), normal(textoDepois)];
   if (!BLOCO_ESTADO.test(antes) || !BLOCO_ESTADO.test(depois)) return null;
   if (antes.replace(BLOCO_ESTADO, "\n") !== depois.replace(BLOCO_ESTADO, "\n")) return null;
+  if (Object.keys(estadoAntes).some((k) => !Object.hasOwn(estadoDepois, k))) return null;
   const igual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   return Object.keys(estadoDepois).filter((k) => !Object.hasOwn(estadoAntes, k) || !igual(estadoAntes[k], estadoDepois[k])).sort(porCodigo);
 }
@@ -345,8 +400,11 @@ export type OpcoesSelecao = {
 
 export function selecionar(alteradosBrutos: readonly string[], analise: Analise, opcoes: OpcoesSelecao = {}): Selecao {
   const limiar = opcoes.limiar ?? LIMIAR_COMPLETA;
-  const suitesDaSelecao = opcoes.suitesDaSelecao ?? null;
   const alterados = normalizarAlterados(alteradosBrutos);
+  // A exceção da tabela só vale com ao menos uma suíte mudada e todas com arquivo na árvore; qualquer dúvida: completa.
+  const conhecidos = new Set(analise.testes);
+  const candidatas = opcoes.suitesDaSelecao ?? null;
+  const suitesDaSelecao = candidatas && candidatas.length && candidatas.every((t) => conhecidos.has(t)) ? candidatas : null;
   const completa: string[] = [];
   for (const a of alterados) {
     if (a === SELECAO && suitesDaSelecao) continue;
@@ -357,11 +415,7 @@ export function selecionar(alteradosBrutos: readonly string[], analise: Analise,
   if (completa.length) return { tipo: "completa", motivos: completa };
 
   const porAlterado = new Map<string, string[]>();
-  if (suitesDaSelecao && alterados.includes(SELECAO)) {
-    const conhecidos = new Set(analise.testes);
-    const mudadas = suitesDaSelecao.filter((t) => conhecidos.has(t));
-    if (mudadas.length) porAlterado.set(SELECAO, [...mudadas]);
-  }
+  if (suitesDaSelecao && alterados.includes(SELECAO)) porAlterado.set(SELECAO, [...suitesDaSelecao]);
   for (const [teste, dep] of analise.dependencias) {
     for (const a of alterados) {
       if (a === SELECAO && suitesDaSelecao) continue;

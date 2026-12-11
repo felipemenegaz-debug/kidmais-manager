@@ -62,12 +62,14 @@ jobs:
       partes: ${{ steps.saida.outputs.partes }}
       somente: ${{ steps.saida.outputs.somente }}
     steps:
-      # Commit de merge da PR (refs/pull/N/merge) com o pai 1 = ponta da base: o diff é exatamente o que a PR traz.
+      # Commit de merge da PR (github.sha) com o pai 1 = ponta da base: o diff é exatamente o que a PR traz. As partes de
+      # `postgres` fazem checkout do MESMO sha, não da referência de merge (que anda se a base ou a PR mudar).
       - name: Checkout (PR)
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
           fetch-depth: 2
 
       - name: Node do projeto (PR)
@@ -102,16 +104,18 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/alterados.txt"
+          # -z: nomes separados por NUL, sem aspas nem escapes (acentos chegam intactos); o status marca os apagados.
+          git diff --no-renames --name-status -z HEAD^1 HEAD > "$RUNNER_TEMP/alterados.z"
+          tr '\0' '\n' < "$RUNNER_TEMP/alterados.z" | awk 'NR % 2 == 0' > "$RUNNER_TEMP/alterados.txt"
           echo "arquivos alterados: $(wc -l < "$RUNNER_TEMP/alterados.txt")"
           extra=()
-          if grep -qx 'scripts/regressao-v1-selecao.cjs' "$RUNNER_TEMP/alterados.txt" \
+          if grep -qxF 'scripts/regressao-v1-selecao.cjs' "$RUNNER_TEMP/alterados.txt" \
             && git cat-file -e HEAD^1:scripts/regressao-v1-selecao.cjs 2>/dev/null; then
             git show HEAD^1:scripts/regressao-v1-selecao.cjs > "$RUNNER_TEMP/selecao-base.cjs"
             extra=("--selecao-base=$RUNNER_TEMP/selecao-base.cjs")
           fi
-          node --experimental-strip-types lib/arquitetura/testes-afetados-cli.ts --formato=texto "${extra[@]}" \
-            --github="$GITHUB_OUTPUT" --resumo="$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/alterados.txt"
+          node --experimental-strip-types lib/arquitetura/testes-afetados-cli.ts --status-z --formato=texto "${extra[@]}" \
+            --github="$GITHUB_OUTPUT" --resumo="$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/alterados.z"
 
   postgres:
     name: postgres (parte ${{ matrix.parte }}/${{ needs.selecao.outputs.total }})
@@ -128,12 +132,13 @@ jobs:
       PG_BIN: /usr/lib/postgresql/18/bin
       PORTA: '55498'
     steps:
-      # No noturno, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo.
+      # No noturno, testa staging (onde o desenvolvimento acontece); no manual, a branch escolhida no disparo; na PR, o
+      # mesmo commit de merge (github.sha) em que `selecao` calculou a matriz.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
+          ref: ${{ github.event_name == 'schedule' && 'staging' || github.event_name == 'pull_request' && github.sha || github.ref }}
 
       - name: Node do projeto e cache npm
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7

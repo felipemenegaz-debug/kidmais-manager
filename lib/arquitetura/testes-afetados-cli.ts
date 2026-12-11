@@ -1,10 +1,12 @@
 /**
  * Linha de comando do seletor de testes com banco (job `selecao` de .github/workflows/postgres.yml).
  *
- *   git diff --no-renames --name-only BASE HEAD | node --experimental-strip-types lib/arquitetura/testes-afetados-cli.ts --formato=github
+ *   git diff --no-renames --name-status -z BASE HEAD | node --experimental-strip-types lib/arquitetura/testes-afetados-cli.ts --status-z
  *
- * Lê a lista de arquivos alterados da entrada padrão (um por linha) ou dos argumentos que não começam com `--`. Não lê
- * variável de ambiente. Formatos: `json` (padrão), `github` (linhas chave=valor para $GITHUB_OUTPUT) e `texto` (resumo em
+ * Lê os arquivos alterados da entrada padrão ou dos argumentos que não começam com `--`. Com `--status-z`, a entrada padrão
+ * é a saída de `git diff --name-status -z` (separada por NUL: nomes com acento ou espaço chegam intactos, e os apagados e
+ * a origem dos renomeados viram fantasmas na árvore, ver comRemovidos); sem ela, um caminho por linha. Caminho alterado
+ * que não existe na árvore também conta como apagado. Não lê variável de ambiente. Formatos: `json` (padrão), `github` (linhas chave=valor para $GITHUB_OUTPUT) e `texto` (resumo em
  * Markdown para $GITHUB_STEP_SUMMARY). `--raiz=CAMINHO` troca a raiz do repositório (padrão: duas pastas acima deste arquivo).
  * `--selecao-base=ARQUIVO`: cópia de scripts/regressao-v1-selecao.cjs da base da PR; com ela, mudança só na tabela
  * ESTADO_POSTGRES seleciona as suítes mudadas em vez da rodada completa (suitesComEstadoMudado).
@@ -15,7 +17,18 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analisar, arvoreDoDisco, partesPara, SELECAO, selecionar, suitesComEstadoMudado, type Selecao } from "./testes-afetados.ts";
+import {
+  analisar,
+  arvoreDoDisco,
+  comRemovidos,
+  lerDiffStatusZ,
+  normalizarAlterados,
+  partesPara,
+  SELECAO,
+  selecionar,
+  suitesComEstadoMudado,
+  type Selecao,
+} from "./testes-afetados.ts";
 
 type EstadoDeclarado = { tambem?: readonly string[] };
 
@@ -92,11 +105,15 @@ function principal(argumentos: readonly string[]): void {
     const [chave, ...valor] = a.slice(2).split("=");
     return [chave, valor.join("=")] as const;
   }));
-  for (const chave of opcoes.keys()) if (!["formato", "raiz", "selecao-base", "github", "resumo"].includes(chave)) throw new Error(`opção desconhecida: --${chave}`);
+  for (const chave of opcoes.keys()) if (!["formato", "raiz", "selecao-base", "github", "resumo", "status-z"].includes(chave)) throw new Error(`opção desconhecida: --${chave}`);
   const soltos = argumentos.filter((a) => !a.startsWith("--"));
-  const alterados = soltos.length ? soltos : readFileSync(0, "utf8").split(/\r?\n/);
+  const entrada = soltos.length ? { alterados: normalizarAlterados(soltos), removidos: [] as string[] }
+    : opcoes.has("status-z") ? lerDiffStatusZ(readFileSync(0, "utf8"))
+      : { alterados: normalizarAlterados(readFileSync(0, "utf8").split(/\r?\n/)), removidos: [] as string[] };
+  const { alterados } = entrada;
   const raiz = opcoes.get("raiz") || RAIZ_PADRAO;
-  const analise = analisar(arvoreDoDisco(raiz));
+  const disco = arvoreDoDisco(raiz);
+  const analise = analisar(comRemovidos(disco, [...entrada.removidos, ...alterados.filter((a) => !disco.repo.existe(a))]));
   const base = opcoes.get("selecao-base");
   const suitesDaSelecao = base ? suitesDaSelecaoBase(raiz, base) : null;
   const resultado = resultadoDe(selecionar(alterados, analise, { suitesDaSelecao }), analise.testes, execucoesDeclaradas(raiz));

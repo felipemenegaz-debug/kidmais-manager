@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   analisar,
   arestasDoArquivo,
   arvoreDoDisco,
   arvoreEmMemoria,
+  comRemovidos,
   EXECUCOES_POR_PARTE,
   EXECUTOR,
   lerCaminhos,
   LISTAS_DE_CAMINHOS,
+  lerDiffStatusZ,
   normalizarAlterados,
   partesPara,
   RODADA_COMPLETA,
@@ -19,8 +23,9 @@ import {
   selecionar,
   suitesComEstadoMudado,
   type Analise,
+  type Arvore,
 } from "./testes-afetados.ts";
-import { execucoesDeclaradas, formatar, resultadoDe } from "./testes-afetados-cli.ts";
+import { execucoesDeclaradas, formatar, resultadoDe, suitesDaSelecaoBase } from "./testes-afetados-cli.ts";
 
 /**
  * Seletor dos testes com banco da PR (docs/CI_POSTGRES.md, seção 14). As travas sobre a árvore real garantem que nenhum
@@ -113,16 +118,18 @@ test("selecionar: nenhum, lista, completa por regra, por executor e por limiar",
   assert.equal(selecionar(["lib/comum/comum.ts"], a).tipo, "completa", "alcançado pelos 5 testes: apoio comum");
   assert.deepEqual(lista(selecionar(["lib/a/a.ts", "lib/c/d.ts"], a)), ["lib/a/a.postgres.test.ts", "lib/b/b.postgres.test.ts"]);
   assert.equal(selecionar(["lib/a/a.ts", "lib/c/d.ts"], a, { limiar: 0.4 }).tipo, "completa", "2 de 5 passa do limiar de 40%");
-  assert.deepEqual(normalizarAlterados(["lib\\a\\a.ts", "./lib/a/a.ts", "", " docs/leia.md "]), ["docs/leia.md", "lib/a/a.ts"]);
+  assert.deepEqual(normalizarAlterados(["lib\\a\\a.ts", "./lib/a/a.ts", "", "docs/leia.md"]), ["docs/leia.md", "lib/a/a.ts"]);
+  assert.deepEqual(normalizarAlterados(["docs/com espaço .md"]), ["docs/com espaço .md"], "sem trim: espaço é parte do nome");
 });
 
 test("suitesComEstadoMudado: só a tabela muda → suítes mudadas; fora dela → completa", () => {
   const texto = (tabela: string, resto = "function f() {}") => `const x = 1;\nconst ESTADO_POSTGRES = {\n${tabela}\n};\n${resto}\n`;
   const antes = texto('  "lib/a/a.postgres.test.ts": { descartavel: "1" },');
   const depois = texto('  "lib/a/a.postgres.test.ts": { descartavel: "2" },\n  "lib/b/b.postgres.test.ts": {},');
-  const ea = { "lib/a/a.postgres.test.ts": { descartavel: "1" }, "lib/x.postgres.test.ts": {} };
+  const ea = { "lib/a/a.postgres.test.ts": { descartavel: "1" } };
   const ed = { "lib/a/a.postgres.test.ts": { descartavel: "2" }, "lib/b/b.postgres.test.ts": {} };
   assert.deepEqual(suitesComEstadoMudado(antes, depois, ea, ed), ["lib/a/a.postgres.test.ts", "lib/b/b.postgres.test.ts"]);
+  assert.equal(suitesComEstadoMudado(depois, antes, ed, ea), null, "entrada removida da tabela: rodada completa");
   assert.deepEqual(suitesComEstadoMudado(antes, antes.replace(/\n/g, "\r\n"), ea, ea), []);
   assert.equal(suitesComEstadoMudado(antes, texto('  "lib/a/a.postgres.test.ts": { descartavel: "1" },', "function g() {}"), ea, ea), null);
   assert.equal(suitesComEstadoMudado("sem tabela", depois, {}, ed), null);
@@ -130,9 +137,63 @@ test("suitesComEstadoMudado: só a tabela muda → suítes mudadas; fora dela �
   const a = memoria();
   assert.equal(selecionar([SELECAO], a).tipo, "completa");
   assert.equal(selecionar([SELECAO], a, { suitesDaSelecao: null }).tipo, "completa");
-  assert.deepEqual(lista(selecionar([SELECAO], a, { suitesDaSelecao: ["lib/b/b.postgres.test.ts", "lib/sumiu.postgres.test.ts"] })), ["lib/b/b.postgres.test.ts"]);
-  assert.equal(selecionar([SELECAO], a, { suitesDaSelecao: [] }).tipo, "nenhum");
+  assert.deepEqual(lista(selecionar([SELECAO], a, { suitesDaSelecao: ["lib/b/b.postgres.test.ts"] })), ["lib/b/b.postgres.test.ts"]);
+  assert.equal(selecionar([SELECAO], a, { suitesDaSelecao: ["lib/b/b.postgres.test.ts", "lib/sumiu.postgres.test.ts"] }).tipo, "completa", "suíte declarada sem arquivo");
+  assert.equal(selecionar([SELECAO], a, { suitesDaSelecao: [] }).tipo, "completa", "tabela mexida sem suíte mudada: na dúvida, completa");
   assert.equal(selecionar([SELECAO, "package.json"], a, { suitesDaSelecao: [] }).tipo, "completa");
+});
+
+test("arquivo apagado ou renomeado: quem ainda o lia continua selecionado (fantasma)", () => {
+  // f lê lib/a/a.postgres.test.ts por caminho; b lê lib/c/c.ts. Apagar c.ts sem mexer em b: só o fantasma mantém b.
+  const sem = { ...MEMORIA } as Record<string, string>;
+  delete sem["lib/c/c.ts"];
+  assert.equal(selecionar(["lib/c/c.ts"], analisar(arvoreEmMemoria(sem))).tipo, "nenhum", "sem fantasma, a suíte se perde (o achado)");
+  const comFantasma = analisar(comRemovidos(arvoreEmMemoria(sem), ["lib/c/c.ts"]));
+  assert.deepEqual(lista(selecionar(["lib/c/c.ts"], comFantasma)), ["lib/b/b.postgres.test.ts"]);
+  // Pasta inteira apagada também volta (molde e pasta listada continuam casando).
+  const semPasta = { ...MEMORIA } as Record<string, string>;
+  delete semPasta["scripts/contratos/modelo.txt"];
+  const p = analisar(comRemovidos(arvoreEmMemoria(semPasta), ["scripts/contratos/modelo.txt"]));
+  assert.deepEqual(lista(selecionar(["scripts/contratos/modelo.txt"], p)), ["lib/f/f.postgres.test.ts"]);
+  // Teste apagado não entra na lista dos que rodam.
+  const semTeste = { ...MEMORIA } as Record<string, string>;
+  delete semTeste["lib/b/b.postgres.test.ts"];
+  assert.ok(!analisar(comRemovidos(arvoreEmMemoria(semTeste), ["lib/b/b.postgres.test.ts"])).testes.includes("lib/b/b.postgres.test.ts"));
+
+  assert.deepEqual(lerDiffStatusZ("M\0lib/a/a.ts\0D\0lib/c/c.ts\0R100\0lib/x.ts\0lib/y.ts\0A\0docs/são paulo .md\0"), {
+    alterados: ["docs/são paulo .md", "lib/a/a.ts", "lib/c/c.ts", "lib/x.ts", "lib/y.ts"],
+    removidos: ["lib/c/c.ts", "lib/x.ts"],
+  });
+  assert.deepEqual(lerDiffStatusZ(""), { alterados: [], removidos: [] });
+  assert.throws(() => lerDiffStatusZ("Q\0lib/a.ts\0"), /status desconhecido/);
+  assert.throws(() => lerDiffStatusZ("M\0"), /truncado/);
+});
+
+test("percurso do diff com caminho acentuado: git diff -z → leitura → rodada completa", () => {
+  const pasta = mkdtempSync(join(tmpdir(), "testes-afetados-"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "core.quotepath=true", "-C", pasta, ...args], { env: env as NodeJS.ProcessEnv, encoding: "utf8" });
+  try {
+    const escrever = (c: string) => {
+      mkdirSync(join(pasta, dirname(c)), { recursive: true });
+      writeFileSync(join(pasta, c), "x\n");
+    };
+    git("init", "-q");
+    escrever("lib/c/c.ts");
+    git("add", "-A");
+    const antes = git("write-tree").trim();
+    const migration = "database/migrations/ajustar_são_paulo.sql";
+    escrever(migration);
+    git("rm", "-q", "--cached", "lib/c/c.ts");
+    git("add", migration);
+    const depois = git("write-tree").trim();
+    assert.match(git("diff", "--no-renames", "--name-only", antes, depois), /"database\/migrations\/ajustar_s\\303\\243o_paulo\.sql"/, "sem -z, o git escapa o nome");
+    const lido = lerDiffStatusZ(git("diff", "--no-renames", "--name-status", "-z", antes, depois));
+    assert.deepEqual(lido, { alterados: [migration, "lib/c/c.ts"], removidos: ["lib/c/c.ts"] });
+    assert.equal(selecionar(lido.alterados, memoria()).tipo, "completa");
+  } finally {
+    rmSync(pasta, { recursive: true, force: true });
+  }
 });
 
 test("partes e saída do CLI", () => {
@@ -213,6 +274,42 @@ test("árvore real: casos conhecidos (produto, guarda textual, migration, apoio 
   assert.equal(selecionar(["components/admin/WhatsappConfiguracao.tsx", "README.md"], a).tipo, "nenhum");
 });
 
+test("árvore real: script apagado que a suíte ainda lê por caminho (hg8) seleciona a suíte", () => {
+  const apagado = "scripts/hg8-provisionar-tenant.ts";
+  // A árvore da PR: a real sem o script (como depois de apagado), e então o fantasma que o seletor acrescenta.
+  const real = analiseReal().arvore;
+  const arquivos = real.arquivos.filter((c) => c !== apagado);
+  const semScript: Arvore = {
+    arquivos,
+    pastas: real.pastas,
+    repo: {
+      existe: (c) => c !== apagado && real.repo.existe(c),
+      ler: (c) => (c === apagado ? null : real.repo.ler(c)),
+      listar: (p) => real.repo.listar(p).filter((c) => c !== apagado),
+    },
+  };
+  const s = selecionar([apagado], analisar(comRemovidos(semScript, [apagado])));
+  assert.ok(s.tipo === "lista" && s.testes.includes("lib/saas/hg8-provisionar.postgres.test.ts"), JSON.stringify(s));
+});
+
+test("árvore real: remover a declaração de uma suíte que continua existindo dá rodada completa", () => {
+  const suite = "lib/saas/hg8-provisionar.postgres.test.ts";
+  const base = join(RAIZ, SELECAO);
+  const texto = readFileSync(base, "utf8");
+  const linha = texto.split("\n").find((l) => l.startsWith(`  "${suite}": `));
+  assert.ok(linha, "a suíte está declarada em uma linha");
+  const raiz = mkdtempSync(join(tmpdir(), "testes-afetados-selecao-"));
+  try {
+    mkdirSync(join(raiz, "scripts"));
+    writeFileSync(join(raiz, SELECAO), texto.replace(`${linha}\n`, ""));
+    const mudadas = suitesDaSelecaoBase(raiz, base);
+    assert.equal(mudadas, null);
+    assert.equal(selecionar([SELECAO], analiseReal(), { suitesDaSelecao: mudadas }).tipo, "completa");
+  } finally {
+    rmSync(raiz, { recursive: true, force: true });
+  }
+});
+
 test("árvore real: nenhum fecho de teste explode (lista de caminhos seguida por engano)", () => {
   // Medido em 11/12/2026: média ~180 arquivos, maior ~710. Passar de 1500 quase sempre é um arquivo que cita centenas de
   // caminhos como dado: acrescente-o a LISTAS_DE_CAMINHOS com o motivo.
@@ -240,15 +337,18 @@ test("árvore real: a seleção passa pelo filtro e pelas partes do executor sem
 });
 
 test("workflow: a PR passa pela seleção e o noturno, o push e o manual continuam como estavam", () => {
-  const yml = readFileSync(join(RAIZ, ".github/workflows/postgres.yml"), "utf8");
+  // Checkout no Windows com core.autocrlf=true traz CRLF: as asserções valem sobre o texto com LF.
+  const yml = readFileSync(join(RAIZ, ".github/workflows/postgres.yml"), "utf8").replace(/\r\n/g, "\n");
   for (const trecho of [
     "cron: '0 6 * * *'",
     "  push:\n    branches: [staging]",
     "  pull_request:\n    branches: [staging, main, production]",
     "  workflow_dispatch:",
     "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
-    "git diff --no-renames --name-only HEAD^1 HEAD",
-    "lib/arquitetura/testes-afetados-cli.ts",
+    "git diff --no-renames --name-status -z HEAD^1 HEAD",
+    "lib/arquitetura/testes-afetados-cli.ts --status-z",
+    "ref: ${{ github.sha }}",
+    "ref: ${{ github.event_name == 'schedule' && 'staging' || github.event_name == 'pull_request' && github.sha || github.ref }}",
     "--github=\"$GITHUB_OUTPUT\"",
     "parte: ${{ fromJSON(needs.selecao.outputs.partes) }}",
     "if: needs.selecao.outputs.total != '0'",
