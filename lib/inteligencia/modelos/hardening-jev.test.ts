@@ -253,14 +253,20 @@ test("prazo total do pedido: vencido, nenhuma chamada nova começa, nem depois d
   assert.equal([...base.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0);
   // Virada do prazo logo depois da reserva: o relógio anda a cada leitura (5 ms) e o prazo vence entre a conferência e
   // o envio. Uma leitura só decide: zero envios, reserva liberada.
-  for (const prazo of [5, 10, 15, 20, 25, 30, 35, 40]) {
+  for (const prazo of [1, 5, 10, 15, 20, 25, 30, 35, 40, 60]) {
     let tv = 0;
     const antes: number = envios;
+    // O provedor anota o relógio na ENTRADA, sem avançá-lo: é o instante em que o envio de fato começou.
+    const entradas: number[] = [];
+    const cronometrado = criarProvedorFake({ id: "OPENAI", modelos: { ECONOMY: "gpt-6-luna" }, roteiro: () => { entradas.push(tv); envios += 1; return respostaFake(JSON.stringify({ ok: true })); } });
     const baseV = criarRegistroUsoEmMemoria();
-    const v = await roteador([provedor], { registro: baseV, relogio: () => (tv += 5) }).r.executar({ ...pedido(), prazoTotalMs: prazo }, alvo);
-    // Ou o envio aconteceu com saldo positivo e terminou bem, ou não houve envio nenhum e a causa é TIMEOUT.
-    if (v.ok) assert.equal(envios, antes + 1, String(prazo));
+    const v = await roteador([cronometrado], { registro: baseV, relogio: () => (tv += 5) }).r.executar({ ...pedido(), prazoTotalMs: prazo }, alvo);
+    // O pedido entrou no instante 5 (primeira leitura): todo envio começa ESTRITAMENTE antes do vencimento (5 + prazo).
+    for (const entrada of entradas) assert.ok(entrada < 5 + prazo, `prazo ${prazo}: envio em ${entrada}`);
+    // Ou houve um envio com saldo positivo e ele terminou bem, ou não houve envio nenhum e a causa é TIMEOUT.
+    if (v.ok) assert.deepEqual([envios, entradas.length], [antes + 1, 1], String(prazo));
     else {
+      assert.equal(entradas.length, 0, String(prazo));
       assert.deepEqual([v.causa, envios, v.usos.length], ["TIMEOUT", antes, 0], String(prazo));
       assert.equal([...baseV.reservas.values()].filter((r) => r.estado === "ABERTA").length, 0, String(prazo));
     }
