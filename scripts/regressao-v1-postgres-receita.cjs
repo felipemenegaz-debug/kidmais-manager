@@ -177,6 +177,8 @@ const MODELOS = {
   "155": { banco: "kidmais_v1_modelo_155", ate: "155", sem: ["098"] },
   // Recorte de production com a 155 (r3 P2): o recorte da 146 mais a 155 (a 155 só exige a 146 no registro; a 154 exige a 153 e fica fora).
   "155-recorte": { banco: "kidmais_v1_modelo_155_recorte", ate: "155", sem: ["098", "147", "148", "151", "152", "153", "154"] },
+  // Área da família, várias festas (156, LOCAL 08/12/2026): o inventário inteiro até a 156, depois da 154 e da 155.
+  "156": { banco: "kidmais_v1_modelo_156", ate: "156", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

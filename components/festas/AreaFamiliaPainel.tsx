@@ -10,7 +10,7 @@ type Resumo = {
   aberta: boolean;
   fechaEm: string;
   pessoas: Array<{ id: string; papel: Papel; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
-  aparelhos: Array<{ id: string; papel: Papel; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean }>;
+  aparelhos: Array<{ id: string; papel: Papel; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean; porOutraFesta?: string | null }>;
   acoes?: ResumoAcoesPainel;
 };
 type LinkGerado = { papel: Papel; url: string; expiraEm: string };
@@ -18,6 +18,8 @@ type Copia = { alvo: 'link' | 'mensagem'; ok: boolean };
 
 const dia = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const momento = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+// Data AAAA-MM-DD sem fuso (new Date('AAAA-MM-DD') é meia-noite UTC, o dia anterior em São Paulo).
+const diaDaFesta = (d: string) => d.split('-').reverse().join('/');
 const rotulo = (p: Papel) => (p === 'CONTRATANTE' ? 'Contratante' : 'Segundo responsável');
 
 /**
@@ -140,10 +142,10 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
         {dados.acoes?.disponivel && <AcoesDaFamiliaPainel acoes={dados.acoes} gestao={gestao} busy={busy} acao={acao} />}
         <h3>Aparelhos conectados</h3>
         {!dados.aparelhos.length ? <p>Nenhum aparelho conectado.</p> : dados.aparelhos.map((a) => (
-          <p key={a.id}>{rotulo(a.papel)} • {a.aparelho ?? 'Aparelho'} • entrou em {momento(a.entrouEm)} • último uso {momento(a.ultimoUsoEm)}{a.lembrar ? ' • lembrado' : ''}</p>
+          <p key={a.id}>{rotulo(a.papel)} • {a.aparelho ?? 'Aparelho'} • entrou em {momento(a.entrouEm)} • último uso {momento(a.ultimoUsoEm)}{a.lembrar ? ' • lembrado' : ''}{a.porOutraFesta ? ` • entrou pela festa de ${diaDaFesta(a.porOutraFesta)}` : ''}</p>
         ))}
         {gestao && dados.aparelhos.length > 0 && <div className={styles.actions}>
-          <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Desconectar todos", 'Desconectar todos os aparelhos desta festa?', undefined, evento.currentTarget)) void acao({ acao: 'DESCONECTAR_TODOS' }); }}>Desconectar todos</button>
+          <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Desconectar todos", 'Desconectar todos os aparelhos desta festa? O contratante também sai das outras festas dele neste buffet.', undefined, evento.currentTarget)) void acao({ acao: 'DESCONECTAR_TODOS' }); }}>Desconectar todos</button>
         </div>}
       </>}
     </section>

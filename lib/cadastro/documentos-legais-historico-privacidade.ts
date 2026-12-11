@@ -1,6 +1,7 @@
 // Versões PUBLICADAS de PRIVACIDADE (parte de documentos-legais-historico.ts, separada por documento para caber nos blocos do B-14).
 import type { VersaoPublicada } from './documentos-legais-historico.ts';
 import { VERSOES_PRIVACIDADE_DEZEMBRO } from './documentos-legais-historico-privacidade-dezembro.ts';
+import { VERSOES_PRIVACIDADE_1210 } from './documentos-legais-historico-privacidade-1210.ts';
 const ANTERIORES: readonly VersaoPublicada[] = [
  {
   "documento": "PRIVACIDADE",
@@ -60,5 +61,6 @@ const ANTERIORES: readonly VersaoPublicada[] = [
  }
 ];
 
-// As versões 2026-12-02 e 2026-12-07 ficam em -privacidade-dezembro (10/12/2026: este arquivo passou do teto do B-14).
-export const VERSOES_PRIVACIDADE: readonly VersaoPublicada[] = [...ANTERIORES, ...VERSOES_PRIVACIDADE_DEZEMBRO];
+// As versões 2026-12-02 e 2026-12-07 ficam em -privacidade-dezembro (10/12/2026: este arquivo passou do teto do B-14) e a
+// 2026-12-10 em -privacidade-1210 (11/12/2026, substituída pela 2026-12-11).
+export const VERSOES_PRIVACIDADE: readonly VersaoPublicada[] = [...ANTERIORES, ...VERSOES_PRIVACIDADE_DEZEMBRO, ...VERSOES_PRIVACIDADE_1210];

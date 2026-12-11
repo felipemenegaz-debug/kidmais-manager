@@ -11,7 +11,7 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 | Documento | Versão | Endereço |
 |---|---|---|
 | Termos de uso do iA.Fest | `2026-12-10-termos` | `/termos` |
-| Aviso de privacidade do iA.Fest | `2026-12-10-privacidade` | `/privacidade` |
+| Aviso de privacidade do iA.Fest | `2026-12-11-privacidade` | `/privacidade` |
 | Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-10-dpa` | `/acordo-de-tratamento` |
 
 As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/textos-legais/manifesto.json`. **Não copiar os hashes para este documento**: eles ainda podem mudar até a publicação. No dia do reaceite, ler os valores do manifesto **no commit que estiver em produção** (seção 4).
@@ -22,7 +22,7 @@ Antes das 2026-12-10 vieram os Termos `2026-12-01-termos` (condição Fundador: 
 
 As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
-O Aviso `2026-12-07-privacidade` (área da família “Minha festa”) muda só o Aviso. Para a empresa que já aceitou os Termos e o DPA 2026-12-02, vale a variante 9.3: só a comunicação, sem termo nem assinatura.
+O Aviso `2026-12-07-privacidade` (área da família “Minha festa”) muda só o Aviso. O Aviso `2026-12-11-privacidade` é o 2026-12-10 com as várias festas na área da família (quem contratou mais de uma festa no mesmo buffet vê pela mesma entrada as festas abertas e, só para consulta, as anteriores dos últimos 5 anos, enquanto houver festa com a área aberta; o segundo responsável vê só a festa em que foi cadastrado), no parágrafo da área e na linha da tabela de retenção; Termos e DPA não mudaram. Para a empresa que já aceitou os Termos e o DPA 2026-12-02 ou 2026-12-10, vale a variante 9.3: só a comunicação, sem termo nem assinatura.
 
 **A transcrição depende da conferência da seção 10:** a chave `WHATSAPP_ATENDIMENTO_AUDIO` é global do ambiente e o worker não consulta o aceite da empresa. Depois de ligada, a própria empresa pode passar a ter transcrição sem nenhuma etapa do operador (ligando o assistente no painel ou mudando de plano). Por isso a chave só é ligada quando **toda empresa `ATIVA` alcançada** tem a evidência exigida pelo passo 2 da seção 10 para as versões 2026-12-02, qualquer que seja o plano ou o estado do assistente.
 
@@ -107,7 +107,7 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 | Empresa | id da empresa em produção |
 | Termos | `2026-12-10-termos` · SHA-256 do manifesto |
 | DPA | `2026-12-10-dpa` · SHA-256 do manifesto |
-| Aviso (ciência) | `2026-12-10-privacidade` · SHA-256 do manifesto |
+| Aviso (ciência) | `2026-12-11-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
 | PDF assinado | SHA-256 · local da guarda |
 | Assinaturas | empresa: cargo, data, método · Demerzel Labs: cargo, data, método |
@@ -148,7 +148,7 @@ Fora desta entrega:
 >
 > **3. Papéis.** Para os dados pessoais que a Empresa insere ou recebe no iA.Fest, a Empresa é controladora e a Demerzel Labs é operadora, nos termos do Acordo de Tratamento de Dados. Para dados de conta, assinatura, cobrança, suporte e segurança da plataforma, a Demerzel Labs é controladora.
 >
-> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-10-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
+> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-11-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
 >
 > **5. Exportação e acesso.** Este aceite não condiciona o acesso aos dados nem a exportação, que permanecem disponíveis nos termos dos documentos.
 >
@@ -172,7 +172,7 @@ Fora desta entrega:
 >
 > - **Termos de uso**, versão 2026-12-10-termos — [link]
 > - **Acordo de Tratamento de Dados**, versão 2026-12-10-dpa — [link]
-> - **Aviso de privacidade**, versão 2026-12-10-privacidade — [link]
+> - **Aviso de privacidade**, versão 2026-12-11-privacidade — [link]
 >
 > Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**[*, e nunca antes de [data de início comunicada]* (só quando o termo usa a variante da cláusula 1; ver abaixo)]. Até lá, continuam valendo os documentos que você já aceitou.
 >
@@ -185,7 +185,7 @@ Fora desta entrega:
 >
 > **Também muda (2026-12-10): importação de contratos por IA.** Quando liberada para a sua empresa, a importação lê um contrato já assinado (PDF com texto, JPG ou PNG) e sugere os dados para cadastrar a festa. O texto extraído do contrato, ou a imagem inteira, vai à OpenAI **sem filtros**, junto com as cláusulas do modelo de contrato da sua empresa, se houver; PDF sem texto não é enviado. A leitura do modelo de contrato e a da tabela de preços também enviam esses arquivos à OpenAI. Nada entra no cadastro da festa sem a revisão de uma pessoa da sua empresa. Importação não concluída: tudo é eliminado depois de 30 dias sem atividade. Concluída: a leitura revisada e os trechos também são eliminados depois de 30 dias sem atividade; o arquivo original fica com o contrato da festa e segue a guarda dos contratos (sem festa vinculada, contada da conclusão da importação). Sua empresa é a controladora desses dados e deve informar os clientes dela.
 >
-> **Também muda no Aviso de privacidade (2026-12-07): área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa. Termos e DPA não mudaram por isso.
+> **Também muda no Aviso de privacidade (2026-12-07 e 2026-12-11): área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa. Quem contratou mais de uma festa no mesmo buffet vê pela mesma entrada as festas abertas e, só para consulta, as anteriores dos últimos 5 anos, enquanto houver festa com a área aberta. Termos e DPA não mudaram por isso.
 >
 > *[Só quando as tarifas da Meta dos Termos 2026-11-25 **ainda não estão em vigor** para a empresa (conferir pela vigência efetiva do que ela já aceitou: quem aceitou os Termos 2026-11-25 ou os Termos 2026-12-01 com a data de início já passada **já está** sob essas tarifas e **não** recebe este bloco, mesmo que o termo use a variante da cláusula 1 por outro motivo): incluir aqui os itens "Quem paga", "Teto", "Se a contagem não puder ser feita", "Contagem" e a última frase da comunicação da variante 9.1, sob o título* **Também muda: as tarifas do WhatsApp (Termos 2026-11-25)***, e a frase que couber:*
 > - *quem ainda não aceitou versão dos Termos com essas tarifas (último aceite 2026-11-17):* Esta mudança de tarifas passa a valer para a sua empresa na mais tardia entre [data de início comunicada] e a data da assinatura do termo de aceite.
@@ -195,7 +195,7 @@ Fora desta entrega:
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-10-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-11-privacidade".
 >
 > Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz, e a importação de contratos por IA não é liberada para a sua empresa. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >
@@ -297,16 +297,16 @@ Se houver reaceite (por exemplo, de empresa que aceitou os Termos 2026-11-25 e q
 
 Antes de usar esta variante: confirmar com Felipe e seguir `docs/OPERACAO_AGENTES.md`. A publicação e o envio são operações remotas.
 
-### 9.3 Variante para quem já aceitou as versões 2026-12-02 (só o Aviso muda)
+### 9.3 Variante para quem já aceitou as versões 2026-12-02 ou 2026-12-10 (só o Aviso muda)
 
-Decisão de Felipe em 08/12/2026: a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **recebe só a comunicação** do Aviso `2026-12-07-privacidade`. Não há termo novo nem assinatura, porque Termos e DPA não mudaram. Ciência não é consentimento e a resposta não é condição para ligar a área da família.
+Decisão de Felipe em 08/12/2026: a empresa que já aceitou os Termos `2026-12-02-termos` e o DPA `2026-12-02-dpa` **recebe só a comunicação** do Aviso `2026-12-07-privacidade`. Não há termo novo nem assinatura, porque Termos e DPA não mudaram. Em 11/12/2026 a variante passou a valer para o Aviso `2026-12-11-privacidade` (várias festas na área da família; decisão D-VF-3 de Felipe, 08/12/2026), também para quem já aceitou os Termos `2026-12-10-termos` e o DPA `2026-12-10-dpa`. Uma comunicação só cobre as duas mudanças. Ciência não é consentimento e a resposta não é condição para ligar a área da família.
 
-- **Pré-condições (seção 4):** valem só o Aviso `2026-12-07-privacidade` no ar em production e o SHA-256 conferido no manifesto do commit no ar. Representante com poderes e método de assinatura não se aplicam.
+- **Pré-condições (seção 4):** valem só o Aviso `2026-12-11-privacidade` no ar em production e o SHA-256 conferido no manifesto do commit no ar. Representante com poderes e método de assinatura não se aplicam.
 - **Passos 1, 2 e 4 (preencher o termo, gerar o PDF, assinar):** omitir.
 - **Passo 3 (comunicar):** aos mesmos destinatários, de contato@demerzellabs.com.br, com a comunicação abaixo e sem anexo.
 - **Passo 5 (ciência do Aviso):** pedir a todos os destinatários, inclusive o representante, a resposta "Li e estou ciente" e guardá-la com data e hora, se vier. Reenviar uma vez depois de 7 dias, como no passo 5. Sem resposta, nada muda no uso.
 - **Passo 6 (guarda):** o e-mail de envio da comunicação e as ciências recebidas, em `.eml`.
-- **Passo 7 (registro no vault, seção 6):** "Termos" e "DPA" com as versões 2026-12-02 e a anotação "mantido, aceito em [data]"; "Aviso (ciência)" com `2026-12-07-privacidade` e o SHA-256 do manifesto; "PDF assinado" e "Assinaturas" com "não aplicável"; "Comunicação" com a data de envio, o n.º de usuários e as ciências recebidas.
+- **Passo 7 (registro no vault, seção 6):** "Termos" e "DPA" com as versões já aceitas (2026-12-02 ou 2026-12-10) e a anotação "mantido, aceito em [data]"; "Aviso (ciência)" com `2026-12-11-privacidade` e o SHA-256 do manifesto; "PDF assinado" e "Assinaturas" com "não aplicável"; "Comunicação" com a data de envio, o n.º de usuários e as ciências recebidas.
 - **Passo 8 (sem assinatura):** não se aplica; não há termo a assinar.
 
 Comunicação:
@@ -315,9 +315,9 @@ Comunicação:
 >
 > Olá, [nome].
 >
-> Publicamos o **Aviso de privacidade versão 2026-12-07-privacidade** — [link]/privacidade#area-familia. Os **Termos de uso** e o **Acordo de Tratamento de Dados** (versões 2026-12-02) **continuam os mesmos** e não precisam de nova assinatura.
+> Publicamos o **Aviso de privacidade versão 2026-12-11-privacidade** — [link]/privacidade#area-familia. Os **Termos de uso** e o **Acordo de Tratamento de Dados** que a sua empresa já aceitou (versões [2026-12-02 ou 2026-12-10]) **continuam os mesmos** e não precisam de nova assinatura.
 >
-> **O que muda: área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa.
+> **O que muda: área da família “Minha festa”.** O Aviso passa a descrever a área em que o contratante da festa e um segundo responsável acompanham a festa pelo link pessoal enviado pelo buffet: entrada com CPF ou CNPJ e código de uso único por WhatsApp, cookie da sessão da família (até 12 h, ou 30 dias com “lembrar”), aviso de pagamento, pendências, contrato e comprovantes com os dados completos e fechamento da área 30 dias depois da festa. Quem contratou mais de uma festa no mesmo buffet vê pela mesma entrada as festas abertas e, só para consulta, as anteriores dos últimos 5 anos (dados da festa, resumo dos pagamentos e documentos), enquanto houver festa com a área aberta; o segundo responsável vê só a festa em que foi cadastrado.
 >
 > **O que você precisa fazer:** nada para continuar usando o sistema. Se puder, responda “Li e estou ciente” para registrarmos a ciência. Ciência não é consentimento.
 >
@@ -341,7 +341,7 @@ Comunicação:
 >
 > Olá, [nome].
 >
-> Publicamos novas versões dos documentos do iA.Fest: **Termos de uso** 2026-12-10-termos — [link]; **Acordo de Tratamento de Dados** 2026-12-10-dpa — [link]; **Aviso de privacidade** 2026-12-10-privacidade — [link]/privacidade. Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**.
+> Publicamos novas versões dos documentos do iA.Fest: **Termos de uso** 2026-12-10-termos — [link]; **Acordo de Tratamento de Dados** 2026-12-10-dpa — [link]; **Aviso de privacidade** 2026-12-11-privacidade — [link]/privacidade. Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**.
 >
 > **O que muda: importação de contratos por IA.** Quando liberada para a sua empresa, a importação lê um contrato já assinado (PDF com texto, JPG ou PNG) e sugere os dados para cadastrar a festa.
 > - O texto extraído do contrato, ou a imagem inteira, vai à OpenAI **sem filtros**, com os dados pessoais que estiverem nele, junto com as cláusulas do modelo de contrato da sua empresa, se houver. PDF sem texto não é enviado.
@@ -352,7 +352,7 @@ Comunicação:
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-10-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-11-privacidade".
 >
 > Sem a assinatura, nada muda no uso: só a importação de contratos por IA não é liberada para a sua empresa. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >

@@ -125,6 +125,12 @@
       "versao": "2026-12-10-dpa",
       "sha256": "772ba791fb6cc760738a56e0a09bcd617c576c7685a291387a386ba03d506aca",
       "arquivo": "DPA-2026-12-10-dpa.txt"
+    },
+    {
+      "documento": "PRIVACIDADE",
+      "versao": "2026-12-11-privacidade",
+      "sha256": "2f65ec4c40e922802e696ab6fd3e3f65bb5572a8e9579453fd90a1e2e76d069f",
+      "arquivo": "PRIVACIDADE-2026-12-11-privacidade.txt"
     }
   ]
 }
