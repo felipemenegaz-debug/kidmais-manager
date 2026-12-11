@@ -5,7 +5,7 @@
  * valores de entrada, URLs com credencial e dados pessoais, e nenhuma máscara fecha todos os casos. Daqui sai só, por
  * LISTA DE PERMISSÃO com formato estrito por finalidade: nome (identificador), código (SQLSTATE ou código de
  * aplicação/Node), severidade, os nomes de objeto do schema que o Postgres manda à parte (`schema`, `table`, `column`,
- * `dataType`, `constraint`, `routine`) e `onde`, o primeiro quadro da pilha em código do projeto reduzido a
+ * `dataType`, `constraint`, `routine`), `syscall` de uma lista fechada (r6) e `onde`, o primeiro quadro da pilha em código do projeto reduzido a
  * `arquivo:linha` relativo. Fora do formato, omitido. Segue `cause` até 3 níveis, sem repetir objeto já visto. Nunca
  * lança: getter que lança, Proxy hostil ou valor que não é erro viram o que der para ler, no pior caso só o tipo.
  *
@@ -23,6 +23,8 @@ export type ErroSeguro = {
   tipoDeDado?: string;
   restricao?: string;
   rotina?: string;
+  /** Operação de sistema do Node (`syscall`), só de uma lista fechada: separa EPIPE de leitura e de escrita. */
+  syscall?: string;
   onde?: string;
   causa?: ErroSeguro;
 };
@@ -45,6 +47,15 @@ const NOME_DO_SCHEMA = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
 const SEVERIDADE = /^[A-Za-z]{1,16}$/;
 /** Local no código: caminho relativo de arquivo-fonte e a linha. Sem espaço, query, `:` extra nem `..`. */
 const LOCAL = /^[A-Za-z0-9_./()[\]-]{1,200}\.(?:js|ts|mjs|cjs|tsx):\d{1,7}$/;
+/**
+ * Operações de sistema que o Node põe em `syscall` (r6). Lista fechada e exata: `spawn git` (com o comando), caminho
+ * ou qualquer outro texto não entra.
+ */
+const SYSCALLS = new Set([
+  "read", "write", "writev", "connect", "accept", "listen", "bind", "shutdown", "close", "open", "getaddrinfo",
+  "getnameinfo", "queryA", "queryAaaa", "spawn", "kill", "stat", "lstat", "fstat", "unlink", "rename", "mkdir", "rmdir",
+  "scandir", "readlink", "fsync", "uv_os_homedir",
+]);
 
 function conforme(valor: unknown, formato: RegExp): string | undefined {
   return typeof valor === "string" && formato.test(valor) && !/\d{8}/.test(valor) ? valor : undefined;
@@ -93,6 +104,23 @@ function caminhoDoQuadro(local: string): string {
   return caminho.replace(/\\/g, "/");
 }
 
+const ABSOLUTO = /^(?:[A-Za-z]:\/|\/)/;
+
+/**
+ * Local de um quadro, já como caminho comparável. `função (local)`: o local começa no delimitador ` (` entre a função
+ * e o arquivo, preservando parênteses internos do caminho (grupo de rota `app/(admin)/page.tsx`, r6); entre vários
+ * ` (`, vale o primeiro cujo resto é caminho absoluto (função com parêntese no nome). Sem função, o quadro inteiro.
+ */
+function localDoQuadro(texto: string): string {
+  if (texto.endsWith(")")) {
+    for (let i = texto.indexOf(" ("); i >= 0; i = texto.indexOf(" (", i + 1)) {
+      const caminho = caminhoDoQuadro(texto.slice(i + 2, -1));
+      if (ABSOLUTO.test(caminho)) return caminho;
+    }
+  }
+  return caminhoDoQuadro(texto);
+}
+
 /**
  * Primeiro quadro da pilha em código do projeto, como `arquivo:linha` relativo. Os quadros só são lidos DEPOIS do
  * cabeçalho exato `nome: mensagem` (ou só `nome`, sem mensagem): a mensagem inteira é pulada, então um quadro forjado
@@ -121,9 +149,7 @@ function ondeNaPilha(erro: object): string | undefined {
   for (const linha of linhas) {
     const quadro = /^\s+at (.+)$/.exec(linha);
     if (!quadro) return undefined;
-    const texto = quadro[1];
-    const local = texto.endsWith(")") && texto.includes("(") ? texto.slice(texto.lastIndexOf("(") + 1, -1) : texto;
-    const partes = /^(.+):(\d{1,7}):\d{1,7}$/.exec(caminhoDoQuadro(local));
+    const partes = /^(.+):(\d{1,7}):\d{1,7}$/.exec(localDoQuadro(quadro[1]));
     if (!partes) continue;
     const caminho = partes[1];
     if (caminho.length <= raiz.length || caminho.slice(0, raiz.length + 1).toLowerCase() !== `${raiz}/`.toLowerCase()) continue;
@@ -150,6 +176,8 @@ function seguro(erro: unknown, profundidade: number, vistos: Set<unknown>): Erro
     const valor = conforme(ler(erro, origem), NOME_DO_SCHEMA);
     if (valor !== undefined) (r as Record<string, unknown>)[destino] = valor;
   }
+  const syscall = ler(erro, "syscall");
+  if (typeof syscall === "string" && SYSCALLS.has(syscall)) r.syscall = syscall;
   const onde = ondeNaPilha(erro);
   if (onde !== undefined) r.onde = onde;
   const causa = ler(erro, "cause");

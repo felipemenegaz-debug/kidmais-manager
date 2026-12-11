@@ -62,7 +62,7 @@ test('r5 P3: EPIPE sai com código e onde, sem a mensagem; 22P02 também, sem o 
   const epipe = erroSeguro(Object.assign(new Error('canal encerrado'), { code: 'EPIPE', syscall: 'write' }));
   assert.equal(epipe.codigo, 'EPIPE');
   assert.match(epipe.onde ?? '', ONDE_AQUI);
-  assert.deepEqual(Object.keys(epipe).sort(), ['codigo', 'nome', 'onde']);
+  assert.deepEqual(Object.keys(epipe).sort(), ['codigo', 'nome', 'onde', 'syscall']);
   const longo = `Maria ${EMAIL} ${'x'.repeat(1_500)} ${CPF}`;
   for (const mensagem of [`invalid input syntax for type uuid: "${longo}"`, `invalid input syntax for type uuid: "abc"${EMAIL}"def ${CPF}"`]) {
     const linha = erroParaLog(erroDoPg({ code: '22P02', routine: 'string_to_uuid' }, mensagem));
@@ -96,6 +96,33 @@ test('r5 onde: primeiro quadro do projeto, relativo, só a linha; quadro forjado
   assert.equal(erroSeguro(comPilha('m', ['/outro/projeto/lib/x.ts:1:1'])).onde, undefined, 'fora da raiz');
   // Erro real: aponta para esta linha; sem mensagem, também.
   assert.match(erroSeguro(new Error('')).onde ?? '', ONDE_AQUI);
+});
+
+test('r6: grupo de rota com parênteses no caminho; quadro sem nome de função; parêntese no nome da função', () => {
+  const raiz = process.cwd().replace(/\\/g, '/');
+  const comPilha = (quadros: string[]) => Object.assign(Object.create(Error.prototype), {
+    name: 'Error', message: 'm', stack: `Error: m\n${quadros.map((q) => `    at ${q}`).join('\n')}`,
+  });
+  assert.equal(erroSeguro(comPilha([`carregar (${raiz}/app/(admin)/page.tsx:42:7)`])).onde, 'app/(admin)/page.tsx:42', 'com função');
+  assert.equal(erroSeguro(comPilha([`${raiz}/app/(admin)/page.tsx:42:7`])).onde, 'app/(admin)/page.tsx:42', 'sem função');
+  assert.equal(erroSeguro(comPilha([`async Promise.all (index 0)`, `new Rota [as x] (${raiz}/app/(site)/[slug]/route.ts:9:1)`])).onde, 'app/(site)/[slug]/route.ts:9');
+  assert.equal(erroSeguro(comPilha([`f (estranho) (${raiz}/lib/x.ts:3:1)`])).onde, 'lib/x.ts:3', 'parêntese no nome da função');
+  assert.equal(erroSeguro(comPilha([`f (file:///${raiz.replace(/^\//, '').replace(/ /g, '%20')}/app/(admin)/page.tsx:5:1)`])).onde, 'app/(admin)/page.tsx:5', 'file:// com grupo');
+});
+
+test('r6: syscall só de lista fechada; dois EPIPE sem quadro do projeto se distinguem pela operação', () => {
+  const semProjeto = (syscall: unknown) => Object.assign(Object.create(Error.prototype), {
+    name: 'Error', message: `${syscall} EPIPE`, code: 'EPIPE', syscall,
+    stack: `Error: ${syscall} EPIPE\n    at afterWriteDispatched (node:internal/stream_base_commons:161:15)\n    at Socket._write (node:net:953:8)`,
+  });
+  const escrita = erroSeguro(semProjeto('write'));
+  const leitura = erroSeguro(semProjeto('read'));
+  assert.deepEqual(escrita, { nome: 'Error', codigo: 'EPIPE', syscall: 'write' });
+  assert.deepEqual(leitura, { nome: 'Error', codigo: 'EPIPE', syscall: 'read' });
+  assert.notDeepEqual(escrita, leitura);
+  for (const fora of ['spawn git', `open /home/${CPF}`, 'WRITE', 'write ', ['write'], { toString: () => 'write' }, 12345678901]) {
+    assert.equal(erroSeguro(semProjeto(fora)).syscall, undefined, String(fora));
+  }
 });
 
 test('cause aninhado é seguido até 3 níveis, sanitizado em cada um; ciclo não trava', () => {

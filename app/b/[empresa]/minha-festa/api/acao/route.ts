@@ -3,7 +3,7 @@ import { lerSessao } from "@/lib/area-familia/acesso";
 import { agirComSessao, type AcaoFamilia } from "@/lib/area-familia/acoes";
 import { corpoAcaoFamilia, MENSAGENS_ACAO } from "@/lib/area-familia/acoes-http";
 import {
-  areaFamiliaLigada, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
+  areaFamiliaLigada, indisponivelArea, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   const dados = corpoAcaoFamilia.safeParse(await lerCorpoJson(request));
   if (!dados.success) return responderArea({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
   try {
     const sessao = await lerSessao(db(), empresa, token, { marcarUso: false });
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (limite) return limite;
     const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
-    if (r === "INDISPONIVEL") return responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
+    if (r === "INDISPONIVEL") return indisponivelArea("ações da família indisponíveis (migration 125 ausente)", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {
       const [erro, status] = MENSAGENS_ACAO[r.motivo];
       return responderArea({ ok: false, erro, codigo: r.motivo }, status);

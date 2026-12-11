@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { iniciarEntrada } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, codigoIndisponivel, lerCorpoJson, limitarArea, muitasTentativas, naoEncontrada, origemPublicaValida,
+  areaFamiliaLigada, codigoIndisponivel, indisponivelArea, lerCorpoJson, limitarArea, muitasTentativas, naoEncontrada, origemPublicaValida,
   pepperIdentidade, recusaGenerica, responderArea,
 } from "@/lib/area-familia/http";
 import { LIMITES } from "@/lib/area-familia/limites";
@@ -26,7 +26,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   if (!origemPublicaValida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
   if (!pepper || codigoIndisponivel()) {
-    return responderArea({ ok: false, erro: "O envio de código está indisponível agora. Tente mais tarde.", codigo: "CODIGO_INDISPONIVEL" }, 503);
+    return indisponivelArea(!pepper ? "pepper da identidade ausente" : "envio de código indisponível", { ok: false, erro: "O envio de código está indisponível agora. Tente mais tarde.", codigo: "CODIGO_INDISPONIVEL" }, 503);
   }
   const dados = corpo.safeParse(await lerCorpoJson(request));
   if (!dados.success) return responderArea({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);

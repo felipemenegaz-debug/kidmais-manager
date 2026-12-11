@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { lerSessao } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, HEADERS_AREA, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
+  areaFamiliaLigada, HEADERS_AREA, indisponivelArea, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { alvoDaFestaPassada } from "@/lib/area-familia/festas-passadas";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   // Parâmetro repetido (?festa=a&festa=b) é recusado: Object.fromEntries ficaria só com o último.
   if (new Set(request.nextUrl.searchParams.keys()).size !== [...request.nextUrl.searchParams.keys()].length) return naoEncontrada();
   const dados = pedido.safeParse(Object.fromEntries(request.nextUrl.searchParams));

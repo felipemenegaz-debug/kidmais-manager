@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { jsonNoStore } from "@/lib/http/api-response";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { limiteConfigurado } from "@/lib/importacao-contrato/arquivo";
 import { TEMPO_PADRAO, criarSemaforo, lerMultipartLimitado, limitesUpload } from "@/lib/importacao-contrato/multipart";
@@ -54,12 +55,11 @@ async function atender(request: NextRequest, importacaoId: string | null) {
     // Sessão ausente, expirada ou sem acesso: os erros do projeto trazem code e httpStatus.
     const conhecido = error as { code?: unknown; httpStatus?: unknown; message?: string };
     if (typeof conhecido.code === "string" && typeof conhecido.httpStatus === "number") {
-      // 5xx conhecido (ex.: 503 INTELIGENCIA_DESATIVADA): linha com status e código validados, nunca a mensagem.
-      if (conhecido.httpStatus >= 500) console.error(`[Kidmais IA] leitura da tabela indisponível (${conhecido.httpStatus})`, /^[A-Z][A-Z0-9_]{2,63}$/.test(conhecido.code) ? conhecido.code : "sem código");
+      // 5xx conhecido (ex.: 503 INTELIGENCIA_DESATIVADA): linha com o status (número) e o erro pelo sanitizador.
+      if (conhecido.httpStatus >= 500) console.error(`[Kidmais IA] leitura da tabela indisponível (${conhecido.httpStatus})`, erroParaLog(error));
       return jsonNoStore({ ok: false, erro: conhecido.message, codigo: conhecido.code }, { status: conhecido.httpStatus });
     }
-    // Só o nome, em formato de identificador (lista de imports fechada: sem o sanitizador; nunca a mensagem).
-    console.error("[Kidmais IA] leitura da tabela falhou", error instanceof Error && /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(error.name) ? error.name : "erro");
+    console.error("[Kidmais IA] leitura da tabela falhou", erroParaLog(error));
     return jsonNoStore({ ok: false, erro: "Não foi possível ler a tabela agora.", codigo: "ERRO_INTERNO" }, { status: 500 });
   } finally {
     liberar();

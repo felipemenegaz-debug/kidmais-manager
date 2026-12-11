@@ -113,6 +113,9 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
   "node:crypto": ["randomUUID"],
   "lib/http/admin-crm-api": ["exigirApiAdminCrmDisponivel", "tokenAdmin"],
   "lib/http/api-response": ["jsonNoStore"],
+  // Observabilidade 6a r6: o sanitizador comum do log (infraestrutura sem domínio, sem SQL): o erro vai ao console só
+  // como nome, código e local, nunca o objeto cru.
+  "lib/http/erros-do-servidor": ["erroParaLog"],
   "lib/saas/provar-tenant": ["withTenantTransaction"],
   // AI V1 (Establishment Context): prova da unidade no Core, dentro da transação do Tenant Context.
   "lib/saas/provar-estabelecimento": ["provarEstabelecimento"],

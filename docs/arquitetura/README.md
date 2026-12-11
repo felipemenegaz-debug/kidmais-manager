@@ -287,14 +287,17 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   (a máscara de texto foi removida). O sanitizador fecha por LISTA DE PERMISSÃO, com formato estrito por finalidade:
   nome = identificador; código = SQLSTATE (5 caracteres `[0-9A-Z]`) ou código de aplicação/Node
   (`^[A-Z][A-Z0-9_]{2,63}$`, ex.: `FALHA_ENVIO_OTP`, `EPIPE`); severidade; nomes do schema (`schema`, `table`,
-  `column`, `dataType`, `constraint`, `routine`) = identificador SQL; e `onde` = o primeiro quadro da pilha em código
-  do projeto (fora de `node_modules`), como `arquivo:linha` relativo (`lib/agenda/servico.ts:42`). Os quadros só são
+  `column`, `dataType`, `constraint`, `routine`) = identificador SQL; `syscall` do Node só de uma lista fechada de
+  operações (`read`, `write`, `connect`, `getaddrinfo`...; r6), que separa EPIPE de leitura e de escrita; e `onde` = o
+  primeiro quadro da pilha em código do projeto (fora de `node_modules`), como `arquivo:linha` relativo
+  (`lib/agenda/servico.ts:42`; grupo de rota como `app/(admin)/page.tsx:42` preservado, r6). Os quadros só são
   lidos DEPOIS do cabeçalho exato `nome: mensagem` da pilha; cabeçalho que não confere (nome que não é identificador,
   mensagem diferente) recusa a pilha inteira, então um quadro forjado dentro da mensagem nunca vira `onde`. Fora do
   formato, ou valor que não é string, o campo é omitido; nada com 8 dígitos seguidos passa. String lançada sai só como
   `{"nome":"string"}`. Nunca mensagem, detail, where, hint, query, parâmetros nem stack. Recusas sem erro que viram 5xx
   (fila cheia e cancelamentos da disponibilidade, configuração ausente em rota pública, 503 do canal MCP, 5xx montado
-  pelo serviço dos webhooks Asaas/Resend) saem com uma linha de motivo fixo por resposta, sem limitador. Nada
+  pelo serviço dos webhooks Asaas/Resend; r6: 503 da área da família por pepper ausente, envio de código desligado e
+  migration 125/156 ausente, por `indisponivelArea` em `lib/area-familia/http.ts`) saem com uma linha de motivo fixo por resposta, sem limitador. Nada
   intercepta o `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos
   saem legíveis. O modelo da rota no `onRequestError` passa por formato estrito (segmentos, `[parametro]`, `(grupo)`).
   Os funis: os 500 de cada rota, com a referência na mesma linha; `registrarFalhaDeServico` nos ramos que devolvem
@@ -303,7 +306,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto; ouvinte de `error` do pool
   principal; e uma linha sanitizada adicional de rejeição não tratada (`[Kidmais processo] rejeição não tratada`), só
   quando o Next já tem ouvinte, sem mudar a vida do processo. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova
-  `console.*` novo com erro cru, inclusive `.message`, `.name`, `.code` e `.status` de um identificador de erro (r5). Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
+  `console.*` novo com erro cru, inclusive `.message`, `.name`, `.code` e `.status` de um identificador de erro (r5),
+  em todo o código de servidor: `lib`, `app/api`, todo `route.ts` de `app`, páginas e layouts de servidor, `instrumentation.ts`
+  e `proxy.ts` (r6); a linha de base isenta a CHAMADA exata, não o arquivo. Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
   sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
   Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
   do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
@@ -312,10 +317,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   A tentativa de proteger o `console` globalmente (reprovada na r3 do Astra) está guardada na branch local
   `codex/observabilidade-6a2-console-20261211` (97938f57).
   Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
-  rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as rotas de leitura da IA
-  (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`), cuja lista fechada de imports em
-  `lib/inteligencia/arquitetura.test.ts` não inclui o sanitizador: o nome do erro passa por regex de identificador
-  inline e o 5xx conhecido sai com status e código validados (linha de base da catraca); as recusas anônimas do OAuth
+  rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as recusas anônimas do OAuth
   do MCP (`lib/integracoes/oauth/rotas.ts`), que já saem num agregado por período com a contagem de cada código
   (desenho A10, anterior a esta fatia); o diagnóstico opcional do cluster descartável de teste
   (`lib/comercial/diagnostico-timeout.ts`, `KIDMAIS_DIAGNOSTICO_PG=1`), que registra SQL e mensagem por desenho e não
@@ -323,7 +325,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   sanitizador os catch-alls que imprimiam nome ou código sem validação (`lib/acessos/http.ts`, usuários, perfil da
   empresa, festas, cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do Marketing, contagem
   do limite da área da família, rotas e página de `app/b/[empresa]/minha-festa`, assinatura, cobrança, devolução,
-  avisos, créditos e franquias, aviso do pool das origens). Falta: sem id de requisição, tempo nem log estruturado (6b)
+  avisos, créditos e franquias, aviso do pool das origens) e, na r6, as rotas de leitura da IA
+  (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`; `erroParaLog` entrou na lista fechada de imports
+  de `lib/inteligencia/arquitetura.test.ts` como infraestrutura sem domínio). Falta: sem id de requisição, tempo nem log estruturado (6b)
   e sem prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos

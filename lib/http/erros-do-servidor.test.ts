@@ -988,3 +988,106 @@ test('r5 P2 pool das origens: código vindo do sanitizador (SQLSTATE sai; CPF e 
     '[pagina-embutida] conexão parada do pool das origens caiu (sem código)',
   ]);
 });
+
+// r6 P1: as rotas de leitura da IA passam o erro ao console só pelo sanitizador comum (name não textual com detail e
+// código com CPF embutido não chegam ao console); a resposta HTTP é a de antes.
+const ROTAS_IA_R6 = [
+  { arquivo: 'app/api/admin/inteligencia/tabela-precos/route.ts', falhou: '[Kidmais IA] leitura da tabela falhou', indisponivel: '[Kidmais IA] leitura da tabela indisponível (503)', erro: 'Não foi possível ler a tabela agora.' },
+  { arquivo: 'app/api/admin/inteligencia/modelo-contrato/route.ts', falhou: '[Kidmais IA] leitura do contrato falhou', indisponivel: '[Kidmais IA] leitura do contrato indisponível (503)', erro: 'Não foi possível ler o contrato agora.' },
+];
+for (const rota of ROTAS_IA_R6) {
+  test(`r6 P1 ${rota.arquivo}: name não textual e código com CPF não chegam ao console; resposta igual`, async (t) => {
+    const argumentos: unknown[][] = [];
+    t.mock.method(console, 'error', (...args: unknown[]) => { argumentos.push(args); });
+    const jsonNoStore = (d: unknown, init?: ResponseInit) => { const r = NextResponse.json(d, init); r.headers.set('Cache-Control', 'no-store'); return r; };
+    const comErro = (erro: () => unknown) => carregar(rota.arquivo, {
+      '@/lib/importacao-contrato/multipart': { criarSemaforo: () => ({ tentar: () => () => {} }), TEMPO_PADRAO: {}, lerMultipartLimitado: async () => ({ ok: false }), limitesUpload: () => ({}) },
+      '@/lib/http/api-response': { jsonNoStore },
+      '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erro) },
+    }).POST as (r: unknown) => Promise<Response>;
+    const pedido = () => new NextRequest('https://local.test/api/admin/inteligencia/x', { method: 'POST' });
+    // name = array com detail: RegExp.test aprovaria ("Error"), e o console receberia o array.
+    const nomeArray = Object.assign(new Error(`falhou ${EMAIL}`), { name: Object.assign(['Error'], { detail: EMAIL }), code: `ERRO_${'12345678901'}` });
+    const r1 = await (comErro(() => nomeArray))(pedido());
+    assert.equal(r1.status, 500);
+    assert.deepEqual([...r1.headers].filter(([k]) => k === 'cache-control'), [['cache-control', 'no-store']]);
+    assert.deepEqual(await r1.json(), { ok: false, erro: rota.erro, codigo: 'ERRO_INTERNO' });
+    assert.equal(argumentos.length, 1);
+    assert.equal(argumentos[0][0], rota.falhou);
+    assert.equal(typeof argumentos[0][1], 'string', 'só string vai ao console, nunca o valor original');
+    assert.deepEqual(semOndeDaLinha(argumentos[0][1] as string), { nome: 'Error' });
+    assert.ok(!format(...argumentos[0]).includes(EMAIL) && !format(...argumentos[0]).includes('12345678901'), format(...argumentos[0]));
+    // 5xx conhecido com código que embute CPF: a resposta continua a mesma; o log não leva o código.
+    argumentos.length = 0;
+    const conhecido = Object.assign(new Error('Inteligência desligada.'), { code: 'IA_12345678901', httpStatus: 503 });
+    const r2 = await (comErro(() => conhecido))(pedido());
+    assert.equal(r2.status, 503);
+    assert.deepEqual(await r2.json(), { ok: false, erro: 'Inteligência desligada.', codigo: 'IA_12345678901' });
+    assert.equal(argumentos.length, 1);
+    assert.equal(argumentos[0][0], rota.indisponivel);
+    assert.deepEqual(semOndeDaLinha(argumentos[0][1] as string), { nome: 'Error' });
+    // 4xx conhecido: sem linha.
+    argumentos.length = 0;
+    const r3 = await (comErro(() => Object.assign(new Error('Sessão expirada.'), { code: 'SESSAO_EXPIRADA', httpStatus: 401 })))(pedido());
+    assert.equal(r3.status, 401);
+    assert.deepEqual(argumentos, []);
+  });
+}
+function semOndeDaLinha(linha: string) {
+  const s = JSON.parse(linha) as Record<string, unknown>;
+  delete s.onde;
+  return s;
+}
+
+// r6 P2: 503 montados pela rota da área da família (pepper ausente, envio de código desligado, migration ausente):
+// uma linha de motivo fixo por resposta; corpo e cabeçalhos iguais aos de responderArea; 4xx sem linha.
+test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rota; resposta igual; 4xx sem linha', async (t) => {
+  const linhas = capturar(t);
+  const http = carregar('lib/area-familia/http.ts', {}) as Record<string, unknown> & {
+    responderArea: (c: unknown, s?: number) => Response;
+  };
+  const tokens = { '@/lib/area-familia/tokens': { CODIGO_EMPRESA_AREA: /^[a-z][a-z0-9-]{1,62}[a-z0-9]$/ } };
+  const rota = (arquivo: string, ajustes: Record<string, unknown>) => carregar(arquivo, {
+    ...tokens, '@/lib/area-familia/http': { ...http, areaFamiliaLigada: () => true, origemPublicaValida: () => true, ...ajustes },
+  }).POST as (r: unknown, c: unknown) => Promise<Response>;
+  const contexto = { params: Promise.resolve({ empresa: 'buffet-x' }) };
+  const pedido = () => new Request('https://local.test/b/buffet-x/minha-festa/api/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  const igual = async (r: Response, codigo: string, erro: string) => {
+    const esperado = http.responderArea({ ok: false, erro, codigo }, 503);
+    assert.equal(r.status, 503);
+    assert.deepEqual([...r.headers].sort(), [...esperado.headers].sort());
+    assert.deepEqual(await r.json(), await esperado.json());
+  };
+  const iniciar = 'app/b/[empresa]/minha-festa/api/iniciar/route.ts';
+  const CODIGO_OFF = 'O envio de código está indisponível agora. Tente mais tarde.';
+  await igual(await rota(iniciar, { pepperIdentidade: () => null, codigoIndisponivel: () => false })(pedido(), contexto), 'CODIGO_INDISPONIVEL', CODIGO_OFF);
+  await igual(await rota(iniciar, { pepperIdentidade: () => 'p', codigoIndisponivel: () => true })(pedido(), contexto), 'CODIGO_INDISPONIVEL', CODIGO_OFF);
+  for (const arquivo of ['confirmar']) {
+    await igual(await rota(`app/b/[empresa]/minha-festa/api/${arquivo}/route.ts`, { pepperIdentidade: () => null })(pedido(), contexto), 'INDISPONIVEL', 'Indisponível agora. Tente mais tarde.');
+  }
+  assert.deepEqual(linhas, [
+    '[Kidmais Área da família] pepper da identidade ausente (503)',
+    '[Kidmais Área da família] envio de código indisponível (503)',
+    '[Kidmais Área da família] pepper da identidade ausente (503)',
+  ]);
+  // 4xx (origem recusada) não registra.
+  linhas.length = 0;
+  const r403 = await rota(iniciar, { origemPublicaValida: () => false, pepperIdentidade: () => null })(pedido(), contexto);
+  assert.equal(r403.status, 403);
+  assert.deepEqual(linhas, []);
+  // Toda resposta 503 das sete rotas: ou passa por indisponivelArea (motivo fixo), ou é a única do catch, que já
+  // registra o erro sanitizado logo antes.
+  for (const nome of ['acao', 'confirmar', 'documento', 'iniciar', 'pix', 'sair', 'trocar']) {
+    const fonte = readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8');
+    const semLinha = fonte.split('\n').filter((l) => /\b50\d\)/.test(l) && !l.includes('indisponivelArea('));
+    assert.ok(semLinha.length <= 1, `${nome}: ${semLinha.join('\n')}`);
+    for (const l of semLinha) {
+      const i = fonte.indexOf(l);
+      const antes = fonte.slice(fonte.lastIndexOf('} catch (error) {', i), i);
+      assert.match(antes, /console\.error\("\[Kidmais Área da família\] [^"]+", erroParaLog\(error\)\);/, `${nome}: 5xx sem linha`);
+    }
+  }
+  for (const [nome, motivo] of [['acao', 'ações da família indisponíveis (migration 125 ausente)'], ['trocar', 'troca de festa indisponível (migration 156 ausente)']]) {
+    assert.ok(readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8').includes(`indisponivelArea("${motivo}"`), nome);
+  }
+});

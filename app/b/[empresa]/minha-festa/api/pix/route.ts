@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { lerSessao } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
+  areaFamiliaLigada, indisponivelArea, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { contratoDaSessao } from "@/lib/area-familia/leitura";
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const dados = pedido.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!dados.success) return responderArea({ ok: false, erro: MENSAGENS.PARCELA_NAO_ENCONTRADA[0], codigo: "PARCELA_NAO_ENCONTRADA" }, 404);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;

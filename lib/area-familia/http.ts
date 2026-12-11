@@ -23,6 +23,16 @@ export function responderArea(corpo: unknown, status = 200, extra: Record<string
   return NextResponse.json(corpo, { status, headers: { ...HEADERS_AREA, ...extra } });
 }
 
+/**
+ * 5xx montado pela própria rota, sem exceção (pepper ausente, envio de código desligado, migration ausente): a mesma
+ * resposta de `responderArea` e uma linha de motivo fixo por resposta (observabilidade 6a r6). Só para 5xx; os ramos
+ * de `catch` já registram o erro sanitizado e não passam por aqui.
+ */
+export function indisponivelArea(motivo: string, corpo: unknown, status = 503) {
+  console.error(`[Kidmais Área da família] ${motivo} (${status})`);
+  return responderArea(corpo, status);
+}
+
 export const naoEncontrada = () => responderArea({ ok: false, erro: "Página não encontrada.", codigo: "NAO_ENCONTRADA" }, 404);
 
 /** Mesma recusa para tudo que envolve a prova: não diz se o link, o documento ou a festa existem. */
