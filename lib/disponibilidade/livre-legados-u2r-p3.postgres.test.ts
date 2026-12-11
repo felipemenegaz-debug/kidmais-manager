@@ -7,6 +7,7 @@ import { conectarDescartavel, encerrarDescartavel, semTransacaoExplicita } from 
 import { cenario, representante } from "../../scripts/integracao-importados-test-support.ts";
 import { carregarComBanco, executor, pedido } from "../marketing/harness-postgres.ts";
 import * as escopoAtual from "./escopo.ts";
+import { SONDAGEM_154 } from "../comercial/promocoes-pacote-db.ts";
 
 /**
  * U2r passo 3 (LOCAL 01/12/2026): "marcar livre" e os escritores de bloqueios antigos no regime de várias unidades.
@@ -434,10 +435,15 @@ async function compararPar(a: Client, sessao: Sessao, nome: string, preparar: ()
     const cfgNova = n.corpo.config as (Record<string, unknown> | undefined);
     if (cfgNova) { assert.equal(cfgNova.regime, null, `${nome}: fora do regime, regime: null`); delete cfgNova.regime; }
     assert.deepEqual([n.status, norm(n.corpo)], [v.status, norm(v.corpo)], `${nome}: resposta`);
+    // Promoções no pacote, fase 2 (#732, 13a0eddd): a rota nova lê as promoções da empresa e, sem a 154 (todos os modelos
+    // desta suíte), só faz a sondagem de catálogo dela, uma vez, e nada mais. Essa ida extra é retirada antes da comparação.
+    const sondagens = n.sql.filter((q) => q === SONDAGEM_154).length;
+    assert.ok(sondagens <= 1, `${nome}: no máximo uma sondagem da 154 (${sondagens})`);
+    const nSql = n.sql.filter((q) => q !== SONDAGEM_154);
     // D1 P2: a lista de unidades da resposta passa a vir da consulta que também traz a principal do regime (mesma posição,
     // uma ida por outra). Só essa troca é aceita; qualquer outra diferença na lista de SQL falha.
-    const trocas = n.sql.map((q, i) => (q === v.sql[i] ? null : [q, v.sql[i]])).filter((x) => x !== null);
-    assert.equal(n.sql.length, v.sql.length, `${nome}: mesmo número de idas`);
+    const trocas = nSql.map((q, i) => (q === v.sql[i] ? null : [q, v.sql[i]])).filter((x) => x !== null);
+    assert.equal(nSql.length, v.sql.length, `${nome}: mesmo número de idas`);
     for (const [nova, antiga] of trocas as [string, string][]) {
       assert.match(nova, /^SELECT r\.empresa_id IS NOT NULL AS em_regime, r\.principal_id::text AS principal_id, p\.nome AS principal_nome,/, `${nome}: troca só da consulta de unidades`);
       assert.match(antiga, /^SELECT id::text AS id, codigo, nome FROM public\.estabelecimentos\s+WHERE empresa_id = \$1::uuid AND public\.kidmais062_unidade_agendavel\(empresa_id, id\) ORDER BY nome, id$/, `${nome}: a antiga era a de unidades`);
