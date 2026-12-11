@@ -23,7 +23,9 @@ node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventa
   - commit `88a482a6`: 1.187, com o `testes-orfaos.test.ts` novo. São 846 executados pelo `ci.yml`, 304 pelo
     `postgres.yml` e 35 por nenhum comando;
   - commit desta correção: mesmos 1.187 arquivos, 845 pelo `ci.yml` e 36 por nenhum comando, depois que
-    `registro-migrations-banco.test.cjs` saiu dos ligados (classe F, abaixo).
+    `registro-migrations-banco.test.cjs` saiu dos ligados (classe F, abaixo);
+  - conserto do script (11/12, base `92fd17e9`): 1.188 arquivos, 847 pelo `ci.yml` e 35 por nenhum comando, com o
+    `registro-migrations-banco.test.cjs` de volta ao passo 1 e a classe F vazia.
 - **Catraca:** `lib/arquitetura/testes-orfaos.test.ts`, dentro do `check:v1:static`. Exceções em
   `lib/arquitetura/testes-orfaos-linha-de-base.json`, com classe e motivo; a lista só diminui.
 
@@ -38,8 +40,9 @@ node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventa
 | E | exige navegador, servidor, rede ou ambiente real | na linha de base, fora de propósito |
 | F | falha na CI por defeito do script testado | na linha de base; conserto do script é decisão de Felipe |
 
-**Totais:** 25 ligados (24 A e 1 B consertado), 27 C, 3 D, 5 E, 1 F. Soma 61. Na primeira versão eram 26 ligados: o
-`registro-migrations-banco.test.cjs` falhou na CI (Linux, Node 22.23.2) e passou para a classe F.
+**Totais:** 26 ligados (25 A e 1 B consertado), 27 C, 3 D, 5 E, 0 F. Soma 61; 35 exceções na linha de base. Na
+primeira versão eram 26 ligados; o `registro-migrations-banco.test.cjs` falhou na CI (Linux, Node 22.23.2), passou para a
+classe F (25 ligados, 36 exceções) e voltou aos ligados depois do conserto do script (seção da classe F).
 
 ## Tabela dos 61
 
@@ -50,7 +53,7 @@ Resultado isolado de cada arquivo, todos em `scripts/`. Condições da execuçã
 - Windows, Node 24.20 (o Node do sistema). **Erro desta primeira rodada:** o projeto fixa Node 22.23.2
   (`.node-version`), e um dos testes só passa no 24. Os passos foram repetidos depois com o 22.23.2 (seção Verificações).
 
-### Ligados no `ci.yml` (25)
+### Ligados no `ci.yml` (26)
 
 Ficam em três passos "Testes antes órfãos", depois de "Blocos de Shell da 114".
 
@@ -75,6 +78,7 @@ Ficam em três passos "Testes antes órfãos", depois de "Blocos de Shell da 114
 | fixture-atualizacao-staging.test.cjs | A | 12/12, 0,2 s | usado por `lib/comercial/fixture-atualizacao-staging.postgres.test.ts` |
 | cluster-descartavel-postgres.test.cjs | A | 14/14, 2,7 s | importado por `ensaio-lancamento-local.cjs` |
 | credito-natural.service.test.cjs | A | 1/1, 1,3 s | testa `lib/pagamentos/services/alteracao-financeira.service.ts` |
+| registro-migrations-banco.test.cjs | A (era F) | 23/23, 11,1 s, Node 22.23.2, depois do conserto do script | `scripts/registro-migrations-banco.cjs`, conferência de migrations em staging e production |
 | walle-avaliacao/metricas.test.mjs | A | 33/33, 0,1 s | alcançado por `walle-avaliacao/regressao-holdouts.test.mjs` (check estático) |
 | walle-avaliacao/interpretacoes-gravadas.test.mjs | B consertado | 7/8 antes, 8/8 depois, 1,6 s | ver nota 1 |
 | whatsapp-atendimento-retencao.test.mjs | A | 2/2, 0,1 s | rotina de retenção citada em `docs/lgpd/` e `docs/PRIVACIDADE_ATENDIMENTO_D1_D4.md` |
@@ -141,7 +145,9 @@ Para os três entrarem no `postgres.yml`, falta mais que um ajuste pequeno:
 
 Por isso não foram forçados.
 
-### Classe F: falha por defeito do script testado (1)
+### Classe F: falha por defeito do script testado (0; era 1, consertado em 11/12)
+
+O registro abaixo fica como histórico; o conserto está no fim da seção.
 
 | Arquivo | Resultado isolado | Motivo |
 | --- | --- | --- |
@@ -166,6 +172,26 @@ Ainda não está provado se isso acontece com o cliente `pg` real, que pode mant
 script é usado na promoção para production e não foi mexido. Consertá-lo (por exemplo, com um timer sem `unref` enquanto
 há instrução pendente) e religar o teste é decisão de Felipe.
 
+**Conserto (11/12/2026, branch `codex/registro-migrations-saida-20261211`, base `92fd17e9`).** Em
+`scripts/registro-migrations-banco.cjs`:
+- `esperar` e `comPrazo` não usam mais `unref`. O prazo de `comPrazo` já era limpo quando a promessa liquidava; o
+  prazo de liquidação da sessão de leitura só nasce se a perda chegar com a instrução ainda pendente e é limpo quando
+  ela liquida. O caminho feliz não espera nenhum prazo a mais.
+- `cli()` ganhou uma rede de segurança em `beforeExit`: se o laço esvaziar com a operação pendente, imprime
+  `RECUSADO SEM_RESULTADO ...` no stderr e sai com código 1. Os formatos e códigos que já existiam não mudaram.
+- Dois testes novos rodam o CLI num processo filho, com cliente simulado: (1) conexão cai e a instrução fica pendente:
+  espera os 10 s do prazo, imprime `ERRO_VERIFICACAO REGISTRO IDENTIDADE sqlstate=indisponivel` e `CODIGO 1`, sai com 1;
+  (2) instrução pendente sem nenhum recurso vivo: `RECUSADO SEM_RESULTADO`, sai com 1. Contra o script antigo, os dois
+  saem com código 0 e sem nenhuma linha.
+
+**Com o `pg` real, o defeito não se reproduziu.** Cluster descartável próprio (PostgreSQL 18.6, 127.0.0.1, porta
+55731), o CLI de verdade com o alvo e a identidade de staging trocados no processo por uma instrução `pg_sleep(30)`.
+Com a instrução pendente, a conexão caiu de três formas: `pg_terminate_backend`, `taskkill /F` do backend e
+`pg_ctl stop -m immediate`. Antes e depois do conserto, as três saíram com código 1 e a linha `CODIGO 1`
+(`ERRO_VERIFICACAO REGISTRO IDENTIDADE 57P01` ou `sqlstate=indisponivel`). O `pg` rejeita a consulta em curso quando o
+socket fecha, e o socket aberto segura o laço. O conserto vale como defesa: o script não depende mais desse
+comportamento do cliente para nunca sair 0 sem resultado.
+
 ### Classe E: fora da CI de propósito (5)
 
 | Arquivo | Resultado isolado | Motivo |
@@ -188,6 +214,9 @@ demais linhas rodaram com Node 24.20, salvo indicação.
 | Passo 3, comando exato (`bloco-shell-107-108`), Node 22.23.2 | 11/11, 17,7 s |
 | Tempo somado dos passos novos | cerca de 22 s |
 | `registro-migrations-banco.test.cjs` sozinho, Node 22.23.2 | 3 passam, 18 cancelados (reproduz a CI) |
+| Depois do conserto do script (11/12): o mesmo arquivo, Node 22.23.2, 3 vezes seguidas | 23/23 nas três, cerca de 11 s cada |
+| Depois do conserto: passo 1 do `ci.yml`, comando exato (20 arquivos `.cjs`), Node 22.23.2 | 199/199, 11,3 s |
+| Testes novos do CLI contra o script antigo | 2 falhas: código 0 e nenhuma linha (distinguem o defeito) |
 | Primeira rodada, passo 1 com 20 arquivos, Node 24.20 | 197/197 (não valia: Node errado) |
 | Catraca `testes-orfaos.test.ts` | 16/16 (r1 do Astra corrigida) |
 | Testes de `lib/arquitetura` | 111/111, 5,2 s |
@@ -207,8 +236,10 @@ Os números do `check:v1:static`, do `tsc` e do ESLint de cada rodada estão nos
 
 - O `ci.yml` em runner Linux com Node 22.23.2: só o GitHub prova. Os passos novos rodaram no Windows com o mesmo Node
   22.23.2. Na run 48783821242, o job parou no passo 1, então os passos 2 e 3 ainda não rodaram em Linux.
-- Se o defeito do `registro-migrations-banco.cjs` (saída 0 sem resultado depois de conexão perdida) acontece com o
-  cliente `pg` real.
+- ~~Se o defeito do `registro-migrations-banco.cjs` acontece com o cliente `pg` real.~~ Verificado em 11/12 num cluster
+  descartável: não acontece nos três jeitos de derrubar a conexão testados (seção da classe F). Não foi testada uma
+  conexão meio aberta (rede que some sem fechar o socket). Por inferência, não provada: o socket ainda aberto segura o
+  laço, então o risco ali é o processo demorar até o TCP desistir, não sair 0.
 - Os testes de bash (`bloco-shell-107-108`) em Linux.
 - O build do Render com e sem `.git`: o `render.yaml` roda `check:v1:static` no build. Sem metadados do git, a catraca
   pula as regras sobre a árvore real (a mesma revisão já passou por elas no GitHub) e roda só os autotestes, como faz o

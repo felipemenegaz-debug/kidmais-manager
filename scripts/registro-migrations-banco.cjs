@@ -211,10 +211,12 @@ const sqlstateDe = e => (typeof e?.severity === 'string' && typeof e?.code === '
 const fatal = e => { const c = sqlstateDe(e); return !c || /^08/.test(c) || ['57P01', '57P02', '57P03'].includes(c) || ['FATAL', 'PANIC'].includes(e?.severity); };
 const PARADA = Object.freeze({parada: true});
 class ErroLocal extends Error { constructor(local, causa) { super(local + ': ' + curta(causa)); this.local = local; } }
-const esperar = ms => new Promise(r => { const t = setTimeout(r, ms); t.unref?.(); });
+// Prazos SEM unref (11/12): um prazo que guarda instrução pendente tem de segurar o laço de eventos; com unref, perdido o socket,
+// nada mais o segurava e o Node saía com a promessa pendente (código 0, sem a linha CODIGO). Quem cria o prazo o limpa ao liquidar.
+const esperar = (ms, guardar) => new Promise(r => { const t = setTimeout(r, ms); guardar?.(t); });
 function comPrazo(p, ms, local) {
   let t;
-  const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('prazo ' + local), {prazo: true, local})), ms); t.unref?.(); });
+  const prazo = new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error('prazo ' + local), {prazo: true, local})), ms); });
   return Promise.race([Promise.resolve(p), prazo]).finally(() => clearTimeout(t));
 }
 /** COMMIT com prazo local: estouro destrói o socket (o servidor decide sozinho) e propaga erro sem SQLSTATE (INDETERMINADO). */
@@ -263,10 +265,13 @@ async function abrirSessaoLeitura(ctx, nome, corpo, {timeout = '60s'} = {}) {
     const texto = g.sql?.(info(), sql) ?? sql;
     g.registro?.({...info(), sql: texto});
     // Com a conexão perdida, espera a instrução em curso liquidar (para colher o SQLSTATE dela) por um prazo; depois segue.
-    const semLiquidacao = perda.then(() => esperar(prazoLiquidacao)).then(() => { throw Object.assign(new Error('sem liquidação'), {semLiquidacao: true}); });
+    // O prazo só nasce se a perda chegar com esta instrução ainda pendente, e é limpo quando ela liquida (sem atrasar a saída).
+    let liquidada = false, tLiquidacao;
+    const semLiquidacao = perda.then(() => (liquidada ? undefined : esperar(prazoLiquidacao, t => { tLiquidacao = t; })))
+      .then(() => { throw Object.assign(new Error('sem liquidação'), {semLiquidacao: true}); });
     semLiquidacao.catch(() => {});
     try {
-      return await Promise.race([db.query(texto, params), semLiquidacao]);
+      return await Promise.race([db.query(texto, params), semLiquidacao]).finally(() => { liquidada = true; clearTimeout(tLiquidacao); });
     } catch (e) {
       const codigo = sqlstateDe(e);
       // P0001 da instrução marcada, com a conexão viva e sem falha anterior: reprovação, classificada antes de criar falha.
@@ -1040,9 +1045,17 @@ async function principal(argv, env, deps = {}) {
   }
 }
 function cli() {
+  // Rede de segurança (11/12): o laço esvaziou com a operação ainda pendente = nunca sair 0 calado; recusa com código 1.
+  let concluido = false;
+  process.once('beforeExit', () => {
+    if (concluido) return;
+    concluido = true;
+    console.error('RECUSADO SEM_RESULTADO o processo terminaria com a operação pendente (nada a esperar); resultado desconhecido');
+    process.exitCode = 1;
+  });
   principal(process.argv.slice(2), process.env, {out: t => console.log(t)})
-    .then(({codigo}) => { console.log('CODIGO ' + codigo); process.exitCode = codigo; })
-    .catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
+    .then(({codigo}) => { concluido = true; console.log('CODIGO ' + codigo); process.exitCode = codigo; })
+    .catch(e => { concluido = true; console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
 module.exports = {ORDEM, chaveTrava, CHAVES_TRAVA, ANTECESSORA, PORTOES, PORTAO_TEXTO, validarPortao, ARQUIVOS_129, SQL, BACKUP, carregar129, lerDivergencias, avaliarPostcheck, sqlstateDe, fatal, abrirSessaoLeitura,
