@@ -266,7 +266,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado). Os 35 que ficaram fora estão na
   [linha de base](../../lib/arquitetura/testes-orfaos-linha-de-base.json), com classe e motivo: 27 testam script de uso
   único já executado (C), 3 precisam de PostgreSQL descartável (D) e 5 precisam de navegador ou ambiente real (E). A
-  lista só diminui: `--gravar` recusa órfão novo.
+  lista só diminui: `--gravar` recusa órfão novo. Só conta como execução o arquivo passado ao node (`node --test`, direto ou
+  por `npm run`); a lista de arquivos vem do `git ls-files`. Tabela dos 61, resultados e o que não foi verificado:
+  [CI_TESTES_ORFAOS_20261211.md](../CI_TESTES_ORFAOS_20261211.md).
 
 ## 9. Riscos conhecidos e dívida
 
