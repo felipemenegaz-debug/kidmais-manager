@@ -11,6 +11,7 @@ import * as origemAdmin from '../../../../../../lib/http/admin-origin.ts';
 import * as senha from '../../../../../../lib/autenticacao/senha.ts';
 import * as erros from '../../../../../../lib/whatsapp/errors.ts';
 import * as demo from '../../../../../../lib/whatsapp/demo-ativos-teste.ts';
+import * as errosDoServidor from '../../../../../../lib/http/erros-do-servidor.ts';
 import type { TenantComprovado } from '../../../../../../lib/saas/provar-tenant.ts';
 
 /**
@@ -70,6 +71,7 @@ function rota(c: Cenario = {}) {
     '../clientes/services/errors.ts': errosCliente,
     '../http/api-response.ts': { apiErrorResponse: (e: { message: string; code: string; httpStatus: number }) => requireModule('next/server').NextResponse.json({ ok: false, erro: e.message, codigo: e.code }, { status: e.httpStatus }) },
     './errors.ts': erros,
+    '../http/erros-do-servidor.ts': errosDoServidor,
   } as Record<string, unknown>)[id]);
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input); graph.push({ url, method: init?.method ?? 'GET' });

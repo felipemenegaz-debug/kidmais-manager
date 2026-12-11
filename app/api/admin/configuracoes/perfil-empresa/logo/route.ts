@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant } from '@/lib/perfil/tenant';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
@@ -12,7 +13,10 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 function fail(error: unknown) {
-    if (isClienteServiceError(error) || error instanceof PacoteAdminError) return json({ ok:false, erro:error.message, codigo:error.code },error.httpStatus);
+    if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+        registrarFalhaDeServico('[Kidmais Perfil API]', error, error.httpStatus);
+        return json({ ok:false, erro:error.message, codigo:error.code },error.httpStatus);
+    }
     return json({ ok:false, erro:'Não foi possível preparar a logo.' },500);
 }
 

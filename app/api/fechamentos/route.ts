@@ -147,6 +147,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // Mesmo formato da recusa do escopo abaixo (código de empresa inválido = 404 do escopo).
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
     }
     return apiErrorResponse(error);
@@ -213,6 +214,7 @@ export async function POST(request: NextRequest) {
         })
         : null;
       if (preferencia) return preferencia;
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code },
         { status: error.httpStatus },
@@ -234,6 +236,7 @@ export async function POST(request: NextRequest) {
     pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   } catch (error) {
     if (error instanceof PacoteAdminError) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code },
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },

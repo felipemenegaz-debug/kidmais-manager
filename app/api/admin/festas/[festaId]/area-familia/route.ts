@@ -8,6 +8,7 @@ import { areaFamiliaLigada, pepperIdentidade } from "@/lib/area-familia/http";
 import { repetirSeTravaOcupada } from "@/lib/area-familia/varias-festas";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 
 export const runtime = "nodejs";
@@ -32,7 +33,10 @@ const acao = z.discriminatedUnion("acao", [
 ]);
 
 function erro(error: unknown) {
-  if (error instanceof AreaFamiliaError) return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  if (error instanceof AreaFamiliaError) {
+    registrarFalhaDeServico("[Kidmais Área da Família API]", error, error.httpStatus);
+    return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  }
   return apiErrorResponse(error);
 }
 

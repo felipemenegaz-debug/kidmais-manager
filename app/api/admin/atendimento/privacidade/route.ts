@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import {
   configurarRetencao, definirExpiracaoArquivo, excluirConversaAPedido, reativarArquivo, revogarArquivo, situacaoPrivacidade, trocarLinkArquivo,
@@ -25,7 +26,10 @@ const acao = z.discriminatedUnion('acao', [
 ]);
 const resposta = (corpo: unknown, status = 200) => NextResponse.json(corpo, { status, headers: { 'Cache-Control': 'no-store' } });
 function erro(e: unknown) {
-  if (isClienteServiceError(e)) return resposta({ ok: false, erro: e.message, codigo: e.code }, e.httpStatus);
+  if (isClienteServiceError(e)) {
+    registrarFalhaDeServico('[Kidmais Atendimento API]', e, e.httpStatus);
+    return resposta({ ok: false, erro: e.message, codigo: e.code }, e.httpStatus);
+  }
   // Sem vínculo comprovado com a empresa ativa: acesso negado (nunca 503).
   if ((e as { code?: unknown })?.code === 'TENANT_NAO_COMPROVADO') return resposta({ ok: false, erro: 'Seu acesso não inclui esta empresa.', codigo: 'ATENDIMENTO_SEM_ACESSO' }, 403);
   const r = respostaDeErroAtendimento(e);

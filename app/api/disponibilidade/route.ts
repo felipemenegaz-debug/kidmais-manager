@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import type { HorarioCandidatoPublico } from "@/lib/disponibilidade/services/models";
 import { aplicarOferta, ofertasDoIntervalo } from "@/lib/comercial/oferta-intervalo";
 import { NextRequest, NextResponse } from "next/server";
@@ -222,6 +222,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Disponibilidade API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,

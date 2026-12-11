@@ -2,6 +2,7 @@ import { flagLigada } from "../config/ler.ts";
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
 import { verificarOrigem } from "../http/admin-crm-api.ts";
+import { registrarFalhaDeServico } from "../http/erros-do-servidor.ts";
 import { isClienteServiceError } from "../clientes/services/errors.ts";
 import { ipDaRequisicao, lerJson } from "../acessos/http.ts";
 import { isSatisfacaoError, SatisfacaoError } from "./erros.ts";
@@ -28,6 +29,7 @@ export function responderPublico(data: unknown, status = 200) {
 
 export function falharPublico(error: unknown) {
   if (isSatisfacaoError(error)) {
+    registrarFalhaDeServico("[satisfacao]", error, error.httpStatus);
     const res = responderPublico({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
     const segundos = error.details?.retryAfterSegundos;
     if (error.httpStatus === 429 && typeof segundos === "number" && Number.isFinite(segundos) && segundos > 0) res.headers.set("Retry-After", String(Math.max(1, Math.ceil(segundos))));

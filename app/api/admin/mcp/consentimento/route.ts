@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { contextoDaSessao } from "@/lib/autenticacao/contexto";
 import { db } from "@/lib/db/postgres";
 import { lerJsonLimitado } from "@/lib/integracoes/mcp/corpo";
@@ -25,7 +26,10 @@ const corpoSchema = z.object({
 const corpoRecusado = (status: number) => jsonNoStore({ ok: false, erro: "Pedido inválido.", codigo: "CORPO_INVALIDO" }, { status });
 
 function falha(error: unknown) {
-  if (error instanceof ErroOAuth) return jsonNoStore({ ok: false, erro: error.message, codigo: error.codigo }, { status: error.status });
+  if (error instanceof ErroOAuth) {
+    registrarFalhaDeServico("[Kidmais MCP consentimento]", error, error.status);
+    return jsonNoStore({ ok: false, erro: error.message, codigo: error.codigo }, { status: error.status });
+  }
   if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido) return jsonNoStore({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "INDISPONIVEL" }, { status: 503 });
   if (error instanceof SchemaMcpAusente) return jsonNoStore({ ok: false, erro: "Conexão com assistentes externos indisponível.", codigo: "INDISPONIVEL" }, { status: 503 });
   return apiErrorResponse(error);

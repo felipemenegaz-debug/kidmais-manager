@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { ZodError, z } from 'zod';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { registrarAuditoria } from '@/lib/clientes/repositories/auditoria.repository';
 import { ClienteServiceError, isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
@@ -81,8 +82,10 @@ function json(data: unknown, status = 200) {
 function fail(error: unknown) {
     if (error instanceof ZodError || error instanceof SyntaxError)
         return json({ ok: false, erro: 'Confira os dados do perfil.' }, 400);
-    if (isClienteServiceError(error) || error instanceof PacoteAdminError)
+    if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+        registrarFalhaDeServico('[Kidmais Perfil API]', error, error.httpStatus);
         return json({ ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null }, error.httpStatus);
+    }
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.', codigo: 'PERFIL_CONFLITO' }, 409);

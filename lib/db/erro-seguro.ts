@@ -65,6 +65,28 @@ export function mascararTexto(valor: string, max = LIMITE_MENSAGEM): string {
     .slice(0, max);
 }
 
+const DATA_NO_INICIO = /^(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})/;
+
+/**
+ * Texto livre que vai ao console (linha de log, motivo de rejeição, quadro de pilha): as mesmas máscaras de e-mail,
+ * URL com credencial ou query e 8+ dígitos, mas sem cortar, sem juntar linhas e sem a máscara de valor citado (que
+ * estragaria JSON formatado). Data (2026-12-11, 11/12/2026) no começo do trecho não conta como número. Sem '@',
+ * dígito nem '://', devolve o próprio texto (custo de um teste por chamada).
+ */
+export function mascararTextoLivre(valor: string): string {
+  if (!/[@\d]|:\/\//.test(valor)) return valor;
+  return valor
+    .replace(/[   -‍  ⁠　﻿]/g, " ")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, "$1<credencial>@")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#][^\s]*/gi, "$1?<query>")
+    // Parte local entre aspas, também escapada dentro de JSON (\"ana\"@...); o domínio para na barra invertida para
+    // não engolir o escape de uma aspa (o JSON continua válido).
+    .replace(/\\"[^"\\\n]{0,64}\\"@[^\s@"'<>()\\]+/g, "<email>")
+    .replace(/"[^"\\\n]{0,64}"@[^\s@"'<>()\\]+/g, "<email>")
+    .replace(/[^\s@"'<>()]+@[^\s@"'<>()\\]+/g, "<email>")
+    .replace(/\+?\d[\d.\-‐-―/() ]*\d/g, (trecho) => (trecho.replace(DATA_NO_INICIO, "").replace(/\D/g, "").length >= 8 ? "<numero>" : trecho));
+}
+
 function seguro(erro: unknown, profundidade: number): ErroSeguro {
   if (erro === null || (typeof erro !== "object" && typeof erro !== "function")) {
     // Valor lançado que não é objeto: string vira mensagem mascarada; o resto, só o tipo.
@@ -102,17 +124,35 @@ function fixar(alvo: object, chave: string | symbol, valor: unknown) {
   Object.defineProperty(alvo, chave, { value: valor, enumerable: false, writable: true, configurable: true });
 }
 
+/**
+ * Quadros da pilha só quando dá para separá-los da mensagem com certeza. Linha com "    at ..." pode vir da própria
+ * mensagem (multilinha, "    at sint@exemplo.com (x.js:1:1)" tem o formato exato de quadro do V8), então filtrar por
+ * forma não basta. O V8 monta a pilha como `nome: mensagem` (o Error.prototype.toString da hora em que a pilha é lida
+ * pela primeira vez) seguido dos quadros; os quadros entram só se a pilha começa exatamente com esse cabeçalho, cru,
+ * mais uma quebra de linha, e o cabeçalho é cortado inteiro. Mensagem trocada depois da pilha, pilha formatada por
+ * outro, nome ou mensagem que não são texto: nenhum quadro (falha para o lado seguro). Cada quadro ainda passa pela
+ * máscara de texto livre. Mantidos porque arquivo:linha é o que permite depurar a falha em production.
+ */
+function quadrosDaPilha(erro: Error): string[] {
+  const pilha = ler(erro, "stack");
+  const nome = ler(erro, "name");
+  const mensagem = ler(erro, "message");
+  if (typeof pilha !== "string" || (nome !== undefined && typeof nome !== "string") || (mensagem !== undefined && typeof mensagem !== "string")) return [];
+  const n = nome ?? "Error";
+  const m = mensagem ?? "";
+  const cabecalho = n === "" ? m : m === "" ? n : `${n}: ${m}`;
+  if (!pilha.startsWith(`${cabecalho}\n`)) return [];
+  return pilha.slice(cabecalho.length + 1).split("\n").slice(0, LIMITE_QUADROS).filter((l) => /^ {4}at \S/.test(l)).map(mascararTextoLivre);
+}
+
 function copia(erro: Error, profundidade: number): Error {
   const resultado = Object.create(Object.getPrototypeOf(erro) ?? Error.prototype) as Error;
   const nome = identificador(ler(erro, "name"), 60) ?? "Error";
   const textoDaMensagem = ler(erro, "message");
   const mensagem = typeof textoDaMensagem === "string" ? mascararTexto(textoDaMensagem) : "";
-  const pilha = ler(erro, "stack");
-  // Só os quadros "at ..." (arquivo:linha); o cabeçalho da pilha repete a mensagem crua e é refeito com a mascarada.
-  const quadros = typeof pilha === "string" ? pilha.split("\n").filter((l) => /^\s+at /.test(l)).slice(0, LIMITE_QUADROS) : [];
   fixar(resultado, "name", nome);
   fixar(resultado, "message", mensagem);
-  fixar(resultado, "stack", [`${nome}: ${mensagem}`, ...quadros].join("\n"));
+  fixar(resultado, "stack", [`${nome}: ${mensagem}`, ...quadrosDaPilha(erro)].join("\n"));
   for (const campo of CAMPOS_DA_COPIA) {
     const valor = identificador(ler(erro, campo), campo === "code" ? 40 : 63);
     if (valor !== undefined) (resultado as unknown as Record<string, unknown>)[campo] = valor;

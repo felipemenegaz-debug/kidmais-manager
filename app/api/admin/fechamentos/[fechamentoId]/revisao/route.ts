@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
@@ -31,6 +31,7 @@ function resposta(data: unknown, status = 200) {
 }
 function erro(error: unknown) {
   if (isClienteServiceError(error) || isFechamentoServiceError(error) || error instanceof PacoteAdminError) {
+    registrarFalhaDeServico("[Kidmais Revisão Comercial API]", error, error.httpStatus);
     return resposta({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
   }
   if (error instanceof CondicaoPagamentoError || error instanceof z.ZodError || error instanceof SyntaxError) {

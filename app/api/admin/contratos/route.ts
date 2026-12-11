@@ -1,4 +1,4 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -36,6 +36,7 @@ function erroContrato(error: unknown) {
   // Fechamento fora do tenant (404 igual) ou tenant não comprovado (403).
   if (error instanceof ResumoTenantError || error instanceof PacoteAdminError) return apiErrorResponse(error);
   if (isContratoServiceError(error) || isClienteServiceError(error)) {
+    registrarFalhaDeServico("[Kidmais Contratos API]", error, error.httpStatus);
     return noStore(
       NextResponse.json(
         {

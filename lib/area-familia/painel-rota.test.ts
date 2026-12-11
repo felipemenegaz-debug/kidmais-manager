@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { z } from "zod";
+import * as errosDoServidor from "../http/erros-do-servidor.ts";
 
 // AF-R3: o painel "Acesso da família" (GET e POST) é só da Gestão da empresa comprovada. A rota real é transpilada e
 // roda com dependências falsas: nenhum banco, sessão ou serviço real é carregado.
@@ -34,6 +35,7 @@ function carregarRota(tenant: typeof GESTAO) {
       apiErrorResponse: (erro: { httpStatus?: number }) => Response.json({ ok: false }, { status: erro.httpStatus ?? 500 }),
     },
     "@/lib/http/admin-crm-api": { exigirApiAdminCrmDisponivel: async () => ({ sessao: "sintetica" }) },
+    "@/lib/http/erros-do-servidor": errosDoServidor,
     "@/lib/saas/provar-tenant": {
       withTenantTransaction: async (_s: unknown, _e: unknown, fn: (tx: unknown, t: typeof GESTAO) => unknown) => fn({}, tenant),
       // Mesma regra de lib/saas/provar-tenant.ts (conferida abaixo pelo texto da guarda real).

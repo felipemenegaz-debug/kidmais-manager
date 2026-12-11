@@ -8,6 +8,7 @@ import {
 import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse } from '@/lib/http/api-response';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 
 export const runtime = 'nodejs';
@@ -58,6 +59,7 @@ function erroDeBanco(e: unknown) {
 
 function resposta(e: unknown) {
   if (e instanceof IntegracaoImportadoError) {
+    registrarFalhaDeServico('[Kidmais Importados API]', e, e.httpStatus);
     return NextResponse.json({ ok: false, erro: e.message, codigo: e.code, detalhes: e.details ?? null }, { status: e.httpStatus, headers: semCache });
   }
   return erroDeBanco(e) ?? apiErrorResponse(e);

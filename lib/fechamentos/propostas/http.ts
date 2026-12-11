@@ -4,6 +4,7 @@ import { ZodError } from "zod";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { exigirApiAdminCrmDisponivel } from "../../http/admin-crm-api.ts";
 import { apiErrorResponse, jsonNoStore } from "../../http/api-response.ts";
+import { registrarFalhaDeServico } from "../../http/erros-do-servidor.ts";
 import { withTenantTransaction, type TenantComprovado } from "../../saas/provar-tenant.ts";
 import { enderecoPublicoAbsoluto } from "../rota-publica.ts";
 import { PropostaError } from "./erros.ts";
@@ -93,6 +94,7 @@ export async function rotaNoTenant<T>(
 
 export function respostaErroProposta(error: unknown) {
   if (error instanceof PropostaError) {
+    registrarFalhaDeServico("[Kidmais Proposta API]", error, error.httpStatus);
     return jsonNoStore({ ok: false, codigo: error.code, erro: error.message, detalhes: error.details ?? null }, { status: error.httpStatus });
   }
   if (error instanceof ZodError) {

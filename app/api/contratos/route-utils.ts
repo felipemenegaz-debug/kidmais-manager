@@ -29,6 +29,7 @@ export function contextoContratoPublicoDaRequest(request: NextRequest) {
 
 export function erroContratoPublico(error: unknown) {
   if (error instanceof FestaError) {
+    registrarFalhaDeServico("[Kidmais Contrato Público]", error, error.status);
     return noStoreContrato(NextResponse.json({ ok: false, erro: error.message, codigo: 'FORMALIZACAO_FESTA_RECUSADA' }, { status: error.status }));
   }
   if (error && typeof error === 'object' && 'code' in error && ['23514', '23505', '40001', '40P01', '55P03'].includes(String(error.code))) {

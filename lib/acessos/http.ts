@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { isClienteServiceError } from '../clientes/services/errors.ts';
 import { isAcessoServiceError, tabelaAusente } from './erros.ts';
 import { ambienteDaOrigem, origemConfiavel } from '../http/origem-cliente.ts';
+import { registrarFalhaDeServico } from '../http/erros-do-servidor.ts';
 
 /**
  * HTTP comum dos fluxos de acesso (painel do desenvolvedor, perfil, convite e recuperação).
@@ -39,6 +40,8 @@ export function comRetryAfter(res: NextResponse, status: number, details: Record
 }
 
 export function falhar(error: unknown) {
+    if (isAcessoServiceError(error) || isClienteServiceError(error))
+        registrarFalhaDeServico('[Kidmais Acessos API]', error, error.httpStatus);
     if (isAcessoServiceError(error))
         return comRetryAfter(responder({ ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null }, error.httpStatus), error.httpStatus, error.details);
     if (isClienteServiceError(error))

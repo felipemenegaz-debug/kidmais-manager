@@ -5,6 +5,7 @@ import * as crypto from 'node:crypto';
 import ts from 'typescript';
 import { z } from 'zod';
 import { IntegracaoImportadoError } from './servico.ts';
+import * as errosDoServidor from '../../http/erros-do-servidor.ts';
 
 /**
  * Rota da integração carregada de verdade (dependências de sessão e transação simuladas): cada recusa de domínio e
@@ -29,6 +30,7 @@ function carregar(falha: () => unknown, capturado: { ctx?: Record<string, unknow
       conferirFinanceiro: async () => falha(),
     },
     '@/lib/financeiro/calculos': { hojeBrasilia: () => '2026-10-03' },
+    '@/lib/http/erros-do-servidor': errosDoServidor,
     '@/lib/http/admin-crm-api': {
       exigirApiAdminCrmDisponivel: async () => ({ usuario_id: 'u1', autenticado_em: '2026-10-03T12:00:00Z' }),
       tokenAdmin: () => 'token',
