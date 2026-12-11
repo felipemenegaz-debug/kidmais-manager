@@ -124,12 +124,14 @@ function previsao(est, escopo) {
  * encerrando a sessão (57P01..57P03). */
 const SQLSTATE_INDETERMINADO = /^(08[0-9A-Z]{3}|40003|57P0[123])$/;
 
-/** O COMMIT pode ter chegado ao banco: sem resposta do servidor (erro do pg traz severity e SQLSTATE; EPIPE, ECONNRESET
- * e afins não), com um SQLSTATE de desfecho desconhecido, ou com severidade FATAL/PANIC (r1 P2 da correção: o servidor
- * pode cair depois de gravar o commit e antes de confirmar). Só um ERROR que confirma o aborto vira RECUSADO. */
+/** O COMMIT pode ter chegado ao banco, salvo prova do contrário. RECUSADO só com severidade exatamente ERROR (a sessão
+ * segue viva e a transação abortou) e um SQLSTATE que não seja de desfecho desconhecido. Todo o resto é INDETERMINADO:
+ * sem resposta do servidor (EPIPE, ECONNRESET...), FATAL/PANIC (o servidor pode cair depois de gravar o commit) e
+ * severidade traduzida ou desconhecida (r2 P2 da correção: lc_messages em português manda S=PÂNICO; na dúvida, conferir
+ * pelo id custa pouco, e dizer RECUSADO de uma eliminação gravada é o erro caro). */
 function semRespostaDoBanco(e) {
-  const comSqlstate = typeof e?.severity === 'string' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code);
-  return !comSqlstate || SQLSTATE_INDETERMINADO.test(e.code) || ['FATAL', 'PANIC'].includes(e.severity);
+  const recusaConfirmada = e?.severity === 'ERROR' && typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) && !SQLSTATE_INDETERMINADO.test(e.code);
+  return !recusaConfirmada;
 }
 
 async function conectar(ctx, app) {

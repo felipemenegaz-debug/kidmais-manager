@@ -173,7 +173,7 @@ test('r2 P2 do recorte A4: argumento solto recusa antes de conectar (LEITURA sem
 
 test('r2 P2 do recorte A4: COMMIT com SQLSTATE de desfecho desconhecido sai INDETERMINADO com o id, sem ROLLBACK', async () => {
   const aplicar = [...base, '--documento', D, '--aplicar-autorizado', '--pedido', 'PED-7'];
-  for (const [code, severity] of [['08007', 'FATAL'], ['40003', 'ERROR'], ['08006', 'ERROR'], ['57P01', 'FATAL'], ['XX000', 'PANIC'], ['XX000', 'FATAL']]) {
+  for (const [code, severity] of [['08007', 'FATAL'], ['40003', 'ERROR'], ['08006', 'ERROR'], ['57P01', 'FATAL'], ['XX000', 'PANIC'], ['XX000', 'FATAL'], ['XX000', 'PÂNICO'], ['40001', 'ERRO'], ['40001', undefined]]) {
     const b = bancoFalso({ commit: Object.assign(new Error('desfecho desconhecido'), { code, severity }) });
     await assert.rejects(executar(aplicar, {}, { ...b, log: () => {} }),
       e => e instanceof Parada && /^INDETERMINADO eliminacao=elim-1: desfecho do COMMIT desconhecido; .*ia_eliminacoes/.test(e.saida), code + '/' + severity);
