@@ -1,0 +1,145 @@
+{
+  "leiaMe": "Catraca de testes órfãos (lib/arquitetura/testes-orfaos.test.ts): arquivos de teste que nenhum comando executa, com classe e motivo. Classes: B = desatualizado; o que ele testa continua vivo, conserto pendente; C = testa script de uso único já executado; apagar junto com o script é decisão de Felipe; D = exige PostgreSQL; fora do executor do postgres.yml; E = exige navegador, servidor, rede ou ambiente real; fora da CI de propósito. Só diminui: o gerador recusa entrada nova. Gerar: node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --gravar",
+  "excecoes": {
+    "scripts/assinatura-aviso-email-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "envio único do aviso sintético em staging (docs/AVISO_EMAIL_STAGING_20261009.md, 09/10/2026); só o próprio teste cita o script"
+    },
+    "scripts/assinatura-isencao-staging-diagnostico.test.cjs": {
+      "classe": "C",
+      "motivo": "leitura pontual da isenção em staging de 09/10/2026 (docs/CONCLUSAO_INTEGRACAO_20261009.md); só o próprio teste cita o script"
+    },
+    "scripts/assinatura-staging-preflight.test.cjs": {
+      "classe": "C",
+      "motivo": "pré-voo da rodada 5 do ensaio de assinatura (docs/ENSAIO_ASSINATURA_RODADA5_20261009.md); referências fixas da época"
+    },
+    "scripts/assinatura-webhook-porta.test.cjs": {
+      "classe": "C",
+      "motivo": "porta exclusiva da homologação do webhook Asaas executada em 09/10/2026 (docs/HOMOLOGACAO_WEBHOOK_20261009.md)"
+    },
+    "scripts/backup-lancamento-production.test.cjs": {
+      "classe": "C",
+      "motivo": "backup do lançamento executado uma vez em 11/10/2026 (docs/BACKUP_PRODUCTION_LANCAMENTO_20261011.md); citado por preparar-comando-backup-production.cjs, também da época"
+    },
+    "scripts/bloco-shell-migracoes-producao-20261019.test.cjs": {
+      "classe": "C",
+      "motivo": "pacote de migrations de production de 19/10/2026, superado pela promoção posterior; 16/16 passam, mas levam 141 s"
+    },
+    "scripts/bloco-shell-s3s4-staging-20261020.test.cjs": {
+      "classe": "C",
+      "motivo": "homologação S3/S4 de staging de 20/10/2026 (docs/HOMOLOGACAO_S3_S4_STAGING_20261020.md); 7/9, cópia temporária sem alvo-staging.cjs"
+    },
+    "scripts/concorrencia-vagas-isolado.test.cjs": {
+      "classe": "C",
+      "motivo": "execução C1–C6 de 10/10/2026 já registrada (docs/CONCORRENCIA_VAGAS_ISOLADO_20261010.md); 10/11, INVENTARIO_MUDOU"
+    },
+    "scripts/configuracao-homologacao-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "configuração da homologação de staging de outubro/2026; só o próprio teste e docs da época citam"
+    },
+    "scripts/credito-projetado-ui.test.cjs": {
+      "classe": "E",
+      "motivo": "copia o repositório, sobe o Next na porta 3102 e abre navegador (playwright)"
+    },
+    "scripts/criar-demo-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "jornada demo de staging de 12/09/2026 (f167ccb5); só o próprio teste cita o script"
+    },
+    "scripts/cutover-lancamento-production.test.cjs": {
+      "classe": "C",
+      "motivo": "virada de production do lançamento (docs/RODADA_FINAL_LANCAMENTO_20261013.md), substituída pelo reparo de 20/10"
+    },
+    "scripts/email-staging-lancamento.test.cjs": {
+      "classe": "C",
+      "motivo": "envio de teste do lançamento (docs/EMAIL_STAGING_LANCAMENTO_20261011.md), substituído pelos deploys de #159 e #162"
+    },
+    "scripts/festa-016-reparo-encoding.test.cjs": {
+      "classe": "E",
+      "motivo": "exige ambiente .local-festa/environments.json e PostgreSQL de clone manual"
+    },
+    "scripts/festa-navegacao-manual.test.cjs": {
+      "classe": "E",
+      "motivo": "exige --festa-id=UUID de um clone manual de Festa"
+    },
+    "scripts/homologacao-fundador-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "homologação Fundador em staging de 10/10/2026 (docs/HOMOLOGACAO_FUNDADOR_STAGING_20261010.md)"
+    },
+    "scripts/homologacao-pagamento-renovacao-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "homologação de pagamento e renovação de 10/10/2026; 16/20, fixtures e matriz da época"
+    },
+    "scripts/homologacao-pagamento-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "rodada 3 de pagamento, marcada como substituída em docs/HOMOLOGACAO_PAGAMENTO_RENOVACAO_STAGING_20261010.md"
+    },
+    "scripts/homologacao-planos-cotacao-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "homologação de planos e cotação de 10/10/2026 (docs/HOMOLOGACAO_PLANOS_COTACAO_STAGING_20261010.md)"
+    },
+    "scripts/homologacao-renovacao-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "homologação de renovação de 10/10/2026; 19/21, matriz da época (AGUARDANDO_ULTIMA_PARCELA)"
+    },
+    "scripts/lixeira-interacao.test.mjs": {
+      "classe": "E",
+      "motivo": "exige playwright e navegador"
+    },
+    "scripts/migration-079-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "aplicador da 079 em staging, aplicada em 11/10/2026 (scripts/production/check-migrations.mjs); citado só em comentário e em scripts/guarda-salao-excecoes.cjs"
+    },
+    "scripts/migrations-076-077-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "aplicador da 076/077 em staging, aplicadas em 10/10/2026 (scripts/production/check-migrations.mjs); citado só em comentário e em scripts/guarda-salao-excecoes.cjs"
+    },
+    "scripts/migrations-producao-20261019.test.cjs": {
+      "classe": "C",
+      "motivo": "manifesto do pacote de 19/10/2026; citado só por bloco-shell, ensaio e reparo da mesma época"
+    },
+    "scripts/navegador-local-posconferencia.test.cjs": {
+      "classe": "C",
+      "motivo": "pós-conferência da homologação local de navegador de 10/10/2026"
+    },
+    "scripts/navegador-local-seed.test.cjs": {
+      "classe": "C",
+      "motivo": "semente da homologação local de navegador de 10/10/2026; 14/15, INVENTARIO_MUDOU; citado em scripts/guarda-salao-excecoes.cjs"
+    },
+    "scripts/navegador-local-servidor.test.cjs": {
+      "classe": "C",
+      "motivo": "servidor da homologação local de navegador de 10/10/2026"
+    },
+    "scripts/preflight-lancamento-production.test.cjs": {
+      "classe": "C",
+      "motivo": "pré-voo P0b do lançamento de production (outubro/2026), alvo e etapas fixos da época"
+    },
+    "scripts/registro-migrations-banco.postgres-r2.test.cjs": {
+      "classe": "D",
+      "motivo": "exige cluster descartável (KIDMAIS_REGISTRO_PG_PORTA); o executor do postgres.yml só varre .ts em app/, components/, lib/"
+    },
+    "scripts/registro-migrations-banco.postgres.test.cjs": {
+      "classe": "D",
+      "motivo": "exige cluster descartável (KIDMAIS_REGISTRO_PG_PORTA); o executor do postgres.yml só varre .ts em app/, components/, lib/"
+    },
+    "scripts/registro-migrations-banco.staging.test.cjs": {
+      "classe": "D",
+      "motivo": "exige cluster descartável (KIDMAIS_REGISTRO_PG_PORTA), modelo igual ao staging; executor só varre .ts em app/, components/, lib/"
+    },
+    "scripts/s3-cadastro-staging.test.cjs": {
+      "classe": "C",
+      "motivo": "S3 cadastro real aprovado em 20/10/2026 (docs/HOMOLOGACAO_S3_S4_STAGING_20261020.md)"
+    },
+    "scripts/s3s4-staging-20261020.test.cjs": {
+      "classe": "C",
+      "motivo": "pacote S3/S4 de 20/10/2026; 13/14, regex do Fundador anterior a descontoContinuidadePercentual"
+    },
+    "scripts/sonda-cobranca-removida-asaas.test.cjs": {
+      "classe": "C",
+      "motivo": "sonda única no Asaas sandbox (docs/SONDA_COBRANCA_REMOVIDA_ASAAS_20261010.md)"
+    },
+    "scripts/ux-contratos-perfil.test.cjs": {
+      "classe": "E",
+      "motivo": "exige playwright e navegador"
+    }
+  }
+}

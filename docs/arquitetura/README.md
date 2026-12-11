@@ -257,9 +257,16 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - Testes de arquitetura, dentro do `check:v1:static`: [fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts)
   (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota) e
   [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente) e
-  [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR). A IA tem
-  ainda o seu
+  [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR) e
+  [testes-orfaos.test.ts](../../lib/arquitetura/testes-orfaos.test.ts) (todo arquivo de teste é executado por algum
+  comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`). A IA tem ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
+- Testes órfãos (fatia 7c, 11/12/2026): o inventário sai de
+  `node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventario` (cada teste e quem o executa).
+  Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado). Os 35 que ficaram fora estão na
+  [linha de base](../../lib/arquitetura/testes-orfaos-linha-de-base.json), com classe e motivo: 27 testam script de uso
+  único já executado (C), 3 precisam de PostgreSQL descartável (D) e 5 precisam de navegador ou ambiente real (E). A
+  lista só diminui: `--gravar` recusa órfão novo.
 
 ## 9. Riscos conhecidos e dívida
 
@@ -274,6 +281,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
+- **35 testes fora de qualquer comando**, listados com motivo na linha de base de `testes-orfaos` (seção 8). Os 27 de
+  uso único (C) esperam decisão de Felipe sobre apagar. Os 3 de PostgreSQL (`scripts/registro-migrations-banco.*`) são
+  `.cjs` em `scripts/` e o executor do `postgres.yml` só varre `.ts` em `app/`, `components/` e `lib/`.
 
 ## 10. Onde achar o resto
 
