@@ -9,26 +9,29 @@ import { comLink, comMarca, marcasIniciais, marcasVigentes } from "./visita.ts";
 
 const UUID = "7b0f7d3e-3c55-4f6e-9d5e-2a9f1b8c4d21";
 
-test("F3: corpo das ações — uma ação por vez, estrito, ids uuid, limites de texto", () => {
+test("F3: corpo das ações — uma ação por vez, estrito, ids uuid, festa exibida obrigatória, limites de texto", () => {
   const aceita = (x: unknown) => corpoAcaoFamilia.safeParse(x).success;
-  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID }));
-  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID, observacao: null }));
-  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID, observacao: "x".repeat(280) }));
-  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID, observacao: "x".repeat(281) }));
-  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", parcela: "1" }), "id que não é uuid");
-  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID, valor: 100 }), "campo a mais (a família não informa valor)");
-  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID, festaId: UUID }), "festa vem da sessão, nunca do corpo");
-  assert.ok(aceita({ acao: "PENDENCIA_FEITA", pendencia: UUID }));
-  assert.ok(!aceita({ acao: "PENDENCIA_FEITA", pendencia: UUID, estado: "RESOLVIDA" }));
-  assert.ok(aceita({ acao: "CONVIDAR_SEGUNDO", nome: "João", whatsapp: "(21) 98888-7777" }));
-  assert.ok(aceita({ acao: "CONVIDAR_SEGUNDO", nome: "João", whatsapp: "21988887777", documento: "123.456.789-09" }));
-  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", nome: "   ", whatsapp: "21988887777" }), "nome vazio");
-  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", nome: "x".repeat(121), whatsapp: "21988887777" }));
-  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", nome: "João", whatsapp: "21988887777", papel: "CONTRATANTE" }), "papel não vem do corpo");
-  assert.ok(aceita({ acao: "LINK_SEGUNDO" }));
-  assert.ok(!aceita({ acao: "LINK_SEGUNDO", pessoaId: UUID }), "alvo não vem do corpo");
-  assert.ok(aceita({ acao: "REMOVER_SEGUNDO" }));
-  assert.ok(!aceita({ acao: "REMOVER_SEGUNDO", pessoaId: UUID }));
+  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID }));
+  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID, observacao: null }));
+  assert.ok(aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID, observacao: "x".repeat(280) }));
+  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID, observacao: "x".repeat(281) }));
+  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: "1" }), "id que não é uuid");
+  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID, valor: 100 }), "campo a mais (a família não informa valor)");
+  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", festa: UUID, parcela: UUID, festaId: UUID }), "campo desconhecido");
+  assert.ok(!aceita({ acao: "AVISAR_PAGAMENTO", parcela: UUID }), "sem a festa exibida");
+  assert.ok(!aceita({ acao: "REMOVER_SEGUNDO" }), "sem a festa exibida");
+  assert.ok(!aceita({ acao: "LINK_SEGUNDO", festa: "1" }), "festa que não é uuid");
+  assert.ok(aceita({ acao: "PENDENCIA_FEITA", festa: UUID, pendencia: UUID }));
+  assert.ok(!aceita({ acao: "PENDENCIA_FEITA", festa: UUID, pendencia: UUID, estado: "RESOLVIDA" }));
+  assert.ok(aceita({ acao: "CONVIDAR_SEGUNDO", festa: UUID, nome: "João", whatsapp: "(21) 98888-7777" }));
+  assert.ok(aceita({ acao: "CONVIDAR_SEGUNDO", festa: UUID, nome: "João", whatsapp: "21988887777", documento: "123.456.789-09" }));
+  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", festa: UUID, nome: "   ", whatsapp: "21988887777" }), "nome vazio");
+  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", festa: UUID, nome: "x".repeat(121), whatsapp: "21988887777" }));
+  assert.ok(!aceita({ acao: "CONVIDAR_SEGUNDO", festa: UUID, nome: "João", whatsapp: "21988887777", papel: "CONTRATANTE" }), "papel não vem do corpo");
+  assert.ok(aceita({ acao: "LINK_SEGUNDO", festa: UUID }));
+  assert.ok(!aceita({ acao: "LINK_SEGUNDO", festa: UUID, pessoaId: UUID }), "alvo não vem do corpo");
+  assert.ok(aceita({ acao: "REMOVER_SEGUNDO", festa: UUID }));
+  assert.ok(!aceita({ acao: "REMOVER_SEGUNDO", festa: UUID, pessoaId: UUID }));
   assert.ok(!aceita({ acao: "DESCONECTAR_TODOS" }), "ação do painel não existe na área");
   assert.ok(!aceita(null));
   assert.ok(!aceita([]));
@@ -71,12 +74,12 @@ test("F3: rota da família — ordem das guardas, sessão relida na transação,
     assert.ok(i > ultimo, `${marca} fora de ordem`);
     ultimo = i;
   }
-  // Dentro da transação: festa travada ANTES de reler e prender a sessão (mesma ordem do painel), mesma sessão e festa.
+  // Dentro da transação: empresa (KEY SHARE) e festa travadas ANTES de reler e prender a sessão (mesma ordem do painel).
   const acoes = readFileSync("lib/area-familia/acoes.ts", "utf8");
   const corpo = acoes.slice(acoes.indexOf("export async function agirComSessao("), acoes.indexOf("// Leitura das partes da F3"));
   let antes = -1;
-  for (const marca of ['"SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId]', "lerSessao(tx, empresa, token, { travar: true })",
-    "atual.sessaoId !== previa.sessaoId || atual.festaId !== previa.festaId", "acoesInstaladas(tx)", "executarAcaoFamilia(tx, atual,"]) {
+  for (const marca of ['"SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [previa.empresaId]', '"SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId]', "lerSessao(tx, empresa, token, { travar: true })",
+    "atual.sessaoId !== previa.sessaoId || atual.festaId !== previa.festaId", "festaExibida.toLowerCase() !== atual.festaId", "acoesInstaladas(tx)", "executarAcaoFamilia(tx, atual,"]) {
     const i = corpo.indexOf(marca);
     assert.ok(i > antes, `agirComSessao: ${marca} fora de ordem`);
     antes = i;

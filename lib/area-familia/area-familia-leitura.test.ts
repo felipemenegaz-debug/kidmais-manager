@@ -114,7 +114,10 @@ test("página: revalida a sessão na transação da leitura e só usa a sessão 
     ultimo = i;
   }
   assert.ok(!s.includes("lerMinhaFesta(tx, primeira"), "nunca lê com a sessão de fora da transação");
-  assert.ok(s.includes("return { sessao: null, dados: null }"), "sessão revogada volta para a entrada");
+  // 156: a lista das festas do contratante também usa a sessão revalidada, na mesma transação.
+  assert.ok(s.indexOf("listarFestasDoContratante(tx, atual)") > s.indexOf("atual.sessaoId !== primeira.sessaoId"), "festas pela sessão revalidada");
+  assert.ok(!s.includes("listarFestasDoContratante(tx, primeira") && !s.includes("listarFestasDoContratante(db()"), "festas nunca pela sessão de fora");
+  assert.ok(s.includes("return { sessao: null, dados: null, festas: [], passadas: [] }"), "sessão revogada volta para a entrada");
 });
 
 test("Pix na tela: resposta antiga é descartada e o QR fica preso à parcela pedida", () => {

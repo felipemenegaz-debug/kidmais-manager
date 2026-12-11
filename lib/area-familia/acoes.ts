@@ -35,7 +35,7 @@ export type AcaoFamilia =
 
 export type MotivoRecusaAcao =
   | "NAO_ENCONTRADO" | "PARCELA_SEM_SALDO" | "AVISO_JA_ENVIADO" | "PENDENCIA_INDISPONIVEL" | "PENDENCIA_JA_FEITA"
-  | "SO_CONTRATANTE" | "SEGUNDO_JA_CADASTRADO" | "SEGUNDO_AUSENTE" | "DADOS_INVALIDOS";
+  | "SO_CONTRATANTE" | "SEGUNDO_JA_CADASTRADO" | "SEGUNDO_AUSENTE" | "DADOS_INVALIDOS" | "FESTA_TROCADA";
 
 export type ResultadoAcao =
   | { ok: true; acao: "AVISAR_PAGAMENTO"; parcela: number }
@@ -199,17 +199,25 @@ export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: A
 }
 
 /**
- * Ponto de entrada da rota, dentro da transação: trava a festa (FOR UPDATE) e SÓ DEPOIS relê a sessão presa (FOR SHARE
- * na pessoa e na sessão). Ordem igual à do painel (festa → sessões): "desconectar todos" que chegou antes faz esta
- * releitura falhar; uma revogação que chega depois espera o COMMIT desta ação.
+ * Ponto de entrada da rota, dentro da transação: pega a empresa em FOR KEY SHARE, trava a festa (FOR UPDATE) e SÓ DEPOIS
+ * relê a sessão presa (FOR SHARE na pessoa e na sessão). Ordem igual à do painel (empresa → festa → sessões): o painel
+ * trava a empresa FOR UPDATE antes de tudo (prova de tenant), e o evento gravado aqui pede KEY SHARE na empresa pela chave
+ * estrangeira; pegá-la antes da festa faz a ação esperar o painel sem segurar a festa (com a 156, o "Desconectar todos"
+ * de outra festa do cadastro também trava esta). "desconectar todos" que chegou antes faz a releitura falhar; uma
+ * revogação que chega depois espera o COMMIT desta ação.
+ * festaExibida: a festa que a tela mostrava. Com várias festas (156), outra aba pode ter trocado a festa do cookie depois
+ * que esta página carregou; a ação só vale na festa exibida, conferida contra a sessão já presa (senão FESTA_TROCADA, nada
+ * gravado).
  */
 export async function agirComSessao(
-  tx: DbExecutor, empresa: string, token: string, previa: SessaoArea, acao: AcaoFamilia, deps: { pepper: string; hoje: string },
+  tx: DbExecutor, empresa: string, token: string, previa: SessaoArea, festaExibida: string, acao: AcaoFamilia, deps: { pepper: string; hoje: string },
 ): Promise<ResultadoAcao | "SESSAO" | "INDISPONIVEL"> {
+  await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [previa.empresaId]);
   const festa = (await tx.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId])).rowCount;
   if (festa !== 1) return "SESSAO";
   const atual = await lerSessao(tx, empresa, token, { travar: true });
   if (!atual || atual.sessaoId !== previa.sessaoId || atual.festaId !== previa.festaId) return "SESSAO";
+  if (festaExibida.toLowerCase() !== atual.festaId) return recusa("FESTA_TROCADA");
   if (!(await acoesInstaladas(tx))) return "INDISPONIVEL";
   return executarAcaoFamilia(tx, atual, acao, deps);
 }

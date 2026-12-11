@@ -14,6 +14,7 @@ const LOGO = `data:image/svg+xml;base64,${Buffer.from(
 ).toString("base64")}`;
 
 const DADOS: MinhaFesta = {
+  festaId: "00000000-0000-4000-8000-000000000000",
   festa: {
     data: "2026-12-12", horarioInicio: "15:00", horarioFim: "19:00", diasAteFesta: 26, salao: "Salão Arco-íris",
     aniversariante: "Criança Fictícia", tema: "Fundo do mar", pacote: "Alegria", convidados: 60,

@@ -26,6 +26,8 @@ function carregarRota(tenant: typeof GESTAO) {
       cadastrarSegundo: servico("cadastrar"),
       removerSegundo: servico("remover"),
     },
+    // A rota repete o "Desconectar todos" se a trava estiver ocupada (156); aqui a repetição só executa uma vez.
+    "@/lib/area-familia/varias-festas": { repetirSeTravaOcupada: <T>(fn: () => Promise<T>) => fn() },
     "@/lib/area-familia/http": { areaFamiliaLigada: () => true, pepperIdentidade: () => "p".repeat(32) },
     "@/lib/http/api-response": {
       jsonNoStore: (corpo: unknown, init?: ResponseInit) => Response.json(corpo, init),

@@ -1471,6 +1471,47 @@ test('ordem de production 152 → 146 → 153 → 154 → 155 no mesmo banco: to
     /POSTCHECK 152 PASS[\s\S]*POSTCHECK 146 PASS[\s\S]*POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*POSTCHECK 155 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
 });
 
+test('156 (área da família, várias festas): exige a 154; aplica pelo registro sem PRIVILEGIO_INSUFICIENTE e repete; 123 e 125 seguem PASS pelos próprios pós; genérico confere; parcial; down recusa com a tentativa ativa', {skip: pular}, async () => {
+  const b = await comRegistro();
+  await ate140(b);
+  const aplicar156 = ['--aplicar-156-autorizado', '--backup', BACKUP];
+  for (const id of ['145', '147', '150', '148', '151', '152', '153']) {
+    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  }
+  // Antecessora 154 sem linha = pendente (3), sem DDL.
+  ok(await rodar(b, aplicar156), /ANTECESSORA_PENDENTE 154 sem linha/, 3);
+  const origem = async () => (await sql(b, "SELECT count(*)::int n FROM information_schema.columns WHERE table_name = 'area_familia_sessoes' AND column_name = 'origem_sessao_id'")).rows[0].n;
+  assert.equal(await origem(), 0, 'antecessora pendente: nenhuma DDL');
+  ok(await rodar(b, ['--aplicar-154-autorizado', '--backup', BACKUP]), /APLICADA_POSTCHECK_PASS 154/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '154,156']), /POSTCHECK 154 PASS\n[\s\S]*ESTADO 156 ausente[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const r156 = await rodar(b, aplicar156);
+  ok(r156, /APLICADA_POSTCHECK_PASS 156/);
+  assert.doesNotMatch(r156.texto, /PRIVILEGIO_INSUFICIENTE/);
+  assert.equal(await origem(), 1);
+  ok(await rodar(b, aplicar156), /JA_APLICADA_POSTCHECK_PASS 156/);
+  ok(await rodar(b, ['--conferir-156']), /JA_APLICADA_POSTCHECK_PASS 156/);
+  ok(await rodar(b, ['--conferir-registro', '--ids', '154,156']), /POSTCHECK 154 PASS\n[\s\S]*POSTCHECK 156 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
+  const g = await genConferir(b, '156');
+  assert.equal(g.resultado, 'JA_APLICADA_POSTCHECK_PASS', JSON.stringify(g));
+  // A 156 troca o CHECK de motivos, o gatilho de prova e o corpo da validação de pessoas da 123: os pós congelados da 123 e da
+  // 125 não fixam nada disso e continuam passando com a 156 presente (por isso não há sucessora de postcheck).
+  for (const arq of ['database/checks/20261114_123_postcheck.sql', 'database/checks/20261115_125_postcheck.sql']) {
+    await sql(b, fs.readFileSync(path.join(raiz, arq), 'utf8'));
+  }
+  for (const id of ['123', '125']) {
+    const gid = await genConferir(b, id);
+    assert.equal(gid.resultado, 'JA_APLICADA_POSTCHECK_PASS', id + ' ' + JSON.stringify(gid));
+  }
+  const down = fs.readFileSync(path.join(raiz, 'database/rollback/20261208_156_area_familia_varias_festas_down.sql'), 'utf8');
+  await assert.rejects(sql(b, "SET kidmais.rollback_156 = 'remover-varias-festas-vazias';\n" + down), /tentativa ativa no registro/);
+  assert.equal(await origem(), 1, 'down recusado: nada mudou');
+  // 156 parcial (o CHECK de prova removido): estado parcial no registro, postcheck falha.
+  await sql(b, 'ALTER TABLE public.area_familia_sessoes DROP CONSTRAINT kidmais156_sessoes_prova_check');
+  const d = await rodar(b, ['--conferir-registro', '--ids', '154,156']);
+  assert.match(d.texto, /ESTADO 156 parcial falta kidmais156_sessoes_prova_check/); assert.notEqual(d.codigo, 0);
+  assert.equal((await genConferir(b, '156')).resultado === 'JA_APLICADA_POSTCHECK_PASS', false);
+});
+
 test('146 (reserva ao liberar, F4a): exige a 150; aplica pelo registro; 131, 133, 139 e 150 vigentes pela 146 (por objeto); CONTROLE_146 LIGADA e SUSPENSA = PASS; sem a linha = FALHOU; INSERT duplicado recusado; 146 parcial = SUCESSORA_PARCIAL; deriva na 131 e na 150 ainda reprova; genérico recusa aplicar; down recusa com tentativa ativa', {skip: pular}, async () => {
   const b = await comRegistro();
   await ate140(b);

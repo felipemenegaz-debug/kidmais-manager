@@ -43,7 +43,9 @@ export const ABAS = [
 export type Aba = (typeof ABAS)[number]["id"];
 
 /** Abas visíveis: Pendências só com a 125; Pessoas só para quem contratou (o segundo responsável não convida ninguém). */
-export function abasVisiveis(dados: { papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"; acoes: { disponivel: boolean } }) {
+export function abasVisiveis(dados: { papel: "CONTRATANTE" | "SEGUNDO_RESPONSAVEL"; acoes: { disponivel: boolean }; consulta?: { festaId: string } }) {
+  // Festa passada, só para consulta (subfatia 2): Festa, Pagamentos e Documentos; nada de Início, pendências nem pessoas.
+  if (dados.consulta) return ABAS.filter((a) => a.id === "festa" || a.id === "pagamentos" || a.id === "documentos");
   return ABAS.filter((a) => (a.id !== "pendencias" && a.id !== "pessoas")
     || (dados.acoes.disponivel && (a.id === "pendencias" || dados.papel === "CONTRATANTE")));
 }

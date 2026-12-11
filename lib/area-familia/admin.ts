@@ -4,6 +4,7 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
 import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
+import { travarCadastro, travarFestasDoCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
  * Painel do buffet para a área "Minha festa" (123). Toda função recebe a transação do tenant comprovado
@@ -79,7 +80,9 @@ export type ResumoAreaFamilia = {
   aberta: boolean;
   fechaEm: string;
   pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
-  aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean }>;
+  aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean;
+    /** 156: o contratante entrou com o código de OUTRA festa do mesmo cadastro e trocou para esta; data (AAAA-MM-DD) dela. */
+    porOutraFesta: string | null }>;
   /** F3 (125). Sem a 125: { disponivel: false } e listas vazias. */
   acoes: ResumoAcoesPainel;
 };
@@ -156,17 +159,28 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
     lista.push({ id: p.id, papel: p.papel, nome: p.nome ?? "", whatsappMascarado: p.whatsapp ? mascararTelefoneIdentidade(p.whatsapp) : null,
       linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null });
   }
-  const aparelhos = (await tx.query<{ id: string; papel: PapelArea; aparelho: string | null; criado_em: Date; ultimo_uso_em: Date; lembrar: boolean }>(
-    `SELECT s.id::text AS id, p.papel, s.aparelho, s.criado_em, s.ultimo_uso_em, s.lembrar
+  // Com a 156: a sessão filha cuja raiz é de outra festa entrou pela troca (a raiz na própria festa é só a volta à origem).
+  // A data da outra festa vem do fechamento dela (mesmo cliente e mesmo buffet, garantido pelo gatilho da 156).
+  const porOutraFesta = (await variasFestasDisponivel(tx))
+    ? `(SELECT fe.data_evento::text FROM area_familia_sessoes o JOIN festas fo ON fo.id = o.festa_id
+          JOIN contratos co ON co.id = fo.contrato_id JOIN fechamentos fe ON fe.id = co.fechamento_id
+         WHERE o.id = s.origem_sessao_id AND o.festa_id <> s.festa_id)`
+    : "NULL::text";
+  // Com a 156: quem voltou para a festa de origem tem a raiz e a filha de volta na mesma festa; é um aparelho só (a filha).
+  const semRaizDeVolta = porOutraFesta === "NULL::text" ? ""
+    : `AND NOT EXISTS (SELECT 1 FROM area_familia_sessoes d WHERE d.origem_sessao_id = s.id AND d.festa_id = s.festa_id
+         AND d.revogada_em IS NULL AND d.expira_em > clock_timestamp())`;
+  const aparelhos = (await tx.query<{ id: string; papel: PapelArea; aparelho: string | null; criado_em: Date; ultimo_uso_em: Date; lembrar: boolean; por_outra_festa: string | null }>(
+    `SELECT s.id::text AS id, p.papel, s.aparelho, s.criado_em, s.ultimo_uso_em, s.lembrar, ${porOutraFesta} AS por_outra_festa
        FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
-      WHERE s.festa_id = $1::uuid AND s.revogada_em IS NULL AND s.expira_em > clock_timestamp()
+      WHERE s.festa_id = $1::uuid AND s.revogada_em IS NULL AND s.expira_em > clock_timestamp() ${semRaizDeVolta}
       ORDER BY s.ultimo_uso_em DESC LIMIT 50`,
     [f.festaId],
   )).rows;
   return {
     aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
     aparelhos: aparelhos.map((a) => ({ id: a.id, papel: a.papel, aparelho: a.aparelho, entrouEm: new Date(a.criado_em).toISOString(),
-      ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar })),
+      ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar, porOutraFesta: a.por_outra_festa?.slice(0, 10) ?? null })),
     acoes: await resumoAcoes(tx, f),
   };
 }
@@ -196,10 +210,52 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
   return { caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
 }
 
-/** Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo. */
+/**
+ * Derruba todos os aparelhos da festa (as duas pessoas). Os links continuam valendo.
+ * 156: o contratante sai de todas as festas do mesmo cadastro neste buffet, mesmo sem sessão nesta festa (o gatilho da 156
+ * só alcança o cadastro quando cai uma sessão do contratante aqui); o segundo responsável só sai desta festa. Ordem das
+ * travas (ver travarCadastro): empresa (pela prova de tenant da rota) → cadastro → esta festa → as outras festas do
+ * cadastro → todas as sessões que vão cair, num SELECT só com espera curta (se estourar, a rota repete a transação
+ * inteira). O total é de aparelhos (raízes distintas) ainda no prazo que ESTA operação derrubou, contado depois das quedas.
+ */
 export async function desconectarTodos(tx: DbExecutor, ctx: Ctx, festaId: string) {
+  if (!(await variasFestasDisponivel(tx))) {
+    const f = await festaDaEmpresa(tx, ctx, festaId, true);
+    const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+    await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
+    return { desconectados: n };
+  }
+  await travarCadastro(tx, ctx.empresaId, (await festaDaEmpresa(tx, ctx, festaId)).clienteId);
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
-  const n = (await tx.query<{ n: number }>("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU') AS n", [f.festaId])).rows[0].n;
+  await travarFestasDoCadastro(tx, ctx.empresaId, f.clienteId);
+  const params = [f.festaId, f.clienteId, ctx.empresaId];
+  const alcance = `(s.festa_id = $1::uuid OR (p.papel = 'CONTRATANTE' AND p.cliente_id = $2::uuid AND s.empresa_id = $3::uuid))`;
+  await travarSessoes(tx,
+    `SELECT 1 FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
+      WHERE s.revogada_em IS NULL AND ${alcance} ORDER BY s.id FOR UPDATE OF s`,
+    params);
+  const inicio = (await tx.query<{ t: string }>("SELECT clock_timestamp()::text AS t")).rows[0].t;
+  await tx.query("SELECT kidmais_123_derrubar_sessoes($1::uuid, NULL, 'BUFFET_DESCONECTOU')", [f.festaId]);
+  await tx.query(
+    `WITH u AS (
+       UPDATE area_familia_sessoes s SET revogada_em = clock_timestamp(), motivo_revogacao = 'BUFFET_DESCONECTOU'
+         FROM festa_pessoas p
+        WHERE p.id = s.pessoa_id AND p.papel = 'CONTRATANTE' AND p.cliente_id = $1::uuid AND s.empresa_id = $2::uuid
+          AND s.revogada_em IS NULL
+       RETURNING s.festa_id, s.empresa_id, s.pessoa_id)
+     INSERT INTO area_familia_eventos (festa_id, empresa_id, pessoa_id, tipo, motivo)
+       SELECT DISTINCT festa_id, empresa_id, pessoa_id, 'SESSOES_DERRUBADAS', 'BUFFET_DESCONECTOU' FROM u`,
+    [f.clienteId, ctx.empresaId],
+  );
+  // Só esta operação derruba com BUFFET_DESCONECTOU (ou, pela cascata, ORIGEM_ENCERRADA) as sessões deste alcance depois de
+  // `inicio`: as ativas estavam presas aqui e as outras operações do app no cadastro esperam a trava dele.
+  const n = (await tx.query<{ n: number }>(
+    `SELECT count(DISTINCT coalesce(s.origem_sessao_id, s.id))::int AS n
+       FROM area_familia_sessoes s JOIN festa_pessoas p ON p.id = s.pessoa_id
+      WHERE s.revogada_em >= $4::timestamptz AND s.expira_em > s.revogada_em
+        AND s.motivo_revogacao IN ('BUFFET_DESCONECTOU', 'ORIGEM_ENCERRADA') AND ${alcance}`,
+    [...params, inicio],
+  )).rows[0].n;
   await evento(tx, f, ctx, "BUFFET_DESCONECTOU", null);
   return { desconectados: n };
 }

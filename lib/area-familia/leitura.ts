@@ -12,7 +12,8 @@ import { ContratoServiceError } from "../contratos/services/errors.ts";
 import { adquirirDocumentoParaLeitura, materializarDocumento, type DocumentoAdquirido } from "../contratos/services/fluxo-publico.ts";
 import { lerDocumento } from "../contratos/storage/postgres.ts";
 import type { SessaoArea } from "./acesso.ts";
-import { lerAcoesDaFamilia, type AcoesDaFamilia } from "./acoes.ts";
+import { lerAcoesDaFamilia, SEM_ACOES, type AcoesDaFamilia } from "./acoes.ts";
+import type { AlvoPassado } from "./festas-passadas.ts";
 
 /**
  * F2 da área da família (sem migration): leitura do que a família vê, sempre a partir da SESSÃO (lerSessao), nunca de
@@ -40,6 +41,8 @@ export type DocumentoFamilia =
   | { tipo: "comprovante"; id: string; titulo: string };
 
 export type MinhaFesta = {
+  /** A festa exibida (a da sessão ou, em consulta, a passada): vai em toda ação e em todo link de documento. */
+  festaId: string;
   festa: {
     data: string;
     horarioInicio: string;
@@ -71,6 +74,11 @@ export type MinhaFesta = {
   /** F3 (125): papel de quem lê, aviso fixo, pendências da família, avisos de pagamento e o segundo responsável. */
   papel: SessaoArea["papel"];
   acoes: AcoesDaFamilia;
+  /**
+   * Festa passada aberta só para consulta (subfatia 2): presente só nesse modo. Sem Pix, sem ações, sem pendências; a
+   * sessão continua sendo a da festa aberta.
+   */
+  consulta?: { festaId: string };
 };
 
 /** Festa, contrato e versão vigente da sessão, presos à empresa da sessão. Null = a sessão não alcança mais a festa. */
@@ -144,11 +152,15 @@ export async function comprovantesDaVersao(tx: DbExecutor, versaoId: string) {
   )).rows;
 }
 
-/** Tudo o que as quatro abas mostram, numa leitura só. Null = sessão sem festa alcançável (a página trata como saída). */
-export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: string): Promise<MinhaFesta | null> {
-  const alvo = await contratoDaSessao(tx, sessao);
+/**
+ * Tudo o que as quatro abas mostram, numa leitura só. Null = sessão sem festa alcançável (a página trata como saída).
+ * Com `passada` (conferida por alvoDaFestaPassada na mesma transação): a festa passada, só leitura (sem ações e sem Pix).
+ */
+export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: string, passada: AlvoPassado | null = null): Promise<MinhaFesta | null> {
+  const alvo = passada ?? await contratoDaSessao(tx, sessao);
   if (!alvo) return null;
   const { versao, contratoId } = alvo;
+  const festaId = passada ? passada.festaId : sessao.festaId;
   const s = versao.snapshot;
   const papel = versaoConferenciaImportada(versao);
   const salao = salaoDoSnapshot(s);
@@ -163,7 +175,11 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
   // Documento e comprovante do buffet continuam (como no link público); só acrescenta a data em que o cliente assinou.
   const papelCliente = papel ? null : await assinaturaPapelClientePublica(versao, tx);
   const recebiveis = await listarRecebiveisDoContrato(tx, sessao.empresaId, contratoId, hoje);
+  const pagamentos = resumoDosPagamentos(recebiveis, hoje);
+  // Festa passada: só consulta. Nenhuma parcela oferece Pix (a rota do Pix também só atende a festa da sessão).
+  if (passada) for (const p of pagamentos.parcelas) p.pix = false;
   return {
+    festaId,
     festa: {
       data: s.evento.data.slice(0, 10),
       horarioInicio: (s.evento.horarioInicio ?? "").slice(0, 5),
@@ -175,14 +191,15 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
       pacote: s.evento.pacote.nome,
       convidados: s.evento.convidados,
       adicionais: (s.contratacao?.adicionais ?? []).filter((a) => a.quantidade > 0).map((a) => ({ nome: a.nome, quantidade: a.quantidade })),
-      buffet: await buffetCombinado(tx, sessao.festaId, sessao.empresaId, s),
+      buffet: await buffetCombinado(tx, festaId, sessao.empresaId, s),
     },
     documentos,
     assinadoEmPapel: papel,
     assinadoPeloClienteEmPapel: papelCliente ? textoClienteAssinouEmPapel(papelCliente.data) : null,
-    pagamentos: resumoDosPagamentos(recebiveis, hoje),
+    pagamentos,
     papel: sessao.papel,
-    acoes: await lerAcoesDaFamilia(tx, sessao),
+    acoes: passada ? SEM_ACOES : await lerAcoesDaFamilia(tx, sessao),
+    ...(passada ? { consulta: { festaId: passada.festaId } } : {}),
   };
 }
 
@@ -198,8 +215,9 @@ export type DocumentoAdquiridoFamilia =
   | { ok: true; tipo: "comprovante"; id: string; pdf: Buffer }
   | { ok: false; motivo: "NAO_ENCONTRADO" | "INDISPONIVEL" };
 
-export async function adquirirDocumentoFamilia(tx: DbExecutor, sessao: SessaoArea, pedido: PedidoDocumento): Promise<DocumentoAdquiridoFamilia> {
-  const alvo = await contratoDaSessao(tx, sessao);
+/** Com `passada` (conferida por alvoDaFestaPassada na mesma transação): o documento da festa passada, pela mesma regra. */
+export async function adquirirDocumentoFamilia(tx: DbExecutor, sessao: SessaoArea, pedido: PedidoDocumento, passada: AlvoPassado | null = null): Promise<DocumentoAdquiridoFamilia> {
+  const alvo = passada ?? await contratoDaSessao(tx, sessao);
   if (!alvo) return { ok: false, motivo: "NAO_ENCONTRADO" };
   const { versao, contratoId } = alvo;
   if (pedido.tipo === "resumo") return { ok: true, tipo: "resumo", versao, marca: await marcaDoContratoNaTransacao(tx, contratoId) };
