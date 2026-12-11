@@ -31,6 +31,9 @@ function textoDaSecao(t: TrechoAjuda) {
   return `${nomeDoTrecho(t)}:\n${texto.length > LIMITE_SECAO_AJUDA ? SECAO_LONGA : texto}`;
 }
 
+/** Alguma das seções oferecidas saiu como aviso de seção longa (o texto dela não está nos fatos). */
+export const temSecaoLonga = (textos: readonly string[]) => textos.some((t) => t.endsWith(`:\n${SECAO_LONGA}`));
+
 type Referencia = Pick<ContextoFerramenta, "hoje" | "geradoEm">;
 
 /** "Não sei": nada inventado, e o caminho até uma pessoa (canais e código de suporte ficam na Central de Ajuda). */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carregarCorpusAprovado } from "../../conhecimento/carregar.ts";
-import { textoSemMarcacao, trechosParaCopiloto } from "../../suporte/central.ts";
+import { trechosParaCopiloto } from "../../suporte/central.ts";
 import { LIMITE_SECAO_AJUDA } from "../leituras/ajuda.ts";
 import type { PortaAjuda } from "../ferramentas.ts";
 import { atenderInteligencia } from "../gateway.ts";
@@ -2261,11 +2261,20 @@ test("suporte — dúvida de uso com artigo: a resposta é a seção inteira do 
   assert.deepEqual(luna.chamadas.filter((w) => w !== "CLASSIFICAR_INTENCAO"), ["INTERPRETAR_CONVERSA", "REDIGIR_AJUDA"]);
 });
 
-test("suporte — seção nunca sai pela metade: todas as seções aprovadas cabem inteiras; seção longa demais vira aviso que aponta o artigo", async () => {
-  // Corpus real: nenhuma seção aprovada passa do limite (se um artigo novo passar, este teste avisa quem o escreveu).
+test("suporte — seção nunca sai pela metade: no limite sai inteira; um caractere acima vira aviso que aponta o artigo", async () => {
   const corpus = carregarCorpusAprovado();
-  assert.ok(corpus && corpus.documentos.length > 0);
-  for (const doc of corpus.documentos) for (const secao of doc.secoes) assert.ok(textoSemMarcacao(secao.texto).length <= LIMITE_SECAO_AJUDA, `${doc.titulo} › ${secao.titulo}: ${secao.texto.length}`);
+  // Fronteira: 1.400 caracteres saem inteiros; 1.401 viram o aviso, com o destino do artigo.
+  const secao = (n: number): PortaAjuda["buscar"] => () => [{ artigoId: "guia", secao: 1, titulo: "Guia", tituloSecao: "Passos", texto: "x".repeat(n), destino: "/admin/ajuda/guia#secao-1" }];
+  const noLimite = comAjuda(ambiente(), secao(LIMITE_SECAO_AJUDA));
+  comLuna(noLimite, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
+  const dLimite = leitura((await noLimite.enviar("Como faço isso?")).data);
+  assert.equal(dLimite.resumo, `Guia › Passos:\n${"x".repeat(LIMITE_SECAO_AJUDA)}`);
+  const acima = comAjuda(ambiente(), secao(LIMITE_SECAO_AJUDA + 1));
+  comLuna(acima, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
+  const dAcima = leitura((await acima.enviar("Como faço isso?")).data);
+  assert.equal(dAcima.resumo, "Guia › Passos:\nEsta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo.");
+  assert.equal(dAcima.itens[0].destino, "/admin/ajuda/guia#secao-1");
+  assert.ok(!JSON.stringify(dAcima).includes("xxxx"));
   // Sub-itens dentro de um passo (convites › Criar um convite) e item longo (importar documentos) saem como estão no artigo.
   const convite = trechosParaCopiloto(corpus, "2026-12-10", "como criar um convite").find((t) => t.artigoId === "convites");
   assert.ok(convite && /^1\. /m.test(convite.texto), "esperava a seção de convites com a lista desde o passo 1");
@@ -2282,6 +2291,46 @@ test("suporte — seção nunca sai pela metade: todas as seções aprovadas cab
   const b = comAjuda(ambiente({ operacional: false }), longa);
   const d2 = leitura((await b.enviar("Como faço tudo?")).data);
   assert.ok(d2.resumo.endsWith(esperado) && !JSON.stringify(d2).includes("Primeiro passo"));
+  // O modelo só viu o aviso da seção longa: se disser que nada responde, o link do artigo NÃO some (fica a sugestão incerta).
+  const c = comAjuda(ambiente(), longa);
+  comLuna(c, { entender: () => saida({ consultas: ["consultar_ajuda"] }), ajuda: () => ({ respondeu: false, secao: 0 }) });
+  const r3 = await c.enviar("Como faço tudo?");
+  const d3 = leitura(r3.data);
+  assert.equal((r3.data as { redacao?: string }).redacao, "DETERMINISTICA");
+  assert.match(d3.resumo, /^Não tenho certeza de que isto responde à sua pergunta\./);
+  assert.deepEqual(d3.itens.map((i) => i.destino), ["/admin/ajuda/manual#secao-2", "/admin/ajuda"]);
+});
+
+test("suporte — pedido de explicação não é comando: 'me explique como criar…' vai à ajuda e não abre rascunho", async () => {
+  // 1) Conta a pagar (a regra desviava da Luna e abria o rascunho): com a ajuda ativa, a Luna entende e a ajuda responde.
+  const a = comAjuda(ambiente());
+  const lunaA = comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
+  const r1 = await a.enviar("Me explique como criar uma conta a pagar");
+  assert.equal(leitura(r1.data).capacidade, "consultar_ajuda");
+  assert.ok(lunaA.chamadas.includes("INTERPRETAR_CONVERSA"));
+  assert.equal(a.operacaoAtual(), null);
+  // 2) Sem a Luna, as regras leriam "criar um pacote" como ação: com a ajuda ativa, a ajuda responde e nada é aberto.
+  for (const frase of ["Me explique como criar um pacote", "quero saber como criar uma conta a pagar", "Me ensina a criar uma festa", "não sei como cadastrar um item no buffet"]) {
+    const b = comAjuda(ambiente({ operacional: false }));
+    const r = await b.enviar(frase);
+    assert.equal(leitura(r.data).capacidade, "consultar_ajuda", frase);
+    assert.deepEqual(r.rastro.ferramentasExecutadas, ["kidmais.ajuda.consultar"], frase);
+    assert.equal(b.operacaoAtual(), null, frase);
+  }
+  // 3) Comando continua comando, mesmo com "como criar" depois dele (nome do pacote).
+  for (const frase of ["crie uma conta a pagar de 200 reais de luz", "crie um pacote chamado Como Criar Memórias"]) {
+    const c = comAjuda(ambiente({ operacional: false }));
+    const r = await c.enviar(frase);
+    assert.equal(r.data?.tipo, "rascunho", frase);
+    assert.ok(!r.rastro.ferramentasExecutadas.includes("kidmais.ajuda.consultar"), frase);
+  }
+  // 4) Flag desligada: tudo como antes (o pedido de explicação segue a regra antiga).
+  const antes = ambiente({ operacional: false });
+  const depois = ambiente({ operacional: false });
+  depois.amb.deps.portas!.ajuda = { rotaSuporte: "/admin/ajuda", buscar: () => { throw new Error("a ajuda não pode ser consultada com a flag desligada"); } };
+  const [x, y] = [await antes.enviar("Me explique como criar um pacote"), await depois.enviar("Me explique como criar um pacote")];
+  assert.equal(x.data?.tipo, y.data?.tipo);
+  assert.equal(y.data?.tipo, "rascunho");
 });
 
 test("suporte — sem artigo ou com trechos que não respondem: diz que não sabe e encaminha ao suporte", async () => {

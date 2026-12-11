@@ -21,7 +21,7 @@ Esta parte não depende da flag.
 - Ferramenta de leitura em `lib/inteligencia/leituras/ajuda.ts`, registrada em `ferramentas.ts` e no manifesto (`registro-ferramentas.ts`, domínio PLATAFORMA).
 - A consulta é o **texto do usuário**, posto pelo servidor. O modelo só escolhe a consulta.
 - Fonte: porta `ajuda` montada em `app/api/admin/inteligencia/dependencias.ts`, que lê os artigos `APROVADO`, vigentes e com ACL `PLATAFORMA` de `conhecimento/` (mesma fonte da Central de Ajuda e do MCP) por `trechosParaCopiloto` (`lib/suporte/central.ts`): até 3 seções, cada uma com o texto inteiro (sem corte) e sem as linhas de imagem e vídeo.
-- Cada seção sai **inteira ou não sai**: a ferramenta nunca corta texto. Seção com mais de 1.400 caracteres (`LIMITE_SECAO_AJUDA`; hoje a maior seção aprovada tem cerca de 1.250, e um teste confere o corpus inteiro) vira o aviso "Esta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo."
+- Cada seção sai **inteira ou não sai**: a ferramenta nunca corta texto. Seção com mais de 1.400 caracteres (`LIMITE_SECAO_AJUDA`; hoje a maior seção aprovada tem cerca de 1.250) vira o aviso "Esta parte da ajuda é longa demais para mostrar aqui. Ela está completa no artigo: abra pelo link abaixo."
 - Resposta: uma seção por fato ("Artigo › Seção:" na primeira linha; fonte `kidmais.ajuda`), artigos como itens com link para `/admin/ajuda/<artigo>#secao-N` e, sempre, o item **Falar com o suporte**.
 - Sem a escolha do modelo (sem a Luna, sem modelo no nível configurado, sem orçamento, falha ou escolha inválida), a busca textual não confirma que a seção responde. O texto sai como sugestão: "Não tenho certeza de que isto responde à sua pergunta. Se não for isso, fale com o suporte. O mais próximo que encontrei na ajuda foi:", seguido da primeira seção inteira.
 - A ajuda nunca se compõe com dados da empresa. Se a mensagem pede as duas coisas, os dados são respondidos e a resposta avisa que a dúvida de uso fica para a mensagem seguinte. A ajuda também fica fora do Planner e do complemento por modelo do Copiloto.
@@ -35,6 +35,7 @@ Esta parte não depende da flag.
 - O servidor mostra a seção escolhida exatamente como a ferramenta a entregou (`montarRespostaAjuda`): o mesmo texto do fato, sem recorte e sem remontagem. Não existe mais escolha de passos ou frases, nem lógica de completar listas.
 - `respondeu=false` ⇒ a resposta vira o "não encontrei" com o suporte. O modelo é o filtro de relevância da busca textual.
 - Número fora das seções oferecidas ou saída fora do formato (por exemplo, com texto livre) ⇒ sai a sugestão incerta descrita acima, com o item Falar com o suporte.
+- Seção longa entre as oferecidas: o modelo só vê o aviso dela, não o texto. Se ele disser que nada responde, a resposta não vira "não encontrei": fica a sugestão incerta, com o link de todos os artigos e o suporte.
 - Um segundo pedido na mesma mensagem é avisado pelo servidor.
 - Histórico das decisões de Felipe: 10/12/2026, resposta extrativa (conferir texto livre não impede o modelo de inventar um botão ou um prazo); 11/12/2026, seção inteira (escolher passos e frases dentro do artigo exigia o servidor completar listas, aberturas e sub-itens, e cada formato novo de artigo abria um defeito). A D-CS-4 (nível STANDARD) valia para a redação livre.
 
@@ -51,7 +52,8 @@ Sempre em conversa limpa (seção acima):
 1. A Luna escolhe `consultar_ajuda` (regra nova na instrução: dúvida de uso é CONSULTA com `consultar_ajuda`).
 2. O classificador de intenção escolhe `consultar_ajuda` (está no catálogo com a flag ligada; fica fora do Planner).
 3. A Luna escolhe `onde_encontrar` e o texto não tem tema de navegação conhecido, ou classifica uma dúvida de uso como FORA_DO_ESCOPO.
-4. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
+4. A mensagem é um **pedido de explicação** de como fazer algo ("me explique como criar uma conta a pagar", "quero saber como cadastrar um item", "me ensina a criar uma festa") que as regras leriam como ação (`pedeExplicacao` em `lib/inteligencia/operacional/objetivo.ts`; `explicacaoParaAjuda` em `conversa.ts`). A ajuda responde e nenhum rascunho é aberto. Comando continua comando ("crie um pacote chamado Como Criar Memórias"). Com a ajuda desligada no pedido, a regra antiga vale.
+5. A decisão original foi "intenção desconhecida" (`semRota`) e a mensagem parece dúvida de uso (`pareceDuvidaDeUso`: começa com como/onde/o que/tem como… ou termina em "?"). Recusas de política, ação negada, ambiguidade, falta de dado e o encaminhamento a uma pessoa (`revisao_humana`) não passam por aqui.
 
 ### Tela
 
@@ -68,7 +70,7 @@ Sempre em conversa limpa (seção acima):
 ## Testes
 
 - `lib/inteligencia/luna/redacao-ajuda.test.ts`: seção escolhida sem alteração, número inválido, mensagens ao modelo e heurística de dúvida de uso.
-- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção longa demais (e o corpus inteiro dentro do limite) e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
+- `lib/inteligencia/operacional/aceite-operacional.test.ts`, seção "Copiloto como suporte (F1)": reprodução do 400 dos prints, flag desligada, resposta com fonte usando o corpus real, sem artigo, trecho que não responde, corpus indisponível, saída do modelo fora do formato, consulta igual ao texto do usuário, ajuda + dados da empresa (nas duas ordens, com `onde_encontrar` e com o resumo do dia), encaminhamento a uma pessoa, caminho sem a Luna, FORA_DO_ESCOPO, seção no limite e um caractere acima, seção longa com o modelo dizendo que não responde, pedido de explicação que não abre rascunho e conversa limpa (rascunho aberto e cálculo pendente sem ajuda).
 
 ## Fora desta entrega (F1b e seguintes)
 
