@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
@@ -30,12 +31,13 @@ function resposta(data: unknown, status = 200) {
 }
 function erro(error: unknown) {
   if (isClienteServiceError(error) || isFechamentoServiceError(error) || error instanceof PacoteAdminError) {
+    registrarFalhaDeServico("[Kidmais Revisão Comercial API]", error, error.httpStatus);
     return resposta({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
   }
   if (error instanceof CondicaoPagamentoError || error instanceof z.ZodError || error instanceof SyntaxError) {
     return resposta({ ok: false, erro: "Dados da revisão inválidos. Confira os valores e a precisão de centavos.", codigo: "DADOS_INVALIDOS" }, 400);
   }
-  console.error("[Revisão comercial]", error);
+  console.error("[Revisão comercial]", erroParaLog(error));
   return resposta({ ok: false, erro: "Não foi possível processar a revisão." }, 500);
 }
 

@@ -19,6 +19,7 @@
  */
 import { exigirCobrancaDestravada } from './trava-cobranca.ts';
 import type { DbExecutor } from '../db/contracts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
 import type { EnviarEmail } from '../acessos/email.ts';
@@ -260,7 +261,7 @@ export async function solicitarEncerramento(sessao: SessaoAdmin, empresaSolicita
             return true;
         }
         catch (error) {
-            console.error(`[assinatura] ${oQue} não gravado no pedido (fica para conferência manual)`, error instanceof Error ? error.name : typeof error);
+            console.error(`[assinatura] ${oQue} não gravado no pedido (fica para conferência manual)`, erroParaLog(error));
             return false;
         }
     };

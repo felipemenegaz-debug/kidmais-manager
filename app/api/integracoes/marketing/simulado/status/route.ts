@@ -17,7 +17,11 @@ const responder = (dados: unknown, status = 200) => NextResponse.json(dados, { s
  */
 export async function POST(request: NextRequest) {
   const segredo = process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
-  if (!segredo) return responder({ ok: false, codigo: "INDISPONIVEL" }, 503);
+  if (!segredo) {
+    // Uma linha de código fixo por resposta 503, nunca o segredo.
+    console.error("[marketing-simulado] configuração ausente (503 INDISPONIVEL)");
+    return responder({ ok: false, codigo: "INDISPONIVEL" }, 503);
+  }
   const texto = await request.text();
   if (texto.length > 4000 || !assinaturaConfere(segredo, texto, request.headers.get("x-kidmais-assinatura"))) return responder({ ok: false, codigo: "ASSINATURA_INVALIDA" }, 401);
   const parsed = corpo.safeParse((() => { try { return JSON.parse(texto); } catch { return null; } })());

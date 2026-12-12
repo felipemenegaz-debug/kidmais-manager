@@ -146,11 +146,11 @@ test('P3-R3-3: marca repetida mil vezes gera no máximo MARCAS_POR_JANELA linhas
     assert.match(linhas.at(-1)!, /"marca":null/);
 });
 
-test('causa do 500 vai ao log sem e-mail e sem texto longo', () => {
+test('causa do 500 vai ao log sem mensagem: nome, código e local no código (r5)', () => {
     const c = causaDoErro(Object.assign(new Error('timeout exceeded when trying to connect para pessoa@exemplo.test'), { code: 'ETIMEDOUT' }));
-    assert.deepEqual(c, { nome: 'Error', codigo: 'ETIMEDOUT', mensagem: 'timeout exceeded when trying to connect para <email>' });
-    assert.equal(causaDoErro(undefined).nome, 'undefined');
-    assert.ok((causaDoErro(new Error('x'.repeat(999))).mensagem ?? '').length <= 200);
+    assert.deepEqual(c, { nome: 'Error', codigo: 'ETIMEDOUT', onde: 'lib/http/origem-cliente.test.ts:150' });
+    assert.ok(!JSON.stringify(c).includes('exemplo.test'));
+    assert.deepEqual(causaDoErro(undefined), { nome: 'undefined', codigo: null, onde: null });
 });
 
 test('pool: padrão 30 / 10 s, valor inválido cai no padrão, teto 40', () => {

@@ -8,6 +8,7 @@ import { codigoEmpresaDoPedido, escopoCotacaoPublica } from '../comercial/cotaca
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import { db } from '../db/postgres.ts';
 import { isAvailabilityServiceError } from '../disponibilidade/services/errors.ts';
+import { registrarFalhaDeServico } from '../http/erros-do-servidor.ts';
 import { limitarPublico, respostaRecusaPublica, type GrupoLimite } from '../http/limite-publico.ts';
 import { isIdentityServiceError } from '../identidade/services/errors.ts';
 import { abrirSessaoMeuPedido, exigirSessaoMeuPedido, nomeCookiePedido } from './acesso-pedido.ts';
@@ -33,13 +34,15 @@ export async function rotaMeuPedido(request: NextRequest, executar: (contexto: C
     if (!pepper) throw new PacoteAdminError('PRE_RESERVA_INDISPONIVEL', 'Meu pedido está indisponível no momento.', 503);
     return await executar({ empresaId, pepper });
   } catch (error) {
-    if (error instanceof PacoteAdminError)
+    if (error instanceof PacoteAdminError) {
+      registrarFalhaDeServico('[Meu pedido]', error, error.httpStatus);
       return responderArea({ ok: false, codigo: error.code, erro: error.message }, error.httpStatus);
+    }
     if (isAvailabilityServiceError(error)) return respostaRecusaPublica(error);
     if (isIdentityServiceError(error) && error.httpStatus < 500)
       return responderArea({ ok: false, codigo: error.code, erro: error.message }, error.httpStatus);
-    // Provedor e PostgreSQL podem trazer identificadores ou valores no objeto de erro.
-    console.error('[Meu pedido] falha na rota pública:', error instanceof Error ? error.name : 'erro');
+    // Provedor e PostgreSQL podem trazer identificadores ou valores no objeto de erro: só o resumo sanitizado.
+    registrarFalhaDeServico('[Meu pedido]', error, 503);
     return responderArea({ ok: false, codigo: 'PRE_RESERVA_INDISPONIVEL', erro: 'Meu pedido está indisponível no momento.' }, 503);
   }
 }

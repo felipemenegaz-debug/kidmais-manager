@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -53,12 +54,13 @@ export async function GET(request: NextRequest) {
     }
     if (error instanceof PacoteAdminError) return apiErrorResponse(error);
     if (isContratoServiceError(error) || isClienteServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Contratos PDF Admin]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null },
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },
       );
     }
-    console.error("[Kidmais Contratos PDF Admin] erro não tratado", error);
+    console.error("[Kidmais Contratos PDF Admin] erro não tratado", erroParaLog(error));
     return NextResponse.json(
       { ok: false, erro: "Não foi possível gerar o PDF.", codigo: "ERRO_PDF_CONTRATO" },
       { status: 500, headers: { "Cache-Control": "no-store" } },

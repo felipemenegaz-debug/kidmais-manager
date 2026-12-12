@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { ipDaRequisicao } from "@/lib/acessos/http";
 import { criarLimitador } from "@/lib/http/limite-publico";
 import { capturarContatoPublico, esquemaFormularioPublico } from "@/lib/marketing/contatos";
@@ -59,7 +60,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return responder({ ok: false, erro: mensagem, codigo: "DADOS_INVALIDOS", detalhes: { campo: primeiro?.path.join(".") ?? null } }, 400);
     }
     if (error instanceof SyntaxError) return responder({ ok: false, erro: "Revise os dados do formulário.", codigo: "DADOS_INVALIDOS" }, 400);
-    console.error("[marketing] falha ao registrar pedido do site", error instanceof Error ? error.name : typeof error);
+    console.error("[marketing] falha ao registrar pedido do site", erroParaLog(error));
     return responder({ ok: false, erro: "Não foi possível enviar agora. Tente novamente em instantes ou use o contato do buffet.", codigo: "INDISPONIVEL" }, 503);
   }
 }

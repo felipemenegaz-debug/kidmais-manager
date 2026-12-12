@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
@@ -101,7 +102,8 @@ function requestMetadata(request: NextRequest) {
  */
 async function recusaDaPreferencia(d: z.infer<typeof fechamentoSchema>, escopo: EscopoCotacaoPublica, codigoPacote: string) {
   if (!d.salaoPreferido || !d.configuracaoId || !(await combinadosPublicos(db()))) return null;
-  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db()).catch(() => null);
+  // Falha do banco aqui sobe até o .catch de quem chama, que a registra e devolve null (vale o erro original).
+  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   if (!pacote) return null;
   const decisao = await withTransaction(async (tx) => {
     await tx.query("SET TRANSACTION READ ONLY");
@@ -145,6 +147,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // Mesmo formato da recusa do escopo abaixo (código de empresa inválido = 404 do escopo).
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
     }
     return apiErrorResponse(error);
@@ -202,11 +205,13 @@ export async function POST(request: NextRequest) {
     }, undefined, { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId });
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      // Antes do diagnóstico: a falha de servidor original fica no log mesmo quando a resposta é a recusa do salão.
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       // E2b (R2-P2-2): com salão de preferência, a recusa do salão sai antes do erro de disponibilidade.
       // Falha da leitura do diagnóstico: vale o erro original (nada foi gravado).
       const preferencia = escopoResolvido
         ? await recusaDaPreferencia(dados.data, escopoResolvido, codigoPacote).catch((erro) => {
-          console.error("[Kidmais Fechamentos API] diagnóstico da preferência falhou", erro);
+          console.error("[Kidmais Fechamentos API] diagnóstico da preferência falhou", erroParaLog(erro));
           return null;
         })
         : null;
@@ -232,6 +237,7 @@ export async function POST(request: NextRequest) {
     pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   } catch (error) {
     if (error instanceof PacoteAdminError) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code },
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },
@@ -392,6 +398,7 @@ export async function POST(request: NextRequest) {
       isIdentityServiceError(error) ||
       isClienteServiceError(error)
     ) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,
@@ -403,7 +410,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Fechamentos API] erro não tratado", error);
+    console.error("[Kidmais Fechamentos API] erro não tratado", erroParaLog(error));
     return NextResponse.json(
       { ok: false, erro: "Não foi possível concluir o Fechamento agora.", codigo: "ERRO_FECHAMENTO" },
       { status: 500 },

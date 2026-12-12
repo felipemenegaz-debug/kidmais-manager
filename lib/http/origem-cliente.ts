@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net';
+import { erroSeguro } from '../db/erro-seguro.ts';
 
 /**
  * Origem (IP do cliente) para limites e auditoria — docs/LOGIN_LIMITE_ORIGEM_POOL_20261022.md.
@@ -153,11 +154,13 @@ export function formatoDaOrigem(request: Cabecalhos, env: Ambiente = ambienteDaO
     };
 }
 
-/** Causa de um 500 para o log, sem corpo da requisição: nome, código do driver e mensagem curta, sem e-mail. */
+/**
+ * Causa de um 500 para o log, sem corpo da requisição: nome, código do driver e local no código (`arquivo:linha`), nunca
+ * a mensagem (r5). Mesmo sanitizador dos demais erros do servidor (lib/db/erro-seguro.ts), em três campos.
+ */
 export function causaDoErro(error: unknown) {
-    const e = error as { name?: unknown; code?: unknown; message?: unknown } | null;
-    const texto = (v: unknown, max: number) => (typeof v === 'string' ? v : '').replace(/[^\s@]+@[^\s@]+/g, '<email>').replace(/\s+/g, ' ').slice(0, max);
-    return { nome: texto(e?.name, 60) || typeof error, codigo: texto(e?.code, 40) || null, mensagem: texto(e?.message, 200) || null };
+    const s = erroSeguro(error);
+    return { nome: s.nome, codigo: s.codigo ?? null, onde: s.onde ?? null };
 }
 
 /**

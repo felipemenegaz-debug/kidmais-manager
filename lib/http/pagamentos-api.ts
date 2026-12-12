@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isPagamentoServiceError } from "../pagamentos/services";
@@ -14,8 +15,12 @@ function noStore(response: NextResponse) {
 export function erroPagamentoApi(error: unknown) {
   // Tenant não comprovado (403) ou contrato fora do tenant (404): mesmas respostas das demais rotas.
   if (error instanceof ResumoTenantError || error instanceof PacoteAdminError) return apiErrorResponse(error);
-  if (error instanceof AlteracaoFinanceiraError) return noStore(NextResponse.json({ok:false,erro:error.message,codigo:error.code},{status:error.status}));
+  if (error instanceof AlteracaoFinanceiraError) {
+    registrarFalhaDeServico("[Kidmais Pagamentos API]", error, error.status);
+    return noStore(NextResponse.json({ok:false,erro:error.message,codigo:error.code},{status:error.status}));
+  }
   if (isPagamentoServiceError(error) || isClienteServiceError(error)) {
+    registrarFalhaDeServico("[Kidmais Pagamentos API]", error, error.httpStatus);
     return noStore(NextResponse.json({
       ok: false,
       erro: error.message,
@@ -40,7 +45,7 @@ export function erroPagamentoApi(error: unknown) {
     }, { status: 409 }));
   }
 
-  console.error("[Kidmais Pagamentos API] erro não tratado", error);
+  console.error("[Kidmais Pagamentos API] erro não tratado", erroParaLog(error));
   return noStore(NextResponse.json({
     ok: false,
     erro: "Não foi possível processar Pagamentos agora.",

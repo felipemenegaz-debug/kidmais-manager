@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isContratoServiceError } from "../contratos/services/errors";
@@ -27,6 +28,7 @@ export function apiErrorResponse(error: unknown) {
   const marketingSemSchema = schemaAusente(error);
   if (marketingSemSchema) error = marketingSemSchema;
   if (isClienteServiceError(error) || isContratoServiceError(error) || error instanceof FechamentoServiceError || error instanceof PricingServiceError || error instanceof AvailabilityServiceError || error instanceof PacoteAdminError || isPagamentoServiceError(error) || error instanceof MarketingError) {
+    registrarFalhaDeServico("[Kidmais CRM API]", error, error.httpStatus);
     return NextResponse.json(
       {
         ok: false,
@@ -40,7 +42,7 @@ export function apiErrorResponse(error: unknown) {
 
   // Código curto no log e na resposta: a pessoa informa ao suporte e a equipe acha a linha do erro.
   const referencia = referenciaErroInterno();
-  console.error(`[Kidmais CRM API] erro não tratado (ref ${referencia})`, error);
+  console.error(`[Kidmais CRM API] erro não tratado (ref ${referencia})`, erroParaLog(error));
   return NextResponse.json(
     {
       ok: false,

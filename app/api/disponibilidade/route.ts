@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import type { HorarioCandidatoPublico } from "@/lib/disponibilidade/services/models";
 import { aplicarOferta, ofertasDoIntervalo } from "@/lib/comercial/oferta-intervalo";
 import { NextRequest, NextResponse } from "next/server";
@@ -36,7 +37,13 @@ const consultasDeCatalogo = [
 // máximo 4 em voo somando todos os pedidos, inclusive a carga de empresas do limite público.
 const pedidosAdmitidos = new WeakMap<object, PedidoLimitado>();
 
+// Recusas sem erro que viram 5xx (fila cheia, pedido cancelado): uma linha de motivo fixo por resposta, sem dado do pedido.
+function registrarRecusa(motivo: string) {
+  console.error(`[Kidmais Disponibilidade API] ${motivo}`);
+}
+
 function disponibilidadeOcupada() {
+  registrarRecusa("fila cheia (503 DISPONIBILIDADE_OCUPADA)");
   return NextResponse.json(
     { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" },
     { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
@@ -68,7 +75,10 @@ function erroDaConsulta() {
  * cancelar parte da carga abria um caso novo (r2 a r4 do Astra); o custo aceito é essa consulta única.
  */
 async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
-  if (request.signal?.aborted) return erroDaConsulta();
+  if (request.signal?.aborted) {
+    registrarRecusa("pedido cancelado antes da admissão (500)");
+    return erroDaConsulta();
+  }
   const pedido = limiteDaDisponibilidade.entrarPedido();
   if (!pedido) return disponibilidadeOcupada();
   try {
@@ -221,6 +231,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Disponibilidade API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,
@@ -243,8 +254,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro a registrar.
-    if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", error);
+    // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro, só a recusa limitada com motivo fixo.
+    if (consultaCancelada(error)) registrarRecusa("consulta cancelada pelo cliente (500)");
+    else console.error("[Kidmais Disponibilidade API] erro não tratado", erroParaLog(error));
     return erroDaConsulta();
   } finally {
     // Depois da 1ª falha do Promise.all, os ramos pendentes não iniciam consultas novas; a vaga do pedido volta quando

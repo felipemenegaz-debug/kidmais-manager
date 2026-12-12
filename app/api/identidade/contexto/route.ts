@@ -1,3 +1,4 @@
+import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { obterClienteBasePorIdentidade } from "@/lib/clientes/services";
@@ -86,6 +87,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     if (isIdentityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Identidade API]", error, error.httpStatus);
       return noStore(
         NextResponse.json(
           { ok: false, erro: error.message, codigo: error.code },
@@ -94,7 +96,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Identidade API] erro ao carregar contexto validado", error);
+    console.error("[Kidmais Identidade API] erro ao carregar contexto validado", erroParaLog(error));
     return noStore(
       NextResponse.json(
         {

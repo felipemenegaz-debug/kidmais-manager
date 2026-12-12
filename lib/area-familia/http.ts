@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ipDaRequisicao } from "../acessos/http.ts";
 import { db } from "../db/postgres.ts";
+import { erroParaLog } from "../http/erros-do-servidor.ts";
 import { otpDesabilitadoNoStaging } from "../identidade/configuracao-otp.ts";
 import { consumirLimite, consumirLimiteDaSessao, LIMITES, type RegraLimite } from "./limites.ts";
 import { pepperIdentidade } from "./regras-http.ts";
@@ -20,6 +21,16 @@ export const HEADERS_AREA = {
 
 export function responderArea(corpo: unknown, status = 200, extra: Record<string, string> = {}) {
   return NextResponse.json(corpo, { status, headers: { ...HEADERS_AREA, ...extra } });
+}
+
+/**
+ * 5xx montado pela própria rota, sem exceção (pepper ausente, envio de código desligado, migration ausente): a mesma
+ * resposta de `responderArea` e uma linha de motivo fixo por resposta (observabilidade 6a r6). Só para 5xx; os ramos
+ * de `catch` já registram o erro sanitizado e não passam por aqui.
+ */
+export function indisponivelArea(motivo: string, corpo: unknown, status = 503) {
+  console.error(`[Kidmais Área da família] ${motivo} (${status})`);
+  return responderArea(corpo, status);
 }
 
 export const naoEncontrada = () => responderArea({ ok: false, erro: "Página não encontrada.", codigo: "NAO_ENCONTRADA" }, 404);
@@ -52,7 +63,7 @@ export async function limitarRotaPublicaNoBanco(request: Request, regra: RegraLi
   try {
     return await limitarArea(request, regra, escopo, pepper);
   } catch (error) {
-    console.error("[limite no banco] falha ao contar", error instanceof Error ? error.name : "erro");
+    console.error("[limite no banco] falha ao contar", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível continuar agora.", codigo: "LIMITE_INDISPONIVEL" }, 503);
   }
 }

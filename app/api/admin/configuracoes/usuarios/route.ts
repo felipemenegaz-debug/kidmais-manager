@@ -7,6 +7,7 @@ import { alterarConviteNaEmpresa, convidarNaEmpresa, listarConvitesNaEmpresa } f
 import { contextoDaRequisicao, comRetryAfter } from '@/lib/acessos/http';
 import { isAcessoServiceError, tabelaAusente } from '@/lib/acessos/erros';
 import { apiErrorResponse } from '@/lib/http/api-response';
+import { erroParaLog, registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
 
@@ -23,17 +24,23 @@ function fail(error: unknown) {
     // Tenant não comprovado (403) e papel desta empresa: mesmas respostas das demais rotas de tenant.
     if (error instanceof PacoteAdminError)
         return apiErrorResponse(error);
-    if (isClienteServiceError(error))
+    if (isClienteServiceError(error)) {
+        registrarFalhaDeServico('[Kidmais Usuários API]', error, error.httpStatus);
         return json({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
+    }
     // E1: convites (conflito, limite de reenvio com Retry-After) e criação direta desativada.
-    if (isAcessoServiceError(error))
+    if (isAcessoServiceError(error)) {
+        registrarFalhaDeServico('[Kidmais Usuários API]', error, error.httpStatus);
         return comRetryAfter(json({ ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null }, error.httpStatus), error.httpStatus, error.details);
-    if (tabelaAusente(error))
+    }
+    if (tabelaAusente(error)) {
+        registrarFalhaDeServico('[Kidmais Usuários API]', error, 503);
         return json({ ok: false, erro: 'Convites ainda não estão disponíveis neste ambiente.', codigo: 'CONVITES_INDISPONIVEIS' }, 503);
+    }
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.' }, 409);
-    console.error('[UsuariosAdmin]', code || 'erro');
+    console.error('[UsuariosAdmin]', erroParaLog(error));
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 

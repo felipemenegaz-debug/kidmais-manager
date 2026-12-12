@@ -1,5 +1,6 @@
 ﻿import { after, type NextRequest } from 'next/server';
 import { verificarOrigem } from '@/lib/http/admin-crm-api';
+import { erroParaLog } from '@/lib/http/erros-do-servidor';
 import { contextoDaRequisicao, falhar, lerJson, responder } from '@/lib/acessos/http';
 import { exigirCadastroAtivo, exigirPedidoCadastroDestravado, MENSAGEM_PEDIDO_CADASTRO, processarPedidoCadastro, situacaoCadastro, validarPedidoCadastro } from '@/lib/cadastro/publico';
 import { versaoVigente } from '@/lib/cadastro/documentos-legais';
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
                 await processarPedidoCadastro(input, ctx);
             }
             catch (error) {
-                console.error('[cadastro] falha ao processar pedido', error instanceof Error ? error.name : typeof error);
+                console.error('[cadastro] falha ao processar pedido', erroParaLog(error));
             }
         });
         return responder({ ok: true, data: { mensagem: MENSAGEM_PEDIDO_CADASTRO } }, 202);

@@ -2,6 +2,7 @@ import { flagLigada } from "../config/ler.ts";
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError } from "zod";
 import { verificarOrigem } from "../http/admin-crm-api.ts";
+import { registrarFalhaDeServico } from "../http/erros-do-servidor.ts";
 import { isClienteServiceError } from "../clientes/services/errors.ts";
 import { ipDaRequisicao, lerJson } from "../acessos/http.ts";
 import { isSatisfacaoError, SatisfacaoError } from "./erros.ts";
@@ -9,7 +10,7 @@ import type { ContextoPublico } from "./publico.ts";
 
 /**
  * HTTP das rotas públicas da pesquisa (plano R8). Toda resposta: no-store, noindex, no-referrer. Nada do corpo é
- * registrado (token, notas, comentário); erro inesperado registra só o nome do erro. Desligada
+ * registrado (token, notas, comentário); erro inesperado registra só o resumo sanitizado (erroParaLog). Desligada
  * (SATISFACAO_PESQUISA_ENABLED diferente de "true"): 503 genérico, antes de ler o corpo.
  */
 export const CABECALHOS_PUBLICOS: Record<string, string> = {
@@ -28,6 +29,7 @@ export function responderPublico(data: unknown, status = 200) {
 
 export function falharPublico(error: unknown) {
   if (isSatisfacaoError(error)) {
+    registrarFalhaDeServico("[satisfacao]", error, error.httpStatus);
     const res = responderPublico({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
     const segundos = error.details?.retryAfterSegundos;
     if (error.httpStatus === 429 && typeof segundos === "number" && Number.isFinite(segundos) && segundos > 0) res.headers.set("Retry-After", String(Math.max(1, Math.ceil(segundos))));
@@ -40,7 +42,7 @@ export function falharPublico(error: unknown) {
   }
   if (error instanceof SyntaxError) return responderPublico({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   if (isClienteServiceError(error) && error.httpStatus === 403) return responderPublico({ ok: false, erro: "Origem da requisição recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
-  console.error("[satisfacao] erro não tratado", error instanceof Error ? error.name : typeof error);
+  registrarFalhaDeServico("[satisfacao]", error, 500);
   return responderPublico({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "ERRO_INTERNO" }, 500);
 }
 

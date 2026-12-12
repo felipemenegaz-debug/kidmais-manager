@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { DbExecutor } from "../db/contracts.ts";
 import { ipDaRequisicao } from "../acessos/http.ts";
+import { registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { CAPACIDADE_EMPRESAS_CONFIRMADAS, idDaEmpresaPublica, type CarregarEmpresasAtivas } from "./empresas-publicas.ts";
 
 /**
@@ -171,6 +172,7 @@ function respostaDoLimite(espera: number) {
 export function respostaRecusaPublica(error: unknown) {
   const e = error as { httpStatus?: unknown; code?: unknown; message?: unknown };
   const status = typeof e?.httpStatus === "number" && e.httpStatus >= 400 && e.httpStatus < 600 ? e.httpStatus : 503;
+  registrarFalhaDeServico("[Kidmais escopo público]", error, status);
   return NextResponse.json(
     { ok: false, erro: status < 500 && typeof e?.message === "string" ? e.message : "Indisponível no momento.", codigo: typeof e?.code === "string" ? e.code : "INDISPONIVEL" },
     { status, headers: { "Cache-Control": "no-store" } },
