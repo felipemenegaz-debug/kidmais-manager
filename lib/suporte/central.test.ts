@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { montarCorpus, type Corpus } from '../conhecimento/corpus.ts';
 import { carregarCorpusAprovado } from '../conhecimento/carregar.ts';
-import { artigoDaCentral, artigosDaCentral, blocos, buscarNaCentral, linkInterno, midia, naCentral, rotaDoArtigo, textoSemMarcacao, trechos } from './central.ts';
+import { artigoDaCentral, artigosDaCentral, blocos, buscarNaCentral, linkInterno, midia, naCentral, rotaDoArtigo, textoSemMarcacao, trechos, indiceParaCopiloto, trechosParaCopiloto } from './central.ts';
 import { semEnderecoDeMidia, termos } from '../conhecimento/busca.ts';
 import { ARTIGO_DA_ROTA, artigoDaRota, rotaDaAjuda } from './ajuda-da-tela.ts';
 import { codigoSuporte, mensagemSuporte } from './codigo.ts';
@@ -454,4 +454,28 @@ test('corpus real: carrega, todo arquivo da pasta está no manifesto e toda tela
             }
         }
     }
+});
+
+// F1c (11/12/2026): índice que o Copiloto oferece ao modelo quando a busca por palavras não responde.
+test('índice para o Copiloto: todas as seções públicas que a conversa pode mostrar, com os filtros da busca e ordem estável', () => {
+    const corpus = carregarCorpusAprovado();
+    assert(corpus);
+    const dia = '2026-12-11';
+    const indice = indiceParaCopiloto(corpus, dia, 1400);
+    assert(indice.length > 100);
+    assert.equal(new Set(indice.map((t) => t.destino)).size, indice.length);
+    assert(indice.every((t) => t.texto.length > 0 && t.texto.length <= 1400 && artigoDaCentral(corpus, dia, t.artigoId)));
+    assert.deepEqual(indice, indiceParaCopiloto(corpus, dia, 1400));
+    assert.deepEqual(indice.map((t) => t.artigoId), [...indice.map((t) => t.artigoId)].sort((a, b) => a.localeCompare(b)));
+    // O que a busca entrega é sempre uma seção do índice, com o mesmo texto e o mesmo link.
+    for (const pergunta of ['Como criar um pacote?', 'chave pix', 'Como conectar o WhatsApp?']) {
+        for (const t of trechosParaCopiloto(corpus, dia, pergunta, 1400)) assert.deepEqual(indice.find((i) => i.destino === t.destino), t, pergunta);
+    }
+    // Limite menor tira as seções maiores; sem corpus, fora da vigência ou só com documento restrito: vazio.
+    assert(indiceParaCopiloto(corpus, dia, 300).length < indice.length);
+    assert(indiceParaCopiloto(corpus, dia, 300).every((t) => t.texto.length <= 300));
+    assert.deepEqual(indiceParaCopiloto(null, dia), []);
+    assert.deepEqual(indiceParaCopiloto(corpus, '2020-01-01'), []);
+    const restrito: Corpus = { documentos: corpus.documentos.slice(0, 1).map((d) => ({ ...d, acl: { tipo: 'EMPRESA' as const, empresaId: '11111111-1111-4111-8111-111111111111' } })) };
+    assert.deepEqual(indiceParaCopiloto(restrito, dia), []);
 });

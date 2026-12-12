@@ -54,7 +54,8 @@ export class CorpusInvalido extends Error {
 }
 
 const LIMITE_ARQUIVO = 200_000;
-const LIMITE_SECAO = 8_000;
+/** Teto do texto de uma seção no corpus. Seção que chega a este tamanho pode ter sido cortada aqui. */
+export const LIMITE_SECAO = 8_000;
 
 /** Fragmentação por seção "## ". O texto antes da primeira seção vira a seção "Introdução". */
 export function segmentar(markdown: string): SecaoDocumento[] {

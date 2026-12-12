@@ -97,6 +97,20 @@ export async function atenderAdaptativo(
     const primeira = await exec.passo("REDACAO_MODELO", "1", () => portas.redigir(resposta, ent, possiveis), (r) => (r.resposta.redacao === "MODELO" ? "REDIGIDA" : "DETERMINISTICA"));
     resposta = primeira.resposta;
     redacao = resposta.redacao === "MODELO" ? "MODELO" : "DETERMINISTICA";
+    // F1c: a ajuda ficou sem resposta. O "não encontrei" JÁ é a resposta; a indicação pelo índice é um passo opcional.
+    // O saldo (chamadas ao provedor que ainda cabem no pedido, contando retry e fallback, e o prazo que resta) é
+    // conferido aqui e imediatamente antes de cada envio. Prazo vencido no meio ⇒ fica o "não encontrei" (nunca a seção
+    // que a Luna recusou).
+    const saldoModelo = () => (podeModelo() ? { maxTentativas: limites.chamadasModelo - portas.usosDeModelo().length, prazoMs: limites.prazoMs - (portas.relogio() - inicio) } : null);
+    if (primeira.ajudaSemResposta && portas.indicarAjuda && podeModelo()) {
+      const recusadas = primeira.ajudaSemResposta;
+      const semResposta = resposta;
+      const indicada = await exec.passo("REDACAO_MODELO", "ajuda-indice", () => portas.indicarAjuda!(semResposta, recusadas, saldoModelo), (r) => (r ? "REDIGIDA" : "DETERMINISTICA"));
+      if (indicada) {
+        resposta = indicada;
+        redacao = "MODELO";
+      }
+    }
     const restantes = limites.leituras - portas.leiturasFeitas();
     if (primeira.complementos.length && restantes > 0 && podeModelo()) {
       const ids = primeira.complementos;

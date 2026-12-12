@@ -31,6 +31,11 @@ export const TIERS_PADRAO: Readonly<Record<Workload, TierModelo>> = {
   // Conversa adaptativa: saída estruturada estrita e revalidada (entendimento) e texto curto conferido (redação).
   INTERPRETAR_CONVERSA: "ECONOMY",
   REDIGIR_RESPOSTA: "ECONOMY",
+  // Suporte: o modelo só escolhe QUAL seção do artigo responde (não escreve). JSON pequeno e fechado:
+  // ECONOMY basta. A D-CS-4 (nível acima) valia para a redação livre, que não existe mais; AI_WORKLOAD_TIERS pode subir.
+  REDIGIR_AJUDA: "ECONOMY",
+  // F1c: o modelo só devolve números de uma lista de títulos; a seleção de sempre confirma sobre o texto. ECONOMY basta.
+  INDICAR_AJUDA: "ECONOMY",
   // A1: a transcrição não passa pelo roteador de texto (adaptador próprio em transcricao.ts); a entrada só fecha o Record.
   TRANSCREVER_AUDIO: "ECONOMY",
 };
@@ -48,6 +53,8 @@ export const FALLBACK_PADRAO: Readonly<Record<Workload, boolean>> = {
   PLANEJAR: true,
   INTERPRETAR_CONVERSA: true,
   REDIGIR_RESPOSTA: true,
+  REDIGIR_AJUDA: true,
+  INDICAR_AJUDA: true,
   // Áudio do cliente não muda de provedor: o de transcrição é escolhido à parte (AI_TRANSCRIPTION_PROVIDER).
   TRANSCREVER_AUDIO: false,
 };
@@ -241,6 +248,8 @@ export class RoteadorModelos {
   }
 
   async executar<T>(pedidoOriginal: PedidoModelo<T>, alvo: AlvoRoteamento): Promise<ResultadoRoteado<T>> {
+    // Prazo total (prazoTotalMs): conta da ENTRADA no roteador, antes de qualquer preparação do pedido.
+    const inicioPedido = this.deps.relogio();
     // Barreira de PII do roteador: TODA mensagem de usuário de qualquer chamador passa pela preparação canônica
     // (ocultos + CPF/CNPJ/e-mail/telefone/ids) antes de chegar a qualquer provedor, primário ou fallback. Única
     // exceção: EXTRACAO_CONTRATO, cujo propósito é ler o documento e que só roda com
@@ -257,6 +266,16 @@ export class RoteadorModelos {
     let causa: CausaModelo = "SEM_CHAVE";
     let tentouAlgum = false;
     let recusaOrcamento: { recusa: RecusaReserva; tokens: number } | null = null;
+    // Teto de chamadas do pedido (retry e fallback somados) e prazo total: conferidos antes de cada chamada.
+    let chamadasFeitas = 0;
+    const restantePedido = (instante = relogio()) => (pedido.prazoTotalMs === undefined ? null : pedido.prazoTotalMs - (instante - inicioPedido));
+    const semPrazo = () => { const r = restantePedido(); return r !== null && r <= 0; };
+    /** Nenhuma chamada nova: teto do pedido (antes da 1ª chamada, a causa é ORCAMENTO, o saldo do pedido) ou prazo total (TIMEOUT). */
+    const esgotou = () => {
+      if (pedido.maxTentativas !== undefined && chamadasFeitas >= pedido.maxTentativas) { if (!tentouAlgum) causa = "ORCAMENTO"; return true; }
+      if (semPrazo()) { causa = "TIMEOUT"; return true; }
+      return false;
+    };
 
     for (const [indice, adaptador] of this.candidatos(pedido.workload).entries()) {
       const modelo = adaptador.modeloPara(tier);
@@ -267,15 +286,31 @@ export class RoteadorModelos {
       // H2: circuito por provedor + modelo + workload (falhas do JEV não fecham o Copiloto).
       const chave = chaveCircuito(adaptador.id, modelo, pedido.workload);
 
+      if (esgotou()) break;
       for (let tentativa = 0; tentativa <= politica.tentativasExtras; tentativa += 1) {
+        // No teto de chamadas, a causa fica a da última chamada feita.
+        if (esgotou()) break;
         if (!circuito.permite(chave, relogio())) { causa = "CIRCUITO_ABERTO"; break; }
         // RESERVA antes de cada chamada: o teto vale por tentativa, não por pedido.
         const reserva = await this.reservar(pedido as PedidoModelo<unknown>, alvo, adaptador, modelo);
         if (typeof reserva !== "string") { causa = "ORCAMENTO"; recusaOrcamento = reserva; break; }
-        tentouAlgum = true;
+        // A reserva pode ter consumido o prazo total: sem envio, e a reserva é liberada (uso zero, conhecido). UM instante,
+        // lido depois da reserva, vale para tudo: o saldo, a decisão de enviar, o limite da chamada e o início da medição.
+        // Não há segunda leitura do relógio entre a decisão e o envio.
         const inicio = relogio();
+        const resta = restantePedido(inicio);
+        if (resta !== null && resta <= 0) {
+          const zero = custoEstimado(this.deps.precos, adaptador.id, modelo, { entrada: 0, saida: 0, cache: null });
+          await this.persistir(this.uso(base, { duracaoMs: 0, erro: "TIMEOUT", tokensEntrada: 0, tokensSaida: 0, custoEstimadoMicros: zero?.micros ?? null, moeda: zero?.moeda ?? null }), reserva, "LIBERAR", alertas);
+          causa = "TIMEOUT";
+          break;
+        }
+        tentouAlgum = true;
+        chamadasFeitas += 1;
         const controle = new AbortController();
-        const timer = setTimeout(() => controle.abort(), pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs);
+        const porChamada = pedido.prazoMs ? Math.min(Math.max(pedido.prazoMs, 1_000), 180_000) : politica.timeoutMs;
+        // Com prazo total, a chamada nunca passa do tempo que restava na leitura acima (sempre positivo aqui).
+        const timer = setTimeout(() => controle.abort(), resta === null ? porChamada : Math.min(porChamada, resta));
         try {
           const bruta = await adaptador.gerar(pedido as PedidoModelo<unknown>, modelo, controle.signal, { tier });
           const duracaoMs = Math.max(0, Math.round(relogio() - inicio));

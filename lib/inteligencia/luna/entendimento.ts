@@ -227,6 +227,12 @@ const INSTRUCAO = [
   "- Mensagem mista (responde ao rascunho E pede outra coisa nova): o objetivo principal é a resposta ao rascunho (RESPONDE/CORRIGE, com os dados em contratacao) e o pedido novo vai em outrosPedidos, com o trecho — nada do que o usuário escreveu se perde.",
 ].join("\n");
 
+/**
+ * Copiloto como suporte: regra de roteamento que só entra no prompt quando `consultar_ajuda` está no catálogo efetivo
+ * (flag ligada + papel). Com a flag desligada, a instrução da Luna é exatamente a de antes.
+ */
+const REGRA_AJUDA = "- Dúvida de USO do sistema (como fazer algo, onde fica, como funciona uma tela, um cadastro ou uma regra): CONSULTA com consultar_ajuda. Não é ACAO nem FORA_DO_ESCOPO: quem pergunta \"como eu crio uma promoção?\" quer a explicação, não o cadastro. Se a mensagem também pedir dados da empresa, inclua as duas consultas.";
+
 function redigir(texto: string, limite: number) {
   return prepararTextoParaModelo(texto, { limite }).texto;
 }
@@ -243,7 +249,7 @@ export function mensagensEntendimento(e: EntradaEntendimento) {
     catalogo: { consultas: e.consultas, acoes: e.acoes },
   };
   return [
-    { papel: "system" as const, conteudo: INSTRUCAO },
+    { papel: "system" as const, conteudo: e.consultas.some((c) => c.id === "consultar_ajuda") ? `${INSTRUCAO}\n${REGRA_AJUDA}` : INSTRUCAO },
     { papel: "user" as const, conteudo: JSON.stringify(dados) },
   ];
 }

@@ -177,6 +177,8 @@ const LEITURAS: Readonly<Record<string, Meta>> = Object.freeze({
   // IA operacional: projeção operacional da festa e cálculo determinístico de consumo (sem escrita).
   contexto_operacional_festa: { dominio: "OPERACAO", prazoMs: 6000, produz: ["FESTA"] },
   calcular_consumo: { dominio: "OPERACAO", prazoMs: 6000, produz: ["FESTA"] },
+  // Copiloto como suporte: trechos aprovados da ajuda (não lê dado de empresa).
+  consultar_ajuda: { dominio: "PLATAFORMA", prazoMs: 3000 },
 });
 
 /** Ações (CONFIRM/DENY) conhecidas. Ação sem entrada aqui não é oferecida. */
