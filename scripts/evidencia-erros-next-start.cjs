@@ -2,7 +2,8 @@
 // Observabilidade 6a-2: roteiro de evidência FORA da CI. Gera um app mínimo numa pasta ignorada pelo git
 // (.tmp/evidencia-6a2-<pid>, dentro do clone para o Turbopack resolver o node_modules e o instrumentation.ts reais),
 // roda `next build` e `next start` (NODE_ENV=production, Node do PATH) e provoca erros em rota, página, server action,
-// after() e proxy, com erro sintético tipo pg (detail com sintetico@example.test), objeto simples e texto. Também
+// after() e proxy, com erro sintético tipo pg, objeto simples e texto, cada caso com sentinela própria no dado
+// (sentinela-NN@example.test, montada dentro do app a partir de ?caso=NN, para a URL não a conter). Também
 // lança fora de requisição (rejeição e exceção síncrona) e lê, de dentro do servidor, os ouvintes de processo (que a
 // 6a-2 não toca), o formatador de Error e os bundles carregados. Grava tudo no arquivo de saída, encerra o servidor
 // (confirma que o processo saiu e que a porta ficou livre) e apaga a pasta do app. A evidência é gravada sempre, mesmo
@@ -14,9 +15,11 @@
 // Código de saída diferente de zero (process.exitCode) quando: uma etapa falha (autoteste do pedido, preparação, build,
 // manifesto, start), falta cobertura (alguma das três server actions ausente no manifesto), o /estado não mostra a
 // instrumentação ativa (formatador nosso; ouvintes do Next no lugar), algum pedido não chega ao cenário esperado
-// (status HTTP e marcador na saída; falha de conexão e resposta interrompida depois dos cabeçalhos contam como falha),
-// o servidor cai, ou há dado sintético na saída FORA dos resíduos declarados (valor não-Error em rota, after() e fora
-// da requisição).
+// (status HTTP e marcador na janela do pedido; falha de conexão e resposta interrompida depois dos cabeçalhos contam como falha),
+// o servidor cai ou não sobe (inclusive 'error' do spawn ou do listen do autoteste), o /estado difere da referência
+// do next start 16.3.4 (listas ordenadas e contagens dos ouvintes, no início e no fim), ou a saída INTEIRA (conferida
+// depois de fechados os streams) traz a sentinela de um caso protegido, uma sentinela desconhecida, a mensagem do erro
+// tipo pg ou o detail fora dos resíduos declarados (valor não-Error em rota, after() e fora da requisição).
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
@@ -24,7 +27,16 @@ const http = require("node:http");
 const { spawn, spawnSync } = require("node:child_process");
 
 const raiz = path.resolve(__dirname, "..");
-const EMAIL = "sintetico@example.test";
+/** Sentinela de cada caso (sentinela-NN@example.test); as três server actions têm id fixo, as outras rotas recebem ?caso=NN. */
+const sentinela = (caso) => "sentinela-" + caso + "@example.test";
+const SENTINELA_QUALQUER = /sentinela-([0-9a-z]+)@example\.test/g;
+const CASO_DAS_ACOES = { acaoPg: "a1", acaoObjeto: "a2", acaoTexto: "a3" };
+/** Referência do next start 16.3.4 (observada na execução de 12/12): listas ordenadas e contagens, iguais no início e no fim. */
+const OUVINTES_DE_REFERENCIA = {
+  unhandledRejection: ["filteringUnhandledRejectionHandler", "unhandledRejectionListener", "anonimo"],
+  uncaughtException: ["anonimo", "logError"],
+  contagem: { unhandledRejection: 1, uncaughtException: 2 },
+};
 const saida = process.argv[2];
 const app = path.join(raiz, ".tmp", "evidencia-6a2-" + process.pid);
 const linhas = [];
@@ -37,8 +49,10 @@ const registrar = (texto) => {
 function arquivosDoApp() {
   const rel = path.relative(app, raiz).split(path.sep).join("/");
   const erros = [
-    "export const EMAIL = " + JSON.stringify(EMAIL) + ";",
-    "export function sintetico(tipo) {",
+    "// Sentinela própria por caso: o id vem na URL (?caso=NN) e o e-mail só é montado aqui, então a URL nunca o contém.",
+    "export const sentinela = (caso) => 'sentinela-' + String(caso) + '@example.test';",
+    "export function sintetico(tipo, caso) {",
+    "  const EMAIL = sentinela(caso);",
     "  if (tipo === 'objeto') return { code: '23505', severity: 'ERROR', detail: 'Key (email)=(' + EMAIL + ') already exists.' };",
     "  if (tipo === 'texto') return 'falhou para ' + EMAIL;",
     "  return Object.assign(new Error('duplicate key value violates unique constraint \"clientes_email_uk\"'), {",
@@ -63,7 +77,7 @@ function arquivosDoApp() {
       "import { sintetico } from './erros.js';",
       "export function proxy(request) {",
       "  const tipo = request.nextUrl.searchParams.get('tipo');",
-      "  if (request.nextUrl.pathname === '/proxy-lanca') throw sintetico(tipo);",
+      "  if (request.nextUrl.pathname === '/proxy-lanca') throw sintetico(tipo, request.nextUrl.searchParams.get('caso'));",
       "  return NextResponse.next();",
       "}",
       "export const config = { matcher: ['/proxy-lanca'] };",
@@ -75,8 +89,8 @@ function arquivosDoApp() {
       "import { sintetico } from '../../erros.js';",
       "export const dynamic = 'force-dynamic';",
       "export default async function Pagina({ searchParams }) {",
-      "  const { tipo } = await searchParams;",
-      "  throw sintetico(tipo);",
+      "  const { tipo, caso } = await searchParams;",
+      "  throw sintetico(tipo, caso);",
       "}",
       "",
     ].join("\n"),
@@ -84,7 +98,8 @@ function arquivosDoApp() {
       "import { sintetico } from '../../erros.js';",
       "export const dynamic = 'force-dynamic';",
       "export async function GET(request) {",
-      "  throw sintetico(new URL(request.url).searchParams.get('tipo'));",
+      "  const p = new URL(request.url).searchParams;",
+      "  throw sintetico(p.get('tipo'), p.get('caso'));",
       "}",
       "",
     ].join("\n"),
@@ -93,8 +108,8 @@ function arquivosDoApp() {
       "import { sintetico } from '../../erros.js';",
       "export const dynamic = 'force-dynamic';",
       "export async function GET(request) {",
-      "  const tipo = new URL(request.url).searchParams.get('tipo');",
-      "  after(() => { throw sintetico(tipo); });",
+      "  const p = new URL(request.url).searchParams;",
+      "  after(() => { throw sintetico(p.get('tipo'), p.get('caso')); });",
       "  return Response.json({ ok: true });",
       "}",
       "",
@@ -106,8 +121,9 @@ function arquivosDoApp() {
       "export async function GET(request) {",
       "  const url = new URL(request.url);",
       "  const tipo = url.searchParams.get('tipo');",
-      "  if (url.searchParams.get('como') === 'rejeicao') Promise.reject(sintetico(tipo));",
-      "  else setTimeout(() => { throw sintetico(tipo); }, 1);",
+      "  const caso = url.searchParams.get('caso');",
+      "  if (url.searchParams.get('como') === 'rejeicao') Promise.reject(sintetico(tipo, caso));",
+      "  else setTimeout(() => { throw sintetico(tipo, caso); }, 1);",
       "  return Response.json({ ok: true });",
       "}",
       "",
@@ -134,9 +150,10 @@ function arquivosDoApp() {
     "app/acao/acoes.js": [
       "'use server';",
       "import { sintetico } from '../../erros.js';",
-      "export async function acaoPg() { throw sintetico('pg'); }",
-      "export async function acaoObjeto() { throw sintetico('objeto'); }",
-      "export async function acaoTexto() { throw sintetico('texto'); }",
+      "const ACAO = " + JSON.stringify(CASO_DAS_ACOES) + ";",
+      "export async function acaoPg() { throw sintetico('pg', ACAO.acaoPg); }",
+      "export async function acaoObjeto() { throw sintetico('objeto', ACAO.acaoObjeto); }",
+      "export async function acaoTexto() { throw sintetico('texto', ACAO.acaoTexto); }",
       "",
     ].join("\n"),
     "app/acao/page.js": [
@@ -217,7 +234,10 @@ async function autotesteDoPedido() {
     res.write("parcial");
     setTimeout(() => res.socket.destroy(), 20);
   });
-  await new Promise((resolve) => servidor.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    servidor.once("error", reject);
+    servidor.listen(0, "127.0.0.1", resolve);
+  });
   try {
     const limite = new Promise((resolve) => setTimeout(() => resolve({ status: -1, corpo: "PENDENTE" }), 5000).unref());
     return await Promise.race([pedir(servidor.address().port, "/"), limite]);
@@ -228,11 +248,16 @@ async function autotesteDoPedido() {
 
 async function principal() {
   const falhas = [];
-  const resultado = { vazamentos: [], residuos: [], casos: 0 };
+  const resultado = { casos: 0 };
   let etapa = "início";
   let servidor = null;
   let porta = null;
   let saiu = null;
+  let erroDoFilho = null;
+  let fechados = 0;
+  let bruto = "";
+  const protegidos = new Map();
+  const residuais = new Map();
   try {
     registrar("# Evidência next build + next start (observabilidade 6a-2, fatia reduzida: só o formatador de Error)");
     etapa = "autoteste do pedido (resposta interrompida depois dos cabeçalhos)";
@@ -265,43 +290,52 @@ async function principal() {
     etapa = "next start";
     porta = await portaLivre();
     servidor = spawn(process.execPath, [next, "start", "-p", String(porta), "-H", "127.0.0.1"], { cwd: app, env: ambiente, stdio: ["ignore", "pipe", "pipe"] });
-    let bruto = "";
     servidor.stdout.on("data", (p) => { bruto += p.toString("utf8"); });
     servidor.stderr.on("data", (p) => { bruto += p.toString("utf8"); });
     servidor.on("exit", (codigo, sinal) => { saiu = { codigo, sinal }; });
-    for (let i = 0; i < 300 && !/Ready in|started server|Local:/.test(bruto); i++) await esperar(200);
+    // Falha ao criar o filho (spawn emite 'error', às vezes sem 'exit'): interrompe a espera e vai para a finalização.
+    servidor.on("error", (e) => { erroDoFilho = e; });
+    servidor.stdout.on("close", () => { fechados++; });
+    servidor.stderr.on("close", () => { fechados++; });
+    for (let i = 0; i < 300 && !erroDoFilho && saiu === null && !/Ready in|started server|Local:/.test(bruto); i++) await esperar(200);
     registrar("\n## next start (pid " + servidor.pid + ", porta " + porta + ")\n" + bruto.trimEnd());
+    if (erroDoFilho) throw new Error("falha ao iniciar o next start: " + (erroDoFilho.code || erroDoFilho.message));
+    if (saiu !== null) throw new Error("next start saiu antes de ficar pronto: " + JSON.stringify(saiu));
     if (!/Ready in|started server|Local:/.test(bruto)) throw new Error("next start não ficou pronto");
 
     etapa = "pedidos";
     const PG = '[erro {"nome":"error","codigo":"23505"';
     const REQUISICAO = "[Kidmais requisição] erro não tratado";
     let lido = bruto.length;
+    let sequencia = 0;
     /**
-     * Um pedido: confere status e marcadores (todos precisam aparecer na saída nova). `residuo`: dado sintético na saída
-     * é resíduo declarado (valor não-Error em rota, after() e fora da requisição), não falha.
+     * Um pedido: confere status e marcadores (todos precisam aparecer na saída nova da janela do pedido). Cada caso tem
+     * sentinela própria (`?caso=NN`, ou o id fixo da server action). `residuo`: a sentinela do caso pode aparecer (valor
+     * não-Error em rota, after() e fora da requisição). A ausência das sentinelas dos casos protegidos é conferida na
+     * saída INTEIRA, depois de fechados os streams do servidor (finalização), não na janela.
      */
-    const caso = async (titulo, caminho, { opcoes, status, marcadores = [], residuo = false } = {}) => {
-      const r = await pedir(porta, caminho, opcoes);
+    const caso = async (titulo, caminho, { opcoes, status, marcadores = [], residuo = false, id } = {}) => {
+      const idDoCaso = id || String(++sequencia).padStart(2, "0");
+      const url = id ? caminho : caminho + (caminho.includes("?") ? "&" : "?") + "caso=" + idDoCaso;
+      (residuo ? residuais : protegidos).set(idDoCaso, titulo);
+      const r = await pedir(porta, url, opcoes);
       await esperar(700);
       const novo = bruto.slice(lido);
       lido = bruto.length;
       resultado.casos++;
-      const vazou = novo.includes(EMAIL) || /Key \(email\)|duplicate key|already exists/.test(novo);
-      if (vazou) (residuo ? resultado.residuos : resultado.vazamentos).push(titulo);
+      const naJanela = novo.includes(sentinela(idDoCaso));
       const problemas = [];
       if (r.status === 0) problemas.push("falha no pedido (" + r.corpo + ")");
       else if (r.status !== status) problemas.push("HTTP " + r.status + " (esperado " + status + ")");
       for (const m of marcadores) if (!novo.includes(m)) problemas.push("sem o marcador " + JSON.stringify(m));
-      if (vazou && !residuo) problemas.push("dado sintético fora dos resíduos declarados");
       if (saiu) problemas.push("servidor saiu");
       for (const p of problemas) falhas.push(titulo + ": " + p);
-      registrar("\n## " + titulo + " -> HTTP " + r.status + (vazou ? (residuo ? " | dado sintético (resíduo declarado)" : " | VAZOU dado sintético") : " | sem dado sintético") +
-        (problemas.length ? " | FALHA: " + problemas.join("; ") : " | ok"));
+      registrar("\n## [" + idDoCaso + "] " + titulo + " -> HTTP " + r.status + " | " + (residuo ? "resíduo declarado" : "protegido") +
+        " | sentinela na janela: " + naJanela + (problemas.length ? " | FALHA: " + problemas.join("; ") : " | ok"));
       registrar(novo.trimEnd() || "(nenhuma linha)");
       return r;
     };
-    /** O /estado precisa mostrar o formatador nosso e os ouvintes do Next no lugar (a 6a-2 não os toca). */
+    /** O /estado tem de mostrar o formatador nosso e as listas ordenadas e contagens iguais à referência do next start 16.3.4. */
     const conferirEstado = (titulo, r) => {
       registrar("estado: " + r.corpo);
       let e = null;
@@ -311,16 +345,12 @@ async function principal() {
         falhas.push(titulo + ": /estado não é JSON");
         return;
       }
-      const rej = Array.isArray(e.unhandledRejection) ? e.unhandledRejection : [];
-      const exc = Array.isArray(e.uncaughtException) ? e.uncaughtException : [];
-      const esperado = {
-        formatadorNosso: e.formatadorNosso === true,
-        filtroPrimeiro: rej[0] === "filteringUnhandledRejectionHandler",
-        ouvinteDeRejeicaoDoNext: rej.includes("unhandledRejectionListener"),
-        logErrorDoRouterServer: exc.includes("logError"),
-        nenhumOuvinteNosso: [...rej, ...exc].every((n) => !n.startsWith("nosso:")),
-      };
-      for (const [nome, ok] of Object.entries(esperado)) if (!ok) falhas.push(titulo + ": instrumentação inesperada (" + nome + ")");
+      if (e.formatadorNosso !== true) falhas.push(titulo + ": formatador de Error não é o nosso");
+      for (const chave of Object.keys(OUVINTES_DE_REFERENCIA)) {
+        const obtido = JSON.stringify(e[chave]);
+        const esperado = JSON.stringify(OUVINTES_DE_REFERENCIA[chave]);
+        if (obtido !== esperado) falhas.push(titulo + ": " + chave + " " + obtido + " diferente da referência " + esperado);
+      }
     };
     conferirEstado("estado inicial", await caso("estado inicial (antes de qualquer erro)", "/estado", { status: 200 }));
     const TIPOS = ["pg", "objeto", "texto"];
@@ -338,7 +368,7 @@ async function principal() {
       }
       await caso("server action que lança (" + nome + ")", "/acao", {
         opcoes: { metodo: "POST", cabecalhos: { "Next-Action": acao.id, "Content-Type": "text/plain;charset=UTF-8", Accept: "text/x-component" }, corpo: "[]" },
-        status: 500, marcadores: [nome === "acaoPg" ? PG : "[erro {", REQUISICAO + ' {"digest"', '"tipo":"action"'],
+        status: 500, marcadores: [nome === "acaoPg" ? PG : "[erro {", REQUISICAO + ' {"digest"', '"tipo":"action"'], id: CASO_DAS_ACOES[nome],
       });
     }
     for (const tipo of TIPOS) {
@@ -358,9 +388,7 @@ async function principal() {
     }
     conferirEstado("estado final", await caso("estado final (depois das requisições)", "/estado", { status: 200 }));
     if (saiu !== null) falhas.push("servidor saiu antes do fim: " + JSON.stringify(saiu));
-    registrar("\n## Resumo: " + resultado.casos + " pedidos; servidor vivo até o fim: " + (saiu === null) +
-      "; resíduo declarado (valor não-Error em rota, after() e fora da requisição): " + (resultado.residuos.length ? resultado.residuos.join("; ") : "nenhum") +
-      "; dado sintético FORA dos resíduos: " + (resultado.vazamentos.length ? resultado.vazamentos.join("; ") : "nenhum"));
+    registrar("\n## Pedidos: " + resultado.casos + "; servidor vivo até o fim: " + (saiu === null));
   } catch (erro) {
     falhas.push("roteiro interrompido na etapa \"" + etapa + "\": " + (erro && erro.message ? erro.message : String(erro)));
   } finally {
@@ -379,6 +407,23 @@ async function principal() {
       const vivo = processoVivo(servidor.pid);
       registrar("\n## Encerramento: pid " + servidor.pid + " vivo=" + vivo + "; porta " + porta + " livre=" + livre + "; saída " + JSON.stringify(saiu));
       if (vivo || !livre) falhas.push("encerramento incompleto (pid vivo=" + vivo + ", porta livre=" + livre + ")");
+      // Saída INTEIRA, depois de fechados os streams: nenhuma sentinela de caso protegido, nenhuma desconhecida, nenhuma
+      // mensagem do Error tipo pg, e toda linha com o detail do pg pertence a um resíduo declarado.
+      for (let i = 0; i < 50 && fechados < 2; i++) await esperar(100);
+      registrar("streams do servidor fechados: " + (fechados >= 2));
+      if (fechados < 2) falhas.push("streams do servidor não fecharam; saída inteira não conferida");
+      const vistos = new Set([...bruto.matchAll(SENTINELA_QUALQUER)].map((m) => m[1]));
+      for (const [id, titulo] of protegidos) if (vistos.has(id)) falhas.push("[" + id + "] " + titulo + ": sentinela do caso protegido na saída");
+      for (const id of vistos) if (!protegidos.has(id) && !residuais.has(id)) falhas.push("sentinela desconhecida na saída: " + sentinela(id));
+      if (/duplicate key/.test(bruto)) falhas.push("mensagem do erro tipo pg (duplicate key) na saída");
+      const linhasComDetail = bruto.split("\n").filter((l) => /Key \(email\)|already exists/.test(l));
+      for (const l of linhasComDetail) {
+        const ids = [...l.matchAll(SENTINELA_QUALQUER)].map((m) => m[1]);
+        if (!ids.length || ids.some((id) => !residuais.has(id))) falhas.push("linha com detail fora dos resíduos: " + l.slice(0, 160));
+      }
+      const residuosVistos = [...residuais].filter(([id]) => vistos.has(id)).map(([id, titulo]) => "[" + id + "] " + titulo);
+      registrar("## Saída inteira: " + protegidos.size + " casos protegidos sem a sentinela: " + [...protegidos.keys()].every((id) => !vistos.has(id)) +
+        "; resíduo declarado visto (" + residuosVistos.length + " de " + residuais.size + "): " + (residuosVistos.join("; ") || "nenhum"));
     } else {
       registrar("\n## Encerramento: servidor não foi iniciado (etapa \"" + etapa + "\")");
     }

@@ -323,20 +323,25 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   instalado (descritor não gravável), sai uma linha fixa (`[Kidmais processo] formatador de erro indisponível: linhas
   de erro do Next sem proteção`) e nada mais muda. `Error.prepareStackTrace` não é tocado (o `onde` de `erroParaLog`
   passou a aceitar o cabeçalho `nome: ` que o do Next escreve para mensagem vazia). `no-throw-literal` e
-  `prefer-promise-reject-errors` (`eslint.config.mjs`) impedem o nosso código de lançar ou rejeitar não-Error.
+  `prefer-promise-reject-errors` (`eslint.config.mjs`, regras do ESLint sem informação de tipo) reprovam lançar ou
+  rejeitar o que com certeza não é `Error`: literal, texto, objeto e expressão como `"x" + valor`. Identificador,
+  chamada e acesso a propriedade passam qualquer que seja o tipo: `throw valor`, `throw f()` e
+  `Promise.reject(valor)` com `valor` de tipo desconhecido não são pegos (conferido com o eslint do clone).
   Provas: `lib/http/erros-do-processo.test.ts` (processo filho com os módulos reais do Next contra um controle que
   também instala o registro da 6a-1: fase do `Error` sem o dado; resíduo não-Error igual ao controle; mesma lista de
   ouvintes, sem normalização, e mesmo término; descritor não gravável com o aviso; trava de versão do next 16.3.4 e
   sha256 dos arquivos que sustentam o mapa); fora da CI, `scripts/evidencia-erros-next-start.cjs` (`next build` +
-  `next start` de um app mínimo em `.tmp/`, 23 pedidos; grava a evidência mesmo se uma etapa falhar, com a etapa; sai
-  com código diferente de zero em etapa que falha, server action ausente, `/estado` sem o formatador ou com ouvinte
-  fora do lugar, status ou marcador diferente do esperado, falha de conexão ou resposta interrompida, servidor que cai,
-  ou dado sintético fora do resíduo). Na execução de 12/12: página, server action e proxy saem limpos com `Error`,
+  `next start` de um app mínimo em `.tmp/`, 23 pedidos, cada caso com sentinela própria; grava a evidência mesmo se
+  uma etapa falhar, com a etapa, inclusive `error` do `spawn` ou do `listen`; sai com código diferente de zero em etapa
+  que falha, server action ausente, `/estado` sem o formatador ou com listas ordenadas e contagens de ouvintes
+  diferentes da referência do next start 16.3.4, status ou marcador diferente do esperado, falha de conexão ou resposta
+  interrompida, servidor que cai, ou sentinela de caso protegido em qualquer ponto da saída inteira). Na execução de 12/12: página, server action e proxy saem limpos com `Error`,
   objeto e texto (o Next embrulha em `Error`); rota, `after()`, rejeição e exceção fora da requisição saem limpas com
   `Error` e cruas com objeto/texto.
-  **Resíduo aceito da 6a-2**: (a) valor não-Error (objeto, texto, Proxy que finge ser `Error`) lançado ou rejeitado
-  em rota, `after()` ou fora da requisição sai cru na linha do Next; só código de terceiros faz isso, porque o nosso
-  passa pelas duas regras do eslint; (b) erros com formatador próprio (SystemError do Node, classes de bibliotecas
+  **Resíduo aceito da 6a-2**: (a) QUALQUER valor não-Error (objeto, texto, Proxy que finge ser `Error`) que chegue
+  ao Next sai cru na linha dele quando lançado ou rejeitado em rota, `after()` ou fora da requisição, venha de
+  biblioteca ou do nosso próprio código (as regras do eslint só pegam o caso literal; `throw valor` de tipo
+  desconhecido passa); (b) erros com formatador próprio (SystemError do Node, classes de bibliotecas
   transitivas não conferidas) e `Error` de outro realm (`vm`) mantêm o formato deles; (c) o texto fixo do Next
   `Failed to handle request for <url>` continua com a URL.
   **Por que a troca de ouvintes saiu (decisão de Felipe, 12/12)**: a r1 e a r2 tentaram também trocar os ouvintes de

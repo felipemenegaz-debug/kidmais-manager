@@ -100,6 +100,14 @@ const ARQUIVOS_DO_NEXT: Record<string, string> = {
   'dist/server/route-modules/route-module.js': '3a5a3648ddf08070f2ca37aa5f3f5852a13f4b966401e4daeb425d4134f62a57',
   'dist/server/after/after-context.js': 'e699f0698851f97a436a13586d9d43ad1221c851cf65800431b2f45c5e733689',
   'dist/build/output/log.js': 'fb7f9b2b2e88fc6a83b129b8d7f133b4af8a1251ae3ba288f2d0b1b463a1fee3',
+  // Carregados pelo cenário (servidor e bundles de produção de página e rota) e o isPostpone dos ouvintes reais.
+  'dist/server/next-server.js': '10cf10253de1a5c5542c78696ec5bdfe9bf00436b670d3ec64b6f27ae0ac4e0c',
+  'dist/server/lib/render-server.js': 'fce73f9a2b887b4a481a5f71fdcd80075f970d73c5e8332caa4dad9e525ceefe',
+  'dist/server/lib/router-utils/is-postpone.js': 'f6a719167cc2f5fb9021ba402547bef16230941446fd3cc07cd5c70e42dad7e4',
+  'dist/compiled/next-server/app-page.runtime.prod.js': 'abc5e77b7a9831270ed26077ec7d543135f605bef1fbf6f67a60ef9c2a87a7e3',
+  'dist/compiled/next-server/app-page-turbo.runtime.prod.js': '56b1210d60af80a4431ebe9138d4fc65b6ff592adb6fbc87ee07100dc46609d0',
+  'dist/compiled/next-server/app-route.runtime.prod.js': '0dbfc4a41b3bbff3c714cf8d2bb701ec95e0dfb9022cb72696e259d2b5e52eb2',
+  'dist/compiled/next-server/app-route-turbo.runtime.prod.js': '0f5bc287e3df73f3d56cf3fffe195b121b64ee212442372b705d5e15d5132a69',
 };
 
 test('trava de versão: next 16.3.4 e os arquivos que sustentam o desenho, por hash', () => {
@@ -288,4 +296,10 @@ test('processo sem o formatador (descritor não gravável): UMA linha fixa de av
   const sem = (r: typeof app) => r.linhas.filter(vaza).length;
   assert.ok(sem(controle) > 0);
   assert.equal(sem(app), sem(controle));
+});
+
+test('trava de versão: todo módulo do Next que o cenário carrega está na tabela de hashes', () => {
+  const carregados = [...new Set([...CENARIO.matchAll(/'next\/(dist\/[A-Za-z0-9/._-]+)'/g)].map((m) => (m[1].endsWith('.js') ? m[1] : m[1] + '.js')))];
+  assert.ok(carregados.length >= 12, String(carregados.length));
+  assert.deepEqual(carregados.filter((arquivo) => !(arquivo in ARQUIVOS_DO_NEXT)), []);
 });

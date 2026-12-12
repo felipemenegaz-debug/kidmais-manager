@@ -5,8 +5,8 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // Observabilidade 6a-2: só Error é lançado ou rejeitado. O formatador de lista de permissão só protege Error; um
-  // valor não-Error sai cru na linha do Next (resíduo em docs/arquitetura/README.md).
+  // Observabilidade 6a-2: reprova lançar ou rejeitar literal, texto ou objeto (valor não-Error sai cru na linha do Next).
+  // Expressão de tipo desconhecido (throw valor) passa: o resíduo está em docs/arquitetura/README.md.
   {
     rules: {
       "no-throw-literal": "error",
