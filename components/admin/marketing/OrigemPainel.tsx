@@ -71,7 +71,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
       setSugestaoGravada(true); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) {
-      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); }
+      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); avisarAtribuicaoAlterada(); }
       else setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar.");
     }
     finally { setEnviando(false); }
@@ -89,7 +89,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       });
       setEditando(false); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) {
-      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); }
+      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); avisarAtribuicaoAlterada(); }
       else setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.');
     }
     finally { setEnviando(false); }

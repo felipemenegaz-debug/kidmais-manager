@@ -10,7 +10,7 @@ import { itensDoCliente, MEDIDAS, montarLote, type Excecao, type Lote, type Medi
  * Empresa apta = aceite dos Termos de uso com versão 2026-11-17 ou posterior (o DPA integra os Termos e é aceito junto,
  * lib/cadastro/documentos-legais.ts). Reaceite por documento assinado não tem tabela: empresa sem aceite no sistema sai
  * como não apta, com as contagens só para informação.
- * Cliente MESCLADO conta pelo principal (lerMarcosDoCliente já soma o grupo). Valor em aberto = pagamento do contrato
+ * Cliente MESCLADO conta pelo principal final da cadeia (lerMarcosDoCliente já soma o grupo). Valor em aberto = pagamento do contrato
  * de qualquer cliente do grupo em AGUARDANDO_PAGAMENTO ou PARCIALMENTE_PAGO. A marca de disputa só nasce na fase 4:
  * aqui ela é sempre ausente (disputaMedida: false).
  */
@@ -62,11 +62,20 @@ export async function simularLote(tx: DbExecutor, opcoes: OpcoesSimulacao): Prom
       [e.id])).rows;
     const abertos = new Set((await tx.query<{ id: string }>(
       `/* guarda:simulacao-em-aberto */
-       SELECT DISTINCT COALESCE(CASE WHEN c.status = 'MESCLADO' THEN c.cliente_principal_id END, c.id)::text AS id
-         FROM pagamentos pg JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
-         JOIN contratos k ON k.id = v.contrato_id JOIN fechamentos f ON f.id = k.fechamento_id
-         JOIN clientes c ON c.id = f.cliente_id
-        WHERE c.empresa_id = $1::uuid AND pg.status = ANY($2::text[])`, [e.id, STATUS_EM_ABERTO])).rows.map((r) => r.id));
+       WITH RECURSIVE subir AS (
+         -- Cadastro com valor em aberto e toda a cadeia de mescla acima dele (A → B → C): o principal final entra no
+         -- conjunto. Os intermediários também entram, mas são MESCLADO e ficam fora da lista de clientes.
+         SELECT DISTINCT c.id AS atual, c.status, c.cliente_principal_id AS pai, ARRAY[c.id] AS caminho
+           FROM pagamentos pg JOIN contrato_versoes v ON v.id = pg.contrato_versao_id
+           JOIN contratos k ON k.id = v.contrato_id JOIN fechamentos f ON f.id = k.fechamento_id
+           JOIN clientes c ON c.id = f.cliente_id
+          WHERE c.empresa_id = $1::uuid AND pg.status = ANY($2::text[])
+         UNION ALL
+         SELECT p.id, p.status, p.cliente_principal_id, s.caminho || p.id
+           FROM subir s JOIN clientes p ON p.id = s.pai AND p.empresa_id = $1::uuid
+          WHERE s.status = 'MESCLADO' AND NOT p.id = ANY(s.caminho)
+       )
+       SELECT DISTINCT atual::text AS id FROM subir`, [e.id, STATUS_EM_ABERTO])).rows.map((r) => r.id));
     const r: ResumoEmpresa = {
       empresaId: e.id, apto: e.versao !== null, aceiteVersao: e.versao, clientes: clientes.length, clientesAlcancados: 0, itens: 0,
       porMedida: zeros(MEDIDAS), porPrazo: zeros(PRAZOS), comExcecao: zeros(EXCECOES), porExecucao: {},

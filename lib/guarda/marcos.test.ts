@@ -79,7 +79,7 @@ const EMPRESA = '00000000-0000-4000-8000-000000000001';
 const CLIENTE = '00000000-0000-4000-8000-0000000000c1';
 const PRINCIPAL = '00000000-0000-4000-8000-0000000000c9';
 
-function banco(opcoes: { semTabelas?: boolean; outraEmpresa?: boolean } = {}) {
+function banco(opcoes: { semTabelas?: boolean; outraEmpresa?: boolean; paradaMesclada?: boolean } = {}) {
   const sqls: { sql: string; params: unknown[] }[] = [];
   const tx = {
     async query(sql: string, params: unknown[] = []) {
@@ -87,6 +87,7 @@ function banco(opcoes: { semTabelas?: boolean; outraEmpresa?: boolean } = {}) {
       assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\b/i, 'marcos só leem');
       if (sql.includes('guarda:marcos-cliente')) {
         assert.deepEqual(params, [EMPRESA, CLIENTE]);
+        if (opcoes.paradaMesclada) return { rows: [{ id: PRINCIPAL, cadastrado_em: '2023-05-01', status: 'MESCLADO' }], rowCount: 1 };
         return opcoes.outraEmpresa ? { rows: [], rowCount: 0 } : { rows: [{ id: PRINCIPAL, cadastrado_em: '2023-05-01' }], rowCount: 1 };
       }
       if (sql.includes('guarda:marcos-tabelas')) {
@@ -115,7 +116,15 @@ test('leitura: mescla resolvida, importado não integrado conta como festa, cont
   assert.equal(m?.contrato?.data, '2030-02-02');
   assert.deepEqual(m?.ultimoContato, { dia: '2026-06-01', origem: 'WHATSAPP' });
   assert.equal(m?.campanhas?.data, '2031-06-01');
-  assert.match(b.sqls[0].sql, /c\.empresa_id = \$1::uuid AND p\.empresa_id = \$1::uuid/);
+  assert.match(b.sqls[0].sql, /c\.id = \$2::uuid AND c\.empresa_id = \$1::uuid/);
+  assert.match(b.sqls[0].sql, /JOIN clientes p ON p\.id = s\.pai AND p\.empresa_id = \$1::uuid/, 'a cadeia só sobe dentro da empresa');
+  assert.match(b.sqls[1].sql, /WITH RECURSIVE grupo_mescla/, 'o grupo desce por toda a cadeia de mescla');
+});
+
+test('leitura: subida da mescla parada num cadastro ainda MESCLADO (principal fora da empresa ou ciclo) → null', async () => {
+  const b = banco({ paradaMesclada: true });
+  assert.equal(await lerMarcosDoCliente(b.tx as never, EMPRESA, CLIENTE), null);
+  assert.equal(b.sqls.length, 1);
 });
 
 test('leitura: cliente de outra empresa → null, sem outras consultas', async () => {
