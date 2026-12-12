@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { z } from 'zod';
 import { centavosComerciais } from '../../../../lib/comercial/condicao-pagamento.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../../../lib/log/rota.ts';
 
 function carregar(path: string, deps: Record<string, unknown>) {
   const exports: Record<string, unknown> = {};
@@ -11,7 +13,7 @@ function carregar(path: string, deps: Record<string, unknown>) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   new Function('require', 'exports', js)((id: string) => {
-    assert(id in deps, `Dependência não simulada: ${id}`); return deps[id];
+    if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id];
   }, exports);
   return exports;
 }

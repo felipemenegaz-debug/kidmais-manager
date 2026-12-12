@@ -91,8 +91,8 @@ test("F1: falha não fica guardada", async () => {
 test("F1/F2: a rota da Agenda usa o executor só no GET e reaproveita escopo, unidades, dona e código da empresa", async () => {
   const { readFileSync } = await import("node:fs");
   const rota = readFileSync("app/api/admin/disponibilidade/route.ts", "utf8");
-  const get = rota.slice(rota.indexOf("export async function GET"), rota.indexOf("export async function POST"));
-  const post = rota.slice(rota.indexOf("export async function POST"));
+  const get = rota.slice(rota.indexOf("export const GET = rota("), rota.indexOf("export const POST = rota("));
+  const post = rota.slice(rota.indexOf("export const POST = rota("));
   assert.match(get, /const tx = comSondagensDeCatalogoReutilizadas\(transacao\);/);
   assert.doesNotMatch(post, /comSondagensDeCatalogoReutilizadas/, "gravação não usa o executor de leitura");
   assert.match(get, /montarConfigAdmin\(tx, escopo, tenant\.empresaComprovada, \{ dona, porEscopo: lido\.porEscopo, unidades: lido\.unidades, regime: regimeDaTela\(lido\) \}\)/);

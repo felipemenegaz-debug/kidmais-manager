@@ -5,6 +5,7 @@ import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { dataIsoValida } from "@/lib/disponibilidade/services/horario.utils";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ const consulta = z.object({
   unidadeId: z.string().uuid().nullable(),
 });
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/agenda/ocupantes-do-dia", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parametros = request.nextUrl.searchParams;
@@ -28,4 +29,4 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

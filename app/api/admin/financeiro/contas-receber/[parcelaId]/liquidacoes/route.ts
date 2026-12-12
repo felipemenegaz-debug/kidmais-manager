@@ -6,6 +6,7 @@ import { hojeIso } from "@/lib/financeiro/http";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ const corpo = z.object({
   chave: z.string().min(8).max(160),
 }).strict();
 
-export async function POST(request: NextRequest, context: { params: Promise<{ parcelaId: string }> }) {
+export const POST = rota("/api/admin/financeiro/contas-receber/[parcelaId]/liquidacoes", async function POST(request: NextRequest, context: { params: Promise<{ parcelaId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const { parcelaId } = await context.params;
@@ -37,4 +38,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

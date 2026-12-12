@@ -8,12 +8,13 @@ import { podeLerFinanceiro } from "@/lib/financeiro/leitura";
 import { lerOrigens } from "@/lib/marketing/origens";
 import { sugerirDatasVagas } from "@/lib/marketing/sugestoes";
 import { hojeSaoPaulo } from "@/lib/marketing/utm";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Visão geral: números do período com definições, origens e sugestão de datas vagas (somente leitura da agenda). */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/resumo", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const hoje = hojeSaoPaulo();
     const padrao = periodoPadrao(hoje);
@@ -33,4 +34,4 @@ export async function GET(request: NextRequest) {
     const sugestoes = await sugerirDatasVagas(tx, empresaId, unidadeId, hoje);
     return { hoje, painel, unidades, origens, campanhas, sugestoes, capacidades };
   });
-}
+});

@@ -5,6 +5,8 @@ import ts from 'typescript';
 import { z } from 'zod';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
 import * as calculos from './calculos.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../log/rota.ts';
 
 /**
  * P2 fase B — rotas do escritor com sessão, tenant e serviço simulados. Prova papéis (D-FIN-7), que empresa, ator e
@@ -23,7 +25,7 @@ function transpilar(arquivo: string, deps: Record<string, unknown>) {
   const js = ts.transpileModule(readFileSync(arquivo, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  new Function('require', 'exports', js)((id: string) => { assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
+  new Function('require', 'exports', js)((id: string) => { if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
   return exports;
 }
 
@@ -194,7 +196,7 @@ test('estático: a regra de Gestão simulada é a mesma do código e as rotas de
   assert.match(tenant, /export function exigirGestaoNoTenant\(tenant: TenantComprovado, mensagem: string\): void \{\s+if \(tenant\.papelAtual !== "REPRESENTANTE_AUTORIZADO"\) throw new PacoteAdminError\("PAPEL_NAO_AUTORIZADO", mensagem, 403\);/);
   for (const arquivo of [AB, CONF]) {
     const fonte = readFileSync(arquivo, 'utf8');
-    const post = fonte.slice(fonte.indexOf('export async function POST'));
+    const post = fonte.slice(fonte.indexOf('export const POST = rota(')); // 6b-1: método embrulhado em rota()
     assert.ok(post.indexOf('exigirGestaoNoTenant') > 0 && post.indexOf('exigirGestaoNoTenant') < post.search(/confirmarAbertura\(|conferirPendencias\(/), arquivo);
   }
   for (const arquivo of [LIQ, REV]) assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /exigirGestaoNoTenant/, `${arquivo}: Equipe também opera`);

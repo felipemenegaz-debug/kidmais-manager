@@ -9,11 +9,12 @@ import { contadoresMes, listarOportunidades, responsaveis } from '@/lib/oportuni
 import { MarketingError } from '@/lib/marketing/erros';
 import { lerOrigens } from '@/lib/marketing/origens';
 import { listarCampanhas } from '@/lib/marketing/campanhas';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // Reutiliza as permissões e o plano do Marketing: contatos são dados pessoais já protegidos por essa barreira.
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/oportunidades", async function GET(request: NextRequest) {
   return rotaMarketing(request,exigirApiAdminCrmDisponivel,{capacidade:'MARKETING_VISUALIZAR'},async({tx,tenant,capacidades})=>{
     const responsavelId=parametroUuid(request.nextUrl.searchParams.get('responsavelId'));
     if (request.nextUrl.searchParams.has('responsavelId') && !responsavelId) throw new MarketingError('FILTRO_INVALIDO','Responsável inválido.',400);
@@ -22,8 +23,8 @@ export async function GET(request: NextRequest) {
     const opcoesRegistro=podeEditar?{origens:await lerOrigens(tx,empresaId),campanhas:(await listarCampanhas(tx,empresaId)).map(c=>({id:c.id,nome:c.nome}))}:{};
     return {hoje,usuarioId:tenant.usuarioId,podeEditar,...opcoesRegistro,itens:await listarOportunidades(tx,empresaId,responsavelId),responsaveis:await responsaveis(tx,empresaId),contadores:await contadoresMes(tx,empresaId,hoje,responsavelId)};
   });
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/oportunidades", async function POST(request: NextRequest) {
   return rotaMarketing(request,exigirApiAdminCrmDisponivel,{capacidade:'MARKETING_CAMPANHAS_EDITAR'},async({tx,tenant})=>{
     const entrada=await lerCorpo(request);
     await exigirSchema(tx);
@@ -36,4 +37,4 @@ export async function POST(request: NextRequest) {
     }
     return executarOportunidade(tx,tenant.empresaComprovada,tenant.usuarioId,comandoSchema.parse(entrada),tenant.papelAtual==='REPRESENTANTE_AUTORIZADO',tenant.membershipId);
   });
-}
+});

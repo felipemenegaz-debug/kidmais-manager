@@ -4,6 +4,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { ambienteFesta } from '@/lib/festas/service';
 import { comandar, consultar, consultarListaPorta, habilitado, limitarHttp, situacaoGeracao } from '@/lib/convites/service';
 import { corpo, responder } from '@/lib/convites/http';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 150;
@@ -25,5 +26,5 @@ function processar(r: NextRequest, escrever: boolean) { return responder(async (
   if (z.object({ acao: z.literal('criar') }).strict().safeParse(raw).success) return consultar(a, true);
   return comandar(a, raw);
 }); }
-export function GET(r: NextRequest) { return processar(r, false); }
-export function POST(r: NextRequest) { return processar(r, true); }
+export const GET = rota("/api/admin/convites", function GET(r: NextRequest) { return processar(r, false); });
+export const POST = rota("/api/admin/convites", function POST(r: NextRequest) { return processar(r, true); });

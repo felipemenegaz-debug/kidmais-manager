@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { criarFechamentoAdministrativo, obterContextoFechamentoAdministrativo } from '@/lib/fechamentos/services/fechamento-administrativo.service';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,17 +18,17 @@ async function autorizar(request: NextRequest, context: Context) {
         credencial: { token: tokenAdmin(request), requestId: randomUUID(), userAgent: request.headers.get('user-agent')?.slice(0, 1000) ?? null,
             empresaSolicitada: request.nextUrl?.searchParams.get('empresaId') ?? null } };
 }
-export async function GET(request: NextRequest, context: Context) {
+export const GET = rota("/api/admin/clientes/[id]/fechamentos", async function GET(request: NextRequest, context: Context) {
     try {
         const { id, credencial } = await autorizar(request, context);
         return jsonNoStore({ ok: true, data: await obterContextoFechamentoAdministrativo(id, credencial) });
     } catch (error) { return apiErrorResponse(error); }
-}
-export async function POST(request: NextRequest, context: Context) {
+});
+export const POST = rota("/api/admin/clientes/[id]/fechamentos", async function POST(request: NextRequest, context: Context) {
     try {
         const { id, credencial } = await autorizar(request, context);
         const data = await criarFechamentoAdministrativo(id, await request.json(), credencial);
         // F3a-1: a mesma intenção repetida devolve o fechamento já criado (200, `reutilizado`), sem criar outro.
         return jsonNoStore({ ok: true, data }, { status: data.reutilizado ? 200 : 201 });
     } catch (error) { return apiErrorResponse(error); }
-}
+});

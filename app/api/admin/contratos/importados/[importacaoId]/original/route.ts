@@ -4,6 +4,7 @@ import { originalDoContratoImportado, podeVerOriginal } from '@/lib/contratos/im
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,7 @@ const TIPOS = new Set(['application/pdf', 'image/jpeg', 'image/png']);
  * Original do contrato importado. Nunca tem URL pública: sessão administrativa, tenant comprovado na consulta e
  * papel NESTA empresa entre os que podem importar (ADMINISTRATIVO, REPRESENTANTE_AUTORIZADO). `?baixar=1` força download.
  */
-export async function GET(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
+export const GET = rota("/api/admin/contratos/importados/[importacaoId]/original", async function GET(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await context.params).importacaoId);
@@ -40,4 +41,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ imp
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});

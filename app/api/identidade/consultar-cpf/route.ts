@@ -10,6 +10,7 @@ import {
 import { db } from "@/lib/db/postgres";
 import { escopoIdentidadePublica } from "@/lib/comercial/cotacao-publica";
 import { limitarPublico, respostaRecusaPublica } from "@/lib/http/limite-publico";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/identidade/consultar-cpf", async function POST(request: NextRequest) {
   const limite = await limitarPublico(request, "IDENTIDADE");
   if (limite) return limite;
   // Empresa pelo endereço (servidor): CPF só é procurado nela; nunca em cadastro de outra empresa.
@@ -109,4 +110,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

@@ -5,6 +5,7 @@ import { saidasDoCliente } from "@/lib/guarda/saidas-contato";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -12,7 +13,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * Guarda dos dados do cliente (fase 1, 19/11/2026), SÓ LEITURA: datas-base dos prazos do DPA e marcas de saída das
  * campanhas por telefone/e-mail. Nada é apagado nem alterado aqui (G3).
  */
-export async function GET(request: NextRequest, context: RouteContext) {
+export const GET = rota("/api/admin/clientes/[id]/guarda", async function GET(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await Promise.resolve(context.params)).id);
@@ -27,4 +28,4 @@ export async function GET(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

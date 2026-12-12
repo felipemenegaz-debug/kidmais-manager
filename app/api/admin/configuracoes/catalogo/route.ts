@@ -13,6 +13,7 @@ import {
 } from "@/lib/comercial/catalogo-buffet";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,7 +76,7 @@ function contextoEmpresa(bruto: unknown) {
   return { empresaId: z.string().uuid().parse(cru), operacao: registro };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/catalogo", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), async (tx, tenant) => {
@@ -140,9 +141,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = rota("/api/admin/configuracoes/catalogo", async function PATCH(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const bruto = await request.json();
@@ -238,4 +239,4 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

@@ -7,6 +7,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirRecursoPlano, recursoIncluido } from "@/lib/assinatura/recursos-plano";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ const despesa = z.object({
   chave: z.string().min(8).max(160).optional(),
 }).strict();
 
-export async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const GET = rota("/api/admin/festas/[festaId]/financeiro", async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   try {
     const { festaId } = await contexto.params;
     const sessao = await exigirApiAdminCrmDisponivel(request);
@@ -32,9 +33,9 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ fe
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const POST = rota("/api/admin/festas/[festaId]/financeiro", async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   try {
     const { festaId } = await contexto.params;
     const sessao = await exigirApiAdminCrmDisponivel(request);
@@ -47,4 +48,4 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

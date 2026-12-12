@@ -4,6 +4,7 @@ import { simularPrecoPacote, simularTabelaPublicada, criarTabelaPrecoAdmin, incl
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,7 +60,7 @@ const escopo = z.object({
 }).strict();
 const corpo = z.discriminatedUnion("acao", [simular, simularFesta, criar, preco, publicar, escopo]);
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/tabelas-preco", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const tabelaId = request.nextUrl.searchParams.get("tabelaId");
@@ -75,9 +76,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/tabelas-preco", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const bruto = await request.json();
@@ -110,4 +111,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

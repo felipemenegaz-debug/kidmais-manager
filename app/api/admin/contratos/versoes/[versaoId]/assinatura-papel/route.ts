@@ -6,6 +6,7 @@ import { apiErrorResponse } from '@/lib/http/api-response';
 import {
   lerAssinaturaPapelAdmin, registrarAssinaturaPapelCliente, registroPapelSchema, TAMANHO_MAXIMO_ARQUIVO, type ArquivoPapel,
 } from '@/lib/contratos/services/assinatura-papel-cliente.service';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ const invalido = (detalhes?: unknown) =>
  * e de novo no banco). multipart/form-data: dataDeclarada, observacao?, chaveIdempotencia e arquivo? (PDF/JPEG/PNG até 25 MB).
  * Tamanho e sha256 são calculados no servidor; nada além dos bytes e do tipo vem do navegador.
  */
-export async function POST(request: NextRequest, context: Params) {
+export const POST = rota("/api/admin/contratos/versoes/[versaoId]/assinatura-papel", async function POST(request: NextRequest, context: Params) {
   try {
     await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await context.params).versaoId);
@@ -50,10 +51,10 @@ export async function POST(request: NextRequest, context: Params) {
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});
 
 /** Metadados do registro (sem os bytes), só para a Gestão desta empresa. Outra empresa = 404. */
-export async function GET(request: NextRequest, context: Params) {
+export const GET = rota("/api/admin/contratos/versoes/[versaoId]/assinatura-papel", async function GET(request: NextRequest, context: Params) {
   try {
     await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await context.params).versaoId);
@@ -63,4 +64,4 @@ export async function GET(request: NextRequest, context: Params) {
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});

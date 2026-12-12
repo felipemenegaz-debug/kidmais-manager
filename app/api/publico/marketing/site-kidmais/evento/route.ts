@@ -2,8 +2,9 @@ import type { NextRequest } from 'next/server';
 import { withTransaction } from '@/lib/db/postgres';
 import { limitarIngestao } from '@/lib/http/limite-publico';
 import { empresaDoSiteKidmais, ID_CAMPANHA, registrarCliqueSiteKidmais, SITE_KIDMAIS } from '@/lib/marketing/site-kidmais';
+import { rota } from "@/lib/log/rota";
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/publico/marketing/site-kidmais/evento", async function POST(request: NextRequest) {
   const origem = request.headers.get('origin');
   if (origem !== SITE_KIDMAIS && origem !== 'https://www.kidmaisfestas.com') return new Response(null, { status: 403 });
   const empresa = empresaDoSiteKidmais();
@@ -20,4 +21,4 @@ export async function POST(request: NextRequest) {
   // r2 (P2): decisão comercial e INSERT na mesma transação, sob a trava da empresa (lib/marketing/site-kidmais.ts).
   await withTransaction(tx => registrarCliqueSiteKidmais(tx, empresa, ids[0], evento === 'visita' ? 'CLIQUE_LINK_CAMPANHA' : 'CLIQUE_WHATSAPP'));
   return new Response(null, { status: 204, headers: { 'Access-Control-Allow-Origin': origem, Vary: 'Origin' } });
-}
+});

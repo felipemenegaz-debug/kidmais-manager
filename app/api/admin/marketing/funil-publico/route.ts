@@ -5,6 +5,7 @@ import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import { configuracaoFunilPublico, janelaDoSite, montarFunilPublico, resolverPeriodoFunil, valoresDaEmpresa } from '@/lib/marketing/funil-publico';
 import { contagensBanco, empresaDoFunil } from '@/lib/marketing/funil-publico-banco';
 import { leitorUmamiDoProcesso } from '@/lib/marketing/funil-publico-umami';
+import { rota } from "@/lib/log/rota";
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
@@ -13,7 +14,7 @@ export const dynamic='force-dynamic';
  * Fase 1 (transação): guardas, período, código da empresa e contagens do banco. Fase 2 (sem conexão): Umami.
  * Desligado (sem configuração válida): guardas normais e { ligado: false }, sem SQL de métricas nem rede.
  */
-export async function GET(request:NextRequest){
+export const GET = rota("/api/admin/marketing/funil-publico", async function GET(request:NextRequest){
  const q=request.nextUrl.searchParams;
  return rotaMarketingDepois(request,exigirApiAdminCrmDisponivel,{capacidade:'MARKETING_VISUALIZAR'},async({tx,tenant})=>{
   if(!configuracaoFunilPublico(process.env))return null;
@@ -29,4 +30,4 @@ export async function GET(request:NextRequest){
   const {site,falhas}=await leitorUmamiDoProcesso().lerFunil(cfg,fase1.empresaId,fase1.valores,janela.inicioMs,janela.fimMs);
   return montarFunilPublico(fase1.periodo,janela,site,falhas,fase1.banco);
  });
-}
+});

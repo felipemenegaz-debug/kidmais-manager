@@ -78,10 +78,10 @@ test('toda rota /api/desenvolvedor/* passa pela guarda única em todos os métod
     assert.ok(rotas.length >= 6);
     for (const f of rotas) {
         const texto = readFileSync(f, 'utf8');
-        const metodos = [...texto.matchAll(/export async function (GET|POST|PATCH|PUT|DELETE)\b/g)].map((m) => m[1]);
+        const metodos = [...texto.matchAll(/export const (GET|POST|PATCH|PUT|DELETE) = rota\(/g)].map((m) => m[1]);
         assert.ok(metodos.length > 0, f);
         for (const m of metodos) {
-            const corpo = texto.slice(texto.indexOf(`export async function ${m}`)).split(/\nexport /)[0];
+            const corpo = texto.slice(texto.indexOf(`export const ${m} = rota(`)).split(/\nexport /)[0];
             assert.match(corpo, /return rotaDesenvolvedor\(request,/, `${f} ${m}`);
         }
         assert.doesNotMatch(texto, /temAutoridadeDePlataforma|\.papel\s*[!=]==|exigirApiAdminCrmDisponivel/, `${f}: só a guarda do painel decide`);

@@ -22,5 +22,5 @@ test('migration cria somente as duas tabelas e não persiste código ou token em
 test('rollback é protegido por dados e rotas administrativas preservam guarda comum', () => {
   assert.match(rollback, /Rollback 018 recusado: existem dados/);
   assert.equal((routes.match(/exigirApiAdminCrmDisponivel\(request\)/g) ?? []).length, 4);
-  assert.equal((routes.match(/export async function POST/g) ?? []).length, 4);
+  assert.equal((routes.match(/export const POST = rota\(/g) ?? []).length, 4);
 });

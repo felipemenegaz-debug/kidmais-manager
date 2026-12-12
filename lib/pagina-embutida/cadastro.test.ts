@@ -166,8 +166,8 @@ test("salvar: mais de 3, endereço inválido ou 155 ausente recusam antes de gra
 
 test("rota: ler com MARKETING_VISUALIZAR, salvar só com MARKETING_SITE_EDITAR (D-E2-3)", () => {
   const rota = readFileSync("app/api/admin/marketing/site-embutido/route.ts", "utf8");
-  assert.match(rota, /export async function GET[\s\S]*capacidade: "MARKETING_VISUALIZAR"/);
-  assert.match(rota, /export async function POST[\s\S]*capacidade: "MARKETING_SITE_EDITAR"/);
+  assert.match(rota, /export const GET = rota\([\s\S]*capacidade: "MARKETING_VISUALIZAR"/);
+  assert.match(rota, /export const POST = rota\([\s\S]*capacidade: "MARKETING_SITE_EDITAR"/);
   assert.match(rota, /tenant\.empresaComprovada/);
   const site = readFileSync("components/admin/marketing/MarketingSite.tsx", "utf8");
   assert.match(site, /\['publicacao', 'Publicação'\], \['nosite', 'No seu site'\]\]/, "aba própria depois de Publicação (D-E2-1)");

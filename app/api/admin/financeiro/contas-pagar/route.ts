@@ -9,6 +9,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ const pagar = z.object({
 const cancelar = z.object({ acao: z.literal("cancelar"), id: z.string().uuid() }).strict();
 const corpo = z.discriminatedUnion("acao", [criar, editar, pagar, cancelar]);
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/financeiro/contas-pagar", async function GET(request: NextRequest) {
   const hoje = hojeIso();
   const mes = periodoSelecionado(hoje, "mes");
   return consultarFinanceiro(request, async (tx, tenant) => ({
@@ -64,9 +65,9 @@ export async function GET(request: NextRequest) {
       [tenant.empresaComprovada],
     )).rows,
   }), "FINANCEIRO_COMPLETO");
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/financeiro/contas-pagar", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const input = corpo.parse(await request.json());
@@ -84,4 +85,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

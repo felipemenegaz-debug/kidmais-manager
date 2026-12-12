@@ -11,6 +11,7 @@ import {
   noStoreContrato,
   type ContratoRouteContext,
 } from "../../../route-utils";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ const schema = z.object({
   canal: z.enum(["WHATSAPP", "EMAIL"]),
 }).strict().refine(temDocumento, MENSAGEM_SEM_DOCUMENTO);
 
-export async function POST(request: NextRequest, context: ContratoRouteContext) {
+export const POST = rota("/api/contratos/[contratoId]/identidade/iniciar", async function POST(request: NextRequest, context: ContratoRouteContext) {
   const limite = await limitarRotaPublicaNoBanco(request, LIMITES.CONTRATO_PUBLICO_ORIGEM, "contrato:iniciar");
   if (limite) return noStoreContrato(limite);
   try {
@@ -54,4 +55,4 @@ export async function POST(request: NextRequest, context: ContratoRouteContext) 
     }
     return erroContratoPublico(error);
   }
-}
+});

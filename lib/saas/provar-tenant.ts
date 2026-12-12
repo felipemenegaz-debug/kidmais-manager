@@ -1,6 +1,7 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { withTransaction } from "../db/postgres.ts";
 import { PacoteAdminError } from "../comercial/pacotes-admin.ts";
+import { anotarEmpresa } from "../log/contexto.ts";
 
 export type SessaoParaTenant = {
   usuario_id: string;
@@ -257,6 +258,8 @@ export async function executarNoTenant<T>(
   work: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>,
 ): Promise<T> {
   const tenant = await provarTenant(tx, sessao, empresaSolicitada);
+  // Observabilidade 6b-1: a empresa comprovada entra no contexto do log da requisição (sem contexto, nada acontece).
+  anotarEmpresa(tenant.empresaComprovada);
   const resultado = await work(tx, tenant);
   await revalidarTenant(tx, tenant);
   return resultado;

@@ -6,6 +6,7 @@ import { ImagemInvalidaError, normalizarWebp, WEBP_MAX_ENTRADA } from "@/lib/ima
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ const consulta = z.object({
   empresaId: z.string().uuid().optional(),
 }).strict();
 
-export async function POST(request: NextRequest, contexto: Contexto) {
+export const POST = rota("/api/admin/configuracoes/saloes/[id]/fotos", async function POST(request: NextRequest, contexto: Contexto) {
   const liberar = uploads.tentar();
   if (!liberar) return jsonNoStore({ ok: false, erro: "Há outro envio em andamento. Tente de novo em instantes.", codigo: "UPLOADS_SIMULTANEOS" }, { status: 429 });
   try {
@@ -63,4 +64,4 @@ export async function POST(request: NextRequest, contexto: Contexto) {
   } finally {
     liberar();
   }
-}
+});

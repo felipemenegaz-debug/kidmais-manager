@@ -8,13 +8,14 @@ import {
   noStoreContrato,
   type ContratoRouteContext,
 } from "../../route-utils";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const schema = z.object(camposDocumentoPublico).strict().refine(temDocumento, MENSAGEM_SEM_DOCUMENTO);
 
-export async function POST(request: NextRequest, context: ContratoRouteContext) {
+export const POST = rota("/api/contratos/[contratoId]/acesso", async function POST(request: NextRequest, context: ContratoRouteContext) {
   try {
     const contratoId = z.string().uuid().parse(await contratoIdDaRota(context));
     const body = schema.parse(await request.json());
@@ -31,4 +32,4 @@ export async function POST(request: NextRequest, context: ContratoRouteContext) 
     }
     return erroContratoPublico(error);
   }
-}
+});

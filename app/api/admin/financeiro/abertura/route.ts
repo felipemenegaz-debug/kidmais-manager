@@ -6,18 +6,19 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** GET: vigente, pendências e prévia para `?dataBase=` (padrão hoje). POST: confirmar ou corrigir, só a Gestão. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/financeiro/abertura", async function GET(request: NextRequest) {
   // podeGerir só orienta a tela; quem barra é exigirGestaoNoTenant no POST.
   return consultarFinanceiro(request, async (tx, tenant) => ({
     ...(await leituraAbertura(tx, tenant.empresaComprovada, request.nextUrl.searchParams.get("dataBase"))),
     podeGerir: tenant.papelAtual === "REPRESENTANTE_AUTORIZADO",
   }), "FINANCEIRO_COMPLETO");
-}
+});
 
 const corpo = z.object({
   dataBase: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -28,7 +29,7 @@ const corpo = z.object({
   chave: z.string().min(8).max(160),
 }).strict();
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/financeiro/abertura", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const input = corpo.parse(await request.json());
@@ -41,4 +42,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

@@ -8,11 +8,12 @@ import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { limitarPublico } from "@/lib/http/limite-publico";
 import { catalogoBuffetPorEmpresa } from "@/lib/comercial/catalogo-buffet-estrutura";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/fechamentos/catalogo", async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   try {
@@ -43,4 +44,4 @@ export async function GET(request: NextRequest) {
     }
     return NextResponse.json({ categorias: [...categorias.values()] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return apiErrorResponse(error); }
-}
+});

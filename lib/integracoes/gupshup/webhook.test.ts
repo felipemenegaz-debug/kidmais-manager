@@ -434,7 +434,7 @@ test('ACK rápido: agenda somente metadados sem executar trabalho pós-resposta'
     // Route adapter explicitly schedules the log after the HTTP response.
     const route = readFileSync(new URL('../../../app/api/integracoes/gupshup/webhook/route.ts', import.meta.url), 'utf8');
     assert.match(route, /after\(\(\) =>/);
-    assert.doesNotMatch(route, /export (?:async )?function GET/);
+    assert.doesNotMatch(route, /export (?:async )?function GET\b|export const GET\b/);
 });
 
 test('retries não têm efeitos de negócio ou persistência', async () => {

@@ -8,6 +8,7 @@ import { operacoesP2 } from "@/lib/financeiro/escritor-p2";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,16 +38,16 @@ const baixa = z.object({
   chave: z.string().min(8).max(160),
 }).strict();
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/financeiro/contas-receber", async function GET(request: NextRequest) {
   const hoje = hojeIso();
   return consultarFinanceiro(request, async (tx, tenant) => {
     const recebiveis = await listarRecebiveis(tx, tenant.empresaComprovada, hoje);
     const recebido = await recebidoNoMes(tx, tenant.empresaComprovada, hoje);
     return { recebiveis, resumo: resumo(recebiveis, [], recebido, hoje), operacoes: operacoesP2() };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/financeiro/contas-receber", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const json: unknown = await request.json();
@@ -69,4 +70,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

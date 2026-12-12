@@ -240,8 +240,8 @@ test("a API administrativa reutiliza o papel existente e só exclui pelo preflig
     assert.match(fonte, /exigirGestaoNoTenant\(tenant, "Apenas o proprietário pode (editar|excluir) pacotes\."\)/);
     assert.doesNotMatch(fonte, /sessao\.papel/);
   }
-  assert.equal(colecao.includes("export async function DELETE"), false);
-  assert.match(item, /export async function DELETE/);
+  assert.equal(colecao.includes("export const DELETE = rota("), false);
+  assert.match(item, /export const DELETE = rota\(/);
   assert.match(item, /excluirPacoteArquivadoAdmin/);
   assert.match(colecao, /exigirApiAdminCrmDisponivel/);
 });

@@ -11,6 +11,7 @@ import {
 import { executarComPosseNoTenant, pagamentoNoTenant } from "@/lib/contratos/services/contrato-tenant";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { chaveIdempotenciaNoPagamento } from "@/lib/pagamentos/services/idempotencia";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ const schema = z.object({
   }).strict()).min(1).max(60),
 }).strict();
 
-export async function POST(
+export const POST = rota("/api/admin/pagamentos/[pagamentoId]/recebimentos", async function POST(
   request: NextRequest,
   context: { params: Promise<{ pagamentoId: string }> },
 ) {
@@ -59,4 +60,4 @@ export async function POST(
   } catch (error) {
     return erroPagamentoApi(error);
   }
-}
+});

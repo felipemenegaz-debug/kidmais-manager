@@ -5,10 +5,11 @@ import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { aniversarianteSchema } from '../../../schemas';
+import { rota } from "@/lib/log/rota";
 
 type RouteContext = { params: Promise<{ id: string; aniversarianteId: string }> };
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export const PATCH = rota("/api/admin/clientes/[id]/aniversariantes/[aniversarianteId]", async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const params = await context.params;
@@ -25,4 +26,4 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

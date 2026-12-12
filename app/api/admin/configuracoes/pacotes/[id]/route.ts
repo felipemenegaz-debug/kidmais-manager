@@ -8,6 +8,7 @@ import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-t
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ const situacao = z.object({ acao: z.enum(["ativar", "desativar", "arquivar"]), e
 const corpo = z.discriminatedUnion("acao", [editar, revisar, situacao]);
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function GET(request: NextRequest, context: RouteContext) {
+export const GET = rota("/api/admin/configuracoes/pacotes/[id]", async function GET(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = uuid.safeParse((await context.params).id);
@@ -41,9 +42,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export const PATCH = rota("/api/admin/configuracoes/pacotes/[id]", async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = uuid.safeParse((await context.params).id);
@@ -71,9 +72,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function DELETE(request: NextRequest, context: RouteContext) {
+export const DELETE = rota("/api/admin/configuracoes/pacotes/[id]", async function DELETE(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = uuid.safeParse((await context.params).id);
@@ -91,4 +92,4 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

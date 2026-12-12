@@ -5,6 +5,7 @@ import { TEMPO_PADRAO, criarSemaforo, lerMultipartLimitado, limitesUpload, type 
 import { LIMITE_ARQUIVO } from '@/lib/whatsapp/atendimento/arquivos';
 import { exigirGestaoBiblioteca, salvarArquivo } from '@/lib/whatsapp/atendimento/prontas-servico';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -18,7 +19,7 @@ const MENSAGENS: Record<CodigoMultipart, string> = {
 const resposta = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 const TIPOS = ['IMAGEM', 'VIDEO', 'DOCUMENTO'] as const;
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/atendimento/arquivos", async function POST(request: NextRequest) {
   const liberar = uploads.tentar();
   if (!liberar) return resposta({ ok: false, erro: 'Há outro envio em andamento. Tente de novo em instantes.', codigo: 'UPLOADS_SIMULTANEOS' }, 429);
   try {
@@ -36,4 +37,4 @@ export async function POST(request: NextRequest) {
   } finally {
     liberar();
   }
-}
+});

@@ -6,11 +6,12 @@ import { idDoAdicionalNaTela } from "@/lib/fechamentos/comercial-input";
 import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { limitarPublico } from "@/lib/http/limite-publico";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/fechamentos/adicionais", async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   try {
@@ -26,4 +27,4 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json({ adicionais: adicionais.map(a => ({ id: idDoAdicionalNaTela(a.codigo), ...a })) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return apiErrorResponse(error); }
-}
+});

@@ -88,6 +88,8 @@ function funcaoDe(n) {
       const d = p.parent;
       if (d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name)) return { nome: d.name.text, no: p };
       if (d && ts.isPropertyAssignment(d)) return { nome: d.name.getText(), no: p };
+      // Observabilidade 6b-1: `export const POST = rota("/modelo", async function POST(...) {...})` conta como POST.
+      if (d && ts.isCallExpression(d) && ts.isIdentifier(d.expression) && d.expression.text === "rota" && d.parent && ts.isVariableDeclaration(d.parent) && ts.isIdentifier(d.parent.name)) return { nome: d.parent.name.text, no: p };
     }
   }
   return { nome: "(arquivo)", no: n.getSourceFile() };

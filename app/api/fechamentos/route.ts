@@ -31,6 +31,7 @@ import { isIdentityServiceError } from "@/lib/identidade/services";
 import { isClienteServiceError } from "@/lib/clientes/services";
 import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -118,7 +119,7 @@ async function recusaDaPreferencia(d: z.infer<typeof fechamentoSchema>, escopo: 
   return NextResponse.json({ ok: false, erro: erro.message, codigo: erro.code, detalhes: erro.details }, { status: erro.httpStatus });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/fechamentos", async function POST(request: NextRequest) {
   const limite = await limitarPublico(request, "PEDIDO");
   if (limite) return limite;
   let body: unknown;
@@ -416,4 +417,4 @@ export async function POST(request: NextRequest) {
       { status: 500 },
     );
   }
-}
+});

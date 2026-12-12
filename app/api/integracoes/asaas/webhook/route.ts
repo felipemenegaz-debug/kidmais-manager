@@ -5,12 +5,13 @@ import { consumirLimite } from '@/lib/autenticacao/service';
 import { ipDaRequisicao } from '@/lib/acessos/http';
 import { receberWebhookAsaas } from '@/lib/assinatura/webhook-asaas';
 import { drenarNotificacoesCreditos, processarEventoAgendado } from '@/lib/assinatura/cobranca-padrao';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Webhook público do Asaas (sandbox). Token em tempo constante, corpo ≤ 64 KB, só ids gravados, 200 rápido. */
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/asaas/webhook", async function POST(request: Request) {
     try {
         const resposta = await receberWebhookAsaas(request, {
             env: process.env,
@@ -29,4 +30,4 @@ export async function POST(request: Request) {
         console.error('[Asaas webhook] falha ao registrar', erroParaLog(error));
         return new Response(null, { status: 500, headers: { 'Cache-Control': 'no-store' } });
     }
-}
+});

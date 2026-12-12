@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { lerComprovantePublico } from '@/lib/contratos/services/contrato-publico.service';
 import { erroContratoPublico } from '../../route-utils';
+import { rota } from "@/lib/log/rota";
 const schema = z.object({ provaToken: z.string().min(32).max(512), acessoToken: z.string().min(32).max(2048), documentoId: z.string().uuid() }).strict();
-export async function POST(request: NextRequest, context: {
+export const POST = rota("/api/contratos/[contratoId]/comprovante", async function POST(request: NextRequest, context: {
     params: Promise<{
         contratoId: string;
     }>;
@@ -18,4 +19,4 @@ export async function POST(request: NextRequest, context: {
             return NextResponse.json({ ok: false, erro: 'Dados inválidos.' }, { status: 400 });
         return erroContratoPublico(error);
     }
-}
+});
