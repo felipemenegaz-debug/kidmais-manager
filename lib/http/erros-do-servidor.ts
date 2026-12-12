@@ -31,7 +31,7 @@ function idNoPedido(pedido: PedidoComErro): string | undefined {
   }
 }
 
-/** `req` (contexto aberto ou cabeçalho do pedido) e `empresa` (contexto), só os presentes. A `rota` já é o modelo do Next. */
+/** `req` (contexto aberto ou cabeçalho do pedido) e `empresa` (contexto), só os presentes. A `rota` é escolhida à parte. */
 function camposDaRequisicao(pedido: PedidoComErro): Record<string, string> {
   const campos: Record<string, string> = {};
   const contexto = camposDoContexto();
@@ -68,11 +68,20 @@ export function linhaDoErroDaRequisicao(erro: unknown, pedido: PedidoComErro, co
       digest = undefined;
     }
     const modelo = contexto?.routePath;
+    // Fonte da rota (6b-1): o modelo do contexto aberto (o literal do invólucro rota(), ex. `/api/x/[id]`); senão o
+    // routePath do Next em formato estrito (que pode terminar em `/route`, ex. `/api/x/[id]/route`); o marcador fixo só
+    // se os dois faltarem. Não normaliza: só escolhe a fonte.
+    let modeloDoContexto: string | undefined;
+    try {
+      modeloDoContexto = camposDoContexto()?.rota;
+    } catch {
+      modeloDoContexto = undefined;
+    }
     const dados: Record<string, unknown> = {
       digest: typeof digest === "string" && /^[\w-]{1,64}$/.test(digest) ? digest : null,
       metodo: typeof pedido?.method === "string" && /^[A-Z]{1,10}$/.test(pedido.method) ? pedido.method : null,
       // Modelo de rota em formato estrito (segmentos, [parametro], (grupo)); qualquer outra coisa vira o marcador fixo.
-      rota: ehModeloDeRota(modelo) ? modelo : ROTA_SEM_MODELO,
+      rota: modeloDoContexto ?? (ehModeloDeRota(modelo) ? modelo : ROTA_SEM_MODELO),
       tipo: typeof contexto?.routeType === "string" && /^[a-z]{1,20}$/.test(contexto.routeType) ? contexto.routeType : null,
     };
     // 6b-1: id da requisição (cabeçalho de pedido do proxy, só no formato exato) e, havendo contexto aberto, a empresa.

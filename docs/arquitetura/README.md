@@ -51,15 +51,17 @@ lib/<módulo>  ─── regras de negócio, SQL e integrações
 
 Quem cobra: [lib/arquitetura/fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts). A dívida de hoje está
 congelada em [fronteiras-linha-de-base.json](../../lib/arquitetura/fronteiras-linha-de-base.json) e só pode diminuir:
-304 pares módulo→módulo, 11 imports de `http` para domínio, 55 arquivos de `app/` e `components/` que importam o banco
-direto e um bloco cíclico de 32 módulos. Par novo, ciclo maior ou arquivo novo com banco fora de `lib/` reprova. É
+os pares módulo→módulo (lista `pares`), os imports de infraestrutura para domínio (`dividaInfraestrutura`), os
+arquivos de `app/` e `components/` que importam o banco direto (`bancoForaDeLib`) e o tamanho do maior bloco cíclico
+(`maiorBlocoCiclico`). As contagens são as dessas listas no JSON (o `fronteiras.test.ts` as imprime no diagnóstico),
+não números fixos neste texto. Par novo, ciclo maior ou arquivo novo com banco fora de `lib/` reprova. É
 proteção contra piora por descuido, não fronteira de segurança.
 
 Só `contratos` e `pagamentos` têm `index.ts`; os imports entre módulos vão direto aos arquivos.
 
 ## 3. Módulos de `lib/`
 
-Os 50 módulos são os de `modulos` em `fronteiras-linha-de-base.json`.
+Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a contagem é a dessa lista).
 
 | Área | Módulo | O que faz |
 |---|---|---|
@@ -393,8 +395,13 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   (`LIMIAR_LENTA_MS`) imprime `[Kidmais requisição] lenta {req, rota, metodo, status, ms, empresa}`; requisição normal
   não imprime. `withTenantTransaction` anota a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
   erro não tratado do `apiErrorResponse` e `onRequestError`) ganham `req`/`rota`/`empresa` quando há contexto ou id;
-  sem eles, a linha é a mesma da 6a. O logger (`lib/log/registro.ts`) aceita campos por lista de permissão (formatos
-  estritos do `erro-seguro`; o resto vira `[omitido]`), nunca lança e importa só `node:async_hooks` e
+  sem eles, a linha é a mesma da 6a. No `onRequestError` a `rota` vem do modelo do contexto aberto; sem contexto, do
+  `routePath` validado do Next; o marcador `<sem modelo>` só sem os dois. O logger (`lib/log/registro.ts`) tira
+  `req`, `rota` e `empresa` só do contexto (o aberto, ou o capturado pelo invólucro, que a linha `lenta` passa
+  explicitamente); o evento não os informa nem sobrescreve. Do evento aceita só as chaves de uma lista fechada
+  (`metodo`, `status`, `ms`, `erro`, cada uma validada pela sua finalidade; valor fora dela vira `[omitido]`) e
+  descarta qualquer outra chave; os eventos da 6b-2 declaram as suas chaves numa tabela por evento. O limiar da linha
+  `lenta` compara a duração bruta; só o `ms` do JSON é arredondado. Nunca lança e importa só `node:async_hooks` e
   `lib/db/erro-seguro.ts` (roda também fora do Next). Falta: migrar os `console.*` existentes para o logger (6b-2) e
   prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).

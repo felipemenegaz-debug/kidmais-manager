@@ -88,6 +88,22 @@ test("rota: requisição lenta gera UMA linha com {req, rota, metodo, status, ms
   assert.ok(!linhaComErro.includes("maria") && !linhaComErro.includes("token") && !linhaComErro.includes("123"));
 });
 
+test("rota r1: o limiar compara a duração bruta (999,6 ms sem linha; 1.000 ms com linha), só o JSON arredonda", async () => {
+  const linhas: string[] = [];
+  const com = (fim: number) => rota<(req: Request) => Promise<unknown>>("/api/x/[id]", async () => new Response(), { relogio: relogio(0, fim), saida: (l) => linhas.push(l) });
+  await com(999.6)(pedido({ [CABECALHO_REQUISICAO]: ID }));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(linhas, [], "999,6 ms não chega ao limiar (antes arredondava para 1000 e emitia)");
+  await com(1000)(pedido({ [CABECALHO_REQUISICAO]: ID }));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(linhas, [`[Kidmais requisição] lenta {"req":"${ID}","rota":"/api/x/[id]","metodo":"GET","status":200,"ms":1000,"empresa":null}`]);
+  linhas.length = 0;
+  await com(1000.4)(pedido({ [CABECALHO_REQUISICAO]: ID }));
+  await new Promise((r) => setImmediate(r));
+  const linhaArredondada = String(linhas[0]);
+  assert.equal(JSON.parse(linhaArredondada.slice(linhaArredondada.indexOf("{"))).ms, 1000, "o JSON leva o inteiro arredondado");
+});
+
 test("rota: falha do log nunca derruba a rota (saída, relógio e cabeçalhos que lançam)", async () => {
   const resposta = new Response();
   const quebrada = rota<(req: Request) => Promise<unknown>>("/api/x", async () => resposta, { relogio: relogio(0, 5000), saida: () => { throw new Error("saída quebrada"); } });

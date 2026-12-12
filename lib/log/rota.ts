@@ -73,22 +73,19 @@ function abrir(modelo: string, pedido: unknown): ContextoDaRequisicao | null {
 
 function medir(contexto: ContextoDaRequisicao, inicio: number, resultado: unknown, opcoes: Opcoes | undefined) {
   try {
-    const ms = Math.max(0, Math.round((opcoes?.relogio ?? relogioPadrao)() - inicio));
-    if (!(ms >= LIMIAR_LENTA_MS)) return;
+    // O limiar compara a duração BRUTA; só o valor do JSON é arredondado (999,6 ms não vira linha de 1000 ms).
+    const duracao = (opcoes?.relogio ?? relogioPadrao)() - inicio;
+    if (!(duracao >= LIMIAR_LENTA_MS)) return;
     const status = ler(resultado, "status");
+    // `req`, `rota` e `empresa` saem do contexto capturado por este invólucro, passado explicitamente ao logger (o
+    // `then` lateral pode rodar fora do fluxo do handler); o evento só informa as chaves dele.
     registrar(
       PREFIXO_REQUISICAO,
       EVENTO_LENTA,
-      {
-        req: contexto.req,
-        rota: contexto.rota,
-        metodo: contexto.metodo,
-        status: Number.isSafeInteger(status) ? status : null,
-        ms,
-        empresa: contexto.empresa ?? null,
-      },
+      { metodo: contexto.metodo, status: Number.isSafeInteger(status) ? status : null, ms: Math.round(duracao) },
       "aviso",
       opcoes?.saida,
+      contexto,
     );
   } catch {
     // O log nunca muda a resposta.

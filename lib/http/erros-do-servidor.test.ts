@@ -1109,6 +1109,25 @@ test('6b-1: linha do onRequestError leva req só do cabeçalho no formato exato;
     assert.equal(linhaDoErroDaRequisicao(erro, { path: '/api/clientes/1', method: 'GET', headers: { 'x-kidmais-requisicao': ruim } }, contexto), base, String(ruim));
 });
 
+test('6b-1 r1: rota do onRequestError: modelo do contexto aberto; senão routePath do Next; marcador só sem os dois', async () => {
+  const ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+  const { comContexto } = await import('../log/contexto.ts');
+  const erro = Object.assign(new Error('x'), { digest: 'abc' });
+  const pedido = { path: '/api/x/cliente-sintetico', method: 'GET' };
+  const rotaDe = (linha: string) => JSON.parse(linha.slice(linha.indexOf('{'), linha.indexOf(',"erro":')) + '}').rota;
+  const dentro = (contexto: { routePath?: unknown; routeType?: unknown }) =>
+    comContexto({ req: ID, rota: '/api/x/[id]', metodo: 'GET' }, () => linhaDoErroDaRequisicao(erro, pedido, contexto));
+  // Dentro do contexto, sem routePath: o modelo do contexto (antes saía o marcador).
+  assert.equal(rotaDe(dentro({ routeType: 'route' })), '/api/x/[id]');
+  // Dentro do contexto, com routePath do Next: continua o do contexto (só escolhe a fonte, não normaliza).
+  assert.equal(rotaDe(dentro({ routePath: '/api/x/[id]/route', routeType: 'route' })), '/api/x/[id]');
+  // Fora do contexto: routePath validado do Next, como chega; inválido ou ausente, o marcador.
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, { routePath: '/api/x/[id]/route' })), '/api/x/[id]/route');
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, { routePath: '/api/clientes/12345678901' })), '<sem modelo>');
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, {})), '<sem modelo>');
+  for (const l of [dentro({}), linhaDoErroDaRequisicao(erro, pedido, {})]) assert.ok(!l.includes('cliente-sintetico'), l);
+});
+
 test('6b-1: dentro de rota(), falha de serviço e erro não tratado ganham o terceiro argumento com req, rota e empresa', async (t) => {
   const linhas = capturar(t);
   const ID = '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';

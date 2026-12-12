@@ -61,14 +61,6 @@ function conforme(valor: unknown, formato: RegExp): string | undefined {
   return typeof valor === "string" && formato.test(valor) && !/\d{8}/.test(valor) ? valor : undefined;
 }
 
-/**
- * O texto, se estiver no formato estrito de código (SQLSTATE ou código de aplicação/Node); senão undefined. Exportado
- * para o logger de lib/log (6b-1) reusar o mesmo formato em vez de duplicar a expressão.
- */
-export function codigoConforme(valor: unknown): string | undefined {
-  return conforme(valor, CODIGO);
-}
-
 /** Lê uma propriedade sem deixar getter ou Proxy lançar. */
 function ler(alvo: unknown, chave: string): unknown {
   if (alvo === null || (typeof alvo !== "object" && typeof alvo !== "function")) return undefined;
