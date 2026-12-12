@@ -281,7 +281,9 @@ test("156: recusas iguais — outro cliente, outro buffet, contrato cancelado, �
     const cancelada = await festa(80, A.c, doCliente(A), "Caio Sintético");
     const fechada = await festa(90, A.c, doCliente(A), "Duda Sintética");
     const invalidada = await festa(100, A.c, doCliente(A), "Enzo Sintético");
-    await a.query("UPDATE fechamentos SET data_evento = current_date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [fechada.contratoId]);
+    // Há mais de 30 dias pela data de São Paulo, como no fechamento (SQL_FECHAMENTO_AREA): current_date segue o fuso do
+    // servidor (UTC na CI) e, entre 00:00 e 03:00 UTC, deixaria a área ainda aberta.
+    await a.query("UPDATE fechamentos SET data_evento = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [fechada.contratoId]);
     // Cancelar e invalidar sem os gatilhos: o banco (019, 124) exige o fluxo de cancelamento e a vigência coerente; aqui só o
     // predicado da troca está em teste (como na suíte da 123). Antes, as travas adiadas da assinatura rodam com o contrato
     // ainda assinado.
