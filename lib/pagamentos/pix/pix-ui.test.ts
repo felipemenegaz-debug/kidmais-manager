@@ -12,7 +12,7 @@ test('rotas: empresa sempre a comprovada da sessão; Pix da parcela é só leitu
     assert.match(config, /exigirApiAdminCrmDisponivel\(request\)/);
     const parcela = ler('app/api/admin/financeiro/contas-receber/[parcelaId]/pix/route.ts');
     assert.match(parcela, /consultarFinanceiro\(request, \(tx, tenant\) => pixDaParcela\(tx, tenant, parcelaId, hojeIso\(\)\)\)/);
-    assert.doesNotMatch(parcela, /export async function (POST|PUT|PATCH|DELETE)/);
+    assert.doesNotMatch(parcela, /export (?:async )?function (POST|PUT|PATCH|DELETE)\b|export const (POST|PUT|PATCH|DELETE)\b/);
     const servico = ler('lib/pagamentos/pix/recebimento.ts');
     assert.match(servico, /exigirReautenticacaoPerfil\(sessao\)/);
     assert.match(servico, /tenant\.papelAtual !== 'REPRESENTANTE_AUTORIZADO'/);
