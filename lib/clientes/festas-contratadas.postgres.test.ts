@@ -81,11 +81,29 @@ test("3a: festas contratadas pelas consultas reais — assinado, cancelado, mesc
     await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [bia, lia]);
     const cadeia = await festas.contarFestasContratadas(tx, A, [lia, bia, ana]);
     assert.deepEqual([cadeia.get(lia), cadeia.get(bia), cadeia.get(ana)], [2, 2, 2], "Lia 1 + Ana 1 (via Bia)");
-    // Ciclo (dado corrompido): a trava encerra a recursão sem erro.
+    // Ciclo (dado corrompido, Lia → Ana → Bia → Lia): o caminho visitado encerra a recursão sem erro. As guardas do banco
+    // recusam o ciclo; simula sem os gatilhos, só aqui. r3 Astra P3: preparo sem condição (falha reprova).
     await c.query("SAVEPOINT ciclo");
-    const ciclo = await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid WHERE id = $1::uuid", [lia, ana]).then(() => true, () => false);
-    if (ciclo) assert.ok((await festas.contarFestasContratadas(tx, A, [lia])).has(lia));
+    await c.query("SET LOCAL session_replication_role = replica");
+    await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [lia, ana]);
+    await c.query("SET LOCAL session_replication_role = origin");
+    const noCiclo = await festas.contarFestasContratadas(tx, A, [lia, ana]);
+    assert.equal(noCiclo.get(lia), 2, "no ciclo, Lia 1 + Ana 1, sem repetir");
+    assert.equal(noCiclo.get(ana), 2);
     await c.query("ROLLBACK TO SAVEPOINT ciclo");
+
+    // r3 Astra P2: cadeia longa (22 cadastros, 21 vínculos) sem limite de profundidade; festa só nas duas pontas.
+    const elos: string[] = [];
+    for (let i = 0; i < 22; i += 1) elos.push(await cliente(c, A, "Elo " + i, null, null));
+    const fPonta = await fechamento(c, A, base, elos[0], { data: "2021-04-17", status: "CONFIRMADO" });
+    await contratoAssinado(c, fPonta, 4500, null);
+    const fFinal = await fechamento(c, A, base, elos[21], { data: "2021-05-15", status: "CONFIRMADO" });
+    await contratoAssinado(c, fFinal, 4500, null);
+    for (let i = 0; i < 21; i += 1) {
+      await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [elos[i], elos[i + 1]]);
+    }
+    const longa = await festas.contarFestasContratadas(tx, A, [elos[0], elos[21]]);
+    assert.deepEqual([longa.get(elos[0]), longa.get(elos[21])], [2, 2], "as duas pontas somam as duas festas");
 
     // r2 Astra P2: fechamento histórico sem empresa comprovada (054) com contrato assinado não conta para o cliente de A.
     const semEmpresa = await fechamento(c, A, base, lia, { data: "2022-04-16", status: "CONFIRMADO" });

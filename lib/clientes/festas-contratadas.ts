@@ -11,9 +11,6 @@ import type { DbExecutor } from "../db/contracts.ts";
  */
 
 /** A partir de quantas festas o cadastro é "cliente recorrente". */
-/** Trava das cadeias de mescla (A → B → C …): nenhum cadastro real chega perto; protege contra ciclo. */
-const PROFUNDIDADE_MESCLA = 20;
-
 export const FESTAS_PARA_RECORRENTE = 2;
 
 export function ehRecorrente(festas: number | null | undefined): boolean {
@@ -57,7 +54,8 @@ export async function contarFestasContratadas(
   const r = await tx.query<{ cliente_id: string; festas: number }>(
     `/* clientes:festas-contratadas */
      WITH RECURSIVE subir AS (
-       -- Sobe a cadeia de mescla (A mesclado em B, B depois em C) até o principal final, dentro da empresa.
+       -- Sobe a cadeia de mescla (A mesclado em B, B depois em C) até o principal final, dentro da empresa. Sem limite de
+       -- profundidade: o caminho visitado encerra ciclo (dado corrompido) e a cadeia é finita.
        SELECT c.id AS pedido, c.id AS atual, c.status, c.cliente_principal_id AS pai, 0 AS nivel, ARRAY[c.id] AS caminho
          FROM clientes c
         WHERE c.empresa_id = $1::uuid AND c.id = ANY($2::uuid[])
@@ -65,7 +63,7 @@ export async function contarFestasContratadas(
        SELECT s.pedido, p.id, p.status, p.cliente_principal_id, s.nivel + 1, s.caminho || p.id
          FROM subir s
          JOIN clientes p ON p.id = s.pai AND p.empresa_id = $1::uuid
-        WHERE s.status = 'MESCLADO' AND NOT p.id = ANY(s.caminho) AND s.nivel < ${PROFUNDIDADE_MESCLA}
+        WHERE s.status = 'MESCLADO' AND NOT p.id = ANY(s.caminho)
      ), alvo AS (
        SELECT DISTINCT ON (s.pedido) s.pedido, s.atual AS principal FROM subir s ORDER BY s.pedido, s.nivel DESC
      ), grupo AS (
@@ -75,7 +73,7 @@ export async function contarFestasContratadas(
        SELECT g.pedido, m.id, g.nivel + 1, g.caminho || m.id
          FROM grupo g
          JOIN clientes m ON m.empresa_id = $1::uuid AND m.status = 'MESCLADO' AND m.cliente_principal_id = g.membro
-        WHERE NOT m.id = ANY(g.caminho) AND g.nivel < ${PROFUNDIDADE_MESCLA}
+        WHERE NOT m.id = ANY(g.caminho)
      )
      SELECT a.pedido::text AS cliente_id,
             ((SELECT count(DISTINCT f.id)
