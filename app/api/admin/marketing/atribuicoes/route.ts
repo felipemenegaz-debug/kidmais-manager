@@ -4,6 +4,7 @@ import { MarketingError } from "@/lib/marketing/erros";
 import { lerCorpo, parametroUuid, rotaMarketing } from "@/lib/marketing/http";
 import { ALVOS, esquemaOrigemManual, exigirAlvoDaEmpresa, lerAtribuicoesVisiveis, registrarOrigemManual, type AlvoAtribuicao } from "@/lib/marketing/atribuicao";
 import { lerOrigens } from "@/lib/marketing/origens";
+import { outrasFestasDoClienteDaNegociacao } from "@/lib/clientes/festas-contratadas";
 import { exigirCapacidadeMarketing } from "@/lib/marketing/capacidades";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
 import type { DbExecutor } from "@/lib/db/contracts";
@@ -37,7 +38,10 @@ export async function GET(request: NextRequest) {
     // Gestão em revisão de privacidade recebe motivo, detalhe e campanha. Contato anonimizado é só leitura.
     const { vigente, herdadaDoCliente, historico, somenteLeitura } = await lerAtribuicoesVisiveis(tx, empresaId, alvoTipo as AlvoAtribuicao, alvoId,
       { revisarPrivacidade: tenant.papelAtual === "REPRESENTANTE_AUTORIZADO" });
-    return { vigente, herdadaDoCliente, historico, somenteLeitura, origens: await lerOrigens(tx, empresaId), campanhas };
+    // Negociação de quem já tem outra festa contratada no buffet: a tela sugere a origem "Já era cliente" (subfatia 3a).
+    // Só a contagem sai daqui; nada é gravado sem a equipe confirmar.
+    const outrasFestasDoCliente = alvoTipo === "FECHAMENTO" ? await outrasFestasDoClienteDaNegociacao(tx, empresaId, alvoId) : null;
+    return { vigente, herdadaDoCliente, historico, somenteLeitura, origens: await lerOrigens(tx, empresaId), campanhas, outrasFestasDoCliente };
   });
 }
 

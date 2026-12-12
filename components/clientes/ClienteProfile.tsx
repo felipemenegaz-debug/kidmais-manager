@@ -18,6 +18,7 @@ import Contratacoes from "@/components/festas/Contratacoes";
 import OrigemPainel from "@/components/admin/marketing/OrigemPainel";
 import ProdutoBrand from "@/components/layout/ProdutoBrand";
 import styles from "./Clientes.module.css";
+import { seloRecorrente } from "@/lib/clientes/festas-contratadas";
 
 type Tab = "resumo" | "aniversariantes" | "eventos" | "responsaveis";
 type EditorAniversariante = { id: string | null; nome: string; dataNascimento: string; temaPadrao: string; observacoes: string };
@@ -155,6 +156,7 @@ export default function ClienteProfile({ clienteId }: { clienteId: string }) {
             <div className={styles.profileMeta}>
               <span>{documentoCabecalho.rotulo}: {documentoCabecalho.valor}</span>
               <span>WhatsApp: {formatTelefone(cliente.whatsapp)}</span>
+              {seloRecorrente(detalhe?.festasContratadas) && <b className={styles.progressBadge}>{seloRecorrente(detalhe?.festasContratadas)}</b>}
               {completo ? (
                 <b className={styles.completeBadge}>Cadastro completo ✓</b>
               ) : (

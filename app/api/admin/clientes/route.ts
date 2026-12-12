@@ -7,6 +7,7 @@ import {
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { contarFestasContratadas } from "@/lib/clientes/festas-contratadas";
 import { clienteCadastroSchema } from "./schemas";
 
 // `?empresaId=` só escolhe entre memberships ATIVA do próprio usuário (provarTenant).
@@ -20,11 +21,14 @@ export async function GET(request: NextRequest) {
     const offset = Math.max(Number(searchParams.get("offset") ?? 0) || 0, 0);
     const incluirInativos = searchParams.get("incluirInativos") === "true";
 
-    const data = await withTenantTransaction(sessao, searchParams.get("empresaId"), (tx, tenant) =>
-      q
-        ? buscarClientesCrm(q, tenant.empresaComprovada, limit, incluirInativos, tx)
-        : listarClientesCrm(tenant.empresaComprovada, { limit, offset, status: incluirInativos ? "CANONICOS" : "ATIVO" }, tx),
-    );
+    const data = await withTenantTransaction(sessao, searchParams.get("empresaId"), async (tx, tenant) => {
+      const itens = q
+        ? await buscarClientesCrm(q, tenant.empresaComprovada, limit, incluirInativos, tx)
+        : await listarClientesCrm(tenant.empresaComprovada, { limit, offset, status: incluirInativos ? "CANONICOS" : "ATIVO" }, tx);
+      // Cliente recorrente (subfatia 3a): número de festas contratadas de cada cadastro, calculado na leitura.
+      const festas = await contarFestasContratadas(tx, tenant.empresaComprovada, itens.map((i) => i.cliente.id));
+      return itens.map((i) => ({ ...i, festasContratadas: festas.get(i.cliente.id) ?? 0 }));
+    });
 
     return jsonNoStore({ ok: true, data });
   } catch (error) {

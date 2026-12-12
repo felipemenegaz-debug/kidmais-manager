@@ -65,6 +65,7 @@
 .clientCell { display: flex; flex-direction: column; gap: 4px; }
 .clientCell strong { font-size: 13px; }
 .clientCell small, .mobileCardTop small { width: fit-content; color: #fda4af; background: rgba(251,191,36,.08); border-radius: 999px; padding: 3px 7px; font-size: 9px; font-weight: 800; }
+.selos { display: flex; flex-wrap: wrap; gap: 6px; }
 .statusBadge { display: inline-flex; align-items: center; width: fit-content; border-radius: 999px; padding: 6px 9px; font-size: 9px; font-weight: 850; }
 .statusConfirmed { background: rgba(93,227,176,.08); color: var(--emerald-accent); }
 .statusProgress { background: var(--input-bg); color: var(--lilac-accent); }
