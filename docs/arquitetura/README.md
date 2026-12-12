@@ -312,9 +312,38 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
   Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
   do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
-  **Resíduo aceito, fatia 6a-2 pendente**: as linhas que o próprio Next 16.3.4 imprime (o erro da requisição, logado
-  antes do `onRequestError`, a rejeição não tratada e a exceção não capturada) continuam cruas, com detail/where do pg.
-  A tentativa de proteger o `console` globalmente (reprovada na r3 do Astra) está guardada na branch local
+  **6a-2 (12/12/2026), a linha do próprio Next**: o Next 16.3.4 imprime sozinho o erro da requisição (antes do
+  `onRequestError`), o erro do `after()` e do proxy, a rejeição não tratada e a exceção não capturada (às vezes em duas
+  linhas: `console.error` do process-error-handlers e `uncaughtException: ` do router-server). Sem embrulhar o
+  `console` e sem máscara de texto, `lib/http/erros-do-processo.ts`, chamado pelo `register()` só com
+  `NEXT_RUNTIME=nodejs` e `NODE_ENV=production`, faz duas coisas. (1) Troca o
+  `Error.prototype[Symbol.for('nodejs.util.inspect.custom')]` (o do Next copiava todas as propriedades, `detail`
+  inclusive) por um formatador que devolve `[erro <erroParaLog(this)>]`: qualquer `Error` impresso por
+  `console`/`util.inspect`, dentro de `Map`, `cause` ou `AggregateError`, sai pela mesma lista de permissão.
+  `Error.prepareStackTrace` não é tocado (o `onde` aceita o cabeçalho `nome: ` que o do Next escreve para mensagem
+  vazia). (2) Troca cada ouvinte de `unhandledRejection`/`uncaughtException` que não é nosso por um invólucro que
+  chama o MESMO original com o valor ajustado: `Error` igual, postpone do React igual, objeto cujo `$$typeof` não se
+  deixa ler igual (o `isPostpone` do Next lança ali, e o processo morre como antes), o resto (objeto, texto, Proxy,
+  `Error` de outro realm) vira `[valor não-Error] <erroParaLog(valor)>`. Mesmo número e ordem, `once` preservado
+  (fora da fila privada do filtro de rejeições do Next, onde não é detectável), a chave global
+  `Symbol.for('next.unhandledRejectionListener')` passa a apontar para o invólucro (o manipulador de rota reinstala
+  o ouvinte do Next a cada requisição e, senão, o original voltava cru e em dobro), o que o original lança continua
+  lançando, e a troca que falha é desfeita. O ouvinte `uncaughtException` do router-server (`logError`) é instalado
+  numa cadeia de microtarefas paralela ao `register()` (o construtor do NextNodeServer dispara o `prepare()` sem
+  esperar); uma segunda passada idempotente em `setImmediate` sempre o encontra. `no-throw-literal` e
+  `prefer-promise-reject-errors` no `eslint.config.mjs` impedem o nosso código de lançar ou rejeitar não-Error.
+  Provas: `lib/http/erros-do-processo.test.ts` (unitários, processo filho com os módulos reais do Next contra um
+  controle, com saída inteira sem o e-mail sintético, mesmo código de saída, vida e ordem dos ouvintes, e trava de
+  versão: next 16.3.4 e sha256 dos arquivos que sustentam o desenho); fora da CI,
+  `scripts/evidencia-erros-next-start.cjs` (`next build` + `next start` de um app mínimo em `.tmp/`; rota,
+  página, server action, `after()`, proxy e lançamentos fora da requisição).
+  **Resíduo aceito da 6a-2**: (a) valor não-Error lançado DENTRO de rota ou `after()` sai cru na linha do Next (ele
+  imprime o valor direto com `console.error`; página, server action e proxy embrulham em `Error` e saem limpos); só
+  código de terceiros lança assim, porque o nosso passa pelas duas regras do eslint; (b) `Error` de outro realm
+  (`vm`) impresso direto pelo Next e erros com formatador próprio (SystemError do Node, classes de bibliotecas
+  transitivas não conferidas) mantêm o formato deles; (c) ouvinte de processo instalado depois da segunda passada não
+  é envolvido; (d) o texto fixo do Next `Failed to handle request for <url>` continua com a URL. A tentativa de
+  proteger o `console` globalmente (reprovada na r3 do Astra) está guardada na branch local
   `codex/observabilidade-6a2-console-20261211` (97938f57).
   Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
   rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as recusas anônimas do OAuth

@@ -5,6 +5,14 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  // Observabilidade 6a-2: só Error é lançado ou rejeitado; um valor não-Error chega aos ouvintes do processo como
+  // texto da lista de permissão, sem tipo nem pilha.
+  {
+    rules: {
+      "no-throw-literal": "error",
+      "prefer-promise-reject-errors": "error",
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
