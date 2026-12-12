@@ -1,11 +1,11 @@
 /**
  * Seções do /conheca (servidor). Cada bloco que depende de um recurso lê o catálogo (lib/site/catalogo.ts):
- * sem evidência de LIVE em production, o bloco não aparece. Não existe selo "Em breve".
+ * o suporte em validação aparece apenas como prévia. Não existe selo "Em breve".
  */
 import type { ReactNode } from 'react';
 import { cx } from './estilos';
 import { Cadastro, Contato } from './elementos';
-import { comercial, confianca, filtrar, modulos, paineis, passos, perguntas, RECURSOS_SECAO_WALLE, roteiroWallE, tituloFluxo, visivel, type PainelId, type RecursoId } from '@/lib/site/catalogo';
+import { comercial, confianca, filtrar, modulos, paineis, passos, perguntas, recursos, RECURSOS_SECAO_WALLE, roteiroWallE, tituloFluxo, visivel, type PainelId, type RecursoId } from '@/lib/site/catalogo';
 import type { ConfiguracaoSite } from '@/lib/site/configuracao';
 import { dias } from '@/lib/assinatura/texto';
 import { textoFundador, type TextoFundador } from '@/lib/site/fundador';
@@ -18,20 +18,30 @@ function Cabecalho({ olho, id, titulo, texto }: { olho: string; id: string; titu
 /** Junta "a", "a e b", "a, b e c". */
 function lista(itens: string[]) { return itens.length < 2 ? itens.join('') : `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}`; }
 export function Hero({ aberto, config }: { aberto: boolean; config: ConfiguracaoSite }) {
-    // A demo do topo é a história "data → pacote → contrato": sem um desses recursos, o topo vira institucional e a demo some.
-    const demo = visivel(['agenda', 'festas', 'contratos']);
+    // A captura inclui os períodos e o botão para escolher o pacote.
+    const demo = visivel(['agenda', 'festas', 'contratos', 'horarios']);
+    const jornada = demo && visivel(['funil', 'campanhas', 'familia', 'financeiro', 'assinatura_codigo', 'walle_whatsapp']);
     const juntos = lista([visivel(['agenda']) && 'agenda', visivel(['contratos']) && 'contrato', visivel(['pix']) && 'parcelas com Pix'].filter((x): x is string => Boolean(x)));
     return <section className={cx('hero')} aria-labelledby="t-hero"><div className={cx('wrap')}>
         <div className={cx('hero-grid')}>
             <div className={cx('hero-copy')} data-fundo-proteger>
                 <div className={cx('eyebrow')}>Para buffets infantis e espaços de festa</div>
-                {demo ? <h1 id="t-hero">Monte uma festa agora.<br /><em>O contrato sai pronto.</em></h1> : <h1 id="t-hero">O sistema do seu<br /><em>buffet infantil.</em></h1>}
-                <p className={cx('lead')}>{demo ? `Escolha a data, o pacote${visivel(['horarios']) ? ' e o horário' : ''} aqui ao lado. ` : ''}{juntos ? `No iA.Fest, você tem ${juntos} no mesmo lugar.` : 'Feito dentro de um buffet infantil, para a rotina de quem vende festas.'}</p>
+                {jornada ? <>
+                    <h1 id="t-hero">Do anúncio à<br /> <em>próxima festa.</em></h1>
+                    <div className={cx('leads')}>
+                        <p>Veja quais anúncios trazem clientes que fecham festas. O Wall-E atende automaticamente pelo WhatsApp, consulta datas e envia a proposta inicial com pacotes e preços.</p>
+                        <p>No funil de vendas, o iA.Fest registra o contato e a campanha de origem. Com as assinaturas do buffet e da família, a festa entra na agenda e as parcelas são geradas automaticamente.</p>
+                    </div>
+                    {visivel(['clientes']) && <div className={cx('afterLead')}><b>Pós-festa em planejamento</b>O Wall-E pede uma avaliação e, perto do próximo aniversário, convida a família a comemorar de novo.</div>}
+                </> : <>
+                    <h1 id="t-hero">O sistema do seu<br /><em>buffet infantil.</em></h1>
+                    <p className={cx('lead')}>{juntos ? `No iA.Fest, você tem ${juntos} no mesmo lugar.` : 'Feito dentro de um buffet infantil, para a rotina de quem vende festas.'}</p>
+                </>}
                 {/* Cadastro fechado: "Agendar demonstração" já leva ao mesmo canal; "Falar com a equipe" fica para quando o teste abre sozinho. */}
                 <div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="topo" />{(aberto || !(config.demonstracao || config.demonstracaoEmail)) && <Contato config={config} local="topo" />}</div>
                 <div className={cx('fineprint')}><span>{dias(comercial.testeDias)} grátis</span><span>Sem cartão</span>{visivel(['implantacao']) && <span>Implantação guiada incluída</span>}</div>
             </div>
-            {demo && <div className={cx('halo')} data-fundo-proteger><div className={cx('app', 'demoCaixa')}><DemoFesta horarios={visivel(['horarios'])} pix={visivel(['pix'])} /></div></div>}
+            {demo && <div className={cx('halo')} data-fundo-proteger><DemoFesta /></div>}
         </div>
         {visivel(['pix']) && <div className={cx('ribbon')} data-fundo-proteger><span><strong>O dinheiro das festas cai direto na sua conta.</strong> O iA.Fest não intermedia pagamentos nem fica com parte do valor.</span><a href="#confianca">0% sobre as festas →</a></div>}
     </div></section>;
@@ -88,6 +98,12 @@ const conteudoPainel: Record<PainelId, { titulo: string; texto: string; largura:
     convite: { titulo: 'Convite da festa com IA', texto: 'A família descreve o tema e a IA cria a arte do convite.', largura: 'g6', corpo: <PainelConvite /> },
     parcelas: { titulo: 'Parcelas e recebimentos', texto: 'Toque numa parcela para dar baixa. Dá para registrar recebimento parcial e a data real do pagamento.', largura: 'g2', corpo: <PainelParcelas /> },
     ajuda: { titulo: 'Central de ajuda', texto: 'Ajuda escrita e vídeos curtos dentro do sistema, para a equipe aprender sozinha.', largura: 'g2', corpo: <>
+        {recursos.copiloto.status === 'em_validacao' && visivel(['suporte']) && <div className={cx('previaCopiloto')}>
+            <strong>Copiloto de suporte · Em testes</strong>
+            <p>Veja como o assistente orienta quem usa o iA.Fest, com base nos artigos da Central de Ajuda.</p>
+            <details><summary>Como bloqueio uma data?</summary><p>Escolha a data, marque “Dia inteiro” em Tipo de bloqueio e clique em “Criar bloqueio físico”.</p></details>
+            <details><summary>Como edito os dados de um cliente?</summary><p>Abra Clientes, escolha o cadastro e clique em “Editar cliente”. Faça as alterações e clique em “Salvar cliente”.</p></details>
+        </div>}
         {visivel(recursosVideoContrato) && <figure className={cx('capaVideo')}>
             {/* Capa leve e preload="none": o MP4 (9 MB) só é pedido ao tocar. Legenda e capa são as mesmas da central de ajuda. */}
             <video src="/ajuda/videos/do-fechamento-ao-contrato.mp4" poster="/ajuda/videos/do-fechamento-ao-contrato.jpg" preload="none" controls playsInline aria-label="Vídeo de ajuda: Do fechamento ao contrato assinado">
@@ -127,7 +143,7 @@ export function Modulos() {
     const visiveis = filtrar(modulos);
     if (!visiveis.length) return null;
     return <section className={cx('block')} id="modulos" aria-labelledby="t-modulos"><div className={cx('wrap')}>
-        <Cabecalho olho="Por dentro do sistema" id="t-modulos" titulo="Tudo o que o buffet usa no dia a dia." />
+        <Cabecalho olho="Por dentro do sistema" id="t-modulos" titulo="Conheça os módulos do iA.Fest." />
         <div data-fundo-proteger><AbasModulos modulos={visiveis} /></div>
     </div></section>;
 }
@@ -143,8 +159,12 @@ export function WallE() {
 export function ComoFunciona() {
     const visiveis = filtrar(passos);
     return <section className={cx('block')} id="como-funciona" aria-labelledby="t-fluxo"><div className={cx('wrap')}>
-        <Cabecalho olho="Como funciona" id="t-fluxo" titulo={tituloFluxo()} />
-        <ol className={cx('fluxoPassos')}>{visiveis.map(p => <li key={p.titulo} className={cx('passoCard')}><span className={cx('quem')}>{p.quem}</span><h3>{p.titulo}</h3><p>{p.texto}</p></li>)}</ol>
+        <Cabecalho olho="Como funciona" id="t-fluxo" titulo={tituloFluxo()} texto={visivel(['walle_whatsapp', 'familia', 'permissoes']) ? 'O Wall-E responde às primeiras perguntas. Sua equipe cuida dos acordos especiais e o iA.Fest acompanha cada venda até o pós-festa.' : undefined} />
+        <ol className={cx('fluxoPassos')}>{visiveis.map(p => <li key={p.titulo} className={cx('passoCard')} data-quem={p.quem}><span className={cx('quem')}>{p.quem}{p.planejado && <small>Planejado</small>}</span><h3>{p.titulo}</h3><p>{p.texto}</p></li>)}</ol>
+        {visiveis.filter(p => p.planejado).length === 2 && <div className={cx('afterFlow')}>
+            <b>Exemplo de pós-festa programado</b>
+            <p>Um dia depois da festa, o Wall-E pede uma avaliação. Já o convite para voltar pode sair 45 dias antes de a festa completar um ano. O prazo é configurável e usa a data da festa como referência. O envio depende da autorização da família.</p>
+        </div>}
     </div></section>;
 }
 
