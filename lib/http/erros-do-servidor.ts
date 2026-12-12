@@ -4,7 +4,8 @@ import { erroParaLog } from "../db/erro-seguro.ts";
  * Erros do servidor no log, sem objeto cru (observabilidade 6a, 11/12/2026). O sanitizador mora em lib/db/erro-seguro.ts;
  * este arquivo o reexporta para app/ (que não pode importar lib/db/**) e junta os dois registros de processo: o
  * `onRequestError` do instrumentation.ts e a linha das rejeições não tratadas. Só funis explícitos (6a-1): o console
- * não é interceptado, e a linha crua que o próprio Next imprime continua (fatia 6a-2, docs/arquitetura/README.md).
+ * não é interceptado. A linha que o próprio Next imprime passa, desde a 6a-2, pelo formatador de `Error` de lista de
+ * permissão (lib/http/erros-do-processo.ts); valor não-Error continua cru (resíduo em docs/arquitetura/README.md).
  */
 export { erroParaLog, erroSeguro } from "../db/erro-seguro.ts";
 

@@ -221,6 +221,8 @@ test("múltiplos erros de limpeza: todos registrados em ordem, todos os passos s
 });
 test("erro principal que não é Error: embrulhado com cause; sem principal, erros de limpeza falham o ciclo", async () => {
   const { l } = limpeza();
+  // O caso testado é justamente um valor não-Error lançado (no-throw-literal vale para o código, não para este teste).
+  // eslint-disable-next-line no-throw-literal
   const erro = await capturar(executarComLimpeza054(async () => { throw "texto"; }, { instalou053: false, instalou054: false }, l));
   assert.equal((erro as Error & { cause?: unknown }).cause, "texto");
   const semPrincipal = await capturar(executarComLimpeza054(async () => {}, { instalou053: false, instalou054: false }, limpeza({ encerrar: falha("x") }).l));

@@ -96,6 +96,12 @@ test('r5 onde: primeiro quadro do projeto, relativo, só a linha; quadro forjado
   assert.equal(erroSeguro(comPilha('m', ['/outro/projeto/lib/x.ts:1:1'])).onde, undefined, 'fora da raiz');
   // Erro real: aponta para esta linha; sem mensagem, também.
   assert.match(erroSeguro(new Error('')).onde ?? '', ONDE_AQUI);
+  // 6a-2: sem mensagem, o Error.prepareStackTrace do Next em produção escreve `Error: ` (com o separador): vale também.
+  assert.equal(erroSeguro(comPilha('', [node, nosso])).onde, 'lib/agenda/servico.ts:42', 'cabeçalho `Error: ` sem mensagem');
+  const semSeparador = Object.assign(Object.create(Error.prototype), { name: 'Error', message: '', stack: `Error\n    at ${nosso}` });
+  assert.equal(erroSeguro(semSeparador).onde, 'lib/agenda/servico.ts:42', 'cabeçalho do V8 sem mensagem');
+  const naoIdentificador = Object.assign(Object.create(Error.prototype), { name: 'x', message: '', stack: `Erro ${CPF}: \n    at ${nosso}` });
+  assert.equal(erroSeguro(naoIdentificador).onde, undefined, 'cabeçalho com `: ` mas nome que não é identificador');
 });
 
 test('r6: grupo de rota com parênteses no caminho; quadro sem nome de função; parêntese no nome da função', () => {
