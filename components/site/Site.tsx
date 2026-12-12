@@ -25,10 +25,11 @@ export function textoProximoPasso(aberto: boolean) {
 /** Links do menu e do rodapé: só para seções que aparecem na página. */
 export function linksSite(): [string, string][] {
     return [
+        ['como-funciona', 'Como funciona'],
         ...(filtrar(paineis).length ? [['recursos', 'Recursos'] as [string, string]] : []),
         ...(filtrar(modulos).length ? [['modulos', 'Módulos'] as [string, string]] : []),
         ...(visivel(RECURSOS_SECAO_WALLE) ? [['wall-e', 'Wall-e'] as [string, string]] : []),
-        ['como-funciona', 'Como funciona'], ['confianca', 'Confiança'], ['planos', 'Planos'], ['duvidas', 'Dúvidas'],
+        ['confianca', 'Confiança'], ['planos', 'Planos'], ['duvidas', 'Dúvidas'],
     ];
 }
 
@@ -57,7 +58,7 @@ export default async function SiteVenda({ somentePlanos = false }: { somentePlan
         <div className={cx('founder-bar')}><div className={cx('wrap')}><span>{fundador.barra.startsWith('Plano Fundador') ? fundador.barra : <><strong>Plano Fundador:</strong> {fundador.barra}</>}</span>{fundador.cta && <a href="#fundador">{fundador.cta}</a>}</div></div>
         <NavegacaoSite prefixo={prefixo} aberto={aberto} links={linksSite()} pausa={<PausaGlobal />}><Marca href={`${prefixo}#topo`} /></NavegacaoSite>
         <main id="topo" data-planos={somentePlanos || undefined}>
-            {somentePlanos ? <div className={cx('wrap')} style={{ paddingTop: 48 }}><h1>Planos iA.Fest</h1></div> : <><SecaoAnimada><Hero aberto={aberto} config={config} /><AntesDepois /></SecaoAnimada><SecaoAnimada><Paineis /></SecaoAnimada><SecaoAnimada><Modulos /></SecaoAnimada>{visivel(RECURSOS_SECAO_WALLE) && <SecaoAnimada><WallE /></SecaoAnimada>}<SecaoAnimada><ComoFunciona /></SecaoAnimada><SecaoAnimada><Confianca /></SecaoAnimada></>}
+            {somentePlanos ? <div className={cx('wrap')} style={{ paddingTop: 48 }}><h1>Planos iA.Fest</h1></div> : <><SecaoAnimada><Hero aberto={aberto} config={config} /></SecaoAnimada><SecaoAnimada><ComoFunciona /></SecaoAnimada><SecaoAnimada><AntesDepois /></SecaoAnimada><SecaoAnimada><Paineis /></SecaoAnimada><SecaoAnimada><Modulos /></SecaoAnimada>{visivel(RECURSOS_SECAO_WALLE) && <SecaoAnimada><WallE /></SecaoAnimada>}<SecaoAnimada><Confianca /></SecaoAnimada></>}
             {somentePlanos ? <Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /> : <SecaoAnimada><Planos publicado={config.precosPublicados} aberto={aberto} contato={config} fundador={fundador} cpf={cpfContratacaoLigado()} /></SecaoAnimada>}
             {!somentePlanos && <><SecaoAnimada><Duvidas fundador={fundador} /></SecaoAnimada><SecaoAnimada><section className={cx('final')} id="demonstracao" aria-labelledby="t-final"><div className={cx('wrap', 'final-grid')}><div className={cx('final-copy')}><div className={cx('eyebrow')}>Próximo passo</div><h2 id="t-final">A próxima fase<br />do seu espaço começa aqui.</h2><p className={cx('lead')}>{textoProximoPasso(aberto)}</p><div className={cx('actions')}><Cadastro aberto={aberto} contato={config} local="final" /></div></div>
                 <div className={cx('panel', 'contactPanel')}><h3>Conheça o iA.Fest</h3><p>Fale com a equipe para conhecer o sistema e tirar suas dúvidas.</p><Contato config={config} local="final" /></div>

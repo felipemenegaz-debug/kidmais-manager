@@ -52,14 +52,14 @@ function vitrineCompleta(cache = new Map<string, Record<string, unknown>>()) {
 test('lançamento: nenhuma promessa sem evidência — termos de recurso oculto não aparecem em nenhuma seção', () => {
     const pagina = textoDaPagina(vitrineCompleta());
     const ocultos = Object.entries(recursos).filter(([, r]) => r.status === 'oculto');
-    assert.ok(ocultos.length >= 10, 'catálogo com recursos ocultos conhecidos');
+    assert.deepEqual(ocultos.map(([id]) => id), ['agenda_saloes', 'marketing', 'mcp', 'pesquisa', 'mensagens', 'marca', 'multiunidade', 'creditos', 'cartao']);
     for (const [id, recurso] of ocultos) {
         for (const termo of [recurso.nome, ...recurso.termos]) {
             assert.equal(pagina.includes(termo.toLowerCase()), false, `recurso oculto "${id}" aparece na página pelo termo "${termo}"`);
         }
     }
     for (const [id, recurso] of Object.entries(recursos)) {
-        assert.ok(['disponivel', 'oculto'].includes(recurso.status), id);
+        assert.ok(['disponivel', 'oculto', 'em_validacao'].includes(recurso.status), id);
         assert.ok(recurso.evidencia.length > 30, `${id}: evidência escrita`);
         assert.ok(recurso.termos.length > 0, `${id}: sem termos, o teste não consegue provar que ocultar remove a promessa`);
         if (recurso.status === 'disponivel') assert.match(recurso.evidencia, /production|decisão de Felipe/i, `${id}: disponível exige evidência de production ou decisão registrada`);
@@ -92,7 +92,7 @@ test('lançamento com tudo ligado: nos painéis e no passo novo, ocultar qualque
         for (const outro of ids) catalogo.recursos[outro].status = 'disponivel';
         catalogo.recursos[id].status = 'oculto';
         const cat = catalogo as unknown as { passos: { titulo: string; texto: string }[]; filtrar: <T>(itens: T[]) => T[] };
-        const passoNovo = cat.filtrar(cat.passos).filter(p => p.titulo === 'Lembra o próximo aniversário').map(p => `${p.titulo} ${p.texto}`).join(' ');
+        const passoNovo = cat.filtrar(cat.passos).filter(p => p.titulo === 'Convida para a próxima').map(p => `${p.titulo} ${p.texto}`).join(' ');
         const pagina = textoDaPagina(render(carregarModulo('components/site/secoes.tsx', dubles, cache).Paineis as ComponentType<Record<string, unknown>>)) + ' ' + passoNovo.toLowerCase();
         for (const termo of [catalogo.recursos[id].nome, ...catalogo.recursos[id].termos])
             if (pagina.includes(termo.toLowerCase())) falhas.push(`${id} oculto (resto ligado), mas "${termo}" segue na página: …${pagina.slice(Math.max(0, pagina.indexOf(termo.toLowerCase()) - 60), pagina.indexOf(termo.toLowerCase()) + 40).replace(/\s+/g, ' ')}…`);
@@ -105,7 +105,7 @@ test('cards do ciclo: com tudo ligado, atendimento, fechamento e mensagens abrem
     const catalogo = carregarModulo('lib/site/catalogo.ts', dubles, cache) as { recursos: Record<string, { status: string }>; paineis: { id: string }[]; passos: { titulo: string }[]; filtrar: <T>(itens: T[]) => T[] };
     for (const r of Object.values(catalogo.recursos)) r.status = 'disponivel';
     assert.deepEqual(catalogo.filtrar(catalogo.paineis).map(p => p.id), ['atendimento', 'assinatura', 'mensagens', 'convite', 'parcelas', 'ajuda', 'marca']);
-    assert.equal(catalogo.filtrar(catalogo.passos).at(-1)?.titulo, 'Lembra o próximo aniversário');
+    assert.equal(catalogo.filtrar(catalogo.passos).at(-1)?.titulo, 'Convida para a próxima');
     const html = render(carregarModulo('components/site/secoes.tsx', dubles, cache).Paineis as ComponentType<Record<string, unknown>>);
     const larguras = [...html.matchAll(/<article class="bentoItem ?([^"]*)"[^>]*data-painel="([a-z]+)"/g)].map(m => [m[2], m[1]]);
     // 3 + convite (fileira inteira) + parcelas/ajuda/marca: duas fileiras de 3, sem card sozinho.
@@ -132,18 +132,18 @@ test('cards do ciclo: com tudo ligado, atendimento, fechamento e mensagens abrem
     assert.deepEqual(itens, falas.slice(1, -1));
 });
 
-test('lembrete do próximo aniversário: passo 8 e linha do painel de mensagens seguem juntos o recurso clientes (achado do Astra r1)', () => {
+test('lembrete do próximo aniversário: passo 12 e linha do painel de mensagens seguem juntos o recurso clientes (achado do Astra r1)', () => {
     const lembrete = '1 mês antes do próximo aniversário';
     for (const clientesLigado of [true, false]) {
         const cache = new Map<string, Record<string, unknown>>();
         const catalogo = carregarModulo('lib/site/catalogo.ts', dubles, cache) as { recursos: Record<string, { status: string }>; passos: { titulo: string }[]; filtrar: <T>(itens: T[]) => T[] };
         for (const r of Object.values(catalogo.recursos)) r.status = 'disponivel';
         catalogo.recursos.clientes.status = clientesLigado ? 'disponivel' : 'oculto';
-        const temPasso = catalogo.filtrar(catalogo.passos).some(p => p.titulo === 'Lembra o próximo aniversário');
+        const temPasso = catalogo.filtrar(catalogo.passos).some(p => p.titulo === 'Convida para a próxima');
         const html = render(carregarModulo('components/site/secoes.tsx', dubles, cache).Paineis as ComponentType<Record<string, unknown>>);
         const mensagens = html.match(/data-painel="mensagens"[\s\S]*?<\/article>/)?.[0] ?? '';
         assert.ok(mensagens, 'o painel de mensagens aparece com o resto ligado');
-        assert.equal(temPasso, clientesLigado, `passo 8 com clientes ${clientesLigado ? 'ligado' : 'oculto'}`);
+        assert.equal(temPasso, clientesLigado, `passo 12 com clientes ${clientesLigado ? 'ligado' : 'oculto'}`);
         assert.equal(mensagens.includes(lembrete), clientesLigado, `linha do painel com clientes ${clientesLigado ? 'ligado' : 'oculto'}`);
         assert.equal(/comemorar de novo/.test(mensagens), clientesLigado);
         // P3 do Astra r1: o avanço da linha do tempo é anunciado numa região viva.
@@ -200,9 +200,9 @@ test('sem selo "Em breve" em nenhum lugar: fonte da vitrine e página renderizad
 
 test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos só com recurso disponível', () => {
     assert.deepEqual(filtrar(paineis).map(p => p.id), ['atendimento', 'assinatura', 'convite', 'parcelas', 'ajuda']);
-    assert.deepEqual(filtrar(modulos).map(m => m.id), ['agenda', 'contratos', 'financeiro', 'convites', 'equipe', 'financeiro-completo', 'funil', 'familia']);
-    assert.deepEqual(filtrar(passos).map(p => p.titulo), ['Fecha a festa', 'Assina por código', 'Paga as parcelas', 'Convida os amigos', 'Acompanha os recebimentos']);
-    assert.equal(tituloFluxo(), 'Uma festa, do fechamento ao dia da festa.');
+    assert.deepEqual(filtrar(modulos).map(m => m.id), ['campanhas', 'orcamento', 'agenda', 'contratos', 'financeiro', 'convites', 'equipe', 'financeiro-completo', 'funil', 'importacao', 'familia']);
+    assert.deepEqual(filtrar(passos).map(p => p.titulo), ['Divulga a data', 'Pede um orçamento', 'Envia a proposta inicial', 'Organiza o funil', 'Monta a festa', 'Revisa e assina', 'Assina pelo celular', 'Confirma a festa', 'Confere os pagamentos', 'Convida os amigos', 'Pede uma avaliação', 'Convida para a próxima']);
+    assert.equal(tituloFluxo(), 'Uma festa, passo a passo.');
     const html = render(secao('Paineis'));
     for (const id of ['orcamento', 'marca']) assert.doesNotMatch(html, new RegExp(`data-painel="${id}"`));
     assert.match(html, /Tema astronauta, cores azul e roxo, coloque o espiral de galáxia no fundo\./);
@@ -213,10 +213,8 @@ test('catálogo: blocos seguem os recursos — painéis, abas, fluxo e planos s�
         const exibido = filtrar(plano.itens).includes(item);
         assert.equal(exibido, visivel(item.recursos), `${plano.id}: ${item.texto}`);
     }
-    // Enquanto o orçamento online está oculto, a linha do Profissional não o promete. Desde 30/11 o Premium não usa "Atenda 24 h" (o Wall-e também está no Profissional).
-    assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Cresça', 'Equipe sem limite']);
-    assert.match(descricaoPlano(planos[1]), /Contas a pagar, fluxo de caixa, funil de vendas e uma equipe maior/);
-    assert.doesNotMatch(descricaoPlano(planos[1]), /venda mais|orçamento/i);
+    assert.deepEqual(planos.map(descricaoPlano).map(d => d.split('.')[0]), ['Organize', 'Venda mais', 'Sua empresa não precisa contratar um plano para cada endereço']);
+    assert.match(descricaoPlano(planos[1]), /oportunidades, o caixa e os resultados/);
     // Wall-e em production (18/11): seção e dúvida aparecem; a marca segue oculta (o painel promete logo e cores).
     assert.match(textoDaPagina(render(secao('WallE')) + render(secao('Duvidas'))), /wall-e/);
     assert.equal(recursos.marca.status, 'oculto');
@@ -227,11 +225,14 @@ test('P-1 (29/11): vitrine do Profissional lista o que o código já libera e oc
     assert.deepEqual(exibidos('profissional'), [
         'Tudo do Essencial, mais:',
         'Até 10 usuários',
+        'Orçamento online no seu site, mediante configuração',
         'Financeiro completo: contas a pagar, fluxo de caixa e relatórios',
         'Funil de oportunidades: etapa de cada negociação, próxima ação e motivo da perda',
         'Resultados por origem do cliente: contatos, contratos e receita',
         // 29/11/2026 (Felipe, noite): Wall-e no Profissional com o teto do código.
         'Wall-e no WhatsApp: pausa ao atingir o teto mensal de até 1.000 mensagens registradas para envio pelo sistema, somando as dele e as da equipe. A equipe continua atendendo',
+        'Google Ads e Meta Ads por link de campanha, com envio de conversões à Meta quando configurado',
+        'Importação de contratos por IA, até 10 documentos por mês',
     ]);
     // No Essencial, Financeiro completo aparece como não incluído.
     const essencialFinanceiro = planos.find(p => p.id === 'essencial')!.itens.filter(i => i.texto === 'Financeiro completo');
@@ -240,18 +241,38 @@ test('P-1 (29/11): vitrine do Profissional lista o que o código já libera e oc
     assert.ok(filtrar(planos.find(p => p.id === 'essencial')!.itens).includes(essencialFinanceiro[0]), 'linha excluída visível no Essencial');
     // Premium herda pelo "Tudo do Profissional"; nenhuma linha própria muda.
     assert.equal(exibidos('premium')[0], 'Tudo do Profissional, mais:');
-    // Ainda ocultos: orçamento/pré-reserva (COTACAO_PUBLICA_POR_EMPRESA desligada), site/automações e pesquisa (chaves desligadas,
-    // envio só simulado), unidade extra, créditos, copiloto, MCP.
-    for (const id of ['orcamento', 'marketing', 'pesquisa', 'multiunidade', 'creditos', 'copiloto', 'mcp', 'importacao'] as const)
+    for (const id of ['marketing', 'pesquisa', 'multiunidade', 'creditos', 'mcp'] as const)
         assert.equal(recursos[id].status, 'oculto', id);
-    for (const id of ['financeiro_completo', 'funil', 'resultados_origem'] as const) assert.equal(recursos[id].status, 'disponivel', id);
+    for (const id of ['financeiro_completo', 'funil', 'resultados_origem', 'orcamento', 'campanhas', 'importacao'] as const) assert.equal(recursos[id].status, 'disponivel', id);
     const pagina = textoDaPagina(vitrineCompleta());
-    for (const termo of ['contas a pagar', 'fluxo de caixa', 'funil de oportunidades', 'motivo da perda', 'origem do cliente', 'no profissional e no premium'])
+    for (const termo of ['contas a pagar', 'fluxo de caixa', 'funil de oportunidades', 'motivo da perda', 'origem do cliente', 'no profissional e no premium', 'google ads', 'meta ads', 'orçamento online', 'pré-reserva', 'importação por ia'])
         assert.ok(pagina.includes(termo), termo);
-    for (const termo of ['caixa completo', 'orçamento online', 'pré-reserva', 'pesquisa de satisfação', 'site do buffet', 'automação', 'campanha', 'marketing'])
+    for (const termo of ['pesquisa de satisfação', 'site com fotos', 'automações para retomar', 'mensagens programadas'])
         assert.equal(pagina.includes(termo), false, termo);
     // Os módulos do Profissional dizem em quais planos estão.
     for (const id of ['financeiro-completo', 'funil']) assert.match(modulos.find(m => m.id === id)!.texto, /No Profissional e no Premium\.$/);
+});
+
+test('jornada comercial: confirmações automáticas, histórico e prévia separada da oferta', () => {
+    const fluxo = textoDaPagina(render(secao('ComoFunciona')));
+    assert.match(fluxo, /duas assinaturas.*gera as parcelas/);
+    assert.equal(fluxo.match(/planejado/g)?.length, 2);
+    assert.match(fluxo, /45 dias antes/);
+    assert.match(textoDaPagina(render(secao('Duvidas'))), /festas anteriores/);
+    const oferta = render(Planos, { publicado: true, aberto: false, contato: configuracaoSite({}) });
+    assert.match(oferta, new RegExp('Até ' + LIMITE_UNIDADES.premium + ' unidades em uma só assinatura'));
+    assert.doesNotMatch(oferta, /unidade extra|pede uma avaliação|convida para a próxima/i);
+    const modulosHtml = textoDaPagina(render(secao('Modulos')));
+    assert.match(modulosHtml, /link diferente em cada campanha de google ads ou meta ads/);
+    assert.match(modulosHtml, /api de conversões da meta/);
+    assert.doesNotMatch(modulosHtml, /sincroniza|importa gastos/);
+    assert.equal(recursos.copiloto.status, 'em_validacao');
+    assert.match(render(secao('Paineis')), /Copiloto de suporte · Em testes/);
+    assert.doesNotMatch(render(Planos, { publicado: true, aberto: true, contato: configuracaoSite({}) }), /copiloto/i);
+    const cache = new Map<string, Record<string, unknown>>();
+    const cat = carregarModulo('lib/site/catalogo.ts', dubles, cache) as { recursos: Record<string, { status: string }> };
+    cat.recursos.copiloto.status = 'oculto';
+    assert.doesNotMatch(vitrineCompleta(cache), /copiloto/i);
 });
 
 test('abas WAI: tablist, aria-selected, aria-controls, roving tabindex e painéis ocultos', () => {
@@ -282,7 +303,7 @@ test('pausa global: botão único com aria-pressed, ligado ao movimento reduzido
 test('demos: simulação com dados fictícios e conversa/calculadora com aria-live', () => {
     for (const nome of ['AntesDepois', 'Modulos']) assert.match(render(secao(nome)), /fictícios/, nome);
     const demo = render(interativo('DemoFesta'));
-    assert.match(demo, /Simulação com dados fictícios/); assert.match(demo, /aria-live="polite"/);
+    assert.match(demo, /Tela do iA.Fest com dados de exemplo/); assert.match(demo, /aria-live="polite"/);
     assert.match(render(interativo('ChatWallE'), { roteiro: [{ pergunta: 'Oi?', respostas: ['Olá'] }] }), /role="log" aria-live="polite"/);
     assert.match(render(interativo('Calculadora'), { planos, publicado: true, adicionaisVisiveis: false }), /aria-live="polite"/);
 });
@@ -555,7 +576,7 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     // D-LAN-4 (23/11) e decisão de Felipe em 30/11/2026: o teste grátis vale para todos os planos e fica no bloco do teste,
     // não como item do cartão do Premium.
     assert.equal(porId.premium.itens.filter(i => /teste grátis/i.test(i.texto)).length, 0, 'cartão do Premium sem item do teste grátis');
-    assert.match(render(Planos, { publicado: true, aberto: true, contato: configuracaoSite({}) }).replace(/<!-- -->/g, ''), new RegExp('DIAS 1 A ' + comercial.testeDias + '</b><p>Use tudo do Premium'));
+    assert.match(render(Planos, { publicado: true, aberto: true, contato: configuracaoSite({}) }).replace(/<!-- -->/g, ''), new RegExp('DIAS 1 A ' + comercial.testeDias + '</b><p>Teste os recursos do Premium'));
     // D-LOTE-6: 5 na implantação, 10/mês, 30/mês.
     const importacao = (id: string) => incluido(id, 'importacao')[0].texto;
     assert.match(importacao('essencial'), /até 5 documentos/); assert.match(importacao('profissional'), /até 10 documentos por mês/); assert.match(importacao('premium'), /até 30 documentos por mês/);
@@ -577,7 +598,7 @@ test('planos iA.Fest (01/11): decisões D-PL preservadas no catálogo, mesmo com
     assert.doesNotMatch(fonteLimites, /^import /m, 'limites-unidades-planos.ts não importa nada');
     assert.ok(readFileSync(new URL('./catalogo.ts', import.meta.url), 'utf8').includes("from '../assinatura/limites-unidades-planos.ts'"));
     // D-PL-6: linhas completas dos planos quando todos os recursos estiverem disponíveis.
-    assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Equipe sem limite']);
+    assert.deepEqual(planos.map(p => p.descricao.split('.')[0]), ['Organize', 'Venda mais', 'Sua empresa não precisa contratar um plano para cada endereço']);
 });
 
 test('iA.Fest: identidade atual e projeto publicitário pausado fora da vitrine', () => {
@@ -596,7 +617,8 @@ test('dúvidas: só perguntas com recurso disponível, mais o Plano Fundador', (
     assert.equal((html.match(/<summary>/g) || []).length, esperadas.length + 1);
     assert.match(html, /O que é o Plano Fundador\?/);
     assert.match(html, /A implantação é cobrada\?/);
-    for (const oculta of ['ChatGPT', 'PDFs']) assert.doesNotMatch(html, new RegExp(oculta));
+    assert.doesNotMatch(html, /ChatGPT/);
+    assert.match(html, /PDFs/);
     assert.match(html, /O que é o Wall-e\?/);
 });
 
@@ -659,13 +681,13 @@ test('topo pelo catálogo: sem agenda, festas ou contratos o topo vira instituci
         (carregarModulo('lib/site/catalogo.ts', dubles, cache) as { recursos: Record<string, { status: string }> }).recursos[id].status = 'oculto';
         const Hero = carregarModulo('components/site/secoes.tsx', dubles, cache).Hero as ComponentType<Record<string, unknown>>;
         const html = render(Hero, { aberto: true, config: configuracaoSite({}) });
-        assert.doesNotMatch(html, /Monte uma festa agora|Simulação: monte uma festa/, id);
+        assert.doesNotMatch(html, /Do anúncio à|Ampliar tela de disponibilidade/, id);
         assert.match(html, /O sistema do seu/);
     }
     const html = render(secao('Hero'), { aberto: true, config: configuracaoSite({}) });
-    assert.match(html, /Monte uma festa agora/);
-    assert.match(html, /Horário e adicionais/);
-    assert.match(html, /Pix copia e cola/);
+    assert.match(textoDaPagina(html).replace(/\s+/g, ' '), /do anúncio à próxima festa\./);
+    assert.match(html, /disponibilidade-2\.webp/);
+    assert.match(html, /Disponibilidade ampliada/);
     // 24/11/2026: horário nobre saiu da oferta; nem a simulação nem o resto do site o anunciam.
     assert.doesNotMatch(html, /nobre|promocional/i);
     for (const pagina of [render(Planos, { publicado: true, aberto: true, contato: configuracaoSite({}) }), render(secao('Hero'), { aberto: false, config: configuracaoSite({}) })]) assert.doesNotMatch(pagina, /horário nobre|horário promocional/i);
@@ -684,8 +706,8 @@ test('descrição dos planos pelo catálogo: sem permissões, nenhum plano prome
         }
         for (const plano of cat.planos) assert.ok(texto.includes(plano.descricaoMinima.toLowerCase()), plano.id + ': linha mínima');
     }
-    // Com permissões disponível, a promessa do Premium volta (linha completa desde 30/11: "equipe sem limite").
+    // Com permissões disponível, o item de usuários do Premium volta.
     const real = textoDaPagina(render(carregarModulo('components/site/Planos.tsx', { ...dubles, 'next': {} }).default as ComponentType<Record<string, unknown>>, { publicado: true, aberto: true, contato: configuracaoSite({}) }));
-    assert.ok(real.includes('equipe sem limite'));
+    assert.ok(real.includes('usuários ilimitados'));
     assert.equal(real.includes('atenda 24 h'), false);
 });

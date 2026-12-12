@@ -22,48 +22,33 @@ export function PausaGlobal() {
     return <PausaBase classe={cx('pausaGlobal')} classeTexto={cx('pausaTexto')} />;
 }
 
-/* ---------- Topo: monte uma festa ---------- */
-const datas = [
-    { dia: 6, semana: 'sáb', livre: false }, { dia: 7, semana: 'dom', livre: true }, { dia: 13, semana: 'sáb', livre: true },
-    { dia: 14, semana: 'dom', livre: false }, { dia: 20, semana: 'sáb', livre: false }, { dia: 21, semana: 'dom', livre: true }, { dia: 27, semana: 'sáb', livre: true },
+const telas = [
+    { nome: 'Convidados', largura: 1020, altura: 243, alt: 'Seleção da quantidade de convidados pagantes', legenda: 'A família informa quantas pessoas vão à festa.' },
+    { nome: 'Data', largura: 1040, altura: 688, alt: 'Calendário de março de 2027 com o dia 20 selecionado para 80 convidados', legenda: 'O calendário mostra as datas e os períodos disponíveis.' },
+    { nome: 'Horário', largura: 1120, altura: 893, alt: 'Horário selecionado das 14h às 18h de sábado, 20 de março', legenda: 'A família escolhe a hora de início e segue para os pacotes.' },
 ];
-const pacotes = [{ nome: 'Diversão', convidados: 40, centavos: 520000 }, { nome: 'Alegria', convidados: 60, centavos: 680000 }, { nome: 'Festa completa', convidados: 80, centavos: 840000 }];
-// 24/11/2026: sem horário nobre nem promocional (saiu da oferta); o horário não muda o preço na simulação.
-const horarios = [{ id: 'tarde', nome: 'Tarde', hora: '15h', centavos: 0 }, { id: 'noite', nome: 'Noite', hora: '19h', centavos: 0 }] as const;
-const extras = [{ id: 'personagem', nome: 'Personagem', centavos: 45000 }, { id: 'doces', nome: 'Mesa de doces', centavos: 38000 }] as const;
-const PARCELAS = 4;
-/** `horarios` e `pix` vêm do catálogo (Hero, no servidor): sem o recurso, o passo ou a linha somem. */
-export function DemoFesta({ horarios: comHorarios = true, pix = true }: { horarios?: boolean; pix?: boolean }) {
-    const [dia, setDia] = useState(13);
-    const [pacote, setPacote] = useState(1);
-    const [horario, setHorario] = useState<(typeof horarios)[number]['id']>('tarde');
-    const [escolhidos, setEscolhidos] = useState<string[]>(['personagem']);
-    const data = datas.find(d => d.dia === dia)!;
-    const p = pacotes[pacote]; const h = horarios.find(x => x.id === horario)!;
-    const adicionais = comHorarios ? extras.filter(e => escolhidos.includes(e.id)) : [];
-    const total = p.centavos + (comHorarios ? h.centavos : 0) + adicionais.reduce((s, e) => s + e.centavos, 0);
-    const semana = data.semana === 'sáb' ? 'sábado' : 'domingo';
-    const ids = useId();
-    return <form className={cx('demoFesta')} aria-label="Simulação: monte uma festa" onSubmit={e => e.preventDefault()}>
-        <div className={cx('passo')} role="group" aria-labelledby={`${ids}-data`}><span id={`${ids}-data`}>1. Data livre em março</span>
-            <div className={cx('fila')}>{datas.map(d => <button key={d.dia} type="button" className={cx('bt')} aria-pressed={d.dia === dia} disabled={!d.livre}
-                aria-label={`${d.semana} ${d.dia}${d.livre ? '' : ', ocupado'}`} onClick={() => setDia(d.dia)}>{d.semana} {d.dia}</button>)}</div>
-        </div>
-        <div className={cx('passo')} role="group" aria-labelledby={`${ids}-pacote`}><span id={`${ids}-pacote`}>2. Pacote</span>
-            <div className={cx('fila')}>{pacotes.map((x, i) => <button key={x.nome} type="button" className={cx('bt')} aria-pressed={i === pacote} onClick={() => setPacote(i)}>{x.nome}<small>até {x.convidados} convidados · {brl(x.centavos)}</small></button>)}</div>
-        </div>
-        {comHorarios && <div className={cx('passo')} role="group" aria-labelledby={`${ids}-horario`}><span id={`${ids}-horario`}>3. Horário e adicionais</span>
-            <div className={cx('fila')}>{horarios.map(x => <button key={x.id} type="button" className={cx('bt')} aria-pressed={x.id === horario} onClick={() => setHorario(x.id)}>{x.nome} · {x.hora}<small>{x.centavos ? `${brl(x.centavos)} na mesma data` : 'preço do pacote'}</small></button>)}
-                {extras.map(x => <button key={x.id} type="button" className={cx('bt')} aria-pressed={escolhidos.includes(x.id)} onClick={() => setEscolhidos(atual => atual.includes(x.id) ? atual.filter(i => i !== x.id) : [...atual, x.id])}>{x.nome}<small>+ {brl(x.centavos)}</small></button>)}</div>
-        </div>}
-        <div className={cx('contrato')} aria-live="polite" aria-atomic="true">
-            <h4>Prévia do contrato</h4>
-            <p>Festa no dia <mark>{dia} de março ({semana})</mark>{comHorarios && <>, às <mark>{h.hora}</mark> ({h.nome.toLowerCase()})</>}, pacote <mark>{p.nome}</mark> para até <mark>{p.convidados} convidados</mark>{adicionais.length ? <>, com <mark>{adicionais.map(a => a.nome.toLowerCase()).join(' e ')}</mark></> : null}.</p>
-            <div className={cx('tot')}><span>Total</span><span>{brl(total)}</span></div>
-            {pix && <p className={cx('demoPix')}>{PARCELAS} parcelas de {brl(Math.round(total / PARCELAS))} no Pix copia e cola, direto na conta do buffet.</p>}
-        </div>
-        <Ficticio texto="Simulação com dados fictícios. No seu buffet entram os seus pacotes, os seus preços e o seu modelo de contrato." />
-    </form>;
+
+export function DemoFesta() {
+    const [indice, selecionar] = useState(1);
+    const dialogo = useRef<HTMLDialogElement>(null);
+    const tela = telas[indice];
+    const imagem = <Image src={`/site/recursos/disponibilidade-${indice + 1}.webp`} width={tela.largura} height={tela.altura} alt={tela.alt} unoptimized />;
+    const opcoes = <div className={cx('tabsPhoto')} role="group" aria-label="Etapas da disponibilidade">
+        {telas.map(({ nome }, i) => <button type="button" key={nome} aria-pressed={i === indice} onClick={() => selecionar(i)}>{i + 1}. {nome}</button>)}
+    </div>;
+    const ampliar = () => dialogo.current?.showModal();
+    return <figure className={cx('photo')}>
+        <div className={cx('photoTop')}><b>Na tela da família</b><button type="button" onClick={ampliar}>Ampliar ↗</button></div>
+        {opcoes}
+        <button type="button" className={cx('screen')} aria-label="Ampliar tela de disponibilidade" onClick={ampliar}>{imagem}</button>
+        <figcaption aria-live="polite">{tela.legenda} <small>Tela do iA.Fest com dados de exemplo.</small></figcaption>
+        <dialog ref={dialogo} aria-label="Disponibilidade ampliada" onClick={e => { if (e.target === e.currentTarget) dialogo.current?.close(); }}>
+            <div className={cx('photoTop')}><b>Disponibilidade</b><button type="button" onClick={() => dialogo.current?.close()}>Fechar ×</button></div>
+            {opcoes}
+            <div className={cx('zoomImg')}>{imagem}</div>
+            <small aria-live="polite">{tela.legenda}</small>
+        </dialog>
+    </figure>;
 }
 
 /* ---------- Antes e depois ---------- */
@@ -216,7 +201,7 @@ export function ChatWallE({ roteiro }: { roteiro: { pergunta: string; respostas:
 /* ---------- Calculadora "custo por festa" (rateio só da mensalidade regular) ---------- */
 export function Calculadora({ planos, publicado, adicionaisVisiveis }: { planos: Plano[]; publicado: boolean; adicionaisVisiveis: boolean }) {
     const [festas, setFestas] = useState(12);
-    const [id, setId] = useState(planos.find(p => p.destaque)?.id ?? planos[0].id);
+    const [id, setId] = useState(planos.find(p => p.id === 'profissional')?.id ?? planos[0].id);
     const plano = planos.find(p => p.id === id)!;
     const ids = useId();
     return <div className={cx('calculadora')}>
@@ -235,7 +220,7 @@ export function Calculadora({ planos, publicado, adicionaisVisiveis }: { planos:
 
 /* ---------- Ciclo com o cliente: início, meio e fim (painéis da primeira fileira) ---------- */
 const PERGUNTA_ATENDIMENTO = 'Oi! Tem data livre em outubro para 50 convidados?';
-const RESPOSTA_ATENDIMENTO = 'Oi, tudo bem? Tenho sábado 17 às 19h e domingo 25 às 15h. O pacote Festa Completa para 50 convidados fica em R$ 5.650,00. Quer que eu separe uma das datas?';
+const RESPOSTA_ATENDIMENTO = 'Oi, tudo bem? Tenho sábado 17 às 19h e domingo 25 às 15h. O pacote Festa Completa para 50 convidados fica em R$ 5.650,00. Quer o link para consultar uma dessas datas?';
 /** Conversa de exemplo com roteiro fixo; a seção do Wall-e mais abaixo tem a versão completa. */
 export function PainelAtendimento() {
     const [respondido, setRespondido] = useState(true);
