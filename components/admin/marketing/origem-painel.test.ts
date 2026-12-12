@@ -71,8 +71,9 @@ test('INFORMADO: rótulo "informada", sem "pela equipe"; responsável só quando
 // Subfatia 3a (12/12/2026): negociação sem origem própria, de cliente que já tem outra festa contratada, mostra a sugestão
 // "Já era cliente" com um clique. Nada é gravado sem o clique; com origem, só leitura, opção desativada ou sem outra festa
 // a sugestão não aparece; no cliente e no contato também não.
-function painelRecorrente(opcoes: { alvoTipo?: string; vigente?: boolean; somenteLeitura?: boolean; ativa?: boolean; outras?: number | null } = {}) {
+function painelRecorrente(opcoes: { alvoTipo?: string; vigente?: boolean; somenteLeitura?: boolean; ativa?: boolean; outras?: number | null; conflito?: boolean } = {}) {
   const enviados: Array<Record<string, unknown>> = [];
+  const recargas = { n: 0 };
   const dados = {
     vigente: opcoes.vigente ? { id: VIGENTE_ID, origemCodigo: 'GOOGLE', metodo: 'INFORMADO', canalAtendimento: null, campanhaId: null, campanhaNome: null, detalhe: null,
       registradoEm: '2026-12-12T10:00:00Z', registradoPorNome: null, vigente: true } : null,
@@ -82,12 +83,16 @@ function painelRecorrente(opcoes: { alvoTipo?: string; vigente?: boolean; soment
   };
   const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
     '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v },
-    './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; } },
+    './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => { recargas.n += 1; } }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => {
+      enviados.push(corpo);
+      if (opcoes.conflito) throw Object.assign(new Error('Este registro já tem origem. Use “Corrigir” para trocar, com motivo.'), { codigo: 'MARKETING_ORIGEM_JA_REGISTRADA' });
+      return {};
+    } },
     './marketing.module.css': cssFalso, './atribuicao-alterada': { avisarAtribuicaoAlterada: () => undefined },
   });
   const render = () => h.render('default', { alvoTipo: opcoes.alvoTipo ?? 'FECHAMENTO', alvoId: ALVO });
   const botao = () => elementos(render()).find((e) => e.type === 'button' && /^Registrar “/.test(texto(e)));
-  return { render, botao, enviados };
+  return { render, botao, enviados, recargas };
 }
 
 test('3a: negociação sem origem de cliente com outra festa: sugestão e clique grava CLIENTE_RECORRENTE', async () => {
@@ -110,3 +115,28 @@ for (const [caso, opcoes] of [
     assert.doesNotMatch(texto(p.render()), /outra(s)? festa/);
   });
 }
+
+// P3 do Astra r4 (12/12/2026): outra sessão registrou a origem antes. O 409 recarrega o painel e tira a sugestão, sem
+// repetir o conflito a cada clique; o formulário "Informar origem" faz o mesmo.
+test('3a: origem já registrada por outra pessoa: recarrega, tira a sugestão e avisa, sem repetir o conflito', async () => {
+  const p = painelRecorrente({ conflito: true });
+  await (p.botao()!.props.onClick as () => Promise<void>)();
+  assert.equal(p.recargas.n, 1, 'o painel recarrega para mostrar a origem vigente');
+  assert.equal(p.botao(), undefined, 'a sugestão some (sem novo POST)');
+  const tela = texto(p.render());
+  assert.match(tela, /Outra pessoa acabou de registrar a origem/);
+  assert.doesNotMatch(tela, /Este registro já tem origem/, 'o erro técnico não aparece');
+});
+
+test('3a: formulário "Informar origem" com origem já registrada por outra pessoa: fecha, recarrega e avisa', async () => {
+  const p = painelRecorrente({ conflito: true, outras: 0 });
+  const informar = elementos(p.render()).find((e) => e.type === 'button' && texto(e) === 'Informar origem')!;
+  (informar.props.onClick as () => void)();
+  const origem = elementos(p.render()).find((e) => e.type === 'select' && e.props.required)!;
+  (origem.props.onChange as (e: unknown) => void)({ target: { value: 'CLIENTE_RECORRENTE' } });
+  const form = elementos(p.render()).find((e) => e.type === 'form')!;
+  await (form.props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault() {} });
+  assert.equal(p.recargas.n, 1);
+  assert.equal(elementos(p.render()).find((e) => e.type === 'form'), undefined, 'o formulário fecha');
+  assert.match(texto(p.render()), /Outra pessoa acabou de registrar a origem/);
+});

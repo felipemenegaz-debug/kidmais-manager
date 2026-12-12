@@ -34,10 +34,15 @@ function rotulo(codigo: string, origens: OpcaoOrigem[]) {
  * Origem manual no CRM (recurso básico): mostra a origem vigente e o histórico, registra a primeira e corrige com
  * motivo (nada é apagado). Cliente: primeira origem; negociação: origem desta negociação.
  */
+// Outra pessoa registrou a origem antes (409 do domínio): a tela recarrega e mostra a origem vigente, sem repetir o conflito.
+const ORIGEM_JA_REGISTRADA = 'MARKETING_ORIGEM_JA_REGISTRADA';
+function ehOrigemJaRegistrada(erro: unknown) { return (erro as { codigo?: unknown } | null)?.codigo === ORIGEM_JA_REGISTRADA; }
+
 export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void }) {
   const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/atribuicoes?alvoTipo=${alvoTipo}&alvoId=${encodeURIComponent(alvoId)}`);
   const [editando, setEditando] = useState(false);
   const [sugestaoGravada, setSugestaoGravada] = useState(false);
+  const [registradaPorOutro, setRegistradaPorOutro] = useState(false);
   const [origem, setOrigem] = useState('');
   const [canal, setCanal] = useState('');
   const [campanhaId, setCampanhaId] = useState('');
@@ -58,14 +63,17 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
 
   function abrir() {
     setOrigem(v && v.origemCodigo !== 'DESCONHECIDA' ? v.origemCodigo : ''); setCanal(v?.canalAtendimento ?? ''); setCampanhaId(v?.campanhaId ?? '');
-    setDetalhe(v?.detalhe ?? ''); setMotivo(''); setAviso(''); setEditando(true);
+    setDetalhe(v?.detalhe ?? ''); setMotivo(''); setAviso(''); setRegistradaPorOutro(false); setEditando(true);
   }
   async function registrarRecorrente(opcao: OpcaoOrigem) {
     setEnviando(true); setAviso("");
     try {
       await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
       setSugestaoGravada(true); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
-    } catch (erro) { setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar."); }
+    } catch (erro) {
+      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); }
+      else setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar.");
+    }
     finally { setEnviando(false); }
   }
   // Depois do clique a sugestão some na hora (a recarga ainda mostra os dados antigos por um instante: sem segundo POST).
@@ -80,7 +88,10 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
         ...(v ? { corrigeId: v.id, motivo: pedeMotivo ? motivo : 'Origem informada pela equipe (antes sem evidência).' } : {}),
       });
       setEditando(false); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
-    } catch (erro) { setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.'); }
+    } catch (erro) {
+      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); }
+      else setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.');
+    }
     finally { setEnviando(false); }
   }
 
@@ -91,6 +102,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       : dados.herdadaDoCliente ? <p><strong>{rotulo(dados.herdadaDoCliente.origemCodigo, dados.origens)}</strong>{dados.herdadaDoCliente.campanhaNome ? ` · campanha ${dados.herdadaDoCliente.campanhaNome}` : ''}
         <br /><span className={styles.muted}>herdada do cliente: é a primeira negociação dele e não tem origem própria. Informe outra se esta negociação veio por outro caminho.</span></p>
       : <p className={styles.muted}>Não registrada. {alvoTipo === 'CLIENTE' ? 'Sem evidência, a origem fica desconhecida (nada é presumido).' : 'Informe como este contato chegou.'}</p>}
+    {registradaPorOutro && <p className={styles.muted} role="status">Outra pessoa acabou de registrar a origem. A tela foi atualizada; use “Corrigir origem” se precisar trocar.</p>}
     {dados.somenteLeitura && <p className={styles.muted}>Contato anonimizado a pedido do titular: só leitura.</p>}
     {sugestao && !editando && <div className={styles.definicoes} role="note" style={{ marginBottom: 12 }}>
       <p style={{ marginTop: 0 }}>Este cliente já tem {dados.outrasFestasDoCliente === 1 ? "outra festa contratada" : `${dados.outrasFestasDoCliente} outras festas contratadas`} neste buffet. Sugestão de origem: <strong>{sugestao.rotulo}</strong>.</p>
