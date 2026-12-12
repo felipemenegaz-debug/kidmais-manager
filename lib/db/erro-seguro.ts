@@ -123,7 +123,7 @@ function localDoQuadro(texto: string): string {
 
 /**
  * Primeiro quadro da pilha em código do projeto, como `arquivo:linha` relativo. Os quadros só são lidos DEPOIS do
- * cabeçalho exato `nome: mensagem` (ou só `nome`, sem mensagem): a mensagem inteira é pulada, então um quadro forjado
+ * cabeçalho exato `nome: mensagem` (ou, sem mensagem, `nome` ou `nome: `): a mensagem inteira é pulada, então um quadro forjado
  * dentro dela nunca vira `onde`. Cabeçalho que não confere, pilha estranha ou quadro fora do formato: omitido.
  */
 function ondeNaPilha(erro: object): string | undefined {
@@ -132,8 +132,10 @@ function ondeNaPilha(erro: object): string | undefined {
   if (typeof pilha !== "string" || typeof mensagem !== "string") return undefined;
   let corpo: string;
   if (mensagem === "") {
+    // Sem mensagem, o V8 escreve só `nome`; o Error.prepareStackTrace do Next em produção escreve `nome: ` (6a-2).
     const quebra = pilha.indexOf("\n");
-    if (quebra < 0 || !NOME_DO_ERRO.test(pilha.slice(0, quebra))) return undefined;
+    const cabecalho = quebra < 0 ? "" : pilha.slice(0, quebra);
+    if (quebra < 0 || !NOME_DO_ERRO.test(cabecalho.endsWith(": ") ? cabecalho.slice(0, -2) : cabecalho)) return undefined;
     corpo = pilha.slice(quebra + 1);
   } else {
     // O nome não tem ": " (identificador): o primeiro ": " é o separador do cabeçalho.

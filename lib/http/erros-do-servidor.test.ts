@@ -222,9 +222,9 @@ test('6a-1: o console não é interceptado (nenhuma linha legítima muda); refer
  * Não chega a: servidor HTTP, roteamento e build do Next (o RouteModule é montado à mão), nem register() (ele importa
  * módulos sem extensão que só o bundler resolve); no modo "app" o registro das rejeições é instalado como register() faz.
  *
- * RESÍDUO ACEITO (6a-1; fatia 6a-2 pendente): o próprio Next continua imprimindo a linha crua dele, com o objeto de
- * erro (detail do pg com e-mail), na rejeição não tratada, na exceção não capturada e no erro de requisição, como já
- * acontece hoje. Este teste NÃO exige ausência do e-mail nessa linha crua; confere só as linhas do NOSSO código.
+ * Este teste roda SEM a 6a-2 (não chama instalarErrosDoProcesso): a linha que o próprio Next imprime sai crua aqui, e
+ * ele confere só as linhas do NOSSO código. A linha do Next com a 6a-2 instalada é provada em
+ * lib/http/erros-do-processo.test.ts (e, fora da CI, em scripts/evidencia-erros-next-start.cjs).
  */
 const CENARIO_DO_NEXT = `
 import { createRequire } from 'node:module';
@@ -283,7 +283,7 @@ test('processo com os ouvintes reais do Next: as linhas do NOSSO código (gancho
     assert.deepEqual({ ...dados, erro: undefined }, { digest: '1234567890', metodo: 'POST', rota: '/api/clientes/[id]', tipo: 'route', erro: undefined });
     assert.equal(dados.erro.codigo, '23505');
   }
-  // Rejeições: só no modo do app, uma linha sanitizada por rejeição, além da linha crua do Next (resíduo 6a-2).
+  // Rejeições: só no modo do app, uma linha sanitizada por rejeição, além da linha do Next (sem a 6a-2 neste teste).
   assert.equal(soNext.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).length, 0);
   const rejeicoes = app.linhas.filter((l) => l.startsWith(PREFIXO_REJEICAO)).map((l) => JSON.parse(l.slice(PREFIXO_REJEICAO.length + 1)));
   assert.deepEqual(rejeicoes, [
