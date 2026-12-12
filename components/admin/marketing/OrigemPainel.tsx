@@ -38,7 +38,11 @@ function rotulo(codigo: string, origens: OpcaoOrigem[]) {
 const ORIGEM_JA_REGISTRADA = 'MARKETING_ORIGEM_JA_REGISTRADA';
 function ehOrigemJaRegistrada(erro: unknown) { return (erro as { codigo?: unknown } | null)?.codigo === ORIGEM_JA_REGISTRADA; }
 
-export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void }) {
+/**
+ * aoConflito: outra pessoa registrou a origem antes. Quem mostra o painel anuncia o conflito na própria região de aviso,
+ * porque na fila e na conversão o item costuma sair da lista ao recarregar e o aviso do painel sumiria com ele.
+ */
+export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar, aoConflito }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void; aoConflito?: () => void }) {
   const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/atribuicoes?alvoTipo=${alvoTipo}&alvoId=${encodeURIComponent(alvoId)}`);
   const [editando, setEditando] = useState(false);
   const [sugestaoGravada, setSugestaoGravada] = useState(false);
@@ -71,7 +75,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
       setSugestaoGravada(true); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) {
-      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); avisarAtribuicaoAlterada(); }
+      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); aoConflito?.(); avisarAtribuicaoAlterada(); }
       else setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar.");
     }
     finally { setEnviando(false); }
@@ -89,7 +93,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       });
       setEditando(false); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) {
-      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); avisarAtribuicaoAlterada(); }
+      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); aoConflito?.(); avisarAtribuicaoAlterada(); }
       else setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.');
     }
     finally { setEnviando(false); }

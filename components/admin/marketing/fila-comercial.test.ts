@@ -205,7 +205,8 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async () => ({})},
     });
     let salvas = 0;
-    const propsCartao = {item, dados: leitura.dados, atualizar: () => undefined, confirmar: () => undefined, marcaOrigem: marca, aoSalvarOrigem: () => { salvas++; }};
+    let conflitos = 0;
+    const propsCartao = {item, dados: leitura.dados, atualizar: () => undefined, confirmar: () => undefined, marcaOrigem: marca, aoSalvarOrigem: () => { salvas++; }, aoConflitoOrigem: () => { conflitos++; }};
     const botaoOrigem = () => elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === 'button' && texto(e) === 'Origem e campanha')!;
     assert.equal(botaoOrigem().props['data-origem-de'], marca);
     assert.equal(botaoOrigem().props['aria-expanded'], false);
@@ -214,6 +215,8 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     const painel = elementos(h2.render('Cartao', propsCartao)).find((e) => e.type === OrigemPainel)!;
     (painel.props.aoSalvar as () => void)();
     assert.equal(salvas, 1);
+    (painel.props.aoConflito as () => void)();
+    assert.equal(conflitos, 1, 'Fable P3 (ajustes): o conflito do painel chega à fila');
     // Origem salva: a fila anuncia e espera a releitura para devolver o foco.
     (cartao().props.aoSalvarOrigem as () => void)();
     leitura.carregando = true;
@@ -262,6 +265,15 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     leitura.carregando = true; render();
     leitura.carregando = false; render();
     assert.equal(focados.length, 3);
+    // Fable P3 (ajustes): conflito de origem (outra pessoa registrou antes) é anunciado pela fila, que fica montada mesmo
+    // quando o cartão sai da lista na releitura; o foco segue o mesmo caminho da origem salva.
+    (cartao().props.aoConflitoOrigem as () => void)();
+    leitura.carregando = true;
+    assert.deepEqual(status(), ['']);
+    existeBotao = false; leitura.carregando = false;
+    assert.deepEqual(status(), ['Outra pessoa acabou de registrar a origem. A fila foi atualizada.']);
+    assert.equal(focados.length, 4);
+    assert.equal(focados[3], '#' + String(titulo.props.id), 'cartão saiu da lista: foco no título da fila');
   } finally {
     (globalThis as {window?: unknown}).window = anteriorJanela;
     (globalThis as {document?: unknown}).document = anteriorDoc;
