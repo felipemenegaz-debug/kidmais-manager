@@ -72,13 +72,14 @@ test('formatador: lista de permissão para Error, subclasse, objeto que herda de
   assert.equal(instalarFormatadorDeErro(null as never), false);
 });
 
-test('valor para o ouvinte: Error e postpone iguais; resto vira texto pela lista de permissão; nunca lança', () => {
+test('valor para o ouvinte: Error e postpone iguais; resto vira texto pela lista de permissão; sem formatador, Error vira texto; nunca lança', () => {
   const e = erroPg();
-  assert.equal(valorParaOuvinte(e, types.isProxy), e, 'Error passa igual (o formatador cuida)');
+  assert.equal(valorParaOuvinte(e, undefined, types.isProxy), e, 'Error passa igual (o formatador cuida)');
   const agregado = new AggregateError([e], 'varios');
-  assert.equal(valorParaOuvinte(agregado, types.isProxy), agregado);
+  assert.equal(valorParaOuvinte(agregado, undefined, types.isProxy), agregado);
   const postpone = { $$typeof: Symbol.for('react.postpone'), detail: EMAIL };
-  assert.equal(valorParaOuvinte(postpone, types.isProxy), postpone, 'postpone do React passa igual');
+  assert.equal(valorParaOuvinte(postpone, postpone.$$typeof, types.isProxy), postpone, 'postpone do React passa igual');
+  assert.equal(valorParaOuvinte(postpone, undefined, types.isProxy), `${PREFIXO_VALOR_NAO_ERROR} {"nome":"object"}`, 'o tipo vem da leitura única do invólucro');
   const outroRealm = vm.runInNewContext('Object.assign(new Error("m"), { code: "23505", detail: "x" })');
   const casos: Array<[unknown, string | RegExp]> = [
     [{ code: '23505', detail: `Key (email)=(${EMAIL})`, severity: 'ERROR' }, '{"nome":"object","codigo":"23505","severidade":"ERROR"}'],
@@ -94,26 +95,49 @@ test('valor para o ouvinte: Error e postpone iguais; resto vira texto pela lista
     [new Proxy({ detail: EMAIL }, { getPrototypeOf() { throw new Error(EMAIL); } }), '{"nome":"object"}'],
   ];
   for (const [valor, esperado] of casos) {
-    const r = valorParaOuvinte(valor, types.isProxy);
+    const r = valorParaOuvinte(valor, undefined, types.isProxy);
     if (esperado instanceof RegExp) assert.match(String(r), esperado);
     else assert.equal(r, `${PREFIXO_VALOR_NAO_ERROR} ${esperado}`);
   }
-  assert.equal(valorParaOuvinte(e, () => { throw new Error('x'); }), `${PREFIXO_VALOR_NAO_ERROR} {"nome":"ERRO_ILEGIVEL"}`, 'nunca lança');
-  // `$$typeof` que não se deixa ler: passa igual, para o isPostpone do Next lançar como hoje (vida e morte iguais).
-  const armadilha = new Proxy({ detail: EMAIL }, { get() { throw new Error('armadilha'); } });
-  assert.equal(valorParaOuvinte(armadilha, types.isProxy), armadilha);
-  const getter = Object.defineProperty({ detail: EMAIL }, '$$typeof', { get() { throw new Error('armadilha'); } });
-  assert.equal(valorParaOuvinte(getter, types.isProxy), getter);
+  assert.equal(valorParaOuvinte(e, undefined, () => { throw new Error('x'); }), `${PREFIXO_VALOR_NAO_ERROR} {"nome":"ERRO_ILEGIVEL"}`, 'nunca lança');
+  // Sem o nosso formatador: o Error também vira texto seguro; postpone continua igual.
+  const semFormatador = valorParaOuvinte(e, undefined, types.isProxy, false);
+  assert.match(String(semFormatador), /^\[erro \{"nome":"error","codigo":"23505","severidade":"ERROR"/);
+  semDado(String(semFormatador));
+  assert.equal(valorParaOuvinte(postpone, postpone.$$typeof, types.isProxy, false), postpone);
 });
 
+test('invólucro: lê $$typeof uma vez; se a leitura lançar, a MESMA exceção sobe e o original não é chamado', () => {
+  const emissor = new EventEmitter();
+  const recebidos: unknown[] = [];
+  emissor.on('uncaughtException', function original(v: unknown) { recebidos.push(v); });
+  assert.deepEqual(ajustarOuvintesDoProcesso(emissor as never, types.isProxy), { unhandledRejection: 0, uncaughtException: 1 });
+  const falha = new Error('primeira leitura');
+  let leituras = 0;
+  const valor = Object.defineProperty({ detail: EMAIL }, '$$typeof', { get() { leituras++; if (leituras === 1) throw falha; return undefined; } });
+  assert.throws(() => emissor.emit('uncaughtException', valor), (lancado) => lancado === falha);
+  assert.equal(leituras, 1);
+  assert.deepEqual(recebidos, [], 'o original não foi chamado e o objeto cru não foi entregue');
+  emissor.emit('uncaughtException', valor);
+  assert.equal(leituras, 2, 'uma leitura por disparo');
+  assert.deepEqual(recebidos, [`${PREFIXO_VALOR_NAO_ERROR} {"nome":"object"}`]);
+  // Proxy cujo get sempre lança: a exceção do get sobe, o original não é chamado.
+  const armadilha = new Proxy({ detail: EMAIL }, { get() { throw new Error('armadilha'); } });
+  assert.throws(() => emissor.emit('uncaughtException', armadilha), /armadilha/);
+  assert.equal(recebidos.length, 1);
+});
+
+/** Nomes pela lista crua (`listeners()` desembrulha `.listener`, inclusive o dos invólucros); once aparece como once:. */
 function nomes(emissor: EventEmitter, evento: string) {
-  return emissor.listeners(evento).map((l) => {
-    const original = (l as unknown as Record<symbol, unknown>)[ORIGINAL_DO_INVOLUCRO] as { name: string } | undefined;
-    return original ? `inv:${original.name}` : l.name;
+  return emissor.rawListeners(evento).map((cru) => {
+    const vez = (cru as { name: string }).name === 'bound onceWrapper';
+    const l = (vez ? (cru as unknown as { listener: unknown }).listener : cru) as Record<symbol, unknown> & { name: string };
+    const original = l[ORIGINAL_DO_INVOLUCRO] as { name: string } | undefined;
+    return (vez ? 'once:' : '') + (original ? `inv:${original.name}` : l.name);
   });
 }
 
-test('ouvintes: mesmo número e ordem; os nossos ficam; once preservado; idempotente; o original recebe o valor ajustado', () => {
+test('ouvintes nativos: mesmos originais e contagem; os nossos ficam; once preservado; idempotente; o original recebe o valor ajustado', () => {
   const emissor = new EventEmitter();
   const recebidos: unknown[] = [];
   function primeiro(v: unknown) { recebidos.push(['primeiro', v]); }
@@ -128,22 +152,101 @@ test('ouvintes: mesmo número e ordem; os nossos ficam; once preservado; idempot
   emissor.on('uncaughtException', primeiro);
   const r = ajustarOuvintesDoProcesso(emissor as never, types.isProxy);
   assert.deepEqual(r, { unhandledRejection: 4, uncaughtException: 1 });
-  assert.deepEqual(nomes(emissor, 'unhandledRejection'), ['inv:primeiro', 'nossoRegistro', 'inv:vezUnica', 'inv:comThis', 'inv:primeiro']);
+  // Os invólucros entram depois dos nossos (eles só passam à frente dos nossos); entre si, a ordem dos originais.
+  assert.deepEqual(nomes(emissor, 'unhandledRejection'), ['nossoRegistro', 'inv:primeiro', 'once:inv:vezUnica', 'inv:comThis', 'inv:primeiro']);
   assert.deepEqual(nomes(emissor, 'uncaughtException'), ['inv:primeiro']);
+  // listeners() desembrulha: quem registrou vê os seus (é o que o registerUnhandledRejectionListener do Next consulta).
+  assert.deepEqual(emissor.listeners('unhandledRejection').map((l) => l.name), ['nossoRegistro', 'primeiro', 'involucro', 'comThis', 'primeiro']);
   assert.deepEqual(ajustarOuvintesDoProcesso(emissor as never, types.isProxy), { unhandledRejection: 0, uncaughtException: 0 }, 'idempotente');
   const e = erroPg();
   emissor.emit('unhandledRejection', { detail: EMAIL }, 'promessa');
   const texto = `${PREFIXO_VALOR_NAO_ERROR} {"nome":"object"}`;
-  assert.deepEqual(recebidos, [['primeiro', texto], ['nosso', { detail: EMAIL }], ['vezUnica', texto], ['comThis', true, texto, 'promessa'], ['primeiro', texto]]);
+  assert.deepEqual(recebidos, [['nosso', { detail: EMAIL }], ['primeiro', texto], ['vezUnica', texto], ['comThis', true, texto, 'promessa'], ['primeiro', texto]]);
   assert.equal(emissor.listenerCount('unhandledRejection'), 4, 'o once saiu depois de disparar, como antes');
   recebidos.length = 0;
   emissor.emit('unhandledRejection', e);
-  assert.equal((recebidos[0] as unknown[])[1], e, 'Error chega igual');
+  assert.equal((recebidos[1] as unknown[])[1], e, 'Error chega igual');
   // O que o original lança continua lançando (vida e morte iguais).
   const outro = new EventEmitter();
   outro.on('uncaughtException', () => { throw new Error('do original'); });
   ajustarOuvintesDoProcesso(outro as never, types.isProxy);
   assert.throws(() => outro.emit('uncaughtException', 'x'), /do original/);
+});
+
+test('ouvintes nativos: removeListener pela referência ORIGINAL tira o invólucro dela (contagem e comportamento de antes)', () => {
+  const emissor = new EventEmitter();
+  const chamados: string[] = [];
+  function a() { chamados.push('a'); }
+  function b() { chamados.push('b'); }
+  emissor.on('uncaughtException', a);
+  emissor.on('uncaughtException', b);
+  emissor.on('uncaughtException', a);
+  ajustarOuvintesDoProcesso(emissor as never, types.isProxy);
+  assert.deepEqual(nomes(emissor, 'uncaughtException'), ['inv:a', 'inv:b', 'inv:a']);
+  emissor.removeListener('uncaughtException', a);
+  assert.deepEqual(nomes(emissor, 'uncaughtException'), ['inv:a', 'inv:b'], 'tirou a última ocorrência, como sem a 6a-2');
+  emissor.removeListener('uncaughtException', b);
+  emissor.removeListener('uncaughtException', a);
+  assert.equal(emissor.listenerCount('uncaughtException'), 0);
+  emissor.emit('uncaughtException', 'x');
+  assert.deepEqual(chamados, []);
+});
+
+test('ouvintes nativos: recusa PERSISTENTE ao acrescentar (newListener que lança): mesma fila, mesma ordem, mesmas funções', () => {
+  const emissor = new EventEmitter();
+  function a() {}
+  const vez = function b() {};
+  emissor.on('uncaughtException', a);
+  emissor.once('uncaughtException', vez);
+  emissor.on('unhandledRejection', a);
+  const antes = { u: emissor.rawListeners('uncaughtException'), r: emissor.rawListeners('unhandledRejection') };
+  emissor.on('newListener', function recusa() { throw new Error('recusado'); });
+  assert.deepEqual(ajustarOuvintesDoProcesso(emissor as never, types.isProxy), { unhandledRejection: -1, uncaughtException: -1 });
+  assert.deepEqual(emissor.rawListeners('uncaughtException'), antes.u);
+  assert.deepEqual(emissor.rawListeners('unhandledRejection'), antes.r);
+  // Recusa só no 2º acréscimo: o 1º invólucro sai, nada mais muda.
+  const outro = new EventEmitter();
+  function c() {}
+  function d() {}
+  outro.on('uncaughtException', c);
+  outro.on('uncaughtException', d);
+  let acrescimos = 0;
+  outro.on('newListener', (ev: string) => { if (ev === 'uncaughtException' && ++acrescimos === 2) throw new Error('recusado'); });
+  assert.deepEqual(ajustarOuvintesDoProcesso(outro as never, types.isProxy), { unhandledRejection: 0, uncaughtException: -1 });
+  assert.deepEqual(outro.rawListeners('uncaughtException'), [c, d], 'restaurado na ordem');
+  const hostil = new Proxy({}, { get() { throw new Error('boom'); } });
+  assert.doesNotThrow(() => ajustarOuvintesDoProcesso(hostil as never, types.isProxy));
+});
+
+test('ouvintes nativos: recusa ao retirar (removeListener que lança): nunca menos ouvintes; o original que ficou não ganha invólucro', () => {
+  const emissor = new EventEmitter();
+  function a() {}
+  function b() {}
+  emissor.on('uncaughtException', a);
+  emissor.on('uncaughtException', b);
+  emissor.on('removeListener', (_ev: string, o: unknown) => { if (o === b) throw new Error('recusado'); });
+  // O Node só avisa removeListener depois de tirar: b sai mesmo assim e a falha só é relatada.
+  const r = ajustarOuvintesDoProcesso(emissor as never, types.isProxy);
+  assert.equal(r.uncaughtException, -1);
+  assert.ok(emissor.listenerCount('uncaughtException') >= 2, 'nunca menos ouvintes');
+  const nomesDepois = nomes(emissor, 'uncaughtException');
+  assert.deepEqual(nomesDepois.filter((n) => n.endsWith(':a') || n === 'a').length, 1, nomesDepois.join());
+  assert.deepEqual(nomesDepois.filter((n) => n.endsWith(':b') || n === 'b').length, 1, nomesDepois.join());
+  // Retirada que lança ANTES de tirar (persistente para `c`): `c` fica cru, o invólucro dele sai; `d` é trocado.
+  const base = new EventEmitter();
+  function c() {}
+  function d() {}
+  base.on('uncaughtException', c);
+  base.on('uncaughtException', d);
+  const teimoso = new Proxy(base, {
+    get(alvo, chave) {
+      if (chave === 'removeListener') return (ev: string, o: () => void) => { if (o === c) throw new Error('recusado'); return alvo.removeListener(ev, o); };
+      const v = Reflect.get(alvo, chave);
+      return typeof v === 'function' ? v.bind(alvo) : v;
+    },
+  });
+  assert.equal(ajustarOuvintesDoProcesso(teimoso as never, types.isProxy).uncaughtException, -1);
+  assert.deepEqual(nomes(base, 'uncaughtException'), ['c', 'inv:d'], 'mesma contagem; o original que ficou não ganha invólucro');
 });
 
 test('segunda passada (depois): envolve o ouvinte que chegou depois da primeira; agendador que lança não derruba', () => {
@@ -155,8 +258,10 @@ test('segunda passada (depois): envolve o ouvinte que chegou depois da primeira;
   const proto = Error.prototype as unknown as Record<symbol, unknown>;
   const antes = Object.getOwnPropertyDescriptor(Error.prototype, INSPECIONAR);
   try {
-    const r = instalarErrosDoProcesso(ambiente, emissor as never, types.isProxy, (p) => { passada = p; });
-    assert.deepEqual(r?.ouvintes, { unhandledRejection: 0, uncaughtException: 1 });
+    const avisos: string[] = [];
+    const r = instalarErrosDoProcesso(ambiente, emissor as never, types.isProxy, (p) => { passada = p; }, (l) => avisos.push(l));
+    assert.deepEqual(r, { formatador: true, ouvintes: { unhandledRejection: 0, uncaughtException: 1 } });
+    assert.deepEqual(avisos, [], 'com o formatador, nenhum aviso');
     function logError() {}
     emissor.on('uncaughtException', logError);
     assert.deepEqual(nomes(emissor, 'uncaughtException'), ['inv:primeiro', 'logError']);
@@ -167,26 +272,6 @@ test('segunda passada (depois): envolve o ouvinte que chegou depois da primeira;
     if (antes) Object.defineProperty(Error.prototype, INSPECIONAR, antes);
     else delete proto[INSPECIONAR];
   }
-});
-
-test('ouvintes: troca que falha volta ao que era; nunca lança; nada acrescentado nem retirado', () => {
-  const emissor = new EventEmitter();
-  function a() {}
-  function b() {}
-  emissor.on('uncaughtException', a);
-  emissor.on('uncaughtException', b);
-  let chamadas = 0;
-  const quebrado = new Proxy(emissor, {
-    get(alvo, chave) {
-      if (chave === 'on') return (ev: string, o: () => void) => { if (++chamadas === 2) throw new Error('falhou'); return alvo.on(ev, o); };
-      const v = Reflect.get(alvo, chave);
-      return typeof v === 'function' ? v.bind(alvo) : v;
-    },
-  });
-  assert.deepEqual(ajustarOuvintesDoProcesso(quebrado as never, types.isProxy), { unhandledRejection: 0, uncaughtException: -1 });
-  assert.deepEqual(emissor.listeners('uncaughtException'), [a, b], 'restaurado na ordem');
-  const hostil = new Proxy({}, { get() { throw new Error('boom'); } });
-  assert.doesNotThrow(() => ajustarOuvintesDoProcesso(hostil as never, types.isProxy));
 });
 
 test('instrumentation.ts: register() instala só no runtime Node, depois do registro de rejeições, com process.env', () => {
@@ -259,8 +344,11 @@ import path from 'node:path';
 import util from 'node:util';
 const raiz = process.argv[1];
 const modo = process.argv[2];
-const morte = process.argv[3] === 'morte';
-const lancarProxy = process.argv[3] === 'proxy';
+const variante = process.argv[3];
+const morte = variante === 'morte';
+const lancarProxy = variante === 'proxy';
+// Sem o formatador: as linhas diretas do Next (console.error, Log.error, onRequestError) ficam fora, só os ouvintes falam.
+const direto = variante !== 'semFormatador';
 const req = createRequire(path.join(raiz, 'package.json'));
 req('next/dist/server/node-environment');
 const peh = req('next/dist/server/node-environment-extensions/process-error-handlers');
@@ -280,6 +368,11 @@ const fabrica = req(path.join(projeto, 'fabrica.cjs'));
 const mod = await import(pathToFileURL(path.join(raiz, 'lib/http/erros-do-processo.ts')).href);
 // Ouvinte de terceiro que lança, antes da instalação (no modo app ele é envolvido): o processo morre igual nos dois.
 if (morte) process.on('uncaughtException', function terceiro() { throw new Error('ouvinte de terceiro que lança'); });
+if (variante === 'semFormatador') {
+  // Descritor não gravável: instalarFormatadorDeErro devolve falso.
+  const I0 = Symbol.for('nodejs.util.inspect.custom');
+  Object.defineProperty(Error.prototype, I0, { value: Error.prototype[I0], writable: false, configurable: false });
+}
 if (modo === 'app') {
   (await import(pathToFileURL(path.join(raiz, 'lib/http/erros-do-servidor.ts')).href)).instalarRegistroDeRejeicoes(process);
   const r = mod.instalarErrosDoProcesso({ NEXT_RUNTIME: 'nodejs', NODE_ENV: 'production' }, process, util.types.isProxy, (passada) => setImmediate(passada));
@@ -292,7 +385,8 @@ process.on('uncaughtException', function logError(e) { if (isPostpone(e)) return
 await new Promise((r) => setImmediate(r));
 const I = Symbol.for('nodejs.util.inspect.custom');
 const formatador = Error.prototype[I];
-const ouvintes = () => ['unhandledRejection', 'uncaughtException'].map((ev) => ev + '=' + process.listeners(ev).map((l) => {
+// unhandledRejection: a fila do filtro (listeners); uncaughtException: a lista crua (listeners desembrulha os invólucros).
+const ouvintes = () => ['unhandledRejection', 'uncaughtException'].map((ev) => ev + '=' + (ev === 'uncaughtException' ? process.rawListeners(ev) : process.listeners(ev)).map((l) => {
   const o = l[mod.ORIGINAL_DO_INVOLUCRO];
   return (o ? 'inv:' : '') + ((o || l).name || 'anonimo');
 }).join(',') + ' count=' + process.listenerCount(ev)).join(' | ');
@@ -318,13 +412,23 @@ const casos = {
   proxy: () => new Proxy({ detail: EMAIL }, { get() { throw new Error('armadilha'); }, getPrototypeOf() { throw new Error('armadilha'); } }),
   proxyErro: () => new Proxy({ detail: EMAIL }, { getPrototypeOf: () => Error.prototype }),
 };
-console.log('ONDE ' + JSON.stringify([fabrica.semMensagem().stack.split('\\n')[0], util.inspect(fabrica.semMensagem()), util.inspect(fabrica.comMensagem('m ' + EMAIL))]));
-console.log(JSON.stringify({ evento: 'legitimo', url: 'https://example.test/p?q=x&r=1', ref: '12345678', ok: true }));
-console.error('prefixo', pg(), new Map([['k', pg()]]));
-Log.error(casos.causa());
-console.error('%O %o %s', pg(), pg(), pg());
-const modulo = new RouteModule({ userland: {}, definition: { kind: 'APP_ROUTE', page: '/api/clientes/[id]/route', pathname: '/api/clientes/[id]', filename: '', bundlePath: '' }, distDir: 'dist-teste', relativeProjectDir: '' });
-await modulo.onRequestError({ url: '/api/clientes/1', method: 'POST', headers: {} }, Object.assign(pg(), { digest: '1234567890' }), { routerKind: 'App Router', routePath: '/api/clientes/[id]', routeType: 'route', revalidateReason: undefined }, false, undefined);
+if (variante === 'getter') {
+  // $$typeof que lança só na PRIMEIRA leitura: o ouvinte do Next lança no isPostpone (controle) ou o invólucro lança a
+  // mesma exceção sem chamar o original (app). Uma rejeição (o filtro relança como exceção: vivo) e uma exceção (morre).
+  const getter = () => { let lido = false; return Object.defineProperty({ detail: 'Key (email)=(' + EMAIL + ')' }, '$$typeof', { get() { if (!lido) { lido = true; throw new Error('primeira leitura'); } return undefined; } }); };
+  Promise.reject(getter());
+  setTimeout(() => { console.log('VIVO_DEPOIS_DA_REJEICAO'); setTimeout(() => { throw getter(); }, 5); }, 30);
+  setTimeout(() => console.log('VIVO'), 120);
+} else {
+if (direto) {
+  console.log('ONDE ' + JSON.stringify([fabrica.semMensagem().stack.split('\\n')[0], util.inspect(fabrica.semMensagem()), util.inspect(fabrica.comMensagem('m ' + EMAIL))]));
+  console.log(JSON.stringify({ evento: 'legitimo', url: 'https://example.test/p?q=x&r=1', ref: '12345678', ok: true }));
+  console.error('prefixo', pg(), new Map([['k', pg()]]));
+  Log.error(casos.causa());
+  console.error('%O %o %s', pg(), pg(), pg());
+  const modulo = new RouteModule({ userland: {}, definition: { kind: 'APP_ROUTE', page: '/api/clientes/[id]/route', pathname: '/api/clientes/[id]', filename: '', bundlePath: '' }, distDir: 'dist-teste', relativeProjectDir: '' });
+  await modulo.onRequestError({ url: '/api/clientes/1', method: 'POST', headers: {} }, Object.assign(pg(), { digest: '1234567890' }), { routerKind: 'App Router', routePath: '/api/clientes/[id]', routeType: 'route', revalidateReason: undefined }, false, undefined);
+}
 const nomes = Object.keys(casos);
 for (const nome of nomes) Promise.reject(casos[nome]());
 // Proxy cujo get lança: o isPostpone do Next lança no uncaughtException e derruba o processo (no controle também); só
@@ -337,6 +441,7 @@ const lancar = () => {
   setTimeout(() => { console.log('OUVINTES3 ' + ouvintes()); console.log('VIVO'); }, 30);
 };
 setTimeout(lancar, 20);
+}
 `;
 
 function rodar(modo: string, extra = '') {
@@ -360,10 +465,11 @@ test('processo com os módulos reais do Next: saída inteira sem e-mail nem deta
   for (const r of [controle, app]) assert.ok(r.linhas.includes('VIVO'), 'vivo nos dois');
   assert.deepEqual(JSON.parse(linha(app.linhas, 'INSTALOU ') ?? 'null'), { formatador: true, ouvintes: { unhandledRejection: 1, uncaughtException: 1 } });
   // Ouvintes: mesmos originais, mesma ordem e contagem do controle (fora o registro de rejeições da 6a-1, já existente).
-  const semNossos = (s: string | undefined) => (s ?? '').replace(/inv:/g, '').replace(/,anonimo(?= count)/, '');
+  // Na fila do filtro, o invólucro do ouvinte do Next entra no fim: passa à frente só do registro da 6a-1 (nosso).
+  const semNossos = (s: string | undefined) => (s ?? '').replace(/inv:/g, '').replace('filteringUnhandledRejectionHandler,anonimo,', 'filteringUnhandledRejectionHandler,');
   for (const etapa of ['OUVINTES1 ', 'OUVINTES2 ', 'OUVINTES3 ']) {
     assert.equal(linha(controle.linhas, etapa), 'unhandledRejection=filteringUnhandledRejectionHandler,unhandledRejectionListener count=1 | uncaughtException=anonimo,logError count=2', etapa);
-    assert.equal(linha(app.linhas, etapa), 'unhandledRejection=filteringUnhandledRejectionHandler,inv:unhandledRejectionListener,anonimo count=1 | uncaughtException=inv:anonimo,inv:logError count=2', etapa);
+    assert.equal(linha(app.linhas, etapa), 'unhandledRejection=filteringUnhandledRejectionHandler,anonimo,inv:unhandledRejectionListener count=1 | uncaughtException=inv:anonimo,inv:logError count=2', etapa);
     assert.equal(semNossos(linha(app.linhas, etapa)), linha(controle.linhas, etapa));
   }
   assert.equal(linha(app.linhas, 'FORMATADOR_MANTIDO '), 'true', 'os módulos do Next carregados depois não reinstalam o formatador');
@@ -413,4 +519,134 @@ test('processo com Proxy cujo get lança no uncaughtException: morre igual ao co
     assert.ok(r.saida.includes('armadilha'), 'caiu pela armadilha do Proxy');
   }
   assert.ok(!app.saida.includes(EMAIL), app.saida);
+});
+
+test('processo com $$typeof que lança só na PRIMEIRA leitura: mesma vida e morte do controle, sem detail', () => {
+  const controle = rodar('controle', 'getter');
+  const app = rodar('app', 'getter');
+  for (const r of [controle, app]) {
+    assert.ok(r.linhas.includes('VIVO_DEPOIS_DA_REJEICAO'), 'a rejeição (relançada pelo filtro) não derruba');
+    assert.ok(!r.linhas.includes('VIVO'), 'a exceção derruba');
+    assert.ok(r.saida.includes('primeira leitura'), 'a mesma exceção da primeira leitura');
+    // A morte imprime a linha do código-fonte do getter (texto literal do cenário); o valor do e-mail nunca sai.
+    assert.ok(!r.saida.includes(EMAIL), r.saida);
+  }
+  assert.notEqual(controle.status, 0);
+  assert.equal(app.status, controle.status, 'mesmo código de saída');
+  // Nos dois, o ouvinte do Next nunca imprime o objeto: lança antes (controle) ou não é chamado (app).
+  for (const r of [controle, app]) assert.equal(r.linhas.filter((l) => l.includes('unhandledRejection:')).length, 0);
+});
+
+test('processo sem o formatador (descritor não gravável): aviso fixo uma vez; os ouvintes entregam Error como texto seguro', () => {
+  const app = rodar('app', 'semFormatador');
+  assert.deepEqual(JSON.parse(linha(app.linhas, 'INSTALOU ') ?? 'null'), { formatador: false, ouvintes: { unhandledRejection: 1, uncaughtException: 1 } });
+  assert.equal(app.linhas.filter((l) => l === processo.AVISO_SEM_FORMATADOR).length, 1);
+  assert.equal(app.status, 0);
+  assert.ok(app.linhas.includes('VIVO'));
+  assert.ok(!app.saida.includes(EMAIL), app.saida);
+  assert.ok(!/Key \(email\)|duplicate key|already exists|varios|envolto/.test(app.saida), app.saida);
+  assert.ok(app.linhas.some((l) => /unhandledRejection: \[erro \{"nome":"error","codigo":"23505"/.test(l)), 'Error chega ao ouvinte do Next como texto');
+  assert.ok(app.linhas.some((l) => /^uncaughtException: {2}\[erro \{"nome":"error","codigo":"23505"/.test(l)));
+  // O controle com o mesmo descritor vaza pelos ouvintes (senão o teste não provaria nada).
+  const controle = rodar('controle', 'semFormatador');
+  assert.ok(controle.saida.includes(EMAIL), 'controle vaza');
+});
+
+/**
+ * Filho pequeno com o filtro REAL do Next (node-environment) e o ouvinte de rejeição dele: once de terceiro na fila
+ * privada (antes e depois do ouvinte do Next), recusa persistente ao acrescentar e, sem o Next, a retirada pela
+ * referência original seguida da morte padrão do Node.
+ */
+const FILA = `
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import util from 'node:util';
+const [raiz, modo, variante] = process.argv.slice(1);
+const req = createRequire(path.join(raiz, 'package.json'));
+const mod = await import(pathToFileURL(path.join(raiz, 'lib/http/erros-do-processo.ts')).href);
+const ajustar = () => console.log('AJUSTE ' + JSON.stringify(mod.ajustarOuvintesDoProcesso(process, util.types.isProxy)));
+const nomes = (lista) => lista.map((l) => (l[mod.ORIGINAL_DO_INVOLUCRO] ? 'inv:' + l[mod.ORIGINAL_DO_INVOLUCRO].name : l.name)).join(',');
+if (variante === 'remocao') {
+  function terceiro() { console.log('TERCEIRO_CHAMADO'); }
+  process.on('uncaughtException', terceiro);
+  if (modo === 'app') ajustar();
+  process.removeListener('uncaughtException', terceiro);
+  console.log('CONTAGEM ' + process.listenerCount('uncaughtException'));
+  setTimeout(() => { throw new Error('fatal sintetico'); }, 5);
+} else {
+  req('next/dist/server/node-environment');
+  req('next/dist/server/node-environment-extensions/process-error-handlers').installProcessErrorHandlers(false);
+  if (variante === 'recusa') {
+    const antes = { r: process.listeners('unhandledRejection'), u: process.rawListeners('uncaughtException'), chave: globalThis[Symbol.for('next.unhandledRejectionListener')] };
+    process.on('newListener', function recusa() { throw new Error('recusado'); });
+    if (modo === 'app') ajustar();
+    const depois = { r: process.listeners('unhandledRejection'), u: process.rawListeners('uncaughtException') };
+    const iguais = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+    console.log('IGUAIS ' + JSON.stringify({ r: iguais(antes.r, depois.r), u: iguais(antes.u, depois.u), chave: globalThis[Symbol.for('next.unhandledRejectionListener')] === antes.chave }));
+    console.log('FILA ' + nomes(depois.r));
+  } else {
+    let vezes = 0;
+    const umaVez = function terceiroUmaVez() { vezes++; };
+    if (variante === 'onceAntes') process.prependOnceListener('unhandledRejection', umaVez);
+    else process.once('unhandledRejection', umaVez);
+    if (modo === 'app') ajustar();
+    console.log('FILA ' + nomes(process.listeners('unhandledRejection')));
+    Promise.reject(new Error('primeira'));
+    setTimeout(() => Promise.reject(new Error('segunda')), 10);
+    setTimeout(() => { console.log('VEZES ' + vezes); console.log('FILA_FIM ' + nomes(process.listeners('unhandledRejection'))); }, 40);
+  }
+}
+`;
+
+function rodarFila(modo: string, variante: string) {
+  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', FILA, process.cwd(), modo, variante], {
+    encoding: 'utf8', env: { ...process.env, NODE_ENV: 'production' }, timeout: 60_000,
+  });
+  return { status: r.status, saida: `${r.stdout}\n${r.stderr}`, stderr: r.stderr, linhas: `${r.stdout}\n${r.stderr}`.split('\n') };
+}
+
+test('fila privada do filtro real: once de terceiro roda uma vez só, igual ao controle; só o ouvinte do Next é envolvido', () => {
+  for (const variante of ['onceAntes', 'onceDepois']) {
+    const controle = rodarFila('controle', variante);
+    const app = rodarFila('app', variante);
+    assert.equal(linha(controle.linhas, 'VEZES '), '1', variante);
+    assert.equal(linha(app.linhas, 'VEZES '), '1', `${variante}: o once de terceiro intacto`);
+    assert.equal(app.status, controle.status);
+    const doNext = (r: typeof app) => r.linhas.filter((l) => l.includes('unhandledRejection:')).length;
+    assert.equal(doNext(app), doNext(controle), `${variante}: mesmo número de linhas do ouvinte do Next`);
+    assert.equal(doNext(app), 2);
+    if (variante === 'onceAntes') {
+      // Depois do ouvinte do Next não há terceiro: ele é envolvido; o once fica na mesma posição.
+      assert.equal(linha(app.linhas, 'AJUSTE '), JSON.stringify({ unhandledRejection: 1, uncaughtException: 1 }));
+      assert.equal(linha(controle.linhas, 'FILA '), 'filteringUnhandledRejectionHandler,terceiroUmaVez,unhandledRejectionListener');
+      assert.equal(linha(app.linhas, 'FILA '), 'filteringUnhandledRejectionHandler,terceiroUmaVez,inv:unhandledRejectionListener');
+      assert.equal(linha(app.linhas, 'FILA_FIM '), 'filteringUnhandledRejectionHandler,inv:unhandledRejectionListener');
+    } else {
+      // Terceiro depois do ouvinte do Next: mover o do Next mudaria a ordem; nada muda na fila (resíduo).
+      assert.equal(linha(app.linhas, 'AJUSTE '), JSON.stringify({ unhandledRejection: 0, uncaughtException: 1 }));
+      assert.equal(linha(app.linhas, 'FILA '), linha(controle.linhas, 'FILA '));
+      assert.equal(linha(app.linhas, 'FILA '), 'filteringUnhandledRejectionHandler,unhandledRejectionListener,terceiroUmaVez');
+    }
+  }
+});
+
+test('fila privada do filtro real: recusa PERSISTENTE ao acrescentar (newListener que lança): mesma fila, mesmas funções, mesma chave', () => {
+  const app = rodarFila('app', 'recusa');
+  assert.equal(linha(app.linhas, 'AJUSTE '), JSON.stringify({ unhandledRejection: -1, uncaughtException: -1 }));
+  assert.equal(linha(app.linhas, 'IGUAIS '), JSON.stringify({ r: true, u: true, chave: true }));
+  assert.equal(linha(app.linhas, 'FILA '), 'filteringUnhandledRejectionHandler,unhandledRejectionListener');
+});
+
+test('sem o Next: removeListener pela referência original tira o invólucro, e a morte padrão do Node volta igual ao controle', () => {
+  const controle = rodarFila('controle', 'remocao');
+  const app = rodarFila('app', 'remocao');
+  assert.equal(linha(app.linhas, 'AJUSTE '), JSON.stringify({ unhandledRejection: 0, uncaughtException: 1 }));
+  for (const r of [controle, app]) {
+    assert.equal(linha(r.linhas, 'CONTAGEM '), '0');
+    assert.ok(!r.linhas.includes('TERCEIRO_CHAMADO'));
+  }
+  assert.notEqual(controle.status, 0);
+  assert.equal(app.status, controle.status);
+  assert.equal(app.stderr, controle.stderr, 'mesma saída de erro (morte padrão do Node)');
 });

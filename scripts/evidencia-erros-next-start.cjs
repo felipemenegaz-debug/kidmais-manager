@@ -9,6 +9,12 @@
 //
 // Uso: node scripts/evidencia-erros-next-start.cjs <arquivo-de-saida>
 // Sem rede além de 127.0.0.1; sem banco; nenhuma variável nova.
+//
+// Código de saída diferente de zero (process.exitCode) quando: falta cobertura (alguma das três server actions ausente
+// no manifesto), o /estado não mostra a instrumentação ativa (formatador nosso, ouvinte de rejeição do Next e os de
+// uncaughtException envolvidos), algum pedido não chega ao cenário esperado (status HTTP e marcador na saída; falha de
+// conexão conta como falha), o servidor cai, ou há dado sintético na saída FORA dos resíduos declarados (rota e
+// after() com objeto/texto, que são resíduo esperado).
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
@@ -18,10 +24,6 @@ const { spawn, spawnSync } = require("node:child_process");
 const raiz = path.resolve(__dirname, "..");
 const EMAIL = "sintetico@example.test";
 const saida = process.argv[2];
-if (!saida) {
-  console.error("uso: node scripts/evidencia-erros-next-start.cjs <arquivo-de-saida>");
-  process.exit(2);
-}
 const app = path.join(raiz, ".tmp", "evidencia-6a2-" + process.pid);
 const linhas = [];
 const registrar = (texto) => {
@@ -119,7 +121,7 @@ function arquivosDoApp() {
       "  const formatador = Error.prototype[Symbol.for('nodejs.util.inspect.custom')];",
       "  return Response.json({",
       "    unhandledRejection: process.listeners('unhandledRejection').map(nome),",
-      "    uncaughtException: process.listeners('uncaughtException').map(nome),",
+      "    uncaughtException: process.rawListeners('uncaughtException').map(nome),",
       "    contagem: { unhandledRejection: process.listenerCount('unhandledRejection'), uncaughtException: process.listenerCount('uncaughtException') },",
       "    formatadorNosso: Boolean(formatador && formatador[MARCA] === true),",
       "    prepareStackTraceDoNext: (Error.prepareStackTrace && Error.prepareStackTrace.name) || null,",
@@ -210,37 +212,95 @@ async function principal() {
   servidor.stderr.on("data", (p) => { bruto += p.toString("utf8"); });
   let saiu = null;
   servidor.on("exit", (codigo, sinal) => { saiu = { codigo, sinal }; });
-  const resultado = { vazamentos: [], casos: 0 };
+  const resultado = { vazamentos: [], residuos: [], casos: 0 };
+  const falhas = [];
+  const PG = '[erro {"nome":"error","codigo":"23505"';
+  const REQUISICAO = "[Kidmais requisição] erro não tratado";
   try {
     for (let i = 0; i < 300 && !/Ready in|started server|Local:/.test(bruto); i++) await esperar(200);
     registrar("\n## next start (pid " + servidor.pid + ", porta " + porta + ")\n" + bruto.trimEnd());
+    if (!/Ready in|started server|Local:/.test(bruto)) falhas.push("next start não ficou pronto");
     let lido = bruto.length;
-    const caso = async (titulo, caminho, opcoes) => {
+    /**
+     * Um pedido: confere status e marcadores (todos precisam aparecer na saída nova). `residuo`: dado sintético na saída
+     * é o resíduo declarado (rota e after() com objeto/texto), não falha.
+     */
+    const caso = async (titulo, caminho, { opcoes, status, marcadores = [], residuo = false } = {}) => {
       const r = await pedir(porta, caminho, opcoes);
       await esperar(700);
       const novo = bruto.slice(lido);
       lido = bruto.length;
       resultado.casos++;
       const vazou = novo.includes(EMAIL) || /Key \(email\)|duplicate key|already exists/.test(novo);
-      if (vazou) resultado.vazamentos.push(titulo);
-      registrar("\n## " + titulo + " -> HTTP " + r.status + (vazou ? " | VAZOU dado sintético" : " | sem dado sintético") + (saiu ? " | SERVIDOR SAIU" : ""));
+      if (vazou) (residuo ? resultado.residuos : resultado.vazamentos).push(titulo);
+      const problemas = [];
+      if (r.status === 0) problemas.push("falha de conexão (" + r.corpo + ")");
+      else if (r.status !== status) problemas.push("HTTP " + r.status + " (esperado " + status + ")");
+      for (const m of marcadores) if (!novo.includes(m)) problemas.push("sem o marcador " + JSON.stringify(m));
+      if (vazou && !residuo) problemas.push("dado sintético fora dos resíduos declarados");
+      if (saiu) problemas.push("servidor saiu");
+      for (const p of problemas) falhas.push(titulo + ": " + p);
+      registrar("\n## " + titulo + " -> HTTP " + r.status + (vazou ? (residuo ? " | dado sintético (resíduo declarado)" : " | VAZOU dado sintético") : " | sem dado sintético") +
+        (problemas.length ? " | FALHA: " + problemas.join("; ") : " | ok"));
       registrar(novo.trimEnd() || "(nenhuma linha)");
       return r;
     };
-    const estado = await caso("estado inicial (antes de qualquer erro)", "/estado");
-    registrar("estado: " + estado.corpo);
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("rota que lança (" + tipo + ")", "/rota?tipo=" + tipo);
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("página que lança (" + tipo + ")", "/pagina?tipo=" + tipo);
-    for (const { id, nome } of acoes) {
-      await caso("server action que lança (" + nome + ")", "/acao", { metodo: "POST", cabecalhos: { "Next-Action": id, "Content-Type": "text/plain;charset=UTF-8", Accept: "text/x-component" }, corpo: "[]" });
+    /** O /estado precisa mostrar a instrumentação ativa: formatador nosso e os ouvintes do Next envolvidos. */
+    const conferirEstado = (titulo, r) => {
+      registrar("estado: " + r.corpo);
+      let e = null;
+      try {
+        e = JSON.parse(r.corpo);
+      } catch {
+        falhas.push(titulo + ": /estado não é JSON");
+        return;
+      }
+      const esperado = {
+        formatadorNosso: e.formatadorNosso === true,
+        rejeicaoDoNextEnvolvida: Array.isArray(e.unhandledRejection) && e.unhandledRejection.includes("inv:unhandledRejectionListener") && !e.unhandledRejection.includes("unhandledRejectionListener"),
+        filtroPrimeiro: Array.isArray(e.unhandledRejection) && e.unhandledRejection[0] === "filteringUnhandledRejectionHandler",
+        excecoesEnvolvidas: Array.isArray(e.uncaughtException) && e.uncaughtException.length === 2 && e.uncaughtException.every((n) => n.startsWith("inv:")) && e.uncaughtException.includes("inv:logError"),
+      };
+      for (const [nome, ok] of Object.entries(esperado)) if (!ok) falhas.push(titulo + ": instrumentação inativa (" + nome + ")");
+    };
+    conferirEstado("estado inicial", await caso("estado inicial (antes de qualquer erro)", "/estado", { status: 200 }));
+    const TIPOS = ["pg", "objeto", "texto"];
+    for (const tipo of TIPOS) {
+      await caso("rota que lança (" + tipo + ")", "/rota?tipo=" + tipo, { status: 500, marcadores: tipo === "pg" ? [PG, REQUISICAO] : [REQUISICAO], residuo: tipo !== "pg" });
     }
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("after() que lança (" + tipo + ")", "/depois?tipo=" + tipo);
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("proxy que lança (" + tipo + ")", "/proxy-lanca?tipo=" + tipo);
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("rejeição fora da requisição (" + tipo + ")", "/fora?como=rejeicao&tipo=" + tipo);
-    for (const tipo of ["pg", "objeto", "texto"]) await caso("exceção síncrona fora da requisição (" + tipo + ")", "/fora?como=excecao&tipo=" + tipo);
-    const final = await caso("estado final (depois das requisições)", "/estado");
-    registrar("estado: " + final.corpo);
-    registrar("\n## Resumo: " + resultado.casos + " pedidos; servidor vivo até o fim: " + (saiu === null) + "; casos com dado sintético na saída: " + (resultado.vazamentos.length ? resultado.vazamentos.join("; ") : "nenhum"));
+    for (const tipo of TIPOS) await caso("página que lança (" + tipo + ")", "/pagina?tipo=" + tipo, { status: 500, marcadores: [tipo === "pg" ? PG : "[erro {", REQUISICAO] });
+    const NOMES_DAS_ACOES = ["acaoPg", "acaoObjeto", "acaoTexto"];
+    for (const nome of NOMES_DAS_ACOES) {
+      const acao = acoes.find((a) => a.nome === nome);
+      if (!acao) {
+        falhas.push("server action " + nome + " ausente no manifesto (falta cobertura)");
+        continue;
+      }
+      await caso("server action que lança (" + nome + ")", "/acao", {
+        opcoes: { metodo: "POST", cabecalhos: { "Next-Action": acao.id, "Content-Type": "text/plain;charset=UTF-8", Accept: "text/x-component" }, corpo: "[]" },
+        status: 500, marcadores: [nome === "acaoPg" ? PG : "[erro {", REQUISICAO + ' {"digest"', '"tipo":"action"'],
+      });
+    }
+    for (const tipo of TIPOS) {
+      await caso("after() que lança (" + tipo + ")", "/depois?tipo=" + tipo, { status: 200, marcadores: ["An error occurred in a function passed to `after()`: " + (tipo === "pg" ? PG : "")], residuo: tipo !== "pg" });
+    }
+    for (const tipo of TIPOS) await caso("proxy que lança (" + tipo + ")", "/proxy-lanca?tipo=" + tipo, { status: 500, marcadores: [tipo === "pg" ? PG : '[erro {"nome":"Error"}]'] });
+    const VALOR = { pg: PG, objeto: '[valor não-Error] {"nome":"object","codigo":"23505","severidade":"ERROR"}', texto: '[valor não-Error] {"nome":"string"}' };
+    for (const tipo of TIPOS) {
+      await caso("rejeição fora da requisição (" + tipo + ")", "/fora?como=rejeicao&tipo=" + tipo, { status: 200, marcadores: ["unhandledRejection: " + VALOR[tipo], "[Kidmais processo] rejeição não tratada"] });
+    }
+    for (const tipo of TIPOS) {
+      await caso("exceção síncrona fora da requisição (" + tipo + ")", "/fora?como=excecao&tipo=" + tipo, { status: 200, marcadores: ["uncaughtException:  " + VALOR[tipo]] });
+    }
+    conferirEstado("estado final", await caso("estado final (depois das requisições)", "/estado", { status: 200 }));
+    if (saiu !== null) falhas.push("servidor saiu antes do fim: " + JSON.stringify(saiu));
+    registrar("\n## Resumo: " + resultado.casos + " pedidos; servidor vivo até o fim: " + (saiu === null) +
+      "; resíduo declarado (rota e after() com objeto/texto): " + (resultado.residuos.length ? resultado.residuos.join("; ") : "nenhum") +
+      "; dado sintético FORA dos resíduos: " + (resultado.vazamentos.length ? resultado.vazamentos.join("; ") : "nenhum"));
+    registrar("## Falhas: " + (falhas.length ? "\n- " + falhas.join("\n- ") : "nenhuma"));
+  } catch (erro) {
+    falhas.push("roteiro interrompido: " + (erro && erro.message ? erro.message : String(erro)));
+    throw erro;
   } finally {
     if (saiu === null) servidor.kill();
     for (let i = 0; i < 50 && saiu === null; i++) await esperar(100);
@@ -253,16 +313,27 @@ async function principal() {
       s.once("error", () => resolve(false));
       s.listen(porta, "127.0.0.1", () => s.close(() => resolve(true)));
     });
-    registrar("\n## Encerramento: pid " + servidor.pid + " vivo=" + processoVivo(servidor.pid) + "; porta " + porta + " livre=" + livre + "; saída " + JSON.stringify(saiu));
+    const vivo = processoVivo(servidor.pid);
+    registrar("\n## Encerramento: pid " + servidor.pid + " vivo=" + vivo + "; porta " + porta + " livre=" + livre + "; saída " + JSON.stringify(saiu));
+    if (vivo || !livre) falhas.push("encerramento incompleto (pid vivo=" + vivo + ", porta livre=" + livre + ")");
     fs.rmSync(app, { recursive: true, force: true });
     registrar("pasta do app apagada: " + !fs.existsSync(app));
+    registrar("## Resultado: " + (falhas.length ? "FALHOU (" + falhas.length + ")" : "PASSOU"));
     fs.mkdirSync(path.dirname(saida), { recursive: true });
     fs.writeFileSync(saida, linhas.join("\n") + "\n");
   }
+  return falhas;
 }
 
-principal().catch((erro) => {
-  console.error(erro && erro.stack ? erro.stack : String(erro));
-  fs.rmSync(app, { recursive: true, force: true });
-  process.exitCode = 1;
-});
+if (!saida) {
+  console.error("uso: node scripts/evidencia-erros-next-start.cjs <arquivo-de-saida>");
+  process.exitCode = 2;
+} else {
+  principal().then((falhas) => {
+    if (falhas.length > 0) process.exitCode = 1;
+  }, (erro) => {
+    console.error(erro && erro.stack ? erro.stack : String(erro));
+    fs.rmSync(app, { recursive: true, force: true });
+    process.exitCode = 1;
+  });
+}
