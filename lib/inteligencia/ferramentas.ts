@@ -18,6 +18,7 @@ import { ondeEncontrar } from "./leituras/navegacao.ts";
 import { pacotesDisponiveis } from "./leituras/pacotes.ts";
 import { compararVersoesContrato } from "./leituras/versoes-contrato.ts";
 import { calcularConsumo, contextoOperacionalFesta } from "./leituras/operacional.ts";
+import { consultarAjuda } from "./leituras/ajuda.ts";
 
 /** Reexportado por conveniência de tipo: a classe é a mesma dos contratos estáveis. */
 export type ClasseFerramenta = ClasseAcao;
@@ -99,10 +100,28 @@ export type RegraConsumoDominio = {
 };
 export type PortaParametrosConsumo = { vigente(empresaId: string, categoria: RegraConsumoDominio["categoria"]): Promise<RegraConsumoDominio | null | "INDISPONIVEL"> };
 
+/**
+ * Ajuda do sistema (Copiloto como suporte): trechos dos artigos APROVADOS e públicos da Central de Ajuda, a mesma fonte
+ * do MCP. Não é dado de empresa: nenhum trecho depende do tenant. `buscar` devolve null quando o corpus está
+ * indisponível (hash divergente, leitura falhou) — a ferramenta responde com ausência, nunca com invenção.
+ */
+export type TrechoAjuda = { artigoId: string; secao: number; titulo: string; tituloSecao: string; texto: string; destino: string };
+export type PortaAjuda = {
+  /** Rota da Central de Ajuda (canais de suporte e código de suporte), para o encaminhamento a uma pessoa. */
+  rotaSuporte: string;
+  buscar(consulta: string, hoje: string): readonly TrechoAjuda[] | null;
+  /**
+   * F1c: TODAS as seções que a conversa pode mostrar (mesmos filtros de `buscar`), em ordem estável. O modelo indica
+   * pelo título e o servidor entrega o texto daqui. Ausente ou null ⇒ sem indicação (segue para o suporte).
+   */
+  indice?(hoje: string): readonly TrechoAjuda[] | null;
+};
+
 export type PortasDominio = {
   festas: PortaFestas | null; clientes: PortaClientes | null; pacotes?: PortaPacotes | null; contratos?: PortaContratos | null; financeiro?: PortaFinanceiro | null;
   parametrosConsumo?: PortaParametrosConsumo | null;
   recursos?: PortaRecursosPlano | null;
+  ajuda?: PortaAjuda | null;
 };
 
 /** Recursos do plano contratado da empresa comprovada (a barreira real fica nas APIs; aqui só destinos e textos). */
@@ -190,10 +209,15 @@ export const ferramentas: Readonly<Record<string, Ferramenta>> = Object.freeze({
   // IA operacional (AI_OPERACIONAL_ENABLED): fora do catálogo e recusadas pelo gateway com a flag desligada.
   contexto_operacional_festa: contextoOperacionalFesta,
   calcular_consumo: calcularConsumo,
+  // Copiloto como suporte (AI_COPILOTO_AJUDA_ENABLED): fora do catálogo e recusada pelo gateway com a flag desligada.
+  consultar_ajuda: consultarAjuda,
 });
 
 /** Leituras da IA operacional: só existem para o operador com AI_OPERACIONAL_ENABLED=true. */
 export const CAPACIDADES_OPERACIONAIS: ReadonlySet<string> = new Set(["contexto_operacional_festa", "calcular_consumo"]);
+
+/** Ajuda do sistema: só existe para o operador com AI_COPILOTO_AJUDA_ENABLED=true. */
+export const CAPACIDADE_AJUDA = "consultar_ajuda";
 
 export function ferramentaRegistrada(nome: string): Ferramenta | null {
   return Object.hasOwn(ferramentas, nome) ? ferramentas[nome] : null;

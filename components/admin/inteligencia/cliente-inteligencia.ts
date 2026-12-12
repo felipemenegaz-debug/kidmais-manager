@@ -345,6 +345,7 @@ const FONTES: Readonly<Record<string, string>> = {
   'operador.informado': 'Informado por você',
   'operacional.calculo': 'Cálculo do iA.Fest',
   'operacional.parametro_ausente': 'Regra da empresa',
+  'kidmais.ajuda': 'Ajuda do sistema',
 };
 
 export function rotuloFonte(fonte: string) {
