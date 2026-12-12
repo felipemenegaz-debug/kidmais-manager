@@ -4,6 +4,7 @@ import { atualizarClienteInterno, obterClienteBase } from "@/lib/clientes/servic
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { contarFestasContratadas } from "@/lib/clientes/festas-contratadas";
 import { clientePatchSchema } from "../schemas";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -22,8 +23,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (!params) {
       return jsonNoStore({ ok: false, erro: "ID de Cliente inválido.", codigo: "DADOS_INVALIDOS" }, { status: 400 });
     }
-    const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), (tx, tenant) =>
-      obterClienteBase(params.id, tenant.empresaComprovada, tx));
+    const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), async (tx, tenant) => {
+      const base = await obterClienteBase(params.id, tenant.empresaComprovada, tx);
+      const festas = await contarFestasContratadas(tx, tenant.empresaComprovada, [base.cliente.id]);
+      return { ...base, festasContratadas: festas.get(base.cliente.id) ?? 0 };
+    });
     return jsonNoStore({ ok: true, data });
   } catch (error) {
     return apiErrorResponse(error);
