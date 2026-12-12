@@ -4,8 +4,9 @@ import { consultarLixeira,moverClienteLixeira } from '@/lib/clientes/services/li
 import { contextoCrmDaRequest,exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse,jsonNoStore } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { rota } from "@/lib/log/rota";
 type Context={params:Promise<{id:string}>};
-export async function GET(request:NextRequest,context:Context) {
+export const GET = rota("/api/admin/clientes/[id]/lixeira", async function GET(request:NextRequest,context:Context) {
     try {
         const sessao=await exigirApiAdminCrmDisponivel(request);
         const id=z.string().uuid().parse((await context.params).id);
@@ -13,8 +14,8 @@ export async function GET(request:NextRequest,context:Context) {
             async(tx,tenant)=>(await consultarLixeira(tx,tenant.empresaComprovada,id))[0]);
         return data?jsonNoStore({ok:true,data}):jsonNoStore({ok:false,erro:'Cliente não encontrado.'},{status:404});
     } catch(error) { return apiErrorResponse(error); }
-}
-export async function POST(request:NextRequest,context:Context) {
+});
+export const POST = rota("/api/admin/clientes/[id]/lixeira", async function POST(request:NextRequest,context:Context) {
     try {
         const sessao=await exigirApiAdminCrmDisponivel(request);
         const id=z.string().uuid().parse((await context.params).id),body=await request.json();
@@ -23,4 +24,4 @@ export async function POST(request:NextRequest,context:Context) {
             (tx,tenant)=>moverClienteLixeira(tx,tenant.empresaComprovada,id,body,contextoCrmDaRequest(request)));
         return jsonNoStore({ok:true,data});
     } catch(error) { return apiErrorResponse(error); }
-}
+});

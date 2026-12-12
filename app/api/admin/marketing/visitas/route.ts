@@ -6,11 +6,12 @@ import { valoresDaEmpresa } from '@/lib/marketing/funil-publico';
 import { rotaMarketingDepois } from '@/lib/marketing/http';
 import { configuracaoPainelVisitas, montarPainelVisitas, resolverPeriodoVisitas } from '@/lib/marketing/visitas-publico';
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/visitas", async function GET(request: NextRequest) {
   return rotaMarketingDepois(request, exigirApiAdminCrmDisponivel, { capacidade: 'MARKETING_VISUALIZAR' }, async ({ tx, tenant }) => {
     const cfg = configuracaoPainelVisitas(process.env);
     if (!cfg) return null;
@@ -23,13 +24,13 @@ export async function GET(request: NextRequest) {
     const { cfg, empresaId, valores, periodo } = fase1;
     return montarPainelVisitas(cfg, empresaId, valores, periodo, leitorUmamiDoProcesso());
   });
-}
+});
 
 // A navegação confirma a mesma permissão sem consultar métricas nem iniciar leituras do Umami.
-export async function HEAD(request: NextRequest) {
+export const HEAD = rota("/api/admin/marketing/visitas", async function HEAD(request: NextRequest) {
   const resposta = await rotaMarketingDepois(request, exigirApiAdminCrmDisponivel, { capacidade: 'MARKETING_VISUALIZAR' },
     async () => Boolean(configuracaoPainelVisitas(process.env)), async (ligado) => ligado);
   const { data } = resposta.ok ? await resposta.json() : {};
   const status = resposta.ok ? (data === true ? 204 : 404) : resposta.status;
   return new Response(null, { status, headers: { 'Cache-Control': 'no-store' } });
-}
+});

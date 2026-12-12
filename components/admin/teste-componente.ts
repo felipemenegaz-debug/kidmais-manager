@@ -6,6 +6,8 @@ import * as jsx from 'react/jsx-runtime';
 import * as modeloOportunidades from '../../lib/oportunidades/modelo.ts';
 import * as ajusteInicio from '../../lib/agenda/ajuste-inicio.ts';
 import * as sondagemVisitas from './sondagem-visitas.ts';
+// Observabilidade 6b-1: todo route.ts importa o invólucro rota(); os testes carregam o módulo real (transparente).
+import * as rotaObservada from '../../lib/log/rota.ts';
 
 /**
  * Renderiza um componente TSX real com hooks isolados, sem DOM (mesma técnica de criacao-financeira.test.ts).
@@ -106,6 +108,7 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   const todos: Record<string, unknown> = { '@/components/JanelaConfirmacao': { dialogo }, react: hooks, 'react/jsx-runtime': jsx, '@/lib/enderecos/cliente': { enderecoFinal: () => false }, '@/lib/http/busca-na-aba': { lerBuscaDaAba: () => '', guardarBuscaNaAba: () => undefined }, '@/components/identidade/reserva-email': reservaEmail, './sondagem-visitas': sondagemVisitas, ...deps };
   todos['@/lib/oportunidades/modelo'] ??= modeloOportunidades;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
+  todos['@/lib/log/rota'] ??= rotaObservada;
   new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);
 
   return {

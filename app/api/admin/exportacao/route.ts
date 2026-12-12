@@ -13,6 +13,7 @@ import { exportarDados, TIPOS_EXPORTACAO } from "@/lib/assinatura/exportacao";
 import { provarTenantParaExportacao, revalidarTenantExportacao } from "@/lib/exportacao/guarda";
 import { exportarPacoteCompleto } from "@/lib/exportacao/servico";
 import { VERSAO_FORMATO } from "@/lib/exportacao/pacote";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ function exigirMesmaOrigem(request: NextRequest) {
  * O ZIP já está pronto em disco temporário e auditado quando a resposta começa; vai por fluxo e a pasta é apagada ao
  * terminar, falhar ou ser abandonado.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/exportacao", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const pedido = PEDIDO_COMPLETO.parse(await request.json());
@@ -59,10 +60,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
 /** CSVs avulsos de antes (clientes, contas a receber), pela mesma guarda (regra estrita de sessão). */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/exportacao", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     exigirMesmaOrigem(request);
@@ -84,4 +85,4 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

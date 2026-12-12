@@ -1,5 +1,6 @@
 import { secretMatches } from '@/lib/integracoes/gupshup/webhook';
 import { executarRetencao } from '@/lib/whatsapp/atendimento/privacidade';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
  * apagado mesmo com o atendimento desligado. Sem empresa com prazo definido, nada é apagado. Cada execução fica registrada no banco
  * (whatsapp_atendimento_retencao_execucoes); o log só leva o código (nunca conteúdo).
  */
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/gupshup/atendimento/retencao", async function POST(request: Request) {
   const segredo = process.env.WHATSAPP_ATENDIMENTO_RETENCAO_SECRET;
   if (!segredo || !/^[\x21-\x7e]{32,256}$/.test(segredo) || !secretMatches(request.headers.get('x-kidmais-worker-secret'), segredo)) return new Response(null, { status: 401 });
   const https = process.env.RENDER === 'true' ? request.headers.get('x-forwarded-proto') === 'https' : new URL(request.url).protocol === 'https:';
@@ -22,4 +23,4 @@ export async function POST(request: Request) {
     console.error('[Atendimento WhatsApp] retenção falhou: %s', codigo);
     return new Response(null, { status: 503 });
   }
-}
+});

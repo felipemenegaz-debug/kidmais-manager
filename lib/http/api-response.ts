@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
+import { contextoParaLog, erroParaLog, registrarFalhaDeServico } from "./erros-do-servidor.ts";
 import { NextResponse } from "next/server";
 import { isClienteServiceError } from "../clientes/services";
 import { isContratoServiceError } from "../contratos/services/errors";
@@ -42,7 +42,10 @@ export function apiErrorResponse(error: unknown) {
 
   // Código curto no log e na resposta: a pessoa informa ao suporte e a equipe acha a linha do erro.
   const referencia = referenciaErroInterno();
-  console.error(`[Kidmais CRM API] erro não tratado (ref ${referencia})`, erroParaLog(error));
+  // 6b-1: havendo contexto da requisição, um terceiro argumento com req, rota e empresa; sem contexto, a linha da 6a.
+  const contexto = contextoParaLog();
+  if (contexto === undefined) console.error(`[Kidmais CRM API] erro não tratado (ref ${referencia})`, erroParaLog(error));
+  else console.error(`[Kidmais CRM API] erro não tratado (ref ${referencia})`, erroParaLog(error), contexto);
   return NextResponse.json(
     {
       ok: false,

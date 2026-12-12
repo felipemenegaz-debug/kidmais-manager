@@ -8,12 +8,13 @@ import { exigirCapacidadeMarketing } from "@/lib/marketing/capacidades";
 import { MarketingError } from "@/lib/marketing/erros";
 import { lerCorpo, parametroUuid, rotaMarketing } from "@/lib/marketing/http";
 import { imagemDaEmpresa, listarImagens, removerImagem } from "@/lib/marketing/site/imagens";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Prévia administrativa: imagem do site da empresa comprovada (inclusive ainda não publicada). Nunca pública. */
-export async function GET(request: NextRequest, { params }: { params: Promise<{ imagemId: string }> }) {
+export const GET = rota("/api/admin/marketing/site/imagens/[imagemId]", async function GET(request: NextRequest, { params }: { params: Promise<{ imagemId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const imagemId = parametroUuid((await params).imagemId);
@@ -33,11 +34,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
 const esquema = z.object({ acao: z.literal("remover"), siteId: z.string().uuid() }).strict();
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ imagemId: string }> }) {
+export const POST = rota("/api/admin/marketing/site/imagens/[imagemId]", async function POST(request: NextRequest, { params }: { params: Promise<{ imagemId: string }> }) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_SITE_EDITAR" }, async ({ tx, tenant }) => {
     const imagemId = parametroUuid((await params).imagemId);
     if (!imagemId) throw new MarketingError("MARKETING_NAO_ENCONTRADO", "Imagem não encontrada.", 404);
@@ -45,4 +46,4 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     await removerImagem(tx, tenant.empresaComprovada, siteId, imagemId);
     return { imagens: await listarImagens(tx, tenant.empresaComprovada, siteId) };
   });
-}
+});

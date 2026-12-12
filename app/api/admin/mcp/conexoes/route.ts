@@ -11,6 +11,7 @@ import { CanalOcupado } from "@/lib/integracoes/mcp/admissao";
 import { PrazoDaTransacaoVencido } from "@/lib/db/transacao-com-prazo";
 import { SchemaMcpAusente } from "@/lib/integracoes/oauth/postgres";
 import { ajudaDisponivel, leitorDeFalhasDaPessoa, repositorioDaPessoa, transacaoDaIdentidade } from "../../../mcp/dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ function falha(error: unknown) {
 }
 
 /** Conexões da PRÓPRIA pessoa, SEMPRE listadas (mesmo com o canal desligado): estado persistido + estado do canal. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/mcp/conexoes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const estado = await conexoesDaPessoa(process.env, repositorioDaPessoa(), sessao.usuario_id, leitorDeFalhasDaPessoa());
@@ -41,10 +42,10 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});
 
 /** Revogação pela própria pessoa. Sempre permitida (segurança), inclusive com a assinatura em somente leitura. */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/mcp/conexoes", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const lido = await lerJsonLimitado(request, 4096, 5000);
@@ -56,4 +57,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});

@@ -5,12 +5,13 @@ import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Contratos importados da empresa comprovada, opcionalmente de um cliente (página do cliente). Somente leitura. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos/importados", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const q = request.nextUrl.searchParams;
@@ -24,4 +25,4 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});

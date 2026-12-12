@@ -11,11 +11,12 @@ import { lerRegrasDisponibilidadePacote } from "@/lib/comercial/disponibilidade-
 import { pacoteExtraDaDona } from "@/lib/comercial/pacotes-v1";
 import { convidadosDaConsulta, pacoteComporta } from "@/lib/fechamentos/convidados-consulta";
 import { pacotesElegiveisDoSalao } from "@/lib/agenda/salao-pacotes";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/fechamentos/pacotes", async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   // S-C: com convidados, cada pacote diz se comporta; a lista não é filtrada (o cliente precisa do "ver mesmo assim").
@@ -64,4 +65,4 @@ export async function GET(request: NextRequest) {
     const pagamento = await lerRegrasPagamento(db(), escopo.empresaId).catch(() => null);
     return NextResponse.json({ pacotes, pagamento }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return apiErrorResponse(error); }
-}
+});

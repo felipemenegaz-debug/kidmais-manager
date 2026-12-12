@@ -18,6 +18,7 @@ import { pesquisaInstalada } from "@/lib/satisfacao/supressao";
 import { automacoesHabilitadas, transporteDoAmbiente } from "@/lib/marketing/automacoes/transporte";
 import { contextoPesquisaDoAmbiente } from "@/lib/satisfacao/despacho";
 import type { DbExecutor } from "@/lib/db/contracts";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,7 +77,7 @@ async function painel(tx: DbExecutor, empresaId: string, unidadeId: string | nul
   };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/automacoes", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const empresaId = tenant.empresaComprovada;
     const clienteId = parametroUuid(request.nextUrl.searchParams.get("clienteId"));
@@ -94,9 +95,9 @@ export async function GET(request: NextRequest) {
       "SELECT id::text, nome FROM estabelecimentos WHERE empresa_id = $1::uuid AND status <> 'DESATIVADO' ORDER BY nome", [empresaId])).rows;
     return { ...(await painel(tx, empresaId, unidadeId)), unidades, capacidades };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/automacoes", async function POST(request: NextRequest) {
   let processar = false;
   const resposta = await rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant }) => {
     await exigirCapacidadeMarketing(tx, tenant, "MARKETING_AUTOMACOES_GERIR");
@@ -137,4 +138,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

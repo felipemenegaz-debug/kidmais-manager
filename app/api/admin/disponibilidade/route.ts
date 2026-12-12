@@ -56,6 +56,7 @@ import {
   contextoCrmDaRequest,
   exigirApiAdminCrmDisponivel,
 } from "@/lib/http/admin-crm-api";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -281,7 +282,7 @@ async function telaDoClienteDaEmpresa(tx: DbExecutor, empresaId: string, codigo:
   }
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/disponibilidade", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const q = request.nextUrl.searchParams;
@@ -321,9 +322,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/disponibilidade", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const body = await request.json();
@@ -574,4 +575,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

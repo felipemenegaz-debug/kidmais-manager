@@ -3,11 +3,12 @@ import { responderArea } from '@/lib/area-familia/http';
 import { withTransaction } from '@/lib/db/postgres';
 import { abrirSessaoDaRequisicao, rotaMeuPedido } from '@/lib/pre-reserva/http-familia';
 import { listarMeuPedido } from '@/lib/pre-reserva/meu-pedido';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/meu-pedido", async function GET(request: NextRequest) {
   return rotaMeuPedido(request, async (contexto) => {
     const data = await withTransaction(async tx => {
       await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -17,4 +18,4 @@ export async function GET(request: NextRequest) {
     });
     return responderArea({ ok: true, data });
   });
-}
+});

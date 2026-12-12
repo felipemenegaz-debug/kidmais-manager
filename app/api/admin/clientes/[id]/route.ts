@@ -6,6 +6,7 @@ import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/ad
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { contarFestasContratadas } from "@/lib/clientes/festas-contratadas";
 import { clientePatchSchema } from "../schemas";
+import { rota } from "@/lib/log/rota";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -16,7 +17,7 @@ async function getParams(context: RouteContext) {
   return { id: id.data };
 }
 
-export async function GET(request: NextRequest, context: RouteContext) {
+export const GET = rota("/api/admin/clientes/[id]", async function GET(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const params = await getParams(context);
@@ -32,9 +33,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, context: RouteContext) {
+export const PATCH = rota("/api/admin/clientes/[id]", async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const params = await getParams(context);
@@ -56,4 +57,4 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

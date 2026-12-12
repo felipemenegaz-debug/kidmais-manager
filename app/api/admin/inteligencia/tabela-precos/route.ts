@@ -11,6 +11,7 @@ import { arquivoDaImportacao, gravarLeitura, registrarImportacao } from "@/lib/c
 import { EnvioRecusado, atenderLeituraTabela } from "@/lib/inteligencia/documentos/tabela-precos";
 import { envioDocumentoExternoAutorizado } from "@/lib/inteligencia/flags";
 import { roteadorDoAmbiente } from "../dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,8 +67,8 @@ async function atender(request: NextRequest, importacaoId: string | null) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/inteligencia/tabela-precos", async function POST(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   if (id !== null && !/^[0-9a-f-]{36}$/i.test(id)) return jsonNoStore({ ok: false, erro: "Importação inválida.", codigo: "DADOS_INVALIDOS" }, { status: 400 });
   return atender(request, id);
-}
+});

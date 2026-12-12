@@ -10,6 +10,7 @@ import { estadoIaAtendimento, portaTesteWallE } from '@/app/api/admin/inteligenc
 import { estadoWallE } from '@/lib/whatsapp/atendimento/walle/resumo';
 import { sugerirResposta } from '@/lib/whatsapp/atendimento/walle/sugestao';
 import { LIMITE_TEXTO_TESTE, testarWallE } from '@/lib/whatsapp/atendimento/walle/teste';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // prontaMidiaId + prontaVersao: foto/vídeo de uma mensagem pronta na versão vista na prévia (só "enviar"; os dois
@@ -26,10 +27,10 @@ function erro(error: unknown) {
   const r = respostaDeErroAtendimento(error);
   return resposta(r.corpo, r.status);
 }
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/atendimento", async function GET(request: NextRequest) {
   try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400); return resposta({ ok: true, data: { ...await listarAtendimento(sessao, id ?? undefined), wallE: await estadoWallE(sessao, id), ia: estadoIaAtendimento() } }); } catch (e) { return erro(e); }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/atendimento", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request); const json: unknown = await request.json();
     const config = z.object({ acao: z.literal('configurar'), configuracao: z.unknown() }).strict().safeParse(json);
@@ -46,4 +47,4 @@ export async function POST(request: NextRequest) {
     // Encerrar devolve quantas respostas pendentes foram canceladas na mesma transação (a tela informa).
     return resposta({ ok: true, data: await controlarAtendimento(sessao, pedido.data) });
   } catch (e) { return erro(e); }
-}
+});

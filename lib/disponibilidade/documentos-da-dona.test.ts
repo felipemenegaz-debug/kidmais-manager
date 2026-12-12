@@ -27,10 +27,10 @@ test("agenda: 'Ver tela do cliente' leva ao endereço público da empresa ativa,
 test("PDF de pacotes: só a dona vê e substitui o documento da instalação; empresa nova vê 'Nenhuma tabela publicada'", () => {
   const rota = readFileSync("app/api/admin/configuracoes/tabela-pacotes/route.ts", "utf8");
   assert.match(rota, /ehDonaDaConfigLegada\(tx, tenant\.empresaComprovada\)/);
-  const get = rota.slice(rota.indexOf("export async function GET"), rota.indexOf("export async function POST"));
+  const get = rota.slice(rota.indexOf("export const GET = rota("), rota.indexOf("export const POST = rota("));
   assert.ok(get.indexOf("daDona(") < get.indexOf("documentoVigente("), "confere a dona antes de ler o documento");
   assert.match(get, /data: null, daInstalacao: false/);
-  const post = rota.slice(rota.indexOf("export async function POST"));
+  const post = rota.slice(rota.indexOf("export const POST = rota("));
   assert.ok(post.indexOf("daDona(") > -1 && post.indexOf("daDona(") < post.indexOf("publicarPdf("), "recusa antes de publicar");
   const tela = readFileSync("components/admin/TabelaPacotesPdf.tsx", "utf8");
   assert.match(tela, /daInstalacao===false\?<section/);

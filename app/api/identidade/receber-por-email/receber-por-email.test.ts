@@ -6,6 +6,8 @@ import test from "node:test";
 import ts from "typescript";
 import { z } from "zod";
 import * as errosDoServidor from "../../../../lib/http/erros-do-servidor.ts";
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from "../../../../lib/log/rota.ts";
 
 const requireLocal = createRequire(import.meta.url);
 const next = requireLocal("next/server");
@@ -31,7 +33,7 @@ function carregar(file: URL, dependencies: Record<string, unknown>, logs: unknow
   }).outputText;
   const console = Object.fromEntries(["debug", "info", "warn", "error", "log"].map((m) => [m, (...a: unknown[]) => logs.push(a)]));
   new Function("require", "exports", "console", code)((name: string) => {
-    assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
+    if (name === '@/lib/log/rota') return rotaObservada; assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
     return dependencies[name];
   }, exports, console);
   return exports;

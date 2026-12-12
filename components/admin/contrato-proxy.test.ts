@@ -207,8 +207,59 @@ test('proxy, página embutida: o aviso do cliente nunca passa; fora de /e o prox
       assert.ok((r.headers.get('x-middleware-override-headers') ?? '').length > 0, `${caminho}: cabeçalhos refeitos sem o aviso`);
       assert.equal(r.headers.get('content-security-policy'), null, caminho);
     }
-    const semAviso = await pedir(`${A}/b/buffet-a/disponibilidade`);
-    assert.equal(semAviso.headers.get('x-middleware-override-headers'), null, 'pedido comum segue sem mexer nos cabeçalhos');
+    // 6b-1: o pedido comum agora é refeito só para levar o id da requisição; nenhum outro cabeçalho muda.
+    const semAviso = await pedir(`${A}/b/buffet-a/disponibilidade`, { 'x-teste': 'a' });
+    const refeitos = (semAviso.headers.get('x-middleware-override-headers') ?? '').split(',').sort();
+    assert.deepEqual(refeitos, ['host', 'x-kidmais-requisicao', 'x-teste'], 'pedido comum: só o id da requisição a mais');
+    assert.equal(semAviso.headers.get('x-middleware-request-x-teste'), 'a');
+    assert.equal(semAviso.headers.get(AVISO), null);
+  });
+});
+
+// Observabilidade 6b-1: id da requisição num cabeçalho de PEDIDO, sempre gerado pelo proxy; o do cliente nunca passa.
+const ID_REQUISICAO = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const INTERNOS_DO_NEXT = /^x-middleware-/;
+function semCabecalhoDeIdNaResposta(r: Response, rotulo: string) {
+  for (const [nome, valor] of r.headers) {
+    if (INTERNOS_DO_NEXT.test(nome)) continue;
+    assert.notEqual(nome, 'x-kidmais-requisicao', `${rotulo}: id nunca vai na resposta`);
+    assert.ok(!ID_REQUISICAO.test(valor) && !valor.includes('cliente-forjado'), `${rotulo}: ${nome} não leva id`);
+  }
+}
+
+test('proxy, id da requisição (6b-1): gerado aqui, o do cliente é descartado, em toda saída que entrega o pedido; nada na resposta', async () => {
+  prepararBanco({ origens: { 'buffet-a': ['https://www.buffet-a.com.br'] } });
+  const forjado = { 'x-kidmais-requisicao': '11111111-1111-4111-8111-111111111111' };
+  const lixo = { 'x-kidmais-requisicao': 'cliente-forjado' };
+  await comAmbiente({ ADMIN_AUTH_ORIGIN: A, MARKETING_DOMINIOS_PERSONALIZADOS: 'true' }, async () => {
+    const vistos = new Set<string>();
+    // Passar (painel, API, página embutida) e reescrita (domínio personalizado).
+    for (const url of [`${A}/admin`, `${A}/api/publico/saloes`, `${A}/e/buffet-a/saloes`, 'https://www.buffet-a.com.br/']) {
+      for (const cabecalhos of [{}, forjado, lixo]) {
+        const r = await pedir(url, cabecalhos);
+        const id = r.headers.get('x-middleware-request-x-kidmais-requisicao') ?? '';
+        assert.match(id, ID_REQUISICAO, `${url}: id no formato exato`);
+        assert.notEqual(id, forjado['x-kidmais-requisicao'], `${url}: o id do cliente nunca passa`);
+        assert.ok(!vistos.has(id), 'um id por pedido');
+        vistos.add(id);
+        assert.ok((r.headers.get('x-middleware-override-headers') ?? '').split(',').includes('x-kidmais-requisicao'));
+        semCabecalhoDeIdNaResposta(r, url);
+      }
+    }
+  });
+  // Saídas que não entregam o pedido (307 de limpeza e de troca de host, 503 neutra): nenhum id em lugar nenhum.
+  await comAmbiente(MODOS[0][1], async () => {
+    for (const url of [`${A}/admin/contratos?busca=Maria`, `${A}/admin`]) {
+      const r = await pedir(url, forjado);
+      assert.equal(r.status, 307, url);
+      assert.equal(r.headers.get('x-middleware-request-x-kidmais-requisicao'), null, url);
+      semCabecalhoDeIdNaResposta(r, url);
+    }
+  });
+  await comAmbiente({ ...base, ENDERECOS_MODO: 'MODO_QUE_NAO_EXISTE', ADMIN_AUTH_ORIGIN: A }, async () => {
+    const r = await pedir(`${N}/admin`, forjado);
+    assert.equal(r.status, 503);
+    semCabecalhoDeIdNaResposta(r, 'neutra');
   });
 });
 

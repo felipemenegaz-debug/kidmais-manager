@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { acaoContratoSchema, operarContrato } from '@/lib/contratos/services/administrativo.service';
 import { apiErrorResponse } from '@/lib/http/api-response';
-export async function POST(request: NextRequest, context: {
+import { rota } from "@/lib/log/rota";
+export const POST = rota("/api/admin/contratos/versoes/[versaoId]", async function POST(request: NextRequest, context: {
     params: Promise<{
         versaoId: string;
     }>;
@@ -20,4 +21,4 @@ export async function POST(request: NextRequest, context: {
     catch (e) {
         return apiErrorResponse(e);
     }
-}
+});

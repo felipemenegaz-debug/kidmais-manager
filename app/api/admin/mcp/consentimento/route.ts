@@ -12,6 +12,7 @@ import { SchemaMcpAusente } from "@/lib/integracoes/oauth/postgres";
 import { ErroOAuth, concluirConsentimento, lerPedidoParaConsentimento } from "@/lib/integracoes/oauth/servico";
 import { identidadeDaSessao } from "@/lib/integracoes/oauth/identidade-sessao";
 import { dependenciasConsentimento } from "../../../mcp/dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,7 +43,7 @@ function falha(error: unknown) {
  * Dados do pedido pendente para a tela (aplicativo, endereço de retorno, permissões pedidas, prazo) e se a empresa ativa
  * da sessão (a mesma regra do menu) está no piloto. Exige sessão.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/mcp/consentimento", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const contexto = await contextoDaSessao(db(), sessao);
@@ -55,13 +56,13 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});
 
 /**
  * Decisão humana na sessão autenticada (origem + CSRF + paywall do guard administrativo). A empresa é a do parâmetro
  * `empresaId` provada por provarTenant (a mesma regra das demais rotas); nunca vem do aplicativo externo.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/mcp/consentimento", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const empresaId = request.nextUrl.searchParams.get("empresaId") ?? sessao.empresa_ativa_id ?? "";
@@ -73,4 +74,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});

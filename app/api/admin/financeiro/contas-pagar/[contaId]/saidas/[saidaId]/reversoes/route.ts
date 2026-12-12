@@ -6,6 +6,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ const corpo = z.object({
   chave: z.string().min(8).max(160),
 }).strict();
 
-export async function POST(request: NextRequest, context: { params: Promise<{ contaId: string; saidaId: string }> }) {
+export const POST = rota("/api/admin/financeiro/contas-pagar/[contaId]/saidas/[saidaId]/reversoes", async function POST(request: NextRequest, context: { params: Promise<{ contaId: string; saidaId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const params = await context.params;
@@ -34,4 +35,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ co
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

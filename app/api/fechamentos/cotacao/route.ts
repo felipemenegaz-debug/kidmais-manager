@@ -14,6 +14,7 @@ import { traduzirAdicionais } from "@/lib/fechamentos/comercial-input";
 import { camposComerciaisFechamento } from "@/lib/fechamentos/comercial-schema";
 import { limitarPublico } from "@/lib/http/limite-publico";
 import { combinadosPublicos } from "@/lib/agenda/combinados-publicos";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ const entrada = z.object({
 const semCache = { "Cache-Control": "no-store" };
 const CATEGORIA: Record<string, string> = { NOBRE: "Horário nobre", PADRAO: "Horário promocional", GERAL: "Todos os horários" };
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/fechamentos/cotacao", async function POST(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   const dados = entrada.safeParse(await request.json().catch(() => null));
@@ -103,4 +104,4 @@ export async function POST(request: NextRequest) {
     }
     return apiErrorResponse(error);
   }
-}
+});

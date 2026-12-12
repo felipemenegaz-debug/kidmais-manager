@@ -1,4 +1,5 @@
 import { transporteMcp } from "./dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,9 +12,9 @@ async function atender(request: Request) {
   return transporteMcp()(request);
 }
 
-export const POST = atender;
-export const GET = atender;
-export const DELETE = atender;
-export const PUT = atender;
-export const PATCH = atender;
-export const OPTIONS = atender;
+export const POST = rota("/api/mcp", atender);
+export const GET = rota("/api/mcp", atender);
+export const DELETE = rota("/api/mcp", atender);
+export const PUT = rota("/api/mcp", atender);
+export const PATCH = rota("/api/mcp", atender);
+export const OPTIONS = rota("/api/mcp", atender);

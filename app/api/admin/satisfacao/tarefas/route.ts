@@ -4,13 +4,14 @@ import { parametroUuid } from "@/lib/marketing/http";
 import { rotaSatisfacaoAdmin } from "@/lib/satisfacao/admin-http";
 import { SatisfacaoError } from "@/lib/satisfacao/erros";
 import { listarTarefas } from "@/lib/satisfacao/tarefas";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Retornos das notas baixas no escopo do tenant (Gestão: todas as unidades; Equipe: unidades com SATISFACAO_TRATAR).
  *  PS-4: `estado` (ABERTA padrão | CONCLUIDA) aplicado no SQL antes do limite e `cursor` da página seguinte. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/satisfacao/tarefas", async function GET(request: NextRequest) {
   return rotaSatisfacaoAdmin(request, exigirApiAdminCrmDisponivel, async ({ tx, tenant }) => {
     const bruto = request.nextUrl.searchParams.get("unidadeId");
     const unidade = parametroUuid(bruto);
@@ -19,4 +20,4 @@ export async function GET(request: NextRequest) {
     if (estado !== "ABERTA" && estado !== "CONCLUIDA") throw new SatisfacaoError("DADOS_INVALIDOS", "Estado inválido.", 400);
     return listarTarefas(tx, tenant, { estabelecimentoId: unidade, estado, cursor: request.nextUrl.searchParams.get("cursor") });
   });
-}
+});

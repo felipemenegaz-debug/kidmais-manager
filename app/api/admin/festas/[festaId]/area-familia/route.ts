@@ -10,6 +10,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +44,7 @@ function erro(error: unknown) {
 const desligada = () => jsonNoStore({ ok: false, erro: "Recurso indisponível.", codigo: "AREA_FAMILIA_DESLIGADA" }, { status: 404 });
 
 /** Painel: pessoas, validade dos links e aparelhos conectados (sem token, CPF nem telefone completo). Só Gestão (AF-R3). */
-export async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const GET = rota("/api/admin/festas/[festaId]/area-familia", async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   if (!areaFamiliaLigada()) return desligada();
   try {
     const { festaId } = await contexto.params;
@@ -56,10 +57,10 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ fe
   } catch (error) {
     return erro(error);
   }
-}
+});
 
 /** Ações do buffet: só Gestão da empresa. O link volta uma única vez (o banco guarda só o hash). */
-export async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const POST = rota("/api/admin/festas/[festaId]/area-familia", async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   if (!areaFamiliaLigada()) return desligada();
   try {
     const { festaId } = await contexto.params;
@@ -91,4 +92,4 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
   } catch (error) {
     return erro(error);
   }
-}
+});

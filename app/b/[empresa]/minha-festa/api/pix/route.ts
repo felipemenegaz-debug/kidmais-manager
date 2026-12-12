@@ -11,6 +11,7 @@ import { db, withTransaction } from "@/lib/db/postgres";
 import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ const MENSAGENS = {
  * Pix copia e cola + QR de uma parcela do contrato da SESSÃO (F2). A parcela só é achada entre as do próprio contrato
  * (consulta filtrada pelo contrato); de outro contrato, mesmo da mesma empresa, é "não encontrada". Nada é gravado.
  */
-export async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
+export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
@@ -62,4 +63,4 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
     console.error("[Kidmais Área da família] falha ao montar Pix", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível montar o Pix agora. Tente novamente.", codigo: "ERRO_PIX" }, 503);
   }
-}
+});

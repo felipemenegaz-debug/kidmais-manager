@@ -13,7 +13,8 @@ import { isPricingServiceError } from '@/lib/comercial/services/errors';
 import type { CatalogoAdicionais } from '@/lib/comercial/services/models';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { lerRegrasPagamento } from '@/lib/comercial/regras-pagamento';
-export async function GET(request: NextRequest, context: {
+import { rota } from "@/lib/log/rota";
+export const GET = rota("/api/admin/contratos/versoes/[versaoId]/edicao", async function GET(request: NextRequest, context: {
     params: Promise<{
         versaoId: string;
     }>;
@@ -80,4 +81,4 @@ export async function GET(request: NextRequest, context: {
     catch (e) {
         return apiErrorResponse(e);
     }
-}
+});

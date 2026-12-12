@@ -5,11 +5,12 @@ import { exigirGestaoNoTenant, withTenantTransaction } from '@/lib/saas/provar-t
 import { recursoIncluido } from '@/lib/assinatura/recursos-plano';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { configuracaoPreReserva, salvarConfiguracaoPreReserva } from '@/lib/pre-reserva/configuracao';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/pre-reserva", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
@@ -28,13 +29,13 @@ export async function GET(request: NextRequest) {
     });
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/pre-reserva", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const entrada: unknown = await request.json();
     const data = await withTenantTransaction(sessao, null, (tx, tenant) => salvarConfiguracaoPreReserva(tx, tenant, sessao, entrada));
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }
-}
+});

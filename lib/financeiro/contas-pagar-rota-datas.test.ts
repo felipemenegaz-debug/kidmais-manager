@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { z } from 'zod';
 import * as calculos from './calculos.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../log/rota.ts';
 
 /**
  * Rota real de contas a pagar com sessão e transação simuladas: o "hoje" entregue a pagarConta vem do relógio do
@@ -40,7 +42,7 @@ function carregar() {
     },
     '@/lib/assinatura/recursos-plano': { exigirRecursoPlano: async () => undefined },
   };
-  new Function('require', 'exports', js)((id: string) => { assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
+  new Function('require', 'exports', js)((id: string) => { if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
   return { POST: exports.POST as (pedido: unknown) => Promise<Response>, chamadas };
 }
 

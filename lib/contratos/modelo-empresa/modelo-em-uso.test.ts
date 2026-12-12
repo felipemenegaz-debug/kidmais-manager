@@ -47,7 +47,7 @@ test("corpo do POST: ação desconhecida, campo extra e tipos errados são recus
 
 test("rota: POST valida o corpo pelo schema estrito, dentro do tenant da sessão, e chama os serviços (sem IA nem PDF)", () => {
   const rota = readFileSync(resolve(root, "app/api/admin/configuracoes/modelo-contrato/route.ts"), "utf8");
-  assert.match(rota, /export async function POST\(request: NextRequest\)/);
+  assert.match(rota, /export const POST = rota\("[^"]+", async function POST\(request: NextRequest\)/);
   assert.match(rota, /acaoModeloEmUsoSchema\.parse\(await request\.json\(\)\)/);
   assert.match(rota, /withTenantTransaction\(sessao, pedido\.empresaId \?\? null/);
   assert.match(rota, /corrigirModeloEmUso\(tx, tenant,/);

@@ -6,6 +6,7 @@ import { exigirCadastroAtivo, exigirPedidoCadastroDestravado, MENSAGEM_PEDIDO_CA
 import { versaoVigente } from '@/lib/cadastro/documentos-legais';
 import { duracaoTesteDias, precoDoCiclo } from '@/lib/assinatura/configuracao';
 import { cpfContratacaoLigado } from '@/lib/assinatura/documento-contratante';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
  * Situação pública do cadastro: aberto ou não, versões vigentes dos documentos, duração do teste e preços configurados.
  * `cpf` é indicativo (chave operacional); o servidor ainda recusa CPF sem a 091 (CPF_INDISPONIVEL).
  */
-export async function GET() {
+export const GET = rota("/api/cadastro", async function GET() {
     try {
         const s = situacaoCadastro();
         let precos: { MENSAL: number | null; ANUAL: number | null } | null = null;
@@ -31,13 +32,13 @@ export async function GET() {
     catch (error) {
         return falhar(error);
     }
-}
+});
 
 /**
  * Pedido de conta. A resposta é a MESMA para qualquer e-mail válido e sai antes do processamento (`after`): nem o
  * conteúdo nem o tempo revelam se a conta já existe.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/cadastro", async function POST(request: NextRequest) {
     try {
         verificarOrigem(request);
         const input = validarPedidoCadastro(await lerJson(request));
@@ -57,4 +58,4 @@ export async function POST(request: NextRequest) {
     catch (error) {
         return falhar(error);
     }
-}
+});

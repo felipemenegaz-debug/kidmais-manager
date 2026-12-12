@@ -328,7 +328,7 @@ test("aba antiga sem o cabeçalho de versão recebe pedido de recarregar só nas
   // P2: o caixa realizado (saldo null sem abertura) e as contas (status "Parcialmente paga") também mudaram de contrato.
   const contratoVersionado = /\b(resumo|painelGeral|relatorio|fluxoCaixa|listarContasPagar)\(/;
   const exigidas = arquivos(raizApp)
-    .filter((caminho) => /export async function GET/.test(readFileSync(new URL(`file://${caminho}`), "utf8")) && contratoVersionado.test(readFileSync(new URL(`file://${caminho}`), "utf8")))
+    .filter((caminho) => /export const GET = rota\(/.test(readFileSync(new URL(`file://${caminho}`), "utf8")) && contratoVersionado.test(readFileSync(new URL(`file://${caminho}`), "utf8")))
     .map((caminho) => decodeURIComponent(caminho).replace(/^.*\/app(\/api\/.*)\/route\.ts$/, "$1"))
     .sort();
   assert.deepEqual(exigidas, [...ROTAS_COM_VERSAO_FINANCEIRA].sort());

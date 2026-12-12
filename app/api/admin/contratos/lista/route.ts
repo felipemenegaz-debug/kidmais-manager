@@ -10,6 +10,7 @@ import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { reservasDaLista } from '@/lib/contratos/reservas/leitura-tela';
+import { rota } from "@/lib/log/rota";
 
 const semCache = { 'Cache-Control': 'no-store' } as const;
 
@@ -21,7 +22,7 @@ const semCache = { 'Cache-Control': 'no-store' } as const;
  * F5: a busca ignora acento nas três fontes (D-F5-3) e `clienteId` (D-F5-2, link da ficha da cliente) prende a página, as
  * contagens e "Para gerar" à cliente, presa à empresa; importados não têm cliente vinculado e ficam fora desse filtro.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos/lista", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const q = request.nextUrl.searchParams;
@@ -66,4 +67,4 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});

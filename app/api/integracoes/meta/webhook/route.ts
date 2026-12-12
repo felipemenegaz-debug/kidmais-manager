@@ -2,6 +2,7 @@ import { after } from 'next/server';
 import { receberWebhookMeta, verificarWebhookMeta } from '@/lib/integracoes/meta/webhook';
 import { persistenciaWebhookMeta } from '@/lib/whatsapp/atendimento/meta';
 import { opcoesRecepcaoAtendimento } from '@/app/api/admin/inteligencia/whatsapp/automacao';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 
@@ -13,9 +14,9 @@ const ambiente = () => ({
 });
 
 /** Verificação do webhook no painel da Meta (token deste ambiente). */
-export async function GET(request: Request) {
+export const GET = rota("/api/integracoes/meta/webhook", async function GET(request: Request) {
   return verificarWebhookMeta(request, ambiente());
-}
+});
 
 /**
  * Eventos assinados da Cloud API. A assinatura é conferida SEMPRE. Sem a recepção do atendimento E a chave
@@ -23,8 +24,8 @@ export async function GET(request: Request) {
  * Com as duas: grava na empresa dona do número conectado (só a piloto, por enquanto); a chave global da IA vem da
  * composition root, como no webhook do Gupshup.
  */
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/meta/webhook", async function POST(request: Request) {
   return receberWebhookMeta(request, ambiente(), (resumo) => {
     after(() => { console.info('[Meta webhook]', JSON.stringify(resumo)); });
   }, persistenciaWebhookMeta(opcoesRecepcaoAtendimento()));
-}
+});

@@ -3,8 +3,9 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { lerCorpo, rotaMarketing } from '@/lib/marketing/http';
 import { atualizarFollowup, lerFila, resumoFila } from '@/lib/oportunidades/gestao-followup';
 import { responsaveis } from '@/lib/oportunidades/consultas';
+import { rota } from "@/lib/log/rota";
 
-export function GET(req: NextRequest) {
+export const GET = rota("/api/admin/marketing/followup", function GET(req: NextRequest) {
   return rotaMarketing(req, exigirApiAdminCrmDisponivel, {capacidade:'MARKETING_VISUALIZAR'}, async ({tx,tenant,capacidades}) => {
     // O Dashboard só quer os contadores: contados no banco, sem carregar os cartões.
     if (req.nextUrl.searchParams.has('resumo')) return resumoFila(tx,tenant);
@@ -12,8 +13,8 @@ export function GET(req: NextRequest) {
     return { ...fila, usuarioId:tenant.usuarioId, responsaveis:await responsaveis(tx,tenant.empresaComprovada),
       editar:capacidades.includes('MARKETING_CAMPANHAS_EDITAR') };
   });
-}
-export function POST(req: NextRequest) {
+});
+export const POST = rota("/api/admin/marketing/followup", function POST(req: NextRequest) {
   return rotaMarketing(req, exigirApiAdminCrmDisponivel, {capacidade:'MARKETING_CAMPANHAS_EDITAR'},
     async ({tx,tenant}) => atualizarFollowup(tx,tenant,await lerCorpo(req)));
-}
+});

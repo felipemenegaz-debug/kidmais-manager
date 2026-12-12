@@ -8,6 +8,8 @@ import type { DbExecutor } from '../../../../lib/db/contracts.ts';
 import * as contratoTenant from '../../../../lib/contratos/services/contrato-tenant.ts';
 import { executarNoTenant, type SessaoParaTenant } from '../../../../lib/saas/provar-tenant.ts';
 import { chaveIdempotenciaNoPagamento } from '../../../../lib/pagamentos/services/idempotencia.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../../../lib/log/rota.ts';
 
 /**
  * C1/C2: rotas administrativas de Pagamentos e o financeiro por contrato, carregadas de verdade, com o helper
@@ -18,7 +20,7 @@ import { chaveIdempotenciaNoPagamento } from '../../../../lib/pagamentos/service
 function carregar(path: string, deps: Record<string, unknown>) {
   const exports: Record<string, unknown> = {};
   const js = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function('require', 'exports', js)((id: string) => { assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
+  new Function('require', 'exports', js)((id: string) => { if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
   return exports;
 }
 

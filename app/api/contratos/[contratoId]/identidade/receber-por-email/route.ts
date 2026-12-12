@@ -11,6 +11,7 @@ import {
   noStoreContrato,
   type ContratoRouteContext,
 } from "../../../route-utils";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ const schema = z.object({
   acessoToken: z.string().min(1).max(4096),
 }).strict();
 
-export async function POST(request: NextRequest, context: ContratoRouteContext) {
+export const POST = rota("/api/contratos/[contratoId]/identidade/receber-por-email", async function POST(request: NextRequest, context: ContratoRouteContext) {
   const limite = await limitarPublico(request, "IDENTIDADE");
   if (limite) return noStoreContrato(limite);
   const limiteBanco = await limitarRotaPublicaNoBanco(request, LIMITES.RESERVA_EMAIL_ORIGEM, "contrato:reserva-email");
@@ -55,4 +56,4 @@ export async function POST(request: NextRequest, context: ContratoRouteContext) 
     }
     return erroContratoPublico(error);
   }
-}
+});

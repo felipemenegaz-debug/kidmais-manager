@@ -9,6 +9,7 @@ import { exigirCapacidadeMarketing } from "@/lib/marketing/capacidades";
 import { exigirRecursoPlano } from "@/lib/assinatura/recursos-plano";
 import type { DbExecutor } from "@/lib/db/contracts";
 import type { TenantComprovado } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ async function exigirMarketingSeContato(tx: DbExecutor, tenant: TenantComprovado
   await exigirRecursoPlano(tx, tenant.empresaComprovada, "MARKETING");
   await exigirCapacidadeMarketing(tx, tenant, escrita ? "MARKETING_CAMPANHAS_EDITAR" : "MARKETING_VISUALIZAR");
 }
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/atribuicoes", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: null, plano: false }, async ({ tx, tenant }) => {
     const q = request.nextUrl.searchParams;
     const alvoTipo = q.get("alvoTipo");
@@ -43,12 +44,12 @@ export async function GET(request: NextRequest) {
     const outrasFestasDoCliente = alvoTipo === "FECHAMENTO" ? await outrasFestasDoClienteDaNegociacao(tx, empresaId, alvoId) : null;
     return { vigente, herdadaDoCliente, historico, somenteLeitura, origens: await lerOrigens(tx, empresaId), campanhas, outrasFestasDoCliente };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/atribuicoes", async function POST(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: null, plano: false }, async ({ tx, tenant }) => {
     const input = esquemaOrigemManual.parse(await lerCorpo(request));
     await exigirMarketingSeContato(tx, tenant, input.alvoTipo, true);
     return registrarOrigemManual(tx, tenant.empresaComprovada, tenant.usuarioId, input);
   });
-}
+});

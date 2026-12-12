@@ -5,6 +5,8 @@ import test from 'node:test';
 import ts from 'typescript';
 import { z } from 'zod';
 import * as errosDoServidor from '../../../lib/http/erros-do-servidor.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../../lib/log/rota.ts';
 
 const requireLocal = createRequire(import.meta.url);
 const contratoId = '00000000-0000-4000-8000-000000000001';
@@ -33,7 +35,7 @@ function ambiente() {
     }).outputText;
     new Function('require', 'exports', 'console', code)((name: string) => {
       // No real service, provider or database module may be loaded by this test.
-      assert.ok(Object.hasOwn(dependencies, name), 'Unexpected dependency');
+      if (name === '@/lib/log/rota') return rotaObservada; assert.ok(Object.hasOwn(dependencies, name), 'Unexpected dependency');
       return dependencies[name];
     }, exports, safeConsole);
     return exports;

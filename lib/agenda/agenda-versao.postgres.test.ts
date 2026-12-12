@@ -1049,7 +1049,12 @@ test("T-D2: o GET não altera o agregado nem as regras; só chama leitores", asy
   assert.equal((await resposta(await carregarRota(sessaoDe(c.usuario)).GET(pedidoGet()))).status, 200);
   assert.deepEqual(await fotografia(c), antes);
   const fonte = readFileSync(resolve(raiz, "app/api/admin/configuracoes/agenda/route.ts"), "utf8");
-  const get = fonte.slice(fonte.indexOf("export async function GET"), fonte.indexOf("export async function POST"));
+  const inicioGet = fonte.indexOf("export const GET = rota(");
+  const inicioPost = fonte.indexOf("export const POST = rota(");
+  assert.ok(inicioGet >= 0 && inicioPost > inicioGet, "recorte do GET: GET antes do POST na fonte da rota");
+  const get = fonte.slice(inicioGet, inicioPost);
+  assert.match(get, /async function GET\(/, "recorte contém o corpo do GET");
+  assert.doesNotMatch(get, /function POST\(/, "recorte não invade o POST");
   for (const escritor of ["salvarAgendaEscopo", "desativarHorarioAPartirDe", "cancelarDesativacao", "criarSalaoCombinado", "desativarSalao"]) {
     assert.doesNotMatch(get, new RegExp(escritor), escritor);
   }

@@ -6,11 +6,12 @@ import { listarContratacoes } from '@/lib/fechamentos/contratacoes';
 import { podeCancelarFechamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { reservasDaLista } from '@/lib/contratos/reservas/leitura-tela';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/fechamentos/contratacoes", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const raw = request.nextUrl.searchParams.get('clienteId');
@@ -27,4 +28,4 @@ export async function GET(request: NextRequest) {
             });
         return jsonNoStore({ ok: true, data: { itens, total: itens.length, podeCancelarFechamento } });
     } catch (error) { return apiErrorResponse(error); }
-}
+});

@@ -17,6 +17,8 @@ import { respostaDeErroAtendimento } from '../whatsapp/atendimento/erros.ts';
 import { closeDatabasePool, db, observarErrosDoPool } from '../db/postgres.ts';
 // Namespace: no código anterior à 6a o export não existia, e cada teste falha sozinho em vez de o arquivo não carregar.
 import * as instrumentacao from '../../instrumentation.ts';
+// Observabilidade 6b-1: as rotas carregadas aqui passam pelo invólucro rota() de verdade.
+import * as rotaObservada from '../log/rota.ts';
 
 const req = createRequire(import.meta.url);
 const { NextRequest, NextResponse } = req('next/server') as typeof import('next/server');
@@ -52,6 +54,7 @@ function carregar(arquivo: string, dubles: Record<string, unknown>) {
   new Function('require', 'exports', code)((nome: string) => {
     if (nome in dubles) return dubles[nome];
     if (/erros-do-servidor(\.ts)?$/.test(nome)) return errosDoServidor;
+    if (nome === '@/lib/log/rota') return rotaObservada;
     if (nome === 'next/server' || nome === 'zod') return req(nome);
     return nenhum;
   }, exports);
@@ -1090,4 +1093,63 @@ test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rot
   for (const [nome, motivo] of [['acao', 'ações da família indisponíveis (migration 125 ausente)'], ['trocar', 'troca de festa indisponível (migration 156 ausente)']]) {
     assert.ok(readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8').includes(`indisponivelArea("${motivo}"`), nome);
   }
+});
+
+// Observabilidade 6b-1: os três funis da 6a ganham req, rota e empresa quando há contexto; prefixo e texto não mudam.
+test('6b-1: linha do onRequestError leva req só do cabeçalho no formato exato; sem id, idêntica à da 6a', () => {
+  const ID = '0f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b';
+  const contexto = { routePath: '/api/clientes/[id]', routeType: 'route' };
+  const erro = Object.assign(new Error('x'), { digest: 'abc' });
+  const base = linhaDoErroDaRequisicao(erro, { path: '/api/clientes/1', method: 'GET' }, contexto);
+  const comId = linhaDoErroDaRequisicao(erro, { path: '/api/clientes/1', method: 'GET', headers: { 'x-kidmais-requisicao': ID } }, contexto);
+  assert.equal(comId, base.replace('"tipo":"route",', () => `"tipo":"route","req":"${ID}",`));
+  const comHeaders = linhaDoErroDaRequisicao(erro, { method: 'GET', headers: new Headers({ 'x-kidmais-requisicao': ID }) }, contexto);
+  assert.ok(comHeaders.includes(`"req":"${ID}"`), comHeaders);
+  for (const ruim of ['texto livre', ID.toUpperCase(), `${ID} x`, 'fulano@exemplo.com', '', 12])
+    assert.equal(linhaDoErroDaRequisicao(erro, { path: '/api/clientes/1', method: 'GET', headers: { 'x-kidmais-requisicao': ruim } }, contexto), base, String(ruim));
+});
+
+test('6b-1 r1: rota do onRequestError: modelo do contexto aberto; senão routePath do Next; marcador só sem os dois', async () => {
+  const ID = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+  const { comContexto } = await import('../log/contexto.ts');
+  const erro = Object.assign(new Error('x'), { digest: 'abc' });
+  const pedido = { path: '/api/x/cliente-sintetico', method: 'GET' };
+  const rotaDe = (linha: string) => JSON.parse(linha.slice(linha.indexOf('{'), linha.indexOf(',"erro":')) + '}').rota;
+  const dentro = (contexto: { routePath?: unknown; routeType?: unknown }) =>
+    comContexto({ req: ID, rota: '/api/x/[id]', metodo: 'GET' }, () => linhaDoErroDaRequisicao(erro, pedido, contexto));
+  // Dentro do contexto, sem routePath: o modelo do contexto (antes saía o marcador).
+  assert.equal(rotaDe(dentro({ routeType: 'route' })), '/api/x/[id]');
+  // Dentro do contexto, com routePath do Next: continua o do contexto (só escolhe a fonte, não normaliza).
+  assert.equal(rotaDe(dentro({ routePath: '/api/x/[id]/route', routeType: 'route' })), '/api/x/[id]');
+  // Fora do contexto: routePath validado do Next, como chega; inválido ou ausente, o marcador.
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, { routePath: '/api/x/[id]/route' })), '/api/x/[id]/route');
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, { routePath: '/api/clientes/12345678901' })), '<sem modelo>');
+  assert.equal(rotaDe(linhaDoErroDaRequisicao(erro, pedido, {})), '<sem modelo>');
+  for (const l of [dentro({}), linhaDoErroDaRequisicao(erro, pedido, {})]) assert.ok(!l.includes('cliente-sintetico'), l);
+});
+
+test('6b-1: dentro de rota(), falha de serviço e erro não tratado ganham o terceiro argumento com req, rota e empresa', async (t) => {
+  const linhas = capturar(t);
+  const ID = '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d';
+  const EMPRESA = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  const { apiErrorResponse } = carregar('lib/http/api-response.ts', {}) as { apiErrorResponse: (e: unknown) => Response };
+  const { anotarEmpresa } = await import('../log/contexto.ts');
+  const pedido = new Request('http://teste.local/api/x/123?email=fulano@exemplo.com', { headers: { 'x-kidmais-requisicao': ID } });
+  const r = await rotaObservada.rota<(req: Request) => Promise<Response>>('/api/x/[id]', async () => {
+    anotarEmpresa(EMPRESA);
+    registrarFalhaDeServico('[Kidmais Teste]', erroDoPg(), 503);
+    return apiErrorResponse(erroDoPg());
+  })(pedido);
+  assert.equal(r.status, 500);
+  semDadoDoPg(linhas);
+  assert.equal(linhas.length, 2);
+  const campos = `{"req":"${ID}","rota":"/api/x/[id]","empresa":"${EMPRESA}"}`;
+  assert.ok(linhas[0].startsWith('[Kidmais Teste] falha de serviço (status 503) {') && linhas[0].endsWith(`} ${campos}`), linhas[0]);
+  assert.match(linhas[1], new RegExp(`^\\[Kidmais CRM API\\] erro não tratado \\(ref [0-9A-F]{8}\\) \\{.*\\} ${campos.replace(/[[\]]/g, '\\$&')}$`));
+  for (const l of linhas) assert.ok(!l.includes('/api/x/123') && !l.includes('email='), l);
+  // Fora de rota(), as mesmas chamadas não levam o terceiro argumento (linha da 6a).
+  linhas.length = 0;
+  registrarFalhaDeServico('[Kidmais Teste]', erroDoPg(), 503);
+  apiErrorResponse(erroDoPg());
+  assert.ok(linhas.every((l) => l.endsWith('}') && !l.includes('"req"')), linhas.join('\n'));
 });

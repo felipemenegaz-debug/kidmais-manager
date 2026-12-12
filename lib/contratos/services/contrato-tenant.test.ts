@@ -113,8 +113,8 @@ test("B2 rotas: painel, detalhe, financeiro (GET/POST/comprovantes) e contrato p
   assert.doesNotMatch(painel, /db\(\)/, "sem consulta global no painel");
 
   const fin = readFileSync("app/api/admin/contratos/[contratoId]/financeiro/[[...acao]]/route.ts", "utf8");
-  const get = fin.slice(fin.indexOf("export async function GET"), fin.indexOf("export async function POST"));
-  const post = fin.slice(fin.indexOf("export async function POST"));
+  const get = fin.slice(fin.indexOf("export const GET = rota("), fin.indexOf("export const POST = rota("));
+  const post = fin.slice(fin.indexOf("export const POST = rota("));
   // C2: prova e leitura/escrita na MESMA transação (noTenant → executarComPosseNoTenant, executor).
   assert.match(fin, /executarComPosseNoTenant\(sessao,request\.nextUrl\.searchParams\.get\('empresaId'\),id,contratoNoTenant,\{withTenantTransaction\},trabalho\)/);
   assert.ok(get.indexOf("return await noTenant(request,sessao,id,async tx=>{") < get.indexOf("pagamento_devolucao_comprovantes"), "GET: comprovante lido dentro da transação da prova");
@@ -124,8 +124,8 @@ test("B2 rotas: painel, detalhe, financeiro (GET/POST/comprovantes) e contrato p
   assert.doesNotMatch(fin, /\bdb\(\)|withTransaction\(/, "nenhuma leitura/escrita fora da transação do tenant");
 
   const contratos = readFileSync("app/api/admin/contratos/route.ts", "utf8");
-  const getC = contratos.slice(contratos.indexOf("export async function GET"), contratos.indexOf("export async function POST"));
-  const postC = contratos.slice(contratos.indexOf("export async function POST"));
+  const getC = contratos.slice(contratos.indexOf("export const GET = rota("), contratos.indexOf("export const POST = rota("));
+  const postC = contratos.slice(contratos.indexOf("export const POST = rota("));
   assert.ok(getC.indexOf("fechamentoNoTenant") > 0 && getC.indexOf("fechamentoNoTenant") < getC.indexOf("obterContratoPorFechamento("));
   assert.match(getC, /executarComPosseNoTenant\(sessao, request\.nextUrl\.searchParams\.get\("empresaId"\), parsed\.data, fechamentoNoTenant, \{ withTenantTransaction \}, \(tx\) => obterContratoPorFechamento\(parsed\.data, tx\)\)/, "D1: contrato lido no tx da prova");
   assert.doesNotMatch(contratos, /exigirPosseNoTenant/);

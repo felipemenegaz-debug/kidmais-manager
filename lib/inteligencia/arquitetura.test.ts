@@ -116,6 +116,8 @@ const PERMITIDOS_ROTAS: Readonly<Record<string, readonly string[]>> = {
   // Observabilidade 6a r6: o sanitizador comum do log (infraestrutura sem domínio, sem SQL): o erro vai ao console só
   // como nome, código e local, nunca o objeto cru.
   "lib/http/erros-do-servidor": ["erroParaLog"],
+  // Observabilidade 6b-1: o invólucro rota() de todo método HTTP (infraestrutura sem domínio, sem SQL).
+  "lib/log/rota": ["rota"],
   "lib/saas/provar-tenant": ["withTenantTransaction"],
   // AI V1 (Establishment Context): prova da unidade no Core, dentro da transação do Tenant Context.
   "lib/saas/provar-estabelecimento": ["provarEstabelecimento"],
@@ -280,8 +282,8 @@ test("rotas da IA: composition root sem SQL, só POST, com guard e Tenant Contex
     assert.deepEqual(violacoes(codigo, arquivo, REGRAS_ROTAS), [], relative(raiz, arquivo));
     assert.doesNotMatch(codigo, /process\.env\.(DATABASE_URL|ADMIN_AUTH_SECRET)|\.env\.local/);
     if (basename(arquivo) === "route.ts") {
-      assert.match(codigo, /export async function POST/);
-      assert.doesNotMatch(codigo, /export (async )?function (GET|PUT|PATCH|DELETE)/);
+      assert.match(codigo, /export const POST = rota\("[^"]+", async function POST\(/);
+      assert.doesNotMatch(codigo, /export ((async )?function|const) (GET|PUT|PATCH|DELETE)\b/);
       assert.match(codigo, /searchParams\.get\("empresaId"\)/);
     }
   }

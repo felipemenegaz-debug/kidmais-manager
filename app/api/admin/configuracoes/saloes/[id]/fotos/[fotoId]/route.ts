@@ -4,12 +4,13 @@ import { exigirApresentacaoInstalada, lerFotoSalao } from "@/lib/agenda/salao-ap
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Prévia administrativa da foto ativa de um salão da empresa comprovada. Nunca pública nem em cache compartilhado. */
-export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string; fotoId: string }> }) {
+export const GET = rota("/api/admin/configuracoes/saloes/[id]/fotos/[fotoId]", async function GET(request: NextRequest, { params }: { params: Promise<{ id: string; fotoId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const p = await params;
@@ -28,4 +29,4 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

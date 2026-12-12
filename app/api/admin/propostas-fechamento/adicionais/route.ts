@@ -7,6 +7,7 @@ import { PropostaError } from "@/lib/fechamentos/propostas/erros";
 import { filtrosDaConsulta, rotaNoTenant } from "@/lib/fechamentos/propostas/http";
 import { exigirPropostasInstaladas } from "@/lib/fechamentos/propostas/servico-admin";
 import { dataIsoValida } from "@/lib/disponibilidade/services/horario.utils";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
  * (1 a LIMITE_CONVIDADOS, o mesmo do esquema) em vez do teto de 1.000. Chave desligada: 404, como as demais rotas.
  * GET ?pacote=&data=&convidados= → { ok: true, data: { adicionais } }; erro no formato { ok:false, codigo, erro }.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/propostas-fechamento/adicionais", async function GET(request: NextRequest) {
   return rotaNoTenant(request, async (tx, tenant) => {
     // r3 (Astra r2 P2): sem a 151, 503 NAO_INSTALADO como as demais rotas da proposta, antes da leitura comercial.
     await exigirPropostasInstaladas(tx);
@@ -33,4 +34,4 @@ export async function GET(request: NextRequest) {
     });
     return { adicionais };
   });
-}
+});

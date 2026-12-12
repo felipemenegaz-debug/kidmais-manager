@@ -7,6 +7,7 @@ import {
   criarIdentityServiceComAmbiente,
   isIdentityServiceError,
 } from "@/lib/identidade/services";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/identidade/contexto", async function POST(request: NextRequest) {
   let body: unknown;
   try {
     body = await request.json();
@@ -108,4 +109,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

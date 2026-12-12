@@ -4,10 +4,11 @@ import { entradaGupshup } from '@/lib/whatsapp/atendimento/core';
 import { receberEntrada, receberStatus } from '@/lib/whatsapp/atendimento/service';
 import { recepcaoAtiva } from '@/lib/whatsapp/atendimento/configuracao';
 import { opcoesRecepcaoAtendimento } from '@/app/api/admin/inteligencia/whatsapp/automacao';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/gupshup/webhook", async function POST(request: Request) {
     return receiveGupshupWebhook(request, {
         GUPSHUP_WEBHOOK_SECRET: process.env.GUPSHUP_WEBHOOK_SECRET,
         KIDMAIS_DEPLOY_ENV: process.env.KIDMAIS_DEPLOY_ENV,
@@ -21,4 +22,4 @@ export async function POST(request: Request) {
         if (event.eventType === 'message') { const entrada = entradaGupshup(raw); if (entrada) await receberEntrada(entrada, opcoesRecepcaoAtendimento()); }
         else await receberStatus(raw);
     } : undefined);
-}
+});

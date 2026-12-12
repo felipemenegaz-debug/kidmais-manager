@@ -4,6 +4,7 @@ import { responderArea } from '@/lib/area-familia/http';
 import { db } from '@/lib/db/postgres';
 import { confirmarEntradaMeuPedido, cookieMeuPedido } from '@/lib/pre-reserva/acesso-pedido';
 import { corpoMeuPedido, rotaMeuPedido } from '@/lib/pre-reserva/http-familia';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,7 @@ const entrada = z.object({
   codigo: z.string().trim().regex(/^\d{6}$/),
 }).strict();
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/meu-pedido/entrada/confirmar", async function POST(request: NextRequest) {
   return rotaMeuPedido(request, async ({ empresaId, pepper }) => {
     const { desafio, codigo } = await corpoMeuPedido(request, entrada);
     const token = await confirmarEntradaMeuPedido(db(), empresaId, desafio, codigo, pepper);
@@ -22,4 +23,4 @@ export async function POST(request: NextRequest) {
     resposta.cookies.set(cookieMeuPedido(empresaId, token));
     return resposta;
   }, 'CONFIRMAR_IDENTIDADE');
-}
+});

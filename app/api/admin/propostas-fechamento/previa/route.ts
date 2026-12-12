@@ -3,6 +3,7 @@ import { exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-ap
 import { jsonNoStore } from "@/lib/http/api-response";
 import { corpoJson, empresaSolicitada, fechamentoNegociadoLigado, respostaDesligada, respostaErroProposta } from "@/lib/fechamentos/propostas/http";
 import { previaProposta } from "@/lib/fechamentos/propostas/servico-admin";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
  * POST { entrada da proposta } → prévia SÓ LEITURA (mesmas validações e a mesma conta da publicação), na transação
  * REPEATABLE READ READ ONLY com a prova de tenant sem trava. Horário ocupado → { horario: { situacao: "OCUPADO" } }.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/propostas-fechamento/previa", async function POST(request: NextRequest) {
   if (!fechamentoNegociadoLigado()) return respostaDesligada();
   try {
     await exigirApiAdminCrmDisponivel(request);
@@ -20,4 +21,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return respostaErroProposta(error);
   }
-}
+});

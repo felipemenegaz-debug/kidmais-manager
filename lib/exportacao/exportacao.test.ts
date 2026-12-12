@@ -447,7 +447,7 @@ test('estático: exceção da suspensa só na exportação; POST com CSRF; fluxo
     assert.match(pacote, /'\/opt\/render\/project\/src\/data'/);
     assert.match(pacote, /DECLARE exportacao_cursor NO SCROLL CURSOR/);
     const rota = readFileSync('app/api/admin/exportacao/route.ts', 'utf8');
-    assert.match(rota, /export async function POST\(request: NextRequest\)/);
+    assert.match(rota, /export const POST = rota\("[^"]+", async function POST\(request: NextRequest\)/);
     assert.match(rota, /exigirApiAdminCrmDisponivel\(request\)/, 'POST passa pela origem + CSRF do Admin');
     assert.match(rota, /if \(bruto === "completa"\) throw/, 'pacote completo não sai por GET');
     assert.match(rota, /exigirMesmaOrigem\(request\)/, 'CSV por GET recusa navegação de outro site');

@@ -11,6 +11,7 @@ import { adquirirDocumentoFamilia, materializarDocumentoFamilia, type PedidoDocu
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ const indisponivel = () =>
  * `festa` igual à da sessão: a festa aberta. Diferente: uma festa passada do mesmo cadastro (alvoDaFestaPassada, na mesma
  * transação); recusada, 404 igual. Um link da festa A nunca entrega o documento da festa B.
  */
-export async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
+export const GET = rota("/b/[empresa]/minha-festa/api/documento", async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
@@ -75,4 +76,4 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
     console.error("[Kidmais Área da família] falha ao abrir documento", erroParaLog(error));
     return indisponivel();
   }
-}
+});

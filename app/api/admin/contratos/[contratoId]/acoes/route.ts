@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { acaoContratoPorContratoSchema, operarContratoPorContrato } from '@/lib/contratos/services/administrativo.service';
 import { apiErrorResponse } from '@/lib/http/api-response';
+import { rota } from "@/lib/log/rota";
 /** F1a: ações pelo contrato quando não há versão utilizável (retomar ou cancelar a contratação). */
-export async function POST(request: NextRequest, context: {
+export const POST = rota("/api/admin/contratos/[contratoId]/acoes", async function POST(request: NextRequest, context: {
     params: Promise<{
         contratoId: string;
     }>;
@@ -21,4 +22,4 @@ export async function POST(request: NextRequest, context: {
     catch (e) {
         return apiErrorResponse(e);
     }
-}
+});

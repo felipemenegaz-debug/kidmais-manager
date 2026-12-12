@@ -5,8 +5,9 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { analiseCadastroSchema } from "../schemas";
+import { rota } from "@/lib/log/rota";
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/clientes/analisar-cadastro", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const body = await request.json();
@@ -28,4 +29,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

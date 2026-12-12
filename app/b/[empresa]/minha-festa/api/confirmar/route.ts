@@ -10,6 +10,7 @@ import { LIMITES } from "@/lib/area-familia/limites";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { withTransaction } from "@/lib/db/postgres";
 import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +22,7 @@ const corpo = z.object({
 }).strict();
 
 /** Passo 2 da entrada: código → sessão (cookie HttpOnly só da área desta empresa). */
-export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
+export const POST = rota("/b/[empresa]/minha-festa/api/confirmar", async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!origemPublicaValida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
@@ -48,4 +49,4 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     console.error("[Kidmais Área da família] falha ao confirmar entrada", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível entrar agora. Tente novamente.", codigo: "ERRO_CONFIRMAR" }, 503);
   }
-}
+});

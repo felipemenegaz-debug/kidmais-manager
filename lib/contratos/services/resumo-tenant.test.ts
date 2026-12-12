@@ -120,7 +120,7 @@ test("rota e tela: o Resumo (e o PDF) só leem pela rota com Tenant Context, nun
   // 124: o painel junta a data do papel do cliente lida no mesmo tx.
   assert.match(rota, /painel: async \(id, tx\) => \(\{ \.\.\.await detalheAdministrativo\(id, tx\), papelCliente: await datasPapelClienteDoContrato\(tx, id\) \}\),\s+financeiro: consultarPainelFinanceiro,/);
   assert.match(rota, /searchParams\.get\("empresaId"\)/);
-  assert.doesNotMatch(rota, /export async function (POST|PUT|PATCH|DELETE)/);
+  assert.doesNotMatch(rota, /export (?:async )?function (POST|PUT|PATCH|DELETE)\b|export const (POST|PUT|PATCH|DELETE)\b/);
   const tela = readFileSync("components/admin/ResumoContratacao.tsx", "utf8");
   const apoio = readFileSync("components/admin/resumo-contratacao.ts", "utf8");
   assert.doesNotMatch(tela + apoio, /contratos\/painel/);

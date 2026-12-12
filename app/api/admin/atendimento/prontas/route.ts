@@ -4,6 +4,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { arquivarPronta, favoritarPronta, listarProntas, prepararRascunho, publicarPronta, salvarPronta } from '@/lib/whatsapp/atendimento/prontas-servico';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { OPCOES_CARDAPIO } from '@/lib/whatsapp/atendimento/prontas';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -19,10 +20,10 @@ const pedidoSchema = z.discriminatedUnion('acao', [
 const resposta = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 function erro(error: unknown) { const r = respostaDeErroAtendimento(error); return resposta(r.corpo, r.status); }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/atendimento/prontas", async function GET(request: NextRequest) {
   try { const sessao = await exigirApiAdminCrmDisponivel(request); return resposta({ ok: true, data: await listarProntas(sessao, { gerenciar: request.nextUrl.searchParams.get('gerenciar') === '1' }) }); } catch (e) { return erro(e); }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/atendimento/prontas", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const pedido = pedidoSchema.safeParse(await request.json());
@@ -34,4 +35,4 @@ export async function POST(request: NextRequest) {
     if (p.acao === 'favoritar') { await favoritarPronta(sessao, p); return resposta({ ok: true }); }
     return resposta({ ok: true, data: await prepararRascunho(sessao, p) });
   } catch (e) { return erro(e); }
-}
+});

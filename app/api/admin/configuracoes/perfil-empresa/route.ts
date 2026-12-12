@@ -11,6 +11,7 @@ import { criarPerfilDaEmpresa, elegibilidadeConcessaoInicial } from '@/lib/perfi
 import { LOGO_MAX_DATA_URL } from '@/lib/perfil/logo-limites';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant, perfilDoTenantOuNulo } from '@/lib/perfil/tenant';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -93,7 +94,7 @@ function fail(error: unknown) {
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/perfil-empresa", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
@@ -129,9 +130,9 @@ export async function GET(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/perfil-empresa", async function POST(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const body = corpo.parse(await request.json());
@@ -175,4 +176,4 @@ export async function POST(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});
