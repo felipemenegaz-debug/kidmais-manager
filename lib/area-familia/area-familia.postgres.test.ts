@@ -241,12 +241,14 @@ test("123: contrato cancelado, festa invalidada, pessoa removida e área fechada
     assert.equal(await sessao(g, eg.token), null, "festa invalidada: sessão cai");
     assert.deepEqual(await iniciar(g, lg, g.cpf), { ok: false, motivo: "RECUSADO" });
 
-    // Área fechada (festa há mais de 30 dias): data movida sem gatilhos (só o predicado de tempo está em teste).
+    // Área fechada (festa há mais de 30 dias): data movida sem gatilhos (só o predicado de tempo está em teste). A data é a
+    // de São Paulo, como no fechamento (SQL_FECHAMENTO_AREA); current_date segue o fuso do servidor (UTC na CI) e, entre
+    // 00:00 e 03:00 UTC, ficaria um dia à frente e a área ainda estaria aberta.
     const h = await festa(160);
     const lh = tokenDo((await admin().gerarLinkArea(executor(a), h.ctx, h.festaId, "CONTRATANTE")).caminho);
     const eh = await entrar(h, lh, h.cpf);
     await a.query("SET LOCAL session_replication_role = replica");
-    await a.query("UPDATE fechamentos SET data_evento = current_date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [h.contratoId]);
+    await a.query("UPDATE fechamentos SET data_evento = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [h.contratoId]);
     await a.query("SET LOCAL session_replication_role = origin");
     assert.equal(await sessao(h, eh.token), null, "área fechada: sessão não vale");
     assert.deepEqual(await iniciar(h, lh, h.cpf), { ok: false, motivo: "RECUSADO" });
