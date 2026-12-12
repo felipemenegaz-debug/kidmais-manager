@@ -52,6 +52,10 @@ test("ids repetidos viram um; empresa e exceção vão como parâmetro; importad
   assert.match(principal.sql, /k\.assinado_em IS NOT NULL AND k\.cancelado_em IS NULL/);
   assert.match(principal.sql, /f\.status IS DISTINCT FROM 'CANCELADO'/);
   assert.match(principal.sql, /c\.empresa_id = \$1::uuid/);
+  assert.match(principal.sql, /f\.empresa_id = \$1::uuid/, "r2 Astra P2: fechamento histórico sem empresa não conta");
+  assert.match(principal.sql, /WITH RECURSIVE/, "r2 Astra P2: cadeia de mescla A → B → C");
+  assert.match(principal.sql, /NOT p\.id = ANY\(s\.caminho\)/);
+  assert.match(principal.sql, /NOT m\.id = ANY\(g\.caminho\)/);
 });
 
 test("sem as tabelas de importação: conta só as festas do Core", async () => {

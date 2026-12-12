@@ -5,11 +5,15 @@ import type { DbExecutor } from "../db/contracts.ts";
  * cada cadastro com a mesma regra da guarda (lib/guarda/marcos.ts, `lerMarcosDoCliente`):
  *   - festa do Core = fechamento com contrato assinado; festa cancelada (contrato cancelado ou fechamento CANCELADO) não conta;
  *   - contrato histórico importado (ia_importacoes IMPORTADA) e ainda não integrado conta como festa;
- *   - mescla: o cadastro MESCLADO conta pelo principal, e o principal soma os mesclados nele.
+ *   - mescla: o cadastro MESCLADO conta pelo principal FINAL (cadeias A → B → C), que soma todos os mesclados nele;
+ *   - só festas da própria empresa (fechamento histórico sem empresa comprovada, da 054, não conta).
  * Nada é gravado: o número é calculado na leitura (o buffet não mantém contador).
  */
 
 /** A partir de quantas festas o cadastro é "cliente recorrente". */
+/** Trava das cadeias de mescla (A → B → C …): nenhum cadastro real chega perto; protege contra ciclo. */
+const PROFUNDIDADE_MESCLA = 20;
+
 export const FESTAS_PARA_RECORRENTE = 2;
 
 export function ehRecorrente(festas: number | null | undefined): boolean {
@@ -52,20 +56,32 @@ export async function contarFestasContratadas(
     : "0";
   const r = await tx.query<{ cliente_id: string; festas: number }>(
     `/* clientes:festas-contratadas */
-     WITH alvo AS (
-       SELECT c.id AS pedido, COALESCE(CASE WHEN c.status = 'MESCLADO' THEN c.cliente_principal_id END, c.id) AS principal
+     WITH RECURSIVE subir AS (
+       -- Sobe a cadeia de mescla (A mesclado em B, B depois em C) até o principal final, dentro da empresa.
+       SELECT c.id AS pedido, c.id AS atual, c.status, c.cliente_principal_id AS pai, 0 AS nivel, ARRAY[c.id] AS caminho
          FROM clientes c
         WHERE c.empresa_id = $1::uuid AND c.id = ANY($2::uuid[])
+       UNION ALL
+       SELECT s.pedido, p.id, p.status, p.cliente_principal_id, s.nivel + 1, s.caminho || p.id
+         FROM subir s
+         JOIN clientes p ON p.id = s.pai AND p.empresa_id = $1::uuid
+        WHERE s.status = 'MESCLADO' AND NOT p.id = ANY(s.caminho) AND s.nivel < ${PROFUNDIDADE_MESCLA}
+     ), alvo AS (
+       SELECT DISTINCT ON (s.pedido) s.pedido, s.atual AS principal FROM subir s ORDER BY s.pedido, s.nivel DESC
      ), grupo AS (
-       SELECT a.pedido, m.id AS membro
-         FROM alvo a
-         JOIN clientes m ON m.empresa_id = $1::uuid
-          AND (m.id = a.principal OR (m.status = 'MESCLADO' AND m.cliente_principal_id = a.principal))
+       -- Desce do principal final por todos os cadastros mesclados nele, direta ou indiretamente (com trava de ciclo).
+       SELECT a.pedido, a.principal AS membro, 0 AS nivel, ARRAY[a.principal] AS caminho FROM alvo a
+       UNION ALL
+       SELECT g.pedido, m.id, g.nivel + 1, g.caminho || m.id
+         FROM grupo g
+         JOIN clientes m ON m.empresa_id = $1::uuid AND m.status = 'MESCLADO' AND m.cliente_principal_id = g.membro
+        WHERE NOT m.id = ANY(g.caminho) AND g.nivel < ${PROFUNDIDADE_MESCLA}
      )
      SELECT a.pedido::text AS cliente_id,
             ((SELECT count(DISTINCT f.id)
                 FROM fechamentos f
-               WHERE f.cliente_id IN (SELECT g.membro FROM grupo g WHERE g.pedido = a.pedido)
+               WHERE f.empresa_id = $1::uuid
+                 AND f.cliente_id IN (SELECT g.membro FROM grupo g WHERE g.pedido = a.pedido)
                  AND f.status IS DISTINCT FROM 'CANCELADO'
                  AND ($3::uuid IS NULL OR f.id <> $3::uuid)
                  AND EXISTS (SELECT 1 FROM contratos k

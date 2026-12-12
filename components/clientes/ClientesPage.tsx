@@ -108,7 +108,7 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
                     {!cadastroCompleto && <small>Cadastro incompleto</small>}
                   </span>
                   <span>{formatTelefone(cliente.whatsapp ?? cliente.telefone)}</span>
-                  <span>
+                  <span className={styles.selos}>
                     <b className={`${styles.statusBadge} ${styles.statusNeutral}`}>Cliente {cliente.status === "ATIVO" ? "ativo" : "inativo"}</b>
                     {seloRecorrente(festasContratadas) && <b className={`${styles.statusBadge} ${styles.statusProgress}`}>{seloRecorrente(festasContratadas)}</b>}
                   </span>
@@ -124,7 +124,7 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
                     <div>
                       <strong>{nomeExibicaoCliente(cliente)}</strong>
                       {!cadastroCompleto && <small>Cadastro incompleto</small>}
-                      {seloRecorrente(festasContratadas) && <small>{seloRecorrente(festasContratadas)}</small>}
+                      {seloRecorrente(festasContratadas) && <b className={`${styles.statusBadge} ${styles.statusProgress}`}>{seloRecorrente(festasContratadas)}</b>}
                     </div>
                     <span>›</span>
                   </div>

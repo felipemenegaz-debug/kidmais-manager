@@ -37,6 +37,7 @@ function rotulo(codigo: string, origens: OpcaoOrigem[]) {
 export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void }) {
   const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/atribuicoes?alvoTipo=${alvoTipo}&alvoId=${encodeURIComponent(alvoId)}`);
   const [editando, setEditando] = useState(false);
+  const [sugestaoGravada, setSugestaoGravada] = useState(false);
   const [origem, setOrigem] = useState('');
   const [canal, setCanal] = useState('');
   const [campanhaId, setCampanhaId] = useState('');
@@ -63,11 +64,12 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
     setEnviando(true); setAviso("");
     try {
       await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
-      recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
+      setSugestaoGravada(true); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
     } catch (erro) { setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar."); }
     finally { setEnviando(false); }
   }
-  const sugestao = sugestaoRecorrente(alvoTipo, dados);
+  // Depois do clique a sugestão some na hora (a recarga ainda mostra os dados antigos por um instante: sem segundo POST).
+  const sugestao = sugestaoGravada ? null : sugestaoRecorrente(alvoTipo, dados);
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!origem) { setAviso('Escolha a origem.'); return; }
@@ -92,7 +94,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
     {dados.somenteLeitura && <p className={styles.muted}>Contato anonimizado a pedido do titular: só leitura.</p>}
     {sugestao && !editando && <div className={styles.definicoes} role="note" style={{ marginBottom: 12 }}>
       <p style={{ marginTop: 0 }}>Este cliente já tem {dados.outrasFestasDoCliente === 1 ? "outra festa contratada" : `${dados.outrasFestasDoCliente} outras festas contratadas`} neste buffet. Sugestão de origem: <strong>{sugestao.rotulo}</strong>.</p>
-      <button type="button" className={styles.secundario} onClick={() => registrarRecorrente(sugestao)} disabled={enviando}>{enviando ? "Salvando…" : `Registrar “${sugestao.rotulo}”`}</button>
+      <button type="button" className={styles.secundario} onClick={() => registrarRecorrente(sugestao)} disabled={enviando || carregando}>{enviando ? "Salvando…" : `Registrar “${sugestao.rotulo}”`}</button>
       {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
     </div>}
     {!editando && !dados.somenteLeitura && <button type="button" className={styles.secundario} onClick={abrir}>{pedeMotivo ? 'Corrigir origem' : 'Informar origem'}</button>}
@@ -108,7 +110,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       </div>
       {pedeMotivo && <label className={styles.campo}>Motivo da correção (fica no histórico)<input required minLength={3} maxLength={300} value={motivo} onChange={(e) => setMotivo(e.target.value)} /></label>}
       {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
-      <div className={styles.acoes}><button type="button" className={styles.fantasma} onClick={() => setEditando(false)} disabled={enviando}>Cancelar</button>
+      <div className={styles.acoes}><button type="button" className={styles.fantasma} onClick={() => { setEditando(false); setAviso(""); }} disabled={enviando}>Cancelar</button>
         <button type="submit" className={styles.secundario} disabled={enviando}>{enviando ? 'Salvando…' : 'Salvar origem'}</button></div>
     </form>}
     {dados.historico.length > 1 && <details className={styles.definicoes} style={{ marginTop: 12 }}><summary>Histórico ({dados.historico.length})</summary>

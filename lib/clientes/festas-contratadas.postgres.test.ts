@@ -72,6 +72,33 @@ test("3a: festas contratadas pelas consultas reais — assinado, cancelado, mesc
     await c.query("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE fechamento_id = $1::uuid", [f2]);
     assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 1);
 
+    // r2 Astra P2: cadeia de mescla. Ana (1 festa) mesclada em Bia; Bia depois mesclada em Lia. Pelos três ids, o mesmo total.
+    const ana = await cliente(c, A, "Ana cadeia", "11955551003", null);
+    const bia = await cliente(c, A, "Bia cadeia", "11955551004", null);
+    const fa = await fechamento(c, A, base, ana, { data: "2023-04-15", status: "CONFIRMADO" });
+    await contratoAssinado(c, fa, 4500, null);
+    await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [ana, bia]);
+    await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [bia, lia]);
+    const cadeia = await festas.contarFestasContratadas(tx, A, [lia, bia, ana]);
+    assert.deepEqual([cadeia.get(lia), cadeia.get(bia), cadeia.get(ana)], [2, 2, 2], "Lia 1 + Ana 1 (via Bia)");
+    // Ciclo (dado corrompido): a trava encerra a recursão sem erro.
+    await c.query("SAVEPOINT ciclo");
+    const ciclo = await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid WHERE id = $1::uuid", [lia, ana]).then(() => true, () => false);
+    if (ciclo) assert.ok((await festas.contarFestasContratadas(tx, A, [lia])).has(lia));
+    await c.query("ROLLBACK TO SAVEPOINT ciclo");
+
+    // r2 Astra P2: fechamento histórico sem empresa comprovada (054) com contrato assinado não conta para o cliente de A.
+    const semEmpresa = await fechamento(c, A, base, lia, { data: "2022-04-16", status: "CONFIRMADO" });
+    await contratoAssinado(c, semEmpresa, 4500, null);
+    await c.query("SAVEPOINT historico");
+    // O gatilho da 054 recusa empresa nula em linha nova; o histórico anterior a ela existe. Simula sem os gatilhos, só aqui.
+    await c.query("SET LOCAL session_replication_role = replica");
+    await c.query("UPDATE fechamentos SET empresa_id = NULL WHERE id = $1::uuid", [semEmpresa]);
+    await c.query("SET LOCAL session_replication_role = origin");
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 2, "o histórico sem empresa fica fora");
+    await c.query("ROLLBACK TO SAVEPOINT historico");
+    await c.query("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE fechamento_id = $1::uuid", [semEmpresa]);
+
     // Outra empresa: o cliente de A não é contado em B, e a negociação de A lida por B é null.
     assert.equal((await festas.contarFestasContratadas(tx, B, [lia])).get(lia) ?? 0, 0);
     assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, B, aberta), null);
@@ -81,8 +108,8 @@ test("3a: festas contratadas pelas consultas reais — assinado, cancelado, mesc
       [`${cod("u")}@recorrente.test`, SENHA_FALSA]);
     await vincular(c, A, usuario, "REPRESENTANTE_AUTORIZADO");
     await importada(c, A, usuario, lia);
-    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 2);
-    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, A, aberta), 2);
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 3, "Lia 1 + Ana 1 (cadeia) + importada 1");
+    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, A, aberta), 3);
     await c.query("ROLLBACK");
   } finally {
     await encerrarDescartavel(c);

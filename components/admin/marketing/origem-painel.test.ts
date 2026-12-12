@@ -95,6 +95,7 @@ test('3a: negociação sem origem de cliente com outra festa: sugestão e clique
   assert.match(texto(p.render()), /já tem outra festa contratada neste buffet/);
   assert.equal(p.enviados.length, 0, 'nada é gravado sem o clique');
   await (p.botao()!.props.onClick as () => Promise<void>)();
+  assert.equal(p.botao(), undefined, 'Fable r2 P3: a sugestão some logo depois do clique (sem segundo POST)');
   assert.deepEqual(p.enviados, [{ alvoTipo: 'FECHAMENTO', alvoId: ALVO, origemCodigo: 'CLIENTE_RECORRENTE', canalAtendimento: null, campanhaId: null, detalhe: null }]);
   assert.match(texto(painelRecorrente({ outras: 3 }).render()), /já tem 3 outras festas contratadas/);
 });
