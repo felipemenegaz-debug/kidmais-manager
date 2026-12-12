@@ -192,3 +192,13 @@ node scripts/site-venda-ui.cjs
 ```
 
 O script sobe e encerra servidores nas portas 3188/3189. Não usar arquivo de ambiente com credenciais reais para esse QA. Logs locais `site-*.log` são ignorados pelo Git; evidências revisáveis ficam no diretório documentado.
+
+## Revisão de 12/12/2026 · Jornada comercial
+
+A abertura “Do anúncio à próxima festa” em /conheca usa três capturas de DisponibilidadePublica com dados fictícios. O seletor permite ampliar convidados, data ou horário. Para renovar as imagens, renderizar o componente com dados de exemplo e exportar os três recortes em WebP sem perdas. Nunca usar dados de uma família real.
+
+A jornada separa o orçamento inicial do Wall-E da negociação pela equipe. A festa e as parcelas são geradas após as duas assinaturas. A conferência dos recebimentos fica com o buffet. Os dois passos de pós-festa são exemplos identificados como planejados. A referência do convite é a data da festa anterior. A prévia do Copiloto fica fora da oferta dos planos.
+
+O Premium mostra o limite incluído da mesma empresa a partir de LIMITE_UNIDADES. O adicional para unidades extras continua independente. O cálculo inicial por festa permanece no Profissional. Não há alterações de preços, cobrança, provisionamento ou permissões.
+
+Atribuição de campanhas por links de Google Ads e Meta Ads e envio de conversões da Meta quando configurado. A vitrine não altera integrações, métricas ou parâmetros de campanhas. Verificar /conheca e /planos, os links de demonstração, a troca de capturas, os 12 passos, as 11 abas e o limite do Premium após cada publicação.

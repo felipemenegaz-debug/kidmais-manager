@@ -11,7 +11,9 @@ export function metadataSite(rota = ROTA_SITE): Metadata {
     const modulos = juntos ? juntos[0].toUpperCase() + juntos.slice(1) : 'Gestão';
     const description = planos
         ? `Compare os planos Essencial, Profissional e Premium do iA.Fest para buffet infantil, com teste de ${comercial.testeDias} dias e condição de fundador.`
-        : `${modulos} para organizar seu buffet infantil. Conheça os recursos disponíveis e comece seu teste de ${comercial.testeDias} dias.`;
+        : visivel(['campanhas', 'familia', 'contratos', 'agenda', 'financeiro'])
+            ? 'Do anúncio à próxima festa. Acompanhe vendas, automatize a agenda e as parcelas após as assinaturas e ofereça a Área da Família.'
+            : `${modulos} para organizar seu buffet infantil. Conheça os recursos disponíveis e comece seu teste de ${comercial.testeDias} dias.`;
     const url = origem ? `${origem}${rota}` : rota;
     return {
         title, description,

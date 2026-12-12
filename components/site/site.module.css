@@ -17,7 +17,7 @@
 .site :focus-visible{outline:2px solid var(--mint);outline-offset:3px;border-radius:6px}
 .site .wrap{max-width:1160px;margin:0 auto;padding-inline:24px}
 .site h1,.site h2,.site h3{font-family:var(--display);font-weight:400;margin:0;text-wrap:balance;color:var(--text)}
-.site h1{font-size:clamp(40px,6.2vw,74px);line-height:1.02;letter-spacing:-.035em}
+.site h1{font-size:clamp(38px,4.8vw,62px);line-height:1.02;letter-spacing:-.035em}
 .site h2{font-size:clamp(30px,4.2vw,46px);line-height:1.08;letter-spacing:-.03em}
 .site h3{font-size:22px;line-height:1.2;letter-spacing:-.01em;font-weight:500}
 .site h1 em,.site h2 em{font-style:normal;color:#b6c2dc}
@@ -68,7 +68,7 @@
 .site .caustics{position:absolute;inset:0;z-index:-1;opacity:.16;background:repeating-radial-gradient(circle at 70% 20%,transparent 0 22px,#7dd3fc22 23px 24px,transparent 25px 48px);-webkit-mask-image:radial-gradient(ellipse 70% 60% at 70% 20%,#000,transparent 75%);mask-image:radial-gradient(ellipse 70% 60% at 70% 20%,#000,transparent 75%);pointer-events:none}
 .site .halo{position:relative;min-width:0}
 .site .halo::before{content:"";position:absolute;inset:-16px;border-radius:30px;z-index:-1;background:conic-gradient(from var(--a),#0b1f4d,#1e40af,#3b82f6,#7dd3fc,#80f5c4,#b990ff,#3b82f6,#1e40af,#0b1f4d);animation:spin 24s linear infinite;filter:blur(26px);opacity:.32;pointer-events:none}
-.site .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center;padding-block:80px 56px}
+.site .hero-grid{display:grid;grid-template-columns:.92fr 1.08fr;gap:38px;align-items:center;padding-block:48px 18px}
 .site .hero-copy{display:grid;gap:24px;min-width:0}
 .site .fineprint{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--muted)}
 .site .fineprint span::before{content:"✓";color:var(--mint);margin-right:7px}
@@ -517,17 +517,6 @@
 .site .ticks li::before{content:"✓ ";color:var(--mint)}
 .site .selo{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border-radius:99px;padding:2px 9px;white-space:nowrap;background:#80f5c424;color:var(--mint)}
 .site .selo.b{background:#b990ff29;color:var(--lilac)}
-/* Topo: monte uma festa */
-.site .demoCaixa{padding:20px;border-radius:var(--r-lg)}
-.site .demoFesta{display:grid;gap:14px}
-.site .passo{display:grid;gap:8px}
-.site .passo>span{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-.site .contrato{background:#f6f3ea;color:#1d2433;border-radius:14px;padding:16px;font-size:14px;line-height:1.5}
-.site .contrato h4{font:600 15px var(--display);margin:0 0 6px;color:#1d2433}
-.site .contrato p{color:#1d2433}
-.site .contrato mark{background:#d8f8ea;color:#0b4a34;border-radius:4px;padding:0 4px;font-weight:600}
-.site .contrato .tot{display:flex;justify-content:space-between;border-top:1px solid #d9d3c2;margin-top:10px;padding-top:8px;font-weight:700;font-variant-numeric:tabular-nums}
-.site .contrato .demoPix{color:#4b5568;font-size:13px}
 /* Antes e depois */
 .site .comparador{position:relative;border-radius:var(--r-lg);overflow:hidden;border:1px solid var(--line-2);min-height:300px;--p:50%}
 .site .comparador:has(input:focus-visible){outline:2px solid var(--sky);outline-offset:3px}
@@ -581,7 +570,14 @@
 .site .balao.deCliente{background:#0f5a45;justify-self:end;border-bottom-right-radius:4px}
 .site .balao.deSistema{justify-self:center;color:var(--muted);font-size:13px}
 /* Fluxo e confiança */
-.site .fluxoPassos{list-style:none;margin:0;padding:0;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));counter-reset:passo}
+.site .fluxoPassos{list-style:none;margin:0;padding:0;display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr));counter-reset:passo}
+@media(max-width:980px){.site .fluxoPassos{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){.site .fluxoPassos{grid-template-columns:1fr}}
+.site .previaCopiloto{border-left:3px solid var(--mint);padding:4px 0 4px 16px;margin:12px 0 20px}
+.site .previaCopiloto strong{color:var(--mint)}
+.site .previaCopiloto p{font-size:15px;margin:6px 0 10px}
+.site .previaCopiloto summary{cursor:pointer;padding:9px 0;font-weight:600}
+.site .previaCopiloto details+details{border-top:1px solid var(--line-2)}
 .site .passoCard{position:relative;border-radius:var(--r-lg);padding:18px;display:grid;gap:6px;align-content:start;counter-increment:passo}
 .site .passoCard h3{font-size:18px}
 .site .quem{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--lilac)}
@@ -643,3 +639,53 @@
 .site .passoVideo{padding:8px 12px 10px;background:#060d22;border-top:1px solid var(--line-2);font-size:13px;color:var(--muted)}
 .site .passoVideo summary{cursor:pointer;color:var(--text);font-weight:600}
 .site .passoVideo ol{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}
+
+/* Disponibilidade e etapas da jornada comercial */
+.site .hero-copy{gap:18px}
+.site .leads{display:grid;gap:10px}
+.site .leads p{font-size:17px;line-height:1.52;color:#c9d3e6}
+.site .afterLead{color:#c3cde2;line-height:1.48;border-left:2px solid var(--lilac);padding-left:14px;font-size:15px}
+.site .afterLead b{display:block;color:var(--lilac);margin-bottom:2px}
+.site .photo{background:linear-gradient(145deg,#102045,#091126);border:1px solid #506cab;border-radius:22px;padding:18px;box-shadow:0 24px 64px #0104158c;min-width:0;margin:0}
+.site .photo button{cursor:pointer;min-height:40px}
+.site .photoTop,.site .tabsPhoto{display:flex;align-items:center;justify-content:space-between;font-size:14px}
+.site .photoTop b{font-size:17px}
+.site .photoTop button{color:#8cdfff}
+.site .tabsPhoto{gap:8px;margin:12px 0}
+.site .tabsPhoto button{flex:1 1 auto;border-radius:12px;padding:9px 6px;background:#18284a;border:1px solid #344975}
+.site .tabsPhoto [aria-pressed=true]{background:#163846;color:var(--mint);border-color:var(--mint)}
+.site .photo .screen{display:block;width:100%;overflow:hidden;border-radius:12px;background:#060b19;aspect-ratio:1.5;cursor:zoom-in}
+.site .photo img{display:block;width:100%;height:auto}
+.site .screen img{height:100%;object-fit:contain}
+.site .photo figcaption{margin-top:14px;color:#d7e4fa;line-height:1.4;font-size:15px}
+.site .photo small{display:block;margin-top:5px;color:#aabbd6;font-size:13px}
+.site .photo dialog{width:min(96vw,1180px);padding:18px;margin:auto;background:#09132a;color:white;border-radius:18px;border:1px solid #4e63ac;max-height:95dvh}
+.site .photo dialog::backdrop{background:#020612de}
+.site .photo .zoomImg{overflow:auto;max-height:65dvh}
+.site .photo dialog img{min-width:850px}
+.site .passoCard p{font-size:15px;line-height:1.52}
+.site [data-quem="Wall-E"] .quem{color:var(--mint)}
+.site [data-quem="iA.Fest"] .quem{color:var(--sky)}
+.site .quem small{margin-left:10px;color:#ffd396;letter-spacing:.05em;font-size:10px}
+.site .afterFlow{padding:18px 22px;border:1px solid #42375f;background:#15142e;border-radius:16px;margin-top:22px}
+.site .afterFlow b{color:#d7bcff}
+.site .afterFlow p{margin-top:4px;font-size:15px}
+.site .plan{display:flex;flex-direction:column;gap:14px}
+.site .plan .btn{margin-top:auto}
+.site .multi{font:600 18px/1.2 var(--display);color:var(--mint);text-wrap:balance}
+.site .plan .multi+.for{margin-top:-5px}
+.site .plan .flag{background:var(--mint);color:#092032}
+@media(min-width:981px){.site .plan:not(:has(.multi)) .for{min-height:97px}}
+@media(max-width:980px){
+  .site .photo,.site .hero-copy{max-width:680px;margin:auto}
+  .site .hero-grid{grid-template-columns:1fr;padding:34px 0}
+}
+@media(max-width:600px){
+  .site .photo{padding:12px}
+  .site .photoTop b{font-size:15px}
+  .site .tabsPhoto{font-size:12px;gap:4px}
+  .site .tabsPhoto button{padding:9px 4px}
+  .site .leads p{font-size:16px}
+  .site .photo dialog{padding:10px}
+  .site .hero h1{font-size:clamp(35px,10vw,48px)}
+}
