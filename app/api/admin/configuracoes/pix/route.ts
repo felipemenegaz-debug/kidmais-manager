@@ -5,16 +5,17 @@ import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { contextoDaRequisicao } from "@/lib/acessos/http";
 import { alterarConfiguracaoPix, consultarConfiguracaoPix } from "@/lib/pagamentos/pix/recebimento";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Chave Pix de recebimento DA EMPRESA comprovada (066). Leitura para qualquer vínculo ativo; alteração só Gestão. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/pix", async function GET(request: NextRequest) {
   return consultarFinanceiro(request, (tx, tenant) => consultarConfiguracaoPix(tx, tenant));
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/pix", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const json: unknown = await request.json();
@@ -25,4 +26,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

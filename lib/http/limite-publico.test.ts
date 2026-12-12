@@ -36,7 +36,7 @@ test('rotas públicas aplicam o limite antes de qualquer leitura do pedido ou do
     ];
     for (const [arquivo, metodo, grupo] of rotas) {
         const fonte = readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
-        assert.match(fonte, new RegExp(`export async function ${metodo}\\(request: NextRequest\\) \\{\\n  const limite = await limitarPublico\\(request, "${grupo}"\\);\\n  if \\(limite\\) return limite;`), arquivo);
+        assert.match(fonte, new RegExp(`export const ${metodo} = rota\\("[^"]+", async function ${metodo}\\(request: NextRequest\\) \\{\\n  const limite = await limitarPublico\\(request, "${grupo}"\\);\\n  if \\(limite\\) return limite;`), arquivo);
     }
 });
 

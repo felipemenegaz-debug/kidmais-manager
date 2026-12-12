@@ -4,9 +4,10 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { ambienteFesta } from '@/lib/festas/service';
 import { miniaturaConvite } from '@/lib/convites/biblioteca';
 import { headersConvite, responder } from '@/lib/convites/http';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export async function GET(r: NextRequest) {
+export const GET = rota("/api/admin/convites/miniatura", async function GET(r: NextRequest) {
   try {
     await ambienteFesta();
     const sessao = await exigirApiAdminCrmDisponivel(r);
@@ -14,4 +15,4 @@ export async function GET(r: NextRequest) {
     const imagem = await sharp(original).resize(320, 480, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 75 }).toBuffer();
     return new NextResponse(new Uint8Array(imagem), { headers: { ...headersConvite, 'Content-Type': 'image/webp' } });
   } catch (e) { return responder(async () => { throw e; }); }
-}
+});

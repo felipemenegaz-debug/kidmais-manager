@@ -8,6 +8,7 @@ import { PacoteAdminError } from "@/lib/comercial/pacotes-admin";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ const acao = z.discriminatedUnion("acao", [
 ]);
 const edicao = z.object({ versao: z.number().int().min(1), revisao: revisaoSchema, empresaId: z.string().uuid().nullable().optional() }).strict();
 
-export async function GET(request: NextRequest, contexto: Contexto) {
+export const GET = rota("/api/admin/configuracoes/importacoes/[id]", async function GET(request: NextRequest, contexto: Contexto) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await contexto.params).id);
@@ -30,9 +31,9 @@ export async function GET(request: NextRequest, contexto: Contexto) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest, contexto: Contexto) {
+export const PATCH = rota("/api/admin/configuracoes/importacoes/[id]", async function PATCH(request: NextRequest, contexto: Contexto) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await contexto.params).id);
@@ -45,9 +46,9 @@ export async function PATCH(request: NextRequest, contexto: Contexto) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest, contexto: Contexto) {
+export const POST = rota("/api/admin/configuracoes/importacoes/[id]", async function POST(request: NextRequest, contexto: Contexto) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await contexto.params).id);
@@ -71,4 +72,4 @@ export async function POST(request: NextRequest, contexto: Contexto) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

@@ -11,6 +11,7 @@ import { repetirEmConflito, SalaoApresentacaoError } from "@/lib/agenda/salao-ap
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -59,7 +60,7 @@ const corpo = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("declarar"), versao }).strict(),
 ]);
 
-export async function GET(request: NextRequest, contexto: Contexto) {
+export const GET = rota("/api/admin/configuracoes/saloes/[id]", async function GET(request: NextRequest, contexto: Contexto) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const salaoId = uuid.parse((await contexto.params).id);
@@ -77,9 +78,9 @@ export async function GET(request: NextRequest, contexto: Contexto) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest, contexto: Contexto) {
+export const POST = rota("/api/admin/configuracoes/saloes/[id]", async function POST(request: NextRequest, contexto: Contexto) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const salaoId = uuid.parse((await contexto.params).id);
@@ -126,4 +127,4 @@ export async function POST(request: NextRequest, contexto: Contexto) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

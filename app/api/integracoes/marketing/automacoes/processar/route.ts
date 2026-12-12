@@ -5,6 +5,7 @@ import { secretMatches } from "@/lib/integracoes/gupshup/webhook";
 import { executarCiclo } from "@/lib/marketing/automacoes/motor";
 import { automacoesHabilitadas, transporteDoAmbiente } from "@/lib/marketing/automacoes/transporte";
 import { contextoPesquisaDoAmbiente } from "@/lib/satisfacao/despacho";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ const responder = (corpo: unknown, status = 200) => NextResponse.json(corpo, { s
  * (MARKETING_AUTOMACOES_WORKER_SECRET, comparação em tempo constante) e o interruptor MARKETING_AUTOMACOES_ENABLED=true.
  * Transporte: só o simulado. Com SATISFACAO_PESQUISA_ENABLED=true, o ciclo também cria e despacha a pesquisa de satisfação. Log com código fixo, sem dado pessoal.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/integracoes/marketing/automacoes/processar", async function POST(request: NextRequest) {
   const segredo = process.env.MARKETING_AUTOMACOES_WORKER_SECRET;
   if (!segredo || segredo.length < 32 || !secretMatches(request.headers.get("x-kidmais-worker-secret") ?? "", segredo)) {
     return responder({ ok: false, codigo: "NAO_AUTORIZADO" }, 401);
@@ -29,4 +30,4 @@ export async function POST(request: NextRequest) {
     console.error("[marketing-automacoes] ciclo falhou", erroParaLog(error));
     return responder({ ok: false, codigo: "CICLO_FALHOU" }, 500);
   }
-}
+});

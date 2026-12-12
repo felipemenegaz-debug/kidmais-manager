@@ -6,6 +6,8 @@ import ts from 'typescript';
 import { z } from 'zod';
 import { IntegracaoImportadoError } from './servico.ts';
 import * as errosDoServidor from '../../http/erros-do-servidor.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../log/rota.ts';
 
 /**
  * Rota da integração carregada de verdade (dependências de sessão e transação simuladas): cada recusa de domínio e
@@ -40,7 +42,7 @@ function carregar(falha: () => unknown, capturado: { ctx?: Record<string, unknow
       withTenantTransaction: async (_s: unknown, _e: unknown, work: (tx: unknown, t: unknown) => Promise<unknown>) => work({}, { usuarioId: 'u1', empresaComprovada: 'e1', papelAtual: 'ADMINISTRATIVO' }),
     },
   };
-  new Function('require', 'exports', js)((id: string) => { assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
+  new Function('require', 'exports', js)((id: string) => { if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
   return exports as { POST: (r: unknown, c: unknown) => Promise<Response> };
 }
 

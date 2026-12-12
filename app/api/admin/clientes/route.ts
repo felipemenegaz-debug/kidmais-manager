@@ -9,10 +9,11 @@ import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/ad
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { contarFestasContratadas } from "@/lib/clientes/festas-contratadas";
 import { clienteCadastroSchema } from "./schemas";
+import { rota } from "@/lib/log/rota";
 
 // `?empresaId=` só escolhe entre memberships ATIVA do próprio usuário (provarTenant).
 // Nenhum campo do corpo define ou autoriza empresa.
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/clientes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const { searchParams } = new URL(request.url);
@@ -34,9 +35,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/clientes", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const body = await request.json();
@@ -59,4 +60,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

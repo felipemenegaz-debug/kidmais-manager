@@ -21,6 +21,7 @@ import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
 import { consultaCancelada, limiteDaDisponibilidade, type PedidoLimitado } from "@/lib/disponibilidade/limite-consultas";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -154,7 +155,7 @@ async function lerComercialPublico(conexao: DbExecutor) {
   };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/disponibilidade", async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   // Reservado no limitarPublico local acima. Sem reserva (não deveria acontecer), recusa como fila cheia.
@@ -263,4 +264,4 @@ export async function GET(request: NextRequest) {
     // as consultas já iniciadas terminarem.
     pedido.encerrar();
   }
-}
+});

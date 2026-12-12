@@ -13,11 +13,12 @@ import { ResumoTenantError } from "@/lib/contratos/services/resumo-tenant";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos/pdf", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parsed = z.string().uuid().safeParse(
@@ -66,4 +67,4 @@ export async function GET(request: NextRequest) {
       { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
-}
+});

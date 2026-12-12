@@ -190,7 +190,7 @@ test("rodada 3, achado 3: rotas OAuth exportam TODOS os métodos (nenhum 405 aut
       if (ts.isVariableStatement(no)) for (const d of no.declarationList.declarations) if (ts.isIdentifier(d.name)) exportados.set(d.name.text, d.initializer?.getText(sf) ?? "");
     }
     for (const m of METODOS) assert.ok(exportados.has(m), `${arquivo}: exporta ${m}`);
-    for (const m of METODOS.filter((x) => x !== principal)) assert.equal(exportados.get(m), "naoPermitido", `${arquivo}: ${m} vai para atenderMetodoNaoPermitido`);
+    for (const m of METODOS.filter((x) => x !== principal)) assert.equal(exportados.get(m), `rota("/api/mcp/oauth/${arquivo}", naoPermitido)`, `${arquivo}: ${m} vai para atenderMetodoNaoPermitido`); // 6b-1: embrulhado em rota()
     assert.match(readFileSync(caminho, "utf8"), /const naoPermitido = async \(\) => atenderMetodoNaoPermitido\(/);
   }
 });

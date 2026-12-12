@@ -7,6 +7,7 @@ import { criarLimitador } from "@/lib/http/limite-publico";
 import { capturarContatoPublico, esquemaFormularioPublico } from "@/lib/marketing/contatos";
 import { sitePublicoPorSlug } from "@/lib/marketing/site/publico";
 import { capturarCampanha } from "@/lib/marketing/utm";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ function origemAceita(request: NextRequest) {
  * Pedido de orçamento do site público. Resposta igual para cliente novo, cliente existente, repetição e robô
  * (honeypot): nada revela se o contato já existia. Empresa e unidade vêm do site publicado, nunca do corpo.
  */
-export async function POST(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
+export const POST = rota("/api/publico/marketing/[slug]/contato", async function POST(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   if (!origemAceita(request)) return responder({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   try {
@@ -63,4 +64,4 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     console.error("[marketing] falha ao registrar pedido do site", erroParaLog(error));
     return responder({ ok: false, erro: "Não foi possível enviar agora. Tente novamente em instantes ou use o contato do buffet.", codigo: "INDISPONIVEL" }, 503);
   }
-}
+});

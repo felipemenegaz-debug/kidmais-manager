@@ -4,6 +4,7 @@ import { UNIDADES_ADICIONAL, excluirAdicionalAdmin, lerAdicionaisAdmin, salvarAd
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ const entrada = z.object({
   pacotes: z.record(uuid, modalidade).optional(),
 }).strict().refine((e) => !(e.id && e.origem), { message: "Informe o adicional ou a origem, não os dois." });
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/adicionais", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), (tx, tenant) =>
@@ -42,9 +43,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function PATCH(request: NextRequest) {
+export const PATCH = rota("/api/admin/configuracoes/adicionais", async function PATCH(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const { empresaId, ...dados } = entrada.parse(await request.json());
@@ -66,10 +67,10 @@ export async function PATCH(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
 /** Exclui (sem histórico) ou arquiva (com histórico) um adicional da empresa. Só quem gere a empresa. */
-export async function DELETE(request: NextRequest) {
+export const DELETE = rota("/api/admin/configuracoes/adicionais", async function DELETE(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = uuid.parse(request.nextUrl.searchParams.get("id"));
@@ -81,4 +82,4 @@ export async function DELETE(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

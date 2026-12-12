@@ -2,12 +2,13 @@
 import { politicaAdmin, verificarOrigem } from '@/lib/http/admin-crm-api';
 import { contextoDaRequisicao, falhar, lerJson, responder } from '@/lib/acessos/http';
 import { confirmarCadastro } from '@/lib/cadastro/publico';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Confirmação do e-mail: cria a conta (papel neutro), registra os aceites e abre a sessão neste navegador. */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/cadastro/confirmar", async function POST(request: NextRequest) {
     try {
         verificarOrigem(request);
         const policy = politicaAdmin(request);
@@ -20,4 +21,4 @@ export async function POST(request: NextRequest) {
     catch (error) {
         return falhar(error);
     }
-}
+});

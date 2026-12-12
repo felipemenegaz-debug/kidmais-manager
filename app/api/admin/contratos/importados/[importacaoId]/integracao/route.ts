@@ -10,6 +10,7 @@ import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-ap
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,7 +72,7 @@ async function importacaoDaRota(context: { params: Promise<{ importacaoId: strin
 }
 
 /** Opções do assistente "Integrar ao sistema" para um contrato importado da empresa comprovada. */
-export async function GET(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
+export const GET = rota("/api/admin/contratos/importados/[importacaoId]/integracao", async function GET(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const importacaoId = await importacaoDaRota(context);
@@ -82,14 +83,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ imp
   } catch (e) {
     return resposta(e);
   }
-}
+});
 
 /**
  * simular / confirmar a integração; simular-financeiro / conferir-financeiro para a pendência "Conferir pagamentos".
  * Confirmar exige autenticação recente (senha nos últimos 5 minutos), o hash do resumo que o operador viu e uma chave
  * de idempotência: a mesma chave com o mesmo conteúdo devolve o resultado gravado; com outro conteúdo, 409.
  */
-export async function POST(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
+export const POST = rota("/api/admin/contratos/importados/[importacaoId]/integracao", async function POST(request: NextRequest, context: { params: Promise<{ importacaoId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const importacaoId = await importacaoDaRota(context);
@@ -111,4 +112,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ im
   } catch (e) {
     return resposta(e);
   }
-}
+});

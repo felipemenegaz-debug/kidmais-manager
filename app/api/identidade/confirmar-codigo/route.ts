@@ -8,6 +8,7 @@ import {
   criarIdentityServiceComAmbiente,
   isIdentityServiceError,
 } from "@/lib/identidade/services";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/identidade/confirmar-codigo", async function POST(request: NextRequest) {
   // Limite por origem entre réplicas (123): antes não havia nenhum nesta rota.
   const limite = await limitarRotaPublicaNoBanco(request, LIMITES.IDENTIDADE_CONFIRMAR_ORIGEM, "identidade:confirmar");
   if (limite) return noStore(limite);
@@ -113,4 +114,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

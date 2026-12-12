@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { artePublica, confirmar, consultarPublico, limitarHttp, logoPublica, publico } from '@/lib/convites/service';
 import { ConviteError } from '@/lib/convites/domain';
 import { corpo, headersConvite, origemPublica, responder, tokenFamilia } from '@/lib/convites/http';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 type Contexto = { params: Promise<{ token: string }> };
-export async function GET(r: NextRequest, ctx: Contexto) {
+export const GET = rota("/api/convites/publico/[token]", async function GET(r: NextRequest, ctx: Contexto) {
   const { token } = await ctx.params;
   // ?arte=1: arte publicada atual (compatível). Etapa 3: ?arte=<uuid> só serve se ainda for a arte publicada (409 sem bytes).
   const arte = r.nextUrl.searchParams.get('arte');
@@ -21,11 +22,11 @@ export async function GET(r: NextRequest, ctx: Contexto) {
     catch { return new NextResponse(null, { status: 404, headers: headersConvite }); }
   }
   return responder(async () => consultarPublico(token, tokenFamilia(r)));
-}
-export async function POST(r: NextRequest, ctx: Contexto) { return responder(async () => {
+});
+export const POST = rota("/api/convites/publico/[token]", async function POST(r: NextRequest, ctx: Contexto) { return responder(async () => {
   origemPublica(r); const { token } = await ctx.params;
   const { c } = await publico(token);
   // Limite agregado independente de cabeçalhos de IP controláveis pelo visitante.
   await limitarHttp(`rsvp:${c.id}`, 300);
   return confirmar(token, await corpo(r), tokenFamilia(r));
-}); }
+}); });

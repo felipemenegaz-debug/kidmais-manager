@@ -6,6 +6,7 @@ import { apiErrorResponse } from '@/lib/http/api-response';
 import { temAutoridadeDePlataforma } from '@/lib/autenticacao/plataforma';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { ehDonaDaConfigLegada } from '@/lib/disponibilidade/config-legada';
+import { rota } from "@/lib/log/rota";
 
 // O PDF publicado é da instalação (endereço público atual, da dona da agenda pública). Outra empresa não o vê nem o
 // substitui por esta tela: para ela não há PDF publicado (o endereço /b/<código> já não o oferece).
@@ -17,15 +18,15 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store' };
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/tabela-pacotes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     if (!(await daDona(request, sessao))) return NextResponse.json({ ok: true, data: null, daInstalacao: false }, { headers });
     const documento = await documentoVigente();
     return NextResponse.json({ ok: true, daInstalacao: true, data: documento && { id: documento.id, nome: documento.nome_arquivo, tamanho: documento.tamanho_bytes, publicadoEm: documento.publicado_em } }, { headers });
   } catch (error) { return apiErrorResponse(error); }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/configuracoes/tabela-pacotes", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     // Documento único da instalação (sem empresa): autoridade de PLATAFORMA, nunca papel de empresa (F1).
@@ -38,4 +39,4 @@ export async function POST(request: NextRequest) {
     const data = await publicarPdf(Buffer.from(await file.arrayBuffer()), file.name);
     return NextResponse.json({ ok: true, data: { id: data.id, nome: data.nome_arquivo, publicadoEm: data.publicado_em } }, { headers });
   } catch (error) { return apiErrorResponse(error); }
-}
+});

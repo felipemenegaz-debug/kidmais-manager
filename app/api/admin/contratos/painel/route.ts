@@ -11,8 +11,9 @@ import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { assinaturasPapelDoPainel } from '@/lib/contratos/services/assinatura-papel-cliente.service';
+import { rota } from "@/lib/log/rota";
 const semCache = { 'Cache-Control': 'no-store' } as const;
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos/painel", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const q = request.nextUrl.searchParams, empresaSolicitada = q.get('empresaId');
@@ -63,4 +64,4 @@ export async function GET(request: NextRequest) {
     catch (e) {
         return apiErrorResponse(e);
     }
-}
+});

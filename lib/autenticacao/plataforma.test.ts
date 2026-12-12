@@ -6,6 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 import { PAPEL_GLOBAL_NEUTRO, PAPEL_PLATAFORMA, temAutoridadeDePlataforma } from './plataforma.ts';
 import { exigirGestaoDaEmpresa, exigirReautenticacaoRecente } from '../whatsapp/onboarding-core.ts';
+import * as rotaObservada from '../log/rota.ts';
 
 /**
  * F1 — autoridade de plataforma (tabela PDF pública) não nasce de rota de tenant. O WhatsApp/Meta passou a ser da
@@ -39,6 +40,7 @@ async function postTabela(papel: string, daDona = true) {
     if (nome === '@/lib/autenticacao/plataforma') return { temAutoridadeDePlataforma };
     if (nome === '@/lib/saas/provar-tenant') return { withTenantTransaction: async (_s: unknown, _e: unknown, w: (tx: unknown, t: { empresaComprovada: string }) => Promise<unknown>) => w({}, { empresaComprovada: 'e1' }) };
     if (nome === '@/lib/disponibilidade/config-legada') return { ehDonaDaConfigLegada: async () => daDona };
+    if (nome === '@/lib/log/rota') return rotaObservada; // 6b-1: invólucro real (transparente)
     return req(nome);
   }, exports);
   const form = new FormData();

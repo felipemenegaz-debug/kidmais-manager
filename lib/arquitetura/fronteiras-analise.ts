@@ -172,6 +172,7 @@ export const INFRAESTRUTURA: Readonly<Record<string, string>> = {
   imagens: "normalização técnica de imagem (sharp → WebP) compartilhada por site e salões, sem regra de negócio; hoje sem imports de módulos",
   ui: "mecanismo único de erros de formulário das telas, sem regra de negócio; hoje sem imports de módulos",
   config: "registro de flags e leitor único (flagLigada, modoDaFlag, conferência da subida); todo módulo lê flag por ele, então não importa nenhum outro módulo",
+  log: "logger estruturado por lista de permissão, contexto da requisição (AsyncLocalStorage) e invólucro rota() das rotas (observabilidade 6b-1); importa só node:async_hooks e lib/db/erro-seguro.ts, roda também fora do Next (crons)",
   // Ficaram como domínio (na dúvida): saas (provisionar-tenant usa pacotes de comercial), analytics (rotas e locais do
   // site), endereco (adaptador do ViaCEP ligado a uma regra de ambiente), admin (menu com rotas e permissões) e
   // arquitetura (ferramenta de teste, não camada do app).

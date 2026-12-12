@@ -7,6 +7,7 @@ import { CODIGO_EMPRESA_AREA, cookieApagado, nomeCookieArea } from "@/lib/area-f
 import { cadastroDaSessao, repetirSeTravaOcupada, sairDesteAparelho, sairDeTodosDoCadastro } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
 import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ const corpo = z.object({ todos: z.boolean().default(false) }).strict();
  * tenha acabado de criar; "de todos" derruba o cadastro inteiro no buffet. Se a espera curta pelas sessões estourar, a
  * transação inteira se repete (até 3 vezes).
  */
-export async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
+export const POST = rota("/b/[empresa]/minha-festa/api/sair", async function POST(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!origemPublicaValida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
@@ -45,4 +46,4 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     console.error("[Kidmais Área da família] falha ao sair", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível sair agora. Tente novamente.", codigo: "ERRO_SAIR" }, 503);
   }
-}
+});

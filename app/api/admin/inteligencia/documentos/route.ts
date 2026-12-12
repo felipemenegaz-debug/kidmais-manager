@@ -5,6 +5,7 @@ import { TEMPO_PADRAO, criarSemaforo, lerMultipartLimitado, limitesUpload, type 
 import { atenderDocumento } from "@/lib/inteligencia/documentos/upload";
 import { InteligenciaError } from "@/lib/inteligencia/politica";
 import { dependenciasDocumento } from "./composicao";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ const MENSAGENS: Record<CodigoMultipart, string> = {
  * Upload do contrato histórico (PDF/JPG/PNG). O arquivo fica privado: nenhuma URL pública é gerada.
  * O corpo só é lido depois da sessão, do papel e da flag, com teto contado byte a byte (H7).
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/inteligencia/documentos", async function POST(request: NextRequest) {
   const liberar = uploads.tentar();
   if (!liberar) return jsonNoStore({ ok: false, erro: "Há outro envio em andamento. Tente de novo em instantes.", codigo: "UPLOADS_SIMULTANEOS" }, { status: 429 });
   try {
@@ -51,4 +52,4 @@ export async function POST(request: NextRequest) {
   } finally {
     liberar();
   }
-}
+});

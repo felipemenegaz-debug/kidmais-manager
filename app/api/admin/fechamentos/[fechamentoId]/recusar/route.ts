@@ -5,11 +5,12 @@ import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perdaSchema } from '@/lib/oportunidades/modelo';
 import { recusarPedido } from '@/lib/oportunidades/service';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(request: NextRequest, context: { params: Promise<{ fechamentoId: string }> }) {
+export const POST = rota("/api/admin/fechamentos/[fechamentoId]/recusar", async function POST(request: NextRequest, context: { params: Promise<{ fechamentoId: string }> }) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await context.params).fechamentoId);
@@ -20,4 +21,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ fe
   } catch (erro) {
     return apiErrorResponse(erro);
   }
-}
+});

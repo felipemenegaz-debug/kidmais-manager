@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { corpoJson, filtrosDaConsulta, rotaNoTenant } from "@/lib/fechamentos/propostas/http";
 import { listarPropostas, prepararProposta } from "@/lib/fechamentos/propostas/servico-admin";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,13 +14,13 @@ export const dynamic = "force-dynamic";
  * POST { entrada da proposta, chaveIntencao? } → prepara a proposta (RASCUNHO + versão 1 não publicada). Equipe ou Gestão.
  *      A mesma chaveIntencao com a mesma entrada devolve a proposta já criada (repetida: true), sem criar outra.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/propostas-fechamento", async function GET(request: NextRequest) {
   return rotaNoTenant(request, (tx, tenant) => {
     const f = filtrosDaConsulta(request, ["situacao", "unidadeId", "data", "busca", "limite", "apos"] as const);
     return listarPropostas(tx, tenant, { ...f, limite: f.limite ? Number(f.limite) : 50 });
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/propostas-fechamento", async function POST(request: NextRequest) {
   return rotaNoTenant(request, async (tx, tenant, ctx) => prepararProposta(tx, tenant, await corpoJson(request), ctx), 201);
-}
+});

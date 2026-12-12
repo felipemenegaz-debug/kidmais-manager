@@ -13,6 +13,7 @@ import {
   siteDaUnidade, versoesDoSite, listarSites,
 } from "@/lib/marketing/site/servico";
 import type { DbExecutor } from "@/lib/db/contracts";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,15 +49,15 @@ function ambiente() {
   return { sitesPublicos: sitesPublicosAtivos(), dominiosPersonalizados: dominiosPersonalizadosAtivos(process.env), dominioSimuladoServido: servirDominioSimulado(process.env) };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/site", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const preferido = request.nextUrl.searchParams.get("preferirExistente") === "1" ? (await listarSites(tx,tenant.empresaComprovada)).sort((a,b)=>Number(b.estado==="PUBLICADO")-Number(a.estado==="PUBLICADO")||a.slug.localeCompare(b.slug))[0] : null;
     const unidadeId = preferido ? preferido.unidadeId : await exigirUnidadeDaEmpresa(tx, tenant.empresaComprovada, parametroUuid(request.nextUrl.searchParams.get("unidadeId")));
     return { ...(await painelSite(tx, tenant.empresaComprovada, unidadeId)), capacidades };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/site", async function POST(request: NextRequest) {
   // O rascunho do site carrega textos maiores: limite próprio de 256 KB.
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant }) => {
     const acao = esquemaAcaoSite.parse(await lerCorpo(request, 256_000));
@@ -73,4 +74,4 @@ export async function POST(request: NextRequest) {
     const site = await siteDaEmpresa(tx, empresaId, siteId);
     return { ...(await painelSite(tx, empresaId, site.unidadeId)), avisos };
   });
-}
+});

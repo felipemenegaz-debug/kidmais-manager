@@ -10,6 +10,7 @@ import { apiErrorResponse } from '@/lib/http/api-response';
 import { erroParaLog, registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,7 +45,7 @@ function fail(error: unknown) {
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/usuarios", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         // 056: só as memberships DESTA empresa (tenant comprovado); `empresaId` só escolhe entre as do usuário.
@@ -56,9 +57,9 @@ export async function GET(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/usuarios", async function POST(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const body = await request.json() as { acao?: string };
@@ -83,4 +84,4 @@ export async function POST(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});

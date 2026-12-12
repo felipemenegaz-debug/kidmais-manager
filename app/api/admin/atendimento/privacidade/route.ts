@@ -7,6 +7,7 @@ import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import {
   configurarRetencao, definirExpiracaoArquivo, excluirConversaAPedido, reativarArquivo, revogarArquivo, situacaoPrivacidade, trocarLinkArquivo,
 } from '@/lib/whatsapp/atendimento/privacidade';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -35,12 +36,12 @@ function erro(e: unknown) {
   const r = respostaDeErroAtendimento(e);
   return resposta(r.corpo, r.status);
 }
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/atendimento/privacidade", async function GET(request: NextRequest) {
   // M4: ?contato=<número completo> busca a conversa do titular (exata), além das 200 mais recentes.
   try { const sessao = await exigirApiAdminCrmDisponivel(request); return resposta({ ok: true, data: await situacaoPrivacidade(sessao, { contato: request.nextUrl.searchParams.get('contato') }) }); }
   catch (e) { return erro(e); }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/atendimento/privacidade", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const pedido = acao.safeParse(await request.json());
@@ -55,4 +56,4 @@ export async function POST(request: NextRequest) {
       case 'reativar': await reativarArquivo(sessao, { arquivoId: p.arquivoId, expiraEm: p.expiraEm }); return resposta({ ok: true });
     }
   } catch (e) { return erro(e); }
-}
+});

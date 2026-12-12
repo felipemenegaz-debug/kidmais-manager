@@ -8,6 +8,7 @@ import {
   corpoJson, empresaSolicitada, fechamentoNegociadoLigado, idDaRota, respostaDesligada, respostaErroProposta, type ContextoRotaId,
 } from "@/lib/fechamentos/propostas/http";
 import { previaRevisaoConcluidaNoTenant } from "@/lib/fechamentos/propostas/servico-pos-conclusao";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
  * mesmo critério de mudança física e o mesmo salão efetivo da aplicação), na transação REPEATABLE READ READ ONLY com a
  * prova de tenant sem trava. Horário ocupado com o físico mudando → { horario: { situacao: "OCUPADO" } }.
  */
-export async function POST(request: NextRequest, context: ContextoRotaId) {
+export const POST = rota("/api/admin/propostas-fechamento/[id]/previa-revisao-concluida", async function POST(request: NextRequest, context: ContextoRotaId) {
   if (!fechamentoNegociadoLigado()) return respostaDesligada();
   try {
     await exigirApiAdminCrmDisponivel(request);
@@ -33,4 +34,4 @@ export async function POST(request: NextRequest, context: ContextoRotaId) {
   } catch (error) {
     return respostaErroProposta(error);
   }
-}
+});

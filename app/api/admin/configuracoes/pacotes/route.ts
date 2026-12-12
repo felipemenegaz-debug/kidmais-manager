@@ -12,6 +12,7 @@ import { catalogoBuffetPorEmpresa } from "@/lib/comercial/catalogo-buffet-estrut
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -102,7 +103,7 @@ async function exigirEscrita(request: NextRequest) {
   return exigirApiAdminCrmDisponivel(request);
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/pacotes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(
@@ -149,9 +150,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/pacotes", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirEscrita(request);
     const bruto = await request.json();
@@ -186,4 +187,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

@@ -19,6 +19,7 @@ import {
   type Primitiva,
 } from "./guarda-rotas-analise.ts";
 import { CATEGORIAS_ISENTAS, GUARDAS, ISENTAS, PRIMITIVAS } from "./guarda-rotas-registro.ts";
+import { modeloDaRota, transformar } from "../../scripts/aplicar-rota-observada.mjs";
 
 /**
  * Guarda de rotas: todo handler HTTP exportado por `app/**\/route.ts` chama uma guarda registrada ou está na lista
@@ -140,6 +141,101 @@ const isentas = new Map(ISENTAS.map((i) => [idDe(i), i]));
 test("inventário: todas as rotas analisadas, sem export * nem reexport quebrado", () => {
   assert.ok(handlers.length >= 300, `só ${handlers.length} handlers encontrados; a varredura de app/ quebrou?`);
   assert.deepEqual(problemasDeInventario, [], "rotas que o analisador não consegue ler");
+});
+
+// Observabilidade 6b-1: todo método exportado de todo route.ts passa por rota("<modelo>", handler), com o modelo igual
+// ao caminho do arquivo. A trava é o próprio transformador (scripts/aplicar-rota-observada.mjs): na árvore aplicada ele
+// não muda nada, e qualquer método fora de rota() ou com modelo divergente mudaria.
+test("observabilidade: todo método de todo route.ts usa rota() com o modelo literal igual ao caminho do arquivo", () => {
+  const divergentes: string[] = [];
+  const porArquivo = new Map<string, string[]>();
+  for (const h of handlers) porArquivo.set(h.arquivo, [...(porArquivo.get(h.arquivo) ?? []), h.metodo]);
+  let metodosComRota = 0;
+  for (const caminho of rotas(join(raiz, "app")).sort()) {
+    const arquivo = relativo(caminho);
+    const fonte = readFileSync(caminho, "utf8");
+    const r = transformar(arquivo, fonte);
+    if (r.fonte !== fonte) divergentes.push(arquivo);
+    for (const m of r.metodos) if (m.forma !== "aplicado") divergentes.push(`${arquivo} ${m.nome} (${m.forma})`);
+    metodosComRota += r.metodos.length;
+    // O transformador e o analisador de guardas veem os mesmos métodos (nenhum escapa por outra forma de export).
+    assert.deepEqual(r.metodos.map((m: { nome: string }) => m.nome).sort(), [...(porArquivo.get(arquivo) ?? [])].sort(), arquivo);
+    for (const m of r.metodos) assert.ok(fonte.includes(`export const ${m.nome} = rota(${JSON.stringify(modeloDaRota(arquivo))}, `), `${arquivo} ${m.nome}`);
+  }
+  assert.deepEqual(divergentes, [], "rode: node scripts/aplicar-rota-observada.mjs");
+  assert.equal(metodosComRota, handlers.length);
+});
+
+test("observabilidade: transformador — função, const, idempotência, modelo corrigido, exports de configuração intactos", () => {
+  const antes = [
+    'import { NextResponse } from "next/server";',
+    "",
+    'export const runtime = "nodejs";',
+    'export const dynamic = "force-dynamic";',
+    "export const maxDuration = 30;",
+    "",
+    "/** Documentação do GET. */",
+    "export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {",
+    "  const { id } = await params; // corpo intacto",
+    "  return NextResponse.json({ id });",
+    "}",
+    "",
+    "export function HEAD() {",
+    "  return new Response(null);",
+    "}",
+    "",
+    "const naoPermitido = async () => new Response(null, { status: 405 });",
+    "export const PUT = naoPermitido;",
+    "export function auxiliar() {}",
+    "",
+  ].join("\n");
+  const depois = [
+    'import { NextResponse } from "next/server";',
+    'import { rota } from "@/lib/log/rota";',
+    "",
+    'export const runtime = "nodejs";',
+    'export const dynamic = "force-dynamic";',
+    "export const maxDuration = 30;",
+    "",
+    "/** Documentação do GET. */",
+    'export const GET = rota("/api/x/[id]", async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {',
+    "  const { id } = await params; // corpo intacto",
+    "  return NextResponse.json({ id });",
+    "});",
+    "",
+    'export const HEAD = rota("/api/x/[id]", function HEAD() {',
+    "  return new Response(null);",
+    "});",
+    "",
+    "const naoPermitido = async () => new Response(null, { status: 405 });",
+    'export const PUT = rota("/api/x/[id]", naoPermitido);',
+    "export function auxiliar() {}",
+    "",
+  ].join("\n");
+  const r = transformar("app/api/x/[id]/route.ts", antes);
+  assert.equal(r.fonte, depois);
+  assert.deepEqual(r.metodos, [{ nome: "GET", forma: "funcao" }, { nome: "HEAD", forma: "funcao" }, { nome: "PUT", forma: "const" }]);
+  assert.equal(transformar("app/api/x/[id]/route.ts", depois).fonte, depois, "idempotente");
+  // Arquivo movido: o modelo literal é corrigido para o caminho novo, nada mais muda.
+  assert.equal(transformar("app/api/y/[id]/route.ts", depois).fonte, depois.replaceAll('rota("/api/x/[id]"', 'rota("/api/y/[id]"'));
+  // Sem import nenhum: o import entra no começo; route.ts sem método fica intacto.
+  assert.equal(transformar("app/route.ts", "export function GET() {\n  return new Response();\n}\n").fonte, 'import { rota } from "@/lib/log/rota";\n\nexport const GET = rota("/", function GET() {\n  return new Response();\n});\n');
+  assert.equal(transformar("app/api/z/route.ts", 'export const runtime = "nodejs";\n').fonte, 'export const runtime = "nodejs";\n');
+});
+
+test("observabilidade: transformador falha fechado em reexport, desestruturação, let, várias variáveis e nome rota ocupado", () => {
+  const casos: Array<[string, RegExp]> = [
+    ['export { GET } from "./outro";\n', /reexport/],
+    ["async function atender() { return new Response(); }\nexport { atender as POST };\n", /reexport/],
+    ['export * from "./outro";\n', /export \*/],
+    ["export const { GET } = fabrica();\n", /desestrutura/],
+    ["export let GET = async () => new Response();\n", /let\/var/],
+    ["export const GET = a, POST = b;\n", /mais de uma variável/],
+    ['import { rota } from "./minha-rota";\nexport async function GET() { return new Response(); }\n', /rota.*ligado/],
+    ["const rota = 1;\nexport async function GET() { return new Response(); }\n", /rota.*ligado/],
+  ];
+  for (const [fonte, motivo] of casos) assert.throws(() => transformar("app/api/x/route.ts", fonte), motivo, fonte);
+  assert.throws(() => modeloDaRota("lib/x/route.ts"));
 });
 
 test("roteadores: só app/**/route.ts existe como rota (sem outra extensão, pages/, src/ nem pageExtensions)", () => {

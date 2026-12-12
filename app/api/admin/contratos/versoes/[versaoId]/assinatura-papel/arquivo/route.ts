@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { lerAssinaturaPapelAdmin, TIPOS_ARQUIVO } from '@/lib/contratos/services/assinatura-papel-cliente.service';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ const EXTENSAO: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg
  * 124 — Cópia digitalizada do contrato assinado em papel. Nunca tem URL pública: sessão administrativa, tenant comprovado
  * na consulta e Gestão NESTA empresa. Sempre download (attachment), sem cache e com nosniff. Sem cópia ou outra empresa = 404.
  */
-export async function GET(request: NextRequest, context: { params: Promise<{ versaoId: string }> }) {
+export const GET = rota("/api/admin/contratos/versoes/[versaoId]/assinatura-papel/arquivo", async function GET(request: NextRequest, context: { params: Promise<{ versaoId: string }> }) {
   try {
     await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await context.params).versaoId);
@@ -34,4 +35,4 @@ export async function GET(request: NextRequest, context: { params: Promise<{ ver
   } catch (e) {
     return apiErrorResponse(e);
   }
-}
+});

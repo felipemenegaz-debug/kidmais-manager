@@ -2,6 +2,7 @@ import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { consultaCepExternaLigada } from "@/lib/endereco/consulta-cep-externa";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ function somenteDigitos(valor: string) {
   return valor.replace(/\D/g, "");
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/endereco/consultar-cep", async function POST(request: NextRequest) {
   let body: unknown;
 
   try {
@@ -113,4 +114,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

@@ -3,6 +3,8 @@ import test from 'node:test';
 import type { ConexaoDescartavel } from '../db/transacao-com-prazo.ts';
 import { lerMarcaComPrazo } from './marca-com-prazo.ts';
 import { marcaDoContratoNaTransacao } from './marca-contrato.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../log/rota.ts';
 
 /** A marca é opcional: fila do pool parada, consulta sem resposta ou falha devolvem neutro dentro do orçamento. */
 const NEUTRA = { kidmais: false, nome: null };
@@ -70,6 +72,7 @@ test('rota do Resumo: a marca opcional passa pelo orçamento curto com conexão 
     '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}) },
     '@/lib/pagamentos/services/financeiro-consulta.service': { consultarPainelFinanceiro: async () => null },
     '@/lib/saas/provar-tenant': { withTenantTransaction: async () => null },
+    '@/lib/log/rota': rotaObservada,
   }) as { GET(r: unknown): Promise<unknown> };
   await rota.GET({ nextUrl: { searchParams: new URLSearchParams({ contratoId: '11111111-1111-4111-8111-111111111111' }) } });
   assert.ok(capturado.marca, 'marca injetada no resumo');

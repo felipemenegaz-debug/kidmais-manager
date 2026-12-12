@@ -16,6 +16,7 @@ import { cancelamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { situacaoRecusa } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
 import { detalhesFechamentoNegociado } from '@/lib/fechamentos/propostas/revisar-proposta';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,7 @@ async function lerPreReserva(tx: DbExecutor, empresa: string, pedido: string) {
   return aceite;
 }
 
-export async function GET(request: NextRequest, context: Context) {
+export const GET = rota("/api/admin/fechamentos/[fechamentoId]/revisao", async function GET(request: NextRequest, context: Context) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await context.params).fechamentoId);
@@ -93,8 +94,8 @@ export async function GET(request: NextRequest, context: Context) {
       });
     return resposta({ ok: true, data });
   } catch (error) { return erro(error); }
-}
-export async function POST(request: NextRequest, context: Context) {
+});
+export const POST = rota("/api/admin/fechamentos/[fechamentoId]/revisao", async function POST(request: NextRequest, context: Context) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await context.params).fechamentoId);
@@ -103,4 +104,4 @@ export async function POST(request: NextRequest, context: Context) {
       (tx, tenant) => revisarComercial(id, tenant.empresaComprovada, input, contextoCrmDaRequest(request), tx));
     return resposta({ ok: true, data }, data.reutilizada ? 200 : 201);
   } catch (error) { return erro(error); }
-}
+});

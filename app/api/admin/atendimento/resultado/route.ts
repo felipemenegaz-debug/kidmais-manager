@@ -5,13 +5,14 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { resultadoAtendimento } from '@/lib/whatsapp/atendimento/resultado';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const resposta = (corpo: unknown, status = 200) => NextResponse.json(corpo, { status, headers: { 'Cache-Control': 'no-store' } });
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/atendimento/resultado", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     return resposta({ ok: true, data: await resultadoAtendimento(sessao) });
@@ -23,4 +24,4 @@ export async function GET(request: NextRequest) {
     const r = respostaDeErroAtendimento(erro);
     return resposta(r.corpo, r.status);
   }
-}
+});

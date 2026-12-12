@@ -1,8 +1,9 @@
 import { secretMatches } from '@/lib/integracoes/gupshup/webhook';
 import { processarFilaAtendimento } from '@/app/api/admin/inteligencia/whatsapp/modelo';
 import { criarEnviarEmail, origemPublica, situacaoEmail } from '@/lib/acessos/email';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/gupshup/atendimento/processar", async function POST(request: Request) {
   const segredo = process.env.WHATSAPP_ATENDIMENTO_WORKER_SECRET;
   if (!segredo || !/^[\x21-\x7e]{32,256}$/.test(segredo) || !secretMatches(request.headers.get('x-kidmais-worker-secret'), segredo)) return new Response(null, { status: 401 });
   const https = process.env.RENDER === 'true' ? request.headers.get('x-forwarded-proto') === 'https' : new URL(request.url).protocol === 'https:';
@@ -19,4 +20,4 @@ export async function POST(request: Request) {
     console.error('[Atendimento WhatsApp] processador falhou: %s', codigo);
     return new Response(null, { status: 503 });
   }
-}
+});

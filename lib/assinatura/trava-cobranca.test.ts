@@ -97,7 +97,7 @@ test('amarração: a guarda é o primeiro passo de cada ponto, e o pedido de cad
     assert.equal(checkout.split("exigirCobrancaDestravada(tx, 'iniciarAssinatura', env)").length - 1, 2, 'os dois caminhos do checkout');
 
     const rota = readFileSync('app/api/cadastro/route.ts', 'utf8');
-    const post = rota.slice(rota.indexOf('export async function POST'));
+    const post = rota.slice(rota.indexOf('export const POST = rota('));
     assert.ok(post.indexOf('await exigirPedidoCadastroDestravado()') > post.indexOf('exigirCadastroAtivo()'), 'L1 e depois L2');
     assert.ok(post.indexOf('await exigirPedidoCadastroDestravado()') < post.indexOf('after('), 'antes do after()');
 

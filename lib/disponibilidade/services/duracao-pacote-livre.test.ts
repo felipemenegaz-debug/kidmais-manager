@@ -13,6 +13,8 @@ import * as utils from './horario.utils.ts';
  *   agenda, preparação da IA pela porta da composição e a revalidação na gravação); o modo fixo não muda.
  */
 import { EMPRESA, ESCOPO, bloqueio, minutos, servico, transpilar } from './duracao-pacote-livre.test-apoio.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../log/rota.ts';
 
 
 test('P3: serviço completo preserva 1410 e 1439 min (sem teto de 23 h); 1440 não cabe e não gera candidato', async () => {
@@ -63,6 +65,7 @@ test('P2 wizard administrativo: a rota da agenda usa a duração do pacote da em
     '@/lib/fechamentos/comercial-input': { PACOTE_CODIGO_BANCO: { compacta: 'COMPACTA' } },
     '@/lib/disponibilidade/config-legada': { ehDonaDaConfigLegada: async () => false, exigirDonaDaConfigLegada: async () => {} },
     '@/lib/db/sondagens-catalogo': { comSondagensDeCatalogoReutilizadas: (executor: unknown) => executor },
+    '@/lib/log/rota': rotaObservada,
   }, false) as { GET: (r: object) => Promise<Response> };
   const get = async (q: string) => (await (await rota.GET({ nextUrl: new URL(`https://x.invalid/api/admin/disponibilidade?${q}`) })).json()) as { dias: Array<{ periodos: Array<{ horarios: Array<{ inicio: string; fim: string; status: string }> }> }> };
   const pacote = await get('data=2026-11-20&pacote=compacta');
