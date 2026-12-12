@@ -292,7 +292,7 @@ test('homologação: levarAoDetalhe rola e foca o título (sem animação com pr
  * Dublê mínimo do React para a fiação de foco e rolagem (o projeto não tem DOM de teste): hooks por componente e ordem,
  * efeitos rodados depois de cada renderização, `ref` de elemento ligado a um elemento falso e remontagem pela `key`.
  */
-function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[]){
+function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[],extra:{OrigemPainel?:(p:Record<string,unknown>)=>null;props?:Record<string,unknown>}={}){
   const slots=new Map<string,unknown>();const efeitos:Array<()=>void>=[];let atual={nome:'',i:0};
   const chave=()=>`${atual.nome}:${atual.i++}`;
   const react={
@@ -301,7 +301,7 @@ function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[])
     useEffect:(fn:()=>void,deps:unknown[])=>{const k=chave();const antes=slots.get(k) as unknown[]|undefined;
       if(!antes||antes.length!==deps.length||deps.some((d,i)=>d!==antes[i])){slots.set(k,deps);efeitos.push(fn);}},
   };
-  const modulo=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{react,'marketing.module.css':{srOnly:'srOnly'},OrigemPainel:()=>null,
+  const modulo=carregarModulo('components/admin/marketing/ConversaoCampanha.tsx',{react,'marketing.module.css':{srOnly:'srOnly'},OrigemPainel:extra.OrigemPainel??(()=>null),
     comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>(urls.push(url),{dados:url.includes('/detalhe')?detalhe:dados,dadosDe:url,falha:null,carregando:false,recarregar:()=>{}})}});
   const chaves=new Map<string,unknown>();
   type No={type:unknown;key?:unknown;props:Record<string,unknown>};
@@ -322,7 +322,7 @@ function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[])
   };
   const renderizar=()=>{
     const vistos=new Set<string>();
-    arvore=expandir({type:modulo.default,key:null,props:{consulta:'',origens:[]}},vistos);
+    arvore=expandir({type:modulo.default,key:null,props:{consulta:'',origens:[],...extra.props}},vistos);
     for(const nome of [...chaves.keys()])if(!vistos.has(nome)){chaves.delete(nome);for(const k of [...slots.keys()])if(k.startsWith(nome+':'))slots.delete(k);}
     while(efeitos.length)efeitos.shift()!();
   };
@@ -330,7 +330,9 @@ function montar(dados:unknown,detalhe:unknown,eventos:string[],urls:string[]=[])
     const no=n as No;if(no.type==='button')out.push(no);andar(no.props?.children);};andar(arvore);return out;};
   const botao=(f:(b:No)=>boolean)=>{const b=botoes().find(f);assert.ok(b,'botão não encontrado');return b!;};
   const texto=(b:No)=>String(Array.isArray(b.props.children)?b.props.children.join(''):b.props.children);
-  return {renderizar,botao,botoes,texto,temDetalhe:()=>chaves.has('Detalhe')};
+  const status=()=>{const out:string[]=[];const andar=(n:unknown)=>{if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(andar);return;}
+    const no=n as No;if(no.props?.role==='status')out.push(String(no.props.children??''));andar(no.props?.children);};andar(arvore);return out;};
+  return {renderizar,botao,botoes,texto,status,temDetalhe:()=>chaves.has('Detalhe')};
 }
 
 test('homologação: abrir a lista rola e foca o título; trocar de indicador repete; "Fechar lista" devolve o foco ao número',()=>{
@@ -455,4 +457,24 @@ test('conversão: a explicação da soma das linhas só aparece quando a soma de
   const html=render(duas);
   assert.equal(html.split(NOTA).length-1,1,'uma vez, no bloco de quem entrou em contato');
   assert.ok(html.indexOf(NOTA)>html.indexOf('Quem entrou em contato no período')&&html.indexOf(NOTA)<html.indexOf('Fechado e recebido no período'),'logo depois da tabela dos contatos');
+});
+
+// Fable P3 (ajustes, 12/12/2026): outra pessoa registrou a origem antes. O item de "Para completar os números" sai da lista
+// na releitura e o aviso do painel sumiria com ele: a conversão anuncia o conflito na própria região role="status".
+test('conflito de origem em "Para completar os números": anúncio na conversão, distinto de "Origem salva."',()=>{
+  const ev:string[]=[];
+  const paineis:Array<Record<string,unknown>>=[];
+  const m=montar(resumo(true),null,ev,[],{OrigemPainel:(p)=>{paineis.push(p);return null;},props:{editarOrigemContato:true}});
+  m.renderizar();
+  assert.deepEqual(m.status(),['']);
+  (m.botao((b)=>m.texto(b)==='Informar origem e campanha').props.onClick as ()=>void)();
+  m.renderizar();
+  const painel=paineis.at(-1)!;
+  assert.equal(painel.alvoId,'k5');
+  (painel.aoConflito as ()=>void)();
+  m.renderizar();
+  assert.deepEqual(m.status(),['Outra pessoa acabou de registrar a origem. Os números foram atualizados.']);
+  (painel.aoSalvar as ()=>void)();
+  m.renderizar();
+  assert.deepEqual(m.status(),['Origem salva.']);
 });

@@ -28,6 +28,8 @@ type AoAbrir = (e: MouseEvent<HTMLButtonElement>) => void;
  * Conversão por campanha (F2): dois blocos lidos do módulo único (mesmo JSON do MCP). A tela não soma nem
  * divide nada; cada número abre a lista que o reproduz.
  */
+export const AVISO_CONFLITO_CONVERSAO = 'Outra pessoa acabou de registrar a origem. Os números foram atualizados.';
+
 export default function ConversaoCampanha({ consulta, origens, cliques = [], periodoDosCliques = null, editarOrigemContato = false }: {
   consulta: string; origens: Rotulos; cliques?: CliquesCampanha[]; periodoDosCliques?: { de: string; ate: string; unidadeId: string | null } | null;
   /** MARKETING_CAMPANHAS_EDITAR: a origem de CONTATO captado só é gravada com ela (a de negociação é recurso básico do CRM). */
@@ -46,9 +48,11 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   const estado = recarregando ? 'PRONTO' : estadoDaCarga({ url, dadosDe, temDados: dados !== null, falha, carregando });
   // Origem salva em "Para completar os números": anúncio em role="status" e, terminada a releitura, o foco volta ao
   // título da seção (o item corrigido costuma sair da lista e o botão focado some com ele).
-  const [origemSalva, setOrigemSalva] = useState(false);
+  // Conflito (outra pessoa registrou antes) também é anunciado aqui: o item sai da lista e o aviso do painel sumiria com ele.
+  const [avisoOrigem, setAvisoOrigem] = useState('');
   const focarLacunas = useRef(false);
-  const aoSalvarOrigem = () => { focarLacunas.current = true; setOrigemSalva(true); };
+  const aoSalvarOrigem = () => { focarLacunas.current = true; setAvisoOrigem('Origem salva.'); };
+  const aoConflitoOrigem = () => { focarLacunas.current = true; setAvisoOrigem(AVISO_CONFLITO_CONVERSAO); };
   useEffect(() => {
     if (!focarLacunas.current || carregando || dadosDe !== url) return;
     focarLacunas.current = false;
@@ -63,7 +67,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
   const motivos = r.cobertura.motivos.filter((m) => m.quantidade === null || m.quantidade > 0);
   const ocupado = recarregando || undefined;
   return <>
-    <p className={styles.srOnly} role="status">{recarregando ? 'Atualizando os números…' : origemSalva ? 'Origem salva.' : ''}</p>
+    <p className={styles.srOnly} role="status">{recarregando ? 'Atualizando os números…' : avisoOrigem}</p>
     <section className={styles.cartao} aria-labelledby="t-conversao" aria-busy={ocupado}>
       <h2 id="t-conversao" tabIndex={-1}>Conversão por campanha</h2>
       <p className={styles.muted}>{r.medidoDesde ? `Medido desde ${dataBr(r.medidoDesde)} · números de hoje` : 'Números de hoje'}, {dataBr(r.filtros.referencia)}</p>
@@ -80,7 +84,7 @@ export default function ConversaoCampanha({ consulta, origens, cliques = [], per
     <Bloco titulo="Quem entrou em contato no período" id="t-safra" descricao="E o que aconteceu com essas pessoas até hoje." bloco={r.safra} origens={origens} abrir={abrir} ocupado={ocupado} />
     <Bloco titulo="Fechado e recebido no período" id="t-movimento" descricao="Contratos e pagamentos com data no período, de contatos de qualquer época." bloco={r.movimento} origens={origens} abrir={abrir} ocupado={ocupado} />
     {pedido && <Detalhe key={`${leituraDoResumo}|${pedido.leitura}|${pedido.indicador}|${pedido.linha}`} consulta={consultaDosFiltros(r.filtros)} pedido={pedido} fechar={fechar} />}
-    <Lacunas resumo={r} editarOrigemContato={editarOrigemContato} ocupado={ocupado} aoSalvarOrigem={aoSalvarOrigem} />
+    <Lacunas resumo={r} editarOrigemContato={editarOrigemContato} ocupado={ocupado} aoSalvarOrigem={aoSalvarOrigem} aoConflitoOrigem={aoConflitoOrigem} />
     {cliquesDoMesmoPeriodo(periodoDosCliques, r.filtros) && <Cliques cliques={cliques} movimento={r.movimento} valores={r.permissoes.valores} />}
     {r.correcoesDepoisDoPeriodo.quantidade > 0 && <section className={styles.cartao} aria-labelledby="t-correcoes">
       <h2 id="t-correcoes">Origens corrigidas depois do período</h2>
@@ -261,7 +265,7 @@ export function Detalhe({ consulta, pedido, fechar }: { consulta: string; pedido
   </section>;
 }
 
-function Lacunas({ resumo, editarOrigemContato, ocupado, aoSalvarOrigem }: { resumo: ResumoConversao; editarOrigemContato: boolean; ocupado?: true; aoSalvarOrigem: () => void }) {
+function Lacunas({ resumo, editarOrigemContato, ocupado, aoSalvarOrigem, aoConflitoOrigem }: { resumo: ResumoConversao; editarOrigemContato: boolean; ocupado?: true; aoSalvarOrigem: () => void; aoConflitoOrigem: () => void }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const { semDataDeAssinatura: semData, semCampanha } = resumo.lacunas;
   if (semData.quantidade === 0 && semCampanha.quantidade === 0) return null;
@@ -283,7 +287,7 @@ function Lacunas({ resumo, editarOrigemContato, ocupado, aoSalvarOrigem }: { res
         {i.anonimizado ? <small className={styles.muted}>contato anonimizado a pedido do titular: sem edição de origem</small>
           : i.alvoTipo === 'CONTATO' && !editarOrigemContato ? <small className={styles.muted}>a origem do contato é informada por quem edita campanhas</small> : <>
           <button type="button" className={styles.secundario} onClick={() => setAberto(aberto === i.id ? null : i.id)}>{aberto === i.id ? 'Fechar' : 'Informar origem e campanha'}</button>
-          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvarOrigem} />}
+          {aberto === i.id && <OrigemPainel alvoTipo={i.alvoTipo} alvoId={i.id} aoSalvar={aoSalvarOrigem} aoConflito={aoConflitoOrigem} />}
         </>}
       </li>)}</ul>
     </>}
