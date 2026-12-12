@@ -19,8 +19,8 @@ import { prepararTextoParaModelo } from "../texto-modelo.ts";
 const LIMITE_SECOES = 3;
 
 /**
- * `indicadas`: as seções vieram da INDICAÇÃO pelo índice de títulos (F1c), não da busca por palavras. A busca não achou
- * nada para a pergunta, então a seleção é mais exigente: seção de processo vizinho não vale como resposta.
+ * `indicadas`: as seções vieram da INDICAÇÃO pelo índice de títulos (F1c), não da busca por palavras. A busca não
+ * respondeu a pergunta (voltou vazia, ou a Luna recusou o que ela trouxe), então a seleção é mais exigente: seção de processo vizinho não vale como resposta.
  */
 export type EntradaRedacaoAjuda = { pergunta: string; trechos: readonly string[]; indicadas?: boolean };
 export type RedacaoAjuda = { tipo: "TEXTO"; texto: string } | { tipo: "SEM_RESPOSTA" } | { tipo: "REPROVADA" };
@@ -38,7 +38,7 @@ const INSTRUCAO = [
  * parecido. Aqui ele é instruído a recusar quando a seção não trata do que o usuário nomeou.
  */
 const INSTRUCAO_INDICADAS = [
-  "ATENÇÃO: a busca por palavras da ajuda não encontrou nada para esta pergunta. As `secoes` abaixo foram escolhidas só pelo título e podem tratar de outro assunto. Seja mais exigente do que o normal.",
+  "ATENÇÃO: a busca por palavras da ajuda não respondeu esta pergunta. As `secoes` abaixo foram escolhidas só pelo título e podem tratar de outro assunto. Seja mais exigente do que o normal.",
   "Devolva respondeu=true somente se a seção ensina exatamente o que o usuário perguntou. Se a pergunta nomeia um recurso, documento ou termo próprio (por exemplo: pré-reserva, nota fiscal, promoção, cupom) e a seção não fala dele, devolva respondeu=false, mesmo que a seção explique um processo parecido, anterior ou vizinho.",
   'Sinônimo direto vale como o mesmo assunto: "funcionário" e "usuário"; "cadastrar", "adicionar" e "criar"; "mudar a data" e "remarcar"; "desmarcar" e "cancelar". Assunto parecido não é sinônimo: "pré-reserva" não é "fechamento" nem "festa".',
   "Na dúvida, devolva respondeu=false.",
