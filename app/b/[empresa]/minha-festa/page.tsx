@@ -13,6 +13,7 @@ import { CODIGO_EMPRESA_AREA, nomeCookieArea, referenciaDaSessao } from "@/lib/a
 import { REGRAS_LEGADAS } from "@/lib/comercial/regras-pagamento";
 import { marcaDoBuffet } from "@/lib/convites/logo-buffet";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { contatoPublicoDaEmpresa } from "@/lib/perfil/contato-publico";
 import { nomePublicoDaEmpresa } from "@/lib/perfil/nome-publico";
@@ -58,7 +59,7 @@ export default async function MinhaFestaPage({ params, searchParams }: {
       // A lista é acessória: se falhar, a festa abre sem ela (o ponto de salvamento devolve a transação ao estado de antes).
       await tx.query("SAVEPOINT lista_festas");
       const festas: FestaDoContratante[] = await listarFestasDoContratante(tx, atual).catch(async (error) => {
-        console.error("[Kidmais Área da família] falha ao listar as festas", error instanceof Error ? error.name : "erro");
+        console.error("[Kidmais Área da família] falha ao listar as festas", erroParaLog(error));
         await tx.query("ROLLBACK TO SAVEPOINT lista_festas");
         return [];
       });
@@ -73,7 +74,7 @@ export default async function MinhaFestaPage({ params, searchParams }: {
         if (daSessao) festas.push(daSessao);
         return { passadas: lista, passada: escolhida };
       })().catch(async (error) => {
-        console.error("[Kidmais Área da família] falha ao ler as festas anteriores", error instanceof Error ? error.name : "erro");
+        console.error("[Kidmais Área da família] falha ao ler as festas anteriores", erroParaLog(error));
         await tx.query("ROLLBACK TO SAVEPOINT lista_passadas");
         return { passadas: [] as FestaPassada[], passada: null };
       });
@@ -82,7 +83,7 @@ export default async function MinhaFestaPage({ params, searchParams }: {
       if (passada) {
         await tx.query("SAVEPOINT leitura_passada");
         dados = await lerMinhaFesta(tx, atual, hojeBrasilia(), passada).catch(async (error) => {
-          console.error("[Kidmais Área da família] falha ao ler a festa anterior", error instanceof Error ? error.name : "erro");
+          console.error("[Kidmais Área da família] falha ao ler a festa anterior", erroParaLog(error));
           await tx.query("ROLLBACK TO SAVEPOINT leitura_passada");
           return null;
         });
@@ -90,7 +91,7 @@ export default async function MinhaFestaPage({ params, searchParams }: {
       dados ??= await lerMinhaFesta(tx, atual, hojeBrasilia(), null);
       return { sessao: atual, dados, festas, passadas };
     }).catch((error) => {
-      console.error("[Kidmais Área da família] falha ao ler a festa", error instanceof Error ? error.name : "erro");
+      console.error("[Kidmais Área da família] falha ao ler a festa", erroParaLog(error));
       return { sessao: null, dados: null, festas: [], passadas: [] };
     })
     : { sessao: null, dados: null, festas: [], passadas: [] };

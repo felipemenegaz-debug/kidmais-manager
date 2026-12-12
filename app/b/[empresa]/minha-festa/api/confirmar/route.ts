@@ -3,12 +3,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { confirmarEntrada } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, limitarArea, muitasTentativas, naoEncontrada, origemPublicaValida, pepperIdentidade,
+  areaFamiliaLigada, HEADERS_AREA, indisponivelArea, lerCorpoJson, limitarArea, muitasTentativas, naoEncontrada, origemPublicaValida, pepperIdentidade,
   recusaGenerica, responderArea,
 } from "@/lib/area-familia/http";
 import { LIMITES } from "@/lib/area-familia/limites";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!origemPublicaValida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const dados = corpo.safeParse(await lerCorpoJson(request));
   if (!dados.success) return responderArea({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   try {
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     resposta.cookies.set(cookieDaSessao(empresa, r.token, r.lembrar, r.expiraEm));
     return resposta;
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao confirmar entrada", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao confirmar entrada", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível entrar agora. Tente novamente.", codigo: "ERRO_CONFIRMAR" }, 503);
   }
 }

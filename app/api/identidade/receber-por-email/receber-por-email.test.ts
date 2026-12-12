@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
 import { z } from "zod";
+import * as errosDoServidor from "../../../../lib/http/erros-do-servidor.ts";
 
 const requireLocal = createRequire(import.meta.url);
 const next = requireLocal("next/server");
@@ -63,6 +64,7 @@ function rotaIdentidade(opcoes: { limite?: Response | null; limiteBanco?: Respon
     "@/lib/http/limite-publico": { limitarPublico: async () => opcoes.limite ?? null },
     "@/lib/area-familia/limites": { LIMITES: { RESERVA_EMAIL_ORIGEM: {}, CONTRATO_PUBLICO_ORIGEM: {} } },
     "@/lib/area-familia/http": { limitarRotaPublicaNoBanco: async () => opcoes.limiteBanco ?? null },
+    "@/lib/http/erros-do-servidor": errosDoServidor,
   }, logs);
   return { post: route.POST as (r: Request) => Promise<Response>, logs, chamadas };
 }

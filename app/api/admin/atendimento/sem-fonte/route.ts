@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { perguntasSemFonte } from '@/lib/whatsapp/atendimento/sem-fonte';
 
@@ -16,6 +17,7 @@ export async function GET(request: NextRequest) {
     return resposta({ ok: true, data: await perguntasSemFonte(sessao) });
   } catch (erro) {
     if (isClienteServiceError(erro) || erro instanceof PacoteAdminError) {
+      registrarFalhaDeServico('[Kidmais Atendimento API]', erro, erro.httpStatus);
       return resposta({ ok: false, erro: erro.message, codigo: erro.code }, erro.httpStatus);
     }
     const r = respostaDeErroAtendimento(erro);

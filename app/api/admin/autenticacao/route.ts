@@ -20,6 +20,7 @@ import { seloAguardandoEquipe, PAPEIS_AVISO } from '@/lib/whatsapp/atendimento/a
 import { ambienteAtendimento } from '@/lib/whatsapp/atendimento/configuracao';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { fechamentoNegociadoLigado } from '@/lib/fechamentos/propostas/http';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const schema = z.discriminatedUnion('acao', [
@@ -37,6 +38,7 @@ function fail(error: unknown) {
         console.error('[autenticacao] falha não tratada', JSON.stringify(causaDoErro(error)));
         return response({ ok: false, erro: 'Falha na autenticação.' }, 500);
     }
+    registrarFalhaDeServico('[autenticacao]', error, error.httpStatus);
     const res = response({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
     // Limite de tentativas com prazo calculável (janela do banco): Retry-After em segundos; sem prazo, nenhum cabeçalho.
     const detalhes = error.details as { retryAfterSegundos?: unknown } | null | undefined;

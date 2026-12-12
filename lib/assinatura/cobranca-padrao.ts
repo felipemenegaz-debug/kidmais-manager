@@ -2,6 +2,7 @@ import { apiErrorResponse } from '../http/api-response.ts';
 import { falhar } from '../acessos/http.ts';
 import { isAcessoServiceError } from '../acessos/erros.ts';
 import { conexaoDescartavelDoPool, withTransaction } from '../db/postgres.ts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import { transacaoComPrazo } from '../db/transacao-com-prazo.ts';
 import { withTenantTransaction } from '../saas/provar-tenant.ts';
 import { clienteAsaasDoAmbiente } from './asaas.ts';
@@ -57,7 +58,7 @@ export async function processarEventoAgendado(eventoInternoId: string) {
             await enviarAvisosDaEmpresaAgora(r.empresaId);
     }
     catch (error) {
-        console.error('[Asaas webhook] falha ao processar evento', error instanceof Error ? error.name : typeof error);
+        console.error('[Asaas webhook] falha ao processar evento', erroParaLog(error));
     }
 }
 
@@ -75,7 +76,7 @@ export async function drenarNotificacoesCreditos() {
         await drenarNotificacoes({ withTransaction, enviarEmail: criarEnviarEmail() });
     }
     catch (error) {
-        console.warn('[creditos] envio de notificações adiado', error instanceof Error ? error.name : typeof error);
+        console.warn('[creditos] envio de notificações adiado', erroParaLog(error));
     }
 }
 

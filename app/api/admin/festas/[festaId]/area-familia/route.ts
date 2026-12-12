@@ -8,6 +8,7 @@ import { areaFamiliaLigada, pepperIdentidade } from "@/lib/area-familia/http";
 import { repetirSeTravaOcupada } from "@/lib/area-familia/varias-festas";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 
 export const runtime = "nodejs";
@@ -32,7 +33,10 @@ const acao = z.discriminatedUnion("acao", [
 ]);
 
 function erro(error: unknown) {
-  if (error instanceof AreaFamiliaError) return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  if (error instanceof AreaFamiliaError) {
+    registrarFalhaDeServico("[Kidmais Área da Família API]", error, error.httpStatus);
+    return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  }
   return apiErrorResponse(error);
 }
 
@@ -62,7 +66,11 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const input = acao.parse(await request.json());
     const pepper = pepperIdentidade();
-    if (!pepper) return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
+    if (!pepper) {
+      // Configuração ausente (pepper da identidade): só o código fixo vai ao log, nunca o valor.
+      console.error("[Kidmais Área da família] configuração ausente (503 CONFIGURACAO_INDISPONIVEL)");
+      return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
+    }
     // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.
     const executar = () => withTenantTransaction(sessao, null, async (tx, tenant) => {
       exigirGestaoNoTenant(tenant, "Só a gestão do buffet gerencia o acesso da família.");

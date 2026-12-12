@@ -32,6 +32,7 @@
  *     situação local vem pelo webhook ou pela reconciliação.
  */
 import { exigirCobrancaDestravada } from './trava-cobranca.ts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import type { DbExecutor } from '../db/contracts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
@@ -440,7 +441,7 @@ async function atualizarIntencao(deps: DepsCobranca, id: string, motivo: 'CRIACA
         await deps.withTransaction((tx) => motivo === 'CRIACAO_SEM_RESPOSTA' ? marcarIntencao(tx, id, motivo) : concluirIntencao(tx, id, motivo));
     }
     catch (error) {
-        console.error('[cobrança] intenção de criação não atualizada (continua aberta)', motivo, error instanceof Error ? error.name : typeof error);
+        console.error('[cobrança] intenção de criação não atualizada (continua aberta)', motivo, erroParaLog(error));
     }
 }
 
@@ -454,7 +455,7 @@ async function persistirIdConfirmado(deps: DepsCobranca, empresaId: string, assi
         return [intencao, await deps.withTransaction((tx) => registrarIdConfirmado(tx, { empresaId, assinaturaId, intencaoId: intencao }))];
     }
     catch (error) {
-        console.error('[cobrança] id confirmado NÃO gravado (a intenção continua aberta)', error instanceof Error ? error.name : typeof error);
+        console.error('[cobrança] id confirmado NÃO gravado (a intenção continua aberta)', erroParaLog(error));
         return [intencao];
     }
 }
@@ -465,7 +466,7 @@ async function encerrarSeguro(deps: DepsCobranca, empresaId: string, ids: readon
         await deps.withTransaction((tx) => encerrarPendencias(tx, empresaId, ids, motivo));
     }
     catch (error) {
-        console.error('[cobrança] pendências da operação não encerradas (continuam abertas)', motivo, error instanceof Error ? error.name : typeof error);
+        console.error('[cobrança] pendências da operação não encerradas (continuam abertas)', motivo, erroParaLog(error));
     }
 }
 
@@ -485,7 +486,7 @@ async function registrarPendenciaSegura(deps: DepsCobranca, input: Parameters<ty
         return true;
     }
     catch (error) {
-        console.error('[cobrança] pendência de reconciliação NÃO registrada', input.motivo, error instanceof Error ? error.name : typeof error);
+        console.error('[cobrança] pendência de reconciliação NÃO registrada', input.motivo, erroParaLog(error));
         return false;
     }
 }
@@ -501,8 +502,8 @@ async function registrarPendenciaSegura(deps: DepsCobranca, input: Parameters<ty
  */
 async function resolverFalhaNoVinculo(error: unknown, empresaId: string, vinculoAnterior: string | null, b: { assinatura: AssinaturaProvedor; criada: boolean; encerrar: string[] }, provedor: ClienteAsaas, deps: DepsCobranca,
     origem: OrigemSincronizacao) {
-    // Só o tipo do erro (sem mensagem, ids ou dados): permite investigar sem expor nada.
-    console.warn('[cobrança] falha ao gravar o vínculo da assinatura', error instanceof Error ? ((error as { code?: string }).code ?? error.name) : typeof error);
+    // Só nome, código e local, pelo sanitizador (sem mensagem, ids ou dados): permite investigar sem expor nada.
+    console.warn('[cobrança] falha ao gravar o vínculo da assinatura', erroParaLog(error));
     let vinculo: string | null | undefined;
     try {
         vinculo = await deps.withTransaction(async (tx) => (await tx.query<{ id: string | null }>(

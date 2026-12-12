@@ -1120,3 +1120,31 @@ test('conversão por campanha: só com oportunidades:read; valores só com finan
     assert.ok(eventos.some(e=>e.capacidade==='iafest_detalhar_conversao_campanhas'));
   } finally {await descer(a);}
 });
+
+test("observabilidade 6a r5: cada 503 do canal sai com uma linha de motivo fixo; erro da verificação só sanitizado", async () => {
+  const a = await subir();
+  const linhas: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { linhas.push(args.map(String).join(" ")); };
+  try {
+    const pedido = () => a.atender(new Request(`${a.url}/api/mcp`, {
+      method: "POST", body: "{}", headers: { authorization: `Bearer kma_${randomBytes(32).toString("base64url")}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    }));
+    a.env.MCP_ENABLED = "false";
+    assert.equal((await pedido()).status, 503);
+    assert.equal((await pedido()).status, 503);
+    assert.deepEqual(linhas, Array(2).fill("[Kidmais MCP] canal desligado ou sem URL configurada (503)"));
+    a.env.MCP_ENABLED = ENV_OK.MCP_ENABLED;
+    linhas.length = 0;
+    a.repo.verificarAcesso = () => Promise.reject(Object.assign(new Error("conexão de fulano@exemplo.test caiu"), { code: "57P01" }));
+    const r = await pedido();
+    assert.equal(r.status, 503);
+    assert.deepEqual(await r.json(), { error: "temporarily_unavailable" });
+    assert.equal(linhas.length, 1, linhas.join("\n"));
+    assert.ok(linhas[0].startsWith("[Kidmais MCP] "), linhas[0]);
+    assert.ok(!/fulano|exemplo|caiu/.test(linhas[0]), linhas[0]);
+  } finally {
+    console.error = original;
+    await descer(a);
+  }
+});

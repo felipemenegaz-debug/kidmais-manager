@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import type { DbExecutor, DbQueryResult } from "./contracts";
 import { conexaoDescartavelDoPoolPg, type ConexaoDescartavel } from "./transacao-com-prazo.ts";
+import { erroParaLog, erroSeguro } from "./erro-seguro.ts";
 
 type GlobalComPool = typeof globalThis & {
   __kidmaisPgPool?: Pool;
@@ -23,7 +24,7 @@ function criarPool() {
     );
   }
 
-  return new Pool({ connectionString, ssl: sslConfig(), ...opcoesDaConexaoWeb(process.env) });
+  return observarErrosDoPool(new Pool({ connectionString, ssl: sslConfig(), ...opcoesDaConexaoWeb(process.env) }), avisarQuedaNoPoolPrincipal);
 }
 
 /**
@@ -70,12 +71,24 @@ function getPoolDasOrigens(): Pool {
 /**
  * Conexão parada que o PostgreSQL derruba vira evento `error` no pool (o pg-pool já a tira do pool). Sem quem escute,
  * o Node trata como exceção não capturada e derruba o processo web inteiro. Só o código do erro vai para o log.
+ * O pool principal usa o mesmo ouvinte com o aviso dele (observabilidade 6a): o erro sanitizado, nunca o objeto cru.
  */
-export function observarErrosDoPool<T extends { on(evento: "error", ouvinte: (erro: Error) => void): unknown }>(pool: T): T {
+export function observarErrosDoPool<T extends { on(evento: "error", ouvinte: (erro: Error) => void): unknown }>(pool: T, avisar: (erro: Error) => void = avisarQuedaNoPoolDasOrigens): T {
   pool.on("error", (erro) => {
-    console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${(erro as { code?: string }).code ?? "sem código"})`);
+    try {
+      avisar(erro);
+    } catch {
+      // O aviso nunca derruba o processo.
+    }
   });
   return pool;
+}
+function avisarQuedaNoPoolDasOrigens(erro: Error) {
+  // Código validado pelo sanitizador (lista de permissão); fora do formato, "sem código".
+  console.warn(`[pagina-embutida] conexão parada do pool das origens caiu (${erroSeguro(erro).codigo ?? "sem código"})`);
+}
+export function avisarQuedaNoPoolPrincipal(erro: Error) {
+  console.warn("[db] conexão parada do pool principal caiu", erroParaLog(erro));
 }
 export async function conexaoDescartavelDoPoolDasOrigens(registrar?: (conexao: ConexaoDescartavel) => void): Promise<ConexaoDescartavel> {
   return conexaoDescartavelDoPoolPg(getPoolDasOrigens() as unknown as Parameters<typeof conexaoDescartavelDoPoolPg>[0], registrar);

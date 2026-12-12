@@ -85,7 +85,7 @@ test("F3: rota da família — ordem das guardas, sessão relida na transação,
     antes = i;
   }
   assert.equal((src.match(/console\./g) ?? []).length, 1);
-  assert.match(src, /error instanceof Error \? error\.name : "erro"/, "log só do nome do erro");
+  assert.match(src, /console\.error\("\[Kidmais Área da família\] falha na ação", erroParaLog\(error\)\)/, "log só pelo sanitizador (nome, código, local)");
 });
 
 test("F3: limites do painel batem com o banco (texto para a família 280, aviso fixo 500)", () => {

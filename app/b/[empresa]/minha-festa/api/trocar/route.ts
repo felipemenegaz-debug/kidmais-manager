@@ -3,11 +3,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { lerSessao } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, limitarTrocaDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
+  areaFamiliaLigada, HEADERS_AREA, indisponivelArea, lerCorpoJson, limitarTrocaDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, nomeCookieArea, referenciaDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { raizDaSessao, recuperarTroca, repetirSeTravaOcupada, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ const corpo = z.object({
   festa: z.string().uuid(), chave: z.string().uuid(), origem: z.string().regex(/^[A-Za-z0-9_-]{43}$/), soRecuperar: z.literal(true).optional(),
 }).strict();
 
-const TROCA_INDISPONIVEL = () => responderArea({ ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
+const TROCA_INDISPONIVEL = () => indisponivelArea("troca de festa indisponível (migration 156 ausente)", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
 const FESTA_TROCADA = () => responderArea({ ok: false, erro: "Esta página mostra outra festa. Atualize a página antes de continuar.", codigo: "FESTA_TROCADA" }, 409);
 const NADA_A_RECUPERAR = () => responderArea({ ok: false, erro: "Não há troca para recuperar.", codigo: "NADA_A_RECUPERAR" }, 404);
 const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
   const dados = corpo.safeParse(await lerCorpoJson(request));
   if (!dados.success) return responderArea({ ok: false, erro: "Dados inválidos.", codigo: "DADOS_INVALIDOS" }, 400);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
   try {
     if (!token) return SESSAO_ENCERRADA();
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     if (!r.ok) return responderArea({ ok: false, erro: "Não foi possível abrir esta festa.", codigo: "FESTA_INDISPONIVEL" }, 404);
     return comCookie(empresa, r);
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao trocar de festa", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao trocar de festa", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível trocar de festa agora. Tente novamente.", codigo: "ERRO_TROCAR" }, 503);
   }
 }

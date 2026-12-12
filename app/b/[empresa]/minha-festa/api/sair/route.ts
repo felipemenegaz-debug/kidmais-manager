@@ -6,6 +6,7 @@ import { areaFamiliaLigada, HEADERS_AREA, lerCorpoJson, naoEncontrada, origemPub
 import { CODIGO_EMPRESA_AREA, cookieApagado, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { cadastroDaSessao, repetirSeTravaOcupada, sairDesteAparelho, sairDeTodosDoCadastro } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { erroParaLog } from "@/lib/http/erros-do-servidor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ e
     resposta.cookies.set(cookieApagado(empresa));
     return resposta;
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao sair", error instanceof Error ? error.name : "erro");
+    console.error("[Kidmais Área da família] falha ao sair", erroParaLog(error));
     return responderArea({ ok: false, erro: "Não foi possível sair agora. Tente novamente.", codigo: "ERRO_SAIR" }, 503);
   }
 }

@@ -12,6 +12,7 @@
  * O fluxo automático da 089 (ARREPENDIMENTO_7_DIAS, quando elegível) continua; este registro cobre todos os outros casos.
  */
 import { exigirCobrancaDestravada } from './trava-cobranca.ts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
@@ -156,7 +157,7 @@ async function registrarSituacao(deps: DepsNotificacao, protocolo: string, colun
         const pendente = coluna === 'email_conclusao' ? 'IS NULL' : "= 'PENDENTE'";
         await deps.withTransaction((tx) => tx.query(`UPDATE assinatura_arrependimentos SET ${coluna} = $2 WHERE protocolo = $1 AND ${coluna} ${pendente}`, [protocolo, situacao]));
     }
-    catch (error) { console.error('[assinatura] situação do e-mail de arrependimento não gravada', error instanceof Error ? error.name : typeof error); }
+    catch (error) { console.error('[assinatura] situação do e-mail de arrependimento não gravada', erroParaLog(error)); }
 }
 
 async function enviarConfirmacaoArrependimento(deps: DepsNotificacao, m: Manifestacao, para: string | null, empresa: string) {
@@ -311,7 +312,7 @@ export async function enviarEmailConclusao(deps: DepsNotificacao, empresaId: str
         return situacao;
     }
     catch (error) {
-        console.error('[assinatura] e-mail de conclusão do arrependimento não registrado', error instanceof Error ? error.name : typeof error);
+        console.error('[assinatura] e-mail de conclusão do arrependimento não registrado', erroParaLog(error));
         return null;
     }
 }

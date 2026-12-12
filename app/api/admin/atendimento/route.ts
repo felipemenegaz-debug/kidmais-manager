@@ -4,6 +4,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { listarAtendimento, controlarAtendimento, salvarConfiguracao } from '@/lib/whatsapp/atendimento/service';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { estadoIaAtendimento, portaTesteWallE } from '@/app/api/admin/inteligencia/whatsapp/modelo';
 import { estadoWallE } from '@/lib/whatsapp/atendimento/walle/resumo';
@@ -18,7 +19,10 @@ const controle = z.object({ acao: z.enum(['assumir','retomar','encerrar','enviar
   .refine(p => (p.prontaMidiaId === undefined) === (p.prontaVersao === undefined), 'A mídia vai com a versão revisada na prévia.');
 const resposta = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 function erro(error: unknown) {
-  if (isClienteServiceError(error) || error instanceof PacoteAdminError) return resposta({ok:false,erro:error.message,codigo:error.code},error.httpStatus);
+  if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+    registrarFalhaDeServico('[Kidmais Atendimento API]', error, error.httpStatus);
+    return resposta({ok:false,erro:error.message,codigo:error.code},error.httpStatus);
+  }
   const r = respostaDeErroAtendimento(error);
   return resposta(r.corpo, r.status);
 }

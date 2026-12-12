@@ -5,6 +5,7 @@ import * as core from '../core.ts';
 import { motivoSeguro } from '../motivo-falha.ts';
 import * as ent from './entendimento.ts';
 import * as tipos from './tipos.ts';
+import * as errosDoServidor from '../../../http/erros-do-servidor.ts';
 
 /**
  * Fatia 10a ("Testar o Wall-e"): zero escrita. Nenhum insert/update/delete — mensagens, contatos, conversas,
@@ -267,6 +268,7 @@ test('composição: a caixa usa a porta da fila em modo sem efeito, e a rota "te
     'next/server': { NextResponse: { json: (corpo: unknown, init: { status: number }) => ({ corpo, status: init.status }) } }, zod: { z },
     '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => sessao },
     '@/lib/clientes/services/errors': { isClienteServiceError: () => false }, '@/lib/comercial/pacotes-admin': { PacoteAdminError: class {} },
+    '@/lib/http/erros-do-servidor': errosDoServidor,
     '@/lib/whatsapp/atendimento/service': { listarAtendimento: proibida('listar'), controlarAtendimento: proibida('controlar'), salvarConfiguracao: proibida('configurar') },
     '@/lib/whatsapp/atendimento/erros': { respostaDeErroAtendimento: () => ({ corpo: { ok: false }, status: 500 }) },
     '@/app/api/admin/inteligencia/whatsapp/modelo': { estadoIaAtendimento: () => ({ ia: true }), portaTesteWallE: () => portaTeste },

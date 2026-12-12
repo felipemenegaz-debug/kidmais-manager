@@ -8,6 +8,7 @@ import * as calculos from './calculos.ts';
 import * as idempotencia from './idempotencia.ts';
 import * as leitura from './leitura.ts';
 import * as servico from './servico.ts';
+import * as errosDoServidor from '../http/erros-do-servidor.ts';
 
 /**
  * Baixa de recebimento pela rota e pelo serviço reais, com sessão, banco e motor simulados. A data civil é comparada
@@ -125,6 +126,7 @@ function carregarCadeiaReal() {
     '../pagamentos/services/errors': { isPagamentoServiceError: nunca },
     '../contratos/services/resumo-tenant': { ResumoTenantError: Vazia },
     '../marketing/erros': { MarketingError: Vazia, schemaAusente: () => null },
+    './erros-do-servidor.ts': errosDoServidor,
   });
   const sessao = { exigirApiAdminCrmDisponivel: async () => ({ usuario_id: 'u1' }) };
   const tenant = {

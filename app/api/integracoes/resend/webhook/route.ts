@@ -1,4 +1,5 @@
 import { withTransaction } from '@/lib/db/postgres';
+import { erroParaLog } from '@/lib/http/erros-do-servidor';
 import { receberWebhookResend } from '@/lib/assinatura/renovacao-entrega';
 
 export const runtime = 'nodejs';
@@ -10,11 +11,14 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(request: Request) {
     try {
-        return await receberWebhookResend(request, { env: process.env, withTransaction });
+        const resposta = await receberWebhookResend(request, { env: process.env, withTransaction });
+        // 5xx montado pelo serviço (ex.: 503 sem RESEND_WEBHOOK_SECRET): linha de motivo fixo; a resposta é a mesma.
+        if (resposta.status >= 500) console.error(`[Resend webhook] serviço respondeu ${resposta.status}`);
+        return resposta;
     }
     catch (error) {
         // Sem 2xx o Resend reentrega o mesmo evento: a transição é idempotente.
-        console.error('[Resend webhook] falha ao registrar', error instanceof Error ? error.name : typeof error);
+        console.error('[Resend webhook] falha ao registrar', erroParaLog(error));
         return new Response(null, { status: 500, headers: { 'Cache-Control': 'no-store' } });
     }
 }

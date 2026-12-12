@@ -15,6 +15,7 @@
 import { exigirCobrancaDestravada } from '../assinatura/trava-cobranca.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
 import { erroAcesso } from '../acessos/erros.ts';
@@ -182,7 +183,7 @@ export async function criarPedido(sessao: SessaoAdmin, empresaSolicitada: string
         });
     }
     catch (error) {
-        console.error('[creditos] resultado da criação da cobrança não gravado (reconciliação procura pela referência)', error instanceof Error ? error.name : typeof error);
+        console.error('[creditos] resultado da criação da cobrança não gravado (reconciliação procura pela referência)', erroParaLog(error));
     }
     const atual = await deps.withTransaction(async (tx) => (await tx.query<LinhaPedido>(`${SELECT_PEDIDO} WHERE p.id = $1::uuid`, [pedido.id])).rows[0]);
     return resposta(atual, false);

@@ -5,6 +5,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
+import { erroParaLog } from '../db/erro-seguro.ts';
 import type { EnviarEmail, MensagemEmail } from '../acessos/email.ts';
 import { gerarProtocolo, PROTOCOLO, type TipoPedido } from './devolucao-calculo.ts';
 import { canaisSuporte } from '../suporte/canais.ts';
@@ -222,7 +223,7 @@ export async function enviarConfirmacao(deps: { enviarEmail?: EnviarEmail | null
         await deps.withTransaction((tx) => registrarEmail(tx, empresaId, pedidoId, situacao));
     }
     catch (error) {
-        console.error('[assinatura] situação do e-mail não gravada', error instanceof Error ? error.name : typeof error);
+        console.error('[assinatura] situação do e-mail não gravada', erroParaLog(error));
     }
     return situacao;
 }
@@ -284,7 +285,7 @@ export async function enviarAvisoInterno(deps: { enviarEmail?: EnviarEmail | nul
         await deps.withTransaction((tx) => registrarAvisoInterno(tx, empresaId, pedido.id, situacao));
     }
     catch (error) {
-        console.error('[assinatura] situação do aviso interno não gravada', error instanceof Error ? error.name : typeof error);
+        console.error('[assinatura] situação do aviso interno não gravada', erroParaLog(error));
     }
     return situacao;
 }
