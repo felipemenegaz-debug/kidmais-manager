@@ -77,6 +77,8 @@ export type ClienteListaApiItem = {
   cliente: ClienteApiRecord;
   cadastroCompleto: boolean;
   camposFaltantes: Array<{ campo: string; label: string }>;
+  /** Festas contratadas do cadastro (soma os mesclados); ausente em respostas antigas. */
+  festasContratadas?: number;
 };
 
 export type ClienteDetalheApi = {
@@ -84,6 +86,8 @@ export type ClienteDetalheApi = {
   redirecionadoDeClienteMesclado: string | null;
   aniversariantes: AniversarianteApiRecord[];
   responsaveis: ResponsavelApiRecord[];
+  /** Festas contratadas do cadastro (soma os mesclados); ausente em respostas antigas. */
+  festasContratadas?: number;
   cadastro: {
     completoParaContrato: boolean;
     camposFaltantes: Array<{ campo: string; label: string }>;

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { listarClientesApi, type ClienteListaApiItem } from "@/lib/clientes/api-client";
 import { formatTelefone, nomeExibicaoCliente } from "@/lib/clientes/utils";
 import styles from "./Clientes.module.css";
+import { seloRecorrente } from "@/lib/clientes/festas-contratadas";
 
 export default function ClientesPage({ selecionarParaFechamento = false }: { selecionarParaFechamento?: boolean }) {
   const [incluirInativos,setIncluirInativos]=useState(false);
@@ -100,26 +101,30 @@ export default function ClientesPage({ selecionarParaFechamento = false }: { sel
                 <span>Situação</span>
                 <span />
               </div>
-              {resultados.map(({ cliente, cadastroCompleto }) => (
+              {resultados.map(({ cliente, cadastroCompleto, festasContratadas }) => (
                 <Link className={styles.tableRow} key={cliente.id} href={destinoCliente(cliente.id)}>
                   <span className={styles.clientCell}>
                     <strong>{nomeExibicaoCliente(cliente)}</strong>
                     {!cadastroCompleto && <small>Cadastro incompleto</small>}
                   </span>
                   <span>{formatTelefone(cliente.whatsapp ?? cliente.telefone)}</span>
-                  <span><b className={`${styles.statusBadge} ${styles.statusNeutral}`}>Cliente {cliente.status === "ATIVO" ? "ativo" : "inativo"}</b></span>
+                  <span>
+                    <b className={`${styles.statusBadge} ${styles.statusNeutral}`}>Cliente {cliente.status === "ATIVO" ? "ativo" : "inativo"}</b>
+                    {seloRecorrente(festasContratadas) && <b className={`${styles.statusBadge} ${styles.statusProgress}`}>{seloRecorrente(festasContratadas)}</b>}
+                  </span>
                   <span className={styles.chevron}>›</span>
                 </Link>
               ))}
             </section>
 
             <section className={styles.mobileList}>
-              {resultados.map(({ cliente, cadastroCompleto }) => (
+              {resultados.map(({ cliente, cadastroCompleto, festasContratadas }) => (
                 <Link className={styles.mobileCard} key={cliente.id} href={destinoCliente(cliente.id)}>
                   <div className={styles.mobileCardTop}>
                     <div>
                       <strong>{nomeExibicaoCliente(cliente)}</strong>
                       {!cadastroCompleto && <small>Cadastro incompleto</small>}
+                      {seloRecorrente(festasContratadas) && <small>{seloRecorrente(festasContratadas)}</small>}
                     </div>
                     <span>›</span>
                   </div>

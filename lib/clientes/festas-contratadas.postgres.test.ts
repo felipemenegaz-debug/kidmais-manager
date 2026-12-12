@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Client } from "pg";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
+import { carregarComBanco, cliente, cod, comercial, contratoAssinado, empresa, executor, fechamento, vincular, SENHA_FALSA } from "../marketing/harness-postgres.ts";
+
+/**
+ * Cliente recorrente (subfatia 3a, 12/12/2026) no PostgreSQL DESCARTÁVEL. Dados 100% sintéticos (telefones 5511955551xxx,
+ * e-mails @recorrente.test). Só leitura: a contagem não grava nada.
+ *   - contrato assinado conta; negociação sem contrato e contrato cancelado não contam;
+ *   - cadastro mesclado soma no principal, e ler pelo mesclado dá o mesmo número;
+ *   - outra empresa não alcança; a negociação de outra empresa devolve null;
+ *   - "exceto" tira a própria negociação; importação de contrato antigo (IMPORTADA, não integrada) conta.
+ */
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+
+type Festas = {
+  contarFestasContratadas(tx: unknown, e: string, ids: string[], exceto?: string | null): Promise<Map<string, number>>;
+  outrasFestasDoClienteDaNegociacao(tx: unknown, e: string, f: string): Promise<number | null>;
+};
+
+async function id(c: Client, sql: string, params: unknown[]) {
+  return (await c.query<{ id: string }>(sql, params)).rows[0].id;
+}
+
+/** Importação de contrato antigo concluída (IMPORTADA) para o cliente, sem integração em contrato_importacoes. */
+async function importada(c: Client, empresaId: string, usuario: string, clienteId: string) {
+  const pdf = Buffer.from(`%PDF-1.4\n% ${randomUUID()}\n%%EOF\n`);
+  const doc = await id(c, `INSERT INTO ia_documentos (empresa_id, tipo, status, enviado_por) VALUES ($1::uuid, 'CONTRATO_HISTORICO', 'RECEBIDO', $2::uuid) RETURNING id::text AS id`, [empresaId, usuario]);
+  const orig = await id(c, `INSERT INTO ia_documento_originais (documento_id, empresa_id, versao, nome_original, content_type, tamanho_bytes, sha256, conteudo, enviado_por)
+     VALUES ($1::uuid, $2::uuid, 1, 'Contrato sintético.pdf', 'application/pdf', $3, encode(sha256($4), 'hex'), $4, $5::uuid) RETURNING id::text AS id`, [doc, empresaId, pdf.length, pdf, usuario]);
+  const extr = await id(c, `INSERT INTO ia_extracoes (documento_id, empresa_id, original_id, metodo, schema_versao, status, resultado, correlation_id, iniciado_em, concluido_em)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'TEXTO_NATIVO', 1, 'SUCESSO', '{"cliente":{"nome":"Sintético"}}'::jsonb, 'rec3a', now(), now()) RETURNING id::text AS id`, [doc, empresaId, orig]);
+  await c.query(`UPDATE ia_documentos SET status = 'EXTRAIDO' WHERE id = $1::uuid`, [doc]);
+  const imp = await id(c, `INSERT INTO ia_importacoes (documento_id, empresa_id, extracao_id, status, versao, dados, criado_por)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'EM_REVISAO', 1, '{"cliente":{"nome":"Sintético"}}'::jsonb, $4::uuid) RETURNING id::text AS id`, [doc, empresaId, extr, usuario]);
+  await c.query(`UPDATE ia_importacoes SET status = 'IMPORTADA', versao = versao + 1, cliente_id = $2::uuid, resultado = $3::jsonb WHERE id = $1::uuid`,
+    [imp, clienteId, JSON.stringify({ clienteId, clienteAcao: "VINCULAR", contratoHistorico: {}, pendencias: [], importadoEm: new Date().toISOString(), importadoPor: usuario })]);
+}
+
+test("3a: festas contratadas pelas consultas reais — assinado, cancelado, mescla, outra empresa, exceção e importada", { timeout: 120_000 }, async (t) => {
+  if (!opt()) { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c = await conectarDescartavel();
+  try {
+    const festas = carregarComBanco("lib/clientes/festas-contratadas.ts", c, () => null) as unknown as Festas;
+    const tx = executor(c);
+    await c.query("BEGIN");
+    const A = await empresa(c, "Recorrente A sintética"), B = await empresa(c, "Recorrente B sintética");
+    const base = await comercial(c, A);
+    await travarConfiguracaoAgenda(tx, A, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    const lia = await cliente(c, A, "Lia Sintética", "11955551001", "lia@recorrente.test");
+    const f1 = await fechamento(c, A, base, lia, { data: "2025-04-12", status: "CONFIRMADO" });
+    await contratoAssinado(c, f1, 4500, null);
+    // Negociação em andamento (sem contrato assinado): não conta.
+    const aberta = await fechamento(c, A, base, lia, { data: "2026-04-11" });
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 1);
+    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, A, aberta), 1, "a negociação nova vê a festa anterior");
+    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, A, f1), 0, "a própria festa fica fora");
+
+    // Cadastro antigo com festa assinada, mesclado na Lia: soma no principal; ler pelo mesclado dá o mesmo.
+    const antigo = await cliente(c, A, "Lia cadastro antigo", "11955551002", null);
+    const f2 = await fechamento(c, A, base, antigo, { data: "2024-04-13", status: "CONFIRMADO" });
+    await contratoAssinado(c, f2, 4500, null);
+    await c.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [antigo, lia]);
+    const m = await festas.contarFestasContratadas(tx, A, [lia, antigo]);
+    assert.deepEqual([m.get(lia), m.get(antigo)], [2, 2]);
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia], f1)).get(lia), 1, "exceto tira só a negociação indicada");
+
+    // Contrato cancelado depois de assinado: deixa de contar.
+    await c.query("UPDATE contratos SET status = 'CANCELADO', cancelado_em = now() WHERE fechamento_id = $1::uuid", [f2]);
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 1);
+
+    // Outra empresa: o cliente de A não é contado em B, e a negociação de A lida por B é null.
+    assert.equal((await festas.contarFestasContratadas(tx, B, [lia])).get(lia) ?? 0, 0);
+    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, B, aberta), null);
+
+    // Contrato antigo importado (IMPORTADA, não integrado): conta como festa.
+    const usuario = await id(c, `INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Pessoa sintética', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`,
+      [`${cod("u")}@recorrente.test`, SENHA_FALSA]);
+    await vincular(c, A, usuario, "REPRESENTANTE_AUTORIZADO");
+    await importada(c, A, usuario, lia);
+    assert.equal((await festas.contarFestasContratadas(tx, A, [lia])).get(lia), 2);
+    assert.equal(await festas.outrasFestasDoClienteDaNegociacao(tx, A, aberta), 2);
+    await c.query("ROLLBACK");
+  } finally {
+    await encerrarDescartavel(c);
+  }
+});

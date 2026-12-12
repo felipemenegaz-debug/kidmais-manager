@@ -7,7 +7,20 @@ import { enviarMarketing, useMarketing } from './comum';
 import { avisarAtribuicaoAlterada } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
-type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }> };
+type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }>; outrasFestasDoCliente?: number | null };
+
+/** Origem que a tela sugere para a negociação de quem já tem outra festa contratada no buffet (subfatia 3a). */
+export const ORIGEM_RECORRENTE = "CLIENTE_RECORRENTE";
+
+/**
+ * Sugere "Já era cliente" só para negociação sem origem própria, de cliente com outra festa contratada, com a opção
+ * ativa na empresa e fora do modo só leitura. A sugestão nunca troca uma origem já registrada.
+ */
+export function sugestaoRecorrente(alvoTipo: AlvoAtribuicao, dados: Pick<Dados, "vigente" | "somenteLeitura" | "origens" | "outrasFestasDoCliente">): OpcaoOrigem | null {
+  if (alvoTipo !== "FECHAMENTO" || dados.vigente || dados.somenteLeitura) return null;
+  if (!dados.outrasFestasDoCliente || dados.outrasFestasDoCliente < 1) return null;
+  return dados.origens.find((o) => o.codigo === ORIGEM_RECORRENTE && o.ativa) ?? null;
+}
 
 const CANAIS: Array<[string, string]> = [['', 'Não informado'], ['WHATSAPP', 'WhatsApp'], ['TELEFONE', 'Telefone'], ['PRESENCIAL', 'Presencial'], ['EMAIL', 'E-mail'], ['FORMULARIO_SITE', 'Formulário do site'], ['OUTRO', 'Outro']];
 const METODO: Record<string, string> = { CAPTURADO: 'capturada pelo link', INFORMADO: 'informada', HERDADO: 'herdada do contato', DESCONHECIDO: 'sem evidência' };
@@ -46,6 +59,15 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
     setOrigem(v && v.origemCodigo !== 'DESCONHECIDA' ? v.origemCodigo : ''); setCanal(v?.canalAtendimento ?? ''); setCampanhaId(v?.campanhaId ?? '');
     setDetalhe(v?.detalhe ?? ''); setMotivo(''); setAviso(''); setEditando(true);
   }
+  async function registrarRecorrente(opcao: OpcaoOrigem) {
+    setEnviando(true); setAviso("");
+    try {
+      await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
+      recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
+    } catch (erro) { setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar."); }
+    finally { setEnviando(false); }
+  }
+  const sugestao = sugestaoRecorrente(alvoTipo, dados);
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!origem) { setAviso('Escolha a origem.'); return; }
@@ -68,6 +90,11 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
         <br /><span className={styles.muted}>herdada do cliente: é a primeira negociação dele e não tem origem própria. Informe outra se esta negociação veio por outro caminho.</span></p>
       : <p className={styles.muted}>Não registrada. {alvoTipo === 'CLIENTE' ? 'Sem evidência, a origem fica desconhecida (nada é presumido).' : 'Informe como este contato chegou.'}</p>}
     {dados.somenteLeitura && <p className={styles.muted}>Contato anonimizado a pedido do titular: só leitura.</p>}
+    {sugestao && !editando && <div className={styles.definicoes} role="note" style={{ marginBottom: 12 }}>
+      <p style={{ marginTop: 0 }}>Este cliente já tem {dados.outrasFestasDoCliente === 1 ? "outra festa contratada" : `${dados.outrasFestasDoCliente} outras festas contratadas`} neste buffet. Sugestão de origem: <strong>{sugestao.rotulo}</strong>.</p>
+      <button type="button" className={styles.secundario} onClick={() => registrarRecorrente(sugestao)} disabled={enviando}>{enviando ? "Salvando…" : `Registrar “${sugestao.rotulo}”`}</button>
+      {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
+    </div>}
     {!editando && !dados.somenteLeitura && <button type="button" className={styles.secundario} onClick={abrir}>{pedeMotivo ? 'Corrigir origem' : 'Informar origem'}</button>}
     {editando && !dados.somenteLeitura && <form onSubmit={salvar} className={styles.editor} style={{ marginTop: 12 }}>
       <div className={styles.grade2}>

@@ -67,3 +67,45 @@ test('INFORMADO: rótulo "informada", sem "pela equipe"; responsável só quando
   assert.match(com, /informada, 2026-11-24T10:00:00Z · Bia/);
   assert.doesNotMatch(com, /pela equipe/);
 });
+
+// Subfatia 3a (12/12/2026): negociação sem origem própria, de cliente que já tem outra festa contratada, mostra a sugestão
+// "Já era cliente" com um clique. Nada é gravado sem o clique; com origem, só leitura, opção desativada ou sem outra festa
+// a sugestão não aparece; no cliente e no contato também não.
+function painelRecorrente(opcoes: { alvoTipo?: string; vigente?: boolean; somenteLeitura?: boolean; ativa?: boolean; outras?: number | null } = {}) {
+  const enviados: Array<Record<string, unknown>> = [];
+  const dados = {
+    vigente: opcoes.vigente ? { id: VIGENTE_ID, origemCodigo: 'GOOGLE', metodo: 'INFORMADO', canalAtendimento: null, campanhaId: null, campanhaNome: null, detalhe: null,
+      registradoEm: '2026-12-12T10:00:00Z', registradoPorNome: null, vigente: true } : null,
+    historico: [] as unknown[], somenteLeitura: opcoes.somenteLeitura ?? false, campanhas: [],
+    origens: [{ codigo: 'CLIENTE_RECORRENTE', rotulo: 'Já era cliente', ativa: opcoes.ativa ?? true, ordem: 1, personalizada: false }],
+    outrasFestasDoCliente: opcoes.outras === undefined ? 1 : opcoes.outras,
+  };
+  const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
+    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v },
+    './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; } },
+    './marketing.module.css': cssFalso, './atribuicao-alterada': { avisarAtribuicaoAlterada: () => undefined },
+  });
+  const render = () => h.render('default', { alvoTipo: opcoes.alvoTipo ?? 'FECHAMENTO', alvoId: ALVO });
+  const botao = () => elementos(render()).find((e) => e.type === 'button' && /^Registrar “/.test(texto(e)));
+  return { render, botao, enviados };
+}
+
+test('3a: negociação sem origem de cliente com outra festa: sugestão e clique grava CLIENTE_RECORRENTE', async () => {
+  const p = painelRecorrente();
+  assert.match(texto(p.render()), /já tem outra festa contratada neste buffet/);
+  assert.equal(p.enviados.length, 0, 'nada é gravado sem o clique');
+  await (p.botao()!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(p.enviados, [{ alvoTipo: 'FECHAMENTO', alvoId: ALVO, origemCodigo: 'CLIENTE_RECORRENTE', canalAtendimento: null, campanhaId: null, detalhe: null }]);
+  assert.match(texto(painelRecorrente({ outras: 3 }).render()), /já tem 3 outras festas contratadas/);
+});
+
+for (const [caso, opcoes] of [
+  ['com origem registrada', { vigente: true }], ['só leitura', { somenteLeitura: true }], ['opção desativada', { ativa: false }],
+  ['sem outra festa', { outras: 0 }], ['contagem ausente', { outras: null }], ['no cliente', { alvoTipo: 'CLIENTE' }], ['no contato', { alvoTipo: 'CONTATO' }],
+] as const) {
+  test(`3a: sem sugestão ${caso}`, () => {
+    const p = painelRecorrente(opcoes);
+    assert.equal(p.botao(), undefined);
+    assert.doesNotMatch(texto(p.render()), /outra(s)? festa/);
+  });
+}
