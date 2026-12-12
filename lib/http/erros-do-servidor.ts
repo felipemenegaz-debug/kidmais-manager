@@ -1,13 +1,11 @@
 import { erroParaLog } from "../db/erro-seguro.ts";
-import { marcarComoNosso } from "./erros-do-processo.ts";
 
 /**
  * Erros do servidor no log, sem objeto cru (observabilidade 6a, 11/12/2026). O sanitizador mora em lib/db/erro-seguro.ts;
  * este arquivo o reexporta para app/ (que não pode importar lib/db/**) e junta os dois registros de processo: o
  * `onRequestError` do instrumentation.ts e a linha das rejeições não tratadas. Só funis explícitos (6a-1): o console
  * não é interceptado. A linha que o próprio Next imprime passa, desde a 6a-2, pelo formatador de `Error` de lista de
- * permissão e pelos invólucros dos ouvintes de processo (lib/http/erros-do-processo.ts); resíduo em
- * docs/arquitetura/README.md.
+ * permissão (lib/http/erros-do-processo.ts); valor não-Error continua cru (resíduo em docs/arquitetura/README.md).
  */
 export { erroParaLog, erroSeguro } from "../db/erro-seguro.ts";
 
@@ -85,14 +83,13 @@ export function instalarRegistroDeRejeicoes(processo: ProcessoComEventos, log: (
     if (global[CHAVE_REJEICOES]) return false;
     if (processo.listenerCount("unhandledRejection") === 0) return false;
     global[CHAVE_REJEICOES] = true;
-    // Marcado como nosso: os invólucros da 6a-2 (lib/http/erros-do-processo.ts) não o envolvem.
-    processo.on("unhandledRejection", marcarComoNosso((motivo: unknown) => {
+    processo.on("unhandledRejection", (motivo) => {
       try {
         log(`${PREFIXO_REJEICAO} ${erroParaLog(motivo)}`);
       } catch {
         // Ouvinte que lança vira exceção não capturada no filtro do Next: nunca lançar daqui.
       }
-    }));
+    });
     return true;
   } catch {
     return false;

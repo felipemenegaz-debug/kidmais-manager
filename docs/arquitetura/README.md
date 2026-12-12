@@ -312,64 +312,58 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
   Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
   do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
-  **6a-2 (12/12/2026), a linha do próprio Next**: o Next 16.3.4 imprime sozinho o erro da requisição (antes do
-  `onRequestError`), o erro do `after()` e do proxy, a rejeição não tratada e a exceção não capturada (às vezes em duas
-  linhas: `console.error` do process-error-handlers e `uncaughtException: ` do router-server). Sem embrulhar o
-  `console` e sem máscara de texto, `lib/http/erros-do-processo.ts`, chamado pelo `register()` só com
-  `NEXT_RUNTIME=nodejs` e `NODE_ENV=production`, faz duas coisas. (1) Troca o
-  `Error.prototype[Symbol.for('nodejs.util.inspect.custom')]` (o do Next copiava todas as propriedades, `detail`
-  inclusive) por um formatador que devolve `[erro <erroParaLog(this)>]`: qualquer `Error` impresso por
-  `console`/`util.inspect`, dentro de `Map`, `cause` ou `AggregateError`, sai pela mesma lista de permissão.
-  `Error.prepareStackTrace` não é tocado (o `onde` aceita o cabeçalho `nome: ` que o do Next escreve para mensagem
-  vazia). (2) Troca ouvintes de `unhandledRejection`/`uncaughtException` por invólucros que chamam o MESMO original
-  com o valor ajustado: `Error` igual, postpone do React igual, o resto (objeto, texto, Proxy, `Error` de outro realm)
-  vira `[valor não-Error] <erroParaLog(valor)>`. O invólucro lê `$$typeof` uma vez (como o `isPostpone` do Next); se
-  a leitura lançar, a mesma exceção sobe e o original não é chamado (o do Next lançaria ali, antes de imprimir): o
-  valor cru nunca é entregue depois de uma leitura que lançou. Em `uncaughtException` (evento nativo) todos os que
-  não são nossos são trocados, `once` continua `once`, e cada invólucro guarda o original em `.listener`, de modo que
-  `process.removeListener(evento, original)` de quem registrou continua funcionando. Na fila privada do filtro de
-  rejeições do Next só o ouvinte do PRÓPRIO Next (o da chave global `Symbol.for('next.unhandledRejectionListener')`)
-  é trocado, e só quando depois dele não há ouvinte de terceiro (o invólucro entra no fim da fila e só pode passar à
-  frente dos nossos; a fila não expõe `once` e tira por `lastIndexOf`); a chave passa a apontar para o invólucro (o
-  manipulador de rota reinstala o ouvinte do Next a cada requisição e, senão, o original voltava cru e em dobro).
-  Ordem de toda troca: os invólucros entram ANTES de qualquer original sair; se um não entra, saem só os que entraram;
-  nenhum caminho termina com menos ouvintes. O que o original lança continua lançando. Se o formatador não puder ser
-  instalado (descritor não gravável), os invólucros entregam também o `Error` como texto (`[erro <erroParaLog>]`) e
-  sai uma linha fixa: `[Kidmais processo] formatador de erro indisponível: linhas de requisição do Next sem
-  proteção`. O ouvinte `uncaughtException` do router-server (`logError`) é instalado
-  numa cadeia de microtarefas paralela ao `register()` (o construtor do NextNodeServer dispara o `prepare()` sem
-  esperar); uma segunda passada idempotente em `setImmediate` sempre o encontra. `no-throw-literal` e
-  `prefer-promise-reject-errors` no `eslint.config.mjs` impedem o nosso código de lançar ou rejeitar não-Error.
-  Provas: `lib/http/erros-do-processo.test.ts` (unitários, processo filho com os módulos reais do Next contra um
-  controle, com saída inteira sem o e-mail sintético, mesmo código de saída, vida e ordem dos ouvintes, e trava de
-  versão: next 16.3.4 e sha256 dos arquivos que sustentam o desenho); fora da CI,
-  `scripts/evidencia-erros-next-start.cjs` (`next build` + `next start` de um app mínimo em `.tmp/`; rota,
-  página, server action, `after()`, proxy e lançamentos fora da requisição; sai com código diferente de zero se o
-  `/estado` não mostrar a instrumentação ativa, faltar uma das três server actions, um pedido não chegar ao status e
-  ao marcador esperados, a conexão falhar, o servidor cair ou houver dado sintético fora dos resíduos (a) declarados).
+  **6a-2 (12/12/2026), a linha do próprio Next quando o valor é `Error`**: o Next 16.3.4 imprime sozinho, por
+  `console`, o erro da requisição, do `after()` e do proxy, a rejeição não tratada e a exceção não capturada, e o
+  formatador de `Error` que ele instala em produção copia mensagem, `cause` e propriedades (`detail` do pg inclusive).
+  `lib/http/erros-do-processo.ts`, chamado pelo `register()` só com `NEXT_RUNTIME=nodejs` e `NODE_ENV=production`,
+  troca esse `Error.prototype[Symbol.for('nodejs.util.inspect.custom')]` por um de lista de permissão,
+  `[erro <erroParaLog(this)>]` (vale dentro de `Map`, `cause`, `AggregateError`, subclasse, Proxy de `Error`, objeto
+  que herda de `Error.prototype`, `%O`/`%s`). Só isso: nenhum ouvinte de processo é lido, trocado ou reordenado, nenhuma
+  chave global do Next é escrita, o `console` não é embrulhado e texto não é mascarado. Se o formatador não puder ser
+  instalado (descritor não gravável), sai uma linha fixa (`[Kidmais processo] formatador de erro indisponível: linhas
+  de erro do Next sem proteção`) e nada mais muda. `Error.prepareStackTrace` não é tocado (o `onde` de `erroParaLog`
+  passou a aceitar o cabeçalho `nome: ` que o do Next escreve para mensagem vazia). `no-throw-literal` e
+  `prefer-promise-reject-errors` (`eslint.config.mjs`) impedem o nosso código de lançar ou rejeitar não-Error.
+  Provas: `lib/http/erros-do-processo.test.ts` (processo filho com os módulos reais do Next contra um controle que
+  também instala o registro da 6a-1: fase do `Error` sem o dado; resíduo não-Error igual ao controle; mesma lista de
+  ouvintes, sem normalização, e mesmo término; descritor não gravável com o aviso; trava de versão do next 16.3.4 e
+  sha256 dos arquivos que sustentam o mapa); fora da CI, `scripts/evidencia-erros-next-start.cjs` (`next build` +
+  `next start` de um app mínimo em `.tmp/`, 23 pedidos; grava a evidência mesmo se uma etapa falhar, com a etapa; sai
+  com código diferente de zero em etapa que falha, server action ausente, `/estado` sem o formatador ou com ouvinte
+  fora do lugar, status ou marcador diferente do esperado, falha de conexão ou resposta interrompida, servidor que cai,
+  ou dado sintético fora do resíduo). Na execução de 12/12: página, server action e proxy saem limpos com `Error`,
+  objeto e texto (o Next embrulha em `Error`); rota, `after()`, rejeição e exceção fora da requisição saem limpas com
+  `Error` e cruas com objeto/texto.
+  **Resíduo aceito da 6a-2**: (a) valor não-Error (objeto, texto, Proxy que finge ser `Error`) lançado ou rejeitado
+  em rota, `after()` ou fora da requisição sai cru na linha do Next; só código de terceiros faz isso, porque o nosso
+  passa pelas duas regras do eslint; (b) erros com formatador próprio (SystemError do Node, classes de bibliotecas
+  transitivas não conferidas) e `Error` de outro realm (`vm`) mantêm o formato deles; (c) o texto fixo do Next
+  `Failed to handle request for <url>` continua com a URL.
+  **Por que a troca de ouvintes saiu (decisão de Felipe, 12/12)**: a r1 e a r2 tentaram também trocar os ouvintes de
+  `unhandledRejection`/`uncaughtException` por invólucros que entregassem objeto/texto como texto seguro. O Astra
+  reprovou as duas (r1 0/2/5/1, r2 0/2/6/0): mudança de ordem dos ouvintes (a 6a-1 passava à frente do Next), `once`
+  nativo que não saía por `removeListener(evento, original)`, retirada parcial sem recompor a fila, e getters de
+  `$$typeof` com estado que mudavam a classificação entre a leitura do invólucro e a do Next (vazando `detail`) ou
+  mudavam a vida do processo. Cada conserto abria outro caso de vida/morte; o resíduo (a) ficou no lugar. A tentativa
+  está nos commits locais `0b6c8699` (r1) e `8d4165c1` (r2) da branch `codex/observabilidade-6a2-20261212`; a de
+  proteger o `console` globalmente (reprovada na r3 de outra rodada) na branch local
+  `codex/observabilidade-6a2-console-20261211` (97938f57).
   **Varredura da 6a-2 (12/12/2026)**, no código de servidor sem testes (`lib`, `app`, `instrumentation.ts`,
   `proxy.ts`; `*.ts`/`*.tsx` menos `*.test.*`), com `rg`: `util\.(inspect|format)\b|\b(inspect|formatWithOptions)\(`
-  não acha nenhum uso (só o símbolo em `lib/http/erros-do-processo.ts`), ou seja, nada nosso imprime `Error` por outro
-  caminho que não o formatador; `\.message\b` acha 148 ocorrências em 100 arquivos, e
-  `instanceof Error \? [A-Za-z_.]+\.message` 15 em 13. Lidas uma a uma, em 5 pontos a `.message` de um erro genérico
-  (que pode ser do pg, com dado) chega a resposta HTTP ou ao banco: `lib/comercial/importacao-tabela/servico.ts:291`
-  e `:311` (`passos[].erro` na resposta da importação), `lib/pagamentos/services/plano-automatico-assinatura.ts:189`
-  (`mensagem`, com `auditar: true`), `lib/identidade/services/identity.service.ts:466` (`causa`) e
-  `lib/contratos/services/assinatura-papel-cliente.service.ts:203`. A 6a-2 não os altera (sem mudar resposta HTTP é
-  regra da fatia): ficam como pendência fora dela.
-  **Resíduo aceito da 6a-2**: (a) valor não-Error lançado DENTRO de rota ou `after()` sai cru na linha do Next (ele
-  imprime o valor direto com `console.error`; página, server action e proxy embrulham em `Error` e saem limpos); só
-  código de terceiros lança assim, porque o nosso passa pelas duas regras do eslint; (b) `Error` de outro realm
-  (`vm`) impresso direto pelo Next e erros com formatador próprio (SystemError do Node, classes de bibliotecas
-  transitivas não conferidas) mantêm o formato deles; (c) ouvinte de processo instalado depois da segunda passada não
-  é envolvido; (d) o texto fixo do Next `Failed to handle request for <url>` continua com a URL; (e) ouvintes de
-  terceiros na fila privada do filtro de rejeições do Next não são envolvidos (recebem o valor cru, como hoje), e o
-  do Next também não quando houver terceiro depois dele; (f) depois da troca, os nossos ouvintes (registro da 6a-1)
-  rodam antes dos invólucros, e não depois; (g) `once` nativo de terceiro, já envolvido, não sai por
-  `removeListener(evento, original)` (sai pelo próprio disparo); (h) getter de `$$typeof` com estado que responda
-  diferente na segunda leitura: para `Error` e postpone o original lê de novo. A tentativa de
-  proteger o `console` globalmente (reprovada na r3 do Astra) está guardada na branch local
-  `codex/observabilidade-6a2-console-20261211` (97938f57).
+  não acha nenhum uso (nada nosso imprime `Error` por outro caminho que não o formatador); `\.message\b` acha 148
+  ocorrências em 100 arquivos, e `instanceof Error \? [A-Za-z_.]+\.message` 15 em 13. Lidas uma a uma, em 5 pontos a
+  `.message` de um erro genérico (que pode ser do pg, com dado) chega a resposta HTTP ou ao banco:
+  `lib/comercial/importacao-tabela/servico.ts:291` e `:311` (`passos[].erro` na resposta da importação),
+  `lib/pagamentos/services/plano-automatico-assinatura.ts:189` (`mensagem`, com `auditar: true`),
+  `lib/identidade/services/identity.service.ts:466` (`causa`) e
+  `lib/contratos/services/assinatura-papel-cliente.service.ts:203`. `String\((erro|err|error|e|motivo|falha|causa|reason|excecao)\)`
+  acha 4: o mesmo `assinatura-papel-cliente.service.ts:203` e três que não chegam a resposta HTTP nem a banco:
+  `lib/db/transacao-com-prazo.ts:105` (o `new Error(String(erro))` só vai para `cliente.release(motivo)`, que o pg usa
+  para destruir a conexão; o erro relançado é o original), `lib/fechamentos/harness-054.ts:186` (harness da migration
+  054, usado só por `migration-054.postgres.test.ts`: a mensagem vai para o erro de teste e a lista de limpeza) e
+  `lib/http/admin-fetch.ts:454` (módulo `'use client'`: valor não-Error rejeitado pelo `fetch` do navegador vira a
+  mensagem de `ErroContextoAdmin`, que só aparece na tela ou no estado local da fila de importação). A 6a-2 não altera
+  nenhum desses pontos (sem mudar resposta HTTP é regra da fatia): os 5 ficam como pendência fora dela.
   Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
   rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as recusas anônimas do OAuth
   do MCP (`lib/integracoes/oauth/rotas.ts`), que já saem num agregado por período com a contagem de cada código

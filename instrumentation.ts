@@ -7,12 +7,9 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   // Rejeição não tratada: linha sanitizada além da do Next; só registra se o Next já tem ouvinte (não muda vida/morte do processo).
   instalarRegistroDeRejeicoes(process);
-  // 6a-2, só em produção (NODE_ENV): formatador de Error por lista de permissão e invólucros dos ouvintes de processo do
-  // Next, para a linha crua do próprio Next não levar detail/mensagem (lib/http/erros-do-processo.ts). Nunca lança.
-  // Sem node:util (não acontece no Node), todo valor dos ouvintes vira texto pela lista de permissão. A segunda passada,
-  // na tarefa seguinte, alcança o ouvinte que o router-server do Next instala em paralelo com este register().
-  const ehProxy = await import('node:util').then((util) => util.types.isProxy, () => () => true);
-  instalarErrosDoProcesso(process.env, process, ehProxy, (passada) => setImmediate(passada));
+  // 6a-2, só em produção (NODE_ENV): formatador de Error por lista de permissão, para a linha crua do próprio Next não
+  // levar detail/mensagem de um Error (lib/http/erros-do-processo.ts). Não toca em ouvintes de processo; nunca lança.
+  instalarErrosDoProcesso(process.env);
   // Flags com valor fora da convenção (lib/config/flags.ts): só avisa, com nome e motivo, nunca o valor; nunca derruba.
   try {
     const { conferirFlagsNaSubida, linhasDaConferencia } = await import('./lib/config/subida');
