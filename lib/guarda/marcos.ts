@@ -14,7 +14,8 @@ import type { DbExecutor } from "../db/contracts.ts";
  * Festa contratada = contrato assinado no Core (cancelado depois de assinado conta pelo cancelamento) ou contrato
  * histórico importado e ainda não integrado (ia_importacoes IMPORTADA); importado sem data válida conta pela data da
  * importação (mais tarde que a festa real, então nunca encurta o prazo).
- * Mescla: cliente MESCLADO conta para o principal (o principal soma os registros dos mesclados nele).
+ * Mescla: cliente MESCLADO conta para o principal FINAL (cadeias A → B → C, 12/12/2026), que soma os registros de todos
+ * os mesclados nele, direta ou indiretamente (mesma regra de lib/clientes/festas-contratadas.ts).
  * Datas em dia civil (AAAA-MM-DD). Vencimento em 29/02 de ano não bissexto vai para 28/02 (nunca depois).
  */
 
@@ -112,17 +113,34 @@ async function tabelas(tx: DbExecutor) {
 }
 
 /**
- * Leitura dos marcos de UM cliente da empresa (MESCLADO é lido pelo principal). Só SELECT; devolve null se o cliente
+ * Leitura dos marcos de UM cliente da empresa (MESCLADO é lido pelo principal final da cadeia). Só SELECT; devolve null se o cliente
  * não for da empresa. Datas no fuso de São Paulo.
  */
 export async function lerMarcosDoCliente(tx: DbExecutor, empresaId: string, clienteId: string): Promise<(Marcos & { clienteId: string }) | null> {
-  const c = (await tx.query<{ id: string; cadastrado_em: string }>(
+  // Sobe a cadeia de mescla até o principal final, dentro da empresa, sem limite de profundidade (o caminho visitado
+  // encerra ciclo). Se a subida parar num cadastro ainda MESCLADO (principal fora da empresa ou ciclo: dado corrompido),
+  // não há leitura (null), como antes para o principal de outra empresa.
+  const c = (await tx.query<{ id: string; cadastrado_em: string; status: string | null }>(
     `/* guarda:marcos-cliente */
-     SELECT p.id::text, (p.criado_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS cadastrado_em
-       FROM clientes c JOIN clientes p ON p.id = COALESCE(CASE WHEN c.status = 'MESCLADO' THEN c.cliente_principal_id END, c.id)
-      WHERE c.id = $2::uuid AND c.empresa_id = $1::uuid AND p.empresa_id = $1::uuid`, [empresaId, clienteId])).rows[0];
-  if (!c) return null;
-  const grupo = `SELECT id FROM clientes WHERE empresa_id = $1::uuid AND (id = $2::uuid OR (status = 'MESCLADO' AND cliente_principal_id = $2::uuid))`;
+     WITH RECURSIVE subir AS (
+       SELECT c.id AS atual, c.status, c.cliente_principal_id AS pai, 0 AS nivel, ARRAY[c.id] AS caminho
+         FROM clientes c WHERE c.id = $2::uuid AND c.empresa_id = $1::uuid
+       UNION ALL
+       SELECT p.id, p.status, p.cliente_principal_id, s.nivel + 1, s.caminho || p.id
+         FROM subir s JOIN clientes p ON p.id = s.pai AND p.empresa_id = $1::uuid
+        WHERE s.status = 'MESCLADO' AND NOT p.id = ANY(s.caminho)
+     )
+     SELECT p.id::text, p.status, (p.criado_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS cadastrado_em
+       FROM subir s JOIN clientes p ON p.id = s.atual ORDER BY s.nivel DESC LIMIT 1`, [empresaId, clienteId])).rows[0];
+  if (!c || c.status === "MESCLADO") return null;
+  // O principal e todos os cadastros mesclados nele, direta ou indiretamente (com trava de ciclo).
+  const grupo = `WITH RECURSIVE grupo_mescla AS (
+      SELECT $2::uuid AS id, ARRAY[$2::uuid] AS caminho
+      UNION ALL
+      SELECT m.id, gm.caminho || m.id FROM grupo_mescla gm
+        JOIN clientes m ON m.empresa_id = $1::uuid AND m.status = 'MESCLADO' AND m.cliente_principal_id = gm.id
+       WHERE NOT m.id = ANY(gm.caminho)
+    ) SELECT id FROM grupo_mescla`;
   const festas = (await tx.query<{ data_evento: string; ultimo_pagamento: string | null; cancelada_em: string | null }>(
     `/* guarda:marcos-festas */
      SELECT f.data_evento::text,
