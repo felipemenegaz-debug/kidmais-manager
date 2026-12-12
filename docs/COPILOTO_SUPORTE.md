@@ -83,6 +83,8 @@ O que não muda:
 
 Custo: até 2 chamadas ECONOMY a mais, só quando a resposta seria "não encontrei". A indicação lê a lista de títulos (139 seções em 11/12/2026, cerca de 6.200 caracteres de títulos e perto de 10 mil no JSON enviado).
 
+Confirmação mais exigente (12/12/2026): na medição com o modelo real na staging, "Como eu faço uma pré reserva?" recebeu "Como uma festa é criada", que ensina o fechamento e não fala de pré-reserva. O modelo tinha indicado a seção pelo título e confirmado um processo parecido. Por isso a confirmação das seções indicadas leva uma instrução a mais (`INSTRUCAO_INDICADAS`, em `lib/inteligencia/luna/redacao-ajuda.ts`): se a pergunta nomeia um recurso ou termo que a seção não trata, a resposta é "não respondeu", mesmo que o processo seja vizinho; sinônimo direto ("funcionário" e "usuário") continua valendo; na dúvida, recusa. A seleção das seções que vêm da busca por palavras não mudou. O erro original não era estável (a mesma pergunta repetida deu "não encontrei"), então a regra reduz a chance de erro, não a elimina; a medição dos controles deve ser repetida, três vezes cada.
+
 Limites conhecidos:
 
 - Quando a busca traz seções de outro assunto e a Luna aceita uma delas, a indicação não é chamada. Isso já era assim antes desta entrega.

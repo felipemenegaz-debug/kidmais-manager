@@ -1715,7 +1715,7 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
       if (indicadas.length === 0) return null;
       const paraConfirmar = saldo();
       if (!paraConfirmar) return null;
-      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao) }, roteador, alvoConfirmar, { maxTentativas: paraConfirmar.maxTentativas, prazoTotalMs: paraConfirmar.prazoMs });
+      const confirmacao = await redigirAjudaComModelo({ pergunta: e.texto, trechos: indicadas.map(textoDaSecao), indicadas: true }, roteador, alvoConfirmar, { maxTentativas: paraConfirmar.maxTentativas, prazoTotalMs: paraConfirmar.prazoMs });
       anotar(confirmacao.roteado);
       if (confirmacao.redacao.tipo !== "TEXTO") return null;
       const dados = respostaComAjuda(referencia, indicadas, deps.portas?.ajuda?.rotaSuporte ?? null);
@@ -1760,7 +1760,10 @@ async function atenderComLuna(e: Execucao, historico: readonly TrocaHistorico[],
   };
   // Ajuda: o rastreio guarda o estado da resposta que de fato saiu (a indicação pelo índice pode trocar o "não encontrei"
   // por uma seção confirmada; se o prazo vencer no meio, o que saiu continua sendo o "não encontrei").
-  if (resultado.resposta?.tipo === "resposta" && "fatos" in resultado.resposta.dados && resultado.resposta.dados.capacidade === CAPACIDADE_AJUDA) rastreio.estado = resultado.resposta.dados.estado;
+  if (resultado.resposta?.tipo === "resposta" && "fatos" in resultado.resposta.dados && resultado.resposta.dados.capacidade === CAPACIDADE_AJUDA) {
+    rastreio.estado = resultado.resposta.dados.estado;
+    rastreio.itens = resultado.resposta.dados.itens.length;
+  }
   if (!resultado.resposta) {
     // Caminho anterior a seguir: o estado de execução volta ao que era antes do ciclo.
     e.luna = undefined;

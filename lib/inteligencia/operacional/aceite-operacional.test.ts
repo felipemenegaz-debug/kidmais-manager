@@ -2759,3 +2759,33 @@ test("suporte F1c — o teto de chamadas vale por tentativa no provedor (retry i
   assert.equal(leitura((await e2.enviar("Como cadastro um pacote?")).data).estado, "sem_dados");
   assert.deepEqual(soModelo(lunaE.chamadas), ["INTERPRETAR_CONVERSA"]);
 });
+
+test("suporte F1c — a confirmação das seções indicadas usa a instrução mais exigente; a das seções da busca, a de sempre", async () => {
+  const marca = "escolhidas só pelo título";
+  const doRedigir = (l: { sistema: string[]; chamadas: string[] }) => l.sistema.filter((_, i) => l.chamadas[i] === "REDIGIR_AJUDA");
+  // Busca vazia ⇒ indicação ⇒ confirmação com a regra a mais.
+  const a = comIndice(comAjuda(ambiente(), () => []));
+  const luna = comLuna(a, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }) });
+  const r = await a.enviar("Como eu faço uma pré reserva?");
+  assert.equal(leitura(r.data).resumo, "a › Passos:\nTexto A.");
+  assert.deepEqual(doRedigir(luna).map((x) => x.includes(marca)), [true]);
+  // O registro guarda os itens da resposta que de fato saiu (a seção e o suporte), não os do "não encontrei".
+  assert.equal((r.rastro as { itens?: number }).itens, 2);
+  // A Luna recusa as seções da busca (instrução de sempre) e depois confirma a indicada (instrução mais exigente).
+  const b = comIndice(comAjuda(ambiente(), () => [INDICE[0]]));
+  let n = 0;
+  const lunaB = comLuna(b, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }), ajuda: () => (++n === 1 ? { respondeu: false, secao: 0 } : { respondeu: true, secao: 1 }) });
+  await b.enviar("Como cadastro um pacote?");
+  assert.deepEqual(doRedigir(lunaB).map((x) => x.includes(marca)), [false, true]);
+  // Pergunta respondida pela busca: só a instrução de sempre.
+  const c = comIndice(comAjuda(ambiente(), () => [INDICE[0]]));
+  const lunaC = comLuna(c, { entender: () => saida({ consultas: ["consultar_ajuda"] }) });
+  await c.enviar("Como faço A?");
+  assert.deepEqual(doRedigir(lunaC).map((x) => x.includes(marca)), [false]);
+  // O modelo recusa a indicada (o caso da pré-reserva): "não encontrei" com o suporte.
+  const d = comIndice(comAjuda(ambiente(), () => []));
+  comLuna(d, { entender: () => saida({ consultas: ["consultar_ajuda"] }), indice: () => ({ secoes: [1] }), ajuda: () => ({ respondeu: false, secao: 0 }) });
+  const rd = await d.enviar("Como eu faço uma pré reserva?");
+  assert.equal(leitura(rd.data).estado, "sem_dados");
+  assert.equal((rd.rastro as { itens?: number }).itens, 1);
+});

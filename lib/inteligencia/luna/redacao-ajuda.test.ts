@@ -30,6 +30,21 @@ test("ajuda por seção: o modelo recebe a pergunta minimizada e no máximo 3 se
   assert.match(m[0].conteudo, /NÃO escreve a resposta/);
 });
 
+test("ajuda por seção: seções indicadas pelo título levam a regra mais exigente; as da busca, não", () => {
+  const daBusca = mensagensRedacaoAjuda({ pergunta: "Como eu faço uma pré reserva?", trechos: SECOES });
+  const indicadas = mensagensRedacaoAjuda({ pergunta: "Como eu faço uma pré reserva?", trechos: SECOES, indicadas: true });
+  // Mesmos dados ao modelo nos dois casos: só a instrução muda.
+  assert.equal(indicadas[1].conteudo, daBusca[1].conteudo);
+  assert.ok(indicadas[0].conteudo.startsWith(daBusca[0].conteudo));
+  assert.doesNotMatch(daBusca[0].conteudo, /escolhidas só pelo título/);
+  assert.match(indicadas[0].conteudo, /escolhidas só pelo título/);
+  assert.match(indicadas[0].conteudo, /não fala dele, devolva respondeu=false/);
+  assert.match(indicadas[0].conteudo, /"funcionário" e "usuário"/);
+  assert.match(indicadas[0].conteudo, /Na dúvida, devolva respondeu=false\.$/);
+  // indicadas: false é o mesmo que ausente.
+  assert.equal(mensagensRedacaoAjuda({ pergunta: "x", trechos: SECOES, indicadas: false })[0].conteudo, daBusca[0].conteudo);
+});
+
 test("dúvida de uso: perguntas de como/onde/o que e mensagens terminadas em '?' valem a busca na ajuda", () => {
   for (const sim of ["Como eu faço uma pré reserva?", "onde fica a agenda", "O que é fechamento negociado", "Tem como mudar o horário", "Oi, como funciona a tela Resultados", "não consigo conectar o whatsapp", "A promoção vale no sábado?"]) {
     assert.equal(pareceDuvidaDeUso(sim), true, sim);
