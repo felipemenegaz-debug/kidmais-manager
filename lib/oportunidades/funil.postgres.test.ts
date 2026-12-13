@@ -342,3 +342,221 @@ test('KD114: agendar/concluir na negociação e vincular contato sem trava herda
   await c.query('ROLLBACK');
  }finally{await c.query('ROLLBACK').catch(()=>{});await encerrarDescartavel(c);}
 });
+
+test('159: reversão preserva estados em uso e recompõe a restrição original após restauração', {timeout:180000},async t=>{
+  if(process.env.KIDMAIS_POSTGRES_DESCARTAVEL!=='kidmais_pacotes_v1_descartavel'){t.skip('postgres-descartavel: opt-in ausente');return;}
+  const c=await conectarDescartavel();
+  const {readFileSync}=await import('node:fs');
+  const sql=(p:string)=>readFileSync('database/'+p,'utf8').replace(/^BEGIN;\s*$/m,'').replace(/^COMMIT;\s*$/m,'');
+  const up=sql('migrations/20261212_159_triagem_oportunidades.sql');
+  const down=sql('rollback/20261212_159_triagem_oportunidades_down.sql');
+  const pre=sql('checks/20261212_159_precheck.sql'),pos=sql('checks/20261212_159_postcheck.sql');
+  const restricoes=async()=>(await c.query(`SELECT conname,pg_get_constraintdef(oid) AS definicao,convalidated
+    FROM pg_constraint WHERE conrelid='public.marketing_contatos'::regclass ORDER BY conname`)).rows;
+  try{
+    await c.query('BEGIN');
+    const antes=await restricoes();
+    await c.query(pre);
+    await c.query(up);
+    await c.query(pos);
+    const emp=await empresa(c,'Buffet de reversão');
+    const id=(await c.query(`INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente)
+      VALUES($1,'TELEFONE','Contato sintético','11988887777',$2,'SEM_CLIENTE') RETURNING id`,[emp,randomUUID()])).rows[0].id;
+    for(const status of ['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO']){
+      await c.query('UPDATE marketing_contatos SET status=$2 WHERE id=$1',[id,status]);
+      await c.query('SAVEPOINT protecao_159');
+      await assert.rejects(c.query(down),{code:'23514',constraint:'marketing_contatos_status'});
+      await c.query('ROLLBACK TO SAVEPOINT protecao_159');
+      await c.query('RELEASE SAVEPOINT protecao_159');
+      await c.query(pos);
+      assert.deepEqual((await c.query('SELECT status FROM marketing_contatos WHERE id=$1',[id])).rows,[{status}]);
+    }
+    await c.query("UPDATE marketing_contatos SET status='NOVO' WHERE id=$1",[id]);
+    await c.query(down);
+    await c.query(pre);
+    assert.deepEqual(await restricoes(),antes);
+    await c.query(up);
+    await c.query(pos);
+    assert.deepEqual((await c.query('SELECT status FROM marketing_contatos WHERE id=$1',[id])).rows,[{status:'NOVO'}]);
+  }finally{await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});
+
+test('159: arquivar e restaurar pela rota mantém ação e não gera perda ou cliente', {timeout:180000},async t=>{
+  if(process.env.KIDMAIS_POSTGRES_DESCARTAVEL!=='kidmais_pacotes_v1_descartavel'){t.skip('postgres-descartavel: opt-in ausente');return;}
+  const c=await conectarDescartavel();
+  const {readFileSync}=await import('node:fs');
+  try{
+    await c.query('BEGIN');
+    const migration=readFileSync('database/migrations/20261212_159_triagem_oportunidades.sql','utf8');
+    await c.query(readFileSync('database/checks/20261212_159_precheck.sql','utf8'));
+    await c.query(migration.replace(/^BEGIN;\s*$/m,'').replace(/^COMMIT;\s*$/m,''));
+    await c.query(readFileSync('database/checks/20261212_159_postcheck.sql','utf8'));
+    const ambiente=process.env.KIDMAIS_DEPLOY_ENV, site=process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID;
+    t.after(()=>{
+      if(ambiente===undefined)delete process.env.KIDMAIS_DEPLOY_ENV;else process.env.KIDMAIS_DEPLOY_ENV=ambiente;
+      if(site===undefined)delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID;else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID=site;
+    });
+    process.env.KIDMAIS_DEPLOY_ENV='staging';
+    const emp=await empresa(c,'Buffet de triagem');
+    const u=(await c.query("INSERT INTO usuarios_administrativos(email,nome,senha_hash,papel,ativo) VALUES($1,'Comercial',$2,'REPRESENTANTE_AUTORIZADO',true) RETURNING id",[randomUUID()+'@funil.test',SENHA_FALSA])).rows[0].id;
+    const a=await vincular(c,emp,u,'REPRESENTANTE_AUTORIZADO');
+    const rota=carregarComBanco('app/api/admin/oportunidades/route.ts',c,()=>a.sessao) as Rota;
+    const url='http://127.0.0.1:3000/api/admin/oportunidades';
+    const ler=async(sufixo='')=>{
+      const r=await rota.GET(pedido(url+sufixo));
+      assert.equal(r.status,200);
+      return (await r.json()).data as {itens:Oportunidade[];contadores:{perdidas:number}};
+    };
+    const id=(await c.query(`INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente)
+       VALUES($1,'WHATSAPP','Contato sintético','11988887777',$2,'SEM_CLIENTE') RETURNING id`,[emp,randomUUID()])).rows[0].id;
+    const acao=(await c.query(`INSERT INTO oportunidades_acoes(empresa_id,contato_id,responsavel_id,tipo,data,criada_por)
+       VALUES($1,$2,$3,'Ligar',current_date,$3) RETURNING id`,[emp,id,u])).rows[0].id;
+    const triar=async(operacao:string,i:Oportunidade)=>rota.POST(pedido(url,{acao:'triagem',operacao,contatos:[{id,versao:i.versao,versaoAcao:i.versaoAcao??undefined,esperada:acao,promessa:i.promessa??undefined}]}));
+    const antesDaRevisao=(await ler()).itens.find(i=>i.id===id)!;
+    await c.query('SAVEPOINT revisao_acao');
+    await c.query("UPDATE oportunidades_acoes SET data=data+1 WHERE id=$1",[acao]);
+    assert.equal((await triar('arquivar',antesDaRevisao)).status,409,'mesma ação revisada desde a leitura');
+    const inicial=(await ler()).itens.find(i=>i.id===id)!;
+    assert.notEqual(antesDaRevisao.versaoAcao,inicial.versaoAcao);
+    await c.query('RELEASE SAVEPOINT revisao_acao');
+    assert.equal((await triar('arquivar',inicial)).status,200);
+    assert.equal((await ler()).itens.length,0);
+    assert.equal((await ler('?visao=perdas')).itens.length,0);
+    const arquivo=await ler('?visao=arquivo');
+    assert.equal(arquivo.contadores.perdidas,0);
+    assert.equal(arquivo.itens[0].status,'ARQUIVADO');
+    assert.equal(arquivo.itens[0].clienteId,null);
+    assert.equal(arquivo.itens[0].telefone,undefined);
+    const consultas=carregarComBanco('lib/oportunidades/consultas.ts',c,()=>a.sessao) as typeof import('./consultas.ts');
+    assert.equal((await consultas.listarOportunidades(executor(c),emp,u)).length,0,'cartão fora da consulta do resumo diário');
+    const acaoAntiga=await rota.POST(pedido(url,{acao:'perder',alvo:{id,tipo:'CONTATO'},esperada:acao,perda:{motivo:'Preço'}}));
+    assert.equal(acaoAntiga.status,409);
+    assert.deepEqual((await c.query('SELECT cliente_id,perdida_em FROM marketing_contatos WHERE id=$1',[id])).rows,[{cliente_id:null,perdida_em:null}]);
+    assert.equal((await triar('restaurar',arquivo.itens[0])).status,200);
+    assert.equal((await ler()).itens[0].proxima?.id,acao);
+    assert.equal((await triar('arquivar',inicial)).status,409,'versão anterior ao arquivo não pode ser reutilizada');
+    await c.query('SAVEPOINT opcoes_triagem');
+    for(const [op,estado] of [['spam','SPAM'],['duplicado','DUPLICADO'],['atender','EM_ATENDIMENTO']]){
+      const original=op==='duplicado'?(await c.query(`INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente)
+        VALUES($1,'TELEFONE','Original','11988887777',$2,'SEM_CLIENTE') RETURNING id`,[emp,randomUUID()])).rows[0].id:undefined;
+      const i=(await ler()).itens.find(item=>item.id===id)!;
+      const res=await rota.POST(pedido(url,{acao:'triagem',operacao:op,contatos:[{id,versao:i.versao,esperada:acao,versaoAcao:i.versaoAcao}],original}));
+      assert.equal(res.status,200,op);
+      const ativos=await consultas.listarOportunidades(executor(c),emp,u);
+      assert.equal(ativos.some(i=>i.id===id),op==='atender','só atendimento permanece no resumo');
+      assert.deepEqual((await c.query('SELECT status,cliente_id,perdida_em FROM marketing_contatos WHERE id=$1',[id])).rows,[{status:estado,cliente_id:null,perdida_em:null}]);
+      await c.query('ROLLBACK TO SAVEPOINT opcoes_triagem');
+    }
+    await c.query('SAVEPOINT lote_triagem');
+    await c.query(`INSERT INTO marketing_contatos(empresa_id,canal_atendimento,nome,telefone,chave_idempotencia,vinculo_cliente)
+       SELECT $1,'TELEFONE','Contato de lote '||n,'11988887770',gen_random_uuid()::text,'SEM_CLIENTE' FROM generate_series(1,24) n`,[emp]);
+    const contatos=(await ler()).itens.map(i=>({id:i.id,versao:i.versao,versaoAcao:i.versaoAcao??undefined,esperada:i.proxima?.id??null})).sort((a,b)=>a.id.localeCompare(b.id));
+    const lote=async(refs:typeof contatos)=>rota.POST(pedido(url,{acao:'triagem',operacao:'arquivar',contatos:refs}));
+    assert.equal(contatos.length,25);
+    assert.equal((await lote(contatos.map((x,n)=>n===24?{...x,versao:'0'}:x))).status,409);
+    assert.equal((await ler()).itens.length,25,'falha no último não arquiva os demais');
+    assert.equal((await lote(contatos)).status,200);
+    assert.equal((await ler('?visao=arquivo')).itens.length,25);
+    assert.equal((await ler()).itens.length,0);
+    assert.equal((await ler()).contadores.perdidas,0);
+    await c.query('ROLLBACK TO SAVEPOINT lote_triagem');
+    assert.equal((await triar('arquivar',(await ler()).itens[0])).status,200);
+    if((await c.query("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') AS tabela")).rows[0].tabela){
+      const cv=(await c.query("INSERT INTO whatsapp_atendimento_conversas(empresa_id,ambiente,contato,oportunidade_pendente_em) VALUES($1,'staging','5511988887777',clock_timestamp()) RETURNING id",[emp])).rows[0].id;
+      await c.query("INSERT INTO whatsapp_atendimento_oportunidades(empresa_id,ambiente,contato_id,conversa_id) VALUES($1,'staging',$2,$3)",[emp,id,cv]);
+      const {capturarOportunidade}=carregarComBanco('lib/whatsapp/atendimento/walle/oportunidade.ts',c,()=>a.sessao) as typeof import('../whatsapp/atendimento/walle/oportunidade.ts');
+      const tx=executor(c);
+      assert.equal(await capturarOportunidade(tx,cv),'IGNORADO','sem nova mensagem não restaura');
+      const entrada=async(texto:string,quando:string)=>(await c.query(`INSERT INTO whatsapp_atendimento_mensagens
+        (empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,externa_id)
+        VALUES($1,'staging',$2,'ENTRADA',$3,'PROCESSADA',0,$4::timestamptz,$5) RETURNING id`,[emp,cv,texto,quando,randomUUID()])).rows[0].id;
+      const marcar=async(mensagem:string,campanha?:string)=>c.query(`UPDATE whatsapp_atendimento_conversas
+        SET oportunidade_pendente_em=clock_timestamp(),contexto=$2::jsonb WHERE id=$1`,
+        [cv,JSON.stringify({pedidoFestaMensagemId:mensagem,campanhaSitePendente:campanha})]);
+      const antiga=await entrada('Pedido anterior',new Date(Date.now()-86400000).toISOString());
+      await entrada('Obrigado!',new Date(Date.now()+100).toISOString());
+      await marcar(antiga);
+      assert.equal(await capturarOportunidade(tx,cv),'IGNORADO','agradecimento não renova o pedido anterior ao arquivo');
+      await c.query('SAVEPOINT antes_campanhas');
+      const campanha=async(codigo:string)=>(await c.query(`INSERT INTO marketing_campanhas
+        (empresa_id,codigo,nome,canal,origem_codigo,inicio,utm_source,utm_medium,criada_por,atualizada_por,destino_externo)
+        VALUES ($1,$2,$2,'INSTAGRAM','INSTAGRAM','2026-11-01','instagram','social',$3,$3,true) RETURNING id`,[emp,codigo,u])).rows[0].id;
+      process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID=emp;
+      const primeira=await campanha('triagem-origem');
+      const atribuidas=async()=>(await c.query("SELECT campanha_id FROM marketing_atribuicoes WHERE empresa_id=$1 AND alvo_id=$2 AND vigente",[emp,id])).rows;
+      const instante=Date.now()+1000;
+      const nova=await entrada('Nova consulta para a festa',new Date(instante).toISOString());
+      await marcar(nova,primeira);
+      assert.equal(await capturarOportunidade(tx,cv),'ATUALIZADO');
+      const linhas=await c.query("SELECT id,status,perdida_em FROM marketing_contatos WHERE empresa_id=$1",[emp]);
+      assert.deepEqual(linhas.rows,[{id,status:'NOVO',perdida_em:null}]);
+      assert.deepEqual(await atribuidas(),[{campanha_id:primeira}]);
+      const {sinaisDoPainel}=await import('./fila-comercial.ts');
+      const sinal=async(agora=instante+3600000)=>(await sinaisDoPainel(tx,emp,'2030-01-01',[id],agora))[0];
+      assert.notEqual((await sinal(instante+3599999)).motivo,'Mensagem aguardando resposta');
+      assert.equal((await sinal()).motivo,'Mensagem aguardando resposta');
+      await c.query('SAVEPOINT visita');
+      await c.query("UPDATE oportunidades_acoes SET tipo='Visita' WHERE id=$1",[acao]);
+      const visita=await sinal();
+      assert.equal(visita.campanha,'triagem-origem');assert.ok(visita.ultima);assert.equal(visita.motivo,null);
+      await c.query('ROLLBACK TO SAVEPOINT visita');
+      assert.match(visita.ultima!,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      await c.query('SAVEPOINT nao_contatar');
+      await c.query("UPDATE whatsapp_atendimento_conversas SET nao_contatar=true WHERE id=$1",[cv]);
+      const bloqueada=await sinal();
+      assert.equal(bloqueada.naoContatar,true);
+      assert.equal(bloqueada.campanha,'triagem-origem');assert.ok(bloqueada.ultima);assert.equal(bloqueada.motivo,null);
+      assert.equal((await c.query("SELECT count(*)::int AS n FROM auditoria WHERE entidade_id=$1 AND acao='OPORTUNIDADE_REATIVADA' AND ator_tipo='SISTEMA' AND cliente_id IS NULL",[id])).rows[0].n,1);
+      await c.query('ROLLBACK TO SAVEPOINT nao_contatar');
+      await c.query('SAVEPOINT conversa_encerrada');
+      await c.query("UPDATE whatsapp_atendimento_conversas SET estado='ENCERRADA' WHERE id=$1",[cv]);
+      const encerrada=await sinal();
+      assert.equal(encerrada.campanha,'triagem-origem');assert.ok(encerrada.ultima);assert.equal(encerrada.motivo,null);
+      await c.query('ROLLBACK TO SAVEPOINT conversa_encerrada');
+      const semPromessa=(await ler()).itens[0];
+      await c.query('SAVEPOINT retorno_em_envio');
+      await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+        VALUES($1,'staging',$2,'SAIDA','Te retorno amanhã','ENVIANDO',0,clock_timestamp(),$3)`,[emp,cv,u]);
+      assert.equal((await triar('arquivar',semPromessa)).status,409,'aguarda confirmação do envio da equipe');
+      await c.query(`UPDATE whatsapp_atendimento_mensagens SET estado='INCERTO',criada_em=clock_timestamp()-interval '7 days'
+        WHERE conversa_id=$1 AND estado='ENVIANDO'`,[cv]);
+      assert.equal((await triar('arquivar',semPromessa)).status,200,'incerteza antiga não impede arquivo indefinidamente');
+      await c.query('ROLLBACK TO SAVEPOINT retorno_em_envio');
+      const promessa=await entrada('Me ligue amanhã',new Date(instante+2000).toISOString());
+      assert.equal((await triar('arquivar',semPromessa)).status,409,'mudança só no WhatsApp exige releitura');
+      const atual=(await ler()).itens[0];
+      assert.equal(atual.promessa,promessa);
+      await c.query('SAVEPOINT visita_vencida');
+      await c.query("UPDATE oportunidades_acoes SET tipo='Visita', data='2025-01-01' WHERE id=$1",[acao]);
+      const agendada=await sinal();
+      assert.equal(agendada.retorno,'2025-01-01');
+      assert.equal(agendada.promessa,promessa);
+      assert.ok(agendada.dataPromessa && agendada.dataPromessa>'2025-01-01');
+      await c.query('ROLLBACK TO SAVEPOINT visita_vencida');
+      await c.query('SAVEPOINT cumprimento');
+      await c.query(`INSERT INTO whatsapp_atendimento_mensagens(empresa_id,ambiente,conversa_id,direcao,texto,estado,versao_conversa,criada_em,autor_usuario_id)
+        VALUES($1,'staging',$2,'SAIDA','Retorno combinado','ENTREGUE',0,clock_timestamp()+interval '2 days',$3)`,[emp,cv,u]);
+      assert.equal((await sinal()).retorno,atual.proxima?.data,'tarefa manual continua aberta');
+      assert.equal((await sinal()).promessa,null);
+      await c.query("UPDATE oportunidades_acoes SET data=current_date+7, criada_em=clock_timestamp()+interval '3 days' WHERE id=$1",[acao]);
+      assert.equal((await sinal()).promessa,null,'tarefa posterior não reabre promessa cumprida');
+      await c.query("DELETE FROM oportunidades_acoes WHERE id=$1",[acao]);
+      assert.equal((await sinal()).retorno,null,'promessa cumprida não volta ao painel');
+      await c.query('ROLLBACK TO SAVEPOINT cumprimento');
+      assert.equal((await triar('arquivar',atual)).status,200);
+      await marcar(await entrada('Novo orçamento',new Date(instante+6000).toISOString()),await campanha('triagem-outra'));
+      assert.equal(await capturarOportunidade(tx,cv),'ATUALIZADO');
+      assert.deepEqual(await atribuidas(),[{campanha_id:primeira}],'atribuição anterior preservada');
+      await c.query('ROLLBACK TO SAVEPOINT antes_campanhas');
+      const {anonimizarOportunidadesDaConversa}=carregarComBanco('lib/whatsapp/atendimento/walle/oportunidade.ts',c,()=>a.sessao) as typeof import('../whatsapp/atendimento/walle/oportunidade.ts');
+      await c.query(`INSERT INTO auditoria(ator_tipo,usuario_id,acao,entidade_tipo,entidade_id,dados_depois,origem)
+        VALUES('USUARIO',$1,'OPORTUNIDADE_TRIAGEM','MARKETING_CONTATO',$2,$3,'CRM_INTERNO')`,[u,randomUUID(),JSON.stringify({empresaId:emp,originalId:id})]);
+      assert.deepEqual((await anonimizarOportunidadesDaConversa(tx,emp,'staging',cv,'5511988887777')).revisarIds,[id]);
+      const {detalheContato}=carregarComBanco('lib/marketing/contatos.ts',c,()=>a.sessao) as typeof import('../marketing/contatos.ts');
+      assert.deepEqual((await detalheContato(tx,emp,id)).registrosParaRevisar,[]);
+      const registros=(await detalheContato(tx,emp,id,{revisarPrivacidade:true})).registrosParaRevisar;
+      assert.deepEqual(registros.map(r=>[r.tipo,r.texto,r.por]),[['TRIAGEM',null,null]]);
+
+    }
+  }finally{await c.query('ROLLBACK');await encerrarDescartavel(c);}
+});

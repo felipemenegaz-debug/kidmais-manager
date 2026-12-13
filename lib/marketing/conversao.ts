@@ -34,10 +34,11 @@ export async function vincularContatoNegociacao(
   tx: DbExecutor, empresaId: string, usuarioId: string | null, acao: { id: string; fechamentoId: string },
   contexto: { origemVinculo?: OrigemVinculo } = {},
 ) {
-  const contato = (await tx.query<{ cliente_id: string | null; fechamento_id: string | null }>(
-    'SELECT cliente_id::text,fechamento_id::text FROM marketing_contatos WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE', [empresaId, acao.id])).rows[0];
+  const contato = (await tx.query<{ status:string; cliente_id: string | null; fechamento_id: string | null }>(
+    'SELECT cliente_id::text,fechamento_id::text,status FROM marketing_contatos WHERE empresa_id=$1::uuid AND id=$2::uuid FOR UPDATE', [empresaId, acao.id])).rows[0];
   if (!contato) naoEncontrado('Contato não encontrado nesta empresa.');
   await exigirContatoEditavel(tx, acao.id);
+  if (['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO'].includes(contato.status)) throw new MarketingError('CONTATO_ARQUIVADO','Restaure o contato antes de negociar.',409);
   // vincular-negociacao: a negociação herda a origem do contato (se ainda não tiver uma). Contrato herda da negociação.
   if (contato.fechamento_id && contato.fechamento_id !== acao.fechamentoId) throw new MarketingError("MARKETING_CONTATO_CONVERTIDO", "Contato já vinculado a uma negociação.", 409);
   if (!contato.cliente_id) throw new MarketingError("MARKETING_CONTATO_SEM_CLIENTE", "Vincule o contato a um cliente antes da negociação.", 409);

@@ -1,3 +1,4 @@
+import { sqlVinculoTriagem } from './auditoria-triagem.ts';
 import { exigirContatoEditavel, vincularContatoNegociacao } from './conversao.ts';
 import { z } from "zod";
 import type { DbExecutor } from "../db/contracts.ts";
@@ -20,7 +21,7 @@ import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { ambienteDoDeploy } from '../oportunidades/ambiente.ts';
 
 export const ORIGEM_SITE = "SITE_PUBLICO";
-export const STATUS_CONTATO = ["NOVO", "EM_ATENDIMENTO", "CONVERTIDO", "DESCARTADO"] as const;
+export const STATUS_CONTATO = ["NOVO", "EM_ATENDIMENTO", "CONVERTIDO", "DESCARTADO", "ARQUIVADO", "ARQUIVADO_ATENDIMENTO", "SPAM", "DUPLICADO"] as const;
 export type StatusContato = (typeof STATUS_CONTATO)[number];
 
 const telefone = z.string().trim().transform((v) => v.replace(/\D/g, "")).pipe(z.string().regex(/^[0-9]{10,15}$/, "Informe o telefone com DDD."));
@@ -232,7 +233,7 @@ export async function listarContatos(
 }
 
 /** Registro da equipe que a anonimização não apaga (atribuição append-only, histórico do cliente) e que pode citar o titular. */
-export type RegistroParaRevisar = { tipo: 'ATRIBUICAO' | 'HISTORICO'; id: string; quando: string; rotulo: string; texto: string | null; por: string | null };
+export type RegistroParaRevisar = { tipo: 'ATRIBUICAO' | 'HISTORICO' | 'TRIAGEM'; id: string; quando: string; rotulo: string; texto: string | null; por: string | null };
 
 export type DetalheContato = ContatoLista & {
   mensagem: string | null;
@@ -266,6 +267,9 @@ async function registrosParaRevisar(tx: DbExecutor, empresaId: string, contatoId
        FROM eventos_historico_cliente h JOIN clientes cl ON cl.id = h.cliente_id AND cl.empresa_id = $1::uuid
        LEFT JOIN usuarios_administrativos u ON u.id = h.usuario_id
       WHERE h.entidade_tipo = 'MARKETING_CONTATO' AND h.entidade_id = $2::uuid
+     UNION ALL
+     SELECT 'TRIAGEM', au.id::text, au.criado_em::text, 'Vínculo na auditoria de triagem', NULL::text, NULL::text
+       FROM auditoria au WHERE ${sqlVinculoTriagem('$1::uuid','$2::uuid')}
      ORDER BY 3, 2`,
     [empresaId, contatoId],
   );
@@ -394,6 +398,7 @@ export async function executarAcaoContato(
   // (que criaria cliente com os dados neutros) ou mudar a situação voltaria a ligá-lo a alguém, e a próxima exclusão (que só
   // alcança vínculos ainda não anonimizados) não o limparia de novo. Sem a 132, não há cartão anonimizado.
   await exigirContatoEditavel(tx, acao.id);
+  if (["ARQUIVADO","ARQUIVADO_ATENDIMENTO","SPAM","DUPLICADO"].includes(contato.status)) throw new MarketingError("CONTATO_ARQUIVADO","Restaure o contato em Oportunidades antes de editar.",409);
   if (acao.acao === "status") {
     if (contato.status === "CONVERTIDO") throw new MarketingError("MARKETING_CONTATO_CONVERTIDO", "Contato já vinculado a uma negociação.", 409);
     if (contato.status === 'DESCARTADO') throw new MarketingError('CONTATO_ENCERRADO','Este contato já foi encerrado.',409);

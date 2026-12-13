@@ -157,7 +157,7 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]),
     [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1], ["PROPOSTA_SO_INFERIDA", 0],
       ["PROPOSTA_HISTORICO_SEM_EVIDENCIA", null], ["PERDA_SEM_DATA", 0]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-03.6");
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-12.7");
   assert.deepEqual([r.lacunas.semDataDeAssinatura.semValor], [1], "subtotal visível do item sem valor (rodada 1, P2-c)");
   assert.equal(r.safra.total.tipo, "TOTAL");
   assert.equal(r.movimento.total.tipo, "TOTAL");
@@ -257,7 +257,7 @@ test("rodada 1 (P1-6): safra é partição — assinaram + em aberto + perdidas 
   const r = montarResumoConversao(b, filtro());
   for (const l of [...r.safra.linhas, r.safra.total]) {
     const n = (c: string) => l.indicadores[c].quantidade;
-    assert.equal(n("assinaram") + n("emAberto") + n("perdidas"), n("contatos"), "partição na linha " + l.chave);
+    assert.equal(n("assinaram") + n("emAberto") + n("arquivadas") + n("perdidas"), n("contatos"), "partição na linha " + l.chave);
   }
   const d = (indicador: string, linha = LINHA_TOTAL) => montarDetalheConversao(b, filtro(), { leitura: "SAFRA", indicador, linha }).itens;
   const familia = d("assinaram").find((i) => i.id === "cliente:fam");
@@ -537,4 +537,15 @@ test("detalhe do movimento: a referência da linha vem das oportunidades do movi
   const vazio = montarDetalheConversao(soSafra, filtro(), { leitura: "MOVIMENTO", indicador: "contratos", linha: "campanha:ig" });
   assert.equal(vazio.quantidade, 0);
   assert.equal(vazio.linhaRef.comoConheceu, "INSTAGRAM");
+});
+
+test("arquivo preserva entrada e sai do aberto sem virar perda, inclusive com mais de uma festa por cliente",()=>{
+  const dados:BaseConversao={medidoDesde:"2026-11-01",conversasSemCartao:0,contratos:[],lancamentos:[],sinais:[],correcoes:[],oportunidades:[
+    op("a",{arquivada:true}),op("b",{arquivada:true,clienteChave:"fam"}),op("c",{clienteChave:"fam"}),
+  ]};
+  const i=montarResumoConversao(dados,filtro()).safra.total.indicadores;
+  assert.deepEqual([i.pedidos.quantidade,i.contatos.quantidade,i.arquivadas.quantidade,i.emAberto.quantidade,i.perdidas.quantidade],[3,2,1,1,0]);
+  dados.oportunidades.push(op("d",{perdida:true,perdidaEm:"2026-11-01",clienteChave:"mesma"}),op("e",{arquivada:true,clienteChave:"mesma"}));
+  const m=montarResumoConversao(dados,filtro()).safra.total.indicadores;
+  assert.deepEqual([m.pedidos.quantidade,m.contatos.quantidade,m.arquivadas.quantidade,m.emAberto.quantidade,m.perdidas.quantidade],[5,3,2,1,0]);
 });

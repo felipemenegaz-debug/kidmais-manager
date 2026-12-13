@@ -173,7 +173,7 @@ export function sqlAutoriaPromessa(direcao: string, texto: string, regexEquipe: 
  * data da mesma candidata válida.
  */
 export function sqlPromessaVigente(mensagens: string, regex: string, regexEquipe: string, regexCliente: string) {
-  return `SELECT c.texto, c.criada_em, c.data FROM (SELECT m.id, m.texto, m.criada_em,
+  return `SELECT c.id, c.texto, c.criada_em, c.data FROM (SELECT m.id, m.texto, m.criada_em,
       ${sqlDataPrometida('m.texto', "(m.criada_em AT TIME ZONE 'America/Sao_Paulo')::date", regex)} AS data
       FROM (${mensagens}) m WHERE ${sqlAutoriaPromessa('m.direcao', 'm.texto', regexEquipe, regexCliente)}) c
     WHERE c.data IS NOT NULL ORDER BY c.criada_em DESC, c.id DESC LIMIT 1`;
@@ -182,8 +182,7 @@ export function sqlPromessaVigente(mensagens: string, regex: string, regexEquipe
 type ColunasSinal = { data: string; entrada: string; saida: string; envio: string; proposta: string; feita: string; prometidaEm: string; acaoCriadaEm: string };
 /** `situacoes` em SQL: cada situação é uma expressão booleana que nunca dá NULL. `hoje`: texto AAAA-MM-DD; `agora`: timestamptz. */
 export function sqlSituacoes(s: ColunasSinal, hoje: string, agora: string): Record<Situacao, string> {
-  const cumprido = `coalesce(${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)})
-      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz, false)`;
+  const cumprido = sqlCumprido(s);
   const pendente = `(${s.data} IS NOT NULL AND NOT ${cumprido})`;
   return {
     compromissoFuturo: `coalesce(${s.data} > ${hoje}, false)`,
@@ -194,6 +193,10 @@ export function sqlSituacoes(s: ColunasSinal, hoje: string, agora: string): Reco
     proposta: `coalesce(${s.proposta} IS NOT NULL AND ${s.proposta} >= ${inf(s.feita)} AND ${inf(s.entrada)} <= ${s.proposta}
       AND greatest(${s.proposta}, ${inf(s.saida)}) <= ${agora} - interval '48 hours', false)`,
   };
+}
+function sqlCumprido(s:ColunasSinal){
+  return `coalesce(${s.data} IS NOT NULL AND ${inf(s.saida)} > greatest(${inf(s.prometidaEm)}, ${inf(s.acaoCriadaEm)})
+      AND ${inf(s.saida)} >= (${s.data} || ' 00:00:00-03')::timestamptz, false)`;
 }
 const literal = (m: string | null) => m === null ? 'NULL' : `'${m}'`;
 /** `classificar` em SQL: a mesma PRIORIDADE_FILA sobre sqlSituacoes. */
@@ -225,19 +228,23 @@ const ORDEM = (x: string) => `${x}.ordem_data NULLS LAST, ${x}.id, ${x}.conversa
  * A fila classificada (CTE `fi`), a mesma para a listagem e para o resumo. Parâmetros: $1 empresa, $2 ambiente,
  * $3 FRASE_RETORNO, $4/$5 alvo, $6 hoje, $7 agora, $8 FRASE_RETORNO_EQUIPE, $9 FRASE_RETORNO_CLIENTE.
  */
-const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `WITH alvos AS (
+const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>, painel=false) => `WITH alvos AS (
     SELECT k.id, 'CONTATO' AS tipo, k.nome, k.responsavel_id, k.id AS contato
-    FROM marketing_contatos k WHERE k.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='CONTATO' AND k.id=$4)) AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')
+    FROM marketing_contatos k WHERE k.empresa_id=$1 AND ${painel ? '($4::uuid[] IS NULL OR k.id=ANY($4))' : "($4::uuid IS NULL OR ($5::text='CONTATO' AND k.id=$4))"} AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')
     UNION ALL
     SELECT f.id, 'FECHAMENTO', c.nome_completo, f.usuario_responsavel_id,
       (SELECT k.id FROM marketing_contatos k WHERE k.empresa_id=$1 AND k.fechamento_id=f.id ORDER BY k.recebido_em DESC,k.id LIMIT 1)
     FROM fechamentos f LEFT JOIN clientes c ON c.id=f.cliente_id AND c.empresa_id=$1
-    WHERE f.empresa_id=$1 AND ($4::uuid IS NULL OR ($5::text='FECHAMENTO' AND f.id=$4)) AND f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO')
+    WHERE f.empresa_id=$1 AND ${painel ? '$5::text IS NULL' : "($4::uuid IS NULL OR ($5::text='FECHAMENTO' AND f.id=$4))"}
+      AND f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO'${painel ? ",'AGUARDANDO_CONTRATO','CONTRATO_ASSINADO','AGUARDANDO_PAGAMENTO'" : ''})
   ), base AS (
   SELECT a.id,a.tipo,coalesce(a.nome,'Sem cliente') AS nome,cv.id AS conversa,u.nome AS responsavel,
     u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,p.criada_em AS "acaoCriadaEm",
-    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,
-    promessa.criada_em AS "prometidaEm",
+    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,coalesce(cv.nao_contatar,false) AS bloqueada,
+    NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA'
+      AND (a.tipo='CONTATO' OR f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO'))
+      AND (p.tipo IS NULL OR p.tipo IN ('WhatsApp','Ligar','Cobrar')) AS acompanha,
+    promessa.id AS promessa_id,promessa.criada_em AS "prometidaEm",
     CASE WHEN promessa.criada_em > ${inf('h.feita')} THEN promessa.data END AS prometida
   FROM alvos a LEFT JOIN whatsapp_atendimento_oportunidades w ON w.contato_id=a.contato AND w.empresa_id=$1
   LEFT JOIN whatsapp_atendimento_conversas cv ON cv.id=w.conversa_id AND cv.empresa_id=$1 AND cv.ambiente=$2
@@ -273,8 +280,7 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>) => `
   LEFT JOIN LATERAL (${sqlAtribuicaoOportunidadeVisivelCom132(ambiente)}) at ON true
   LEFT JOIN marketing_campanhas cp ON cp.id=at.campanha_id AND cp.empresa_id=$1
   WHERE w.anonimizado_em IS NULL AND (w.contato_id IS NULL OR w.ambiente=$2)
-    AND NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA'
-    AND (p.tipo IS NULL OR p.tipo IN ('WhatsApp','Ligar','Cobrar'))
+    ${painel?'':"AND NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA' AND (p.tipo IS NULL OR p.tipo IN ('WhatsApp','Ligar','Cobrar'))"}
   ), ef AS (
     SELECT b.*, CASE WHEN b.prometida IS NOT NULL AND (b.data_acao IS NULL OR b.prometida > b.data_acao) THEN b.prometida ELSE b.data_acao END AS data
     FROM base b
@@ -323,4 +329,28 @@ export async function resumoFilaComercial(tx: DbExecutor, empresa: string, hoje:
   FROM fi`, [empresa, ambiente, FRASE_RETORNO, null, null, hoje, new Date(agora).toISOString(), FRASE_RETORNO_EQUIPE, FRASE_RETORNO_CLIENTE])).rows[0];
   return { mensagens: r.mensagens, vencidos: r.vencidos, paraHoje: r.paraHoje,
     contagens: { 'Follow-up': r.followup, 'Propostas a retomar': r.propostas } };
+}
+
+/** Mesma classificação da fila comercial, sem devolver textos ou rascunhos ao quadro. */
+export async function sinaisDoPainel(tx:DbExecutor,empresa:string,hoje:string,ids?:string[],agora=Date.now(),emEnvio:string[]=[]){
+  const ambiente=ambienteDoDeploy();
+  const situacao=sqlSituacoes(COLUNAS,'$6::text','$7::timestamptz');
+  // Uma ação feita ou promessa posterior supera a saída ainda sem confirmação.
+  // O cumprimento da promessa independe da data e da criação de uma tarefa manual posterior.
+  const aguardar=emEnvio.length?`,EXISTS (SELECT 1 FROM whatsapp_atendimento_mensagens t
+       WHERE t.empresa_id=$1 AND t.ambiente=$2 AND t.conversa_id=e.conversa AND t.id=ANY($10::uuid[])
+         AND t.criada_em>${inf('e.feita')} AND (e.promessa_id IS NULL OR
+           (t.criada_em,t.id)>(e."prometidaEm",e.promessa_id))) AS aguardar`:'';
+  return (await tx.query<{id:string;tipo:string;aguardar?:boolean;naoContatar:boolean;motivo:string|null;retorno:string|null;dataPromessa:string|null;promessa:string|null;ultima:string|null;campanha:string|null}>(
+    `${sqlFilaClassificada(ambiente,true)}
+     SELECT id,tipo,bloqueada AS "naoContatar",CASE WHEN acompanha THEN
+       CASE WHEN NOT ${situacao.janela} AND NOT ${situacao.compromissoFuturo} AND ${situacao.mensagem}
+         AND entrada>${inf('envio')} THEN 'Mensagem aguardando resposta' ELSE motivo END END AS motivo,
+       CASE WHEN pendente AND acompanha THEN data ELSE data_acao END AS retorno,
+       CASE WHEN pendente THEN prometida END AS "dataPromessa",
+       CASE WHEN pendente THEN promessa_id::text END AS promessa,
+       to_char(greatest(entrada,saida,feita) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ultima,campanha${aguardar}
+     FROM (SELECT e.*, e.prometida IS NOT NULL AND NOT ${sqlCumprido({...COLUNAS,data:'e.prometida',acaoCriadaEm:'NULL::timestamptz'})} AS pendente FROM cl e) e`,
+    [empresa,ambiente,FRASE_RETORNO,ids??null,ids?'CONTATO':null,hoje,new Date(agora).toISOString(),FRASE_RETORNO_EQUIPE,FRASE_RETORNO_CLIENTE,...(emEnvio.length?[emEnvio]:[])]
+  )).rows;
 }
