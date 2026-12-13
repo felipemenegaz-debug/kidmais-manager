@@ -10,6 +10,7 @@ import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -69,7 +70,7 @@ export const POST = rota("/api/admin/festas/[festaId]/area-familia", async funct
     const pepper = pepperIdentidade();
     if (!pepper) {
       // Configuração ausente (pepper da identidade): só o código fixo vai ao log, nunca o valor.
-      console.error("[Kidmais Área da família] configuração ausente (503 CONFIGURACAO_INDISPONIVEL)");
+      registrar("[Kidmais Área da família]", "configuração ausente", { status: 503, codigo: "CONFIGURACAO_INDISPONIVEL" }, "erro");
       return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
     }
     // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.

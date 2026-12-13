@@ -19,6 +19,8 @@ import { closeDatabasePool, db, observarErrosDoPool } from '../db/postgres.ts';
 import * as instrumentacao from '../../instrumentation.ts';
 // Observabilidade 6b-1: as rotas carregadas aqui passam pelo invólucro rota() de verdade.
 import * as rotaObservada from '../log/rota.ts';
+// Observabilidade 6b-2b: as rotas do piloto registram pelo logger de verdade (lib/log/registro.ts).
+import * as registroDoLog from '../log/registro.ts';
 
 const req = createRequire(import.meta.url);
 const { NextRequest, NextResponse } = req('next/server') as typeof import('next/server');
@@ -55,6 +57,7 @@ function carregar(arquivo: string, dubles: Record<string, unknown>) {
     if (nome in dubles) return dubles[nome];
     if (/erros-do-servidor(\.ts)?$/.test(nome)) return errosDoServidor;
     if (nome === '@/lib/log/rota') return rotaObservada;
+    if (nome === '@/lib/log/registro') return registroDoLog;
     if (nome === 'next/server' || nome === 'zod') return req(nome);
     return nenhum;
   }, exports);
@@ -452,7 +455,8 @@ const FUNIS: Array<{ nome: string; prefixo: string; rodar: () => Promise<Respons
     })),
   },
   {
-    nome: 'revisão administrativa', prefixo: '[Revisão comercial] {', status: 500, cache: 'no-store',
+    // 6b-2b: a linha sem evento ganhou o evento "erro não tratado" (tabela de lib/log/eventos.ts); o prefixo é o mesmo.
+    nome: 'revisão administrativa', prefixo: '[Revisão comercial] erro não tratado {', status: 500, cache: 'no-store',
     corpo: { ok: false, erro: 'Não foi possível processar a revisão.' },
     rodar: () => (carregar('app/api/admin/fechamentos/[fechamentoId]/revisao/route.ts', {
       '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: falhaDoPg },
@@ -837,14 +841,18 @@ for (const funil of FUNIS) {
  */
 const CPF_FORMATADO = '123.456.789-09';
 const erroHostil = () => Object.assign(new Error(`falhou para ${EMAIL}`), { name: CPF_FORMATADO, code: { detail: `Key (email)=(${EMAIL})` } });
-const CATCH_ALLS_R4: Array<{ nome: string; prefixo: string; status: number; corpo: unknown; rodar: () => Promise<Response> | Response }> = [
+/**
+ * 6b-2b: `[Festa]` e `[UsuariosAdmin]` passaram ao logger (evento "erro não tratado", erro na chave `erro`, contexto da
+ * rota em volta); `[acessos]` (lib, fora do piloto) continua como antes. `pelaTabela` diz em qual dos dois formatos.
+ */
+const CATCH_ALLS_R4: Array<{ nome: string; prefixo: string; status: number; corpo: unknown; pelaTabela?: true; rodar: () => Promise<Response> | Response }> = [
   {
-    nome: 'festas: 500 genérico', prefixo: '[Festa]', status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
+    nome: 'festas: 500 genérico', prefixo: '[Festa] erro não tratado', pelaTabela: true, status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
     rodar: () => (carregar('app/api/admin/festas/route.ts', { '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erroHostil), tokenAdmin: () => 't' } })
       .GET as (r: unknown) => Promise<Response>)(pedidoJson('/api/admin/festas', null, 'GET')),
   },
   {
-    nome: 'usuários: 500 genérico', prefixo: '[UsuariosAdmin]', status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
+    nome: 'usuários: 500 genérico', prefixo: '[UsuariosAdmin] erro não tratado', pelaTabela: true, status: 500, corpo: { ok: false, erro: 'Não foi possível concluir a operação.' },
     rodar: () => (carregar('app/api/admin/configuracoes/usuarios/route.ts', {
       '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: lancar(erroHostil) },
       '@/lib/acessos/erros': parcial({ tabelaAusente }),
@@ -866,7 +874,12 @@ for (const caso of CATCH_ALLS_R4) {
     assert.ok(linhas[0].startsWith(`${caso.prefixo} {`), linhas[0]);
     // r5: sem mensagem. Sem `onde` também: o cabeçalho da pilha leva o name com CPF, que não é identificador, então
     // a pilha inteira é recusada.
-    assert.deepEqual(JSON.parse(linhas[0].slice(linhas[0].indexOf('{'))), { nome: 'Error' });
+    const dados = JSON.parse(linhas[0].slice(linhas[0].indexOf('{')));
+    if (caso.pelaTabela) {
+      assert.deepEqual(semContexto(dados), { erro: { nome: 'Error' } });
+    } else {
+      assert.deepEqual(dados, { nome: 'Error' });
+    }
     assert.ok(!/fulano|123\.456|Key \(email\)|object Object|falhou/.test(linhas[0]), linhas[0]);
   });
 }
@@ -885,8 +898,24 @@ test('r4 configuração ausente (pepper da área da família): uma linha com có
   assert.equal(resposta.status, 503);
   assert.deepEqual([...resposta.headers], [...antes.headers]);
   assert.deepEqual(await resposta.json(), await antes.json());
-  assert.deepEqual(linhas, ['[Kidmais Área da família] configuração ausente (503 CONFIGURACAO_INDISPONIVEL)']);
+  // 6b-2b: status e código saíram do texto para chaves próprias (evento "configuração ausente").
+  assert.equal(linhas.length, 1, linhas.join('\n'));
+  assert.deepEqual(semContexto(camposDaLinha(linhas[0], '[Kidmais Área da família] configuração ausente')), { status: 503, codigo: 'CONFIGURACAO_INDISPONIVEL' });
 });
+
+/** 6b-2b: JSON de uma linha do logger, depois de conferir que ela começa por `<prefixo> <evento> {`. */
+function camposDaLinha(linha: string, prefixoEvento: string): Record<string, unknown> {
+  assert.ok(linha.startsWith(`${prefixoEvento} {`), linha);
+  return JSON.parse(linha.slice(prefixoEvento.length + 1)) as Record<string, unknown>;
+}
+/** Tira req, rota e empresa (do contexto aberto por rota(); conferidos nos testes de lib/log) e confere os nomes. */
+function semContexto(dados: Record<string, unknown>): Record<string, unknown> {
+  const { req, rota, empresa, ...resto } = dados;
+  if (req !== undefined) assert.match(String(req), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  if (rota !== undefined) assert.match(String(rota), /^\/api\//);
+  if (empresa !== undefined) assert.ok(empresa === null || /^[0-9a-f-]{36}$/.test(String(empresa)));
+  return resto;
+}
 
 test('r5 configuração ausente (segredo do Marketing simulado): uma linha de código fixo por resposta; mesma resposta', async (t) => {
   const antes = process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
@@ -900,7 +929,10 @@ test('r5 configuração ausente (segredo do Marketing simulado): uma linha de c�
     assert.deepEqual([...resposta.headers], [['cache-control', 'no-store'], ['content-type', 'application/json'], ['x-robots-tag', 'noindex']]);
     assert.deepEqual(await resposta.json(), { ok: false, codigo: 'INDISPONIVEL' });
   }
-  assert.deepEqual(linhas, Array(3).fill('[marketing-simulado] configuração ausente (503 INDISPONIVEL)'), '3 respostas 503 = 3 linhas');
+  assert.equal(linhas.length, 3, '3 respostas 503 = 3 linhas');
+  for (const linha of linhas) {
+    assert.deepEqual(semContexto(camposDaLinha(linha, '[marketing-simulado] configuração ausente')), { status: 503, codigo: 'INDISPONIVEL' });
+  }
 });
 
 test('r5 disponibilidade: fila cheia (503) e cancelamentos (500) com uma linha de motivo fixo por resposta; respostas iguais', async (t) => {
@@ -929,12 +961,13 @@ test('r5 disponibilidade: fila cheia (503) e cancelamentos (500) com uma linha d
     assert.equal(r.status, 500);
     assert.deepEqual(await r.json(), { ok: false, erro: 'Não foi possível consultar a disponibilidade agora. Tente novamente.', codigo: 'ERRO_CONSULTA_DISPONIBILIDADE' });
   }
-  assert.deepEqual(linhas, [
-    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
-    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
-    '[Kidmais Disponibilidade API] fila cheia (503 DISPONIBILIDADE_OCUPADA)',
-    '[Kidmais Disponibilidade API] pedido cancelado antes da admissão (500)',
-    '[Kidmais Disponibilidade API] consulta cancelada pelo cliente (500)',
+  // 6b-2b: evento "recusa"; o motivo (enumeração da tabela), o status e o código saíram do texto para chaves próprias.
+  assert.deepEqual(linhas.map((l) => semContexto(camposDaLinha(l, '[Kidmais Disponibilidade API] recusa'))), [
+    { motivo: 'fila cheia', status: 503, codigo: 'DISPONIBILIDADE_OCUPADA' },
+    { motivo: 'fila cheia', status: 503, codigo: 'DISPONIBILIDADE_OCUPADA' },
+    { motivo: 'fila cheia', status: 503, codigo: 'DISPONIBILIDADE_OCUPADA' },
+    { motivo: 'pedido cancelado antes da admissão', status: 500 },
+    { motivo: 'consulta cancelada pelo cliente', status: 500 },
   ]);
   // Erro real da consulta: continua a linha própria (sem duplicar com a de recusa).
   linhas.length = 0;
@@ -956,7 +989,9 @@ for (const w of WEBHOOKS_R5) {
     const semConfig = carregar(w.arquivo, { [w.modulo]: { [w.funcao]: async () => doServico } });
     const r1 = await (semConfig.POST as (r: unknown) => Promise<Response>)(new Request('https://local.test/webhook', { method: 'POST', body: '{}' }));
     assert.equal(r1, doServico, 'a mesma instância devolvida pelo serviço');
-    assert.deepEqual(linhas, [`${w.prefixo} serviço respondeu 503`]);
+    // 6b-2b: o status saiu do texto para a chave `status`.
+    assert.equal(linhas.length, 1, linhas.join('\n'));
+    assert.deepEqual(semContexto(camposDaLinha(linhas[0], `${w.prefixo} serviço respondeu`)), { status: 503 });
     // 2xx/4xx do serviço: nenhuma linha.
     linhas.length = 0;
     for (const status of [200, 401]) {
@@ -995,9 +1030,10 @@ test('r5 P2 pool das origens: código vindo do sanitizador (SQLSTATE sai; CPF e 
 // r6 P1: as rotas de leitura da IA passam o erro ao console só pelo sanitizador comum (name não textual com detail e
 // código com CPF embutido não chegam ao console); a resposta HTTP é a de antes.
 const ROTAS_IA_R6 = [
-  { arquivo: 'app/api/admin/inteligencia/tabela-precos/route.ts', falhou: '[Kidmais IA] leitura da tabela falhou', indisponivel: '[Kidmais IA] leitura da tabela indisponível (503)', erro: 'Não foi possível ler a tabela agora.' },
-  { arquivo: 'app/api/admin/inteligencia/modelo-contrato/route.ts', falhou: '[Kidmais IA] leitura do contrato falhou', indisponivel: '[Kidmais IA] leitura do contrato indisponível (503)', erro: 'Não foi possível ler o contrato agora.' },
+  { arquivo: 'app/api/admin/inteligencia/tabela-precos/route.ts', falhou: '[Kidmais IA] leitura da tabela falhou', indisponivel: '[Kidmais IA] leitura da tabela indisponível', erro: 'Não foi possível ler a tabela agora.' },
+  { arquivo: 'app/api/admin/inteligencia/modelo-contrato/route.ts', falhou: '[Kidmais IA] leitura do contrato falhou', indisponivel: '[Kidmais IA] leitura do contrato indisponível', erro: 'Não foi possível ler o contrato agora.' },
 ];
+// 6b-2b: a linha vai inteira num argumento só (registrar), com o erro sanitizado na chave `erro` e o status em `status`.
 for (const rota of ROTAS_IA_R6) {
   test(`r6 P1 ${rota.arquivo}: name não textual e código com CPF não chegam ao console; resposta igual`, async (t) => {
     const argumentos: unknown[][] = [];
@@ -1016,9 +1052,11 @@ for (const rota of ROTAS_IA_R6) {
     assert.deepEqual([...r1.headers].filter(([k]) => k === 'cache-control'), [['cache-control', 'no-store']]);
     assert.deepEqual(await r1.json(), { ok: false, erro: rota.erro, codigo: 'ERRO_INTERNO' });
     assert.equal(argumentos.length, 1);
-    assert.equal(argumentos[0][0], rota.falhou);
-    assert.equal(typeof argumentos[0][1], 'string', 'só string vai ao console, nunca o valor original');
-    assert.deepEqual(semOndeDaLinha(argumentos[0][1] as string), { nome: 'Error' });
+    assert.equal(argumentos[0].length, 1, 'um argumento só: a linha inteira');
+    assert.equal(typeof argumentos[0][0], 'string', 'só string vai ao console, nunca o valor original');
+    const d1 = semContexto(camposDaLinha(argumentos[0][0] as string, rota.falhou));
+    assert.deepEqual(Object.keys(d1), ['erro']);
+    assert.deepEqual(semOnde(d1.erro), { nome: 'Error' });
     assert.ok(!format(...argumentos[0]).includes(EMAIL) && !format(...argumentos[0]).includes('12345678901'), format(...argumentos[0]));
     // 5xx conhecido com código que embute CPF: a resposta continua a mesma; o log não leva o código.
     argumentos.length = 0;
@@ -1027,8 +1065,12 @@ for (const rota of ROTAS_IA_R6) {
     assert.equal(r2.status, 503);
     assert.deepEqual(await r2.json(), { ok: false, erro: 'Inteligência desligada.', codigo: 'IA_12345678901' });
     assert.equal(argumentos.length, 1);
-    assert.equal(argumentos[0][0], rota.indisponivel);
-    assert.deepEqual(semOndeDaLinha(argumentos[0][1] as string), { nome: 'Error' });
+    assert.equal(argumentos[0].length, 1, 'um argumento só: a linha inteira');
+    const d2 = semContexto(camposDaLinha(argumentos[0][0] as string, rota.indisponivel));
+    assert.deepEqual(Object.keys(d2), ['status', 'erro']);
+    assert.equal(d2.status, 503);
+    assert.deepEqual(semOnde(d2.erro), { nome: 'Error' });
+    assert.ok(!format(...argumentos[0]).includes('12345678901'), format(...argumentos[0]));
     // 4xx conhecido: sem linha.
     argumentos.length = 0;
     const r3 = await (comErro(() => Object.assign(new Error('Sessão expirada.'), { code: 'SESSAO_EXPIRADA', httpStatus: 401 })))(pedido());
@@ -1036,8 +1078,8 @@ for (const rota of ROTAS_IA_R6) {
     assert.deepEqual(argumentos, []);
   });
 }
-function semOndeDaLinha(linha: string) {
-  const s = JSON.parse(linha) as Record<string, unknown>;
+function semOnde(erro: unknown) {
+  const s = { ...(erro as Record<string, unknown>) };
   delete s.onde;
   return s;
 }

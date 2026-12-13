@@ -6,6 +6,8 @@ import { z } from "zod";
 import * as errosDoServidor from "../http/erros-do-servidor.ts";
 // Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
 import * as rotaObservada from "../log/rota.ts";
+// Observabilidade 6b-2b: as linhas de erro do piloto passam pelo logger real (tabela de eventos).
+import * as registroDoLog from "../log/registro.ts";
 
 // AF-R3: o painel "Acesso da família" (GET e POST) é só da Gestão da empresa comprovada. A rota real é transpilada e
 // roda com dependências falsas: nenhum banco, sessão ou serviço real é carregado.
@@ -52,7 +54,7 @@ function carregarRota(tenant: typeof GESTAO) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   new Function("require", "exports", codigo)((nome: string) => {
-    if (nome === '@/lib/log/rota') return rotaObservada; assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
+    if (nome === '@/lib/log/rota') return rotaObservada; if (nome === '@/lib/log/registro') return registroDoLog; assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
     return dependencias[nome];
   }, exports);
   return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas };

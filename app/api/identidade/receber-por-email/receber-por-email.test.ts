@@ -8,6 +8,8 @@ import { z } from "zod";
 import * as errosDoServidor from "../../../../lib/http/erros-do-servidor.ts";
 // Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
 import * as rotaObservada from "../../../../lib/log/rota.ts";
+// Observabilidade 6b-2b: as linhas de erro do piloto passam pelo logger real; a linha vai para os logs capturados.
+import * as registroDoLog from "../../../../lib/log/registro.ts";
 
 const requireLocal = createRequire(import.meta.url);
 const next = requireLocal("next/server");
@@ -32,8 +34,12 @@ function carregar(file: URL, dependencies: Record<string, unknown>, logs: unknow
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const console = Object.fromEntries(["debug", "info", "warn", "error", "log"].map((m) => [m, (...a: unknown[]) => logs.push(a)]));
+  const registroCapturado = {
+    registrar: (prefixo: string, evento: string, campos?: unknown, nivel?: "info" | "aviso" | "erro") =>
+      registroDoLog.registrar(prefixo, evento, campos, nivel, (linha: string) => { logs.push([linha]); }),
+  };
   new Function("require", "exports", "console", code)((name: string) => {
-    if (name === '@/lib/log/rota') return rotaObservada; assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
+    if (name === '@/lib/log/rota') return rotaObservada; if (name === '@/lib/log/registro') return registroCapturado; assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
     return dependencies[name];
   }, exports, console);
   return exports;

@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposDocumentoPublico, documentoInformado, MENSAGEM_SEM_DOCUMENTO, temDocumento } from "@/lib/identidade/documento-rota";
@@ -11,6 +11,7 @@ import {
 import { db } from "@/lib/db/postgres";
 import { escopoIdentidadePublica } from "@/lib/comercial/cotacao-publica";
 import { limitarPublico, respostaRecusaPublica } from "@/lib/http/limite-publico";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -71,7 +72,7 @@ export const POST = rota("/api/identidade/solicitar-recuperacao", async function
       );
     }
 
-    console.error("[Kidmais Identidade API] erro ao solicitar recuperação", erroParaLog(error));
+    registrar("[Kidmais Identidade API]", "erro ao solicitar recuperação", { erro: error }, "erro");
     return noStore(
       NextResponse.json(
         {

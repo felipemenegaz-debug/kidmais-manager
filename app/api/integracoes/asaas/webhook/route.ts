@@ -1,10 +1,10 @@
 import { after } from 'next/server';
 import { withTransaction } from '@/lib/db/postgres';
-import { erroParaLog } from '@/lib/http/erros-do-servidor';
 import { consumirLimite } from '@/lib/autenticacao/service';
 import { ipDaRequisicao } from '@/lib/acessos/http';
 import { receberWebhookAsaas } from '@/lib/assinatura/webhook-asaas';
 import { drenarNotificacoesCreditos, processarEventoAgendado } from '@/lib/assinatura/cobranca-padrao';
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
@@ -22,12 +22,12 @@ export const POST = rota("/api/integracoes/asaas/webhook", async function POST(r
             agendar: (id) => after(async () => { await processarEventoAgendado(id); await drenarNotificacoesCreditos(); }),
         });
         // 5xx montado pelo serviço (ex.: 503 sem configuração): linha de motivo fixo; a resposta é a mesma.
-        if (resposta.status >= 500) console.error(`[Asaas webhook] serviço respondeu ${resposta.status}`);
+        if (resposta.status >= 500) registrar("[Asaas webhook]", "serviço respondeu", { status: resposta.status }, "erro");
         return resposta;
     }
     catch (error) {
         // Sem 200 o provedor reentrega o mesmo evento (mesmo id): nada se perde.
-        console.error('[Asaas webhook] falha ao registrar', erroParaLog(error));
+        registrar("[Asaas webhook]", "falha ao registrar", { erro: error }, "erro");
         return new Response(null, { status: 500, headers: { 'Cache-Control': 'no-store' } });
     }
 });

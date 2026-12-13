@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { enviarOtpComAmbiente } from "@/lib/identidade/delivery";
@@ -8,6 +8,7 @@ import {
   criarIdentityServiceComAmbiente,
   isIdentityServiceError,
 } from "@/lib/identidade/services";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -98,10 +99,7 @@ export const POST = rota("/api/identidade/confirmar-codigo", async function POST
       );
     }
 
-    console.error(
-      "[Kidmais Identidade API] erro não tratado ao confirmar código",
-      erroParaLog(error),
-    );
+    registrar("[Kidmais Identidade API]", "erro não tratado ao confirmar código", { erro: error }, "erro");
 
     return noStore(
       NextResponse.json(
