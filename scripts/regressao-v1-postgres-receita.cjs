@@ -181,6 +181,10 @@ const MODELOS = {
   // Guarda do mapa dos dados pessoais (11/12/2026): o inventário inteiro até a 158 (depois da 156), para o mapa conferir as
   // colunas da 157 (ia_eliminacoes), que ele já classifica desde a A2 da importação (#772).
   "158": { banco: "kidmais_v1_modelo_158", ate: "158", sem: ["098"] },
+  // Fidelidade 3b (160, LOCAL 13/12/2026): o inventário inteiro até a 159 (a suíte da 160 aplica a 160 no próprio banco) e
+  // até a 160 (o mapa dos dados pessoais confere as colunas da tabela nova).
+  "159": { banco: "kidmais_v1_modelo_159", ate: "159", sem: ["098"] },
+  "160": { banco: "kidmais_v1_modelo_160", ate: "160", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

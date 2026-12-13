@@ -5,6 +5,10 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { lerSessao, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
 import { textoLivre } from "./formato.ts";
 import { contratoDaSessao, estadoDaParcela } from "./leitura.ts";
+import { registrar } from "../log/registro.ts";
+import {
+  executarAcaoLembrete, lembreteInstalado, lerLembrete, type AcaoLembrete, type LembreteFamilia, type MotivoRecusaLembrete, type ResultadoLembrete,
+} from "./lembrete.ts";
 
 export { textoLivre };
 import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
@@ -31,17 +35,20 @@ export type AcaoFamilia =
   | { acao: "PENDENCIA_FEITA"; pendencia: string }
   | { acao: "CONVIDAR_SEGUNDO"; nome: string; whatsapp: string; documento?: string | null }
   | { acao: "LINK_SEGUNDO" }
-  | { acao: "REMOVER_SEGUNDO" };
+  | { acao: "REMOVER_SEGUNDO" }
+  | AcaoLembrete;
 
 export type MotivoRecusaAcao =
   | "NAO_ENCONTRADO" | "PARCELA_SEM_SALDO" | "AVISO_JA_ENVIADO" | "PENDENCIA_INDISPONIVEL" | "PENDENCIA_JA_FEITA"
-  | "SO_CONTRATANTE" | "SEGUNDO_JA_CADASTRADO" | "SEGUNDO_AUSENTE" | "DADOS_INVALIDOS" | "FESTA_TROCADA";
+  | "SO_CONTRATANTE" | "SEGUNDO_JA_CADASTRADO" | "SEGUNDO_AUSENTE" | "DADOS_INVALIDOS" | "FESTA_TROCADA"
+  | MotivoRecusaLembrete;
 
 export type ResultadoAcao =
   | { ok: true; acao: "AVISAR_PAGAMENTO"; parcela: number }
   | { ok: true; acao: "PENDENCIA_FEITA" }
   | { ok: true; acao: "CONVIDAR_SEGUNDO" | "LINK_SEGUNDO"; caminho: string; expiraEm: string; linkId: string }
   | { ok: true; acao: "REMOVER_SEGUNDO" }
+  | Extract<ResultadoLembrete, { ok: true }>
   | { ok: false; motivo: MotivoRecusaAcao };
 
 const recusa = (motivo: MotivoRecusaAcao): ResultadoAcao => ({ ok: false, motivo });
@@ -193,6 +200,8 @@ export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: A
   if (s.papel !== "CONTRATANTE") return recusa("SO_CONTRATANTE");
   if (acao.acao === "CONVIDAR_SEGUNDO") return convidarSegundo(tx, s, acao, deps.pepper);
   if (acao.acao === "REMOVER_SEGUNDO") return removerSegundo(tx, s);
+  // Fidelidade 3b (160): autorizar ou desligar o lembrete de aniversário, só o contratante.
+  if (acao.acao === "AUTORIZAR_LEMBRETE" || acao.acao === "DESLIGAR_LEMBRETE") return executarAcaoLembrete(tx, s, acao);
   const alvo = await segundoAtivo(tx, s.festaId);
   if (!alvo) return recusa("SEGUNDO_AUSENTE");
   return { ok: true, acao: "LINK_SEGUNDO", ...(await linkDoSegundo(tx, s, alvo.id)) };
@@ -219,6 +228,8 @@ export async function agirComSessao(
   if (!atual || atual.sessaoId !== previa.sessaoId || atual.festaId !== previa.festaId) return "SESSAO";
   if (festaExibida.toLowerCase() !== atual.festaId) return recusa("FESTA_TROCADA");
   if (!(await acoesInstaladas(tx))) return "INDISPONIVEL";
+  // O lembrete exige a 160; as outras ações seguem só com a 125.
+  if ((acao.acao === "AUTORIZAR_LEMBRETE" || acao.acao === "DESLIGAR_LEMBRETE") && !(await lembreteInstalado(tx))) return "INDISPONIVEL";
   return executarAcaoFamilia(tx, atual, acao, deps);
 }
 
@@ -237,9 +248,11 @@ export type AcoesDaFamilia = {
   parcelasAvisadas: string[];
   /** Só para o contratante (null = sem segundo); para o segundo responsável fica undefined. */
   segundo: SegundoResumo | undefined;
+  /** Fidelidade 3b (160): o bloco do lembrete de aniversário. Só o contratante e só com a 160; null = nada a mostrar. */
+  lembrete: LembreteFamilia | null;
 };
 
-export const SEM_ACOES: AcoesDaFamilia = { disponivel: false, avisoFixo: null, pendencias: [], parcelasAvisadas: [], segundo: undefined };
+export const SEM_ACOES: AcoesDaFamilia = { disponivel: false, avisoFixo: null, pendencias: [], parcelasAvisadas: [], segundo: undefined, lembrete: null };
 
 export async function lerAcoesDaFamilia(tx: DbExecutor, s: SessaoArea): Promise<AcoesDaFamilia> {
   if (!(await acoesInstaladas(tx))) return SEM_ACOES;
@@ -276,5 +289,12 @@ export async function lerAcoesDaFamilia(tx: DbExecutor, s: SessaoArea): Promise<
       linkAtivoAte: r.link_ate ? new Date(r.link_ate).toISOString() : null, linkId: r.link_id, criadoPelaFamilia: r.pela_familia,
     } : null;
   }
-  return { disponivel: true, avisoFixo: aviso, pendencias, parcelasAvisadas, segundo };
+  // Acessório: se a leitura do lembrete falhar, a festa abre sem o bloco (volta ao ponto de salvamento).
+  await tx.query("SAVEPOINT leitura_lembrete");
+  const lembrete = await lerLembrete(tx, s).then(async (l) => { await tx.query("RELEASE SAVEPOINT leitura_lembrete"); return l; }, async (error) => {
+    registrar("[Kidmais Área da família]", "falha ao ler o lembrete", { erro: error }, "erro");
+    await tx.query("ROLLBACK TO SAVEPOINT leitura_lembrete");
+    return null;
+  });
+  return { disponivel: true, avisoFixo: aviso, pendencias, parcelasAvisadas, segundo, lembrete };
 }

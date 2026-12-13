@@ -349,6 +349,9 @@ const ESTADO_POSTGRES = {
   "lib/area-familia/varias-festas.postgres.test.ts": { descartavel: "125" },
   // 10/12/2026 (LOCAL): festas passadas, só leitura (subfatia 2, sem migration); sem a 156 (125) e com ela (156).
   "lib/area-familia/festas-passadas.postgres.test.ts": { descartavel: "125", tambem: ["156"] },
+  // 13/12/2026 (LOCAL): fidelidade 3b (160): ciclo da migration sobre a 159 e o comportamento do lembrete sobre a 160.
+  "lib/area-familia/migration-160.postgres.test.ts": { descartavel: "159" },
+  "lib/area-familia/lembrete.postgres.test.ts": { descartavel: "160" },
   // 18/11/2026 (LOCAL): MCP etapa 0b (126): ciclo da migration do escopo clientes:read e leitores de festa por nome.
   "lib/integracoes/oauth/migration-126.postgres.test.ts": { descartavel: "126" },
   // 19/11/2026 (LOCAL): guarda dos clientes fase 1a (127): marca de saída por telefone/e-mail.

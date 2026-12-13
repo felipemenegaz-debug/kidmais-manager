@@ -59,6 +59,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   agenda_salao_itens_catalogo: { SEM_DADO_PESSOAL: "codigo grupo nome" },
   agenda_saloes: { SEM_DADO_PESSOAL: "exclusivos frase nome" },
   aniversariantes: { CLIENTE: "nome observacoes", SEM_DADO_PESSOAL: "tema_padrao" },
+  aniversario_lembrete_autorizacoes: { SEM_DADO_PESSOAL: "aviso_versao motivo_encerramento" },
   aprovacoes_negociacao: { CONTRATO: "condicao_pagamento motivo observacoes", SEM_DADO_PESSOAL: "fechamento_revisao_hash status" },
   area_familia_aviso_empresa: { EMPRESA: "texto" },
   area_familia_avisos_pagamento: { CONTRATO: "observacao", SEM_DADO_PESSOAL: "estado" },

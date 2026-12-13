@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { comLink, comMarca, marcasIniciais, marcasVigentes } from "@/lib/area-familia/visita";
 import { abasVisiveis, contagem, dataCurta, dataPorExtenso, reais, ROTULO_ESTADO, type Aba } from "@/lib/area-familia/formato";
 import type { MinhaFesta, ParcelaFamilia } from "@/lib/area-familia/leitura";
+import type { LembreteFamilia } from "@/lib/area-familia/lembrete";
 import type { FestaDoContratante } from "@/lib/area-familia/varias-festas";
 import type { FestaPassada } from "@/lib/area-familia/festas-passadas";
 import { useMarcaPublica } from "@/components/fechamento/MarcaPublica";
@@ -155,7 +156,7 @@ function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessa
             ))}
           </nav>
           <div className={styles.bloco}>
-          {aba === "inicio" ? <Inicio dados={dados} feitas={feitas} irPara={setAba} /> : null}
+          {aba === "inicio" ? <Inicio base={base} dados={dados} feitas={feitas} irPara={setAba} aoMudar={recarregar} /> : null}
           {aba === "festa" ? <Festa dados={dados} /> : null}
           {aba === "pagamentos" ? <Pagamentos base={base} dados={dados} visita={acoesDaVisita} /> : null}
           {aba === "documentos" ? <Documentos base={base} dados={dados} /> : null}
@@ -175,7 +176,7 @@ function Logado({ base, sessao, dados, festas, passadas }: { base: string; sessa
   );
 }
 
-function Inicio({ dados, feitas, irPara }: { dados: MinhaFesta; feitas: string[]; irPara: (aba: Aba) => void }) {
+function Inicio({ base, dados, feitas, irPara, aoMudar }: { base: string; dados: MinhaFesta; feitas: string[]; irPara: (aba: Aba) => void; aoMudar: () => void }) {
   const { festa, pagamentos, acoes } = dados;
   const proxima = pagamentos.proxima;
   const abertas = acoes.pendencias.filter((p) => !p.feita && !feitas.includes(p.id)).length;
@@ -201,7 +202,49 @@ function Inicio({ dados, feitas, irPara }: { dados: MinhaFesta; feitas: string[]
       ) : (
         <p className={styles.texto}>{pagamentos.parcelas.length ? "Tudo pago. Obrigado!" : "Nenhuma parcela cadastrada."}</p>
       )}
+      {acoes.lembrete ? <Lembrete base={base} festa={dados.festaId} lembrete={acoes.lembrete} aoMudar={aoMudar} /> : null}
     </div>
+  );
+}
+
+/**
+ * Fidelidade 3b (160): só o contratante (pessoa física) vê. A caixa começa desmarcada; marcar registra a autorização na
+ * hora; desmarcar pede confirmação e desliga. A data de nascimento não aparece. Nada é enviado por aqui (J-1).
+ */
+function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: string; lembrete: LembreteFamilia; aoMudar: () => void }) {
+  const marca = useMarcaPublica();
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const nome = lembrete.primeiroNome || "a criança";
+  const autorizado = lembrete.autorizacao !== null;
+  async function mudar(evento: React.ChangeEvent<HTMLInputElement>) {
+    const alvo = evento.currentTarget;
+    if (autorizado && !(await dialogo.confirmar("Desligar lembrete", `Desligar o lembrete dos aniversários de ${nome}?`, undefined, alvo))) return;
+    setOcupado(true); setErro(null); setStatus("");
+    const corpo = lembrete.autorizacao
+      ? { acao: "DESLIGAR_LEMBRETE", autorizacao: lembrete.autorizacao.id }
+      : { acao: "AUTORIZAR_LEMBRETE", aniversariante: lembrete.aniversarianteId, avisoVersao: lembrete.avisoVersao };
+    const r = await agir(base, festa, corpo);
+    setOcupado(false);
+    if (!r.ok) { setErro(r.erro); aoMudar(); return; }
+    setStatus(autorizado ? "Lembrete desligado." : "Autorização registrada.");
+    aoMudar();
+  }
+  return (
+    <section className={styles.lembrete} aria-labelledby="lembrete-titulo">
+      <h2 className={styles.subtitulo} id="lembrete-titulo">Aniversários de {nome}</h2>
+      {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
+      <label className={styles.caixa}>
+        <input type="checkbox" checked={autorizado} disabled={ocupado} onChange={(e) => void mudar(e)} />
+        <span>Quero que o {marca.nome} me lembre dos próximos aniversários de {nome}</span>
+      </label>
+      <p className={styles.ajuda}>
+        O buffet poderá entrar em contato perto da data. Sua escolha fica registrada até você desligar aqui (até {dataCurta(lembrete.areaAteDia)}) ou pedindo ao buffet. Se você pedir para sair das campanhas do buffet, ele não usa esta autorização.{" "}
+        <a href="/privacidade" target="_blank" rel="noopener noreferrer">Aviso de privacidade (versão de {dataCurta(lembrete.avisoVersao)})</a>
+      </p>
+      <p className={styles.ok} role="status" aria-live="polite">{status}</p>
+    </section>
   );
 }
 

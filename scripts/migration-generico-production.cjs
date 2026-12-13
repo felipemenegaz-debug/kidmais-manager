@@ -474,6 +474,21 @@ const MIGRATIONS = Object.freeze({
     removidos: [restricaoNaTabela('marketing_contatos', 'marketing_contatos_status')],
     origem: [restricaoNaTabela('marketing_contatos', 'marketing_contatos_status')],
     privilegios: {criaNoSchema: false, alteradas: ['marketing_contatos'], funcoes: [], referenciadas: []}}),
+  '160': congelar({escopo: 'lembrete de aniversário (fidelidade 3b): tabela nova aniversario_lembrete_autorizacoes (FKs RESTRICT, índice único da aberta por criança), oito funções kidmais160_*, gatilhos BEFORE INSERT/UPDATE na tabela nova e AFTER de encerramento técnico em fechamentos, contratos, festas, aniversariantes, contrato_fluxos e clientes, e o CHECK de area_familia_eventos.tipo com LEMBRETE_AUTORIZADO e LEMBRETE_DESLIGADO; nenhuma linha muda; ACCESS EXCLUSIVE em area_familia_eventos e SHARE ROW EXCLUSIVE nas seis tabelas dos gatilhos até o COMMIT. Exige a 123 e a 125 e, no registro, a 159',
+    arquivos: [['precheck', 'database/checks/20261213_160_precheck.sql', 'd2ddbb1913eb9ef808cb51ff68ca187ccaf338dd9f0513bb03dab425ee0db82a'],
+      ['migration', 'database/migrations/20261213_160_lembrete_aniversario.sql', 'cb8ea8dc54e59c65430de2e465f587fcc04ddadc1e1305a12b902572b7938a23'],
+      ['postcheck', 'database/checks/20261213_160_postcheck.sql', '582b54a55a4075b3d8a5766e4ae675d2d9ab7412eb384015fe0b1dfd65e36042']],
+    // Todos presentes = presente; nenhum = ausente (o pré confere o CHECK de tipos exato da 125); mistura = parcial. O CHECK de
+    // area_familia_eventos.tipo volta com o MESMO nome: o postcheck confere a definição nova.
+    criados: [tabela('aniversario_lembrete_autorizacoes'), funcao('kidmais160_area_aberta(date,timestamp with time zone)'),
+      funcao('kidmais160_principal_final(uuid,uuid)'), funcao('kidmais160_crianca_exibida(uuid)'),
+      funcao('kidmais160_vinculo_falha(uuid,uuid,uuid,uuid,uuid,uuid)'), funcao('kidmais160_autorizacao_inserir()'),
+      funcao('kidmais160_autorizacao_encerrar()'), funcao('kidmais160_revalidar(uuid[])'), funcao('kidmais160_encerramento_tecnico()')],
+    // CREATE TABLE/FUNCTION no schema; CREATE TRIGGER nas seis tabelas e ALTER TABLE (troca do CHECK) em area_familia_eventos (posse);
+    // chaves da tabela nova para empresas, clientes, aniversariantes, festas, contratos, festa_pessoas e usuarios_administrativos
+    // (REFERENCES). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['area_familia_eventos', 'fechamentos', 'contratos', 'festas', 'aniversariantes', 'contrato_fluxos', 'clientes'],
+      funcoes: [], referenciadas: ['empresas', 'clientes', 'aniversariantes', 'festas', 'contratos', 'festa_pessoas', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -637,7 +652,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158 e a 159 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159 e a 160 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -895,7 +910,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
