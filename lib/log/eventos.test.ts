@@ -50,6 +50,11 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
     if (e.chaves.includes("metodo") || e.chaves.includes("ms")) {
       assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
     }
+    // aceitaNulo (null em metodo/status/ms) só nesses três eventos da 6b-1.
+    if (e.aceitaNulo !== undefined) {
+      assert.equal(e.aceitaNulo, true, par);
+      assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
+    }
     assert.ok(PREFIXOS_DECLARADOS.has(e.prefixo));
     assert.equal(declaracaoDoEvento(e.prefixo, e.evento), e);
   }
@@ -58,14 +63,35 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
 });
 
 test("6b-1 continua: lenta e os funis de erros-do-servidor com metodo, status, ms e erro", () => {
-  assert.deepEqual(declaracaoDoEvento("[Kidmais requisição]", "lenta")?.chaves, ["metodo", "status", "ms"]);
-  assert.deepEqual(declaracaoDoEvento("[Kidmais requisição]", "erro não tratado")?.chaves, ["metodo", "status", "ms", "erro"]);
-  assert.deepEqual(declaracaoDoEvento("[Kidmais processo]", "rejeição não tratada")?.chaves, ["metodo", "status", "ms", "erro"]);
+  for (const [p, e] of [["[Kidmais requisição]", "lenta"], ["[Kidmais requisição]", "erro não tratado"], ["[Kidmais processo]", "rejeição não tratada"]]) {
+    assert.deepEqual(declaracaoDoEvento(p, e)?.chaves, ["metodo", "status", "ms", "erro"], `${p} ${e}`);
+    assert.equal(declaracaoDoEvento(p, e)?.aceitaNulo, true, `${p} ${e}`);
+  }
   const ctx = { req: ID, rota: "/api/x/[id]", metodo: "GET" as const, empresa: EMPRESA };
+  // A linha lenta habitual (sem erro) continua igual à da 6b-1.
   assert.equal(
     linhaDeLog("[Kidmais requisição]", "lenta", { metodo: "GET", status: 200, ms: 1500 }, ctx),
     `[Kidmais requisição] lenta {"req":"${ID}","rota":"/api/x/[id]","metodo":"GET","status":200,"ms":1500,"empresa":"${EMPRESA}"}`,
   );
+  // Com erro fornecido, a lenta mantém a chave `erro` da 6b-1, na forma segura (sem a mensagem).
+  const comErro = jsonDaLinha(linhaDeLog("[Kidmais requisição]", "lenta", { metodo: "GET", status: 500, ms: 1500, erro: new Error(SENTINELA) }));
+  assert.deepEqual(Object.keys(comErro), ["metodo", "status", "ms", "erro"]);
+  assert.equal(typeof comErro.erro, "object");
+  assert.ok(!JSON.stringify(comErro).includes("maria") && !JSON.stringify(comErro).includes("12345678901"), JSON.stringify(comErro));
+  assert.notEqual(linhaDeLog("[Kidmais requisição]", "lenta", { erro: new Error("x") }), "[Kidmais requisição] lenta {}");
+});
+
+test("status null: preservado nos três eventos da 6b-1; nos do piloto vira [omitido]", () => {
+  const nulos = { metodo: null, status: null, ms: null };
+  for (const [p, e] of [["[Kidmais requisição]", "lenta"], ["[Kidmais requisição]", "erro não tratado"], ["[Kidmais processo]", "rejeição não tratada"]]) {
+    assert.deepEqual(jsonDaLinha(linhaDeLog(p, e, nulos)), nulos, `${p} ${e}`);
+  }
+  assert.equal(linhaDeLog("[Asaas webhook]", "serviço respondeu", { status: null }), `[Asaas webhook] serviço respondeu {"status":"${OMITIDO}"}`);
+  for (const e of EVENTOS) {
+    if (e.aceitaNulo || !e.chaves.includes("status")) continue;
+    assert.equal(jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { status: null })).status, OMITIDO, `${e.prefixo} ${e.evento}`);
+    assert.equal(jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { status: 503 })).status, 503, `${e.prefixo} ${e.evento}`);
+  }
 });
 
 test("CODIGO: formato estrito; 8 dígitos seguidos também viram [omitido]", () => {
@@ -193,31 +219,116 @@ function arquivosTs(dir: string): string[] {
   return saida;
 }
 
-/** Chamadas de `registrar` importado de @/lib/log/registro (nome local respeitado) e acessos a console. */
-function analisar(arquivo: string): { chamadas: Chamada[]; consoles: number; importa: boolean } {
-  const fonte = ts.createSourceFile(arquivo, readFileSync(arquivo, "utf8"), ts.ScriptTarget.Latest, true);
-  let local: string | null = null;
+/** Módulo do logger, sem extensão, relativo à raiz do repositório. */
+const LOGGER = "lib/log/registro";
+const RAIZ = process.cwd();
+
+/** O especificador (alias `@/` ou relativo, com ou sem extensão) aponta para lib/log/registro? Pacotes nunca. */
+function ehLogger(especificador: string, arquivo: string): boolean {
+  let alvo: string;
+  if (especificador.startsWith("@/")) alvo = path.resolve(RAIZ, especificador.slice(2));
+  else if (especificador.startsWith(".")) alvo = path.resolve(RAIZ, path.dirname(arquivo), especificador);
+  else return false;
+  const rel = path.relative(RAIZ, alvo).split(path.sep).join("/").replace(/\.(ts|tsx|mts|js|mjs|cjs)$/, "").replace(/\/index$/, "");
+  return rel === LOGGER;
+}
+
+type Analise = { chamadas: Chamada[]; consoles: number; importa: boolean; violacoes: string[] };
+
+/**
+ * Chamadas de `registrar` do logger e acessos a console. Reconhece import nomeado (inclusive renomeado:
+ * `{ registrar as r }`) e de namespace (`* as log` + `log.registrar(...)`), pelo alias `@/` ou caminho relativo, com ou
+ * sem `.ts`. Qualquer outra forma de alcançar o logger vira violação com mensagem própria: import default, reexport,
+ * `require`/`import()` do módulo, `registrar` (ou o namespace) usado fora de chamada direta (atribuição,
+ * desestruturação, argumento, `.call`/`.bind`, acesso por colchetes).
+ */
+function analisarFonte(arquivo: string, texto: string): Analise {
+  const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true);
+  const onde = (no: ts.Node) => `${arquivo}:${fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1}`;
+  const diretos = new Set<string>();
+  const namespaces = new Set<string>();
+  const ligacoes = new Set<ts.Node>();
+  const violacoes: string[] = [];
   for (const st of fonte.statements) {
-    if (!ts.isImportDeclaration(st) || (st.moduleSpecifier as ts.StringLiteral).text !== "@/lib/log/registro") continue;
-    const nomes = st.importClause?.namedBindings;
-    if (nomes && ts.isNamedImports(nomes)) {
-      for (const el of nomes.elements) if ((el.propertyName ?? el.name).text === "registrar") local = el.name.text;
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !ehLogger(st.moduleSpecifier.text, arquivo)) continue;
+    const clausula = st.importClause;
+    if (!clausula || clausula.isTypeOnly) continue;
+    if (clausula.name) violacoes.push(`${onde(st)}: import default do logger (use { registrar })`);
+    const nomes = clausula.namedBindings;
+    if (nomes && ts.isNamespaceImport(nomes)) {
+      namespaces.add(nomes.name.text);
+      ligacoes.add(nomes.name);
+    } else if (nomes) {
+      for (const el of nomes.elements) {
+        if (el.isTypeOnly || (el.propertyName ?? el.name).text !== "registrar") continue;
+        diretos.add(el.name.text);
+        ligacoes.add(el.name);
+        if (el.propertyName) ligacoes.add(el.propertyName);
+      }
     }
   }
   const chamadas: Chamada[] = [];
   let consoles = 0;
+  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1, args: no.arguments });
   const visitar = (no: ts.Node) => {
     if (ts.isIdentifier(no) && no.text === "console") consoles++;
-    if (local && ts.isCallExpression(no) && ts.isIdentifier(no.expression) && no.expression.text === local) {
-      chamadas.push({ arquivo, linha: fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1, args: no.arguments });
+    if (ts.isExportDeclaration(no) && no.moduleSpecifier && ts.isStringLiteral(no.moduleSpecifier) && ehLogger(no.moduleSpecifier.text, arquivo)) {
+      violacoes.push(`${onde(no)}: reexport do logger`);
+    }
+    if (ts.isImportEqualsDeclaration(no) && ts.isExternalModuleReference(no.moduleReference) && ts.isStringLiteral(no.moduleReference.expression)
+      && ehLogger(no.moduleReference.expression.text, arquivo)) {
+      violacoes.push(`${onde(no)}: import = require do logger`);
+    }
+    if (ts.isCallExpression(no) && (no.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(no.expression) && no.expression.text === "require"))) {
+      const alvo = no.arguments[0];
+      if (alvo && ts.isStringLiteralLike(alvo) && ehLogger(alvo.text, arquivo)) violacoes.push(`${onde(no)}: require/import() do logger`);
+    }
+    if (ts.isIdentifier(no) && !ligacoes.has(no)) {
+      const pai = no.parent;
+      // Nome de propriedade (`x.registrar`, `{ registrar: f }`, membro de classe/tipo) não é o identificador importado;
+      // a forma abreviada `{ registrar }` é referência e cai na violação.
+      const ehNomeDePropriedade = (ts.isPropertyAccessExpression(pai) && pai.name === no)
+        || ((ts.isPropertyAssignment(pai) || ts.isPropertyDeclaration(pai) || ts.isPropertySignature(pai) || ts.isMethodDeclaration(pai)
+          || ts.isMethodSignature(pai) || ts.isGetAccessor(pai) || ts.isSetAccessor(pai)) && pai.name === no)
+        || (ts.isBindingElement(pai) && pai.propertyName === no)
+        || (ts.isQualifiedName(pai) && pai.right === no);
+      if (!ehNomeDePropriedade && diretos.has(no.text)) {
+        if (ts.isCallExpression(pai) && pai.expression === no) chamada(pai);
+        else violacoes.push(`${onde(no)}: registrar usado fora de chamada direta (atribuição, argumento, reexport, .call/.bind)`);
+      } else if (!ehNomeDePropriedade && namespaces.has(no.text)) {
+        if (ts.isPropertyAccessExpression(pai) && pai.expression === no) {
+          if (pai.name.text === "registrar") {
+            const avo = pai.parent;
+            if (ts.isCallExpression(avo) && avo.expression === pai) chamada(avo);
+            else violacoes.push(`${onde(no)}: ${no.text}.registrar usado fora de chamada direta`);
+          }
+        } else {
+          violacoes.push(`${onde(no)}: namespace do logger usado fora de ${no.text}.<nome> (colchetes, desestruturação, argumento)`);
+        }
+      }
     }
     ts.forEachChild(no, visitar);
   };
   visitar(fonte);
-  return { chamadas, consoles, importa: local !== null };
+  return { chamadas, consoles, importa: diretos.size > 0 || namespaces.size > 0, violacoes };
+}
+
+function analisar(arquivo: string): Analise {
+  return analisarFonte(arquivo, readFileSync(arquivo, "utf8"));
 }
 
 const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
+
+/** A regra de app/api para uma análise: violações de forma + prefixo/evento literais + par da tabela. */
+function violacoesDaRegra(analise: Analise): string[] {
+  const saida = [...analise.violacoes];
+  for (const c of analise.chamadas) {
+    const [p, e] = [literal(c.args[0]), literal(c.args[1])];
+    if (p === null || e === null) saida.push(`${c.arquivo}:${c.linha}: prefixo e evento têm de ser literais`);
+    else if (!declaracaoDoEvento(p, e)) saida.push(`${c.arquivo}:${c.linha}: par fora da tabela de lib/log/eventos.ts: ${p} ${e}`);
+  }
+  return saida;
+}
 
 test("piloto 6b-2b: as 33 linhas usam registrar com o prefixo e o evento esperados, sem console no arquivo", () => {
   assert.equal(PILOTO_6B2B.length, 33);
@@ -238,23 +349,71 @@ test("piloto 6b-2b: as 33 linhas usam registrar com o prefixo e o evento esperad
 });
 
 test("app/api: toda chamada registrar(prefixo, evento, ...) usa literais e um par existente na tabela", () => {
-  const todas: Chamada[] = [];
-  for (const arquivo of arquivosTs("app/api")) todas.push(...analisar(arquivo).chamadas);
-  assert.ok(todas.length >= 33, `só ${todas.length} chamadas`);
-  for (const c of todas) {
-    const [p, e] = [literal(c.args[0]), literal(c.args[1])];
-    assert.ok(p !== null && e !== null, `${c.arquivo}:${c.linha}: prefixo e evento têm de ser literais`);
-    assert.ok(declaracaoDoEvento(p, e), `${c.arquivo}:${c.linha}: par fora da tabela de lib/log/eventos.ts: ${p} ${e}`);
+  let chamadas = 0;
+  const violacoes: string[] = [];
+  for (const arquivo of arquivosTs("app/api")) {
+    const analise = analisar(arquivo);
+    chamadas += analise.chamadas.length;
+    violacoes.push(...violacoesDaRegra(analise));
   }
-  // A regra pega par fora da tabela e argumento não literal.
-  const pares = (texto: string) => {
-    const f = ts.createSourceFile("x.ts", texto, ts.ScriptTarget.Latest, true);
-    const out: Array<[string | null, string | null]> = [];
-    const v = (n: ts.Node) => { if (ts.isCallExpression(n)) out.push([literal(n.arguments[0]), literal(n.arguments[1])]); ts.forEachChild(n, v); };
-    v(f);
-    return out;
-  };
-  assert.deepEqual(pares('registrar("[Festa]", `erro ${x}`, {});'), [["[Festa]", null]]);
+  assert.ok(chamadas >= 33, `só ${chamadas} chamadas`);
+  assert.deepEqual(violacoes, []);
+});
+
+test("regra de app/api: o analisador resolve o logger por alias e caminho relativo e reprova as outras formas", () => {
+  const A = "app/api/x/y/route.ts";
+  const regra = (texto: string) => violacoesDaRegra(analisarFonte(A, texto));
+  const pares = (texto: string) => analisarFonte(A, texto).chamadas.map((c) => [literal(c.args[0]), literal(c.args[1])]);
+  const OK = '("[Festa]", "erro não tratado", { erro }, "erro");';
+  const FORA = '("[Festa]", "outro evento", {}, "erro");';
+  // Formas aceitas: nomeado, renomeado e namespace; alias @/ e relativo, com ou sem .ts.
+  const aceitas = [
+    `import { registrar } from "@/lib/log/registro"; registrar${OK}`,
+    `import { registrar } from "../../../../lib/log/registro"; registrar${OK}`,
+    `import { registrar } from "../../../../lib/log/registro.ts"; registrar${OK}`,
+    `import { registrar as r } from "@/lib/log/registro.ts"; r${OK}`,
+    `import * as log from "../../../../lib/log/registro.ts"; log.registrar${OK}`,
+  ];
+  for (const fonte of aceitas) {
+    assert.deepEqual(pares(fonte), [["[Festa]", "erro não tratado"]], fonte);
+    assert.deepEqual(regra(fonte), [], fonte);
+  }
+  // As mesmas formas com par fora da tabela ou argumento não literal reprovam.
+  for (const fonte of [
+    `import { registrar } from "../../../../lib/log/registro.ts"; registrar${FORA}`,
+    `import { registrar as r } from "@/lib/log/registro"; r${FORA}`,
+    `import * as log from "@/lib/log/registro"; log.registrar${FORA}`,
+  ]) assert.match(regra(fonte).join("\n"), /par fora da tabela de lib\/log\/eventos\.ts: \[Festa\] outro evento/, fonte);
+  for (const fonte of [
+    'import { registrar } from "@/lib/log/registro"; registrar("[Festa]", `erro ${x}`, {});',
+    'import { registrar as r } from "@/lib/log/registro"; const p = "[Festa]"; r(p, "erro não tratado");',
+    'import * as log from "@/lib/log/registro"; log.registrar("[Festa]", evento);',
+  ]) assert.match(regra(fonte).join("\n"), /prefixo e evento têm de ser literais/, fonte);
+  // Outras formas de alcançar registrar: cada uma com a sua mensagem.
+  const reprovadas: Array<[string, RegExp]> = [
+    ['export { registrar } from "@/lib/log/registro";', /reexport do logger/],
+    ['export * from "../../../../lib/log/registro.ts";', /reexport do logger/],
+    ['export * as log from "@/lib/log/registro";', /reexport do logger/],
+    ['import { registrar } from "@/lib/log/registro"; export { registrar };', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; const r = registrar; r("[Festa]", "outro");', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; registrar.call(null, "[Festa]", "outro");', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; [1].forEach(registrar);', /registrar usado fora de chamada direta/],
+    ['import * as log from "@/lib/log/registro"; const { registrar } = log; registrar("[Festa]", "outro");', /namespace do logger usado fora/],
+    ['import * as log from "@/lib/log/registro"; log["registrar"]("[Festa]", "outro");', /namespace do logger usado fora/],
+    ['import * as log from "@/lib/log/registro"; const r = log.registrar;', /log\.registrar usado fora de chamada direta/],
+    ['import * as log from "@/lib/log/registro"; usar(log);', /namespace do logger usado fora/],
+    ['import registro from "@/lib/log/registro";', /import default do logger/],
+    ['import r = require("@/lib/log/registro");', /import = require do logger/],
+    ['const m = require("../../../../lib/log/registro.ts"); m.registrar("[Festa]", "outro");', /require\/import\(\) do logger/],
+    ['const m = await import("@/lib/log/registro"); m.registrar("[Festa]", "outro");', /require\/import\(\) do logger/],
+  ];
+  for (const [fonte, mensagem] of reprovadas) assert.match(regra(fonte).join("\n"), mensagem, fonte);
+  // Outro módulo com função de mesmo nome e propriedade `x.registrar` não são o logger.
+  assert.deepEqual(pares('import { registrar } from "@/lib/outro/registro"; registrar("a", b);'), []);
+  assert.deepEqual(regra('import { registrar } from "@/lib/log/registro"; servico.registrar(x); registrar("[Festa]", "erro não tratado");'), []);
+  assert.deepEqual(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar: outra }); registrar("[Festa]", "erro não tratado");'), []);
+  assert.match(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar });').join("\n"), /registrar usado fora de chamada direta/);
+  assert.deepEqual(regra('import { registrar } from "../../../lib/log/registro";'), [], "relativo que não chega em lib/log/registro não é o logger");
   assert.equal(declaracaoDoEvento("[Festa]", "falha nova"), undefined);
 });
 

@@ -6,11 +6,12 @@ import { ehMetodoHttp } from "./contexto.ts";
  * as suas chaves; o nome da chave escolhe o validador, de LISTA FECHADA (não existe validador de texto livre):
  *
  * - `erro`: saída de erroParaLog (lib/db/erro-seguro.ts), nunca a mensagem;
- * - `status`: inteiro (ou null);
+ * - `status`: inteiro; null só nos eventos com `aceitaNulo` (os três da 6b-1), nos demais null vira `[omitido]`;
  * - `codigo`: texto no formato estrito CODIGO (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos);
  * - `motivo`: um dos literais da enumeração `motivos` declarada no próprio evento;
  * - `metodo` e `ms`: só nos eventos que já existiam na 6b-1 (`[Kidmais requisição] lenta` e os funis de
- *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`).
+ *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`) e
+ *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1.
  *
  * Valor fora do validador sai como `[omitido]`; chave não declarada no evento é descartada; evento fora da tabela sai
  * só com o contexto (`req`, `rota`, `empresa`), sem nenhum campo. `req`, `rota` e `empresa` nunca são chaves de
@@ -38,6 +39,8 @@ export type DeclaracaoDeEvento = Readonly<{
   chaves: readonly ChaveDoEvento[];
   /** Enumeração fechada de `motivo` (obrigatória se, e só se, `motivo` está em `chaves`). */
   motivos?: readonly string[];
+  /** Só nos eventos da 6b-1: `metodo`, `status` e `ms` aceitam null (ex.: status null de rota que lançou). */
+  aceitaNulo?: true;
 }>;
 
 /** Código de aplicação: maiúsculas, dígitos e `_`, começando por letra; até 60 caracteres. */
@@ -56,9 +59,9 @@ const CHAVES_6B1: readonly ChaveDoEvento[] = ["metodo", "status", "ms", "erro"];
 /** A tabela. A ordem é a do arquivo de origem; o par `prefixo + evento` não se repete. */
 export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   // 6b-1: eventos que já existiam (lib/log/rota.ts e os funis de lib/http/erros-do-servidor.ts).
-  { prefixo: "[Kidmais requisição]", evento: "lenta", chaves: ["metodo", "status", "ms"] },
-  { prefixo: "[Kidmais requisição]", evento: "erro não tratado", chaves: CHAVES_6B1 },
-  { prefixo: "[Kidmais processo]", evento: "rejeição não tratada", chaves: CHAVES_6B1 },
+  { prefixo: "[Kidmais requisição]", evento: "lenta", chaves: CHAVES_6B1, aceitaNulo: true },
+  { prefixo: "[Kidmais requisição]", evento: "erro não tratado", chaves: CHAVES_6B1, aceitaNulo: true },
+  { prefixo: "[Kidmais processo]", evento: "rejeição não tratada", chaves: CHAVES_6B1, aceitaNulo: true },
 
   // 6b-2b: lote piloto de app/api (33 linhas em 27 arquivos).
   { prefixo: "[PerfilEmpresa]", evento: "erro não tratado", chaves: SO_ERRO },
@@ -116,7 +119,8 @@ export function declaracaoDoEvento(prefixo: unknown, evento: unknown): Declaraca
   }
 }
 
-const inteiroOuNulo = (valor: unknown) => (Number.isSafeInteger(valor) ? valor : valor === null ? null : OMITIDO);
+/** null só passa nos eventos com `aceitaNulo` (6b-1); nos demais vira `[omitido]`. */
+const nulo = (declaracao: DeclaracaoDeEvento) => (declaracao.aceitaNulo === true ? null : OMITIDO);
 
 /** O validador de cada chave, pela finalidade. Pode lançar (getter hostil): quem chama transforma em `[omitido]`. */
 export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: DeclaracaoDeEvento): unknown {
@@ -125,9 +129,9 @@ export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: D
       return JSON.parse(erroParaLog(valor));
     case "status":
     case "ms":
-      return inteiroOuNulo(valor);
+      return Number.isSafeInteger(valor) ? valor : valor === null ? nulo(declaracao) : OMITIDO;
     case "metodo":
-      return ehMetodoHttp(valor) ? valor : valor === null ? null : OMITIDO;
+      return ehMetodoHttp(valor) ? valor : valor === null ? nulo(declaracao) : OMITIDO;
     case "codigo":
       return typeof valor === "string" && CODIGO.test(valor) && !/\d{8}/.test(valor) ? valor : OMITIDO;
     case "motivo":

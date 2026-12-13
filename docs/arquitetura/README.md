@@ -429,7 +429,8 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   escolhe o validador, de lista fechada: `erro` (saída de `erroParaLog`), `status` (inteiro), `codigo`
   (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos) e `motivo` (enumeração de literais declarada no evento); `metodo` e
   `ms` só nos três eventos que já existiam (`[Kidmais requisição] lenta`, `[Kidmais requisição] erro não tratado` e
-  `[Kidmais processo] rejeição não tratada`). Não existe validador de texto livre. Valor fora do validador sai
+  `[Kidmais processo] rejeição não tratada`, todos com `metodo`, `status`, `ms` e `erro`); só esses três aceitam
+  `null` em `metodo`, `status` e `ms` (`aceitaNulo`), nos demais `null` vira `[omitido]`. Não existe validador de texto livre. Valor fora do validador sai
   `[omitido]`, chave não declarada some, evento fora da tabela sai só com `req`/`rota`/`empresa` do contexto. Os
   prefixos da tabela são aceitos por lista (literais, inclusive os que não são `[Kidmais …]`, como `[Festa]` e
   `[Asaas webhook]`); os demais seguem o formato `[Kidmais …]`, e fora dos dois a linha sai como `[Kidmais log]`.
@@ -445,7 +446,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   **Como declarar evento novo**: (1) acrescente em `EVENTOS` o `{ prefixo, evento, chaves }` com literais (e `motivos`
   se houver `motivo`); (2) chame `registrar("<prefixo>", "<evento>", { ... }, nivel)` com os mesmos literais, passando o
   erro cru em `erro` (quem sanitiza é o logger) e nunca texto livre; (3) se a linha substitui um `console.*`, regenere a
-  catraca com `console-gerar.ts --gravar` (o total só cai). `lib/log/eventos.test.ts` reprova par fora da tabela.
+  catraca com `console-gerar.ts --gravar` (o total só cai). `lib/log/eventos.test.ts` reprova par fora da tabela,
+  prefixo ou evento não literal e qualquer forma de alcançar `registrar` que não seja chamada direta do import nomeado
+  (inclusive renomeado) ou de namespace, por alias `@/` ou caminho relativo (reexport, atribuição, `require`, colchetes).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
