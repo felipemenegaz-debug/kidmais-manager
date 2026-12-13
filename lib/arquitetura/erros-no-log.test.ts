@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
 import ts from "typescript";
+import { arquivosDoServidor, ehDoServidorEmApp } from "./arquivos-do-servidor.ts";
 
 /**
  * Catraca da observabilidade 6a (11/12/2026): erro do servidor não vai cru para o log. Reprova `console.*` (desde a r5:
@@ -39,40 +40,9 @@ const LINHA_DE_BASE: ReadonlyArray<{ arquivo: string; chamada: string; motivo: s
   },
 ];
 
-function arquivos(dir: string, aceitar: (nome: string) => boolean): string[] {
-  let nomes: string[];
-  try {
-    nomes = readdirSync(dir);
-  } catch {
-    return [];
-  }
-  return nomes.flatMap((nome) => {
-    const caminho = join(dir, nome);
-    if (statSync(caminho).isDirectory()) return nome === "node_modules" ? [] : arquivos(caminho, aceitar);
-    return /\.tsx?$/.test(nome) && !/\.test\.tsx?$/.test(nome) && !nome.endsWith(".d.ts") && aceitar(nome) ? [caminho] : [];
-  });
-}
-
-/** Arquivo de `app` fora de app/api que roda no servidor: handler de rota, ou página/layout sem "use client". */
-export function ehDoServidorEmApp(nome: string, texto: string): boolean {
-  if (/^route\.tsx?$/.test(nome)) return true;
-  return /^(page|layout)\.tsx?$/.test(nome) && !/^\s*(?:\/\/[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*["']use client["']/.test(texto);
-}
-
-function arquivosDoServidor(raiz: string): string[] {
-  const todosDoApp = arquivos(join(raiz, "app"), () => true);
-  const api = join(raiz, "app", "api");
-  const foraDaApi = todosDoApp.filter((caminho) => !caminho.startsWith(api + "\\") && !caminho.startsWith(api + "/"));
-  const doApp = foraDaApi.filter((caminho) => ehDoServidorEmApp(caminho.split(/[\\/]/).pop() ?? "", readFileSync(caminho, "utf8")));
-  const raizes = ["instrumentation.ts", "proxy.ts"].map((nome) => join(raiz, nome)).filter((caminho) => {
-    try {
-      return statSync(caminho).isFile();
-    } catch {
-      return false;
-    }
-  });
-  return [...arquivos(api, () => true), ...arquivos(join(raiz, "lib"), () => true), ...doApp, ...raizes];
-}
+// A lista de arquivos de servidor (e `ehDoServidorEmApp`) mora em arquivos-do-servidor.ts desde a 6b-2a (12/12/2026),
+// compartilhada com a catraca console-no-servidor.test.ts; o conjunto varrido é o mesmo.
+export { ehDoServidorEmApp };
 
 // r5: também `code`, `name`, `status` e `statusCode` sem validação (o `name` pode ser qualquer texto; o `code` pode ser
 // objeto ou CPF). Nome e código saem só pelo sanitizador, que valida o formato.
