@@ -5,6 +5,7 @@ import test from "node:test";
 import ts from "typescript";
 import { CODIGO, EVENTOS, MOTIVOS_RECUSA_DISPONIBILIDADE, OMITIDO, PREFIXOS_DECLARADOS, declaracaoDoEvento } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
+import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
 
 /**
  * Tabela de eventos (observabilidade 6b-2b, 13/12/2026): validadores de lista fechada por evento, lote piloto das 33
@@ -236,19 +237,46 @@ function ehLogger(especificador: string, arquivo: string): boolean {
 type Analise = { chamadas: Chamada[]; consoles: number; importa: boolean; violacoes: string[] };
 
 /**
- * Chamadas de `registrar` do logger e acessos a console. Reconhece import nomeado (inclusive renomeado:
- * `{ registrar as r }`) e de namespace (`* as log` + `log.registrar(...)`), pelo alias `@/` ou caminho relativo, com ou
- * sem `.ts`. Qualquer outra forma de alcançar o logger vira violação com mensagem própria: import default, reexport,
- * `require`/`import()` do módulo, `registrar` (ou o namespace) usado fora de chamada direta (atribuição,
- * desestruturação, argumento, `.call`/`.bind`, acesso por colchetes).
+ * Fonte em memória com TypeChecker (Program de um arquivo só, sem lib e sem resolver imports): cada identificador é
+ * comparado pelo símbolo do escopo léxico, não pelo nome. Um parâmetro `r` dentro de função não é o `r` importado.
  */
-function analisarFonte(arquivo: string, texto: string): Analise {
-  const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true);
-  const onde = (no: ts.Node) => `${arquivo}:${fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1}`;
-  const diretos = new Set<string>();
-  const namespaces = new Set<string>();
-  const ligacoes = new Set<ts.Node>();
-  const violacoes: string[] = [];
+function fonteComSimbolos(arquivo: string, texto: string): { fonte: ts.SourceFile; checker: ts.TypeChecker } {
+  const virtual = `/__memoria__/arquivo${/\.tsx$/.test(arquivo) ? ".tsx" : ".ts"}`;
+  const fonte = ts.createSourceFile(virtual, texto, ts.ScriptTarget.Latest, true);
+  const host: ts.CompilerHost = {
+    getSourceFile: (nome) => (nome === virtual ? fonte : undefined),
+    getDefaultLibFileName: () => "/__memoria__/lib.d.ts",
+    writeFile: () => {},
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (nome) => nome,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: (nome) => nome === virtual,
+    readFile: (nome) => (nome === virtual ? texto : undefined),
+  };
+  const programa = ts.createProgram({
+    rootNames: [virtual],
+    options: { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
+    host,
+  });
+  return { fonte: programa.getSourceFile(virtual) ?? fonte, checker: programa.getTypeChecker() };
+}
+
+/** Símbolo a que o identificador se refere (forma abreviada `{ x }` e `export { x }` apontam para o valor local). */
+function simboloReferido(checker: ts.TypeChecker, no: ts.Identifier): ts.Symbol | undefined {
+  const pai = no.parent;
+  if (ts.isShorthandPropertyAssignment(pai) && pai.name === no) return checker.getShorthandAssignmentValueSymbol(pai);
+  if (ts.isExportSpecifier(pai) && !pai.parent.parent.moduleSpecifier && (pai.propertyName ?? pai.name) === no) {
+    return checker.getExportSpecifierLocalTargetSymbol(pai);
+  }
+  return checker.getSymbolAtLocation(no);
+}
+
+/** Símbolos locais do logger: `registrar` importado (nomeado ou renomeado) e namespaces `* as x` de lib/log/registro. */
+function ligacoesDoLogger(arquivo: string, fonte: ts.SourceFile, checker: ts.TypeChecker, violacoes: string[], onde: (no: ts.Node) => string) {
+  const diretos = new Set<ts.Symbol>();
+  const namespaces = new Set<ts.Symbol>();
+  const declaracoes = new Set<ts.Node>();
   for (const st of fonte.statements) {
     if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !ehLogger(st.moduleSpecifier.text, arquivo)) continue;
     const clausula = st.importClause;
@@ -256,20 +284,38 @@ function analisarFonte(arquivo: string, texto: string): Analise {
     if (clausula.name) violacoes.push(`${onde(st)}: import default do logger (use { registrar })`);
     const nomes = clausula.namedBindings;
     if (nomes && ts.isNamespaceImport(nomes)) {
-      namespaces.add(nomes.name.text);
-      ligacoes.add(nomes.name);
+      const s = checker.getSymbolAtLocation(nomes.name);
+      if (s) namespaces.add(s);
+      declaracoes.add(nomes.name);
     } else if (nomes) {
       for (const el of nomes.elements) {
         if (el.isTypeOnly || (el.propertyName ?? el.name).text !== "registrar") continue;
-        diretos.add(el.name.text);
-        ligacoes.add(el.name);
-        if (el.propertyName) ligacoes.add(el.propertyName);
+        const s = checker.getSymbolAtLocation(el.name);
+        if (s) diretos.add(s);
+        declaracoes.add(el.name);
+        if (el.propertyName) declaracoes.add(el.propertyName);
       }
     }
   }
+  return { diretos, namespaces, declaracoes };
+}
+
+/**
+ * Chamadas de `registrar` do logger e acessos a console. Reconhece import nomeado (inclusive renomeado:
+ * `{ registrar as r }`) e de namespace (`* as log` + `log.registrar(...)`), pelo alias `@/` ou caminho relativo, com ou
+ * sem `.ts`, comparando símbolos (escopo léxico). Qualquer outra forma de alcançar o logger vira violação com mensagem
+ * própria: import default, reexport, `require`/`import()` do módulo, `registrar` (ou o namespace) usado fora de chamada
+ * direta (atribuição, desestruturação, argumento, `.call`/`.bind`, acesso por colchetes).
+ */
+function analisarFonte(arquivo: string, texto: string): Analise {
+  const { fonte, checker } = fonteComSimbolos(arquivo, texto);
+  const linhaDe = (no: ts.Node) => fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1;
+  const onde = (no: ts.Node) => `${arquivo}:${linhaDe(no)}`;
+  const violacoes: string[] = [];
+  const { diretos, namespaces, declaracoes } = ligacoesDoLogger(arquivo, fonte, checker, violacoes, onde);
   const chamadas: Chamada[] = [];
   let consoles = 0;
-  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1, args: no.arguments });
+  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: linhaDe(no), args: no.arguments });
   const visitar = (no: ts.Node) => {
     if (ts.isIdentifier(no) && no.text === "console") consoles++;
     if (ts.isExportDeclaration(no) && no.moduleSpecifier && ts.isStringLiteral(no.moduleSpecifier) && ehLogger(no.moduleSpecifier.text, arquivo)) {
@@ -283,19 +329,13 @@ function analisarFonte(arquivo: string, texto: string): Analise {
       const alvo = no.arguments[0];
       if (alvo && ts.isStringLiteralLike(alvo) && ehLogger(alvo.text, arquivo)) violacoes.push(`${onde(no)}: require/import() do logger`);
     }
-    if (ts.isIdentifier(no) && !ligacoes.has(no)) {
+    if (ts.isIdentifier(no) && !declaracoes.has(no) && (diretos.size > 0 || namespaces.size > 0)) {
+      const simbolo = simboloReferido(checker, no);
       const pai = no.parent;
-      // Nome de propriedade (`x.registrar`, `{ registrar: f }`, membro de classe/tipo) não é o identificador importado;
-      // a forma abreviada `{ registrar }` é referência e cai na violação.
-      const ehNomeDePropriedade = (ts.isPropertyAccessExpression(pai) && pai.name === no)
-        || ((ts.isPropertyAssignment(pai) || ts.isPropertyDeclaration(pai) || ts.isPropertySignature(pai) || ts.isMethodDeclaration(pai)
-          || ts.isMethodSignature(pai) || ts.isGetAccessor(pai) || ts.isSetAccessor(pai)) && pai.name === no)
-        || (ts.isBindingElement(pai) && pai.propertyName === no)
-        || (ts.isQualifiedName(pai) && pai.right === no);
-      if (!ehNomeDePropriedade && diretos.has(no.text)) {
+      if (simbolo && diretos.has(simbolo)) {
         if (ts.isCallExpression(pai) && pai.expression === no) chamada(pai);
         else violacoes.push(`${onde(no)}: registrar usado fora de chamada direta (atribuição, argumento, reexport, .call/.bind)`);
-      } else if (!ehNomeDePropriedade && namespaces.has(no.text)) {
+      } else if (simbolo && namespaces.has(simbolo)) {
         if (ts.isPropertyAccessExpression(pai) && pai.expression === no) {
           if (pai.name.text === "registrar") {
             const avo = pai.parent;
@@ -311,6 +351,36 @@ function analisarFonte(arquivo: string, texto: string): Analise {
   };
   visitar(fonte);
   return { chamadas, consoles, importa: diretos.size > 0 || namespaces.size > 0, violacoes };
+}
+
+const SO_DIRETO = "o logger só se importa direto de lib/log/registro";
+
+/**
+ * Reexportações do logger em qualquer arquivo: `export { registrar … } from`, `export * from` e `export * as … from`
+ * apontando para lib/log/registro, e `export { r }`/`export default r` (ou do namespace) de quem o importou. Sem isso, uma
+ * rota importaria `registrar` de um módulo intermediário e escaparia da regra de app/api.
+ */
+function reexportacoesDoLogger(arquivo: string, texto: string): string[] {
+  const { fonte, checker } = fonteComSimbolos(arquivo, texto);
+  const onde = (no: ts.Node) => `${arquivo}:${fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1}`;
+  const descartar: string[] = [];
+  const { diretos, namespaces } = ligacoesDoLogger(arquivo, fonte, checker, descartar, onde);
+  const ehDoLogger = (s: ts.Symbol | undefined) => s !== undefined && (diretos.has(s) || namespaces.has(s));
+  const saida: string[] = [];
+  for (const st of fonte.statements) {
+    if (ts.isExportDeclaration(st)) {
+      if (st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
+        if (ehLogger(st.moduleSpecifier.text, arquivo)) saida.push(`${onde(st)}: reexportação do logger; ${SO_DIRETO}`);
+      } else if (st.exportClause && ts.isNamedExports(st.exportClause)) {
+        for (const el of st.exportClause.elements) {
+          if (ehDoLogger(checker.getExportSpecifierLocalTargetSymbol(el))) saida.push(`${onde(el)}: reexportação do logger; ${SO_DIRETO}`);
+        }
+      }
+    } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression) && ehDoLogger(checker.getSymbolAtLocation(st.expression))) {
+      saida.push(`${onde(st)}: reexportação do logger (export default); ${SO_DIRETO}`);
+    }
+  }
+  return saida;
 }
 
 function analisar(arquivo: string): Analise {
@@ -414,7 +484,55 @@ test("regra de app/api: o analisador resolve o logger por alias e caminho relati
   assert.deepEqual(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar: outra }); registrar("[Festa]", "erro não tratado");'), []);
   assert.match(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar });').join("\n"), /registrar usado fora de chamada direta/);
   assert.deepEqual(regra('import { registrar } from "../../../lib/log/registro";'), [], "relativo que não chega em lib/log/registro não é o logger");
+  // Escopo léxico: parâmetro homônimo do alias não é o logger; a chamada verdadeira no mesmo arquivo continua checada.
+  const homonimo = [
+    'import { registrar as r } from "@/lib/log/registro";',
+    "function aplicar(r: () => void) { r(); const f = r; return f; }",
+    "function outra() { const registrar = 1; return registrar; }",
+    'r("[Festa]", "erro não tratado", {}, "erro");',
+  ].join("\n");
+  assert.deepEqual(pares(homonimo), [["[Festa]", "erro não tratado"]]);
+  assert.deepEqual(regra(homonimo), []);
+  assert.match(regra(homonimo.replace('r("[Festa]", "erro não tratado"', 'r("[Festa]", "outro evento"')).join("\n"), /par fora da tabela.*outro evento/);
+  const namespaceSombreado = 'import * as log from "@/lib/log/registro"; function f(log: { x(): void }) { log.x(); usar(log); } log.registrar("[Festa]", "erro não tratado");';
+  assert.deepEqual(regra(namespaceSombreado), []);
+  assert.deepEqual(pares(namespaceSombreado), [["[Festa]", "erro não tratado"]]);
   assert.equal(declaracaoDoEvento("[Festa]", "falha nova"), undefined);
+});
+
+test("logger só se importa direto de lib/log/registro: nenhum arquivo do servidor (nem lib/log) o reexporta", () => {
+  const doLog = readdirSync("lib/log").filter((n) => /\.tsx?$/.test(n)).map((n) => path.join(RAIZ, "lib", "log", n));
+  const todos = [...new Set([...arquivosDoServidor(RAIZ), ...doLog])];
+  assert.ok(todos.length > 500, `só ${todos.length} arquivos`);
+  const violacoes = todos.flatMap((arquivo) => reexportacoesDoLogger(path.relative(RAIZ, arquivo).split(path.sep).join("/"), readFileSync(arquivo, "utf8")));
+  assert.deepEqual(violacoes, []);
+
+  // Dois módulos em memória: lib/log/index.ts reexporta e a rota importa de @/lib/log. A regra de app/api não vê a
+  // chamada (o módulo não é lib/log/registro); a reexportação é que reprova, na origem.
+  const intermediario = 'export { registrar } from "./registro.ts";';
+  const rota = 'import { registrar } from "@/lib/log"; registrar("[Festa]", "outro evento", {}, "erro");';
+  assert.deepEqual(analisarFonte("app/api/x/route.ts", rota).chamadas, []);
+  assert.match(reexportacoesDoLogger("lib/log/index.ts", intermediario).join("\n"), /lib\/log\/index\.ts:1: reexportação do logger; o logger só se importa direto de lib\/log\/registro/);
+  const reprovam = [
+    'export { registrar as r } from "@/lib/log/registro";',
+    'export * from "./registro";',
+    'export * as log from "../log/registro.ts";',
+    'import { registrar } from "./registro.ts"; export { registrar };',
+    'import { registrar as r } from "@/lib/log/registro"; export { r as registrar };',
+    'import { registrar } from "@/lib/log/registro"; export default registrar;',
+    'import * as log from "@/lib/log/registro"; export { log };',
+    'import * as log from "@/lib/log/registro"; export default log;',
+  ];
+  for (const fonte of reprovam) assert.match(reexportacoesDoLogger("lib/log/index.ts", fonte).join("\n"), /o logger só se importa direto de lib\/log\/registro/, fonte);
+  // Não é reexportação do logger (em lib/outro, "./registro.ts" é lib/outro/registro): outro módulo ou valor local homônimo.
+  for (const fonte of [
+    'export { registrar } from "@/lib/outro/registro";',
+    'export { x } from "./registro.ts"; import { registrar } from "./registro.ts"; export { registrar };',
+    'export function registrar() {} export default registrar;',
+  ]) {
+    const v = reexportacoesDoLogger("lib/outro/index.ts", fonte);
+    assert.deepEqual(v, [], fonte);
+  }
 });
 
 test("piloto 6b-2b: chamadas do processador e da disponibilidade passam só valores das chaves declaradas", () => {
