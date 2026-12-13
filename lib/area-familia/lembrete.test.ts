@@ -60,14 +60,15 @@ test("3b: rota do painel — G-4 antes de tudo, tenant comprovado, corpo estrito
   assert.match(src, /z\.object\(\{ autorizacao: z\.string\(\)\.uuid\(\) \}\)\.strict\(\)/);
   // Astra r3: o GET é leitura sem travas (G-4, sessão conferida no instantâneo da transação de leitura, tenant sem FOR UPDATE).
   const get = src.slice(src.indexOf("export const GET"), src.indexOf("export const POST"));
-  assert.ok(get.indexOf("exigirApiAdminCrmDisponivel(request)") < get.indexOf("lerLembretesDaFicha(tokenAdmin(request),"), "GET: G-4 antes da leitura");
+  const guarda = get.indexOf("exigirApiAdminCrmDisponivel(request)");
+  assert.ok(guarda >= 0 && guarda < get.indexOf("lerLembretesDaFicha(tokenAdmin(request),"), "GET: G-4 presente e antes da leitura");
   assert.doesNotMatch(get, /withTenantTransaction/);
   const painelSrc = readFileSync("lib/area-familia/lembrete-painel.ts", "utf8");
   const ficha = painelSrc.slice(painelSrc.indexOf("export async function lerLembretesDaFicha("), painelSrc.indexOf("export async function lerLembretesDoCliente("));
   ultimo = -1;
-  for (const marca of ["withTransacaoLeitura(", "consultarSessao(token, tx)", "executarNoTenantLeitura(tx, sessao, empresaSolicitada,", "lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId)"]) {
+  for (const marca of ["withTransacaoLeitura(", "consultarSessao(token, tx)", "executarNoTenantLeitura(tx, sessao, empresaSolicitada,", "anotarEmpresa(tenant.empresaComprovada)", "lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId)"]) {
     const i = ficha.indexOf(marca);
-    assert.ok(i > ultimo, `ficha: ${marca} fora de ordem`);
+    assert.ok(i >= 0 && i > ultimo, `ficha: ${marca} fora de ordem`);
     ultimo = i;
   }
   assert.doesNotMatch(painelSrc, /n < 64/, "ficha sem teto de vínculos");

@@ -221,6 +221,8 @@ function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: str
   // Fable r1: depois do ok, a caixa fica desabilitada enquanto a prop ainda traz o estado velho (sem segundo toque = 409);
   // quando a página relida traz o estado novo, esperando !== autorizado e ela volta.
   const [esperando, setEsperando] = useState<boolean | null>(null);
+  // Fable r5: a página relida trouxe o estado novo (ou outro, mudado por fora): a espera acabou. Ajuste no render, sem efeito.
+  if (esperando !== null && esperando !== autorizado) setEsperando(null);
   async function mudar(evento: React.ChangeEvent<HTMLInputElement>) {
     const alvo = evento.currentTarget;
     if (autorizado && !(await dialogo.confirmar("Desligar lembrete", `Desligar o lembrete dos aniversários de ${nome}?`, undefined, alvo))) return;
