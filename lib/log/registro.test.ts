@@ -18,6 +18,10 @@ const ID_A = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
 const ID_B = "1c6a3b5f-7d2e-4f9a-8b3c-4d5e6f7a8b9c";
 const EMPRESA_A = "aaaaaaaa-1111-4222-8333-444444444444";
 const EMPRESA_B = "bbbbbbbb-1111-4222-8333-444444444444";
+/** Pares declarados em lib/log/eventos.ts usados aqui: a linha lenta da 6b-1 e um evento só com `status`. */
+const LENTA = ["[Kidmais requisição]", "lenta"] as const;
+const SO_STATUS = ["[Asaas webhook]", "serviço respondeu"] as const;
+const P = SO_STATUS.join(" ");
 const ctx = (req: string, rota = "/api/x/[id]"): ContextoDaRequisicao => ({ req, rota, metodo: "GET" });
 
 function jsonDaLinha(linha: string): Record<string, unknown> {
@@ -28,8 +32,8 @@ test("logger: formato `<prefixo> <evento> {json}`; chaves do evento só no forma
   const contexto: ContextoDaRequisicao = { ...ctx(ID_A), empresa: EMPRESA_A };
   const linha = linhaDeLog("[Kidmais requisição]", "lenta", { metodo: "GET", status: 200, ms: 1500 }, contexto);
   assert.equal(linha, `[Kidmais requisição] lenta {"req":"${ID_A}","rota":"/api/x/[id]","metodo":"GET","status":200,"ms":1500,"empresa":"${EMPRESA_A}"}`);
-  assert.deepEqual(camposSeguros({ metodo: "PROPFIND", status: 200.5, ms: "1500" }), { metodo: OMITIDO, status: OMITIDO, ms: OMITIDO });
-  assert.deepEqual(camposSeguros({ metodo: null, status: null, ms: null }), { metodo: null, status: null, ms: null });
+  assert.deepEqual(camposSeguros(...LENTA, { metodo: "PROPFIND", status: 200.5, ms: "1500" }), { metodo: OMITIDO, status: OMITIDO, ms: OMITIDO });
+  assert.deepEqual(camposSeguros(...LENTA, { metodo: null, status: null, ms: null }),{ metodo: null, status: null, ms: null });
   // Contexto com req ou rota fora do formato: camposDoContexto continua validando, e eles não saem.
   const torto = { req: "11111111-1111-1111-1111-111111111111", rota: "/api/clientes/12345678901", metodo: "GET" } as ContextoDaRequisicao;
   assert.equal(linhaDeLog("[Kidmais teste]", "evento", {}, torto), '[Kidmais teste] evento {"empresa":null}');
@@ -41,21 +45,22 @@ test("logger r1: req, rota e empresa só do contexto; o evento não informa nem 
   // Dentro do contexto aberto: os valores do contexto, nunca os do evento.
   comContexto(ctx(ID_A), () => {
     anotarEmpresa(EMPRESA_A);
-    registrar("[Kidmais teste]", "evento", tentativa, "aviso", (l) => linhas.push(l));
+    registrar(...SO_STATUS, tentativa, "aviso", (l) => linhas.push(l));
   });
   // Contexto explícito (o que lib/log/rota.ts passa na linha lenta), fora de qualquer fluxo aberto.
-  linhas.push(linhaDeLog("[Kidmais teste]", "evento", tentativa, { ...ctx(ID_A), empresa: EMPRESA_A }));
+  linhas.push(linhaDeLog(...SO_STATUS, tentativa, { ...ctx(ID_A), empresa: EMPRESA_A }));
   for (const linha of linhas) {
-    assert.equal(linha, `[Kidmais teste] evento {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":"${EMPRESA_A}"}`);
+    assert.equal(linha, `${P} {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":"${EMPRESA_A}"}`);
     assert.ok(!linha.includes("cliente-sintetico") && !linha.includes(ID_B) && !linha.includes(EMPRESA_B), linha);
   }
   // Fora de contexto: os três não aparecem.
-  assert.equal(linhaDeLog("[Kidmais teste]", "evento", tentativa), '[Kidmais teste] evento {"status":200}');
+  assert.equal(linhaDeLog(...SO_STATUS, tentativa), `${P} {"status":200}`);
 });
 
 test("logger r1: chaves fora da lista fechada são descartadas (id de usuário, id de sessão em formato de código)", () => {
-  const linha = linhaDeLog("[Kidmais teste]", "evento", { usuarioId: 37, sessao: "SESSAO_ABC123", sessionId: "A1B2C3D4", codigo: "FALHA_ENVIO_OTP", status: 500 });
-  assert.equal(linha, '[Kidmais teste] evento {"status":500}');
+  // `codigo` existe na tabela, mas não está declarado neste evento: some como as demais.
+  const linha = linhaDeLog(...SO_STATUS, { usuarioId: 37, sessao: "SESSAO_ABC123", sessionId: "A1B2C3D4", codigo: "FALHA_ENVIO_OTP", status: 500 });
+  assert.equal(linha, `${P} {"status":500}`);
   for (const proibido of ["usuarioId", "37", "sessao", "SESSAO_ABC123", "sessionId", "A1B2C3D4", "codigo", "FALHA_ENVIO_OTP", OMITIDO]) {
     assert.ok(!linha.includes(proibido), `vazou ${proibido}: ${linha}`);
   }
@@ -83,20 +88,20 @@ test("logger: texto livre, e-mail, caminho concreto, query, objeto aninhado e li
   assert.equal(linha, "[Kidmais teste] evento {}", "chaves fora da lista fechada nem aparecem");
   // Os mesmos valores nas chaves aceitas: cada uma rejeita o que não é da sua finalidade.
   for (const valor of Object.values(sentinelas)) {
-    assert.deepEqual(camposSeguros({ metodo: valor, status: valor, ms: valor }), { metodo: OMITIDO, status: OMITIDO, ms: OMITIDO }, typeof valor);
+    assert.deepEqual(camposSeguros(...LENTA, { metodo: valor, status: valor, ms: valor }), { metodo: OMITIDO, status: OMITIDO, ms: OMITIDO }, typeof valor);
   }
 });
 
 test("logger: só as chaves próprias da lista saem, na ordem fixa; herdadas e outras somem", () => {
-  assert.deepEqual(camposSeguros(Object.create({ status: 500 })), {});
-  const dados = camposSeguros({ ms: 12, total: 3, ativo: false, status: 201, metodo: "POST", "x-y": 1 });
+  assert.deepEqual(camposSeguros(...LENTA, Object.create({ status: 500 })), {});
+  const dados = camposSeguros(...LENTA, { ms: 12, total: 3, ativo: false, status: 201, metodo: "POST", "x-y": 1 });
   assert.deepEqual(Object.keys(dados), ["metodo", "status", "ms"]);
   assert.deepEqual(dados, { metodo: "POST", status: 201, ms: 12 });
 });
 
 test("logger: erro só pela forma segura (erroParaLog), nunca a mensagem", () => {
   const erro = Object.assign(new Error("duplicate key (email)=(maria@exemplo.com.br)"), { code: "23505", detail: "Key (email)=(maria@exemplo.com.br)" });
-  const linha = linhaDeLog("[Kidmais teste]", "falha", { erro });
+  const linha = linhaDeLog("[Kidmais IA]", "leitura do contrato falhou", { erro });
   assert.ok(!linha.includes("maria"), linha);
   assert.deepEqual((jsonDaLinha(linha).erro as Record<string, unknown>).codigo, "23505");
 });
@@ -110,22 +115,22 @@ test("logger: nunca lança (getter hostil, Proxy, saída que lança)", () => {
   const hostil = new Proxy({}, { ownKeys() { throw new Error("maria"); } });
   assert.equal(linhaDeLog("[Kidmais teste]", "evento", hostil), "[Kidmais teste] evento {}");
   const getter = Object.defineProperty({}, "status", { enumerable: true, get() { throw new Error("maria@exemplo.com.br"); } });
-  assert.equal(linhaDeLog("[Kidmais teste]", "evento", getter), `[Kidmais teste] evento {"status":"${OMITIDO}"}`);
+  assert.equal(linhaDeLog(...SO_STATUS, getter), `${P} {"status":"${OMITIDO}"}`);
   assert.doesNotThrow(() => registrar("[Kidmais teste]", "evento", {}, "aviso", () => { throw new Error("saída quebrada"); }));
 });
 
 test("contexto: o logger acrescenta req, rota e empresa do contexto aberto (empresa null se não comprovada)", () => {
   const linhas: string[] = [];
   comContexto(ctx(ID_A), () => {
-    registrar("[Kidmais teste]", "evento", { status: 200 }, "aviso", (l) => linhas.push(l));
+    registrar(...SO_STATUS, { status: 200 }, "aviso", (l) => linhas.push(l));
     anotarEmpresa(EMPRESA_A);
-    registrar("[Kidmais teste]", "evento", { status: 200 }, "aviso", (l) => linhas.push(l));
+    registrar(...SO_STATUS, { status: 200 }, "aviso", (l) => linhas.push(l));
   });
-  registrar("[Kidmais teste]", "evento", { status: 200 }, "aviso", (l) => linhas.push(l));
+  registrar(...SO_STATUS, { status: 200 }, "aviso", (l) => linhas.push(l));
   assert.deepEqual(linhas, [
-    `[Kidmais teste] evento {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":null}`,
-    `[Kidmais teste] evento {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":"${EMPRESA_A}"}`,
-    '[Kidmais teste] evento {"status":200}',
+    `${P} {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":null}`,
+    `${P} {"req":"${ID_A}","rota":"/api/x/[id]","status":200,"empresa":"${EMPRESA_A}"}`,
+    `${P} {"status":200}`,
   ]);
 });
 
@@ -179,8 +184,8 @@ test("id da requisição: gerado no formato exato; o cabeçalho do proxy.ts é o
   assert.ok(proxy.includes(`cabecalhos.set("${CABECALHO_REQUISICAO}", crypto.randomUUID());`), "proxy.ts põe o id no cabeçalho de pedido");
 });
 
-test("lib/log importa só node:async_hooks e lib/db/erro-seguro.ts (caminho relativo com .ts, roda fora do Next)", () => {
-  const permitidos = new Set(["node:async_hooks", "../db/erro-seguro.ts", "./contexto.ts", "./registro.ts"]);
+test("lib/log importa só node:async_hooks, lib/db/erro-seguro.ts e os vizinhos (caminho relativo com .ts, roda fora do Next)", () => {
+  const permitidos = new Set(["node:async_hooks", "../db/erro-seguro.ts", "./contexto.ts", "./eventos.ts", "./registro.ts"]);
   for (const nome of readdirSync("lib/log").filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts"))) {
     const fonte = ts.createSourceFile(nome, readFileSync(`lib/log/${nome}`, "utf8"), ts.ScriptTarget.Latest, true);
     for (const st of fonte.statements) {

@@ -2,7 +2,6 @@ import type { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { jsonNoStore } from "@/lib/http/api-response";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { limiteConfigurado } from "@/lib/importacao-contrato/arquivo";
 import { TEMPO_PADRAO, criarSemaforo, lerMultipartLimitado, limitesUpload } from "@/lib/importacao-contrato/multipart";
@@ -12,6 +11,7 @@ import { EnvioRecusado, atenderLeituraTabela } from "@/lib/inteligencia/document
 import { lerContratoComModelo } from "@/lib/inteligencia/documentos/modelo-contrato";
 import { envioDocumentoExternoAutorizado } from "@/lib/inteligencia/flags";
 import { roteadorDoAmbiente } from "../dependencias";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -60,10 +60,10 @@ async function atender(request: NextRequest, importacaoId: string | null) {
     const conhecido = error as { code?: unknown; httpStatus?: unknown; message?: string };
     if (typeof conhecido.code === "string" && typeof conhecido.httpStatus === "number") {
       // 5xx conhecido (ex.: 503 INTELIGENCIA_DESATIVADA): linha com o status (número) e o erro pelo sanitizador.
-      if (conhecido.httpStatus >= 500) console.error(`[Kidmais IA] leitura do contrato indisponível (${conhecido.httpStatus})`, erroParaLog(error));
+      if (conhecido.httpStatus >= 500) registrar("[Kidmais IA]", "leitura do contrato indisponível", { status: conhecido.httpStatus, erro: error }, "erro");
       return jsonNoStore({ ok: false, erro: conhecido.message, codigo: conhecido.code }, { status: conhecido.httpStatus });
     }
-    console.error("[Kidmais IA] leitura do contrato falhou", erroParaLog(error));
+    registrar("[Kidmais IA]", "leitura do contrato falhou", { erro: error }, "erro");
     return jsonNoStore({ ok: false, erro: "Não foi possível ler o contrato agora.", codigo: "ERRO_INTERNO" }, { status: 500 });
   } finally {
     liberar();

@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { secretMatches } from "@/lib/integracoes/gupshup/webhook";
 import { executarCiclo } from "@/lib/marketing/automacoes/motor";
 import { automacoesHabilitadas, transporteDoAmbiente } from "@/lib/marketing/automacoes/transporte";
 import { contextoPesquisaDoAmbiente } from "@/lib/satisfacao/despacho";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -27,7 +27,7 @@ export const POST = rota("/api/integracoes/marketing/automacoes/processar", asyn
     const resultado = await executarCiclo({ transacao: withTransaction }, transporteDoAmbiente(db), new Date(), { limite: 100, pesquisa: contextoPesquisaDoAmbiente(db) });
     return responder({ ok: true, data: resultado });
   } catch (error) {
-    console.error("[marketing-automacoes] ciclo falhou", erroParaLog(error));
+    registrar("[marketing-automacoes]", "ciclo falhou", { erro: error }, "erro");
     return responder({ ok: false, codigo: "CICLO_FALHOU" }, 500);
   }
 });

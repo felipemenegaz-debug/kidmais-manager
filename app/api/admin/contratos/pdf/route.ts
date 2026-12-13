@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -13,6 +13,7 @@ import { ResumoTenantError } from "@/lib/contratos/services/resumo-tenant";
 import { apiErrorResponse } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -61,7 +62,7 @@ export const GET = rota("/api/admin/contratos/pdf", async function GET(request: 
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },
       );
     }
-    console.error("[Kidmais Contratos PDF Admin] erro não tratado", erroParaLog(error));
+    registrar("[Kidmais Contratos PDF Admin]", "erro não tratado", { erro: error }, "erro");
     return NextResponse.json(
       { ok: false, erro: "Não foi possível gerar o PDF.", codigo: "ERRO_PDF_CONTRATO" },
       { status: 500, headers: { "Cache-Control": "no-store" } },

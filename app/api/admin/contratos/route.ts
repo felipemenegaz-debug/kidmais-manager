@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -16,6 +16,7 @@ import {
   contextoCrmDaRequest,
   exigirApiAdminCrmDisponivel,
 } from "@/lib/http/admin-crm-api";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -51,7 +52,7 @@ function erroContrato(error: unknown) {
     );
   }
 
-  console.error("[Kidmais Contratos API] erro não tratado", erroParaLog(error));
+  registrar("[Kidmais Contratos API]", "erro não tratado", { erro: error }, "erro");
   return noStore(
     NextResponse.json(
       {

@@ -7,9 +7,10 @@ import { alterarConviteNaEmpresa, convidarNaEmpresa, listarConvitesNaEmpresa } f
 import { contextoDaRequisicao, comRetryAfter } from '@/lib/acessos/http';
 import { isAcessoServiceError, tabelaAusente } from '@/lib/acessos/erros';
 import { apiErrorResponse } from '@/lib/http/api-response';
-import { erroParaLog, registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
@@ -41,7 +42,7 @@ function fail(error: unknown) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.' }, 409);
-    console.error('[UsuariosAdmin]', erroParaLog(error));
+    registrar("[UsuariosAdmin]", "erro não tratado", { erro: error }, "erro");
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withTransaction } from "@/lib/db/postgres";
 import { aplicarRetorno } from "@/lib/marketing/automacoes/motor";
 import { assinaturaConfere } from "@/lib/marketing/automacoes/transporte";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -20,7 +21,7 @@ export const POST = rota("/api/integracoes/marketing/simulado/status", async fun
   const segredo = process.env.MARKETING_SIMULADO_CALLBACK_SECRET;
   if (!segredo) {
     // Uma linha de código fixo por resposta 503, nunca o segredo.
-    console.error("[marketing-simulado] configuração ausente (503 INDISPONIVEL)");
+    registrar("[marketing-simulado]", "configuração ausente", { status: 503, codigo: "INDISPONIVEL" }, "erro");
     return responder({ ok: false, codigo: "INDISPONIVEL" }, 503);
   }
   const texto = await request.text();
