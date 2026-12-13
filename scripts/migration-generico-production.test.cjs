@@ -43,7 +43,7 @@ const PRIV_OK = Object.freeze({schema_create: true, sem_posse: [], sem_reference
 /** A consulta de privilégios cita os nomes dos privilégios entre aspas ('UPDATE', 'DELETE', 'TRUNCATE'); fora disso, nenhum comando de escrita. */
 const semPrivilegioCitado = q => q.replace(/'(UPDATE|DELETE|TRUNCATE|SELECT|REFERENCES|EXECUTE|CREATE|USAGE)'/g, "''");
 // Sucessora de estado (126 → 148): por padrão intocada, com a origem como a 126 está (ausente = CHECKs da 105 = origem fora).
-function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK, sucessora} = {}) {
+function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm, erro, falharCommit, aprovado, naoCompleta, privilegios = PRIV_OK, sucessora, trecho = false} = {}) {
   const corpos = g.carregar(raiz, id);
   const log = []; let ro = false, emTransacao = false, pendente = false, commits = 0;
   const presente = () => linhaEstado(id, true, false);
@@ -69,7 +69,8 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       if (suc && sql === g.sqlEstado(suc)) return {rows: [sucessora ?? linhaEstado(suc, false, false, {origem: () => atual.linha.c0 === true})]};
       // 125: a sucessora de trecho (160) ausente no cenário base; o teste próprio cobre presente e parcial.
       const tr = g.SUCESSORA_DE_TRECHO[id];
-      if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, false)]};
+      if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, trecho)]};
+      if (tr && trecho && sql === corpos.postcheck.split(tr.de).join(tr.para)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
       if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
@@ -346,6 +347,14 @@ test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = 
   assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos125);
   const parcial = await g.corposVigentes(async () => linhaEstado('160', i => i === 0), raiz, '125');
   assert.match(parcial.falha, /^SUCESSORA_PARCIAL 160 /);
+  // Astra r3: aplicar com a 125 e a 160 já presentes = nada aplicado, postcheck vigente (CHECK ampliado), JA_APLICADA.
+  const dir = tmp();
+  try {
+    const A = clienteFalso('125', {situacao: 'presente', aprovado: true, trecho: true});
+    const r = await g.principal(aplicar('125'), ENV_PROD, {Client: A, dir, disco: semDisco});
+    assert.equal(r.codigo, 0, JSON.stringify(r.saida)); assert.equal(r.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
+    assert.ok(A.log.some(l => l.sql === com.corpos.postcheck) && !A.log.some(l => [A.corpos.postcheck, A.corpos.migration, 'COMMIT'].includes(l.sql)));
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {

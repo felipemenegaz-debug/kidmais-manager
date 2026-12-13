@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { lerLembretesDoCliente, registrarPedidoParar } from "@/lib/area-familia/lembrete-painel";
+import { lerLembretesDaFicha, registrarPedidoParar } from "@/lib/area-familia/lembrete-painel";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
-import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { rota } from "@/lib/log/rota";
 
@@ -14,11 +14,11 @@ const naoEncontrado = () => jsonNoStore({ ok: false, erro: "Cliente não encontr
 /** Fidelidade 3b (160): lembretes de aniversário autorizados pela família, na ficha do cliente. */
 export const GET = rota("/api/admin/clientes/[id]/lembretes", async function GET(request: NextRequest, context: RouteContext) {
   try {
-    const sessao = await exigirApiAdminCrmDisponivel(request);
+    await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await Promise.resolve(context.params)).id);
     if (!id.success) return jsonNoStore({ ok: false, erro: "ID de Cliente inválido.", codigo: "DADOS_INVALIDOS" }, { status: 400 });
-    const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), (tx, tenant) =>
-      lerLembretesDoCliente(tx, tenant.empresaComprovada, id.data));
+    // Astra r3: leitura sem travas do tenant (serviço em lib/area-familia/lembrete-painel.ts).
+    const data = await lerLembretesDaFicha(tokenAdmin(request), request.nextUrl.searchParams.get("empresaId"), id.data);
     if (!data) return naoEncontrado();
     return jsonNoStore({ ok: true, data });
   } catch (error) {

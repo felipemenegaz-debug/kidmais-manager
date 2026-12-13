@@ -224,7 +224,7 @@ function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: str
   async function mudar(evento: React.ChangeEvent<HTMLInputElement>) {
     const alvo = evento.currentTarget;
     if (autorizado && !(await dialogo.confirmar("Desligar lembrete", `Desligar o lembrete dos aniversários de ${nome}?`, undefined, alvo))) return;
-    setOcupado(true); setErro(null); setStatus("");
+    setOcupado(true); setErro(null); setStatus(""); setEsperando(null);
     const corpo = lembrete.autorizacao
       ? { acao: "DESLIGAR_LEMBRETE", autorizacao: lembrete.autorizacao.id }
       : { acao: "AUTORIZAR_LEMBRETE", aniversariante: lembrete.aniversarianteId, avisoVersao: lembrete.avisoVersao };

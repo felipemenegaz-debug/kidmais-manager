@@ -3,6 +3,9 @@ import { registrarAuditoria } from "../clientes/repositories/auditoria.repositor
 import { auditoriaActor, type ClienteServiceContext } from "../clientes/services/context.ts";
 import { primeiroNome } from "./formato.ts";
 import { lembreteInstalado } from "./lembrete.ts";
+import { withTransacaoLeitura } from "../db/postgres.ts";
+import { consultarSessao } from "../autenticacao/service.ts";
+import { executarNoTenantLeitura } from "../saas/provar-tenant.ts";
 
 /**
  * Fidelidade 3b (160), painel: a ficha do cliente mostra as autorizações do lembrete de aniversário do grupo de cadastro
@@ -34,18 +37,20 @@ async function clienteDaEmpresa(tx: DbExecutor, empresaId: string, clienteId: st
  * travas: a leitura da ficha não espera por edições de outros cadastros. As travas de prova ficam no encerramento.
  * Mesmo resultado de kidmais160_principal_final: cadeia só dentro da empresa, ciclo ou elo quebrado = grupo vazio.
  */
-const GRUPO = `WITH RECURSIVE sobe(id, status, prox, n) AS (
-    SELECT c.id, c.status, c.cliente_principal_id, 0 FROM clientes c WHERE c.id = $2::uuid AND c.empresa_id = $1::uuid
+const GRUPO = `WITH RECURSIVE sobe(id, status, prox, n, caminho) AS (
+    SELECT c.id, c.status, c.cliente_principal_id, 0, ARRAY[c.id] FROM clientes c WHERE c.id = $2::uuid AND c.empresa_id = $1::uuid
     UNION ALL
-    SELECT c.id, c.status, c.cliente_principal_id, s.n + 1 FROM sobe s JOIN clientes c ON c.id = s.prox AND c.empresa_id = $1::uuid
-     WHERE s.status = 'MESCLADO' AND s.n < 64
+    -- Astra r3: sem teto de vínculos (como kidmais160_principal_final); o ciclo para pelo caminho e deixa o grupo vazio.
+    SELECT c.id, c.status, c.cliente_principal_id, s.n + 1, s.caminho || c.id FROM sobe s
+      JOIN clientes c ON c.id = s.prox AND c.empresa_id = $1::uuid
+     WHERE s.status = 'MESCLADO' AND NOT c.id = ANY (s.caminho)
   ), principal AS (
     SELECT id FROM sobe WHERE status IS DISTINCT FROM 'MESCLADO' ORDER BY n LIMIT 1
-  ), desce(id, n) AS (
-    SELECT id, 0 FROM principal
+  ), desce(id, caminho) AS (
+    SELECT id, ARRAY[id] FROM principal
     UNION ALL
-    SELECT c.id, d.n + 1 FROM desce d JOIN clientes c ON c.cliente_principal_id = d.id AND c.empresa_id = $1::uuid AND c.status = 'MESCLADO'
-     WHERE d.n < 64
+    SELECT c.id, d.caminho || c.id FROM desce d JOIN clientes c ON c.cliente_principal_id = d.id AND c.empresa_id = $1::uuid AND c.status = 'MESCLADO'
+     WHERE NOT c.id = ANY (d.caminho)
   ), grupo AS (SELECT array_agg(DISTINCT id) AS ids FROM desce)`;
 
 const SELECAO = `SELECT l.id::text, CASE WHEN ca.id IS NOT NULL THEN a.nome END AS nome, l.autorizada_em, l.encerrada_em, l.motivo_encerramento
@@ -58,6 +63,17 @@ const SELECAO = `SELECT l.id::text, CASE WHEN ca.id IS NOT NULL THEN a.nome END 
 
 /** Encerradas mostradas na ficha (histórico); as abertas aparecem todas, para a equipe poder registrar cada pedido. */
 const HISTORICO_ENCERRADAS = 50;
+
+/**
+ * GET da ficha (Astra r3): transação de leitura, sessão conferida no mesmo instantâneo e tenant provado sem travas
+ * (não espera edição de outro cliente do buffet). As travas de prova ficam no POST (registrarPedidoParar).
+ */
+export async function lerLembretesDaFicha(token: string, empresaSolicitada: string | null, clienteId: string): Promise<LembretesDoCliente | null> {
+  return withTransacaoLeitura(async (tx) => {
+    const sessao = await consultarSessao(token, tx);
+    return executarNoTenantLeitura(tx, sessao, empresaSolicitada, (t, tenant) => lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId));
+  });
+}
 
 /** Null = cliente fora da empresa comprovada (404 igual a inexistente). Sem a 160, lista vazia e instalado=false. */
 export async function lerLembretesDoCliente(tx: DbExecutor, empresaId: string, clienteId: string): Promise<LembretesDoCliente | null> {

@@ -562,6 +562,25 @@ test("160: servidor — autorizar, recusas, Aviso atualizado, evento sem id; des
       assert.ok(muitas.findIndex((l) => l.motivo !== null) === 61, "abertas primeiro");
     });
 
+    // Astra r3: cadeia de 65 vínculos até o principal (sem teto, como kidmais160_principal_final). A ficha da ponta vê a
+    // autorização do principal (subida) e, com a autorização movida para a ponta, a ficha do principal a vê (descida).
+    await isolado(async () => {
+      const cadeia: string[] = [];
+      for (let i = 0; i < 65; i++) cadeia.push(await novoCliente(f.ctx.empresaId));
+      for (let i = 0; i < 65; i++) {
+        await a.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid",
+          [cadeia[i], i === 64 ? f.clienteId : cadeia[i + 1]]);
+      }
+      const daPonta = await painel().lerLembretesDoCliente(executor(a), f.ctx.empresaId, cadeia[0]);
+      assert.deepEqual(daPonta?.lembretes.map((l) => [l.id, l.motivo]), [[idAut, null]], "a 65 vínculos: subida até o principal");
+      assert.equal((await a.query<{ p: string }>("SELECT public.kidmais160_principal_final($1::uuid, $2::uuid)::text AS p", [f.ctx.empresaId, cadeia[0]])).rows[0].p, f.clienteId);
+      await alterar(`ALTER TABLE public.${T} DISABLE TRIGGER USER`);
+      await a.query(`UPDATE ${T} SET cliente_id = $2::uuid, aniversariante_cliente_id = $2::uuid WHERE id = $1::uuid`, [idAut, cadeia[0]]);
+      await alterar(`ALTER TABLE public.${T} ENABLE TRIGGER USER`);
+      const doPrincipal = await painel().lerLembretesDoCliente(executor(a), f.ctx.empresaId, f.clienteId);
+      assert.deepEqual(doPrincipal?.lembretes.map((l) => [l.id, l.motivo]), [[idAut, null]], "descida até a ponta da cadeia");
+    });
+
     // Desligar: autorização de outro grupo é "ausente"; a certa desliga com evento.
     assert.deepEqual(await agir(s, { acao: "DESLIGAR_LEMBRETE", autorizacao: randomUUID() }), { ok: false, motivo: "LEMBRETE_AUSENTE" });
     await isolado(async () => {
@@ -798,6 +817,26 @@ test("160: corridas com duas conexões — duas festas da mesma criança; famíl
     await b.query("COMMIT");
   } finally { await b.query("ROLLBACK").catch(() => undefined); await a.query("ROLLBACK").catch(() => undefined); }
   assert.equal((await a.query(`SELECT motivo_encerramento AS m FROM ${T} WHERE id = $1::uuid`, [idAut])).rows[0].m, "FAMILIA");
+
+  // Astra r3: leitura da ficha pelo caminho do GET (transação de leitura, sessão conferida, tenant sem trava) não espera
+  // quem segura empresa, usuário e membership (outra edição do buffet); escrita e FOR UPDATE ali dentro são recusados.
+  const leitura = carregar<typeof import("../db/postgres.ts")>("lib/db/postgres.ts");
+  const tenant = carregar<typeof import("../saas/provar-tenant.ts")>("lib/saas/provar-tenant.ts");
+  const autenticacao = carregar<typeof import("../autenticacao/service.ts")>("lib/autenticacao/service.ts");
+  await a.query("BEGIN");
+  try {
+    await a.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [f1.c.empresa]);
+    await a.query("SELECT id FROM usuarios_administrativos WHERE id = $1::uuid FOR UPDATE", [f1.c.usuario]);
+    await a.query("SELECT id FROM memberships WHERE id = $1::uuid FOR UPDATE", [f1.c.membership]);
+    await b.query("SET statement_timeout = '3s'");
+    await b.query(leitura.INICIO_TRANSACAO_LEITURA);
+    try {
+      const sessao = await autenticacao.consultarSessao(f1.c.token, executor(b));
+      const ficha = await tenant.executarNoTenantLeitura(executor(b), sessao, f1.c.empresa, (t, tn) => painel().lerLembretesDoCliente(t, tn.empresaComprovada, f1.clienteId));
+      assert.deepEqual(ficha?.lembretes.map((l) => [l.id, l.motivo]), [[idAut, "FAMILIA"]], "a ficha lê sem esperar as travas do tenant");
+      await assert.rejects(b.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [f1.c.empresa]), (e: { code?: string }) => e.code === "25006");
+    } finally { await b.query("ROLLBACK").catch(() => undefined); await b.query("RESET statement_timeout").catch(() => undefined); }
+  } finally { await a.query("ROLLBACK").catch(() => undefined); }
 
   // Adesão × troca da criança no fechamento: a troca espera a adesão (FOR SHARE) e, depois do COMMIT, a encerra.
   await a.query("BEGIN");

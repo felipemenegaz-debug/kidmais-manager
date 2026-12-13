@@ -918,7 +918,15 @@ async function aplicarNoCliente(db, {id, raiz, sqlIdentidade = SQL_IDENTIDADE, i
   const final = {nome: `postcheck ${id}`, inicio: new Date().toISOString()};
   r.etapas.push(final); registrar(r);
   // Presente pela sucessora de estado (126 depois da 148): nada a aplicar; a evidência é o postcheck da sucessora.
-  await checkSomenteLeitura(db, vigente.via ? carregar(raiz, vigente.via) : corpos, 'postcheck', id);
+  // Já presente antes (Astra r3 da fidelidade 3b): o postcheck é o VIGENTE, como na conferência (125 com a 160 = CHECK ampliado).
+  let usar = corpos;
+  if (vigente.via) usar = carregar(raiz, vigente.via);
+  else if (!r.plano.includes('migration')) {
+    const v = await corposVigentes(lerLinhaDe(db), raiz, id);
+    if (v.falha) assert.fail(v.falha);
+    usar = v.corpos;
+  }
+  await checkSomenteLeitura(db, usar, 'postcheck', id);
   Object.assign(final, {ok: true, fim: new Date().toISOString()});
   r.estadoDepois = (await estadoVigenteOuFalha(db, id)).estado;
   assert.equal(r.estadoDepois.situacao, 'presente', `ESTADO_FINAL_${id}`);
