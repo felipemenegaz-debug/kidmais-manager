@@ -42,7 +42,7 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                     INFERIDA_PELA_ETAPA (marco Contrato/Sinal/Fechada ou contrato criado, datada pelo primeiro deles):
  *                     sem data de envio, só entra na safra. Nível e primeira data escolhidos DEPOIS do corte. Revisão não
  *                     conta de novo;
- *   safra (estado)    partição por pessoa: assinou > em aberto > perdida (assinaram + em aberto + perdidas = contatos),
+ *   safra (estado)    partição por pessoa: assinou > em aberto > arquivada > perdida (assinaram + em aberto + arquivadas + perdidas = contatos),
  *                     avaliada por oportunidade; quem assinou e tem outra oportunidade aberta leva `outrasEmAberto`;
  *   contrato          conta pela data `assinado_em`, qualquer que seja o status atual; cancelamento conta pela data
  *                     `cancelado_em`, com valor, sem tirar o contrato do mês da assinatura. Contrato importado não tem
@@ -62,7 +62,7 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
  * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois de hoje não entram.
  */
-export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-03.6";
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-12.7";
 export const UNIVERSO = "contatos registrados";
 
 export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
@@ -128,6 +128,7 @@ export type OportunidadeBase = {
   propostaRegistradaEm: string | null; propostaConversaEm: string | null;
   /** Data do primeiro marco (Contrato, Sinal, Fechada) ou contrato criado que sustenta a inferência; null sem inferência. */
   propostaInferidaEm: string | null;
+  arquivada?: boolean;
   perdida: boolean; perdidaEm: string | null; perdaMotivo: string | null;
   /** Rodada 6 (P2): só o CARTÃO desta oportunidade anonimizado a pedido do titular — decide o nome, o aviso e o editor. */
   anonimizado: boolean;
@@ -258,6 +259,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
             -- A regra única de visibilidade (sqlAtribuicaoOportunidadeVisivelCom132, a mesma do painel legado): cartão
             -- anonimizado ou atribuição efetiva com origem em cartão anonimizado (herdada do cliente inclusive) ⇒ conta, sem campanha.
             coalesce(a.oculta, false) AS atribuicao_oculta,
+            (f.id IS NULL AND k.status IN ('ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO')) AS arquivada,
             CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
             CASE WHEN f.id IS NOT NULL THEN ${dia("f.perdida_em")} ELSE ${dia("k.perdida_em")} END AS perdida_em,
             CASE WHEN f.id IS NOT NULL THEN f.perda_motivo ELSE k.perda_motivo END AS perda_motivo,
@@ -393,7 +395,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         campanhaId: oculto ? null : txt(r.campanha_id), campanhaNome: oculto ? null : txt(r.campanha_nome), origemCodigo: txt(r.origem_codigo),
         fonteAtribuicao: txt(r.fonte_atribuicao), atribuicaoAlvo: txt(r.atribuicao_alvo),
         propostaRegistradaEm: txt(r.proposta_registrada_em), propostaConversaEm: txt(r.proposta_conversa_em), propostaInferidaEm: txt(r.proposta_inferida_em),
-        perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: r.anonimizado === true, atribuicaoOculta: oculto,
+        arquivada: r.arquivada === true, perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: r.anonimizado === true, atribuicaoOculta: oculto,
         cadeia: { primeiraDoCliente: r.cad_primeira === true, clienteId: txt(r.cad_cliente) },
       };
     }),
@@ -533,15 +535,16 @@ export type ItemDetalhe = {
 type Def = { unidade: Unidade; valor: boolean; descricao: string };
 export const INDICADORES_SAFRA = {
   pedidos: { unidade: "PEDIDO", valor: false, descricao: "Contatos registrados no período (pedidos, inclusive repetidos)." },
-  contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato registrado no período. Cada uma está em exatamente um estado: assinaram, em aberto ou perdidas." },
+  contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato registrado no período. Cada uma está em exatamente um estado: assinaram, em aberto, arquivadas ou perdidas." },
   proposta: { unidade: "PESSOA", valor: false, descricao: "Pessoas com proposta enviada até hoje (evidência disponível até ela)." },
   propostaRegistrada: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte REGISTRADA." },
   propostaIdentificadaNaConversa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte IDENTIFICADA_NA_CONVERSA." },
   propostaInferidaPelaEtapa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: só INFERIDA_PELA_ETAPA (marco ou contrato registrado; sem data de envio)." },
   assinaram: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contrato assinado até hoje (estado que vence os outros); outrasEmAberto diz quantas outras oportunidades dela seguem abertas." },
   cancelaram: { unidade: "PESSOA", valor: false, descricao: "Das que assinaram, pessoas com contrato cancelado até hoje." },
+  arquivadas: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato arquivado, spam ou duplicidade, sem assinatura nem oportunidade ativa." },
   emAberto: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato assinado com ao menos uma oportunidade em aberto (quem assinou fica em assinaram, com outrasEmAberto)." },
-  perdidas: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato assinado e sem oportunidade aberta: todas perdidas (motivo quando registrado)." },
+  perdidas: { unidade: "PESSOA", valor: false, descricao: "Pessoas com todas as oportunidades perdidas, sem assinatura, oportunidade aberta ou contato arquivado." },
   contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos assinados da safra até hoje; valor contratado." },
   cancelamentos: { unidade: "CONTRATO", valor: true, descricao: "Contratos da safra cancelados até hoje; valor contratado." },
   recebidoLiquido: { unidade: "LANCAMENTO", valor: true, descricao: "Recebido − estornos − devoluções dos contratos da safra até hoje." },
@@ -638,10 +641,11 @@ function contratosAssinadosAte(ctx: Contexto, ops: OportunidadeBase[]) {
   return ops.flatMap((o) => (ctx.contratosDa.get(o.id) ?? []).filter((c) => !c.importado && ate(c.assinadoEm, ctx.hoje)));
 }
 
-type EstadoOportunidade = "ASSINOU" | "ABERTA" | "PERDIDA";
-/** Estado ATUAL de UMA oportunidade; a pessoa é avaliada depois (assinou > em aberto > perdida). */
+type EstadoOportunidade = "ASSINOU" | "ABERTA" | "ARQUIVADA" | "PERDIDA";
+/** Estado ATUAL de UMA oportunidade; a pessoa é avaliada depois (assinou > em aberto > arquivada > perdida). */
 function estadoDa(ctx: Contexto, o: OportunidadeBase): EstadoOportunidade {
   if (contratosAssinadosAte(ctx, [o]).length > 0) return "ASSINOU";
+  if (o.arquivada) return "ARQUIVADA";
   if (!o.perdida) return "ABERTA";
   // Estado atual: perda datada até hoje vale; perda SEM data (legado) também vale, sem data (limitação PERDA_SEM_DATA).
   return o.perdidaEm === null || o.perdidaEm <= ctx.hoje ? "PERDIDA" : "ABERTA";
@@ -690,10 +694,11 @@ function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: Indicador
       if (cancelados.length > 0) itens.push(item({ data: cancelados[0] }));
       continue;
     }
-    // Partição: cada oportunidade tem um estado; a pessoa fica em exatamente um (assinou > em aberto > perdida).
+    // Partição: cada oportunidade tem um estado; a pessoa fica em exatamente um (assinou > em aberto > arquivada > perdida).
     const estados = dela.map((o) => estadoDa(ctx, o));
     const abertas = estados.filter((e) => e === "ABERTA").length;
-    const estado: EstadoOportunidade = estados.includes("ASSINOU") ? "ASSINOU" : abertas > 0 ? "ABERTA" : "PERDIDA";
+    const estado: EstadoOportunidade = estados.includes("ASSINOU") ? "ASSINOU" : abertas > 0 ? "ABERTA" : estados.includes("ARQUIVADA") ? "ARQUIVADA" : "PERDIDA";
+    if (indicador === "arquivadas" && estado === "ARQUIVADA") itens.push(item());
     if (indicador === "assinaram" && estado === "ASSINOU") itens.push(item({ data: contratos.map((c) => c.assinadoEm!).sort()[0], outrasEmAberto: abertas }));
     if (indicador === "emAberto" && estado === "ABERTA") itens.push(item());
     if (indicador === "perdidas" && estado === "PERDIDA") {

@@ -13,7 +13,7 @@ function linha(chave:string,tipo:string,extra:Record<string,unknown>,ind:Record<
 function resumo(valores:boolean){
   const v=(c:number)=>valores?c:SEM;
   const safraInd={contatos:{unidade:'PESSOA',quantidade:3},proposta:{unidade:'PESSOA',quantidade:2},assinaram:{unidade:'PESSOA',quantidade:2},
-    cancelaram:{unidade:'PESSOA',quantidade:0},emAberto:{unidade:'PESSOA',quantidade:1},perdidas:{unidade:'PESSOA',quantidade:0},
+    cancelaram:{unidade:'PESSOA',quantidade:0},emAberto:{unidade:'PESSOA',quantidade:1},arquivadas:{unidade:'PESSOA',quantidade:0},perdidas:{unidade:'PESSOA',quantidade:0},
     contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:1},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
     pedidos:{unidade:'OPORTUNIDADE',quantidade:4},propostaRegistrada:{unidade:'PESSOA',quantidade:1},propostaIdentificadaNaConversa:{unidade:'PESSOA',quantidade:1},
     propostaInferidaPelaEtapa:{unidade:'PESSOA',quantidade:0},cancelamentos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(80000),semValor:1}};
@@ -146,7 +146,7 @@ test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta 
     'aria-label="Recebimentos · Total: 3 lançamentos. Ver lista">3</button>','aria-label="Estornos · Total: 1 lançamento. Ver lista">1</button>',
     'aria-label="Devoluções · Total: 1 lançamento. Ver lista">1</button>',
     // Zeros: a proposta sem registro de envio continua distinguível, na linha "Sem ocorrências".
-    'Sem ocorrências no período: Cancelaram, Perdidas e Proposta enviada · sem registro de envio.',
+    'Sem ocorrências no período: Cancelaram, Arquivadas, Perdidas e Proposta enviada · sem registro de envio.',
     'Sem ocorrências no período: Cancelamentos e Sinal sem contrato.',
     '1 item sem valor registrado','2 itens sem valor registrado','por autor não registrado, 02/01/2027',
     'Contato → proposta · Dezembro: ver os 2 de “Com proposta” (numerador da taxa). Ver lista">2</button> de ',

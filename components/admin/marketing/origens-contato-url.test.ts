@@ -114,7 +114,7 @@ test('r6 (P3-1): cartão anonimizado nunca oferece "Chamar" (linkChamar real, te
 // a origem da negociação, com painel próprio). Leitor e cartão anonimizado continuam só com a leitura.
 test('detalhe do contato: painel de origem (alvo CONTATO) só para quem edita, sem negociação e sem anonimização', () => {
   const contato = {
-    id: K, nome: 'Fulana', canal: 'TELEFONE', recebidoEm: '2026-11-24T10:00:00Z', status: 'EM_ATENDIMENTO', clienteId: null, clienteNome: null,
+    id: K, nome: 'Fulana', canal: 'TELEFONE', recebidoEm: '2026-11-24T10:00:00Z', status: 'EM_ATENDIMENTO', clienteId: null as string | null, clienteNome: null,
     telefone: '11999990000', email: null, dataDesejada: null, convidados: null, mensagem: null, fechamentoId: null as string | null, origemCodigo: 'DESCONHECIDA',
     metodo: 'DESCONHECIDO', campanhaNome: null, atribuicoes: [], origemCliente: null, vinculoCliente: 'SEM_CLIENTE', fechamentosDoCliente: [], anonimizado: false, registrosParaRevisar: [],
   };
@@ -125,6 +125,12 @@ test('detalhe do contato: painel de origem (alvo CONTATO) só para quem edita, s
   const painel = (arvore: unknown) => elementos(arvore).filter((e) => e.type === OrigemPainelFalso);
   const leitura = (arvore: unknown) => elementos(arvore).some((e) => e.type === 'h3' && texto(e) === 'Origem');
 
+  const comCliente={...contato,clienteId:K};
+  assert.match(texto(detalhe(comCliente,true)),/O pedido mais recente será vinculado/);
+  assert.doesNotMatch(texto(detalhe(comCliente,false)),/Abrir negociação|O pedido mais recente será vinculado/);
+  for(const status of ['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO']){
+    assert.doesNotMatch(texto(detalhe({...comCliente,status},true)),/Abrir negociação|O pedido mais recente será vinculado/);
+  }
   const editavel = detalhe(contato, true);
   assert.deepEqual(painel(editavel).map((e) => [e.props.alvoTipo, e.props.alvoId]), [['CONTATO', K]]);
   assert.equal(leitura(editavel), false, 'o painel substitui a linha só de leitura');

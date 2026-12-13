@@ -1,5 +1,34 @@
 # Funil de oportunidades — implementação local (14/11/2026)
 
+## Triagem e arquivo de oportunidades — 12/12/2026
+
+### Uso
+
+- A fila do dia reúne a conferência de sinal, as mensagens pendentes, retornos, novos contatos e itens sem próximo passo. A lista usa 12 linhas por página. O funil mostra no máximo 5 cartões por etapa e abre o restante na lista filtrada. Entrada contém os novos, inclusive os adiados. Todas também encontra contatos por nome. Quem edita também pode buscar por telefone nas visões ativas. Arquivadas e Perdidas carregam 25 itens por consulta.
+- Arquivar só aceita um cartão de contato sem negociação. Desfazer e Restaurar retornam ao estágio anterior. Seleção em lote vale para a página atual. Compromissos visíveis e lotes pedem confirmação. A tarefa aberta é preservada e fica fora da fila e dos resumos enquanto o contato está arquivado. A pessoa e seus outros pedidos não mudam.
+- Spam e Duplicado são classificações de entrada. Duplicidade requer escolha do original, mesma empresa e unidade e telefone ou e-mail coincidente. O vínculo fica na auditoria, sem mesclar cadastros. A interface oferece candidatos pelo telefone. A troca de status passa por permissão de edição do Marketing, sessão da empresa, checagem de ambiente e anonimização. As referências usam a versão da linha e o ID da tarefa esperada. O lote transacional trava os contatos em ordem e recusa alterações concorrentes.
+- O Wall-e retorna o cartão arquivado à entrada quando a mesma conversa volta a gerar interesse comercial elegível com mensagem posterior ao arquivo. Reprocessamento anterior, pausa, bloqueio, spam e duplicidade não reativam o contato. O sistema não dispara novas mensagens por essa mudança.
+- Cada pessoa na conversão por campanha conta em um estado atual. Prevalece assinatura, depois oportunidade aberta, depois arquivo, depois perda. O total bruto de pedidos é preservado. Arquivamento não grava tarefa feita, motivo de perda ou cancelamento. A etapa Sinal não sugere perda nem mostra a ação. A confirmação continua com os fluxos reais da negociação e do contrato.
+
+### Ativação e validação
+
+A migration 159 substitui o CHECK de status e exige 085 e 122. Arquivos em `database/checks/20261212_159_{precheck,postcheck}.sql`, `database/migrations/20261212_159_triagem_oportunidades.sql` e `database/rollback/20261212_159_triagem_oportunidades_down.sql`. A API verifica a presença da restrição validada. Antes dela, os botões de triagem ficam indisponíveis. O down recusa estados novos ainda em uso.
+
+O executor é `scripts/registro-migrations-banco.cjs`. Ele exige o registro da 158, a conferência dos arquivos e a referência do backup para aplicar a 159. A troca da restrição obtém uma trava exclusiva em `marketing_contatos`. A espera é limitada a cinco segundos.
+
+### Concorrência, privacidade e indicadores
+
+- A triagem mantém as travas de mensagens até o fim da transação. Só recusa o lote por envio em trânsito quando a criação ou o início do envio ocorreu na última hora e ainda pode substituir a promessa ou ação concluída. A mensagem de conflito indica a posição na seleção. Um envio sem prova há mais de uma hora pode ser confirmado depois do arquivamento. A confirmação de promessa já cumprida independe de tarefa posterior.
+- A restauração usa a mesma trava de telefone da captura e do cadastro manual, em ordem antes de travar os cartões. A reativação automática registra o motivo e o estado sem texto de mensagem ou nome. Um comando sobre cartão inativo é recusado antes de resolver o cliente.
+- A última atividade usa ISO 8601 em UTC. O aviso Não contatar mantém campanha, tipo, data e atraso da tarefa manual, sem gerar acompanhamento automático. Perfil leitor busca por nome. Telefone só é devolvido nas visões ativas para quem edita.
+- A versão das definições de conversão passa a `2026-12-12.7`. Na classificação por pessoa continuam prevalecendo assinatura, oportunidade aberta, arquivo e por fim perda. Um arquivo e uma perda da mesma pessoa contam em arquivo nesse indicador. A perda de uma oportunidade continua no histórico. A auditoria sinaliza vínculos de duplicidade para revisão. Não há mesclagem automática de cartões por telefone.
+
+A lista de ativos é carregada integralmente pela API. Os filtros e a paginação dos ativos são locais. A classificação usa as regras e os sinais de atendimento existentes.
+
+[Cenários de validação](evidencias/triagem-oportunidades-20261212.txt)
+
+## Histórico de novembro
+
 Estado atual: correções dos **P2-1, P2-2, P3-3 e P3-4 da R1 implementadas LOCALMENTE**, aguardando a rodada 2 (última da classe A). A reprovação da R1 permanece como registro histórico; esta correção não constitui aprovação independente. Base `2133d398f02f519170b443b5702c6b23b9da41b7`, branch `codex/funil-oportunidades-20261114`. Nenhum commit, push, PR, merge, deploy, acesso aos serviços/bancos reais ou envio real nesta correção. A reconferência remota citada nas validações originais pertence à implementação anterior, não foi repetida nesta rodada.
 
 Correção atual e provas: [registro da rodada](evidencias/funil-r2-20261114/VALIDACAO.md). [Prompt pronto da última revisão](PEDIDO_ASTRA_FUNIL_20261114_R2.md). As seções de validação original abaixo preservam o histórico da primeira implementação.

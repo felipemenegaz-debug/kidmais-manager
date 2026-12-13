@@ -1,0 +1,20 @@
+Triagem de oportunidades • 12/12/2026
+
+Cenários de regressão com dados fictícios
+
+1. Abrir a fila com perfil de leitura. O retorno da API deve omitir o telefone.
+2. Arquivar e restaurar um contato com tarefa manual. Preservar etapa e próxima ação. Não registrar uma perda.
+3. Alterar um item da seleção em outra sessão. A primeira deve receber conflito sem arquivamento parcial.
+4. Conferir promessas e envios em trânsito. Reprocessar uma entrada anterior ao arquivo e conferir que ela não reativa o cartão.
+5. Simular interesse comercial posterior e conferir a reativação, exceto em spam, duplicidade, bloqueio ou pausa.
+6. Verificar que os indicadores de conversão distinguem arquivo, perda e assinatura e não duplicam a pessoa.
+7. Ensaiar o rollback da 159 com estados novos em uso e depois de restaurar os contatos.
+
+Testes automatizados
+
+lib/oportunidades/funil.postgres.test.ts
+lib/oportunidades/fila-comercial.postgres.test.ts
+lib/oportunidades/triagem.test.ts
+components/admin/oportunidades/triagem.test.ts
+lib/whatsapp/atendimento/walle/oportunidade.test.ts
+lib/marketing/conversao-campanha.test.ts

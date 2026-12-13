@@ -7,7 +7,7 @@ import { empresa, vincular, SENHA_FALSA, carregarComBanco, pedido, executor, cli
 import { ocultarTextoLivreParaAssistente } from '../integracoes/mcp/ocultar-texto-livre.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { FRASE_RETORNO, FRASE_RETORNO_CLIENTE, FRASE_RETORNO_EQUIPE, autoriaDaPromessa, classificar, dataDoItem, dataPrometida, filaComercial, filaDoItem,
-  promessaVigente, resumoFilaComercial, sqlAutoriaPromessa, sqlDataDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, sqlPromessaVigente, SQL_CONTADORES_FILA,
+  promessaVigente, resumoFilaComercial, sinaisDoPainel, sqlAutoriaPromessa, sqlDataDoItem, sqlDataPrometida, sqlFilaDoItem, sqlMotivo, sqlPromessaVigente, SQL_CONTADORES_FILA,
   type Sinal } from './fila-comercial.ts';
 import { AGORA_MENSAGENS, AGORA_SEQUENCIAS, AGORA_TABELA, HOJE_MENSAGENS, HOJE_SEQUENCIAS, HOJE_TABELA, PROMESSAS_EM_MENSAGENS, SEQUENCIAS, TABELA, ciclo,
   contadoresEsperados, esperadoDoCiclo, sinalDasMensagens, AUTORIA_X_ESTADO, GRAVACAO_DA_AUTORIA, SEQUENCIAS_DA_PASSAGEM, type EstadoConversa, type MensagemAutoria,
@@ -319,6 +319,16 @@ test('fila comercial: envio sem comprovação, campanha da oportunidade, ação 
     assert.equal(daNegociacao?.motivo, 'Retorno vencido');
     assert.equal(daNegociacao?.campanha, 'Campanha do contato', 'painel: campanha do contato vinculado');
     assert.equal((await mcp({ limite: 100 })).itens.find((i) => i.id === f)?.campanha, 'Campanha do contato', 'MCP: campanha do contato vinculado');
+
+    await c.query('SAVEPOINT painel_contrato');
+    for(const status of ['AGUARDANDO_CONTRATO','AGUARDANDO_PAGAMENTO']){
+      await c.query('UPDATE fechamentos SET status=$2 WHERE id=$1',[f,status]);
+      const item=(await sinaisDoPainel(executor(c),e,hoje)).find(i=>i.id===f);
+      assert.equal(item?.campanha,'Campanha do contato');
+      assert.equal(item?.motivo,null);
+      assert.equal(await doAlvo(f),undefined);
+    }
+    await c.query('ROLLBACK TO SAVEPOINT painel_contrato');
 
     // Revisar e concluir: a ação aberta validada pela versão é a que recebe rascunho e vira FEITA.
     const kc = await post(op, { acao: 'registrar', nome: 'Concluir na mesma ação', telefone: '11999991003', canal: 'TELEFONE', chave: randomUUID() });

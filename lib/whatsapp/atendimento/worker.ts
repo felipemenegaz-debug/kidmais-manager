@@ -413,7 +413,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       // Wall-e A1 r2 (achado 1): a origem (texto_origem, 144) vem junto, da MESMA linha: a resposta e o aviso de transcrição
       // decidem pela entrada mais recente pelo horário do evento, não pela que disparou a tarefa. to_jsonb: sem a 144 a
       // coluna não existe e a origem vem nula (como a leitura do motivo_cancelamento no despacho).
-      const historico = (await db().query<{ texto: string; texto_origem: string | null }>("SELECT texto,to_jsonb(m)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
+      const historico = (await db().query<{ id: string; texto: string; texto_origem: string | null }>("SELECT texto,id,to_jsonb(m)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m WHERE conversa_id=$1 AND empresa_id=$2 AND direcao='ENTRADA' AND texto IS NOT NULL AND criada_em > $3::timestamptz - interval '24 hours' ORDER BY criada_em DESC,id DESC LIMIT 8", [conversa.id, empresa, conversa.ultima_entrada_em])).rows.reverse();
       const ultima = historico.at(-1);
       const atual = ultima?.texto ?? mensagem.texto ?? '';
       const origemAtual = ultima ? ultima.texto_origem : mensagem.texto_origem ?? null;
@@ -447,7 +447,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       const vigente = await portaoAntesDoModelo(empresa, opera);
       if (!vigente) { await cancelarEntrada(mensagem, 'PORTAO_ANTES_DO_MODELO'); return 'CANCELADA' as const; }
       // Wall-e: só com a 082, a porta montada e a configuração VIGENTE ligada. PARAR continua no caminho fixo.
-      if (deps.wallE && r082 && vigente.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto), opera, vigente, agoraFrase, origemAtual);
+      if (deps.wallE && r082 && vigente.wallE?.ativo && comandoDireto(atual)?.intencao !== 'PARAR') return await responderWallE(deps.wallE, mensagem, conversa, atual, historico.map(m => m.texto), opera, vigente, agoraFrase, origemAtual, ultima?.id ?? mensagem.id);
       // Proteção final: em modo regras (ou sem porta de modelo) a fase B NUNCA chama o modelo, qualquer que seja o orçamento.
       // Sem comando direto, a conversa vai para a equipe com o texto fixo de encaminhamento (como na falha do modelo).
       const comando = comandoDireto(atual);
@@ -921,7 +921,7 @@ function memoriaDaConversa(marca: string) {
   const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe'))";
   return `UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=${contextoNaFila(base, '$5::text', '$4::jsonb')},passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp()${marca} WHERE id=$1`;
 }
-async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date, origem: string | null | undefined) {
+async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date, origem: string | null | undefined, entradaId: string) {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
   const hoje = hojeOperacao(agoraFrase());
   let resultado: ResultadoWallE;
@@ -949,14 +949,23 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     // recebe em silêncio (LIMITE_MENSAL). Duas conversas ao mesmo tempo serializam na linha do consumo: nenhuma passa do teto.
     const coube = await gravarNoTeto(tx, mensagem, async () => {
     // Memória sem o último entendimento (trechos do texto do cliente): só os dados da festa, enviados e correções.
-    const contexto: typeof resultado.contexto & { campanhaSitePendente?: string } = { ...resultado.contexto };
+    const contexto: typeof resultado.contexto & { campanhaSitePendente?: string; pedidoFestaMensagemId?: string } = { ...resultado.contexto };
     delete contexto.campanhaSitePendente;
+    delete contexto.pedidoFestaMensagemId;
     const marca = await temMarcaPendente(tx);
     if (marca) {
+      // Só o worker indica a entrada qualificada. Adiar uma tentativa ou receber
+      // uma mensagem sem intenção comercial não muda a prova do pedido.
+      const pedidoAnterior=atual.contexto?.pedidoFestaMensagemId;
+      // A tarefa reservada pode ser de uma entrada atrasada. A prova e a referência
+      // acompanham a mesma entrada que forneceu o texto classificado pelo Wall-e.
+      if(qualificaPedidoFesta(resultado)) contexto.pedidoFestaMensagemId=entradaId;
+      else if(atual.oportunidade_pendente_em && typeof pedidoAnterior==='string')
+        contexto.pedidoFestaMensagemId=pedidoAnterior;
       // A referência pertence ao pedido pendente e vem da mensagem recebida, fora da interpretação do modelo.
       const anterior = atual.contexto?.campanhaSitePendente;
       const referencia = typeof anterior === 'string' && atual.oportunidade_pendente_em
-        ? anterior : qualificaPedidoFesta(resultado) ? campanhaDaMensagemSite(empresa, mensagem.texto) : null;
+        ? anterior : qualificaPedidoFesta(resultado) ? campanhaDaMensagemSite(empresa, texto) : null;
       if (referencia) contexto.campanhaSitePendente = referencia;
     }
     delete contexto.ultimoEntendimento;

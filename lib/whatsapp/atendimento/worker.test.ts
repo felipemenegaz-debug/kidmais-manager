@@ -1163,7 +1163,7 @@ test('Wall-e A1 (D-TA-2): aviso de transcrição na resposta automática da fase
       });
       await worker.processarAtendimento({ interpretar: async () => ({ intencao: 'HUMANO' as const, perguntaId: null, data: null, convidados: null }), enviar: async () => 'id', direitoModelo: async () => true });
       const leitura = comandos.find((c) => c.sql.includes('SELECT texto,'))!;
-      assert.match(leitura.sql, /SELECT texto,to_jsonb\(m\)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m /, `${caso.nome}: origem lida na mesma linha, sem citar a coluna da 144`);
+      assert.match(leitura.sql, /SELECT texto,id,to_jsonb\(m\)->>'texto_origem' AS texto_origem FROM whatsapp_atendimento_mensagens m /, `${caso.nome}: origem lida na mesma linha, sem citar a coluna da 144`);
       const saida = comandos.find((c) => c.sql.includes("'SAIDA',$5,'PENDENTE',$6"));
       assert.equal(saida?.args?.[4], caso.aviso ? `${core.AVISO_TRANSCRICAO}\n\n${resposta}` : resposta, caso.nome);
       // r2 (achados 2 e 3): a saída com o aviso leva a marca em `fonte`; sem o aviso, a fase B continua sem `fonte`.
