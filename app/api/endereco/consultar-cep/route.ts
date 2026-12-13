@@ -1,7 +1,7 @@
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { consultaCepExternaLigada } from "@/lib/endereco/consulta-cep-externa";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -102,7 +102,7 @@ export const POST = rota("/api/endereco/consultar-cep", async function POST(requ
       ),
     );
   } catch (error) {
-    console.error("[Kidmais Endereço API] erro ao consultar CEP", erroParaLog(error));
+    registrar("[Kidmais Endereço API]", "erro ao consultar CEP", { erro: error }, "erro");
     return noStore(
       NextResponse.json(
         {

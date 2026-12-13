@@ -7,6 +7,8 @@ import { z } from 'zod';
 import * as errosDoServidor from '../../../lib/http/erros-do-servidor.ts';
 // Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
 import * as rotaObservada from '../../../lib/log/rota.ts';
+// Observabilidade 6b-2b: as linhas de erro do piloto passam pelo logger real (tabela de eventos).
+import * as registroDoLog from '../../../lib/log/registro.ts';
 
 const requireLocal = createRequire(import.meta.url);
 const contratoId = '00000000-0000-4000-8000-000000000001';
@@ -28,6 +30,11 @@ function ambiente() {
       return { validacaoId: 'synthetic-challenge', destinoMascarado: '***88' };
     },
   };
+  // A linha do logger real vai para o mesmo console capturado: "sem logs" continua cobrindo o registrar().
+  const registroCapturado = {
+    registrar: (prefixo: string, evento: string, campos?: unknown, nivel?: 'info' | 'aviso' | 'erro') =>
+      registroDoLog.registrar(prefixo, evento, campos, nivel, (linha: string) => { logs.push([linha]); }),
+  };
   function carregar(file: URL, dependencies: Record<string, unknown>) {
     const exports: Record<string, unknown> = {};
     const code = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -35,7 +42,7 @@ function ambiente() {
     }).outputText;
     new Function('require', 'exports', 'console', code)((name: string) => {
       // No real service, provider or database module may be loaded by this test.
-      if (name === '@/lib/log/rota') return rotaObservada; assert.ok(Object.hasOwn(dependencies, name), 'Unexpected dependency');
+      if (name === '@/lib/log/rota') return rotaObservada; if (name === '@/lib/log/registro') return registroCapturado; assert.ok(Object.hasOwn(dependencies, name), 'Unexpected dependency');
       return dependencies[name];
     }, exports, safeConsole);
     return exports;

@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { enviarOtpComAmbiente } from "@/lib/identidade/delivery";
@@ -9,6 +9,7 @@ import {
 import { limitarPublico } from "@/lib/http/limite-publico";
 import { LIMITES } from "@/lib/area-familia/limites";
 import { limitarRotaPublicaNoBanco } from "@/lib/area-familia/http";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -95,10 +96,7 @@ export const POST = rota("/api/identidade/receber-por-email", async function POS
       );
     }
 
-    console.error(
-      "[Kidmais Identidade API] erro não tratado ao enviar o código por e-mail",
-      erroParaLog(error),
-    );
+    registrar("[Kidmais Identidade API]", "erro não tratado ao enviar o código por e-mail", { erro: error }, "erro");
 
     return noStore(
       NextResponse.json(

@@ -1,4 +1,4 @@
-import { erroParaLog, registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
@@ -16,6 +16,7 @@ import { cancelamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { situacaoRecusa } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
 import { detalhesFechamentoNegociado } from '@/lib/fechamentos/propostas/revisar-proposta';
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -38,7 +39,7 @@ function erro(error: unknown) {
   if (error instanceof CondicaoPagamentoError || error instanceof z.ZodError || error instanceof SyntaxError) {
     return resposta({ ok: false, erro: "Dados da revisão inválidos. Confira os valores e a precisão de centavos.", codigo: "DADOS_INVALIDOS" }, 400);
   }
-  console.error("[Revisão comercial]", erroParaLog(error));
+  registrar("[Revisão comercial]", "erro não tratado", { erro: error }, "erro");
   return resposta({ ok: false, erro: "Não foi possível processar a revisão." }, 500);
 }
 

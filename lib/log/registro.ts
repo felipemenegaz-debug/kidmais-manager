@@ -1,36 +1,36 @@
-import { erroParaLog } from "../db/erro-seguro.ts";
-import { camposDoContexto, ehMetodoHttp, type ContextoDaRequisicao } from "./contexto.ts";
+import { camposDoContexto, type ContextoDaRequisicao } from "./contexto.ts";
+import { OMITIDO, PREFIXOS_DECLARADOS, declaracaoDoEvento, validarChave } from "./eventos.ts";
 
 /**
- * Logger estruturado do servidor (observabilidade 6b-1, 12/12/2026). Linha `<prefixo> <evento> {json}`: prefixo e
- * evento são literais de quem chama; o JSON sai só por LISTA FECHADA de chaves, nunca por máscara de texto.
+ * Logger estruturado do servidor (observabilidade 6b-1, 12/12/2026; tabela de eventos na 6b-2b, 13/12/2026). Linha
+ * `<prefixo> <evento> {json}`: prefixo e evento são literais de quem chama; o JSON sai só por LISTA FECHADA de chaves,
+ * declarada por evento em lib/log/eventos.ts, nunca por máscara de texto.
  *
  * - `req`, `rota` e `empresa` saem SÓ do contexto da requisição: o aberto no fluxo assíncrono (lib/log/contexto.ts) ou
  *   o passado explicitamente no parâmetro interno `contexto` (objeto ContextoDaRequisicao criado só por lib/log/rota.ts,
  *   que o usa na linha `lenta`). Se vierem nos campos do evento, são descartados: o evento não informa nem sobrescreve
  *   esses três. Com contexto, saem `req` e `rota` (se no formato estrito) e `empresa` (uuid comprovado, ou null);
  *   sem contexto, nenhum dos três aparece.
- * - Chaves aceitas do evento na 6b-1: `metodo` (lista fechada, ou null), `status` e `ms` (inteiros, ou null) e `erro`
- *   (saída de erroParaLog, nunca texto livre). Valor fora da finalidade da chave vira `[omitido]`. QUALQUER outra chave
- *   é descartada (não entra na linha, nem como `[omitido]`): id de usuário, id de sessão, e-mail, caminho, texto livre.
- *   Eventos futuros (6b-2) declaram as suas chaves numa tabela por evento, cada uma com a validação da sua finalidade;
- *   nunca um campo de nome qualquer.
+ * - Chaves do evento: só as declaradas para o par `prefixo + evento` na tabela EVENTOS (lib/log/eventos.ts), na ordem
+ *   da declaração, cada uma com o validador da sua finalidade (`erro` por erroParaLog; `status` e `ms` inteiros;
+ *   `metodo` lista fechada; `codigo` no formato CODIGO; `motivo` da enumeração do evento). Valor fora do validador vira
+ *   `[omitido]`. QUALQUER chave não declarada é descartada (não entra na linha, nem como `[omitido]`). Evento fora da
+ *   tabela sai só com o contexto. Não existe validador de texto livre: mensagem de erro nunca chega à linha.
+ * - Prefixo: um dos PREFIXOS_DECLARADOS (os literais da tabela, como `[Festa]` ou `[Asaas webhook]`) ou o formato
+ *   `[Kidmais …]`; fora disso, `[Kidmais log]`. Evento: minúscula inicial e até 60 caracteres de letras, dígitos,
+ *   espaço, `_` e `-` (a maiúscula é aceita depois da primeira letra, como em "erro ao consultar CEP"); fora disso,
+ *   `evento`.
  *
- * Importa só node:async_hooks (pelo contexto) e lib/db/erro-seguro.ts, por caminho relativo com `.ts`: os crons o
- * carregam fora do Next (`node --experimental-strip-types`), sem o alias `@/`. Nunca lança.
+ * Evento novo: declare em lib/log/eventos.ts (o comentário de lá diz como) e chame registrar() com os mesmos literais.
+ *
+ * Importa só node:async_hooks (pelo contexto), lib/db/erro-seguro.ts (pela tabela) e os vizinhos de lib/log, por
+ * caminho relativo com `.ts`: os crons o carregam fora do Next (`node --experimental-strip-types`), sem o alias `@/`.
+ * Nunca lança.
  */
 
-export const OMITIDO = "[omitido]";
+export { OMITIDO };
 
 type Saida = (linha: string) => void;
-
-/** As chaves do evento aceitas na 6b-1, na ordem em que saem, cada uma com a validação da sua finalidade. */
-const CHAVES_DO_EVENTO: ReadonlyArray<readonly [string, (valor: unknown) => unknown]> = [
-  ["metodo", (valor) => (ehMetodoHttp(valor) ? valor : valor === null ? null : OMITIDO)],
-  ["status", (valor) => (Number.isSafeInteger(valor) ? valor : valor === null ? null : OMITIDO)],
-  ["ms", (valor) => (Number.isSafeInteger(valor) ? valor : valor === null ? null : OMITIDO)],
-  ["erro", (valor) => JSON.parse(erroParaLog(valor))],
-];
 
 function lerProprio(campos: object, chave: string): { tem: boolean; valor?: unknown } {
   if (!Object.prototype.hasOwnProperty.call(campos, chave)) return { tem: false };
@@ -38,10 +38,15 @@ function lerProprio(campos: object, chave: string): { tem: boolean; valor?: unkn
 }
 
 /**
- * Objeto JSON seguro da linha: `req` e `rota` do contexto, as chaves aceitas do evento (na ordem fixa de
- * CHAVES_DO_EVENTO) e `empresa` do contexto. `contexto` é interno (lib/log/rota.ts); sem ele, vale o contexto aberto.
+ * Objeto JSON seguro da linha: `req` e `rota` do contexto, as chaves declaradas para `prefixo + evento` (na ordem da
+ * declaração) e `empresa` do contexto. `contexto` é interno (lib/log/rota.ts); sem ele, vale o contexto aberto.
  */
-export function camposSeguros(campos: unknown, contexto?: ContextoDaRequisicao): Record<string, unknown> {
+export function camposSeguros(
+  prefixo: string,
+  evento: string,
+  campos: unknown,
+  contexto?: ContextoDaRequisicao,
+): Record<string, unknown> {
   const saida: Record<string, unknown> = {};
   let doContexto: Record<string, string> | null = null;
   try {
@@ -51,12 +56,13 @@ export function camposSeguros(campos: unknown, contexto?: ContextoDaRequisicao):
   }
   if (doContexto?.req) saida.req = doContexto.req;
   if (doContexto?.rota) saida.rota = doContexto.rota;
+  const declaracao = declaracaoDoEvento(prefixo, evento);
   const objeto = campos !== null && typeof campos === "object" && !Array.isArray(campos) ? campos : null;
-  if (objeto) {
-    for (const [chave, validar] of CHAVES_DO_EVENTO) {
+  if (declaracao && objeto) {
+    for (const chave of declaracao.chaves) {
       try {
         const lido = lerProprio(objeto, chave);
-        if (lido.tem) saida[chave] = validar(lido.valor);
+        if (lido.tem) saida[chave] = validarChave(chave, lido.valor, declaracao);
       } catch {
         saida[chave] = OMITIDO;
       }
@@ -66,16 +72,22 @@ export function camposSeguros(campos: unknown, contexto?: ContextoDaRequisicao):
   return saida;
 }
 
-/** Prefixo `[Kidmais algo]` e evento `palavra` ou `palavras com espaço` (literais de código). */
+/** Prefixo `[Kidmais algo]` (os demais só pela lista declarada) e evento `palavra` ou `palavras com espaço`. */
 const PREFIXO = /^\[Kidmais [A-Za-zÀ-ÿ0-9 _-]{1,40}\]$/;
-const EVENTO = /^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/;
+const EVENTO = /^[a-zà-ÿ][A-Za-zÀ-ÿ0-9 _-]{0,59}$/;
 
-/** A linha inteira. Prefixo ou evento fora do formato viram marcadores fixos. Nunca lança. */
+function prefixoAceito(prefixo: unknown): prefixo is string {
+  return typeof prefixo === "string" && (PREFIXOS_DECLARADOS.has(prefixo) || PREFIXO.test(prefixo));
+}
+
+/** A linha inteira. Prefixo ou evento fora do formato viram marcadores fixos (e sem campos). Nunca lança. */
 export function linhaDeLog(prefixo: string, evento: string, campos?: unknown, contexto?: ContextoDaRequisicao): string {
-  const p = typeof prefixo === "string" && PREFIXO.test(prefixo) ? prefixo : "[Kidmais log]";
-  const e = typeof evento === "string" && EVENTO.test(evento) ? evento : "evento";
+  let p = "[Kidmais log]";
+  let e = "evento";
   try {
-    return `${p} ${e} ${JSON.stringify(camposSeguros(campos, contexto))}`;
+    if (prefixoAceito(prefixo)) p = prefixo;
+    if (typeof evento === "string" && EVENTO.test(evento)) e = evento;
+    return `${p} ${e} ${JSON.stringify(camposSeguros(p, e, campos, contexto))}`;
   } catch {
     return `${p} ${e} {}`;
   }

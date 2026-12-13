@@ -104,7 +104,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
 | Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo. |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -277,7 +277,13 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   inevitável, regenere com `node --experimental-strip-types lib/arquitetura/console-gerar.ts --gravar` e justifique na
   PR. As exceções permanentes (o logger, os funis `erros-do-servidor.ts` e `erros-do-processo.ts` e as ferramentas
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
-  113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções.
+  113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
+  depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
+  os mesmos 19 nas 9 exceções.
+- Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
+  chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
+  esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
+  prefixo e evento, sem `console` nesses arquivos).
 - Testes órfãos (fatia 7c, 11/12/2026): o inventário sai de
   `node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventario` (cada teste e quem o executa).
   Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado; o `registro-migrations-banco.test.cjs`
@@ -418,6 +424,28 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   `lenta` compara a duração bruta; só o `ms` do JSON é arredondado. Nunca lança e importa só `node:async_hooks` e
   `lib/db/erro-seguro.ts` (roda também fora do Next). Falta: migrar os `console.*` existentes para o logger (6b-2; desde a
   6b-2a a catraca `console-no-servidor.test.ts`, seção 8, impede `console.*` novo) e prazo global de consulta (6c).
+  **6b-2b (13/12/2026), tabela de eventos e piloto de `app/api`**: cada evento é o par `prefixo + evento` declarado em
+  `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), com as suas chaves na ordem em que saem. O nome da chave
+  escolhe o validador, de lista fechada: `erro` (saída de `erroParaLog`), `status` (inteiro), `codigo`
+  (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos) e `motivo` (enumeração de literais declarada no evento); `metodo` e
+  `ms` só nos três eventos que já existiam (`[Kidmais requisição] lenta`, `[Kidmais requisição] erro não tratado` e
+  `[Kidmais processo] rejeição não tratada`). Não existe validador de texto livre. Valor fora do validador sai
+  `[omitido]`, chave não declarada some, evento fora da tabela sai só com `req`/`rota`/`empresa` do contexto. Os
+  prefixos da tabela são aceitos por lista (literais, inclusive os que não são `[Kidmais …]`, como `[Festa]` e
+  `[Asaas webhook]`); os demais seguem o formato `[Kidmais …]`, e fora dos dois a linha sai como `[Kidmais log]`.
+  Nenhum prefixo foi renomeado. O evento é o texto da linha antiga sem o valor variável: `serviço respondeu 503` virou
+  `serviço respondeu` com `{"status":503}`; `configuração ausente (503 INDISPONIVEL)` virou `configuração ausente`
+  com `status` e `codigo`; as recusas da disponibilidade viraram o evento `recusa` com `motivo` (`fila cheia`,
+  `pedido cancelado antes da admissão`, `consulta cancelada pelo cliente`), `status` e, na fila cheia, `codigo`. As
+  linhas antigas sem texto depois do prefixo (`[PerfilEmpresa]`, `[UsuariosAdmin]`, `[Revisão comercial]`, `[Festa]`)
+  ganharam o evento `erro não tratado`. O piloto migrou 33 linhas `console.*` de 27 arquivos de `app/api` para
+  `registrar(..., "erro")`; as 14 restantes de `app/api` (composições da IA, `acesso/recuperacao`, `cadastro`, `health`,
+  webhooks Gupshup/Meta, MCP, autenticação, modo do modelo do WhatsApp) ficam para depois. Só a linha de log mudou:
+  resposta HTTP e fluxo são os de antes (provas em `lib/http/erros-do-servidor.test.ts`).
+  **Como declarar evento novo**: (1) acrescente em `EVENTOS` o `{ prefixo, evento, chaves }` com literais (e `motivos`
+  se houver `motivo`); (2) chame `registrar("<prefixo>", "<evento>", { ... }, nivel)` com os mesmos literais, passando o
+  erro cru em `erro` (quem sanitiza é o logger) e nunca texto livre; (3) se a linha substitui um `console.*`, regenere a
+  catraca com `console-gerar.ts --gravar` (o total só cai). `lib/log/eventos.test.ts` reprova par fora da tabela.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

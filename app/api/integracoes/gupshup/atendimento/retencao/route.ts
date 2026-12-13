@@ -1,5 +1,6 @@
 import { secretMatches } from '@/lib/integracoes/gupshup/webhook';
 import { executarRetencao } from '@/lib/whatsapp/atendimento/privacidade';
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -20,7 +21,7 @@ export const POST = rota("/api/integracoes/gupshup/atendimento/retencao", async 
   catch (erro) {
     const e = erro as { message?: unknown; code?: unknown } | null;
     const codigo = typeof e?.message === 'string' && /^ATENDIMENTO_[A-Z_]+$/.test(e.message) ? e.message : typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) ? `SQLSTATE_${e.code}` : 'ERRO_INTERNO';
-    console.error('[Atendimento WhatsApp] retenção falhou: %s', codigo);
+    registrar("[Atendimento WhatsApp]", "retenção falhou", { codigo }, "erro");
     return new Response(null, { status: 503 });
   }
 });

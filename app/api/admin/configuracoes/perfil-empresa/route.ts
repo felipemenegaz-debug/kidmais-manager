@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { ZodError, z } from 'zod';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
-import { erroParaLog, registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { registrarAuditoria } from '@/lib/clientes/repositories/auditoria.repository';
 import { ClienteServiceError, isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
@@ -11,6 +11,7 @@ import { criarPerfilDaEmpresa, elegibilidadeConcessaoInicial } from '@/lib/perfi
 import { LOGO_MAX_DATA_URL } from '@/lib/perfil/logo-limites';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant, perfilDoTenantOuNulo } from '@/lib/perfil/tenant';
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
@@ -90,7 +91,7 @@ function fail(error: unknown) {
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.', codigo: 'PERFIL_CONFLITO' }, 409);
-    console.error('[PerfilEmpresa]', erroParaLog(error));
+    registrar("[PerfilEmpresa]", "erro não tratado", { erro: error }, "erro");
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 
