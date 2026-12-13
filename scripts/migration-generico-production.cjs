@@ -466,6 +466,14 @@ const MIGRATIONS = Object.freeze({
     // e REVOKE das duas funções da 157 (posse delas). Sem GRANT, sem tabela nova.
     privilegios: {criaNoSchema: true, alteradas: ['ia_importacoes'],
       funcoes: ['kidmais_157_e_eliminacao(text,jsonb,jsonb)', 'kidmais_157_eliminar_documento(uuid,uuid,text,text,text,uuid)'], referenciadas: []}}),
+  '159': congelar({escopo: 'triagem de oportunidades. Troca o CHECK de status de marketing_contatos sem atualizar linhas. Exige a 085, a 122 e, no registro, a 158',
+    arquivos: [['precheck', 'database/checks/20261212_159_precheck.sql', '274ca66ca1367e611d12229b4d22760da54917c9bdc8da6ad62cff817bdfac37'],
+      ['migration', 'database/migrations/20261212_159_triagem_oportunidades.sql', 'a6b80628240a599b600b9e62307c82a93425c0a129bac42219a1b0997865afbd'],
+      ['postcheck', 'database/checks/20261212_159_postcheck.sql', '08cc9cee3d06c92577dcd28b7f1b6b46f4e055dcbebb91b9f0c75aae66ed8479']],
+    criados: [restricaoNaTabela('marketing_contatos', 'marketing_contatos_triagem_ck')],
+    removidos: [restricaoNaTabela('marketing_contatos', 'marketing_contatos_status')],
+    origem: [restricaoNaTabela('marketing_contatos', 'marketing_contatos_status')],
+    privilegios: {criaNoSchema: false, alteradas: ['marketing_contatos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -629,7 +637,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157 e a 158 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158 e a 159 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -887,7 +895,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

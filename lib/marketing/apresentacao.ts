@@ -26,7 +26,7 @@ export function dataHoraBr(iso: string | null | undefined) {
 }
 
 export const ROTULO_STATUS_CAMPANHA: Record<string, string> = { ATIVA: "Ativa", PAUSADA: "Pausada", ARQUIVADA: "Arquivada" };
-export const ROTULO_STATUS_CONTATO: Record<string, string> = { NOVO: "Novo", EM_ATENDIMENTO: "Em atendimento", CONVERTIDO: "Virou negociação", DESCARTADO: "Descartado" };
+export const ROTULO_STATUS_CONTATO: Record<string, string> = { NOVO: "Novo", EM_ATENDIMENTO: "Em atendimento", CONVERTIDO: "Virou negociação", DESCARTADO: "Descartado", ARQUIVADO: "Arquivado", ARQUIVADO_ATENDIMENTO: "Arquivado em atendimento", SPAM: "Spam", DUPLICADO: "Duplicado" };
 export const ROTULO_ESTADO_SITE: Record<string, string> = { RASCUNHO: "Nunca publicado", PUBLICADO: "Publicado", DESPUBLICADO: "Despublicado" };
 export const ROTULO_STATUS_DOMINIO: Record<string, string> = {
   PENDENTE_DNS: "Aguardando DNS", VERIFICADO: "Verificado", ATIVO: "Ativo", FALHOU: "Verificação falhou", REMOVIDO: "Removido",

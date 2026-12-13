@@ -118,6 +118,7 @@ export const TERMOS_DA_TAXA: Record<(typeof TAXAS_SAFRA)[number]["taxa"], { nume
 export const DETALHES_SAFRA = [
   { indicador: "cancelaram", rotulo: "Cancelaram" },
   { indicador: "emAberto", rotulo: "Em aberto" },
+  { indicador: "arquivadas", rotulo: "Arquivadas" },
   { indicador: "perdidas", rotulo: "Perdidas" },
   { indicador: "recebidoLiquido", rotulo: "Recebido" },
   { indicador: "pedidos", rotulo: "Pedidos de contato (a mesma pessoa pode pedir mais de uma vez)" },

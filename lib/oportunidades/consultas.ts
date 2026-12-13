@@ -22,17 +22,21 @@ const WALLE_132 = {
   filtro: ' AND o.anonimizado_em IS NULL AND (o.contato_id IS NULL OR o.ambiente=$3::text)',
 };
 const SEM_132 = { colunas: ',k.canal_atendimento AS canal,false AS walle,NULL::uuid AS conversa_id', juncao: '', filtro: '' };
-const base = (w: typeof WALLE_132) => `WITH alvos AS (
+type Visao = 'ativas'|'arquivo'|'perdas';
+const base = (w: typeof WALLE_132, visao:Visao='ativas', painel=false, legado=false) => `WITH alvos AS (
  SELECT k.id,k.empresa_id,'CONTATO'::text AS tipo,k.nome,k.cliente_id,k.status,NULL::numeric AS valor,k.data_desejada AS data_evento,
- k.responsavel_id,k.recebido_em AS criada_em${w.colunas} FROM marketing_contatos k${w.juncao} WHERE k.empresa_id=$1::uuid AND k.status IN ('NOVO','EM_ATENDIMENTO')
+ k.responsavel_id,k.recebido_em AS criada_em${w.colunas}
+ ${painel?',k.xmin::text AS versao,k.estabelecimento_id,k.telefone,k.perda_motivo,k.perdida_em,k.atualizado_em':''} FROM marketing_contatos k${w.juncao} WHERE k.empresa_id=$1::uuid AND ${visao==='arquivo'?"k.status IN ('ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO')":visao==='perdas'?"k.status='DESCARTADO' AND k.perdida_em IS NOT NULL":"k.status IN ('NOVO','EM_ATENDIMENTO')"}
  AND k.fechamento_id IS NULL${w.filtro}
  UNION ALL
  SELECT f.id,f.empresa_id,'FECHAMENTO',coalesce(c.nome_completo,'Cliente não vinculado'),f.cliente_id,f.status,
  coalesce(f.valor_aprovado,f.valor_negociado,f.valor_tabela),f.data_evento,f.usuario_responsavel_id,f.iniciado_em,NULL::text,false,NULL::uuid
+ ${painel?',NULL::text,f.estabelecimento_id,c.telefone,f.perda_motivo,f.perdida_em,NULL::timestamptz':''}
  FROM fechamentos f LEFT JOIN clientes c ON c.empresa_id=f.empresa_id AND c.id=f.cliente_id WHERE f.empresa_id=$1::uuid
- AND f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO','AGUARDANDO_CONTRATO','CONTRATO_ASSINADO','AGUARDANDO_PAGAMENTO')
+ AND ${visao==='arquivo'?'false':visao==='perdas'?'f.perdida_em IS NOT NULL':"f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO','AGUARDANDO_CONTRATO','CONTRATO_ASSINADO','AGUARDANDO_PAGAMENTO')"}
 )
  SELECT a.id::text,a.tipo,a.nome,a.cliente_id::text AS "clienteId",a.status,a.valor::text,a.data_evento::text AS "dataEvento",
+ ${painel?`a.versao,p.xmin::text AS "versaoAcao",a.estabelecimento_id AS "estabelecimentoId",a.telefone,a.perda_motivo AS "motivoPerda",(coalesce(a.perdida_em,a.atualizado_em,a.criada_em) AT TIME ZONE 'America/Sao_Paulo')::date::text AS "alteradaEm",a.criada_em::text AS "criadaEm",`:''}
  a.canal,a.walle AS "origemWalle",a.conversa_id::text AS "conversaId",
  coalesce(p.responsavel_id,a.responsavel_id)::text AS "responsavelId",
  CASE WHEN p.id IS NULL THEN NULL ELSE jsonb_build_object('id',p.id,'tipo',p.tipo,'data',p.data::text,'observacao',p.observacao,'responsavelId',p.responsavel_id) END AS proxima,
@@ -42,7 +46,7 @@ const base = (w: typeof WALLE_132) => `WITH alvos AS (
  FROM alvos a LEFT JOIN oportunidades_acoes p ON p.empresa_id=a.empresa_id AND p.encerrada_em IS NULL
  AND ((a.tipo='CONTATO' AND p.contato_id=a.id) OR (a.tipo='FECHAMENTO' AND p.fechamento_id=a.id))
  WHERE ($2::uuid IS NULL OR coalesce(p.responsavel_id,a.responsavel_id)=$2::uuid)
- ORDER BY p.data NULLS FIRST,a.criada_em,a.id`;
+ ORDER BY ${visao==='ativas'?'p.data NULLS FIRST,a.criada_em,a.id':'coalesce(a.perdida_em,a.atualizado_em) DESC,a.id LIMIT 26 OFFSET '+(legado?'$3::int':'$4::int')}`;
 
 export async function listarOportunidades(tx: DbExecutor,empresaId: string,responsavelId: string | null = null,ambiente: string | null = ambienteDoDeploy()): Promise<Oportunidade[]> {
   await exigirSchema(tx);
@@ -116,4 +120,18 @@ async function conversoesDoFunil(tx: DbExecutor,empresaId: string,de: string,ate
     conversoes.push({de:origem,para:destino,...linha,percentual:linha.base ? linha.convertidas/linha.base*100 : null});
   }
   return conversoes;
+}
+
+export async function listarPainel(tx:DbExecutor,empresa:string,responsavel:string|null,visao:Visao,inicio:number){
+  await exigirSchema(tx);
+  const com132=await tem132(tx);
+  const params:unknown[]=[empresa,responsavel];
+  if(com132) params.push(ambienteDoDeploy());
+  if(visao!=='ativas') params.push(inicio);
+  const {rows}=await tx.query<Oportunidade>(com132?base(WALLE_132,visao,true):base(SEM_132,visao,true,true),params);
+  const mais=visao!=='ativas'&&rows.length>25;
+  return {mais,itens:(mais?rows.slice(0,25):rows).map(v=>({...v,
+    etapa:visao==='arquivo'?'Arquivada':visao==='perdas'?'Perdida':v.status==='EM_ATENDIMENTO'?'Em atendimento':etapaDoEstado(v.status,v.tipo==='CONTATO')!,
+    href:v.tipo==='CONTATO'?(v.origemWalle&&v.conversaId?`/admin/atendimento?conversa=${encodeURIComponent(v.conversaId)}`:v.clienteId?`/clientes/${v.clienteId}`:'/admin/marketing/origens'):`/admin/fechamentos/${v.id}/revisao`
+  }))};
 }
