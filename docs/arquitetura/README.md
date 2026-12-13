@@ -262,8 +262,22 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente) e
   [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR) e
   [testes-orfaos.test.ts](../../lib/arquitetura/testes-orfaos.test.ts) (todo arquivo de teste é executado por algum
-  comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`). A IA tem ainda o seu
+  comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
+  (erro cru no log, seção 9) e [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
+  (`console.*` no servidor). A IA tem ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
+- Catraca do `console.*` no servidor (6b-2a, 12/12/2026): no mesmo alcance de `erros-no-log`
+  ([arquivos-do-servidor.ts](../../lib/arquitetura/arquivos-do-servidor.ts): `lib`, `app/api`, todo `route.ts`, páginas e
+  layouts de servidor, `instrumentation.ts`, `proxy.ts`; sem testes, `scripts/`, `components/`, `docs/`), conta pela AST
+  cada acesso `console.<método>` por arquivo, chamada ou referência (`= console.error`, `console.warn = ...`,
+  `console["error"]`); comentário e texto não contam, e o acesso que não dá para contar (`const { error } = console`,
+  `console[chave]`, `globalThis.console`) reprova. A [linha de base](../../lib/arquitetura/console-linha-de-base.json)
+  tem a contagem de cada arquivo e só diminui: arquivo acima da base, arquivo novo, base acima do real e arquivo que
+  sumiu reprovam. Linha de log nova usa `registrar()` de [lib/log/registro.ts](../../lib/log/registro.ts); se for
+  inevitável, regenere com `node --experimental-strip-types lib/arquitetura/console-gerar.ts --gravar` e justifique na
+  PR. As exceções permanentes (o logger, os funis `erros-do-servidor.ts` e `erros-do-processo.ts` e as ferramentas
+  locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
+  113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções.
 - Testes órfãos (fatia 7c, 11/12/2026): o inventário sai de
   `node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventario` (cada teste e quem o executa).
   Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado; o `registro-migrations-banco.test.cjs`
@@ -402,8 +416,8 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   (`metodo`, `status`, `ms`, `erro`, cada uma validada pela sua finalidade; valor fora dela vira `[omitido]`) e
   descarta qualquer outra chave; os eventos da 6b-2 declaram as suas chaves numa tabela por evento. O limiar da linha
   `lenta` compara a duração bruta; só o `ms` do JSON é arredondado. Nunca lança e importa só `node:async_hooks` e
-  `lib/db/erro-seguro.ts` (roda também fora do Next). Falta: migrar os `console.*` existentes para o logger (6b-2) e
-  prazo global de consulta (6c).
+  `lib/db/erro-seguro.ts` (roda também fora do Next). Falta: migrar os `console.*` existentes para o logger (6b-2; desde a
+  6b-2a a catraca `console-no-servidor.test.ts`, seção 8, impede `console.*` novo) e prazo global de consulta (6c).
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
