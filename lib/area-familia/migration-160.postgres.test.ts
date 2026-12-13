@@ -16,6 +16,8 @@ import { assinaturaEstruturaFestaCom104, assinaturaEstruturaFestaCom160, estrutu
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const UP = readFileSync("database/migrations/20261213_160_lembrete_aniversario.sql", "utf8");
+// Portão de deploy (Astra r1, P1): declarado na sessão, como o registro faz na transação do corpo.
+const PORTAO = "SET kidmais.portao_160 = 'codigo-com-assinatura-160-live'";
 const DOWN = readFileSync("database/rollback/20261213_160_lembrete_aniversario_down.sql", "utf8");
 const PRE = readFileSync("database/checks/20261213_160_precheck.sql", "utf8");
 const POS = readFileSync("database/checks/20261213_160_postcheck.sql", "utf8");
@@ -31,6 +33,7 @@ test.before(async () => {
   a = await conectarDescartavel();
   b = await conectarDescartavel({ travar: false });
   com125 = (await a.query("SELECT to_regclass('public.festa_pendencias_familia') IS NOT NULL AS ok")).rows[0].ok;
+  await a.query(PORTAO);
 });
 test.after(async () => { for (const c of [a, b]) if (c) await encerrarDescartavel(c); });
 
@@ -63,6 +66,11 @@ test("160: ciclo — precheck → up → postcheck; repetidos recusam; down conf
   if (await instalada()) await a.query(CONFIRMA + DOWN);
   const da159 = await catalogo();
   assert.equal(await assinaturaFesta(), assinaturaEstruturaFestaCom104, "antes: a estrutura de Festa com a 104");
+  // Sem o portão declarado, o up recusa sem efeito.
+  await a.query("RESET kidmais.portao_160");
+  await recusa(UP, /160: portão de deploy não declarado/, "up sem o portão");
+  assert.deepEqual(await catalogo(), da159, "a recusa do portão não altera nada");
+  await a.query(PORTAO);
   await a.query(PRE);
   await a.query(UP);
   await a.query(POS);
@@ -99,6 +107,8 @@ test("160: precheck e up recusam a base fora do esperado (ROLLBACK)", { skip: !o
 const DO_POS = POS.slice(POS.indexOf("DO $$"), POS.lastIndexOf("END $$;") + "END $$;".length);
 const NEGATIVOS: Array<[string, string, RegExp]> = [
   ["coluna com padrão", `ALTER TABLE ${T} ALTER COLUMN aviso_versao SET DEFAULT '2026-12-13-privacidade'`, /colunas de aniversario_lembrete_autorizacoes divergentes/],
+  ["id com padrão constante", `ALTER TABLE ${T} ALTER COLUMN id SET DEFAULT '00000000-0000-0000-0000-000000000001'::uuid`, /colunas de aniversario_lembrete_autorizacoes divergentes/],
+  ["autorizada_em com outro relógio", `ALTER TABLE ${T} ALTER COLUMN autorizada_em SET DEFAULT now()`, /colunas de aniversario_lembrete_autorizacoes divergentes/],
   ["coluna anulável", `ALTER TABLE ${T} ALTER COLUMN festa_id DROP NOT NULL`, /colunas de aniversario_lembrete_autorizacoes divergentes/],
   ["FK com CASCADE", `ALTER TABLE ${T} DROP CONSTRAINT kidmais160_autorizacoes_aniversariante_fk, ADD CONSTRAINT kidmais160_autorizacoes_aniversariante_fk FOREIGN KEY (aniversariante_id) REFERENCES public.aniversariantes(id) ON DELETE CASCADE`, /restrições de aniversario_lembrete_autorizacoes divergentes/],
   ["CHECK do aviso frouxo", `ALTER TABLE ${T} DROP CONSTRAINT kidmais160_autorizacoes_aviso_check, ADD CONSTRAINT kidmais160_autorizacoes_aviso_check CHECK (aviso_versao <> '')`, /restrições de aniversario_lembrete_autorizacoes divergentes/],

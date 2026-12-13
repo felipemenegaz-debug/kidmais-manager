@@ -339,4 +339,9 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
   };
   await assert.rejects(receita.aplicarMigration(falso, "20261123_135_whatsapp_consumo_mensal.sql", () => []), /erro original da migration/);
   assert.deepEqual(enviados, ["SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'", "<migration>", "ROLLBACK", "RESET kidmais.portao_135"]);
+  // 160 (Astra r1 da fidelidade 3b): o mesmo portão de deploy, com o nome e o valor dela.
+  enviados.length = 0;
+  abortada = false;
+  await assert.rejects(receita.aplicarMigration(falso, "20261213_160_lembrete_aniversario.sql", () => []), /erro original da migration/);
+  assert.deepEqual(enviados, ["SET kidmais.portao_160 = 'codigo-com-assinatura-160-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_160"]);
 });

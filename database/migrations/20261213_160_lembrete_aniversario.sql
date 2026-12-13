@@ -15,12 +15,19 @@
 -- Eliminação: sem gatilho de DELETE nem função privilegiada; a prova sai pelo procedimento da guarda (docs/lgpd
 -- CALENDARIO-DE-ELIMINACOES.md, seção 2, item 8), selecionando pelos dois vínculos. FKs ON DELETE RESTRICT.
 -- Antecessora no registro: 159 (ordem da promoção). Exige a 123 e a 125 (conferidas pelo precheck).
+-- PORTÃO DE DEPLOY (Astra r1, P1): o gatilho novo em festas muda a assinatura da estrutura de Festa (lib/festas/estrutura-016.ts);
+-- um build que não aceita a assinatura da 160 responde 503 no módulo Festa. Só aplicar com o código que a aceita LIVE em todas as
+-- instâncias (web e worker), nenhum build anterior vivo; o registro declara isso com --portao-160 e faz, na transação do corpo:
+--   SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live';
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SET LOCAL search_path = public, pg_catalog;
 
 DO $$ BEGIN
+  IF current_setting('kidmais.portao_160', true) IS DISTINCT FROM 'codigo-com-assinatura-160-live' THEN
+    RAISE EXCEPTION '160: portão de deploy não declarado (SET kidmais.portao_160 = ''codigo-com-assinatura-160-live'' só com o código que aceita a assinatura de Festa da 160 LIVE em todas as instâncias)';
+  END IF;
   IF to_regclass('public.area_familia_eventos') IS NULL OR to_regclass('public.festa_pessoas') IS NULL
      OR to_regclass('public.contrato_fluxos') IS NULL OR to_regclass('public.memberships') IS NULL
      OR to_regprocedure('public.kidmais_125_evento_pessoas_da_festa()') IS NULL THEN

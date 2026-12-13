@@ -67,6 +67,9 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       if (sql === g.sqlEstado(id)) return {rows: [{...atual.linha}]};
       const suc = g.SUCESSORA_DE_ESTADO[id];
       if (suc && sql === g.sqlEstado(suc)) return {rows: [sucessora ?? linhaEstado(suc, false, false, {origem: () => atual.linha.c0 === true})]};
+      // 125: a sucessora de trecho (160) ausente no cenário base; o teste próprio cobre presente e parcial.
+      const tr = g.SUCESSORA_DE_TRECHO[id];
+      if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, false)]};
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
       if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
@@ -322,6 +325,27 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
   assert.equal(semVia.via, undefined); assert.equal(semVia.corpos.postcheck, g.carregar(raiz, '153').postcheck);
   const parcial = await g.corposVigentes(async () => linhaEstado('154', i => i === 0), raiz, '153');
   assert.match(parcial.falha, /^SUCESSORA_PARCIAL 154 /);
+});
+
+test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125']);
+  const t = g.SUCESSORA_DE_TRECHO['125'];
+  assert.equal(t.via, '160');
+  const raiz = path.resolve(__dirname, '..');
+  const pos125 = g.carregar(raiz, '125').postcheck, pos160 = g.carregar(raiz, '160').postcheck;
+  // As duas pontas: o literal antigo existe uma vez no postcheck da 125 e o novo, uma vez no da 160 (mesma definição que o banco devolve).
+  assert.equal(pos125.split(t.de).length, 2); assert.equal(pos160.split(t.para).length, 2);
+  assert.ok(t.para.includes("''LEMBRETE_AUTORIZADO''::text, ''LEMBRETE_DESLIGADO''::text]"));
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-160 \*\//); return linhaEstado('160', sit === 'presente'); };
+  const com = await g.corposVigentes(linhaDe('presente'), raiz, '125');
+  assert.equal(com.via, '160');
+  assert.ok(!com.corpos.postcheck.includes(t.de) && com.corpos.postcheck.includes(t.para), 'só o CHECK trocado');
+  assert.equal(com.corpos.postcheck.replace(t.para, t.de), pos125, 'o resto das provas da 125 continua igual');
+  assert.equal(com.corpos.precheck, g.carregar(raiz, '125').precheck);
+  const sem = await g.corposVigentes(linhaDe('ausente'), raiz, '125');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos125);
+  const parcial = await g.corposVigentes(async () => linhaEstado('160', i => i === 0), raiz, '125');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 160 /);
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {

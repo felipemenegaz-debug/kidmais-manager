@@ -29,24 +29,53 @@ async function clienteDaEmpresa(tx: DbExecutor, empresaId: string, clienteId: st
   return (await tx.query("SELECT 1 FROM clientes WHERE id = $1::uuid AND empresa_id = $2::uuid", [clienteId, empresaId])).rowCount === 1;
 }
 
+/**
+ * IDs do grupo de cadastro do cliente (o principal final e todos os mesclados que chegam nele), resolvidos uma vez e sem
+ * travas: a leitura da ficha não espera por edições de outros cadastros. As travas de prova ficam no encerramento.
+ * Mesmo resultado de kidmais160_principal_final: cadeia só dentro da empresa, ciclo ou elo quebrado = grupo vazio.
+ */
+const GRUPO = `WITH RECURSIVE sobe(id, status, prox, n) AS (
+    SELECT c.id, c.status, c.cliente_principal_id, 0 FROM clientes c WHERE c.id = $2::uuid AND c.empresa_id = $1::uuid
+    UNION ALL
+    SELECT c.id, c.status, c.cliente_principal_id, s.n + 1 FROM sobe s JOIN clientes c ON c.id = s.prox AND c.empresa_id = $1::uuid
+     WHERE s.status = 'MESCLADO' AND s.n < 64
+  ), principal AS (
+    SELECT id FROM sobe WHERE status IS DISTINCT FROM 'MESCLADO' ORDER BY n LIMIT 1
+  ), desce(id, n) AS (
+    SELECT id, 0 FROM principal
+    UNION ALL
+    SELECT c.id, d.n + 1 FROM desce d JOIN clientes c ON c.cliente_principal_id = d.id AND c.empresa_id = $1::uuid AND c.status = 'MESCLADO'
+     WHERE d.n < 64
+  ), grupo AS (SELECT array_agg(DISTINCT id) AS ids FROM desce)`;
+
+const SELECAO = `SELECT l.id::text, CASE WHEN ca.id IS NOT NULL THEN a.nome END AS nome, l.autorizada_em, l.encerrada_em, l.motivo_encerramento
+       FROM grupo g
+       JOIN aniversario_lembrete_autorizacoes l
+         ON l.empresa_id = $1::uuid AND (l.cliente_id = ANY (g.ids) OR l.aniversariante_cliente_id = ANY (g.ids))
+       LEFT JOIN aniversariantes a ON a.id = l.aniversariante_id
+       -- o nome atual só aparece enquanto o cadastro da criança for desta empresa; senão, rótulo neutro
+       LEFT JOIN clientes ca ON ca.id = a.cliente_id AND ca.empresa_id = $1::uuid`;
+
+/** Encerradas mostradas na ficha (histórico); as abertas aparecem todas, para a equipe poder registrar cada pedido. */
+const HISTORICO_ENCERRADAS = 50;
+
 /** Null = cliente fora da empresa comprovada (404 igual a inexistente). Sem a 160, lista vazia e instalado=false. */
 export async function lerLembretesDoCliente(tx: DbExecutor, empresaId: string, clienteId: string): Promise<LembretesDoCliente | null> {
   if (!(await clienteDaEmpresa(tx, empresaId, clienteId))) return null;
   if (!(await lembreteInstalado(tx))) return { instalado: false, lembretes: [] };
   const linhas = (await tx.query<Linha>(
-    `SELECT l.id::text, a.nome, l.autorizada_em, l.encerrada_em, l.motivo_encerramento
-       FROM aniversario_lembrete_autorizacoes l
-       JOIN aniversariantes a ON a.id = l.aniversariante_id
-      WHERE l.empresa_id = $1::uuid AND (${DO_GRUPO})
-      ORDER BY (l.encerrada_em IS NULL) DESC, COALESCE(l.encerrada_em, l.autorizada_em) DESC, l.id
-      LIMIT 50`,
+    `${GRUPO}
+     SELECT * FROM ((${SELECAO} WHERE l.encerrada_em IS NULL ORDER BY l.autorizada_em DESC, l.id)
+     UNION ALL
+     (${SELECAO} WHERE l.encerrada_em IS NOT NULL ORDER BY l.encerrada_em DESC, l.id LIMIT ${HISTORICO_ENCERRADAS})) x
+      ORDER BY (x.encerrada_em IS NULL) DESC, COALESCE(x.encerrada_em, x.autorizada_em) DESC, x.id`,
     [empresaId, clienteId],
   )).rows;
   return {
     instalado: true,
     lembretes: linhas.map((l) => ({
       id: l.id,
-      crianca: primeiroNome(l.nome),
+      crianca: primeiroNome(l.nome) || "Criança",
       autorizadaEm: new Date(l.autorizada_em).toISOString(),
       encerradaEm: l.encerrada_em ? new Date(l.encerrada_em).toISOString() : null,
       motivo: l.motivo_encerramento,

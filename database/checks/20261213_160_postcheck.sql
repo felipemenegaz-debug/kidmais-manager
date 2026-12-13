@@ -10,9 +10,12 @@ BEGIN
   IF to_regclass('public.aniversario_lembrete_autorizacoes') IS NULL THEN
     RAISE EXCEPTION '160: tabela aniversario_lembrete_autorizacoes ausente';
   END IF;
-  IF (SELECT encode(sha256(convert_to(string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || attnotnull || ':' || atthasdef, ',' ORDER BY attnum), 'UTF8')), 'hex')
-        FROM pg_attribute WHERE attrelid = 'public.aniversario_lembrete_autorizacoes'::regclass AND attnum > 0 AND NOT attisdropped)
-     IS DISTINCT FROM '78c826ad6c90952973f0415e0da8f4e2a14f4078607be6fd259b1c14dcc852d8' THEN
+  -- Tipo, NOT NULL e a expressão de cada DEFAULT (um id constante no lugar de gen_random_uuid() muda a assinatura).
+  IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
+                || COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'), ',' ORDER BY a.attnum), 'UTF8')), 'hex')
+        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+       WHERE a.attrelid = 'public.aniversario_lembrete_autorizacoes'::regclass AND a.attnum > 0 AND NOT a.attisdropped)
+     IS DISTINCT FROM 'd32b4c556e04ad0cdce4feb6b436ae47f45d7012c380a279d78a266d6188ca7e' THEN
     RAISE EXCEPTION '160: colunas de aniversario_lembrete_autorizacoes divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')

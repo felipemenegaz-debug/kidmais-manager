@@ -286,7 +286,8 @@ test('160 exige o registro depois da 159 e declara as travas da área da famíli
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['160', 'PELO_REGISTRO', null, o.REGISTRO, ['160']]);
   assert.match(p.escopo, /123 e a 125 e, no registro, a 159/);
   assert.match(p.escopo, /ACCESS EXCLUSIVE em area_familia_eventos/); assert.match(p.escopo, /nenhuma linha muda/);
-  assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-160-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
+  assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-160-autorizado --backup "<registro-do-backup>" --portao-160 "<registro da conferência do deploy>"`));
+  assert.match(p.escopo, /PORTÃO DE DEPLOY/); assert.match(p.escopo, /SEQUÊNCIA: 1\) código com a assinatura da 160/);
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('160')));
 });
 

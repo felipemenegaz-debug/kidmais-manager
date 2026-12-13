@@ -218,6 +218,9 @@ function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: str
   const [status, setStatus] = useState("");
   const nome = lembrete.primeiroNome || "a criança";
   const autorizado = lembrete.autorizacao !== null;
+  // Fable r1: depois do ok, a caixa fica desabilitada enquanto a prop ainda traz o estado velho (sem segundo toque = 409);
+  // quando a página relida traz o estado novo, esperando !== autorizado e ela volta.
+  const [esperando, setEsperando] = useState<boolean | null>(null);
   async function mudar(evento: React.ChangeEvent<HTMLInputElement>) {
     const alvo = evento.currentTarget;
     if (autorizado && !(await dialogo.confirmar("Desligar lembrete", `Desligar o lembrete dos aniversários de ${nome}?`, undefined, alvo))) return;
@@ -228,6 +231,7 @@ function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: str
     const r = await agir(base, festa, corpo);
     setOcupado(false);
     if (!r.ok) { setErro(r.erro); aoMudar(); return; }
+    setEsperando(autorizado);
     setStatus(autorizado ? "Lembrete desligado." : "Autorização registrada.");
     aoMudar();
   }
@@ -236,12 +240,12 @@ function Lembrete({ base, festa, lembrete, aoMudar }: { base: string; festa: str
       <h2 className={styles.subtitulo} id="lembrete-titulo">Aniversários de {nome}</h2>
       {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
       <label className={styles.caixa}>
-        <input type="checkbox" checked={autorizado} disabled={ocupado} onChange={(e) => void mudar(e)} />
+        <input type="checkbox" checked={autorizado} disabled={ocupado || esperando === autorizado} onChange={(e) => void mudar(e)} />
         <span>Quero que o {marca.nome} me lembre dos próximos aniversários de {nome}</span>
       </label>
       <p className={styles.ajuda}>
-        O buffet poderá entrar em contato perto da data. Sua escolha fica registrada até você desligar aqui (até {dataCurta(lembrete.areaAteDia)}) ou pedindo ao buffet. Se você pedir para sair das campanhas do buffet, ele não usa esta autorização.{" "}
-        <a href="/privacidade" target="_blank" rel="noopener noreferrer">Aviso de privacidade (versão de {dataCurta(lembrete.avisoVersao)})</a>
+        O buffet poderá entrar em contato perto da data. Sua escolha fica registrada até você desligar. Dá para desligar aqui até {dataCurta(lembrete.areaAteDia)}; depois, é só pedir ao buffet. Se você pedir para sair das campanhas do buffet, ele não usa esta autorização.{" "}
+        <a href="/privacidade#guarda-clientes" target="_blank" rel="noopener noreferrer">Aviso de privacidade (versão de {dataCurta(lembrete.avisoVersao)})<span className={styles.srOnly}> (abre em nova aba)</span></a>
       </p>
       <p className={styles.ok} role="status" aria-live="polite">{status}</p>
     </section>

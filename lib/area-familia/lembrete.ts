@@ -84,14 +84,16 @@ async function abertaDoGrupo(tx: DbExecutor, empresaId: string, clienteDaFesta: 
 
 /**
  * Bloco da tela (só o contratante e só com a 160). Null = nada a mostrar: segundo responsável, sem criança no fechamento,
- * criança do contrato exibido diferente da do fechamento, cliente PJ ou sem data de nascimento (e sem autorização aberta).
+ * criança do contrato exibido diferente da do fechamento, ou cliente PJ ou sem data de nascimento sem autorização aberta.
  */
 export async function lerLembrete(tx: DbExecutor, s: SessaoArea): Promise<LembreteFamilia | null> {
   if (s.papel !== "CONTRATANTE" || !(await lembreteInstalado(tx))) return null;
   const c = await contextoDaFesta(tx, s);
-  if (!c?.aniversariante_id || (await vinculoFalha(tx, s, c)) !== null || c.tipo_pessoa === "PJ") return null;
+  if (!c?.aniversariante_id || (await vinculoFalha(tx, s, c)) !== null) return null;
   const aberta = await abertaDoGrupo(tx, c.empresa_id, c.cliente_id, c.aniversariante_id, false);
-  if (!aberta && !c.data_nascimento) return null;
+  // Sem autorização aberta, PJ (H-4) ou criança sem data não veem o bloco. Com uma aberta (cadastro que virou PJ, data
+  // apagada antes do encerramento técnico), o bloco continua para a família poder desligar; autorizar de novo segue recusado.
+  if (!aberta && (c.tipo_pessoa === "PJ" || !c.data_nascimento)) return null;
   return {
     aniversarianteId: c.aniversariante_id,
     primeiroNome: primeiroNome(c.nome),

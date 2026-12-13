@@ -77,7 +77,8 @@ test("3b: tela da família — caixa nunca marcada por padrão, texto sem promes
   assert.match(bloco, /dialogo\.confirmar\("Desligar lembrete"/, "desligar pede confirmação");
   assert.match(bloco, /avisoVersao: lembrete\.avisoVersao/, "a versão mostrada vai no pedido");
   assert.match(bloco, /if \(!r\.ok\) \{ setErro\(r\.erro\); aoMudar\(\); return; \}/, "recusa mostra o texto e relê (AVISO_ATUALIZADO traz o link novo)");
-  assert.match(bloco, /href="\/privacidade"/);
+  assert.match(bloco, /href="\/privacidade#guarda-clientes"[^>]*>Aviso de privacidade \(versão de [^<]*<span className=\{styles\.srOnly\}> \(abre em nova aba\)<\/span><\/a>/, "âncora da seção do lembrete e aviso de nova aba (Fable r1)");
+  assert.match(bloco, /disabled=\{ocupado \|\| esperando === autorizado\}/, "sem segundo toque com o estado velho até a página trazer o novo (Fable r1)");
   assert.doesNotMatch(bloco, /vamos enviar|enviaremos|garant|desconto|brinde/i, "sem promessa");
   // O bloco só aparece quando o servidor manda (null para o segundo responsável, sem data, criança diferente, PJ ou sem a 160).
   assert.match(src, /\{acoes\.lembrete \? <Lembrete /);

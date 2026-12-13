@@ -56,9 +56,9 @@ export default function LembretesDoCliente({ clienteId }: { clienteId: string })
         Aniversários de {l.crianca}: a família autorizou em {dia(l.autorizadaEm)}.{' '}
         {confirmando === l.id
           ? <>Registrar que a família pediu para parar?{' '}
-              <button type="button" disabled={enviando} onClick={() => void parar(l.id)}>Sim, registrar</button>{' '}
-              <button type="button" disabled={enviando} onClick={() => setConfirmando(null)}>Voltar</button></>
-          : <button type="button" onClick={() => { setAviso(''); setConfirmando(l.id); }}>Registrar pedido para parar</button>}
+              <button type="button" className={styles.secondaryButton} disabled={enviando} onClick={() => void parar(l.id)}>Sim, registrar</button>{' '}
+              <button type="button" className={styles.textButton} disabled={enviando} onClick={() => setConfirmando(null)}>Voltar</button></>
+          : <button type="button" className={styles.textButton} onClick={() => { setAviso(''); setConfirmando(l.id); }}>Registrar pedido para parar</button>}
       </li>)}
     </ul>}
     {historico.length > 0 && <ul className={styles.detailBullets}>

@@ -198,10 +198,25 @@ test('argumentos: escopo de ids, 129 só nos três modos, --aplicar-129 recusado
   assert.match(recusa(['--ambiente', 'staging', '--conferir-tentativa', '130', '--tentativa', 'nao-uuid']), /TENTATIVA_INVALIDA/);
 });
 
+test('160: portão de deploy obrigatório (Astra r1 da fidelidade 3b: build sem a assinatura de Festa da 160 responde 503)', () => {
+  const recusa = a => { try { r.modo(a); return null; } catch (e) { return e.saida ?? e.message; } };
+  const B = ['--backup', 'snapshot 13/12 staging'], P = 'web dep-a LIVE + worker dep-b LIVE com a assinatura 160; antigos encerrados';
+  assert.equal(r.PORTOES['160'].flag, '--portao-160');
+  assert.equal(r.PORTOES['160'].set, "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'");
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B]), /^PORTAO_OBRIGATORIO 160/);
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B, '--portao-135', P]), /^PORTAO_OBRIGATORIO 160/);
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B, '--portao-160', 'curto']), /PORTAO_INVALIDO/);
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-159-autorizado', ...B, '--portao-160', P]), /ARGUMENTOS_RECUSADOS/);
+  assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-160-autorizado', ...B, '--portao-160', P]), {ambiente: 'production', modo: 'aplicar', id: '160', backup: B[1], portao: P});
+  // A migration recusa sem a declaração na mesma sessão (o literal do SET é o que ela confere).
+  const mig = fs.readFileSync(path.resolve(__dirname, '..', 'database/migrations/20261213_160_lembrete_aniversario.sql'), 'utf8');
+  assert.ok(mig.includes("IF current_setting('kidmais.portao_160', true) IS DISTINCT FROM 'codigo-com-assinatura-160-live' THEN"));
+});
+
 test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de conectar); outros ids não aceitam portão', async () => {
   const recusa = a => { try { r.modo(a); return null; } catch (e) { return e.saida ?? e.message; } };
   const B = ['--backup', 'snapshot 24/11 staging'], P = 'web dep-a LIVE + worker dep-b LIVE; antigos encerrados 06:10Z';
-  assert.deepEqual(Object.keys(r.PORTOES), ['135']);
+  assert.deepEqual(Object.keys(r.PORTOES), ['135', '160']);
   assert.equal(r.PORTOES['135'].set, "SET LOCAL kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'");
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-135-autorizado', ...B]), /^PORTAO_OBRIGATORIO 135/);
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-135-autorizado', ...B, '--portao-134', P]), /^PORTAO_OBRIGATORIO 135/);
@@ -214,7 +229,7 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.modo(['--ambiente', 'staging', '--aplicar-134-autorizado', ...B]).portao, undefined);
   assert.equal(r.ANTECESSORA['135'], '134');
   // A 136 também segue a 134 (independente da 135, como 132 e 133 em relação à 131) e não tem portão.
-  assert.equal(r.ANTECESSORA['136'], '134'); assert.equal(r.PORTOES['136'], undefined); assert.deepEqual(Object.keys(r.PORTOES), ['135']);
+  assert.equal(r.ANTECESSORA['136'], '134'); assert.equal(r.PORTOES['136'], undefined); assert.deepEqual(Object.keys(r.PORTOES), ['135', '160']);
   // A 138 (unidades por empresa) segue a 136 só por ordem e não tem portão.
   assert.equal(r.ANTECESSORA['138'], '136'); assert.equal(r.PORTOES['138'], undefined);
   // A 139 (regime de unidades, ativação fechada) exige a 138 no registro e também não tem portão.
@@ -289,9 +304,9 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-159-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '159', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-159']), {ambiente: 'staging', modo: 'conferir-id', id: '159'});
   // A 160 (lembrete de aniversário) segue a 159 por ordem de aplicação, sem portão.
-  assert.equal(r.ANTECESSORA['160'], '159'); assert.equal(r.PORTOES['160'], undefined); assert.equal(r.ORDEM.at(-1), '160');
+  assert.equal(r.ANTECESSORA['160'], '159'); assert.equal(r.PORTOES['160'].flag, '--portao-160'); assert.equal(r.ORDEM.at(-1), '160');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-160-autorizado']), /BACKUP_OBRIGATORIO/);
-  assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '160', backup: B[1]});
+  assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B, '--portao-160', 'web e worker com a assinatura 160 LIVE']), {ambiente: 'staging', modo: 'aplicar', id: '160', backup: B[1], portao: 'web e worker com a assinatura 160 LIVE'});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-160']), {ambiente: 'staging', modo: 'conferir-id', id: '160'});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {

@@ -296,26 +296,31 @@ async function fixture046(client, arquivo046) {
   );
 }
 
+const PORTOES_MODELO = Object.freeze({
+  "135": Object.freeze({ nome: "portao_135", valor: "deploy-novo-live-sem-gravador-antigo" }),
+  "160": Object.freeze({ nome: "portao_160", valor: "codigo-com-assinatura-160-live" }),
+});
+
 /** Aplica uma migration com os checks do inventário: prechecks antes; o resto (backfill, postcheck) depois. */
 async function aplicarMigration(client, arquivo, checks) {
   const exigidos = checks(arquivo);
   if (arquivo.split("_")[1] === "046") await fixture046(client, arquivo);
   for (const c of exigidos.filter((x) => x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
-  // 135: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
-  const portao135 = arquivo.split("_")[1] === "135";
-  if (portao135) await client.query("SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'");
+  // 135 e 160: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
+  const portao = PORTOES_MODELO[arquivo.split("_")[1]];
+  if (portao) await client.query(`SET kidmais.${portao.nome} = '${portao.valor}'`);
   // Astra r1 (P3): se a migration falhar dentro do BEGIN dela, a transação fica abortada; o RESET do finally falharia e
   // esconderia o erro original. Então: ROLLBACK (sem efeito fora de transação), RESET e o erro original segue.
   try {
     await client.query(ler(`database/migrations/${arquivo}`));
   } catch (erro) {
-    if (portao135) {
+    if (portao) {
       await client.query("ROLLBACK").catch(() => undefined);
-      await client.query("RESET kidmais.portao_135").catch(() => undefined);
+      await client.query(`RESET kidmais.${portao.nome}`).catch(() => undefined);
     }
     throw erro;
   }
-  if (portao135) await client.query("RESET kidmais.portao_135");
+  if (portao) await client.query(`RESET kidmais.${portao.nome}`);
   for (const c of exigidos.filter((x) => !x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
 }
 

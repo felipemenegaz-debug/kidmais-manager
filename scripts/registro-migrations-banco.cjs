@@ -14,6 +14,7 @@
 //     --conferir-<id>                                              linha ativa, trava, estado, classificação e antecessora
 //     --aplicar-<id>-autorizado --backup "<registro>"              130+: reserva, corpo e conclusão numa conexão só (C)
 //     --aplicar-135-autorizado --backup "<registro>" --portao-135 "<registro da conferência do deploy>"   a 135 exige o portão
+//     --aplicar-160-autorizado --backup "<registro>" --portao-160 "<registro da conferência do deploy>"   a 160 exige o portão
 //     --aplicar-129-bootstrap-autorizado --backup "<registro>"     bootstrap da 129 (antecessoras pelo conferir-antecessoras)
 //     --arquivar-tentativa <id> --tentativa <uuid> --motivo "<texto>"   com decisão de Felipe no vault citando o uuid
 //     --concluir-verificacao <id> --tentativa <uuid>                     idem
@@ -85,7 +86,9 @@ const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '13
  * conferência; o aplicador grava o texto na reserva (detalhe.reserva.portao), imprime e faz o SET LOCAL na transação do corpo, antes do
  * precheck e da migration: some no COMMIT ou no ROLLBACK, nada fica na sessão. Sem o argumento = recusa antes de conectar (código 1).
  */
-const PORTOES = Object.freeze({'135': Object.freeze({flag: '--portao-135', set: "SET LOCAL kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'"})});
+const PORTOES = Object.freeze({'135': Object.freeze({flag: '--portao-135', set: "SET LOCAL kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'"}),
+  // 160 (Astra r1 da fidelidade 3b): o gatilho novo em festas muda a assinatura de Festa; só com o código que a aceita LIVE em tudo.
+  '160': Object.freeze({flag: '--portao-160', set: "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'"})});
 /** Texto livre do registro da conferência (letras com acento, números e pontuação simples; sem controle nem aspas): vai como parâmetro. */
 const PORTAO_TEXTO = /^[\p{L}\p{N}:._/ +;,()#-]{20,200}$/u;
 /**

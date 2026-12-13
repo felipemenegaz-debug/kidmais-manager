@@ -476,8 +476,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: ['marketing_contatos'], funcoes: [], referenciadas: []}}),
   '160': congelar({escopo: 'lembrete de aniversário (fidelidade 3b): tabela nova aniversario_lembrete_autorizacoes (FKs RESTRICT, índice único da aberta por criança), oito funções kidmais160_*, gatilhos BEFORE INSERT/UPDATE na tabela nova e AFTER de encerramento técnico em fechamentos, contratos, festas, aniversariantes, contrato_fluxos e clientes, e o CHECK de area_familia_eventos.tipo com LEMBRETE_AUTORIZADO e LEMBRETE_DESLIGADO; nenhuma linha muda; ACCESS EXCLUSIVE em area_familia_eventos e SHARE ROW EXCLUSIVE nas seis tabelas dos gatilhos até o COMMIT. Exige a 123 e a 125 e, no registro, a 159',
     arquivos: [['precheck', 'database/checks/20261213_160_precheck.sql', 'd2ddbb1913eb9ef808cb51ff68ca187ccaf338dd9f0513bb03dab425ee0db82a'],
-      ['migration', 'database/migrations/20261213_160_lembrete_aniversario.sql', 'cb8ea8dc54e59c65430de2e465f587fcc04ddadc1e1305a12b902572b7938a23'],
-      ['postcheck', 'database/checks/20261213_160_postcheck.sql', '582b54a55a4075b3d8a5766e4ae675d2d9ab7412eb384015fe0b1dfd65e36042']],
+      ['migration', 'database/migrations/20261213_160_lembrete_aniversario.sql', 'b56f93e8f24735ed7208ea2d57f884aa824c5bd1f9627ad72d2031dfc8b6aa7d'],
+      ['postcheck', 'database/checks/20261213_160_postcheck.sql', 'b7def1135479852c4ca71f5c7c9dbb8f0b159f7d316f8e97f2bd2fbe8e60eb11']],
     // Todos presentes = presente; nenhum = ausente (o pré confere o CHECK de tipos exato da 125); mistura = parcial. O CHECK de
     // area_familia_eventos.tipo volta com o MESMO nome: o postcheck confere a definição nova.
     criados: [tabela('aniversario_lembrete_autorizacoes'), funcao('kidmais160_area_aberta(date,timestamp with time zone)'),
@@ -592,10 +592,31 @@ function derivarResto(sql, assinaturas) {
  */
 const SUCESSORA_DE_POSTCHECK = Object.freeze({'153': '154'});
 /**
+ * Sucessora de TRECHO (Astra r1 da fidelidade 3b, 13/12/2026): a 160 troca, com o MESMO nome, o CHECK de area_familia_eventos.tipo da
+ * 125 (mais largo: os 16 tipos e LEMBRETE_AUTORIZADO/LEMBRETE_DESLIGADO). Com a 160 PRESENTE, o postcheck da 125 é o histórico com
+ * só esse literal trocado pelo da 160 (o resto das provas da 125 continua); 160 parcial = SUCESSORA_PARCIAL; ausente = o histórico.
+ * O trecho tem de aparecer UMA vez no postcheck da 125 e o substituto, uma vez no postcheck da 160 (o teste confere as duas pontas).
+ */
+const TIPOS_125 = ['LINK_GERADO', 'LINK_REVOGADO', 'ENTRADA', 'SAIR', 'SAIR_DE_TODOS', 'BUFFET_DESCONECTOU', 'PESSOA_CADASTRADA', 'PESSOA_REMOVIDA',
+  'CONTATO_ALTERADO', 'SESSOES_DERRUBADAS', 'AVISO_PAGAMENTO', 'AVISO_PAGAMENTO_TRATADO', 'PENDENCIA_FEITA', 'PENDENCIA_DEVOLVIDA', 'PENDENCIA_VISIBILIDADE', 'AVISO_FIXO'];
+const checkTipos = tipos => `'CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))'`;
+const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de: checkTipos(TIPOS_125),
+  para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])})});
+/**
  * Corpos vigentes do id: {corpos} (histórico) | {corpos, via} (resto + blocos das donas) | {falha}. `lerLinha(sql)` lê UMA linha de
  * sentinelas (só catálogo). O próprio id é PRESENTE (só se resolve com o id presente), sem leitura; cada outro membro é lido uma vez.
  */
 async function corposVigentes(lerLinha, raiz, id) {
+  const tr = SUCESSORA_DE_TRECHO[id];
+  if (tr) {
+    const e = lerEstado(tr.via, await lerLinha(sqlEstado(tr.via)));
+    if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${tr.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+    const corpos = carregar(raiz, id);
+    if (e.situacao !== 'presente') return {corpos};
+    const partes = corpos.postcheck.split(tr.de);
+    assert.ok(partes.length === 2, 'TRECHO_DA_SUCESSORA_AUSENTE ' + id);
+    return {corpos: {...corpos, postcheck: partes.join(tr.para)}, via: tr.via};
+  }
   const suc = SUCESSORA_DE_POSTCHECK[id];
   if (suc) {
     assert.ok(!EVIDENCIA_POR_OBJETO[id], 'SUCESSORA_E_OBJETO ' + id);
@@ -1012,6 +1033,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, avaliarCheck147, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};

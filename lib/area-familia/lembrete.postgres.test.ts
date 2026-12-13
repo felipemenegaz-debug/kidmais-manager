@@ -537,6 +537,30 @@ test("160: servidor — autorizar, recusas, Aviso atualizado, evento sem id; des
     assert.deepEqual(ficha?.lembretes.map((l) => [l.id, l.crianca, l.motivo]), [[idAut, "Ana", null]]);
     const estranha = await festa(60);
     assert.equal(await painel().lerLembretesDoCliente(executor(a), estranha.ctx.empresaId, f.clienteId), null, "cliente de outra empresa: 404");
+    // Criança transferida para cliente de outra empresa: a 160 encerra por vínculo e a ficha não lê o nome de lá.
+    await isolado(async () => {
+      await soGatilhos160("aniversariantes");
+      await a.query("UPDATE aniversariantes SET cliente_id = $2::uuid, nome = 'Zeca Transferido' WHERE id = $1::uuid", [f.anivId, estranha.clienteId]);
+      const ficha2 = await painel().lerLembretesDoCliente(executor(a), f.ctx.empresaId, f.clienteId);
+      assert.deepEqual(ficha2?.lembretes.map((l) => [l.id, l.crianca, l.motivo]), [[idAut, "Criança", "VINCULO_ROMPIDO"]]);
+    });
+    // Muitas: as abertas aparecem todas; o histórico de encerradas fica nas 50 mais recentes.
+    await isolado(async () => {
+      await alterar(`ALTER TABLE public.${T} DISABLE TRIGGER USER`);
+      await a.query(`WITH criancas AS (
+          INSERT INTO aniversariantes (cliente_id, nome, data_nascimento)
+          SELECT $2::uuid, 'Criança ' || g, $3::date FROM generate_series(1, 115) g RETURNING id, nome)
+        INSERT INTO ${T} SELECT (jsonb_populate_record(NULL::${T}, to_jsonb(l) || jsonb_build_object(
+            'id', gen_random_uuid(), 'aniversariante_id', c.id,
+            'encerrada_em', CASE WHEN split_part(c.nome, ' ', 2)::int > 60 THEN l.autorizada_em + split_part(c.nome, ' ', 2)::int * interval '1 millisecond' END,
+            'motivo_encerramento', CASE WHEN split_part(c.nome, ' ', 2)::int > 60 THEN 'VINCULO_ROMPIDO' END))).*
+          FROM ${T} l, criancas c WHERE l.id = $1::uuid`, [idAut, f.clienteId, NASCIMENTO]);
+      await alterar(`ALTER TABLE public.${T} ENABLE TRIGGER USER`);
+      const muitas = (await painel().lerLembretesDoCliente(executor(a), f.ctx.empresaId, f.clienteId))!.lembretes;
+      assert.equal(muitas.filter((l) => l.motivo === null).length, 61, "todas as abertas (60 + a original)");
+      assert.equal(muitas.filter((l) => l.motivo !== null).length, 50, "histórico limitado a 50 encerradas");
+      assert.ok(muitas.findIndex((l) => l.motivo !== null) === 61, "abertas primeiro");
+    });
 
     // Desligar: autorização de outro grupo é "ausente"; a certa desliga com evento.
     assert.deepEqual(await agir(s, { acao: "DESLIGAR_LEMBRETE", autorizacao: randomUUID() }), { ok: false, motivo: "LEMBRETE_AUSENTE" });
@@ -604,6 +628,18 @@ test("160: recusas do servidor por estado — sem data, PJ, criança diferente; 
       await soGatilhos160("clientes");
       await a.query(`UPDATE clientes SET tipo_pessoa = 'PJ', cpf = NULL, cnpj = '11222333000181', razao_social = nome_completo WHERE id = $1::uuid`, [f.clienteId]);
       assert.equal((await acoes().lerAcoesDaFamilia(executor(a), s)).lembrete, null, "PJ: sem bloco");
+      assert.deepEqual(await autorizar(s, f), { ok: false, motivo: "NAO_DISPONIVEL_PJ" });
+    });
+    // PF que autorizou e depois virou PJ: o bloco continua (a escolha aberta), a família desliga; autorizar de novo, não.
+    await isolado(async () => {
+      assert.deepEqual(await autorizar(s, f), { ok: true, acao: "AUTORIZAR_LEMBRETE" });
+      const idAut = (await abertaDe(f))!;
+      await soGatilhos160("clientes");
+      await a.query(`UPDATE clientes SET tipo_pessoa = 'PJ', cpf = NULL, cnpj = '11222333000181', razao_social = nome_completo WHERE id = $1::uuid`, [f.clienteId]);
+      const lida = (await acoes().lerAcoesDaFamilia(executor(a), s)).lembrete;
+      assert.equal(lida?.autorizacao?.id, idAut, "PJ com autorização aberta: o bloco mostra a escolha");
+      assert.deepEqual(await agir(s, { acao: "DESLIGAR_LEMBRETE", autorizacao: idAut }), { ok: true, acao: "DESLIGAR_LEMBRETE" });
+      assert.equal((await acoes().lerAcoesDaFamilia(executor(a), s)).lembrete, null, "desligada: o bloco some");
       assert.deepEqual(await autorizar(s, f), { ok: false, motivo: "NAO_DISPONIVEL_PJ" });
     });
     await isolado(async () => {
@@ -770,9 +806,17 @@ test("160: corridas com duas conexões — duas festas da mesma criança; famíl
     await a.query(...sql(s1, f1));
     const irmao = (await b.query<{ id: string }>("INSERT INTO aniversariantes (cliente_id, nome, data_nascimento) VALUES ($1::uuid, 'Bruno Sintético', $2::date) RETURNING id::text", [f1.clienteId, NASCIMENTO])).rows[0].id;
         await travarConfiguracaoAgenda(executor(b), f1.ctx.empresaId, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
-    const troca = b.query("UPDATE fechamentos SET aniversariante_id = $2::uuid WHERE id = $1::uuid", [f2.fechamentoId, irmao]).then(() => "ok", (e: { code?: string; message: string }) => e.message);
+    let trocou = false;
+    const troca = b.query("UPDATE fechamentos SET aniversariante_id = $2::uuid WHERE id = $1::uuid", [f1.fechamentoId, irmao])
+      .then(() => { trocou = true; return "ok"; }, (e: { code?: string; message: string }) => e.message);
     await new Promise((r) => setTimeout(r, 300));
+    assert.equal(trocou, false, "a troca da criança espera a adesão em curso");
     await a.query("COMMIT");
     assert.equal(await troca, "ok");
+    await b.query("COMMIT");
   } finally { await b.query("ROLLBACK").catch(() => undefined); await a.query("ROLLBACK").catch(() => undefined); }
+  const aderida = (await a.query<{ m: string | null; em: Date | null }>(
+    `SELECT motivo_encerramento AS m, encerrada_em AS em FROM ${T} WHERE festa_id = $1::uuid ORDER BY autorizada_em DESC LIMIT 1`, [f1.festaId])).rows[0];
+  assert.equal(aderida.m, "VINCULO_ROMPIDO", "a adesão confirmada é encerrada pela troca da criança");
+  assert.ok(aderida.em, "com o instante do encerramento");
 });
