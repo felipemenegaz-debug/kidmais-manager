@@ -25,6 +25,8 @@ export type Comando = z.infer<typeof comandoSchema>;
 export type Acao = { id: string; tipo: string; data: string; observacao: string | null; responsavelId: string };
 export type Oportunidade = { id: string; tipo: Alvo['tipo']; nome: string; clienteId: string | null; status: string; etapa: string; valor: string | null; dataEvento: string | null; responsavelId: string | null; proxima: Acao | null; sugerirPerda: boolean; href: string;
   /** Wall-e 1a: canal do contato (WHATSAPP, FORMULARIO_SITE…), se o cartão nasceu de uma conversa do Wall-e e qual. */
+  versao?:string; versaoAcao?:string|null; estabelecimentoId?:string|null; promessa?:string|null; dataPromessa?:string|null; telefone?:string|null; motivoPerda?:string|null; alteradaEm?:string; criadaEm?:string;
+  motivo?:string|null; retorno?:string|null; ultima?:string|null; campanha?:string|null; naoContatar?:boolean;
   canal?: string | null; origemWalle?: boolean; conversaId?: string | null };
 export const paginaFollowupSchema = z.object({ inicio:z.number().int().min(0).default(0), limite:z.number().int().min(1).max(100).default(25) }).strict();
 /** Limite do rascunho gravado (o mesmo CHECK da 148). */

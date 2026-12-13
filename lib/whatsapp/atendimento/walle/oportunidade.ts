@@ -1,4 +1,5 @@
 import { atribuirContatoDoSite, empresaDoSiteKidmais, ID_CAMPANHA } from '../../../marketing/site-kidmais.ts';
+import { sqlVinculoTriagem } from '../../../marketing/auditoria-triagem.ts';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts.ts';
 import type { MotivoPassagem, ResultadoWallE, TipoIntencao } from './tipos.ts';
@@ -90,7 +91,7 @@ export async function temMarcaPendente(tx: DbExecutor) {
 
 export type ResultadoCaptura = 'CRIADO' | 'ATUALIZADO' | 'SEM_MUDANCA' | 'JA_ABERTO' | 'IGNORADO' | 'SEM_PENDENCIA';
 type ConversaCaptura = { id: string; empresa_id: string; ambiente: string; contato: string; interesse: { data?: unknown; convidados?: unknown } | null;
-  contexto?: { campanhaSitePendente?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
+  contexto?: { campanhaSitePendente?: unknown; pedidoFestaMensagemId?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
 
 // Formato gerado pelo site do buffet. Só o identificador da campanha é usado na consulta.
 export function campanhaDaMensagemSite(empresa: string, texto: string | null): string | null {
@@ -160,7 +161,7 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      AND c.oportunidade_pendente_em IS NOT NULL FOR UPDATE SKIP LOCKED`, [conversaId, escopo.empresaId, escopo.ambiente])).rows[0];
   if (!linha) return 'SEM_PENDENCIA';
   const c = linha.c;
-  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente' WHERE id=$1", [c.id]);
+  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE id=$1", [c.id]);
   async function atribuir(contatoId: string) {
     const campanha = c.contexto?.campanhaSitePendente;
     if (typeof campanha !== 'string') return;
@@ -206,6 +207,28 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      WHERE f.empresa_id=$1 AND f.status = ANY($3::text[]) AND cl.status <> 'MESCLADO' AND (cl.telefone = ANY($2::text[]) OR cl.whatsapp = ANY($2::text[])) LIMIT 1`,
     [c.empresa_id, variantes, FECHAMENTO_ABERTO])).rows.length > 0;
   if (negociacao) { await limpar(); return 'JA_ABERTO'; }
+  // Somente interesse comercial novo, depois de todas as guardas de contato e negociação.
+  // O reprocessamento de uma pendência anterior ao arquivo não desfaz a escolha da equipe.
+  const arquivo=(await tx.query<{id:string;status:string;recente:boolean}>(`SELECT k.id,k.status,
+    EXISTS(SELECT 1 FROM whatsapp_atendimento_mensagens m WHERE m.empresa_id=$1 AND m.ambiente=$2
+      AND m.conversa_id=$3 AND m.direcao='ENTRADA' AND m.id::text=$4 AND m.criada_em>k.atualizado_em) AS recente
+    FROM marketing_contatos k JOIN whatsapp_atendimento_oportunidades o ON o.contato_id=k.id AND o.empresa_id=k.empresa_id
+    WHERE k.empresa_id=$1 AND o.ambiente=$2 AND o.conversa_id=$3 AND o.anonimizado_em IS NULL
+      AND k.fechamento_id IS NULL AND k.status IN ('ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO')
+    ORDER BY k.atualizado_em DESC,k.id LIMIT 1 FOR UPDATE OF k`,[c.empresa_id,c.ambiente,c.id,
+      typeof c.contexto?.pedidoFestaMensagemId==='string'?c.contexto.pedidoFestaMensagemId:null])).rows[0];
+  if(arquivo){
+    if(!arquivo.recente || ['SPAM','DUPLICADO'].includes(arquivo.status)){await limpar();return 'IGNORADO';}
+    await tx.query(`UPDATE marketing_contatos SET status='NOVO',atualizado_por=NULL,atualizado_em=clock_timestamp(),
+      data_desejada=coalesce($3::date,data_desejada),convidados=coalesce($4::int,convidados)
+      WHERE empresa_id=$1 AND id=$2 AND fechamento_id IS NULL`,[c.empresa_id,arquivo.id,data,convidados]);
+    await tx.query(`INSERT INTO auditoria(ator_tipo,acao,entidade_tipo,entidade_id,dados_antes,dados_depois,origem)
+      VALUES('SISTEMA','OPORTUNIDADE_REATIVADA','MARKETING_CONTATO',$1,$2::jsonb,$3::jsonb,'CRM_INTERNO')`,
+      [arquivo.id,JSON.stringify({status:arquivo.status}),JSON.stringify({status:'NOVO',empresaId:c.empresa_id,motivo:'NOVO_PEDIDO_WHATSAPP'})]);
+    await atribuir(arquivo.id);
+    await limpar();
+    return 'ATUALIZADO';
+  }
   // Cliente só com correspondência ÚNICA de cliente ATIVO (nunca cria cadastro).
   const clientes = (await tx.query<{ id: string }>(`SELECT DISTINCT id::text FROM clientes WHERE empresa_id=$1 AND status='ATIVO'
      AND (telefone = ANY($2::text[]) OR whatsapp = ANY($2::text[])) LIMIT 2`, [c.empresa_id, variantes])).rows;
@@ -354,7 +377,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // Uma marca ainda não confirmada numa irmã faz esta leitura esperar; o UPDATE seguinte, nova instrução, já a enxerga e limpa.
   await tx.query(`SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     ORDER BY id FOR UPDATE`, [empresa, ambiente, conversaId, variantes]);
-  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
+  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     AND oportunidade_pendente_em IS NOT NULL`, [empresa, ambiente, conversaId, variantes]);
   if (/^[0-9]{10,15}$/.test(contato)) await travarTelefone(tx, empresa, contato);
   // A atribuição pode vir do site ou da equipe. O histórico e os dados associados podem citar o titular:
@@ -370,6 +393,8 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   const comResiduo = new Set(travados.length ? (await tx.query<{ id: string }>(`SELECT k.id::text FROM marketing_contatos k WHERE k.empresa_id=$1 AND k.id = ANY($2::uuid[])
      AND (EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id=k.empresa_id AND (a.contato_id=k.id OR (a.alvo_tipo='CONTATO' AND a.alvo_id=k.id))
           AND (a.detalhe IS NOT NULL OR a.motivo IS NOT NULL OR COALESCE(a.utm,'{}'::jsonb)<>'{}'::jsonb OR a.campanha_id IS NOT NULL OR a.alvo_tipo<>'CONTATO'))
+        OR EXISTS (SELECT 1 FROM auditoria au
+          WHERE ${sqlVinculoTriagem('k.empresa_id','k.id')})
         OR EXISTS (SELECT 1 FROM eventos_historico_cliente h JOIN clientes cl ON cl.id=h.cliente_id AND cl.empresa_id=k.empresa_id
           WHERE h.entidade_tipo='MARKETING_CONTATO' AND h.entidade_id=k.id))`, [empresa, travados.map(v => v.contato_id)])).rows.map(r => r.id) : []);
   const vinculos = travados.map(v => ({ ...v, residuo: comResiduo.has(v.contato_id) }));

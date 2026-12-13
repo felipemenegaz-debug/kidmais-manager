@@ -21,7 +21,7 @@ for(const podeEditar of [false,true]) test(`funil: edição ${podeEditar?'dispon
  assert(texto(arvore).includes('Contato recorrente'));assert(texto(arvore).includes('Proposta sintética'));
  assert.equal(texto(arvore).split('Sinal aguardando conferência').length-1,1,'selo só no cartão da negociação');
  assert(botoes.includes('Atualizar'));
- for(const rotulo of ['Novo contato','Feito','Ação ou perda','Definir próxima ação']) assert.equal(botoes.includes(rotulo),podeEditar,rotulo);
+ for(const rotulo of ['Novo contato','Feito','Ações']) assert.equal(botoes.includes(rotulo),podeEditar,rotulo);
 });
 
 // 23/11/2026: o foco da janela recarrega o Funil; a recarga em segundo plano não pode desativar as ações (o foco chega antes
@@ -39,8 +39,8 @@ for(const [cenario,estado,ativo] of [
   '../marketing/comum':{EstadoCarga:()=>null,useMarketing:()=>({dados,falha:null,recarregar:()=>{},...estado})},
  });
  const arvore=c.render();
- if('falha' in estado) { assert(!elementos(arvore).some(e=>e.type==='button'&&texto(e)==='Definir próxima ação')); return; }
- const botao=elementos(arvore).find(e=>e.type==='button'&&texto(e)==='Definir próxima ação');
+ if('falha' in estado || estado.dadosDe!=='/api/admin/oportunidades') { assert(!elementos(arvore).some(e=>e.type==='article')); return; }
+ const botao=elementos(arvore).find(e=>e.type==='button'&&texto(e)==='Novo contato');
  assert(botao);assert.equal(!botao.props.disabled,ativo);
 });
 
@@ -130,8 +130,10 @@ test('rota do funil: GET com origens/campanhas só para quem edita; POST registr
    'lib/marketing/utm':{hojeSaoPaulo:()=>'2026-11-24'},
    'lib/marketing/origens':{lerOrigens:async()=>ORIGENS},
    'lib/marketing/campanhas':{listarCampanhas:async(_tx:unknown,_e:string,f?:unknown)=>{chamadas.campanhas=f??null;return [{id:'C',nome:'Campanha',status:'ATIVA',codigo:'x'}];}},
-   'lib/oportunidades/service':{exigirSchema:async()=>{},clienteDoAlvo:async()=>({}),executarOportunidade:async()=>({})},
-   'lib/oportunidades/consultas':{listarOportunidades:async()=>[],responsaveis:async()=>[],contadoresMes:async()=>({})},
+   'lib/oportunidades/triagem':{temTriagem:async()=>true},
+   'lib/oportunidades/fila-comercial':{sinaisDoPainel:async()=>[]},
+   'lib/oportunidades/service':{temRascunhoFollowup:async()=>true,exigirSchema:async()=>{},clienteDoAlvo:async()=>({}),executarOportunidade:async()=>({})},
+   'lib/oportunidades/consultas':{listarPainel:async()=>({itens:[],mais:false}),responsaveis:async()=>[],contadoresMes:async()=>({})},
   }) as unknown as {GET:(r:unknown)=>Promise<Record<string,unknown>>;POST:(r:unknown)=>Promise<unknown>};
   const dados=await rota.GET({nextUrl:{searchParams:new URLSearchParams()}});
   const edita=caps.includes('MARKETING_CAMPANHAS_EDITAR');

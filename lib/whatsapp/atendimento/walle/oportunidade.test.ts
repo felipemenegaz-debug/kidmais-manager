@@ -100,11 +100,14 @@ test('r2: trava por telefone igual à do site e do registro manual (com e sem 55
 test('captura só usa a integração de atribuição do site e mantém a exclusão sem escrita no histórico de origens', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const imports = [...fonte.matchAll(/^import (type )?.* from '([^']+)';$/gm)].map(m => `${m[1] ? 'type ' : ''}${m[2]}`);
-  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', 'node:crypto', 'type ../../../db/contracts.ts', 'type ./tipos.ts']);
+  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', '../../../marketing/auditoria-triagem.ts', 'node:crypto', 'type ../../../db/contracts.ts', 'type ./tipos.ts']);
+  const vinculo=readFileSync('lib/marketing/auditoria-triagem.ts','utf8');
+  assert.doesNotMatch(vinculo,/\b(?:import|insert|update|delete|execute|query)\b/i);
   // Nenhuma automação, atribuição, histórico ou cadastro de cliente na captura.
   const exclusao = fonte.indexOf('export async function anonimizarOportunidadesDaConversa(');
   assert.ok(exclusao > 0);
   const captura = fonte.slice(0, exclusao);
+  assert.doesNotMatch(captura,/sqlVinculoTriagem\(/);
   for (const proibido of ['marketing_atribuicoes', 'marketing_contato_autorizacoes', 'registrarEventoHistorico', 'clienteDoContato', 'criarCliente', 'INSERT INTO clientes'])
     assert.equal(captura.includes(proibido), false, proibido);
   // r3: a exclusão só LÊ a atribuição (append-only pela 085) para contar em `revisar`; nunca grava nela.
@@ -153,7 +156,7 @@ test('r5: empresa (FOR KEY SHARE) antes da conversa na captura e no lote; down e
   const guarda = acao.indexOf('await exigirContatoEditavel(tx, acao.id);');
   assert.ok(guarda > 0 && guarda < acao.indexOf('if (acao.acao === "status")'),'guarda antes das ações de edição');
   const tela = readFileSync('components/admin/marketing/MarketingOrigens.tsx', 'utf8');
-  assert.ok(tela.includes('const editavel = podeEditar && !c?.anonimizado;'));
+  assert.ok(tela.includes("const editavel = podeEditar && !c?.anonimizado && !['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO'].includes(c?.status??'');"), 'anônimos e arquivados ficam fora das ações do detalhe');
   assert.ok(tela.includes('podeEditar && !c.anonimizado && !c.fechamentoId'), 'Abrir negociação some no anonimizado');
 });
 
@@ -236,6 +239,10 @@ test('r9: a releitura sob a trava exige a MESMA marca escolhida; campanha sozinh
 
 test('worker marca no MESMO UPDATE da memória (r2: atômico) e captura ao fim do lote; exclusão a pedido do titular anonimiza', () => {
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
+  assert.ok(worker.includes('if(qualificaPedidoFesta(resultado)) contexto.pedidoFestaMensagemId=entradaId;'));
+  assert.ok(worker.includes('origemAtual, ultima?.id ?? mensagem.id)'));
+  assert.ok(worker.includes('campanhaDaMensagemSite(empresa, texto)'));
+  assert.ok(worker.includes('delete contexto.pedidoFestaMensagemId;'));
   assert.ok(worker.includes("marca ? memoriaDaConversa(SQL_MARCA_PENDENTE) : memoriaDaConversa(''), marca ? [...memoria, qualificaPedidoFesta(resultado)] : memoria"), 'marca atômica');
   assert.equal(worker.includes('marcarPendente'), false, 'sem marcação separada');
   assert.ok(worker.indexOf('await capturarOportunidadesDoLote()') > worker.indexOf('const resultado = await processarAtendimento(deps);'));
@@ -310,7 +317,7 @@ test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova te
   assert.match(fonte, /if \(!await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\) && sinal\) sinal\.atribuicaoFalhou = true;/);
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
-  assert.match(fonte, /contexto=contexto-'campanhaSitePendente' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
+  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');

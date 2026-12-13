@@ -34,6 +34,7 @@ export async function clienteDoAlvo(tx: DbExecutor, empresaId: string, alvo: Alv
   // Wall-e 1a r6 (P1-1)/r7 (P1-B): com o cartão travado e ANTES de resolver ou criar cliente, o anonimizado a pedido do
   // titular é recusado (409) e o cartão do Wall-e de outro ambiente não existe (404) em todo comando de Oportunidades.
   if (contato) await exigirContatoEditavel(tx, alvo.id);
+  if (contato && !etapaDoEstado(r.status,true)) conflito('Esta oportunidade já foi encerrada. Atualize a tela.');
   if (!r.cliente_id && opcoes.semCadastro) throw new MarketingError('OPORTUNIDADE_SEM_CLIENTE', MENSAGEM_SEM_CLIENTE_MCP, 409);
   if (!r.cliente_id && contato) {
     const cliente = await clienteDoContato(tx, empresaId, { nome: r.nome!, telefone: r.telefone ?? null, email: r.email ?? null });
@@ -74,7 +75,7 @@ export async function temRascunhoFollowup(tx: DbExecutor) {
 
 export async function acaoAberta(tx: DbExecutor, empresaId: string, alvo: Alvo) {
   const coluna = alvo.tipo === 'CONTATO' ? 'contato_id' : 'fechamento_id';
-  return (await tx.query<{ id: string }>(`SELECT id::text FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND ${coluna}=$2::uuid AND encerrada_em IS NULL FOR UPDATE`, [empresaId,alvo.id])).rows[0];
+  return (await tx.query<{ id: string; versao: string }>(`SELECT id::text,xmin::text AS versao FROM oportunidades_acoes WHERE empresa_id=$1::uuid AND ${coluna}=$2::uuid AND encerrada_em IS NULL FOR UPDATE`, [empresaId,alvo.id])).rows[0];
 }
 
 /** Responsável de ação comercial: membro ativo da empresa com papel de gestão ou capacidade de Marketing vigente. */

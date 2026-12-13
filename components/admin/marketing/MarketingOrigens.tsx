@@ -102,7 +102,7 @@ export function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeE
   useEffect(() => { const fechar = (e: KeyboardEvent) => { if (e.key === 'Escape') aoFechar(); }; document.addEventListener('keydown', fechar); return () => document.removeEventListener('keydown', fechar); }, [aoFechar]);
   const c = dados?.contato;
   // r5 (P2): cartão anonimizado a pedido do titular é só leitura (o servidor também recusa qualquer alteração).
-  const editavel = podeEditar && !c?.anonimizado;
+  const editavel = podeEditar && !c?.anonimizado && !['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO'].includes(c?.status??'');
   return <div className={styles.dialogo} role="dialog" aria-modal="true" aria-labelledby="t-detalhe">
     <div>
       <h2 id="t-detalhe">Contato</h2>
@@ -134,7 +134,7 @@ export function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeE
         <h3>Negociação</h3><AcoesPedido contato={c} podeEditar={podeEditar} />
         {c.fechamentoId ? <p className={styles.ok}>Vinculado a uma negociação — o contrato dela herda esta origem.</p>
           : !c.clienteId ? <p className={styles.muted}>Vincule a um cliente primeiro.</p>
-            : c.fechamentosDoCliente.length === 0 ? <p className={styles.muted}>O cliente ainda não tem negociação. <Link href={`/admin/clientes/${c.clienteId}/fechamento`}>Abrir negociação</Link>. O pedido mais recente será vinculado automaticamente.</p>
+            : c.fechamentosDoCliente.length === 0 ? <p className={styles.muted}>O cliente ainda não tem negociação. {editavel && ['NOVO','EM_ATENDIMENTO'].includes(c.status) && <> <Link href={`/admin/clientes/${c.clienteId}/fechamento`}>Abrir negociação</Link>. O pedido mais recente será vinculado automaticamente.</>}</p>
               : <ul className={styles.historico}>{c.fechamentosDoCliente.map((f) => <li key={f.id}>{dataBr(f.dataEvento)} · {statusFechamentoLabel(f.status as Parameters<typeof statusFechamentoLabel>[0]) ?? 'Em andamento'}{f.origemDefinida ? ' · já tem origem' : ''}
                 {editavel && !f.vinculadoAOutroContato && <> <button type="button" className={styles.fantasma} onClick={() => void acao({ acao: 'vincular-negociacao', id: c.id, fechamentoId: f.id })}>Vincular</button></>}
                 {f.vinculadoAOutroContato && <span className={styles.muted}> · vinculada a outro contato</span>}</li>)}</ul>}
@@ -201,6 +201,6 @@ export function AcoesPedido({ contato: c, podeEditar }: { contato: ContatoLista;
   } catch(e) {setErro(e instanceof Error?e.message:'Não foi possível abrir.');setAbrindo(false);} }
   // r6 (P3-1): o anonimizado guarda um telefone neutro; nunca há atalho para chamar.
   const chamar=c.anonimizado ? null : linkChamar(c.telefone,c.nome);
-  return <div className={styles.acoes}>{podeEditar && !c.anonimizado && !c.fechamentoId && c.status !== 'DESCARTADO' && <button className={styles.secundario} disabled={abrindo} type="button" onClick={()=>void abrir()}>Abrir negociação</button>}
+  return <div className={styles.acoes}>{podeEditar && !c.anonimizado && !c.fechamentoId && ['NOVO','EM_ATENDIMENTO'].includes(c.status) && <button className={styles.secundario} disabled={abrindo} type="button" onClick={()=>void abrir()}>Abrir negociação</button>}
     {chamar && <a className={styles.secundario} href={chamar} target="_blank" rel="noopener noreferrer">Chamar</a>}{erro && <p role="alert">{erro}</p>}</div>;
 }

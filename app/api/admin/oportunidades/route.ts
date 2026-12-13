@@ -5,7 +5,10 @@ import { esquemaAcaoContato, executarAcaoContato } from '@/lib/marketing/contato
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import { comandoSchema } from '@/lib/oportunidades/modelo';
 import { executarOportunidade, clienteDoAlvo, exigirSchema } from '@/lib/oportunidades/service';
-import { contadoresMes, listarOportunidades, responsaveis } from '@/lib/oportunidades/consultas';
+import { contadoresMes, listarPainel, responsaveis } from '@/lib/oportunidades/consultas';
+import { temTriagem, triar } from '@/lib/oportunidades/triagem';
+import { sinaisDoPainel } from '@/lib/oportunidades/fila-comercial';
+import { temRascunhoFollowup } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
 import { lerOrigens } from '@/lib/marketing/origens';
 import { listarCampanhas } from '@/lib/marketing/campanhas';
@@ -20,13 +23,29 @@ export async function GET(request: NextRequest) {
     const empresaId=tenant.empresaComprovada,hoje=hojeSaoPaulo(),podeEditar=capacidades.includes('MARKETING_CAMPANHAS_EDITAR');
     // "Como conheceu" no Novo contato: as mesmas listas da tela Pedidos e contatos, só para quem registra (sem campanha arquivada).
     const opcoesRegistro=podeEditar?{origens:await lerOrigens(tx,empresaId),campanhas:(await listarCampanhas(tx,empresaId)).map(c=>({id:c.id,nome:c.nome}))}:{};
-    return {hoje,usuarioId:tenant.usuarioId,podeEditar,...opcoesRegistro,itens:await listarOportunidades(tx,empresaId,responsavelId),responsaveis:await responsaveis(tx,empresaId),contadores:await contadoresMes(tx,empresaId,hoje,responsavelId)};
+    const busca=request.nextUrl.searchParams;
+    const visao=busca.get('visao')??'ativas',inicio=Number(busca.get('inicio')??0);
+    if(!['ativas','arquivo','perdas'].includes(visao)||!Number.isInteger(inicio)||inicio<0||inicio>1000000)
+      throw new MarketingError('FILTRO_INVALIDO','Página inválida.',400);
+    const painel=await listarPainel(tx,empresaId,responsavelId,visao==='arquivo'||visao==='perdas'?visao:'ativas',inicio);
+    // O telefone alimenta busca e duplicidade apenas na triagem ativa de quem edita.
+    if(!podeEditar||visao!=='ativas') for(const i of painel.itens) delete i.telefone;
+    if(visao==='ativas' && await temRascunhoFollowup(tx)){
+      const sinais=new Map((await sinaisDoPainel(tx,empresaId,hoje)).map(i=>[i.tipo+i.id,i]));
+      for(const i of painel.itens){
+        const sinal=sinais.get(i.tipo+i.id);
+        if(sinal) Object.assign(i,sinal);
+      }
+    }
+    return {hoje,usuarioId:tenant.usuarioId,podeEditar,gestao:tenant.papelAtual==='REPRESENTANTE_AUTORIZADO',
+      triagem:await temTriagem(tx),...opcoesRegistro,...painel,responsaveis:await responsaveis(tx,empresaId),contadores:await contadoresMes(tx,empresaId,hoje,responsavelId)};
   });
 }
 export async function POST(request: NextRequest) {
   return rotaMarketing(request,exigirApiAdminCrmDisponivel,{capacidade:'MARKETING_CAMPANHAS_EDITAR'},async({tx,tenant})=>{
     const entrada=await lerCorpo(request);
     await exigirSchema(tx);
+    if(typeof entrada==='object' && entrada!==null && 'acao' in entrada && entrada.acao==='triagem') return triar(tx,tenant.empresaComprovada,tenant.usuarioId,entrada);
     if (typeof entrada==='object' && entrada!==null && 'acao' in entrada && entrada.acao==='registrar') {
       const acao=esquemaAcaoContato.parse(entrada);
       if (acao.acao!=='registrar') throw new Error('Ação inválida');
