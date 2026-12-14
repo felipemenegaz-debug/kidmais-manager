@@ -728,7 +728,7 @@ test("B-19 (L2, B-25): com KIDMAIS_DEPLOY_ENV=production a trava de cobrança re
   // SEM_RECUSA com escrita, antes de qualquer asserção de diagnóstico do motivo.
   const c = await cenario(a, 0);
   const iniciador = (env: Record<string, string>) => async () => {
-    await exigirCobrancaDestravada(tx, "criarPedido", env);
+    await exigirCobrancaDestravada(tx, "B-19", env);
     await a.query(`UPDATE empresas SET nome = nome WHERE id = $1::uuid`, [c.empresa]);
   };
   const recusa = await recusaSemEscrita(iniciador({ KIDMAIS_DEPLOY_ENV: "production" }));
@@ -741,16 +741,16 @@ test("B-19 (L2, B-25): com KIDMAIS_DEPLOY_ENV=production a trava de cobrança re
     await a.query("SAVEPOINT b19_observador");
     await a.query(`UPDATE empresas SET nome = nome WHERE id = $1::uuid`, [c.empresa]);
     await a.query("ROLLBACK TO SAVEPOINT b19_observador");
-    await exigirCobrancaDestravada(tx, "criarPedido", { KIDMAIS_DEPLOY_ENV: "production" });
+    await exigirCobrancaDestravada(tx, "B-19", { KIDMAIS_DEPLOY_ENV: "production" });
   });
   console.log(`B-19 L2: recusa=${JSON.stringify(recusa)} aberta=${JSON.stringify(aberta)} desfeitaAntesDaRecusa=${JSON.stringify(desfeita)}`);
   assert.equal(desfeita.codigo, "COBRANCA_TRAVADA:503");
   assert.ok(desfeita.escritas > 0, "controle: escrita em subtransação desfeita antes da recusa é contada (o observador não a esconde)");
   // Diagnóstico do motivo (o M21 da rodada 1 morre aqui: troca o motivo, não abre a trava).
   assert.deepEqual(decidirTravaCobranca({ KIDMAIS_DEPLOY_ENV: "production" }, banco), { aberta: false, motivo: "DEPLOY_PRODUCTION" });
-  const contraditorio = await recusaSemEscrita(() => exigirCobrancaDestravada(tx, "criarPedido", { KIDMAIS_DEPLOY_ENV: "staging", RENDER: "true", RENDER_SERVICE_ID: "srv-dak77m2d0e5s73b8rkkg" }));
+  const contraditorio = await recusaSemEscrita(() => exigirCobrancaDestravada(tx, "B-19", { KIDMAIS_DEPLOY_ENV: "staging", RENDER: "true", RENDER_SERVICE_ID: "srv-dak77m2d0e5s73b8rkkg" }));
   assert.deepEqual(contraditorio, { codigo: "COBRANCA_TRAVADA:503", escritas: 0 }, "serviço de production rotulado staging fecha");
   await emTransacaoDesfeita(async () => {
-    assert.equal(await cobrancaDestravada(tx, "criarPedido", {}), true, "execução local abre");
+    assert.equal(await cobrancaDestravada(tx, "B-19", {}), true, "execução local abre");
   });
 });

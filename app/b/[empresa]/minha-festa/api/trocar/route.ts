@@ -21,7 +21,7 @@ const corpo = z.object({
   festa: z.string().uuid(), chave: z.string().uuid(), origem: z.string().regex(/^[A-Za-z0-9_-]{43}$/), soRecuperar: z.literal(true).optional(),
 }).strict();
 
-const TROCA_INDISPONIVEL = () => indisponivelArea("migration 156 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
+const TROCA_INDISPONIVEL = () => indisponivelArea("troca de festa indisponível - migration 156 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
 const FESTA_TROCADA = () => responderArea({ ok: false, erro: "Esta página mostra outra festa. Atualize a página antes de continuar.", codigo: "FESTA_TROCADA" }, 409);
 const NADA_A_RECUPERAR = () => responderArea({ ok: false, erro: "Não há troca para recuperar.", codigo: "NADA_A_RECUPERAR" }, 404);
 const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);

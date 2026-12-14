@@ -5,8 +5,8 @@ import test from "node:test";
 import ts from "typescript";
 import {
   CODIGO, EVENTOS, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
-  MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_NAO_GRAVADO_NO_PEDIDO, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PONTOS_TRAVA_COBRANCA, PREFIXOS_DECLARADOS, declaracaoDoEvento,
+  MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
 import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
@@ -26,7 +26,7 @@ function jsonDaLinha(linha: string): Record<string, unknown> {
 }
 
 /** Um valor válido por chave (para o evento dado). */
-function valido(chave: string, motivos?: readonly string[], pontos?: readonly string[]): unknown {
+function valido(chave: string, motivos?: readonly string[]): unknown {
   switch (chave) {
     case "erro": return Object.assign(new Error(SENTINELA), { code: "23505" });
     case "status": return 503;
@@ -34,7 +34,6 @@ function valido(chave: string, motivos?: readonly string[], pontos?: readonly st
     case "metodo": return "GET";
     case "codigo": return "CODIGO_VALIDO";
     case "motivo": return motivos?.[0];
-    case "ponto": return pontos?.[0];
     default: throw new Error(chave);
   }
 }
@@ -49,16 +48,12 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
     assert.match(e.evento, /^[a-zà-ÿ][A-Za-zÀ-ÿ0-9 _-]{0,59}$/, par);
     // 6b-2c: zero chaves é permitido (linha sem valor variável; sai só com o contexto, mas o par fica declarado).
     assert.equal(new Set(e.chaves).size, e.chaves.length, `${par}: chave repetida`);
-    for (const c of e.chaves) assert.ok(["erro", "status", "codigo", "motivo", "ponto", "metodo", "ms"].includes(c), `${par}: chave ${c}`);
+    for (const c of e.chaves) assert.ok(["erro", "status", "codigo", "motivo", "metodo", "ms"].includes(c), `${par}: chave ${c}`);
     assert.ok(!e.chaves.some((c) => ["req", "rota", "empresa"].includes(c as string)), `${par}: req/rota/empresa só do contexto`);
     assert.equal(e.chaves.includes("motivo"), Array.isArray(e.motivos) && e.motivos.length > 0, `${par}: motivo exige enumeração e vice-versa`);
     // Motivo: texto curto em minúsculas ou (6b-2c) código do domínio em maiúsculas, no formato CODIGO.
     for (const m of e.motivos ?? []) assert.ok(/^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/.test(m) || CODIGO.test(m), `${par}: motivo ${m}`);
     assert.equal(new Set(e.motivos ?? []).size, (e.motivos ?? []).length, `${par}: motivo repetido`);
-    // 6b-2c: ponto (só na trava de cobrança): enumeração própria de nomes fixos do código, igualdade exata.
-    assert.equal(e.chaves.includes("ponto"), Array.isArray(e.pontos) && e.pontos.length > 0, `${par}: ponto exige enumeração e vice-versa`);
-    for (const p of e.pontos ?? []) assert.ok(/^[A-Za-z][A-Za-z0-9 /_-]{0,59}$/.test(p), `${par}: ponto ${p}`);
-    assert.equal(new Set(e.pontos ?? []).size, (e.pontos ?? []).length, `${par}: ponto repetido`);
     // metodo e ms só nos eventos que já existiam na 6b-1 (linha lenta e funis de lib/http/erros-do-servidor.ts).
     if (e.chaves.includes("metodo") || e.chaves.includes("ms")) {
       assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
@@ -118,10 +113,10 @@ for (const e of EVENTOS) {
   const par = `${e.prefixo} ${e.evento}`;
   test(`evento ${par}: chaves declaradas, validadores fechados, nada de texto livre`, () => {
     const campos: Record<string, unknown> = {};
-    for (const c of e.chaves) campos[c] = valido(c, e.motivos, e.pontos);
+    for (const c of e.chaves) campos[c] = valido(c, e.motivos);
     // Chaves não declaradas (inclusive as que existem em outros eventos) somem.
     const extras = { usuario: "maria@exemplo.com.br", mensagem: SENTINELA, req: "x", rota: "/api/clientes/123", empresa: "x" } as Record<string, unknown>;
-    for (const c of ["erro", "status", "codigo", "motivo", "ponto", "metodo", "ms"]) if (!e.chaves.includes(c as never)) extras[c] = valido(c, ["fila cheia"], ["webhook Asaas"]);
+    for (const c of ["erro", "status", "codigo", "motivo", "metodo", "ms"]) if (!e.chaves.includes(c as never)) extras[c] = valido(c, ["fila cheia"]);
     const linha = linhaDeLog(e.prefixo, e.evento, { ...extras, ...campos });
     assert.ok(linha.startsWith(`${par} {`), linha);
     const dados = jsonDaLinha(linha);
@@ -131,7 +126,7 @@ for (const e of EVENTOS) {
 
     // Valor fora do validador de cada chave vira [omitido] (o `erro` nunca vira texto: sai a forma segura).
     const ruins: Record<string, unknown> = {
-      status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)", ponto: "webhook Asaas de maria@exemplo.com.br",
+      status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
     };
     for (const c of e.chaves) {
       if (c === "erro") {
@@ -220,7 +215,8 @@ const PILOTO_6B2B: ReadonlyArray<readonly [string, string, string]> = [
   ["app/api/publico/marketing/[slug]/contato/route.ts", "[marketing]", "falha ao registrar pedido do site"],
 ];
 
-type Chamada = { arquivo: string; linha: number; args: readonly ts.Expression[] };
+/** `constante`: valor da `const` de string a que o identificador se refere (pelo símbolo, escopo léxico), ou null. */
+type Chamada = { arquivo: string; linha: number; args: readonly ts.Expression[]; constante: (e: ts.Expression | undefined) => string | null };
 
 function arquivosTs(dir: string): string[] {
   const saida: string[] = [];
@@ -327,7 +323,14 @@ function analisarFonte(arquivo: string, texto: string): Analise {
   const { diretos, namespaces, declaracoes } = ligacoesDoLogger(arquivo, fonte, checker, violacoes, onde);
   const chamadas: Chamada[] = [];
   let consoles = 0;
-  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: linhaDe(no), args: no.arguments });
+  const constante = (e: ts.Expression | undefined): string | null => {
+    if (!e || !ts.isIdentifier(e)) return null;
+    const decl = checker.getSymbolAtLocation(e)?.valueDeclaration;
+    if (!decl || !ts.isVariableDeclaration(decl) || !ts.isVariableDeclarationList(decl.parent)) return null;
+    if ((decl.parent.flags & ts.NodeFlags.Const) === 0 || decl.parent.parent.parent !== fonte) return null;
+    return decl.initializer && ts.isStringLiteral(decl.initializer) ? decl.initializer.text : null;
+  };
+  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: linhaDe(no), args: no.arguments, constante });
   const visitar = (no: ts.Node) => {
     if (ts.isIdentifier(no) && no.text === "console") consoles++;
     if (ts.isExportDeclaration(no) && no.moduleSpecifier && ts.isStringLiteral(no.moduleSpecifier) && ehLogger(no.moduleSpecifier.text, arquivo)) {
@@ -401,11 +404,25 @@ function analisar(arquivo: string): Analise {
 
 const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
 
+/**
+ * 6b-2c: única exceção à regra dos literais, sem número de linha: em lib/log/rota.ts (6b-1) os dois primeiros argumentos
+ * são exatamente os identificadores PREFIXO_REQUISICAO e EVENTO_LENTA, nessa ordem, e cada um se refere (pelo símbolo)
+ * a uma `const` de string do topo do próprio arquivo. O par que resulta segue conferido contra a tabela.
+ */
+const EXCECAO_CONSTANTES: Readonly<Record<string, readonly [string, string]>> = { "lib/log/rota.ts": ["PREFIXO_REQUISICAO", "EVENTO_LENTA"] };
+function parPorConstantes(c: Chamada): readonly [string | null, string | null] {
+  const nomes = EXCECAO_CONSTANTES[c.arquivo];
+  const [a, b] = c.args;
+  if (!nomes || !a || !b || !ts.isIdentifier(a) || !ts.isIdentifier(b) || a.text !== nomes[0] || b.text !== nomes[1]) return [null, null];
+  return [c.constante(a), c.constante(b)];
+}
+
 /** A regra de app/api para uma análise: violações de forma + prefixo/evento literais + par da tabela. */
 function violacoesDaRegra(analise: Analise): string[] {
   const saida = [...analise.violacoes];
   for (const c of analise.chamadas) {
-    const [p, e] = [literal(c.args[0]), literal(c.args[1])];
+    const [cp, ce] = parPorConstantes(c);
+    const [p, e] = cp !== null && ce !== null ? [cp, ce] : [literal(c.args[0]), literal(c.args[1])];
     if (p === null || e === null) saida.push(`${c.arquivo}:${c.linha}: prefixo e evento têm de ser literais`);
     else if (!declaracaoDoEvento(p, e)) saida.push(`${c.arquivo}:${c.linha}: par fora da tabela de lib/log/eventos.ts: ${p} ${e}`);
   }
@@ -446,8 +463,8 @@ test("app/api: toda chamada registrar(prefixo, evento, ...) usa literais e um pa
  * 6b-2c: a mesma regra em todo arquivo do servidor (lib/arquitetura/arquivos-do-servidor.ts: lib, app/api, route.ts e
  * páginas/layouts de servidor de app, instrumentation.ts, proxy.ts), o que cobre app/b/** e os arquivos de lib migrados.
  * lib/log/registro.ts (onde registrar é definido) não importa a si mesmo e fica fora naturalmente. Única exceção
- * declarada: lib/log/rota.ts:82 passa as constantes PREFIXO_REQUISICAO e EVENTO_LENTA (6b-1), conferidas aqui como par
- * da tabela.
+ * declarada (EXCECAO_CONSTANTES, pela AST e não por linha): lib/log/rota.ts passa as constantes PREFIXO_REQUISICAO e
+ * EVENTO_LENTA (6b-1), cujo par também é conferido contra a tabela.
  */
 test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa literais e um par existente na tabela", () => {
   let chamadas = 0;
@@ -460,14 +477,38 @@ test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa
     violacoes.push(...violacoesDaRegra(analise));
   }
   assert.ok(chamadas >= 33 + 37, `só ${chamadas} chamadas`);
-  const EXCECAO = "lib/log/rota.ts:82: prefixo e evento têm de ser literais";
-  assert.deepEqual(violacoes.filter((v) => v !== EXCECAO), []);
+  assert.deepEqual(violacoes, []);
   const rota = readFileSync("lib/log/rota.ts", "utf8");
   assert.ok(rota.includes('export const PREFIXO_REQUISICAO = "[Kidmais requisição]";') && rota.includes('export const EVENTO_LENTA = "lenta";'));
   assert.ok(declaracaoDoEvento("[Kidmais requisição]", "lenta"));
   for (const a of ["app/b/[empresa]/minha-festa/page.tsx", "app/b/[empresa]/minha-festa/api/acao/route.ts", "lib/assinatura/cobranca.ts", "lib/creditos/compra.ts"]) {
     assert.ok(todos.includes(a), `${a} fora do conjunto do servidor`);
   }
+});
+
+test("exceção de lib/log/rota.ts pela AST: linha deslocada passa; argumento trocado, outro nome, sombra local ou outro arquivo reprovam", () => {
+  const ROTA = "lib/log/rota.ts";
+  const original = readFileSync(ROTA, "utf8");
+  const regra = (arquivo: string, texto: string) => violacoesDaRegra(analisarFonte(arquivo, texto));
+  assert.deepEqual(regra(ROTA, original), []);
+  // Linhas deslocadas (comentários acima e quebras dentro da chamada): continua aceita.
+  assert.deepEqual(regra(ROTA, `// a\n// b\n\n${original}`.replace("registrar(\n      PREFIXO_REQUISICAO,", "registrar(\n\n\n      PREFIXO_REQUISICAO,")), []);
+  const trocado = original.replace("      PREFIXO_REQUISICAO,\n      EVENTO_LENTA,", "      EVENTO_LENTA,\n      PREFIXO_REQUISICAO,");
+  assert.notEqual(trocado, original);
+  assert.equal(regra(ROTA, trocado).length, 1, "argumentos trocados");
+  const outroNome = original.replace("      PREFIXO_REQUISICAO,\n      EVENTO_LENTA,", "      PREFIXO_REQUISICAO,\n      String(EVENTO_LENTA),");
+  assert.notEqual(outroNome, original);
+  assert.equal(regra(ROTA, outroNome).length, 1, "expressão no lugar do identificador");
+  // Mesmo nome, mas sombreado por uma const local com outro valor: o símbolo não é a constante do topo.
+  const sombra = original.replace("    registrar(\n      PREFIXO_REQUISICAO,", "    const PREFIXO_REQUISICAO = \"[Kidmais requisição]\";\n    registrar(\n      PREFIXO_REQUISICAO,");
+  assert.notEqual(sombra, original);
+  assert.equal(regra(ROTA, sombra).length, 1, "constante local sombreando a do topo");
+  // Constante do topo com valor fora da tabela: o par é conferido e reprova.
+  const foraDaTabela = original.replace('export const EVENTO_LENTA = "lenta";', 'export const EVENTO_LENTA = "muito lenta";');
+  assert.notEqual(foraDaTabela, original);
+  assert.deepEqual(regra(ROTA, foraDaTabela).map((v) => v.replace(/:\d+:/, ":N:")), ["lib/log/rota.ts:N: par fora da tabela de lib/log/eventos.ts: [Kidmais requisição] muito lenta"]);
+  // O mesmo texto em outro arquivo não tem exceção.
+  assert.equal(regra("lib/log/outro.ts", original).length, 1, "outro arquivo");
 });
 
 test("regra de app/api: o analisador resolve o logger por alias e caminho relativo e reprova as outras formas", () => {
@@ -609,27 +650,27 @@ const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso
   ["lib/assinatura/arrependimento.ts", "[assinatura]", "situação do e-mail de arrependimento não gravada", "erro"],
   ["lib/assinatura/arrependimento.ts", "[assinatura]", "e-mail de conclusão do arrependimento não registrado", "erro"],
   ["lib/assinatura/avisos-padrao.ts", "[avisos da assinatura]", "envio adiado para o job diário", "aviso"],
-  ["lib/assinatura/avisos-repositorio.ts", "[avisos da assinatura]", "intenção não registrada", "aviso"],
-  ["lib/assinatura/cobranca-padrao.ts", "[creditos]", "variável CREDITOS_ASAAS_CONTA inválida", "erro"],
-  ["lib/assinatura/cobranca-padrao.ts", "[Asaas webhook]", "evento não processado agora", "aviso"],
+  ["lib/assinatura/avisos-repositorio.ts", "[avisos da assinatura]", "intenção não registrada - a sincronização segue", "aviso"],
+  ["lib/assinatura/cobranca-padrao.ts", "[creditos]", "eventos não processados - CREDITOS_ASAAS_CONTA inválida", "erro"],
+  ["lib/assinatura/cobranca-padrao.ts", "[Asaas webhook]", "evento não processado agora fica FALHOU para nova tentativa", "aviso"],
   ["lib/assinatura/cobranca-padrao.ts", "[Asaas webhook]", "falha ao processar evento", "erro"],
   ["lib/assinatura/cobranca-padrao.ts", "[creditos]", "envio de notificações adiado", "aviso"],
-  ["lib/assinatura/cobranca.ts", "[cobrança]", "intenção de criação não atualizada", "erro"],
-  ["lib/assinatura/cobranca.ts", "[cobrança]", "id confirmado NÃO gravado", "erro"],
-  ["lib/assinatura/cobranca.ts", "[cobrança]", "pendências da operação não encerradas", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "intenção de criação não atualizada - continua aberta", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "id confirmado NÃO gravado - a intenção continua aberta", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "pendências da operação não encerradas - continuam abertas", "erro"],
   ["lib/assinatura/cobranca.ts", "[cobrança]", "pendência de reconciliação NÃO registrada", "erro"],
   ["lib/assinatura/cobranca.ts", "[cobrança]", "falha ao gravar o vínculo da assinatura", "aviso"],
-  ["lib/assinatura/cobranca.ts", "[cobrança]", "resultado da exclusão não gravado", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "resultado da exclusão não gravado - marcador continua aberto", "erro"],
   ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "e-mail de confirmação do pedido não enviado", "aviso"],
   ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "situação do e-mail não gravada", "erro"],
   ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "aviso interno do pedido não enviado", "aviso"],
   ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "situação do aviso interno não gravada", "erro"],
-  ["lib/assinatura/devolucao.ts", "[assinatura]", "não gravado no pedido", "erro"],
+  ["lib/assinatura/devolucao.ts", "[assinatura]", "não gravado no pedido - fica para conferência manual", "erro"],
   ["lib/assinatura/renovacao-entrega.ts", "[Resend webhook]", "falha de entrega de aviso não aplicada", "aviso"],
   ["lib/assinatura/trava-cobranca.ts", "[trava cobrança]", "recusa", "aviso"],
   ["lib/creditos/compra.ts", "[creditos]", "resultado da criação da cobrança não gravado", "erro"],
-  ["lib/creditos/devolucao.ts", "[creditos]", "resultado do estorno não gravado", "erro"],
-  ["lib/creditos/franquias.ts", "[franquias]", "pendência não registrada", "aviso"],
+  ["lib/creditos/devolucao.ts", "[creditos]", "resultado do estorno não gravado - fica EM_CURSO", "erro"],
+  ["lib/creditos/franquias.ts", "[franquias]", "pendência não registrada - a sincronização segue", "aviso"],
 ];
 
 test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
@@ -668,28 +709,23 @@ test("lote 6b-2c: chamadas passam só valores das chaves declaradas (motivo de t
   assert.ok(http.includes('registrar("[Kidmais Área da família]", "indisponível", { motivo, status }, "erro");'));
   const cobranca = fonte("lib/assinatura/cobranca.ts");
   for (const trecho of [
-    "registrar('[cobrança]', 'intenção de criação não atualizada', { motivo, erro: error }, 'erro');",
-    "registrar('[cobrança]', 'pendências da operação não encerradas', { motivo, erro: error }, 'erro');",
+    "registrar('[cobrança]', 'intenção de criação não atualizada - continua aberta', { motivo, erro: error }, 'erro');",
+    "registrar('[cobrança]', 'pendências da operação não encerradas - continuam abertas', { motivo, erro: error }, 'erro');",
     "registrar('[cobrança]', 'pendência de reconciliação NÃO registrada', { motivo: input.motivo, erro: error }, 'erro');",
-    "registrar('[cobrança]', 'resultado da exclusão não gravado', { motivo: remocao.resultado }, 'erro');",
+    "registrar('[cobrança]', 'resultado da exclusão não gravado - marcador continua aberto', { motivo: remocao.resultado }, 'erro');",
   ]) assert.ok(cobranca.includes(trecho), trecho);
   assert.equal((fonte("lib/assinatura/devolucao-registro.ts").match(/\{ motivo: situacao \}/g) ?? []).length, 2);
   assert.ok(fonte("lib/assinatura/renovacao-entrega.ts").includes("registrar('[Resend webhook]', 'falha de entrega de aviso não aplicada', { motivo: resultado }, 'aviso');"));
-  // `ponto` (trava) e `oQue` (devolução) são uniões dos literais de hoje e voltam à linha, com enumeração exata.
+  // `ponto` (trava) e `oQue` (devolução) são string aberta: saem da linha.
   const trava = fonte("lib/assinatura/trava-cobranca.ts");
-  assert.ok(trava.includes("registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo, ponto }, 'aviso');"));
-  assert.ok(trava.includes("export type PontoTravaCobranca = (typeof PONTOS_TRAVA_COBRANCA)[number];"));
-  assert.equal((trava.match(/ponto: PontoTravaCobranca,/g) ?? []).length, 2);
+  assert.ok(trava.includes("registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo }, 'aviso');"));
+  assert.ok(!/registrar\([^)]*ponto/.test(trava));
+  assert.equal((trava.match(/ponto: string,/g) ?? []).length, 2, "as funções exportadas seguem com ponto: string");
   const devolucao = fonte("lib/assinatura/devolucao.ts");
-  assert.ok(devolucao.includes("registrar('[assinatura]', 'não gravado no pedido', { motivo: oQue, erro: error }, 'erro');"));
-  assert.ok(devolucao.includes("oQue: (typeof MOTIVOS_NAO_GRAVADO_NO_PEDIDO)[number]"));
-  assert.deepEqual([...devolucao.matchAll(/, '([^']+)'\)\)?;?$/gm)].map((m) => m[1]).filter((r) => (MOTIVOS_NAO_GRAVADO_NO_PEDIDO as readonly string[]).includes(r)), [...MOTIVOS_NAO_GRAVADO_NO_PEDIDO]);
-  // Os pontos são exatamente os literais que os chamadores do servidor passam hoje.
-  const pontosHoje = new Set<string>();
-  for (const a of arquivosDoServidor(RAIZ)) for (const m of readFileSync(a, "utf8").matchAll(/obrancaDestravada\(tx, '([^']+)'/g)) pontosHoje.add(m[1]);
-  assert.deepEqual([...pontosHoje].sort(), [...PONTOS_TRAVA_COBRANCA].sort());
+  assert.ok(devolucao.includes("registrar('[assinatura]', 'não gravado no pedido - fica para conferência manual', { erro: error }, 'erro');"));
+  assert.ok(!/registrar\([^)]*oQue/.test(devolucao) && !devolucao.includes("oQue"));
   // As enumerações são exatamente os literais dos tipos de hoje.
-  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "migration 125 ausente", "migration 156 ausente"]);
+  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente"]);
   assert.deepEqual([...MOTIVOS_INTENCAO_COBRANCA], ["CRIACAO_RECUSADA", "CRIACAO_SEM_RESPOSTA"]);
   assert.deepEqual([...MOTIVOS_ENCERRAR_PENDENCIAS], ["COMPENSADA", "SUBSTITUIDA_POR_PENDENCIA"]);
   assert.equal(MOTIVOS_PENDENCIA_COBRANCA.length, 8);
@@ -705,11 +741,9 @@ test("lote 6b-2c: motivo fora da enumeração vira [omitido]; texto livre (o mot
   const casos: Array<[string, string, Record<string, unknown>, string]> = [
     ["[Kidmais Área da família]", "indisponível", { motivo: "ações da família indisponíveis (migration 125 ausente)", status: 503 }, "motivo"],
     ["[Kidmais Área da família]", "indisponível", { motivo: "maria@exemplo.com.br", status: 503 }, "motivo"],
-    ["[cobrança]", "intenção de criação não atualizada", { motivo: "COMPENSADA" }, "motivo"],
-    ["[cobrança]", "resultado da exclusão não gravado", { motivo: "confirmada" }, "motivo"],
+    ["[cobrança]", "intenção de criação não atualizada - continua aberta", { motivo: "COMPENSADA" }, "motivo"],
+    ["[cobrança]", "resultado da exclusão não gravado - marcador continua aberto", { motivo: "confirmada" }, "motivo"],
     ["[trava cobrança]", "recusa", { motivo: "webhook Resend" }, "motivo"],
-    ["[trava cobrança]", "recusa", { motivo: "BANCO_PRODUCTION", ponto: "ponto X" }, "ponto"],
-    ["[assinatura]", "não gravado no pedido", { motivo: "resultado do cancelamento (fica para conferência manual)" }, "motivo"],
     ["[assinatura]", "e-mail de confirmação do pedido não enviado", { motivo: "ENVIADO" }, "motivo"],
     ["[Resend webhook]", "falha de entrega de aviso não aplicada", { motivo: "OCUPADO" }, "motivo"],
   ];
@@ -717,10 +751,13 @@ test("lote 6b-2c: motivo fora da enumeração vira [omitido]; texto livre (o mot
   // Valores válidos saem como vieram.
   assert.equal(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "pepper da identidade ausente", status: 503 }),
     '[Kidmais Área da família] indisponível {"motivo":"pepper da identidade ausente","status":503}');
-  assert.equal(linhaDeLog("[trava cobrança]", "recusa", { motivo: "BANCO_PRODUCTION", ponto: "webhook Asaas" }), '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION","ponto":"webhook Asaas"}');
+  assert.equal(linhaDeLog("[trava cobrança]", "recusa", { motivo: "BANCO_PRODUCTION", ponto: "webhook Asaas" }), '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION"}');
+  // Devolução: o rótulo (texto aberto) nunca sai, mesmo passado como motivo; só o erro sanitizado.
+  assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[assinatura]", "não gravado no pedido - fica para conferência manual", { motivo: "resultado do cancelamento", erro: new Error(SENTINELA) }))), ["erro"]);
+  assert.ok(!linhaDeLog("[assinatura]", "não gravado no pedido - fica para conferência manual", { motivo: "resultado do estorno", oQue: "resultado do estorno" }).includes("resultado do estorno"));
   // Eventos sem chave: nada além do contexto, mesmo com campos.
-  assert.equal(linhaDeLog("[creditos]", "resultado do estorno não gravado", { erro: new Error(SENTINELA), motivo: "x" }), "[creditos] resultado do estorno não gravado {}");
-  assert.equal(linhaDeLog("[Asaas webhook]", "evento não processado agora", { status: 500 }), "[Asaas webhook] evento não processado agora {}");
+  assert.equal(linhaDeLog("[creditos]", "resultado do estorno não gravado - fica EM_CURSO", { erro: new Error(SENTINELA), motivo: "x" }), "[creditos] resultado do estorno não gravado - fica EM_CURSO {}");
+  assert.equal(linhaDeLog("[Asaas webhook]", "evento não processado agora fica FALHOU para nova tentativa", { status: 500 }), "[Asaas webhook] evento não processado agora fica FALHOU para nova tentativa {}");
 });
 
 test("lote 6b-2c: página sem rota() (page.tsx) sai sem req/rota/empresa; rota com contexto sai com eles", () => {
@@ -729,6 +766,6 @@ test("lote 6b-2c: página sem rota() (page.tsx) sai sem req/rota/empresa; rota c
   assert.deepEqual(Object.keys(semCtx), ["erro"]);
   assert.ok(!JSON.stringify(semCtx).includes("maria"));
   const ctx = { req: ID, rota: "/b/[empresa]/minha-festa/api/acao", metodo: "POST" as const, empresa: EMPRESA };
-  assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "migration 125 ausente", status: 503 }, ctx))),
+  assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "ações da família indisponíveis - migration 125 ausente", status: 503 }, ctx))),
     ["req", "rota", "motivo", "status", "empresa"]);
 });

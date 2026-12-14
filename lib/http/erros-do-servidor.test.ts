@@ -1140,7 +1140,7 @@ test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rot
       assert.match(antes, /registrar\("\[Kidmais Área da família\]", "[^"]+", \{ erro: error \}, "erro"\);/, `${nome}: 5xx sem linha`);
     }
   }
-  for (const [nome, motivo] of [['acao', 'migration 125 ausente'], ['trocar', 'migration 156 ausente']]) {
+  for (const [nome, motivo] of [['acao', 'ações da família indisponíveis - migration 125 ausente'], ['trocar', 'troca de festa indisponível - migration 156 ausente']]) {
     assert.ok(readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8').includes(`indisponivelArea("${motivo}"`), nome);
   }
 });

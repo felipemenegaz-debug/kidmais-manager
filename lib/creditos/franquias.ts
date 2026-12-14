@@ -158,7 +158,7 @@ export async function registrarPendenciaFranquia(tx: DbExecutor, empresaId: stri
     catch (error) {
         await tx.query('ROLLBACK TO SAVEPOINT kidmais_pendencia_franquia');
         await tx.query('RELEASE SAVEPOINT kidmais_pendencia_franquia');
-        registrar('[franquias]', 'pendência não registrada', { erro: error }, 'aviso');
+        registrar('[franquias]', 'pendência não registrada - a sincronização segue', { erro: error }, 'aviso');
         return false;
     }
 }

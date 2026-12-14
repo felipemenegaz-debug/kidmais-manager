@@ -48,11 +48,11 @@ export async function processarEventoAgendado(eventoInternoId: string) {
         // O marcador de exclusão usa OUTRA conexão do pool (COMMIT próprio, antes do DELETE), com prazo do lado da aplicação.
         // R4-P2-2: conta de créditos inválida não impede a assinatura; o evento de créditos fica FALHOU (CREDITOS_SEM_PROVEDOR).
         const creditos = contaValida() ? { ambiente: p.config.ambiente, conta: contaProvedor() } : undefined;
-        if (!creditos) registrar('[creditos]', 'variável CREDITOS_ASAAS_CONTA inválida', {}, 'erro');
+        if (!creditos) registrar('[creditos]', 'eventos não processados - CREDITOS_ASAAS_CONTA inválida', {}, 'erro');
         const r = await withTransaction((tx) => processarEvento(tx, eventoInternoId, { provedor, transacaoIndependente: transacaoIndependenteDaAplicacao,
             ...(creditos ? { creditos } : {}) }));
         if (r.situacao === 'FALHOU')
-            registrar('[Asaas webhook]', 'evento não processado agora', {}, 'aviso');
+            registrar('[Asaas webhook]', 'evento não processado agora fica FALHOU para nova tentativa', {}, 'aviso');
         // Avisos por e-mail (087) desta empresa, depois do commit; desligados por padrão (ASSINATURA_AVISOS_EMAIL).
         else if (r.situacao === 'PROCESSADO' && r.empresaId)
             await enviarAvisosDaEmpresaAgora(r.empresaId);

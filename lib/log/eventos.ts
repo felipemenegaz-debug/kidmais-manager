@@ -10,8 +10,6 @@ import { ehMetodoHttp } from "./contexto.ts";
  * - `codigo`: texto no formato estrito CODIGO (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos);
  * - `motivo`: um dos literais da enumeração `motivos` declarada no próprio evento (6b-2c: também códigos em maiúsculas,
  *   quando o tipo de origem já é uma união de códigos, como `'COMPENSADA' | 'SUBSTITUIDA_POR_PENDENCIA'`);
- * - `ponto`: um dos literais da enumeração `pontos` do próprio evento (6b-2c, só `[trava cobrança] recusa`: os nomes
- *   fixos dos pontos que chamam a trava, como `'iniciarAssinatura'` e `'POST /api/cadastro'`); igualdade exata;
  * - `metodo` e `ms`: só nos eventos que já existiam na 6b-1 (`[Kidmais requisição] lenta` e os funis de
  *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`) e
  *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1.
@@ -37,7 +35,7 @@ import { ehMetodoHttp } from "./contexto.ts";
 
 export const OMITIDO = "[omitido]";
 
-export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "ponto" | "metodo" | "ms";
+export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms";
 
 export type DeclaracaoDeEvento = Readonly<{
   prefixo: string;
@@ -46,8 +44,6 @@ export type DeclaracaoDeEvento = Readonly<{
   chaves: readonly ChaveDoEvento[];
   /** Enumeração fechada de `motivo` (obrigatória se, e só se, `motivo` está em `chaves`). */
   motivos?: readonly string[];
-  /** Enumeração fechada de `ponto` (obrigatória se, e só se, `ponto` está em `chaves`). */
-  pontos?: readonly string[];
   /** Só nos eventos da 6b-1: `metodo`, `status` e `ms` aceitam null (ex.: status null de rota que lançou). */
   aceitaNulo?: true;
 }>;
@@ -65,13 +61,13 @@ export const MOTIVOS_RECUSA_DISPONIBILIDADE = [
 /**
  * 6b-2c: motivos de `indisponivelArea` (lib/area-familia/http.ts, tipo MotivoIndisponivelArea). Os dois da migration
  * eram "ações da família indisponíveis (migration 125 ausente)" e "troca de festa indisponível (migration 156 ausente)":
- * encurtados porque a enumeração não aceita parênteses.
+ * o texto fixo fica, com " - " no lugar dos parênteses (a enumeração não aceita parênteses).
  */
 export const MOTIVOS_AREA_FAMILIA_INDISPONIVEL = [
   "pepper da identidade ausente",
   "envio de código indisponível",
-  "migration 125 ausente",
-  "migration 156 ausente",
+  "ações da família indisponíveis - migration 125 ausente",
+  "troca de festa indisponível - migration 156 ausente",
 ] as const;
 
 // 6b-2c: enumerações tiradas dos tipos de hoje (uniões de literais no TypeScript), sem acrescentar nem tirar valor.
@@ -105,26 +101,6 @@ export const MOTIVOS_TRAVA_COBRANCA = [
   "DEPLOY_PRODUCTION",
   "AMBIENTE_NAO_RECONHECIDO",
 ] as const;
-/** PontoTravaCobranca (lib/assinatura/trava-cobranca.ts): os literais que os chamadores passam hoje. */
-export const PONTOS_TRAVA_COBRANCA = [
-  "registrarArrependimento",
-  "iniciarAssinatura",
-  "cancelarAssinatura",
-  "solicitarEncerramento",
-  "webhook Resend",
-  "webhook Asaas",
-  "POST /api/cadastro",
-  "processarPedidoCadastro",
-  "cadastrarEmpresa",
-  "criarPedido",
-  "solicitarDevolucao",
-  "sincronizarCobrancaEmpresa",
-  "liberarIntencaoCobranca",
-  "operarComercial",
-  "operarCreditos",
-] as const;
-/** Rótulo do que não foi gravado no pedido (fecho `gravar` de lib/assinatura/devolucao.ts). */
-export const MOTIVOS_NAO_GRAVADO_NO_PEDIDO = ["resultado do cancelamento", "registro prévio do estorno", "resultado do estorno"] as const;
 
 const SO_ERRO: readonly ChaveDoEvento[] = ["erro"];
 /** 6b-2c: linha sem valor variável; sai só com o contexto, mas o par fica declarado. */
@@ -198,26 +174,31 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   },
   { prefixo: "[limite no banco]", evento: "falha ao contar", chaves: SO_ERRO },
 
-  // 6b-2c: assinatura, cobrança e créditos (24 linhas em lib/assinatura e lib/creditos). O evento é o texto de antes sem
-  // o complemento entre parênteses ou depois de `;`/`:` (o formato do evento não aceita esses sinais).
+  // 6b-2c: assinatura, cobrança e créditos (24 linhas em lib/assinatura e lib/creditos). O evento é o texto fixo de antes,
+  // com " - " no lugar de parênteses, `;` e `:` (o formato do evento não aceita esses sinais) e sem o valor variável.
+  // Quatro não cabem inteiros nos 60 caracteres do formato: `[creditos] eventos não processados - CREDITOS_ASAAS_CONTA
+  // inválida` (era `CREDITOS_ASAAS_CONTA inválida: eventos de créditos não processados.`), `[Asaas webhook] evento não
+  // processado agora fica FALHOU para nova tentativa` (sem o `;`), `[creditos] resultado da criação da cobrança não gravado`
+  // (sem `reconciliação procura pela referência`) e `[creditos] resultado do estorno não gravado - fica EM_CURSO` (sem
+  // `para conferência manual`).
   { prefixo: "[assinatura]", evento: "situação do e-mail de arrependimento não gravada", chaves: SO_ERRO },
   { prefixo: "[assinatura]", evento: "e-mail de conclusão do arrependimento não registrado", chaves: SO_ERRO },
   { prefixo: "[avisos da assinatura]", evento: "envio adiado para o job diário", chaves: SO_ERRO },
-  { prefixo: "[avisos da assinatura]", evento: "intenção não registrada", chaves: SO_ERRO },
-  { prefixo: "[creditos]", evento: "variável CREDITOS_ASAAS_CONTA inválida", chaves: SEM_CHAVES },
-  { prefixo: "[Asaas webhook]", evento: "evento não processado agora", chaves: SEM_CHAVES },
+  { prefixo: "[avisos da assinatura]", evento: "intenção não registrada - a sincronização segue", chaves: SO_ERRO },
+  { prefixo: "[creditos]", evento: "eventos não processados - CREDITOS_ASAAS_CONTA inválida", chaves: SEM_CHAVES },
+  { prefixo: "[Asaas webhook]", evento: "evento não processado agora fica FALHOU para nova tentativa", chaves: SEM_CHAVES },
   { prefixo: "[Asaas webhook]", evento: "falha ao processar evento", chaves: SO_ERRO },
   { prefixo: "[creditos]", evento: "envio de notificações adiado", chaves: SO_ERRO },
   {
     prefixo: "[cobrança]",
-    evento: "intenção de criação não atualizada",
+    evento: "intenção de criação não atualizada - continua aberta",
     chaves: ["motivo", "erro"],
     motivos: MOTIVOS_INTENCAO_COBRANCA,
   },
-  { prefixo: "[cobrança]", evento: "id confirmado NÃO gravado", chaves: SO_ERRO },
+  { prefixo: "[cobrança]", evento: "id confirmado NÃO gravado - a intenção continua aberta", chaves: SO_ERRO },
   {
     prefixo: "[cobrança]",
-    evento: "pendências da operação não encerradas",
+    evento: "pendências da operação não encerradas - continuam abertas",
     chaves: ["motivo", "erro"],
     motivos: MOTIVOS_ENCERRAR_PENDENCIAS,
   },
@@ -228,7 +209,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
     motivos: MOTIVOS_PENDENCIA_COBRANCA,
   },
   { prefixo: "[cobrança]", evento: "falha ao gravar o vínculo da assinatura", chaves: SO_ERRO },
-  { prefixo: "[cobrança]", evento: "resultado da exclusão não gravado", chaves: ["motivo"], motivos: MOTIVOS_RESULTADO_REMOCAO },
+  { prefixo: "[cobrança]", evento: "resultado da exclusão não gravado - marcador continua aberto", chaves: ["motivo"], motivos: MOTIVOS_RESULTADO_REMOCAO },
   {
     prefixo: "[assinatura]",
     evento: "e-mail de confirmação do pedido não enviado",
@@ -238,28 +219,17 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[assinatura]", evento: "situação do e-mail não gravada", chaves: SO_ERRO },
   { prefixo: "[assinatura]", evento: "aviso interno do pedido não enviado", chaves: ["motivo"], motivos: MOTIVOS_EMAIL_NAO_ENVIADO },
   { prefixo: "[assinatura]", evento: "situação do aviso interno não gravada", chaves: SO_ERRO },
-  {
-    prefixo: "[assinatura]",
-    evento: "não gravado no pedido",
-    chaves: ["motivo", "erro"],
-    motivos: MOTIVOS_NAO_GRAVADO_NO_PEDIDO,
-  },
+  { prefixo: "[assinatura]", evento: "não gravado no pedido - fica para conferência manual", chaves: SO_ERRO },
   {
     prefixo: "[Resend webhook]",
     evento: "falha de entrega de aviso não aplicada",
     chaves: ["motivo"],
     motivos: MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
   },
-  {
-    prefixo: "[trava cobrança]",
-    evento: "recusa",
-    chaves: ["motivo", "ponto"],
-    motivos: MOTIVOS_TRAVA_COBRANCA,
-    pontos: PONTOS_TRAVA_COBRANCA,
-  },
+  { prefixo: "[trava cobrança]", evento: "recusa", chaves: ["motivo"], motivos: MOTIVOS_TRAVA_COBRANCA },
   { prefixo: "[creditos]", evento: "resultado da criação da cobrança não gravado", chaves: SO_ERRO },
-  { prefixo: "[creditos]", evento: "resultado do estorno não gravado", chaves: SEM_CHAVES },
-  { prefixo: "[franquias]", evento: "pendência não registrada", chaves: SO_ERRO },
+  { prefixo: "[creditos]", evento: "resultado do estorno não gravado - fica EM_CURSO", chaves: SEM_CHAVES },
+  { prefixo: "[franquias]", evento: "pendência não registrada - a sincronização segue", chaves: SO_ERRO },
 ];
 
 const chaveDoPar = (prefixo: string, evento: string) => `${prefixo}\u0000${evento}`;
@@ -294,8 +264,6 @@ export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: D
       return typeof valor === "string" && CODIGO.test(valor) && !/\d{8}/.test(valor) ? valor : OMITIDO;
     case "motivo":
       return typeof valor === "string" && (declaracao.motivos ?? []).includes(valor) ? valor : OMITIDO;
-    case "ponto":
-      return typeof valor === "string" && (declaracao.pontos ?? []).includes(valor) ? valor : OMITIDO;
     default:
       return OMITIDO;
   }

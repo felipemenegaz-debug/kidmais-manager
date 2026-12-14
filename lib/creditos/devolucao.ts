@@ -139,7 +139,7 @@ export async function estornarSePermitido(deps: Pick<DepsCreditos, 'withTransact
         await deps.withTransaction((tx) => tx.query(`UPDATE ia_credito_devolucoes SET estado = $2, status_provedor = $3 WHERE id = $1::uuid AND estado = 'EM_CURSO'`,
             [devolucaoId, estado, status && /^[A-Z_]{1,40}$/.test(status) ? status : null]));
     }
-    catch { registrar('[creditos]', 'resultado do estorno não gravado', {}, 'erro'); return 'EM_CURSO'; }
+    catch { registrar('[creditos]', 'resultado do estorno não gravado - fica EM_CURSO', {}, 'erro'); return 'EM_CURSO'; }
     return estado;
 }
 

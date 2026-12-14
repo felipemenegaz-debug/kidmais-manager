@@ -45,7 +45,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/acao", async function POS
     if (limite) return limite;
     const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
-    if (r === "INDISPONIVEL") return indisponivelArea("migration 125 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
+    if (r === "INDISPONIVEL") return indisponivelArea("ações da família indisponíveis - migration 125 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {
       const [erro, status] = MENSAGENS_ACAO[r.motivo];
       return responderArea({ ok: false, erro, codigo: r.motivo }, status);

@@ -441,7 +441,7 @@ async function atualizarIntencao(deps: DepsCobranca, id: string, motivo: 'CRIACA
         await deps.withTransaction((tx) => motivo === 'CRIACAO_SEM_RESPOSTA' ? marcarIntencao(tx, id, motivo) : concluirIntencao(tx, id, motivo));
     }
     catch (error) {
-        registrar('[cobrança]', 'intenção de criação não atualizada', { motivo, erro: error }, 'erro');
+        registrar('[cobrança]', 'intenção de criação não atualizada - continua aberta', { motivo, erro: error }, 'erro');
     }
 }
 
@@ -455,7 +455,7 @@ async function persistirIdConfirmado(deps: DepsCobranca, empresaId: string, assi
         return [intencao, await deps.withTransaction((tx) => registrarIdConfirmado(tx, { empresaId, assinaturaId, intencaoId: intencao }))];
     }
     catch (error) {
-        registrar('[cobrança]', 'id confirmado NÃO gravado', { erro: error }, 'erro');
+        registrar('[cobrança]', 'id confirmado NÃO gravado - a intenção continua aberta', { erro: error }, 'erro');
         return [intencao];
     }
 }
@@ -466,7 +466,7 @@ async function encerrarSeguro(deps: DepsCobranca, empresaId: string, ids: readon
         await deps.withTransaction((tx) => encerrarPendencias(tx, empresaId, ids, motivo));
     }
     catch (error) {
-        registrar('[cobrança]', 'pendências da operação não encerradas', { motivo, erro: error }, 'erro');
+        registrar('[cobrança]', 'pendências da operação não encerradas - continuam abertas', { motivo, erro: error }, 'erro');
     }
 }
 
@@ -580,7 +580,7 @@ async function compensarComMarcador(deps: DepsCobranca, provedor: ClienteAsaas, 
     });
     // Não gravado: o marcador já confirmado (REMOCAO_EM_CURSO) continua aberto; a reconciliação relê; nada é excluído de novo.
     if (!gravado)
-        registrar('[cobrança]', 'resultado da exclusão não gravado', { motivo: remocao.resultado }, 'erro');
+        registrar('[cobrança]', 'resultado da exclusão não gravado - marcador continua aberto', { motivo: remocao.resultado }, 'erro');
 }
 
 export async function cancelarAssinatura(sessao: SessaoAdmin, empresaSolicitada: string | null | undefined, raw: unknown, ctx: Contexto, deps: DepsCobranca) {

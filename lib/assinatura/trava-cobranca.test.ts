@@ -63,15 +63,15 @@ test('leitura do banco: sem linha fecha; erro sobe, nunca vira aberta; recusa é
     const original = console.warn;
     console.warn = (m: string) => { avisos.push(m); };
     try {
-        assert.equal(await cobrancaDestravada(executor(null), 'criarPedido', {}), false);
-        assert.equal(await cobrancaDestravada(executor('kidmais_local'), 'criarPedido', {}), true);
-        await assert.rejects(cobrancaDestravada({ query: async () => { throw new Error('sem banco'); } } as never, 'criarPedido', {}), /sem banco/);
-        await assert.rejects(exigirCobrancaDestravada(executor('kidmais_production'), 'webhook Asaas', {}),
+        assert.equal(await cobrancaDestravada(executor(null), 'p', {}), false);
+        assert.equal(await cobrancaDestravada(executor('kidmais_local'), 'p', {}), true);
+        await assert.rejects(cobrancaDestravada({ query: async () => { throw new Error('sem banco'); } } as never, 'p', {}), /sem banco/);
+        await assert.rejects(exigirCobrancaDestravada(executor('kidmais_production'), 'ponto X', {}),
             (e: { code?: string; httpStatus?: number }) => e.code === 'COBRANCA_TRAVADA' && e.httpStatus === 503);
     }
     finally { console.warn = original; }
-    // 6b-2c: linha do logger (registrar); o motivo vai na chave `motivo` e o ponto (união PontoTravaCobranca) na chave `ponto`.
-    assert.deepEqual(avisos, ['[trava cobrança] recusa {"motivo":"BANCO_DESCONHECIDO","ponto":"criarPedido"}', '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION","ponto":"webhook Asaas"}']);
+    // 6b-2c: linha do logger (registrar); o ponto é texto aberto e saiu da linha, o motivo vai na chave `motivo`.
+    assert.deepEqual(avisos, ['[trava cobrança] recusa {"motivo":"BANCO_DESCONHECIDO"}', '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION"}']);
 });
 
 test('amarração: a guarda é o primeiro passo de cada ponto, e o pedido de cadastro recusa antes do after()', () => {

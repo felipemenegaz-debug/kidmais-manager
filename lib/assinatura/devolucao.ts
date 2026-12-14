@@ -19,7 +19,6 @@
  */
 import { exigirCobrancaDestravada } from './trava-cobranca.ts';
 import type { DbExecutor } from '../db/contracts';
-import type { MOTIVOS_NAO_GRAVADO_NO_PEDIDO } from '../log/eventos.ts';
 import { registrar } from '../log/registro.ts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
@@ -256,14 +255,15 @@ export async function solicitarEncerramento(sessao: SessaoAdmin, empresaSolicita
     const n = c.novo!;
     let pedido = n.pedido;
     const empresaId = n.local.empresaId;
-    const gravar = async (trabalho: (tx: DbExecutor) => Promise<unknown>, oQue: (typeof MOTIVOS_NAO_GRAVADO_NO_PEDIDO)[number]) => {
+    const gravar = async (trabalho: (tx: DbExecutor) => Promise<unknown>) => {
         try {
             await deps.withTransaction(trabalho);
             return true;
         }
         catch (error) {
-            // 6b-2c: o rótulo é a união dos três literais de hoje e sai como `motivo` (enumeração exata em lib/log/eventos.ts).
-            registrar('[assinatura]', 'não gravado no pedido', { motivo: oQue, erro: error }, 'erro');
+            // 6b-2c: o rótulo do que não foi gravado era texto aberto (string) e saiu da linha; o evento é fixo e cada
+            // chamada abaixo traz o rótulo em comentário.
+            registrar('[assinatura]', 'não gravado no pedido - fica para conferência manual', { erro: error }, 'erro');
             return false;
         }
     };
@@ -272,14 +272,14 @@ export async function solicitarEncerramento(sessao: SessaoAdmin, empresaSolicita
     if (pedido.cancelamentoProvedor === 'PENDENTE') {
         const r = await removerComResultado(provedor, n.local.assinaturaId!);
         const resultado: CancelamentoProvedor = r.resultado === 'CONFIRMADA' ? 'CONFIRMADO' : r.resultado === 'AUSENTE' ? 'AUSENTE' : r.resultado === 'RECUSADA' ? 'RECUSADO' : 'SEM_CONFIRMACAO';
-        if (await gravar((tx) => gravarResultadoCancelamento(tx, empresaId, pedido.id, resultado, n.local.assinaturaId!), 'resultado do cancelamento'))
+        if (await gravar((tx) => gravarResultadoCancelamento(tx, empresaId, pedido.id, resultado, n.local.assinaturaId!))) // resultado do cancelamento
             pedido = { ...pedido, cancelamentoProvedor: resultado };
     }
 
     // D2. estorno automático (flag, Pix/cartão); registro prévio antes da chamada.
     if (automatico && provedor.estornarCobranca && FORMAS_ESTORNO_API.has(n.forma ?? '')) {
         let marcado = false;
-        await gravar(async (tx) => { marcado = await marcarEstornoEmCurso(tx, empresaId, pedido.id); }, 'registro prévio do estorno');
+        await gravar(async (tx) => { marcado = await marcarEstornoEmCurso(tx, empresaId, pedido.id); }); // registro prévio do estorno
         if (marcado) {
             let situacao: Extract<SituacaoEstorno, 'SOLICITADO' | 'SEM_CONFIRMACAO' | 'RECUSADO'>;
             let status: string | null = null;
@@ -292,7 +292,7 @@ export async function solicitarEncerramento(sessao: SessaoAdmin, empresaSolicita
                     ? 'RECUSADO' : 'SEM_CONFIRMACAO';
             }
             pedido = { ...pedido, estorno: 'EM_CURSO' };
-            if (await gravar((tx) => registrarResultadoEstorno(tx, empresaId, pedido.id, situacao, status), 'resultado do estorno'))
+            if (await gravar((tx) => registrarResultadoEstorno(tx, empresaId, pedido.id, situacao, status))) // resultado do estorno
                 pedido = { ...pedido, estorno: situacao };
         }
     }

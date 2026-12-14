@@ -1,6 +1,5 @@
 import { erroAcesso, type AcessoErroCodigo } from '../acessos/erros.ts';
 import type { DbExecutor } from '../db/contracts.ts';
-import type { PONTOS_TRAVA_COBRANCA } from '../log/eventos.ts';
 import { registrar } from '../log/registro.ts';
 
 /**
@@ -32,8 +31,6 @@ export const COBRANCA_TRAVADA = 'COBRANCA_TRAVADA' as unknown as AcessoErroCodig
 const SERVICO_PRODUCTION = 'srv-dak77m2d0e5s73b8rkkg';
 
 export type MotivoTravaFechada = 'BANCO_DESCONHECIDO' | 'BANCO_PRODUCTION' | 'SERVICO_PRODUCTION' | 'DEPLOY_PRODUCTION' | 'AMBIENTE_NAO_RECONHECIDO';
-/** Os pontos que chamam a trava hoje (todos literais). A enumeração fica em lib/log/eventos.ts (PONTOS_TRAVA_COBRANCA). */
-export type PontoTravaCobranca = (typeof PONTOS_TRAVA_COBRANCA)[number];
 export type DecisaoTrava = { aberta: true; via: 'STAGING' | 'LOCAL' } | { aberta: false; motivo: MotivoTravaFechada };
 
 const sinal = (valor: string | null | undefined) => (valor ?? '').trim();
@@ -61,19 +58,19 @@ export function decidirTravaCobranca(env: Ambiente, banco: string | null | undef
     return { aberta: true, via: 'LOCAL' };
 }
 
-/** Lê o banco na transação e decide. A recusa fica no log só com o ponto e o motivo, sem dado do pedido. */
-export async function cobrancaDestravada(tx: Pick<DbExecutor, 'query'>, ponto: PontoTravaCobranca, env: Ambiente = process.env): Promise<boolean> {
+/** Lê o banco na transação e decide. A recusa fica no log só com o motivo (6b-2c: o ponto é texto aberto), sem dado do pedido. */
+export async function cobrancaDestravada(tx: Pick<DbExecutor, 'query'>, ponto: string, env: Ambiente = process.env): Promise<boolean> {
     const banco = (await tx.query<{ banco: string | null }>('SELECT current_database() AS banco')).rows[0]?.banco;
     const decisao = decidirTravaCobranca(env, banco);
     if (decisao.aberta)
         return true;
-    // 6b-2c: o motivo é a união MotivoTravaFechada; o ponto é a união PontoTravaCobranca (chave `ponto`, enumeração exata).
-    registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo, ponto }, 'aviso');
+    // 6b-2c: `ponto` é texto aberto (string) e não vai ao log; o motivo é a união MotivoTravaFechada.
+    registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo }, 'aviso');
     return false;
 }
 
 /** Para os pontos que respondem por erro de serviço: recusa com 503, sem efeito e sem auditoria. */
-export async function exigirCobrancaDestravada(tx: Pick<DbExecutor, 'query'>, ponto: PontoTravaCobranca, env: Ambiente = process.env): Promise<void> {
+export async function exigirCobrancaDestravada(tx: Pick<DbExecutor, 'query'>, ponto: string, env: Ambiente = process.env): Promise<void> {
     if (!await cobrancaDestravada(tx, ponto, env))
         throw erroAcesso(COBRANCA_TRAVADA, 'Esta operação comercial não está disponível neste ambiente.', 503);
 }
