@@ -19,7 +19,8 @@
  */
 import { exigirCobrancaDestravada } from './trava-cobranca.ts';
 import type { DbExecutor } from '../db/contracts';
-import { erroParaLog } from '../db/erro-seguro.ts';
+import type { MOTIVOS_NAO_GRAVADO_NO_PEDIDO } from '../log/eventos.ts';
+import { registrar } from '../log/registro.ts';
 import type { SessaoAdmin } from '../autenticacao/service.ts';
 import type { TenantComprovado } from '../saas/provar-tenant.ts';
 import type { EnviarEmail } from '../acessos/email.ts';
@@ -255,13 +256,14 @@ export async function solicitarEncerramento(sessao: SessaoAdmin, empresaSolicita
     const n = c.novo!;
     let pedido = n.pedido;
     const empresaId = n.local.empresaId;
-    const gravar = async (trabalho: (tx: DbExecutor) => Promise<unknown>, oQue: string) => {
+    const gravar = async (trabalho: (tx: DbExecutor) => Promise<unknown>, oQue: (typeof MOTIVOS_NAO_GRAVADO_NO_PEDIDO)[number]) => {
         try {
             await deps.withTransaction(trabalho);
             return true;
         }
         catch (error) {
-            console.error(`[assinatura] ${oQue} não gravado no pedido (fica para conferência manual)`, erroParaLog(error));
+            // 6b-2c: o rótulo é a união dos três literais de hoje e sai como `motivo` (enumeração exata em lib/log/eventos.ts).
+            registrar('[assinatura]', 'não gravado no pedido', { motivo: oQue, erro: error }, 'erro');
             return false;
         }
     };

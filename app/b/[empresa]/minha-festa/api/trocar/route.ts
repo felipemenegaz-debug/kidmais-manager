@@ -8,7 +8,7 @@ import {
 import { CODIGO_EMPRESA_AREA, cookieDaSessao, nomeCookieArea, referenciaDaSessao, rotuloAparelho } from "@/lib/area-familia/tokens";
 import { raizDaSessao, recuperarTroca, repetirSeTravaOcupada, trocarFesta, variasFestasDisponivel } from "@/lib/area-familia/varias-festas";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { registrar } from "@/lib/log/registro";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -21,7 +21,7 @@ const corpo = z.object({
   festa: z.string().uuid(), chave: z.string().uuid(), origem: z.string().regex(/^[A-Za-z0-9_-]{43}$/), soRecuperar: z.literal(true).optional(),
 }).strict();
 
-const TROCA_INDISPONIVEL = () => indisponivelArea("troca de festa indisponível (migration 156 ausente)", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
+const TROCA_INDISPONIVEL = () => indisponivelArea("migration 156 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "TROCA_INDISPONIVEL" }, 503);
 const FESTA_TROCADA = () => responderArea({ ok: false, erro: "Esta página mostra outra festa. Atualize a página antes de continuar.", codigo: "FESTA_TROCADA" }, 409);
 const NADA_A_RECUPERAR = () => responderArea({ ok: false, erro: "Não há troca para recuperar.", codigo: "NADA_A_RECUPERAR" }, 404);
 const SESSAO_ENCERRADA = () => responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
@@ -87,7 +87,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/trocar", async function P
     if (!r.ok) return responderArea({ ok: false, erro: "Não foi possível abrir esta festa.", codigo: "FESTA_INDISPONIVEL" }, 404);
     return comCookie(empresa, r);
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao trocar de festa", erroParaLog(error));
+    registrar("[Kidmais Área da família]", "falha ao trocar de festa", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível trocar de festa agora. Tente novamente.", codigo: "ERRO_TROCAR" }, 503);
   }
 });

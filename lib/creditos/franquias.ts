@@ -19,7 +19,7 @@
  * empresa primeiro. Conflito de chave de lote é erro, nunca é engolido.
  */
 import type { DbExecutor } from '../db/contracts';
-import { erroParaLog } from '../db/erro-seguro.ts';
+import { registrar } from '../log/registro.ts';
 import { lerEstadoComercial } from '../assinatura/estado.ts';
 import { empresaIsenta, schemaPlanosInstalado } from '../assinatura/ofertas.ts';
 import { planoComercialValido } from '../assinatura/planos-comerciais.ts';
@@ -158,7 +158,7 @@ export async function registrarPendenciaFranquia(tx: DbExecutor, empresaId: stri
     catch (error) {
         await tx.query('ROLLBACK TO SAVEPOINT kidmais_pendencia_franquia');
         await tx.query('RELEASE SAVEPOINT kidmais_pendencia_franquia');
-        console.warn('[franquias] pendência não registrada; a sincronização segue', erroParaLog(error));
+        registrar('[franquias]', 'pendência não registrada', { erro: error }, 'aviso');
         return false;
     }
 }

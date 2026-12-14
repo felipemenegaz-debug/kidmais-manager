@@ -57,7 +57,8 @@ function carregar(arquivo: string, dubles: Record<string, unknown>) {
     if (nome in dubles) return dubles[nome];
     if (/erros-do-servidor(\.ts)?$/.test(nome)) return errosDoServidor;
     if (nome === '@/lib/log/rota') return rotaObservada;
-    if (nome === '@/lib/log/registro') return registroDoLog;
+    // 6b-2c: lib/area-familia/http.ts importa o logger por caminho relativo.
+    if (nome === '@/lib/log/registro' || nome === '../log/registro.ts') return registroDoLog;
     if (nome === 'next/server' || nome === 'zod') return req(nome);
     return nenhum;
   }, exports);
@@ -1110,10 +1111,17 @@ test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rot
   for (const arquivo of ['confirmar']) {
     await igual(await rota(`app/b/[empresa]/minha-festa/api/${arquivo}/route.ts`, { pepperIdentidade: () => null })(pedido(), contexto), 'INDISPONIVEL', 'Indisponível agora. Tente mais tarde.');
   }
-  assert.deepEqual(linhas, [
-    '[Kidmais Área da família] pepper da identidade ausente (503)',
-    '[Kidmais Área da família] envio de código indisponível (503)',
-    '[Kidmais Área da família] pepper da identidade ausente (503)',
+  // 6b-2c: linha do logger; o motivo (tipo fechado MotivoIndisponivelArea) e o status saíram do texto para as chaves.
+  // req/rota/empresa (do contexto, se houver) ficam de fora da comparação.
+  const semCtx = (l: string) => {
+    const resto = JSON.parse(l.slice(l.indexOf('{'))) as Record<string, unknown>;
+    for (const chave of ['req', 'rota', 'empresa']) delete resto[chave];
+    return `${l.slice(0, l.indexOf('{'))}${JSON.stringify(resto)}`;
+  };
+  assert.deepEqual(linhas.map(semCtx), [
+    '[Kidmais Área da família] indisponível {"motivo":"pepper da identidade ausente","status":503}',
+    '[Kidmais Área da família] indisponível {"motivo":"envio de código indisponível","status":503}',
+    '[Kidmais Área da família] indisponível {"motivo":"pepper da identidade ausente","status":503}',
   ]);
   // 4xx (origem recusada) não registra.
   linhas.length = 0;
@@ -1129,10 +1137,10 @@ test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rot
     for (const l of semLinha) {
       const i = fonte.indexOf(l);
       const antes = fonte.slice(fonte.lastIndexOf('} catch (error) {', i), i);
-      assert.match(antes, /console\.error\("\[Kidmais Área da família\] [^"]+", erroParaLog\(error\)\);/, `${nome}: 5xx sem linha`);
+      assert.match(antes, /registrar\("\[Kidmais Área da família\]", "[^"]+", \{ erro: error \}, "erro"\);/, `${nome}: 5xx sem linha`);
     }
   }
-  for (const [nome, motivo] of [['acao', 'ações da família indisponíveis (migration 125 ausente)'], ['trocar', 'troca de festa indisponível (migration 156 ausente)']]) {
+  for (const [nome, motivo] of [['acao', 'migration 125 ausente'], ['trocar', 'migration 156 ausente']]) {
     assert.ok(readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8').includes(`indisponivelArea("${motivo}"`), nome);
   }
 });
