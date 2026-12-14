@@ -19,6 +19,9 @@ export const corpoAcaoFamilia = z.discriminatedUnion("acao", [
   }).strict(),
   z.object({ acao: z.literal("LINK_SEGUNDO"), festa }).strict(),
   z.object({ acao: z.literal("REMOVER_SEGUNDO"), festa }).strict(),
+  // Fidelidade 3b (160): avisoVersao é a versão do Aviso que a tela mostrou (conferida contra a vigente na transação).
+  z.object({ acao: z.literal("AUTORIZAR_LEMBRETE"), festa, aniversariante: z.string().uuid(), avisoVersao: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]{1,30}$/) }).strict(),
+  z.object({ acao: z.literal("DESLIGAR_LEMBRETE"), festa, autorizacao: z.string().uuid() }).strict(),
 ]);
 
 export const MENSAGENS_ACAO: Record<MotivoRecusaAcao, readonly [string, number]> = {
@@ -32,4 +35,10 @@ export const MENSAGENS_ACAO: Record<MotivoRecusaAcao, readonly [string, number]>
   SEGUNDO_AUSENTE: ["Não há segundo responsável nesta festa.", 409],
   DADOS_INVALIDOS: ["Confira os dados informados.", 400],
   FESTA_TROCADA: ["Esta página mostra outra festa. Atualize a página antes de continuar.", 409],
+  SEM_DATA_NASCIMENTO: ["O buffet ainda não tem a data de nascimento da criança. Peça ao buffet para completar o cadastro.", 409],
+  LEMBRETE_JA_AUTORIZADO: ["O lembrete já está autorizado. Atualize a página.", 409],
+  LEMBRETE_AUSENTE: ["Este lembrete já foi desligado. Atualize a página.", 409],
+  CRIANCA_DIFERENTE: ["Os dados desta festa mudaram. Atualize a página.", 409],
+  NAO_DISPONIVEL_PJ: ["O lembrete não está disponível para contratos em nome de empresa.", 409],
+  AVISO_ATUALIZADO: ["O aviso de privacidade foi atualizado. Leia a versão nova e marque de novo, se quiser.", 409],
 };

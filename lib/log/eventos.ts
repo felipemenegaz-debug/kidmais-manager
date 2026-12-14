@@ -166,6 +166,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais Área da família]", evento: "falha ao ler as festas anteriores", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao ler a festa anterior", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao ler a festa", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao ler o lembrete", chaves: SO_ERRO },
   {
     prefixo: "[Kidmais Área da família]",
     evento: "indisponível",

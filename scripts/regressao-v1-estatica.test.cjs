@@ -119,6 +119,11 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   }
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
+  // Fidelidade 3b (Astra r3): o mapa da guarda roda sobre a 160 e as suítes de comportamento da área também rodam sobre ela.
+  assert.equal(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"].descartavel, "160");
+  for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
+    assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
+  }
   assert.deepEqual({ ate: receita.MODELOS.atual.ate, sem: receita.MODELOS.atual.sem }, { ate: "057", sem: ["055a", "055b", "055c", "055d"] }, "estado atual = inventário até a 057 sem a 055a–d (autorização própria)");
   const runner = fs.readFileSync(path.join(raiz, "scripts", "regressao-v1-postgres.cjs"), "utf8");
   assert.match(runner, /receita\.construirModelo\(admin, porta, modelo\)/, "modelos recriados do schema vazio a cada execução");
@@ -339,4 +344,9 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
   };
   await assert.rejects(receita.aplicarMigration(falso, "20261123_135_whatsapp_consumo_mensal.sql", () => []), /erro original da migration/);
   assert.deepEqual(enviados, ["SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'", "<migration>", "ROLLBACK", "RESET kidmais.portao_135"]);
+  // 160 (Astra r1 da fidelidade 3b): o mesmo portão de deploy, com o nome e o valor dela.
+  enviados.length = 0;
+  abortada = false;
+  await assert.rejects(receita.aplicarMigration(falso, "20261213_160_lembrete_aniversario.sql", () => []), /erro original da migration/);
+  assert.deepEqual(enviados, ["SET kidmais.portao_160 = 'codigo-com-assinatura-160-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_160"]);
 });
