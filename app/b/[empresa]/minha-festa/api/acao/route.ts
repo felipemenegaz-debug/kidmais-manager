@@ -8,7 +8,7 @@ import {
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { registrar } from "@/lib/log/registro";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { rota } from "@/lib/log/rota";
 
@@ -45,14 +45,14 @@ export const POST = rota("/b/[empresa]/minha-festa/api/acao", async function POS
     if (limite) return limite;
     const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
-    if (r === "INDISPONIVEL") return indisponivelArea("ações da família indisponíveis (migration 125 ausente)", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
+    if (r === "INDISPONIVEL") return indisponivelArea("ações da família indisponíveis - migration 125 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {
       const [erro, status] = MENSAGENS_ACAO[r.motivo];
       return responderArea({ ok: false, erro, codigo: r.motivo }, status);
     }
     return responderArea(r);
   } catch (error) {
-    console.error("[Kidmais Área da família] falha na ação", erroParaLog(error));
+    registrar("[Kidmais Área da família]", "falha na ação", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível concluir agora. Tente novamente.", codigo: "ERRO_ACAO" }, 503);
   }
 });

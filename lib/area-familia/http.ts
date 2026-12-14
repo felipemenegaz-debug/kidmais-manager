@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { ipDaRequisicao } from "../acessos/http.ts";
 import { db } from "../db/postgres.ts";
-import { erroParaLog } from "../http/erros-do-servidor.ts";
 import { otpDesabilitadoNoStaging } from "../identidade/configuracao-otp.ts";
 import { consumirLimite, consumirLimiteDaSessao, LIMITES, type RegraLimite } from "./limites.ts";
 import { pepperIdentidade } from "./regras-http.ts";
+import { registrar } from "../log/registro.ts";
+import type { MOTIVOS_AREA_FAMILIA_INDISPONIVEL } from "../log/eventos.ts";
 
 export { areaFamiliaLigada, leituraPermitida, lerCorpoJson, origemPublicaValida, pepperIdentidade } from "./regras-http.ts";
 
@@ -28,8 +29,11 @@ export function responderArea(corpo: unknown, status = 200, extra: Record<string
  * resposta de `responderArea` e uma linha de motivo fixo por resposta (observabilidade 6a r6). Só para 5xx; os ramos
  * de `catch` já registram o erro sanitizado e não passam por aqui.
  */
-export function indisponivelArea(motivo: string, corpo: unknown, status = 503) {
-  console.error(`[Kidmais Área da família] ${motivo} (${status})`);
+/** Os motivos de hoje (lista fechada, declarada no evento `[Kidmais Área da família] indisponível` de lib/log/eventos.ts). */
+export type MotivoIndisponivelArea = (typeof MOTIVOS_AREA_FAMILIA_INDISPONIVEL)[number];
+
+export function indisponivelArea(motivo: MotivoIndisponivelArea, corpo: unknown, status = 503) {
+  registrar("[Kidmais Área da família]", "indisponível", { motivo, status }, "erro");
   return responderArea(corpo, status);
 }
 
@@ -63,7 +67,7 @@ export async function limitarRotaPublicaNoBanco(request: Request, regra: RegraLi
   try {
     return await limitarArea(request, regra, escopo, pepper);
   } catch (error) {
-    console.error("[limite no banco] falha ao contar", erroParaLog(error));
+    registrar("[limite no banco]", "falha ao contar", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível continuar agora.", codigo: "LIMITE_INDISPONIVEL" }, 503);
   }
 }

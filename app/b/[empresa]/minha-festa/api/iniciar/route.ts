@@ -8,7 +8,7 @@ import {
 import { LIMITES } from "@/lib/area-familia/limites";
 import { CODIGO_EMPRESA_AREA } from "@/lib/area-familia/tokens";
 import { withTransaction } from "@/lib/db/postgres";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { registrar } from "@/lib/log/registro";
 import { enviarOtpComAmbiente } from "@/lib/identidade/delivery";
 import { rota } from "@/lib/log/rota";
 
@@ -41,7 +41,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/iniciar", async function 
     return responderArea({ ok: true, validacaoId: r.validacaoId, destinoMascarado: r.destinoMascarado, expiraEm: r.expiraEm });
   } catch (error) {
     // Sem dados da pessoa no log: só o nome do erro.
-    console.error("[Kidmais Área da família] falha ao iniciar entrada", erroParaLog(error));
+    registrar("[Kidmais Área da família]", "falha ao iniciar entrada", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível enviar o código agora. Tente novamente.", codigo: "ERRO_INICIAR" }, 503);
   }
 });

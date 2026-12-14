@@ -97,6 +97,8 @@ async function fotografia() {
     return partes;
 }
 
+// 6b-2c: a recusa sai pelo logger como `[trava cobrança] recusa {"motivo":"<MotivoTravaFechada>"}`; o ponto (texto
+// aberto) saiu da linha, então a origem da recusa é provada pelo código COBRANCA_TRAVADA e pela sequência SQL.
 async function capturandoAvisos<T>(acao: () => Promise<T>) {
     const avisos: string[] = [];
     const original = console.warn;
@@ -272,7 +274,7 @@ for (const cenario of CENARIOS) {
                 sqls = []; efeitos.length = 0;
                 const { r, avisos } = await capturandoAvisos(() => resultado(entrada.chamar()));
                 assert.equal(r, 'COBRANCA_TRAVADA', entrada.nome);
-                assert.ok(avisos.some((a) => a.startsWith(`[trava cobrança] recusa em ${entrada.ponto}:`)), `${entrada.nome}: a recusa veio da guarda`);
+                assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa {')), `${entrada.nome}: a recusa veio da guarda`);
                 assertSoGuarda(entrada.nome);
             }
             // D-LAN-4: o teste não lê a guarda e chega ao resultado de domínio (com esta fixture, assinatura ATIVA: CONFLITO).
@@ -296,7 +298,7 @@ for (const cenario of CENARIOS) {
                     sqls = []; efeitos.length = 0;
                     const { r, avisos } = await capturandoAvisos(() => resend(pedidoResend(bounce(externo), `msg_${externo}`)));
                     assert.equal(r.status, 503, `${externo} ${repeticao}: nunca 2xx`);
-                    assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa em webhook Resend:')));
+                    assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa {')));
                     assertSoGuarda(`Resend ${externo} ${repeticao}`);
                 }
             }
@@ -317,7 +319,7 @@ for (const cenario of CENARIOS) {
                 sqls = []; efeitos.length = 0;
                 const { r, avisos } = await capturandoAvisos(() => asaas(pedidoAsaas(token)));
                 assert.equal(r.status, 503, String(token));
-                assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa em webhook Asaas:')), 'a recusa veio da guarda, não de L1');
+                assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa {')), 'a recusa veio da guarda, não de L1');
                 assertSoGuarda(`Asaas ${String(token)}`);
             }
             assert.deepEqual(await fotografia(), antes, 'sem evento, sem limite, sem auditoria de recusa');
@@ -350,7 +352,7 @@ test('banco chamado de verdade kidmais_production, sem nenhuma variável de prod
                 sqls = []; efeitos.length = 0;
                 const { r: codigo, avisos } = await capturandoAvisos(() => resultado(entrada.chamar()));
                 assert.equal(codigo, 'COBRANCA_TRAVADA', entrada.nome);
-                assert.ok(avisos.some((a) => a.endsWith('BANCO_PRODUCTION.')), `${entrada.nome}: motivo`);
+                assert.ok(avisos.some((a) => a.includes('"motivo":"BANCO_PRODUCTION"')), `${entrada.nome}: motivo`);
                 assertSoGuarda(entrada.nome);
             }
             // D-LAN-4: no banco vazio o teste passa da trava e para na primeira tabela inexistente, nunca em COBRANCA_TRAVADA.
@@ -496,7 +498,7 @@ test('rota POST /api/cadastro: em production recusa antes do after(); em execuç
         const { r, avisos } = await capturandoAvisos(() => rota.POST(pedidoRota()));
         assert.equal(r.status, 503, 'rota: status na recusa');
         assert.equal((await r.json() as { codigo?: string }).codigo, 'COBRANCA_TRAVADA', 'rota: código');
-        assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa em POST /api/cadastro:')), 'rota: a recusa veio da guarda');
+        assert.ok(avisos.some((a) => a.startsWith('[trava cobrança] recusa {')), 'rota: a recusa veio da guarda');
         assert.equal(agendados, 0, 'rota: after na recusa');
         assertSoGuarda('rota');
         assert.deepEqual(await fotografia(), antes);
@@ -554,7 +556,7 @@ test('D-LAN-4, production declarado: o painel inicia e estende o teste de uma co
         sqls = []; efeitos.length = 0;
         const { r: cortesia, avisos: avisos3 } = await capturandoAvisos(() => resultado(operar({ operacao: 'conceder-excecao', tipo: 'CORTESIA', dias: 5, motivo })));
         assert.equal(cortesia, 'COBRANCA_TRAVADA');
-        assert.ok(avisos3.some((a) => a.startsWith('[trava cobrança] recusa em operarComercial:')));
+        assert.ok(avisos3.some((a) => a.startsWith('[trava cobrança] recusa {')));
         assertSoGuarda('conceder-excecao depois do teste');
 
         // Wall-e: a mesma decisão usada pelo atendimento (C4), na mesma linha. A 068 não deixa recuar datas da assinatura, então

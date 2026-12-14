@@ -84,8 +84,9 @@ test("F3: rota da família — ordem das guardas, sessão relida na transação,
     assert.ok(i > antes, `agirComSessao: ${marca} fora de ordem`);
     antes = i;
   }
-  assert.equal((src.match(/console\./g) ?? []).length, 1);
-  assert.match(src, /console\.error\("\[Kidmais Área da família\] falha na ação", erroParaLog\(error\)\)/, "log só pelo sanitizador (nome, código, local)");
+  // 6b-2c: a linha passou a registrar() (lib/log/registro.ts), que leva o erro pelo sanitizador (chave `erro`).
+  assert.equal((src.match(/console\./g) ?? []).length, 0);
+  assert.match(src, /registrar\("\[Kidmais Área da família\]", "falha na ação", \{ erro: error \}, "erro"\)/, "log só pelo sanitizador (nome, código, local)");
 });
 
 test("F3: limites do painel batem com o banco (texto para a família 280, aviso fixo 500)", () => {

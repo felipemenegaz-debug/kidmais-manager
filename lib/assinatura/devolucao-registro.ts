@@ -5,7 +5,7 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
-import { erroParaLog } from '../db/erro-seguro.ts';
+import { registrar } from '../log/registro.ts';
 import type { EnviarEmail, MensagemEmail } from '../acessos/email.ts';
 import { gerarProtocolo, PROTOCOLO, type TipoPedido } from './devolucao-calculo.ts';
 import { canaisSuporte } from '../suporte/canais.ts';
@@ -217,13 +217,13 @@ export async function enviarConfirmacao(deps: { enviarEmail?: EnviarEmail | null
     }
     catch (error) {
         situacao = (error as { code?: string }).code === 'EMAIL_NAO_CONFIGURADO' ? 'NAO_CONFIGURADO' : 'FALHOU';
-        console.warn('[assinatura] e-mail de confirmação do pedido não enviado', situacao);
+        registrar('[assinatura]', 'e-mail de confirmação do pedido não enviado', { motivo: situacao }, 'aviso');
     }
     try {
         await deps.withTransaction((tx) => registrarEmail(tx, empresaId, pedidoId, situacao));
     }
     catch (error) {
-        console.error('[assinatura] situação do e-mail não gravada', erroParaLog(error));
+        registrar('[assinatura]', 'situação do e-mail não gravada', { erro: error }, 'erro');
     }
     return situacao;
 }
@@ -280,12 +280,12 @@ export async function enviarAvisoInterno(deps: { enviarEmail?: EnviarEmail | nul
             situacao = (error as { code?: string }).code === 'EMAIL_NAO_CONFIGURADO' ? 'NAO_CONFIGURADO' : 'FALHOU';
         }
     }
-    if (situacao !== 'ENVIADO') console.warn('[assinatura] aviso interno do pedido não enviado', situacao);
+    if (situacao !== 'ENVIADO') registrar('[assinatura]', 'aviso interno do pedido não enviado', { motivo: situacao }, 'aviso');
     try {
         await deps.withTransaction((tx) => registrarAvisoInterno(tx, empresaId, pedido.id, situacao));
     }
     catch (error) {
-        console.error('[assinatura] situação do aviso interno não gravada', erroParaLog(error));
+        registrar('[assinatura]', 'situação do aviso interno não gravada', { erro: error }, 'erro');
     }
     return situacao;
 }
