@@ -613,3 +613,30 @@
 a.aba { text-decoration: none; }
 .consulta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 16px; background: #03071299; color: var(--muted); font-size: 14px; font-weight: 600; }
 .consulta a { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* Fidelidade 3b (160): bloco do lembrete de aniversário no Início. */
+.lembrete {
+  margin-top: 22px;
+}
+
+.caixa {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+  line-height: 1.45;
+}
+
+.caixa input {
+  margin-top: 3px;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: currentColor;
+}
+
+.lembrete .ok:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

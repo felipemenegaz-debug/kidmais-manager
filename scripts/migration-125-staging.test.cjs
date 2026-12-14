@@ -37,6 +37,8 @@ function clienteFalso({situacao = 'ausente', identidade = ID_STG, falharEm} = {}
       if (sql === 'COMMIT') { if (pendente) atual.linha = linha(true); emTransacao = false; pendente = false; return {rows: [], command: 'COMMIT'}; }
       if (sql === stg.SQL_IDENTIDADE) return {rows: [identidade]};
       if (sql === g.sqlEstado('125')) return {rows: [{...atual.linha}]};
+      // Sucessora de trecho da 125 (160, Astra r1 da fidelidade 3b): ausente neste cenário.
+      if (sql === g.sqlEstado('160')) { const d = g.MIGRATIONS['160']; return {rows: [Object.fromEntries([...d.criados.map((_, i) => ['c' + i, false]), ...d.removidos.map((_, i) => ['r' + i, false]), ...d.proibidos.map((_, i) => ['p' + i, false]), ...d.origem.map((_, i) => ['o' + i, true])])]}; }
       if (sql === g.sqlPrivilegios('125')) return {rows: [{...PRIV_OK}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'CREATE'}]; }
       if (sql === corpos.precheck || sql === corpos.postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];

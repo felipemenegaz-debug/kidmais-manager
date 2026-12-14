@@ -54,7 +54,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-11-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-13-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -288,9 +288,10 @@ test('guarda dos clientes do buffet (17/11): prazos, campanhas, criança e anoni
         assert.ok(dpa.includes(trecho), `DPA: ${trecho}`);
     for (const trecho of ['autorização de mensagens confirmada', 'como deixar de receber', 'não seguem para quem pediu para sair'])
         assert.ok(dpa.includes(trecho) && aviso.includes(trecho), `DPA e Aviso: ${trecho}`);
-    // Sem automatismo inexistente: a anonimização é por procedimento enquanto não houver rotina; o lembrete de aniversário não existe.
+    // Sem automatismo inexistente: a anonimização é por procedimento enquanto não houver rotina. O lembrete de aniversário:
+    // desde o Aviso 2026-12-13 (fidelidade 3b) a autorização é registrada, mas o Aviso não promete envio (teste do 2026-12-13).
     assert.ok(dpa.includes('Enquanto a anonimização automática não estiver em operação, a Demerzel Labs aplica estes prazos por procedimento operacional'));
-    assert.ok(dpa.includes('ele não oferece lembrete de aniversário') && aviso.includes('Hoje o iA.Fest não oferece esse lembrete'));
+    assert.ok(dpa.includes('ele não oferece lembrete de aniversário') && aviso.includes('o contratante pessoa física pode autorizar o lembrete dos próximos aniversários'));
     assert.ok(dpa.includes('ciclo máximo de 90 dias; se houver restauração, a eliminação é reaplicada'));
     // Astra r1: saída sem garantia por telefone/e-mail antes de existir; prazo por finalidade; exceção restrita; nunca depois do vencimento.
     assert.ok(dpa.includes('O envio de campanhas pelo sistema só será ligado quando o pedido de saída for conferido também pelo telefone e pelo e-mail'));
@@ -509,7 +510,7 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
 
 test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-11-privacidade');
+    assert.equal(p.versao, '2026-12-13-privacidade');
     const titulos = p.secoes.map((s) => s.titulo);
     const area = p.secoes.find((s) => s.id === 'area-familia');
     assert.ok(area, 'seção própria com âncora');
@@ -581,7 +582,7 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
 
 test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-11-privacidade');
+    assert.equal(p.versao, '2026-12-13-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia');
@@ -599,4 +600,30 @@ test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área d
     assert.ok(linha?.[1].includes('as festas anteriores dos últimos 5 anos ficam visíveis ao contratante, só para consulta, enquanto houver festa com a área aberta no mesmo buffet'), 'linha da retenção');
     const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-10-privacidade');
     assert.equal(anterior?.hash, '2736a35a147c2ca6ca2ddb9bf962302781939aef7bdfeb1efc7d3fbb54e29800', 'o Aviso 2026-12-10 publicado fica no histórico');
+});
+
+test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de aniversário autorizado na área, sem mudar Termos nem DPA', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-13-privacidade');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
+    assert.ok(textoCanonico(DOCUMENTOS.DPA).includes('Enquanto o sistema não registrar essa autorização'), 'a frase do DPA continua (G-1)');
+    const texto = textoCanonico(p);
+    assert.ok(!texto.includes('Hoje o iA.Fest não oferece esse lembrete.'), 'sai a frase de que o lembrete não existe');
+    assert.ok(!texto.includes('Ainda não oferecido pelo sistema.'), 'sai da tabela de finalidades');
+    for (const trecho of [
+        'o contratante pessoa física pode autorizar o lembrete dos próximos aniversários da criança da festa, marcando uma opção que começa desmarcada',
+        'registramos quem autorizou, a data e a versão deste aviso apresentada',
+        'A área mostra a escolha registrada, que se encerra quando o responsável a desliga, na área ou pedindo ao buffet, quando a criança ou o contrato da festa mudam e quando a data de nascimento é apagada; repor a data não religa a escolha.',
+        'O uso para contato só acontece dentro do prazo de uso do contato para campanhas',
+        'um pedido para sair das campanhas do buffet impede o uso da autorização, mesmo que a escolha continue aparecendo na área',
+    ]) assert.ok(texto.includes(trecho), trecho);
+    const linhas = p.secoes.flatMap((s) => s.tabela?.linhas ?? []);
+    const finalidade = linhas.find((l) => l[0] === 'Lembrete de aniversário da criança');
+    assert.ok(finalidade?.[2].includes('nos próximos aniversários') && finalidade[2].includes('usado só dentro do prazo de contato para campanhas'), 'H-3 e o limite de uso na tabela de finalidades');
+    const retencao = linhas.find((l) => l[0].startsWith('Área da família ('));
+    assert.ok(retencao?.[1].includes('a autorização do lembrete de aniversário e o registro dela, mesmo depois de encerrada, seguem a guarda do cadastro do cliente'), 'H-1 na retenção');
+    assert.ok(!/envia(mos|rá)? (o )?lembrete/i.test(texto), 'o Aviso não promete envio');
+    const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-11-privacidade');
+    assert.equal(anterior?.hash, 'e0f5784fe816ab63a0152ea9ff0fe2f9a4f1d5862f6176c669718c7bf74cdf5f', 'o Aviso 2026-12-11 publicado fica no histórico');
 });
