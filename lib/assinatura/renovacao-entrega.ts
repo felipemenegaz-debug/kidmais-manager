@@ -24,6 +24,7 @@ import { CorpoInvalido, lerCorpoLimitado } from './webhook-asaas.ts';
 import { auditarCobranca } from './sincronizacao-auditoria.ts';
 import { renovacaoInstalada } from './renovacao-repositorio.ts';
 import { registrarDevolucaoAviso, type ResultadoDevolucao } from './avisos-repositorio.ts';
+import { registrar } from '../log/registro.ts';
 
 export const TOLERANCIA_ASSINATURA_S = 300;
 /** Tipo do evento do Resend → `ultimo_erro` (CHECK da 075: ^[A-Z0-9_]{1,80}$). */
@@ -159,6 +160,6 @@ export async function receberWebhookResend(request: Request, deps: DepsWebhookRe
     if (resultado === 'OCUPADO' || resultado === 'TRAVADA')
         return resposta(503);
     if (resultado === 'ESTADO_NAO_ELEGIVEL' || resultado === 'AMBIGUO' || resultado === 'AVISO_NAO_ELEGIVEL')
-        console.warn(`[Resend webhook] falha de entrega de aviso não aplicada: ${resultado}.`);
+        registrar('[Resend webhook]', 'falha de entrega de aviso não aplicada', { motivo: resultado }, 'aviso');
     return resposta(200, { recebido: true, resultado });
 }

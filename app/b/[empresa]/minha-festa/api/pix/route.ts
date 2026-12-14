@@ -8,7 +8,7 @@ import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { contratoDaSessao } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
-import { erroParaLog } from "@/lib/http/erros-do-servidor";
+import { registrar } from "@/lib/log/registro";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
 import { rota } from "@/lib/log/rota";
@@ -60,7 +60,7 @@ export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(r
       recebedor: { nome: r.recebedor.nome, chaveMascarada: r.recebedor.chaveMascarada },
     });
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao montar Pix", erroParaLog(error));
+    registrar("[Kidmais Área da família]", "falha ao montar Pix", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível montar o Pix agora. Tente novamente.", codigo: "ERRO_PIX" }, 503);
   }
 });

@@ -434,6 +434,32 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   catraca com `console-gerar.ts --gravar` (o total só cai). `lib/log/eventos.test.ts` reprova par fora da tabela,
   prefixo ou evento não literal e qualquer forma de alcançar `registrar` que não seja chamada direta do import nomeado
   (inclusive renomeado) ou de namespace, por alias `@/` ou caminho relativo (reexport, atribuição, `require`, colchetes).
+  **6b-2c (13/12/2026), Área da família e assinatura/cobrança/créditos**: mais 37 linhas `console.*` em 21 arquivos
+  passaram a `registrar()`: 13 da Área da família (`app/b/[empresa]/minha-festa`, rotas e `page.tsx`, e
+  `lib/area-familia/http.ts`) e 24 de `lib/assinatura` e `lib/creditos`. Prefixos mantidos e acrescentados à tabela:
+  `[limite no banco]`, `[assinatura]`, `[avisos da assinatura]`, `[cobrança]`, `[creditos]`, `[franquias]` e
+  `[trava cobrança]` (`[Kidmais Área da família]`, `[Asaas webhook]` e `[Resend webhook]` já estavam). O evento é o texto
+  fixo de antes, sem o valor variável e com ` - ` no lugar de parênteses, `;` e `:` (o formato do evento só aceita letras,
+  dígitos, espaço, `_` e `-`, até 60 caracteres; ex.: `intenção não registrada; a sincronização segue` virou `intenção não
+  registrada - a sincronização segue`). Quatro não cabem inteiros nos 60 caracteres e foram encurtados: `CREDITOS_ASAAS_CONTA
+  inválida: eventos de créditos não processados.` virou `eventos não processados - CREDITOS_ASAAS_CONTA inválida`
+  (também porque o evento começa por minúscula); `evento não processado agora; fica FALHOU para nova tentativa.` virou
+  `evento não processado agora fica FALHOU para nova tentativa`; `resultado da criação da cobrança não gravado` perdeu
+  `(reconciliação procura pela referência)`; `resultado do estorno não gravado - fica EM_CURSO` perdeu `para conferência
+  manual`. A parte variável só ficou quando o tipo já era união de literais e foi para `motivo`, com a enumeração igual
+  ao tipo (`MOTIVOS_*` em `lib/log/eventos.ts`; desde a 6b-2c a enumeração aceita também códigos em maiúsculas, como
+  `COMPENSADA`). `ponto` da trava e `oQue` da devolução são `string` e saíram da linha (as funções da trava seguem com
+  `ponto: string`). `indisponivelArea` passou a receber o tipo fechado `MotivoIndisponivelArea` (`pepper da identidade
+  ausente`, `envio de código indisponível`, `ações da família indisponíveis - migration 125 ausente`, `troca de festa
+  indisponível - migration 156 ausente`) e grava o evento
+  `[Kidmais Área da família] indisponível` com `motivo` e `status`. Evento pode declarar zero chaves (linha sem valor
+  variável). As quatro linhas de `page.tsx` rodam numa página, que não passa por `rota()`: saem sem `req`, `rota` e
+  `empresa`. A regra de `lib/log/eventos.test.ts` (par declarado, literais) passou a valer em todo arquivo do servidor
+  (`arquivosDoServidor`), com uma exceção declarada pela AST, sem número de linha (`lib/log/rota.ts`, que passa as constantes `PREFIXO_REQUISICAO` e
+  `EVENTO_LENTA` da linha `lenta`; o par resultante também é conferido contra a tabela). Catraca
+  do `console.*`: de 139 acessos em 77 arquivos para 102 em 56. Nova dependência declarada na catraca de fronteiras:
+  `area-familia`, `assinatura` e `creditos` -> `log`. Fora: `scripts/` (o `[creditos]` de
+  `scripts/assinatura-reconciliar.cjs` segue igual), WhatsApp, IA/MCP, convites, infra da 6a e as avulsas.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres só à noite**, depois do merge (seção 8).
 

@@ -2,7 +2,7 @@ import { apiErrorResponse } from '../http/api-response.ts';
 import { falhar } from '../acessos/http.ts';
 import { isAcessoServiceError } from '../acessos/erros.ts';
 import { conexaoDescartavelDoPool, withTransaction } from '../db/postgres.ts';
-import { erroParaLog } from '../db/erro-seguro.ts';
+import { registrar } from '../log/registro.ts';
 import { transacaoComPrazo } from '../db/transacao-com-prazo.ts';
 import { withTenantTransaction } from '../saas/provar-tenant.ts';
 import { clienteAsaasDoAmbiente } from './asaas.ts';
@@ -48,17 +48,17 @@ export async function processarEventoAgendado(eventoInternoId: string) {
         // O marcador de exclusão usa OUTRA conexão do pool (COMMIT próprio, antes do DELETE), com prazo do lado da aplicação.
         // R4-P2-2: conta de créditos inválida não impede a assinatura; o evento de créditos fica FALHOU (CREDITOS_SEM_PROVEDOR).
         const creditos = contaValida() ? { ambiente: p.config.ambiente, conta: contaProvedor() } : undefined;
-        if (!creditos) console.error('[creditos] CREDITOS_ASAAS_CONTA inválida: eventos de créditos não processados.');
+        if (!creditos) registrar('[creditos]', 'eventos não processados - CREDITOS_ASAAS_CONTA inválida', {}, 'erro');
         const r = await withTransaction((tx) => processarEvento(tx, eventoInternoId, { provedor, transacaoIndependente: transacaoIndependenteDaAplicacao,
             ...(creditos ? { creditos } : {}) }));
         if (r.situacao === 'FALHOU')
-            console.warn('[Asaas webhook] evento não processado agora; fica FALHOU para nova tentativa.');
+            registrar('[Asaas webhook]', 'evento não processado agora fica FALHOU para nova tentativa', {}, 'aviso');
         // Avisos por e-mail (087) desta empresa, depois do commit; desligados por padrão (ASSINATURA_AVISOS_EMAIL).
         else if (r.situacao === 'PROCESSADO' && r.empresaId)
             await enviarAvisosDaEmpresaAgora(r.empresaId);
     }
     catch (error) {
-        console.error('[Asaas webhook] falha ao processar evento', erroParaLog(error));
+        registrar('[Asaas webhook]', 'falha ao processar evento', { erro: error }, 'erro');
     }
 }
 
@@ -76,7 +76,7 @@ export async function drenarNotificacoesCreditos() {
         await drenarNotificacoes({ withTransaction, enviarEmail: criarEnviarEmail() });
     }
     catch (error) {
-        console.warn('[creditos] envio de notificações adiado', erroParaLog(error));
+        registrar('[creditos]', 'envio de notificações adiado', { erro: error }, 'aviso');
     }
 }
 

@@ -1,5 +1,6 @@
 import { erroAcesso, type AcessoErroCodigo } from '../acessos/erros.ts';
 import type { DbExecutor } from '../db/contracts.ts';
+import { registrar } from '../log/registro.ts';
 
 /**
  * B-25, L2 do ramo G-VAZIO (§9.2.4 e §9.2.5 do plano de promoção; D-VZ-5): trava comercial em código.
@@ -57,13 +58,14 @@ export function decidirTravaCobranca(env: Ambiente, banco: string | null | undef
     return { aberta: true, via: 'LOCAL' };
 }
 
-/** Lê o banco na transação e decide. A recusa fica no log só com o ponto e o motivo, sem dado do pedido. */
+/** Lê o banco na transação e decide. A recusa fica no log só com o motivo (6b-2c: o ponto é texto aberto), sem dado do pedido. */
 export async function cobrancaDestravada(tx: Pick<DbExecutor, 'query'>, ponto: string, env: Ambiente = process.env): Promise<boolean> {
     const banco = (await tx.query<{ banco: string | null }>('SELECT current_database() AS banco')).rows[0]?.banco;
     const decisao = decidirTravaCobranca(env, banco);
     if (decisao.aberta)
         return true;
-    console.warn(`[trava cobrança] recusa em ${ponto}: ${decisao.motivo}.`);
+    // 6b-2c: `ponto` é texto aberto (string) e não vai ao log; o motivo é a união MotivoTravaFechada.
+    registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo }, 'aviso');
     return false;
 }
 

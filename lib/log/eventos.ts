@@ -8,10 +8,14 @@ import { ehMetodoHttp } from "./contexto.ts";
  * - `erro`: saída de erroParaLog (lib/db/erro-seguro.ts), nunca a mensagem;
  * - `status`: inteiro; null só nos eventos com `aceitaNulo` (os três da 6b-1), nos demais null vira `[omitido]`;
  * - `codigo`: texto no formato estrito CODIGO (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos);
- * - `motivo`: um dos literais da enumeração `motivos` declarada no próprio evento;
+ * - `motivo`: um dos literais da enumeração `motivos` declarada no próprio evento (6b-2c: também códigos em maiúsculas,
+ *   quando o tipo de origem já é uma união de códigos, como `'COMPENSADA' | 'SUBSTITUIDA_POR_PENDENCIA'`);
  * - `metodo` e `ms`: só nos eventos que já existiam na 6b-1 (`[Kidmais requisição] lenta` e os funis de
  *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`) e
  *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1.
+ *
+ * Um evento pode declarar zero chaves (6b-2c: linha sem valor variável, como `[creditos] resultado do estorno não
+ * gravado`): sai só com o contexto, como o evento fora da tabela, mas o par fica declarado (a regra dos testes exige).
  *
  * Valor fora do validador sai como `[omitido]`; chave não declarada no evento é descartada; evento fora da tabela sai
  * só com o contexto (`req`, `rota`, `empresa`), sem nenhum campo. `req`, `rota` e `empresa` nunca são chaves de
@@ -23,7 +27,8 @@ import { ehMetodoHttp } from "./contexto.ts";
  *
  * Evento novo: acrescente a entrada aqui (prefixo e evento literais, chaves na ordem em que devem sair, enumeração se
  * houver `motivo`) e chame `registrar("<prefixo>", "<evento>", { ... })` com os mesmos literais. O teste
- * lib/log/eventos.test.ts reprova chamada em app/api com par fora da tabela, e a catraca do console
+ * lib/log/eventos.test.ts reprova chamada com par fora da tabela em qualquer arquivo do servidor (6b-2c; na 6b-2b, só
+ * em app/api), e a catraca do console
  * (lib/arquitetura/console-no-servidor.test.ts) reprova `console.*` novo. Como em lib/log/registro.ts, import relativo
  * com `.ts` (os crons carregam fora do Next). Nunca lança.
  */
@@ -53,7 +58,53 @@ export const MOTIVOS_RECUSA_DISPONIBILIDADE = [
   "consulta cancelada pelo cliente",
 ] as const;
 
+/**
+ * 6b-2c: motivos de `indisponivelArea` (lib/area-familia/http.ts, tipo MotivoIndisponivelArea). Os dois da migration
+ * eram "ações da família indisponíveis (migration 125 ausente)" e "troca de festa indisponível (migration 156 ausente)":
+ * o texto fixo fica, com " - " no lugar dos parênteses (a enumeração não aceita parênteses).
+ */
+export const MOTIVOS_AREA_FAMILIA_INDISPONIVEL = [
+  "pepper da identidade ausente",
+  "envio de código indisponível",
+  "ações da família indisponíveis - migration 125 ausente",
+  "troca de festa indisponível - migration 156 ausente",
+] as const;
+
+// 6b-2c: enumerações tiradas dos tipos de hoje (uniões de literais no TypeScript), sem acrescentar nem tirar valor.
+// Códigos em maiúsculas do domínio também valem como motivo; o validador é igualdade exata com a enumeração.
+/** `motivo` de atualizarIntencao (lib/assinatura/cobranca.ts). */
+export const MOTIVOS_INTENCAO_COBRANCA = ["CRIACAO_RECUSADA", "CRIACAO_SEM_RESPOSTA"] as const;
+/** `motivo` de encerrarSeguro (lib/assinatura/cobranca.ts). */
+export const MOTIVOS_ENCERRAR_PENDENCIAS = ["COMPENSADA", "SUBSTITUIDA_POR_PENDENCIA"] as const;
+/** MotivoPendencia (lib/assinatura/reconciliacao-contratacao.ts). */
+export const MOTIVOS_PENDENCIA_COBRANCA = [
+  "CRIACAO_EM_CURSO",
+  "CRIACAO_CONFIRMADA_SEM_VINCULO",
+  "CRIACAO_SEM_RESPOSTA",
+  "COMMIT_INCERTO",
+  "COMPENSACAO_FALHOU",
+  "VINCULO_DUVIDOSO",
+  "COMPENSACAO_PRESERVADA",
+  "ASSINATURAS_AMBIGUAS",
+] as const;
+/** ResultadoRemocao["resultado"] (lib/assinatura/reconciliacao-contratacao.ts). */
+export const MOTIVOS_RESULTADO_REMOCAO = ["CONFIRMADA", "AUSENTE", "RECUSADA", "DESCONHECIDA"] as const;
+/** SituacaoEmail de envio que não deu certo, como o tipo fica estreitado na linha (lib/assinatura/devolucao-registro.ts). */
+export const MOTIVOS_EMAIL_NAO_ENVIADO = ["FALHOU", "NAO_CONFIGURADO"] as const;
+/** ResultadoFalhaEntrega nos três casos que viram aviso (lib/assinatura/renovacao-entrega.ts). */
+export const MOTIVOS_FALHA_ENTREGA_NAO_APLICADA = ["ESTADO_NAO_ELEGIVEL", "AMBIGUO", "AVISO_NAO_ELEGIVEL"] as const;
+/** MotivoTravaFechada (lib/assinatura/trava-cobranca.ts). */
+export const MOTIVOS_TRAVA_COBRANCA = [
+  "BANCO_DESCONHECIDO",
+  "BANCO_PRODUCTION",
+  "SERVICO_PRODUCTION",
+  "DEPLOY_PRODUCTION",
+  "AMBIENTE_NAO_RECONHECIDO",
+] as const;
+
 const SO_ERRO: readonly ChaveDoEvento[] = ["erro"];
+/** 6b-2c: linha sem valor variável; sai só com o contexto, mas o par fica declarado. */
+const SEM_CHAVES: readonly ChaveDoEvento[] = [];
 const CHAVES_6B1: readonly ChaveDoEvento[] = ["metodo", "status", "ms", "erro"];
 
 /** A tabela. A ordem é a do arquivo de origem; o par `prefixo + evento` não se repete. */
@@ -102,6 +153,84 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Resend webhook]", evento: "serviço respondeu", chaves: ["status"] },
   { prefixo: "[Resend webhook]", evento: "falha ao registrar", chaves: SO_ERRO },
   { prefixo: "[marketing]", evento: "falha ao registrar pedido do site", chaves: SO_ERRO },
+
+  // 6b-2c: Área da família (13 linhas em app/b/[empresa]/minha-festa e lib/area-familia/http.ts).
+  { prefixo: "[Kidmais Área da família]", evento: "falha na ação", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao confirmar entrada", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao abrir documento", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao iniciar entrada", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao montar Pix", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao sair", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao trocar de festa", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao listar as festas", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao ler as festas anteriores", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao ler a festa anterior", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao ler a festa", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao ler o lembrete", chaves: SO_ERRO },
+  {
+    prefixo: "[Kidmais Área da família]",
+    evento: "indisponível",
+    chaves: ["motivo", "status"],
+    motivos: MOTIVOS_AREA_FAMILIA_INDISPONIVEL,
+  },
+  { prefixo: "[limite no banco]", evento: "falha ao contar", chaves: SO_ERRO },
+
+  // 6b-2c: assinatura, cobrança e créditos (24 linhas em lib/assinatura e lib/creditos). O evento é o texto fixo de antes,
+  // com " - " no lugar de parênteses, `;` e `:` (o formato do evento não aceita esses sinais) e sem o valor variável.
+  // Quatro não cabem inteiros nos 60 caracteres do formato: `[creditos] eventos não processados - CREDITOS_ASAAS_CONTA
+  // inválida` (era `CREDITOS_ASAAS_CONTA inválida: eventos de créditos não processados.`), `[Asaas webhook] evento não
+  // processado agora fica FALHOU para nova tentativa` (sem o `;`), `[creditos] resultado da criação da cobrança não gravado`
+  // (sem `reconciliação procura pela referência`) e `[creditos] resultado do estorno não gravado - fica EM_CURSO` (sem
+  // `para conferência manual`).
+  { prefixo: "[assinatura]", evento: "situação do e-mail de arrependimento não gravada", chaves: SO_ERRO },
+  { prefixo: "[assinatura]", evento: "e-mail de conclusão do arrependimento não registrado", chaves: SO_ERRO },
+  { prefixo: "[avisos da assinatura]", evento: "envio adiado para o job diário", chaves: SO_ERRO },
+  { prefixo: "[avisos da assinatura]", evento: "intenção não registrada - a sincronização segue", chaves: SO_ERRO },
+  { prefixo: "[creditos]", evento: "eventos não processados - CREDITOS_ASAAS_CONTA inválida", chaves: SEM_CHAVES },
+  { prefixo: "[Asaas webhook]", evento: "evento não processado agora fica FALHOU para nova tentativa", chaves: SEM_CHAVES },
+  { prefixo: "[Asaas webhook]", evento: "falha ao processar evento", chaves: SO_ERRO },
+  { prefixo: "[creditos]", evento: "envio de notificações adiado", chaves: SO_ERRO },
+  {
+    prefixo: "[cobrança]",
+    evento: "intenção de criação não atualizada - continua aberta",
+    chaves: ["motivo", "erro"],
+    motivos: MOTIVOS_INTENCAO_COBRANCA,
+  },
+  { prefixo: "[cobrança]", evento: "id confirmado NÃO gravado - a intenção continua aberta", chaves: SO_ERRO },
+  {
+    prefixo: "[cobrança]",
+    evento: "pendências da operação não encerradas - continuam abertas",
+    chaves: ["motivo", "erro"],
+    motivos: MOTIVOS_ENCERRAR_PENDENCIAS,
+  },
+  {
+    prefixo: "[cobrança]",
+    evento: "pendência de reconciliação NÃO registrada",
+    chaves: ["motivo", "erro"],
+    motivos: MOTIVOS_PENDENCIA_COBRANCA,
+  },
+  { prefixo: "[cobrança]", evento: "falha ao gravar o vínculo da assinatura", chaves: SO_ERRO },
+  { prefixo: "[cobrança]", evento: "resultado da exclusão não gravado - marcador continua aberto", chaves: ["motivo"], motivos: MOTIVOS_RESULTADO_REMOCAO },
+  {
+    prefixo: "[assinatura]",
+    evento: "e-mail de confirmação do pedido não enviado",
+    chaves: ["motivo"],
+    motivos: MOTIVOS_EMAIL_NAO_ENVIADO,
+  },
+  { prefixo: "[assinatura]", evento: "situação do e-mail não gravada", chaves: SO_ERRO },
+  { prefixo: "[assinatura]", evento: "aviso interno do pedido não enviado", chaves: ["motivo"], motivos: MOTIVOS_EMAIL_NAO_ENVIADO },
+  { prefixo: "[assinatura]", evento: "situação do aviso interno não gravada", chaves: SO_ERRO },
+  { prefixo: "[assinatura]", evento: "não gravado no pedido - fica para conferência manual", chaves: SO_ERRO },
+  {
+    prefixo: "[Resend webhook]",
+    evento: "falha de entrega de aviso não aplicada",
+    chaves: ["motivo"],
+    motivos: MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
+  },
+  { prefixo: "[trava cobrança]", evento: "recusa", chaves: ["motivo"], motivos: MOTIVOS_TRAVA_COBRANCA },
+  { prefixo: "[creditos]", evento: "resultado da criação da cobrança não gravado", chaves: SO_ERRO },
+  { prefixo: "[creditos]", evento: "resultado do estorno não gravado - fica EM_CURSO", chaves: SEM_CHAVES },
+  { prefixo: "[franquias]", evento: "pendência não registrada - a sincronização segue", chaves: SO_ERRO },
 ];
 
 const chaveDoPar = (prefixo: string, evento: string) => `${prefixo}\u0000${evento}`;
