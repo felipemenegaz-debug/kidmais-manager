@@ -285,7 +285,8 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
   113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
-  os mesmos 19 nas 9 exceções.
+  os mesmos 19 nas 9 exceções. Esses números são de staging; no recorte de production de 15/12 são 116 acessos, 102 em
+  56 arquivos na base e 14 em 8 exceções (o gerador de testes órfãos não faz parte do recorte).
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,

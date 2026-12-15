@@ -90,7 +90,6 @@ test("regra 6: exceções permanentes válidas (motivo, existem e têm console.*
   assert.deepEqual(base.excecoes.map((e) => e.arquivo), [
     "lib/arquitetura/flags-gerar.ts",
     "lib/arquitetura/fronteiras-gerar.ts",
-    "lib/arquitetura/testes-orfaos-gerar.ts",
     "lib/comercial/diagnostico-timeout.ts",
     "lib/comercial/encerramento-descartavel.ts",
     "lib/convites/modelos-regressao.gerar.ts",

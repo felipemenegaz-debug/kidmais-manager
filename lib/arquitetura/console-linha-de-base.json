@@ -68,10 +68,6 @@
       "motivo": "CLI local de geração da linha de base de fronteiras (terminal de quem desenvolve); não roda no servidor"
     },
     {
-      "arquivo": "lib/arquitetura/testes-orfaos-gerar.ts",
-      "motivo": "CLI local de geração da linha de base de testes órfãos e do inventário (terminal de quem desenvolve); não roda no servidor"
-    },
-    {
       "arquivo": "lib/comercial/diagnostico-timeout.ts",
       "motivo": "diagnóstico do cluster PostgreSQL descartável de teste (KIDMAIS_DIAGNOSTICO_PG=1); não roda no servidor"
     },
