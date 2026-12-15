@@ -24,36 +24,61 @@ type Global = typeof globalThis & { __kidmaisPgPool?: unknown };
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
 const json = (l: string) => JSON.parse(l.slice(l.indexOf("{")));
 
-/** Os argumentos de cada console.warn, todos: um segundo argumento também iria para o log. */
+/** Os argumentos de cada aviso, todos: um segundo argumento também iria para o log. */
 type Avisos = unknown[][];
 
-/** Chaves exatas, na ordem, de cada tipo de linha; com contexto, entram req e rota no começo e empresa no fim. */
-const CHAVES: Record<string, string[]> = {
-  "[db] consulta lenta ": ["ms", "via", "tipo", "consulta", "resultado"],
-  "[db] espera por conexão ": ["ms", "via"],
+/** O que sai pelo console.error sem ser do código testado: avisos do Node e rótulos do conector descartável. */
+const DO_AMBIENTE = /^(\(node:\d+\) |DIAGNOSTICO_PG_|LIMPEZA_DESCARTAVEL_FALHOU$)/;
+
+/**
+ * Captura o console inteiro. Só o warn é esperado: nos demais métodos, o nome entra antes e conferirAvisos reprova. O que
+ * é do ambiente segue para a saída de sempre.
+ */
+function capturarAvisos(t: test.TestContext): Avisos {
+  const avisos: Avisos = [];
+  const erroOriginal = console.error;
+  t.mock.method(console, "warn", (...a: unknown[]) => { avisos.push(a); });
+  for (const metodo of ["log", "info", "debug", "error"] as const) {
+    t.mock.method(console, metodo, (...a: unknown[]) => {
+      if (metodo === "error" && DO_AMBIENTE.test(String(a[0]))) erroOriginal(...a);
+      else avisos.push([`console.${metodo}`, ...a]);
+    });
+  }
+  return avisos;
+}
+
+/** Chaves exatas, na ordem, de cada tipo de linha, com os valores aceitos (null: conferida à parte, pelo valor). */
+const LINHAS: Record<string, Record<string, readonly unknown[] | null>> = {
+  "[db] consulta lenta ": {
+    ms: null, via: ["pool", "transacao"], tipo: ["SELECT", "WITH", "outro"], consulta: null, resultado: ["ok", "erro", "cancelada"],
+  },
+  "[db] espera por conexão ": { ms: null, via: ["transacao"] },
 };
 
 /**
- * Todos os avisos gravados, esperados ou não: uma string só, as chaves exatas do tipo da linha, ms a partir do limiar,
- * consulta igual ao hash de um dos sqls enviados pelo executor e nenhum texto proibido. ms e consulta ficam fora da busca:
- * 22012 ms é uma duração legítima, não um SQLSTATE, e o hash pode ter os mesmos algarismos.
+ * Todos os avisos gravados, esperados ou não: uma string só, as chaves exatas do tipo da linha (com contexto, req e rota no
+ * começo e empresa no fim), ms a partir do limiar, consulta igual ao hash de um dos sqls enviados pelo executor, os demais
+ * campos com um valor da lista e nenhum texto proibido. ms e consulta ficam fora da busca: 22012 ms é uma duração legítima,
+ * não um SQLSTATE, e o hash pode ter os mesmos algarismos.
  */
-function conferirAvisos(avisos: Avisos, sqls: string[], proibidos: string[]) {
+function conferirAvisos(avisos: Avisos, rota: string, sqls: string[], proibidos: string[]) {
   for (const args of avisos) {
-    assert.equal(args.length, 1, "um argumento só no console.warn");
+    assert.equal(args.length, 1, `um argumento só, e no console.warn: ${args.map(String).join(" | ")}`);
     const l = args[0];
     assert.ok(typeof l === "string", "o argumento é uma string");
-    const inicio = Object.keys(CHAVES).find((c) => l.startsWith(c));
+    const inicio = Object.keys(LINHAS).find((c) => l.startsWith(c));
     assert.ok(inicio, l);
     const d = json(l);
     assert.equal(l, inicio + JSON.stringify(d), "só o JSON depois do evento");
-    assert.deepEqual(Object.keys(d), "req" in d ? ["req", "rota", ...CHAVES[inicio], "empresa"] : CHAVES[inicio], l);
+    const campos = "req" in d ? { req: [ID], rota: [rota], ...LINHAS[inicio], empresa: [null] } : LINHAS[inicio];
+    assert.deepEqual(Object.keys(d), Object.keys(campos), l);
     const { ms, consulta, ...demais } = d;
     assert.ok(Number.isSafeInteger(ms) && ms >= 500, l);
     if ("consulta" in d) assert.ok(sqls.map(hashDaConsulta).includes(consulta), l);
-    for (const valor of Object.values(demais)) for (const proibido of proibidos) {
-      assert.ok(!String(valor).includes(proibido), "vazou " + proibido + ": " + l);
-    }
+    // No JSON, para alcançar valor aninhado; o proibido vai com o mesmo escape (aspas, barras), sem as aspas de fora.
+    const texto = JSON.stringify(demais);
+    for (const proibido of proibidos) assert.ok(!texto.includes(JSON.stringify(proibido).slice(1, -1)), `vazou ${proibido}: ${l}`);
+    for (const [chave, valor] of Object.entries(demais)) assert.ok(campos[chave]?.includes(valor), `valor inesperado em ${chave}: ${l}`);
   }
 }
 
@@ -122,8 +147,7 @@ async function comPoolDescartavel(corpo: (pool: ReturnType<typeof poolDescartave
 }
 
 test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, sem SQL na linha", async (t) => {
-  const avisos: Avisos = [];
-  t.mock.method(console, "warn", (...a: unknown[]) => { avisos.push(a); });
+  const avisos = capturarAvisos(t);
   await comPoolDescartavel(async (_pool, conexao) => {
     // Direto na conexão física do pool (a única), a mesma que executa cada SET LOCAL abaixo.
     const prazoDaConexao = async () => (await conexao.query<{ v: string }>("SELECT current_setting('statement_timeout') AS v")).rows[0].v;
@@ -185,14 +209,13 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     conferirLinha(avisos, comErro, "pool", "SELECT", "erro");
 
     // Em todos os avisos gravados, esperados ou não.
-    conferirAvisos(avisos, [lenta, naTransacao, naLeitura, prazoCurto, canceladaNaTransacao, canceladaNoPool, comErro],
+    conferirAvisos(avisos, "/api/teste/[id]", [lenta, naTransacao, naLeitura, prazoCurto, canceladaNaTransacao, canceladaNoPool, comErro],
       ["pg_sleep", "statement_timeout", "random", canceladaNoControle, divisaoNoControle, "22012", "57014"]);
   });
 });
 
 test("6c-1: espera por conexão com o pool cheio (via transacao), a partir de 500 ms", async (t) => {
-  const avisos: Avisos = [];
-  t.mock.method(console, "warn", (...a: unknown[]) => { avisos.push(a); });
+  const avisos = capturarAvisos(t);
   await comPoolDescartavel(async (pool) => {
     // A única conexão já está ocupada quando a transação começa. Só depois que a transação entra na fila (a medição começou
     // antes disso) a conexão é segurada por mais 0,7 s: a espera passa de 500 ms sem depender de timer nem da carga.
@@ -208,7 +231,7 @@ test("6c-1: espera por conexão com o pool cheio (via transacao), a partir de 50
       await Promise.allSettled([transacao]);
     }
     await transacao;
-    conferirAvisos(avisos, [rapida], [rapida, "pg_sleep", "22012", "57014"]);
+    conferirAvisos(avisos, "/api/espera", [rapida], [rapida, "pg_sleep", "22012", "57014"]);
     const espera = avisos.map((a) => String(a[0])).filter((l) => l.startsWith("[db] espera por conexão"));
     assert.equal(espera.length, 1, avisos.join("\n"));
     const d = json(espera[0]);
