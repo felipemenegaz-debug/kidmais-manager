@@ -1,3 +1,5 @@
+import { isPromise } from "node:util/types";
+
 /**
  * Medição de consulta lenta do web (observabilidade 6c-1, 15/12/2026). Só observa: não cancela, não muda prazo, consulta,
  * resultado nem erro. Serve para escolher depois o valor do `statement_timeout` (6c-2).
@@ -10,7 +12,8 @@
  * - O observador mora no globalThis (`__kidmaisObservadorDeConsulta`): instrumentation e rotas são pacotes separados no
  *   build do Next, cada um com a sua cópia deste módulo. Quem instala é lib/log/consulta-lenta.ts (pelo
  *   instrumentation.ts); lib/db não importa lib/log.
- * - Exceção do observador (ou do relógio) é engolida: nunca chega a quem consultou. Erro da consulta é relançado
+ * - Exceção do observador (ou do relógio) é engolida: nunca chega a quem consultou. Se o observador for async, a rejeição
+ *   também é engolida, sem que a consulta espere por ele. Erro da consulta é relançado
  *   intacto (o mesmo objeto), depois de observado.
  */
 
@@ -75,10 +78,20 @@ export function resultadoDoErro(erro: unknown): ResultadoDaConsulta {
   }
 }
 
+const ignorar = () => undefined;
+
+/**
+ * Contém a rejeição de um observador async, sem aguardá-lo. Só promessas nativas (isPromise olha o tipo interno): elas é
+ * que gerariam unhandledRejection. Outro objeto com `then` não é lido nem chamado, então não tem como lançar nem rejeitar.
+ */
+function conterRejeicao(retorno: unknown): void {
+  if (isPromise(retorno)) Promise.prototype.then.call(retorno, undefined, ignorar);
+}
+
 function avisarConsulta(ms: number, via: ViaDaConsulta, sql: string, resultado: ResultadoDaConsulta): void {
   try {
     if (!(ms >= LIMIAR_CONSULTA_LENTA_MS)) return;
-    observadorDeConsulta()?.consultaLenta?.({ ms, via, sql: typeof sql === "string" ? sql : "", resultado });
+    conterRejeicao(observadorDeConsulta()?.consultaLenta?.({ ms, via, sql: typeof sql === "string" ? sql : "", resultado }));
   } catch {
     // O observador nunca muda a consulta.
   }
@@ -87,7 +100,7 @@ function avisarConsulta(ms: number, via: ViaDaConsulta, sql: string, resultado: 
 function avisarEspera(ms: number): void {
   try {
     if (!(ms >= LIMIAR_CONSULTA_LENTA_MS)) return;
-    observadorDeConsulta()?.esperaPorConexao?.({ ms, via: "transacao" });
+    conterRejeicao(observadorDeConsulta()?.esperaPorConexao?.({ ms, via: "transacao" }));
   } catch {
     // O observador nunca muda a obtenção da conexão.
   }

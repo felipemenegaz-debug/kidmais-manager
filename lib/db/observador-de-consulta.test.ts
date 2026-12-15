@@ -105,6 +105,50 @@ test("observador que lança, relógio que lança ou devolve lixo: a consulta seg
   assert.equal(await medirConsulta("pool", "SELECT 1", async () => valor, (() => "x") as never), valor);
 });
 
+test("observador async que rejeita, nos dois ganchos: sem unhandledRejection, sem espera, mesmo valor e mesmo erro", async () => {
+  const soltas: unknown[] = [];
+  const anotar = (e: unknown) => { soltas.push(e); };
+  // Com o ouvinte, o Node não derruba o processo e a rejeição solta aparece aqui.
+  process.on("unhandledRejection", anotar);
+  try {
+    const chamadas: string[] = [];
+    definirObservadorDeConsulta({
+      consultaLenta: async () => { chamadas.push("consulta"); throw new Error("observador async quebrado"); },
+      esperaPorConexao: async () => { chamadas.push("espera"); await null; throw new Error("observador async quebrado"); },
+    });
+    const valor = { rows: [1] };
+    const erro = new Error("falha original");
+    assert.equal(await medirConsulta("pool", "SELECT 1", async () => valor, relogio(0, 900)), valor);
+    await assert.rejects(medirConsulta("pool", "SELECT 1", async () => { throw erro; }, relogio(0, 900)), (e) => e === erro);
+    assert.equal(await medirEsperaPorConexao(async () => valor, relogio(0, 900)), valor);
+    await assert.rejects(medirEsperaPorConexao(async () => { throw erro; }, relogio(0, 900)), (e) => e === erro);
+    assert.deepEqual(chamadas, ["consulta", "consulta", "espera", "espera"]);
+
+    // Observador que nunca termina não segura a consulta.
+    const semFim = () => new Promise<void>(() => undefined);
+    definirObservadorDeConsulta({ consultaLenta: semFim, esperaPorConexao: semFim });
+    assert.equal(await medirConsulta("pool", "SELECT 1", async () => valor, relogio(0, 900)), valor);
+    assert.equal(await medirEsperaPorConexao(async () => valor, relogio(0, 900)), valor);
+
+    // Thenable hostil (then que lança na leitura, na chamada ou rejeita por fora): nada sobe.
+    const hostis: unknown[] = [
+      Object.defineProperty({}, "then", { get() { throw new Error("then hostil"); } }),
+      { then() { throw new Error("then hostil"); } },
+      { async then() { throw new Error("then hostil"); } },
+    ];
+    for (const hostil of hostis) {
+      definirObservadorDeConsulta({ consultaLenta: () => hostil as void, esperaPorConexao: () => hostil as void });
+      assert.equal(await medirConsulta("pool", "SELECT 1", async () => valor, relogio(0, 900)), valor);
+      assert.equal(await medirEsperaPorConexao(async () => valor, relogio(0, 900)), valor);
+    }
+    // unhandledRejection sai depois das microtarefas: duas voltas do laço de eventos bastam.
+    for (let i = 0; i < 2; i++) await new Promise((r) => setImmediate(r));
+    assert.deepEqual(soltas, []);
+  } finally {
+    process.off("unhandledRejection", anotar);
+  }
+});
+
 test("o gancho mora no globalThis (pacotes separados do Next enxergam o mesmo observador)", () => {
   const o = { consultaLenta: () => undefined };
   definirObservadorDeConsulta(o);

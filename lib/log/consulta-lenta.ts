@@ -25,7 +25,20 @@ export type TipoDeConsulta = (typeof TIPOS_DE_CONSULTA)[number];
 
 const COMANDOS_COM_TIPO: ReadonlySet<string> = new Set(TIPOS_DE_CONSULTA.filter((t) => t !== "outro"));
 
-/** Primeira palavra do SQL depois de espaços e comentários iniciais (`-- ...` e `/* ... *\/`); fora da lista, `outro`. */
+/** Posição logo depois do comentário de bloco que começa em 0 (o PostgreSQL aninha blocos); -1 se não fecha. */
+function fimDoBloco(sql: string): number {
+  let profundidade = 0;
+  for (const marca of sql.matchAll(/\/\*|\*\//g)) {
+    profundidade += marca[0] === "/*" ? 1 : -1;
+    if (profundidade === 0) return marca.index + 2;
+  }
+  return -1;
+}
+
+/**
+ * Primeira palavra do SQL depois de espaços e comentários iniciais, como o PostgreSQL os lê (`-- ...` até CR ou LF;
+ * `/* ... *\/` aninhável); fora da lista, `outro`.
+ */
 export function tipoDaConsulta(sql: unknown): TipoDeConsulta {
   try {
     if (typeof sql !== "string") return "outro";
@@ -34,12 +47,12 @@ export function tipoDaConsulta(sql: unknown): TipoDeConsulta {
       const antes = resto;
       resto = resto.replace(/^\s+/, "");
       if (resto.startsWith("--")) {
-        const fim = resto.indexOf("\n");
+        const fim = resto.search(/[\r\n]/);
         resto = fim < 0 ? "" : resto.slice(fim + 1);
       } else if (resto.startsWith("/*")) {
-        const fim = resto.indexOf("*/", 2);
+        const fim = fimDoBloco(resto);
         if (fim < 0) return "outro";
-        resto = resto.slice(fim + 2);
+        resto = resto.slice(fim);
       }
       if (resto === antes) break;
     }

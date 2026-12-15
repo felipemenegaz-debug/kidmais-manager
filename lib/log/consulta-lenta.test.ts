@@ -31,6 +31,7 @@ test("tipo: primeira palavra depois de espaços e comentários; lista fechada; o
     ["SELECT 1", "SELECT"], ["  \n\tselect 1", "SELECT"], ["insert into x values (1)", "INSERT"], ["Update x set y = 1", "UPDATE"],
     ["DELETE FROM x", "DELETE"], ["WITH a AS (SELECT 1) SELECT * FROM a", "WITH"],
     ["-- comentário\nSELECT 1", "SELECT"], ["/* bloco */ UPDATE x SET y = 1", "UPDATE"], ["/* a */ -- b\n  /* c */\nWITH x AS (SELECT 1) SELECT 1", "WITH"],
+    ["-- comentário\rSELECT 1", "SELECT"], ["/* a /* b */ c */ SELECT 1", "SELECT"],
     ["SELECT\n1", "SELECT"], ["SELECT(1)", "SELECT"], ["SELECT;", "SELECT"],
     ["BEGIN", "outro"], ["COMMIT", "outro"], ["ROLLBACK", "outro"], ["SET LOCAL x = 1", "outro"], ["LOCK TABLE x", "outro"],
     ["(SELECT 1)", "outro"], ["SELECTX 1", "outro"], ["SELECT_1", "outro"], ["select2", "outro"], ["", "outro"], ["   ", "outro"],
