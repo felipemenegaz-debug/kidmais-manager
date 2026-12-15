@@ -102,9 +102,9 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [perfil](../../lib/perfil) | Perfil da empresa: dados públicos, logo, capacidades. |
 | | [guarda](../../lib/guarda) | Guarda dos dados dos clientes do buffet: prazos e simulação da anonimização. |
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
-| Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo. |
+| Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -239,6 +239,18 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [scripts/registro-migrations-banco.cjs](../../scripts/registro-migrations-banco.cjs). Arquivo na branch não prova
   aplicação no ambiente.
 - Não há schema consolidado: o estado do banco é a soma das migrations.
+- **Consulta lenta (6c-1, 15/12/2026)**: só medição, sem cancelar nada, para escolher depois o `statement_timeout`
+  (6c-2). Cada `query` do executor de `lib/db/postgres.ts` é medida: `via: "pool"` em `db()` (inclui a espera por
+  conexão do próprio pool) e `via: "transacao"` no cliente de `withTransaction`/`withTransacaoLeitura`; a obtenção da
+  conexão (`getPool().connect()`) de `withTransaction`, `withTransacaoLeitura` e `conexaoDescartavelDoPool` também.
+  A partir de `LIMIAR_CONSULTA_LENTA_MS` (500 ms, constante) o observador do processo é chamado
+  ([lib/db/observador-de-consulta.ts](../../lib/db/observador-de-consulta.ts), gancho em `globalThis`, sem importar
+  `lib/log`); o `instrumentation.ts` instala o de [lib/log/consulta-lenta.ts](../../lib/log/consulta-lenta.ts), que
+  grava `[db] consulta lenta {req, rota, ms, via, tipo, consulta, resultado, empresa}` e `[db] espera por conexão
+  {req, rota, ms, via, empresa}`. `tipo` é a primeira palavra do SQL (`SELECT|INSERT|UPDATE|DELETE|WITH|outro`),
+  `consulta` são 12 hexadecimais do SHA-256 do texto do SQL, `resultado` é `ok`, `erro` ou `cancelada` (57014).
+  Nunca o SQL, parâmetros nem mensagem de erro; erro da consulta sobe intacto; falha do observador é engolida. Fora: as
+  consultas da conexão descartável (`transacao-com-prazo.ts` não usa o executor), o pool das origens, scripts e crons.
 
 ## 8. Testes e CI
 
