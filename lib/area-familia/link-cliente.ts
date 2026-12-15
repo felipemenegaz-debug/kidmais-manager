@@ -76,9 +76,10 @@ const ENTRADA: EntradaPeloLinkDoCliente = {
     )).rows[0]?.id ?? null;
     const atual = await ler();
     if (atual) return atual;
-    // Só na primeira entrada em cada festa. A empresa vem antes (mesma ordem do painel): o INSERT pede KEY SHARE nela, e
-    // pedir depois da festa cruzaria travas com o painel. A festa é relida e presa: invalidada durante a espera, recusa (o
+    // Só na primeira entrada em cada festa. O INSERT pede KEY SHARE no autor do link, na empresa e na festa pelas chaves
+    // estrangeiras: eles são presos antes, na ordem do painel (provarTenant: usuário → empresa → o resto). A festa é relida e presa: invalidada durante a espera, recusa (o
     // gatilho da 123 daria erro no INSERT).
+    await tx.query("SELECT 1 FROM usuarios_administrativos WHERE id = $1::uuid FOR KEY SHARE", [link.autorId]);
     await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [empresaId]);
     const festa = await tx.query(
       `SELECT 1 FROM festas f JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id
@@ -99,8 +100,6 @@ const ENTRADA: EntradaPeloLinkDoCliente = {
     const r = await tx.query("SELECT 1 FROM cliente_links_area WHERE id = $1::uuid AND revogado_em IS NULL FOR SHARE", [link.linkId]);
     return r.rowCount === 1;
   },
-
-  provaInstalada: linkClienteInstalado,
 };
 
 /** Entrada pelo link do cliente conforme o ambiente: sem a chave ou sem o segredo (D-LC-7), tudo como antes. */
@@ -114,10 +113,10 @@ export function entradaPeloLinkDoCliente(env: Record<string, string | undefined>
 
 /**
  * DISPONIVEL: o link pode ser mostrado de novo. SEM_LINK: ainda não foi gerado. LINK_ANTIGO: existe, mas não confere com
- * o segredo atual (não dá para mostrar; só gerar outro). SEM_SEGREDO: falta o segredo no ambiente. INDISPONIVEL: chave
- * desligada ou 161 ausente.
+ * o segredo atual (não dá para mostrar; só gerar outro). CADASTRO_MESCLADO: juntado a outro cadastro, não recebe link.
+ * SEM_SEGREDO: falta o segredo no ambiente. INDISPONIVEL: chave desligada ou 161 ausente.
  */
-export type RecuperacaoLink = "DISPONIVEL" | "SEM_LINK" | "LINK_ANTIGO" | "SEM_SEGREDO" | "INDISPONIVEL";
+export type RecuperacaoLink = "DISPONIVEL" | "SEM_LINK" | "LINK_ANTIGO" | "CADASTRO_MESCLADO" | "SEM_SEGREDO" | "INDISPONIVEL";
 
 export type EstadoLinkCliente = {
   clienteId: string;
@@ -145,13 +144,17 @@ const NAO_RECUPERAVEL = () => new AreaFamiliaError("LINK_NAO_RECUPERAVEL", "Este
 const SEM_LINK = () => new AreaFamiliaError("LINK_AUSENTE", "Este cliente ainda não tem link. Gere o link do cliente.", 409);
 const SEM_ENDERECO = () => new AreaFamiliaError("EMPRESA_SEM_ENDERECO", "Defina o endereço público do buffet antes de enviar o link.", 409);
 
+/**
+ * travar: prende o cadastro com espera curta. A mescla segura o cadastro e ainda pede a empresa, que o painel já prendeu: esta
+ * operação desiste antes do detector de deadlock e a rota a repete (repetirSeTravaOcupada).
+ */
 async function clienteDaEmpresa(tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, travar = false): Promise<ClienteDoLink> {
-  const r = (await tx.query<{ id: string; codigo: string | null; mesclado: boolean }>(
-    `SELECT cl.id::text AS id, e.codigo, cl.status = 'MESCLADO' AS mesclado
+  type Linha = { id: string; codigo: string | null; mesclado: boolean };
+  const sql = `SELECT cl.id::text AS id, e.codigo, cl.status = 'MESCLADO' AS mesclado
        FROM clientes cl JOIN empresas e ON e.id = cl.empresa_id
-      WHERE cl.id = $1::uuid AND cl.empresa_id = $2::uuid ${travar ? "FOR SHARE OF cl" : ""}`,
-    [clienteId, ctx.empresaId],
-  )).rows[0];
+      WHERE cl.id = $1::uuid AND cl.empresa_id = $2::uuid`;
+  const params = [clienteId, ctx.empresaId];
+  const r = (travar ? await travarSessoes<Linha>(tx, `${sql} FOR SHARE OF cl`, params) : await tx.query<Linha>(sql, params)).rows[0];
   if (!r) throw CLIENTE_NAO_ENCONTRADO();
   return { id: r.id, codigoEmpresa: r.codigo, mesclado: r.mesclado };
 }
@@ -199,6 +202,7 @@ export async function estadoLinkCliente(
   if (!config.ligado || !(await linkClienteInstalado(tx))) return { ...base, recuperacao: "INDISPONIVEL", link: null, funcionaAgora: false };
   const ativo = await linkAtivo(tx, ctx, cliente.id);
   const link = ativo && { id: ativo.id, geradoEm: ativo.geradoEm, geradoPor: ativo.geradoPor };
+  if (cliente.mesclado) return { ...base, recuperacao: "CADASTRO_MESCLADO", link, funcionaAgora: false };
   // Sem o segredo a entrada pelo link do cliente também está fechada (D-LC-7).
   if (!config.segredo) return { ...base, recuperacao: "SEM_SEGREDO", link, funcionaAgora: false };
   const recuperacao: RecuperacaoLink = !ativo ? "SEM_LINK"

@@ -15,6 +15,7 @@
 //     --aplicar-<id>-autorizado --backup "<registro>"              130+: reserva, corpo e conclusão numa conexão só (C)
 //     --aplicar-135-autorizado --backup "<registro>" --portao-135 "<registro da conferência do deploy>"   a 135 exige o portão
 //     --aplicar-160-autorizado --backup "<registro>" --portao-160 "<registro da conferência do deploy>"   a 160 exige o portão
+//     --aplicar-161-autorizado --backup "<registro>" --portao-161 "<registro da conferência do deploy>"   a 161 exige o portão
 //     --aplicar-129-bootstrap-autorizado --backup "<registro>"     bootstrap da 129 (antecessoras pelo conferir-antecessoras)
 //     --arquivar-tentativa <id> --tentativa <uuid> --motivo "<texto>"   com decisão de Felipe no vault citando o uuid
 //     --concluir-verificacao <id> --tentativa <uuid>                     idem
@@ -79,8 +80,8 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // função kidmais_158_dados_eliminados existe; sem a 158 tudo segue como na 157.
 // A 159 (triagem) segue a 158 por ordem de aplicação. A 085 e a 122 são verificadas pelo precheck.
 // A 160 (lembrete de aniversário, fidelidade 3b) segue a 159 por ordem de aplicação. A 123 e a 125 são verificadas pelo precheck.
-// A 161 (link do cliente na área da família) segue a 160 por ordem de aplicação. A 123, a 125 e a 156 são verificadas pelo precheck. Sem
-// portão: o código confere as duas tabelas no catálogo e a chave AREA_FAMILIA_LINK_CLIENTE_ENABLED nasce desligada.
+// A 161 (link do cliente na área da família) segue a 160 por ordem de aplicação. A 123, a 125 e a 156 são verificadas pelo precheck. Com
+// portão: a exportação completa de um build sem as duas tabelas no inventário responde 503 assim que elas existem.
 const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
@@ -90,7 +91,9 @@ const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '13
  */
 const PORTOES = Object.freeze({'135': Object.freeze({flag: '--portao-135', set: "SET LOCAL kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'"}),
   // 160 (Astra r1 da fidelidade 3b): o gatilho novo em festas muda a assinatura de Festa; só com o código que a aceita LIVE em tudo.
-  '160': Object.freeze({flag: '--portao-160', set: "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'"})});
+  '160': Object.freeze({flag: '--portao-160', set: "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'"}),
+  // 161 (Astra r2 do link do cliente): só com o código que classifica as duas tabelas novas na exportação LIVE em tudo.
+  '161': Object.freeze({flag: '--portao-161', set: "SET LOCAL kidmais.portao_161 = 'codigo-com-inventario-161-live'"})});
 /** Texto livre do registro da conferência (letras com acento, números e pontuação simples; sem controle nem aspas): vai como parâmetro. */
 const PORTAO_TEXTO = /^[\p{L}\p{N}:._/ +;,()#-]{20,200}$/u;
 /**

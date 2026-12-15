@@ -9,7 +9,7 @@ import {
   type Cenario,
 } from "../../scripts/integracao-importados-test-support.ts";
 import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
-import { derivarTokenLink, gerarTokenArea, hashTokenArea } from "./tokens.ts";
+import { derivarTokenLink, gerarTokenArea, hashCodigoArea, hashTokenArea } from "./tokens.ts";
 
 /**
  * Link do contratante por cliente (161), comportamento no PostgreSQL DESCARTÁVEL. Festas reais (contrato gerado e assinado).
@@ -154,6 +154,7 @@ async function recusaBanco(sql: string, params: unknown[], re: RegExp, rotulo: s
 const mesclar = (conexao: Client, de: string, para: string) =>
   conexao.query("UPDATE clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [de, para]);
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const tentativas = async (validacaoId: string) => (await a.query<{ n: number }>("SELECT tentativas AS n FROM validacoes_identidade_cliente WHERE id = $1::uuid", [validacaoId])).rows[0].n;
 const RECUSA = { ok: false, motivo: "RECUSADO" };
 const soRecusa = (p: { ok: boolean; motivo?: string }) => ({ ok: p.ok, motivo: p.motivo });
 
@@ -317,19 +318,40 @@ test("161: o código só entra com o link ativo e a chave ligada", { skip: !opt(
       const doCliente = await pedir(f, token);
       const sessoes = async () => (await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [f.festaId])).rows[0].n;
       const antes = await sessoes();
-      await isolado(async () => { assert.equal((await confirmar(f, doCliente, { semChave: true })).ok, false, "chave desligada: o link de festa ativo não cobre o código"); });
+      // Código certo de um link que caiu: a mesma recusa com ou sem outro link ativo, e nenhuma tentativa contada.
+      await isolado(async () => {
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente, { semChave: true })), RECUSA, "chave desligada: o link de festa ativo não cobre o código");
+        assert.equal(await tentativas(doCliente.validacaoId), 0);
+      });
       await isolado(async () => {
         await a.query("SELECT kidmais161_revogar_link_cliente($1::uuid, $2::uuid, 'BUFFET_REVOGOU')", [f.clienteId, f.ctx.empresaId]);
-        assert.equal((await confirmar(f, doCliente)).ok, false, "link do cliente revogado: o link de festa ativo não cobre o código");
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente)), RECUSA, "link do cliente revogado: o link de festa ativo não cobre o código");
         await acao(f, "GERAR");
-        assert.equal((await confirmar(f, doCliente)).ok, false, "nem o link do cliente gerado depois");
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente)), RECUSA, "nem o link do cliente gerado depois");
+        assert.equal(await tentativas(doCliente.validacaoId), 0, "código certo de link revogado não conta tentativa");
+        const errado = { ...doCliente, codigo: doCliente.codigo === "000001" ? "000002" : "000001" };
+        assert.deepEqual(soRecusa(await confirmar(f, errado)), { ok: false, motivo: "CODIGO_INCORRETO" }, "código errado segue contando");
+        assert.equal(await tentativas(doCliente.validacaoId), 1);
       });
       assert.equal(await sessoes(), antes, "nenhuma sessão nasceu das recusas");
       const pedidoDaFesta = await pedir(f, daFesta);
-      await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta, { semChave: true })).ok, true, "código do link de festa: formato de antes, com ou sem a chave"); });
+      await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta, { semChave: true })).ok, true, "código do link de festa, com ou sem a chave"); });
       await isolado(async () => {
         await a.query("UPDATE festa_links_area SET revogado_em = clock_timestamp(), motivo_revogacao = 'NOVO_LINK' WHERE festa_id = $1::uuid AND revogado_em IS NULL", [f.festaId]);
-        assert.equal((await confirmar(f, pedidoDaFesta)).ok, false, "link de festa revogado: o link do cliente ativo não cobre o código");
+        assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "link de festa revogado: o link do cliente ativo não cobre o código");
+        assert.equal(await tentativas(pedidoDaFesta.validacaoId), 0);
+      });
+      // Código emitido antes da amarração ao link (deploy com código pendente): vale com o link de festa que já existia, e não com um posterior.
+      await isolado(async () => {
+        const { destino, expira } = (await a.query<{ destino: string; expira: Date }>(
+          "SELECT cl.whatsapp AS destino, v.codigo_expira_em AS expira FROM validacoes_identidade_cliente v JOIN clientes cl ON cl.id = v.cliente_id WHERE v.id = $1::uuid", [pedidoDaFesta.validacaoId])).rows[0];
+        await a.query("UPDATE validacoes_identidade_cliente SET codigo_hash = $2 WHERE id = $1::uuid",
+          [pedidoDaFesta.validacaoId, hashCodigoArea(pedidoDaFesta.codigo, pepper(), { clienteId: f.clienteId, destino, codigoExpiraEm: expira.toISOString() })]);
+        await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta)).ok, true, "formato de antes, link de festa anterior ativo"); });
+        const posterior = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE");
+        // now() é o mesmo na transação do teste inteira: o link nasce um minuto depois do código.
+        await a.query("UPDATE festa_links_area SET criado_em = criado_em + interval '1 minute' WHERE token_hash = $1", [hashTokenArea(tokenDe(posterior.caminho))]);
+        assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "o link de festa gerado depois não cobre o código de antes");
       });
       assert.equal((await confirmar(f, pedidoDaFesta)).ok, true);
     });
@@ -339,6 +361,35 @@ test("161: o código só entra com o link ativo e a chave ligada", { skip: !opt(
       assert.deepEqual(soRecusa(await confirmar(f, p)), RECUSA, "link revogado entre o pedido e o código");
       assert.deepEqual(soRecusa(await pedir(f, token)), RECUSA);
     });
+  });
+});
+
+test("161: segundo responsável — renovar o link, pelo painel ou pela família, derruba o código pedido com o anterior", { skip: !opt(), timeout: 600_000 }, async () => {
+  await emTx(async () => {
+    const f = await festa(40);
+    const cpf2 = cpfValido();
+    const daFesta = tokenDe((await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE", SEGREDO)).caminho);
+    const segundo = { nome: "João Segundo", whatsapp: "(21) 98888-7777", documento: cpf2 };
+    await admin().cadastrarSegundo(executor(a), f.ctx, f.festaId, segundo, pepper());
+    const sessao = await entrar(f, daFesta);
+    const familia = carregar<typeof import("./acoes.ts")>("lib/area-familia/acoes.ts");
+    const pelaFamilia = async () => {
+      const r = await familia.executarAcaoFamilia(executor(a), sessao, { acao: "LINK_SEGUNDO" } as never, { pepper: pepper(), hoje: dia(0), segredoLink: SEGREDO }) as { ok: boolean; caminho: string };
+      assert.equal(r.ok, true);
+      return r.caminho;
+    };
+    const peloPainel = async () => (await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "SEGUNDO_RESPONSAVEL", SEGREDO)).caminho;
+    for (const [rotulo, renovar] of [["painel", peloPainel], ["família", pelaFamilia]] as const) {
+      await isolado(async () => {
+        const anterior = await pedir(f, tokenDe(await peloPainel()), { documento: cpf2 });
+        assert.equal(anterior.ok, true);
+        const novo = tokenDe(await renovar());
+        assert.deepEqual(soRecusa(await confirmar(f, anterior)), RECUSA, `${rotulo}: o código do link anterior não entra`);
+        assert.equal(await tentativas(anterior.validacaoId), 0);
+        const p = await pedir(f, novo, { documento: cpf2 });
+        assert.equal((await confirmar(f, p)).ok, true, `${rotulo}: o link novo entra`);
+      });
+    }
   });
 });
 
@@ -355,6 +406,8 @@ test("161: mescla revoga o link do cadastro secundário; desfeita, não devolve;
     assert.equal((await linkDoBanco(doPrincipal.linkId)).ativo, true, "o do principal fica");
     assert.equal((await trilha(f.ctx.empresaId)).filter((x) => x === "LINK_REVOGADO:CADASTRO_MESCLADO:cliente:banco").length, 1);
     assert.deepEqual(soRecusa(await pedir(f, tokenDe(secundario.caminho))), RECUSA);
+    const mesclado = await estado(f);
+    assert.deepEqual([mesclado.recuperacao, mesclado.link, mesclado.funcionaAgora], ["CADASTRO_MESCLADO", null, false], "o estado diz que o cadastro foi mesclado");
     await recusaServico(() => acao(f, "GERAR"), "CADASTRO_MESCLADO", 409);
     await recusaServico(() => acao(f, "GERAR_NOVO"), "CADASTRO_MESCLADO", 409);
     // A festa continua no cadastro secundário, que o link do principal não abre: o painel dela volta ao link da festa.
@@ -385,6 +438,26 @@ test("161: mescla revoga o link do cadastro secundário; desfeita, não devolve;
     await recusaServico(() => doCliente().gerarLinkPelaFesta(executor(a), f.ctx, "nao-e-uuid", SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
     await recusaServico(() => doCliente().mostrarLinkDoSegundo(executor(a), f.ctx, "nao-e-uuid", "MOSTRAR", SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
     assert.deepEqual(await trilha(alheia.ctx.empresaId), []);
+  });
+});
+
+test("161: tabelas temporárias com o mesmo nome não desviam a revogação da mescla nem a conferência do link", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!com161) return t.skip("modelo sem a 161");
+  await emTx(async () => {
+    const f = await festa(40);
+    const principal = await novoCliente(f.ctx.empresaId);
+    const { linkId } = await acao(f, "GERAR");
+    const homonima = (tabela: string) => a.query(`CREATE TEMP TABLE ${tabela} (LIKE public.${tabela}) ON COMMIT DROP`);
+    await homonima("cliente_links_area");
+    await homonima("area_familia_link_eventos");
+    await a.query("UPDATE public.clientes SET status = 'MESCLADO', cliente_principal_id = $2::uuid, mesclado_em = now() WHERE id = $1::uuid", [f.clienteId, principal]);
+    const link = (await a.query("SELECT revogado_em IS NULL AS ativo, motivo_revogacao AS motivo FROM public.cliente_links_area WHERE id = $1::uuid", [linkId])).rows[0];
+    assert.deepEqual(link, { ativo: false, motivo: "CADASTRO_MESCLADO" }, "o link persistente caiu");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM public.area_familia_link_eventos WHERE cliente_link_id = $1::uuid AND tipo = 'LINK_REVOGADO'", [linkId])).rows[0].n, 1, "com o evento");
+    // "clientes" só depois da mescla: os gatilhos de mescla anteriores à 161 leem a tabela sem esquema.
+    await homonima("clientes");
+    await recusaBanco("INSERT INTO public.cliente_links_area (id, cliente_id, empresa_id, token_hash, criado_por_usuario_id) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4::uuid)",
+      [f.clienteId, f.ctx.empresaId, "d".repeat(64), f.ctx.usuarioId], /cadastro mesclado não recebe link/, "a conferência lê o cadastro persistente");
   });
 });
 
@@ -519,17 +592,20 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     try { const r = await corpo(); await c.query("COMMIT"); return r; } catch (e) { await c.query("ROLLBACK"); throw e; }
   };
   // Espelha withTenantTransaction: o painel prende a empresa antes de tudo.
+  const prenderUsuario = (f: Festa) => a.query("SELECT id FROM usuarios_administrativos WHERE id = $1::uuid FOR UPDATE", [f.ctx.usuarioId]);
   const prenderEmpresa = (f: Festa) => a.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [f.ctx.empresaId]);
   try {
     let f: Festa;
     let g: Festa;
     let token: string;
     let tokenG: string;
+    let h: Festa;
     try {
       f = await festa(40);
       token = tokenDe((await acao(f, "GERAR")).caminho);
       g = await festa(45, { c: f.c });
       tokenG = tokenDe((await acao(g, "GERAR")).caminho);
+      h = await festa(50, { c: f.c });
       await a.query("COMMIT");
     } finally { nativos.clear(); restaurarPool(); }
 
@@ -566,6 +642,25 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     }
     assert.equal((await emConexao(b, () => pedir(g, tokenG, { conexao: b }))).ok, true, "válida de novo, o mesmo link abre");
     token = tokenDe(segundo.caminho);
+
+    // 0c. Recusas depois de escolher a festa: o COMMIT não deixa contratante. Sem WhatsApp no cadastro, com o documento certo.
+    const tokenH = tokenDe((await emConexao(a, () => acao(h, "GERAR"))).caminho);
+    const whatsapp = (valor: string | null) => emConexao(a, () => a.query("UPDATE clientes SET whatsapp = $2 WHERE id = $1::uuid", [h.clienteId, valor]));
+    await whatsapp(null);
+    assert.deepEqual(soRecusa(await emConexao(b, () => pedir(h, tokenH, { conexao: b }))), RECUSA, "sem WhatsApp no cadastro");
+    assert.deepEqual(await contratantes(h.festaId), [], "a recusa confirmada não deixa pessoa na festa");
+    await whatsapp("11999998888");
+
+    // 0d. Primeira entrada × pedido do próprio autor do link, na ordem de provarTenant (usuário → empresa): os dois terminam.
+    await a.query("BEGIN");
+    await prenderUsuario(h);
+    const doAutor = emConexao(b, () => pedir(h, tokenH, { conexao: b }));
+    await pausa(250);
+    await prenderEmpresa(h);
+    assert.equal((await acao(h, "MOSTRAR")).caminho?.split("#")[1], tokenH);
+    await a.query("COMMIT");
+    assert.equal((await doAutor).ok, true, "a entrada espera o autor e segue");
+    assert.equal((await contratantes(h.festaId)).length, 1);
 
     // 1. A entrada começa antes: a troca só conclui depois do COMMIT dela, e o código já pedido não entra.
     await b.query("BEGIN");
@@ -618,6 +713,31 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     await b.query("COMMIT");
     assert.equal(await geracao, "CADASTRO_MESCLADO");
     assert.equal((await linkDoBanco(quarto.linkId)).motivo, "CADASTRO_MESCLADO");
+
+    // 3b. O painel prende a empresa antes (provarTenant) e a mescla prende o cadastro e pede a empresa: sem a espera curta seria
+    // deadlock. O painel desiste e repete; a mescla conclui. Pela ficha do cliente e pela festa.
+    const pelaFicha = (x: Festa) => acao(x, "GERAR_NOVO").then((r) => r.linkId);
+    const pelaFesta = (x: Festa) => doCliente().gerarLinkPelaFesta(executor(a), x.ctx, x.festaId, SEGREDO);
+    for (const [alvo, gerar, esperado] of [[g, pelaFicha, "CADASTRO_MESCLADO"], [h, pelaFesta, null]] as Array<[Festa, (x: Festa) => Promise<unknown>, string | null]>) {
+      const ativo = (await a.query<{ id: string }>("SELECT id::text AS id FROM cliente_links_area WHERE cliente_id = $1::uuid AND revogado_em IS NULL", [alvo.clienteId])).rows[0].id;
+      const destino = await novoCliente(alvo.ctx.empresaId);
+      let mescla: Promise<string> | null = null;
+      let vezes = 0;
+      const painel = varias().repetirSeTravaOcupada(() => emConexao(a, async () => {
+        vezes++;
+        await prenderUsuario(alvo);
+        await prenderEmpresa(alvo);
+        if (!mescla) {
+          mescla = emConexao(b, () => mesclar(b, alvo.clienteId, destino)).then(() => "ok", (e: { code?: string }) => e.code ?? "erro");
+          await pausa(250);
+        }
+        return gerar(alvo);
+      })).catch((e: { code?: string }) => e.code);
+      assert.equal(await painel, esperado, "o painel repete e vê o cadastro mesclado");
+      assert.equal(await mescla, "ok", "a mescla conclui sem erro de banco");
+      assert.equal(vezes, 2, "uma desistência curta e uma repetição");
+      assert.equal((await linkDoBanco(ativo)).motivo, "CADASTRO_MESCLADO");
+    }
   } finally {
     for (const c of [a, b]) await c.query("ROLLBACK").catch(() => undefined);
     restaurarAmbiente();

@@ -63,14 +63,15 @@ export function hashDocumentoPessoa(documento: string, pepper: string) {
 /**
  * HMAC do código da área, amarrado ao destino para onde foi enviado (AF-R1): se o WhatsApp mudar depois do envio, o
  * código antigo deixa de conferir mesmo que algum caminho deixe a validação pendente.
- * linkClienteId (161): o código pedido pelo link do cliente fica amarrado também à linha desse link; sem ele, o código é de
- * um link de festa, no mesmo formato de antes da 161.
+ * origem: o link que pediu o código (do cliente, 161, ou de uma festa). Um link novo no lugar dele não faz o código valer.
+ * Sem origem: o formato dos códigos emitidos antes desta amarração, só aceito na confirmação (confirmarEntrada).
  */
+export type OrigemCodigo = { tipo: "cliente" | "festa"; linkId: string };
 export function hashCodigoArea(
-  codigo: string, pepper: string, ctx: { clienteId: string; destino: string; codigoExpiraEm: string; linkClienteId?: string | null },
+  codigo: string, pepper: string, ctx: { clienteId: string; destino: string; codigoExpiraEm: string; origem?: OrigemCodigo | null },
 ) {
   return createHmac("sha256", pepper)
-    .update(ctx.linkClienteId ? `area-familia:codigo-link-cliente|${ctx.linkClienteId}|` : "area-familia:codigo|").update(ctx.clienteId).update("|")
+    .update(ctx.origem ? `area-familia:codigo-link-${ctx.origem.tipo}|${ctx.origem.linkId}|` : "area-familia:codigo|").update(ctx.clienteId).update("|")
     .update(ctx.destino.replace(/[^0-9]/g, "")).update("|")
     .update(new Date(ctx.codigoExpiraEm).toISOString()).update("|")
     .update(codigo)

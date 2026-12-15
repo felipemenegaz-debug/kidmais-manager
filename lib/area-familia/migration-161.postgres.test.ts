@@ -15,6 +15,8 @@ import { assinaturaEstruturaFestaCom160, estruturaFesta016Sql, tabelasFesta016 }
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const UP = readFileSync("database/migrations/20261214_161_area_familia_link_cliente.sql", "utf8");
+// Portão de deploy (Astra r2, P1): declarado na sessão, como o registro faz na transação do corpo.
+const PORTAO = "SET kidmais.portao_161 = 'codigo-com-inventario-161-live'";
 const DOWN = readFileSync("database/rollback/20261214_161_area_familia_link_cliente_down.sql", "utf8");
 const PRE = readFileSync("database/checks/20261214_161_precheck.sql", "utf8");
 const POS = readFileSync("database/checks/20261214_161_postcheck.sql", "utf8");
@@ -30,6 +32,7 @@ test.before(async () => {
   if (!opt()) return;
   a = await conectarDescartavel();
   b = await conectarDescartavel({ travar: false });
+  await a.query(PORTAO);
   com160 = (await a.query("SELECT to_regclass('public.aniversario_lembrete_autorizacoes') IS NOT NULL AS ok")).rows[0].ok;
 });
 test.after(async () => { for (const c of [a, b]) if (c) await encerrarDescartavel(c); });
@@ -63,6 +66,10 @@ test("161: ciclo — precheck → up → postcheck; repetidos recusam; down conf
   if (await instalada()) await a.query(CONFIRMA + DOWN);
   const da160 = await catalogo();
   assert.equal(await assinaturaFesta(), assinaturaEstruturaFestaCom160, "antes: a estrutura de Festa com a 160");
+  await a.query("RESET kidmais.portao_161");
+  await recusa(UP, /161: portão de deploy não declarado/, "up sem o portão");
+  assert.deepEqual(await catalogo(), da160, "a recusa do portão não altera nada");
+  await a.query(PORTAO);
   await a.query(PRE);
   await a.query(UP);
   await a.query(POS);
@@ -122,8 +129,9 @@ const NEGATIVOS: Array<[string, string, RegExp]> = [
   ["gatilho da mescla desligado", "ALTER TABLE public.clientes DISABLE TRIGGER kidmais161_clientes_mesclado_trg", /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
   ["gatilho do TRUNCATE ausente", `DROP TRIGGER kidmais161_eventos_sem_truncate_trg ON ${E}`, /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
   ["gatilho do acréscimo ausente", `DROP TRIGGER kidmais161_eventos_acrescimo_trg ON ${E}`, /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
-  ["corpo da revogação trocado", "CREATE OR REPLACE FUNCTION public.kidmais161_revogar_link_cliente(p_cliente uuid, p_empresa uuid, p_motivo text) RETURNS uuid LANGUAGE sql SET search_path = public, pg_catalog AS 'SELECT NULL::uuid'", /definição divergente de/],
+  ["corpo da revogação trocado", "CREATE OR REPLACE FUNCTION public.kidmais161_revogar_link_cliente(p_cliente uuid, p_empresa uuid, p_motivo text) RETURNS uuid LANGUAGE sql SET search_path = pg_catalog, public, pg_temp AS 'SELECT NULL::uuid'", /definição divergente de/],
   ["função com SECURITY DEFINER", "ALTER FUNCTION public.kidmais161_cliente_mesclado() SECURITY DEFINER", /definição divergente de/],
+  ["função sem pg_temp por último", "ALTER FUNCTION public.kidmais161_cliente_mesclado() SET search_path = public, pg_catalog", /definição divergente de/],
   ["função a mais", "CREATE FUNCTION public.kidmais161_sobra() RETURNS int LANGUAGE sql AS 'SELECT 1'", /funções kidmais161_\* a mais ou a menos/],
 ];
 

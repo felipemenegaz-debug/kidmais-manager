@@ -83,7 +83,7 @@ export const POST = rota("/api/admin/festas/[festaId]/area-familia", async funct
     if (input.acao === "MOSTRAR_LINK_SEGUNDO" && !segredo) {
       return jsonNoStore({ ok: false, erro: MENSAGEM_MOSTRAR_INDISPONIVEL, codigo: "LINK_CLIENTE_INDISPONIVEL" }, { status: 503 });
     }
-    // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.
+    // "Desconectar todos" e "Gerar link" desistem de uma trava ocupada em vez de esperar (ver travarCadastro): repetem a transação inteira.
     const executar = () => withTenantTransaction(sessao, null, async (tx, tenant) => {
       exigirGestaoNoTenant(tenant, "Só a gestão do buffet gerencia o acesso da família.");
       const ctx = { empresaId: tenant.empresaComprovada, usuarioId: tenant.usuarioId };
@@ -103,7 +103,7 @@ export const POST = rota("/api/admin/festas/[festaId]/area-familia", async funct
         case "AVISO_FIXO": return salvarAvisoFixo(tx, ctx, festaId, input.texto);
       }
     });
-    const data = input.acao === "DESCONECTAR_TODOS" ? await repetirSeTravaOcupada(executar) : await executar();
+    const data = input.acao === "DESCONECTAR_TODOS" || input.acao === "GERAR_LINK" ? await repetirSeTravaOcupada(executar) : await executar();
     return jsonNoStore({ ok: true, data });
   } catch (error) {
     return erro(error);

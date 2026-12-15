@@ -385,6 +385,20 @@ test('pacote: limites, inventário desatualizado e falta de disco recusam inteir
             await assert.rejects(gerarPacote(bancoFalso(1, ['tabela_nova_089']).tx, 'x', { disco: discoFolgado, base }), (e: { code?: string; httpStatus?: number }) => e.code === 'EXPORTACAO_INVENTARIO_DESATUALIZADO' && e.httpStatus === 503);
         } finally { console.error = erro; }
         assert.ok(log.some((l) => l.includes('tabela_nova_089')), 'nome da tabela no log do servidor');
+        // Portão da 161 (Astra r2 do link do cliente): um build sem as duas tabelas no inventário deixa de exportar quando elas
+        // entram no banco; este código exporta com e sem elas.
+        const da161 = ['cliente_links_area', 'area_familia_link_eventos'];
+        const inventario = FORA_DO_ESCOPO as Record<string, string>;
+        const motivos = da161.map((t) => inventario[t]);
+        console.error = () => undefined;
+        for (const t of da161) delete inventario[t];
+        try {
+            await assert.rejects(gerarPacote(bancoFalso(1, da161).tx, 'x', { disco: discoFolgado, base }), (e: { code?: string; httpStatus?: number }) => e.code === 'EXPORTACAO_INVENTARIO_DESATUALIZADO' && e.httpStatus === 503);
+        } finally { console.error = erro; da161.forEach((t, i) => { inventario[t] = motivos[i]; }); }
+        for (const tabelas of [[], da161]) {
+            const p = await gerarPacote(bancoFalso(1, tabelas).tx, 'x', { disco: discoFolgado, base });
+            await p.limpar();
+        }
         await assert.rejects(gerarPacote(bancoFalso(1).tx, 'x', { disco: { livre: async () => 1024 }, base }), (e: { code?: string; httpStatus?: number }) => e.code === 'EXPORTACAO_SEM_ESPACO' && e.httpStatus === 507);
         assert.ok(vazia(), 'nenhuma pasta temporária sobra depois das recusas');
     } finally {

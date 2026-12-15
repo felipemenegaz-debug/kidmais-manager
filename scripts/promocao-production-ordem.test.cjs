@@ -296,7 +296,8 @@ test('161 exige o registro depois da 160 e declara a trava em clientes', () => {
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['161', 'PELO_REGISTRO', null, o.REGISTRO, ['161']]);
   assert.match(p.escopo, /Exige a 123, a 125 e a 156 e, no registro, a 160/);
   assert.match(p.escopo, /SHARE ROW EXCLUSIVE em clientes/); assert.match(p.escopo, /nenhuma linha muda/);
-  assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-161-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
+  assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-161-autorizado --backup "<registro-do-backup>" --portao-161 "<registro da conferência do deploy>"`));
+  assert.match(p.escopo, /PORTÃO DE DEPLOY/); assert.match(p.escopo, /SEQUÊNCIA: 1\) código com o inventário da 161/); assert.match(p.escopo, /PISO DE VOLTA/);
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('161')));
 });
 

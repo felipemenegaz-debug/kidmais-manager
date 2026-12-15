@@ -50,12 +50,12 @@ BEGIN
     RAISE EXCEPTION '161: gatilhos kidmais161_* ausentes, desligados ou divergentes';
   END IF;
   FOR item IN SELECT * FROM (VALUES
-      ('public.kidmais161_cliente_mesclado()', '54e83c9e3bbb704ddc3ddf030a62594154ef8fa54702c2532c9429e6f661b1a3'),
-      ('public.kidmais161_evento_link_coerente()', 'e435ca02e936f3b3aa855dfd9e9862a5c436624e61f9a5e5ca6d46ae42fe3e5b'),
-      ('public.kidmais161_eventos_somente_acrescimo()', '565eb8be0721d7796a7c1ab54545ae2c698ab38630a8fe82bd22bb07518e6ee5'),
-      ('public.kidmais161_link_cliente_imutavel()', 'bc2de28c67f4629842c91dc0982b47ea00e5435bab881068c0abe1afdcde0b03'),
-      ('public.kidmais161_link_cliente_inserir()', 'fc3f2d2cad1486dc2c3bc2e9bda56c0bb95d69337c1822d184875281145dc515'),
-      ('public.kidmais161_revogar_link_cliente(uuid,uuid,text)', '710a38da49dc1772a79497e1dbd978f8f1a614d45deed055449f4c9b93fb8b64')
+      ('public.kidmais161_cliente_mesclado()', 'fd4d69a375ae4fb3356ccf0e57b086d82da5e087d321606a1fc9b4bacc428de7'),
+      ('public.kidmais161_evento_link_coerente()', '0c4a0f661e88fda110340d7e11eaedf3ab2dbac3e8a314bf84bd067dc9fad2c7'),
+      ('public.kidmais161_eventos_somente_acrescimo()', '6b24a5e8fc0eead854fda8f366df9ccbf9223a6e348913463fd056f981f52711'),
+      ('public.kidmais161_link_cliente_imutavel()', 'f5b44746f53c733f1041d10f0a1699138d7b5661dc8ba7661fc96ac6947fd94b'),
+      ('public.kidmais161_link_cliente_inserir()', '608a842d5a37c2b5443428a189fb0b9a56ac0c4e830a42b1ed4b691cc0cb81b6'),
+      ('public.kidmais161_revogar_link_cliente(uuid,uuid,text)', 'fa3ba9ee0e43e1963a8aca5fc1cf5260df70ad0f84b9c9176f525b5883566dfa')
     ) AS esperado(assinatura, hash) LOOP
     IF (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex')
           FROM pg_proc p WHERE p.oid = to_regprocedure(item.assinatura)) IS DISTINCT FROM item.hash THEN

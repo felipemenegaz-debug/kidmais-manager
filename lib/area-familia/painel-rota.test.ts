@@ -19,6 +19,7 @@ type Handler = (request: unknown, contexto: { params: Promise<{ festaId: string 
 
 function carregarRota(tenant: typeof GESTAO, o: { segredo?: Buffer | null; com161?: boolean } = {}) {
   const chamadas: string[] = [];
+  const repeticoes = { n: 0 };
   class AreaFamiliaError extends Error {}
   const argumentos: Record<string, unknown[]> = {};
   const servico = (nome: string, resultado: unknown = { nome }) => async (...args: unknown[]) => { chamadas.push(nome); argumentos[nome] = args; return resultado; };
@@ -32,8 +33,8 @@ function carregarRota(tenant: typeof GESTAO, o: { segredo?: Buffer | null; com16
       cadastrarSegundo: servico("cadastrar"),
       removerSegundo: servico("remover"),
     },
-    // A rota repete o "Desconectar todos" se a trava estiver ocupada (156); aqui a repetição só executa uma vez.
-    "@/lib/area-familia/varias-festas": { repetirSeTravaOcupada: <T>(fn: () => Promise<T>) => fn() },
+    // A rota repete "Desconectar todos" e "Gerar link" se a trava estiver ocupada (156 e 161); aqui só conta e executa uma vez.
+    "@/lib/area-familia/varias-festas": { repetirSeTravaOcupada: <T>(fn: () => Promise<T>) => { repeticoes.n++; return fn(); } },
     "@/lib/area-familia/http": { areaFamiliaLigada: () => true, pepperIdentidade: () => "p".repeat(32), segredoLinkEmUso: () => o.segredo ?? null },
     "@/lib/area-familia/link-cliente": {
       gerarLinkPelaFesta: servico("linkDoCliente", o.com161 === false ? null : { caminho: "/sintetico", expiraEm: "2027-01-01" }),
@@ -62,7 +63,7 @@ function carregarRota(tenant: typeof GESTAO, o: { segredo?: Buffer | null; com16
     if (nome === '@/lib/log/rota') return rotaObservada; if (nome === '@/lib/log/registro') return registroDoLog; assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
     return dependencias[nome];
   }, exports);
-  return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas, argumentos };
+  return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas, argumentos, repeticoes };
 }
 
 const contexto = () => ({ params: Promise.resolve({ festaId }) });
@@ -98,6 +99,7 @@ test("POST do painel: operador recebe 403 em toda ação; gestão executa", asyn
     assert.equal((await gestao.POST(pedidoPost(corpo), contexto())).status, 200, corpo.acao);
     assert.equal(gestao.chamadas[0], "guarda", corpo.acao);
     assert.equal(gestao.chamadas.length, 2, corpo.acao);
+    assert.equal(gestao.repeticoes.n, ["GERAR_LINK", "DESCONECTAR_TODOS"].includes(corpo.acao) ? 1 : 0, `${corpo.acao}: repete se a trava estiver ocupada`);
   }
 });
 

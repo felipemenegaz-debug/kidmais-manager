@@ -5,8 +5,9 @@ import { registrarEnvioOtp, registrarTentativaInvalida } from "../identidade/rep
 import type { IdentityOtpSender } from "../identidade/services/models.ts";
 import {
   CODIGO_EMPRESA_AREA, documentoCanonico, FORMATO_TOKEN_AREA, gerarTokenArea, hashCodigoArea, hashDocumentoPessoa, hashesIguais,
-  hashTokenArea,
+  hashTokenArea, type OrigemCodigo,
 } from "./tokens.ts";
+import { linkClienteInstalado } from "./link-cliente-instalado.ts";
 
 /**
  * Entrada na área "Minha festa" (123). Toda recusa da prova é a MESMA (`{ ok: false }`): link inválido, vencido ou
@@ -56,13 +57,30 @@ export type EntradaPeloLinkDoCliente = {
   contratante(tx: DbExecutor, empresaId: string, link: LinkDoClienteNaEntrada): Promise<string | null>;
   /** Prende o link até o fim da transação e confere que ninguém o revogou no meio. */
   aindaAtivo(tx: DbExecutor, link: LinkDoClienteNaEntrada): Promise<boolean>;
-  /** A 161 está no banco: a confirmação do código pode consultar o link do cliente. */
-  provaInstalada(tx: DbExecutor): Promise<boolean>;
 };
 
-/** Link do cliente (161) ativo do contratante: no máximo um. Só entra na consulta com a 161 instalada (provaInstalada). */
-const SQL_LINK_CLIENTE_ATIVO = `(SELECT k.id::text FROM cliente_links_area k
-               WHERE p.papel = 'CONTRATANTE' AND k.cliente_id = p.cliente_id AND k.empresa_id = p.empresa_id AND k.revogado_em IS NULL)`;
+type LinkDaPessoa = { tipo: OrigemCodigo["tipo"]; id: string; ativo: boolean; antes_do_codigo: boolean };
+
+/**
+ * Todos os links que já abriram a área para a pessoa, ativos ou não: os de festa dela e, com a 161 no banco, os do cliente (do
+ * contratante). Com a chave do link do cliente desligada, eles contam como inativos.
+ */
+async function linksDaPessoa(tx: DbExecutor, pessoaId: string, validacaoId: string, clienteLigado: boolean): Promise<LinkDaPessoa[]> {
+  const festa = `SELECT 'festa' AS tipo, l.id::text AS id, l.revogado_em IS NULL AND l.expira_em > clock_timestamp() AS ativo,
+                        l.criado_em <= v.criado_em AS antes_do_codigo
+                   FROM validacoes_identidade_cliente v JOIN festa_links_area l ON l.pessoa_id = v.festa_pessoa_id
+                  WHERE v.id = $2::uuid AND v.festa_pessoa_id = $1::uuid`;
+  if (!(await linkClienteInstalado(tx))) return (await tx.query<LinkDaPessoa>(festa, [pessoaId, validacaoId])).rows;
+  return (await tx.query<LinkDaPessoa>(
+    `${festa}
+     UNION ALL
+     SELECT 'cliente', k.id::text, k.revogado_em IS NULL AND $3::boolean, k.criado_em <= v.criado_em
+       FROM validacoes_identidade_cliente v
+       JOIN festa_pessoas p ON p.id = v.festa_pessoa_id AND p.papel = 'CONTRATANTE'
+       JOIN cliente_links_area k ON k.cliente_id = p.cliente_id AND k.empresa_id = p.empresa_id
+      WHERE v.id = $2::uuid AND p.id = $1::uuid`,
+    [pessoaId, validacaoId, clienteLigado])).rows;
+}
 
 export type DependenciasArea = {
   pepper: string;
@@ -144,7 +162,7 @@ export async function iniciarEntrada(
   if (!empresaId) return RECUSADO;
   const tokenHash = hashTokenArea(input.token);
   const documento = normalizarDocumento(input.documento);
-  let linkClienteId: string | null = null;
+  let origem: OrigemCodigo | null = null;
   let linha: LinhaLink | undefined;
   const daFesta = (await tx.query<LinhaLink & { link_id: string }>(
     `SELECT ${COLUNAS_LINK}, l.id::text AS link_id
@@ -164,23 +182,29 @@ export async function iniciarEntrada(
       [daFesta.link_id]);
     if (link.rowCount !== 1) return RECUSADO;
     linha = daFesta;
+    origem = { tipo: "festa", linkId: daFesta.link_id };
   } else if (deps.linkCliente) {
-    // Recusa depois de criar o contratante (link revogado ou festa fechada no meio) desfaz a criação.
+    // A entrada pode criar o contratante: toda recusa até a emissão do código desfaz a criação (recusar, abaixo).
     await tx.query("SAVEPOINT entrada_link_cliente");
     const doCliente = await linhaPeloLinkDoCliente(tx, { ...deps, linkCliente: deps.linkCliente }, empresaId, tokenHash, documento);
     if (!doCliente) {
       await tx.query("ROLLBACK TO SAVEPOINT entrada_link_cliente");
       return RECUSADO;
     }
-    await tx.query("RELEASE SAVEPOINT entrada_link_cliente");
-    ({ linha, linkClienteId } = doCliente);
+    linha = doCliente.linha;
+    origem = { tipo: "cliente", linkId: doCliente.linkClienteId };
   }
-  if (!linha) return RECUSADO;
+  if (!linha || !origem) return RECUSADO;
+  const peloCliente = origem.tipo === "cliente";
+  const recusar = async (recusa: RecusaArea) => {
+    if (peloCliente) await tx.query("ROLLBACK TO SAVEPOINT entrada_link_cliente");
+    return recusa;
+  };
 
   if (linha.papel === "CONTRATANTE") {
-    if (!documentoConfere(documento, { tipo: linha.tipo_pessoa, cpf: linha.cpf, cnpj: linha.cnpj }, deps.pepper)) return RECUSADO;
+    if (!documentoConfere(documento, { tipo: linha.tipo_pessoa, cpf: linha.cpf, cnpj: linha.cnpj }, deps.pepper)) return recusar(RECUSADO);
   } else if (linha.documento_hash) {
-    if (!documento || !hashesIguais(hashDocumentoPessoa(documento, deps.pepper), linha.documento_hash.trim())) return RECUSADO;
+    if (!documento || !hashesIguais(hashDocumentoPessoa(documento, deps.pepper), linha.documento_hash.trim())) return recusar(RECUSADO);
   }
 
   const uso = (await tx.query<{ hora: number; dia: number; erros: number }>(
@@ -190,10 +214,11 @@ export async function iniciarEntrada(
       WHERE festa_pessoa_id = $1::uuid AND criado_em > clock_timestamp() - interval '24 hours'`,
     [linha.pessoa_id],
   )).rows[0];
-  if (uso.hora >= CODIGOS_POR_HORA || uso.dia >= CODIGOS_POR_DIA || uso.erros >= ERROS_POR_DIA) return { ok: false, motivo: "LIMITE" };
+  if (uso.hora >= CODIGOS_POR_HORA || uso.dia >= CODIGOS_POR_DIA || uso.erros >= ERROS_POR_DIA) return recusar({ ok: false, motivo: "LIMITE" });
 
   const destino = linha.papel === "CONTRATANTE" ? linha.whatsapp_cliente : linha.whatsapp_pessoa;
-  if (!destino) return RECUSADO;
+  if (!destino) return recusar(RECUSADO);
+  if (peloCliente) await tx.query("RELEASE SAVEPOINT entrada_link_cliente");
 
   await tx.query(
     "UPDATE validacoes_identidade_cliente SET status = 'CANCELADA' WHERE festa_pessoa_id = $1::uuid AND status = 'PENDENTE'",
@@ -203,7 +228,7 @@ export async function iniciarEntrada(
   const expiraEm = new Date(Date.now() + CODIGO_TTL_MS).toISOString();
   // Emissão trava o cadastro do contratante (FOR SHARE OF cl) e a pessoa (FOR UPDATE OF p) até o COMMIT: uma troca de
   // contato concorrente espera e, ao entrar, cancela este código (gatilhos da 123).
-  const codigoHash = hashCodigoArea(codigo, deps.pepper, { clienteId: linha.cliente_id, destino, codigoExpiraEm: expiraEm, linkClienteId });
+  const codigoHash = hashCodigoArea(codigo, deps.pepper, { clienteId: linha.cliente_id, destino, codigoExpiraEm: expiraEm, origem });
   const criada = (await tx.query<{ id: string }>(
     `INSERT INTO validacoes_identidade_cliente (cliente_id, finalidade, festa_pessoa_id, canal, status, codigo_hash, codigo_expira_em, max_tentativas, max_envios)
      VALUES ($1::uuid, 'AREA_FAMILIA', $2::uuid, 'WHATSAPP', 'PENDENTE', $3, $4::timestamptz, $5, 1)
@@ -228,8 +253,6 @@ type LinhaValidacao = {
   festa_id: string;
   empresa_id: string;
   acesso: boolean;
-  link_festa: boolean;
-  link_cliente: string | null;
   erros: number;
   destino: string | null;
 };
@@ -249,16 +272,12 @@ export async function confirmarEntrada(
   if (!/^\d{6}$/.test(input.codigo)) return { ok: false, motivo: "CODIGO_INCORRETO" };
   const empresaId = await empresaDaArea(tx, input.empresaCodigo);
   if (!empresaId) return RECUSADO;
-  const comLinkDoCliente = deps.linkCliente ? await deps.linkCliente.provaInstalada(tx) : false;
   const { rows } = await tx.query<LinhaValidacao>(
     `SELECT v.id::text AS id, v.status, v.cliente_id::text AS cliente_id, v.canal, v.codigo_hash, v.codigo_expira_em,
             v.codigo_expira_em <= clock_timestamp() AS vencido,
             p.id::text AS pessoa_id, p.festa_id::text AS festa_id, p.empresa_id::text AS empresa_id,
             CASE WHEN p.papel = 'CONTRATANTE' THEN cl.whatsapp ELSE p.whatsapp END AS destino,
             (${SQL_ACESSO_ABERTO}) AS acesso,
-            EXISTS (SELECT 1 FROM festa_links_area l WHERE l.pessoa_id = p.id AND l.revogado_em IS NULL
-               AND l.expira_em > clock_timestamp()) AS link_festa,
-            ${comLinkDoCliente ? SQL_LINK_CLIENTE_ATIVO : "NULL::text"} AS link_cliente,
             (SELECT coalesce(sum(o.tentativas), 0)::int FROM validacoes_identidade_cliente o
               WHERE o.festa_pessoa_id = p.id AND o.criado_em > clock_timestamp() - interval '24 hours') AS erros
        FROM validacoes_identidade_cliente v
@@ -270,22 +289,28 @@ export async function confirmarEntrada(
   );
   const v = rows[0];
   if (!v || v.status !== "PENDENTE" || v.vencido || !v.acesso || !v.codigo_hash || !v.codigo_expira_em || !v.canal || !v.destino) return RECUSADO;
-  if (!v.link_festa && !v.link_cliente) return RECUSADO;
+  const links = await linksDaPessoa(tx, v.pessoa_id, v.id, deps.linkCliente !== undefined);
+  if (!links.some((l) => l.ativo)) return RECUSADO;
   if (v.erros >= ERROS_POR_DIA) return { ok: false, motivo: "LIMITE" };
 
   // O código só confere com o WhatsApp ATUAL da pessoa: enviado a um número que mudou depois, não abre sessão (AF-R1).
   // A troca de contato também cancela a validação pendente (gatilhos da 123) e, se vier agora, espera o FOR UPDATE OF v
   // desta transação e derruba a sessão criada aqui.
-  // E só confere com o tipo de link que o pediu, ainda ativo: o código do link do cliente (161) não entra por um link de festa
-  // da mesma pessoa, nem o contrário. Um link ativo de outro tipo não mantém vivo o código de um link revogado.
-  const destinoDoCodigo = { clienteId: v.cliente_id, destino: v.destino, codigoExpiraEm: new Date(v.codigo_expira_em).toISOString() };
-  const pelaFesta = v.link_festa && hashesIguais(hashCodigoArea(input.codigo, deps.pepper, destinoDoCodigo), v.codigo_hash);
-  const peloCliente = v.link_cliente !== null
-    && hashesIguais(hashCodigoArea(input.codigo, deps.pepper, { ...destinoDoCodigo, linkClienteId: v.link_cliente }), v.codigo_hash);
-  if (!pelaFesta && !peloCliente) {
+  // E só vale com o link que o pediu, ainda ativo: outro link ativo da mesma pessoa (de festa, do cliente ou o que entrou no
+  // lugar dele) não mantém vivo o código de um link revogado. Por isso trocar o link não precisa cancelar o código, o que
+  // cruzaria travas com uma confirmação em curso. Código certo de link revogado é a recusa comum, sem contar tentativa.
+  const { codigo_hash: codigoHash, cliente_id: clienteId, destino } = v;
+  const codigoExpiraEm = new Date(v.codigo_expira_em).toISOString();
+  const confere = (origem: OrigemCodigo | null) =>
+    hashesIguais(hashCodigoArea(input.codigo, deps.pepper, { clienteId, destino, codigoExpiraEm, origem }), codigoHash);
+  const daOrigem = links.find((l) => confere({ tipo: l.tipo, linkId: l.id }));
+  if (!daOrigem && !confere(null)) {
     await registrarTentativaInvalida(v.id, tx);
     return { ok: false, motivo: "CODIGO_INCORRETO" };
   }
+  // Código emitido antes desta amarração (formato sem origem): vale com um link de festa ativo que já existia quando ele foi pedido.
+  const origemAtiva = daOrigem ? daOrigem.ativo : links.some((l) => l.tipo === "festa" && l.ativo && l.antes_do_codigo);
+  if (!origemAtiva) return RECUSADO;
 
   const token = gerarTokenArea();
   const sessao = (await tx.query<{ id: string; expira_em: Date }>(

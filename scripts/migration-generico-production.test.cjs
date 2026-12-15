@@ -903,7 +903,7 @@ test('161: link do cliente na área da família; tudo ou nada, sem mudar linha',
   assert.deepEqual(plano(d.criados.map(() => true)), ['postcheck']);
   assert.throws(() => plano(d.criados.map((_, i) => i === 0)), /APLICACAO_PARCIAL_161 .*falta area_familia_link_eventos/);
   const sql = g.carregar(raiz, id);
-  assert.match(sql.migration, /CREATE TABLE cliente_links_area/);
+  assert.match(sql.migration, /CREATE TABLE public\.cliente_links_area/);
   // Fora dos corpos das funções, nenhum comando muda linha.
   assert.doesNotMatch(sql.migration.replace(/AS \$\$[\s\S]*?\$\$/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE)\b/im);
 });
