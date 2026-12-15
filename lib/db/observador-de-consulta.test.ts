@@ -42,13 +42,17 @@ test("limiar: 500 ms, exportado também por lib/db/postgres.ts; 499,99 não grav
   assert.equal(LIMIAR_CONSULTA_LENTA_MS, 500);
   assert.equal(postgres.LIMIAR_CONSULTA_LENTA_MS, 500);
   const { consultas } = observar();
-  await medirConsulta("pool", "SELECT 1", async () => 1, relogio(1000, 1499));
-  await medirConsulta("pool", "SELECT 1", async () => 1, relogio(1000, 1499.99));
+  for (const via of ["pool", "transacao"] as const) {
+    await medirConsulta(via, "SELECT 1", async () => 1, relogio(1000, 1499));
+    await medirConsulta(via, "SELECT 1", async () => 1, relogio(1000, 1499.99));
+  }
   assert.equal(consultas.length, 0);
   await medirConsulta("pool", "SELECT 2", async () => 1, relogio(1000, 1500));
+  await medirConsulta("transacao", "SELECT 2", async () => 1, relogio(1000, 1500));
   await medirConsulta("transacao", "SELECT 3", async () => 1, relogio(0, 731.6));
   assert.deepEqual(consultas, [
     { ms: 500, via: "pool", sql: "SELECT 2", resultado: "ok" },
+    { ms: 500, via: "transacao", sql: "SELECT 2", resultado: "ok" },
     { ms: 731.6, via: "transacao", sql: "SELECT 3", resultado: "ok" },
   ]);
 });
@@ -184,26 +188,26 @@ async function comPool<T>(pool: unknown, corpo: () => Promise<T>) {
   try { return await corpo(); } finally { g.__kidmaisPgPool = anterior; }
 }
 
-test("postgres.ts: db() mede com via pool; withTransaction e withTransacaoLeitura com via transacao (BEGIN/COMMIT fora)", async (t) => {
+test("postgres.ts: db() mede com via pool; withTransaction e withTransacaoLeitura com via transacao (BEGIN/COMMIT fora); 499 não, 500 sim", async (t) => {
   const agora = { t: 0 };
   t.mock.method(performance, "now", () => agora.t);
   const { consultas, esperas } = observar();
-  const lento = (sql: string) => (sql.includes("lenta") ? 600 : sql.includes("quase") ? 499 : 0);
+  const lento = (sql: string) => (sql.includes("lenta") ? 500 : sql.includes("quase") ? 499 : 0);
   const { pool, enviados } = poolFalso({ consulta: lento }, agora);
   await comPool(pool, async () => {
     assert.deepEqual((await postgres.db().query("SELECT 'lenta'")).rows, [{ ok: 1 }]);
     await postgres.db().query("SELECT 'quase'");
     await postgres.withTransaction(async (tx) => { await tx.query("UPDATE lenta SET x = 1"); await tx.query("SELECT 'quase'"); });
-    await postgres.withTransacaoLeitura(async (tx) => { await tx.query("WITH lenta AS (SELECT 1) SELECT 1"); });
+    await postgres.withTransacaoLeitura(async (tx) => { await tx.query("WITH lenta AS (SELECT 1) SELECT 1"); await tx.query("SELECT 'quase'"); });
   });
   assert.deepEqual(consultas, [
-    { ms: 600, via: "pool", sql: "SELECT 'lenta'", resultado: "ok" },
-    { ms: 600, via: "transacao", sql: "UPDATE lenta SET x = 1", resultado: "ok" },
-    { ms: 600, via: "transacao", sql: "WITH lenta AS (SELECT 1) SELECT 1", resultado: "ok" },
+    { ms: 500, via: "pool", sql: "SELECT 'lenta'", resultado: "ok" },
+    { ms: 500, via: "transacao", sql: "UPDATE lenta SET x = 1", resultado: "ok" },
+    { ms: 500, via: "transacao", sql: "WITH lenta AS (SELECT 1) SELECT 1", resultado: "ok" },
   ]);
   assert.equal(esperas.length, 0, "conexão imediata não grava espera");
   assert.deepEqual(enviados, ["SELECT 'lenta'", "SELECT 'quase'", "BEGIN", "UPDATE lenta SET x = 1", "SELECT 'quase'", "COMMIT",
-    postgres.INICIO_TRANSACAO_LEITURA, "WITH lenta AS (SELECT 1) SELECT 1", "COMMIT"], "nenhum comando novo vai ao banco");
+    postgres.INICIO_TRANSACAO_LEITURA, "WITH lenta AS (SELECT 1) SELECT 1", "SELECT 'quase'", "COMMIT"], "nenhum comando novo vai ao banco");
 });
 
 test("postgres.ts: espera por conexão de withTransaction, withTransacaoLeitura e conexaoDescartavelDoPool (499 não, 500 sim)", async (t) => {

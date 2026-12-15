@@ -77,7 +77,11 @@ test("instalado: a consulta lenta pelo gancho real vira um console.warn de uma l
   assert.equal(observadorDeConsulta(), OBSERVADOR_DE_CONSULTA_LENTA);
   let t0 = 0;
   const relogio = (passo: number) => () => (t0 += passo);
-  await medirConsulta("pool", "SELECT 1", async () => 1, relogio(250)); // 250 ms: não grava
+  // 499 ms: nada é gravado, nas duas vias e na espera por conexão.
+  await medirConsulta("pool", "SELECT 1", async () => 1, relogio(499));
+  await medirConsulta("transacao", "SELECT 1", async () => 1, relogio(499));
+  await medirEsperaPorConexao(async () => 1, relogio(499));
+  assert.equal(avisos.length, 0);
   await medirConsulta("pool", "DELETE FROM x WHERE id = $1", async () => 1, relogio(700));
   const erro = Object.assign(new Error("relation \"clientes_secretos\" does not exist"), { code: "42P01" });
   await assert.rejects(medirConsulta("transacao", "UPDATE x SET y = 1", async () => { throw erro; }, relogio(600)), (e) => e === erro);
