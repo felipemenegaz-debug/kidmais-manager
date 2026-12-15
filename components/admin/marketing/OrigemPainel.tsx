@@ -7,7 +7,20 @@ import { enviarMarketing, useMarketing } from './comum';
 import { avisarAtribuicaoAlterada } from './atribuicao-alterada';
 import styles from './marketing.module.css';
 
-type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }> };
+type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }>; outrasFestasDoCliente?: number | null };
+
+/** Origem que a tela sugere para a negociação de quem já tem outra festa contratada no buffet (subfatia 3a). */
+export const ORIGEM_RECORRENTE = "CLIENTE_RECORRENTE";
+
+/**
+ * Sugere "Já era cliente" só para negociação sem origem própria, de cliente com outra festa contratada, com a opção
+ * ativa na empresa e fora do modo só leitura. A sugestão nunca troca uma origem já registrada.
+ */
+export function sugestaoRecorrente(alvoTipo: AlvoAtribuicao, dados: Pick<Dados, "vigente" | "somenteLeitura" | "origens" | "outrasFestasDoCliente">): OpcaoOrigem | null {
+  if (alvoTipo !== "FECHAMENTO" || dados.vigente || dados.somenteLeitura) return null;
+  if (!dados.outrasFestasDoCliente || dados.outrasFestasDoCliente < 1) return null;
+  return dados.origens.find((o) => o.codigo === ORIGEM_RECORRENTE && o.ativa) ?? null;
+}
 
 const CANAIS: Array<[string, string]> = [['', 'Não informado'], ['WHATSAPP', 'WhatsApp'], ['TELEFONE', 'Telefone'], ['PRESENCIAL', 'Presencial'], ['EMAIL', 'E-mail'], ['FORMULARIO_SITE', 'Formulário do site'], ['OUTRO', 'Outro']];
 const METODO: Record<string, string> = { CAPTURADO: 'capturada pelo link', INFORMADO: 'informada', HERDADO: 'herdada do contato', DESCONHECIDO: 'sem evidência' };
@@ -21,9 +34,19 @@ function rotulo(codigo: string, origens: OpcaoOrigem[]) {
  * Origem manual no CRM (recurso básico): mostra a origem vigente e o histórico, registra a primeira e corrige com
  * motivo (nada é apagado). Cliente: primeira origem; negociação: origem desta negociação.
  */
-export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void }) {
+// Outra pessoa registrou a origem antes (409 do domínio): a tela recarrega e mostra a origem vigente, sem repetir o conflito.
+const ORIGEM_JA_REGISTRADA = 'MARKETING_ORIGEM_JA_REGISTRADA';
+function ehOrigemJaRegistrada(erro: unknown) { return (erro as { codigo?: unknown } | null)?.codigo === ORIGEM_JA_REGISTRADA; }
+
+/**
+ * aoConflito: outra pessoa registrou a origem antes. Quem mostra o painel anuncia o conflito na própria região de aviso,
+ * porque na fila e na conversão o item costuma sair da lista ao recarregar e o aviso do painel sumiria com ele.
+ */
+export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar, aoConflito }: { alvoTipo: AlvoAtribuicao; alvoId: string; titulo?: string; aoSalvar?: () => void; aoConflito?: () => void }) {
   const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/atribuicoes?alvoTipo=${alvoTipo}&alvoId=${encodeURIComponent(alvoId)}`);
   const [editando, setEditando] = useState(false);
+  const [sugestaoGravada, setSugestaoGravada] = useState(false);
+  const [registradaPorOutro, setRegistradaPorOutro] = useState(false);
   const [origem, setOrigem] = useState('');
   const [canal, setCanal] = useState('');
   const [campanhaId, setCampanhaId] = useState('');
@@ -44,8 +67,21 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
 
   function abrir() {
     setOrigem(v && v.origemCodigo !== 'DESCONHECIDA' ? v.origemCodigo : ''); setCanal(v?.canalAtendimento ?? ''); setCampanhaId(v?.campanhaId ?? '');
-    setDetalhe(v?.detalhe ?? ''); setMotivo(''); setAviso(''); setEditando(true);
+    setDetalhe(v?.detalhe ?? ''); setMotivo(''); setAviso(''); setRegistradaPorOutro(false); setEditando(true);
   }
+  async function registrarRecorrente(opcao: OpcaoOrigem) {
+    setEnviando(true); setAviso("");
+    try {
+      await enviarMarketing("/api/admin/marketing/atribuicoes", { alvoTipo, alvoId, origemCodigo: opcao.codigo, canalAtendimento: null, campanhaId: null, detalhe: null });
+      setSugestaoGravada(true); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
+    } catch (erro) {
+      if (ehOrigemJaRegistrada(erro)) { setSugestaoGravada(true); setRegistradaPorOutro(true); recarregar(); aoConflito?.(); avisarAtribuicaoAlterada(); }
+      else setAviso(erro instanceof Error ? erro.message : "Não foi possível salvar.");
+    }
+    finally { setEnviando(false); }
+  }
+  // Depois do clique a sugestão some na hora (a recarga ainda mostra os dados antigos por um instante: sem segundo POST).
+  const sugestao = sugestaoGravada ? null : sugestaoRecorrente(alvoTipo, dados);
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
     if (!origem) { setAviso('Escolha a origem.'); return; }
@@ -56,7 +92,10 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
         ...(v ? { corrigeId: v.id, motivo: pedeMotivo ? motivo : 'Origem informada pela equipe (antes sem evidência).' } : {}),
       });
       setEditando(false); recarregar(); aoSalvar?.(); avisarAtribuicaoAlterada();
-    } catch (erro) { setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.'); }
+    } catch (erro) {
+      if (!v && ehOrigemJaRegistrada(erro)) { setEditando(false); setRegistradaPorOutro(true); recarregar(); aoConflito?.(); avisarAtribuicaoAlterada(); }
+      else setAviso(erro instanceof Error ? erro.message : 'Não foi possível salvar.');
+    }
     finally { setEnviando(false); }
   }
 
@@ -67,7 +106,13 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       : dados.herdadaDoCliente ? <p><strong>{rotulo(dados.herdadaDoCliente.origemCodigo, dados.origens)}</strong>{dados.herdadaDoCliente.campanhaNome ? ` · campanha ${dados.herdadaDoCliente.campanhaNome}` : ''}
         <br /><span className={styles.muted}>herdada do cliente: é a primeira negociação dele e não tem origem própria. Informe outra se esta negociação veio por outro caminho.</span></p>
       : <p className={styles.muted}>Não registrada. {alvoTipo === 'CLIENTE' ? 'Sem evidência, a origem fica desconhecida (nada é presumido).' : 'Informe como este contato chegou.'}</p>}
+    {registradaPorOutro && <p className={styles.muted} role="status">Outra pessoa acabou de registrar a origem. A tela foi atualizada; use “Corrigir origem” se precisar trocar.</p>}
     {dados.somenteLeitura && <p className={styles.muted}>Contato anonimizado a pedido do titular: só leitura.</p>}
+    {sugestao && !editando && <div className={styles.definicoes} role="note" style={{ marginBottom: 12 }}>
+      <p style={{ marginTop: 0 }}>Este cliente já tem {dados.outrasFestasDoCliente === 1 ? "outra festa contratada" : `${dados.outrasFestasDoCliente} outras festas contratadas`} neste buffet. Sugestão de origem: <strong>{sugestao.rotulo}</strong>.</p>
+      <button type="button" className={styles.secundario} onClick={() => registrarRecorrente(sugestao)} disabled={enviando || carregando}>{enviando ? "Salvando…" : `Registrar “${sugestao.rotulo}”`}</button>
+      {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
+    </div>}
     {!editando && !dados.somenteLeitura && <button type="button" className={styles.secundario} onClick={abrir}>{pedeMotivo ? 'Corrigir origem' : 'Informar origem'}</button>}
     {editando && !dados.somenteLeitura && <form onSubmit={salvar} className={styles.editor} style={{ marginTop: 12 }}>
       <div className={styles.grade2}>
@@ -81,7 +126,7 @@ export default function OrigemPainel({ alvoTipo, alvoId, titulo, aoSalvar }: { a
       </div>
       {pedeMotivo && <label className={styles.campo}>Motivo da correção (fica no histórico)<input required minLength={3} maxLength={300} value={motivo} onChange={(e) => setMotivo(e.target.value)} /></label>}
       {aviso && <p className={styles.erro} role="alert">{aviso}</p>}
-      <div className={styles.acoes}><button type="button" className={styles.fantasma} onClick={() => setEditando(false)} disabled={enviando}>Cancelar</button>
+      <div className={styles.acoes}><button type="button" className={styles.fantasma} onClick={() => { setEditando(false); setAviso(""); }} disabled={enviando}>Cancelar</button>
         <button type="submit" className={styles.secundario} disabled={enviando}>{enviando ? 'Salvando…' : 'Salvar origem'}</button></div>
     </form>}
     {dados.historico.length > 1 && <details className={styles.definicoes} style={{ marginTop: 12 }}><summary>Histórico ({dados.historico.length})</summary>

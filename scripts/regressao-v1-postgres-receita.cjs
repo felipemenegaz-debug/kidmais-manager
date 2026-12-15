@@ -179,6 +179,13 @@ const MODELOS = {
   "155-recorte": { banco: "kidmais_v1_modelo_155_recorte", ate: "155", sem: ["098", "147", "148", "151", "152", "153", "154"] },
   // Área da família, várias festas (156, LOCAL 08/12/2026): o inventário inteiro até a 156, depois da 154 e da 155.
   "156": { banco: "kidmais_v1_modelo_156", ate: "156", sem: ["098"] },
+  // Guarda do mapa dos dados pessoais (11/12/2026): o inventário inteiro até a 158 (depois da 156), para o mapa conferir as
+  // colunas da 157 (ia_eliminacoes), que ele já classifica desde a A2 da importação (#772).
+  "158": { banco: "kidmais_v1_modelo_158", ate: "158", sem: ["098"] },
+  // Fidelidade 3b (160, LOCAL 13/12/2026): o inventário inteiro até a 159 (a suíte da 160 aplica a 160 no próprio banco) e
+  // até a 160 (o mapa dos dados pessoais confere as colunas da tabela nova).
+  "159": { banco: "kidmais_v1_modelo_159", ate: "159", sem: ["098"] },
+  "160": { banco: "kidmais_v1_modelo_160", ate: "160", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
@@ -290,26 +297,31 @@ async function fixture046(client, arquivo046) {
   );
 }
 
+const PORTOES_MODELO = Object.freeze({
+  "135": Object.freeze({ nome: "portao_135", valor: "deploy-novo-live-sem-gravador-antigo" }),
+  "160": Object.freeze({ nome: "portao_160", valor: "codigo-com-assinatura-160-live" }),
+});
+
 /** Aplica uma migration com os checks do inventário: prechecks antes; o resto (backfill, postcheck) depois. */
 async function aplicarMigration(client, arquivo, checks) {
   const exigidos = checks(arquivo);
   if (arquivo.split("_")[1] === "046") await fixture046(client, arquivo);
   for (const c of exigidos.filter((x) => x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
-  // 135: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
-  const portao135 = arquivo.split("_")[1] === "135";
-  if (portao135) await client.query("SET kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'");
+  // 135 e 160: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
+  const portao = PORTOES_MODELO[arquivo.split("_")[1]];
+  if (portao) await client.query(`SET kidmais.${portao.nome} = '${portao.valor}'`);
   // Astra r1 (P3): se a migration falhar dentro do BEGIN dela, a transação fica abortada; o RESET do finally falharia e
   // esconderia o erro original. Então: ROLLBACK (sem efeito fora de transação), RESET e o erro original segue.
   try {
     await client.query(ler(`database/migrations/${arquivo}`));
   } catch (erro) {
-    if (portao135) {
+    if (portao) {
       await client.query("ROLLBACK").catch(() => undefined);
-      await client.query("RESET kidmais.portao_135").catch(() => undefined);
+      await client.query(`RESET kidmais.${portao.nome}`).catch(() => undefined);
     }
     throw erro;
   }
-  if (portao135) await client.query("RESET kidmais.portao_135");
+  if (portao) await client.query(`RESET kidmais.${portao.nome}`);
   for (const c of exigidos.filter((x) => !x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
 }
 

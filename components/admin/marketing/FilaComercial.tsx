@@ -11,6 +11,7 @@ import styles from './marketing.module.css';
 const api = '/api/admin/marketing/followup';
 const ancoras = {'Follow-up':'follow-up','Propostas a retomar':'propostas-a-retomar'} as const;
 const filas = ['Follow-up','Propostas a retomar'] as const;
+export const AVISO_CONFLITO_FILA = 'Outra pessoa acabou de registrar a origem. A fila foi atualizada.';
 type Dados = { itens:ItemFila[]; hoje:string; usuarioId:string; editar:boolean; responsaveis:{id:string;nome:string}[] };
 
 /** Recarrega com a fila alterada e com a origem ou a campanha salva em qualquer painel da página. */
@@ -62,6 +63,8 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
   if (fase!==anuncio) setAnuncio(fase);
   const avisar = (texto:string) => { setAviso(texto); setAnuncio('espera'); };
   const aoSalvarOrigem = (id:string) => { focarOrigem.current = id; avisar('Origem salva.'); };
+  // Conflito (outra pessoa registrou antes): o aviso fica na fila, porque o cartão pode sair da lista ao recarregar.
+  const aoConflitoOrigem = (id:string) => { focarOrigem.current = id; avisar(AVISO_CONFLITO_FILA); };
   useEffect(()=>{
     const id = focarOrigem.current;
     if (!id || carregando) return;
@@ -82,12 +85,12 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
     {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3 tabIndex={noCopiloto?undefined:-1}>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
       {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={avisar}
-        marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)}/>)}</section>)}</section>;
+        marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)} aoConflitoOrigem={()=>aoConflitoOrigem(i.id)}/>)}</section>)}</section>;
 }
 /** Cartão da fila (exportado para o teste do estado ocupado). */
-export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrigem}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void;
+export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrigem,aoConflitoOrigem}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void;
   /** Marca do botão "Origem e campanha" deste cartão e o aviso de origem salva (anúncio e volta do foco ficam na fila). */
-  marcaOrigem?:string;aoSalvarOrigem?:()=>void}) {
+  marcaOrigem?:string;aoSalvarOrigem?:()=>void;aoConflitoOrigem?:()=>void}) {
   // Fable r9: o modelo é só sugestão (placeholder), não texto gravado. O campo começa com o rascunho salvo; enquanto o
   // texto não mudar, a gravação devolve o rascunho original (null mantém o cartão sem rascunho) e o histórico não
   // registra mudança de rascunho.
@@ -122,7 +125,7 @@ export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrige
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
     {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
     {dados.editar && <><button type="button" className={styles.secundario} data-origem-de={marcaOrigem} aria-expanded={origem} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
-      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id} aoSalvar={aoSalvarOrigem}/>}</>}
+      {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id} aoSalvar={aoSalvarOrigem} aoConflito={aoConflitoOrigem}/>}</>}
     {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
       {!podeGravar && <option value='' disabled>Escolha o responsável</option>}
       {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>

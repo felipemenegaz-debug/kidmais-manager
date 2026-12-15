@@ -52,8 +52,12 @@ export const assinaturaEstruturaFestaAtual = "2cf91b8100e2254f0e559afc3f51c76452
 // 016 + 056 + 104 (S-E, 27/10/2026): só muda o corpo de kidmais_hash_revisao_operacional (hash_versao 2 inclui o salão
 // do destino). Obtida do modelo "104" da mesma receita canônica.
 export const assinaturaEstruturaFestaCom104 = "afe845292eba9f7cb5c82fcb344d74842c660ef97adb4bdf02babf2fa7ae02b8";
+// 016 + 056 + 104 + 160 (fidelidade 3b, 13/12/2026): a 160 só acrescenta o gatilho kidmais160_festas_trg em festas (encerra a
+// autorização do lembrete quando a festa é invalidada). Obtida do modelo "160" da mesma receita canônica; o down da 160 volta
+// à assinatura com a 104.
+export const assinaturaEstruturaFestaCom160 = "d4f7dbd793322d9ee3d227262b1af2028da6a4daf322f68926297cd2e006d125";
 /**
- * Plano S-E rev. 4.1 (R41-5): o módulo Festa aceita EXATAMENTE os dois estados conhecidos, antes e depois da 104, para o
- * código poder ir antes da migration; qualquer outra estrutura (inclusive um corpo de função mutado) continua recusada.
+ * Plano S-E rev. 4.1 (R41-5): o módulo Festa aceita EXATAMENTE os estados conhecidos (antes e depois da 104; depois da 160),
+ * para o código poder ir antes da migration; qualquer outra estrutura (inclusive um corpo de função mutado) continua recusada.
  */
-export const assinaturasEstruturaFestaAceitas: readonly string[] = Object.freeze([assinaturaEstruturaFestaAtual, assinaturaEstruturaFestaCom104]);
+export const assinaturasEstruturaFestaAceitas: readonly string[] = Object.freeze([assinaturaEstruturaFestaAtual, assinaturaEstruturaFestaCom104, assinaturaEstruturaFestaCom160]);
