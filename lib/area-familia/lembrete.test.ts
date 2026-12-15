@@ -50,7 +50,7 @@ test("3b: só a área da família, a ficha do cliente, a guarda e o inventário 
 
 test("3b: rota do painel — G-4 antes de tudo, tenant comprovado, corpo estrito e respostas fixas", () => {
   const src = readFileSync("app/api/admin/clientes/[id]/lembretes/route.ts", "utf8");
-  const post = src.slice(src.indexOf("export async function POST("));
+  const post = src.slice(src.indexOf("export const POST"));
   let ultimo = -1;
   for (const marca of ["exigirApiAdminCrmDisponivel(request)", "corpo.safeParse", "withTenantTransaction(sessao,", "registrarPedidoParar(tx, tenant.empresaComprovada, id.data, pedido.data.autorizacao, contextoCrmDaRequest(request))"]) {
     const i = post.indexOf(marca);
@@ -59,14 +59,14 @@ test("3b: rota do painel — G-4 antes de tudo, tenant comprovado, corpo estrito
   }
   assert.match(src, /z\.object\(\{ autorizacao: z\.string\(\)\.uuid\(\) \}\)\.strict\(\)/);
   // Astra r3: o GET é leitura sem travas (G-4, sessão conferida no instantâneo da transação de leitura, tenant sem FOR UPDATE).
-  const get = src.slice(src.indexOf("export async function GET("), src.indexOf("export async function POST("));
+  const get = src.slice(src.indexOf("export const GET"), src.indexOf("export const POST"));
   const guarda = get.indexOf("exigirApiAdminCrmDisponivel(request)");
   assert.ok(guarda >= 0 && guarda < get.indexOf("lerLembretesDaFicha(tokenAdmin(request),"), "GET: G-4 presente e antes da leitura");
   assert.doesNotMatch(get, /withTenantTransaction/);
   const painelSrc = readFileSync("lib/area-familia/lembrete-painel.ts", "utf8");
   const ficha = painelSrc.slice(painelSrc.indexOf("export async function lerLembretesDaFicha("), painelSrc.indexOf("export async function lerLembretesDoCliente("));
   ultimo = -1;
-  for (const marca of ["withTransacaoLeitura(", "consultarSessao(token, tx)", "executarNoTenantLeitura(tx, sessao, empresaSolicitada,", "lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId)"]) {
+  for (const marca of ["withTransacaoLeitura(", "consultarSessao(token, tx)", "executarNoTenantLeitura(tx, sessao, empresaSolicitada,", "anotarEmpresa(tenant.empresaComprovada)", "lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId)"]) {
     const i = ficha.indexOf(marca);
     assert.ok(i >= 0 && i > ultimo, `ficha: ${marca} fora de ordem`);
     ultimo = i;
