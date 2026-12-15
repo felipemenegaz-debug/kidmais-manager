@@ -42,10 +42,33 @@ export const SQL_JUNCAO_FESTA = `JOIN festas f ON f.id = p.festa_id
 export type RecusaArea = { ok: false; motivo: "RECUSADO" | "LIMITE" | "CODIGO_INCORRETO" };
 const RECUSADO: RecusaArea = { ok: false, motivo: "RECUSADO" };
 
+/** Link do cliente (161) achado pelo token: a festa em que a pessoa entra e o documento do cadastro. */
+export type LinkDoClienteNaEntrada = {
+  linkId: string; clienteId: string; autorId: string; festaId: string;
+  tipo: string | null; cpf: string | null; cnpj: string | null;
+};
+
+/** Entrada pelo link do cliente (lib/area-familia/link-cliente.ts). Ausente com a chave desligada ou sem o segredo. */
+export type EntradaPeloLinkDoCliente = {
+  /** Link ativo da empresa com festa aberta, sem travas. Qualquer outra situação: null. */
+  localizar(tx: DbExecutor, empresaId: string, tokenHash: string): Promise<LinkDoClienteNaEntrada | null>;
+  /** Pessoa CONTRATANTE da festa escolhida; cria a linha que faltar. */
+  contratante(tx: DbExecutor, empresaId: string, link: LinkDoClienteNaEntrada): Promise<string | null>;
+  /** Prende o link até o fim da transação e confere que ninguém o revogou no meio. */
+  aindaAtivo(tx: DbExecutor, link: LinkDoClienteNaEntrada): Promise<boolean>;
+  /** A 161 está no banco: a confirmação do código pode consultar o link do cliente. */
+  provaInstalada(tx: DbExecutor): Promise<boolean>;
+};
+
+/** Link do cliente (161) ainda ativo, para o contratante. Só entra na consulta com a 161 instalada (provaInstalada). */
+const SQL_PROVA_LINK_CLIENTE = `(p.papel = 'CONTRATANTE' AND EXISTS (SELECT 1 FROM cliente_links_area k
+               WHERE k.cliente_id = p.cliente_id AND k.empresa_id = p.empresa_id AND k.revogado_em IS NULL))`;
+
 export type DependenciasArea = {
   pepper: string;
   enviarOtp: IdentityOtpSender;
   gerarCodigo?: () => string;
+  linkCliente?: EntradaPeloLinkDoCliente;
 };
 
 export async function empresaDaArea(conexao: DbExecutor, codigo: string): Promise<string | null> {
@@ -66,6 +89,9 @@ function documentoConfere(informado: string, cadastro: { tipo: string | null; cp
   // Comparação em tempo constante, pelos HMAC (mesmo tamanho) da forma canônica, que mantém as letras do CNPJ (AF-R2).
   return hashesIguais(hashDocumentoPessoa(informado, pepper), hashDocumentoPessoa(esperado, pepper));
 }
+
+const COLUNAS_LINK = `p.id::text AS pessoa_id, p.papel, fe.cliente_id::text AS cliente_id, cl.tipo_pessoa, cl.cpf, cl.cnpj,
+            cl.whatsapp AS whatsapp_cliente, p.whatsapp AS whatsapp_pessoa, p.documento_hash`;
 
 type LinhaLink = {
   pessoa_id: string;
@@ -93,21 +119,38 @@ export async function iniciarEntrada(
   if (!FORMATO_TOKEN_AREA.test(input.token)) return RECUSADO;
   const empresaId = await empresaDaArea(tx, input.empresaCodigo);
   if (!empresaId) return RECUSADO;
-  const { rows } = await tx.query<LinhaLink>(
-    `SELECT p.id::text AS pessoa_id, p.papel, fe.cliente_id::text AS cliente_id, cl.tipo_pessoa, cl.cpf, cl.cnpj,
-            cl.whatsapp AS whatsapp_cliente, p.whatsapp AS whatsapp_pessoa, p.documento_hash
+  const tokenHash = hashTokenArea(input.token);
+  const documento = normalizarDocumento(input.documento);
+  let linha = (await tx.query<LinhaLink>(
+    `SELECT ${COLUNAS_LINK}
        FROM festa_links_area l
        JOIN festa_pessoas p ON p.id = l.pessoa_id
        ${SQL_JUNCAO_FESTA}
       WHERE l.token_hash = $1 AND l.empresa_id = $2::uuid AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()
         AND ${SQL_ACESSO_ABERTO}
       FOR UPDATE OF p FOR SHARE OF cl`,
-    [hashTokenArea(input.token), empresaId],
-  );
-  const linha = rows[0];
+    [tokenHash, empresaId],
+  )).rows[0];
+  if (!linha && deps.linkCliente) {
+    // Link do cliente (161): o documento confere antes de criar qualquer linha; depois a pessoa e o cadastro são presos como
+    // no link da festa e o link é relido com trava ("Gerar link novo" e a mescla esperam, ou já o revogaram e ele recusa).
+    const link = await deps.linkCliente.localizar(tx, empresaId, tokenHash);
+    if (!link || !documentoConfere(documento, link, deps.pepper)) return RECUSADO;
+    const pessoaId = await deps.linkCliente.contratante(tx, empresaId, link);
+    if (!pessoaId) return RECUSADO;
+    linha = (await tx.query<LinhaLink>(
+      `SELECT ${COLUNAS_LINK}
+         FROM festa_pessoas p
+         ${SQL_JUNCAO_FESTA}
+        WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid AND p.papel = 'CONTRATANTE' AND p.cliente_id = $3::uuid
+          AND ${SQL_ACESSO_ABERTO}
+        FOR UPDATE OF p FOR SHARE OF cl`,
+      [pessoaId, empresaId, link.clienteId],
+    )).rows[0];
+    if (!linha || !(await deps.linkCliente.aindaAtivo(tx, link))) return RECUSADO;
+  }
   if (!linha) return RECUSADO;
 
-  const documento = normalizarDocumento(input.documento);
   if (linha.papel === "CONTRATANTE") {
     if (!documentoConfere(documento, { tipo: linha.tipo_pessoa, cpf: linha.cpf, cnpj: linha.cnpj }, deps.pepper)) return RECUSADO;
   } else if (linha.documento_hash) {
@@ -172,19 +215,20 @@ export type EntradaArea = { ok: true; token: string; sessaoId: string; expiraEm:
  */
 export async function confirmarEntrada(
   tx: DbExecutor,
-  deps: Pick<DependenciasArea, "pepper">,
+  deps: Pick<DependenciasArea, "pepper" | "linkCliente">,
   input: { empresaCodigo: string; validacaoId: string; codigo: string; lembrar: boolean; aparelho: string | null },
 ): Promise<EntradaArea | RecusaArea> {
   if (!/^\d{6}$/.test(input.codigo)) return { ok: false, motivo: "CODIGO_INCORRETO" };
   const empresaId = await empresaDaArea(tx, input.empresaCodigo);
   if (!empresaId) return RECUSADO;
+  const comLinkDoCliente = deps.linkCliente ? await deps.linkCliente.provaInstalada(tx) : false;
   const { rows } = await tx.query<LinhaValidacao>(
     `SELECT v.id::text AS id, v.status, v.cliente_id::text AS cliente_id, v.canal, v.codigo_hash, v.codigo_expira_em,
             v.codigo_expira_em <= clock_timestamp() AS vencido,
             p.id::text AS pessoa_id, p.festa_id::text AS festa_id, p.empresa_id::text AS empresa_id,
             CASE WHEN p.papel = 'CONTRATANTE' THEN cl.whatsapp ELSE p.whatsapp END AS destino,
-            (${SQL_ACESSO_ABERTO} AND EXISTS (SELECT 1 FROM festa_links_area l WHERE l.pessoa_id = p.id AND l.revogado_em IS NULL
-               AND l.expira_em > clock_timestamp())) AS acesso,
+            (${SQL_ACESSO_ABERTO} AND (EXISTS (SELECT 1 FROM festa_links_area l WHERE l.pessoa_id = p.id AND l.revogado_em IS NULL
+               AND l.expira_em > clock_timestamp())${comLinkDoCliente ? ` OR ${SQL_PROVA_LINK_CLIENTE}` : ""})) AS acesso,
             (SELECT coalesce(sum(o.tentativas), 0)::int FROM validacoes_identidade_cliente o
               WHERE o.festa_pessoa_id = p.id AND o.criado_em > clock_timestamp() - interval '24 hours') AS erros
        FROM validacoes_identidade_cliente v

@@ -185,6 +185,8 @@ const MODELOS = {
   // até a 160 (o mapa dos dados pessoais confere as colunas da tabela nova).
   "159": { banco: "kidmais_v1_modelo_159", ate: "159", sem: ["098"] },
   "160": { banco: "kidmais_v1_modelo_160", ate: "160", sem: ["098"] },
+  // Área da família, link do cliente (161, LOCAL 14/12/2026): o inventário inteiro até a 161.
+  "161": { banco: "kidmais_v1_modelo_161", ate: "161", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

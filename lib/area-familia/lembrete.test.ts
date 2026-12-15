@@ -40,6 +40,8 @@ test("3b: só a área da família, a ficha do cliente, a guarda e o inventário 
   const permitido = (f: string) =>
     f.startsWith("lib/area-familia/lembrete") || f === "lib/area-familia/migration-160.postgres.test.ts"
     || /^database\/(migrations|rollback|checks)\/20261213_160_/.test(f)
+    // A 161 só confere que a 160 está aplicada (to_regclass); não lê a tabela.
+    || /^database\/(migrations|checks)\/20261214_161_/.test(f) || f === "lib/area-familia/migration-161.postgres.test.ts"
     || ["lib/guarda/mapa-dados.ts", "lib/exportacao/entidades.ts", "scripts/migration-generico-production.cjs",
       "scripts/migration-generico-production.test.cjs", "scripts/promocao-production-ordem.cjs"].includes(f);
   assert.deepEqual(citam.filter((f) => !permitido(f)), [], "leitura da tabela fora dos lugares do plano");

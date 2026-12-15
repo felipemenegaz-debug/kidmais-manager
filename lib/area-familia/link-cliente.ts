@@ -1,0 +1,333 @@
+import { randomUUID } from "node:crypto";
+import type { DbExecutor } from "../db/contracts.ts";
+import { SQL_FECHAMENTO_AREA, type EntradaPeloLinkDoCliente } from "./acesso.ts";
+import { AreaFamiliaError } from "./admin.ts";
+import { primeiroNome } from "./formato.ts";
+import { linkClienteLigado, segredoLinkArea } from "./regras-http.ts";
+import { caminhoArea, derivarTokenLink, hashesIguais, hashTokenArea } from "./tokens.ts";
+import { travarCadastro, travarFestasDoCadastro, travarSessoes } from "./varias-festas.ts";
+
+/**
+ * Link do contratante por cliente e buffet (161, D-LC-1..10 de Felipe, 14/12/2026). Um link ativo por cadastro, sem data
+ * de fim: ele só abre a área enquanto houver uma festa aberta do mesmo cadastro no mesmo buffet. O token é calculado do
+ * id da linha e do segredo (derivarTokenLink); o banco guarda só o SHA-256, então a equipe pode ver o mesmo link de novo.
+ * Gerar, ver, copiar e revogar gravam area_familia_link_eventos, sem token nem endereço.
+ *
+ * As funções do painel recebem a transação do tenant comprovado (withTenantTransaction) e a rota só responde depois do
+ * COMMIT. Ordem das travas: empresa (prova de tenant) → cadastro → festas → cliente → contratantes → códigos → links.
+ */
+export type CtxLinkCliente = { empresaId: string; usuarioId: string };
+
+/** A 161 inteira está aplicada? (as duas tabelas, a função de revogação e o gatilho da mescla, ligado) */
+export async function linkClienteInstalado(conexao: DbExecutor): Promise<boolean> {
+  const r = await conexao.query<{ ok: boolean }>(
+    `SELECT to_regclass('public.cliente_links_area') IS NOT NULL
+        AND to_regclass('public.area_familia_link_eventos') IS NOT NULL
+        AND to_regprocedure('public.kidmais161_revogar_link_cliente(uuid,uuid,text)') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.clientes')
+                     AND tgname = 'kidmais161_clientes_mesclado_trg' AND tgenabled = 'O') AS ok`,
+  );
+  return r.rows[0]?.ok === true;
+}
+
+/**
+ * Festas abertas do cadastro ($1 = cliente, $2 = empresa): a mesma regra da 156 (SQL_FESTAS_DO_CADASTRO + área aberta),
+ * partindo do cliente em vez da pessoa, porque na primeira entrada a festa pode ainda não ter a linha do contratante.
+ */
+const SQL_FESTAS_ABERTAS_DO_CLIENTE = `
+  SELECT f.id::text AS id, fe.data_evento::text AS data, coalesce(v.snapshot #>> '{aniversariante,nome}', '') AS nome,
+         ${SQL_FECHAMENTO_AREA} AS fecha_em,
+         fe.data_evento >= (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date AS a_frente
+    FROM fechamentos fe
+    JOIN pacotes pac ON pac.id = fe.pacote_id AND pac.empresa_id = $2::uuid
+    JOIN contratos c ON c.fechamento_id = fe.id AND c.status <> 'CANCELADO'
+    JOIN festas f ON f.contrato_id = c.id AND f.invalidada_em IS NULL
+    JOIN contrato_fluxos fl ON fl.contrato_id = c.id
+    JOIN contrato_versoes v ON v.id = fl.versao_vigente_id AND v.contrato_id = c.id AND v.status = 'ASSINADA'
+   WHERE fe.cliente_id = $1::uuid AND clock_timestamp() < ${SQL_FECHAMENTO_AREA}`;
+
+export type FestaAberta = { id: string; data: string; aniversariante: string; fechaEm: string };
+
+/** D-LC-5: primeiro a festa mais próxima de hoje para a frente; sem nenhuma à frente, a aberta mais recente. */
+export async function festasAbertasDoCliente(conexao: DbExecutor, empresaId: string, clienteId: string): Promise<FestaAberta[]> {
+  const { rows } = await conexao.query<{ id: string; data: string; nome: string; fecha_em: Date }>(
+    `SELECT id, data, nome, fecha_em FROM (${SQL_FESTAS_ABERTAS_DO_CLIENTE}) x
+      ORDER BY a_frente DESC, CASE WHEN a_frente THEN data END ASC, data DESC, id`,
+    [clienteId, empresaId],
+  );
+  return rows.map((r) => ({ id: r.id, data: r.data.slice(0, 10), aniversariante: primeiroNome(r.nome), fechaEm: new Date(r.fecha_em).toISOString() }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Entrada da família (chamada por iniciarEntrada e confirmarEntrada, em acesso.ts)
+// ---------------------------------------------------------------------------------------------------------------------
+
+const ENTRADA: EntradaPeloLinkDoCliente = {
+  async localizar(tx, empresaId, tokenHash) {
+    if (!(await linkClienteInstalado(tx))) return null;
+    const link = (await tx.query<{ id: string; cliente_id: string; autor: string; tipo_pessoa: string | null; cpf: string | null; cnpj: string | null }>(
+      `SELECT k.id::text AS id, k.cliente_id::text AS cliente_id, k.criado_por_usuario_id::text AS autor, cl.tipo_pessoa, cl.cpf, cl.cnpj
+         FROM cliente_links_area k JOIN clientes cl ON cl.id = k.cliente_id AND cl.empresa_id = k.empresa_id
+        WHERE k.token_hash = $1 AND k.empresa_id = $2::uuid AND k.revogado_em IS NULL`,
+      [tokenHash, empresaId],
+    )).rows[0];
+    if (!link) return null;
+    const festa = (await festasAbertasDoCliente(tx, empresaId, link.cliente_id))[0];
+    if (!festa) return null;
+    return { linkId: link.id, clienteId: link.cliente_id, autorId: link.autor, festaId: festa.id, tipo: link.tipo_pessoa, cpf: link.cpf, cnpj: link.cnpj };
+  },
+
+  async contratante(tx, empresaId, link) {
+    const ler = async () => (await tx.query<{ id: string }>(
+      `SELECT id::text AS id FROM festa_pessoas
+        WHERE festa_id = $1::uuid AND empresa_id = $2::uuid AND cliente_id = $3::uuid AND papel = 'CONTRATANTE' AND removido_em IS NULL`,
+      [link.festaId, empresaId, link.clienteId],
+    )).rows[0]?.id ?? null;
+    const atual = await ler();
+    if (atual) return atual;
+    // Só na primeira entrada em cada festa. A empresa vem antes (mesma ordem do painel): o INSERT pede KEY SHARE nela, e
+    // pedir depois da festa cruzaria travas com o painel.
+    await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [empresaId]);
+    await tx.query(
+      `INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_usuario_id)
+       VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid)
+       ON CONFLICT (festa_id, papel) WHERE removido_em IS NULL DO NOTHING`,
+      [link.festaId, empresaId, link.clienteId, link.autorId],
+    );
+    return ler();
+  },
+
+  async aindaAtivo(tx, link) {
+    const r = await tx.query("SELECT 1 FROM cliente_links_area WHERE id = $1::uuid AND revogado_em IS NULL FOR SHARE", [link.linkId]);
+    return r.rowCount === 1;
+  },
+
+  provaInstalada: linkClienteInstalado,
+};
+
+/** Entrada pelo link do cliente conforme o ambiente: sem a chave ou sem o segredo (D-LC-7), tudo como antes. */
+export function entradaPeloLinkDoCliente(env: Record<string, string | undefined> = process.env): EntradaPeloLinkDoCliente | undefined {
+  return linkClienteLigado(env) && segredoLinkArea(env) ? ENTRADA : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Painel do buffet
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * DISPONIVEL: o link pode ser mostrado de novo. SEM_LINK: ainda não foi gerado. LINK_ANTIGO: existe, mas não confere com
+ * o segredo atual (não dá para mostrar; só gerar outro). SEM_SEGREDO: falta o segredo no ambiente. INDISPONIVEL: chave
+ * desligada ou 161 ausente.
+ */
+export type RecuperacaoLink = "DISPONIVEL" | "SEM_LINK" | "LINK_ANTIGO" | "SEM_SEGREDO" | "INDISPONIVEL";
+
+export type EstadoLinkCliente = {
+  clienteId: string;
+  recuperacao: RecuperacaoLink;
+  link: { id: string; geradoEm: string; geradoPor: string | null } | null;
+  /** O link abre agora? (há festa aberta do cadastro; a primeira da lista é a da entrada) */
+  funcionaAgora: boolean;
+  festasAbertas: FestaAberta[];
+  /** Links por festa do contratante, de antes, que ainda valem (D-LC-4). */
+  linksDeFestaAtivos: number;
+};
+
+type ClienteDoLink = { id: string; codigoEmpresa: string | null; mesclado: boolean };
+type LinkAtivo = { id: string; tokenHash: string; geradoEm: string; geradoPor: string | null };
+
+const CLIENTE_NAO_ENCONTRADO = () => new AreaFamiliaError("CLIENTE_NAO_ENCONTRADO", "Cliente não encontrado.", 404);
+const INDISPONIVEL = () => new AreaFamiliaError("LINK_CLIENTE_INDISPONIVEL", "O link do cliente ainda não está disponível.", 503);
+const SEM_FESTA_ABERTA = () => new AreaFamiliaError("AREA_INDISPONIVEL", "Este cliente não tem festa com a área aberta agora.", 409);
+const NAO_RECUPERAVEL = () => new AreaFamiliaError("LINK_NAO_RECUPERAVEL", "Este link não pode ser mostrado de novo. Gere um link novo.", 409);
+const SEM_LINK = () => new AreaFamiliaError("LINK_AUSENTE", "Este cliente ainda não tem link. Gere o link do cliente.", 409);
+const SEM_ENDERECO = () => new AreaFamiliaError("EMPRESA_SEM_ENDERECO", "Defina o endereço público do buffet antes de enviar o link.", 409);
+
+async function clienteDaEmpresa(tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, travar = false): Promise<ClienteDoLink> {
+  const r = (await tx.query<{ id: string; codigo: string | null; mesclado: boolean }>(
+    `SELECT cl.id::text AS id, e.codigo, cl.status = 'MESCLADO' AS mesclado
+       FROM clientes cl JOIN empresas e ON e.id = cl.empresa_id
+      WHERE cl.id = $1::uuid AND cl.empresa_id = $2::uuid ${travar ? "FOR SHARE OF cl" : ""}`,
+    [clienteId, ctx.empresaId],
+  )).rows[0];
+  if (!r) throw CLIENTE_NAO_ENCONTRADO();
+  return { id: r.id, codigoEmpresa: r.codigo, mesclado: r.mesclado };
+}
+
+async function linkAtivo(tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string): Promise<LinkAtivo | null> {
+  const r = (await tx.query<{ id: string; token_hash: string; criado_em: Date; autor: string | null }>(
+    `SELECT k.id::text AS id, k.token_hash, k.criado_em, u.nome AS autor
+       FROM cliente_links_area k LEFT JOIN usuarios_administrativos u ON u.id = k.criado_por_usuario_id
+      WHERE k.cliente_id = $1::uuid AND k.empresa_id = $2::uuid AND k.revogado_em IS NULL`,
+    [clienteId, ctx.empresaId],
+  )).rows[0];
+  return r ? { id: r.id, tokenHash: r.token_hash, geradoEm: new Date(r.criado_em).toISOString(), geradoPor: r.autor } : null;
+}
+
+/** O token do link, só se ele confere com o hash gravado (link aleatório ou de outro segredo: null, nada é mostrado). */
+export function recuperarTokenLink(segredo: Buffer, tipo: "cliente" | "festa", linkId: string, tokenHash: string): string | null {
+  const token = derivarTokenLink(segredo, tipo, linkId);
+  return hashesIguais(hashTokenArea(token), tokenHash) ? token : null;
+}
+
+async function registrarEvento(
+  tx: DbExecutor, ctx: CtxLinkCliente, alvo: { cliente: string } | { festa: string },
+  tipo: "LINK_GERADO" | "LINK_VISTO" | "LINK_REVOGADO", motivo: string,
+) {
+  await tx.query(
+    `INSERT INTO area_familia_link_eventos (empresa_id, cliente_link_id, festa_link_id, autor_usuario_id, tipo, motivo)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6)`,
+    [ctx.empresaId, "cliente" in alvo ? alvo.cliente : null, "festa" in alvo ? alvo.festa : null, ctx.usuarioId, tipo, motivo],
+  );
+}
+
+/** Estado do cartão, sem token. Cliente de outro buffet ou inexistente: o mesmo 404. */
+export async function estadoLinkCliente(
+  tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, config: { ligado: boolean; segredo: Buffer | null },
+): Promise<EstadoLinkCliente> {
+  const cliente = await clienteDaEmpresa(tx, ctx, clienteId);
+  const festasAbertas = await festasAbertasDoCliente(tx, ctx.empresaId, cliente.id);
+  const linksDeFestaAtivos = (await tx.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM festa_links_area l JOIN festa_pessoas p ON p.id = l.pessoa_id
+      WHERE p.cliente_id = $1::uuid AND p.empresa_id = $2::uuid AND p.papel = 'CONTRATANTE' AND p.removido_em IS NULL
+        AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()`,
+    [cliente.id, ctx.empresaId],
+  )).rows[0].n;
+  const base = { clienteId: cliente.id, festasAbertas, linksDeFestaAtivos };
+  if (!config.ligado || !(await linkClienteInstalado(tx))) return { ...base, recuperacao: "INDISPONIVEL", link: null, funcionaAgora: false };
+  const ativo = await linkAtivo(tx, ctx, cliente.id);
+  const link = ativo && { id: ativo.id, geradoEm: ativo.geradoEm, geradoPor: ativo.geradoPor };
+  // Sem o segredo a entrada pelo link do cliente também está fechada (D-LC-7).
+  if (!config.segredo) return { ...base, recuperacao: "SEM_SEGREDO", link, funcionaAgora: false };
+  const recuperacao: RecuperacaoLink = !ativo ? "SEM_LINK"
+    : recuperarTokenLink(config.segredo, "cliente", ativo.id, ativo.tokenHash) ? "DISPONIVEL" : "LINK_ANTIGO";
+  return { ...base, recuperacao, link, funcionaAgora: ativo !== null && festasAbertas.length > 0 };
+}
+
+export type AcaoLinkCliente = "GERAR" | "MOSTRAR" | "COPIAR_LINK" | "COPIAR_MENSAGEM" | "GERAR_NOVO";
+/** `caminho` só é nulo em GERAR_NOVO sem festa aberta: o link anterior caiu, e o novo aparece quando houver festa. */
+export type LinkClienteEntregue = { linkId: string; caminho: string | null; geradoAgora: boolean };
+
+async function inserirLink(tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, segredo: Buffer, motivo: string) {
+  const id = randomUUID();
+  const token = derivarTokenLink(segredo, "cliente", id);
+  await tx.query(
+    "INSERT INTO cliente_links_area (id, cliente_id, empresa_id, token_hash, criado_por_usuario_id) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid)",
+    [id, clienteId, ctx.empresaId, hashTokenArea(token), ctx.usuarioId],
+  );
+  await registrarEvento(tx, ctx, { cliente: id }, "LINK_GERADO", motivo);
+  return { id, token };
+}
+
+/** "Gerar link novo": caem o link do cliente, os links de festa do contratante no buffet e os códigos pendentes dele. */
+async function revogarTudoDoContratante(tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string) {
+  // Espera curta nas duas travas: quem pede ou confirma o código segura a pessoa ou a linha do código e ainda pode pedir a
+  // empresa, que está presa aqui. Esta operação desiste antes do detector de deadlock e a rota a repete (repetirSeTravaOcupada).
+  const pessoas = (await travarSessoes<{ id: string }>(tx,
+    `SELECT id::text AS id FROM festa_pessoas
+      WHERE cliente_id = $1::uuid AND empresa_id = $2::uuid AND papel = 'CONTRATANTE' ORDER BY id FOR UPDATE`,
+    [clienteId, ctx.empresaId])).rows.map((p) => p.id);
+  if (pessoas.length > 0) {
+    await travarSessoes(tx,
+      `SELECT 1 FROM validacoes_identidade_cliente
+        WHERE festa_pessoa_id = ANY($1::uuid[]) AND finalidade = 'AREA_FAMILIA' AND status = 'PENDENTE' ORDER BY id FOR UPDATE`,
+      [pessoas]);
+    await tx.query("SELECT kidmais_123_cancelar_codigos(x) FROM unnest($1::uuid[]) AS x", [pessoas]);
+    const antigos = (await tx.query<{ id: string }>(
+      `UPDATE festa_links_area SET revogado_em = clock_timestamp(), motivo_revogacao = 'NOVO_LINK'
+        WHERE pessoa_id = ANY($1::uuid[]) AND revogado_em IS NULL RETURNING id::text AS id`,
+      [pessoas],
+    )).rows;
+    for (const l of antigos) await registrarEvento(tx, ctx, { festa: l.id }, "LINK_REVOGADO", "NOVO_LINK");
+  }
+  const revogado = (await tx.query<{ id: string | null }>(
+    "SELECT kidmais161_revogar_link_cliente($1::uuid, $2::uuid, 'NOVO_LINK')::text AS id", [clienteId, ctx.empresaId])).rows[0].id;
+  if (revogado) await registrarEvento(tx, ctx, { cliente: revogado }, "LINK_REVOGADO", "NOVO_LINK");
+}
+
+/**
+ * Ações do cartão. GERAR cria o link na primeira vez e, se ele já existe, mostra o mesmo (nunca troca). GERAR_NOVO revoga e
+ * substitui; não derruba aparelhos conectados (D-LC-6). Mostrar exige o mesmo que a entrada: link ativo e festa aberta.
+ */
+export async function executarAcaoLinkCliente(
+  tx: DbExecutor, ctx: CtxLinkCliente, clienteId: string, acao: AcaoLinkCliente, segredo: Buffer,
+): Promise<LinkClienteEntregue> {
+  if (!(await linkClienteInstalado(tx))) throw INDISPONIVEL();
+  const { id } = await clienteDaEmpresa(tx, ctx, clienteId);
+  await travarCadastro(tx, ctx.empresaId, id);
+  await travarFestasDoCadastro(tx, ctx.empresaId, id);
+  const cliente = await clienteDaEmpresa(tx, ctx, id, true);
+  const codigo = cliente.codigoEmpresa;
+  if (!codigo) throw SEM_ENDERECO();
+  if (cliente.mesclado) throw new AreaFamiliaError("CADASTRO_MESCLADO", "Este cadastro foi juntado a outro. Use o link do cadastro principal.", 409);
+  const aberta = (await festasAbertasDoCliente(tx, ctx.empresaId, id)).length > 0;
+  const endereco = (token: string) => `${caminhoArea(codigo)}#${token}`;
+  const ativo = await linkAtivo(tx, ctx, id);
+
+  if (acao === "GERAR_NOVO") {
+    if (!ativo && !aberta) throw SEM_FESTA_ABERTA();
+    await revogarTudoDoContratante(tx, ctx, id);
+    const novo = await inserirLink(tx, ctx, id, segredo, "NOVO_LINK");
+    return { linkId: novo.id, caminho: aberta ? endereco(novo.token) : null, geradoAgora: true };
+  }
+  if (!aberta) throw SEM_FESTA_ABERTA();
+  if (!ativo) {
+    if (acao !== "GERAR") throw SEM_LINK();
+    const novo = await inserirLink(tx, ctx, id, segredo, "PRIMEIRO_LINK");
+    return { linkId: novo.id, caminho: endereco(novo.token), geradoAgora: true };
+  }
+  const token = recuperarTokenLink(segredo, "cliente", ativo.id, ativo.tokenHash);
+  if (!token) throw NAO_RECUPERAVEL();
+  await registrarEvento(tx, ctx, { cliente: ativo.id }, "LINK_VISTO", acao === "GERAR" ? "MOSTRAR" : acao);
+  return { linkId: ativo.id, caminho: endereco(token), geradoAgora: false };
+}
+
+async function festaDoBuffet(tx: DbExecutor, ctx: CtxLinkCliente, festaId: string) {
+  const r = (await tx.query<{ cliente_id: string; codigo: string | null; aberta: boolean; fecha_em: Date }>(
+    `SELECT fe.cliente_id::text AS cliente_id, e.codigo, ${SQL_FECHAMENTO_AREA} AS fecha_em,
+            (f.invalidada_em IS NULL AND c.status <> 'CANCELADO' AND clock_timestamp() < ${SQL_FECHAMENTO_AREA}) AS aberta
+       FROM festas f JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id
+       JOIN empresas e ON e.id = $2::uuid
+      WHERE f.id = $1::uuid AND kidmais_123_empresa_da_festa(f.id) = $2::uuid`,
+    [festaId, ctx.empresaId],
+  )).rows[0];
+  if (!r) throw new AreaFamiliaError("FESTA_NAO_ENCONTRADA", "Festa não encontrada.", 404);
+  return r;
+}
+
+/**
+ * "Gerar link" do contratante no painel da festa, com a chave ligada (D-LC-4): gera ou mostra o link do cliente. `expiraEm` é
+ * o fechamento da área desta festa (o link em si não tem data). Sem a 161: null, e a rota gera o link da festa como antes.
+ */
+export async function gerarLinkPelaFesta(
+  tx: DbExecutor, ctx: CtxLinkCliente, festaId: string, segredo: Buffer,
+): Promise<{ caminho: string; expiraEm: string } | null> {
+  if (!(await linkClienteInstalado(tx))) return null;
+  const f = await festaDoBuffet(tx, ctx, festaId);
+  if (!f.aberta) throw SEM_FESTA_ABERTA();
+  const { caminho } = await executarAcaoLinkCliente(tx, ctx, f.cliente_id, "GERAR", segredo);
+  if (!caminho) throw SEM_FESTA_ABERTA();
+  return { caminho, expiraEm: new Date(f.fecha_em).toISOString() };
+}
+
+/** Mostra de novo o link ativo do segundo responsável, só na festa dele (D-LC-3). Link de antes: LINK_NAO_RECUPERAVEL. */
+export async function mostrarLinkDoSegundo(
+  tx: DbExecutor, ctx: CtxLinkCliente, festaId: string, motivo: "MOSTRAR" | "COPIAR_LINK" | "COPIAR_MENSAGEM", segredo: Buffer,
+): Promise<{ linkId: string; caminho: string; expiraEm: string }> {
+  if (!(await linkClienteInstalado(tx))) throw INDISPONIVEL();
+  const f = await festaDoBuffet(tx, ctx, festaId);
+  if (!f.aberta) throw new AreaFamiliaError("AREA_INDISPONIVEL", "A área desta festa não está disponível.", 409);
+  if (!f.codigo) throw SEM_ENDERECO();
+  const l = (await tx.query<{ id: string; token_hash: string; expira_em: Date }>(
+    `SELECT l.id::text AS id, l.token_hash, l.expira_em
+       FROM festa_links_area l JOIN festa_pessoas p ON p.id = l.pessoa_id
+      WHERE p.festa_id = $1::uuid AND p.empresa_id = $2::uuid AND p.papel = 'SEGUNDO_RESPONSAVEL' AND p.removido_em IS NULL
+        AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()
+      FOR SHARE OF p, l`,
+    [festaId, ctx.empresaId],
+  )).rows[0];
+  if (!l) throw new AreaFamiliaError("LINK_AUSENTE", "O segundo responsável não tem link ativo. Gere um link novo.", 409);
+  const token = recuperarTokenLink(segredo, "festa", l.id, l.token_hash);
+  if (!token) throw NAO_RECUPERAVEL();
+  await registrarEvento(tx, ctx, { festa: l.id }, "LINK_VISTO", motivo);
+  return { linkId: l.id, caminho: `${caminhoArea(f.codigo)}#${token}`, expiraEm: new Date(l.expira_em).toISOString() };
+}

@@ -33,6 +33,20 @@ export function referenciaDaSessao(sessaoId: string, pepper: string) {
   return createHmac("sha256", pepper).update("area-familia:origem|").update(sessaoId.toLowerCase()).digest("base64url");
 }
 
+/**
+ * Token do link pessoal (161): HMAC do id da linha com AREA_FAMILIA_LINK_SEGREDO. Por isso a equipe pode ver o mesmo link de
+ * novo sem o banco guardar nada além do SHA-256. `tipo` separa o link do cliente do link de uma festa; "v1" deixa lugar para
+ * trocar o segredo. Mesmo formato de gerarTokenArea.
+ */
+export function derivarTokenLink(segredo: Buffer, tipo: "cliente" | "festa", linkId: string) {
+  return createHmac("sha256", segredo).update(`area-familia:link|v1|${tipo}|${linkId.toLowerCase()}`).digest("base64url");
+}
+
+/** Link de uma festa: calculado do id quando há segredo (pode ser mostrado de novo); sem segredo, aleatório como antes. */
+export function tokenDoLinkDaFesta(linkId: string, segredo: Buffer | null | undefined) {
+  return segredo ? derivarTokenLink(segredo, "festa", linkId) : gerarTokenArea();
+}
+
 export function hashTokenArea(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }

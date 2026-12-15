@@ -380,6 +380,9 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     festa_pendencias_familia: 'Área da família: o que a família vê de uma pendência e se marcou feito (a pendência em si entra no pacote).',
     // 160 (fidelidade 3b, 13/12/2026): prova da escolha da família (quem autorizou, qual criança, versão do Aviso, encerramento).
     aniversario_lembrete_autorizacoes: 'Área da família: autorização do lembrete de aniversário e o registro dela (prova da escolha, segue a guarda do cliente); atendida por pedido específico.',
+    // 161 (link do cliente, 14/12/2026): mesmo critério de festa_links_area e area_familia_eventos.
+    cliente_links_area: 'Área da família: link do cliente (hash do token, autor e revogação); credencial, não dado do cliente.',
+    area_familia_link_eventos: 'Área da família: registro de segurança de quem gerou, viu ou revogou links; atendido por pedido específico.',
     area_familia_aviso_empresa: 'Área da família: aviso fixo da empresa mostrado às famílias; texto de comunicação, não dado da festa.',
     // 145 (comprovante do sinal, LOCAL 01/12/2026): mesmo critério provisório da 125, a rever com o Astra. O sinal confirmado
     // fica em pre_reserva_recebimentos, que entra no pacote; o arquivo da família é só apoio à conferência no extrato.

@@ -17,10 +17,11 @@ const GESTAO = { papelAtual: "REPRESENTANTE_AUTORIZADO", empresaComprovada: "emp
 const OPERADOR = { papelAtual: "OPERADOR", empresaComprovada: "emp-1", usuarioId: "u-2" };
 type Handler = (request: unknown, contexto: { params: Promise<{ festaId: string }> }) => Promise<Response>;
 
-function carregarRota(tenant: typeof GESTAO) {
+function carregarRota(tenant: typeof GESTAO, o: { segredo?: Buffer | null; com161?: boolean } = {}) {
   const chamadas: string[] = [];
   class AreaFamiliaError extends Error {}
-  const servico = (nome: string) => async () => { chamadas.push(nome); return { nome }; };
+  const argumentos: Record<string, unknown[]> = {};
+  const servico = (nome: string, resultado: unknown = { nome }) => async (...args: unknown[]) => { chamadas.push(nome); argumentos[nome] = args; return resultado; };
   const dependencias: Record<string, unknown> = {
     zod: { z },
     "@/lib/area-familia/admin": {
@@ -33,7 +34,11 @@ function carregarRota(tenant: typeof GESTAO) {
     },
     // A rota repete o "Desconectar todos" se a trava estiver ocupada (156); aqui a repetição só executa uma vez.
     "@/lib/area-familia/varias-festas": { repetirSeTravaOcupada: <T>(fn: () => Promise<T>) => fn() },
-    "@/lib/area-familia/http": { areaFamiliaLigada: () => true, pepperIdentidade: () => "p".repeat(32) },
+    "@/lib/area-familia/http": { areaFamiliaLigada: () => true, pepperIdentidade: () => "p".repeat(32), segredoLinkEmUso: () => o.segredo ?? null },
+    "@/lib/area-familia/link-cliente": {
+      gerarLinkPelaFesta: servico("linkDoCliente", o.com161 === false ? null : { caminho: "/sintetico", expiraEm: "2027-01-01" }),
+      mostrarLinkDoSegundo: servico("mostrarSegundo"),
+    },
     "@/lib/http/api-response": {
       jsonNoStore: (corpo: unknown, init?: ResponseInit) => Response.json(corpo, init),
       apiErrorResponse: (erro: { httpStatus?: number }) => Response.json({ ok: false }, { status: erro.httpStatus ?? 500 }),
@@ -57,7 +62,7 @@ function carregarRota(tenant: typeof GESTAO) {
     if (nome === '@/lib/log/rota') return rotaObservada; if (nome === '@/lib/log/registro') return registroDoLog; assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
     return dependencias[nome];
   }, exports);
-  return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas };
+  return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas, argumentos };
 }
 
 const contexto = () => ({ params: Promise.resolve({ festaId }) });
@@ -94,6 +99,44 @@ test("POST do painel: operador recebe 403 em toda ação; gestão executa", asyn
     assert.equal(gestao.chamadas[0], "guarda", corpo.acao);
     assert.equal(gestao.chamadas.length, 2, corpo.acao);
   }
+});
+
+test("161 desligada: gerar link segue o caminho de antes e mostrar o do segundo responde indisponível, sem tocar no banco", async () => {
+  const gerar = carregarRota(GESTAO);
+  assert.equal((await gerar.POST(pedidoPost({ acao: "GERAR_LINK", papel: "CONTRATANTE" }), contexto())).status, 200);
+  assert.deepEqual(gerar.chamadas, ["guarda", "gerarLink"]);
+  assert.equal(gerar.argumentos.gerarLink[4], null, "sem segredo: token aleatório");
+  const mostrar = carregarRota(GESTAO);
+  const r = await mostrar.POST(pedidoPost({ acao: "MOSTRAR_LINK_SEGUNDO", motivo: "MOSTRAR" }), contexto());
+  assert.equal(r.status, 503);
+  assert.equal((await r.json()).codigo, "LINK_CLIENTE_INDISPONIVEL");
+  assert.deepEqual(mostrar.chamadas, []);
+});
+
+test("161 ligada: o contratante recebe o link do cliente; o segundo, o da festa; mostrar é só da gestão", async () => {
+  const segredo = Buffer.alloc(32, 7);
+  const contratante = carregarRota(GESTAO, { segredo });
+  assert.equal((await contratante.POST(pedidoPost({ acao: "GERAR_LINK", papel: "CONTRATANTE" }), contexto())).status, 200);
+  assert.deepEqual(contratante.chamadas, ["guarda", "linkDoCliente"]);
+  // Chave ligada e banco ainda sem a 161: volta ao link da festa.
+  const semBanco = carregarRota(GESTAO, { segredo, com161: false });
+  assert.equal((await semBanco.POST(pedidoPost({ acao: "GERAR_LINK", papel: "CONTRATANTE" }), contexto())).status, 200);
+  assert.deepEqual(semBanco.chamadas, ["guarda", "linkDoCliente", "gerarLink"]);
+  const segundo = carregarRota(GESTAO, { segredo });
+  assert.equal((await segundo.POST(pedidoPost({ acao: "GERAR_LINK", papel: "SEGUNDO_RESPONSAVEL" }), contexto())).status, 200);
+  assert.deepEqual(segundo.chamadas, ["guarda", "gerarLink"]);
+  assert.equal(segundo.argumentos.gerarLink[4], segredo);
+  const corpo = { acao: "MOSTRAR_LINK_SEGUNDO", motivo: "COPIAR_LINK" };
+  const mostrar = carregarRota(GESTAO, { segredo });
+  assert.equal((await mostrar.POST(pedidoPost(corpo), contexto())).status, 200);
+  assert.deepEqual(mostrar.chamadas, ["guarda", "mostrarSegundo"]);
+  const operador = carregarRota(OPERADOR, { segredo });
+  assert.equal((await operador.POST(pedidoPost(corpo), contexto())).status, 403);
+  assert.deepEqual(operador.chamadas, ["guarda"]);
+  // Motivo fora da lista: recusado pelo schema, antes da guarda e do serviço.
+  const invalido = carregarRota(GESTAO, { segredo });
+  assert.notEqual((await invalido.POST(pedidoPost({ acao: "MOSTRAR_LINK_SEGUNDO", motivo: "OUTRO" }), contexto())).status, 200);
+  assert.deepEqual(invalido.chamadas, []);
 });
 
 test("guarda falsa espelha a real; cartão da área só é montado para a gestão", () => {
