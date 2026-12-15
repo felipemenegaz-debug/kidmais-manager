@@ -111,6 +111,8 @@ const ESTADO_POSTGRES = {
   "lib/assinatura/cobranca-e8.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
   "lib/assinatura/contratacao-e8.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
   "lib/assinatura/transacao-com-prazo.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
+  // Observabilidade 6c-1 (15/12/2026): consulta lenta e espera por conexão pelo executor real (pg_sleep), sem schema próprio.
+  "lib/log/consulta-lenta.postgres.test.ts": { descartavel: "atual" },
   // Também depois da 061 e da 062: módulo Festa, formalização e agenda nativos (código novo em cada etapa).
   "lib/festas/tenant-festa.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "063", "094", "b14-P10", "b14-P11", "b14-P12", "b14-P12-sem091"] },
   "lib/ia-persistencia/migration-055.postgres.test.ts": { descartavel: "atual" },

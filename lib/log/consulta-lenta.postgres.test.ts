@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type pg from "pg";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { definirObservadorDeConsulta } from "../db/observador-de-consulta.ts";
+import { db, withTransacaoLeitura, withTransaction } from "../db/postgres.ts";
+import { comContexto } from "./contexto.ts";
+import { hashDaConsulta, instalarObservadorDeConsultaLenta } from "./consulta-lenta.ts";
+
+/**
+ * Observabilidade 6c-1 no PostgreSQL descartável: o executor real de lib/db/postgres.ts sobre conexões reais do cluster
+ * descartável (cada uma aberta por conectarDescartavel, com a identidade conferida), num pool mínimo posto no lugar do
+ * pool global (o mesmo `__kidmaisPgPool` que getPool() lê; nunca DATABASE_URL), e o observador real instalado.
+ * pg_sleep(0.6) grava, pg_sleep(0.1) não; statement_timeout curto (SET LOCAL, só nesta transação de teste) grava
+ * `resultado: cancelada` e o erro 57014 sobe intacto; vias `pool` e `transacao`; espera por conexão com o pool cheio.
+ */
+
+type Global = typeof globalThis & { __kidmaisPgPool?: unknown };
+const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
+
+/** Pool mínimo (connect/query/release com fila) sobre clientes já conferidos pelo conector guardado. */
+function poolDescartavel(clientes: pg.Client[]) {
+  const livres = [...clientes];
+  const fila: Array<(c: pg.Client) => void> = [];
+  const devolver = (c: pg.Client) => { const proximo = fila.shift(); if (proximo) proximo(c); else livres.push(c); };
+  const connect = async () => {
+    const c = livres.shift() ?? (await new Promise<pg.Client>((r) => fila.push(r)));
+    return { query: (sql: string, valores?: unknown[]) => c.query(sql, valores), release: () => devolver(c) };
+  };
+  return {
+    connect,
+    async query(sql: string, valores?: unknown[]) {
+      const c = await connect();
+      try { return await c.query(sql, valores); } finally { c.release(); }
+    },
+  };
+}
+
+async function clientes(n: number) {
+  const lista: pg.Client[] = [];
+  for (let i = 0; i < n; i++) lista.push(await conectarDescartavel({ travar: false }));
+  return lista;
+}
+
+test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, sem SQL na linha", async (t) => {
+  // Prova a identidade do cluster descartável antes de abrir o pool no mesmo destino.
+  const principal = await conectarDescartavel();
+  const g = globalThis as Global;
+  const anterior = g.__kidmaisPgPool;
+  const conexoes = await clientes(2);
+  const pool = poolDescartavel(conexoes);
+  const linhas: string[] = [];
+  t.mock.method(console, "warn", (...a: unknown[]) => { linhas.push(String(a[0])); });
+  instalarObservadorDeConsultaLenta();
+  g.__kidmaisPgPool = pool;
+  const json = (l: string) => JSON.parse(l.slice(l.indexOf("{")));
+  try {
+    // Via pool: 0,6 s grava; 0,1 s não. O resultado da consulta é o de sempre.
+    const lenta = "SELECT pg_sleep(0.6) AS dormiu, 1 AS um";
+    const r = await comContexto({ req: ID, rota: "/api/teste/[id]", metodo: "GET" }, () => db().query<{ um: number }>(lenta));
+    assert.equal(r.rows[0].um, 1);
+    assert.equal(r.rowCount, 1);
+    await db().query("SELECT pg_sleep(0.1)");
+    assert.equal(linhas.length, 1, linhas.join("\n"));
+    const d1 = json(linhas[0]);
+    assert.ok(linhas[0].startsWith("[db] consulta lenta {"), linhas[0]);
+    assert.deepEqual(Object.keys(d1), ["req", "rota", "ms", "via", "tipo", "consulta", "resultado", "empresa"]);
+    assert.equal(d1.req, ID);
+    assert.equal(d1.rota, "/api/teste/[id]");
+    assert.ok(Number.isSafeInteger(d1.ms) && d1.ms >= 500 && d1.ms < 5000, String(d1.ms));
+    assert.deepEqual([d1.via, d1.tipo, d1.consulta, d1.resultado, d1.empresa], ["pool", "SELECT", hashDaConsulta(lenta), "ok", null]);
+
+    // Via transacao (withTransaction e withTransacaoLeitura): 0,6 s grava; 0,1 s e BEGIN/COMMIT não.
+    await withTransaction(async (tx) => { await tx.query("SELECT pg_sleep(0.6)"); await tx.query("SELECT pg_sleep(0.1)"); });
+    await withTransacaoLeitura(async (tx) => { await tx.query("WITH x AS (SELECT pg_sleep(0.6)) SELECT * FROM x"); });
+    assert.deepEqual(linhas.slice(1).map((l) => [json(l).via, json(l).tipo, json(l).resultado]), [["transacao", "SELECT", "ok"], ["transacao", "WITH", "ok"]]);
+
+    // Cancelada (57014) na transação: SET LOCAL statement_timeout curto só nesta transação de teste; o MESMO erro sobe.
+    let erroDaTransacao: unknown;
+    await assert.rejects(
+      withTransaction(async (tx) => { await tx.query("SET LOCAL statement_timeout = '550ms'"); await tx.query("SELECT pg_sleep(3)"); }),
+      (e) => { erroDaTransacao = e; return (e as { code?: string }).code === "57014"; },
+    );
+    assert.ok(erroDaTransacao instanceof Error && /statement timeout/.test(erroDaTransacao.message), "mensagem original para quem chamou");
+    // Cancelada na via pool: uma consulta simples com duas instruções roda numa transação implícita, e o SET LOCAL vale só nela.
+    await assert.rejects(db().query("SET LOCAL statement_timeout = '550ms'; SELECT pg_sleep(3)"), (e) => (e as { code?: string }).code === "57014");
+    const canceladas = linhas.slice(3).map(json);
+    assert.deepEqual(canceladas.map((d) => [d.via, d.tipo, d.resultado]), [["transacao", "SELECT", "cancelada"], ["pool", "outro", "cancelada"]]);
+    for (const d of canceladas) assert.ok(d.ms >= 500 && d.ms < 3000, String(d.ms));
+    // A conexão não ficou com o prazo curto: volta ao 30s de sessão do conector (o SET LOCAL acabou com a transação implícita).
+    assert.deepEqual((await db().query<{ v: string }>("SELECT current_setting('statement_timeout') AS v")).rows, [{ v: "30s" }]);
+
+    // Erro comum lento: resultado erro (mensagem e código fora da linha).
+    await assert.rejects(db().query("SELECT CASE WHEN pg_sleep(0.6) IS NULL THEN 0 ELSE 1 / (random() * 0)::int END"), (e) => (e as { code?: string }).code === "22012");
+    assert.equal(json(linhas[5]).resultado, "erro");
+
+    for (const l of linhas) for (const proibido of ["pg_sleep", "statement_timeout", "division", "canceling", "22012", "57014"]) {
+      assert.ok(!l.includes(proibido), `vazou ${proibido}: ${l}`);
+    }
+  } finally {
+    g.__kidmaisPgPool = anterior;
+    definirObservadorDeConsulta(undefined);
+    for (const c of conexoes) await encerrarDescartavel(c, false);
+    await encerrarDescartavel(principal);
+  }
+});
+
+test("6c-1: espera por conexão com o pool cheio (via transacao), a partir de 500 ms", async (t) => {
+  const principal = await conectarDescartavel();
+  const g = globalThis as Global;
+  const anterior = g.__kidmaisPgPool;
+  const conexoes = await clientes(1);
+  const pool = poolDescartavel(conexoes);
+  const linhas: string[] = [];
+  t.mock.method(console, "warn", (...a: unknown[]) => { linhas.push(String(a[0])); });
+  instalarObservadorDeConsultaLenta();
+  g.__kidmaisPgPool = pool;
+  try {
+    // A única conexão fica ocupada 0,8 s; a transação espera por ela.
+    const ocupada = db().query("SELECT pg_sleep(0.8)");
+    await new Promise((r) => setTimeout(r, 50));
+    await comContexto({ req: ID, rota: "/api/espera", metodo: "POST" }, () => withTransaction(async (tx) => { await tx.query("SELECT 1"); }));
+    await ocupada;
+    const espera = linhas.filter((l) => l.startsWith("[db] espera por conexão"));
+    assert.equal(espera.length, 1, linhas.join("\n"));
+    const d = JSON.parse(espera[0].slice(espera[0].indexOf("{")));
+    assert.deepEqual(Object.keys(d), ["req", "rota", "ms", "via", "empresa"]);
+    assert.equal(d.via, "transacao");
+    assert.ok(d.ms >= 500 && d.ms < 5000, String(d.ms));
+    // Conexão livre: sem espera.
+    linhas.length = 0;
+    await withTransaction(async (tx) => { await tx.query("SELECT 1"); });
+    assert.equal(linhas.length, 0, linhas.join("\n"));
+  } finally {
+    g.__kidmaisPgPool = anterior;
+    definirObservadorDeConsulta(undefined);
+    for (const c of conexoes) await encerrarDescartavel(c, false);
+    await encerrarDescartavel(principal);
+  }
+});

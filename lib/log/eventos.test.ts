@@ -6,7 +6,7 @@ import ts from "typescript";
 import {
   CODIGO, EVENTOS, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
   MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PREFIXOS_DECLARADOS, declaracaoDoEvento,
+  PREFIXOS_DECLARADOS, RESULTADOS_DA_CONSULTA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
 import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
@@ -25,6 +25,11 @@ function jsonDaLinha(linha: string): Record<string, unknown> {
   return JSON.parse(linha.slice(linha.indexOf("{")));
 }
 
+/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`). */
+const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado"];
+/** 6c-1: eventos do `[db]`, os únicos fora da 6b-1 com `ms` (inteiro, sem null). */
+const EVENTOS_DB = ["[db] consulta lenta", "[db] espera por conexão"];
+
 /** Um valor válido por chave (para o evento dado). */
 function valido(chave: string, motivos?: readonly string[]): unknown {
   switch (chave) {
@@ -34,6 +39,10 @@ function valido(chave: string, motivos?: readonly string[]): unknown {
     case "metodo": return "GET";
     case "codigo": return "CODIGO_VALIDO";
     case "motivo": return motivos?.[0];
+    case "via": return "transacao";
+    case "tipo": return "SELECT";
+    case "consulta": return "0123456789ab";
+    case "resultado": return "cancelada";
     default: throw new Error(chave);
   }
 }
@@ -48,14 +57,16 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
     assert.match(e.evento, /^[a-zà-ÿ][A-Za-zÀ-ÿ0-9 _-]{0,59}$/, par);
     // 6b-2c: zero chaves é permitido (linha sem valor variável; sai só com o contexto, mas o par fica declarado).
     assert.equal(new Set(e.chaves).size, e.chaves.length, `${par}: chave repetida`);
-    for (const c of e.chaves) assert.ok(["erro", "status", "codigo", "motivo", "metodo", "ms"].includes(c), `${par}: chave ${c}`);
+    for (const c of e.chaves) assert.ok(TODAS_AS_CHAVES.includes(c), `${par}: chave ${c}`);
     assert.ok(!e.chaves.some((c) => ["req", "rota", "empresa"].includes(c as string)), `${par}: req/rota/empresa só do contexto`);
     assert.equal(e.chaves.includes("motivo"), Array.isArray(e.motivos) && e.motivos.length > 0, `${par}: motivo exige enumeração e vice-versa`);
     // Motivo: texto curto em minúsculas ou (6b-2c) código do domínio em maiúsculas, no formato CODIGO.
     for (const m of e.motivos ?? []) assert.ok(/^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/.test(m) || CODIGO.test(m), `${par}: motivo ${m}`);
     assert.equal(new Set(e.motivos ?? []).size, (e.motivos ?? []).length, `${par}: motivo repetido`);
     // metodo e ms só nos eventos que já existiam na 6b-1 (linha lenta e funis de lib/http/erros-do-servidor.ts).
-    if (e.chaves.includes("metodo") || e.chaves.includes("ms")) {
+    // 6c-1: `ms` também nos dois eventos do `[db]` (sem `metodo` e sem aceitaNulo).
+    if (EVENTOS_DB.includes(par)) assert.ok(!e.chaves.includes("metodo") && e.aceitaNulo === undefined, par);
+    else if (e.chaves.includes("metodo") || e.chaves.includes("ms")) {
       assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
     }
     // aceitaNulo (null em metodo/status/ms) só nesses três eventos da 6b-1.
@@ -116,7 +127,7 @@ for (const e of EVENTOS) {
     for (const c of e.chaves) campos[c] = valido(c, e.motivos);
     // Chaves não declaradas (inclusive as que existem em outros eventos) somem.
     const extras = { usuario: "maria@exemplo.com.br", mensagem: SENTINELA, req: "x", rota: "/api/clientes/123", empresa: "x" } as Record<string, unknown>;
-    for (const c of ["erro", "status", "codigo", "motivo", "metodo", "ms"]) if (!e.chaves.includes(c as never)) extras[c] = valido(c, ["fila cheia"]);
+    for (const c of TODAS_AS_CHAVES) if (!e.chaves.includes(c as never)) extras[c] = valido(c, ["fila cheia"]);
     const linha = linhaDeLog(e.prefixo, e.evento, { ...extras, ...campos });
     assert.ok(linha.startsWith(`${par} {`), linha);
     const dados = jsonDaLinha(linha);
@@ -127,6 +138,7 @@ for (const e of EVENTOS) {
     // Valor fora do validador de cada chave vira [omitido] (o `erro` nunca vira texto: sai a forma segura).
     const ruins: Record<string, unknown> = {
       status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
+      via: "cliente", tipo: "select", consulta: "SELECT * FROM clientes", resultado: "falhou",
     };
     for (const c of e.chaves) {
       if (c === "erro") {
@@ -694,6 +706,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   const pilotoOuAntes = new Set(PILOTO_6B2B.map(([, p, e]) => `${p} ${e}`));
   // Pares de outras frentes já em staging (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts.
   for (const par of ["[Kidmais Área da família] falha ao ler o lembrete"]) pilotoOuAntes.add(par);
+  // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
+  for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
@@ -770,4 +784,28 @@ test("lote 6b-2c: página sem rota() (page.tsx) sai sem req/rota/empresa; rota c
   const ctx = { req: ID, rota: "/b/[empresa]/minha-festa/api/acao", metodo: "POST" as const, empresa: EMPRESA };
   assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "ações da família indisponíveis - migration 125 ausente", status: 503 }, ctx))),
     ["req", "rota", "motivo", "status", "empresa"]);
+});
+
+test("6c-1: eventos [db] declarados com ms, via, tipo, consulta e resultado por enumeração/formato fechado", () => {
+  assert.ok(PREFIXOS_DECLARADOS.has("[db]"));
+  assert.deepEqual(declaracaoDoEvento("[db]", "consulta lenta")?.chaves, ["ms", "via", "tipo", "consulta", "resultado"]);
+  assert.deepEqual(declaracaoDoEvento("[db]", "espera por conexão")?.chaves, ["ms", "via"]);
+  assert.deepEqual([...VIAS_DA_CONSULTA], ["pool", "transacao"]);
+  assert.deepEqual([...TIPOS_DE_CONSULTA], ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "outro"]);
+  assert.deepEqual([...RESULTADOS_DA_CONSULTA], ["ok", "erro", "cancelada"]);
+  const linha = (campos: Record<string, unknown>) => jsonDaLinha(linhaDeLog("[db]", "consulta lenta", campos));
+  const base = { ms: 612, via: "pool", tipo: "WITH", consulta: "a1b2c3d4e5f6", resultado: "ok" };
+  assert.deepEqual(linha(base), base);
+  for (const via of VIAS_DA_CONSULTA) assert.equal(linha({ ...base, via }).via, via);
+  for (const tipo of TIPOS_DE_CONSULTA) assert.equal(linha({ ...base, tipo }).tipo, tipo);
+  for (const resultado of RESULTADOS_DA_CONSULTA) assert.equal(linha({ ...base, resultado }).resultado, resultado);
+  for (const [chave, ruim] of [
+    ["ms", null], ["ms", 612.4], ["ms", "612"], ["via", "POOL"], ["via", "transação"], ["tipo", "BEGIN"], ["tipo", "Select"],
+    ["consulta", "A1B2C3D4E5F6"], ["consulta", "a1b2c3d4e5f"], ["consulta", "a1b2c3d4e5f6a"], ["consulta", "SELECT 1"], ["consulta", 123456789012],
+    ["resultado", "57014"], ["resultado", "timeout"],
+  ] as const) {
+    assert.equal(linha({ ...base, [chave]: ruim })[chave], OMITIDO, `${chave}: ${String(ruim)}`);
+  }
+  // A espera não leva tipo/consulta/resultado nem com eles nos campos.
+  assert.deepEqual(jsonDaLinha(linhaDeLog("[db]", "espera por conexão", { ...base, via: "transacao" })), { ms: 612, via: "transacao" });
 });

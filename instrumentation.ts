@@ -19,6 +19,14 @@ export async function register() {
   } catch {
     console.warn('[flags] conferência das flags na subida falhou; a subida continua.');
   }
+  // 6c-1: consulta lenta do banco (lib/log/consulta-lenta.ts): só registra a partir de 500 ms, nunca cancela nem muda a
+  // consulta. Falha ao carregar não impede a subida; sem o observador, lib/db segue igual.
+  try {
+    const { instalarObservadorDeConsultaLenta } = await import('./lib/log/consulta-lenta');
+    instalarObservadorDeConsultaLenta();
+  } catch {
+    // Sem a medição; a subida continua.
+  }
   const { linhaDeLogDoEndereco } = await import('./lib/enderecos/diagnostico');
   console.info(linhaDeLogDoEndereco(process.env));
   // Com NEXT_MANUAL_SIG_HANDLE, o desligamento espera as gerações de convite em curso (lib/convites/desligamento.ts).
