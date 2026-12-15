@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
-import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
+import { revogarLinksDaPessoa, SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
 import { segredoSeInstalado } from "./link-cliente-instalado.ts";
 import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
@@ -203,7 +203,7 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
     if (!s) throw new AreaFamiliaError("SEGUNDO_AUSENTE", "Cadastre o segundo responsável antes de enviar o link.", 409);
     pessoaId = s.id;
   }
-  await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [f.festaId, pessoaId]);
+  await revogarLinksDaPessoa(tx, f.festaId, pessoaId);
   // Com o segredo (161), o token vem do id do link e pode ser mostrado de novo (lib/area-familia/link-cliente.ts).
   const linkId = randomUUID();
   const token = tokenDoLinkDaFesta(linkId, await segredoSeInstalado(tx, segredo));

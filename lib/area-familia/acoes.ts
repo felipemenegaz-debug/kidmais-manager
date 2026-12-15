@@ -3,7 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { listarRecebiveisDoContrato } from "../financeiro/servico.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
-import { lerSessao, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
+import { lerSessao, revogarLinksDaPessoa, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
 import { textoLivre } from "./formato.ts";
 import { contratoDaSessao, estadoDaParcela } from "./leitura.ts";
 import { registrar } from "../log/registro.ts";
@@ -139,7 +139,7 @@ async function linkDoSegundo(tx: DbExecutor, s: SessaoArea, pessoaId: string, se
       WHERE f.id = $1::uuid`,
     [s.festaId, s.empresaId],
   )).rows[0];
-  await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [s.festaId, pessoaId]);
+  await revogarLinksDaPessoa(tx, s.festaId, pessoaId);
   const id = randomUUID();
   const token = tokenDoLinkDaFesta(id, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ id: string; expira_em: Date }>(

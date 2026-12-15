@@ -64,7 +64,7 @@ export function hashDocumentoPessoa(documento: string, pepper: string) {
  * HMAC do código da área, amarrado ao destino para onde foi enviado (AF-R1): se o WhatsApp mudar depois do envio, o
  * código antigo deixa de conferir mesmo que algum caminho deixe a validação pendente.
  * origem: o link que pediu o código (do cliente, 161, ou de uma festa). Um link novo no lugar dele não faz o código valer.
- * Sem origem: o formato dos códigos emitidos antes desta amarração, só aceito na confirmação (confirmarEntrada).
+ * Sem origem: o formato de antes da 161. Sem ela no banco a emissão ainda o usa, e a confirmação aceita os dois (acesso.ts).
  */
 export type OrigemCodigo = { tipo: "cliente" | "festa"; linkId: string };
 export function hashCodigoArea(

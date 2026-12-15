@@ -140,7 +140,8 @@ const INDISPONIVEL = () => new AreaFamiliaError("LINK_CLIENTE_INDISPONIVEL", "O 
 const SEM_FESTA_ABERTA = () => new AreaFamiliaError("AREA_INDISPONIVEL", "Este cliente não tem festa com a área aberta agora.", 409);
 const MOSTRAR_INDISPONIVEL = () => new AreaFamiliaError("LINK_CLIENTE_INDISPONIVEL", MENSAGEM_MOSTRAR_INDISPONIVEL, 503);
 const FESTA_NAO_ENCONTRADA = () => new AreaFamiliaError("FESTA_NAO_ENCONTRADA", "Festa não encontrada.", 404);
-const NAO_RECUPERAVEL = () => new AreaFamiliaError("LINK_NAO_RECUPERAVEL", "Este link não pode ser mostrado de novo. Gere um link novo.", 409);
+const NAO_RECUPERAVEL = (onde = "") =>
+  new AreaFamiliaError("LINK_NAO_RECUPERAVEL", `Este link não pode ser mostrado de novo. Gere um link novo${onde}.`, 409);
 const SEM_LINK = () => new AreaFamiliaError("LINK_AUSENTE", "Este cliente ainda não tem link. Gere o link do cliente.", 409);
 const SEM_ENDERECO = () => new AreaFamiliaError("EMPRESA_SEM_ENDERECO", "Defina o endereço público do buffet antes de enviar o link.", 409);
 
@@ -317,7 +318,10 @@ export async function gerarLinkPelaFesta(
   if (!(await linkClienteInstalado(tx))) return null;
   const f = await festaDoBuffet(tx, ctx, festaId);
   if (!f.aberta || f.mesclado) return null;
-  const { caminho } = await executarAcaoLinkCliente(tx, ctx, f.cliente_id, "GERAR", segredo);
+  const { caminho } = await executarAcaoLinkCliente(tx, ctx, f.cliente_id, "GERAR", segredo).catch((e) => {
+    // O painel da festa não troca o link do cliente (ele vale para todas as festas): a troca é na ficha.
+    throw e instanceof AreaFamiliaError && e.code === "LINK_NAO_RECUPERAVEL" ? NAO_RECUPERAVEL(" na ficha do cliente") : e;
+  });
   if (!caminho) throw SEM_FESTA_ABERTA();
   return { caminho, expiraEm: new Date(f.fecha_em).toISOString() };
 }

@@ -156,6 +156,16 @@ const mesclar = (conexao: Client, de: string, para: string) =>
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tentativas = async (validacaoId: string) => (await a.query<{ n: number }>("SELECT tentativas AS n FROM validacoes_identidade_cliente WHERE id = $1::uuid", [validacaoId])).rows[0].n;
 const RECUSA = { ok: false, motivo: "RECUSADO" };
+/** O que a validação guarda do código e o que ele seria no formato sem o link de origem (o de antes da 161). */
+async function formatos(p: Pedido, conexao = a) {
+  const v = (await conexao.query<{ guardado: string; cliente: string; destino: string; expira: Date }>(
+    `SELECT v.codigo_hash AS guardado, v.cliente_id::text AS cliente, CASE WHEN p.papel = 'CONTRATANTE' THEN cl.whatsapp ELSE p.whatsapp END AS destino, v.codigo_expira_em AS expira
+       FROM validacoes_identidade_cliente v JOIN clientes cl ON cl.id = v.cliente_id JOIN festa_pessoas p ON p.id = v.festa_pessoa_id WHERE v.id = $1::uuid`, [p.validacaoId])).rows[0];
+  return { guardado: v.guardado.trim(), semOrigem: hashCodigoArea(p.codigo, pepper(), { clienteId: v.cliente, destino: v.destino, codigoExpiraEm: v.expira.toISOString() }) };
+}
+/** Deixa o código no formato sem origem: pendente quando a 161 entrou. */
+const semOrigem = async (p: Pedido, conexao = a) =>
+  conexao.query("UPDATE validacoes_identidade_cliente SET codigo_hash = $2 WHERE id = $1::uuid", [p.validacaoId, (await formatos(p, conexao)).semOrigem]);
 const soRecusa = (p: { ok: boolean; motivo?: string }) => ({ ok: p.ok, motivo: p.motivo });
 
 test.before(async () => {
@@ -269,6 +279,8 @@ test("161: gerar, mostrar, copiar e gerar novo — o mesmo link, a trilha, os li
     // Segredo trocado: nada é mostrado, o estado diz LINK_ANTIGO, e só "Gerar link novo" resolve. Sem segredo: SEM_SEGREDO.
     await recusaServico(() => acao(f, "MOSTRAR", OUTRO_SEGREDO), "LINK_NAO_RECUPERAVEL", 409);
     await recusaServico(() => acao(f, "GERAR", OUTRO_SEGREDO), "LINK_NAO_RECUPERAVEL", 409);
+    await isolado(() => assert.rejects(doCliente().gerarLinkPelaFesta(executor(a), f.ctx, f.festaId, OUTRO_SEGREDO),
+      { code: "LINK_NAO_RECUPERAVEL", message: "Este link não pode ser mostrado de novo. Gere um link novo na ficha do cliente." }, "a festa diz onde trocar"));
     assert.equal((await estado(f, { ligado: true, segredo: OUTRO_SEGREDO })).recuperacao, "LINK_ANTIGO");
     const semSegredo = await estado(f, { ligado: true, segredo: null });
     assert.deepEqual([semSegredo.recuperacao, semSegredo.funcionaAgora], ["SEM_SEGREDO", false]);
@@ -333,6 +345,19 @@ test("161: o código só entra com o link ativo e a chave ligada", { skip: !opt(
         assert.deepEqual(soRecusa(await confirmar(f, errado)), { ok: false, motivo: "CODIGO_INCORRETO" }, "código errado segue contando");
         assert.equal(await tentativas(doCliente.validacaoId), 1);
       });
+      // Com os dez erros do dia já somados, o código certo de link revogado segue a recusa comum, com ou sem outro link ativo; o limite
+      // vale para o link ativo.
+      await isolado(async () => {
+        await a.query(`INSERT INTO validacoes_identidade_cliente (cliente_id, finalidade, festa_pessoa_id, canal, status, tentativas, max_tentativas, max_envios)
+          SELECT cliente_id, finalidade, festa_pessoa_id, canal, 'CANCELADA', 4, 5, 1 FROM validacoes_identidade_cliente, generate_series(1, 2) WHERE id = $1::uuid`, [doCliente.validacaoId]);
+        await a.query("UPDATE validacoes_identidade_cliente SET tentativas = 2 WHERE id = $1::uuid", [doCliente.validacaoId]);
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente)), { ok: false, motivo: "LIMITE" }, "link ativo: o limite diário vale até para o código certo");
+        await a.query("SELECT kidmais161_revogar_link_cliente($1::uuid, $2::uuid, 'BUFFET_REVOGOU')", [f.clienteId, f.ctx.empresaId]);
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente)), RECUSA, "dez erros, link revogado, com o link de festa ativo");
+        await a.query("UPDATE festa_links_area SET revogado_em = clock_timestamp(), motivo_revogacao = 'BUFFET_REVOGOU' WHERE festa_id = $1::uuid AND revogado_em IS NULL", [f.festaId]);
+        assert.deepEqual(soRecusa(await confirmar(f, doCliente)), RECUSA, "dez erros, link revogado, sem outro link");
+        assert.equal(await tentativas(doCliente.validacaoId), 2, "nenhuma tentativa contada");
+      });
       assert.equal(await sessoes(), antes, "nenhuma sessão nasceu das recusas");
       const pedidoDaFesta = await pedir(f, daFesta);
       await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta, { semChave: true })).ok, true, "código do link de festa, com ou sem a chave"); });
@@ -341,17 +366,19 @@ test("161: o código só entra com o link ativo e a chave ligada", { skip: !opt(
         assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "link de festa revogado: o link do cliente ativo não cobre o código");
         assert.equal(await tentativas(pedidoDaFesta.validacaoId), 0);
       });
-      // Código emitido antes da amarração ao link (deploy com código pendente): vale com o link de festa que já existia, e não com um posterior.
+      // Código no formato sem origem (pendente quando a 161 entrou): vale com o link de festa ativo desde então, e não com o que entrou
+      // no lugar dele, mesmo com a data de criação do novo anterior ao código (o now() da transação, como aqui).
       await isolado(async () => {
-        const { destino, expira } = (await a.query<{ destino: string; expira: Date }>(
-          "SELECT cl.whatsapp AS destino, v.codigo_expira_em AS expira FROM validacoes_identidade_cliente v JOIN clientes cl ON cl.id = v.cliente_id WHERE v.id = $1::uuid", [pedidoDaFesta.validacaoId])).rows[0];
-        await a.query("UPDATE validacoes_identidade_cliente SET codigo_hash = $2 WHERE id = $1::uuid",
-          [pedidoDaFesta.validacaoId, hashCodigoArea(pedidoDaFesta.codigo, pepper(), { clienteId: f.clienteId, destino, codigoExpiraEm: expira.toISOString() })]);
-        await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta)).ok, true, "formato de antes, link de festa anterior ativo"); });
-        const posterior = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE");
-        // now() é o mesmo na transação do teste inteira: o link nasce um minuto depois do código.
-        await a.query("UPDATE festa_links_area SET criado_em = criado_em + interval '1 minute' WHERE token_hash = $1", [hashTokenArea(tokenDe(posterior.caminho))]);
-        assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "o link de festa gerado depois não cobre o código de antes");
+        await semOrigem(pedidoDaFesta);
+        await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta)).ok, true, "formato sem origem, o mesmo link de festa ativo"); });
+        await isolado(async () => {
+          await a.query("UPDATE festa_links_area SET expira_em = criado_em + interval '1 microsecond' WHERE festa_id = $1::uuid AND revogado_em IS NULL", [f.festaId]);
+          assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "link de festa vencido: o link do cliente ativo não cobre o código");
+        });
+        await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE");
+        assert.equal((await a.query("SELECT bool_and(l.criado_em <= v.criado_em) AS ok FROM festa_links_area l, validacoes_identidade_cliente v WHERE l.festa_id = $1::uuid AND v.id = $2::uuid", [f.festaId, pedidoDaFesta.validacaoId])).rows[0].ok, true);
+        assert.deepEqual(soRecusa(await confirmar(f, pedidoDaFesta)), RECUSA, "o link de festa gerado depois não cobre o código");
+        assert.equal(await tentativas(pedidoDaFesta.validacaoId), 0);
       });
       assert.equal((await confirmar(f, pedidoDaFesta)).ok, true);
     });
@@ -555,6 +582,11 @@ test("161 ausente (ou incompleta), chave ligada: tudo como antes", { skip: !opt(
     assert.equal(await doCliente().gerarLinkPelaFesta(executor(a), f.ctx, f.festaId, SEGREDO), null, "a rota volta ao link da festa");
     assert.deepEqual(soRecusa(await pedir(f, derivarTokenLink(SEGREDO, "cliente", randomUUID()))), RECUSA);
     const link = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE", SEGREDO);
+    // O código sai no formato que a versão anterior confirma: um deploy em curso ou uma volta de versão antes da 161 não o recusa.
+    await isolado(async () => {
+      const semA161 = await formatos(await pedir(f, tokenDe(link.caminho)));
+      assert.equal(semA161.guardado, semA161.semOrigem, "sem a 161, o formato de sempre");
+    });
     assert.equal((await entrar(f, tokenDe(link.caminho))).festaId, f.festaId, "a entrada pelo link da festa não muda");
     // Sem a 161 o segredo não é usado, no painel nem na ação da família: o token é aleatório e não confere com o id do link.
     const derivado = async (caminho: string) => {
@@ -574,7 +606,8 @@ test("161 ausente (ou incompleta), chave ligada: tudo como antes", { skip: !opt(
       await validarAgora(a);
       await a.query("ALTER TABLE public.clientes ENABLE TRIGGER kidmais161_clientes_mesclado_trg");
       await recusaServico(() => doCliente().mostrarLinkDoSegundo(executor(a), f.ctx, f.festaId, "MOSTRAR", SEGREDO), "LINK_NAO_RECUPERAVEL", 409);
-      await entrar(f, tokenDe(link.caminho));
+      const comA161 = await formatos(await pedir(f, tokenDe(link.caminho)));
+      assert.notEqual(comA161.guardado, comA161.semOrigem, "com a 161, o código leva o link que o pediu");
       const depois = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "SEGUNDO_RESPONSAVEL", SEGREDO);
       assert.equal(await derivado(depois.caminho), true, "com a 161, o link novo é calculado");
     }
@@ -737,6 +770,93 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
       assert.equal(await mescla, "ok", "a mescla conclui sem erro de banco");
       assert.equal(vezes, 2, "uma desistência curta e uma repetição");
       assert.equal((await linkDoBanco(ativo)).motivo, "CADASTRO_MESCLADO");
+    }
+  } finally {
+    for (const c of [a, b]) await c.query("ROLLBACK").catch(() => undefined);
+    restaurarAmbiente();
+  }
+});
+
+test("161: corrida da confirmação do código — link de festa renovado, pedido novo, painel e família, com ou sem a 161", { skip: !opt(), timeout: 600_000 }, async () => {
+  await a.query("BEGIN");
+  const restaurarPool = poolNaTransacao(a);
+  const restaurarAmbiente = ambienteAssinatura();
+  const emConexao = async <T>(c: Client, corpo: () => Promise<T>) => {
+    await c.query("BEGIN");
+    try { const r = await corpo(); await c.query("COMMIT"); return r; } catch (e) { await c.query("ROLLBACK"); throw e; }
+  };
+  const gerar = (f: Festa) => admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE", SEGREDO).then((l) => tokenDe(l.caminho));
+  const pedirEm = (f: Festa, token: string) => emConexao(b, () => pedir(f, token, { conexao: b }));
+  const confirmarEm = (f: Festa, p: Pedido) => emConexao(b, () => confirmar(f, p, { conexao: b }));
+  const pessoaDe = async (f: Festa) => (await a.query<{ id: string }>("SELECT id::text AS id FROM festa_pessoas WHERE festa_id = $1::uuid AND papel = 'CONTRATANTE'", [f.festaId])).rows[0].id;
+  try {
+    const festas: Array<{ f: Festa; token: string }> = [];
+    try {
+      const primeira = await festa(40);
+      festas.push({ f: primeira, token: await gerar(primeira) });
+      for (const dias of [45, 50, 55]) { const f = await festa(dias, { c: primeira.c }); festas.push({ f, token: await gerar(f) }); }
+      await a.query("COMMIT");
+    } finally { nativos.clear(); restaurarPool(); }
+    const [renovada, repetida, presaPelaEmpresa, presaPelaFesta] = festas;
+
+    // 1. A renovação começa antes do pedido do código e termina depois: o link novo nasce com data anterior à do código.
+    await a.query("BEGIN");
+    await a.query("SELECT now()");
+    const p = await pedirEm(renovada.f, renovada.token);
+    assert.equal(p.ok, true);
+    if (com161) await semOrigem(p, b);
+    const novo = await gerar(renovada.f);
+    await a.query("COMMIT");
+    const ordem = (await a.query<{ antes: boolean }>(
+      "SELECT l.criado_em < v.criado_em AS antes FROM festa_links_area l, validacoes_identidade_cliente v WHERE l.token_hash = $1 AND v.id = $2::uuid", [hashTokenArea(novo), p.validacaoId])).rows[0];
+    assert.equal(ordem.antes, true, "a data de criação do link novo é anterior à do código");
+    assert.deepEqual(soRecusa(await confirmarEm(renovada.f, p)), RECUSA, "o código do link que caiu não entra pelo link novo");
+    assert.equal(await tentativas(p.validacaoId), 0);
+    assert.equal((await confirmarEm(renovada.f, await pedirEm(renovada.f, novo))).ok, true, "o link novo entra");
+
+    // 1b. A renovação começa com o link já preso por um pedido que ainda não gravou o código: ela espera, e a hora da revogação fica
+    // depois da do código.
+    await b.query("BEGIN");
+    await b.query("SELECT 1 FROM festa_links_area WHERE token_hash = $1 FOR SHARE", [hashTokenArea(novo)]);
+    const pessoaRenovada = await pessoaDe(renovada.f);
+    const queda = emConexao(a, () => acesso().revogarLinksDaPessoa(executor(a), renovada.f.festaId, pessoaRenovada));
+    await pausa(250);
+    const emCurso = await pedir(renovada.f, novo, { conexao: b });
+    assert.equal(emCurso.ok, true);
+    await b.query("COMMIT");
+    await queda;
+    await emConexao(a, () => gerar(renovada.f));
+    if (com161) await semOrigem(emCurso, b);
+    assert.deepEqual(soRecusa(await confirmarEm(renovada.f, emCurso)), RECUSA);
+
+    // 2. Pedido novo × confirmação do código anterior: quem pede prende a pessoa e cancela o código; a confirmação espera a pessoa
+    // sem segurar o código, e recusa. Na ordem inversa seria deadlock.
+    const anterior = await pedirEm(repetida.f, repetida.token);
+    assert.equal(anterior.ok, true);
+    await a.query("BEGIN");
+    await a.query("SELECT 1 FROM festa_pessoas WHERE id = $1::uuid FOR UPDATE", [await pessoaDe(repetida.f)]);
+    const confirmacao = confirmarEm(repetida.f, anterior);
+    await pausa(250);
+    const seguinte = await pedir(repetida.f, repetida.token);
+    await a.query("COMMIT");
+    assert.equal(seguinte.ok, true, "o pedido novo conclui");
+    assert.deepEqual(soRecusa(await confirmacao), RECUSA, "o código cancelado durante a espera não entra");
+    assert.equal((await confirmarEm(repetida.f, seguinte)).ok, true);
+
+    // 3. Painel (empresa) ou ação da família (festa) em curso que ainda vai pedir a pessoa: a confirmação espera sem segurá-la.
+    for (const [alvo, sql, id] of [
+      [presaPelaEmpresa, "SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", presaPelaEmpresa.f.ctx.empresaId],
+      [presaPelaFesta, "SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", presaPelaFesta.f.festaId],
+    ] as const) {
+      const codigo = await pedirEm(alvo.f, alvo.token);
+      assert.equal(codigo.ok, true);
+      await a.query("BEGIN");
+      await a.query(sql, [id]);
+      const espera = confirmarEm(alvo.f, codigo);
+      await pausa(250);
+      await a.query("SELECT 1 FROM festa_pessoas WHERE id = $1::uuid FOR UPDATE", [await pessoaDe(alvo.f)]);
+      await a.query("COMMIT");
+      assert.equal((await espera).ok, true, "as duas terminam");
     }
   } finally {
     for (const c of [a, b]) await c.query("ROLLBACK").catch(() => undefined);
