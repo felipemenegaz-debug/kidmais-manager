@@ -776,7 +776,7 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     const principal = await novoCliente(f.ctx.empresaId);
     await b.query("BEGIN");
     await mesclar(b, f.clienteId, principal);
-    const geracao = emConexao(a, () => acao(f, "GERAR_NOVO")).then(() => "ok", (e: { code?: string }) => e.code);
+    const geracao = varias().repetirSeTravaOcupada(() => emConexao(a, () => acao(f, "GERAR_NOVO"))).then(() => "ok", (e: { code?: string }) => e.code);
     await pausa(200);
     await b.query("COMMIT");
     assert.equal(await geracao, "CADASTRO_MESCLADO");
