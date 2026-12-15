@@ -8,7 +8,7 @@ const { spawnSync } = require("node:child_process");
 const os = require("node:os");
 
 const raiz = path.resolve(__dirname, "..");
-const { parteDaRodada, filtrarSuites, ESTADO_POSTGRES, listarTestesPostgres, estadoDaSuite } = require("./regressao-v1-selecao.cjs");
+const { parteDaRodada, modelosDaRodada, filtrarSuites, ESTADO_POSTGRES, listarTestesPostgres, estadoDaSuite } = require("./regressao-v1-selecao.cjs");
 const { FALHAS_CONHECIDAS, lerJunit, classificar, aprovada } = require("./regressao-v1-postgres-falhas.cjs");
 
 // A lista de falhas conhecidas só diminui: aumentar este teto é decisão de Felipe, visível no diff deste teste.
@@ -46,12 +46,43 @@ test("partes: disjuntas, cobrem a rodada inteira e têm tamanho quase igual", ()
 
 test("partes: agrupadas por modelo (cada parte constrói poucos modelos)", () => {
   const planos = planosReais();
-  const modelos = (lista) => new Set(lista.flatMap((p) => [p.estado.descartavel, p.estado.rollback].filter(Boolean)));
-  const total = modelos(planos).size;
+  const total = modelosDaRodada(planos).length;
   const n = 6;
-  const soma = Array.from({ length: n }, (_, i) => modelos(parteDaRodada(planos, { KIDMAIS_POSTGRES_PARTE: `${i + 1}/${n}` })).size).reduce((a, b) => a + b, 0);
-  // Cortes contíguos: no máximo um modelo repetido por fronteira, mais os de rollback.
+  const soma = Array.from({ length: n }, (_, i) => modelosDaRodada(parteDaRodada(planos, { KIDMAIS_POSTGRES_PARTE: `${i + 1}/${n}` })).length).reduce((a, b) => a + b, 0);
+  // Cortes contíguos: no máximo um modelo repetido por fronteira, mais os de rollback e os modelosExtras.
   assert.ok(soma <= total + n * 3, `modelos somados nas partes ${soma} para ${total} no total`);
+});
+
+test("modelos da rodada: estado, rollback e modelosExtras, sem repetir", () => {
+  const plano = (estado) => ({ arquivo: "x", estado });
+  assert.deepEqual(modelosDaRodada([
+    plano({ descartavel: "146", modelosExtras: ["146", "151"] }),
+    plano({ descartavel: "151" }),
+    plano({ descartavel: "039", rollback: "atual" }),
+  ]), ["146", "151", "039", "atual"]);
+  assert.deepEqual(modelosDaRodada([]), []);
+  // O executor constrói esta lista, e não outra.
+  const runner = fs.readFileSync(path.join(raiz, "scripts", "regressao-v1-postgres.cjs"), "utf8");
+  assert.match(runner, /const modelos = modelosDaRodada\(planos\);\s[\s\S]*?for \(const modelo of modelos\) \{[\s\S]*?receita\.construirModelo\(admin, porta, modelo\)/);
+});
+
+// 15/12/2026 (PR #839): a migration-146 clonava o modelo 151, que só existia quando outra suíte da mesma parte o pedia.
+test("modelos citados: cada execução garante sozinha todo kidmais_v1_modelo_* que o arquivo cita", () => {
+  const { MODELOS } = require("./regressao-v1-postgres-receita.cjs");
+  const nomePorBanco = new Map(Object.entries(MODELOS).map(([nome, m]) => [m.banco, nome]));
+  const faltas = [];
+  let citacoes = 0;
+  for (const plano of planosReais()) {
+    const garantidos = modelosDaRodada([plano]);
+    for (const banco of new Set(fs.readFileSync(plano.arquivo, "utf8").match(/kidmais_v1_modelo_\w*/g) ?? [])) {
+      citacoes++;
+      const nome = nomePorBanco.get(banco);
+      if (!nome) faltas.push(`${id(plano)}: ${banco} não é um modelo da receita`);
+      else if (!garantidos.includes(nome)) faltas.push(`${id(plano)}: cita o modelo ${nome}; declare modelosExtras em ESTADO_POSTGRES`);
+    }
+  }
+  assert.ok(citacoes > 0, "a varredura encontrou as suítes que clonam modelos");
+  assert.deepEqual(faltas, []);
 });
 
 test("partes: valor inválido é recusado antes de qualquer conexão", () => {

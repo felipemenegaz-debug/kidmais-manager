@@ -185,7 +185,8 @@ test("id da requisição: gerado no formato exato; o cabeçalho do proxy.ts é o
 });
 
 test("lib/log importa só node:async_hooks, lib/db/erro-seguro.ts e os vizinhos (caminho relativo com .ts, roda fora do Next)", () => {
-  const permitidos = new Set(["node:async_hooks", "../db/erro-seguro.ts", "./contexto.ts", "./eventos.ts", "./registro.ts"]);
+  // 6c-1: lib/log/consulta-lenta.ts também usa node:crypto (hash do SQL) e o gancho de lib/db/observador-de-consulta.ts.
+  const permitidos = new Set(["node:async_hooks", "node:crypto", "../db/erro-seguro.ts", "../db/observador-de-consulta.ts", "./contexto.ts", "./eventos.ts", "./registro.ts"]);
   for (const nome of readdirSync("lib/log").filter((n) => n.endsWith(".ts") && !n.endsWith(".test.ts"))) {
     const fonte = ts.createSourceFile(nome, readFileSync(`lib/log/${nome}`, "utf8"), ts.ScriptTarget.Latest, true);
     for (const st of fonte.statements) {
