@@ -116,6 +116,7 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
     assert.ok(receita.MODELOS[estado.descartavel], `${suite}: estado ${estado.descartavel}`);
     if (estado.rollback) assert.ok(receita.MODELOS[estado.rollback], `${suite}: estado ${estado.rollback}`);
     for (const extra of estado.tambem ?? []) assert.ok(receita.MODELOS[extra], `${suite}: estado ${extra}`);
+    for (const extra of estado.modelosExtras ?? []) assert.ok(receita.MODELOS[extra], `${suite}: modelo extra ${extra}`);
   }
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);

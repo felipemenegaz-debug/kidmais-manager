@@ -2,6 +2,10 @@ import { Pool, type PoolClient } from "pg";
 import type { DbExecutor, DbQueryResult } from "./contracts";
 import { conexaoDescartavelDoPoolPg, type ConexaoDescartavel } from "./transacao-com-prazo.ts";
 import { erroParaLog, erroSeguro } from "./erro-seguro.ts";
+import { medirConsulta, medirEsperaPorConexao, type ViaDaConsulta } from "./observador-de-consulta.ts";
+
+/** 6c-1: limiar da consulta lenta (lib/db/observador-de-consulta.ts); só registra, nunca cancela. */
+export { LIMIAR_CONSULTA_LENTA_MS } from "./observador-de-consulta.ts";
 
 type GlobalComPool = typeof globalThis & {
   __kidmaisPgPool?: Pool;
@@ -105,13 +109,17 @@ function getPool(): Pool {
   return globalRef.__kidmaisPgPool ?? (globalRef.__kidmaisPgPool = criarPool());
 }
 
-function executorFrom(client: Pool | PoolClient): DbExecutor {
+/**
+ * 6c-1: cada consulta é medida (lib/db/observador-de-consulta.ts). `via` diz de onde vem: `pool` (db(), inclui a espera
+ * por conexão do próprio pool) ou `transacao` (cliente de withTransaction/withTransacaoLeitura). Mesmo resultado, mesmo erro.
+ */
+function executorFrom(client: Pool | PoolClient, via: ViaDaConsulta): DbExecutor {
   return {
     async query<Row extends object>(
       text: string,
       values: readonly unknown[] = [],
     ): Promise<DbQueryResult<Row>> {
-      const result = await client.query(text, [...values]);
+      const result = await medirConsulta(via, text, () => client.query(text, [...values]));
       return {
         rows: result.rows as Row[],
         rowCount: result.rowCount,
@@ -121,17 +129,17 @@ function executorFrom(client: Pool | PoolClient): DbExecutor {
 }
 
 export function db(): DbExecutor {
-  return executorFrom(getPool());
+  return executorFrom(getPool(), "pool");
 }
 
 export async function withTransaction<T>(
   work: (tx: DbExecutor) => Promise<T>,
 ): Promise<T> {
-  const client = await getPool().connect();
+  const client = await medirEsperaPorConexao(() => getPool().connect());
 
   try {
     await client.query("BEGIN");
-    const result = await work(executorFrom(client));
+    const result = await work(executorFrom(client, "transacao"));
     await client.query("COMMIT");
     return result;
   } catch (error) {
@@ -152,13 +160,13 @@ export const INICIO_TRANSACAO_LEITURA = "BEGIN ISOLATION LEVEL REPEATABLE READ R
 export async function withTransacaoLeitura<T>(
   work: (tx: DbExecutor) => Promise<T>,
 ): Promise<T> {
-  const client = await getPool().connect();
+  const client = await medirEsperaPorConexao(() => getPool().connect());
   // Se o ROLLBACK falhar, a conexão tem estado incerto: vai para release(erro), e o pool a descarta. O erro original sobe.
   let descartar: Error | undefined;
 
   try {
     await client.query(INICIO_TRANSACAO_LEITURA);
-    const result = await work(executorFrom(client));
+    const result = await work(executorFrom(client, "transacao"));
     await client.query("COMMIT");
     return result;
   } catch (error) {
@@ -179,7 +187,11 @@ export async function withTransacaoLeitura<T>(
  * é descartada (soquete destruído, removida do pool) em vez de voltar ao pool com estado incerto.
  */
 export async function conexaoDescartavelDoPool(registrar?: (conexao: ConexaoDescartavel) => void): Promise<ConexaoDescartavel> {
-  return conexaoDescartavelDoPoolPg(getPool() as unknown as Parameters<typeof conexaoDescartavelDoPoolPg>[0], registrar);
+  // 6c-1: só a obtenção da conexão é medida (o pool é embrulhado aqui, sem mexer em transacao-com-prazo.ts); as consultas
+  // desta conexão não passam pelo executor e ficam fora da medição.
+  const pool = getPool();
+  const medido = { connect: () => medirEsperaPorConexao(() => pool.connect()) };
+  return conexaoDescartavelDoPoolPg(medido as unknown as Parameters<typeof conexaoDescartavelDoPoolPg>[0], registrar);
 }
 
 export async function databaseHealthCheck() {

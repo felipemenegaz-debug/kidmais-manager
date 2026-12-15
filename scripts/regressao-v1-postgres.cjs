@@ -22,6 +22,7 @@ const {
   ambienteDaSuite,
   filtrarSuites,
   parteDaRodada,
+  modelosDaRodada,
   variavelDeConexaoHerdada,
 } = require("./regressao-v1-selecao.cjs");
 const falhasConhecidas = require("./regressao-v1-postgres-falhas.cjs");
@@ -91,7 +92,7 @@ async function principal() {
   const ordensOk = new Map();
   const semGuardaAplicada = [];
   try {
-    const modelos = [...new Set(planos.flatMap((p) => [p.estado.descartavel, p.estado.rollback].filter(Boolean)))];
+    const modelos = modelosDaRodada(planos);
     const inicioModelos = Date.now();
     for (const modelo of modelos) {
       const inicioModelo = Date.now();
