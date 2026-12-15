@@ -156,6 +156,7 @@ const mesclar = (conexao: Client, de: string, para: string) =>
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tentativas = async (validacaoId: string) => (await a.query<{ n: number }>("SELECT tentativas AS n FROM validacoes_identidade_cliente WHERE id = $1::uuid", [validacaoId])).rows[0].n;
 const RECUSA = { ok: false, motivo: "RECUSADO" };
+const PISO_CODIGO = "SET LOCAL kidmais.rollback_161_codigo = 'codigo-161-live-ate-vencer'";
 /** O que a validação guarda do código e o que ele seria no formato sem o link de origem (o de antes da 161). */
 async function formatos(p: Pedido, conexao = a) {
   const v = (await conexao.query<{ guardado: string; cliente: string; destino: string; expira: Date }>(
@@ -555,7 +556,7 @@ test("161: regras do banco por SQL direto — link, revogação, trilha e rollba
     await recusaBanco("TRUNCATE cliente_links_area CASCADE", [], /somente acréscimo/, "trilha truncada pelos links");
 
     // Rollback com dados: recusado com a confirmação de vazio; com a opção explícita, os links do cliente deixam de existir.
-    const down = (opcao: string) => `SET LOCAL kidmais.rollback_161 = '${opcao}'; ${semTransacao(DOWN)}`;
+    const down = (opcao: string) => `SET LOCAL kidmais.rollback_161 = '${opcao}'; ${PISO_CODIGO}; ${semTransacao(DOWN)}`;
     await validarAgora(a);
     await a.query("SAVEPOINT down");
     await assert.rejects(a.query(down("remover-link-cliente-vazio")), /há links ou eventos gravados/);
@@ -566,6 +567,40 @@ test("161: regras do banco por SQL direto — link, revogação, trilha e rollba
       assert.equal((await estado(f)).recuperacao, "INDISPONIVEL");
       assert.equal(await doCliente().gerarLinkPelaFesta(executor(a), f.ctx, f.festaId, SEGREDO), null);
     });
+  });
+});
+
+test("161: volta com a chave desligada e as tabelas vazias — o código de festa pendente só confirma no código da 161", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  if (!com161) return t.skip("modelo sem a 161");
+  await emTx(async () => {
+    const f = await festa(40);
+    const link = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE");
+    const pendente = await pedir(f, tokenDe(link.caminho), { semChave: true });
+    assert.equal(pendente.ok, true);
+    assert.deepEqual((await a.query("SELECT (SELECT count(*) FROM cliente_links_area)::int AS links, (SELECT count(*) FROM area_familia_link_eventos)::int AS eventos")).rows[0], { links: 0, eventos: 0 });
+    const gravado = await formatos(pendente);
+    assert.notEqual(gravado.guardado, gravado.semOrigem, "a versão anterior recusaria este código");
+    await validarAgora(a);
+    const down = (piso: string) => `SET LOCAL kidmais.rollback_161 = 'remover-link-cliente-vazio'; ${piso}; ${semTransacao(DOWN)}`;
+    await a.query("SAVEPOINT down");
+    await assert.rejects(a.query(down("SET LOCAL kidmais.rollback_161_codigo = ''")), /piso do código não declarado/);
+    await a.query("ROLLBACK TO SAVEPOINT down");
+    let aviso = "";
+    const ouvir = (n: { message?: string }) => { if (n.message?.startsWith("161 rollback:")) aviso = n.message; };
+    a.on("notice", ouvir);
+    try { await a.query(down(PISO_CODIGO)); } finally { a.off("notice", ouvir); }
+    const ate = aviso.match(/não volte o código antes de (.+)$/)?.[1];
+    assert.ok(ate, "o aviso traz a hora");
+    // A consulta de conferência do cabeçalho do rollback.
+    const consulta = DOWN.split("\n").filter((l) => /^--   +\S/.test(l)).map((l) => l.slice(2)).join(" ").replace("<hora do aviso>", ate);
+    const pendentes = async () => Number((await a.query<{ count: string }>(consulta)).rows[0].count);
+    assert.equal(await pendentes(), 1, "o código pendente segura a volta do código");
+    const vencem = (await a.query<{ ok: boolean }>("SELECT bool_and(codigo_expira_em < $1::timestamptz) AS ok FROM validacoes_identidade_cliente WHERE finalidade = 'AREA_FAMILIA' AND status = 'PENDENTE'", [ate])).rows[0].ok;
+    assert.equal(vencem, true, "na hora do aviso todos já venceram");
+    assert.equal((await confirmar(f, pendente, { semChave: true })).ok, true, "o código da 161 confirma depois da volta");
+    assert.equal(await pendentes(), 0);
+    const depois = await formatos(await pedir(f, tokenDe(link.caminho), { semChave: true }));
+    assert.equal(depois.guardado, depois.semOrigem, "depois da volta, o formato de sempre");
   });
 });
 
@@ -794,10 +829,10 @@ test("161: corrida da confirmação do código — link de festa renovado, pedid
     try {
       const primeira = await festa(40);
       festas.push({ f: primeira, token: await gerar(primeira) });
-      for (const dias of [45, 50, 55]) { const f = await festa(dias, { c: primeira.c }); festas.push({ f, token: await gerar(f) }); }
+      for (const dias of [45, 50, 55, 60, 65]) { const f = await festa(dias, { c: primeira.c }); festas.push({ f, token: await gerar(f) }); }
       await a.query("COMMIT");
     } finally { nativos.clear(); restaurarPool(); }
-    const [renovada, repetida, presaPelaEmpresa, presaPelaFesta] = festas;
+    const [renovada, repetida, presaPelaEmpresa, presaPelaFesta, versoes, emissorAntigo] = festas;
 
     // 1. A renovação começa antes do pedido do código e termina depois: o link novo nasce com data anterior à do código.
     await a.query("BEGIN");
@@ -828,6 +863,41 @@ test("161: corrida da confirmação do código — link de festa renovado, pedid
     await emConexao(a, () => gerar(renovada.f));
     if (com161) await semOrigem(emCurso, b);
     assert.deepEqual(soRecusa(await confirmarEm(renovada.f, emCurso)), RECUSA);
+
+    // 1c. Troca de versão: a renovação da versão anterior (festa, revogação direta e link novo) chega quando o pedido já prendeu o link e
+    // ainda vai gravar o código. Ela para na festa, antes de marcar a hora da revogação.
+    const renovarComoAntes = () => emConexao(a, async () => {
+      await a.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [versoes.f.festaId]);
+      const pessoa = await pessoaDe(versoes.f);
+      await a.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [versoes.f.festaId, pessoa]);
+      await a.query(`INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() + interval '30 days', $5::uuid)`,
+        [pessoa, versoes.f.festaId, versoes.f.ctx.empresaId, "c".repeat(64), versoes.f.ctx.usuarioId]);
+    });
+    let trocaAntiga: Promise<void> | undefined;
+    const consultar = b.query.bind(b) as (...x: unknown[]) => Promise<unknown>;
+    const comTroca = { query: async (...x: unknown[]) => {
+      if (String(x[0]).includes("INSERT INTO validacoes_identidade_cliente")) { trocaAntiga = renovarComoAntes(); await pausa(250); }
+      return consultar(...x);
+    } } as unknown as Client;
+    const naTroca = await emConexao(b, () => pedir(versoes.f, versoes.token, { conexao: comTroca }));
+    assert.equal(naTroca.ok, true);
+    assert.ok(trocaAntiga, "a renovação começou durante o pedido");
+    await trocaAntiga;
+    if (com161) await semOrigem(naTroca, b);
+    assert.deepEqual(soRecusa(await confirmarEm(versoes.f, naTroca)), RECUSA, "renovação da versão anterior");
+    assert.equal(await tentativas(naTroca.validacaoId), 0);
+
+    // 1d. Código emitido pela versão anterior logo depois de uma troca: pode ter saído do link que caiu, e recusa. Sem troca recente, vale.
+    const comoAntes = (p: Pedido) => b.query("UPDATE validacoes_identidade_cliente SET criado_em = ultimo_envio_em WHERE id = $1::uuid", [p.validacaoId]);
+    const semTroca = await pedirEm(emissorAntigo.f, emissorAntigo.token);
+    if (com161) await semOrigem(semTroca, b);
+    await comoAntes(semTroca);
+    assert.equal((await confirmarEm(emissorAntigo.f, semTroca)).ok, true, "versão anterior, sem troca de link");
+    const aposTroca = await pedirEm(emissorAntigo.f, await emConexao(a, () => gerar(emissorAntigo.f)));
+    if (com161) await semOrigem(aposTroca, b);
+    await comoAntes(aposTroca);
+    assert.deepEqual(soRecusa(await confirmarEm(emissorAntigo.f, aposTroca)), RECUSA, "versão anterior, logo depois da troca");
 
     // 2. Pedido novo × confirmação do código anterior: quem pede prende a pessoa e cancela o código; a confirmação espera a pessoa
     // sem segurar o código, e recusa. Na ordem inversa seria deadlock.

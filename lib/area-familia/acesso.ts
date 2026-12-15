@@ -64,23 +64,25 @@ type LinkDaPessoa = { tipo: OrigemCodigo["tipo"]; id: string; ativo: boolean; ca
 /**
  * Todos os links que já abriram a área para a pessoa, ativos ou não: os de festa dela e, com a 161 no banco, os do cliente (do
  * contratante). Com a chave do link do cliente desligada, eles contam como inativos. caiu_depois: link de festa revogado depois
- * de o código ser pedido (ver revogarLinksDaPessoa).
+ * de o código ser pedido (ver revogarLinksDaPessoa). Código pedido na versão anterior, durante a troca de versão, se reconhece por
+ * criado_em igual a ultimo_envio_em (os dois eram o now() da transação): ele podia sair do link que acabara de cair, então qualquer
+ * queda desde uma validade de código antes dele também conta.
  */
 async function linksDaPessoa(tx: DbExecutor, pessoaId: string, validacaoId: string, clienteLigado: boolean): Promise<LinkDaPessoa[]> {
   const festa = `SELECT 'festa' AS tipo, l.id::text AS id, l.revogado_em IS NULL AND l.expira_em > clock_timestamp() AS ativo,
-                        coalesce(l.revogado_em >= v.criado_em, false) AS caiu_depois
+                        coalesce(l.revogado_em >= v.criado_em - CASE WHEN v.criado_em = v.ultimo_envio_em THEN $3::int ELSE 0 END * interval '1 millisecond', false) AS caiu_depois
                    FROM validacoes_identidade_cliente v JOIN festa_links_area l ON l.pessoa_id = v.festa_pessoa_id
                   WHERE v.id = $2::uuid AND v.festa_pessoa_id = $1::uuid`;
-  if (!(await linkClienteInstalado(tx))) return (await tx.query<LinkDaPessoa>(festa, [pessoaId, validacaoId])).rows;
+  if (!(await linkClienteInstalado(tx))) return (await tx.query<LinkDaPessoa>(festa, [pessoaId, validacaoId, CODIGO_TTL_MS])).rows;
   return (await tx.query<LinkDaPessoa>(
     `${festa}
      UNION ALL
-     SELECT 'cliente', k.id::text, k.revogado_em IS NULL AND $3::boolean, false
+     SELECT 'cliente', k.id::text, k.revogado_em IS NULL AND $4::boolean, false
        FROM validacoes_identidade_cliente v
        JOIN festa_pessoas p ON p.id = v.festa_pessoa_id AND p.papel = 'CONTRATANTE'
        JOIN cliente_links_area k ON k.cliente_id = p.cliente_id AND k.empresa_id = p.empresa_id
       WHERE v.id = $2::uuid AND p.id = $1::uuid`,
-    [pessoaId, validacaoId, clienteLigado])).rows;
+    [pessoaId, validacaoId, CODIGO_TTL_MS, clienteLigado])).rows;
 }
 
 /**
@@ -174,6 +176,11 @@ export async function iniciarEntrada(
   const documento = normalizarDocumento(input.documento);
   let origem: OrigemCodigo | null = null;
   let linha: LinhaLink | undefined;
+  // A festa vem antes da pessoa, na ordem do painel e das ações da família, que a prendem (FOR UPDATE) para trocar o link: a troca, da
+  // versão que for, espera este código ser gravado ou já terminou quando o link é lido. A hora da revogação fica sempre depois da do código.
+  await tx.query(
+    `SELECT 1 FROM festas WHERE id = (SELECT festa_id FROM festa_links_area WHERE token_hash = $1 AND empresa_id = $2::uuid)
+        FOR KEY SHARE`, [tokenHash, empresaId]);
   const daFesta = (await tx.query<LinhaLink & { link_id: string }>(
     `SELECT ${COLUNAS_LINK}, l.id::text AS link_id
        FROM festa_links_area l

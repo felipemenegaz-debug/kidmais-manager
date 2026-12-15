@@ -20,7 +20,8 @@ const PORTAO = "SET kidmais.portao_161 = 'codigo-com-inventario-161-live'";
 const DOWN = readFileSync("database/rollback/20261214_161_area_familia_link_cliente_down.sql", "utf8");
 const PRE = readFileSync("database/checks/20261214_161_precheck.sql", "utf8");
 const POS = readFileSync("database/checks/20261214_161_postcheck.sql", "utf8");
-const CONFIRMA = "SET kidmais.rollback_161 = 'remover-link-cliente-vazio';";
+const CONFIRMA_SO = "SET kidmais.rollback_161 = 'remover-link-cliente-vazio';";
+const CONFIRMA = `${CONFIRMA_SO} SET kidmais.rollback_161_codigo = 'codigo-161-live-ate-vencer';`;
 const semTransacao = (sql: string) => sql.replace(/^BEGIN( ISOLATION LEVEL READ COMMITTED)?;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
 const L = "public.cliente_links_area";
 const E = "public.area_familia_link_eventos";
@@ -83,7 +84,9 @@ test("161: ciclo — precheck → up → postcheck; repetidos recusam; down conf
   assert.equal(await assinaturaFesta(), assinaturaEstruturaFestaCom160, "a 161 não muda a estrutura de Festa");
   await recusa(PRE, /161 já presente/, "precheck com a 161 instalada");
   await recusa(UP, /161 já aplicada/, "up repetido");
+  await a.query("RESET kidmais.rollback_161; RESET kidmais.rollback_161_codigo");
   await recusa(DOWN, /confirme com SET kidmais.rollback_161/, "down sem confirmação");
+  await recusa(CONFIRMA_SO + DOWN, /piso do código não declarado/, "down sem o piso do código");
   assert.deepEqual(await catalogo(), da161, "as recusas não alteram nada");
 
   await a.query(CONFIRMA + DOWN);
