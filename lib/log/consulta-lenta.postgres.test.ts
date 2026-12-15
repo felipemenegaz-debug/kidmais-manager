@@ -24,17 +24,49 @@ type Global = typeof globalThis & { __kidmaisPgPool?: unknown };
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
 const json = (l: string) => JSON.parse(l.slice(l.indexOf("{")));
 
-/** As linhas de consulta lenta deste SQL, pelo hash. */
-const linhasDaConsulta = (linhas: string[], sql: string) =>
-  linhas.filter((l) => l.startsWith("[db] consulta lenta {") && json(l).consulta === hashDaConsulta(sql));
+/** Os argumentos de cada console.warn, todos: um segundo argumento também iria para o log. */
+type Avisos = unknown[][];
 
-/** A linha deste SQL (executado uma vez só): exatamente uma, com a via, o tipo e o resultado dados e a partir do limiar. */
-function conferirLinha(linhas: string[], sql: string, via: string, tipo: string, resultado: string) {
-  const achadas = linhasDaConsulta(linhas, sql);
-  assert.equal(achadas.length, 1, `${sql}\n${linhas.join("\n")}`);
+/** Chaves exatas, na ordem, de cada tipo de linha; com contexto, entram req e rota no começo e empresa no fim. */
+const CHAVES: Record<string, string[]> = {
+  "[db] consulta lenta ": ["ms", "via", "tipo", "consulta", "resultado"],
+  "[db] espera por conexão ": ["ms", "via"],
+};
+
+/**
+ * Todos os avisos gravados, esperados ou não: uma string só, as chaves exatas do tipo da linha, ms a partir do limiar,
+ * consulta igual ao hash de um dos sqls enviados pelo executor e nenhum texto proibido. ms e consulta ficam fora da busca:
+ * 22012 ms é uma duração legítima, não um SQLSTATE, e o hash pode ter os mesmos algarismos.
+ */
+function conferirAvisos(avisos: Avisos, sqls: string[], proibidos: string[]) {
+  for (const args of avisos) {
+    assert.equal(args.length, 1, "um argumento só no console.warn");
+    const l = args[0];
+    assert.ok(typeof l === "string", "o argumento é uma string");
+    const inicio = Object.keys(CHAVES).find((c) => l.startsWith(c));
+    assert.ok(inicio, l);
+    const d = json(l);
+    assert.equal(l, inicio + JSON.stringify(d), "só o JSON depois do evento");
+    assert.deepEqual(Object.keys(d), "req" in d ? ["req", "rota", ...CHAVES[inicio], "empresa"] : CHAVES[inicio], l);
+    const { ms, consulta, ...demais } = d;
+    assert.ok(Number.isSafeInteger(ms) && ms >= 500, l);
+    if ("consulta" in d) assert.ok(sqls.map(hashDaConsulta).includes(consulta), l);
+    for (const valor of Object.values(demais)) for (const proibido of proibidos) {
+      assert.ok(!String(valor).includes(proibido), "vazou " + proibido + ": " + l);
+    }
+  }
+}
+
+/** As linhas de consulta lenta deste SQL, pelo hash. */
+const linhasDaConsulta = (avisos: Avisos, sql: string) =>
+  avisos.map((a) => String(a[0])).filter((l) => l.startsWith("[db] consulta lenta {") && json(l).consulta === hashDaConsulta(sql));
+
+/** A linha deste SQL (executado uma vez só): exatamente uma, com a via, o tipo e o resultado dados. */
+function conferirLinha(avisos: Avisos, sql: string, via: string, tipo: string, resultado: string) {
+  const achadas = linhasDaConsulta(avisos, sql);
+  assert.equal(achadas.length, 1, `${sql}\n${avisos.join("\n")}`);
   const d = json(achadas[0]);
   assert.deepEqual([d.via, d.tipo, d.resultado], [via, tipo, resultado], achadas[0]);
-  assert.ok(Number.isSafeInteger(d.ms) && d.ms >= 500, achadas[0]);
   return d;
 }
 
@@ -90,8 +122,8 @@ async function comPoolDescartavel(corpo: (pool: ReturnType<typeof poolDescartave
 }
 
 test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, sem SQL na linha", async (t) => {
-  const linhas: string[] = [];
-  t.mock.method(console, "warn", (...a: unknown[]) => { linhas.push(String(a[0])); });
+  const avisos: Avisos = [];
+  t.mock.method(console, "warn", (...a: unknown[]) => { avisos.push(a); });
   await comPoolDescartavel(async (_pool, conexao) => {
     // Direto na conexão física do pool (a única), a mesma que executa cada SET LOCAL abaixo.
     const prazoDaConexao = async () => (await conexao.query<{ v: string }>("SELECT current_setting('statement_timeout') AS v")).rows[0].v;
@@ -102,8 +134,7 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     const r = await comContexto({ req: ID, rota: "/api/teste/[id]", metodo: "GET" }, () => db().query<{ um: number }>(lenta));
     assert.equal(r.rows[0].um, 1);
     assert.equal(r.rowCount, 1);
-    const d1 = conferirLinha(linhas, lenta, "pool", "SELECT", "ok");
-    assert.deepEqual(Object.keys(d1), ["req", "rota", "ms", "via", "tipo", "consulta", "resultado", "empresa"]);
+    const d1 = conferirLinha(avisos, lenta, "pool", "SELECT", "ok");
     assert.equal(d1.req, ID);
     assert.equal(d1.rota, "/api/teste/[id]");
     assert.equal(d1.empresa, null);
@@ -113,8 +144,8 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     const naLeitura = "WITH x AS (SELECT pg_sleep(0.6)) SELECT * FROM x";
     await withTransaction(async (tx) => { await tx.query(naTransacao); });
     await withTransacaoLeitura(async (tx) => { await tx.query(naLeitura); });
-    conferirLinha(linhas, naTransacao, "transacao", "SELECT", "ok");
-    conferirLinha(linhas, naLeitura, "transacao", "WITH", "ok");
+    conferirLinha(avisos, naTransacao, "transacao", "SELECT", "ok");
+    conferirLinha(avisos, naLeitura, "transacao", "WITH", "ok");
 
     // Controle: o mesmo cancelamento direto na conexão física, sem o executor nem o observador. A mensagem do servidor sai
     // no idioma do cluster (lc_messages); o erro que sobe pelo executor tem de trazer a mesma.
@@ -122,7 +153,7 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
       const e = await conexao.query(sql).then(() => null, (erro: unknown) => erro as Error & { code?: string });
       assert.equal(e?.code, codigo);
       assert.ok(e.message, "o controle tem mensagem");
-      assert.equal(linhasDaConsulta(linhas, sql).length, 0, "o controle não passa pelo observador");
+      assert.equal(linhasDaConsulta(avisos, sql).length, 0, "o controle não passa pelo observador");
       return e.message;
     };
     const canceladaNoControle = await mensagemDeControle("SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(20)", "57014");
@@ -130,10 +161,11 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     assert.equal(await prazoDaConexao(), "30s");
 
     // Cancelada (57014) na transação: SET LOCAL statement_timeout curto só nesta transação de teste; o MESMO erro sobe.
+    const prazoCurto = "SET LOCAL statement_timeout = '550ms'";
     const canceladaNaTransacao = "SELECT pg_sleep(20)";
     let erroDaTransacao: unknown;
     await assert.rejects(
-      withTransaction(async (tx) => { await tx.query("SET LOCAL statement_timeout = '550ms'"); await tx.query(canceladaNaTransacao); }),
+      withTransaction(async (tx) => { await tx.query(prazoCurto); await tx.query(canceladaNaTransacao); }),
       (e) => { erroDaTransacao = e; return (e as { code?: string }).code === "57014"; },
     );
     assert.ok(erroDaTransacao instanceof Error);
@@ -142,32 +174,32 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     // Cancelada na via pool: uma consulta simples com duas instruções roda numa transação implícita, e o SET LOCAL vale só nela.
     const canceladaNoPool = "SET LOCAL statement_timeout = '550ms'; SELECT pg_sleep(20)";
     await assert.rejects(db().query(canceladaNoPool), (e) => (e as { code?: string }).code === "57014");
-    conferirLinha(linhas, canceladaNaTransacao, "transacao", "SELECT", "cancelada");
-    conferirLinha(linhas, canceladaNoPool, "pool", "outro", "cancelada");
+    conferirLinha(avisos, canceladaNaTransacao, "transacao", "SELECT", "cancelada");
+    conferirLinha(avisos, canceladaNoPool, "pool", "outro", "cancelada");
     // A mesma conexão volta ao 30s de sessão do conector (o SET LOCAL acabou com a transação implícita).
     assert.equal(await prazoDaConexao(), "30s");
 
     // Erro comum lento: resultado erro (mensagem e código fora da linha).
     const comErro = "SELECT CASE WHEN pg_sleep(0.6) IS NULL THEN 0 ELSE 1 / (random() * 0)::int END";
     await assert.rejects(db().query(comErro), (e) => (e as { code?: string }).code === "22012");
-    conferirLinha(linhas, comErro, "pool", "SELECT", "erro");
+    conferirLinha(avisos, comErro, "pool", "SELECT", "erro");
 
-    // Em todas as linhas gravadas, esperadas ou não.
-    for (const l of linhas) for (const proibido of ["pg_sleep", "statement_timeout", canceladaNoControle, divisaoNoControle, "22012", "57014"]) {
-      assert.ok(!l.includes(proibido), `vazou ${proibido}: ${l}`);
-    }
+    // Em todos os avisos gravados, esperados ou não.
+    conferirAvisos(avisos, [lenta, naTransacao, naLeitura, prazoCurto, canceladaNaTransacao, canceladaNoPool, comErro],
+      ["pg_sleep", "statement_timeout", "random", canceladaNoControle, divisaoNoControle, "22012", "57014"]);
   });
 });
 
 test("6c-1: espera por conexão com o pool cheio (via transacao), a partir de 500 ms", async (t) => {
-  const linhas: string[] = [];
-  t.mock.method(console, "warn", (...a: unknown[]) => { linhas.push(String(a[0])); });
+  const avisos: Avisos = [];
+  t.mock.method(console, "warn", (...a: unknown[]) => { avisos.push(a); });
   await comPoolDescartavel(async (pool) => {
     // A única conexão já está ocupada quando a transação começa. Só depois que a transação entra na fila (a medição começou
     // antes disso) a conexão é segurada por mais 0,7 s: a espera passa de 500 ms sem depender de timer nem da carga.
+    const rapida = "SELECT 1";
     const ocupada = await pool.connect();
     const naFila = pool.proximoNaFila();
-    const transacao = comContexto({ req: ID, rota: "/api/espera", metodo: "POST" }, () => withTransaction(async (tx) => { await tx.query("SELECT 1"); }));
+    const transacao = comContexto({ req: ID, rota: "/api/espera", metodo: "POST" }, () => withTransaction(async (tx) => { await tx.query(rapida); }));
     try {
       await Promise.race([naFila, transacao]);
       await ocupada.query("SELECT pg_sleep(0.7)");
@@ -176,14 +208,12 @@ test("6c-1: espera por conexão com o pool cheio (via transacao), a partir de 50
       await Promise.allSettled([transacao]);
     }
     await transacao;
-    const espera = linhas.filter((l) => l.startsWith("[db] espera por conexão"));
-    assert.equal(espera.length, 1, linhas.join("\n"));
+    conferirAvisos(avisos, [rapida], [rapida, "pg_sleep", "22012", "57014"]);
+    const espera = avisos.map((a) => String(a[0])).filter((l) => l.startsWith("[db] espera por conexão"));
+    assert.equal(espera.length, 1, avisos.join("\n"));
     const d = json(espera[0]);
-    assert.deepEqual(Object.keys(d), ["req", "rota", "ms", "via", "empresa"]);
     assert.equal(d.via, "transacao");
     assert.equal(d.req, ID);
     assert.equal(d.rota, "/api/espera");
-    assert.ok(Number.isSafeInteger(d.ms) && d.ms >= 500, String(d.ms));
-    for (const l of linhas) assert.ok(!l.includes("SELECT 1"), `vazou o SQL: ${l}`);
   });
 });
