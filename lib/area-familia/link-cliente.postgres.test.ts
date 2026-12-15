@@ -310,6 +310,29 @@ test("161: o código só entra com o link ativo e a chave ligada", { skip: !opt(
     assert.equal(p.ok, true);
     await isolado(async () => { assert.equal((await confirmar(f, p)).ok, true, "com o link ativo, entra"); });
     await isolado(async () => { assert.deepEqual(soRecusa(await confirmar(f, p, { semChave: true })), RECUSA, "chave desligada entre o pedido e o código"); });
+    // Com um link de festa da mesma pessoa também ativo, cada código segue o link que o pediu: nenhum dos dois cobre o outro.
+    await isolado(async () => {
+      const daFesta = tokenDe((await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE")).caminho);
+      assert.equal((await confirmar(f, p)).ok, true, "o código do link do cliente entra com os dois ativos");
+      const doCliente = await pedir(f, token);
+      const sessoes = async () => (await a.query("SELECT count(*)::int AS n FROM area_familia_sessoes WHERE festa_id = $1::uuid", [f.festaId])).rows[0].n;
+      const antes = await sessoes();
+      await isolado(async () => { assert.equal((await confirmar(f, doCliente, { semChave: true })).ok, false, "chave desligada: o link de festa ativo não cobre o código"); });
+      await isolado(async () => {
+        await a.query("SELECT kidmais161_revogar_link_cliente($1::uuid, $2::uuid, 'BUFFET_REVOGOU')", [f.clienteId, f.ctx.empresaId]);
+        assert.equal((await confirmar(f, doCliente)).ok, false, "link do cliente revogado: o link de festa ativo não cobre o código");
+        await acao(f, "GERAR");
+        assert.equal((await confirmar(f, doCliente)).ok, false, "nem o link do cliente gerado depois");
+      });
+      assert.equal(await sessoes(), antes, "nenhuma sessão nasceu das recusas");
+      const pedidoDaFesta = await pedir(f, daFesta);
+      await isolado(async () => { assert.equal((await confirmar(f, pedidoDaFesta, { semChave: true })).ok, true, "código do link de festa: formato de antes, com ou sem a chave"); });
+      await isolado(async () => {
+        await a.query("UPDATE festa_links_area SET revogado_em = clock_timestamp(), motivo_revogacao = 'NOVO_LINK' WHERE festa_id = $1::uuid AND revogado_em IS NULL", [f.festaId]);
+        assert.equal((await confirmar(f, pedidoDaFesta)).ok, false, "link de festa revogado: o link do cliente ativo não cobre o código");
+      });
+      assert.equal((await confirmar(f, pedidoDaFesta)).ok, true);
+    });
     // Revogação direta (sem cancelar o código): a prova do link na confirmação segura sozinha.
     await isolado(async () => {
       await a.query("SELECT kidmais161_revogar_link_cliente($1::uuid, $2::uuid, 'BUFFET_REVOGOU')", [f.clienteId, f.ctx.empresaId]);
@@ -334,6 +357,12 @@ test("161: mescla revoga o link do cadastro secundário; desfeita, não devolve;
     assert.deepEqual(soRecusa(await pedir(f, tokenDe(secundario.caminho))), RECUSA);
     await recusaServico(() => acao(f, "GERAR"), "CADASTRO_MESCLADO", 409);
     await recusaServico(() => acao(f, "GERAR_NOVO"), "CADASTRO_MESCLADO", 409);
+    // A festa continua no cadastro secundário, que o link do principal não abre: o painel dela volta ao link da festa.
+    await isolado(async () => {
+      assert.equal(await doCliente().gerarLinkPelaFesta(executor(a), f.ctx, f.festaId, SEGREDO), null);
+      const daFesta = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE", SEGREDO);
+      assert.equal((await entrar(f, tokenDe(daFesta.caminho))).festaId, f.festaId, "o link da festa abre a festa do cadastro mesclado");
+    });
     await recusaBanco("INSERT INTO cliente_links_area (id, cliente_id, empresa_id, token_hash, criado_por_usuario_id) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4::uuid)",
       [f.clienteId, f.ctx.empresaId, "c".repeat(64), f.ctx.usuarioId], /cadastro mesclado não recebe link/, "link em cadastro mesclado");
     // Desfazer a mescla (sem caminho no produto): as outras travas do cadastro ficam desligadas, a da 161 não.
@@ -353,6 +382,8 @@ test("161: mescla revoga o link do cadastro secundário; desfeita, não devolve;
     }
     await recusaServico(() => doCliente().gerarLinkPelaFesta(executor(a), alheia.ctx, principal.festaId, SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
     await recusaServico(() => doCliente().mostrarLinkDoSegundo(executor(a), alheia.ctx, principal.festaId, "MOSTRAR", SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
+    await recusaServico(() => doCliente().gerarLinkPelaFesta(executor(a), f.ctx, "nao-e-uuid", SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
+    await recusaServico(() => doCliente().mostrarLinkDoSegundo(executor(a), f.ctx, "nao-e-uuid", "MOSTRAR", SEGREDO), "FESTA_NAO_ENCONTRADA", 404);
     assert.deepEqual(await trilha(alheia.ctx.empresaId), []);
   });
 });
@@ -366,6 +397,12 @@ test("161: painel da festa — o contratante recebe o link do cliente; o segundo
     assert.ok(pelaFesta);
     assert.equal((await doCliente().gerarLinkPelaFesta(executor(a), f.ctx, outra.festaId, SEGREDO))?.caminho, pelaFesta.caminho, "o mesmo link nas duas festas do cliente");
     assert.equal((await acao(f, "MOSTRAR")).caminho, pelaFesta.caminho);
+    // Esta festa fechada e outra aberta: a recusa é a da festa (gerarLinkArea), não "este cliente não tem festa aberta".
+    await isolado(async () => {
+      await mudarData(outra, -40);
+      assert.equal(await doCliente().gerarLinkPelaFesta(executor(a), f.ctx, outra.festaId, SEGREDO), null);
+      await recusaServico(() => admin().gerarLinkArea(executor(a), f.ctx, outra.festaId, "CONTRATANTE", SEGREDO), "AREA_INDISPONIVEL", 409);
+    });
 
     const mostrar = (motivo: "MOSTRAR" | "COPIAR_LINK" = "MOSTRAR", segredo = SEGREDO) => doCliente().mostrarLinkDoSegundo(executor(a), f.ctx, f.festaId, motivo, segredo);
     await recusaServico(() => mostrar(), "LINK_AUSENTE", 409);
@@ -414,6 +451,8 @@ test("161: regras do banco por SQL direto — link, revogação, trilha e rollba
     await recusaBanco(EVENTO, [f.ctx.empresaId, linkId, null, f.ctx.usuarioId, "LINK_VISTO", "https://x/#token"], /kidmais161_eventos_motivo_check/, "endereço no motivo");
     await recusaBanco("UPDATE area_familia_link_eventos SET motivo = 'OUTRO' WHERE cliente_link_id = $1::uuid", [linkId], /somente acréscimo/, "evento alterado");
     await recusaBanco("DELETE FROM area_familia_link_eventos WHERE cliente_link_id = $1::uuid", [linkId], /somente acréscimo/, "evento apagado");
+    await recusaBanco("TRUNCATE area_familia_link_eventos", [], /somente acréscimo/, "trilha truncada");
+    await recusaBanco("TRUNCATE cliente_links_area CASCADE", [], /somente acréscimo/, "trilha truncada pelos links");
 
     // Rollback com dados: recusado com a confirmação de vazio; com a opção explícita, os links do cliente deixam de existir.
     const down = (opcao: string) => `SET LOCAL kidmais.rollback_161 = '${opcao}'; ${semTransacao(DOWN)}`;
@@ -444,6 +483,28 @@ test("161 ausente (ou incompleta), chave ligada: tudo como antes", { skip: !opt(
     assert.deepEqual(soRecusa(await pedir(f, derivarTokenLink(SEGREDO, "cliente", randomUUID()))), RECUSA);
     const link = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "CONTRATANTE", SEGREDO);
     assert.equal((await entrar(f, tokenDe(link.caminho))).festaId, f.festaId, "a entrada pelo link da festa não muda");
+    // Sem a 161 o segredo não é usado, no painel nem na ação da família: o token é aleatório e não confere com o id do link.
+    const derivado = async (caminho: string) => {
+      const hash = hashTokenArea(tokenDe(caminho));
+      const l = (await a.query<{ id: string }>("SELECT id::text AS id FROM festa_links_area WHERE token_hash = $1", [hash])).rows[0];
+      return hashTokenArea(derivarTokenLink(SEGREDO, "festa", l.id)) === hash;
+    };
+    assert.equal(await derivado(link.caminho), false, "painel");
+    const familia = carregar<typeof import("./acoes.ts")>("lib/area-familia/acoes.ts");
+    const sessao = await entrar(f, tokenDe(link.caminho));
+    const convite = await familia.executarAcaoFamilia(executor(a), sessao, { acao: "CONVIDAR_SEGUNDO", nome: "João Segundo", whatsapp: "(21) 98888-7777" } as never,
+      { pepper: pepper(), hoje: dia(0), segredoLink: SEGREDO }) as { ok: boolean; caminho: string };
+    assert.equal(convite.ok, true);
+    assert.equal(await derivado(convite.caminho), false, "ação da família");
+    // O link de antes da 161 continua abrindo depois dela, mas não pode ser mostrado de novo.
+    if (com161) {
+      await validarAgora(a);
+      await a.query("ALTER TABLE public.clientes ENABLE TRIGGER kidmais161_clientes_mesclado_trg");
+      await recusaServico(() => doCliente().mostrarLinkDoSegundo(executor(a), f.ctx, f.festaId, "MOSTRAR", SEGREDO), "LINK_NAO_RECUPERAVEL", 409);
+      await entrar(f, tokenDe(link.caminho));
+      const depois = await admin().gerarLinkArea(executor(a), f.ctx, f.festaId, "SEGUNDO_RESPONSAVEL", SEGREDO);
+      assert.equal(await derivado(depois.caminho), true, "com a 161, o link novo é calculado");
+    }
   });
 });
 
@@ -461,10 +522,14 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
   const prenderEmpresa = (f: Festa) => a.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [f.ctx.empresaId]);
   try {
     let f: Festa;
+    let g: Festa;
     let token: string;
+    let tokenG: string;
     try {
       f = await festa(40);
       token = tokenDe((await acao(f, "GERAR")).caminho);
+      g = await festa(45, { c: f.c });
+      tokenG = tokenDe((await acao(g, "GERAR")).caminho);
       await a.query("COMMIT");
     } finally { nativos.clear(); restaurarPool(); }
 
@@ -476,6 +541,30 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     const segundo = await acao(f, "GERAR_NOVO");
     await a.query("COMMIT");
     assert.deepEqual(soRecusa(await semPessoa), RECUSA, "a entrada que esperou relê o link e recusa");
+    assert.deepEqual(await contratantes(f.festaId), [], "a entrada recusada não deixa pessoa criada pelo link revogado");
+
+    // 0b. A festa escolhida é invalidada durante a espera (pela empresa; depois, pela própria festa): recusa comum, sem pessoa.
+    const invalidar = async (valor: boolean) => {
+      await a.query("ALTER TABLE public.festas DISABLE TRIGGER USER");
+      await a.query(valor
+        ? "UPDATE festas SET invalidada_em = clock_timestamp(), invalidada_por = $2::uuid, motivo_invalidacao = 'teste 161' WHERE id = $1::uuid"
+        : "UPDATE festas SET invalidada_em = NULL, invalidada_por = NULL, motivo_invalidacao = NULL WHERE id = $1::uuid AND $2::uuid IS NOT NULL", [g.festaId, g.ctx.usuarioId]);
+      await a.query("ALTER TABLE public.festas ENABLE TRIGGER USER");
+    };
+    for (const espera of ["empresa", "festa"] as const) {
+      await a.query("BEGIN");
+      if (espera === "empresa") await prenderEmpresa(g); else await invalidar(true);
+      let saiu = false;
+      const invalida = emConexao(b, () => pedir(g, tokenG, { conexao: b })).then((r) => { saiu = true; return r; });
+      await pausa(250);
+      assert.equal(saiu, false, `a entrada espera (${espera})`);
+      if (espera === "empresa") await invalidar(true);
+      await a.query("COMMIT");
+      assert.deepEqual(soRecusa(await invalida), RECUSA, `festa invalidada durante a espera (${espera})`);
+      assert.deepEqual(await contratantes(g.festaId), []);
+      await emConexao(a, () => invalidar(false));
+    }
+    assert.equal((await emConexao(b, () => pedir(g, tokenG, { conexao: b }))).ok, true, "válida de novo, o mesmo link abre");
     token = tokenDe(segundo.caminho);
 
     // 1. A entrada começa antes: a troca só conclui depois do COMMIT dela, e o código já pedido não entra.
@@ -504,6 +593,21 @@ test("161: corrida — \"Gerar link novo\" × entrada pelo link anterior, nas du
     assert.deepEqual(soRecusa(await entrada), RECUSA);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM cliente_links_area WHERE cliente_id = $1::uuid AND revogado_em IS NULL", [f.clienteId])).rows[0].n, 1, "um link ativo");
     assert.equal((await linkDoBanco(quarto.linkId)).ativo, true);
+
+    // 2b. O mesmo com o link de FESTA de antes: a entrada espera a pessoa, relê o link já revogado e não pede código.
+    const daFesta = await emConexao(a, async () => { await prenderEmpresa(g); return admin().gerarLinkArea(executor(a), g.ctx, g.festaId, "CONTRATANTE"); });
+    assert.equal((await contratantes(g.festaId)).length, 1);
+    await a.query("BEGIN");
+    await prenderEmpresa(g);
+    await acao(g, "GERAR_NOVO");
+    let saiuFesta = false;
+    const antigaDaFesta = emConexao(b, () => pedir(g, tokenDe(daFesta.caminho), { conexao: b })).then((r) => { saiuFesta = true; return r; });
+    await pausa(200);
+    assert.equal(saiuFesta, false, "a entrada pelo link da festa espera a troca");
+    await a.query("COMMIT");
+    const recusada = await antigaDaFesta;
+    assert.deepEqual([soRecusa(recusada), recusada.codigo], [RECUSA, ""], "link de festa revogado durante a espera: nenhum código");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM validacoes_identidade_cliente v JOIN festa_pessoas p ON p.id = v.festa_pessoa_id WHERE p.festa_id = $1::uuid AND v.status = 'PENDENTE'", [g.festaId])).rows[0].n, 0);
 
     // 3. Mescla × geração: a geração espera a mescla e recusa (o link nunca nasce num cadastro já mesclado).
     const principal = await novoCliente(f.ctx.empresaId);

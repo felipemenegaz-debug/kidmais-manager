@@ -46,7 +46,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(oid) || '|' || tgenabled::text, E'\n' ORDER BY tgname), 'UTF8')), 'hex')
         FROM pg_trigger WHERE tgname LIKE 'kidmais161\_%' AND NOT tgisinternal)
-     IS DISTINCT FROM 'b2845a91e7172d1bbdb69fb4498b80c46595ce65cf1764555bd02dcdf2262449' THEN
+     IS DISTINCT FROM '2028a292c8a214c77eda233bca386a7b290788216f6812a125988139d5f8f27c' THEN
     RAISE EXCEPTION '161: gatilhos kidmais161_* ausentes, desligados ou divergentes';
   END IF;
   FOR item IN SELECT * FROM (VALUES

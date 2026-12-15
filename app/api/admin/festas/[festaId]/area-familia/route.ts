@@ -5,7 +5,7 @@ import {
   resumoAreaFamilia, salvarAvisoFixo, tratarAvisoPagamento,
 } from "@/lib/area-familia/admin";
 import { areaFamiliaLigada, pepperIdentidade, segredoLinkEmUso } from "@/lib/area-familia/http";
-import { gerarLinkPelaFesta, mostrarLinkDoSegundo } from "@/lib/area-familia/link-cliente";
+import { gerarLinkPelaFesta, MENSAGEM_MOSTRAR_INDISPONIVEL, mostrarLinkDoSegundo } from "@/lib/area-familia/link-cliente";
 import { repetirSeTravaOcupada } from "@/lib/area-familia/varias-festas";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
@@ -81,7 +81,7 @@ export const POST = rota("/api/admin/festas/[festaId]/area-familia", async funct
     }
     const segredo = segredoLinkEmUso();
     if (input.acao === "MOSTRAR_LINK_SEGUNDO" && !segredo) {
-      return jsonNoStore({ ok: false, erro: "O link do cliente ainda não está disponível.", codigo: "LINK_CLIENTE_INDISPONIVEL" }, { status: 503 });
+      return jsonNoStore({ ok: false, erro: MENSAGEM_MOSTRAR_INDISPONIVEL, codigo: "LINK_CLIENTE_INDISPONIVEL" }, { status: 503 });
     }
     // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.
     const executar = () => withTenantTransaction(sessao, null, async (tx, tenant) => {

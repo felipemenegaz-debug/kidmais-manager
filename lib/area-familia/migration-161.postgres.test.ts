@@ -67,7 +67,7 @@ test("161: ciclo — precheck → up → postcheck; repetidos recusam; down conf
   await a.query(UP);
   await a.query(POS);
   const da161 = await catalogo();
-  assert.equal(da161.gatilhos.length, da160.gatilhos.length + 5);
+  assert.equal(da161.gatilhos.length, da160.gatilhos.length + 6);
   assert.equal(da161.funcoes.length, da160.funcoes.length + 6);
   for (const parte of ["colunas", "constraints", "gatilhos", "indices", "funcoes"] as const) {
     const depois = new Set(da161[parte]);
@@ -120,6 +120,7 @@ const NEGATIVOS: Array<[string, string, RegExp]> = [
   ["evento sem autor", `ALTER TABLE ${E} DROP CONSTRAINT kidmais161_eventos_autor_check`, /restrições de area_familia_link_eventos divergentes/],
   ["índice de eventos ausente", "DROP INDEX public.kidmais161_eventos_festa_link_idx", /índices de area_familia_link_eventos divergentes/],
   ["gatilho da mescla desligado", "ALTER TABLE public.clientes DISABLE TRIGGER kidmais161_clientes_mesclado_trg", /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
+  ["gatilho do TRUNCATE ausente", `DROP TRIGGER kidmais161_eventos_sem_truncate_trg ON ${E}`, /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
   ["gatilho do acréscimo ausente", `DROP TRIGGER kidmais161_eventos_acrescimo_trg ON ${E}`, /gatilhos kidmais161_\* ausentes, desligados ou divergentes/],
   ["corpo da revogação trocado", "CREATE OR REPLACE FUNCTION public.kidmais161_revogar_link_cliente(p_cliente uuid, p_empresa uuid, p_motivo text) RETURNS uuid LANGUAGE sql SET search_path = public, pg_catalog AS 'SELECT NULL::uuid'", /definição divergente de/],
   ["função com SECURITY DEFINER", "ALTER FUNCTION public.kidmais161_cliente_mesclado() SECURITY DEFINER", /definição divergente de/],

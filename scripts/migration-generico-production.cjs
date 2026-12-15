@@ -491,8 +491,8 @@ const MIGRATIONS = Object.freeze({
       funcoes: [], referenciadas: ['empresas', 'clientes', 'aniversariantes', 'festas', 'contratos', 'festa_pessoas', 'usuarios_administrativos']}}),
   '161': congelar({escopo: 'link do cliente na área da família: tabelas novas cliente_links_area (um link ativo por cliente e empresa, só o SHA-256 do token, sem data) e area_familia_link_eventos (trilha só de acréscimo), seis funções kidmais161_*, gatilhos nas duas tabelas novas e AFTER UPDATE OF status em clientes (cadastro mesclado perde o link); nenhuma linha muda; SHARE ROW EXCLUSIVE em clientes e nas tabelas referenciadas até o COMMIT. Exige a 123, a 125 e a 156 e, no registro, a 160',
     arquivos: [['precheck', 'database/checks/20261214_161_precheck.sql', 'fe42d17a48cb87cdb75350b85863b620dd9375f557f62f06f30d99083271827e'],
-      ['migration', 'database/migrations/20261214_161_area_familia_link_cliente.sql', '6ccefe78245fb136c96ccec37155223e1a74381278f0d52a592e87dc3ae5da80'],
-      ['postcheck', 'database/checks/20261214_161_postcheck.sql', '0eea403663845fcc7feae8976469b2cc08ce200cf29dbfe7769db1e586889419']],
+      ['migration', 'database/migrations/20261214_161_area_familia_link_cliente.sql', '259c5abd17e33f46f2c04d656d9cc53f67f05ddc4d995d14bff2caba1066dead'],
+      ['postcheck', 'database/checks/20261214_161_postcheck.sql', '15eae27395b83cdcfc1dd5d3c9a5f4f28fe14bfb888ac28a9cc0520775d078b6']],
     // Todos presentes = presente; nenhum = ausente; mistura = parcial. Não troca objeto de migration anterior (sem sucessora).
     criados: [tabela('cliente_links_area'), tabela('area_familia_link_eventos'), funcao('kidmais161_link_cliente_inserir()'),
       funcao('kidmais161_link_cliente_imutavel()'), funcao('kidmais161_evento_link_coerente()'),

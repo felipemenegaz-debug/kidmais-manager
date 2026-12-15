@@ -12,6 +12,7 @@ import {
 } from "./lembrete.ts";
 
 export { textoLivre };
+import { segredoSeInstalado } from "./link-cliente-instalado.ts";
 import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
 
 /**
@@ -140,7 +141,7 @@ async function linkDoSegundo(tx: DbExecutor, s: SessaoArea, pessoaId: string, se
   )).rows[0];
   await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [s.festaId, pessoaId]);
   const id = randomUUID();
-  const token = tokenDoLinkDaFesta(id, segredo);
+  const token = tokenDoLinkDaFesta(id, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ id: string; expira_em: Date }>(
     `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_pessoa_id, id)
      VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid, $7::uuid) RETURNING id::text AS id, expira_em`,

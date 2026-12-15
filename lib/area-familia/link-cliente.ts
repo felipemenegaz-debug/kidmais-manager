@@ -3,6 +3,7 @@ import type { DbExecutor } from "../db/contracts.ts";
 import { SQL_FECHAMENTO_AREA, type EntradaPeloLinkDoCliente } from "./acesso.ts";
 import { AreaFamiliaError } from "./admin.ts";
 import { primeiroNome } from "./formato.ts";
+import { linkClienteInstalado } from "./link-cliente-instalado.ts";
 import { linkClienteLigado, segredoLinkArea } from "./regras-http.ts";
 import { caminhoArea, derivarTokenLink, hashesIguais, hashTokenArea } from "./tokens.ts";
 import { travarCadastro, travarFestasDoCadastro, travarSessoes } from "./varias-festas.ts";
@@ -16,19 +17,9 @@ import { travarCadastro, travarFestasDoCadastro, travarSessoes } from "./varias-
  * As funções do painel recebem a transação do tenant comprovado (withTenantTransaction) e a rota só responde depois do
  * COMMIT. Ordem das travas: empresa (prova de tenant) → cadastro → festas → cliente → contratantes → códigos → links.
  */
-export type CtxLinkCliente = { empresaId: string; usuarioId: string };
+export { linkClienteInstalado };
 
-/** A 161 inteira está aplicada? (as duas tabelas, a função de revogação e o gatilho da mescla, ligado) */
-export async function linkClienteInstalado(conexao: DbExecutor): Promise<boolean> {
-  const r = await conexao.query<{ ok: boolean }>(
-    `SELECT to_regclass('public.cliente_links_area') IS NOT NULL
-        AND to_regclass('public.area_familia_link_eventos') IS NOT NULL
-        AND to_regprocedure('public.kidmais161_revogar_link_cliente(uuid,uuid,text)') IS NOT NULL
-        AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.clientes')
-                     AND tgname = 'kidmais161_clientes_mesclado_trg' AND tgenabled = 'O') AS ok`,
-  );
-  return r.rows[0]?.ok === true;
-}
+export type CtxLinkCliente = { empresaId: string; usuarioId: string };
 
 /**
  * Festas abertas do cadastro ($1 = cliente, $2 = empresa): a mesma regra da 156 (SQL_FESTAS_DO_CADASTRO + área aberta),
@@ -86,8 +77,15 @@ const ENTRADA: EntradaPeloLinkDoCliente = {
     const atual = await ler();
     if (atual) return atual;
     // Só na primeira entrada em cada festa. A empresa vem antes (mesma ordem do painel): o INSERT pede KEY SHARE nela, e
-    // pedir depois da festa cruzaria travas com o painel.
+    // pedir depois da festa cruzaria travas com o painel. A festa é relida e presa: invalidada durante a espera, recusa (o
+    // gatilho da 123 daria erro no INSERT).
     await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [empresaId]);
+    const festa = await tx.query(
+      `SELECT 1 FROM festas f JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id
+        WHERE f.id = $1::uuid AND f.invalidada_em IS NULL AND c.status <> 'CANCELADO' AND fe.cliente_id = $2::uuid
+        FOR SHARE OF f`,
+      [link.festaId, link.clienteId]);
+    if (festa.rowCount !== 1) return null;
     await tx.query(
       `INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_usuario_id)
        VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid)
@@ -132,12 +130,17 @@ export type EstadoLinkCliente = {
   linksDeFestaAtivos: number;
 };
 
+/** Link do segundo responsável: a chave, o segredo ou a 161 faltam. */
+export const MENSAGEM_MOSTRAR_INDISPONIVEL = "Mostrar o link de novo ainda não está disponível. Gere um link novo.";
+
 type ClienteDoLink = { id: string; codigoEmpresa: string | null; mesclado: boolean };
 type LinkAtivo = { id: string; tokenHash: string; geradoEm: string; geradoPor: string | null };
 
 const CLIENTE_NAO_ENCONTRADO = () => new AreaFamiliaError("CLIENTE_NAO_ENCONTRADO", "Cliente não encontrado.", 404);
 const INDISPONIVEL = () => new AreaFamiliaError("LINK_CLIENTE_INDISPONIVEL", "O link do cliente ainda não está disponível.", 503);
 const SEM_FESTA_ABERTA = () => new AreaFamiliaError("AREA_INDISPONIVEL", "Este cliente não tem festa com a área aberta agora.", 409);
+const MOSTRAR_INDISPONIVEL = () => new AreaFamiliaError("LINK_CLIENTE_INDISPONIVEL", MENSAGEM_MOSTRAR_INDISPONIVEL, 503);
+const FESTA_NAO_ENCONTRADA = () => new AreaFamiliaError("FESTA_NAO_ENCONTRADA", "Festa não encontrada.", 404);
 const NAO_RECUPERAVEL = () => new AreaFamiliaError("LINK_NAO_RECUPERAVEL", "Este link não pode ser mostrado de novo. Gere um link novo.", 409);
 const SEM_LINK = () => new AreaFamiliaError("LINK_AUSENTE", "Este cliente ainda não tem link. Gere o link do cliente.", 409);
 const SEM_ENDERECO = () => new AreaFamiliaError("EMPRESA_SEM_ENDERECO", "Defina o endereço público do buffet antes de enviar o link.", 409);
@@ -258,7 +261,7 @@ export async function executarAcaoLinkCliente(
   const cliente = await clienteDaEmpresa(tx, ctx, id, true);
   const codigo = cliente.codigoEmpresa;
   if (!codigo) throw SEM_ENDERECO();
-  if (cliente.mesclado) throw new AreaFamiliaError("CADASTRO_MESCLADO", "Este cadastro foi juntado a outro. Use o link do cadastro principal.", 409);
+  if (cliente.mesclado) throw new AreaFamiliaError("CADASTRO_MESCLADO", "Este cadastro foi juntado a outro e não tem link do cliente. Gere o link no painel da festa.", 409);
   const aberta = (await festasAbertasDoCliente(tx, ctx.empresaId, id)).length > 0;
   const endereco = (token: string) => `${caminhoArea(codigo)}#${token}`;
   const ativo = await linkAtivo(tx, ctx, id);
@@ -281,29 +284,35 @@ export async function executarAcaoLinkCliente(
   return { linkId: ativo.id, caminho: endereco(token), geradoAgora: false };
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 async function festaDoBuffet(tx: DbExecutor, ctx: CtxLinkCliente, festaId: string) {
-  const r = (await tx.query<{ cliente_id: string; codigo: string | null; aberta: boolean; fecha_em: Date }>(
-    `SELECT fe.cliente_id::text AS cliente_id, e.codigo, ${SQL_FECHAMENTO_AREA} AS fecha_em,
+  if (!UUID.test(festaId)) throw FESTA_NAO_ENCONTRADA();
+  const r = (await tx.query<{ cliente_id: string; mesclado: boolean; codigo: string | null; aberta: boolean; fecha_em: Date }>(
+    `SELECT fe.cliente_id::text AS cliente_id, cl.status = 'MESCLADO' AS mesclado, e.codigo, ${SQL_FECHAMENTO_AREA} AS fecha_em,
             (f.invalidada_em IS NULL AND c.status <> 'CANCELADO' AND clock_timestamp() < ${SQL_FECHAMENTO_AREA}) AS aberta
        FROM festas f JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id
+       JOIN clientes cl ON cl.id = fe.cliente_id
        JOIN empresas e ON e.id = $2::uuid
       WHERE f.id = $1::uuid AND kidmais_123_empresa_da_festa(f.id) = $2::uuid`,
     [festaId, ctx.empresaId],
   )).rows[0];
-  if (!r) throw new AreaFamiliaError("FESTA_NAO_ENCONTRADA", "Festa não encontrada.", 404);
+  if (!r) throw FESTA_NAO_ENCONTRADA();
   return r;
 }
 
 /**
  * "Gerar link" do contratante no painel da festa, com a chave ligada (D-LC-4): gera ou mostra o link do cliente. `expiraEm` é
- * o fechamento da área desta festa (o link em si não tem data). Sem a 161: null, e a rota gera o link da festa como antes.
+ * o fechamento da área desta festa (o link em si não tem data). Null: a rota segue pelo link da festa, como antes. É o caso sem
+ * a 161, com a área desta festa fechada (a recusa é a de sempre) e com o cadastro mesclado: a festa continua no cadastro
+ * secundário, que o link do principal não abre.
  */
 export async function gerarLinkPelaFesta(
   tx: DbExecutor, ctx: CtxLinkCliente, festaId: string, segredo: Buffer,
 ): Promise<{ caminho: string; expiraEm: string } | null> {
   if (!(await linkClienteInstalado(tx))) return null;
   const f = await festaDoBuffet(tx, ctx, festaId);
-  if (!f.aberta) throw SEM_FESTA_ABERTA();
+  if (!f.aberta || f.mesclado) return null;
   const { caminho } = await executarAcaoLinkCliente(tx, ctx, f.cliente_id, "GERAR", segredo);
   if (!caminho) throw SEM_FESTA_ABERTA();
   return { caminho, expiraEm: new Date(f.fecha_em).toISOString() };
@@ -313,7 +322,7 @@ export async function gerarLinkPelaFesta(
 export async function mostrarLinkDoSegundo(
   tx: DbExecutor, ctx: CtxLinkCliente, festaId: string, motivo: "MOSTRAR" | "COPIAR_LINK" | "COPIAR_MENSAGEM", segredo: Buffer,
 ): Promise<{ linkId: string; caminho: string; expiraEm: string }> {
-  if (!(await linkClienteInstalado(tx))) throw INDISPONIVEL();
+  if (!(await linkClienteInstalado(tx))) throw MOSTRAR_INDISPONIVEL();
   const f = await festaDoBuffet(tx, ctx, festaId);
   if (!f.aberta) throw new AreaFamiliaError("AREA_INDISPONIVEL", "A área desta festa não está disponível.", 409);
   if (!f.codigo) throw SEM_ENDERECO();

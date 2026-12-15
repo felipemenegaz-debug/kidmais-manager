@@ -140,6 +140,9 @@ BEGIN
 END $$;
 CREATE TRIGGER kidmais161_eventos_acrescimo_trg BEFORE UPDATE OR DELETE ON area_familia_link_eventos
   FOR EACH ROW EXECUTE FUNCTION kidmais161_eventos_somente_acrescimo();
+-- TRUNCATE não passa pelo gatilho por linha. Também cobre TRUNCATE ... CASCADE vindo dos links (a FK traz esta tabela junto).
+CREATE TRIGGER kidmais161_eventos_sem_truncate_trg BEFORE TRUNCATE ON area_familia_link_eventos
+  FOR EACH STATEMENT EXECUTE FUNCTION kidmais161_eventos_somente_acrescimo();
 
 -- -----------------------------------------------------------------------------
 -- 3. Revogação

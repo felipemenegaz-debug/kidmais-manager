@@ -4,6 +4,7 @@ import { isUniqueViolation } from "../db/errors.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
 import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
+import { segredoSeInstalado } from "./link-cliente-instalado.ts";
 import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
 import { travarCadastro, travarFestasDoCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
@@ -205,7 +206,7 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
   await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [f.festaId, pessoaId]);
   // Com o segredo (161), o token vem do id do link e pode ser mostrado de novo (lib/area-familia/link-cliente.ts).
   const linkId = randomUUID();
-  const token = tokenDoLinkDaFesta(linkId, segredo);
+  const token = tokenDoLinkDaFesta(linkId, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ expira_em: Date }>(
     `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id, id)
      VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid, $7::uuid) RETURNING expira_em`,
