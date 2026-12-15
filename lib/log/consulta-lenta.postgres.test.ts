@@ -98,13 +98,27 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     await withTransacaoLeitura(async (tx) => { await tx.query("WITH x AS (SELECT pg_sleep(0.6)) SELECT * FROM x"); });
     assert.deepEqual(linhas.slice(1).map((l) => [json(l).via, json(l).tipo, json(l).resultado]), [["transacao", "SELECT", "ok"], ["transacao", "WITH", "ok"]]);
 
+    // Controle: o mesmo cancelamento direto na conexão física, sem o executor nem o observador. A mensagem do servidor sai
+    // no idioma do cluster (lc_messages); o erro que sobe pelo executor tem de trazer a mesma.
+    const mensagemDeControle = async (sql: string, codigo: string) => {
+      const e = await conexao.query(sql).then(() => null, (erro: unknown) => erro as Error & { code?: string });
+      assert.equal(e?.code, codigo);
+      assert.ok(e.message, "o controle tem mensagem");
+      return e.message;
+    };
+    const canceladaNoControle = await mensagemDeControle("SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(3)", "57014");
+    const divisaoNoControle = await mensagemDeControle("SELECT 1 / (random() * 0)::int", "22012");
+    assert.equal(await prazoDaConexao(), "30s");
+    assert.equal(linhas.length, 3, "o controle não passa pelo observador");
+
     // Cancelada (57014) na transação: SET LOCAL statement_timeout curto só nesta transação de teste; o MESMO erro sobe.
     let erroDaTransacao: unknown;
     await assert.rejects(
       withTransaction(async (tx) => { await tx.query("SET LOCAL statement_timeout = '550ms'"); await tx.query("SELECT pg_sleep(3)"); }),
       (e) => { erroDaTransacao = e; return (e as { code?: string }).code === "57014"; },
     );
-    assert.ok(erroDaTransacao instanceof Error && /statement timeout/.test(erroDaTransacao.message), "mensagem original para quem chamou");
+    assert.ok(erroDaTransacao instanceof Error);
+    assert.equal(erroDaTransacao.message, canceladaNoControle, "mensagem original para quem chamou");
     assert.equal(await prazoDaConexao(), "30s", "o SET LOCAL acabou com a transação");
     // Cancelada na via pool: uma consulta simples com duas instruções roda numa transação implícita, e o SET LOCAL vale só nela.
     await assert.rejects(db().query("SET LOCAL statement_timeout = '550ms'; SELECT pg_sleep(3)"), (e) => (e as { code?: string }).code === "57014");
@@ -118,7 +132,7 @@ test("6c-1: consulta lenta e espera por conexão gravadas pelo executor real, se
     await assert.rejects(db().query("SELECT CASE WHEN pg_sleep(0.6) IS NULL THEN 0 ELSE 1 / (random() * 0)::int END"), (e) => (e as { code?: string }).code === "22012");
     assert.equal(json(linhas[5]).resultado, "erro");
 
-    for (const l of linhas) for (const proibido of ["pg_sleep", "statement_timeout", "division", "canceling", "22012", "57014"]) {
+    for (const l of linhas) for (const proibido of ["pg_sleep", "statement_timeout", canceladaNoControle, divisaoNoControle, "22012", "57014"]) {
       assert.ok(!l.includes(proibido), `vazou ${proibido}: ${l}`);
     }
   });
