@@ -23,6 +23,7 @@ const HOST = "localhost";
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
+const { ambienteDoFilho } = require("./evidencia-ambiente.cjs");
 
 const raiz = path.resolve(__dirname, "..");
 const saida = process.argv[2];
@@ -196,7 +197,7 @@ async function principal() {
     const versaoNext = JSON.parse(fs.readFileSync(require.resolve("next/package.json", { paths: [raiz] }), "utf8")).version;
     registrar("data: " + new Date().toISOString() + " | node " + process.version + " | next " + versaoNext);
     registrar("app gerado em " + path.relative(raiz, app) + " (ignorado pelo git; apagado ao fim); id forjado do cliente: " + FORJADO);
-    const ambiente = { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" };
+    const ambiente = ambienteDoFilho(process.env, { NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" });
 
     etapa = "next build";
     const build = spawnSync(process.execPath, [next, "build"], { cwd: app, env: ambiente, encoding: "utf8", timeout: 600000 });
