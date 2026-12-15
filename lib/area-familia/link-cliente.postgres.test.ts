@@ -888,16 +888,55 @@ test("161: corrida da confirmação do código — link de festa renovado, pedid
     assert.deepEqual(soRecusa(await confirmarEm(versoes.f, naTroca)), RECUSA, "renovação da versão anterior");
     assert.equal(await tentativas(naTroca.validacaoId), 0);
 
-    // 1d. Código emitido pela versão anterior logo depois de uma troca: pode ter saído do link que caiu, e recusa. Sem troca recente, vale.
-    const comoAntes = (p: Pedido) => b.query("UPDATE validacoes_identidade_cliente SET criado_em = ultimo_envio_em WHERE id = $1::uuid", [p.validacaoId]);
-    const semTroca = await pedirEm(emissorAntigo.f, emissorAntigo.token);
-    if (com161) await semOrigem(semTroca, b);
-    await comoAntes(semTroca);
-    assert.equal((await confirmarEm(emissorAntigo.f, semTroca)).ok, true, "versão anterior, sem troca de link");
-    const aposTroca = await pedirEm(emissorAntigo.f, await emConexao(a, () => gerar(emissorAntigo.f)));
-    if (com161) await semOrigem(aposTroca, b);
-    await comoAntes(aposTroca);
-    assert.deepEqual(soRecusa(await confirmarEm(emissorAntigo.f, aposTroca)), RECUSA, "versão anterior, logo depois da troca");
+    // 1d. Código emitido pela versão anterior (o mesmo SQL dela: sem prender a festa, criado_em e ultimo_envio_em no now() da transação).
+    const emitirComoAntes = async (f: Festa, hashLink: string): Promise<Pedido | null> => {
+      const linha = (await b.query<{ pessoa: string; cliente: string; destino: string }>(
+        `SELECT p.id::text AS pessoa, fe.cliente_id::text AS cliente, cl.whatsapp AS destino
+           FROM festa_links_area l JOIN festa_pessoas p ON p.id = l.pessoa_id JOIN festas f ON f.id = p.festa_id
+           JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id JOIN clientes cl ON cl.id = fe.cliente_id
+          WHERE l.token_hash = $1 AND l.empresa_id = $2::uuid AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()
+          FOR UPDATE OF p FOR SHARE OF cl`, [hashLink, f.ctx.empresaId])).rows[0];
+      if (!linha) return null;
+      await b.query("UPDATE validacoes_identidade_cliente SET status = 'CANCELADA' WHERE festa_pessoa_id = $1::uuid AND status = 'PENDENTE'", [linha.pessoa]);
+      const expira = new Date(Date.now() + acesso().CODIGO_TTL_MS).toISOString();
+      const validacaoId = (await b.query<{ id: string }>(
+        `INSERT INTO validacoes_identidade_cliente (cliente_id, finalidade, festa_pessoa_id, canal, status, codigo_hash, codigo_expira_em, max_tentativas, max_envios, ultimo_envio_em)
+         VALUES ($1::uuid, 'AREA_FAMILIA', $2::uuid, 'WHATSAPP', 'PENDENTE', $3, $4::timestamptz, 5, 1, now()) RETURNING id::text AS id`,
+        [linha.cliente, linha.pessoa, hashCodigoArea("123456", pepper(), { clienteId: linha.cliente, destino: linha.destino, codigoExpiraEm: expira }), expira])).rows[0].id;
+      return { ok: true, validacaoId, codigo: "123456" };
+    };
+    const daAntiga = emissorAntigo.f;
+    const semTroca = await emConexao(b, () => emitirComoAntes(daAntiga, hashTokenArea(emissorAntigo.token)));
+    assert.ok(semTroca);
+    assert.equal((await confirmarEm(daAntiga, semTroca)).ok, true, "versão anterior, sem troca de link");
+
+    // Atravessa a renovação: o pedido começa depois da hora da revogação, ainda sem COMMIT, e enxerga o link que está caindo.
+    const pessoaAntiga = await pessoaDe(daAntiga);
+    const hashNovo = "d".repeat(64);
+    await a.query("BEGIN");
+    await a.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [daAntiga.festaId]);
+    await a.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [daAntiga.festaId, pessoaAntiga]);
+    await b.query("BEGIN");
+    const atravessou = await emitirComoAntes(daAntiga, hashTokenArea(emissorAntigo.token));
+    assert.ok(atravessou, "a versão anterior ainda vê o link como ativo");
+    const gravacao = a.query(`INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() + interval '30 days', $5::uuid)`,
+      [pessoaAntiga, daAntiga.festaId, daAntiga.ctx.empresaId, hashNovo, daAntiga.ctx.usuarioId]);
+    await b.query("COMMIT");
+    await gravacao;
+    await a.query("COMMIT");
+    const horas = (await a.query<{ depois: boolean }>(
+      "SELECT v.criado_em > l.revogado_em AS depois FROM validacoes_identidade_cliente v, festa_links_area l WHERE v.id = $1::uuid AND l.token_hash = $2",
+      [atravessou.validacaoId, hashTokenArea(emissorAntigo.token)])).rows[0];
+    assert.equal(horas.depois, true, "a hora do código é posterior à da revogação");
+    assert.deepEqual(soRecusa(await confirmarEm(daAntiga, atravessou)), RECUSA, "pedido que atravessou a renovação");
+    assert.equal(await tentativas(atravessou.validacaoId), 0);
+
+    // Pelo link novo, depois de a renovação terminar: confirma, sem esperar a validade de um código.
+    await pausa(5_250);
+    const peloNovo = await emConexao(b, () => emitirComoAntes(daAntiga, hashNovo));
+    assert.ok(peloNovo);
+    assert.equal((await confirmarEm(daAntiga, peloNovo)).ok, true, "versão anterior, pelo link novo, depois da renovação");
 
     // 2. Pedido novo × confirmação do código anterior: quem pede prende a pessoa e cancela o código; a confirmação espera a pessoa
     // sem segurar o código, e recusa. Na ordem inversa seria deadlock.

@@ -17,6 +17,12 @@ import { linkClienteInstalado } from "./link-cliente-instalado.ts";
  * As funções recebem a conexão/transação: a rota abre a transação (withTransaction) e as suítes usam a do teste.
  */
 export const CODIGO_TTL_MS = 10 * 60 * 1000;
+/**
+ * Código emitido pela versão anterior, durante a troca de versão: até quanto tempo depois da revogação de um link ele ainda pode ter
+ * saído desse link. Cobre só o resto da transação que revoga (gravar o link novo e o evento, COMMIT). Pelo link novo ninguém pede um
+ * código tão cedo: ele só aparece no painel depois do COMMIT e ainda precisa ser enviado, aberto e ter o documento digitado.
+ */
+export const FOLGA_TROCA_LINK_MS = 5_000;
 export const MAX_TENTATIVAS_CODIGO = 5;
 /** Códigos por pessoa: no máximo 3 por hora e 8 por dia. */
 export const CODIGOS_POR_HORA = 3;
@@ -65,15 +71,15 @@ type LinkDaPessoa = { tipo: OrigemCodigo["tipo"]; id: string; ativo: boolean; ca
  * Todos os links que já abriram a área para a pessoa, ativos ou não: os de festa dela e, com a 161 no banco, os do cliente (do
  * contratante). Com a chave do link do cliente desligada, eles contam como inativos. caiu_depois: link de festa revogado depois
  * de o código ser pedido (ver revogarLinksDaPessoa). Código pedido na versão anterior, durante a troca de versão, se reconhece por
- * criado_em igual a ultimo_envio_em (os dois eram o now() da transação): ele podia sair do link que acabara de cair, então qualquer
- * queda desde uma validade de código antes dele também conta.
+ * criado_em igual a ultimo_envio_em (os dois eram o now() da transação): ele podia sair de um link com a revogação ainda sem COMMIT,
+ * então a queda até FOLGA_TROCA_LINK_MS antes dele também conta.
  */
 async function linksDaPessoa(tx: DbExecutor, pessoaId: string, validacaoId: string, clienteLigado: boolean): Promise<LinkDaPessoa[]> {
   const festa = `SELECT 'festa' AS tipo, l.id::text AS id, l.revogado_em IS NULL AND l.expira_em > clock_timestamp() AS ativo,
                         coalesce(l.revogado_em >= v.criado_em - CASE WHEN v.criado_em = v.ultimo_envio_em THEN $3::int ELSE 0 END * interval '1 millisecond', false) AS caiu_depois
                    FROM validacoes_identidade_cliente v JOIN festa_links_area l ON l.pessoa_id = v.festa_pessoa_id
                   WHERE v.id = $2::uuid AND v.festa_pessoa_id = $1::uuid`;
-  if (!(await linkClienteInstalado(tx))) return (await tx.query<LinkDaPessoa>(festa, [pessoaId, validacaoId, CODIGO_TTL_MS])).rows;
+  if (!(await linkClienteInstalado(tx))) return (await tx.query<LinkDaPessoa>(festa, [pessoaId, validacaoId, FOLGA_TROCA_LINK_MS])).rows;
   return (await tx.query<LinkDaPessoa>(
     `${festa}
      UNION ALL
@@ -82,7 +88,7 @@ async function linksDaPessoa(tx: DbExecutor, pessoaId: string, validacaoId: stri
        JOIN festa_pessoas p ON p.id = v.festa_pessoa_id AND p.papel = 'CONTRATANTE'
        JOIN cliente_links_area k ON k.cliente_id = p.cliente_id AND k.empresa_id = p.empresa_id
       WHERE v.id = $2::uuid AND p.id = $1::uuid`,
-    [pessoaId, validacaoId, CODIGO_TTL_MS, clienteLigado])).rows;
+    [pessoaId, validacaoId, FOLGA_TROCA_LINK_MS, clienteLigado])).rows;
 }
 
 /**
