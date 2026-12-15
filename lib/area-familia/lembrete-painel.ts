@@ -6,7 +6,6 @@ import { lembreteInstalado } from "./lembrete.ts";
 import { withTransacaoLeitura } from "../db/postgres.ts";
 import { consultarSessao } from "../autenticacao/service.ts";
 import { executarNoTenantLeitura } from "../saas/provar-tenant.ts";
-import { anotarEmpresa } from "../log/contexto.ts";
 
 /**
  * Fidelidade 3b (160), painel: a ficha do cliente mostra as autorizações do lembrete de aniversário do grupo de cadastro
@@ -72,10 +71,8 @@ const HISTORICO_ENCERRADAS = 50;
 export async function lerLembretesDaFicha(token: string, empresaSolicitada: string | null, clienteId: string): Promise<LembretesDoCliente | null> {
   return withTransacaoLeitura(async (tx) => {
     const sessao = await consultarSessao(token, tx);
-    return executarNoTenantLeitura(tx, sessao, empresaSolicitada, (t, tenant) => {
-      anotarEmpresa(tenant.empresaComprovada); // Astra r5: a empresa no log de requisição lenta, como executarNoTenant
-      return lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId);
-    });
+    return executarNoTenantLeitura(tx, sessao, empresaSolicitada, (t, tenant) =>
+      lerLembretesDoCliente(t, tenant.empresaComprovada, clienteId));
   });
 }
 

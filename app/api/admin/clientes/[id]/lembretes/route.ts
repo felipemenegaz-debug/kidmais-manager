@@ -4,7 +4,6 @@ import { lerLembretesDaFicha, registrarPedidoParar } from "@/lib/area-familia/le
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
-import { rota } from "@/lib/log/rota";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -12,7 +11,7 @@ const corpo = z.object({ autorizacao: z.string().uuid() }).strict();
 const naoEncontrado = () => jsonNoStore({ ok: false, erro: "Cliente não encontrado.", codigo: "NAO_ENCONTRADO" }, { status: 404 });
 
 /** Fidelidade 3b (160): lembretes de aniversário autorizados pela família, na ficha do cliente. */
-export const GET = rota("/api/admin/clientes/[id]/lembretes", async function GET(request: NextRequest, context: RouteContext) {
+export async function GET(request: NextRequest, context: RouteContext) {
   try {
     await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await Promise.resolve(context.params)).id);
@@ -24,10 +23,10 @@ export const GET = rota("/api/admin/clientes/[id]/lembretes", async function GET
   } catch (error) {
     return apiErrorResponse(error);
   }
-});
+}
 
 /** Registra o pedido para parar feito pela família à equipe (G-4: o mesmo acesso de quem edita o cliente). */
-export const POST = rota("/api/admin/clientes/[id]/lembretes", async function POST(request: NextRequest, context: RouteContext) {
+export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().safeParse((await Promise.resolve(context.params)).id);
@@ -42,4 +41,4 @@ export const POST = rota("/api/admin/clientes/[id]/lembretes", async function PO
   } catch (error) {
     return apiErrorResponse(error);
   }
-});
+}
