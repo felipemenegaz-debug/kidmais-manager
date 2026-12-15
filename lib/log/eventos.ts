@@ -12,7 +12,11 @@ import { ehMetodoHttp } from "./contexto.ts";
  *   quando o tipo de origem já é uma união de códigos, como `'COMPENSADA' | 'SUBSTITUIDA_POR_PENDENCIA'`);
  * - `metodo` e `ms`: só nos eventos que já existiam na 6b-1 (`[Kidmais requisição] lenta` e os funis de
  *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`) e
- *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1.
+ *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1. 6c-1: `ms` também nos dois eventos `[db]`
+ *   (consulta lenta e espera por conexão), inteiro e sem null;
+ * - 6c-1 (`[db]`): `via` (pool|transacao), `tipo` (SELECT|INSERT|UPDATE|DELETE|WITH|outro), `consulta` (12 hexadecimais
+ *   minúsculos do SHA-256 do SQL, `^[0-9a-f]{12}$`) e `resultado` (ok|erro|cancelada), cada um por enumeração/formato
+ *   fechado. Nunca o SQL, parâmetros nem mensagem de erro (lib/log/consulta-lenta.ts).
  *
  * Um evento pode declarar zero chaves (6b-2c: linha sem valor variável, como `[creditos] resultado do estorno não
  * gravado`): sai só com o contexto, como o evento fora da tabela, mas o par fica declarado (a regra dos testes exige).
@@ -35,7 +39,15 @@ import { ehMetodoHttp } from "./contexto.ts";
 
 export const OMITIDO = "[omitido]";
 
-export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms";
+export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms" | "via" | "tipo" | "consulta" | "resultado";
+
+/** 6c-1: enumerações fechadas das chaves do `[db]` (as mesmas uniões de lib/db/observador-de-consulta.ts). */
+export const VIAS_DA_CONSULTA = ["pool", "transacao"] as const;
+export const TIPOS_DE_CONSULTA = ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "outro"] as const;
+export const RESULTADOS_DA_CONSULTA = ["ok", "erro", "cancelada"] as const;
+/** 12 primeiros hexadecimais (minúsculos) do SHA-256 do texto do SQL. */
+export const HASH_DA_CONSULTA = /^[0-9a-f]{12}$/;
+const pertence = (lista: readonly string[], valor: unknown) => typeof valor === "string" && lista.includes(valor);
 
 export type DeclaracaoDeEvento = Readonly<{
   prefixo: string;
@@ -231,6 +243,10 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[creditos]", evento: "resultado da criação da cobrança não gravado", chaves: SO_ERRO },
   { prefixo: "[creditos]", evento: "resultado do estorno não gravado - fica EM_CURSO", chaves: SEM_CHAVES },
   { prefixo: "[franquias]", evento: "pendência não registrada - a sincronização segue", chaves: SO_ERRO },
+
+  // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
+  { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },
+  { prefixo: "[db]", evento: "espera por conexão", chaves: ["ms", "via"] },
 ];
 
 const chaveDoPar = (prefixo: string, evento: string) => `${prefixo}\u0000${evento}`;
@@ -265,6 +281,14 @@ export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: D
       return typeof valor === "string" && CODIGO.test(valor) && !/\d{8}/.test(valor) ? valor : OMITIDO;
     case "motivo":
       return typeof valor === "string" && (declaracao.motivos ?? []).includes(valor) ? valor : OMITIDO;
+    case "via":
+      return pertence(VIAS_DA_CONSULTA, valor) ? valor : OMITIDO;
+    case "tipo":
+      return pertence(TIPOS_DE_CONSULTA, valor) ? valor : OMITIDO;
+    case "resultado":
+      return pertence(RESULTADOS_DA_CONSULTA, valor) ? valor : OMITIDO;
+    case "consulta":
+      return typeof valor === "string" && HASH_DA_CONSULTA.test(valor) ? valor : OMITIDO;
     default:
       return OMITIDO;
   }

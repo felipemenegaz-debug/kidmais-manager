@@ -39,6 +39,8 @@ function listarTestesPostgres(raiz) {
  * desses modelos: nenhuma suíte depende de banco deixado por outra. Suíte sem declaração é recusada.
  *   descartavel — estado do banco kidmais_pacotes_v1_descartavel;
  *   rollback    — estado do segundo banco kidmais_pacotes_v1_rollback, quando a suíte usa dois estados;
+ *   modelosExtras — modelos que a suíte usa como TEMPLATE de bancos próprios (kidmais_v1_modelo_*), além do estado em que
+ *                 roda; o executor os constrói na parte em que a suíte cair, sem criar execução nova (isso é `tambem`);
  *   alvo054     — o banco de trabalho é também o alvo autorizado do harness da 054 (KIDMAIS_054_*);
  *   semGuardaSalao — modelos em que a guarda dinâmica de escritores de salão NÃO é instalada, com o motivo (lista exata).
  */
@@ -111,6 +113,8 @@ const ESTADO_POSTGRES = {
   "lib/assinatura/cobranca-e8.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
   "lib/assinatura/contratacao-e8.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
   "lib/assinatura/transacao-com-prazo.postgres.test.ts": { descartavel: "atual", tambem: ["075"] },
+  // Observabilidade 6c-1 (15/12/2026): consulta lenta e espera por conexão pelo executor real (pg_sleep), sem schema próprio.
+  "lib/log/consulta-lenta.postgres.test.ts": { descartavel: "atual" },
   // Também depois da 061 e da 062: módulo Festa, formalização e agenda nativos (código novo em cada etapa).
   "lib/festas/tenant-festa.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "063", "094", "b14-P10", "b14-P11", "b14-P12", "b14-P12-sem091"] },
   "lib/ia-persistencia/migration-055.postgres.test.ts": { descartavel: "atual" },
@@ -436,7 +440,7 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
   "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151" },
-  "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "153" },
+  "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "153", modelosExtras: ["151"] },
   // 05/12/2026 (LOCAL): Etapa 5: revisão da proposta concluída (travas, situação do pedido, corridas).
   "lib/fechamentos/propostas/servico-pos-conclusao.postgres.test.ts": { descartavel: "151" },
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
@@ -564,9 +568,9 @@ const ESTADO_POSTGRES = {
   // F3b (05/12/2026): assinar e liberar num só pedido (falha no meio, repetições, chave, capacidade, senha, revisão operacional).
   "lib/contratos/services/assinar-e-liberar.postgres.test.ts": { descartavel: "145" },
   // F4a (07/12/2026): forma da 146 (anterior_id, sucessão adiada, nascimento, prazo, garantia × reserva, FKs depois de X, 019 × destino, multiplicidade da 094/133).
-  "lib/contratos/reservas/migration-146.postgres.test.ts": { descartavel: "146" },
+  "lib/contratos/reservas/migration-146.postgres.test.ts": { descartavel: "146", modelosExtras: ["151"] },
   "lib/contratos/reservas/soltar-reservas.postgres.test.ts": { descartavel: "146" },
-  "lib/contratos/reservas/servicos-f4a.postgres.test.ts": { descartavel: "146", tambem: ["151"] },
+  "lib/contratos/reservas/servicos-f4a.postgres.test.ts": { descartavel: "146", tambem: ["151"], modelosExtras: ["146", "151"] },
   // 03/12/2026: F3a-1 chave da intenção na criação do fechamento (banco exclusivo do modelo 145, duas conexões).
   "lib/fechamentos/services/fechamento-intencao.postgres.test.ts": { descartavel: "145" },
   // 18/11/2026: D3/D4 desconto por dia da semana (regras_desconto_pacote existe desde a 006; 122 = estado de staging).
@@ -718,6 +722,14 @@ function estadoDaSuite(raiz, arquivo) {
   return { relativo, ...estado };
 }
 
+/**
+ * Modelos que precisam existir no cluster para estas execuções, sem repetir: o estado de cada uma, o do banco de rollback
+ * e os `modelosExtras`. O executor constrói exatamente esta lista, por parte da rodada. Pura (testada sem banco).
+ */
+function modelosDaRodada(planos) {
+  return [...new Set(planos.flatMap(({ estado }) => [estado.descartavel, estado.rollback, ...(estado.modelosExtras ?? [])].filter(Boolean)))];
+}
+
 function arquivosDoCheckEstatico(raiz) {
   return [
     ...listarTestesEstaticos(raiz),
@@ -819,6 +831,7 @@ module.exports = {
   ambienteDaSuite,
   filtrarSuites,
   parteDaRodada,
+  modelosDaRodada,
   OPT_IN,
   BANCO,
   PASTAS,
