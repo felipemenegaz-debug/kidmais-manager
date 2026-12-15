@@ -1,6 +1,6 @@
 import { withTransaction, db } from '../../db/postgres.ts';
 import { ambienteAtendimento, atendimentoAtivo, audioAtivo, contatoPermitido, empresaPiloto, entendimentoSoRegras, origemMidia } from './configuracao.ts';
-import { comAvisoDeTranscricao, LIMITE_TEXTO_SAIDA, MARCA_AVISO_TRANSCRICAO, semAvisoDeTranscricao, temMarcaDeAviso, ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
+import { AVISO_TRANSCRICAO, comAvisoDeTranscricao, LIMITE_TEXTO_SAIDA, MARCA_AVISO_TRANSCRICAO, semAvisoDeTranscricao, temMarcaDeAviso, ehEncaminhamentoFixo, fonteEncaminhamento, mensagemEncaminhamento, dadoSensivel, entradaFaseB, comandoDireto, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, dataDeInteresse, hojeOperacao, janelaAberta, responder, type ConfiguracaoAtendimento, type Interpretacao, type OrigemMarcaPausa } from './core.ts';
 import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, existeEntradaPosteriorTratada, LIMITE_LEGENDA_ENVIO, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
@@ -8,6 +8,7 @@ import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './t
 import { ARQUIVO_DISPONIVEL_SQL, urlPublicaArquivo } from './arquivos.ts';
 import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
 import { campanhaDaMensagemSite, capturarOportunidadesPendentes, qualificaPedidoFesta, SQL_MARCA_PENDENTE, temMarcaPendente } from './walle/oportunidade.ts';
+import { comFraseDaCampanha, contextoDaCampanha, MARCA_CAMPANHA } from './walle/campanha.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empresasNaOrdemDoRodizio, lerPortao, modoEfetivo, pilotoOpcional, registrarVezDoRodizio, tentarAudioDaEmpresaCompartilhada, tentarLimpezaDeAudio, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
 import { avisarPassagensPendentes, contextoNaFila, marcaNaFila } from './aviso-equipe.ts';
@@ -981,15 +982,20 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     // Wall-e A1 (D-TA-2): a entrada respondida (`origem`, r2) é nota de voz transcrita com aviso ainda devido ⇒ o aviso fixo
     // abre a primeira saída do grupo, que leva a marca em `fonte` (r2); sem caber no limite, sai sem os dois.
     const aviso = await avisoDeTranscricaoDevido(tx, mensagem, origem);
+    // 162: frase fixa da campanha comprovada pelo protocolo do site, escrita por código (walle/campanha.ts). O aviso do
+    // áudio continua abrindo a resposta; sem caber no limite, sai sem a frase.
+    const campanha = await contextoDaCampanha(tx, { id: atual.id, empresa, ambiente }, resultado, hoje, LIMITE_TEXTO_SAIDA - (aviso ? AVISO_TRANSCRICAO.length + 2 : 0));
     let gravadas = 0;
     for (const [ordem, s] of resultado.saidas.slice(0, 10).entries()) {
       const a = s.anexo;
-      const original = a ? a.legenda : s.texto;
+      const resposta = a ? a.legenda : s.texto;
+      const comCampanha = campanha && ordem === 0 && !a && resposta ? comFraseDaCampanha(resposta, campanha.frase) : null;
+      const original = comCampanha ?? resposta;
       const comAviso = aviso && ordem === 0 ? comAvisoDeTranscricao(original, a ? LIMITE_LEGENDA_ENVIO : LIMITE_TEXTO_SAIDA, a ? 'UTF16' : 'CARACTERES') : null;
       gravadas += (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,origem_grupo_id,ordem,direcao,texto,estado,versao_conversa,midia_tipo,midia_url,midia_arquivo_id,midia_nome,midia_pronta_id,midia_pronta_versao,fonte,criada_em)
         VALUES($1,$2,$3,$4,$5,$6,'SAIDA',$7,'PENDENTE',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::timestamptz + $17::interval) ON CONFLICT DO NOTHING RETURNING id`,
       [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, comAviso ?? original, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
-        JSON.stringify(comAviso !== null ? { tipo: 'WALLE', fontes: s.fontes, [MARCA_AVISO_TRANSCRICAO]: true } : { tipo: 'WALLE', fontes: s.fontes }), base, `${ordem} milliseconds`])).rows.length;
+        JSON.stringify({ tipo: 'WALLE', fontes: s.fontes, ...(comAviso !== null ? { [MARCA_AVISO_TRANSCRICAO]: true } : {}), ...(comCampanha !== null ? { [MARCA_CAMPANHA]: campanha!.campanhaId } : {}) }), base, `${ordem} milliseconds`])).rows.length;
     }
     return gravadas;
     });

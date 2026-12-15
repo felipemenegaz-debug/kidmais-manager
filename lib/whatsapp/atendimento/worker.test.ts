@@ -9,6 +9,7 @@ import * as multiempresa from './multiempresa.ts';
 import * as avisoEquipe from './aviso-equipe.ts';
 import * as motivoFalha from './motivo-falha.ts';
 import * as oportunidade from './walle/oportunidade.ts';
+import * as campanhaWallE from './walle/campanha.ts';
 import type { Conversa, Mensagem } from './service.ts';
 import type { DependenciasWorker } from './worker.ts';
 
@@ -21,7 +22,7 @@ const RELEITURA_ESTADO = "SELECT m.estado,to_jsonb(m)->>'motivo_cancelamento' AS
 const { existeEntradaPosteriorTratada } = carregarComponente('lib/whatsapp/atendimento/service.ts', {
   'node:crypto': {}, '../../db/postgres.ts': {}, '../../saas/provar-tenant.ts': {},
   './configuracao.ts': {}, './teto-mensal.ts': {}, './core.ts': {}, './arquivos.ts': {}, './aviso-equipe.ts': {},
-  './walle/entendimento.ts': {}, '../../satisfacao/supressao.ts': {}, '../../marketing/automacoes/preferencias.ts': {}, './multiempresa.ts': {},
+  './walle/entendimento.ts': {}, '../../satisfacao/supressao.ts': {}, '../../marketing/automacoes/preferencias.ts': {}, './multiempresa.ts': {}, './origem-chegada.ts': {}, '../../marketing/protocolo-whatsapp.ts': {},
 }).modulo as typeof import('./service.ts');
 function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: unknown[]}>, ativo=true, permitido=true, limite=20, cfg?: (travar:boolean)=>Cfg|null) {
   const query = async (sql: string, args?: unknown[]) => { const r = await consulta(sql, args); return sql === RELEITURA_ESTADO && !r.rows.length ? { rows: [{ estado: 'PROCESSANDO' }] } : r; };
@@ -38,7 +39,7 @@ function carregar(consulta: (sql: string, args?: unknown[]) => Promise<{rows: un
     // 3b: teto mensal da Meta fora do alcance destas unidades (provado no PostgreSQL em teto-mensal.postgres.test.ts).
     './teto-mensal.ts':{tetoDoMes:async()=>null,contaNoTeto:()=>false,reservarConsumo:async()=>true,tetoMensal:()=>1000},
     // Wall-e 1a: a captura do funil ao fim do lote tem prova própria em PG; aqui só se registra que ela roda depois das tarefas.
-    './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
+    './walle/campanha.ts': {...campanhaWallE, contextoDaCampanha: async () => null}, './walle/oportunidade.ts':{...oportunidade,capturarOportunidadesPendentes:async(_t:unknown,ambiente:string)=>{capturasDoFunil.push(ambiente);return {capturas:0,adiadas:0,falhas:[],resultados:[]};}},
     './service.ts':{existeEntradaPosteriorTratada,encaminharAudioNaoTranscrito:async(tx:{query: (sql:string)=>Promise<unknown>})=>{await tx.query("UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'");},registroDaPausa:(texto:string,em:string)=>({motivo:'PARAR_A_CONFIRMAR',motivos:['PARAR_A_CONFIRMAR'],em,coletado:{data:null,turno:null,convidados:null,pacote:null,unidade:null,tema:null},enviados:[],pendentes:[],ultimaMensagem:texto.slice(0,500)}),configuracao:async(_tx:unknown,_e:string,travar=false)=>cfg?cfg(travar):({ativo:true,nome:'Kidmais',perguntas:[],limites:{respostasPor24h:limite}}),recuperarTrabalhosInterrompidos:async()=>{},limparStatusExpirados:async()=>{limpezas++;},correlacionarStatus:async(_tx:unknown,_e:string,_a:string,id:string)=>{correlacoes.push(id);},tem082:async()=>com082.ativo,tem144:async()=>com144.ativo,suprimirPesquisasDoContato:async()=>{},aplicarControlesDaRecepcao:async()=>false},
     './modelo.ts':{interpretarMensagem:async()=>{throw Error('modelo real proibido no teste');}},
     // Funções puras reais (montagem do conteúdo); a rede continua proibida.

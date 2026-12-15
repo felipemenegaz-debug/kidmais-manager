@@ -20,6 +20,9 @@ import * as supressao from "../../satisfacao/supressao.ts";
 import * as preferencias from "../../marketing/automacoes/preferencias.ts";
 import * as entendimento from "./walle/entendimento.ts";
 import * as oportunidade from "./walle/oportunidade.ts";
+import * as campanhaWallE from "./walle/campanha.ts";
+import * as origemChegada from "./origem-chegada.ts";
+import * as protocoloWhatsapp from "../../marketing/protocolo-whatsapp.ts";
 import * as motivoFalha from "./motivo-falha.ts";
 import * as contextoWallE from "./walle/contexto.ts";
 import * as fontesWallE from "./walle/fontes-postgres.ts";
@@ -128,14 +131,14 @@ export function carregarMultiempresa() {
   const tenant = { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) };
   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
     "node:crypto": nodeCrypto, "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/entendimento.ts": entendimento, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./teto-mensal.ts": tetoMensal,
-    "../../satisfacao/supressao.ts": supressao, "../../marketing/automacoes/preferencias.ts": preferencias,
+    "../../satisfacao/supressao.ts": supressao, "../../marketing/automacoes/preferencias.ts": preferencias, "./origem-chegada.ts": origemChegada, "../../marketing/protocolo-whatsapp.ts": protocoloWhatsapp,
   }).modulo as typeof import("./service.ts");
   const privacidade = carregarComponente("lib/whatsapp/atendimento/privacidade.ts", {
     "node:crypto": nodeCrypto, "../../db/postgres.ts": postgres, "../../saas/provar-tenant.ts": tenant, "../../perfil/reautenticacao.ts": reautenticacao,
     "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/oportunidade.ts": oportunidade, "./aviso-equipe.ts": avisoEquipe,
   }).modulo as typeof import("./privacidade.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./walle/campanha.ts": campanhaWallE, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
     "./teto-mensal.ts": tetoMensal,
   }).modulo as typeof import("./worker.ts");
   const meta = carregarComponente("lib/whatsapp/atendimento/meta.ts", {

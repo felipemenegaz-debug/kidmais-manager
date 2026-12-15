@@ -79,6 +79,7 @@ test('inventário: arquivos e tabelas únicos, filtro sempre pela empresa ($1), 
     for (const t of ['sessoes_administrativas', 'recuperacoes_senha', 'limites_autenticacao', 'cadastros_publicos', 'auditoria']) assert.ok(Object.hasOwn(FORA_DO_ESCOPO, t), t);
     assert.deepEqual(ENTIDADES.find((e) => e.tabela === 'usuarios_administrativos')?.somente, ['id', 'nome', 'email', 'cargo', 'ativo', 'criado_em']);
     assert.ok(ENTIDADES.find((e) => e.tabela === 'contrato_assinaturas')?.excluir?.sessao_id, 'P3-1: sessao_id fora');
+    assert.deepEqual(Object.keys(ENTIDADES.find((e) => e.tabela === 'whatsapp_atendimento_origens')?.excluir ?? {}).sort(), ['ctwa_clid', 'identificadores'], '162: IDs técnicos de clique fora do arquivo');
 });
 
 /**

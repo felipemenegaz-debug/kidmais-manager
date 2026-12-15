@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "../../db/postgres.ts";
-import { limitarPublico } from "../../http/limite-publico.ts";
+import { limitarPublico, protocoloPermitido } from "../../http/limite-publico.ts";
 import { contatoPublicoDe } from "../../fechamentos/marca-publica.ts";
 import { campanhaPorCodigo } from "../campanhas.ts";
 import { normalizarHost } from "../dominios/hosts.ts";
-import { capturarCampanha, CODIGO_CAMPANHA, destinoComUtm } from "../utm.ts";
+import { acrescentarIdentificadores, capturarIdentificadores } from "../identificadores-clique.ts";
+import { ambienteDoDeploy } from "../../oportunidades/ambiente.ts";
+import { cliqueDoGoogle, criarProtocolo, textoDoProtocolo } from "../protocolo-whatsapp.ts";
+import { campanhaServeAoSite, capturarCampanha, CODIGO_CAMPANHA, destinoComUtm } from "../utm.ts";
 import { imagemPublica, registrarClique, sitePublicoPorHost, sitePublicoPorSlug, type SitePublico } from "./publico.ts";
 import { origemPlataforma, robotsTxt, sitemapXml, urlCanonica } from "./seo.ts";
 
@@ -95,21 +98,31 @@ export async function respostaImagem(via: Via, imagemIdBruto: string) {
 
 type RequisicaoPublica = { headers: { get(nome: string): string | null }; nextUrl: URL };
 
-/** Link de campanha: registra o clique (evento próprio) e leva à página com UTM e `kc`. Campanha arquivada/desconhecida: página sem UTM. */
+/** Link de campanha: registra o clique (evento próprio) e leva à página com UTM e `kc`. Campanha arquivada/desconhecida: página sem UTM.
+ * Os IDs de clique do anúncio (lista fechada) seguem nos dois casos; nenhum outro parâmetro recebido é repassado. */
 export async function respostaCliqueCampanha(via: Via, codigoBruto: string, request: RequisicaoPublica) {
   const pagina = await resolverPagina(via);
   if (!pagina) return NAO_ENCONTRADO();
   const inicio = `${pagina.base}/`;
   const codigo = CODIGO_CAMPANHA.test(codigoBruto) ? codigoBruto : null;
   const campanha = codigo ? await campanhaPorCodigo(db(), pagina.site.empresaId, codigo).catch(() => null) : null;
-  if (!campanha) return redirecionar(inicio);
+  const ids = capturarIdentificadores(request.nextUrl.searchParams);
+  if (!campanha) {
+    const busca = acrescentarIdentificadores(new URLSearchParams(), ids).toString();
+    return redirecionar(busca ? `${inicio}?${busca}` : inicio);
+  }
   // Limite por origem: acima dele o redirecionamento continua, mas o clique não é contado (contra inflar números).
   if (!await limitarPublico(request, "LEITURA")) await registrarClique(db(), pagina.site, "CLIQUE_LINK_CAMPANHA", campanha.id).catch(() => undefined);
   const destino = destinoComUtm("http://destino.invalid" + pagina.base, campanha);
+  acrescentarIdentificadores(destino.searchParams, ids);
   return redirecionar(`${destino.pathname}${destino.search}`);
 }
 
-/** Botão de WhatsApp: clique registrado separado (não é conversa nem contato) e redirecionamento ao wa.me do buffet. */
+/**
+ * Botão de WhatsApp: clique registrado separado (não é conversa nem contato) e redirecionamento ao wa.me do buffet.
+ * Clique com origem comprovável (campanha nossa ou anúncio do Google) leva um protocolo opaco na mensagem inicial: se ela
+ * chegar com ele, a conversa é ligada à origem. Os identificadores do anúncio ficam no servidor; nunca vão ao WhatsApp.
+ */
 export async function respostaWhatsapp(via: Via, request: RequisicaoPublica) {
   const pagina = await resolverPagina(via);
   if (!pagina) return NAO_ENCONTRADO();
@@ -118,9 +131,19 @@ export async function respostaWhatsapp(via: Via, request: RequisicaoPublica) {
   if (!contato?.whatsapp) return NAO_ENCONTRADO();
   const captura = capturarCampanha(request.nextUrl.searchParams);
   const campanha = captura.codigoCampanha ? await campanhaPorCodigo(db(), pagina.site.empresaId, captura.codigoCampanha).catch(() => null) : null;
-  if (!await limitarPublico(request, "LEITURA")) await registrarClique(db(), pagina.site, "CLIQUE_WHATSAPP", campanha?.id ?? null).catch(() => undefined);
-  const texto = encodeURIComponent(`Olá! Vi o site do ${pagina.site.conteudo.identidade.nome} e gostaria de um orçamento.`);
-  return redirecionar(`${contato.whatsapp.url}?text=${texto}`);
+  let protocolo: string | null = null;
+  if (!await limitarPublico(request, "LEITURA")) {
+    await registrarClique(db(), pagina.site, "CLIQUE_WHATSAPP", campanha?.id ?? null).catch(() => undefined);
+    const daUnidade = campanhaServeAoSite(campanha?.unidadeId ?? null, pagina.site.estabelecimentoId);
+    const campanhaId = daUnidade ? campanha?.id ?? null : null, identificadores = capturarIdentificadores(request.nextUrl.searchParams);
+    // Clique sem origem comprovável não gasta a cota de protocolos do visitante.
+    if ((campanhaId || cliqueDoGoogle(identificadores)) && protocoloPermitido(request, pagina.site.siteId)) protocolo = await criarProtocolo(db(), {
+      empresaId: pagina.site.empresaId, siteId: pagina.site.siteId, estabelecimentoId: pagina.site.estabelecimentoId, ambiente: ambienteDoDeploy(),
+      numero: contato.whatsapp.url, campanhaId, identificadores,
+    }).catch(() => null);
+  }
+  const texto = `Olá! Vi o site do ${pagina.site.conteudo.identidade.nome} e gostaria de um orçamento.${protocolo ? `\n${textoDoProtocolo(protocolo)}` : ""}`;
+  return redirecionar(`${contato.whatsapp.url}?text=${encodeURIComponent(texto)}`);
 }
 
 export async function respostaSitemap(via: Via) {

@@ -692,8 +692,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   // Todo par novo da tabela é usado por alguma das 37 linhas (nenhuma declaração sobrando).
   const usados = new Set(LOTE_6B2C.map(([, p, e]) => `${p} ${e}`));
   const pilotoOuAntes = new Set(PILOTO_6B2B.map(([, p, e]) => `${p} ${e}`));
-  // Pares de outras frentes já em staging (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts.
-  for (const par of ["[Kidmais Área da família] falha ao ler o lembrete"]) pilotoOuAntes.add(par);
+  // Pares de outras frentes (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts; 162, atendimento/origem-chegada.ts.
+  for (const par of ["[Kidmais Área da família] falha ao ler o lembrete", "[Atendimento WhatsApp] origem da mensagem não aplicada"]) pilotoOuAntes.add(par);
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;

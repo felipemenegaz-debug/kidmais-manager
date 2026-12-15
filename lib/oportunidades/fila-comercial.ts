@@ -240,7 +240,9 @@ const sqlFilaClassificada = (ambiente: ReturnType<typeof ambienteDoDeploy>, pain
   ), base AS (
   SELECT a.id,a.tipo,coalesce(a.nome,'Sem cliente') AS nome,cv.id AS conversa,u.nome AS responsavel,
     u.id AS "responsavelId",p.data AS ordem_data,p.data::text AS data_acao,p.tipo AS "tipoAcao",p.id AS acao,p.observacao,p.rascunho_followup AS rascunho,p.criada_em AS "acaoCriadaEm",
-    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,coalesce(cv.nao_contatar,false) AS bloqueada,
+    h.feita,greatest(h.proposta,m.proposta) AS proposta,m.entrada,m.saida,m.envio,cp.nome AS campanha,
+    -- 162: chegou pelo WhatsApp com origem conhecida e sem campanha nossa (anúncio da Meta ou clique do Google).
+    CASE WHEN at.campanha_id IS NULL AND at.canal_atendimento='WHATSAPP' AND at.origem_codigo IN ('META_ANUNCIO','GOOGLE') THEN at.origem_codigo END AS "origemAnuncio",coalesce(cv.nao_contatar,false) AS bloqueada,
     NOT coalesce(cv.nao_contatar,false) AND coalesce(cv.estado,'') <> 'ENCERRADA'
       AND (a.tipo='CONTATO' OR f.status IN ('RASCUNHO','AGUARDANDO_APROVACAO','APROVADO'))
       AND (p.tipo IS NULL OR p.tipo IN ('WhatsApp','Ligar','Cobrar')) AS acompanha,
@@ -341,7 +343,7 @@ export async function sinaisDoPainel(tx:DbExecutor,empresa:string,hoje:string,id
        WHERE t.empresa_id=$1 AND t.ambiente=$2 AND t.conversa_id=e.conversa AND t.id=ANY($10::uuid[])
          AND t.criada_em>${inf('e.feita')} AND (e.promessa_id IS NULL OR
            (t.criada_em,t.id)>(e."prometidaEm",e.promessa_id))) AS aguardar`:'';
-  return (await tx.query<{id:string;tipo:string;aguardar?:boolean;naoContatar:boolean;motivo:string|null;retorno:string|null;dataPromessa:string|null;promessa:string|null;ultima:string|null;campanha:string|null}>(
+  return (await tx.query<{id:string;tipo:string;aguardar?:boolean;naoContatar:boolean;motivo:string|null;retorno:string|null;dataPromessa:string|null;promessa:string|null;ultima:string|null;campanha:string|null;origemAnuncio:string|null}>(
     `${sqlFilaClassificada(ambiente,true)}
      SELECT id,tipo,bloqueada AS "naoContatar",CASE WHEN acompanha THEN
        CASE WHEN NOT ${situacao.janela} AND NOT ${situacao.compromissoFuturo} AND ${situacao.mensagem}
@@ -349,7 +351,7 @@ export async function sinaisDoPainel(tx:DbExecutor,empresa:string,hoje:string,id
        CASE WHEN pendente AND acompanha THEN data ELSE data_acao END AS retorno,
        CASE WHEN pendente THEN prometida END AS "dataPromessa",
        CASE WHEN pendente THEN promessa_id::text END AS promessa,
-       to_char(greatest(entrada,saida,feita) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ultima,campanha${aguardar}
+       to_char(greatest(entrada,saida,feita) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS ultima,campanha,"origemAnuncio"${aguardar}
      FROM (SELECT e.*, e.prometida IS NOT NULL AND NOT ${sqlCumprido({...COLUNAS,data:'e.prometida',acaoCriadaEm:'NULL::timestamptz'})} AS pendente FROM cl e) e`,
     [empresa,ambiente,FRASE_RETORNO,ids??null,ids?'CONTATO':null,hoje,new Date(agora).toISOString(),FRASE_RETORNO_EQUIPE,FRASE_RETORNO_CLIENTE,...(emEnvio.length?[emEnvio]:[])]
   )).rows;

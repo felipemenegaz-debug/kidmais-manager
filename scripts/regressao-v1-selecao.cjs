@@ -429,7 +429,12 @@ const ESTADO_POSTGRES = {
   // 07/12/2026 (F4a): modelo 152 -> 146 (a 146 vem depois da 153) para cobrir contrato_reservas_horario.encerramento.
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "160" },
+  // 14/12/2026 (162): modelo 160 -> 162 para classificar as tabelas da atribuição de anúncios.
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162" },
+  // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
+  "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
+  "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
+  "lib/whatsapp/atendimento/origem-chegada.postgres.test.ts": { descartavel: "162" },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.

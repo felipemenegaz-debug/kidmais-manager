@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 
-type Limitador = { verificar(origem: string, grupo: 'LEITURA' | 'PEDIDO', empresa?: string | null): number | null };
+type Limitador = { verificar(origem: string, grupo: 'LEITURA' | 'PEDIDO', empresa?: string | null): number | null; protocolo(origem: string | null, site: string): number | null };
 const { criarLimitador } = carregarModulo('lib/http/limite-publico.ts', {}) as { criarLimitador(agora: () => number, maximoEntidades?: number): Limitador };
 
 test('leitura: 120 por minuto por origem; outra origem não é afetada; libera na janela seguinte', () => {
@@ -219,6 +219,20 @@ test('P3-R5-2: carga no teto de 20.000 fica marcada e avisada uma vez, sem dado 
 });
 
 // r2 (P2 do Astra r1): cota de ingestão dos cliques do site externo.
+test('162: protocolo do WhatsApp do site: 20/h por origem e site, 200/h por site sem origem, em mapa próprio', () => {
+    let t = 0;
+    const l = criarLimitador(() => t);
+    for (let i = 0; i < 20; i++) assert.equal(l.protocolo('ip1', 's1'), null, `${i + 1}`);
+    assert.ok((l.protocolo('ip1', 's1') ?? 0) >= 1, '21º: sem protocolo');
+    assert.equal(l.protocolo('ip2', 's1'), null, 'outro visitante segue');
+    assert.equal(l.protocolo('ip1', 's2'), null, 'outro site segue');
+    assert.equal(l.verificar('ip1', 'LEITURA'), null, 'mapa próprio: a página continua abrindo');
+    t = 3_600_000;
+    assert.equal(l.protocolo('ip1', 's1'), null, 'janela seguinte libera');
+    for (let i = 0; i < 200; i++) assert.equal(l.protocolo(null, 's3'), null);
+    assert.ok((l.protocolo(null, 's3') ?? 0) >= 1, 'sem origem: 200 por site');
+});
+
 type Ingestao = { ingestao(origem: string | null, campanha: string): number | null; verificar(o: string | null, g: string, e?: string | null): number | null };
 const CA = '11111111-1111-4111-8111-111111111111', CB = '22222222-2222-4222-8222-222222222222', CC = '33333333-3333-4333-8333-333333333333', CD = '44444444-4444-4444-8444-444444444444';
 test('r2 ingestão: 20/min por origem e campanha, 60/min por origem, 300/min por campanha; a cota de uma campanha não consome a de outra', () => {

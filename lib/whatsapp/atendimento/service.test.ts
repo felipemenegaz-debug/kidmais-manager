@@ -8,6 +8,8 @@ import * as nodeCrypto from 'node:crypto';
 import * as multiempresa from './multiempresa.ts';
 import * as avisoEquipe from './aviso-equipe.ts';
 import * as tetoMensal from './teto-mensal.ts';
+import * as origemChegada from './origem-chegada.ts';
+import * as protocoloWhatsapp from '../../marketing/protocolo-whatsapp.ts';
 import type { Conversa } from './service.ts';
 
 // Banco simulado: nenhum PostgreSQL real, modelo ou provedor é acessado.
@@ -51,7 +53,7 @@ function carregar(op: Opcoes = {}) {
     '../../marketing/automacoes/preferencias.ts': { elegivelParaMensagem: async () => ({ ok: true }) },
     // direitos: respostas sucessivas de empresaOperaAtendimento (vazio = a regra real); cada chamada fica em comandos.
     './multiempresa.ts': { ...multiempresa, empresaOperaAtendimento: async (...a: Parameters<typeof multiempresa.empresaOperaAtendimento>) => { comandos.push({ sql: '-- empresaOperaAtendimento', args: [a[1]] }); return op.direitos?.length ? op.direitos.shift()! : multiempresa.empresaOperaAtendimento(...a); } }, 'node:crypto': nodeCrypto, './aviso-equipe.ts': avisoEquipe,
-    './teto-mensal.ts': tetoMensal,
+    './teto-mensal.ts': tetoMensal, './origem-chegada.ts': origemChegada, '../../marketing/protocolo-whatsapp.ts': protocoloWhatsapp,
   }).modulo as typeof import('./service.ts');
   const sqls = (trecho: string) => comandos.filter(c => c.sql.includes(trecho));
   return { modulo, comandos, sqls, tenants };

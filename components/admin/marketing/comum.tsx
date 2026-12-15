@@ -55,6 +55,7 @@ export async function enviarMarketing<T>(url: string, corpo: unknown): Promise<T
 const ABAS = [
   { href: '/admin/marketing', rotulo: 'Resultados' },
   { href: '/admin/marketing/campanhas', rotulo: 'Campanhas' },
+  { href: '/admin/marketing/canais', rotulo: 'Canais de aquisição' },
   { href: '/admin/marketing/origens', rotulo: 'Pedidos e contatos' },
   { href: '/admin/marketing/site', rotulo: 'Site do buffet' },
   VISITAS_MARKETING,
