@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { canaisSuporte, ROTA_AJUDA } from './canais.ts';
 import { referenciaDoErro } from '../../components/erro/referencia.ts';
 import ts from 'typescript';
+import * as errosDoServidor from '../http/erros-do-servidor.ts';
 import { carregarComponente, cssFalso, elementos, texto, tique } from '../../components/admin/teste-componente.ts';
 import { jsx } from 'react/jsx-runtime';
 import { artigoDaRota, rotaDaAjuda } from './ajuda-da-tela.ts';
@@ -54,7 +55,7 @@ function carregarApiResponse() {
     const NextResponse = { json: (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), init) };
     const duble = new Proxy({}, { get: (_alvo, nome) => typeof nome !== 'string' ? undefined : nome.startsWith('is') ? () => false : nome === 'schemaAusente' ? () => null : class {} });
     const exports: Record<string, unknown> = {};
-    new Function('require', 'exports', js)((nome: string) => nome === 'next/server' ? { NextResponse } : duble, exports);
+    new Function('require', 'exports', js)((nome: string) => nome === 'next/server' ? { NextResponse } : nome === './erros-do-servidor.ts' ? errosDoServidor : duble, exports);
     return exports as { apiErrorResponse(e: unknown): Response; referenciaErroInterno(): string };
 }
 

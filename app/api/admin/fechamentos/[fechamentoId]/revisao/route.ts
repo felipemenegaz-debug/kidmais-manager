@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
@@ -15,6 +16,8 @@ import { cancelamentoNaEmpresa } from '@/lib/oportunidades/cancelar-fechamento';
 import { situacaoRecusa } from '@/lib/oportunidades/service';
 import { MarketingError } from '@/lib/marketing/erros';
 import { detalhesFechamentoNegociado } from '@/lib/fechamentos/propostas/revisar-proposta';
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,12 +33,13 @@ function resposta(data: unknown, status = 200) {
 }
 function erro(error: unknown) {
   if (isClienteServiceError(error) || isFechamentoServiceError(error) || error instanceof PacoteAdminError) {
+    registrarFalhaDeServico("[Kidmais Revisão Comercial API]", error, error.httpStatus);
     return resposta({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
   }
   if (error instanceof CondicaoPagamentoError || error instanceof z.ZodError || error instanceof SyntaxError) {
     return resposta({ ok: false, erro: "Dados da revisão inválidos. Confira os valores e a precisão de centavos.", codigo: "DADOS_INVALIDOS" }, 400);
   }
-  console.error("[Revisão comercial]", error);
+  registrar("[Revisão comercial]", "erro não tratado", { erro: error }, "erro");
   return resposta({ ok: false, erro: "Não foi possível processar a revisão." }, 500);
 }
 
@@ -61,7 +65,7 @@ async function lerPreReserva(tx: DbExecutor, empresa: string, pedido: string) {
   return aceite;
 }
 
-export async function GET(request: NextRequest, context: Context) {
+export const GET = rota("/api/admin/fechamentos/[fechamentoId]/revisao", async function GET(request: NextRequest, context: Context) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await context.params).fechamentoId);
@@ -91,8 +95,8 @@ export async function GET(request: NextRequest, context: Context) {
       });
     return resposta({ ok: true, data });
   } catch (error) { return erro(error); }
-}
-export async function POST(request: NextRequest, context: Context) {
+});
+export const POST = rota("/api/admin/fechamentos/[fechamentoId]/revisao", async function POST(request: NextRequest, context: Context) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const id = z.string().uuid().parse((await context.params).fechamentoId);
@@ -101,4 +105,4 @@ export async function POST(request: NextRequest, context: Context) {
       (tx, tenant) => revisarComercial(id, tenant.empresaComprovada, input, contextoCrmDaRequest(request), tx));
     return resposta({ ok: true, data }, data.reutilizada ? 200 : 201);
   } catch (error) { return erro(error); }
-}
+});

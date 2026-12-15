@@ -8,6 +8,9 @@ import * as calculos from './calculos.ts';
 import * as idempotencia from './idempotencia.ts';
 import * as leitura from './leitura.ts';
 import * as servico from './servico.ts';
+import * as errosDoServidor from '../http/erros-do-servidor.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../log/rota.ts';
 
 /**
  * Baixa de recebimento pela rota e pelo serviço reais, com sessão, banco e motor simulados. A data civil é comparada
@@ -21,7 +24,7 @@ function transpilar(arquivo: string, deps: Record<string, unknown>) {
   const js = ts.transpileModule(readFileSync(arquivo, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  new Function('require', 'exports', js)((id: string) => { assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
+  new Function('require', 'exports', js)((id: string) => { if (id === '@/lib/log/rota') return rotaObservada; assert(id in deps, `Dependência não simulada: ${id}`); return deps[id]; }, exports);
   return exports;
 }
 
@@ -125,6 +128,7 @@ function carregarCadeiaReal() {
     '../pagamentos/services/errors': { isPagamentoServiceError: nunca },
     '../contratos/services/resumo-tenant': { ResumoTenantError: Vazia },
     '../marketing/erros': { MarketingError: Vazia, schemaAusente: () => null },
+    './erros-do-servidor.ts': errosDoServidor,
   });
   const sessao = { exigirApiAdminCrmDisponivel: async () => ({ usuario_id: 'u1' }) };
   const tenant = {

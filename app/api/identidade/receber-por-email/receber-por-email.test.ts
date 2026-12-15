@@ -5,6 +5,11 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "typescript";
 import { z } from "zod";
+import * as errosDoServidor from "../../../../lib/http/erros-do-servidor.ts";
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from "../../../../lib/log/rota.ts";
+// Observabilidade 6b-2b: as linhas de erro do piloto passam pelo logger real; a linha vai para os logs capturados.
+import * as registroDoLog from "../../../../lib/log/registro.ts";
 
 const requireLocal = createRequire(import.meta.url);
 const next = requireLocal("next/server");
@@ -29,8 +34,12 @@ function carregar(file: URL, dependencies: Record<string, unknown>, logs: unknow
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const console = Object.fromEntries(["debug", "info", "warn", "error", "log"].map((m) => [m, (...a: unknown[]) => logs.push(a)]));
+  const registroCapturado = {
+    registrar: (prefixo: string, evento: string, campos?: unknown, nivel?: "info" | "aviso" | "erro") =>
+      registroDoLog.registrar(prefixo, evento, campos, nivel, (linha: string) => { logs.push([linha]); }),
+  };
   new Function("require", "exports", "console", code)((name: string) => {
-    assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
+    if (name === '@/lib/log/rota') return rotaObservada; if (name === '@/lib/log/registro') return registroCapturado; assert.ok(Object.hasOwn(dependencies, name), `dependência inesperada: ${name}`);
     return dependencies[name];
   }, exports, console);
   return exports;
@@ -63,6 +72,7 @@ function rotaIdentidade(opcoes: { limite?: Response | null; limiteBanco?: Respon
     "@/lib/http/limite-publico": { limitarPublico: async () => opcoes.limite ?? null },
     "@/lib/area-familia/limites": { LIMITES: { RESERVA_EMAIL_ORIGEM: {}, CONTRATO_PUBLICO_ORIGEM: {} } },
     "@/lib/area-familia/http": { limitarRotaPublicaNoBanco: async () => opcoes.limiteBanco ?? null },
+    "@/lib/http/erros-do-servidor": errosDoServidor,
   }, logs);
   return { post: route.POST as (r: Request) => Promise<Response>, logs, chamadas };
 }

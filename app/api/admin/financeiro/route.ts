@@ -3,11 +3,12 @@ import { PAGAR_EM_ABERTO, periodoSelecionado } from "@/lib/financeiro/calculos";
 import { listarContasPagar, listarRecebiveis, pagoNoPeriodo, recebidoNoPeriodo, resumo } from "@/lib/financeiro/servico";
 import { consultarFinanceiro, hojeIso } from "@/lib/financeiro/http";
 import { recursoIncluido } from "@/lib/assinatura/recursos-plano";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/financeiro", async function GET(request: NextRequest) {
   const hoje = hojeIso();
   const periodo = periodoSelecionado(hoje, "mes");
   return consultarFinanceiro(request, async (tx, tenant) => {
@@ -30,4 +31,4 @@ export async function GET(request: NextRequest) {
       ],
     };
   });
-}
+});

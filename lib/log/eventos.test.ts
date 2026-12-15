@@ -1,0 +1,811 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import ts from "typescript";
+import {
+  CODIGO, EVENTOS, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
+  MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, RESULTADOS_DA_CONSULTA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
+} from "./eventos.ts";
+import { linhaDeLog, registrar } from "./registro.ts";
+import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
+
+/**
+ * Tabela de eventos (observabilidade 6b-2b, 13/12/2026): validadores de lista fechada por evento, lote piloto das 33
+ * linhas de app/api e a regra de que toda chamada registrar() em app/api usa um par declarado. 6b-2c (13/12/2026): lote
+ * das 37 linhas da Área da família e de assinatura/cobrança/créditos, e a regra estendida a todo arquivo do servidor.
+ */
+
+const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
+const EMPRESA = "aaaaaaaa-1111-4222-8333-444444444444";
+const SENTINELA = "Falha ao gravar maria@exemplo.com.br CPF 12345678901";
+
+function jsonDaLinha(linha: string): Record<string, unknown> {
+  return JSON.parse(linha.slice(linha.indexOf("{")));
+}
+
+/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`). */
+const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado"];
+/** 6c-1: eventos do `[db]`, os únicos fora da 6b-1 com `ms` (inteiro, sem null). */
+const EVENTOS_DB = ["[db] consulta lenta", "[db] espera por conexão"];
+
+/** Um valor válido por chave (para o evento dado). */
+function valido(chave: string, motivos?: readonly string[]): unknown {
+  switch (chave) {
+    case "erro": return Object.assign(new Error(SENTINELA), { code: "23505" });
+    case "status": return 503;
+    case "ms": return 1500;
+    case "metodo": return "GET";
+    case "codigo": return "CODIGO_VALIDO";
+    case "motivo": return motivos?.[0];
+    case "via": return "transacao";
+    case "tipo": return "SELECT";
+    case "consulta": return "0123456789ab";
+    case "resultado": return "cancelada";
+    default: throw new Error(chave);
+  }
+}
+
+test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo com enumeração, literais no formato)", () => {
+  const pares = new Set<string>();
+  for (const e of EVENTOS) {
+    const par = `${e.prefixo} ${e.evento}`;
+    assert.ok(!pares.has(par), `par repetido: ${par}`);
+    pares.add(par);
+    assert.match(e.prefixo, /^\[[^\]\s][^\]]{0,58}[^\]\s]\]$/, par);
+    assert.match(e.evento, /^[a-zà-ÿ][A-Za-zÀ-ÿ0-9 _-]{0,59}$/, par);
+    // 6b-2c: zero chaves é permitido (linha sem valor variável; sai só com o contexto, mas o par fica declarado).
+    assert.equal(new Set(e.chaves).size, e.chaves.length, `${par}: chave repetida`);
+    for (const c of e.chaves) assert.ok(TODAS_AS_CHAVES.includes(c), `${par}: chave ${c}`);
+    assert.ok(!e.chaves.some((c) => ["req", "rota", "empresa"].includes(c as string)), `${par}: req/rota/empresa só do contexto`);
+    assert.equal(e.chaves.includes("motivo"), Array.isArray(e.motivos) && e.motivos.length > 0, `${par}: motivo exige enumeração e vice-versa`);
+    // Motivo: texto curto em minúsculas ou (6b-2c) código do domínio em maiúsculas, no formato CODIGO.
+    for (const m of e.motivos ?? []) assert.ok(/^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/.test(m) || CODIGO.test(m), `${par}: motivo ${m}`);
+    assert.equal(new Set(e.motivos ?? []).size, (e.motivos ?? []).length, `${par}: motivo repetido`);
+    // metodo e ms só nos eventos que já existiam na 6b-1 (linha lenta e funis de lib/http/erros-do-servidor.ts).
+    // 6c-1: `ms` também nos dois eventos do `[db]` (sem `metodo` e sem aceitaNulo).
+    if (EVENTOS_DB.includes(par)) assert.ok(!e.chaves.includes("metodo") && e.aceitaNulo === undefined, par);
+    else if (e.chaves.includes("metodo") || e.chaves.includes("ms")) {
+      assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
+    }
+    // aceitaNulo (null em metodo/status/ms) só nesses três eventos da 6b-1.
+    if (e.aceitaNulo !== undefined) {
+      assert.equal(e.aceitaNulo, true, par);
+      assert.ok(["[Kidmais requisição] lenta", "[Kidmais requisição] erro não tratado", "[Kidmais processo] rejeição não tratada"].includes(par), par);
+    }
+    assert.ok(PREFIXOS_DECLARADOS.has(e.prefixo));
+    assert.equal(declaracaoDoEvento(e.prefixo, e.evento), e);
+  }
+  assert.equal(declaracaoDoEvento("[Festa]", "outro"), undefined);
+  assert.equal(declaracaoDoEvento(null, "erro não tratado"), undefined);
+});
+
+test("6b-1 continua: lenta e os funis de erros-do-servidor com metodo, status, ms e erro", () => {
+  for (const [p, e] of [["[Kidmais requisição]", "lenta"], ["[Kidmais requisição]", "erro não tratado"], ["[Kidmais processo]", "rejeição não tratada"]]) {
+    assert.deepEqual(declaracaoDoEvento(p, e)?.chaves, ["metodo", "status", "ms", "erro"], `${p} ${e}`);
+    assert.equal(declaracaoDoEvento(p, e)?.aceitaNulo, true, `${p} ${e}`);
+  }
+  const ctx = { req: ID, rota: "/api/x/[id]", metodo: "GET" as const, empresa: EMPRESA };
+  // A linha lenta habitual (sem erro) continua igual à da 6b-1.
+  assert.equal(
+    linhaDeLog("[Kidmais requisição]", "lenta", { metodo: "GET", status: 200, ms: 1500 }, ctx),
+    `[Kidmais requisição] lenta {"req":"${ID}","rota":"/api/x/[id]","metodo":"GET","status":200,"ms":1500,"empresa":"${EMPRESA}"}`,
+  );
+  // Com erro fornecido, a lenta mantém a chave `erro` da 6b-1, na forma segura (sem a mensagem).
+  const comErro = jsonDaLinha(linhaDeLog("[Kidmais requisição]", "lenta", { metodo: "GET", status: 500, ms: 1500, erro: new Error(SENTINELA) }));
+  assert.deepEqual(Object.keys(comErro), ["metodo", "status", "ms", "erro"]);
+  assert.equal(typeof comErro.erro, "object");
+  assert.ok(!JSON.stringify(comErro).includes("maria") && !JSON.stringify(comErro).includes("12345678901"), JSON.stringify(comErro));
+  assert.notEqual(linhaDeLog("[Kidmais requisição]", "lenta", { erro: new Error("x") }), "[Kidmais requisição] lenta {}");
+});
+
+test("status null: preservado nos três eventos da 6b-1; nos do piloto vira [omitido]", () => {
+  const nulos = { metodo: null, status: null, ms: null };
+  for (const [p, e] of [["[Kidmais requisição]", "lenta"], ["[Kidmais requisição]", "erro não tratado"], ["[Kidmais processo]", "rejeição não tratada"]]) {
+    assert.deepEqual(jsonDaLinha(linhaDeLog(p, e, nulos)), nulos, `${p} ${e}`);
+  }
+  assert.equal(linhaDeLog("[Asaas webhook]", "serviço respondeu", { status: null }), `[Asaas webhook] serviço respondeu {"status":"${OMITIDO}"}`);
+  for (const e of EVENTOS) {
+    if (e.aceitaNulo || !e.chaves.includes("status")) continue;
+    assert.equal(jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { status: null })).status, OMITIDO, `${e.prefixo} ${e.evento}`);
+    assert.equal(jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { status: 503 })).status, 503, `${e.prefixo} ${e.evento}`);
+  }
+});
+
+test("CODIGO: formato estrito; 8 dígitos seguidos também viram [omitido]", () => {
+  for (const ok of ["A", "INDISPONIVEL", "SQLSTATE_23505", "ATENDIMENTO_FALHOU", `A${"B".repeat(59)}`]) assert.ok(CODIGO.test(ok), ok);
+  for (const ruim of ["", "a", "1ABC", "TypeError", "COM ESPACO", `A${"B".repeat(60)}`, "ÇÃO"]) assert.ok(!CODIGO.test(ruim), ruim);
+  const linha = linhaDeLog("[marketing-simulado]", "configuração ausente", { codigo: "CPF_12345678901" });
+  assert.equal(jsonDaLinha(linha).codigo, OMITIDO);
+});
+
+for (const e of EVENTOS) {
+  const par = `${e.prefixo} ${e.evento}`;
+  test(`evento ${par}: chaves declaradas, validadores fechados, nada de texto livre`, () => {
+    const campos: Record<string, unknown> = {};
+    for (const c of e.chaves) campos[c] = valido(c, e.motivos);
+    // Chaves não declaradas (inclusive as que existem em outros eventos) somem.
+    const extras = { usuario: "maria@exemplo.com.br", mensagem: SENTINELA, req: "x", rota: "/api/clientes/123", empresa: "x" } as Record<string, unknown>;
+    for (const c of TODAS_AS_CHAVES) if (!e.chaves.includes(c as never)) extras[c] = valido(c, ["fila cheia"]);
+    const linha = linhaDeLog(e.prefixo, e.evento, { ...extras, ...campos });
+    assert.ok(linha.startsWith(`${par} {`), linha);
+    const dados = jsonDaLinha(linha);
+    assert.deepEqual(Object.keys(dados), [...e.chaves], linha);
+    for (const proibido of ["maria", "12345678901", "Falha ao gravar", "/api/clientes"]) assert.ok(!linha.includes(proibido), `vazou ${proibido}: ${linha}`);
+    if (e.chaves.includes("erro")) assert.equal((dados.erro as Record<string, unknown>).codigo, "23505");
+
+    // Valor fora do validador de cada chave vira [omitido] (o `erro` nunca vira texto: sai a forma segura).
+    const ruins: Record<string, unknown> = {
+      status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
+      via: "cliente", tipo: "select", consulta: "SELECT * FROM clientes", resultado: "falhou",
+    };
+    for (const c of e.chaves) {
+      if (c === "erro") {
+        const comTexto = jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { erro: SENTINELA }));
+        assert.ok(!JSON.stringify(comTexto).includes("maria"), "texto livre no erro não sai");
+        continue;
+      }
+      const d = jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { ...campos, [c]: ruins[c] }));
+      assert.equal(d[c], OMITIDO, `${par}: ${c}`);
+    }
+
+    // Com contexto: req e rota antes, empresa no fim, nunca dos campos.
+    const ctx = { req: ID, rota: "/api/x/[id]", metodo: "POST" as const, empresa: EMPRESA };
+    assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog(e.prefixo, e.evento, { ...extras, ...campos }, ctx))), ["req", "rota", ...e.chaves, "empresa"]);
+  });
+}
+
+test("evento fora da tabela sai só com o contexto; prefixo fora da lista e do formato vira [Kidmais log]", () => {
+  const campos = { erro: new Error(SENTINELA), status: 500, codigo: "X", motivo: "fila cheia", metodo: "GET", ms: 10 };
+  assert.equal(linhaDeLog("[Festa]", "outro evento", campos), "[Festa] outro evento {}");
+  assert.equal(linhaDeLog("[Kidmais teste]", "evento", campos), "[Kidmais teste] evento {}");
+  const ctx = { req: ID, rota: "/api/x/[id]", metodo: "GET" as const, empresa: EMPRESA };
+  assert.equal(linhaDeLog("[Festa]", "outro evento", campos, ctx), `[Festa] outro evento {"req":"${ID}","rota":"/api/x/[id]","empresa":"${EMPRESA}"}`);
+  // Prefixo fora da lista declarada e do formato [Kidmais …]: marcador fixo, e o par deixa de ser declarado (sem campos).
+  assert.equal(linhaDeLog("[Festas]", "erro não tratado", campos), "[Kidmais log] erro não tratado {}");
+  assert.equal(linhaDeLog("maria@exemplo.com.br", "erro não tratado", campos), "[Kidmais log] erro não tratado {}");
+  assert.equal(linhaDeLog("[Festa] ", "erro não tratado", campos), "[Kidmais log] erro não tratado {}");
+  // Evento fora do formato: marcador fixo `evento`.
+  assert.equal(linhaDeLog("[Festa]", "Erro Não Tratado", campos), "[Festa] evento {}");
+  assert.equal(linhaDeLog("[Festa]", `erro ${SENTINELA}`, campos), "[Festa] evento {}");
+});
+
+test("motivo: só a enumeração do evento (recusas da disponibilidade)", () => {
+  assert.deepEqual([...MOTIVOS_RECUSA_DISPONIBILIDADE], ["fila cheia", "pedido cancelado antes da admissão", "consulta cancelada pelo cliente"]);
+  for (const m of MOTIVOS_RECUSA_DISPONIBILIDADE) {
+    assert.equal(jsonDaLinha(linhaDeLog("[Kidmais Disponibilidade API]", "recusa", { motivo: m, status: 500 })).motivo, m);
+  }
+  for (const ruim of ["Fila cheia", "fila cheia ", "outro", 1, null, ["fila cheia"]]) {
+    assert.equal(jsonDaLinha(linhaDeLog("[Kidmais Disponibilidade API]", "recusa", { motivo: ruim })).motivo, OMITIDO, String(ruim));
+  }
+});
+
+test("registrar com nível erro usa console.error com a linha inteira (um argumento só)", (t) => {
+  const chamadas: unknown[][] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => { chamadas.push(args); });
+  registrar("[Asaas webhook]", "serviço respondeu", { status: 503 }, "erro");
+  assert.deepEqual(chamadas, [['[Asaas webhook] serviço respondeu {"status":503}']]);
+});
+
+// ----- Lote piloto de app/api (as 33 linhas) e a regra das chamadas -----
+
+/** As 33 linhas do piloto: arquivo, prefixo e evento esperados, em ordem de aparição no arquivo. */
+const PILOTO_6B2B: ReadonlyArray<readonly [string, string, string]> = [
+  ["app/api/admin/configuracoes/perfil-empresa/route.ts", "[PerfilEmpresa]", "erro não tratado"],
+  ["app/api/admin/configuracoes/usuarios/route.ts", "[UsuariosAdmin]", "erro não tratado"],
+  ["app/api/admin/contratos/pdf/route.ts", "[Kidmais Contratos PDF Admin]", "erro não tratado"],
+  ["app/api/admin/contratos/resumo/route.ts", "[Kidmais Resumo Contratação PDF Admin]", "erro não tratado"],
+  ["app/api/admin/contratos/route.ts", "[Kidmais Contratos API]", "erro não tratado"],
+  ["app/api/admin/fechamentos/[fechamentoId]/revisao/route.ts", "[Revisão comercial]", "erro não tratado"],
+  ["app/api/admin/festas/route.ts", "[Festa]", "erro não tratado"],
+  ["app/api/admin/festas/[festaId]/area-familia/route.ts", "[Kidmais Área da família]", "configuração ausente"],
+  ["app/api/admin/inteligencia/modelo-contrato/route.ts", "[Kidmais IA]", "leitura do contrato indisponível"],
+  ["app/api/admin/inteligencia/modelo-contrato/route.ts", "[Kidmais IA]", "leitura do contrato falhou"],
+  ["app/api/admin/inteligencia/tabela-precos/route.ts", "[Kidmais IA]", "leitura da tabela indisponível"],
+  ["app/api/admin/inteligencia/tabela-precos/route.ts", "[Kidmais IA]", "leitura da tabela falhou"],
+  ["app/api/contratos/route-utils.ts", "[Kidmais Contrato Público]", "erro não tratado"],
+  ["app/api/disponibilidade/route.ts", "[Kidmais Disponibilidade API]", "recusa"],
+  ["app/api/disponibilidade/route.ts", "[Kidmais Disponibilidade API]", "erro não tratado"],
+  ["app/api/endereco/consultar-cep/route.ts", "[Kidmais Endereço API]", "erro ao consultar CEP"],
+  ["app/api/fechamentos/route.ts", "[Kidmais Fechamentos API]", "diagnóstico da preferência falhou"],
+  ["app/api/fechamentos/route.ts", "[Kidmais Fechamentos API]", "erro não tratado"],
+  ["app/api/identidade/confirmar-codigo/route.ts", "[Kidmais Identidade API]", "erro não tratado ao confirmar código"],
+  ["app/api/identidade/consultar-cpf/route.ts", "[Kidmais Identidade API]", "erro não tratado"],
+  ["app/api/identidade/contexto/route.ts", "[Kidmais Identidade API]", "erro ao carregar contexto validado"],
+  ["app/api/identidade/iniciar-desafio/route.ts", "[Kidmais Identidade API]", "erro não tratado ao iniciar desafio"],
+  ["app/api/identidade/receber-por-email/route.ts", "[Kidmais Identidade API]", "erro não tratado ao enviar o código por e-mail"],
+  ["app/api/identidade/solicitar-recuperacao/route.ts", "[Kidmais Identidade API]", "erro ao solicitar recuperação"],
+  ["app/api/integracoes/asaas/webhook/route.ts", "[Asaas webhook]", "serviço respondeu"],
+  ["app/api/integracoes/asaas/webhook/route.ts", "[Asaas webhook]", "falha ao registrar"],
+  ["app/api/integracoes/gupshup/atendimento/processar/route.ts", "[Atendimento WhatsApp]", "processador falhou"],
+  ["app/api/integracoes/gupshup/atendimento/retencao/route.ts", "[Atendimento WhatsApp]", "retenção falhou"],
+  ["app/api/integracoes/marketing/automacoes/processar/route.ts", "[marketing-automacoes]", "ciclo falhou"],
+  ["app/api/integracoes/marketing/simulado/status/route.ts", "[marketing-simulado]", "configuração ausente"],
+  ["app/api/integracoes/resend/webhook/route.ts", "[Resend webhook]", "serviço respondeu"],
+  ["app/api/integracoes/resend/webhook/route.ts", "[Resend webhook]", "falha ao registrar"],
+  ["app/api/publico/marketing/[slug]/contato/route.ts", "[marketing]", "falha ao registrar pedido do site"],
+];
+
+/** `constante`: valor da `const` de string a que o identificador se refere (pelo símbolo, escopo léxico), ou null. */
+type Chamada = { arquivo: string; linha: number; args: readonly ts.Expression[]; constante: (e: ts.Expression | undefined) => string | null };
+
+function arquivosTs(dir: string): string[] {
+  const saida: string[] = [];
+  for (const nome of readdirSync(dir)) {
+    const p = path.join(dir, nome);
+    if (statSync(p).isDirectory()) saida.push(...arquivosTs(p));
+    else if (/\.tsx?$/.test(nome) && !/\.test\.tsx?$/.test(nome)) saida.push(p.split(path.sep).join("/"));
+  }
+  return saida;
+}
+
+/** Módulo do logger, sem extensão, relativo à raiz do repositório. */
+const LOGGER = "lib/log/registro";
+const RAIZ = process.cwd();
+
+/** O especificador (alias `@/` ou relativo, com ou sem extensão) aponta para lib/log/registro? Pacotes nunca. */
+function ehLogger(especificador: string, arquivo: string): boolean {
+  let alvo: string;
+  if (especificador.startsWith("@/")) alvo = path.resolve(RAIZ, especificador.slice(2));
+  else if (especificador.startsWith(".")) alvo = path.resolve(RAIZ, path.dirname(arquivo), especificador);
+  else return false;
+  const rel = path.relative(RAIZ, alvo).split(path.sep).join("/").replace(/\.(ts|tsx|mts|js|mjs|cjs)$/, "").replace(/\/index$/, "");
+  return rel === LOGGER;
+}
+
+type Analise = { chamadas: Chamada[]; consoles: number; importa: boolean; violacoes: string[] };
+
+/**
+ * Fonte em memória com TypeChecker (Program de um arquivo só, sem lib e sem resolver imports): cada identificador é
+ * comparado pelo símbolo do escopo léxico, não pelo nome. Um parâmetro `r` dentro de função não é o `r` importado.
+ */
+function fonteComSimbolos(arquivo: string, texto: string): { fonte: ts.SourceFile; checker: ts.TypeChecker } {
+  const virtual = `/__memoria__/arquivo${/\.tsx$/.test(arquivo) ? ".tsx" : ".ts"}`;
+  const fonte = ts.createSourceFile(virtual, texto, ts.ScriptTarget.Latest, true);
+  const host: ts.CompilerHost = {
+    getSourceFile: (nome) => (nome === virtual ? fonte : undefined),
+    getDefaultLibFileName: () => "/__memoria__/lib.d.ts",
+    writeFile: () => {},
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (nome) => nome,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+    fileExists: (nome) => nome === virtual,
+    readFile: (nome) => (nome === virtual ? texto : undefined),
+  };
+  const programa = ts.createProgram({
+    rootNames: [virtual],
+    options: { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve },
+    host,
+  });
+  return { fonte: programa.getSourceFile(virtual) ?? fonte, checker: programa.getTypeChecker() };
+}
+
+/** Símbolo a que o identificador se refere (forma abreviada `{ x }` e `export { x }` apontam para o valor local). */
+function simboloReferido(checker: ts.TypeChecker, no: ts.Identifier): ts.Symbol | undefined {
+  const pai = no.parent;
+  if (ts.isShorthandPropertyAssignment(pai) && pai.name === no) return checker.getShorthandAssignmentValueSymbol(pai);
+  if (ts.isExportSpecifier(pai) && !pai.parent.parent.moduleSpecifier && (pai.propertyName ?? pai.name) === no) {
+    return checker.getExportSpecifierLocalTargetSymbol(pai);
+  }
+  return checker.getSymbolAtLocation(no);
+}
+
+/** Símbolos locais do logger: `registrar` importado (nomeado ou renomeado) e namespaces `* as x` de lib/log/registro. */
+function ligacoesDoLogger(arquivo: string, fonte: ts.SourceFile, checker: ts.TypeChecker, violacoes: string[], onde: (no: ts.Node) => string) {
+  const diretos = new Set<ts.Symbol>();
+  const namespaces = new Set<ts.Symbol>();
+  const declaracoes = new Set<ts.Node>();
+  for (const st of fonte.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !ehLogger(st.moduleSpecifier.text, arquivo)) continue;
+    const clausula = st.importClause;
+    if (!clausula || clausula.isTypeOnly) continue;
+    if (clausula.name) violacoes.push(`${onde(st)}: import default do logger (use { registrar })`);
+    const nomes = clausula.namedBindings;
+    if (nomes && ts.isNamespaceImport(nomes)) {
+      const s = checker.getSymbolAtLocation(nomes.name);
+      if (s) namespaces.add(s);
+      declaracoes.add(nomes.name);
+    } else if (nomes) {
+      for (const el of nomes.elements) {
+        if (el.isTypeOnly || (el.propertyName ?? el.name).text !== "registrar") continue;
+        const s = checker.getSymbolAtLocation(el.name);
+        if (s) diretos.add(s);
+        declaracoes.add(el.name);
+        if (el.propertyName) declaracoes.add(el.propertyName);
+      }
+    }
+  }
+  return { diretos, namespaces, declaracoes };
+}
+
+/**
+ * Chamadas de `registrar` do logger e acessos a console. Reconhece import nomeado (inclusive renomeado:
+ * `{ registrar as r }`) e de namespace (`* as log` + `log.registrar(...)`), pelo alias `@/` ou caminho relativo, com ou
+ * sem `.ts`, comparando símbolos (escopo léxico). Qualquer outra forma de alcançar o logger vira violação com mensagem
+ * própria: import default, reexport, `require`/`import()` do módulo, `registrar` (ou o namespace) usado fora de chamada
+ * direta (atribuição, desestruturação, argumento, `.call`/`.bind`, acesso por colchetes).
+ */
+function analisarFonte(arquivo: string, texto: string): Analise {
+  const { fonte, checker } = fonteComSimbolos(arquivo, texto);
+  const linhaDe = (no: ts.Node) => fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1;
+  const onde = (no: ts.Node) => `${arquivo}:${linhaDe(no)}`;
+  const violacoes: string[] = [];
+  const { diretos, namespaces, declaracoes } = ligacoesDoLogger(arquivo, fonte, checker, violacoes, onde);
+  const chamadas: Chamada[] = [];
+  let consoles = 0;
+  const constante = (e: ts.Expression | undefined): string | null => {
+    if (!e || !ts.isIdentifier(e)) return null;
+    const decl = checker.getSymbolAtLocation(e)?.valueDeclaration;
+    if (!decl || !ts.isVariableDeclaration(decl) || !ts.isVariableDeclarationList(decl.parent)) return null;
+    if ((decl.parent.flags & ts.NodeFlags.Const) === 0 || decl.parent.parent.parent !== fonte) return null;
+    return decl.initializer && ts.isStringLiteral(decl.initializer) ? decl.initializer.text : null;
+  };
+  const chamada = (no: ts.CallExpression) => chamadas.push({ arquivo, linha: linhaDe(no), args: no.arguments, constante });
+  const visitar = (no: ts.Node) => {
+    if (ts.isIdentifier(no) && no.text === "console") consoles++;
+    if (ts.isExportDeclaration(no) && no.moduleSpecifier && ts.isStringLiteral(no.moduleSpecifier) && ehLogger(no.moduleSpecifier.text, arquivo)) {
+      violacoes.push(`${onde(no)}: reexport do logger`);
+    }
+    if (ts.isImportEqualsDeclaration(no) && ts.isExternalModuleReference(no.moduleReference) && ts.isStringLiteral(no.moduleReference.expression)
+      && ehLogger(no.moduleReference.expression.text, arquivo)) {
+      violacoes.push(`${onde(no)}: import = require do logger`);
+    }
+    if (ts.isCallExpression(no) && (no.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(no.expression) && no.expression.text === "require"))) {
+      const alvo = no.arguments[0];
+      if (alvo && ts.isStringLiteralLike(alvo) && ehLogger(alvo.text, arquivo)) violacoes.push(`${onde(no)}: require/import() do logger`);
+    }
+    if (ts.isIdentifier(no) && !declaracoes.has(no) && (diretos.size > 0 || namespaces.size > 0)) {
+      const simbolo = simboloReferido(checker, no);
+      const pai = no.parent;
+      if (simbolo && diretos.has(simbolo)) {
+        if (ts.isCallExpression(pai) && pai.expression === no) chamada(pai);
+        else violacoes.push(`${onde(no)}: registrar usado fora de chamada direta (atribuição, argumento, reexport, .call/.bind)`);
+      } else if (simbolo && namespaces.has(simbolo)) {
+        if (ts.isPropertyAccessExpression(pai) && pai.expression === no) {
+          if (pai.name.text === "registrar") {
+            const avo = pai.parent;
+            if (ts.isCallExpression(avo) && avo.expression === pai) chamada(avo);
+            else violacoes.push(`${onde(no)}: ${no.text}.registrar usado fora de chamada direta`);
+          }
+        } else {
+          violacoes.push(`${onde(no)}: namespace do logger usado fora de ${no.text}.<nome> (colchetes, desestruturação, argumento)`);
+        }
+      }
+    }
+    ts.forEachChild(no, visitar);
+  };
+  visitar(fonte);
+  return { chamadas, consoles, importa: diretos.size > 0 || namespaces.size > 0, violacoes };
+}
+
+const SO_DIRETO = "o logger só se importa direto de lib/log/registro";
+
+/**
+ * Reexportações do logger em qualquer arquivo: `export { registrar … } from`, `export * from` e `export * as … from`
+ * apontando para lib/log/registro, e `export { r }`/`export default r` (ou do namespace) de quem o importou. Sem isso, uma
+ * rota importaria `registrar` de um módulo intermediário e escaparia da regra de app/api.
+ */
+function reexportacoesDoLogger(arquivo: string, texto: string): string[] {
+  const { fonte, checker } = fonteComSimbolos(arquivo, texto);
+  const onde = (no: ts.Node) => `${arquivo}:${fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1}`;
+  const descartar: string[] = [];
+  const { diretos, namespaces } = ligacoesDoLogger(arquivo, fonte, checker, descartar, onde);
+  const ehDoLogger = (s: ts.Symbol | undefined) => s !== undefined && (diretos.has(s) || namespaces.has(s));
+  const saida: string[] = [];
+  for (const st of fonte.statements) {
+    if (ts.isExportDeclaration(st)) {
+      if (st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
+        if (ehLogger(st.moduleSpecifier.text, arquivo)) saida.push(`${onde(st)}: reexportação do logger; ${SO_DIRETO}`);
+      } else if (st.exportClause && ts.isNamedExports(st.exportClause)) {
+        for (const el of st.exportClause.elements) {
+          if (ehDoLogger(checker.getExportSpecifierLocalTargetSymbol(el))) saida.push(`${onde(el)}: reexportação do logger; ${SO_DIRETO}`);
+        }
+      }
+    } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression) && ehDoLogger(checker.getSymbolAtLocation(st.expression))) {
+      saida.push(`${onde(st)}: reexportação do logger (export default); ${SO_DIRETO}`);
+    }
+  }
+  return saida;
+}
+
+function analisar(arquivo: string): Analise {
+  return analisarFonte(arquivo, readFileSync(arquivo, "utf8"));
+}
+
+const literal = (e: ts.Expression | undefined) => (e && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) ? e.text : null);
+
+/**
+ * 6b-2c: única exceção à regra dos literais, sem número de linha: em lib/log/rota.ts (6b-1) os dois primeiros argumentos
+ * são exatamente os identificadores PREFIXO_REQUISICAO e EVENTO_LENTA, nessa ordem, e cada um se refere (pelo símbolo)
+ * a uma `const` de string do topo do próprio arquivo. O par que resulta segue conferido contra a tabela.
+ */
+const EXCECAO_CONSTANTES: Readonly<Record<string, readonly [string, string]>> = { "lib/log/rota.ts": ["PREFIXO_REQUISICAO", "EVENTO_LENTA"] };
+function parPorConstantes(c: Chamada): readonly [string | null, string | null] {
+  const nomes = EXCECAO_CONSTANTES[c.arquivo];
+  const [a, b] = c.args;
+  if (!nomes || !a || !b || !ts.isIdentifier(a) || !ts.isIdentifier(b) || a.text !== nomes[0] || b.text !== nomes[1]) return [null, null];
+  return [c.constante(a), c.constante(b)];
+}
+
+/** A regra de app/api para uma análise: violações de forma + prefixo/evento literais + par da tabela. */
+function violacoesDaRegra(analise: Analise): string[] {
+  const saida = [...analise.violacoes];
+  for (const c of analise.chamadas) {
+    const [cp, ce] = parPorConstantes(c);
+    const [p, e] = cp !== null && ce !== null ? [cp, ce] : [literal(c.args[0]), literal(c.args[1])];
+    if (p === null || e === null) saida.push(`${c.arquivo}:${c.linha}: prefixo e evento têm de ser literais`);
+    else if (!declaracaoDoEvento(p, e)) saida.push(`${c.arquivo}:${c.linha}: par fora da tabela de lib/log/eventos.ts: ${p} ${e}`);
+  }
+  return saida;
+}
+
+test("piloto 6b-2b: as 33 linhas usam registrar com o prefixo e o evento esperados, sem console no arquivo", () => {
+  assert.equal(PILOTO_6B2B.length, 33);
+  assert.equal(new Set(PILOTO_6B2B.map(([a]) => a)).size, 27);
+  const porArquivo = new Map<string, Array<readonly [string, string]>>();
+  for (const [a, p, e] of PILOTO_6B2B) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e]]);
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1])]), esperado, arquivo);
+    for (const c of chamadas) {
+      // A linha que sai tem o prefixo e o evento esperados (nível erro: console.error).
+      const [p, e] = [literal(c.args[0])!, literal(c.args[1])!];
+      assert.ok(linhaDeLog(p, e, {}).startsWith(`${p} ${e} {`), `${arquivo}:${c.linha}`);
+      assert.equal(literal(c.args[3]), "erro", `${arquivo}:${c.linha}: nível erro (era console.error)`);
+    }
+  }
+});
+
+test("app/api: toda chamada registrar(prefixo, evento, ...) usa literais e um par existente na tabela", () => {
+  let chamadas = 0;
+  const violacoes: string[] = [];
+  for (const arquivo of arquivosTs("app/api")) {
+    const analise = analisar(arquivo);
+    chamadas += analise.chamadas.length;
+    violacoes.push(...violacoesDaRegra(analise));
+  }
+  assert.ok(chamadas >= 33, `só ${chamadas} chamadas`);
+  assert.deepEqual(violacoes, []);
+});
+
+/**
+ * 6b-2c: a mesma regra em todo arquivo do servidor (lib/arquitetura/arquivos-do-servidor.ts: lib, app/api, route.ts e
+ * páginas/layouts de servidor de app, instrumentation.ts, proxy.ts), o que cobre app/b/** e os arquivos de lib migrados.
+ * lib/log/registro.ts (onde registrar é definido) não importa a si mesmo e fica fora naturalmente. Única exceção
+ * declarada (EXCECAO_CONSTANTES, pela AST e não por linha): lib/log/rota.ts passa as constantes PREFIXO_REQUISICAO e
+ * EVENTO_LENTA (6b-1), cujo par também é conferido contra a tabela.
+ */
+test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa literais e um par existente na tabela", () => {
+  let chamadas = 0;
+  const violacoes: string[] = [];
+  const todos = arquivosDoServidor(RAIZ).map((a) => path.relative(RAIZ, a).split(path.sep).join("/"));
+  assert.ok(todos.length > 500, `só ${todos.length} arquivos`);
+  for (const arquivo of todos) {
+    const analise = analisar(arquivo);
+    chamadas += analise.chamadas.length;
+    violacoes.push(...violacoesDaRegra(analise));
+  }
+  assert.ok(chamadas >= 33 + 37, `só ${chamadas} chamadas`);
+  assert.deepEqual(violacoes, []);
+  const rota = readFileSync("lib/log/rota.ts", "utf8");
+  assert.ok(rota.includes('export const PREFIXO_REQUISICAO = "[Kidmais requisição]";') && rota.includes('export const EVENTO_LENTA = "lenta";'));
+  assert.ok(declaracaoDoEvento("[Kidmais requisição]", "lenta"));
+  for (const a of ["app/b/[empresa]/minha-festa/page.tsx", "app/b/[empresa]/minha-festa/api/acao/route.ts", "lib/assinatura/cobranca.ts", "lib/creditos/compra.ts"]) {
+    assert.ok(todos.includes(a), `${a} fora do conjunto do servidor`);
+  }
+});
+
+test("exceção de lib/log/rota.ts pela AST: linha deslocada passa; argumento trocado, outro nome, sombra local ou outro arquivo reprovam", () => {
+  const ROTA = "lib/log/rota.ts";
+  const original = readFileSync(ROTA, "utf8");
+  const regra = (arquivo: string, texto: string) => violacoesDaRegra(analisarFonte(arquivo, texto));
+  assert.deepEqual(regra(ROTA, original), []);
+  // Linhas deslocadas (comentários acima e quebras dentro da chamada): continua aceita.
+  assert.deepEqual(regra(ROTA, `// a\n// b\n\n${original}`.replace("registrar(\n      PREFIXO_REQUISICAO,", "registrar(\n\n\n      PREFIXO_REQUISICAO,")), []);
+  const trocado = original.replace("      PREFIXO_REQUISICAO,\n      EVENTO_LENTA,", "      EVENTO_LENTA,\n      PREFIXO_REQUISICAO,");
+  assert.notEqual(trocado, original);
+  assert.equal(regra(ROTA, trocado).length, 1, "argumentos trocados");
+  const outroNome = original.replace("      PREFIXO_REQUISICAO,\n      EVENTO_LENTA,", "      PREFIXO_REQUISICAO,\n      String(EVENTO_LENTA),");
+  assert.notEqual(outroNome, original);
+  assert.equal(regra(ROTA, outroNome).length, 1, "expressão no lugar do identificador");
+  // Mesmo nome, mas sombreado por uma const local com outro valor: o símbolo não é a constante do topo.
+  const sombra = original.replace("    registrar(\n      PREFIXO_REQUISICAO,", "    const PREFIXO_REQUISICAO = \"[Kidmais requisição]\";\n    registrar(\n      PREFIXO_REQUISICAO,");
+  assert.notEqual(sombra, original);
+  assert.equal(regra(ROTA, sombra).length, 1, "constante local sombreando a do topo");
+  // Constante do topo com valor fora da tabela: o par é conferido e reprova.
+  const foraDaTabela = original.replace('export const EVENTO_LENTA = "lenta";', 'export const EVENTO_LENTA = "muito lenta";');
+  assert.notEqual(foraDaTabela, original);
+  assert.deepEqual(regra(ROTA, foraDaTabela).map((v) => v.replace(/:\d+:/, ":N:")), ["lib/log/rota.ts:N: par fora da tabela de lib/log/eventos.ts: [Kidmais requisição] muito lenta"]);
+  // O mesmo texto em outro arquivo não tem exceção.
+  assert.equal(regra("lib/log/outro.ts", original).length, 1, "outro arquivo");
+});
+
+test("regra de app/api: o analisador resolve o logger por alias e caminho relativo e reprova as outras formas", () => {
+  const A = "app/api/x/y/route.ts";
+  const regra = (texto: string) => violacoesDaRegra(analisarFonte(A, texto));
+  const pares = (texto: string) => analisarFonte(A, texto).chamadas.map((c) => [literal(c.args[0]), literal(c.args[1])]);
+  const OK = '("[Festa]", "erro não tratado", { erro }, "erro");';
+  const FORA = '("[Festa]", "outro evento", {}, "erro");';
+  // Formas aceitas: nomeado, renomeado e namespace; alias @/ e relativo, com ou sem .ts.
+  const aceitas = [
+    `import { registrar } from "@/lib/log/registro"; registrar${OK}`,
+    `import { registrar } from "../../../../lib/log/registro"; registrar${OK}`,
+    `import { registrar } from "../../../../lib/log/registro.ts"; registrar${OK}`,
+    `import { registrar as r } from "@/lib/log/registro.ts"; r${OK}`,
+    `import * as log from "../../../../lib/log/registro.ts"; log.registrar${OK}`,
+  ];
+  for (const fonte of aceitas) {
+    assert.deepEqual(pares(fonte), [["[Festa]", "erro não tratado"]], fonte);
+    assert.deepEqual(regra(fonte), [], fonte);
+  }
+  // As mesmas formas com par fora da tabela ou argumento não literal reprovam.
+  for (const fonte of [
+    `import { registrar } from "../../../../lib/log/registro.ts"; registrar${FORA}`,
+    `import { registrar as r } from "@/lib/log/registro"; r${FORA}`,
+    `import * as log from "@/lib/log/registro"; log.registrar${FORA}`,
+  ]) assert.match(regra(fonte).join("\n"), /par fora da tabela de lib\/log\/eventos\.ts: \[Festa\] outro evento/, fonte);
+  for (const fonte of [
+    'import { registrar } from "@/lib/log/registro"; registrar("[Festa]", `erro ${x}`, {});',
+    'import { registrar as r } from "@/lib/log/registro"; const p = "[Festa]"; r(p, "erro não tratado");',
+    'import * as log from "@/lib/log/registro"; log.registrar("[Festa]", evento);',
+  ]) assert.match(regra(fonte).join("\n"), /prefixo e evento têm de ser literais/, fonte);
+  // Outras formas de alcançar registrar: cada uma com a sua mensagem.
+  const reprovadas: Array<[string, RegExp]> = [
+    ['export { registrar } from "@/lib/log/registro";', /reexport do logger/],
+    ['export * from "../../../../lib/log/registro.ts";', /reexport do logger/],
+    ['export * as log from "@/lib/log/registro";', /reexport do logger/],
+    ['import { registrar } from "@/lib/log/registro"; export { registrar };', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; const r = registrar; r("[Festa]", "outro");', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; registrar.call(null, "[Festa]", "outro");', /registrar usado fora de chamada direta/],
+    ['import { registrar } from "@/lib/log/registro"; [1].forEach(registrar);', /registrar usado fora de chamada direta/],
+    ['import * as log from "@/lib/log/registro"; const { registrar } = log; registrar("[Festa]", "outro");', /namespace do logger usado fora/],
+    ['import * as log from "@/lib/log/registro"; log["registrar"]("[Festa]", "outro");', /namespace do logger usado fora/],
+    ['import * as log from "@/lib/log/registro"; const r = log.registrar;', /log\.registrar usado fora de chamada direta/],
+    ['import * as log from "@/lib/log/registro"; usar(log);', /namespace do logger usado fora/],
+    ['import registro from "@/lib/log/registro";', /import default do logger/],
+    ['import r = require("@/lib/log/registro");', /import = require do logger/],
+    ['const m = require("../../../../lib/log/registro.ts"); m.registrar("[Festa]", "outro");', /require\/import\(\) do logger/],
+    ['const m = await import("@/lib/log/registro"); m.registrar("[Festa]", "outro");', /require\/import\(\) do logger/],
+  ];
+  for (const [fonte, mensagem] of reprovadas) assert.match(regra(fonte).join("\n"), mensagem, fonte);
+  // Outro módulo com função de mesmo nome e propriedade `x.registrar` não são o logger.
+  assert.deepEqual(pares('import { registrar } from "@/lib/outro/registro"; registrar("a", b);'), []);
+  assert.deepEqual(regra('import { registrar } from "@/lib/log/registro"; servico.registrar(x); registrar("[Festa]", "erro não tratado");'), []);
+  assert.deepEqual(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar: outra }); registrar("[Festa]", "erro não tratado");'), []);
+  assert.match(regra('import { registrar } from "@/lib/log/registro"; usar({ registrar });').join("\n"), /registrar usado fora de chamada direta/);
+  assert.deepEqual(regra('import { registrar } from "../../../lib/log/registro";'), [], "relativo que não chega em lib/log/registro não é o logger");
+  // Escopo léxico: parâmetro homônimo do alias não é o logger; a chamada verdadeira no mesmo arquivo continua checada.
+  const homonimo = [
+    'import { registrar as r } from "@/lib/log/registro";',
+    "function aplicar(r: () => void) { r(); const f = r; return f; }",
+    "function outra() { const registrar = 1; return registrar; }",
+    'r("[Festa]", "erro não tratado", {}, "erro");',
+  ].join("\n");
+  assert.deepEqual(pares(homonimo), [["[Festa]", "erro não tratado"]]);
+  assert.deepEqual(regra(homonimo), []);
+  assert.match(regra(homonimo.replace('r("[Festa]", "erro não tratado"', 'r("[Festa]", "outro evento"')).join("\n"), /par fora da tabela.*outro evento/);
+  const namespaceSombreado = 'import * as log from "@/lib/log/registro"; function f(log: { x(): void }) { log.x(); usar(log); } log.registrar("[Festa]", "erro não tratado");';
+  assert.deepEqual(regra(namespaceSombreado), []);
+  assert.deepEqual(pares(namespaceSombreado), [["[Festa]", "erro não tratado"]]);
+  assert.equal(declaracaoDoEvento("[Festa]", "falha nova"), undefined);
+});
+
+test("logger só se importa direto de lib/log/registro: nenhum arquivo do servidor (nem lib/log) o reexporta", () => {
+  const doLog = readdirSync("lib/log").filter((n) => /\.tsx?$/.test(n)).map((n) => path.join(RAIZ, "lib", "log", n));
+  const todos = [...new Set([...arquivosDoServidor(RAIZ), ...doLog])];
+  assert.ok(todos.length > 500, `só ${todos.length} arquivos`);
+  const violacoes = todos.flatMap((arquivo) => reexportacoesDoLogger(path.relative(RAIZ, arquivo).split(path.sep).join("/"), readFileSync(arquivo, "utf8")));
+  assert.deepEqual(violacoes, []);
+
+  // Dois módulos em memória: lib/log/index.ts reexporta e a rota importa de @/lib/log. A regra de app/api não vê a
+  // chamada (o módulo não é lib/log/registro); a reexportação é que reprova, na origem.
+  const intermediario = 'export { registrar } from "./registro.ts";';
+  const rota = 'import { registrar } from "@/lib/log"; registrar("[Festa]", "outro evento", {}, "erro");';
+  assert.deepEqual(analisarFonte("app/api/x/route.ts", rota).chamadas, []);
+  assert.match(reexportacoesDoLogger("lib/log/index.ts", intermediario).join("\n"), /lib\/log\/index\.ts:1: reexportação do logger; o logger só se importa direto de lib\/log\/registro/);
+  const reprovam = [
+    'export { registrar as r } from "@/lib/log/registro";',
+    'export * from "./registro";',
+    'export * as log from "../log/registro.ts";',
+    'import { registrar } from "./registro.ts"; export { registrar };',
+    'import { registrar as r } from "@/lib/log/registro"; export { r as registrar };',
+    'import { registrar } from "@/lib/log/registro"; export default registrar;',
+    'import * as log from "@/lib/log/registro"; export { log };',
+    'import * as log from "@/lib/log/registro"; export default log;',
+  ];
+  for (const fonte of reprovam) assert.match(reexportacoesDoLogger("lib/log/index.ts", fonte).join("\n"), /o logger só se importa direto de lib\/log\/registro/, fonte);
+  // Não é reexportação do logger (em lib/outro, "./registro.ts" é lib/outro/registro): outro módulo ou valor local homônimo.
+  for (const fonte of [
+    'export { registrar } from "@/lib/outro/registro";',
+    'export { x } from "./registro.ts"; import { registrar } from "./registro.ts"; export { registrar };',
+    'export function registrar() {} export default registrar;',
+  ]) {
+    const v = reexportacoesDoLogger("lib/outro/index.ts", fonte);
+    assert.deepEqual(v, [], fonte);
+  }
+});
+
+test("piloto 6b-2b: chamadas do processador e da disponibilidade passam só valores das chaves declaradas", () => {
+  const disp = readFileSync("app/api/disponibilidade/route.ts", "utf8");
+  assert.ok(disp.includes('registrarRecusa("fila cheia", 503, "DISPONIBILIDADE_OCUPADA");'));
+  assert.ok(disp.includes('registrarRecusa("pedido cancelado antes da admissão", 500);'));
+  assert.ok(disp.includes('registrarRecusa("consulta cancelada pelo cliente", 500);'));
+  assert.equal((disp.match(/registrarRecusa\(/g) ?? []).length, 4, "a função e as três recusas");
+  const proc = readFileSync("app/api/integracoes/gupshup/atendimento/processar/route.ts", "utf8");
+  assert.ok(proc.includes('registrar("[Atendimento WhatsApp]", "processador falhou", { codigo, erro }, "erro");'));
+});
+
+// ----- 6b-2c: Área da família e assinatura/cobrança/créditos (37 linhas) -----
+
+/**
+ * As 37 linhas: arquivo, prefixo, evento e nível (o do console de antes: error → erro, warn → aviso), em ordem de
+ * aparição no arquivo. As quatro de app/b/[empresa]/minha-festa/page.tsx rodam numa página, que não passa por rota():
+ * sem contexto aberto, a linha sai sem `req`, `rota` e `empresa` (esperado; o teste abaixo confere).
+ */
+const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  ["app/b/[empresa]/minha-festa/api/acao/route.ts", "[Kidmais Área da família]", "falha na ação", "erro"],
+  ["app/b/[empresa]/minha-festa/api/confirmar/route.ts", "[Kidmais Área da família]", "falha ao confirmar entrada", "erro"],
+  ["app/b/[empresa]/minha-festa/api/documento/route.ts", "[Kidmais Área da família]", "falha ao abrir documento", "erro"],
+  ["app/b/[empresa]/minha-festa/api/iniciar/route.ts", "[Kidmais Área da família]", "falha ao iniciar entrada", "erro"],
+  ["app/b/[empresa]/minha-festa/api/pix/route.ts", "[Kidmais Área da família]", "falha ao montar Pix", "erro"],
+  ["app/b/[empresa]/minha-festa/api/sair/route.ts", "[Kidmais Área da família]", "falha ao sair", "erro"],
+  ["app/b/[empresa]/minha-festa/api/trocar/route.ts", "[Kidmais Área da família]", "falha ao trocar de festa", "erro"],
+  ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao listar as festas", "erro"],
+  ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao ler as festas anteriores", "erro"],
+  ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao ler a festa anterior", "erro"],
+  ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao ler a festa", "erro"],
+  ["lib/area-familia/http.ts", "[Kidmais Área da família]", "indisponível", "erro"],
+  ["lib/area-familia/http.ts", "[limite no banco]", "falha ao contar", "erro"],
+  ["lib/assinatura/arrependimento.ts", "[assinatura]", "situação do e-mail de arrependimento não gravada", "erro"],
+  ["lib/assinatura/arrependimento.ts", "[assinatura]", "e-mail de conclusão do arrependimento não registrado", "erro"],
+  ["lib/assinatura/avisos-padrao.ts", "[avisos da assinatura]", "envio adiado para o job diário", "aviso"],
+  ["lib/assinatura/avisos-repositorio.ts", "[avisos da assinatura]", "intenção não registrada - a sincronização segue", "aviso"],
+  ["lib/assinatura/cobranca-padrao.ts", "[creditos]", "eventos não processados - CREDITOS_ASAAS_CONTA inválida", "erro"],
+  ["lib/assinatura/cobranca-padrao.ts", "[Asaas webhook]", "evento não processado agora fica FALHOU para nova tentativa", "aviso"],
+  ["lib/assinatura/cobranca-padrao.ts", "[Asaas webhook]", "falha ao processar evento", "erro"],
+  ["lib/assinatura/cobranca-padrao.ts", "[creditos]", "envio de notificações adiado", "aviso"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "intenção de criação não atualizada - continua aberta", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "id confirmado NÃO gravado - a intenção continua aberta", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "pendências da operação não encerradas - continuam abertas", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "pendência de reconciliação NÃO registrada", "erro"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "falha ao gravar o vínculo da assinatura", "aviso"],
+  ["lib/assinatura/cobranca.ts", "[cobrança]", "resultado da exclusão não gravado - marcador continua aberto", "erro"],
+  ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "e-mail de confirmação do pedido não enviado", "aviso"],
+  ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "situação do e-mail não gravada", "erro"],
+  ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "aviso interno do pedido não enviado", "aviso"],
+  ["lib/assinatura/devolucao-registro.ts", "[assinatura]", "situação do aviso interno não gravada", "erro"],
+  ["lib/assinatura/devolucao.ts", "[assinatura]", "não gravado no pedido - fica para conferência manual", "erro"],
+  ["lib/assinatura/renovacao-entrega.ts", "[Resend webhook]", "falha de entrega de aviso não aplicada", "aviso"],
+  ["lib/assinatura/trava-cobranca.ts", "[trava cobrança]", "recusa", "aviso"],
+  ["lib/creditos/compra.ts", "[creditos]", "resultado da criação da cobrança não gravado", "erro"],
+  ["lib/creditos/devolucao.ts", "[creditos]", "resultado do estorno não gravado - fica EM_CURSO", "erro"],
+  ["lib/creditos/franquias.ts", "[franquias]", "pendência não registrada - a sincronização segue", "aviso"],
+];
+
+test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
+  assert.equal(LOTE_6B2C.length, 37);
+  assert.equal(new Set(LOTE_6B2C.map(([a]) => a)).size, 21);
+  assert.equal(LOTE_6B2C.filter(([a]) => a.startsWith("app/b/") || a.startsWith("lib/area-familia/")).length, 13);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2C) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), literal(c.args[3])]), esperado, arquivo);
+    for (const c of chamadas) {
+      const [p, e] = [literal(c.args[0])!, literal(c.args[1])!];
+      assert.ok(declaracaoDoEvento(p, e), `${arquivo}:${c.linha}: par declarado`);
+      assert.ok(linhaDeLog(p, e, {}).startsWith(`${p} ${e} {`), `${arquivo}:${c.linha}`);
+    }
+  }
+  // Todo par novo da tabela é usado por alguma das 37 linhas (nenhuma declaração sobrando).
+  const usados = new Set(LOTE_6B2C.map(([, p, e]) => `${p} ${e}`));
+  const pilotoOuAntes = new Set(PILOTO_6B2B.map(([, p, e]) => `${p} ${e}`));
+  // Pares de outras frentes já em staging (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts.
+  for (const par of ["[Kidmais Área da família] falha ao ler o lembrete"]) pilotoOuAntes.add(par);
+  // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
+  for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
+  for (const d of EVENTOS) {
+    const par = `${d.prefixo} ${d.evento}`;
+    if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
+    assert.ok(usados.has(par), `par declarado sem uso: ${par}`);
+  }
+});
+
+const cobrancaReconciliacao = readFileSync("lib/assinatura/reconciliacao-contratacao.ts", "utf8").split("\n").find((l) => l.startsWith("export type MotivoPendencia =")) ?? "";
+
+test("lote 6b-2c: chamadas passam só valores das chaves declaradas (motivo de tipo fechado; texto aberto fica fora)", () => {
+  const fonte = (a: string) => readFileSync(a, "utf8");
+  const http = fonte("lib/area-familia/http.ts");
+  assert.ok(http.includes('export type MotivoIndisponivelArea = (typeof MOTIVOS_AREA_FAMILIA_INDISPONIVEL)[number];'));
+  assert.ok(http.includes('export function indisponivelArea(motivo: MotivoIndisponivelArea, corpo: unknown, status = 503) {'));
+  assert.ok(http.includes('registrar("[Kidmais Área da família]", "indisponível", { motivo, status }, "erro");'));
+  const cobranca = fonte("lib/assinatura/cobranca.ts");
+  for (const trecho of [
+    "registrar('[cobrança]', 'intenção de criação não atualizada - continua aberta', { motivo, erro: error }, 'erro');",
+    "registrar('[cobrança]', 'pendências da operação não encerradas - continuam abertas', { motivo, erro: error }, 'erro');",
+    "registrar('[cobrança]', 'pendência de reconciliação NÃO registrada', { motivo: input.motivo, erro: error }, 'erro');",
+    "registrar('[cobrança]', 'resultado da exclusão não gravado - marcador continua aberto', { motivo: remocao.resultado }, 'erro');",
+  ]) assert.ok(cobranca.includes(trecho), trecho);
+  assert.equal((fonte("lib/assinatura/devolucao-registro.ts").match(/\{ motivo: situacao \}/g) ?? []).length, 2);
+  assert.ok(fonte("lib/assinatura/renovacao-entrega.ts").includes("registrar('[Resend webhook]', 'falha de entrega de aviso não aplicada', { motivo: resultado }, 'aviso');"));
+  // `ponto` (trava) e `oQue` (devolução) são string aberta: saem da linha.
+  const trava = fonte("lib/assinatura/trava-cobranca.ts");
+  assert.ok(trava.includes("registrar('[trava cobrança]', 'recusa', { motivo: decisao.motivo }, 'aviso');"));
+  assert.ok(!/registrar\([^)]*ponto/.test(trava));
+  assert.equal((trava.match(/ponto: string,/g) ?? []).length, 2, "as funções exportadas seguem com ponto: string");
+  const devolucao = fonte("lib/assinatura/devolucao.ts");
+  assert.ok(devolucao.includes("registrar('[assinatura]', 'não gravado no pedido - fica para conferência manual', { erro: error }, 'erro');"));
+  assert.ok(!/registrar\([^)]*oQue/.test(devolucao) && !devolucao.includes("oQue"));
+  // As enumerações são exatamente os literais dos tipos de hoje.
+  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente"]);
+  assert.deepEqual([...MOTIVOS_INTENCAO_COBRANCA], ["CRIACAO_RECUSADA", "CRIACAO_SEM_RESPOSTA"]);
+  assert.deepEqual([...MOTIVOS_ENCERRAR_PENDENCIAS], ["COMPENSADA", "SUBSTITUIDA_POR_PENDENCIA"]);
+  assert.equal(MOTIVOS_PENDENCIA_COBRANCA.length, 8);
+  assert.deepEqual([...MOTIVOS_RESULTADO_REMOCAO], ["CONFIRMADA", "AUSENTE", "RECUSADA", "DESCONHECIDA"]);
+  assert.deepEqual([...MOTIVOS_EMAIL_NAO_ENVIADO], ["FALHOU", "NAO_CONFIGURADO"]);
+  assert.deepEqual([...MOTIVOS_FALHA_ENTREGA_NAO_APLICADA], ["ESTADO_NAO_ELEGIVEL", "AMBIGUO", "AVISO_NAO_ELEGIVEL"]);
+  assert.equal(MOTIVOS_TRAVA_COBRANCA.length, 5);
+  for (const m of MOTIVOS_PENDENCIA_COBRANCA) assert.ok(cobrancaReconciliacao.includes(`'${m}'`), m);
+  for (const m of MOTIVOS_TRAVA_COBRANCA) assert.ok(trava.includes(`'${m}'`), m);
+});
+
+test("lote 6b-2c: motivo fora da enumeração vira [omitido]; texto livre (o motivo antigo com parênteses) também", () => {
+  const casos: Array<[string, string, Record<string, unknown>, string]> = [
+    ["[Kidmais Área da família]", "indisponível", { motivo: "ações da família indisponíveis (migration 125 ausente)", status: 503 }, "motivo"],
+    ["[Kidmais Área da família]", "indisponível", { motivo: "maria@exemplo.com.br", status: 503 }, "motivo"],
+    ["[cobrança]", "intenção de criação não atualizada - continua aberta", { motivo: "COMPENSADA" }, "motivo"],
+    ["[cobrança]", "resultado da exclusão não gravado - marcador continua aberto", { motivo: "confirmada" }, "motivo"],
+    ["[trava cobrança]", "recusa", { motivo: "webhook Resend" }, "motivo"],
+    ["[assinatura]", "e-mail de confirmação do pedido não enviado", { motivo: "ENVIADO" }, "motivo"],
+    ["[Resend webhook]", "falha de entrega de aviso não aplicada", { motivo: "OCUPADO" }, "motivo"],
+  ];
+  for (const [p, e, campos, chave] of casos) assert.equal(jsonDaLinha(linhaDeLog(p, e, campos))[chave], OMITIDO, `${p} ${e} ${JSON.stringify(campos)}`);
+  // Valores válidos saem como vieram.
+  assert.equal(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "pepper da identidade ausente", status: 503 }),
+    '[Kidmais Área da família] indisponível {"motivo":"pepper da identidade ausente","status":503}');
+  assert.equal(linhaDeLog("[trava cobrança]", "recusa", { motivo: "BANCO_PRODUCTION", ponto: "webhook Asaas" }), '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION"}');
+  // Devolução: o rótulo (texto aberto) nunca sai, mesmo passado como motivo; só o erro sanitizado.
+  assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[assinatura]", "não gravado no pedido - fica para conferência manual", { motivo: "resultado do cancelamento", erro: new Error(SENTINELA) }))), ["erro"]);
+  assert.ok(!linhaDeLog("[assinatura]", "não gravado no pedido - fica para conferência manual", { motivo: "resultado do estorno", oQue: "resultado do estorno" }).includes("resultado do estorno"));
+  // Eventos sem chave: nada além do contexto, mesmo com campos.
+  assert.equal(linhaDeLog("[creditos]", "resultado do estorno não gravado - fica EM_CURSO", { erro: new Error(SENTINELA), motivo: "x" }), "[creditos] resultado do estorno não gravado - fica EM_CURSO {}");
+  assert.equal(linhaDeLog("[Asaas webhook]", "evento não processado agora fica FALHOU para nova tentativa", { status: 500 }), "[Asaas webhook] evento não processado agora fica FALHOU para nova tentativa {}");
+});
+
+test("lote 6b-2c: página sem rota() (page.tsx) sai sem req/rota/empresa; rota com contexto sai com eles", () => {
+  // Página: nenhum contexto aberto (não passa por rota()); req, rota e empresa não aparecem, e o erro segue sanitizado.
+  const semCtx = jsonDaLinha(linhaDeLog("[Kidmais Área da família]", "falha ao ler a festa", { erro: Object.assign(new Error(SENTINELA), { code: "23505" }) }));
+  assert.deepEqual(Object.keys(semCtx), ["erro"]);
+  assert.ok(!JSON.stringify(semCtx).includes("maria"));
+  const ctx = { req: ID, rota: "/b/[empresa]/minha-festa/api/acao", metodo: "POST" as const, empresa: EMPRESA };
+  assert.deepEqual(Object.keys(jsonDaLinha(linhaDeLog("[Kidmais Área da família]", "indisponível", { motivo: "ações da família indisponíveis - migration 125 ausente", status: 503 }, ctx))),
+    ["req", "rota", "motivo", "status", "empresa"]);
+});
+
+test("6c-1: eventos [db] declarados com ms, via, tipo, consulta e resultado por enumeração/formato fechado", () => {
+  assert.ok(PREFIXOS_DECLARADOS.has("[db]"));
+  assert.deepEqual(declaracaoDoEvento("[db]", "consulta lenta")?.chaves, ["ms", "via", "tipo", "consulta", "resultado"]);
+  assert.deepEqual(declaracaoDoEvento("[db]", "espera por conexão")?.chaves, ["ms", "via"]);
+  assert.deepEqual([...VIAS_DA_CONSULTA], ["pool", "transacao"]);
+  assert.deepEqual([...TIPOS_DE_CONSULTA], ["SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "outro"]);
+  assert.deepEqual([...RESULTADOS_DA_CONSULTA], ["ok", "erro", "cancelada"]);
+  const linha = (campos: Record<string, unknown>) => jsonDaLinha(linhaDeLog("[db]", "consulta lenta", campos));
+  const base = { ms: 612, via: "pool", tipo: "WITH", consulta: "a1b2c3d4e5f6", resultado: "ok" };
+  assert.deepEqual(linha(base), base);
+  for (const via of VIAS_DA_CONSULTA) assert.equal(linha({ ...base, via }).via, via);
+  for (const tipo of TIPOS_DE_CONSULTA) assert.equal(linha({ ...base, tipo }).tipo, tipo);
+  for (const resultado of RESULTADOS_DA_CONSULTA) assert.equal(linha({ ...base, resultado }).resultado, resultado);
+  for (const [chave, ruim] of [
+    ["ms", null], ["ms", 612.4], ["ms", "612"], ["via", "POOL"], ["via", "transação"], ["tipo", "BEGIN"], ["tipo", "Select"],
+    ["consulta", "A1B2C3D4E5F6"], ["consulta", "a1b2c3d4e5f"], ["consulta", "a1b2c3d4e5f6a"], ["consulta", "SELECT 1"], ["consulta", 123456789012],
+    ["resultado", "57014"], ["resultado", "timeout"],
+  ] as const) {
+    assert.equal(linha({ ...base, [chave]: ruim })[chave], OMITIDO, `${chave}: ${String(ruim)}`);
+  }
+  // A espera não leva tipo/consulta/resultado nem com eles nos campos.
+  assert.deepEqual(jsonDaLinha(linhaDeLog("[db]", "espera por conexão", { ...base, via: "transacao" })), { ms: 612, via: "transacao" });
+});

@@ -210,7 +210,8 @@ test('só comprovante.ts escreve nos comprovantes; a 145 não muda confirmação
     'lib/pre-reserva/confirmacao.ts': '65551a716a4cb9c97a54ef92b06a45aa056c3f9ea21091e94f170ebc1c52c0e3',
     'lib/pre-reserva/devolucao.ts': '246748dd8eb0900d260398175ad6628ca7fd7e5e6d8815f26a0c5fe6e42ef2e4',
     'lib/pre-reserva/destinacao.ts': '609ae635a4ea4fdec3b346b731bc95c55b10818adf972c1b7b9b9578bedbdc5b',
-    'app/api/meu-pedido/[pedidoId]/pix/route.ts': '9ff2579101e1a6f7e65240f3b295497844c3f1a63c48193194e0ff0e4c991929',
+    // Observabilidade 6b-1 (12/12/2026): só o invólucro rota() e o import, por scripts/aplicar-rota-observada.mjs (antes 9ff25791...).
+    'app/api/meu-pedido/[pedidoId]/pix/route.ts': 'd6f9a532dff068418420792e1bd69e53b054c7baa0fe583c5a3b9a846e6e8994',
   };
   assert.deepEqual(Object.keys(base), intocados);
   for (const f of intocados) {

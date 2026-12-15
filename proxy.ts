@@ -73,8 +73,12 @@ export async function proxy(request: NextRequest) {
   const host = request.headers.get("host");
   const embutida = caminhoEmbutido(request.nextUrl.pathname);
   // O aviso "política posta" só pode vir daqui: o do cliente sai sempre, em qualquer caminho.
-  const cabecalhos = embutida || request.headers.has(CABECALHO_MOLDURA) ? new Headers(request.headers) : null;
-  cabecalhos?.delete(CABECALHO_MOLDURA);
+  const cabecalhos = new Headers(request.headers);
+  cabecalhos.delete(CABECALHO_MOLDURA);
+  // Observabilidade 6b-1: id da requisição num cabeçalho de PEDIDO (nunca na resposta), sempre gerado aqui e sobrescrevendo
+  // o valor do cliente. Chega à rota (lib/log/rota.ts) e ao onRequestError em toda saída que entrega o pedido (passar e
+  // reescrita). O nome é o CABECALHO_REQUISICAO de lib/log/contexto.ts (conferido em lib/log/registro.test.ts).
+  cabecalhos.set("x-kidmais-requisicao", crypto.randomUUID());
   // A lista do buffet só é consultada na saída que entrega a página /e (ou o 307 para ela); as outras saem com 'none'.
   const politicaPara = (saida: SaidaDoProxy) => politicaDaSaida(saida, embutida, () => politicaDaPaginaEmbutida(request.nextUrl.pathname));
   // Link antigo da lista de contratos: o termo pode ser o nome de uma pessoa. Sai antes de a aplicação ser entregue, porque
@@ -100,14 +104,14 @@ export async function proxy(request: NextRequest) {
   if (rota.tipo !== "DOMINIO") {
     // Só aqui a página /e/ chega a ser montada: o aviso vai junto com a política já posta na resposta.
     const politica = await politicaPara("passar");
-    if (embutida && cabecalhos && politica) cabecalhos.set(CABECALHO_MOLDURA, MOLDURA_CONFERIDA);
-    const passar = cabecalhos ? NextResponse.next({ request: { headers: cabecalhos } }) : NextResponse.next();
+    if (embutida && politica) cabecalhos.set(CABECALHO_MOLDURA, MOLDURA_CONFERIDA);
+    const passar = NextResponse.next({ request: { headers: cabecalhos } });
     return comContagem(comMoldura(comIndexacao(passar), politica), request, host, "passar");
   }
   // Reescrita interna (mesma origem do servidor). Atenção local: com `next dev --hostname 127.0.0.1` o Next troca
   // 127.0.0.1 por localhost na URL e passa a tratar toda reescrita do proxy como externa; use --hostname localhost.
   const destino = new URL(`${rota.destino}${request.nextUrl.search}`, request.url);
-  const reescrita = cabecalhos ? NextResponse.rewrite(destino, { request: { headers: cabecalhos } }) : NextResponse.rewrite(destino);
+  const reescrita = NextResponse.rewrite(destino, { request: { headers: cabecalhos } });
   // /e num domínio personalizado é reescrito para outra página (ex.: a 404 global com links do painel): sempre 'none'.
   return comContagem(comMoldura(comIndexacao(reescrita), await politicaPara("dominio")), request, host, "dominio");
 }

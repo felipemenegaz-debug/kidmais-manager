@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { conexoesDaPessoa } from "@/lib/integracoes/oauth/conexoes";
 import { identidadeOuNulo } from "@/lib/integracoes/oauth/identidade-sessao";
@@ -10,6 +11,7 @@ import { CanalOcupado } from "@/lib/integracoes/mcp/admissao";
 import { PrazoDaTransacaoVencido } from "@/lib/db/transacao-com-prazo";
 import { SchemaMcpAusente } from "@/lib/integracoes/oauth/postgres";
 import { ajudaDisponivel, leitorDeFalhasDaPessoa, repositorioDaPessoa, transacaoDaIdentidade } from "../../../mcp/dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,13 +22,16 @@ const revogarSchema = z.object({ concessaoId: z.string().uuid() }).strict();
 const corpoRecusado = (status: number) => jsonNoStore({ ok: false, erro: "Pedido inválido.", codigo: "CORPO_INVALIDO" }, { status });
 
 function falha(error: unknown) {
+  if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido || error instanceof SchemaMcpAusente) {
+    registrarFalhaDeServico("[Kidmais MCP conexões]", error, 503);
+  }
   if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido) return jsonNoStore({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "INDISPONIVEL" }, { status: 503 });
   if (error instanceof SchemaMcpAusente) return jsonNoStore({ ok: false, erro: "Conexões com assistentes ainda não estão disponíveis neste ambiente.", codigo: "INDISPONIVEL" }, { status: 503 });
   return apiErrorResponse(error);
 }
 
 /** Conexões da PRÓPRIA pessoa, SEMPRE listadas (mesmo com o canal desligado): estado persistido + estado do canal. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/mcp/conexoes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const estado = await conexoesDaPessoa(process.env, repositorioDaPessoa(), sessao.usuario_id, leitorDeFalhasDaPessoa());
@@ -37,10 +42,10 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});
 
 /** Revogação pela própria pessoa. Sempre permitida (segurança), inclusive com a assinatura em somente leitura. */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/mcp/conexoes", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const lido = await lerJsonLimitado(request, 4096, 5000);
@@ -52,4 +57,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});

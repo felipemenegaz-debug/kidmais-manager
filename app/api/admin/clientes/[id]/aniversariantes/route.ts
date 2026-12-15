@@ -5,10 +5,11 @@ import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { aniversarianteSchema } from '../../schemas';
+import { rota } from "@/lib/log/rota";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function POST(request: NextRequest, context: RouteContext) {
+export const POST = rota("/api/admin/clientes/[id]/aniversariantes", async function POST(request: NextRequest, context: RouteContext) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const clienteId = z.string().uuid().safeParse((await context.params).id);
@@ -23,4 +24,4 @@ export async function POST(request: NextRequest, context: RouteContext) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

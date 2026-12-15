@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -15,6 +16,8 @@ import {
   contextoCrmDaRequest,
   exigirApiAdminCrmDisponivel,
 } from "@/lib/http/admin-crm-api";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +38,7 @@ function erroContrato(error: unknown) {
   // Fechamento fora do tenant (404 igual) ou tenant não comprovado (403).
   if (error instanceof ResumoTenantError || error instanceof PacoteAdminError) return apiErrorResponse(error);
   if (isContratoServiceError(error) || isClienteServiceError(error)) {
+    registrarFalhaDeServico("[Kidmais Contratos API]", error, error.httpStatus);
     return noStore(
       NextResponse.json(
         {
@@ -48,7 +52,7 @@ function erroContrato(error: unknown) {
     );
   }
 
-  console.error("[Kidmais Contratos API] erro não tratado", error);
+  registrar("[Kidmais Contratos API]", "erro não tratado", { erro: error }, "erro");
   return noStore(
     NextResponse.json(
       {
@@ -61,7 +65,7 @@ function erroContrato(error: unknown) {
   );
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const fechamentoId = request.nextUrl.searchParams.get("fechamentoId") ?? "";
@@ -85,9 +89,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return erroContrato(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/contratos", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
 
@@ -138,4 +142,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return erroContrato(error);
   }
-}
+});

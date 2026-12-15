@@ -6,12 +6,13 @@ import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { lerConfiguracaoMeta, prepararConfiguracaoMeta, salvarConfiguracaoMeta } from '@/lib/marketing/meta/configuracao';
 import { painelMeta } from '@/lib/marketing/meta/fila';
 import { conferirConjuntoDeDados, dependenciasGraph } from '@/lib/marketing/meta/graph';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Configurações → Meta: leitura (sem o token) com o painel de status; gravação com senha e versão. Só a Gestão. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/meta", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
@@ -21,9 +22,9 @@ export async function GET(request: NextRequest) {
     });
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/meta", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const entrada: unknown = await request.json();
@@ -45,4 +46,4 @@ export async function POST(request: NextRequest) {
       : { aviso: 'Não foi possível conferir com a Meta agora; a configuração foi salva.' };
     return jsonNoStore({ ok: true, data: { ...data, ...retorno } });
   } catch (erro) { return apiErrorResponse(erro); }
-}
+});

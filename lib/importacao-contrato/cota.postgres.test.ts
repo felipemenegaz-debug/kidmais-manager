@@ -59,18 +59,18 @@ const pidDe = async (c: Client) => (await c.query<{ pid: number }>(`SELECT pg_ba
 /**
  * Espera observada NO SERVIDOR, por conexão à parte: o backend `alvo` está parado em trava, bloqueado por `dono`, numa
  * instrução sobre a linha da empresa. Só depois disso o teste solta a trava; sem o bloqueio, o prazo estoura e o teste falha.
+ * As duas condições precisam valer na mesma leitura: pg_blocking_pids pode já trazer o dono com wait_event_type ainda nulo.
  */
 async function bloqueada(alvo: number, dono: number) {
   const limite = Date.now() + 20_000;
   for (;;) {
     const l = (await f.query<{ blocos: number[]; evento: string | null; instrucao: string }>(
       `SELECT pg_blocking_pids(pid) AS blocos, wait_event_type AS evento, query AS instrucao FROM pg_stat_activity WHERE pid = $1`, [alvo])).rows[0];
-    if (l?.blocos.includes(dono)) {
-      assert.equal(l.evento, "Lock");
+    if (l?.blocos.includes(dono) && l.evento === "Lock") {
       assert.ok(l.instrucao.includes("ia_importacao_cotas"), `bloqueada fora da trava da empresa: ${l.instrucao}`);
       return;
     }
-    assert.ok(Date.now() < limite, `backend ${alvo} não chegou a ficar bloqueado por ${dono}`);
+    assert.ok(Date.now() < limite, `backend ${alvo} não chegou a ficar bloqueado por ${dono} em trava (último evento: ${l ? l.evento ?? "nulo" : "backend ausente"}; bloqueadores: ${l?.blocos.join(", ") || "nenhum"})`);
     await dormir(10);
   }
 }

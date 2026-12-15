@@ -12,6 +12,7 @@ import {
 } from "@/lib/http/admin-crm-api";
 import { executarComPosseNoTenant, fechamentoNoTenant } from "@/lib/contratos/services/contrato-tenant";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/pagamentos", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parsed = z.string().uuid().safeParse(
@@ -45,9 +46,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return erroPagamentoApi(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/pagamentos", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const body = await request.json().catch(() => null);
@@ -78,4 +79,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return erroPagamentoApi(error);
   }
-}
+});

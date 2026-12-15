@@ -10,6 +10,8 @@ import { arquivoDaImportacao, gravarLeitura, registrarImportacao } from "@/lib/c
 import { EnvioRecusado, atenderLeituraTabela } from "@/lib/inteligencia/documentos/tabela-precos";
 import { envioDocumentoExternoAutorizado } from "@/lib/inteligencia/flags";
 import { roteadorDoAmbiente } from "../dependencias";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,17 +56,19 @@ async function atender(request: NextRequest, importacaoId: string | null) {
     // Sessão ausente, expirada ou sem acesso: os erros do projeto trazem code e httpStatus.
     const conhecido = error as { code?: unknown; httpStatus?: unknown; message?: string };
     if (typeof conhecido.code === "string" && typeof conhecido.httpStatus === "number") {
+      // 5xx conhecido (ex.: 503 INTELIGENCIA_DESATIVADA): linha com o status (número) e o erro pelo sanitizador.
+      if (conhecido.httpStatus >= 500) registrar("[Kidmais IA]", "leitura da tabela indisponível", { status: conhecido.httpStatus, erro: error }, "erro");
       return jsonNoStore({ ok: false, erro: conhecido.message, codigo: conhecido.code }, { status: conhecido.httpStatus });
     }
-    console.error("[Kidmais IA] leitura da tabela falhou", error instanceof Error ? error.name : "erro");
+    registrar("[Kidmais IA]", "leitura da tabela falhou", { erro: error }, "erro");
     return jsonNoStore({ ok: false, erro: "Não foi possível ler a tabela agora.", codigo: "ERRO_INTERNO" }, { status: 500 });
   } finally {
     liberar();
   }
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/inteligencia/tabela-precos", async function POST(request: NextRequest) {
   const id = request.nextUrl.searchParams.get("id");
   if (id !== null && !/^[0-9a-f-]{36}$/i.test(id)) return jsonNoStore({ ok: false, erro: "Importação inválida.", codigo: "DADOS_INVALIDOS" }, { status: 400 });
   return atender(request, id);
-}
+});

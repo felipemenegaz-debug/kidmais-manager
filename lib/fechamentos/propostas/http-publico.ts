@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { withTransaction, withTransacaoLeitura } from "../../db/postgres.ts";
 import { jsonNoStore } from "../../http/api-response.ts";
+import { registrarFalhaDeServico } from "../../http/erros-do-servidor.ts";
 import { limitarPublico } from "../../http/limite-publico.ts";
 import { ipDaRequisicao } from "../../acessos/http.ts";
 import { isIdentityServiceError } from "../../identidade/services/index.ts";
@@ -42,6 +43,7 @@ export async function rotaPublicaDaProposta<T>(
     return jsonNoStore({ ok: true, ...resultado }, { status: modo === "ESCRITA" && !repetida ? 201 : 200 });
   } catch (error) {
     if (isIdentityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Proposta Pública API]", error, error.httpStatus);
       return jsonNoStore({ ok: false, codigo: error.code, erro: error.message, detalhes: null }, { status: error.httpStatus });
     }
     return respostaErroProposta(error);

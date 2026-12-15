@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import type { HorarioCandidatoPublico } from "@/lib/disponibilidade/services/models";
 import { aplicarOferta, ofertasDoIntervalo } from "@/lib/comercial/oferta-intervalo";
 import { NextRequest, NextResponse } from "next/server";
@@ -20,6 +21,9 @@ import { descontosDaDonaNoPainel } from "@/lib/comercial/descontos-dia";
 import { promocoesPublicasDaEmpresa } from "@/lib/comercial/promocoes-pacote-db";
 import { lerConfigLegada } from "@/lib/disponibilidade/config-legada-armazem";
 import { consultaCancelada, limiteDaDisponibilidade, type PedidoLimitado } from "@/lib/disponibilidade/limite-consultas";
+import type { MOTIVOS_RECUSA_DISPONIBILIDADE } from "@/lib/log/eventos";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +40,14 @@ const consultasDeCatalogo = [
 // máximo 4 em voo somando todos os pedidos, inclusive a carga de empresas do limite público.
 const pedidosAdmitidos = new WeakMap<object, PedidoLimitado>();
 
+// Recusas sem erro que viram 5xx (fila cheia, pedido cancelado): uma linha de motivo fixo por resposta, sem dado do pedido.
+// O motivo é da enumeração declarada em lib/log/eventos.ts; status e código saem em chaves próprias.
+function registrarRecusa(motivo: (typeof MOTIVOS_RECUSA_DISPONIBILIDADE)[number], status: number, codigo?: string) {
+  registrar("[Kidmais Disponibilidade API]", "recusa", codigo ? { motivo, status, codigo } : { motivo, status }, "erro");
+}
+
 function disponibilidadeOcupada() {
+  registrarRecusa("fila cheia", 503, "DISPONIBILIDADE_OCUPADA");
   return NextResponse.json(
     { ok: false, erro: "Muitas pessoas estão consultando a agenda agora. Tente novamente em alguns segundos.", codigo: "DISPONIBILIDADE_OCUPADA" },
     { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } },
@@ -68,7 +79,10 @@ function erroDaConsulta() {
  * cancelar parte da carga abria um caso novo (r2 a r4 do Astra); o custo aceito é essa consulta única.
  */
 async function limitarPublico(request: NextRequest, grupo: "LEITURA") {
-  if (request.signal?.aborted) return erroDaConsulta();
+  if (request.signal?.aborted) {
+    registrarRecusa("pedido cancelado antes da admissão", 500);
+    return erroDaConsulta();
+  }
   const pedido = limiteDaDisponibilidade.entrarPedido();
   if (!pedido) return disponibilidadeOcupada();
   try {
@@ -144,7 +158,7 @@ async function lerComercialPublico(conexao: DbExecutor) {
   };
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/disponibilidade", async function GET(request: NextRequest) {
   const limite = await limitarPublico(request, "LEITURA");
   if (limite) return limite;
   // Reservado no limitarPublico local acima. Sem reserva (não deveria acontecer), recusa como fila cheia.
@@ -221,6 +235,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Disponibilidade API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,
@@ -243,12 +258,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro a registrar.
-    if (!consultaCancelada(error)) console.error("[Kidmais Disponibilidade API] erro não tratado", error);
+    // Pedido cancelado pelo cliente: ninguém lê esta resposta; não é erro, só a recusa limitada com motivo fixo.
+    if (consultaCancelada(error)) registrarRecusa("consulta cancelada pelo cliente", 500);
+    else registrar("[Kidmais Disponibilidade API]", "erro não tratado", { erro: error }, "erro");
     return erroDaConsulta();
   } finally {
     // Depois da 1ª falha do Promise.all, os ramos pendentes não iniciam consultas novas; a vaga do pedido volta quando
     // as consultas já iniciadas terminarem.
     pedido.encerrar();
   }
-}
+});

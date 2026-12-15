@@ -7,6 +7,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { classificarContratacao } from '../../lib/fechamentos/contratacoes.ts';
 import { linksContratoDaFesta } from '../../lib/festas/apresentacao.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../lib/log/rota.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 function carregar(caminho: string, mocks: Record<string, unknown>) {
@@ -15,7 +17,7 @@ function carregar(caminho: string, mocks: Record<string, unknown>) {
     new Function('require', 'exports', output.outputText)((name: string) => {
         if (name in mocks) return mocks[name];
         if (['react', 'react/jsx-runtime', 'zod'].includes(name)) return nativeRequire(name);
-        throw Error(`Import não autorizado no teste offline: ${name}`);
+        if (name === '@/lib/log/rota') return rotaObservada; throw Error(`Import não autorizado no teste offline: ${name}`);
     }, exports);
     return exports;
 }

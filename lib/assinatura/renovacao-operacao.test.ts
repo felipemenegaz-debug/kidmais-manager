@@ -99,7 +99,7 @@ test('desativadas e fixtures seguem visíveis e distinguidas: reais antes de fix
 
 test('rota GET usa a guarda do painel; resumo soma os alertas depois da concessão', () => {
     const rota = readFileSync('app/api/desenvolvedor/renovacoes/route.ts', 'utf8');
-    assert.match(rota, /return rotaDesenvolvedor\(request,/); assert.doesNotMatch(rota, /export async function (POST|PUT|PATCH|DELETE)/);
+    assert.match(rota, /return rotaDesenvolvedor\(request,/); assert.doesNotMatch(rota, /export (?:async )?function (POST|PUT|PATCH|DELETE)\b|export const (POST|PUT|PATCH|DELETE)\b/);
     const resumo = readFileSync('lib/desenvolvedor/resumo.ts', 'utf8');
     const corpo = resumo.slice(resumo.indexOf('export async function resumoPainel('));
     assert.ok(corpo.indexOf('await exigirDesenvolvedorNaTransacao(tx, sessao);') < corpo.indexOf('await lerRenovacoesOperacao(tx)'));

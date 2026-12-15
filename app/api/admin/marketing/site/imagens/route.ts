@@ -10,6 +10,7 @@ import { IMAGEM_MAX_UPLOAD, IMAGEM_TIPOS, listarImagens, normalizarImagemSite, s
 import { siteDaEmpresa } from "@/lib/marketing/site/servico";
 import type { DbExecutor } from "@/lib/db/contracts";
 import type { TenantComprovado } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,7 +46,7 @@ async function autorizar(tx: DbExecutor, tenant: TenantComprovado, siteId: strin
  * → leitura limitada do corpo → autorização no tenant → reprocessamento (fora de transação) → gravação no tenant, que
  * repete a autorização (revogação no meio do envio impede a gravação).
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/site/imagens", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const form = await lerFormulario(request);
@@ -66,4 +67,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

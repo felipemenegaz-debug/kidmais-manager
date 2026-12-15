@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant } from '@/lib/perfil/tenant';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
@@ -7,24 +8,29 @@ import { ClienteServiceError, isClienteServiceError } from '@/lib/clientes/servi
 import { consultarLogoPerfil } from '@/lib/perfil/cadastro-service';
 import { prepararLogo } from '@/lib/perfil/logo';
 import { LOGO_MAX_UPLOAD, LOGO_MAX_UPLOAD_MB, LOGO_TIPOS } from '@/lib/perfil/logo-limites';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 function fail(error: unknown) {
-    if (isClienteServiceError(error) || error instanceof PacoteAdminError) return json({ ok:false, erro:error.message, codigo:error.code },error.httpStatus);
+    if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+        registrarFalhaDeServico('[Kidmais Perfil API]', error, error.httpStatus);
+        return json({ ok:false, erro:error.message, codigo:error.code },error.httpStatus);
+    }
+    registrarFalhaDeServico('[Kidmais Perfil API]', error, 500);
     return json({ ok:false, erro:'Não foi possível preparar a logo.' },500);
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/perfil-empresa/logo", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const logoDataUrl = await withTenantTransaction(sessao, null, async (tx, tenant) => consultarLogoPerfil(tx, sessao.usuario_id, false, await perfilDoTenant(tx, tenant.empresaComprovada)));
         return json({ ok:true, data:{logoDataUrl} });
     } catch(error) { return fail(error); }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/perfil-empresa/logo", async function POST(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         await withTenantTransaction(sessao, null, async (tx, tenant) => consultarLogoPerfil(tx, sessao.usuario_id, true, await perfilDoTenant(tx, tenant.empresaComprovada)));
@@ -50,4 +56,4 @@ export async function POST(request: NextRequest) {
         // Apenas prepara os pixels. Persistência ocorre em Salvar rascunho / Revisar e aplicar.
         return json({ok:true,data:{logoDataUrl}});
     } catch(error) { return fail(error); }
-}
+});

@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { z } from "zod";
+import * as errosDoServidor from "../http/erros-do-servidor.ts";
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from "../log/rota.ts";
+// Observabilidade 6b-2b: as linhas de erro do piloto passam pelo logger real (tabela de eventos).
+import * as registroDoLog from "../log/registro.ts";
 
 // AF-R3: o painel "Acesso da família" (GET e POST) é só da Gestão da empresa comprovada. A rota real é transpilada e
 // roda com dependências falsas: nenhum banco, sessão ou serviço real é carregado.
@@ -34,6 +39,7 @@ function carregarRota(tenant: typeof GESTAO) {
       apiErrorResponse: (erro: { httpStatus?: number }) => Response.json({ ok: false }, { status: erro.httpStatus ?? 500 }),
     },
     "@/lib/http/admin-crm-api": { exigirApiAdminCrmDisponivel: async () => ({ sessao: "sintetica" }) },
+    "@/lib/http/erros-do-servidor": errosDoServidor,
     "@/lib/saas/provar-tenant": {
       withTenantTransaction: async (_s: unknown, _e: unknown, fn: (tx: unknown, t: typeof GESTAO) => unknown) => fn({}, tenant),
       // Mesma regra de lib/saas/provar-tenant.ts (conferida abaixo pelo texto da guarda real).
@@ -48,7 +54,7 @@ function carregarRota(tenant: typeof GESTAO) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   new Function("require", "exports", codigo)((nome: string) => {
-    assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
+    if (nome === '@/lib/log/rota') return rotaObservada; if (nome === '@/lib/log/registro') return registroDoLog; assert.ok(Object.hasOwn(dependencias, nome), `dependência inesperada: ${nome}`);
     return dependencias[nome];
   }, exports);
   return { GET: exports.GET as Handler, POST: exports.POST as Handler, chamadas };

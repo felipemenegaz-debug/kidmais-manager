@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposDocumentoPublico, documentoInformado, MENSAGEM_SEM_DOCUMENTO, temDocumento } from "@/lib/identidade/documento-rota";
@@ -10,6 +11,8 @@ import {
 import { db } from "@/lib/db/postgres";
 import { escopoIdentidadePublica } from "@/lib/comercial/cotacao-publica";
 import { limitarPublico, respostaRecusaPublica } from "@/lib/http/limite-publico";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +24,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/identidade/solicitar-recuperacao", async function POST(request: NextRequest) {
   const limite = await limitarPublico(request, "IDENTIDADE");
   if (limite) return limite;
   // Empresa pelo endereço (servidor): CPF só é procurado nela; nunca em cadastro de outra empresa.
@@ -60,6 +63,7 @@ export async function POST(request: NextRequest) {
     return noStore(NextResponse.json({ ok: true, ...result }, { status: 202 }));
   } catch (error) {
     if (isIdentityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Identidade API]", error, error.httpStatus);
       return noStore(
         NextResponse.json(
           { ok: false, erro: error.message, codigo: error.code },
@@ -68,7 +72,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Identidade API] erro ao solicitar recuperação", error);
+    registrar("[Kidmais Identidade API]", "erro ao solicitar recuperação", { erro: error }, "erro");
     return noStore(
       NextResponse.json(
         {
@@ -80,4 +84,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

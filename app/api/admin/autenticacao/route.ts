@@ -20,6 +20,8 @@ import { seloAguardandoEquipe, PAPEIS_AVISO } from '@/lib/whatsapp/atendimento/a
 import { ambienteAtendimento } from '@/lib/whatsapp/atendimento/configuracao';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { fechamentoNegociadoLigado } from '@/lib/fechamentos/propostas/http';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const schema = z.discriminatedUnion('acao', [
@@ -37,6 +39,7 @@ function fail(error: unknown) {
         console.error('[autenticacao] falha não tratada', JSON.stringify(causaDoErro(error)));
         return response({ ok: false, erro: 'Falha na autenticação.' }, 500);
     }
+    registrarFalhaDeServico('[autenticacao]', error, error.httpStatus);
     const res = response({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
     // Limite de tentativas com prazo calculável (janela do banco): Retry-After em segundos; sem prazo, nenhum cabeçalho.
     const detalhes = error.details as { retryAfterSegundos?: unknown } | null | undefined;
@@ -45,7 +48,7 @@ function fail(error: unknown) {
         res.headers.set('Retry-After', String(Math.max(1, Math.ceil(segundos))));
     return res;
 }
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/autenticacao", async function GET(request: NextRequest) {
     try {
         const policy = politicaAdmin(request);
         try {
@@ -89,8 +92,8 @@ export async function GET(request: NextRequest) {
     catch (error) {
         return fail(error);
     }
-}
-export async function POST(request: NextRequest) {
+});
+export const POST = rota("/api/admin/autenticacao", async function POST(request: NextRequest) {
     try {
         const policy = verificarOrigem(request), body = schema.safeParse(await request.json());
         if (!body.success)
@@ -126,4 +129,4 @@ export async function POST(request: NextRequest) {
     catch (error) {
         return fail(error);
     }
-}
+});

@@ -8,7 +8,10 @@ import { areaFamiliaLigada, pepperIdentidade } from "@/lib/area-familia/http";
 import { repetirSeTravaOcupada } from "@/lib/area-familia/varias-festas";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,14 +35,17 @@ const acao = z.discriminatedUnion("acao", [
 ]);
 
 function erro(error: unknown) {
-  if (error instanceof AreaFamiliaError) return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  if (error instanceof AreaFamiliaError) {
+    registrarFalhaDeServico("[Kidmais Área da Família API]", error, error.httpStatus);
+    return jsonNoStore({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
+  }
   return apiErrorResponse(error);
 }
 
 const desligada = () => jsonNoStore({ ok: false, erro: "Recurso indisponível.", codigo: "AREA_FAMILIA_DESLIGADA" }, { status: 404 });
 
 /** Painel: pessoas, validade dos links e aparelhos conectados (sem token, CPF nem telefone completo). Só Gestão (AF-R3). */
-export async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const GET = rota("/api/admin/festas/[festaId]/area-familia", async function GET(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   if (!areaFamiliaLigada()) return desligada();
   try {
     const { festaId } = await contexto.params;
@@ -52,17 +58,21 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ fe
   } catch (error) {
     return erro(error);
   }
-}
+});
 
 /** Ações do buffet: só Gestão da empresa. O link volta uma única vez (o banco guarda só o hash). */
-export async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
+export const POST = rota("/api/admin/festas/[festaId]/area-familia", async function POST(request: NextRequest, contexto: { params: Promise<{ festaId: string }> }) {
   if (!areaFamiliaLigada()) return desligada();
   try {
     const { festaId } = await contexto.params;
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const input = acao.parse(await request.json());
     const pepper = pepperIdentidade();
-    if (!pepper) return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
+    if (!pepper) {
+      // Configuração ausente (pepper da identidade): só o código fixo vai ao log, nunca o valor.
+      registrar("[Kidmais Área da família]", "configuração ausente", { status: 503, codigo: "CONFIGURACAO_INDISPONIVEL" }, "erro");
+      return jsonNoStore({ ok: false, erro: "Indisponível agora.", codigo: "CONFIGURACAO_INDISPONIVEL" }, { status: 503 });
+    }
     // "Desconectar todos" desiste de uma trava ocupada em vez de esperar (ver travarCadastro): repete a transação inteira.
     const executar = () => withTenantTransaction(sessao, null, async (tx, tenant) => {
       exigirGestaoNoTenant(tenant, "Só a gestão do buffet gerencia o acesso da família.");
@@ -83,4 +93,4 @@ export async function POST(request: NextRequest, contexto: { params: Promise<{ f
   } catch (error) {
     return erro(error);
   }
-}
+});

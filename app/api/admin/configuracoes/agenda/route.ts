@@ -18,6 +18,7 @@ import { versaoInformada } from "@/lib/agenda/versao-agenda";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -74,7 +75,7 @@ const corpo = z.discriminatedUnion("acao", [salvar, desativar, cancelar, criarCo
 
 const GESTAO = "Apenas quem tem Gestão pode alterar a agenda.";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/agenda", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parametros = request.nextUrl.searchParams;
@@ -97,9 +98,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/agenda", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const bruto = await request.json();
@@ -137,4 +138,4 @@ export async function POST(request: NextRequest) {
     // 102: CHECK do salão (ex.: máximo abaixo de sentados/mínimo) vira mensagem amigável; outros erros seguem intactos.
     return apiErrorResponse(traduzirErroSalao(error));
   }
-}
+});

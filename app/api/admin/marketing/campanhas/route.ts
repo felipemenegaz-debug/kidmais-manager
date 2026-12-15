@@ -8,11 +8,12 @@ import { exigirOrigemValida, lerOrigens } from "@/lib/marketing/origens";
 import { listarSites } from "@/lib/marketing/site/servico";
 import { empresaDoSiteKidmais, SITE_KIDMAIS } from '@/lib/marketing/site-kidmais';
 import { origemPlataforma } from "@/lib/marketing/site/seo";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/campanhas", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const empresaId = tenant.empresaComprovada;
     const incluirArquivadas = request.nextUrl.searchParams.get("arquivadas") === "1";
@@ -30,12 +31,12 @@ export async function GET(request: NextRequest) {
       capacidades,
     };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/campanhas", async function POST(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_CAMPANHAS_EDITAR" }, async ({ tx, tenant }) => {
     const acao = esquemaAcaoCampanha.parse(await lerCorpo(request));
     if (acao.acao === "criar" || acao.acao === "editar") await exigirOrigemValida(tx, tenant.empresaComprovada, acao.origemCodigo, { permitirInativa: acao.acao === "editar" });
     return { campanha: await executarAcaoCampanha(tx, tenant.empresaComprovada, tenant.usuarioId, acao) };
   });
-}
+});

@@ -7,6 +7,9 @@ import sharp from 'sharp';
 import { ClienteServiceError, isClienteServiceError } from '../../../../../../lib/clientes/services/errors.ts';
 import { prepararLogo } from '../../../../../../lib/perfil/logo.ts';
 import * as limites from '../../../../../../lib/perfil/logo-limites.ts';
+import * as errosDoServidor from '../../../../../../lib/http/erros-do-servidor.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../../../../../lib/log/rota.ts';
 
 const requireModule = createRequire(import.meta.url);
 const url = 'http://localhost/api/admin/configuracoes/perfil-empresa/logo';
@@ -36,7 +39,8 @@ function rota(opcoes: { authStatus?: number; semConcessao?: boolean; logo?: stri
         } };
         if (id === '@/lib/perfil/logo') return { prepararLogo: async (bytes: Buffer) => { imagens++; return prepararLogo(bytes); } };
         if (id === '@/lib/perfil/logo-limites') return limites;
-        throw new Error(`Dependência não interceptada: ${id}`);
+        if (id === '@/lib/http/erros-do-servidor') return errosDoServidor;
+        if (id === '@/lib/log/rota') return rotaObservada; throw new Error(`Dependência não interceptada: ${id}`);
     }, exports);
     return { exports, contadores: () => ({ permissoes, imagens }) };
 }

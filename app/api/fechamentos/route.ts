@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { camposComerciaisFechamento, mensagemPeriodoDoPedido, pacoteDaTelaPublicaSchema, periodoDoPedido, temPeriodoDoPedido } from "@/lib/fechamentos/comercial-schema";
@@ -30,6 +31,8 @@ import { isIdentityServiceError } from "@/lib/identidade/services";
 import { isClienteServiceError } from "@/lib/clientes/services";
 import { codigoDoPacoteDoEndereco } from "@/lib/comercial/pacotes-v1";
 import { travarConfiguracaoAgenda } from "@/lib/agenda/trava-configuracao";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -101,7 +104,8 @@ function requestMetadata(request: NextRequest) {
  */
 async function recusaDaPreferencia(d: z.infer<typeof fechamentoSchema>, escopo: EscopoCotacaoPublica, codigoPacote: string) {
   if (!d.salaoPreferido || !d.configuracaoId || !(await combinadosPublicos(db()))) return null;
-  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db()).catch(() => null);
+  // Falha do banco aqui sobe até o .catch de quem chama, que a registra e devolve null (vale o erro original).
+  const pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   if (!pacote) return null;
   const decisao = await withTransaction(async (tx) => {
     await tx.query("SET TRANSACTION READ ONLY");
@@ -116,7 +120,7 @@ async function recusaDaPreferencia(d: z.infer<typeof fechamentoSchema>, escopo: 
   return NextResponse.json({ ok: false, erro: erro.message, codigo: erro.code, detalhes: erro.details }, { status: erro.httpStatus });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/fechamentos", async function POST(request: NextRequest) {
   const limite = await limitarPublico(request, "PEDIDO");
   if (limite) return limite;
   let body: unknown;
@@ -145,6 +149,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // Mesmo formato da recusa do escopo abaixo (código de empresa inválido = 404 do escopo).
     if (isAvailabilityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json({ ok: false, erro: error.message, codigo: error.code }, { status: error.httpStatus });
     }
     return apiErrorResponse(error);
@@ -202,11 +207,13 @@ export async function POST(request: NextRequest) {
     }, undefined, { empresaId: escopo.empresaId, estabelecimentoId: escopo.estabelecimentoId });
   } catch (error) {
     if (isAvailabilityServiceError(error)) {
+      // Antes do diagnóstico: a falha de servidor original fica no log mesmo quando a resposta é a recusa do salão.
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       // E2b (R2-P2-2): com salão de preferência, a recusa do salão sai antes do erro de disponibilidade.
       // Falha da leitura do diagnóstico: vale o erro original (nada foi gravado).
       const preferencia = escopoResolvido
         ? await recusaDaPreferencia(dados.data, escopoResolvido, codigoPacote).catch((erro) => {
-          console.error("[Kidmais Fechamentos API] diagnóstico da preferência falhou", erro);
+          registrar("[Kidmais Fechamentos API]", "diagnóstico da preferência falhou", { erro }, "erro");
           return null;
         })
         : null;
@@ -232,6 +239,7 @@ export async function POST(request: NextRequest) {
     pacote = await buscarPacoteVigenteDaEmpresaPorCodigo(escopo.empresaId, codigoPacote, db());
   } catch (error) {
     if (error instanceof PacoteAdminError) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         { ok: false, erro: error.message, codigo: error.code },
         { status: error.httpStatus, headers: { "Cache-Control": "no-store" } },
@@ -392,6 +400,7 @@ export async function POST(request: NextRequest) {
       isIdentityServiceError(error) ||
       isClienteServiceError(error)
     ) {
+      registrarFalhaDeServico("[Kidmais Fechamentos API]", error, error.httpStatus);
       return NextResponse.json(
         {
           ok: false,
@@ -403,10 +412,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Fechamentos API] erro não tratado", error);
+    registrar("[Kidmais Fechamentos API]", "erro não tratado", { erro: error }, "erro");
     return NextResponse.json(
       { ok: false, erro: "Não foi possível concluir o Fechamento agora.", codigo: "ERRO_FECHAMENTO" },
       { status: 500 },
     );
   }
-}
+});

@@ -70,7 +70,8 @@ test('leitura do banco: sem linha fecha; erro sobe, nunca vira aberta; recusa é
             (e: { code?: string; httpStatus?: number }) => e.code === 'COBRANCA_TRAVADA' && e.httpStatus === 503);
     }
     finally { console.warn = original; }
-    assert.deepEqual(avisos, ['[trava cobrança] recusa em p: BANCO_DESCONHECIDO.', '[trava cobrança] recusa em ponto X: BANCO_PRODUCTION.']);
+    // 6b-2c: linha do logger (registrar); o ponto é texto aberto e saiu da linha, o motivo vai na chave `motivo`.
+    assert.deepEqual(avisos, ['[trava cobrança] recusa {"motivo":"BANCO_DESCONHECIDO"}', '[trava cobrança] recusa {"motivo":"BANCO_PRODUCTION"}']);
 });
 
 test('amarração: a guarda é o primeiro passo de cada ponto, e o pedido de cadastro recusa antes do after()', () => {
@@ -97,7 +98,7 @@ test('amarração: a guarda é o primeiro passo de cada ponto, e o pedido de cad
     assert.equal(checkout.split("exigirCobrancaDestravada(tx, 'iniciarAssinatura', env)").length - 1, 2, 'os dois caminhos do checkout');
 
     const rota = readFileSync('app/api/cadastro/route.ts', 'utf8');
-    const post = rota.slice(rota.indexOf('export async function POST'));
+    const post = rota.slice(rota.indexOf('export const POST = rota('));
     assert.ok(post.indexOf('await exigirPedidoCadastroDestravado()') > post.indexOf('exigirCadastroAtivo()'), 'L1 e depois L2');
     assert.ok(post.indexOf('await exigirPedidoCadastroDestravado()') < post.indexOf('after('), 'antes do after()');
 

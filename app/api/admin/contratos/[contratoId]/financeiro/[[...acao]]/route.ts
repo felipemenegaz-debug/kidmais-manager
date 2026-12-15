@@ -12,6 +12,7 @@ import { lerPosicaoFinanceira,serializarFinanceiro } from '@/lib/pagamentos/repo
 import { contratoNoTenant,executarComPosseNoTenant } from '@/lib/contratos/services/contrato-tenant';
 import { withTenantTransaction,type TenantComprovado } from '@/lib/saas/provar-tenant';
 import type { DbExecutor } from '@/lib/db/contracts';
+import { rota } from "@/lib/log/rota";
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 type Params={params:Promise<{contratoId:string;acao?:string[]}>};
@@ -25,7 +26,7 @@ const resolucao=z.object({posicaoHash:hash,modo:z.enum(['REPROGRAMAR','MANTER_E_
 const noTenant=<T>(request:NextRequest,sessao:{usuario_id:string;papel:string},id:string,trabalho:(tx:DbExecutor,tenant:TenantComprovado)=>Promise<T>)=>executarComPosseNoTenant(sessao,request.nextUrl.searchParams.get('empresaId'),id,contratoNoTenant,{withTenantTransaction},trabalho);
 function resposta(data:unknown){return NextResponse.json({ok:true,data},{headers:{'Cache-Control':'no-store'}});}
 function parse<T>(schema:z.ZodType<T>,data:unknown):T{const r=schema.safeParse(data);if(!r.success)recusarFinanceiro('DADOS_INVALIDOS','Confira os campos informados.',400);return r.data;}
-export async function GET(request:NextRequest,context:Params){try{
+export const GET = rota("/api/admin/contratos/[contratoId]/financeiro/[[...acao]]", async function GET(request:NextRequest,context:Params){try{
  const sessao=await exigirApiAdminCrmDisponivel(request),params=await context.params,id=parse(uuid,params.contratoId),a=params.acao??[];
  if(a.length===4&&a[0]==='devolucoes'&&a[2]==='comprovantes'){
   const d=parse(uuid,a[1]),prova=parse(uuid,a[3]);
@@ -37,8 +38,8 @@ export async function GET(request:NextRequest,context:Params){try{
  }
  if(a.length&&!(a.length===1&&a[0]==='historico'))recusarFinanceiro('RECURSO_NAO_ENCONTRADO','Rota não encontrada.',404);
  return resposta(await noTenant(request,sessao,id,async (tx,tenant)=>({painel:await consultarPainelFinanceiro(id,tx),papel:tenant.papelAtual})));
-}catch(e){return erroPagamentoApi(e);}}
-export async function POST(request:NextRequest,context:Params){try{
+}catch(e){return erroPagamentoApi(e);}});
+export const POST = rota("/api/admin/contratos/[contratoId]/financeiro/[[...acao]]", async function POST(request:NextRequest,context:Params){try{
  const sessao=await exigirApiAdminCrmDisponivel(request);
  const params=await context.params,id=parse(uuid,params.contratoId),a=params.acao??[];
  const chave=parse(uuid,request.headers.get('Idempotency-Key'));
@@ -69,4 +70,4 @@ export async function POST(request:NextRequest,context:Params){try{
   }
   recusarFinanceiro('RECURSO_NAO_ENCONTRADO','Rota não encontrada.',404);
  });
-}catch(e){return erroPagamentoApi(e);}}
+}catch(e){return erroPagamentoApi(e);}});

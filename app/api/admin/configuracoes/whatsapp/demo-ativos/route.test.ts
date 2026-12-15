@@ -11,7 +11,10 @@ import * as origemAdmin from '../../../../../../lib/http/admin-origin.ts';
 import * as senha from '../../../../../../lib/autenticacao/senha.ts';
 import * as erros from '../../../../../../lib/whatsapp/errors.ts';
 import * as demo from '../../../../../../lib/whatsapp/demo-ativos-teste.ts';
+import * as errosDoServidor from '../../../../../../lib/http/erros-do-servidor.ts';
 import type { TenantComprovado } from '../../../../../../lib/saas/provar-tenant.ts';
+// Observabilidade 6b-1: a rota importa o invólucro rota(); o teste usa o módulo real (transparente).
+import * as rotaObservada from '../../../../../../lib/log/rota.ts';
 
 /**
  * ROTA HTTP REAL: `route.ts`, `lib/whatsapp/http.ts` e `lib/http/admin-crm-api.ts` (sessão, origem, CSRF e
@@ -35,6 +38,7 @@ function transpilar(caminho: string, dependencias: (id: string) => unknown) {
   const exports: Record<string, unknown> = {};
   new Function('require', 'exports', code)((id: string) => {
     const dep = dependencias(id);
+    if (id === '@/lib/log/rota') return rotaObservada;
     if (dep === undefined) throw new Error(`Dependência não interceptada em ${caminho}: ${id}`);
     return dep;
   }, exports);
@@ -70,6 +74,7 @@ function rota(c: Cenario = {}) {
     '../clientes/services/errors.ts': errosCliente,
     '../http/api-response.ts': { apiErrorResponse: (e: { message: string; code: string; httpStatus: number }) => requireModule('next/server').NextResponse.json({ ok: false, erro: e.message, codigo: e.code }, { status: e.httpStatus }) },
     './errors.ts': erros,
+    '../http/erros-do-servidor.ts': errosDoServidor,
   } as Record<string, unknown>)[id]);
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input); graph.push({ url, method: init?.method ?? 'GET' });

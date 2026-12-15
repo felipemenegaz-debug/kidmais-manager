@@ -5,6 +5,7 @@ import test from 'node:test';
 import { carregarComponente } from '../../../components/admin/teste-componente.ts';
 import { conectarDescartavel } from '../../comercial/postgres-descartavel.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
+import * as errosDoServidor from '../../http/erros-do-servidor.ts';
 import * as preferencias from '../../marketing/automacoes/preferencias.ts';
 import { executarNoTenant, type SessaoParaTenant } from '../../saas/provar-tenant.ts';
 import * as supressao from '../../satisfacao/supressao.ts';
@@ -141,6 +142,8 @@ test('sem fonte: escopo por empresa e ambiente, papel pela rota e texto publicad
         '@/lib/clientes/services/errors': { isClienteServiceError: (e: unknown) => e instanceof ErroAuth },
         '@/lib/comercial/pacotes-admin': { PacoteAdminError: class extends Error {} },
         '@/lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => { if (!sessao) throw new ErroAuth('Entre de novo.', 401); return sessao; } },
+        // Módulo real de log (observabilidade 6a): 4xx não registra; o caminho 5xx passa pelo sanitizador comum.
+        '@/lib/http/erros-do-servidor': errosDoServidor,
         '@/lib/whatsapp/atendimento/erros': erros,
         // Relógio fixo também pela rota (Astra r1, P3): o resultado não muda com a data em que o teste roda.
         '@/lib/whatsapp/atendimento/sem-fonte': { perguntasSemFonte: (s: SessaoParaTenant) => semFonte.perguntasSemFonte(s, AGORA) },

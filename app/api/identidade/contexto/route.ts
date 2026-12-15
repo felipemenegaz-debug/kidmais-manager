@@ -1,3 +1,4 @@
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { obterClienteBasePorIdentidade } from "@/lib/clientes/services";
@@ -6,6 +7,8 @@ import {
   criarIdentityServiceComAmbiente,
   isIdentityServiceError,
 } from "@/lib/identidade/services";
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +24,7 @@ function noStore(response: NextResponse) {
   return response;
 }
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/identidade/contexto", async function POST(request: NextRequest) {
   let body: unknown;
   try {
     body = await request.json();
@@ -86,6 +89,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     if (isIdentityServiceError(error)) {
+      registrarFalhaDeServico("[Kidmais Identidade API]", error, error.httpStatus);
       return noStore(
         NextResponse.json(
           { ok: false, erro: error.message, codigo: error.code },
@@ -94,7 +98,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.error("[Kidmais Identidade API] erro ao carregar contexto validado", error);
+    registrar("[Kidmais Identidade API]", "erro ao carregar contexto validado", { erro: error }, "erro");
     return noStore(
       NextResponse.json(
         {
@@ -106,4 +110,4 @@ export async function POST(request: NextRequest) {
       ),
     );
   }
-}
+});

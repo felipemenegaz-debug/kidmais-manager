@@ -5,6 +5,7 @@ import { maisDeUmSalaoLiberado } from "@/lib/agenda/saloes-liberacao-servidor";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export const dynamic = "force-dynamic";
  * `cadastroNaAgenda`: se a Agenda oferece o cadastro de salões (D-LIB-1: AGENDA_MAIS_DE_UM_SALAO ligada, ou a empresa
  * já tem salões). Desligado e sem salões, a tela não manda o usuário para um cadastro que a Agenda não mostra.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/saloes", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, request.nextUrl.searchParams.get("empresaId"), async (tx, tenant) => {
@@ -30,4 +31,4 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return apiErrorResponse(error);
   }
-}
+});

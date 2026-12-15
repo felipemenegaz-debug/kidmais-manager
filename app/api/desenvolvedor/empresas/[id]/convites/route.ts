@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { rotaDesenvolvedor } from '@/lib/desenvolvedor/http';
 import { lerJson } from '@/lib/acessos/http';
 import { cancelarConvite, convidarUsuario, reenviarComprovante, reenviarConvite } from '@/lib/desenvolvedor/vinculos';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,7 +17,7 @@ const corpoSchema = z.discriminatedUnion('acao', [
     z.object({ acao: z.literal('reenviar-comprovante'), conviteId: z.string() }).strict(),
 ]);
 
-export async function POST(request: NextRequest, context: RouteContext) {
+export const POST = rota("/api/desenvolvedor/empresas/[id]/convites", async function POST(request: NextRequest, context: RouteContext) {
     const { id } = await context.params;
     return rotaDesenvolvedor(request, async (sessao, ctx) => {
         const corpo = corpoSchema.parse(await lerJson(request));
@@ -28,4 +29,4 @@ export async function POST(request: NextRequest, context: RouteContext) {
             return reenviarComprovante(sessao, id, corpo.conviteId, ctx);
         return cancelarConvite(sessao, id, corpo.conviteId, ctx);
     });
-}
+});

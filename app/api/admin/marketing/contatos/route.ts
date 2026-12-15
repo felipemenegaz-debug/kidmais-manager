@@ -4,12 +4,13 @@ import { lerCorpo, parametroData, parametroUuid, rotaMarketing } from "@/lib/mar
 import { detalheContato, esquemaAcaoContato, executarAcaoContato, listarContatos, STATUS_CONTATO, type StatusContato } from "@/lib/marketing/contatos";
 import { lerOrigens } from "@/lib/marketing/origens";
 import { listarCampanhas } from "@/lib/marketing/campanhas";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Lista (filtros) ou detalhe (?id=). Contatos captados são dados pessoais: só quem vê Marketing nesta empresa. */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/marketing/contatos", async function GET(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const empresaId = tenant.empresaComprovada;
     const q = request.nextUrl.searchParams;
@@ -32,11 +33,11 @@ export async function GET(request: NextRequest) {
         "SELECT id::text, nome FROM estabelecimentos WHERE empresa_id = $1::uuid AND status <> 'DESATIVADO' ORDER BY nome", [empresaId])).rows,
     };
   });
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/marketing/contatos", async function POST(request: NextRequest) {
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_CAMPANHAS_EDITAR" }, async ({ tx, tenant }) => {
     const acao = esquemaAcaoContato.parse(await lerCorpo(request));
     return executarAcaoContato(tx, tenant.empresaComprovada, tenant.usuarioId, acao);
   });
-}
+});

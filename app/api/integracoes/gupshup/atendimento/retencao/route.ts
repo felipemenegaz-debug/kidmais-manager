@@ -1,5 +1,7 @@
 import { secretMatches } from '@/lib/integracoes/gupshup/webhook';
 import { executarRetencao } from '@/lib/whatsapp/atendimento/privacidade';
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * apagado mesmo com o atendimento desligado. Sem empresa com prazo definido, nada é apagado. Cada execução fica registrada no banco
  * (whatsapp_atendimento_retencao_execucoes); o log só leva o código (nunca conteúdo).
  */
-export async function POST(request: Request) {
+export const POST = rota("/api/integracoes/gupshup/atendimento/retencao", async function POST(request: Request) {
   const segredo = process.env.WHATSAPP_ATENDIMENTO_RETENCAO_SECRET;
   if (!segredo || !/^[\x21-\x7e]{32,256}$/.test(segredo) || !secretMatches(request.headers.get('x-kidmais-worker-secret'), segredo)) return new Response(null, { status: 401 });
   const https = process.env.RENDER === 'true' ? request.headers.get('x-forwarded-proto') === 'https' : new URL(request.url).protocol === 'https:';
@@ -19,7 +21,7 @@ export async function POST(request: Request) {
   catch (erro) {
     const e = erro as { message?: unknown; code?: unknown } | null;
     const codigo = typeof e?.message === 'string' && /^ATENDIMENTO_[A-Z_]+$/.test(e.message) ? e.message : typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) ? `SQLSTATE_${e.code}` : 'ERRO_INTERNO';
-    console.error('[Atendimento WhatsApp] retenção falhou: %s', codigo);
+    registrar("[Atendimento WhatsApp]", "retenção falhou", { codigo }, "erro");
     return new Response(null, { status: 503 });
   }
-}
+});

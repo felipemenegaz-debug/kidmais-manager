@@ -4,6 +4,8 @@ import { db } from "../db/postgres.ts";
 import { otpDesabilitadoNoStaging } from "../identidade/configuracao-otp.ts";
 import { consumirLimite, consumirLimiteDaSessao, LIMITES, type RegraLimite } from "./limites.ts";
 import { pepperIdentidade } from "./regras-http.ts";
+import { registrar } from "../log/registro.ts";
+import type { MOTIVOS_AREA_FAMILIA_INDISPONIVEL } from "../log/eventos.ts";
 
 export { areaFamiliaLigada, leituraPermitida, lerCorpoJson, origemPublicaValida, pepperIdentidade } from "./regras-http.ts";
 
@@ -20,6 +22,19 @@ export const HEADERS_AREA = {
 
 export function responderArea(corpo: unknown, status = 200, extra: Record<string, string> = {}) {
   return NextResponse.json(corpo, { status, headers: { ...HEADERS_AREA, ...extra } });
+}
+
+/**
+ * 5xx montado pela própria rota, sem exceção (pepper ausente, envio de código desligado, migration ausente): a mesma
+ * resposta de `responderArea` e uma linha de motivo fixo por resposta (observabilidade 6a r6). Só para 5xx; os ramos
+ * de `catch` já registram o erro sanitizado e não passam por aqui.
+ */
+/** Os motivos de hoje (lista fechada, declarada no evento `[Kidmais Área da família] indisponível` de lib/log/eventos.ts). */
+export type MotivoIndisponivelArea = (typeof MOTIVOS_AREA_FAMILIA_INDISPONIVEL)[number];
+
+export function indisponivelArea(motivo: MotivoIndisponivelArea, corpo: unknown, status = 503) {
+  registrar("[Kidmais Área da família]", "indisponível", { motivo, status }, "erro");
+  return responderArea(corpo, status);
 }
 
 export const naoEncontrada = () => responderArea({ ok: false, erro: "Página não encontrada.", codigo: "NAO_ENCONTRADA" }, 404);
@@ -52,7 +67,7 @@ export async function limitarRotaPublicaNoBanco(request: Request, regra: RegraLi
   try {
     return await limitarArea(request, regra, escopo, pepper);
   } catch (error) {
-    console.error("[limite no banco] falha ao contar", error instanceof Error ? error.name : "erro");
+    registrar("[limite no banco]", "falha ao contar", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível continuar agora.", codigo: "LIMITE_INDISPONIVEL" }, 503);
   }
 }

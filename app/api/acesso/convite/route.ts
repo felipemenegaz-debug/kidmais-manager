@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { verificarOrigem } from '@/lib/http/admin-crm-api';
 import { contextoDaRequisicao, falhar, lerJson, responder } from '@/lib/acessos/http';
 import { aceitarConvite, consultarConvite } from '@/lib/acessos/convites';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
 const corpoSchema = z.object({ acao: z.enum(['consultar', 'aceitar']), dados: z.unknown() }).strict();
 
 /** Público (quem recebeu o link). Só POST da origem administrativa; o token nunca vai na URL. */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/acesso/convite", async function POST(request: NextRequest) {
     try {
         verificarOrigem(request);
         const corpo = corpoSchema.parse(await lerJson(request));
@@ -21,4 +22,4 @@ export async function POST(request: NextRequest) {
     catch (error) {
         return falhar(error);
     }
-}
+});

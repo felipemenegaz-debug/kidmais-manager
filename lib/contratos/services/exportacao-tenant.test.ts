@@ -157,7 +157,7 @@ test("A1/D1 rotas: /pdf e /resumo adquirem no tx da prova e renderizam depois; /
     assert.match(rota, /const sessao = await exigirApiAdminCrmDisponivel\(request\)/, arquivo);
     assert.match(rota, chamada, arquivo);
     assert.doesNotMatch(rota, /gerar(Pdf|Resumo)ContratoAdmin|await lerDocumento\(|db\(\)/, `${arquivo}: nenhum caminho sem Tenant Context`);
-    assert.doesNotMatch(rota, /export async function (POST|PUT|PATCH|DELETE)/, arquivo);
+    assert.doesNotMatch(rota, /export (?:async )?function (POST|PUT|PATCH|DELETE)\b|export const (POST|PUT|PATCH|DELETE)\b/, arquivo);
   }
 });
 

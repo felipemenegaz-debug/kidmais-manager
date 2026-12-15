@@ -3,13 +3,14 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
 import { exigirGestaoNoTenant, withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { listarSinaisAguardando } from '@/lib/pre-reserva/comprovante-avisos';
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 // Selo "Sinal aguardando conferência" (plano r3.1, S2): pedidos da empresa com comprovante pendente, só para a Gestão.
 // Sem a 145, lista vazia. Equipe recebe 403 e o selo simplesmente não aparece.
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/pre-reserva/sinais-aguardando", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
@@ -18,4 +19,4 @@ export async function GET(request: NextRequest) {
     });
     return jsonNoStore({ ok: true, data });
   } catch (erro) { return apiErrorResponse(erro); }
-}
+});

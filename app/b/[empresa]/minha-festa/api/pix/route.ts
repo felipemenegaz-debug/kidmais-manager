@@ -2,14 +2,16 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { lerSessao } from "@/lib/area-familia/acesso";
 import {
-  areaFamiliaLigada, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
+  areaFamiliaLigada, indisponivelArea, leituraPermitida, limitarLeituraDaSessao, naoEncontrada, pepperIdentidade, responderArea,
 } from "@/lib/area-familia/http";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { contratoDaSessao } from "@/lib/area-familia/leitura";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
 import { db, withTransaction } from "@/lib/db/postgres";
+import { registrar } from "@/lib/log/registro";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,12 +29,12 @@ const MENSAGENS = {
  * Pix copia e cola + QR de uma parcela do contrato da SESSÃO (F2). A parcela só é achada entre as do próprio contrato
  * (consulta filtrada pelo contrato); de outro contrato, mesmo da mesma empresa, é "não encontrada". Nada é gravado.
  */
-export async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
+export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(request: NextRequest, contexto: { params: Promise<{ empresa: string }> }) {
   const { empresa } = await contexto.params;
   if (!areaFamiliaLigada() || !CODIGO_EMPRESA_AREA.test(empresa)) return naoEncontrada();
   if (!leituraPermitida(request)) return responderArea({ ok: false, erro: "Origem recusada.", codigo: "ORIGEM_RECUSADA" }, 403);
   const pepper = pepperIdentidade();
-  if (!pepper) return responderArea({ ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
+  if (!pepper) return indisponivelArea("pepper da identidade ausente", { ok: false, erro: "Indisponível agora. Tente mais tarde.", codigo: "INDISPONIVEL" }, 503);
   const dados = pedido.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!dados.success) return responderArea({ ok: false, erro: MENSAGENS.PARCELA_NAO_ENCONTRADA[0], codigo: "PARCELA_NAO_ENCONTRADA" }, 404);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
@@ -58,7 +60,7 @@ export async function GET(request: NextRequest, contexto: { params: Promise<{ em
       recebedor: { nome: r.recebedor.nome, chaveMascarada: r.recebedor.chaveMascarada },
     });
   } catch (error) {
-    console.error("[Kidmais Área da família] falha ao montar Pix", error instanceof Error ? error.name : "erro");
+    registrar("[Kidmais Área da família]", "falha ao montar Pix", { erro: error }, "erro");
     return responderArea({ ok: false, erro: "Não foi possível montar o Pix agora. Tente novamente.", codigo: "ERRO_PIX" }, 503);
   }
-}
+});

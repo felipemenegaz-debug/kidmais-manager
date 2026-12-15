@@ -10,6 +10,7 @@ import { apiErrorResponse } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { consultarPainelFinanceiro } from "@/lib/pagamentos/services/financeiro-consulta.service";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ const NAO_ENCONTRADO = { ok: false, erro: "Contrato não encontrado.", codigo: "
  * Dados do Resumo da Contratação (tela e PDF). Prova o tenant e lê na MESMA transação (D1):
  * sessão → Tenant Context → contrato da empresa comprovada → painel e financeiro no mesmo `tx` → commit.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/contratos/resumo-contratacao", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const contratoId = z.string().uuid().safeParse(request.nextUrl.searchParams.get("contratoId") ?? "");
@@ -38,4 +39,4 @@ export async function GET(request: NextRequest) {
     if (error instanceof ResumoTenantError) return NextResponse.json(NAO_ENCONTRADO, { status: 404, headers: { "Cache-Control": "no-store" } });
     return apiErrorResponse(error);
   }
-}
+});

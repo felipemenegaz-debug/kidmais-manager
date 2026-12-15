@@ -9,6 +9,7 @@ import {
 } from "@/lib/http/admin-crm-api";
 import { executarComPosseNoTenant, pagamentoNoTenant } from "@/lib/contratos/services/contrato-tenant";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ const schema = z.object({
   plano: planoPagamentoSchema,
 }).strict();
 
-export async function POST(
+export const POST = rota("/api/admin/pagamentos/[pagamentoId]/plano", async function POST(
   request: NextRequest,
   context: { params: Promise<{ pagamentoId: string }> },
 ) {
@@ -47,4 +48,4 @@ export async function POST(
   } catch (error) {
     return erroPagamentoApi(error);
   }
-}
+});

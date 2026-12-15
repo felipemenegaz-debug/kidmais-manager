@@ -5,6 +5,7 @@ import { mascararTelefoneIdentidade } from "../identidade/services/identity.serv
 import { lerSessao, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
 import { textoLivre } from "./formato.ts";
 import { contratoDaSessao, estadoDaParcela } from "./leitura.ts";
+import { registrar } from "../log/registro.ts";
 import {
   executarAcaoLembrete, lembreteInstalado, lerLembrete, type AcaoLembrete, type LembreteFamilia, type MotivoRecusaLembrete, type ResultadoLembrete,
 } from "./lembrete.ts";
@@ -291,7 +292,7 @@ export async function lerAcoesDaFamilia(tx: DbExecutor, s: SessaoArea): Promise<
   // Acessório: se a leitura do lembrete falhar, a festa abre sem o bloco (volta ao ponto de salvamento).
   await tx.query("SAVEPOINT leitura_lembrete");
   const lembrete = await lerLembrete(tx, s).then(async (l) => { await tx.query("RELEASE SAVEPOINT leitura_lembrete"); return l; }, async (error) => {
-    console.error("[Kidmais Área da família] falha ao ler o lembrete", error instanceof Error ? error.name : "erro");
+    registrar("[Kidmais Área da família]", "falha ao ler o lembrete", { erro: error }, "erro");
     await tx.query("ROLLBACK TO SAVEPOINT leitura_lembrete");
     return null;
   });

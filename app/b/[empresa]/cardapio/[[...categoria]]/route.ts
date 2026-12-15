@@ -6,11 +6,12 @@ import { escopoCardapioPublico, lerCardapioPublico } from "@/lib/comercial/carda
 import { cardapioIndisponivel, cardapioLimitado, renderizarCardapio } from "@/lib/comercial/cardapio-html";
 import { nomePublicoDaEmpresa } from "@/lib/perfil/nome-publico";
 import { contatoPublicoDaEmpresa } from "@/lib/perfil/contato-publico";
+import { rota } from "@/lib/log/rota";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ empresa: string; categoria?: string[] }> }) {
+export const GET = rota("/b/[empresa]/cardapio/[[...categoria]]", async function GET(request: NextRequest, { params }: { params: Promise<{ empresa: string; categoria?: string[] }> }) {
   const { empresa, categoria } = await params;
   // Só a empresa do caminho escolhe o contador. A resposta final não inclui estado de navegação ou IDs do servidor.
   const nextUrl = new URL(request.url);
@@ -25,4 +26,4 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     nomePublicoDaEmpresa(tx, id), contatoPublicoDaEmpresa(tx, id), lerCardapioPublico(tx, id),
   ]);
   return nome ? renderizarCardapio(nome, contato, categorias, categoria?.[0]) : cardapioIndisponivel();
-}
+});

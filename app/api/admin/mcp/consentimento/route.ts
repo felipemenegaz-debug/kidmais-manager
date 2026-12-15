@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { registrarFalhaDeServico } from "@/lib/http/erros-do-servidor";
 import { contextoDaSessao } from "@/lib/autenticacao/contexto";
 import { db } from "@/lib/db/postgres";
 import { lerJsonLimitado } from "@/lib/integracoes/mcp/corpo";
@@ -11,6 +12,7 @@ import { SchemaMcpAusente } from "@/lib/integracoes/oauth/postgres";
 import { ErroOAuth, concluirConsentimento, lerPedidoParaConsentimento } from "@/lib/integracoes/oauth/servico";
 import { identidadeDaSessao } from "@/lib/integracoes/oauth/identidade-sessao";
 import { dependenciasConsentimento } from "../../../mcp/dependencias";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +27,13 @@ const corpoSchema = z.object({
 const corpoRecusado = (status: number) => jsonNoStore({ ok: false, erro: "Pedido inválido.", codigo: "CORPO_INVALIDO" }, { status });
 
 function falha(error: unknown) {
-  if (error instanceof ErroOAuth) return jsonNoStore({ ok: false, erro: error.message, codigo: error.codigo }, { status: error.status });
+  if (error instanceof ErroOAuth) {
+    registrarFalhaDeServico("[Kidmais MCP consentimento]", error, error.status);
+    return jsonNoStore({ ok: false, erro: error.message, codigo: error.codigo }, { status: error.status });
+  }
+  if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido || error instanceof SchemaMcpAusente) {
+    registrarFalhaDeServico("[Kidmais MCP consentimento]", error, 503);
+  }
   if (error instanceof CanalOcupado || error instanceof PrazoDaTransacaoVencido) return jsonNoStore({ ok: false, erro: "Não foi possível concluir agora. Tente de novo em instantes.", codigo: "INDISPONIVEL" }, { status: 503 });
   if (error instanceof SchemaMcpAusente) return jsonNoStore({ ok: false, erro: "Conexão com assistentes externos indisponível.", codigo: "INDISPONIVEL" }, { status: 503 });
   return apiErrorResponse(error);
@@ -35,7 +43,7 @@ function falha(error: unknown) {
  * Dados do pedido pendente para a tela (aplicativo, endereço de retorno, permissões pedidas, prazo) e se a empresa ativa
  * da sessão (a mesma regra do menu) está no piloto. Exige sessão.
  */
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/mcp/consentimento", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const contexto = await contextoDaSessao(db(), sessao);
@@ -48,13 +56,13 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});
 
 /**
  * Decisão humana na sessão autenticada (origem + CSRF + paywall do guard administrativo). A empresa é a do parâmetro
  * `empresaId` provada por provarTenant (a mesma regra das demais rotas); nunca vem do aplicativo externo.
  */
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/mcp/consentimento", async function POST(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const empresaId = request.nextUrl.searchParams.get("empresaId") ?? sessao.empresa_ativa_id ?? "";
@@ -66,4 +74,4 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return falha(error);
   }
-}
+});

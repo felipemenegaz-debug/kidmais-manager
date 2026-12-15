@@ -6,7 +6,8 @@ import { lerDocumentoDoTenant } from '@/lib/contratos/services/exportacao-tenant
 import { ResumoTenantError } from '@/lib/contratos/services/resumo-tenant';
 import { apiErrorResponse } from '@/lib/http/api-response';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
-export async function GET(request: NextRequest, context: {
+import { rota } from "@/lib/log/rota";
+export const GET = rota("/api/admin/contratos/documentos/[documentoId]", async function GET(request: NextRequest, context: {
     params: Promise<{
         documentoId: string;
     }>;
@@ -24,4 +25,4 @@ export async function GET(request: NextRequest, context: {
             return NextResponse.json({ ok: false, erro: 'Documento não encontrado.', codigo: e.code }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
         return apiErrorResponse(e);
     }
-}
+});

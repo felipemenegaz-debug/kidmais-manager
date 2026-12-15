@@ -51,15 +51,17 @@ lib/<módulo>  ─── regras de negócio, SQL e integrações
 
 Quem cobra: [lib/arquitetura/fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts). A dívida de hoje está
 congelada em [fronteiras-linha-de-base.json](../../lib/arquitetura/fronteiras-linha-de-base.json) e só pode diminuir:
-314 pares módulo→módulo, 11 imports de `http` para domínio, 54 arquivos de `app/` e `components/` que importam o banco
-direto e um bloco cíclico de 32 módulos. Par novo, ciclo maior ou arquivo novo com banco fora de `lib/` reprova. É
+os pares módulo→módulo (lista `pares`), os imports de infraestrutura para domínio (`dividaInfraestrutura`), os
+arquivos de `app/` e `components/` que importam o banco direto (`bancoForaDeLib`) e o tamanho do maior bloco cíclico
+(`maiorBlocoCiclico`). As contagens são as dessas listas no JSON (o `fronteiras.test.ts` as imprime no diagnóstico),
+não números fixos neste texto. Par novo, ciclo maior ou arquivo novo com banco fora de `lib/` reprova. É
 proteção contra piora por descuido, não fronteira de segurança.
 
 Só `contratos` e `pagamentos` têm `index.ts`; os imports entre módulos vão direto aos arquivos.
 
 ## 3. Módulos de `lib/`
 
-Os 50 módulos são os de `modulos` em `fronteiras-linha-de-base.json`.
+Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a contagem é a dessa lista).
 
 | Área | Módulo | O que faz |
 |---|---|---|
@@ -100,8 +102,9 @@ Os 50 módulos são os de `modulos` em `fronteiras-linha-de-base.json`.
 | | [perfil](../../lib/perfil) | Perfil da empresa: dados públicos, logo, capacidades. |
 | | [guarda](../../lib/guarda) | Guarda dos dados dos clientes do buffet: prazos e simulação da anonimização. |
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
-| Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo. |
+| Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -236,6 +239,18 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [scripts/registro-migrations-banco.cjs](../../scripts/registro-migrations-banco.cjs). Arquivo na branch não prova
   aplicação no ambiente.
 - Não há schema consolidado: o estado do banco é a soma das migrations.
+- **Consulta lenta (6c-1, 15/12/2026)**: só medição, sem cancelar nada, para escolher depois o `statement_timeout`
+  (6c-2). Cada `query` do executor de `lib/db/postgres.ts` é medida: `via: "pool"` em `db()` (inclui a espera por
+  conexão do próprio pool) e `via: "transacao"` no cliente de `withTransaction`/`withTransacaoLeitura`; a obtenção da
+  conexão (`getPool().connect()`) de `withTransaction`, `withTransacaoLeitura` e `conexaoDescartavelDoPool` também.
+  A partir de `LIMIAR_CONSULTA_LENTA_MS` (500 ms, constante) o observador do processo é chamado
+  ([lib/db/observador-de-consulta.ts](../../lib/db/observador-de-consulta.ts), gancho em `globalThis`, sem importar
+  `lib/log`); o `instrumentation.ts` instala o de [lib/log/consulta-lenta.ts](../../lib/log/consulta-lenta.ts), que
+  grava `[db] consulta lenta {req, rota, ms, via, tipo, consulta, resultado, empresa}` e `[db] espera por conexão
+  {req, rota, ms, via, empresa}`. `tipo` é a primeira palavra do SQL (`SELECT|INSERT|UPDATE|DELETE|WITH|outro`),
+  `consulta` são 12 hexadecimais do SHA-256 do texto do SQL, `resultado` é `ok`, `erro` ou `cancelada` (57014).
+  Nunca o SQL, parâmetros nem mensagem de erro; erro da consulta sobe intacto; falha do observador é engolida. Fora: as
+  consultas da conexão descartável (`transacao-com-prazo.ts` não usa o executor), o pool das origens, scripts e crons.
 
 ## 8. Testes e CI
 
@@ -252,9 +267,30 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   descartável, em 6 partes, todo dia às 06:00 UTC sobre `staging`, por disparo manual ou em push que muda o próprio gate.
   Não roda em PR. Plano em [docs/CI_POSTGRES.md](../CI_POSTGRES.md).
 - Testes de arquitetura, dentro do `check:v1:static`: [fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts)
-  (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota) e
-  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente). A IA tem ainda o seu
+  (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota),
+  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
+  (erro cru no log, seção 9) e [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
+  (`console.*` no servidor). A IA tem ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
+- Catraca do `console.*` no servidor (6b-2a, 12/12/2026): no mesmo alcance de `erros-no-log`
+  ([arquivos-do-servidor.ts](../../lib/arquitetura/arquivos-do-servidor.ts): `lib`, `app/api`, todo `route.ts`, páginas e
+  layouts de servidor, `instrumentation.ts`, `proxy.ts`; sem testes, `scripts/`, `components/`, `docs/`), conta pela AST
+  cada acesso `console.<método>` por arquivo, chamada ou referência (`= console.error`, `console.warn = ...`,
+  `console["error"]`); comentário e texto não contam, e o acesso que não dá para contar (`const { error } = console`,
+  `console[chave]`, `globalThis.console`) reprova. A [linha de base](../../lib/arquitetura/console-linha-de-base.json)
+  tem a contagem de cada arquivo e só diminui: arquivo acima da base, arquivo novo, base acima do real e arquivo que
+  sumiu reprovam. Linha de log nova usa `registrar()` de [lib/log/registro.ts](../../lib/log/registro.ts); se for
+  inevitável, regenere com `node --experimental-strip-types lib/arquitetura/console-gerar.ts --gravar` e justifique na
+  PR. As exceções permanentes (o logger, os funis `erros-do-servidor.ts` e `erros-do-processo.ts` e as ferramentas
+  locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
+  113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
+  depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
+  os mesmos 19 nas 9 exceções. Esses números são de staging; no recorte de production de 15/12 são 116 acessos, 102 em
+  56 arquivos na base e 14 em 8 exceções (o gerador de testes órfãos não faz parte do recorte).
+- Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
+  chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
+  esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
+  prefixo e evento, sem `console` nesses arquivos).
 
 ## 9. Riscos conhecidos e dívida
 
@@ -264,8 +300,179 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
 - **164 arquivos leem `process.env` direto** (linha de base de `flags`); 51 flags do registro ainda são lidas direto, fora do leitor único (`flagsLidasDireto`).
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
-- **Sem observabilidade estruturada**: `package.json` não tem biblioteca de log estruturado nem de captura de erros; o
-  registro é por `console`.
+- **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a-1
+  (11/12/2026) o NOSSO código manda o erro para o log só por funis explícitos, todos pelo sanitizador único
+  `lib/db/erro-seguro.ts`, reexportado para `app/` por
+  `lib/http/erros-do-servidor.ts`. **Regra (r5): nenhuma mensagem de erro em texto livre vai ao log; só nome, código,
+  local.** Mensagens ecoam valor de entrada, URL com credencial e dado pessoal, e nenhuma máscara fecha todos os casos
+  (a máscara de texto foi removida). O sanitizador fecha por LISTA DE PERMISSÃO, com formato estrito por finalidade:
+  nome = identificador; código = SQLSTATE (5 caracteres `[0-9A-Z]`) ou código de aplicação/Node
+  (`^[A-Z][A-Z0-9_]{2,63}$`, ex.: `FALHA_ENVIO_OTP`, `EPIPE`); severidade; nomes do schema (`schema`, `table`,
+  `column`, `dataType`, `constraint`, `routine`) = identificador SQL; `syscall` do Node só de uma lista fechada de
+  operações (`read`, `write`, `connect`, `getaddrinfo`...; r6), que separa EPIPE de leitura e de escrita; e `onde` = o
+  primeiro quadro da pilha em código do projeto (fora de `node_modules`), como `arquivo:linha` relativo
+  (`lib/agenda/servico.ts:42`; grupo de rota como `app/(admin)/page.tsx:42` preservado, r6). Os quadros só são
+  lidos DEPOIS do cabeçalho exato `nome: mensagem` da pilha; cabeçalho que não confere (nome que não é identificador,
+  mensagem diferente) recusa a pilha inteira, então um quadro forjado dentro da mensagem nunca vira `onde`. Fora do
+  formato, ou valor que não é string, o campo é omitido; nada com 8 dígitos seguidos passa. String lançada sai só como
+  `{"nome":"string"}`. Nunca mensagem, detail, where, hint, query, parâmetros nem stack. Recusas sem erro que viram 5xx
+  (fila cheia e cancelamentos da disponibilidade, configuração ausente em rota pública, 503 do canal MCP, 5xx montado
+  pelo serviço dos webhooks Asaas/Resend; r6: 503 da área da família por pepper ausente, envio de código desligado e
+  migration 125/156 ausente, por `indisponivelArea` em `lib/area-familia/http.ts`) saem com uma linha de motivo fixo por resposta, sem limitador. Nada
+  intercepta o `console`, então nenhuma linha legítima (JSON, texto, id numérico) muda, e referência e digest numéricos
+  saem legíveis. O modelo da rota no `onRequestError` passa por formato estrito (segmentos, `[parametro]`, `(grupo)`).
+  Os funis: os 500 de cada rota, com a referência na mesma linha; `registrarFalhaDeServico` nos ramos que devolvem
+  5xx (erro de serviço reconhecido, tabela ausente 42P01 com o SQLSTATE no log, infraestrutura do MCP, 500/503 fixos de
+  `catch` que engoliam a exceção), sem mudar a resposta; `onRequestError` em `instrumentation.ts`, com o MODELO da rota
+  (`/api/convites/publico/[token]`; sem modelo, `<sem modelo>`), nunca o caminho concreto; ouvinte de `error` do pool
+  principal; e uma linha sanitizada adicional de rejeição não tratada (`[Kidmais processo] rejeição não tratada`), só
+  quando o Next já tem ouvinte, sem mudar a vida do processo. A catraca `lib/arquitetura/erros-no-log.test.ts` reprova
+  `console.*` novo com erro cru, inclusive `.message`, `.name`, `.code` e `.status` de um identificador de erro (r5),
+  em todo o código de servidor: `lib`, `app/api`, todo `route.ts` de `app`, páginas e layouts de servidor, `instrumentation.ts`
+  e `proxy.ts` (r6); a linha de base isenta a CHAMADA exata, não o arquivo. Provas em `lib/http/erros-do-servidor.test.ts`: um caso por ramo (linha
+  sanitizada, mesma resposta), a varredura dos ramos com status do erro e um processo filho com os ouvintes reais do
+  Next e o manipulador real do erro de requisição (`RouteModule.prototype.onRequestError`, que chama o `onRequestError`
+  do `instrumentation.ts`); o teste não sobe o servidor HTTP nem o build.
+  **6a-2 (12/12/2026), a linha do próprio Next quando o valor é `Error`**: o Next 16.3.4 imprime sozinho, por
+  `console`, o erro da requisição, do `after()` e do proxy, a rejeição não tratada e a exceção não capturada, e o
+  formatador de `Error` que ele instala em produção copia mensagem, `cause` e propriedades (`detail` do pg inclusive).
+  `lib/http/erros-do-processo.ts`, chamado pelo `register()` só com `NEXT_RUNTIME=nodejs` e `NODE_ENV=production`,
+  troca esse `Error.prototype[Symbol.for('nodejs.util.inspect.custom')]` por um de lista de permissão,
+  `[erro <erroParaLog(this)>]` (vale dentro de `Map`, `cause`, `AggregateError`, subclasse, Proxy de `Error`, objeto
+  que herda de `Error.prototype`, `%O`/`%s`). Só isso: nenhum ouvinte de processo é lido, trocado ou reordenado, nenhuma
+  chave global do Next é escrita, o `console` não é embrulhado e texto não é mascarado. Se o formatador não puder ser
+  instalado (descritor não gravável), sai uma linha fixa (`[Kidmais processo] formatador de erro indisponível: linhas
+  de erro do Next sem proteção`) e nada mais muda. `Error.prepareStackTrace` não é tocado (o `onde` de `erroParaLog`
+  passou a aceitar o cabeçalho `nome: ` que o do Next escreve para mensagem vazia). `no-throw-literal` e
+  `prefer-promise-reject-errors` (`eslint.config.mjs`, regras do ESLint sem informação de tipo) reprovam lançar ou
+  rejeitar o que com certeza não é `Error`: literal, texto, objeto e expressão como `"x" + valor`. Identificador,
+  chamada e acesso a propriedade passam qualquer que seja o tipo: `throw valor`, `throw f()` e
+  `Promise.reject(valor)` com `valor` de tipo desconhecido não são pegos (conferido com o eslint do clone).
+  Provas: `lib/http/erros-do-processo.test.ts` (processo filho com os módulos reais do Next contra um controle que
+  também instala o registro da 6a-1: fase do `Error` sem o dado; resíduo não-Error igual ao controle; mesma lista de
+  ouvintes, sem normalização, e mesmo término; descritor não gravável com o aviso; trava de versão do next 16.3.4 e
+  sha256 dos arquivos que sustentam o mapa); fora da CI, `scripts/evidencia-erros-next-start.cjs` (`next build` +
+  `next start` de um app mínimo em `.tmp/`, 23 pedidos, cada caso com sentinela própria; grava a evidência mesmo se
+  uma etapa falhar, com a etapa, inclusive `error` do `spawn` ou do `listen`; sai com código diferente de zero em etapa
+  que falha, server action ausente, `/estado` sem o formatador ou com listas ordenadas e contagens de ouvintes
+  diferentes da referência do next start 16.3.4, status ou marcador diferente do esperado, falha de conexão ou resposta
+  interrompida, servidor que cai, ou sentinela de caso protegido em qualquer ponto da saída inteira). Na execução de 12/12: página, server action e proxy saem limpos com `Error`,
+  objeto e texto (o Next embrulha em `Error`); rota, `after()`, rejeição e exceção fora da requisição saem limpas com
+  `Error` e cruas com objeto/texto.
+  **Resíduo aceito da 6a-2**: (a) QUALQUER valor não-Error (objeto, texto, Proxy que finge ser `Error`) que chegue
+  ao Next sai cru na linha dele quando lançado ou rejeitado em rota, `after()` ou fora da requisição, venha de
+  biblioteca ou do nosso próprio código (as regras do eslint só pegam o caso literal; `throw valor` de tipo
+  desconhecido passa); (b) erros com formatador próprio (SystemError do Node, classes de bibliotecas
+  transitivas não conferidas) e `Error` de outro realm (`vm`) mantêm o formato deles; (c) o texto fixo do Next
+  `Failed to handle request for <url>` continua com a URL.
+  **Por que a troca de ouvintes saiu (decisão de Felipe, 12/12)**: a r1 e a r2 tentaram também trocar os ouvintes de
+  `unhandledRejection`/`uncaughtException` por invólucros que entregassem objeto/texto como texto seguro. O Astra
+  reprovou as duas (r1 0/2/5/1, r2 0/2/6/0): mudança de ordem dos ouvintes (a 6a-1 passava à frente do Next), `once`
+  nativo que não saía por `removeListener(evento, original)`, retirada parcial sem recompor a fila, e getters de
+  `$$typeof` com estado que mudavam a classificação entre a leitura do invólucro e a do Next (vazando `detail`) ou
+  mudavam a vida do processo. Cada conserto abria outro caso de vida/morte; o resíduo (a) ficou no lugar. A tentativa
+  está nos commits locais `0b6c8699` (r1) e `8d4165c1` (r2) da branch `codex/observabilidade-6a2-20261212`; a de
+  proteger o `console` globalmente (reprovada na r3 de outra rodada) na branch local
+  `codex/observabilidade-6a2-console-20261211` (97938f57).
+  **Varredura da 6a-2 (12/12/2026)**, no código de servidor sem testes (`lib`, `app`, `instrumentation.ts`,
+  `proxy.ts`; `*.ts`/`*.tsx` menos `*.test.*`), com `rg`: `util\.(inspect|format)\b|\b(inspect|formatWithOptions)\(`
+  não acha nenhum uso (nada nosso imprime `Error` por outro caminho que não o formatador); `\.message\b` acha 148
+  ocorrências em 100 arquivos, e `instanceof Error \? [A-Za-z_.]+\.message` 15 em 13. Lidas uma a uma, em 5 pontos a
+  `.message` de um erro genérico (que pode ser do pg, com dado) chega a resposta HTTP ou ao banco:
+  `lib/comercial/importacao-tabela/servico.ts:291` e `:311` (`passos[].erro` na resposta da importação),
+  `lib/pagamentos/services/plano-automatico-assinatura.ts:189` (`mensagem`, com `auditar: true`),
+  `lib/identidade/services/identity.service.ts:466` (`causa`) e
+  `lib/contratos/services/assinatura-papel-cliente.service.ts:203`. `String\((erro|err|error|e|motivo|falha|causa|reason|excecao)\)`
+  acha 4: o mesmo `assinatura-papel-cliente.service.ts:203` e três que não chegam a resposta HTTP nem a banco:
+  `lib/db/transacao-com-prazo.ts:105` (o `new Error(String(erro))` só vai para `cliente.release(motivo)`, que o pg usa
+  para destruir a conexão; o erro relançado é o original), `lib/fechamentos/harness-054.ts:186` (harness da migration
+  054, usado só por `migration-054.postgres.test.ts`: a mensagem vai para o erro de teste e a lista de limpeza) e
+  `lib/http/admin-fetch.ts:454` (módulo `'use client'`: valor não-Error rejeitado pelo `fetch` do navegador vira a
+  mensagem de `ErroContextoAdmin`, que só aparece na tela ou no estado local da fila de importação). A 6a-2 não altera
+  nenhum desses pontos (sem mudar resposta HTTP é regra da fatia): os 5 ficam como pendência fora dela.
+  Fora da 6a-1, de propósito: a recusa do salão da preferência em `app/api/fechamentos/route.ts` (409 montado pela
+  rota; a falha original já tem linha antes dela); conversões para erro 4xx da IA (`throw`); as recusas anônimas do OAuth
+  do MCP (`lib/integracoes/oauth/rotas.ts`), que já saem num agregado por período com a contagem de cada código
+  (desenho A10, anterior a esta fatia); o diagnóstico opcional do cluster descartável de teste
+  (`lib/comercial/diagnostico-timeout.ts`, `KIDMAIS_DIAGNOSTICO_PG=1`), que registra SQL e mensagem por desenho e não
+  roda no servidor; e as CLIs locais da linha de base (`lib/arquitetura/*-gerar.ts`). Na r4 e na r5 passaram pelo
+  sanitizador os catch-alls que imprimiam nome ou código sem validação (`lib/acessos/http.ts`, usuários, perfil da
+  empresa, festas, cadastro, recuperação de acesso, webhooks Asaas/Resend, automações e contato do Marketing, contagem
+  do limite da área da família, rotas e página de `app/b/[empresa]/minha-festa`, assinatura, cobrança, devolução,
+  avisos, créditos e franquias, aviso do pool das origens) e, na r6, as rotas de leitura da IA
+  (`app/api/admin/inteligencia/modelo-contrato` e `tabela-precos`; `erroParaLog` entrou na lista fechada de imports
+  de `lib/inteligencia/arquitetura.test.ts` como infraestrutura sem domínio).
+  **6b-1 (12/12/2026), id da requisição, tempo e logger**: o `proxy.ts` grava um id aleatório
+  (`crypto.randomUUID()`) no cabeçalho de PEDIDO `x-kidmais-requisicao`, sempre por cima do que o cliente mandou, nos
+  dois caminhos que seguem (next e rewrite); nunca vai à resposta. Todo método HTTP de `app/**/route.ts` é
+  `export const MÉTODO = rota("<modelo>", handler)` (`lib/log/rota.ts`), aplicado e conferido por
+  `scripts/aplicar-rota-observada.mjs` (AST, idempotente, `--conferir`) e travado em
+  `lib/arquitetura/guarda-rotas.test.ts` (modelo literal igual ao caminho). O invólucro devolve o MESMO objeto de
+  resposta e relança o MESMO erro; abre o contexto (`AsyncLocalStorage` único por processo, em `Symbol.for` no
+  `globalThis`) com o id do cabeçalho só no formato exato (senão gera um) e mede o tempo: a partir de 1.000 ms
+  (`LIMIAR_LENTA_MS`) imprime `[Kidmais requisição] lenta {req, rota, metodo, status, ms, empresa}`; requisição normal
+  não imprime. `withTenantTransaction` anota a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
+  erro não tratado do `apiErrorResponse` e `onRequestError`) ganham `req`/`rota`/`empresa` quando há contexto ou id;
+  sem eles, a linha é a mesma da 6a. No `onRequestError` a `rota` vem do modelo do contexto aberto; sem contexto, do
+  `routePath` validado do Next; o marcador `<sem modelo>` só sem os dois. O logger (`lib/log/registro.ts`) tira
+  `req`, `rota` e `empresa` só do contexto (o aberto, ou o capturado pelo invólucro, que a linha `lenta` passa
+  explicitamente); o evento não os informa nem sobrescreve. Do evento aceita só as chaves de uma lista fechada
+  (`metodo`, `status`, `ms`, `erro`, cada uma validada pela sua finalidade; valor fora dela vira `[omitido]`) e
+  descarta qualquer outra chave; os eventos da 6b-2 declaram as suas chaves numa tabela por evento. O limiar da linha
+  `lenta` compara a duração bruta; só o `ms` do JSON é arredondado. Nunca lança e importa só `node:async_hooks` e
+  `lib/db/erro-seguro.ts` (roda também fora do Next). Falta: migrar os `console.*` existentes para o logger (6b-2; desde a
+  6b-2a a catraca `console-no-servidor.test.ts`, seção 8, impede `console.*` novo) e prazo global de consulta (6c).
+  **6b-2b (13/12/2026), tabela de eventos e piloto de `app/api`**: cada evento é o par `prefixo + evento` declarado em
+  `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), com as suas chaves na ordem em que saem. O nome da chave
+  escolhe o validador, de lista fechada: `erro` (saída de `erroParaLog`), `status` (inteiro), `codigo`
+  (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos) e `motivo` (enumeração de literais declarada no evento); `metodo` e
+  `ms` só nos três eventos que já existiam (`[Kidmais requisição] lenta`, `[Kidmais requisição] erro não tratado` e
+  `[Kidmais processo] rejeição não tratada`, todos com `metodo`, `status`, `ms` e `erro`); só esses três aceitam
+  `null` em `metodo`, `status` e `ms` (`aceitaNulo`), nos demais `null` vira `[omitido]`. Não existe validador de texto livre. Valor fora do validador sai
+  `[omitido]`, chave não declarada some, evento fora da tabela sai só com `req`/`rota`/`empresa` do contexto. Os
+  prefixos da tabela são aceitos por lista (literais, inclusive os que não são `[Kidmais …]`, como `[Festa]` e
+  `[Asaas webhook]`); os demais seguem o formato `[Kidmais …]`, e fora dos dois a linha sai como `[Kidmais log]`.
+  Nenhum prefixo foi renomeado. O evento é o texto da linha antiga sem o valor variável: `serviço respondeu 503` virou
+  `serviço respondeu` com `{"status":503}`; `configuração ausente (503 INDISPONIVEL)` virou `configuração ausente`
+  com `status` e `codigo`; as recusas da disponibilidade viraram o evento `recusa` com `motivo` (`fila cheia`,
+  `pedido cancelado antes da admissão`, `consulta cancelada pelo cliente`), `status` e, na fila cheia, `codigo`. As
+  linhas antigas sem texto depois do prefixo (`[PerfilEmpresa]`, `[UsuariosAdmin]`, `[Revisão comercial]`, `[Festa]`)
+  ganharam o evento `erro não tratado`. O piloto migrou 33 linhas `console.*` de 27 arquivos de `app/api` para
+  `registrar(..., "erro")`; as 14 restantes de `app/api` (composições da IA, `acesso/recuperacao`, `cadastro`, `health`,
+  webhooks Gupshup/Meta, MCP, autenticação, modo do modelo do WhatsApp) ficam para depois. Só a linha de log mudou:
+  resposta HTTP e fluxo são os de antes (provas em `lib/http/erros-do-servidor.test.ts`).
+  **Como declarar evento novo**: (1) acrescente em `EVENTOS` o `{ prefixo, evento, chaves }` com literais (e `motivos`
+  se houver `motivo`); (2) chame `registrar("<prefixo>", "<evento>", { ... }, nivel)` com os mesmos literais, passando o
+  erro cru em `erro` (quem sanitiza é o logger) e nunca texto livre; (3) se a linha substitui um `console.*`, regenere a
+  catraca com `console-gerar.ts --gravar` (o total só cai). `lib/log/eventos.test.ts` reprova par fora da tabela,
+  prefixo ou evento não literal e qualquer forma de alcançar `registrar` que não seja chamada direta do import nomeado
+  (inclusive renomeado) ou de namespace, por alias `@/` ou caminho relativo (reexport, atribuição, `require`, colchetes).
+  **6b-2c (13/12/2026), Área da família e assinatura/cobrança/créditos**: mais 37 linhas `console.*` em 21 arquivos
+  passaram a `registrar()`: 13 da Área da família (`app/b/[empresa]/minha-festa`, rotas e `page.tsx`, e
+  `lib/area-familia/http.ts`) e 24 de `lib/assinatura` e `lib/creditos`. Prefixos mantidos e acrescentados à tabela:
+  `[limite no banco]`, `[assinatura]`, `[avisos da assinatura]`, `[cobrança]`, `[creditos]`, `[franquias]` e
+  `[trava cobrança]` (`[Kidmais Área da família]`, `[Asaas webhook]` e `[Resend webhook]` já estavam). O evento é o texto
+  fixo de antes, sem o valor variável e com ` - ` no lugar de parênteses, `;` e `:` (o formato do evento só aceita letras,
+  dígitos, espaço, `_` e `-`, até 60 caracteres; ex.: `intenção não registrada; a sincronização segue` virou `intenção não
+  registrada - a sincronização segue`). Quatro não cabem inteiros nos 60 caracteres e foram encurtados: `CREDITOS_ASAAS_CONTA
+  inválida: eventos de créditos não processados.` virou `eventos não processados - CREDITOS_ASAAS_CONTA inválida`
+  (também porque o evento começa por minúscula); `evento não processado agora; fica FALHOU para nova tentativa.` virou
+  `evento não processado agora fica FALHOU para nova tentativa`; `resultado da criação da cobrança não gravado` perdeu
+  `(reconciliação procura pela referência)`; `resultado do estorno não gravado - fica EM_CURSO` perdeu `para conferência
+  manual`. A parte variável só ficou quando o tipo já era união de literais e foi para `motivo`, com a enumeração igual
+  ao tipo (`MOTIVOS_*` em `lib/log/eventos.ts`; desde a 6b-2c a enumeração aceita também códigos em maiúsculas, como
+  `COMPENSADA`). `ponto` da trava e `oQue` da devolução são `string` e saíram da linha (as funções da trava seguem com
+  `ponto: string`). `indisponivelArea` passou a receber o tipo fechado `MotivoIndisponivelArea` (`pepper da identidade
+  ausente`, `envio de código indisponível`, `ações da família indisponíveis - migration 125 ausente`, `troca de festa
+  indisponível - migration 156 ausente`) e grava o evento
+  `[Kidmais Área da família] indisponível` com `motivo` e `status`. Evento pode declarar zero chaves (linha sem valor
+  variável). As quatro linhas de `page.tsx` rodam numa página, que não passa por `rota()`: saem sem `req`, `rota` e
+  `empresa`. A regra de `lib/log/eventos.test.ts` (par declarado, literais) passou a valer em todo arquivo do servidor
+  (`arquivosDoServidor`), com uma exceção declarada pela AST, sem número de linha (`lib/log/rota.ts`, que passa as constantes `PREFIXO_REQUISICAO` e
+  `EVENTO_LENTA` da linha `lenta`; o par resultante também é conferido contra a tabela). Catraca
+  do `console.*`: de 139 acessos em 77 arquivos para 102 em 56. Nova dependência declarada na catraca de fronteiras:
+  `area-familia`, `assinatura` e `creditos` -> `log`. Fora: `scripts/` (o `[creditos]` de
+  `scripts/assinatura-reconciliar.cjs` segue igual), WhatsApp, IA/MCP, convites, infra da 6a e as avulsas.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres só à noite**, depois do merge (seção 8).
 

@@ -1,0 +1,95 @@
+{
+  "leiaMe": "Catraca do console.* no código de servidor (lib/arquitetura/console-no-servidor.test.ts): quantos acessos console.<método> (chamada ou referência) cada arquivo tem hoje. Só diminui: linha nova de log usa registrar() de lib/log/registro.ts. excecoes = lista fechada, editada à mão, com motivo; o gerador a copia sem mudar. Gerar: node --experimental-strip-types lib/arquitetura/console-gerar.ts --gravar",
+  "arquivos": {
+    "app/api/acesso/recuperacao/route.ts": 1,
+    "app/api/admin/autenticacao/route.ts": 1,
+    "app/api/admin/inteligencia/copiloto/composicao.ts": 1,
+    "app/api/admin/inteligencia/demerzel/composicao.ts": 1,
+    "app/api/admin/inteligencia/dependencias.ts": 1,
+    "app/api/admin/inteligencia/jev/composicao.ts": 1,
+    "app/api/admin/inteligencia/skills/composicao.ts": 1,
+    "app/api/admin/inteligencia/whatsapp/modelo.ts": 2,
+    "app/api/cadastro/route.ts": 1,
+    "app/api/health/route.ts": 1,
+    "app/api/integracoes/gupshup/webhook/route.ts": 1,
+    "app/api/integracoes/meta/webhook/route.ts": 1,
+    "app/api/mcp/dependencias.ts": 1,
+    "instrumentation.ts": 8,
+    "lib/acessos/convites.ts": 1,
+    "lib/acessos/email.ts": 1,
+    "lib/acessos/http.ts": 1,
+    "lib/conhecimento/carregar.ts": 1,
+    "lib/contratos/reservas/instaladas.ts": 1,
+    "lib/convites/desligamento.ts": 1,
+    "lib/convites/service.ts": 13,
+    "lib/db/postgres.ts": 2,
+    "lib/exportacao/pacote.ts": 2,
+    "lib/exportacao/servico.ts": 1,
+    "lib/http/admin-crm-api.ts": 1,
+    "lib/http/api-response.ts": 2,
+    "lib/http/empresas-publicas.ts": 1,
+    "lib/http/origem-cliente.ts": 1,
+    "lib/http/pagamentos-api.ts": 1,
+    "lib/ia-persistencia/uso.ts": 1,
+    "lib/identidade/delivery/gupshup.sender.ts": 1,
+    "lib/identidade/delivery/otp.sender.ts": 1,
+    "lib/identidade/services/identity.service.ts": 1,
+    "lib/integracoes/mcp/servidor.ts": 6,
+    "lib/integracoes/oauth/conexoes.ts": 1,
+    "lib/integracoes/oauth/identidade-sessao.ts": 1,
+    "lib/integracoes/oauth/rotas.ts": 1,
+    "lib/inteligencia/documentos/validar-leitura.ts": 4,
+    "lib/inteligencia/modelos/openai-compativel.ts": 1,
+    "lib/inteligencia/modelos/roteador.ts": 1,
+    "lib/inteligencia/modelos/transcricao.ts": 1,
+    "lib/inteligencia/rastreio.ts": 1,
+    "lib/marketing/conversao.ts": 2,
+    "lib/marketing/funil-publico-umami.ts": 1,
+    "lib/marketing/meta/lead-publico.ts": 1,
+    "lib/pagamentos/services/plano-automatico-assinatura.ts": 1,
+    "lib/satisfacao/instalacao.ts": 1,
+    "lib/satisfacao/links.ts": 1,
+    "lib/whatsapp/atendimento/erros.ts": 1,
+    "lib/whatsapp/atendimento/multiempresa.ts": 3,
+    "lib/whatsapp/atendimento/walle/porta.ts": 1,
+    "lib/whatsapp/atendimento/walle/teste.ts": 1,
+    "lib/whatsapp/atendimento/worker.ts": 13,
+    "lib/whatsapp/demo-ativos-teste.ts": 1,
+    "lib/whatsapp/meta-client.ts": 1,
+    "proxy.ts": 1
+  },
+  "excecoes": [
+    {
+      "arquivo": "lib/arquitetura/flags-gerar.ts",
+      "motivo": "CLI local de geração da linha de base de flags (terminal de quem desenvolve); não roda no servidor"
+    },
+    {
+      "arquivo": "lib/arquitetura/fronteiras-gerar.ts",
+      "motivo": "CLI local de geração da linha de base de fronteiras (terminal de quem desenvolve); não roda no servidor"
+    },
+    {
+      "arquivo": "lib/comercial/diagnostico-timeout.ts",
+      "motivo": "diagnóstico do cluster PostgreSQL descartável de teste (KIDMAIS_DIAGNOSTICO_PG=1); não roda no servidor"
+    },
+    {
+      "arquivo": "lib/comercial/encerramento-descartavel.ts",
+      "motivo": "encerramento do cluster PostgreSQL descartável de teste (LIMPEZA_DESCARTAVEL_FALHOU); não roda no servidor"
+    },
+    {
+      "arquivo": "lib/convites/modelos-regressao.gerar.ts",
+      "motivo": "CLI local que gera a regressão dos modelos de convite; não roda no servidor"
+    },
+    {
+      "arquivo": "lib/http/erros-do-processo.ts",
+      "motivo": "funil da 6a-2: aviso fixo de formatador de erro indisponível, emitido pelo register() do instrumentation.ts"
+    },
+    {
+      "arquivo": "lib/http/erros-do-servidor.ts",
+      "motivo": "funis da 6a-1: erro da requisição (onRequestError), falha de serviço e rejeição não tratada, todos pelo sanitizador"
+    },
+    {
+      "arquivo": "lib/log/registro.ts",
+      "motivo": "é o logger estruturado (registrar()): a saída padrão dele é console.warn/error/info"
+    }
+  ]
+}

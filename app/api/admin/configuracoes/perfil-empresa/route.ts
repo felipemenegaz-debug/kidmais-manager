@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { ZodError, z } from 'zod';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { registrarAuditoria } from '@/lib/clientes/repositories/auditoria.repository';
 import { ClienteServiceError, isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
@@ -10,6 +11,8 @@ import { criarPerfilDaEmpresa, elegibilidadeConcessaoInicial } from '@/lib/perfi
 import { LOGO_MAX_DATA_URL } from '@/lib/perfil/logo-limites';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant, perfilDoTenantOuNulo } from '@/lib/perfil/tenant';
+import { registrar } from "@/lib/log/registro";
+import { rota } from "@/lib/log/rota";
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,16 +84,18 @@ function json(data: unknown, status = 200) {
 function fail(error: unknown) {
     if (error instanceof ZodError || error instanceof SyntaxError)
         return json({ ok: false, erro: 'Confira os dados do perfil.' }, 400);
-    if (isClienteServiceError(error) || error instanceof PacoteAdminError)
+    if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+        registrarFalhaDeServico('[Kidmais Perfil API]', error, error.httpStatus);
         return json({ ok: false, erro: error.message, codigo: error.code, detalhes: error.details ?? null }, error.httpStatus);
+    }
     const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
     if (['23505', '40001', '40P01'].includes(code))
         return json({ ok: false, erro: 'Outra operação alterou este registro. Atualize e tente novamente.', codigo: 'PERFIL_CONFLITO' }, 409);
-    console.error('[PerfilEmpresa]', code || 'erro');
+    registrar("[PerfilEmpresa]", "erro não tratado", { erro: error }, "erro");
     return json({ ok: false, erro: 'Não foi possível concluir a operação.' }, 500);
 }
 
-export async function GET(request: NextRequest) {
+export const GET = rota("/api/admin/configuracoes/perfil-empresa", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
@@ -126,9 +131,9 @@ export async function GET(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = rota("/api/admin/configuracoes/perfil-empresa", async function POST(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
         const body = corpo.parse(await request.json());
@@ -172,4 +177,4 @@ export async function POST(request: NextRequest) {
     } catch (error) {
         return fail(error);
     }
-}
+});
