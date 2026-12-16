@@ -230,12 +230,15 @@ test("corpus versionado do repositório: íntegro, só da plataforma e APROVADO 
   }
   assert.equal(buscar(real, leitorA, "2026-11-07", "como desconectar o assistente", 5)[0]?.doc.id, "assistentes-externos");
   // Rascunho, suspensão e retirada continuam permitidos e somem da busca do MCP (a central usa o mesmo filtro).
-  const depois = "2026-11-09";
   for (const d of real.documentos) {
+    // Data em que o próprio documento já vale: o que muda o resultado é só a situação.
+    const depois = d.vigenteDesde > "2026-11-09" ? d.vigenteDesde : "2026-11-09";
     for (const situacao of ["PENDENTE_APROVACAO", "SUSPENSO", "REVOGADO"] as const) {
       const corpus: Corpus = { documentos: real.documentos.map((x) => (x === d ? { ...x, situacao } : x)) };
       assert.equal(buscar(corpus, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} ${situacao} apareceu`);
     }
+    // Rascunho aguardando Felipe está no repositório e não aparece para ninguém.
+    if (d.situacao !== "APROVADO") { assert.equal(buscar(real, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} não aprovado apareceu`); continue; }
     assert.ok(buscar(real, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), `controle: ${d.id} aprovado aparece pelo título`);
   }
 });

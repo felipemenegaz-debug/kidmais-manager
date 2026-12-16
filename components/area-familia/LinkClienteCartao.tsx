@@ -52,14 +52,15 @@ export function useLinkCliente(clienteId: string | null): VinculoLinkCliente {
 
 /**
  * Link do contratante: um por cliente e buffet (D-LC-8), o mesmo cartão na festa e na ficha. Mostrar e copiar sempre passam
- * pelo servidor, que registra quem viu. Só "Gerar link novo" troca o link.
+ * pelo servidor, que registra quem viu. Só "Gerar link novo" troca o link. `aoAgir` avisa a tela em volta de cada pedido.
  */
-export default function LinkClienteCartao({ vinculo }: { vinculo: VinculoLinkCliente }) {
+type Props = { vinculo: VinculoLinkCliente; aoAgir?: () => void };
+export default function LinkClienteCartao({ vinculo, aoAgir }: Props) {
   // Trocou de cliente: cartão novo, sem endereço, aviso ou pedido do anterior.
-  return <Cartao key={vinculo.clienteId} vinculo={vinculo} />;
+  return <Cartao key={vinculo.clienteId} vinculo={vinculo} aoAgir={aoAgir} />;
 }
 
-export function Cartao({ vinculo }: { vinculo: VinculoLinkCliente }) {
+export function Cartao({ vinculo, aoAgir }: Props) {
   const { clienteId, estado, recarregar } = vinculo;
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
@@ -76,7 +77,7 @@ export function Cartao({ vinculo }: { vinculo: VinculoLinkCliente }) {
   const linkAtual = estado.link?.id ?? null;
 
   async function pedir(acao: AcaoLinkCliente): Promise<LinkRecebido | null> {
-    setOcupado(true); setErro(''); setAviso('');
+    setOcupado(true); setErro(''); setAviso(''); aoAgir?.();
     try {
       const j = await (await adminFetch(urlDe(clienteId as string), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao }),

@@ -137,6 +137,12 @@
       "versao": "2026-12-13-privacidade",
       "sha256": "ad9fcd29523dbfafdc2c713bc0a3b333e07574eaa1cda897025ab4754a3c80fc",
       "arquivo": "PRIVACIDADE-2026-12-13-privacidade.txt"
+    },
+    {
+      "documento": "PRIVACIDADE",
+      "versao": "2026-12-16-privacidade",
+      "sha256": "781e59e8ea1c0c723d21e68b49879c5eedc0f203815685eafedfb4d3ce3077dd",
+      "arquivo": "PRIVACIDADE-2026-12-16-privacidade.txt"
     }
   ]
 }
