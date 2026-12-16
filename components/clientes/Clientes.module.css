@@ -185,7 +185,7 @@
   .pageHeader h1, .profileHeader h1, .formHeader h1 { font-size: 34px; }
   .headerActions { display: grid; grid-template-columns: 1fr; }
   .summaryLayout, .cardGrid, .formGrid { grid-template-columns: 1fr; }
-  .fullWidth, .spanTwo { grid-column: span 1; }
+  .fullWidth, .spanTwo, .tipoPessoa { grid-column: span 1; }
   .eventRowCard { align-items: flex-start; flex-direction: column; }
   .eventRowRight { width: 100%; flex-wrap: wrap; justify-content: space-between; }
   .historyList > div { grid-template-columns: 1fr 1fr; }
