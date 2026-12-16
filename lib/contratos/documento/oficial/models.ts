@@ -4,10 +4,11 @@ import type { ContratoSnapshot } from "../../repositories/index.ts";
  * S-E (plano S-E/S-D rev. 4.1): V5 = V4 + salão fixado (snapshot V3); sem salão, texto igual ao da V4.
  * V6 (01/12/2026): V5 + adicionais na Cláusula 2, sem testemunhas, sem o tema repetido e com o layout compacto.
  * V7 (07/12/2026): V6 + Cláusula 5 sem as 18 lembrancinhas nos pacotes que não incluem lembrancinha.
+ * V8 (16/12/2026): V7 + dia da criação do contrato (horário de Brasília) na primeira página e na formalização.
  */
-export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 7 as const;
+export const CONTRATO_OFICIAL_TEMPLATE_ATUAL = 8 as const;
 
-export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type ContratoOficialTemplateVersao = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export type ContratoOficialClausula = {
   numero: number;
@@ -16,7 +17,7 @@ export type ContratoOficialClausula = {
 };
 
 export type ContratoOficialRenderizado = {
-  /** Modelos oficiais Kidmais: 1 a 7. Modelo da empresa (072): a versão do modelo publicado. */
+  /** Modelos oficiais Kidmais: 1 a 8. Modelo da empresa (072): a versão do modelo publicado. */
   templateVersao: number;
   modeloCodigo: string;
   pacoteCodigo: string;
@@ -39,6 +40,8 @@ export type ContratoOficialRenderizado = {
    * PDF sai byte a byte como antes, o que mantém conferíveis os contratos já assinados nas versões 1 a 5.
    */
   layout?: "compacto";
+  /** DD/MM/AAAA de Brasília, impresso na primeira página. Ausente (versões 1 a 7), o PDF sai byte a byte como antes. */
+  criadoEm?: string;
 };
 
 export type GerarContratoOficialInput = {

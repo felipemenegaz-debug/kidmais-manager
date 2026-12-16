@@ -59,7 +59,7 @@ test("rota de documento: `festa` obrigatória e estrita, conferida pela sessão 
   const daSessao = s.indexOf("if (festaPedida.toLowerCase() === atual.festaId) return adquirirDocumentoFamilia(tx, atual,");
   assert.ok(daSessao > s.indexOf("atual.sessaoId !== sessao.sessaoId") && daSessao < s.indexOf("alvoDaFestaPassada(tx, atual, festaPedida)"),
     "a festa da sessão só quando é a pedida, depois da revalidação; outra festa só como passada");
-  assert.equal((s.match(/\.strict\(\)/g) ?? []).length, 3, "os três pedidos continuam estritos");
+  assert.equal((s.match(/\.strict\(\)/g) ?? []).length, 4, "os quatro pedidos são estritos");
   assert.ok(s.indexOf("alvoDaFestaPassada(tx, atual, festaPedida)") > s.indexOf("atual.sessaoId !== sessao.sessaoId"), "conferida depois da revalidação");
   assert.match(s, /if \(!passada\) return \{ ok: false as const, motivo: "NAO_ENCONTRADO" as const \};/);
   assert.ok(s.indexOf("limitarLeituraDaSessao(") < s.indexOf("alvoDaFestaPassada("), "o limite continua pela raiz, antes da leitura");

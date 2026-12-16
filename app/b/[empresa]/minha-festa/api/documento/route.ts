@@ -21,6 +21,7 @@ export const dynamic = "force-dynamic";
 const festa = z.string().uuid();
 const pedido = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("contrato"), festa }).strict(),
+  z.object({ tipo: z.literal("contrato-com-assinaturas"), festa }).strict(),
   z.object({ tipo: z.literal("resumo"), festa }).strict(),
   z.object({ tipo: z.literal("comprovante"), id: z.string().uuid(), festa }).strict(),
 ]);

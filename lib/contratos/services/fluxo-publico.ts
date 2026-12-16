@@ -9,6 +9,7 @@ import { edicaoDaVersao, conflito, comprovantePdf } from './administrativo.servi
 import { guardarDocumento, lerDocumento } from '../storage/postgres';
 import { gerarContratoOficialPdfDaVersao } from './documento.service';
 import { hashSnapshotContrato } from './snapshot-core';
+import { gravarContratoComAssinaturas } from './contrato-com-assinaturas';
 import { randomUUID } from 'node:crypto';
 import { detectarPendenciasFinanceiras } from '../../pagamentos/services/pendencias-financeiras.service';
 import { reverterCreditoPorAditivo } from '../../pre-reserva/destinacao.ts';
@@ -73,9 +74,11 @@ export async function concluirFluxoCliente(tx: DbExecutor, v: ContratoVersaoReco
         conflito('Versão não liberada para aceite.');
     const d = await lerDocumento(e.documento_revisado_id, tx);
     const identity = { schemaVersao: 1, clienteId: v.snapshot.contratante.clienteId, nome: v.snapshot.contratante.nomeCompleto };
-    const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: null, pdf: comprovantePdf({ versao: v, parte: 'CLIENTE', identidade: identity, instante: v.assinadoEm!, pdfHash: d.pdf_hash, metodo: 'OTP', marca: await marcaDoContratoNaTransacao(tx, v.contratoId) }) });
+    const marca = await marcaDoContratoNaTransacao(tx, v.contratoId);
+    const proof = await guardarDocumento(tx, { versaoId: v.id, categoria: 'COMPROVANTE_ASSINATURA', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: 'COMPROVANTE_INTERNO_V1', usuarioId: null, pdf: comprovantePdf({ versao: v, parte: 'CLIENTE', identidade: identity, instante: v.assinadoEm!, pdfHash: d.pdf_hash, metodo: 'OTP', marca }) });
     await tx.query(`INSERT INTO contrato_assinaturas(contrato_versao_id,parte,documento_id,validacao_identidade_id,identidade_snapshot,snapshot_hash,pdf_hash,metodo,provider,assinado_em,ip,user_agent,request_id,chave_idempotencia,comprovante_documento_id)
   VALUES($1,'CLIENTE',$2,$3,$4,$5,$6,'OTP','INTERNAL',$7,$8,$9,$10,$11,$12)`, [v.id, d.id, validacaoId, identity, v.snapshotHash, d.pdf_hash, v.assinadoEm, context.ip ?? null, context.userAgent ?? null, context.requestId ?? randomUUID(), validacaoId, proof.id]);
+    await gravarContratoComAssinaturas(tx, v, d, marca);
     const f = (await tx.query<{
         versao_vigente_id: string | null;
     }>('SELECT versao_vigente_id FROM contrato_fluxos WHERE contrato_id=$1 FOR UPDATE', [v.contratoId])).rows[0];

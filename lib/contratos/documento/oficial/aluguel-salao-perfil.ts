@@ -4,7 +4,19 @@ import { pacoteExtraDaDona } from '../../../comercial/pacotes-v1.ts';
  * Como o sistema reconhece o Aluguel do Salão da Kidmais, sem importar o texto do contrato: `fonte.ts` roda também no
  * painel (componente cliente) e não deve levar o renderizador junto. O texto fica em `aluguel-salao.ts`.
  */
-export const PERFIL_ALUGUEL_SALAO = Object.freeze({ modeloCodigo: 'KIDMAIS_ALUGUEL_SALAO_V1', templateVersao: 7 as const });
+const PERFIS = {
+  7: Object.freeze({ modeloCodigo: 'KIDMAIS_ALUGUEL_SALAO_V1', templateVersao: 7 as const }),
+  // 16/12/2026: mesmas cláusulas, com o dia da criação do contrato.
+  8: Object.freeze({ modeloCodigo: 'KIDMAIS_ALUGUEL_SALAO_V2', templateVersao: 8 as const }),
+};
+
+/** Perfil dos documentos novos. */
+export const PERFIL_ALUGUEL_SALAO = PERFIS[8];
+
+/** Perfil registrado no documento: o assinado na versão 7 continua conferível. Antes da 7 não havia este contrato. */
+export function perfilAluguelSalao(templateVersao: number) {
+  return templateVersao === 7 ? PERFIS[7] : templateVersao === 8 ? PERFIS[8] : null;
+}
 
 const NOME_ALUGUEL = 'aluguel do salao';
 const normalizar = (nome: string) => nome.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();

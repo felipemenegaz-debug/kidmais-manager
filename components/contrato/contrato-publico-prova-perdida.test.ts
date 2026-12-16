@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
 import * as assinaturaPapel from '../../lib/contratos/assinatura-papel.ts';
+import * as datasBrasilia from '../../lib/contratos/documento/datas-brasilia.ts';
 
 /**
  * Página pública real com APIs simuladas. Ao perder a prova (qualquer das cinco rotas), somem a marca, os PDFs e os tokens,
@@ -36,7 +37,7 @@ type Respostas = Partial<Record<Rota, Array<() => Response | Promise<Response>>>
 async function abrir(respostas: Respostas = {}, ate4 = true) {
   const criadas: string[] = [];
   const revogadas: string[] = [];
-  const sinais: Array<{ rota: Rota; signal?: AbortSignal }> = [];
+  const sinais: Array<{ rota: Rota; signal?: AbortSignal; corpo?: string }> = [];
   const original = { criar: URL.createObjectURL, revogar: URL.revokeObjectURL, fetch: globalThis.fetch, document: (globalThis as { document?: unknown }).document };
   let n = 0;
   URL.createObjectURL = () => { const u = `blob:${++n}`; criadas.push(u); return u; };
@@ -57,10 +58,10 @@ async function abrir(respostas: Respostas = {}, ate4 = true) {
     if (url.endsWith('/identidade/iniciar')) return json({ ok: true, data: { validacaoId: 'val', acessoToken: ACESSO } });
     const rota = (url === '/api/identidade/confirmar-codigo' ? 'confirmar' : url.split('/').pop()) as Rota;
     if (!(rota in padrao)) throw new Error('chamada não prevista: ' + url);
-    sinais.push({ rota, signal: init?.signal ?? undefined });
+    sinais.push({ rota, signal: init?.signal ?? undefined, corpo: typeof init?.body === 'string' ? init.body : undefined });
     return responder(rota);
   }) as typeof fetch;
-  const tela = carregarComponente('components/contrato/ContratoPublico.tsx', { 'next/image': { default: 'img' }, './ContratoPublico.module.css': cssFalso, '@/lib/contratos/assinatura-papel': assinaturaPapel });
+  const tela = carregarComponente('components/contrato/ContratoPublico.tsx', { 'next/image': { default: 'img' }, './ContratoPublico.module.css': cssFalso, '@/lib/contratos/assinatura-papel': assinaturaPapel, '@/lib/contratos/documento/datas-brasilia': datasBrasilia });
   let id = CONTRATO;
   const ver = () => { const a = tela.render('default', { contratoId: id }); tela.efeitos(); return a; };
   const clicar = async (rotulo: string | RegExp) => { (achar(ver(), 'button', rotulo).props.onClick as () => void)(); await esperar(); };
@@ -276,5 +277,64 @@ test('troca de contrato entre a criação dos blobs da recarga e a renderizaçã
     t.trocarContrato(); // como a desmontagem por key: só os efeitos da última tela renderizada rodam
     assert.deepEqual([...new Set(t.revogadas)].sort(), ['blob:1', 'blob:2', 'blob:3', 'blob:4']);
     // A tela nova vem da remontagem por key (pagina-contrato-sem-banco.test.ts); o harness reusa a instância.
+  } finally { t.restaurar(); }
+});
+
+/** O bloco das datas é um componente do próprio arquivo: o apoio não o expande, então é chamado com as suas propriedades. */
+const datas = (t: Tela) => {
+  const bloco = elementos(t.ver()).find((e) => typeof e.type === 'function' && (e.type as { name: string }).name === 'DatasDasAssinaturas');
+  assert(bloco, 'bloco das datas');
+  return texto((bloco.type as unknown as (p: unknown) => Elemento)(bloco.props));
+};
+
+const assinado = { ...contexto, contratoComAssinaturas: true, aceitePermitido: false, versao: { ...contexto.versao, status: 'ASSINADA' },
+  comprovantes: [...contexto.comprovantes, { id: 'd2', parte: 'CLIENTE', nome: 'Maria', assinado_em: '2026-11-03T01:30:00Z' }] };
+
+test('164: assinado por todos → datas de cada parte e o arquivo único como ação principal', async () => {
+  const t = await abrir({ contexto: [() => json({ ok: true, data: assinado })] });
+  try {
+    await t.clicar(/Contrato Oficial/);
+    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00\s*Você assinou em 02\/11\/2026 às 22:30(?!:)/);
+    await t.clicar('Baixar contrato com assinaturas');
+    const pedido = t.sinais.filter((x) => x.rota === 'pdf').at(-1)!;
+    assert.equal(JSON.parse(pedido.corpo!).comAssinaturas, true);
+    assert.match(texto(t.ver()), /Baixar comprovante — Cliente/, 'os comprovantes continuam');
+  } finally { t.restaurar(); }
+});
+
+test('164: só o buffet assinou → a data dele e o aviso; sem o arquivo único', async () => {
+  const t = await abrir();
+  try {
+    await t.clicar(/Contrato Oficial/);
+    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00\s*Aguardando a sua assinatura/);
+    assert.doesNotMatch(texto(t.ver()), /Baixar contrato com assinaturas/);
+  } finally { t.restaurar(); }
+});
+
+test('164: prova recusada ao baixar o arquivo único → limpa os PDFs e volta à identificação', async () => {
+  const t = await abrir({ contexto: [() => json({ ok: true, data: assinado })], pdf: [pdf, recusa('PROVA_INVALIDA_OU_EXPIRADA')] });
+  try {
+    await t.clicar('Baixar contrato com assinaturas');
+    assertIdentificacao(t, EXPIRADA);
+  } finally { t.restaurar(); }
+});
+
+test('164: falha ao baixar o arquivo único aparece junto do botão, que volta a funcionar', async () => {
+  const t = await abrir({ contexto: [() => json({ ok: true, data: assinado })], pdf: [pdf, () => json({ ok: false, erro: 'Arquivo indisponível agora.' }, 503)] });
+  try {
+    await t.clicar('Baixar contrato com assinaturas');
+    const alerta = elementos(t.ver()).find((e) => e.type === 'p' && e.props.role === 'alert');
+    assert(alerta, 'aviso junto do botão');
+    assert.match(texto(alerta), /Arquivo indisponível agora/);
+    assert.match(texto(t.ver()), /Baixar contrato com assinaturas/);
+  } finally { t.restaurar(); }
+});
+
+test('164: data que o navegador não entende some da tela, sem derrubar a página', async () => {
+  const ilegivel = { ...assinado, comprovantes: assinado.comprovantes.map((c) => ({ ...c, assinado_em: 'ilegível' })) };
+  const t = await abrir({ contexto: [() => json({ ok: true, data: ilegivel })] });
+  try {
+    const bloco = elementos(t.ver()).find((e) => typeof e.type === 'function' && (e.type as { name: string }).name === 'DatasDasAssinaturas')!;
+    assert.equal((bloco.type as unknown as (p: unknown) => unknown)(bloco.props), null);
   } finally { t.restaurar(); }
 });

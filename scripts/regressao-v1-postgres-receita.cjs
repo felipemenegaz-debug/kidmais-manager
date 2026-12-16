@@ -189,6 +189,8 @@ const MODELOS = {
   "161": { banco: "kidmais_v1_modelo_161", ate: "161", sem: ["098"] },
   // Atribuição de anúncios (162, LOCAL 14/12/2026): o inventário inteiro até a 162 (a suíte da migration parte da 160).
   "162": { banco: "kidmais_v1_modelo_162", ate: "162", sem: ["098"] },
+  // Contrato com assinaturas (164, LOCAL 16/12/2026): o inventário inteiro até a 164 (a suíte da migration parte da 162).
+  "164": { banco: "kidmais_v1_modelo_164", ate: "164", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
