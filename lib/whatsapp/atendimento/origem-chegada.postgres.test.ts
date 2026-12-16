@@ -33,6 +33,7 @@ import type { PortaWallE } from "./worker.ts";
  *  I fechado e novo pedido por outro canal: cada cartão com a própria origem (recorrência);
  *  K Wall-e: frase da campanha comprovada, uma vez, só com fatos do cadastro; orgânico, Meta e campanha inválida sem frase;
  *  M origem visível na conversa do Atendimento sem negociação; N teto de protocolos e limpeza; O corrida pelo mesmo protocolo;
+ *  P a V: pedido adiado, prova antes da referência, trava e folga do teto, rotina de retenção, mesmo segundo, campanha arquivada;
  *  J rota do site: o wa.me leva só o protocolo opaco, o número precisa ser o da empresa, e a mensagem de volta atribui.
  */
 const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
@@ -230,25 +231,33 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       assert.deepEqual((await origens(f)).map((o) => [o.tipo, o.contato_id]), [["ANUNCIO_META", k.id], ["SITE", k.id]]);
     });
 
+    /** Falha recuperável só na captura deste número enquanto `durante` roda: a pendência é adiada, como na produção, e retomada depois. */
+    const comCapturaAdiada = async (f: string, durante: () => Promise<void>) => {
+      await q(`CREATE FUNCTION falhar_captura_162() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.telefone = '${f}' THEN RAISE EXCEPTION 'sintetico'; END IF; RETURN NEW; END $$`);
+      await q("CREATE TRIGGER falhar_captura_162 BEFORE INSERT ON marketing_contatos FOR EACH ROW EXECUTE FUNCTION falhar_captura_162()");
+      try { await durante(); }
+      finally { await q("DROP TRIGGER falhar_captura_162 ON marketing_contatos"); await q("DROP FUNCTION falhar_captura_162()"); }
+      await q("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em = clock_timestamp() WHERE contato = $1", [f]);
+      await processar();
+    };
+
     await t.test("P captura adiada: o anúncio que chegou depois do pedido não vira a origem dele", async () => {
       const campos = (fone: string) => q<{ contexto: Record<string, unknown>; pendente: boolean }>("SELECT contexto, oportunidade_pendente_em IS NOT NULL AS pendente FROM whatsapp_atendimento_conversas WHERE contato = $1", [fone]);
       for (const [f, segunda, ligada] of [["5561900016241", "Oi, vi o anúncio", false], ["5561900016242", FESTA, true]] as const) {
-        // Falha recuperável só na captura deste número: a pendência é adiada, como na produção.
-        await q(`CREATE FUNCTION falhar_captura_162() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.telefone = '${f}' THEN RAISE EXCEPTION 'sintetico'; END IF; RETURN NEW; END $$`);
-        await q("CREATE TRIGGER falhar_captura_162 BEFORE INSERT ON marketing_contatos FOR EACH ROW EXECUTE FUNCTION falhar_captura_162()");
-        try {
+        await comCapturaAdiada(f, async () => {
           await postar(f, `wamid.P1${f}`, FESTA); await processar();
           assert.deepEqual([await cartao(f), (await campos(f))[0].pendente], [null, true], "pedido orgânico pendente");
           await postar(f, `wamid.P2${f}`, segunda, { referral }); await processar();
-        } finally { await q("DROP TRIGGER falhar_captura_162 ON marketing_contatos"); await q("DROP FUNCTION falhar_captura_162()"); }
-        await q("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em = clock_timestamp() WHERE contato = $1", [f]);
-        await processar();
+        });
         const k = (await cartao(f))!;
         assert.equal(k.origem, null, `o pedido veio antes do anúncio: ${segunda}`);
         assert.equal((await origens(f))[0].contato_id, ligada ? k.id : null, "só a chegada que também pediu a festa fica ligada a este cartão");
         const [cv] = await campos(f);
         assert.deepEqual([cv.pendente, "pedidoFestaMensagemId" in cv.contexto, "pedidoOrigemMensagemId" in cv.contexto], [false, false, false], "nada do pedido fica na conversa");
       }
+      // Novo pedido com o cartão já aberto: o anúncio que chegou entre o primeiro pedido e a criação do cartão continua fora.
+      await postar("5561900016241", "wamid.P2b", FESTA); await processar();
+      assert.equal((await cartao("5561900016241"))!.origem, null, "cartão aberto não ganha a origem de um anúncio posterior ao pedido");
       // O contrário: anúncio primeiro, captura adiada, novo pedido orgânico. A origem continua a do anúncio.
       const g = "5561900016243";
       await postar(g, "wamid.P3", FESTA, { referral, quando: Date.now() - 5000 }); await postar(g, "wamid.P4", FESTA); await processar();
@@ -272,6 +281,37 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
         await postar("5561900016247", "wamid.Q2", texto); await processar();
         const s = (await cartao("5561900016247"))!;
         assert.deepEqual([s.origem, s.campanha], ["INSTAGRAM", externa]);
+      } finally { if (antes === undefined) delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = antes; }
+    });
+
+    await t.test("T mesmo segundo: anúncio de outra mensagem não prova a origem do pedido (o da própria, caso A, prova)", async () => {
+      // A Meta manda a hora em segundos: pedido orgânico pendente e anúncio de outra mensagem, com a hora idêntica.
+      const f = "5561900016267", quando = Date.now() - 4000;
+      await comCapturaAdiada(f, async () => {
+        await postar(f, "wamid.T1", FESTA, { quando }); await processar();
+        await postar(f, "wamid.T2", "Oi, vi o anúncio", { referral, quando }); await processar();
+      });
+      assert.equal((await cartao(f))!.origem, null, "ordem não comprovada");
+      assert.equal((await origens(f))[0].contato_id, null, "nem fica ligada a este cartão");
+    });
+
+    await t.test("U protocolo comprovado de campanha arquivada: a referência escrita não ocupa o lugar", async () => {
+      const antes = process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = A.empresa;
+      try {
+        const [externa, doSite] = await Promise.all([true, false].map((externo) => id(`INSERT INTO marketing_campanhas (empresa_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, criada_por, atualizada_por, destino_externo)
+          VALUES ($1::uuid, $2, 'Sintética U', 'INSTAGRAM', 'INSTAGRAM', current_date - 5, 'instagram', 'social', $3::uuid, $3::uuid, $4) RETURNING id::text`, [A.empresa, cod("camp-"), A.usuario, externo])));
+        const token = await protocolo({ campanhaId: doSite }), f = "5561900016266";
+        await postar(f, "wamid.U1", `${comProtocolo(token)}\nRef. iA.Fest: ${externa}`);
+        assert.equal((await origens(f))[0].campanha_id, doSite, "protocolo consumido");
+        await q("UPDATE marketing_campanhas SET status = 'ARQUIVADA', arquivada_em = clock_timestamp() WHERE id = $1", [doSite]);
+        await processar();
+        const k = (await cartao(f))!;
+        assert.deepEqual([k.origem, k.campanha], [null, null]);
+        assert.equal((await origens(f))[0].contato_id, k.id, "a chegada fica ligada");
+        // Uma nova referência no mesmo cartão também não substitui a prova já ligada.
+        await postar(f, "wamid.U2", `${FESTA}\nRef. iA.Fest: ${externa}`); await processar();
+        const repetido = (await cartao(f))!;
+        assert.deepEqual([repetido.id, repetido.n, repetido.origem, repetido.campanha], [k.id, 1, null, null]);
       } finally { if (antes === undefined) delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = antes; }
     });
 
@@ -495,13 +535,49 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       } finally { await c.query("ROLLBACK").catch(() => undefined); await outra.end(); await q("DELETE FROM marketing_whatsapp_protocolos"); }
     });
 
+    await t.test("V teto com mensagem consumindo: nem desfeita ela deixa o site acima do teto", async () => {
+      const outra = await conectarDescartavel({ travar: false });
+      const total = async (ambiente = "staging") => (await q<{ n: number }>("SELECT count(*)::int AS n FROM marketing_whatsapp_protocolos WHERE empresa_id = $1 AND site_id = $2 AND ambiente = $3", [A.empresa, A.site, ambiente]))[0].n;
+      try {
+        await q("DELETE FROM marketing_whatsapp_protocolos");
+        const token = (await protocolo())!;
+        await q("UPDATE marketing_whatsapp_protocolos SET criado_em = criado_em - interval '2 hours', expira_em = expira_em - interval '2 hours'");
+        await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
+          SELECT $1::uuid, $2::uuid, 'staging', '556180000162', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+            FROM (SELECT clock_timestamp() - make_interval(secs => i) AS t FROM generate_series(1, $4::int) i) x`, [A.empresa, A.site, A.campanha, MAX_VIVOS_POR_SITE - 2]);
+        // Protocolo válido do outro ambiente, mais antigo que todos os livres de staging.
+        await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
+          SELECT $1::uuid, $2::uuid, 'production', '556180000162', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+            FROM (SELECT clock_timestamp() - interval '1 hour' AS t) x`, [A.empresa, A.site, A.campanha]);
+        await outra.query("BEGIN");
+        assert.ok(await consumirProtocolo(executor(outra), { empresaId: A.empresa, ambiente: "staging", numero: NUMERO, token, em: new Date().toISOString() }));
+        assert.ok(await protocolo(), "a última vaga de staging é independente");
+        assert.equal(await total(), MAX_VIVOS_POR_SITE);
+        assert.equal(await total("production"), 1, "não remove de outro ambiente ao contar as vagas");
+        assert.ok(await protocolo(), "sai o mais antigo que está livre");
+        assert.equal(await total("production"), 1, "não remove de outro ambiente no teto");
+        await outra.query("ROLLBACK");
+        assert.equal(await total(), MAX_VIVOS_POR_SITE);
+        // Nenhum livre: o clique fica sem protocolo em vez de passar do teto.
+        await outra.query("BEGIN"); await outra.query("SELECT 1 FROM marketing_whatsapp_protocolos WHERE empresa_id = $1 FOR UPDATE", [A.empresa]);
+        assert.equal(await protocolo(), null);
+        await outra.query("ROLLBACK");
+        assert.equal(await total(), MAX_VIVOS_POR_SITE);
+      } finally { await outra.query("ROLLBACK").catch(() => undefined); await outra.end(); await q("DELETE FROM marketing_whatsapp_protocolos"); }
+    });
+
     await t.test("S rotina de retenção apaga os protocolos vencidos, mesmo sem novos cliques", async () => {
       await protocolo(); await protocolo();
       await q("UPDATE marketing_whatsapp_protocolos SET criado_em = criado_em - interval '25 hours', expira_em = expira_em - interval '25 hours' WHERE id = (SELECT id FROM marketing_whatsapp_protocolos ORDER BY id LIMIT 1)");
       await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
         SELECT $1::uuid, $2::uuid, 'staging', '556180000163', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
           FROM (SELECT clock_timestamp() - interval '30 hours' AS t FROM generate_series(1, 1500)) x`, [B.empresa, B.site, B.campanha]);
+      // Vencidos do outro ambiente no mesmo banco: a execução de staging não mexe neles, nem quando são os mais antigos.
+      await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
+        SELECT $1::uuid, $2::uuid, 'production', '556180000163', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+          FROM (SELECT clock_timestamp() - interval '40 hours' AS t FROM generate_series(1, 2)) x`, [B.empresa, B.site, B.campanha]);
       const r = await aStg.privacidade.executarRetencao();
+      assert.equal((await q("DELETE FROM marketing_whatsapp_protocolos WHERE ambiente = 'production' RETURNING 1")).length, 2, "o outro ambiente fica intacto");
       assert.equal(r.estado, "CONCLUIDA", JSON.stringify(r));
       const restantes = await q<{ empresa_id: string; vencido: boolean }>("SELECT empresa_id::text, expira_em < clock_timestamp() AS vencido FROM marketing_whatsapp_protocolos");
       assert.deepEqual(restantes, [{ empresa_id: A.empresa, vencido: false }], "mais de um lote; o ainda válido fica");

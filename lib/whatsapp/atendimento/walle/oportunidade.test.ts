@@ -315,7 +315,7 @@ test('r2 (P1): falha da atribuição do site desfaz só o SAVEPOINT e devolve fa
 
 test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova tentativa e sem nada guardado na conversa', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
-  assert.match(fonte, /const provada = await atribuirChegada\([^\n]+\n {4}if \(\(!provada \|\| \(typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\)\) && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
+  assert.match(fonte, /const chegada = await atribuirChegada\([^\n]+\n {4}const falhou = chegada === 'FALHOU' \|\| \(chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\);\n {4}if \(falhou && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
   assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');

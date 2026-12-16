@@ -167,10 +167,11 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
   async function atribuir(contatoId: string, pedidoNovo: boolean) {
     const campanha = c.contexto?.campanhaSitePendente, ultimo = c.contexto?.pedidoFestaMensagemId;
     // 162: primeiro a prova (anúncio assinado pela Meta ou protocolo do clique no site); a referência escrita na mensagem,
-    // que pode ser copiada, só preenche o cartão que seguiu sem origem. Falha da prova não cai na referência.
+    // que pode ser copiada, só vale quando nenhuma chegada comprovada serve ao pedido. Falha da prova não cai na referência.
     // r2 (P1): falha da atribuição não desfaz o cartão nem adia a conversa. r3: o cartão segue sem campanha, nada é guardado.
-    const provada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro: c.contexto?.pedidoOrigemMensagemId ?? ultimo, ultimo }, contatoId, pedidoNovo);
-    if ((!provada || (typeof campanha === 'string' && !await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha))) && sinal) sinal.atribuicaoFalhou = true;
+    const chegada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro: c.contexto?.pedidoOrigemMensagemId ?? ultimo, ultimo }, contatoId, pedidoNovo);
+    const falhou = chegada === 'FALHOU' || (chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha));
+    if (falhou && sinal) sinal.atribuicaoFalhou = true;
   }
   // Número fora do formato do funil nunca vira cartão.
   if (!/^[0-9]{10,15}$/.test(c.contato)) { await limpar(); return 'IGNORADO'; }

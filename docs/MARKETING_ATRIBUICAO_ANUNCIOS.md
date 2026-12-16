@@ -24,8 +24,9 @@ Nunca atribuem: telefone, nome, texto livre, título do anúncio, clique sem men
 - A origem é gravada na transação da mensagem, num savepoint: se falhar, a mensagem entra sem origem.
 - Uma origem por mensagem: reentrega não duplica.
 - O cartão recebe a chegada mais recente dos 7 dias anteriores ao pedido da festa, e só se ainda não tiver origem. Escolha da equipe e histórico nunca mudam.
-- O limite é a hora da mensagem que fez o pedido, não a da abertura do cartão. Se a abertura atrasar e chegar um anúncio nesse meio-tempo, ele não vira a origem. Sem a mensagem do pedido, nada é atribuído.
-- A prova (anúncio ou protocolo) vem antes da referência `Ref. iA.Fest` escrita na mensagem, que pode ser copiada. A referência só vale quando não há prova.
+- O limite é a hora da mensagem que fez o pedido, não a da abertura do cartão. Se a abertura atrasar e chegar um anúncio nesse meio-tempo, ele não vira a origem, nem em um pedido seguinte com o cartão já aberto. Sem a mensagem do pedido, nada é atribuído.
+- A Meta manda a hora em segundos. O anúncio da própria mensagem do pedido vale; o de outra mensagem no mesmo segundo não tem ordem provada e não vale.
+- A prova (anúncio ou protocolo) vem antes da referência `Ref. iA.Fest` escrita na mensagem, que pode ser copiada. A referência só vale quando não há prova: se houve chegada comprovada e a campanha dela foi arquivada, o cartão fica sem origem, mesmo que outro pedido no mesmo cartão aberto traga uma referência escrita.
 - A conversa no Atendimento mostra a chegada mais recente ("Origem comprovada"), com ou sem negociação. A negociação só recebe a origem sozinha quando o Wall-e a abre; aberta pela equipe, a origem é escolhida por quem atende.
 - `ctwa_clid` e os IDs de clique não saem do servidor, nem na exportação de dados da empresa.
 
@@ -34,11 +35,11 @@ Nunca atribuem: telefone, nome, texto livre, título do anúncio, clique sem men
 1. A família toca no WhatsApp do site. Com campanha ou clique do Google, o servidor cria um protocolo (`XXXXX-XXXXX`) e guarda só o hash, por 24 horas, para aquela empresa, unidade, ambiente e número.
 2. O `wa.me` leva só o texto e o protocolo. Nenhum ID de clique vai para fora.
 3. Na chegada da mensagem, o protocolo é consumido (a linha some) e retirado do texto antes de gravar. O modelo e o histórico não o veem.
-4. Protocolo vencido não é mais aceito. A linha sai no próximo clique de qualquer site ou na rotina de retenção do atendimento, o que vier antes: não há exclusão exata às 24 horas.
+4. Protocolo vencido não é mais aceito. A linha é apagada depois, de duas formas, sempre só no ambiente de quem apaga: cada clique novo com protocolo remove até 100 vencidos, e a rotina de retenção do atendimento remove todos. A rotina depende de agendamento externo, que esta entrega não cria nem confirma. Sem cliques e sem ela, a linha vencida permanece: não há prazo garantido de remoção.
 
-Limites: 20 protocolos por hora por visitante e site (sem IP confiável, 200 por site) e 2.000 vivos por site. No teto, o mais antigo sai para o novo entrar. Uma trava por empresa e site, na transação do clique, faz o teto valer com cliques simultâneos. Acima da cota o botão abre o WhatsApp do mesmo jeito, sem protocolo.
+Limites: 20 protocolos por hora por visitante e site (sem IP confiável, 200 por site) e 2.000 vivos por site em cada ambiente. No teto, o mais antigo que não estiver sendo usado sai para o novo entrar; se todos estiverem em uso, o clique segue sem protocolo. Uma trava por empresa e site, na transação do clique, faz o teto valer com cliques simultâneos. Acima da cota o botão abre o WhatsApp do mesmo jeito, sem protocolo.
 
-Só há protocolo se o WhatsApp do site for o número que a empresa atende no iA.Fest e o plano incluir Marketing. Nos outros casos, o link é o de sempre. Na comparação, o nono dígito só é ignorado em celular antigo (começado por 6 a 9): fixo e celular parecidos são números diferentes.
+Só há protocolo se o WhatsApp do site for o número que a empresa atende no iA.Fest e o plano incluir Marketing. Nos outros casos, o link é o de sempre. Na comparação, o nono dígito só é ignorado em celular antigo (começado por 6 a 9): fixo e celular parecidos são números diferentes. O código do país faz parte do número e nunca é presumido.
 
 ## Fase 4: Marketing > Canais de aquisição
 

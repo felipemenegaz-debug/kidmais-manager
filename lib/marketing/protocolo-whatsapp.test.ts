@@ -32,14 +32,17 @@ test("clique do Google: só com identificador que prova o anúncio; gad_source e
   for (const ids of [{}, { gad_source: "1" }, { fbclid: "x" }]) assert.equal(cliqueDoGoogle(ids), false);
 });
 
-test("número canônico: com e sem 55, nono dígito e pontuação são o mesmo; fora do formato é null", () => {
+test("número canônico: nono dígito e pontuação são o mesmo; o código do país nunca é presumido; fora do formato é null", () => {
   const alvo = numeroCanonico("5561980000000");
-  for (const n of ["+55 61 98000-0000", "61980000000", "https://wa.me/5561980000000", "556180000000"]) assert.equal(numeroCanonico(n), alvo, n);
+  for (const n of ["+55 61 98000-0000", "https://wa.me/5561980000000", "556180000000"]) assert.equal(numeroCanonico(n), alvo, n);
   assert.notEqual(numeroCanonico("5561980000001"), alvo);
   // O fixo com um 9 na frente é outro número: só celular antigo (6 a 9) ganhou o nono dígito.
-  assert.notEqual(numeroCanonico("(11) 3456-7890"), numeroCanonico("(11) 93456-7890"));
-  assert.equal(numeroCanonico("(11) 93456-7890"), "5511934567890");
-  assert.equal(numeroCanonico("(11) 96456-7890"), "551164567890");
+  assert.notEqual(numeroCanonico("+55 (11) 3456-7890"), numeroCanonico("+55 (11) 93456-7890"));
+  assert.equal(numeroCanonico("+55 (11) 93456-7890"), "5511934567890");
+  assert.equal(numeroCanonico("+55 (11) 96456-7890"), "551164567890");
+  // Número de outro país com 11 dígitos não vira celular brasileiro (França +33 9… e DDD 33).
+  assert.equal(numeroCanonico("+33 9 72 12 34 56"), "33972123456");
+  assert.notEqual(numeroCanonico("+33 9 72 12 34 56"), numeroCanonico("https://wa.me/5533972123456"));
   for (const n of [null, undefined, "", "123", "1".repeat(16)]) assert.equal(numeroCanonico(n), null);
 });
 

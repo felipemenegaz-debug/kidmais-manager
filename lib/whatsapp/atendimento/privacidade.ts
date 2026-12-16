@@ -279,10 +279,10 @@ export async function executarRetencao(opcoes: { limitePorEmpresa?: number; poss
         });
       } catch (erro) { if (!semPosse(erro)) throw erro; }
     }
-    // 162: protocolos de clique vencidos e nunca usados, em lotes curtos. Falha aqui é contada e não derruba a rotina.
+    // 162: protocolos de clique vencidos e nunca usados deste ambiente, em lotes curtos. Falha aqui é contada e não derruba a rotina.
     try {
       for (let apagados = LOTE_PROTOCOLOS; !perdeuPosse && apagados === LOTE_PROTOCOLOS;)
-        apagados = await withTransaction(async (tx) => { await conferirPosse(tx); return apagarProtocolosVencidos(tx, LOTE_PROTOCOLOS); });
+        apagados = await withTransaction(async (tx) => { await conferirPosse(tx); return apagarProtocolosVencidos(tx, ambiente, LOTE_PROTOCOLOS); });
     } catch (erro) {
       if (!semPosse(erro)) { total.falhas++; if (erros.length < 20) erros.push(codigoDoErro(erro)); }
     }

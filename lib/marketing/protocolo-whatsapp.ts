@@ -16,7 +16,7 @@ import { acrescentarIdentificadores, capturarIdentificadores, type Identificador
 export const VALIDADE_HORAS = 24;
 /**
  * Teto de protocolos vivos por site: cheio, o mais antigo dá lugar ao novo (recusar deixaria um visitante mal-intencionado
- * apagar a origem de todos por 24 h). A cota por visitante fica em lib/http/limite-publico.ts.
+ * apagar a origem de todos por 24 h). Só quando todos estão em uso naquele instante o clique fica sem protocolo. A cota por visitante fica em lib/http/limite-publico.ts.
  */
 export const MAX_VIVOS_POR_SITE = 2000;
 const ROTULO = 'Protocolo do site';
@@ -73,14 +73,14 @@ export type CliqueNoSite = {
 };
 
 /**
- * Apaga um lote de vencidos, sem esperar ninguém. Sem a 162: 0. Chamada em cada clique novo e pela rotina de retenção.
+ * Apaga um lote de vencidos deste ambiente, sem esperar ninguém. Sem a 162: 0. Chamada em cada clique novo e pela rotina de retenção.
  * `= ANY(ARRAY(...))` e não `IN`: a subconsulta roda uma vez só em qualquer plano (com IN, o banco pode repetir a
  * ordenação inteira por linha e o clique fica preso).
  */
-export async function apagarProtocolosVencidos(tx: DbExecutor, limite: number): Promise<number> {
+export async function apagarProtocolosVencidos(tx: DbExecutor, ambiente: string, limite: number): Promise<number> {
   if (!await temProtocolos(tx)) return 0;
   return (await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
-    SELECT id FROM marketing_whatsapp_protocolos WHERE expira_em < clock_timestamp() ORDER BY expira_em LIMIT $1 FOR UPDATE SKIP LOCKED)) RETURNING 1`, [limite])).rows.length;
+    SELECT id FROM marketing_whatsapp_protocolos WHERE ambiente=$1 AND expira_em < clock_timestamp() ORDER BY expira_em LIMIT $2 FOR UPDATE SKIP LOCKED)) RETURNING 1`, [ambiente, limite])).rows.length;
 }
 
 /**
@@ -94,13 +94,17 @@ export async function criarProtocolo(tx: DbExecutor, clique: CliqueNoSite): Prom
   if (!numero || !await temProtocolos(tx)) return null;
   if (!await canalDoNumero(tx, clique.empresaId, clique.ambiente, numero)) return null;
   await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mk-protocolo:${clique.empresaId}:${clique.siteId}`]);
-  await apagarProtocolosVencidos(tx, 100);
-  // Teto: trava só o excedente (com OFFSET e FOR UPDATE juntos, as linhas puladas também ficariam travadas).
-  await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
-    SELECT id FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
-      SELECT id FROM marketing_whatsapp_protocolos WHERE empresa_id=$1::uuid AND site_id=$2::uuid ORDER BY criado_em DESC, id DESC OFFSET $3))
-    FOR UPDATE SKIP LOCKED))`,
-  [clique.empresaId, clique.siteId, MAX_VIVOS_POR_SITE - 1]);
+  await apagarProtocolosVencidos(tx, clique.ambiente, 100);
+  // Teto: abre lugar com os mais antigos LIVRES. O que uma mensagem está consumindo ainda conta (ela pode ser desfeita e ele
+  // volta); se não houver livres que bastem, o clique segue sem protocolo.
+  const dono = [clique.empresaId, clique.siteId, clique.ambiente];
+  const excesso = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM marketing_whatsapp_protocolos WHERE empresa_id=$1::uuid AND site_id=$2::uuid AND ambiente=$3', dono)).rows[0].n - (MAX_VIVOS_POR_SITE - 1);
+  if (excesso > 0) {
+    const sairam = (await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
+      SELECT id FROM marketing_whatsapp_protocolos WHERE empresa_id=$1::uuid AND site_id=$2::uuid AND ambiente=$3 ORDER BY criado_em, id LIMIT $4 FOR UPDATE SKIP LOCKED)) RETURNING 1`,
+    [...dono, excesso])).rows.length;
+    if (sairam < excesso) return null;
+  }
   const token = sortearToken();
   const r = await tx.query<{ id: string }>(`INSERT INTO marketing_whatsapp_protocolos
       (empresa_id, estabelecimento_id, site_id, ambiente, numero_destino, token_hash, campanha_id, identificadores, criado_em, expira_em)

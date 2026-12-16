@@ -70,29 +70,45 @@ export async function registrarOrigemDaEntrada(tx: DbExecutor, alvo: { empresa: 
 type LinhaOrigem = { id: string; tipo: 'ANUNCIO_META' | 'SITE'; campanha_id: string | null; identificadores: IdentificadoresClique; antes_do_cartao: boolean };
 
 /**
- * Atribui o cartão à chegada mais recente da conversa, anterior ao pedido e ao próprio cartão: um clique feito depois de
- * a negociação já estar aberta fica registrado como nova chegada, mas não vira a origem dela. As chegadas usadas (ou já
- * superadas) ficam ligadas ao cartão e não servem a outro. `pedidoNovo`: cartão criado ou reativado por este pedido
- * (recebido_em de um cartão reativado é o do pedido antigo). Devolve false se a atribuição falhou (o cartão segue sem ela).
+ * Atribui o cartão à chegada mais recente da conversa, anterior ao pedido que o abriu. As chegadas usadas (ou já
+ * superadas) ficam ligadas ao cartão e não servem a outro. `pedidoNovo`: cartão criado ou reativado por este pedido. Num
+ * cartão que já estava aberto a chegada só é ligada, nunca vira a origem: a hora de criação dele é a do worker, posterior à
+ * do pedido, e não prova que a chegada veio antes.
+ * A Meta manda a hora em segundos: chegada de OUTRA mensagem no mesmo segundo do pedido não tem ordem provada e não conta.
+ * Devolve SEM_CHEGADA só quando nenhuma chegada comprovada serve a este pedido; COM_CHEGADA mesmo que ela não tenha virado
+ * origem (campanha arquivada, por exemplo); FALHOU se a atribuição falhou (o cartão segue sem ela).
  * `pedido`: ids das mensagens que pediram a festa. O limite é a hora da mensagem, nunca a da marca pendente, que avança
  * quando a captura é adiada: `primeiro` limita o que pode ser a origem; `ultimo`, o que fica ligado a este cartão. Sem a
  * mensagem comprovada na própria conversa, nada é atribuído nem ligado.
  */
-export async function atribuirChegada(tx: DbExecutor, conversa: { id: string; empresa: string; ambiente: string }, pedido: { primeiro: unknown; ultimo: unknown }, contatoId: string, pedidoNovo: boolean): Promise<boolean> {
-  if (typeof pedido.primeiro !== 'string' || typeof pedido.ultimo !== 'string') return true;
-  if (!await temOrigens(tx)) return true;
-  return emSavepoint(tx, async () => {
+export type ResultadoChegada = 'SEM_CHEGADA' | 'COM_CHEGADA' | 'FALHOU';
+export async function atribuirChegada(tx: DbExecutor, conversa: { id: string; empresa: string; ambiente: string }, pedido: { primeiro: unknown; ultimo: unknown }, contatoId: string, pedidoNovo: boolean): Promise<ResultadoChegada> {
+  if (typeof pedido.primeiro !== 'string' || typeof pedido.ultimo !== 'string') return 'SEM_CHEGADA';
+  if (!await temOrigens(tx)) return 'SEM_CHEGADA';
+  let comChegada = false;
+  const feito = await emSavepoint(tx, async () => {
     const origens = (await tx.query<LinhaOrigem>(`SELECT o.id::text,o.tipo,o.campanha_id::text,o.identificadores,
-        (o.recebida_em <= p.criada_em AND ($6::boolean OR o.recebida_em <= k.recebido_em)) AS antes_do_cartao
-      FROM whatsapp_atendimento_origens o JOIN marketing_contatos k ON k.id=$5::uuid AND k.empresa_id=o.empresa_id
+        ($5::boolean AND (o.mensagem_id = p.id OR o.recebida_em < p.criada_em)) AS antes_do_cartao
+      FROM whatsapp_atendimento_origens o
       JOIN whatsapp_atendimento_mensagens p ON p.id::text=$4 AND p.conversa_id=o.conversa_id AND p.empresa_id=o.empresa_id AND p.ambiente=o.ambiente AND p.direcao='ENTRADA'
-      JOIN whatsapp_atendimento_mensagens u ON u.id::text=$8 AND u.conversa_id=o.conversa_id AND u.empresa_id=o.empresa_id AND u.ambiente=o.ambiente AND u.direcao='ENTRADA'
+      JOIN whatsapp_atendimento_mensagens u ON u.id::text=$7 AND u.conversa_id=o.conversa_id AND u.empresa_id=o.empresa_id AND u.ambiente=o.ambiente AND u.direcao='ENTRADA'
       WHERE o.conversa_id=$1 AND o.empresa_id=$2 AND o.ambiente=$3 AND o.contato_id IS NULL
-        AND o.recebida_em <= GREATEST(p.criada_em,u.criada_em) AND o.recebida_em > p.criada_em - make_interval(days => $7)
-      ORDER BY o.recebida_em DESC,o.id DESC`, [conversa.id, conversa.empresa, conversa.ambiente, pedido.primeiro, contatoId, pedidoNovo, JANELA_ATRIBUICAO_DIAS, pedido.ultimo])).rows;
-    if (!origens.length || !await marketingDisponivel(tx, conversa.empresa)) return;
+        AND (o.mensagem_id IN (p.id,u.id) OR o.recebida_em < GREATEST(p.criada_em,u.criada_em)) AND o.recebida_em > p.criada_em - make_interval(days => $6)
+      ORDER BY o.recebida_em DESC,o.id DESC`, [conversa.id, conversa.empresa, conversa.ambiente, pedido.primeiro, pedidoNovo, JANELA_ATRIBUICAO_DIAS, pedido.ultimo])).rows;
+    if (!origens.length) {
+      // Ao repetir o pedido, a prova já ligada ao cartão ainda prevalece sobre a referência escrita.
+      if (!pedidoNovo) {
+        comChegada = (await tx.query(`SELECT 1 FROM whatsapp_atendimento_origens
+          WHERE empresa_id=$1 AND ambiente=$2 AND contato_id=$3 AND conversa_id=$4 LIMIT 1`,
+        [conversa.empresa, conversa.ambiente, contatoId, conversa.id])).rows.length > 0;
+      }
+      return;
+    }
+    if (!await marketingDisponivel(tx, conversa.empresa)) return;
     const base = { alvoTipo: 'CONTATO' as const, alvoId: contatoId, contatoId, canalAtendimento: 'WHATSAPP' as const, metodo: 'CAPTURADO' as const };
     const o = origens.find((x) => x.antes_do_cartao);
+    // Em cartão aberto a chegada só fica ligada, mas também impede a referência escrita.
+    comChegada = !!o || !pedidoNovo;
     if (o?.tipo === 'ANUNCIO_META') await registrarSeAusente(tx, conversa.empresa, { ...base, origemCodigo: ORIGEM_ANUNCIO_META });
     else if (o) {
       const campanha = o.campanha_id ? await lerCampanha(tx, conversa.empresa, o.campanha_id) : null;
@@ -101,6 +117,7 @@ export async function atribuirChegada(tx: DbExecutor, conversa: { id: string; em
     }
     await tx.query('UPDATE whatsapp_atendimento_origens SET contato_id=$2::uuid WHERE id=ANY($1::uuid[]) AND contato_id IS NULL', [origens.map((x) => x.id), contatoId]);
   });
+  return !feito ? 'FALHOU' : comChegada ? 'COM_CHEGADA' : 'SEM_CHEGADA';
 }
 
 /** O que a tela mostra. ctwa_clid, gclid e demais identificadores de clique nunca saem daqui. */
