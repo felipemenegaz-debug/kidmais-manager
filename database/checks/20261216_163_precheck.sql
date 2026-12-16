@@ -1,8 +1,8 @@
 -- Somente leitura. A 163 troca só o corpo de kidmais019_ocupa(uuid). Exige as dez funções do módulo Festa no conjunto 124
 -- (lib/festas/estrutura-019.ts; sha256 do prosrc sem CR): com qualquer outra divergente, o conjunto 163 também não fecharia e o
--- módulo Festa responderia 503. Cada uma pela assinatura exata: o corpo certo só numa sobrecarga
--- não serve. A própria ocupação é conferida por inteiro (pg_get_functiondef: texto, volatilidade, linguagem e search_path), como a
--- 019 a deixou; ausente, derivada ou já trocada pela 163 recusa aqui.
+-- módulo Festa responderia 503. Cada uma pela assinatura exata: o corpo certo só numa sobrecarga não
+-- serve. A própria ocupação é conferida por inteiro (pg_get_functiondef: texto, volatilidade, linguagem e search_path), como a 019 a
+-- deixou, e sem sobrecarga, como o postcheck exige; ausente, derivada ou já trocada pela 163 recusa aqui.
 DO $$
 DECLARE item record; atual text;
 BEGIN
@@ -15,6 +15,9 @@ BEGIN
   END IF;
   IF atual IS DISTINCT FROM '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f' THEN
     RAISE EXCEPTION '163: definição divergente ou ausente da função kidmais019_ocupa(uuid) (esperada a da 019)';
+  END IF;
+  IF (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'kidmais019_ocupa') <> 1 THEN
+    RAISE EXCEPTION '163: kidmais019_ocupa com sobrecarga no schema public';
   END IF;
   FOR item IN SELECT * FROM (VALUES
       ('kidmais019_formalizacao(uuid,uuid)', '6a6f9c4ae2be1563d3a097f1bdaf99332ea32cbbc417ea1145ff67d4447e8ceb'),

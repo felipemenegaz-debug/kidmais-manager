@@ -226,9 +226,12 @@ test('163: portão de deploy obrigatório (build sem o conjunto 163 responde 503
 });
 
 test('163: corpo divergente da 019 e da 163 = ESTADO_PARCIAL_REVISAR sem reserva (Astra r1); com o da 019, pronta; com o da 163, presente', () => {
-  const estado = (novo, origem) => gen.lerEstado('163', {c0: novo, o0: origem});
+  const estado = (novo, origem, sobrecarga = false) => gen.lerEstado('163', {c0: novo, o0: origem, p0: sobrecarga});
   assert.deepEqual(r.classificar('163', estado(false, false), undefined), {texto: 'ESTADO_PARCIAL_REVISAR 163 origem fora do formato corpo 019 de kidmais019_ocupa', codigo: 1});
   assert.deepEqual(r.classificar('163', estado(false, true), undefined), {texto: 'PRONTA_PARA_APLICAR 163', codigo: 0, reserva: true});
+  // Sobrecarga ao lado da (uuid) correta (Astra r2), com o corpo da 019 ou o da 163: nem reserva, nem postcheck aprovado.
+  for (const novo of [false, true]) assert.deepEqual(r.classificar('163', estado(novo, !novo, true), novo ? {situacao: 'CONCLUIDA'} : undefined, {aprovado: true}),
+    {texto: 'ESTADO_PARCIAL_REVISAR 163 sobra sobrecarga de kidmais019_ocupa', codigo: 1});
   assert.deepEqual(r.classificar('163', estado(true, false), {situacao: 'CONCLUIDA'}, {aprovado: true}), {texto: 'JA_APLICADA_POSTCHECK_PASS 163', codigo: 0});
 });
 

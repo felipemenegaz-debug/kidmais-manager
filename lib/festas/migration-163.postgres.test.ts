@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
@@ -25,6 +26,9 @@ const UP = readFileSync("database/migrations/20261216_163_ocupa_por_festa.sql", 
 const DOWN = readFileSync("database/rollback/20261216_163_ocupa_por_festa_down.sql", "utf8");
 const PRE = readFileSync("database/checks/20261216_163_precheck.sql", "utf8");
 const POS = readFileSync("database/checks/20261216_163_postcheck.sql", "utf8");
+const gen = createRequire(import.meta.url)("../../scripts/migration-generico-production.cjs") as {
+  sqlEstado: (id: string) => string; lerEstado: (id: string, linha: Record<string, boolean>) => { situacao: string; divergencias?: string[] };
+};
 const PORTAO = "SET kidmais.portao_163 = 'codigo-com-conjunto-163-live'";
 const CONFIRMA = "SET kidmais.rollback_163 = 'repor-ocupa-019';";
 const semTransacao = (sql: string) => sql.replace(/^BEGIN;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
@@ -47,6 +51,15 @@ const funcoes = async () => new Map((await a.query<{ nome: string; x: string }>(
 async function recusa(sql: string, re: RegExp, rotulo: string) {
   await assert.rejects(a.query(sql), re, rotulo);
   await a.query("ROLLBACK");
+}
+/** As sentinelas do registro lidas no banco, com `preparo` desfeito no fim. */
+async function sentinelas(preparo = "") {
+  await a.query(`BEGIN; SET LOCAL search_path = public, pg_catalog; SET LOCAL quote_all_identifiers = off; ${preparo}`);
+  try {
+    const linha = (await a.query<Record<string, boolean>>(gen.sqlEstado("163"))).rows[0];
+    const { situacao, divergencias } = gen.lerEstado("163", linha);
+    return { linha, situacao, divergencias };
+  } finally { await a.query("ROLLBACK"); }
 }
 async function emTx(corpo: () => Promise<void>) {
   await a.query("BEGIN");
@@ -82,6 +95,12 @@ test("163: ciclo — portão, recusas, só o corpo da ocupação muda, down rep�
     /163 requer o conjunto 124 do módulo Festa: .*kidmais019_formalizacao\(uuid,uuid\)/, "corpo da 124 só na sobrecarga");
   await recusa(`BEGIN; ALTER FUNCTION public.kidmais019_formalizacao(uuid,uuid) SECURITY DEFINER; ${PRE}`,
     /163 requer o conjunto 124 do módulo Festa: .*kidmais019_formalizacao/, "SECURITY DEFINER");
+  // Sobrecarga de verdade ao lado da (uuid) correta: o postcheck a recusaria, então o precheck e as sentinelas também recusam.
+  const SOBRECARGA = "CREATE FUNCTION public.kidmais019_ocupa(t text) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';";
+  const SOBRA = ["sobra sobrecarga de kidmais019_ocupa"];
+  await recusa(`BEGIN; ${SOBRECARGA} ${PRE}`, /163: kidmais019_ocupa com sobrecarga/, "precheck com sobrecarga");
+  assert.deepEqual(await sentinelas(), { linha: { c0: false, p0: false, o0: true }, situacao: "ausente", divergencias: undefined });
+  assert.deepEqual(await sentinelas(SOBRECARGA), { linha: { c0: false, p0: true, o0: true }, situacao: "parcial", divergencias: SOBRA });
   assert.deepEqual(await funcoes(), da019, "as recusas não alteram nada");
 
   await a.query(PRE);
@@ -92,6 +111,9 @@ test("163: ciclo — portão, recusas, só o corpo da ocupação muda, down rep�
   assert.deepEqual([...da163].filter(([nome, x]) => da019.get(nome) !== x).map(([nome]) => nome), ["kidmais019_ocupa(uuid)"]);
   assert.equal(da163.get("kidmais019_ocupa(uuid)"), da019.get("kidmais019_ocupa(uuid)")!.replace(/c\.fechamento_id=f\.id/g, "c.fechamento_id=fid"), "só as duas comparações mudam: OID, atributos, dono e privilégios iguais");
   assert.deepEqual([await valida(), await valida(FESTA_SEM_163)], [true, false], "depois: só o build com o conjunto 163 continua válido");
+  assert.deepEqual(await sentinelas(), { linha: { c0: true, p0: false, o0: false }, situacao: "presente", divergencias: undefined });
+  assert.deepEqual(await sentinelas(SOBRECARGA), { linha: { c0: true, p0: true, o0: false }, situacao: "parcial", divergencias: SOBRA });
+  await recusa(`BEGIN; ${SOBRECARGA} ${POS}`, /163: kidmais019_ocupa com sobrecarga/, "postcheck com sobrecarga");
   await recusa(PRE, /163: já aplicada/, "precheck repetido");
   await recusa(UP, /163: já aplicada/, "reaplicar");
   // Nunca mistura: o corpo da 163 com a formalização da 061 não é conjunto nenhum.
