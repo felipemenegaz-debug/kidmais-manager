@@ -1,6 +1,8 @@
 # Atribuição de anúncios (fases 1 a 5)
 
-Estado em 15/12/2026: PR #841 aberta para `staging`, sem merge nem deploy. Testado só localmente e no CI, com dados sintéticos. A migration 162 não foi aplicada em nenhum ambiente, e nada foi enviado a provedor real. Não usa OAuth de mídia nem API de anúncios.
+Estado em 16/12/2026: em staging desde as PRs #841, #844, #848, #856 e #857, com a migration 162 aplicada lá. Para production, este recorte leva só essas cinco PRs. Nada foi enviado a provedor real nos testes. Não usa OAuth de mídia nem API de anúncios.
+
+Ordem em production: primeiro publicar o web e o worker do atendimento com este código; só depois aplicar a 162. O código roda sem ela, mas um build antigo com a 162 aplicada recusa a exportação de dados (`EXPORTACAO_INVENTARIO_DESATUALIZADO`), porque não conhece as duas tabelas novas. Para voltar o código depois da 162, desfazer antes a migration (a volta só é aceita sem dados dela).
 
 ## O que conta como prova
 
