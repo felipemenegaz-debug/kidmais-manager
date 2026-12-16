@@ -19,7 +19,7 @@ export const POST = rota("/api/integracoes/gupshup/webhook", async function POST
         // Formato fora do contrato (outro app, versão ou campos): retry não corrige; confirma sem persistir.
         // Estado da chave global da IA vem da composition root da IA (o Core e este adaptador não leem a chave):
         // desligada, a entrada já nasce com a equipe e não espera resposta automática para depois de religar.
-        if (event.eventType === 'message') { const entrada = entradaGupshup(raw); if (entrada) await receberEntrada(entrada, opcoesRecepcaoAtendimento()); }
+        if (event.eventType === 'message') { const entrada = entradaGupshup(raw); if (entrada) await receberEntrada({ ...entrada, numeroDestino: process.env.GUPSHUP_SOURCE }, opcoesRecepcaoAtendimento()); }
         else await receberStatus(raw);
     } : undefined);
 });

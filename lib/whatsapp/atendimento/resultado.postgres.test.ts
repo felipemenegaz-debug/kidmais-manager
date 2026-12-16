@@ -16,6 +16,8 @@ import * as avisoEquipe from './aviso-equipe.ts';
 import * as entendimento from './walle/entendimento.ts';
 import * as mesSaoPaulo from './mes-sao-paulo.ts';
 import * as tetoMensal from './teto-mensal.ts';
+import * as origemChegada from './origem-chegada.ts';
+import * as protocoloWhatsapp from '../../marketing/protocolo-whatsapp.ts';
 
 const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${'A'.repeat(22)}==$${'B'.repeat(86)}==`;
 const AGORA = new Date('2027-01-20T15:00:00Z');
@@ -55,7 +57,7 @@ test('resultado: sessões de 24 h, virada, custos e isolamento de empresa e ambi
     const tenant = { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx: DbExecutor) => executarNoTenant(tx, s, e, w)) };
     const servico = carregarComponente('lib/whatsapp/atendimento/service.ts', {
       'node:crypto': nodeCrypto, '../../db/postgres.ts': { withTransaction, db }, '../../saas/provar-tenant.ts': tenant, './configuracao.ts': configuracao, './core.ts': core, './arquivos.ts': arquivos,
-      './walle/entendimento.ts': entendimento, './multiempresa.ts': multiempresa, './aviso-equipe.ts': avisoEquipe, './teto-mensal.ts': tetoMensal, '../../satisfacao/supressao.ts': supressao, '../../marketing/automacoes/preferencias.ts': preferencias,
+      './walle/entendimento.ts': entendimento, './multiempresa.ts': multiempresa, './aviso-equipe.ts': avisoEquipe, './teto-mensal.ts': tetoMensal, '../../satisfacao/supressao.ts': supressao, '../../marketing/automacoes/preferencias.ts': preferencias, './origem-chegada.ts': origemChegada, '../../marketing/protocolo-whatsapp.ts': protocoloWhatsapp,
     }).modulo as typeof import('./service.ts');
     const { resultadoAtendimento } = carregarComponente('lib/whatsapp/atendimento/resultado.ts', {
       './service.ts': servico,

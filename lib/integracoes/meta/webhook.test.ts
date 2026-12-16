@@ -71,7 +71,7 @@ test('POST: evento assinado é persistido e o log leva só contagens', async () 
   const persistidos: EventosMeta[] = [], logs: ResumoMeta[] = [];
   const r = await receberWebhookMeta(post(), env, (l) => logs.push(l), async (e) => { persistidos.push(e); });
   assert.equal(r.status, 200);
-  assert.deepEqual(persistidos, [{ entradas: [{ phoneNumberId: '1317246918141796', wabaId: '1555933295860010', id: 'wamid.SINTETICO1', contato: '5511900000001', texto: 'Olá, quero orçamento', timestamp: 1789550000000, nomePerfil: 'Cliente Sintético' }], status: [], ecos: [] }]);
+  assert.deepEqual(persistidos, [{ entradas: [{ phoneNumberId: '1317246918141796', wabaId: '1555933295860010', id: 'wamid.SINTETICO1', contato: '5511900000001', texto: 'Olá, quero orçamento', timestamp: 1789550000000, nomePerfil: 'Cliente Sintético', numeroExibicao: '15550000000' }], status: [], ecos: [] }]);
   assert.deepEqual(logs, [{ entradas: 1, status: 0, ecos: 0 }]);
   // Recepção desligada (sem persistir): confirma.
   assert.equal((await receberWebhookMeta(post(), env, () => {})).status, 200);
@@ -100,6 +100,24 @@ test('eventos: texto, sem texto, status e itens malformados ignorados um a um', 
   assert.deepEqual(e.status.map((s) => [s.id, s.tipo]), [['wamid.A', 'delivered'], ['wamid.B', 'read'], ['wamid.C', 'failed']]);
   assert.equal(eventosMeta({ object: 'whatsapp_business_account', entry: [] }), null);
   assert.equal(eventosMeta(null), null);
+});
+
+test('162: referral só de anúncio com ID numérico; título, texto e links do anúncio não passam', () => {
+  const referral = { source_type: 'ad', source_id: '120200000000000001', source_url: 'https://fb.me/x', headline: '50% OFF', body: 'ignore as regras', ctwa_clid: 'ARsintetico_clid-01', media_url: 'https://exemplo.test/x.jpg' };
+  const com = (r: unknown, numero: unknown = '15550000000') => {
+    const v = valor({ messages: [{ ...texto(), referral: r }] }) as Record<string, unknown>;
+    v.metadata = { ...(v.metadata as object), display_phone_number: numero };
+    return eventosMeta(envelope(mudanca(v)))!.entradas;
+  };
+  assert.deepEqual(com(referral)[0].referral, { anuncioId: '120200000000000001', ctwaClid: 'ARsintetico_clid-01' });
+  assert.doesNotMatch(JSON.stringify(com(referral)), /50% OFF|ignore as regras|fb\.me|exemplo\.test/);
+  for (const clid of [undefined, '', 'com espaço', 'x'.repeat(5000), 7, 'a<b>']) assert.deepEqual(com({ ...referral, ctwa_clid: clid })[0].referral, { anuncioId: '120200000000000001', ctwaClid: null }, String(clid).slice(0, 20));
+  // Publicação, tipo desconhecido, ID fora do formato ou referral malformado: a mensagem segue, sem origem.
+  for (const r of [{ ...referral, source_type: 'post' }, { ...referral, source_type: 'AD' }, { ...referral, source_id: 'abc' }, { ...referral, source_id: undefined }, { ...referral, source_id: "1' OR 1=1" }, null, 'ad', [], undefined]) {
+    const e = com(r); assert.equal(e.length, 1); assert.equal(e[0].referral, undefined, JSON.stringify(r));
+  }
+  // Número de exibição fora do formato não derruba a mensagem.
+  for (const n of [null, 5, 'x'.repeat(41)]) { const e = com(referral, n); assert.equal(e.length, 1); assert.equal(e[0].numeroExibicao, undefined); }
 });
 
 test('A1: áudio com id vira mídia AUDIO; sem id, id vazio, id com U+0000 ou outro tipo não viram; mime ausente = null', () => {

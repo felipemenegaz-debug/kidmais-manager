@@ -71,7 +71,7 @@ Comportamento da tela:
 
 Também explica o que o sistema **não** faz:
 - UTM sem código da campanha fica só como informação;
-- clique no WhatsApp não identifica a conversa;
+- clique no WhatsApp não identifica a conversa (desde a 162 há duas exceções comprovadas, o protocolo do site e o anúncio assinado pela Meta: ver MARKETING_ATRIBUICAO_ANUNCIOS.md);
 - não adivinha campanha por telefone, data ou aniversário.
 
 "Virou negociação" (CONVERTIDO) não é contrato. A correção manual fica no painel "Origem" da negociação. Nenhuma regra de atribuição foi alterada.

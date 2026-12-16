@@ -22,6 +22,9 @@ import * as avisoEquipe from "./aviso-equipe.ts";
 import * as motivoFalha from "./motivo-falha.ts";
 import * as tetoMensal from "./teto-mensal.ts";
 import * as oportunidade from "./walle/oportunidade.ts";
+import * as campanhaWallE from "./walle/campanha.ts";
+import * as origemChegada from "./origem-chegada.ts";
+import * as protocoloWhatsapp from "../../marketing/protocolo-whatsapp.ts";
 // B5 (revisão de 69dc301): o harness segue a regra de modo da produção. Esta suíte exercita a fase B com o modelo
 // SIMULADO (porta `interpretar` de teste, nenhuma rede): declara o modo modelo com uma autorização R6 sintética.
 Object.assign(process.env, { WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO: "modelo", WHATSAPP_ATENDIMENTO_IA_AUTORIZACAO: "R6-teste-sintetico", WHATSAPP_ATENDIMENTO_CONTATOS_PERMITIDOS: "5561900000000" });
@@ -83,6 +86,7 @@ function carregar(empresaPiloto: string) {
   const postgres = { withTransaction, db };
   const servico = carregarComponente("lib/whatsapp/atendimento/service.ts", {
     "node:crypto": nodeCrypto,
+    "./origem-chegada.ts": origemChegada, "../../marketing/protocolo-whatsapp.ts": protocoloWhatsapp,
     "../../db/postgres.ts": postgres,
     "../../saas/provar-tenant.ts": { withTenantTransaction: (s: SessaoParaTenant, e: string, w: Parameters<typeof executarNoTenant>[3]) => withTransaction((tx) => executarNoTenant(tx, s, e, w)) },
     "./configuracao.ts": configuracao,
@@ -95,7 +99,7 @@ function carregar(empresaPiloto: string) {
     "./teto-mensal.ts": tetoMensal,
   }).modulo as Servico;
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./motivo-falha.ts": motivoFalha, "./walle/oportunidade.ts": oportunidade, "./teto-mensal.ts": tetoMensal, "./midia-meta.ts": midiaMetaSemRede,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./motivo-falha.ts": motivoFalha, "./walle/oportunidade.ts": oportunidade, "./walle/campanha.ts": campanhaWallE, "./teto-mensal.ts": tetoMensal, "./midia-meta.ts": midiaMetaSemRede,
   }).modulo as Worker;
   return { servico, worker };
 }

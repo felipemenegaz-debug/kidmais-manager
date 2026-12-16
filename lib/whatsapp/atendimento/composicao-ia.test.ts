@@ -48,7 +48,7 @@ test('recepção: a chave global chega pela composition root da IA; o webhook se
   assert.deepEqual(opcoesRecepcaoAtendimento({} as never), { automacaoGlobal: false }, 'ausente = desligada (fail-closed)');
   assert.deepEqual(opcoesRecepcaoAtendimento({ INTELIGENCIA_ENABLED: 'false' } as never), { automacaoGlobal: false });
   const webhook = readFileSync('app/api/integracoes/gupshup/webhook/route.ts', 'utf8');
-  assert.match(webhook, /await receberEntrada\(entrada, opcoesRecepcaoAtendimento\(\)\)/);
+  assert.match(webhook, /await receberEntrada\(\{ \.\.\.entrada, numeroDestino: process\.env\.GUPSHUP_SOURCE \}, opcoesRecepcaoAtendimento\(\)\)/);
   assert.doesNotMatch(webhook, /receberEntrada\(entrada\)/);
   for (const arquivo of ['lib/whatsapp/atendimento/service.ts', 'lib/whatsapp/atendimento/worker.ts', 'app/api/integracoes/gupshup/webhook/route.ts'])
     assert.doesNotMatch(readFileSync(arquivo, 'utf8'), /INTELIGENCIA_ENABLED|lib\/inteligencia/, arquivo);
