@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
   provaToken: z.string().trim().min(32).max(512),
   acessoToken: z.string().trim().min(32).max(2048),
-  /** 164: o contrato aceito com a página das assinaturas. Ausente, o contrato original, como antes. */
+  /** 164: o contrato aceito com as datas das assinaturas. Ausente, o contrato original, como antes. */
   comAssinaturas: z.literal(true).optional(),
 }).strict();
 

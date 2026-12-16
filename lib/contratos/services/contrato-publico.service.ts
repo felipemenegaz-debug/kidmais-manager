@@ -349,7 +349,7 @@ export async function montarContextoContratoPublico(
   assinaturaPapelCliente: { data: string } | null = null,
   /** F4b (D-F4-5): só o texto do prazo do horário; nada de ids. Null sem reserva aberta da versão. */
   horario: { vencida: boolean; texto: string } | null = null,
-  /** 164: existe o arquivo único (contrato aceito + página das assinaturas). O id não vai à página. */
+  /** 164: existe o arquivo único (contrato aceito + datas das assinaturas). O id não vai à página. */
   contratoComAssinaturas = false,
 ) {
   const resumo = gerarResumoContratacaoPdfDaVersao(versao, marca);
@@ -446,7 +446,7 @@ export async function gerarPdfContratoPublico(input: {
   };
 }
 
-/** O contrato aceito com a página das assinaturas, da versão provada pelo cliente. */
+/** O contrato aceito com as datas das assinaturas, da versão provada pelo cliente. */
 export async function lerContratoComAssinaturasPublico(input: { contratoId: string; provaToken: string; acessoToken: string }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId, undefined, false, input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);

@@ -12,7 +12,7 @@ import { SNAP_V3_COM_SALAO } from "./salao-snapshots.test-apoio.ts";
 /** Contrato V8 e contrato com assinaturas (16/12/2026): o dia da criação no contrato e as datas numa página final. */
 const hash = "c".repeat(64);
 const NOITE = "2026-12-17T01:30:00Z"; // 22h30 de 16/12 em Brasília
-const oficial = (codigo: string, templateVersao?: ContratoOficialTemplateVersao, geradoEm: string | undefined = NOITE) => {
+const oficial = (codigo: string, templateVersao: ContratoOficialTemplateVersao = 8, geradoEm: string | undefined = NOITE) => {
   const snapshot = structuredClone(SNAP_V3_COM_SALAO) as ContratoSnapshot;
   snapshot.evento.pacote.codigo = codigo;
   const d = renderizarContratoOficial({ snapshot, numeroVersao: 1, snapshotHash: hash, geradoEm, templateVersao });
@@ -31,7 +31,7 @@ test("dia e hora de Brasília: às 22h30 ainda é o mesmo dia", () => {
   assert.equal(momentoBrasilia("sem data"), null);
 });
 
-test("V8 é o padrão: mesmas cláusulas da V7, com o dia da criação na primeira página e na formalização", () => {
+test("V8 registrada continua valendo (a V9 é o padrão desde 16/12/2026): mesmas cláusulas da V7, com o dia da criação na primeira página e na formalização", () => {
   for (const codigo of Object.keys(MODELOS_OFICIAIS)) {
     const v7 = oficial(codigo, 7);
     const v8 = oficial(codigo);
@@ -53,8 +53,8 @@ test("V8 é o padrão: mesmas cláusulas da V7, com o dia da criação na primei
 const DADOS: DadosRegistroAssinaturas = {
   numeroVersao: 2, criadoEm: "2026-12-14T13:00:00Z", marca: { kidmais: true, nome: "Kidmais" },
   assinaturas: [
-    { parte: "CONTRATANTE", nome: "Maria da Conceição Araújo", assinadoEm: NOITE, metodo: "Código de confirmação enviado ao contratante" },
-    { parte: "CONTRATADA", nome: "Ana Souza", assinadoEm: "2026-12-15T12:00:00Z", metodo: "Sessão reautenticada" },
+    { parte: "CONTRATANTE", nome: "Maria da Conceição Araújo", assinadoEm: NOITE, metodo: "Código de confirmação enviado ao contratante", metodoCurto: "Com código enviado ao cliente" },
+    { parte: "CONTRATADA", nome: "Ana Souza", assinadoEm: "2026-12-15T12:00:00Z", metodo: "Sessão reautenticada", metodoCurto: "Com senha confirmada" },
   ],
 };
 
@@ -103,7 +103,8 @@ test("contrato com assinaturas: modelo da empresa, sem logo, leva o nome do buff
   const d = renderizarModeloEmpresa({ id: "11111111-2222-4333-8444-555555555555", versao: 3, conteudo }, { snapshot: SNAP_V3_COM_SALAO as ContratoSnapshot, numeroVersao: 1, snapshotHash: hash, geradoEm: NOITE });
   assert.equal(d.criadoEm, "16/12/2026");
   assert.equal(d.assinatura[0], "Goiânia/GO. Contrato criado em 16/12/2026.", "o fecho tem o mesmo dia da primeira página");
-  const original = gerarPdfContratoOficial({ ...d, marca: { kidmais: false, nome: "Buffet Alegria" } }, { logo: false });
+  // Gerado antes do bloco único (16/12/2026): sem a área reservada, o registro continua na página separada.
+  const original = gerarPdfContratoOficial({ ...d, blocoAssinaturas: undefined, marca: { kidmais: false, nome: "Buffet Alegria" } }, { logo: false });
   const junto = anexarRegistroAssinaturas(original, { ...DADOS, marca: { kidmais: false, nome: "Buffet Alegria" } });
   assert.equal(conferirPdf(junto), 2);
   const novo = junto.subarray(original.length).toString("latin1");

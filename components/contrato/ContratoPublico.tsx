@@ -15,7 +15,7 @@ type Canal = {
 
 type ContextoContrato = {
   comprovantes?: Array<{id:string;parte:string;nome:string;assinado_em:string}>;
-  /** 164: há o arquivo único, com a página das assinaturas. */
+  /** 164: há o arquivo único, com as datas das assinaturas. */
   contratoComAssinaturas?: boolean;
   contrato: {
     id: string;

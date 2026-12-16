@@ -10,7 +10,7 @@ import {
 import { travarConfiguracaoAgenda } from "../../agenda/trava-configuracao.ts";
 
 /**
- * Contrato com a página das assinaturas (164) no PostgreSQL DESCARTÁVEL, pelo caminho real: gerar, buffet assina, libera,
+ * Contrato com as datas das assinaturas (164) no PostgreSQL DESCARTÁVEL, pelo caminho real: gerar, buffet assina, libera,
  * cliente assina com código. Roda na 164 (grava o arquivo único) e na 162 (código novo sobre schema anterior: nada muda).
  * Cada teste termina em ROLLBACK.
  */
@@ -105,11 +105,13 @@ test("aceite real: um arquivo único com as datas, ligado ao contrato aceito e c
     assert.equal(u.pdf_hash, sha(u.conteudo_pdf));
     assert.ok(u.conteudo_pdf.subarray(0, original.conteudo_pdf.length).equals(original.conteudo_pdf), "bytes do contrato aceito intactos");
     const texto = u.conteudo_pdf.subarray(original.conteudo_pdf.length).toString("latin1");
-    assert.match(texto, /REGISTRO DAS ASSINATURAS/);
-    assert.ok(texto.includes(original.pdf_hash));
+    const paginas = (pdf: Buffer) => [...pdf.toString("latin1").matchAll(/\/Type \/Pages .*\/Count (\d+)/g)].at(-1)![1];
+    assert.equal(paginas(u.conteudo_pdf), paginas(original.conteudo_pdf), "datas no bloco da última página, sem página a mais");
+    assert.doesNotMatch(texto, /REGISTRO DAS ASSINATURAS/);
+    assert.ok(texto.includes("Com senha confirmada") && texto.includes("Com código enviado ao cliente"));
     const assinaturas = (await a.query<{ parte: string; assinado_em: Date; metodo: string }>("SELECT parte,assinado_em,metodo FROM contrato_assinaturas WHERE contrato_versao_id=$1", [x.versaoId])).rows;
     assert.equal(assinaturas.length, 2);
-    for (const s of assinaturas) assert.ok(texto.includes("Assinou em " + brasilia(s.assinado_em)), s.parte);
+    for (const s of assinaturas) assert.ok(texto.includes("Assinado em " + brasilia(s.assinado_em)), s.parte);
     assert.equal(await servico.contratoComAssinaturasDaVersao(executor(a), x.versaoId), u.id);
 
     const maisBytes = Buffer.concat([original.conteudo_pdf, Buffer.from("x")]);
@@ -191,7 +193,7 @@ test("original logo abaixo de 10 MiB ainda ganha o arquivo único; o limite do o
   while (original.length > LIMITE) original = comTexto(--n);
   assert.ok(LIMITE - original.length < 2 * porClausula, "perto do limite");
   const unico = anexarRegistroAssinaturas(original, { numeroVersao: 1, criadoEm: "2026-12-14T13:00:00Z", marca: { kidmais: false, nome: "Buffet Teste" }, assinaturas: [
-    { parte: "CONTRATADA", nome: "Ana", assinadoEm: "2026-12-15T12:00:00Z", metodo: "Sessão" }, { parte: "CONTRATANTE", nome: "Maria", assinadoEm: "2026-12-16T12:00:00Z", metodo: "Código" }] });
+    { parte: "CONTRATADA", nome: "Ana", assinadoEm: "2026-12-15T12:00:00Z", metodo: "Sessão", metodoCurto: "Com senha confirmada" }, { parte: "CONTRATANTE", nome: "Maria", assinadoEm: "2026-12-16T12:00:00Z", metodo: "Código", metodoCurto: "Com código enviado ao cliente" }] });
   assert.ok(unico.subarray(0, original.length).equals(original));
   const gravados: number[] = [];
   const tx = { query: async (_s: string, v: unknown[]) => { gravados.push(v[6] as number); return { rows: [{}], rowCount: 1 }; } } as never;

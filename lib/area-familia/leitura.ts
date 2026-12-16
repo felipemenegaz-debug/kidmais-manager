@@ -170,7 +170,7 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
   // 164: com o arquivo único, ele vem primeiro e o original continua logo abaixo, com nome que os distingue.
   const unico = !papel && await contratoComAssinaturasDaVersao(tx, versao.id) !== null;
   if (unico) documentos.push({ tipo: "contrato-com-assinaturas", titulo: "Contrato com assinaturas" });
-  if (!papel) documentos.push({ tipo: "contrato", titulo: unico ? "Contrato original, sem a página das assinaturas" : "Contrato assinado" });
+  if (!papel) documentos.push({ tipo: "contrato", titulo: unico ? "Contrato original, sem as datas das assinaturas" : "Contrato assinado" });
   documentos.push({ tipo: "resumo", titulo: "Resumo da contratação" });
   if (!papel) {
     for (const c of await comprovantesDaVersao(tx, versao.id)) {
