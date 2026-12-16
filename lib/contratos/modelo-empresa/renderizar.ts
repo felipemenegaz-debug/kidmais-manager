@@ -59,5 +59,10 @@ export function renderizarModeloEmpresa(
       `CONTRATADA: ${c.contratada.nome}`,
       p("CONTRATANTE: {{contratante.nome}}"),
     ],
+    // O PDF assinado do modelo da empresa é sempre o gravado, nunca gerado de novo: mudar a impressão não exige versão.
+    blocoAssinaturas: {
+      criacao: `${c.cidadeAssinatura}. Contrato criado em ${criadoEm}. Versão ${input.numeroVersao}.`,
+      partes: [p("Contratante: {{contratante.nome}}"), `Contratada: ${c.contratada.nome}`],
+    },
   };
 }

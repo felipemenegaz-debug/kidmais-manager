@@ -7,6 +7,7 @@ import { configuracaoModeloOficialV5, renderizarContratoOficialFestasV5 } from '
 import { configuracaoModeloOficialV6, renderizarContratoOficialFestasV6 } from './festas-v6.ts';
 import { configuracaoModeloOficialV7, renderizarContratoOficialFestasV7 } from './festas-v7.ts';
 import { configuracaoModeloOficialV8, renderizarContratoOficialFestasV8 } from './festas-v8.ts';
+import { configuracaoModeloOficialV9, renderizarContratoOficialFestasV9 } from './festas-v9.ts';
 import { configuracaoModeloOficial } from './configuracao.ts';
 import { renderizarContratoAluguelSalao } from './aluguel-salao.ts';
 import { ehAluguelDoSalao, perfilAluguelSalao } from './aluguel-salao-perfil.ts';
@@ -29,11 +30,12 @@ const MODELOS = {
   6: [configuracaoModeloOficialV6, renderizarContratoOficialFestasV6],
   7: [configuracaoModeloOficialV7, renderizarContratoOficialFestasV7],
   8: [configuracaoModeloOficialV8, renderizarContratoOficialFestasV8],
+  9: [configuracaoModeloOficialV9, renderizarContratoOficialFestasV9],
 } as const;
 
 export function resolverModeloContratoOficial(snapshot: ContratoSnapshot, templateVersao?: number): ModeloContratoOficial | null {
   if (templateVersao === 1) return snapshot.evento.pacote.codigo === 'COMPLETA' ? FESTA_COMPLETA : null;
-  // Documento novo usa a versão atual (V8); assinado re-renderiza na versão registrada (1–7 intactas).
+  // Documento novo usa a versão atual (V9); assinado re-renderiza na versão registrada (1–8 intactas).
   const versao = templateVersao ?? CONTRATO_OFICIAL_TEMPLATE_ATUAL;
   // Aluguel do Salão da Kidmais (09/12/2026): contrato próprio, existe a partir da V7 (antes não havia contrato dele).
   if (ehAluguelDoSalao(snapshot.evento.pacote)) {

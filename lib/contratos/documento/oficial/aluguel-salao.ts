@@ -1,6 +1,7 @@
 import { ehAluguelDoSalao, PERFIL_ALUGUEL_SALAO, perfilAluguelSalao } from './aluguel-salao-perfil.ts';
 import { renderizarContratoOficialFestasV7 } from './festas-v7.ts';
 import { renderizarContratoOficialFestasV8 } from './festas-v8.ts';
+import { renderizarContratoOficialFestasV9 } from './festas-v9.ts';
 import type { ContratoOficialClausula, ContratoOficialRenderizado, GerarContratoOficialInput } from './models.ts';
 
 /**
@@ -40,12 +41,11 @@ export function renderizarContratoAluguelSalao(input: GerarContratoOficialInput)
   exigir(ehAluguelDoSalao(pacote), 'pacote');
   const perfil = perfilAluguelSalao(input.templateVersao ?? PERFIL_ALUGUEL_SALAO.templateVersao);
   exigir(perfil !== null, 'versão');
-  // Base: contrato de festa da mesma versão (V7 ou V8, cláusulas iguais) de um pacote sem excedente configurado; as cláusulas de festa são todas substituídas.
+  // Base: contrato de festa da mesma versão (V7, V8 ou V9, cláusulas iguais) de um pacote sem excedente configurado; as cláusulas de festa são todas substituídas.
   const snapshot = structuredClone(input.snapshot);
   snapshot.evento.pacote = { ...snapshot.evento.pacote, codigo: 'COMPACTA' };
-  const festa = perfil.templateVersao === 7
-    ? renderizarContratoOficialFestasV7({ ...input, snapshot, templateVersao: 7 })
-    : renderizarContratoOficialFestasV8({ ...input, snapshot, templateVersao: 8 });
+  const renderizarFesta = { 7: renderizarContratoOficialFestasV7, 8: renderizarContratoOficialFestasV8, 9: renderizarContratoOficialFestasV9 }[perfil.templateVersao];
+  const festa = renderizarFesta({ ...input, snapshot, templateVersao: perfil.templateVersao });
   const c = (numero: number) => {
     const clausula = festa.clausulas[numero - 1];
     exigir(clausula?.numero === numero, `Cláusula ${numero}`);
