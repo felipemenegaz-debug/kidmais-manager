@@ -128,7 +128,8 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   for (const suite of ["area-familia/area-familia", "area-familia/link-cliente", "guarda/mapa-dados", "exportacao/exportacao"]) {
     for (const modelo of ["165-sem-161", "165-161-depois"]) assert.ok(ESTADO_POSTGRES[`lib/${suite}.postgres.test.ts`].tambem.includes(modelo), `${suite} em ${modelo}`);
   }
-  for (const modelo of ["160", "161", "162"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
+  // Contrato com assinaturas (164): a exportação também roda nela.
+  for (const modelo of ["160", "161", "162", "164"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("161"), `${suite} sobre a 161`);

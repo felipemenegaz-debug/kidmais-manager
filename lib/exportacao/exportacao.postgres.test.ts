@@ -9,7 +9,7 @@ import { provarTenantParaExportacao, empresasSuspensasExportaveis } from "./guar
 import { ENTIDADES, FORA_DO_ESCOPO, SEGREDO } from "./entidades.ts";
 import { lerZip } from "./zip.ts";
 import type { Client } from "pg";
-import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
+import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, RETRATO_164, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
 
 /** Identidade sintética da suíte (senha em formato válido que não autentica). */
 const criarIdentidade: CriarIdentidade = (db, email, nome) =>
@@ -160,7 +160,9 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     // A 157 cria ia_eliminacoes e as marcas de eliminação nas tabelas da importação: detectada antes da 155. Vale também nos
     // modelos 160 e 161, que não mudam coluna exportada (as tabelas delas ficam em FORA_DO_ESCOPO).
     // A 162 cria whatsapp_atendimento_origens e é detectada antes da 157 (o modelo 162 traz a 157, a 160 e a 161).
-    const retrato = tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("ia_eliminacoes") ? RETRATO_157 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
+    // A 164 não cria tabela: é reconhecida pela coluna contrato_documentos.documento_origem_id e detectada antes da 162.
+    const tem164 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.contrato_documentos') AND attname = 'documento_origem_id' AND NOT attisdropped")).rowCount === 1;
+    const retrato = tem164 ? RETRATO_164 : tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("ia_eliminacoes") ? RETRATO_157 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
     if (process.env.KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO === "1") writeFileSync(retrato, `${JSON.stringify(colunas, null, 2)}\n`);
     assert.deepEqual(colunas, JSON.parse(readFileSync(retrato, "utf8")), "colunas exportadas mudaram: revise segredos e atualize o retrato");
     // Só as entidades de migrations posteriores à 089 ficam ausentes, com o motivo no manifesto.
@@ -439,6 +441,51 @@ test("exportação: origens de anúncio e site (162) isoladas entre A e B, sem i
       const tudo = [...zip.values()].map((b) => b.toString("utf8")).join("\n");
       for (const x of [...dona.sigilosos, ...outra.sigilosos]) assert.ok(!tudo.includes(x), `identificador técnico no pacote: ${x}`);
       for (const x of [outra.empresa, outra.marca, outra.conversa, outra.campanha, outra.anuncioId, outra.doAnuncio, outra.doSite, outra.anuncio, outra.clique]) assert.ok(!tudo.includes(x), `vazou da outra empresa: ${x}`);
+    }
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});
+
+/**
+ * Contrato com a página das assinaturas (modelo 164; sem a coluna, a suíte pula): cada empresa tem o contrato aceito e o
+ * arquivo único que nasce dele. O pacote traz os dois PDFs da empresa, byte a byte, e o CSV liga um ao outro.
+ */
+test("exportação: contrato com assinaturas (164) com PDF próprio, ligado ao original e isolado entre A e B", { timeout: 300_000 }, async (t) => {
+  if (!opt()) { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c = await conectarDescartavel();
+  try {
+    if (!(await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = 'public.contrato_documentos'::regclass AND attname = 'documento_origem_id' AND NOT attisdropped")).rowCount) { t.skip("schema sem o contrato com assinaturas (164 ausente)"); return; }
+    await c.query("BEGIN");
+    const cenario = async (letra: string) => {
+      const f = await montarEmpresa(c, letra);
+      const pagina = `pagina-${randomUUID()}`;
+      const pdfAssinado = Buffer.concat([f.pdf, Buffer.from(`% ${pagina}\n%%EOF\n`)]);
+      const assinado = await id(c, `INSERT INTO contrato_documentos (contrato_versao_id, categoria, revisao, snapshot_hash, template_codigo, template_versao, pdf_hash, tamanho_bytes, conteudo_pdf, documento_origem_id)
+        SELECT contrato_versao_id, 'CONTRATO_ASSINADO', revisao, snapshot_hash, template_codigo, template_versao, $2, $3, $4, id FROM contrato_documentos WHERE id = $1::uuid RETURNING id`,
+        [f.documento, sha(pdfAssinado), pdfAssinado.length, pdfAssinado]);
+      return { ...f, pagina, pdfAssinado, assinado };
+    };
+    const A = await cenario("AssinadoA"), B = await cenario("AssinadoB");
+    const { gerarPacote } = await import("./pacote.ts");
+    for (const [dona, outra] of [[A, B], [B, A]] as const) {
+      const p = await gerarPacote(c as unknown as DbExecutor, dona.empresa);
+      let zip: Map<string, Buffer>;
+      try { zip = lerZip(readFileSync(p.zipCaminho)); } finally { await p.limpar(); }
+      const [cab, ...linhas] = lerCsv(zip.get("dados/contratos/contrato_documentos.csv")!.toString("utf8"));
+      const linha = (doc: string) => { const l = linhas.find((x) => x[cab.indexOf("id")] === doc); assert.ok(l, "documento no CSV"); return Object.fromEntries(cab.map((col, n) => [col, l[n]])); };
+      // Contrato, comprovante e contrato com assinaturas: só o último aponta para o original.
+      assert.equal(linhas.length, 3);
+      assert.deepEqual(linhas.filter((l) => l[cab.indexOf("documento_origem_id")] !== "").map((l) => l[cab.indexOf("id")]), [dona.assinado]);
+      for (const [doc, categoria, origem, pdf] of [[dona.documento, "CONTRATO", "", dona.pdf], [dona.assinado, "CONTRATO_ASSINADO", dona.documento, dona.pdfAssinado]] as const) {
+        const l = linha(doc), caminho = `arquivos/contratos/${doc}.pdf`;
+        assert.deepEqual([l.categoria, l.documento_origem_id, l.conteudo_pdf__arquivo, l.conteudo_pdf__sha256, l.conteudo_pdf__bytes], [categoria, origem, caminho, sha(pdf), String(pdf.length)]);
+        assert.ok(zip.get(caminho)?.equals(pdf), `${categoria}: PDF idêntico ao gravado`);
+        assert.equal(p.manifesto.arquivos.find((a) => a.caminho === caminho)?.sha256, sha(pdf), `${categoria}: SHA-256 no manifesto`);
+      }
+      const tudo = [...zip].map(([nome, b]) => `${nome}\n${b.toString("utf8")}`).join("\n");
+      for (const x of [outra.empresa, outra.marca, outra.documento, outra.assinado, outra.pagina]) assert.ok(!tudo.includes(x), `vazou da outra empresa: ${x}`);
     }
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
