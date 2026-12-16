@@ -296,6 +296,7 @@ test('162 exige o registro depois da 160 e declara a trava em marketing_atribuic
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['162', 'PELO_REGISTRO', null, o.REGISTRO, ['162']]);
   assert.match(p.escopo, /a 080 e a 085 e, no registro, a 160/); assert.match(p.escopo, /nenhuma linha muda/);
   assert.match(p.escopo, /ACCESS EXCLUSIVE em marketing_atribuicoes/);
+  assert.match(p.escopo, /só aplicar com o web e o worker do atendimento já na versão que conhece a 162/);
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('162')));
 });
 
