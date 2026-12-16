@@ -172,5 +172,7 @@ test('recepção Meta ligada: entrega mensagens E status ao processamento (isola
 test('entrada: wa_id como contato, horário em ms, app da Meta e nome de perfil saneado', () => {
   assert.deepEqual(entradaMeta({ phoneNumberId: '1', wabaId: '2', id: 'wamid.1', contato: '5511900000001', texto: 'oi', timestamp: 1789550000000, nomePerfil: ' Ana\u0000  Maria ' }),
     { id: 'wamid.1', app: APP_META, source: '5511900000001', texto: 'oi', timestamp: 1789550000000, nomePerfil: 'Ana Maria' });
+  const anuncio = entradaMeta({ phoneNumberId: '1', wabaId: '2', id: 'w', contato: '5511900000001', texto: 'oi', timestamp: 1, nomePerfil: null, numeroExibicao: '+55 61 90000-0000', referral: { anuncioId: '120200000000000001', ctwaClid: null } });
+  assert.deepEqual([anuncio.referral, anuncio.numeroDestino], [{ anuncioId: '120200000000000001', ctwaClid: null }, '+55 61 90000-0000']);
   assert.equal(entradaMeta({ phoneNumberId: '1', wabaId: '2', id: 'w', contato: '5511900000001', texto: null, timestamp: 1, nomePerfil: 42 }).nomePerfil, null);
 });

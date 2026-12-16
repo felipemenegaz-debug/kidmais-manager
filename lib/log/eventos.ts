@@ -160,6 +160,8 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Asaas webhook]", evento: "falha ao registrar", chaves: SO_ERRO },
   { prefixo: "[Atendimento WhatsApp]", evento: "processador falhou", chaves: ["codigo", "erro"] },
   { prefixo: "[Atendimento WhatsApp]", evento: "retenção falhou", chaves: ["codigo"] },
+  // Atribuição de anúncios (162): lib/whatsapp/atendimento/origem-chegada.ts.
+  { prefixo: "[Atendimento WhatsApp]", evento: "origem da mensagem não aplicada", chaves: SO_ERRO },
   { prefixo: "[marketing-automacoes]", evento: "ciclo falhou", chaves: SO_ERRO },
   { prefixo: "[marketing-simulado]", evento: "configuração ausente", chaves: ["status", "codigo"] },
   { prefixo: "[Resend webhook]", evento: "serviço respondeu", chaves: ["status"] },

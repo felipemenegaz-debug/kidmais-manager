@@ -48,6 +48,28 @@ test('A1 tela: só a entrada transcrita leva o selo "Transcrito de áudio"; áud
   assert.match(texto(artigos[2]), /Conteúdo sem texto/);
 });
 
+test('162 tela: a conversa mostra a origem comprovada, mesmo sem negociação; sem chegada, nenhuma linha', async () => {
+  const meta = { tipo: 'ANUNCIO_META', anuncioId: '120200000000000162', campanhaGoogleId: null, campanhaNome: null, recebidaEm: agora };
+  // A resposta da conversa anterior ainda na tela: a origem dela não aparece na que acabou de ser aberta.
+  for (const [chegada, aparece] of [[null, false], [{ ...meta, conversaId: 'outra' }, false], [{ ...meta, conversaId: 'c1' }, true]] as const) {
+    const adminFetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, data: { ...DADOS, chegada } }) });
+    const h = carregarComponente('components/admin/atendimento/AtendimentoWhatsapp.tsx', {
+      'next/link': { default: (p: { children?: unknown }) => p.children }, '@/lib/http/admin-fetch': { adminFetch }, './atendimento.module.css': cssFalso,
+      './MensagensProntas': { GerenciarMensagensProntas: () => null, MensagensProntas: () => null }, '@/lib/whatsapp/atendimento/encerramento': encerramento,
+      '@/lib/whatsapp/atendimento/identificacao': identificacao, '@/lib/whatsapp/atendimento/acesso-tela': acessoTela,
+    });
+    globalThis.window = { setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => undefined } as never;
+    globalThis.document = { hidden: false } as never;
+    let arvore: unknown = h.render();
+    const ciclo = async () => { h.efeitos(); await new Promise(r => setTimeout(r, 5)); await tique(); arvore = h.render(); h.efeitos(); arvore = h.render(); };
+    await ciclo();
+    (elementos(arvore).find(e => e.type === 'button' && /0101/.test(texto(e)))!.props.onClick as () => void)();
+    await ciclo();
+    if (aparece) assert.match(texto(arvore), /Origem comprovada: Anúncio da Meta \(Facebook ou Instagram\), anúncio 120200000000000162, em /);
+    else assert.doesNotMatch(texto(arvore), /Origem comprovada/);
+  }
+});
+
 // Wall-e A1 r3 (Astra r2, P2): formato REAL do GET /api/admin/atendimento: a lista de conversas não traz `passagem`; o
 // motivo da conversa selecionada chega em wallE.resumo.passagem (resumoDaConversa). A tela lê a origem dali.
 const resumoCom = (origem?: 'AUDIO_NAO_TRANSCRITO') => ({

@@ -5149,3 +5149,20 @@ test('Production 11/12/2026 — "à noite" num domingo anota o turno noturno do 
   const comFalha = await rodar('Quero fechar com o Aluguel do Salão dia 27/12/2026 à noite para 40 convidados', { ...falha.fontes, async turnosDoDia() { throw new Error('AGENDA'); } });
   assert.equal(comFalha.contexto.turno, 'TURNO_3');
 });
+
+// ---------------------------------------------------------------- 16/12/2026: percurso do anúncio na tela
+test('empresa sem pacotes, unidades ou períodos cadastrados: a pendência não mostra parênteses vazios', async () => {
+  const { ultima } = await conversaCom({ ...catalogos, pacotes: [], unidades: [], turnos: [] }, config, ['oi! quero fechar uma festa, quanto custa o buffet para 60 crianças?']);
+  const tudo = [texto(ultima), ...(ultima.passagem?.pendentes ?? [])].join('\n');
+  assert.match(tudo, /qual pacote/);
+  assert.doesNotMatch(tudo, /\(\s*\)/);
+});
+
+test('apresentação concorda com o nome da empresa ("do Buffet", "da Kidmais")', async () => {
+  for (const [nome, esperado] of [['Buffet Arco-Íris', 'do Buffet Arco-Íris'], ['Espaço Alegria', 'do Espaço Alegria'], ['Salão de Festas Sol', 'do Salão de Festas Sol'], ['Casa de Festas Lua', 'da Casa de Festas Lua'], ['Kidmais Demo', 'da Kidmais Demo'], ['Buffetlândia', 'da Buffetlândia']]) {
+    for (const mensagem of ['boa noite', 'boa noite, quais pacotes vocês têm?']) {
+      const { ultima } = await conversaCom(catalogos, { ...config, nome }, [mensagem]);
+      assert.ok(texto(ultima).includes(`agente inteligente ${esperado}.`), `${nome}: ${texto(ultima).slice(0, 120)}`);
+    }
+  }
+});

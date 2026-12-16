@@ -17,7 +17,7 @@ export type CampoUtm = (typeof CAMPOS_UTM)[number];
 export type Utm = Partial<Record<CampoUtm, string>>;
 export type CapturaCampanha = { codigoCampanha: string | null; utm: Utm; descartados: string[] };
 
-type Parametros = URLSearchParams | Record<string, string | string[] | undefined>;
+export type Parametros = URLSearchParams | Record<string, string | string[] | undefined>;
 
 function valores(parametros: Parametros, chave: string): string[] {
   if (parametros instanceof URLSearchParams) return parametros.getAll(chave);
@@ -70,6 +70,11 @@ export function destinoComUtm(baseSite: string, campanha: CampanhaParaLink) {
   url.searchParams.set("utm_campaign", campanha.codigo);
   url.searchParams.set("kc", campanha.codigo);
   return url;
+}
+
+/** Campanha de uma unidade não vale no site de outra. Sem unidade de um dos lados, vale para a empresa toda. */
+export function campanhaServeAoSite(unidadeDaCampanha: string | null, unidadeDoSite: string | null) {
+  return !unidadeDaCampanha || !unidadeDoSite || unidadeDaCampanha === unidadeDoSite;
 }
 
 export function hojeSaoPaulo(agora: Date = new Date()) {

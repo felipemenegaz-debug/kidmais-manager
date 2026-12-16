@@ -121,7 +121,8 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
   // Fidelidade 3b (Astra r3): o mapa da guarda roda sobre a 160 e as suítes de comportamento da área também rodam sobre ela.
-  assert.equal(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"].descartavel, "160");
+  assert.equal(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"].descartavel, "162");
+  assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes("162"), "exportação sobre a 162");
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
   }

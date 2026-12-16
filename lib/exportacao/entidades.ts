@@ -349,6 +349,8 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'whatsapp/privacidade', tabela: 'whatsapp_atendimento_privacidade', grupo: 'WhatsApp', descricao: 'Pedidos de privacidade atendidos.', onde: EMP },
     { arquivo: 'whatsapp/auditoria', tabela: 'whatsapp_atendimento_auditoria', grupo: 'WhatsApp', descricao: 'Auditoria do atendimento.', onde: EMP },
     { arquivo: 'whatsapp/oportunidades', tabela: 'whatsapp_atendimento_oportunidades', grupo: 'WhatsApp', descricao: 'Vínculo entre a conversa e o cartão do funil criado pelo Wall-e (ambiente, cliente vinculado e anonimização).', onde: EMP, migracao: '132' },
+    { arquivo: 'whatsapp/origens', tabela: 'whatsapp_atendimento_origens', grupo: 'WhatsApp', descricao: 'Anúncio ou clique no site que abriu a conversa.', onde: EMP, migracao: '162',
+        excluir: { ctwa_clid: 'Identificador técnico de clique da Meta.', identificadores: 'Identificadores técnicos de clique do Google e da Meta.' } },
 
     // Importação de documentos e skills (IA)
     { arquivo: 'ia/documentos', tabela: 'ia_documentos', grupo: 'Importações', descricao: 'Documentos enviados para leitura.', onde: EMP },
@@ -438,6 +440,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     marketing_dns_simulado: 'Simulação técnica local de DNS.',
     oportunidades_resumos: 'Controle técnico de idempotência de e-mail diário; conteúdo já representado nas ações exportadas.',
     marketing_transporte_simulado: 'Simulação técnica local de envio.',
+    marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, vale 24 h, some no uso; os vencidos saem na rotina de retenção).',
     whatsapp_atendimento_status: 'Recibos técnicos de entrega do provedor.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',

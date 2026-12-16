@@ -2,6 +2,7 @@ import { atribuirContatoDoSite, empresaDoSiteKidmais, ID_CAMPANHA } from '../../
 import { sqlVinculoTriagem } from '../../../marketing/auditoria-triagem.ts';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts.ts';
+import { atribuirChegada, temOrigens } from '../origem-chegada.ts';
 import type { MotivoPassagem, ResultadoWallE, TipoIntencao } from './tipos.ts';
 
 /**
@@ -91,7 +92,7 @@ export async function temMarcaPendente(tx: DbExecutor) {
 
 export type ResultadoCaptura = 'CRIADO' | 'ATUALIZADO' | 'SEM_MUDANCA' | 'JA_ABERTO' | 'IGNORADO' | 'SEM_PENDENCIA';
 type ConversaCaptura = { id: string; empresa_id: string; ambiente: string; contato: string; interesse: { data?: unknown; convidados?: unknown } | null;
-  contexto?: { campanhaSitePendente?: unknown; pedidoFestaMensagemId?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
+  contexto?: { campanhaSitePendente?: unknown; pedidoFestaMensagemId?: unknown; pedidoOrigemMensagemId?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
 
 // Formato gerado pelo site do buffet. Só o identificador da campanha é usado na consulta.
 export function campanhaDaMensagemSite(empresa: string, texto: string | null): string | null {
@@ -141,9 +142,10 @@ function travarTelefone(tx: DbExecutor, empresaId: string, digitos: string) {
  * empresas: a mudança comercial em curso confirma antes da decisão. Só a empresa é conhecida antes da trava da conversa
  * (a referência é lida sob ela e a ordem não muda), então TODA captura da empresa do opt-in usa FOR SHARE, sem upgrade
  * no meio da transação; as demais seguem FOR KEY SHARE, como na 1a.
+ * 162: com a origem de anúncios instalada, toda empresa pode atribuir pelo plano: todas usam FOR SHARE, pelo mesmo motivo.
  */
-function travarEmpresa(tx: DbExecutor, empresaId: string) {
-  return tx.query(empresaId === empresaDoSiteKidmais() ? 'SELECT id FROM empresas WHERE id=$1 FOR SHARE' : 'SELECT id FROM empresas WHERE id=$1 FOR KEY SHARE', [empresaId]);
+async function travarEmpresa(tx: DbExecutor, empresaId: string) {
+  return tx.query(empresaId === empresaDoSiteKidmais() || await temOrigens(tx) ? 'SELECT id FROM empresas WHERE id=$1 FOR SHARE' : 'SELECT id FROM empresas WHERE id=$1 FOR KEY SHARE', [empresaId]);
 }
 
 /**
@@ -161,12 +163,15 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      AND c.oportunidade_pendente_em IS NOT NULL FOR UPDATE SKIP LOCKED`, [conversaId, escopo.empresaId, escopo.ambiente])).rows[0];
   if (!linha) return 'SEM_PENDENCIA';
   const c = linha.c;
-  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE id=$1", [c.id]);
-  async function atribuir(contatoId: string) {
-    const campanha = c.contexto?.campanhaSitePendente;
-    if (typeof campanha !== 'string') return;
+  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE id=$1", [c.id]);
+  async function atribuir(contatoId: string, pedidoNovo: boolean) {
+    const campanha = c.contexto?.campanhaSitePendente, ultimo = c.contexto?.pedidoFestaMensagemId;
+    // 162: primeiro a prova (anúncio assinado pela Meta ou protocolo do clique no site); a referência escrita na mensagem,
+    // que pode ser copiada, só vale quando nenhuma chegada comprovada serve ao pedido. Falha da prova não cai na referência.
     // r2 (P1): falha da atribuição não desfaz o cartão nem adia a conversa. r3: o cartão segue sem campanha, nada é guardado.
-    if (!await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha) && sinal) sinal.atribuicaoFalhou = true;
+    const chegada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro: c.contexto?.pedidoOrigemMensagemId ?? ultimo, ultimo }, contatoId, pedidoNovo);
+    const falhou = chegada === 'FALHOU' || (chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha));
+    if (falhou && sinal) sinal.atribuicaoFalhou = true;
   }
   // Número fora do formato do funil nunca vira cartão.
   if (!/^[0-9]{10,15}$/.test(c.contato)) { await limpar(); return 'IGNORADO'; }
@@ -193,7 +198,7 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      ORDER BY (o.conversa_id = $5::uuid) DESC NULLS LAST, k.recebido_em DESC, k.id FOR UPDATE OF k`, [c.empresa_id, variantes, c.ambiente, FECHAMENTO_ABERTO, c.id])).rows;
   const aberto = abertos[0];
   if (aberto) {
-    if (aberto.conversa_id === c.id && aberto.novo_contato) await atribuir(aberto.id);
+    if (aberto.conversa_id === c.id && aberto.novo_contato) await atribuir(aberto.id, false);
     // Só o cartão do Wall-e ainda em "Novo contato" é atualizado; cartão do site, manual ou em negociação é da equipe.
     if (aberto.walle && aberto.novo_contato && ((data && data !== aberto.data) || (convidados && convidados !== aberto.convidados))) {
       const r = await tx.query(`UPDATE marketing_contatos SET data_desejada=COALESCE($2::date,data_desejada),convidados=COALESCE($3::int,convidados),atualizado_em=clock_timestamp()
@@ -225,7 +230,7 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
     await tx.query(`INSERT INTO auditoria(ator_tipo,acao,entidade_tipo,entidade_id,dados_antes,dados_depois,origem)
       VALUES('SISTEMA','OPORTUNIDADE_REATIVADA','MARKETING_CONTATO',$1,$2::jsonb,$3::jsonb,'CRM_INTERNO')`,
       [arquivo.id,JSON.stringify({status:arquivo.status}),JSON.stringify({status:'NOVO',empresaId:c.empresa_id,motivo:'NOVO_PEDIDO_WHATSAPP'})]);
-    await atribuir(arquivo.id);
+    await atribuir(arquivo.id, true);
     await limpar();
     return 'ATUALIZADO';
   }
@@ -246,7 +251,7 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
     throw new Error('OPORTUNIDADE_CHAVE_EM_USO');
   }
   await tx.query('INSERT INTO whatsapp_atendimento_oportunidades(contato_id,empresa_id,ambiente,conversa_id) VALUES($1,$2,$3,$4)', [criado.id, c.empresa_id, c.ambiente, c.id]);
-  await atribuir(criado.id);
+  await atribuir(criado.id, true);
   await limpar();
   return 'CRIADO';
 }
@@ -377,7 +382,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // Uma marca ainda não confirmada numa irmã faz esta leitura esperar; o UPDATE seguinte, nova instrução, já a enxerga e limpa.
   await tx.query(`SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     ORDER BY id FOR UPDATE`, [empresa, ambiente, conversaId, variantes]);
-  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
+  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     AND oportunidade_pendente_em IS NOT NULL`, [empresa, ambiente, conversaId, variantes]);
   if (/^[0-9]{10,15}$/.test(contato)) await travarTelefone(tx, empresa, contato);
   // A atribuição pode vir do site ou da equipe. O histórico e os dados associados podem citar o titular:

@@ -40,6 +40,8 @@ export const INGESTAO = {
   porOrigemECampanha: { limite: 20, janelaMs: 60_000 },
   porCampanha: { limite: 300, janelaMs: 60_000 },
 } satisfies Record<string, Regra>;
+/** Protocolos do botão de WhatsApp do site (162), por hora: 20 por origem e site; sem origem, 200 por site. */
+const PROTOCOLO: Regra = { limite: 20, janelaMs: 3_600_000 };
 export const SEM_ORIGEM_FATOR = 10;
 const MAXIMO_CHAVES = 20_000;
 /**
@@ -69,6 +71,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   const porIp = new Map<string, Balde>();
   const porEntidade = new Map<string, Map<string, Balde>>();
   const ingestao = new Map<string, Balde>();
+  const protocolos = new Map<string, Balde>();
   /** Recusa uma chave NOVA quando o mapa está cheio mesmo depois de tirar os vencidos (fail-closed sob ataque). */
   function semEspaco<T>(mapa: Map<string, T>, maximo: number, venceu: (v: T) => boolean) {
     if (mapa.size < maximo) return false;
@@ -116,7 +119,13 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
         ?? contarIngestao(`campanha:${campanha}`, INGESTAO.porCampanha);
       return espera;
     },
-    tamanho: () => porIp.size + porEntidade.size + ingestao.size,
+    /** Protocolo do clique no WhatsApp do site, em mapa próprio. `site` é o id resolvido no servidor, nunca texto do pedido. */
+    protocolo(origem: string | null, site: string): number | null {
+      const t = agora(), chave = `${origem ?? "*"}|${site}`;
+      if (!protocolos.has(chave) && semEspaco(protocolos, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(PROTOCOLO.janelaMs / 1000);
+      return contar(protocolos, chave, origem ? PROTOCOLO : { ...PROTOCOLO, limite: PROTOCOLO.limite * SEM_ORIGEM_FATOR }, t);
+    },
+    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size,
   };
 }
 
@@ -159,6 +168,11 @@ export async function limitarPublico(
 export function limitarIngestao(request: { headers: { get(nome: string): string | null } }, campanha: string) {
   const espera = limitador.ingestao(ipDaRequisicao(request), campanha.toLowerCase());
   return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** Este clique ainda pode levar protocolo? Acima da cota o botão segue abrindo o WhatsApp, só que sem ele. */
+export function protocoloPermitido(request: { headers: { get(nome: string): string | null } }, siteId: string) {
+  return limitador.protocolo(ipDaRequisicao(request), siteId) === null;
 }
 
 function respostaDoLimite(espera: number) {

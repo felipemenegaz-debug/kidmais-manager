@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { trechoParaRegistro, type ConfiguracaoAtendimento } from '../core.ts';
+import { daEmpresa, trechoParaRegistro, type ConfiguracaoAtendimento } from '../core.ts';
 import { retornoForaDoHorario } from '../horario.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
@@ -69,12 +69,14 @@ const pacoteComFaixa = (p: PacoteResumo) => { const f = faixaConvidados(p); retu
 const turnoTexto = (catalogos: Catalogos, codigo: string | null | undefined) => { const t = catalogos.turnos.find((x) => x.codigo === codigo); return t ? `${t.nome} (${hora(t.inicio)} às ${hora(t.fim)})` : null; };
 const nomePacote = (catalogos: Catalogos, codigo: string | null | undefined) => catalogos.pacotes.find((p) => p.codigo === codigo)?.nome ?? null;
 const nomeUnidade = (catalogos: Catalogos, id: string | null | undefined) => catalogos.unidades.find((u) => u.id === id)?.nome ?? null;
+/** " (A, B e C)"; sem opção cadastrada, nada (empresa nova mostrava "qual pacote ()", 16/12/2026). */
+const opcoesEntreParenteses = (itens: string[]) => (itens.length ? ` (${lista(itens)})` : '');
 const PERGUNTA: Record<CampoPendente, (c: Catalogos) => string> = {
   data: () => 'a data da festa (dia, mês e ano)',
-  turno: (c) => `o período (${lista(c.turnos.map((t) => `${t.nome.toLowerCase()}, ${hora(t.inicio)} às ${hora(t.fim)}`))})`,
+  turno: (c) => `o período${opcoesEntreParenteses(c.turnos.map((t) => `${t.nome.toLowerCase()}, ${hora(t.inicio)} às ${hora(t.fim)}`))}`,
   convidados: () => 'quantos convidados',
-  pacote: (c) => `qual pacote (${lista(c.pacotes.map((p) => p.nome))})`,
-  unidade: (c) => `qual unidade (${lista(c.unidades.map((u) => u.nome))})`,
+  pacote: (c) => `qual pacote${opcoesEntreParenteses(c.pacotes.map((p) => p.nome))}`,
+  unidade: (c) => `qual unidade${opcoesEntreParenteses(c.unidades.map((u) => u.nome))}`,
   tema: () => 'o tema da festa',
 };
 
@@ -1583,7 +1585,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'EXTERNO': await externo(e, i, intencoes); break;
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
       case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec|obg|gratid|grat[ao]\b)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
-      case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem, e você?' : ''} ${jaApresentado ? 'Em que posso ajudar?' : `Sou o Wall-e, agente inteligente da ${e.config.nome}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. ${OFERTA_PESSOA} Como posso ajudar?`}`); } break;
+      case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem, e você?' : ''} ${jaApresentado ? 'Em que posso ajudar?' : `Sou o Wall-e, agente inteligente ${daEmpresa(e.config.nome)}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. ${OFERTA_PESSOA} Como posso ajudar?`}`); } break;
       // Rodada 21: o menu genérico não entra aqui ("à tarde" no meio do orçamento recebia o menu antes da pergunta): sem
       // nada a dizer, o fim da rodada pergunta o que falta ou, como último recurso, mostra o menu.
       case 'OUTRO': break;
@@ -1700,7 +1702,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const apresentar = !jaApresentado && !intencoes.every((i) => ['CONFIRMACAO', 'SAUDACAO'].includes(i.tipo));
   if (!opcoes.sugestao && !s?.reclamacao && !soSaudacao && e.paragrafos.length) {
     const c = cumprimentoDoCliente(entrada.texto);
-    const abertura = [c.periodo || c.comoVai ? `${c.periodo ?? 'Olá'}!${c.comoVai ? ' Tudo bem, e você?' : ''}` : apresentar ? 'Olá!' : '', apresentar ? `Sou o Wall-e, agente inteligente da ${e.config.nome}.${e.encaminhar.length ? '' : ` ${OFERTA_PESSOA}`}` : ''].filter(Boolean).join(' ');
+    const abertura = [c.periodo || c.comoVai ? `${c.periodo ?? 'Olá'}!${c.comoVai ? ' Tudo bem, e você?' : ''}` : apresentar ? 'Olá!' : '', apresentar ? `Sou o Wall-e, agente inteligente ${daEmpresa(e.config.nome)}.${e.encaminhar.length ? '' : ` ${OFERTA_PESSOA}`}` : ''].filter(Boolean).join(' ');
     // O menu (nada a dizer) fica na mesma frase da abertura: um parágrafo só, como a resposta à saudação.
     // (o menu já diz como falar com uma pessoa: a oferta da apresentação não se repete)
     if (abertura && e.paragrafos[0].texto === MENU) e.paragrafos[0] = { ...e.paragrafos[0], texto: `${abertura.replace(` ${OFERTA_PESSOA}`, '')} ${MENU}` };

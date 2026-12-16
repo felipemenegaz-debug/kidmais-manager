@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { carregarModulo } from '../../../lib/acessos/teste-carregador.ts';
 import { carregarComponente, cssFalso, elementos } from '../teste-componente.ts';
 import * as evento from './atribuicao-alterada.ts';
+import * as origemAnuncio from '../../../lib/marketing/origem-anuncio.ts';
 
 // Origem e campanha salvas na fila ("Origem e campanha") ou na conversão ("Para completar os números"): todos os
 // painéis da página de Marketing que leem a atribuição recarregam juntos.
@@ -49,7 +50,7 @@ async function salvarOrigem(alvoTipo: string, alvoId: string, enviados: unknown[
   const dados = { vigente: null, historico: [], campanhas: [{ id: 'c1', nome: 'Dezembro' }],
     origens: [{ codigo: 'INSTAGRAM', rotulo: 'Instagram', ativa: true, ordem: 1, personalizada: false }] };
   const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
-    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v }, './marketing.module.css': cssFalso, './atribuicao-alterada': evento,
+    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v }, '@/lib/marketing/origem-anuncio': origemAnuncio, './marketing.module.css': cssFalso, './atribuicao-alterada': evento,
     './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }),
       enviarMarketing: async (_u: string, corpo: unknown) => { enviados.push(corpo); return {}; } },
   });
@@ -107,4 +108,15 @@ test('sem janela (servidor), avisar e ouvir não fazem nada', () => {
   alvo.addEventListener(evento.EVENTO_ATRIBUICAO_ALTERADA, () => { n++; });
   evento.avisarAtribuicaoAlterada(alvo);
   assert.equal(n, 1);
+});
+
+test('"Perdas por motivo e origem" mostra o nome do anúncio da Meta, nunca META_ANUNCIO', () => {
+  const dados = { perdas: [{ motivo: 'PRECO', origem: 'META_ANUNCIO', quantidade: 1 }, { motivo: 'PRECO', origem: 'INSTAGRAM', quantidade: 2 }], conversoes: [] };
+  const { react } = reactFalso();
+  const comum = { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), EstadoCarga: () => null };
+  const funil = carregarModulo('components/admin/oportunidades/RelatorioFunil.tsx', { react, comum, 'oportunidades.module.css': {} });
+  const tela = JSON.stringify((funil.default as (p: unknown) => unknown)({ consulta: '', origens: [{ codigo: 'INSTAGRAM', rotulo: 'Instagram' }] }));
+  assert.match(tela, /Anúncio da Meta \(Facebook ou Instagram\)/);
+  assert.match(tela, /"Instagram"/);
+  assert.doesNotMatch(tela, /"children":"META_ANUNCIO"/);
 });

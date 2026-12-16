@@ -19,6 +19,7 @@ import { gravarPerda } from '../oportunidades/perda.ts';
 import { herdarAcoesDoContato } from '../oportunidades/conversao.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { ambienteDoDeploy } from '../oportunidades/ambiente.ts';
+import { chegadasDoContato, type ChegadaDoContato } from '../whatsapp/atendimento/origem-chegada.ts';
 
 export const ORIGEM_SITE = "SITE_PUBLICO";
 export const STATUS_CONTATO = ["NOVO", "EM_ATENDIMENTO", "CONVERTIDO", "DESCARTADO", "ARQUIVADO", "ARQUIVADO_ATENDIMENTO", "SPAM", "DUPLICADO"] as const;
@@ -239,6 +240,8 @@ export type DetalheContato = ContatoLista & {
   mensagem: string | null;
   atribuicoes: Atribuicao[];
   origemCliente: Atribuicao | null;
+  /** 162: anúncio ou clique no site comprovado nas mensagens desta conversa. Informativo: quem decide a origem é a atribuição. */
+  chegadas: ChegadaDoContato[];
   fechamentosDoCliente: Array<{ id: string; dataEvento: string; status: string; origemDefinida: boolean; vinculadoAOutroContato: boolean }>;
   /** r5 (P2): só no cartão anonimizado — os mesmos registros que levam a exclusão a pôr o cartão em `revisar`. */
   registrosParaRevisar: RegistroParaRevisar[];
@@ -311,6 +314,7 @@ export async function detalheContato(tx: DbExecutor, empresaId: string, contatoI
   )).rows : [];
   return {
     ...base, mensagem: mensagem.rows[0]?.mensagem ?? null, atribuicoes, origemCliente,
+    chegadas: base.anonimizado ? [] : await chegadasDoContato(tx, empresaId, ambienteDoDeploy(), contatoId),
     fechamentosDoCliente: fechamentos.map((f) => ({ id: f.id, dataEvento: f.data_evento, status: f.status, origemDefinida: f.origem_definida, vinculadoAOutroContato: f.outro })),
     registrosParaRevisar: revisar ? await registrosParaRevisar(tx, empresaId, contatoId) : [],
   };

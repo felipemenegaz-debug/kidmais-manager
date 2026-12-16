@@ -194,6 +194,10 @@ const SENSIVEL = new RegExp('(?<![a-z])(?:' + [
 ].join('|') + ')(?![a-z])');
 const SIGLAS_SENSIVEIS = /(?<![\p{L}])(?:APLV|TEA|TDAH|TOD|CID|PKU|HIV|UTI|LGBTQIA\+?|PCD)(?![\p{L}])/u;
 const semAcentoMinusculo = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Nomes de empresa que começam por palavra masculina; os demais seguem com "da" (a empresa). */
+const NOME_MASCULINO = /^(?:atelie|bosque|buffet|bufe|cantinho|castelo|centro|circo|clube|complexo|espaco|estudio|grupo|hotel|instituto|jardim|mundo|palacio|parque|planeta|quintal|rancho|recanto|reino|restaurante|salao|sitio|studio)(?![\p{L}\p{N}])/u;
+/** "do Buffet Arco-Íris", "da Kidmais": usado na apresentação do Wall-e e na prévia da configuração. */
+export const daEmpresa = (nome: string) => `${NOME_MASCULINO.test(semAcentoMinusculo(nome.trim())) ? 'do' : 'da'} ${nome}`;
 export function dadoSensivel(texto: string | null | undefined) {
   const n = normalizarParaPrivacidade(texto);
   const s = semAcentoMinusculo(n);
@@ -386,7 +390,9 @@ export function responder(config: ConfiguracaoAtendimento, plano: Interpretacao,
 export const APP_META = 'META_CLOUD';
 /** `midia` (Wall-e A1): só áudio da Meta, com o id da mídia (1–512) e o tipo informado; o áudio em si nunca é guardado. */
 export type MidiaEntrada = { tipo: 'AUDIO'; id: string; mime: string | null };
-export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null; midia?: MidiaEntrada };
+export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null; midia?: MidiaEntrada;
+  /** 162: anúncio da Meta que abriu a conversa e número que recebeu a mensagem (escopo do protocolo do site). */
+  referral?: { anuncioId: string; ctwaClid: string | null }; numeroDestino?: string | null };
 export const NOME_PERFIL_MAX = 80;
 /**
  * Nome de perfil apresentável: sem caracteres de controle/formatação, espaços colapsados, até 80 caracteres.
