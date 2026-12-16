@@ -186,6 +186,8 @@ const MODELOS = {
   // até a 160 (o mapa dos dados pessoais confere as colunas da tabela nova).
   "159": { banco: "kidmais_v1_modelo_159", ate: "159", sem: ["098"] },
   "160": { banco: "kidmais_v1_modelo_160", ate: "160", sem: ["098"] },
+  // Área da família, link do cliente (161, LOCAL 14/12/2026): o inventário inteiro até a 161.
+  "161": { banco: "kidmais_v1_modelo_161", ate: "161", sem: ["098"] },
   // Atribuição de anúncios (162, LOCAL 14/12/2026): o inventário inteiro até a 162 (a suíte da migration parte da 160).
   "162": { banco: "kidmais_v1_modelo_162", ate: "162", sem: ["098"] },
   // 16/12/2026: ocupação por festa (163, LOCAL): as suítes de agenda e contratos com o corpo novo de kidmais019_ocupa.
@@ -306,6 +308,7 @@ async function fixture046(client, arquivo046) {
 const PORTOES_MODELO = Object.freeze({
   "135": Object.freeze({ nome: "portao_135", valor: "deploy-novo-live-sem-gravador-antigo" }),
   "160": Object.freeze({ nome: "portao_160", valor: "codigo-com-assinatura-160-live" }),
+  "161": Object.freeze({ nome: "portao_161", valor: "codigo-com-inventario-161-live" }),
   "163": Object.freeze({ nome: "portao_163", valor: "codigo-com-conjunto-163-live" }),
 });
 
@@ -314,7 +317,7 @@ async function aplicarMigration(client, arquivo, checks) {
   const exigidos = checks(arquivo);
   if (arquivo.split("_")[1] === "046") await fixture046(client, arquivo);
   for (const c of exigidos.filter((x) => x.includes("precheck"))) await client.query(ler(`database/checks/${c}`));
-  // 135, 160 e 163: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
+  // 135, 160, 161 e 163: o portão de deploy é declarado só na sessão do modelo descartável (como as suítes do Wall-e); some no RESET.
   const portao = PORTOES_MODELO[arquivo.split("_")[1]];
   if (portao) await client.query(`SET kidmais.${portao.nome} = '${portao.valor}'`);
   // Astra r1 (P3): se a migration falhar dentro do BEGIN dela, a transação fica abortada; o RESET do finally falharia e

@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
-import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
+import { revogarLinksDaPessoa, SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
-import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
+import { segredoSeInstalado } from "./link-cliente-instalado.ts";
+import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
 import { travarCadastro, travarFestasDoCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
@@ -77,6 +79,8 @@ async function segundo(tx: DbExecutor, festaId: string): Promise<{ id: string; w
 export type PapelArea = "CONTRATANTE" | "SEGUNDO_RESPONSAVEL";
 
 export type ResumoAreaFamilia = {
+  /** Cadastro do contratante: o link do cliente (161) é dele. */
+  clienteId: string;
   aberta: boolean;
   fechaEm: string;
   pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
@@ -178,7 +182,7 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
     [f.festaId],
   )).rows;
   return {
-    aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
+    clienteId: f.clienteId, aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
     aparelhos: aparelhos.map((a) => ({ id: a.id, papel: a.papel, aparelho: a.aparelho, entrouEm: new Date(a.criado_em).toISOString(),
       ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar, porOutraFesta: a.por_outra_festa?.slice(0, 10) ?? null })),
     acoes: await resumoAcoes(tx, f),
@@ -189,7 +193,7 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
  * Link novo para a pessoa (o anterior dela cai com NOVO_LINK). Vale até o fechamento da área (no máximo 400 dias).
  * Devolve o caminho com o token no fragmento (#): o fragmento não vai ao servidor nem aos logs de acesso.
  */
-export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, papel: PapelArea) {
+export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, papel: PapelArea, segredo: Buffer | null = null) {
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
   if (!f.aberta) throw FECHADA();
   let pessoaId: string;
@@ -199,12 +203,14 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
     if (!s) throw new AreaFamiliaError("SEGUNDO_AUSENTE", "Cadastre o segundo responsável antes de enviar o link.", 409);
     pessoaId = s.id;
   }
-  await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [f.festaId, pessoaId]);
-  const token = gerarTokenArea();
+  await revogarLinksDaPessoa(tx, f.festaId, pessoaId);
+  // Com o segredo (161), o token vem do id do link e pode ser mostrado de novo (lib/area-familia/link-cliente.ts).
+  const linkId = randomUUID();
+  const token = tokenDoLinkDaFesta(linkId, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ expira_em: Date }>(
-    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid) RETURNING expira_em`,
-    [pessoaId, f.festaId, f.empresaId, hashTokenArea(token), f.fechaEm, ctx.usuarioId],
+    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id, id)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid, $7::uuid) RETURNING expira_em`,
+    [pessoaId, f.festaId, f.empresaId, hashTokenArea(token), f.fechaEm, ctx.usuarioId, linkId],
   )).rows[0];
   await evento(tx, f, ctx, "LINK_GERADO", pessoaId);
   return { caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };

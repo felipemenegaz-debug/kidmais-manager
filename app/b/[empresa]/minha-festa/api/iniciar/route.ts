@@ -6,6 +6,7 @@ import {
   pepperIdentidade, recusaGenerica, responderArea,
 } from "@/lib/area-familia/http";
 import { LIMITES } from "@/lib/area-familia/limites";
+import { entradaPeloLinkDoCliente } from "@/lib/area-familia/link-cliente";
 import { CODIGO_EMPRESA_AREA } from "@/lib/area-familia/tokens";
 import { withTransaction } from "@/lib/db/postgres";
 import { registrar } from "@/lib/log/registro";
@@ -34,7 +35,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/iniciar", async function 
   try {
     const limite = await limitarArea(request, LIMITES.AREA_INICIAR_ORIGEM, `empresa:${empresa}`, pepper);
     if (limite) return limite;
-    const r = await withTransaction((tx) => iniciarEntrada(tx, { pepper, enviarOtp: enviarOtpComAmbiente }, {
+    const r = await withTransaction((tx) => iniciarEntrada(tx, { pepper, enviarOtp: enviarOtpComAmbiente, linkCliente: entradaPeloLinkDoCliente() }, {
       empresaCodigo: empresa, token: dados.data.token, documento: dados.data.documento ?? null,
     }));
     if (!r.ok) return r.motivo === "LIMITE" ? muitasTentativas() : recusaGenerica();

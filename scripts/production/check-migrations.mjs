@@ -348,14 +348,17 @@ const approvedFiles = [
   // 160: autorização do lembrete de aniversário na área da família (fidelidade 3b), LOCAL 13/12/2026, vault
   // "Plano fidelidade 3b lembrete 20261212". Só pelo registro, com autorização de Felipe.
   '20261213_160_lembrete_aniversario.sql',
+  // 161: link do contratante por cliente e buffet na área da família (sem data), com trilha de quem gerou/viu/revogou, LOCAL
+  // 14/12/2026, vault "Plano area da familia link do cliente 20261214". Só pelo registro, com autorização de Felipe.
+  '20261214_161_area_familia_link_cliente.sql',
   // 162: atribuição de anúncios no WhatsApp (anúncio da Meta e clique no site), LOCAL 14/12/2026,
-  // docs/MARKETING_ATRIBUICAO_ANUNCIOS.md. A 161 está reservada por outra frente. Só pelo registro, com autorização de Felipe.
+  // docs/MARKETING_ATRIBUICAO_ANUNCIOS.md. Independente da 161. Só pelo registro, com autorização de Felipe.
   '20261215_162_atribuicao_anuncios.sql',
   // 163: kidmais019_ocupa avalia a formalização só do contrato da própria festa (agenda pública lenta), LOCAL 16/12/2026, vault
-  // "Agenda publica lenta diagnostico 20261216". Independente da 162. Só pelo registro, com autorização de Felipe.
+  // "Agenda publica lenta diagnostico 20261216". Independente da 161 e da 162. Só pelo registro, com autorização de Felipe.
   '20261216_163_ocupa_por_festa.sql',
   // 165: ordem fixa das junções nas três funções da formalização (agenda pública lenta, planejamento), LOCAL 16/12/2026, vault
-  // "Agenda publica lenta diagnostico 20261216". Independente da 162. Só pelo registro, com autorização de Felipe.
+  // "Agenda publica lenta diagnostico 20261216". Independente da 161 e da 162. Só pelo registro, com autorização de Felipe.
   '20261216_165_ordem_juncoes_formalizacao.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,
@@ -385,7 +388,7 @@ const checkFiles = {
   '081': ['20261011_081_postcheck.sql'],
   '082': ['20261011_082_postcheck.sql'],
 };
-const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162', '163', '165'];
+const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '165'];
 const idLabel = id => /^\d+$/.test(id) ? String(Number(id)) : id.replace(/^0+/, '');
 const requiredChecks = file => {
   const id = file.split('_')[1];
@@ -433,7 +436,7 @@ function inspectInventory(entries, hasCheck) {
   r.pending.push('073_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   for (const id of ['074', '074A', '075', '076', '077', '078']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('079_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
-  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162', '163', '165']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '165']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   return r;
 }
 async function check(env, options = {}) {

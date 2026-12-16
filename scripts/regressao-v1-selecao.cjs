@@ -344,19 +344,22 @@ const ESTADO_POSTGRES = {
   // 12/11/2026 (LOCAL): reserva por e-mail do código OTP contra as CHECKs da 008/010 (sem migration), corridas reais do botão.
   "lib/identidade/reserva-email.postgres.test.ts": { descartavel: "112" },
   // 14/11/2026 (LOCAL): área "Minha festa" F1 (123): entrada, recusas, limites, sair, painel do buffet e travas do banco.
-  "lib/area-familia/area-familia.postgres.test.ts": { descartavel: "123", tambem: ["125", "160"] },
-  "lib/area-familia/leitura.postgres.test.ts": { descartavel: "123", tambem: ["125", "160"] },
+  "lib/area-familia/area-familia.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161"] },
+  "lib/area-familia/leitura.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161"] },
   // 15/11/2026 (LOCAL): área "Minha festa" F3 (125): ações da família e do painel, travas do banco, down com dados e ciclo.
-  "lib/area-familia/acoes.postgres.test.ts": { descartavel: "125", tambem: ["123", "160"] },
+  "lib/area-familia/acoes.postgres.test.ts": { descartavel: "125", tambem: ["123", "160", "161"] },
   "lib/area-familia/migration-125.postgres.test.ts": { descartavel: "125" },
   "lib/area-familia/migration-156.postgres.test.ts": { descartavel: "125" },
-  "lib/area-familia/varias-festas.postgres.test.ts": { descartavel: "125", tambem: ["160"] },
+  "lib/area-familia/varias-festas.postgres.test.ts": { descartavel: "125", tambem: ["160", "161"] },
   // 10/12/2026 (LOCAL): festas passadas, só leitura (subfatia 2, sem migration); sem a 156 (125) e com ela (156).
-  "lib/area-familia/festas-passadas.postgres.test.ts": { descartavel: "125", tambem: ["156", "160"] },
+  "lib/area-familia/festas-passadas.postgres.test.ts": { descartavel: "125", tambem: ["156", "160", "161"] },
   // 13/12/2026 (LOCAL): fidelidade 3b (160): ciclo da migration sobre a 159 e o comportamento do lembrete sobre a 160.
   // Astra r3: as suítes de comportamento da área (123/125/156) também rodam sobre a 160 (critério de pronto da 3b).
   "lib/area-familia/migration-160.postgres.test.ts": { descartavel: "159" },
-  "lib/area-familia/lembrete.postgres.test.ts": { descartavel: "160" },
+  "lib/area-familia/lembrete.postgres.test.ts": { descartavel: "160", tambem: ["161"] },
+  // 14/12/2026 (LOCAL): link do cliente (161): ciclo da migration sobre a 160 e o comportamento (painel, entrada, mescla, corridas).
+  "lib/area-familia/migration-161.postgres.test.ts": { descartavel: "160" },
+  "lib/area-familia/link-cliente.postgres.test.ts": { descartavel: "161", tambem: ["160"] },
   // 18/11/2026 (LOCAL): MCP etapa 0b (126): ciclo da migration do escopo clientes:read e leitores de festa por nome.
   "lib/integracoes/oauth/migration-126.postgres.test.ts": { descartavel: "126" },
   // 19/11/2026 (LOCAL): guarda dos clientes fase 1a (127): marca de saída por telefone/e-mail.
@@ -430,8 +433,8 @@ const ESTADO_POSTGRES = {
   // 07/12/2026 (F4a): modelo 152 -> 146 (a 146 vem depois da 152) para cobrir contrato_reservas_horario.encerramento.
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
-  // 14/12/2026 (162): modelo 160 -> 162 para classificar as tabelas da atribuição de anúncios.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162" },
+  // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -514,7 +517,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "162"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "160", "161", "162"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

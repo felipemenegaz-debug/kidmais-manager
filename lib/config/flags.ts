@@ -180,6 +180,7 @@ export const FLAGS = [
   { nome: "SITE_PRECOS_PUBLICADOS", tipo: "permanente", dono: "site", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: LONGA, nota: RENDER },
   { nome: "PRE_RESERVA_COMPROVANTE", tipo: "liberacao-gradual", dono: "pre-reserva", convencao: '"on" liga; ausente desliga', leitura: ON, revisarEm: GRADUAL, nota: RENDER },
   { nome: "PRE_RESERVA_COMPROVANTE_AVISOS_EMBUTIDO", tipo: "liberacao-gradual", dono: "pre-reserva", convencao: '"on" liga (exige PRE_RESERVA_COMPROVANTE); ausente desliga', leitura: ON, revisarEm: GRADUAL },
+  { nome: "AREA_FAMILIA_LINK_CLIENTE_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AREA_FAMILIA_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "CADASTRO_PUBLICO_ATIVO", tipo: "permanente", dono: "cadastro", convencao: '"true" (trim, minúsculas) liga; ausente desliga', leitura: liga("true", { trim: true, caixa: "minusculas" }), revisarEm: LONGA, nota: RENDER },
 

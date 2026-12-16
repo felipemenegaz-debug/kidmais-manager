@@ -64,6 +64,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   area_familia_aviso_empresa: { EMPRESA: "texto" },
   area_familia_avisos_pagamento: { CONTRATO: "observacao", SEM_DADO_PESSOAL: "estado" },
   area_familia_eventos: { HISTORICO: "motivo", SEM_DADO_PESSOAL: "tipo" },
+  // 161 (link do cliente): motivos são códigos fixos; o token fica só como SHA-256.
+  area_familia_link_eventos: { SEM_DADO_PESSOAL: "motivo tipo" },
   area_familia_sessoes: { CONTRATO: "aparelho motivo_revogacao", SEM_DADO_PESSOAL: "token_hash" },
   assinatura_arrependimentos: { EMPRESA: "aviso_interno canal conclusao_referencia email_conclusao email_confirmacao intermediador_referencia motivo protocolo provedor_assinatura_id restituicao_assinatura_id restituicao_cobranca_ids situacao situacao_assinatura" },
   assinatura_avisos: { EMPRESA: "estado id_externo mensagem tipo ultimo_erro" },
@@ -80,6 +82,7 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   buffet_itens: { SEM_DADO_PESSOAL: "codigo descricao nome" },
   cadastros_empresas: { EMPRESA: "documento" },
   cadastros_publicos: { EMPRESA: "email nome privacidade_hash privacidade_versao senha_hash situacao termos_hash termos_versao token_hash" },
+  cliente_links_area: { SEM_DADO_PESSOAL: "motivo_revogacao token_hash" },
   clientes: { CLIENTE: "bairro cep cidade cnpj complemento cpf email logradouro nome_completo nome_fantasia numero observacoes razao_social representante_cpf representante_nome rg telefone uf whatsapp", SEM_DADO_PESSOAL: "status tipo_pessoa" },
   cobranca_eventos: { EMPRESA: "assinatura_provedor_id checkout_provedor_id cobranca_provedor_id criado_no_provedor evento_id provedor referencia_externa situacao tipo ultimo_erro" },
   configuracao_agenda: { SEM_DADO_PESSOAL: "codigo nome" },
