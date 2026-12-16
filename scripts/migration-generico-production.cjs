@@ -509,6 +509,17 @@ const MIGRATIONS = Object.freeze({
     // CREATE TABLE no schema; ALTER TABLE (troca do CHECK) em marketing_atribuicoes (posse); REFERENCES nas outras. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_atribuicoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos',
       'marketing_sites', 'marketing_campanhas', 'marketing_contatos', 'whatsapp_atendimento_conversas', 'whatsapp_atendimento_mensagens']}}),
+  '163': congelar({escopo: 'a ocupação da festa avalia a formalização só do contrato dela: troca o corpo de kidmais019_ocupa(uuid), que para festa não confirmada avaliava kidmais019_formalizacao em todos os contratos do sistema a cada chamada; mesmo resultado, assinatura, volatilidade e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige o conjunto 124 do módulo Festa e o código que aceita o conjunto 163 LIVE em tudo (portão de deploy)',
+    arquivos: [['precheck', 'database/checks/20261216_163_precheck.sql', 'f276f4e833abafe89246afbda618f8779031a10657559eaec7b00d509add9c18'],
+      ['migration', 'database/migrations/20261216_163_ocupa_por_festa.sql', 'd0e413f91bfcc80e77dfde6c11b790876cf3ab24dc3e009245928961ab06cc5b'],
+      ['postcheck', 'database/checks/20261216_163_postcheck.sql', '076bbf9e27fda47b93934f220670cbd4a8bdcb59fd990a24eb1870ce6c6c3736']],
+    // Troca pura de um corpo: criados = corpo da 163, origem = corpo da 019. Nenhum dos dois (deriva ou função ausente) = parcial, sem
+    // reserva no registro. Sem `removidos`: os dois hashes são da mesma função e nunca valem juntos. Qualquer outra assinatura de
+    // kidmais019_ocupa no schema public = parcial, antes ou depois da 163: o postcheck a recusa.
+    criados: [corpo('corpo 163 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', 'a1c9649f72ec05c50a8788b427bdb13a895fbd821ed20d36255f8329b2e638e4')],
+    proibidos: [['sobrecarga de kidmais019_ocupa', `EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'kidmais019_ocupa' AND p.oid IS DISTINCT FROM to_regprocedure('public.kidmais019_ocupa(uuid)'))`]],
+    origem: [corpo('corpo 019 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f')],
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais019_ocupa(uuid)'], referenciadas: []}}),
   '164': congelar({escopo: 'contrato com a página das assinaturas num arquivo só: contrato_documentos.categoria passa a aceitar CONTRATO_ASSINADO, coluna nova documento_origem_id (FK composta para o contrato da mesma versão, obrigatória só nessa categoria), índice único de um por versão, função kidmais164_contrato_assinado_coerente e gatilho BEFORE INSERT só dessa categoria (mesma versão, revisão e retrato, as duas assinaturas do mesmo documento e os bytes do original preservados); nenhuma linha muda; ACCESS EXCLUSIVE em contrato_documentos até o COMMIT; o código confere o catálogo a cada uso e funciona sem ela',
     arquivos: [['precheck', 'database/checks/20261216_164_precheck.sql', 'b599779d8a8ce0dfbc2a52e53297a0bcac0810a9d329195c968da125a02aebab'],
       ['migration', 'database/migrations/20261216_164_contrato_com_assinaturas.sql', 'f6bf8f54bfe4c378c31cc51592e90c38ec8652528e9c32d0a369604e6e26df5c'],
@@ -967,7 +978,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '164']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
