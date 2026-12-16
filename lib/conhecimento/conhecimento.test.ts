@@ -236,6 +236,8 @@ test("corpus versionado do repositório: íntegro, só da plataforma e APROVADO 
       const corpus: Corpus = { documentos: real.documentos.map((x) => (x === d ? { ...x, situacao } : x)) };
       assert.equal(buscar(corpus, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} ${situacao} apareceu`);
     }
+    // Rascunho aguardando Felipe está no repositório e não aparece para ninguém.
+    if (d.situacao !== "APROVADO") { assert.equal(buscar(real, leitorA, "2099-01-01", d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} não aprovado apareceu`); continue; }
     assert.ok(buscar(real, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), `controle: ${d.id} aprovado aparece pelo título`);
   }
 });

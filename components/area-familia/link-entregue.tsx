@@ -80,7 +80,7 @@ export function LinkNaTela({ entrega, linkId, aviso = '', onEsconder }: {
   const copia = !vale || vale.motivo === 'MOSTRAR' ? ''
     : vale.texto !== null ? 'Não foi possível copiar automaticamente. Selecione o texto abaixo e copie.'
     : mensagem ? 'Mensagem copiada.' : 'Link copiado.';
-  return <div className={styles.entregue} data-link-entregue="" tabIndex={-1}>
+  return <div className={styles.entregue} data-link-entregue="" role="group" aria-label="Entrega do link" tabIndex={-1}>
     <div role="status">{[aviso, copia].filter(Boolean).join(' ')}</div>
     {vale && vale.texto !== null && <>
       {mensagem
