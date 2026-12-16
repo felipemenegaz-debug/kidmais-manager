@@ -345,6 +345,7 @@ test('chave ligada: cartão na festa e na ficha, segundo responsável, link anti
     await m.setViewportSize({ width: 375, height: 812 });
     await abrir(m, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink));
     await ficha(m).getByRole('button', { name: 'Mostrar link' }).waitFor();
+    assert.equal(await m.evaluate(() => document.querySelector('main').getBoundingClientRect().width), 375, 'a ficha ocupa a largura da tela');
     await foto(m, '375-ficha');
     await abrir(m, '/admin/festas/' + ids.semLink.festaId, doCliente(ids.semLink));
     await artigo(m, 'Contratante').getByRole('button', { name: 'Mostrar link' }).waitFor();
