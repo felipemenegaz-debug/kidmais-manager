@@ -52,6 +52,8 @@ export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
 export const RETRATO_155 = "lib/exportacao/colunas-esperadas-155.json";
 /** 157 (eliminação dos documentos lidos): ia_eliminacoes e as marcas de eliminação; vale também nos modelos 160 e 161. */
 export const RETRATO_157 = "lib/exportacao/colunas-esperadas-157.json";
+/** 162 (atribuição de anúncios): o da 157 com whatsapp_atendimento_origens, sem os identificadores de clique (ctwa_clid e identificadores). */
+export const RETRATO_162 = "lib/exportacao/colunas-esperadas-162.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151, 152 e 153; reconhecido pela tabela das reservas SEM
