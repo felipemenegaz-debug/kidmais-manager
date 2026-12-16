@@ -102,7 +102,9 @@ test("comprovante: outra empresa sem Kidmais; quem gera precisa informar a marca
   assert.match(servico, /marca: MarcaContrato;/);
   assert.match(servico, /input\.parte === 'KIDMAIS' && !input\.marca\.kidmais \? 'BUFFET'/);
   assert.match(servico, /metodo: marcaAssinatura\.kidmais \? 'Sessão reautenticada — Kidmais Manager' : 'Sessão reautenticada — iA\.Fest', marca: marcaAssinatura/);
-  assert.match(readFileSync(new URL("../services/fluxo-publico.ts", import.meta.url), "utf8"), /metodo: 'OTP', marca: await marcaDoContratoNaTransacao\(tx, v\.contratoId\)/);
+  const publico = readFileSync(new URL("../services/fluxo-publico.ts", import.meta.url), "utf8");
+  assert.match(publico, /const marca = await marcaDoContratoNaTransacao\(tx, v\.contratoId\);/);
+  assert.match(publico, /metodo: 'OTP', marca \}\)/);
 });
 
 test("todo gerador de resumo recebe a marca: nenhuma chamada sem ela nos serviços", () => {

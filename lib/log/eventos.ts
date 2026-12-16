@@ -140,6 +140,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais IA]", evento: "leitura da tabela indisponível", chaves: ["status", "erro"] },
   { prefixo: "[Kidmais IA]", evento: "leitura da tabela falhou", chaves: SO_ERRO },
   { prefixo: "[Kidmais Contrato Público]", evento: "erro não tratado", chaves: SO_ERRO },
+  { prefixo: "[Kidmais contratos]", evento: "contrato com assinaturas não gravado", chaves: SO_ERRO },
   {
     prefixo: "[Kidmais Disponibilidade API]",
     evento: "recusa",

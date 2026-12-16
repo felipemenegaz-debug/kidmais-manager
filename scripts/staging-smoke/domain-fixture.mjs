@@ -25,6 +25,8 @@ export function fixture(root, env, smokeId) {
     else if (q === "SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS instalada") rows = [{ instalada: false }];
     // F4a: tabela 146 ausente (caminho de hoje); o aceite não lê nem grava reserva.
     else if (q === "SELECT to_regclass('public.contrato_reservas_horario') IS NOT NULL AS instalada") rows = [{ instalada: false }];
+    // 164 ausente (schema do smoke): o aceite segue sem gravar o contrato com a página das assinaturas.
+    else if (q.startsWith("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.contrato_documentos')")) rows = [{ ok: false }];
     else if (q.startsWith('SELECT status FROM contratos')) rows = [{ status: state.contract.status }];
     else if (q.startsWith('INSERT INTO contrato_assinaturas')) { state.calls.push('signature-repository'); state.signatures.push({ parte: 'CLIENTE', snapshot: values[4], pdf: values[5] }); }
     else if (q.startsWith('UPDATE contrato_edicoes')) state.edition.estado = 'CONCLUIDA';

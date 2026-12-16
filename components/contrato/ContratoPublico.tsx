@@ -3,6 +3,7 @@
 import Image from "next/image";
 import type { MarcaContrato } from "@/lib/contratos/marca-contrato";
 import { dataCivilBr } from "@/lib/contratos/assinatura-papel";
+import { diaEHoraBrasilia } from "@/lib/contratos/documento/datas-brasilia";
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./ContratoPublico.module.css";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
@@ -14,6 +15,8 @@ type Canal = {
 
 type ContextoContrato = {
   comprovantes?: Array<{id:string;parte:string;nome:string;assinado_em:string}>;
+  /** 164: há o arquivo único, com a página das assinaturas. */
+  contratoComAssinaturas?: boolean;
   contrato: {
     id: string;
     status: "AGUARDANDO_ASSINATURA" | "ASSINADO" | "CANCELADO";
@@ -409,34 +412,39 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
     }
   }
 
-  async function abrirComprovante(documentoId: string) {
+  const abrirComprovante = (documentoId: string) =>
+    baixarPdf("comprovante", { documentoId }, `comprovante-${documentoId}.pdf`, "Não foi possível abrir o comprovante.");
+  const baixarContratoComAssinaturas = () =>
+    baixarPdf("pdf", { comAssinaturas: true }, `contrato-com-assinaturas-v${contexto?.versao.numero ?? ""}.pdf`, "Não foi possível baixar o contrato com as assinaturas.");
+
+  async function baixarPdf(rota: "comprovante" | "pdf", pedido: Record<string, unknown>, arquivo: string, falha: string) {
     const sessao = sessaoLeitura.current;
     if (!sessaoViva(sessao)) return;
     setErro(null);
     try {
-      const response = await fetch(`/api/contratos/${contratoId}/comprovante`, {
+      const response = await fetch(`/api/contratos/${contratoId}/${rota}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provaToken, acessoToken, documentoId }),
+        body: JSON.stringify({ provaToken, acessoToken, ...pedido }),
         signal: sessao.controle?.signal,
       });
       exigirSessaoViva(sessao);
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
         exigirSessaoViva(sessao);
-        throw erroDaResposta(payload, "Não foi possível abrir o comprovante.");
+        throw erroDaResposta(payload, falha);
       }
       const blob = await response.blob();
       exigirSessaoViva(sessao);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = url; link.download = `comprovante-${documentoId}.pdf`; link.click();
+      link.href = url; link.download = arquivo; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (error) {
       if (error instanceof LeituraDescartada || !sessaoViva(sessao)) return;
       if (error instanceof ProvaRecusada) return voltarParaIdentificacao();
       if (error instanceof VersaoEncerrada) return voltarParaIdentificacao(error.message);
       // Comprovante indisponível (COMPROVANTE_NAO_ENCONTRADO) ou falha comum: a leitura continua.
-      setErro(error instanceof Error ? error.message : "Falha ao abrir comprovante.");
+      setErro(error instanceof Error ? error.message : falha);
     }
   }
 
@@ -626,14 +634,17 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
               <section className={styles.successBox}>
                 <strong>✓ Aceite registrado com sucesso</strong>
                 <span>Seu aceite da versão V{contexto.versao.numero} foi registrado. O documento e os comprovantes desta versão estão preservados.</span>
+                <DatasDasAssinaturas itens={contexto.comprovantes} />
               </section>
             ) : contexto.versao.status === "ASSINADA" ? (
               <section className={styles.successBox}>
                 <strong>✓ Este Contrato já está assinado</strong>
                 <span>Você está visualizando a versão preservada como assinada.</span>
+                <DatasDasAssinaturas itens={contexto.comprovantes} />
               </section>
             ) : (
               <section className={styles.acceptCard}>
+                <DatasDasAssinaturas itens={contexto.comprovantes} aguardandoCliente />
                 <label className={styles.checkboxRow}>
                   <input type="checkbox" checked={aceiteMarcado} onChange={(e) => setAceiteMarcado(e.target.checked)} />
                   <span>Li o Contrato Oficial desta contratação e aceito os termos da exata versão exibida.</span>
@@ -656,6 +667,11 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
                 ) : null}
               </section>
             )}
+            {contexto.contratoComAssinaturas && (
+              <button className={styles.primary} data-testid="baixar-contrato-com-assinaturas" onClick={baixarContratoComAssinaturas}>
+                Baixar contrato com assinaturas
+              </button>
+            )}
             {contexto.comprovantes?.map((item) => (
               <button key={item.id} className={styles.secondary} onClick={() => abrirComprovante(item.id)}>
                 Baixar comprovante — {item.parte === "KIDMAIS" ? "Buffet" : "Cliente"}
@@ -670,5 +686,16 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
         </footer>
       </div>
     </main>
+  );
+}
+
+/** Quem assinou e quando, no horário de Brasília. Antes do aceite: a assinatura do buffet e o que falta. */
+function DatasDasAssinaturas({ itens, aguardandoCliente = false }: { itens: ContextoContrato["comprovantes"]; aguardandoCliente?: boolean }) {
+  if (!itens?.length) return null;
+  return (
+    <span data-testid="datas-das-assinaturas">
+      {itens.map((item) => `${item.parte === "CLIENTE" ? "Você assinou" : "Buffet assinou"} em ${diaEHoraBrasilia(item.assinado_em)}`).join(" · ")}
+      {aguardandoCliente ? " · aguardando a sua assinatura" : ""}
+    </span>
   );
 }

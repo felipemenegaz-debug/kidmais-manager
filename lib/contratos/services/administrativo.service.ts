@@ -13,6 +13,7 @@ import { ContratoServiceError } from './errors';
 import { renderizarContratoOficial, gerarPdfContratoOficial, gerarPdfDocumentoContrato } from '../documento';
 import { guardarDocumento, lerDocumento } from '../storage/postgres';
 import { lerBaseDocumentoContrato } from '../documento/base-documento';
+import { diaEHoraBrasilia } from '../documento/datas-brasilia';
 import { fonteDoDocumentoContrato, MENSAGEM_SEM_MODELO_EMPRESA, MENSAGEM_SEM_TEMPLATE_OFICIAL } from '../documento/fonte';
 import { renderizarModeloEmpresa } from '../modelo-empresa/renderizar';
 import { MENSAGEM_MODELO_INCOMPATIVEL_PJ, trechosIncompativeisPj } from '../modelo-empresa/compatibilidade-pj';
@@ -236,7 +237,7 @@ export function comprovantePdf(input: {
     return gerarPdfDocumentoContrato({ cabecalhoRotulo: 'COMPROVANTE DE ASSINATURA', templateVersao: 1, homologadoParaProducao: true, titulo: 'Comprovante de assinatura eletrônica', marca: input.marca, linhas: [
             { texto: 'Comprovante de assinatura eletrônica', estilo: 'titulo' },
             { texto: 'Dados da assinatura', estilo: 'secao' },
-            ...[`Parte: ${input.parte === 'KIDMAIS' && !input.marca.kidmais ? 'BUFFET' : input.parte}`, `Versão: ${input.versao.numeroVersao} — ${input.versao.id}`, `Nome: ${input.identidade.nome ?? ''}`, `Data/hora: ${input.instante}`, `Método: ${input.metodo}`, `SHA-256 do documento: ${input.pdfHash}`, `SHA-256 do snapshot: ${input.versao.snapshotHash}`].map(texto => ({ texto, estilo: 'corpo' as const })),
+            ...[`Parte: ${input.parte === 'KIDMAIS' && !input.marca.kidmais ? 'BUFFET' : input.parte}`, `Versão: ${input.versao.numeroVersao} — ${input.versao.id}`, `Nome: ${input.identidade.nome ?? ''}`, `Data/hora: ${diaEHoraBrasilia(input.instante)} (horário de Brasília, UTC-03:00)`, `Método: ${input.metodo}`, `SHA-256 do documento: ${input.pdfHash}`, `SHA-256 do snapshot: ${input.versao.snapshotHash}`].map(texto => ({ texto, estilo: 'corpo' as const })),
             { texto: `Versão documental: ${input.versao.numeroVersao}`, estilo: 'rodape' },
         ] });
 }
@@ -257,9 +258,11 @@ export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRe
         const trechos = trechosIncompativeisPj(modeloEmpresa.conteudo);
         if (trechos.length) throw new ContratoServiceError('MODELO_INCOMPATIVEL_PJ', MENSAGEM_MODELO_INCOMPATIVEL_PJ, 409, { trechos });
     }
+    // Um só instante: o dia impresso no contrato é o mesmo do criado_em do documento (now() da transação no INSERT).
+    const geradoEm = new Date((await tx.query<{ t: string }>('SELECT now()::text AS t')).rows[0].t).toISOString();
     const rendered = modeloEmpresa
-        ? renderizarModeloEmpresa(modeloEmpresa, { snapshot: v.snapshot, numeroVersao: v.numeroVersao, snapshotHash: v.snapshotHash })
-        : renderizarContratoOficial({ snapshot: v.snapshot, numeroVersao: v.numeroVersao, snapshotHash: v.snapshotHash });
+        ? renderizarModeloEmpresa(modeloEmpresa, { snapshot: v.snapshot, numeroVersao: v.numeroVersao, snapshotHash: v.snapshotHash, geradoEm })
+        : renderizarContratoOficial({ snapshot: v.snapshot, numeroVersao: v.numeroVersao, snapshotHash: v.snapshotHash, geradoEm });
     if (!rendered)
         conflito(MENSAGEM_SEM_TEMPLATE_OFICIAL);
     // F3a-2: repetir sem pedir documento novo devolve o PDF já gerado da mesma versão, revisão e snapshot (a tela chama
@@ -270,7 +273,7 @@ export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRe
         if (existente) return { documentoId: existente.id, reutilizado: true as const };
     }
     rendered.observacoes.push(e.dados_fonte.observacoesDocumentais ?? '');
-    rendered.integridade.push('Assinaturas eletrônicas: consulte os comprovantes desta versão.');
+    rendered.integridade.push('Assinaturas eletrônicas: a data e a hora de cada uma constam dos comprovantes desta versão e, depois da última assinatura, do registro das assinaturas.');
     if (modeloEmpresa) rendered.marca = await marcaDaEmpresa(tx, empresaAutorizada);
     const d = await guardarDocumento(tx, { versaoId: v.id, categoria: 'CONTRATO', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: rendered.modeloCodigo, templateVersao: rendered.templateVersao, usuarioId: s.usuario_id, pdf: gerarPdfContratoOficial(rendered, { logo: !modeloEmpresa }) });
     await evento(tx, v, s, 'CONTRATO_DOCUMENTO_GERADO', { documentoId: d.id });
