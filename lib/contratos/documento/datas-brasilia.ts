@@ -23,5 +23,10 @@ export function diaEHoraBrasilia(instante: string | Date): string {
   return `${diaBrasilia(instante)} às ${hora}`;
 }
 
+/** "DD/MM/AAAA às HH:MM" para telas. Data ilegível devolve null: a tela omite a linha em vez de cair. */
+export function momentoBrasilia(instante: string | Date): string | null {
+  return Number.isFinite(new Date(instante).getTime()) ? diaEHoraBrasilia(instante).slice(0, -3) : null;
+}
+
 /** O horário de verão foi extinto em 2019: desde então Brasília é sempre UTC-03:00. */
 export const ROTULO_FUSO_BRASILIA = 'Horários de Brasília (UTC-03:00)';

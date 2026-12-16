@@ -27,7 +27,7 @@ const METODOS: Record<string, string> = {
 
 /**
  * Depois da última assinatura eletrônica, grava uma vez o contrato aceito com a página das datas. Chamada dentro da
- * transação do aceite, em SAVEPOINT: se só este arquivo falhar, a assinatura continua valendo e o erro vai para o log.
+ * transação do aceite, toda em SAVEPOINT (inclusive a consulta ao catálogo): se só este arquivo falhar, a assinatura continua valendo e o erro vai para o log.
  * Só usa assinaturas do MESMO documento, versão e hash; o banco repete a conferência (trigger da 164).
  */
 export async function gravarContratoComAssinaturas(
@@ -36,9 +36,12 @@ export async function gravarContratoComAssinaturas(
   original: Pick<DocumentoPersistido, 'id' | 'contrato_versao_id' | 'categoria' | 'revisao' | 'snapshot_hash' | 'pdf_hash' | 'conteudo_pdf'>,
   marca: MarcaContrato,
 ): Promise<string | null> {
-  if (!await contratoComAssinaturasInstalado(tx)) return null;
   await tx.query('SAVEPOINT contrato_com_assinaturas');
   try {
+    if (!await contratoComAssinaturasInstalado(tx)) {
+      await tx.query('RELEASE SAVEPOINT contrato_com_assinaturas');
+      return null;
+    }
     const assinaturas = (await tx.query<AssinaturaGravada>(
       `SELECT parte,documento_id,pdf_hash,snapshot_hash,metodo,assinado_em,identidade_snapshot
          FROM contrato_assinaturas WHERE contrato_versao_id=$1 ORDER BY assinado_em`, [versao.id])).rows;
@@ -76,4 +79,15 @@ export async function gravarContratoComAssinaturas(
 export async function contratoComAssinaturasDaVersao(tx: DbExecutor, versaoId: string): Promise<string | null> {
   return (await tx.query<{ id: string }>(
     "SELECT id::text AS id FROM contrato_documentos WHERE contrato_versao_id=$1::uuid AND categoria='CONTRATO_ASSINADO'", [versaoId])).rows[0]?.id ?? null;
+}
+
+/**
+ * Assinaturas da versão para a página do aceite. A data sai em ISO: o texto do Postgres (espaço no meio e fuso de dois
+ * dígitos) não é lido por todo navegador.
+ */
+export async function comprovantesDoContextoPublico(tx: DbExecutor, versaoId: string) {
+  return (await tx.query<{ id: string; parte: string; nome: string; assinado_em: string }>(
+    `SELECT a.comprovante_documento_id AS id, a.parte, a.identidade_snapshot->>'nome' AS nome,
+            to_char(a.assinado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS assinado_em
+       FROM contrato_assinaturas a WHERE a.contrato_versao_id = $1 ORDER BY a.assinado_em`, [versaoId])).rows;
 }

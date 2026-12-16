@@ -57,7 +57,7 @@ import type {
 import { empresaDoContrato, travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { conferirDestinoDoAceite, lerFontesDoAceite, resolverReservaNoAceite } from "../reservas/aceite";
 import { prazosParaCliente } from '../reservas/leitura-tela';
-import { contratoComAssinaturasDaVersao } from './contrato-com-assinaturas';
+import { comprovantesDoContextoPublico, contratoComAssinaturasDaVersao } from './contrato-com-assinaturas';
 import { horarioParaCliente } from '../reservas/situacao';
 
 function acessoNegado(): never {
@@ -316,7 +316,7 @@ export async function obterContextoContratoPublico(input: {
 }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
-  const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
+  const comprovantes = await comprovantesDoContextoPublico(db(), versao.id);
   return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
     await assinaturaPapelClientePublica(versao),
     // F4b (21.5): prazo da reserva da versão liberada (e o do sinal no mesmo destino), só leitura.

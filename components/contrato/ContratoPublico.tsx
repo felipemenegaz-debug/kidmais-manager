@@ -3,7 +3,7 @@
 import Image from "next/image";
 import type { MarcaContrato } from "@/lib/contratos/marca-contrato";
 import { dataCivilBr } from "@/lib/contratos/assinatura-papel";
-import { diaEHoraBrasilia } from "@/lib/contratos/documento/datas-brasilia";
+import { momentoBrasilia } from "@/lib/contratos/documento/datas-brasilia";
 import { useEffect, useMemo, useRef, useState } from "react";
 import styles from "./ContratoPublico.module.css";
 import { rotuloCanal, textoBotaoReservaEmail, textoEnvioCodigo, useReservaEmailEspera, type EnvioCodigoPublico } from "@/components/identidade/reserva-email";
@@ -141,6 +141,8 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
   const [assinaturaConcluida, setAssinaturaConcluida] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
+  const [baixandoUnico, setBaixandoUnico] = useState(false);
+  const [erroUnico, setErroUnico] = useState<string | null>(null);
 
   /**
    * Sessão de leitura: começa ao enviar o código. Limpar a tela, trocar de contrato ou sair encerra a sessão,
@@ -194,6 +196,7 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
     setAceiteMarcado(false);
     setAssinaturaConcluida(false);
     setCarregando(false);
+    setErroUnico(null);
     setErro(aviso);
   }
 
@@ -414,10 +417,14 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
 
   const abrirComprovante = (documentoId: string) =>
     baixarPdf("comprovante", { documentoId }, `comprovante-${documentoId}.pdf`, "Não foi possível abrir o comprovante.");
-  const baixarContratoComAssinaturas = () =>
-    baixarPdf("pdf", { comAssinaturas: true }, `contrato-com-assinaturas-v${contexto?.versao.numero ?? ""}.pdf`, "Não foi possível baixar o contrato com as assinaturas.");
+  async function baixarContratoComAssinaturas() {
+    setErroUnico(null);
+    setBaixandoUnico(true);
+    await baixarPdf("pdf", { comAssinaturas: true }, `contrato-com-assinaturas-v${contexto?.versao.numero ?? ""}.pdf`, "Não foi possível baixar o contrato com as assinaturas.", setErroUnico);
+    setBaixandoUnico(false);
+  }
 
-  async function baixarPdf(rota: "comprovante" | "pdf", pedido: Record<string, unknown>, arquivo: string, falha: string) {
+  async function baixarPdf(rota: "comprovante" | "pdf", pedido: Record<string, unknown>, arquivo: string, falha: string, avisar: (mensagem: string) => void = setErro) {
     const sessao = sessaoLeitura.current;
     if (!sessaoViva(sessao)) return;
     setErro(null);
@@ -444,7 +451,7 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
       if (error instanceof ProvaRecusada) return voltarParaIdentificacao();
       if (error instanceof VersaoEncerrada) return voltarParaIdentificacao(error.message);
       // Comprovante indisponível (COMPROVANTE_NAO_ENCONTRADO) ou falha comum: a leitura continua.
-      setErro(error instanceof Error ? error.message : falha);
+      avisar(error instanceof Error ? error.message : falha);
     }
   }
 
@@ -668,9 +675,12 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
               </section>
             )}
             {contexto.contratoComAssinaturas && (
-              <button className={styles.primary} data-testid="baixar-contrato-com-assinaturas" onClick={baixarContratoComAssinaturas}>
-                Baixar contrato com assinaturas
-              </button>
+              <>
+                <button className={styles.primary} data-testid="baixar-contrato-com-assinaturas" disabled={baixandoUnico} onClick={baixarContratoComAssinaturas}>
+                  {baixandoUnico ? "Baixando…" : "Baixar contrato com assinaturas"}
+                </button>
+                {erroUnico && <p role="alert" className={styles.erroDoBotao}>{erroUnico}</p>}
+              </>
             )}
             {contexto.comprovantes?.map((item) => (
               <button key={item.id} className={styles.secondary} onClick={() => abrirComprovante(item.id)}>
@@ -691,11 +701,15 @@ export default function ContratoPublico({ contratoId }: { contratoId: string }) 
 
 /** Quem assinou e quando, no horário de Brasília. Antes do aceite: a assinatura do buffet e o que falta. */
 function DatasDasAssinaturas({ itens, aguardandoCliente = false }: { itens: ContextoContrato["comprovantes"]; aguardandoCliente?: boolean }) {
-  if (!itens?.length) return null;
+  const linhas = (itens ?? []).flatMap((item) => {
+    const momento = momentoBrasilia(item.assinado_em);
+    return momento ? [{ id: item.id, texto: `${item.parte === "CLIENTE" ? "Você assinou" : "Buffet assinou"} em ${momento}` }] : [];
+  });
+  if (!linhas.length) return null;
   return (
-    <span data-testid="datas-das-assinaturas">
-      {itens.map((item) => `${item.parte === "CLIENTE" ? "Você assinou" : "Buffet assinou"} em ${diaEHoraBrasilia(item.assinado_em)}`).join(" · ")}
-      {aguardandoCliente ? " · aguardando a sua assinatura" : ""}
-    </span>
+    <div className={styles.datasAssinaturas} data-testid="datas-das-assinaturas">
+      {linhas.map((linha) => <span key={linha.id}>{linha.texto}</span>)}
+      {aguardandoCliente ? <span>Aguardando a sua assinatura</span> : null}
+    </div>
   );
 }

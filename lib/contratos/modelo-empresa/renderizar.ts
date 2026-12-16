@@ -18,6 +18,7 @@ export function renderizarModeloEmpresa(
   const c = modelo.conteudo;
   const instante = input.geradoEm ?? new Date().toISOString();
   const dataContrato = diaBrasiliaIso(instante);
+  const criadoEm = diaBrasilia(instante);
   const p = (texto: string) => preencher(texto, s, { dataContrato });
   const contratada = [
     `CONTRATADA: ${c.contratada.nome}${c.contratada.documento ? `, inscrita sob o nº ${c.contratada.documento}` : ""}${c.contratada.endereco ? `, com sede em ${c.contratada.endereco}` : ""}.`,
@@ -42,7 +43,7 @@ export function renderizarModeloEmpresa(
     titulo: p(c.titulo),
     subtitulo: `${s.evento.pacote.nome} · Versão ${input.numeroVersao}`,
     avisoHomologacao: null,
-    criadoEm: diaBrasilia(instante),
+    criadoEm,
     contratada,
     contratante,
     preambulo: c.preambulo.map(p),
@@ -54,7 +55,7 @@ export function renderizarModeloEmpresa(
       `Snapshot SHA-256: ${input.snapshotHash}`,
     ],
     assinatura: [
-      `${c.cidadeAssinatura}, ${p("{{contrato.data}}")}.`,
+      `${c.cidadeAssinatura}. Contrato criado em ${criadoEm}.`,
       `CONTRATADA: ${c.contratada.nome}`,
       p("CONTRATANTE: {{contratante.nome}}"),
     ],

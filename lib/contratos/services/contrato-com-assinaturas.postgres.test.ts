@@ -89,6 +89,15 @@ test("aceite real: um arquivo único com as datas, ligado ao contrato aceito e c
     assert.equal(depois.filter((d) => d.categoria === "COMPROVANTE_ASSINATURA").length, 2, "comprovantes continuam");
     const unico = depois.filter((d) => d.categoria === "CONTRATO_ASSINADO");
     const servico = carregar<typeof import("./contrato-com-assinaturas.ts")>("lib/contratos/services/contrato-com-assinaturas.ts");
+    const publicos = await servico.comprovantesDoContextoPublico(executor(a), x.versaoId);
+    assert.deepEqual(publicos.map((p) => p.parte).sort(), ["CLIENTE", "KIDMAIS"]);
+    // Aqui tudo corre numa transação só e o now() do cliente é o início dela; por isso a ordem é conferida pelo instante.
+    assert.deepEqual(publicos.map((p) => p.assinado_em), publicos.map((p) => p.assinado_em).sort(), "por instante");
+    for (const p of publicos) {
+      assert.match(p.assinado_em, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, "ISO, lido por todo navegador");
+      const gravado = (await a.query<{ em: Date }>("SELECT assinado_em AS em FROM contrato_assinaturas WHERE contrato_versao_id=$1 AND parte=$2", [x.versaoId, p.parte])).rows[0].em;
+      assert.equal(new Date(p.assinado_em).getTime(), gravado.getTime(), "mesmo instante");
+    }
     if (!com164) { assert.equal(unico.length, 0); assert.equal(await servico.contratoComAssinaturasDaVersao(executor(a), x.versaoId), null); return; }
     assert.equal(unico.length, 1);
     const u = unico[0];
@@ -135,6 +144,27 @@ test("falha ao gravar o arquivo único não derruba a assinatura do cliente", { 
     await a.query(`CREATE FUNCTION pg_temp.falhar() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'falha simulada'; END $$`);
     await a.query("CREATE TRIGGER a_falha BEFORE INSERT ON contrato_documentos FOR EACH ROW WHEN (NEW.categoria='CONTRATO_ASSINADO') EXECUTE FUNCTION pg_temp.falhar()");
     await assinarComoCliente(x.contratoId, x.cpf);
+    await validarAgora(a);
+    const docs = await documentos(x.versaoId);
+    assert.equal(docs.filter((d) => d.categoria === "CONTRATO_ASSINADO").length, 0);
+    assert.equal(docs.filter((d) => d.categoria === "COMPROVANTE_ASSINATURA").length, 2);
+    assert.equal((await a.query("SELECT status FROM contrato_versoes WHERE id=$1", [x.versaoId])).rows[0].status, "ASSINADA");
+  });
+});
+
+test("falha já na consulta que detecta a 164 não derruba a assinatura do cliente", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const x = await aguardandoCliente();
+    const original = a.query.bind(a);
+    let falhas = 0;
+    // Erro real do servidor (a transação fica abortada): só o SAVEPOINT aberto antes da consulta a recupera.
+    (a as unknown as { query: unknown }).query = (sql: unknown, ...resto: unknown[]) => {
+      const texto = typeof sql === "string" ? sql : (sql as { text?: string })?.text ?? "";
+      if (/attname='documento_origem_id'/.test(texto)) { falhas++; return original("SELECT 1/0 AS ok"); }
+      return (original as (...p: unknown[]) => unknown)(sql, ...resto);
+    };
+    try { await assinarComoCliente(x.contratoId, x.cpf); } finally { delete (a as unknown as { query?: unknown }).query; }
+    assert.ok(falhas > 0, "a detecção falhou de verdade");
     await validarAgora(a);
     const docs = await documentos(x.versaoId);
     assert.equal(docs.filter((d) => d.categoria === "CONTRATO_ASSINADO").length, 0);

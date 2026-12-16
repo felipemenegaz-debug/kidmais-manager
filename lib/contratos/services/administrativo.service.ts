@@ -273,7 +273,7 @@ export async function gerarDocumentoDaVersao(tx: DbExecutor, v: ContratoVersaoRe
         if (existente) return { documentoId: existente.id, reutilizado: true as const };
     }
     rendered.observacoes.push(e.dados_fonte.observacoesDocumentais ?? '');
-    rendered.integridade.push('Assinaturas eletrônicas: a data e a hora de cada uma constam dos comprovantes desta versão e, depois da última assinatura, do registro das assinaturas.');
+    rendered.integridade.push('Assinaturas eletrônicas: a data e a hora de cada uma constam dos comprovantes desta versão.');
     if (modeloEmpresa) rendered.marca = await marcaDaEmpresa(tx, empresaAutorizada);
     const d = await guardarDocumento(tx, { versaoId: v.id, categoria: 'CONTRATO', revisao: e.revisao, snapshotHash: v.snapshotHash, templateCodigo: rendered.modeloCodigo, templateVersao: rendered.templateVersao, usuarioId: s.usuario_id, pdf: gerarPdfContratoOficial(rendered, { logo: !modeloEmpresa }) });
     await evento(tx, v, s, 'CONTRATO_DOCUMENTO_GERADO', { documentoId: d.id });

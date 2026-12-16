@@ -294,7 +294,7 @@ test('164: assinado por todos → datas de cada parte e o arquivo único como a�
   const t = await abrir({ contexto: [() => json({ ok: true, data: assinado })] });
   try {
     await t.clicar(/Contrato Oficial/);
-    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00:00 · Você assinou em 02\/11\/2026 às 22:30:00/);
+    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00\s*Você assinou em 02\/11\/2026 às 22:30(?!:)/);
     await t.clicar('Baixar contrato com assinaturas');
     const pedido = t.sinais.filter((x) => x.rota === 'pdf').at(-1)!;
     assert.equal(JSON.parse(pedido.corpo!).comAssinaturas, true);
@@ -306,7 +306,7 @@ test('164: só o buffet assinou → a data dele e o aviso; sem o arquivo único'
   const t = await abrir();
   try {
     await t.clicar(/Contrato Oficial/);
-    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00:00 · aguardando a sua assinatura/);
+    assert.match(datas(t), /Buffet assinou em 01\/11\/2026 às 09:00\s*Aguardando a sua assinatura/);
     assert.doesNotMatch(texto(t.ver()), /Baixar contrato com assinaturas/);
   } finally { t.restaurar(); }
 });
@@ -316,5 +316,25 @@ test('164: prova recusada ao baixar o arquivo único → limpa os PDFs e volta �
   try {
     await t.clicar('Baixar contrato com assinaturas');
     assertIdentificacao(t, EXPIRADA);
+  } finally { t.restaurar(); }
+});
+
+test('164: falha ao baixar o arquivo único aparece junto do botão, que volta a funcionar', async () => {
+  const t = await abrir({ contexto: [() => json({ ok: true, data: assinado })], pdf: [pdf, () => json({ ok: false, erro: 'Arquivo indisponível agora.' }, 503)] });
+  try {
+    await t.clicar('Baixar contrato com assinaturas');
+    const alerta = elementos(t.ver()).find((e) => e.type === 'p' && e.props.role === 'alert');
+    assert(alerta, 'aviso junto do botão');
+    assert.match(texto(alerta), /Arquivo indisponível agora/);
+    assert.match(texto(t.ver()), /Baixar contrato com assinaturas/);
+  } finally { t.restaurar(); }
+});
+
+test('164: data que o navegador não entende some da tela, sem derrubar a página', async () => {
+  const ilegivel = { ...assinado, comprovantes: assinado.comprovantes.map((c) => ({ ...c, assinado_em: 'ilegível' })) };
+  const t = await abrir({ contexto: [() => json({ ok: true, data: ilegivel })] });
+  try {
+    const bloco = elementos(t.ver()).find((e) => typeof e.type === 'function' && (e.type as { name: string }).name === 'DatasDasAssinaturas')!;
+    assert.equal((bloco.type as unknown as (p: unknown) => unknown)(bloco.props), null);
   } finally { t.restaurar(); }
 });

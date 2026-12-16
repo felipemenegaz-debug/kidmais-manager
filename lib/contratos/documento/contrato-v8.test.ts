@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gerarPdfContratoOficial, hashPdfContratoOficial, renderizarContratoOficial, type ContratoOficialTemplateVersao } from "./index.ts";
-import { diaBrasilia, diaBrasiliaIso, diaEHoraBrasilia } from "./datas-brasilia.ts";
+import { diaBrasilia, diaBrasiliaIso, diaEHoraBrasilia, momentoBrasilia } from "./datas-brasilia.ts";
 import { MODELOS_OFICIAIS } from "./oficial/configuracao.ts";
 import { anexarRegistroAssinaturas, type DadosRegistroAssinaturas } from "./oficial/registro-assinaturas-pdf.ts";
 import { renderizarModeloEmpresa } from "../modelo-empresa/renderizar.ts";
@@ -27,6 +27,8 @@ test("dia e hora de Brasília: às 22h30 ainda é o mesmo dia", () => {
   assert.equal(diaEHoraBrasilia("2026-12-16 22:30:05.123456-03"), "16/12/2026 às 22:30:05");
   assert.equal(diaEHoraBrasilia("2026-12-17 03:00:00+00"), "17/12/2026 às 00:00:00");
   assert.throws(() => diaBrasilia("sem data"), /inválida/);
+  assert.equal(momentoBrasilia(NOITE), "16/12/2026 às 22:30");
+  assert.equal(momentoBrasilia("sem data"), null);
 });
 
 test("V8 é o padrão: mesmas cláusulas da V7, com o dia da criação na primeira página e na formalização", () => {
@@ -87,9 +89,9 @@ test("contrato com assinaturas: bytes originais no começo, uma página a mais e
     assert.equal(paginas(junto), paginas(original) + 1, codigo);
     assert.equal(conferirPdf(junto), 2);
     const novo = junto.subarray(original.length).toString("latin1");
-    for (const trecho of ["Contrato criado em 14/12/2026 às 10:00:00", "Assinado por todas as partes em 16/12/2026 às 22:30:00", "CONTRATANTE: Maria da Conceição Araújo",
-      "Assinou em 16/12/2026 às 22:30:00", "CONTRATADA: Ana Souza", "Assinou em 15/12/2026 às 09:00:00", "(UTC-03:00", hashPdfContratoOficial(original), "/Logo Do"])
-      assert.ok(novo.includes(trecho) || novo.includes(trecho.replace("(", "\\(")), `${codigo}: ${trecho}`);
+    for (const trecho of ["Contrato criado em 14/12/2026 às 10:00:00", "Assinado por todas as partes em 16/12/2026 às 22:30:00", "CONTRATANTE (cliente): assinado por Maria da Conceição Araújo",
+      "Assinou em 16/12/2026 às 22:30:00", "CONTRATADA (buffet): assinado por Ana Souza", "Assinou em 15/12/2026 às 09:00:00", "(UTC-03:00", hashPdfContratoOficial(original), "/Logo Do"])
+      assert.ok(novo.includes(trecho) || novo.includes(trecho.replace(/[()]/g, "\\$&")), `${codigo}: ${trecho}`);
     assert.ok(novo.indexOf("Ana Souza") < novo.indexOf("Maria da"), "na ordem em que assinaram");
     assert.ok(anexarRegistroAssinaturas(original, DADOS).equals(junto), "determinístico");
   }
@@ -100,6 +102,7 @@ test("contrato com assinaturas: modelo da empresa, sem logo, leva o nome do buff
     clausulas: [{ titulo: "Objeto", texto: "Festa {{festa.pacote}} em {{festa.data}}." }], observacoes: [], cidadeAssinatura: "Goiânia/GO" };
   const d = renderizarModeloEmpresa({ id: "11111111-2222-4333-8444-555555555555", versao: 3, conteudo }, { snapshot: SNAP_V3_COM_SALAO as ContratoSnapshot, numeroVersao: 1, snapshotHash: hash, geradoEm: NOITE });
   assert.equal(d.criadoEm, "16/12/2026");
+  assert.equal(d.assinatura[0], "Goiânia/GO. Contrato criado em 16/12/2026.", "o fecho tem o mesmo dia da primeira página");
   const original = gerarPdfContratoOficial({ ...d, marca: { kidmais: false, nome: "Buffet Alegria" } }, { logo: false });
   const junto = anexarRegistroAssinaturas(original, { ...DADOS, marca: { kidmais: false, nome: "Buffet Alegria" } });
   assert.equal(conferirPdf(junto), 2);
@@ -119,5 +122,16 @@ test("contrato com assinaturas: PDF de outra origem, alterado ou com uma só ass
 test("contrato com assinaturas: nomes muito longos ainda cabem numa página", () => {
   const nome = "Maria Aparecida dos Santos Albuquerque de Oliveira Cavalcanti ".repeat(3).trim();
   const junto = anexarRegistroAssinaturas(gerarPdfContratoOficial(oficial("COMPLETA")), { ...DADOS, assinaturas: DADOS.assinaturas.map((a) => ({ ...a, nome })) });
+  assert.equal(conferirPdf(junto), 2);
+});
+
+test("contrato com assinaturas: contrato longo, com lista de páginas acima de 4.096 bytes", () => {
+  const d = oficial("POCKET");
+  const original = gerarPdfContratoOficial({ ...d, clausulas: Array.from({ length: 500 }, (_, i) => ({ numero: i + 1, texto: "Texto longo da cláusula. ".repeat(260) })) });
+  const lista = /\/Type \/Pages \/Kids \[([^\]]+)\]/.exec(original.toString("latin1"))![1];
+  assert.ok(lista.length > 4096, "lista com " + lista.length + " bytes");
+  const junto = anexarRegistroAssinaturas(original, DADOS);
+  assert.ok(junto.subarray(0, original.length).equals(original));
+  assert.equal(paginas(junto), paginas(original) + 1);
   assert.equal(conferirPdf(junto), 2);
 });

@@ -52,7 +52,7 @@ test("renderização no padrão da empresa: determinística, sem logo da Kidmais
   assert.match(doc.contratada[0], /Buffet Alegria Ltda, inscrita sob o nº 12\.345\.678\/0001-90/);
   assert.equal(doc.clausulas[0].texto, "Objeto. Festa Festa Completa no dia 24/10/2026, das 17:00 às 21:00, para 60 convidados.");
   assert.match(doc.clausulas[1].texto, /R\$ 10\.780,00, pago por PIX à vista\. Contratante: Maria da Silva \(exemplo\), CPF 123\.456\.789-09/);
-  assert.deepEqual(doc.assinatura[0], "Goiânia/GO, 7 de outubro de 2026.");
+  assert.deepEqual(doc.assinatura[0], "Goiânia/GO. Contrato criado em 07/10/2026.");
   assert.ok(doc.integridade.some((l) => l.includes("a".repeat(64))));
   assert.ok(!JSON.stringify(doc).includes("KIDMAIS FESTAS"), "nada da Kidmais no texto");
   const pdf1 = gerarPdfContratoOficial(doc, { logo: false });

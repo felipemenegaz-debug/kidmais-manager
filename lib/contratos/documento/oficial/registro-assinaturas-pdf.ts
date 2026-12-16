@@ -4,7 +4,7 @@ import { A4_HEIGHT, A4_WIDTH, charsPerLine, COLORS, CONTENT_WIDTH, hashPdfContra
 
 export const REGISTRO_ASSINATURAS_CODIGO = 'CONTRATO_COM_ASSINATURAS_V1';
 
-export type AssinaturaDoRegistro = { parte: string; nome: string; assinadoEm: string | Date; metodo: string };
+export type AssinaturaDoRegistro = { parte: 'CONTRATANTE' | 'CONTRATADA'; nome: string; assinadoEm: string | Date; metodo: string };
 export type DadosRegistroAssinaturas = {
   numeroVersao: number;
   criadoEm: string | Date;
@@ -31,14 +31,15 @@ function lerEstrutura(pdf: Buffer): EstruturaPdf {
   const xref = pdf.subarray(inicioXref).toString('latin1');
   if (!xref.startsWith(`xref\n0 ${tamanho}\n`)) recusar('xref');
   const linhas = xref.split('\n').slice(2);
+  // Cada objeto vai até o começo do seguinte (ou da xref): a lista de páginas cresce com o contrato e não tem teto fixo.
+  const limites = [...linhas.slice(1, tamanho).map((l) => Number(l.slice(0, 10))), inicioXref].sort((a, b) => a - b);
   const objeto = (id: number) => {
     const entrada = /^(\d{10}) 00000 n $/.exec(linhas[id] ?? '');
     if (!entrada) recusar(`objeto ${id}`);
     const inicio = Number(entrada[1]);
     const marca = `${id} 0 obj\n`;
     if (pdf.subarray(inicio, inicio + marca.length).toString('latin1') !== marca) recusar(`objeto ${id}`);
-    const corpo = pdf.subarray(inicio + marca.length, inicio + marca.length + 4096).toString('latin1');
-    return corpo;
+    return pdf.subarray(inicio + marca.length, limites.find((l) => l > inicio)).toString('latin1');
   };
   if (!objeto(1).startsWith('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')) recusar('catálogo');
   const paginas = /^<< \/Type \/Pages \/Kids \[((?:\d+ 0 R ?)+)\] \/Count (\d+) >>\nendobj\n/.exec(objeto(2));
@@ -51,7 +52,7 @@ function lerEstrutura(pdf: Buffer): EstruturaPdf {
   return { tamanho, inicioXref, paginas: paginas[1].trim(), total, logo: objeto(6).startsWith('<< /Type /XObject /Subtype /Image ') };
 }
 
-function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, numero: number, logo: boolean): string {
+function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean): string {
   let c = '';
   if (logo) {
     const largura = 92;
@@ -62,7 +63,7 @@ function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, numero: number
   }
   c += texto('CONTRATO COM ASSINATURAS', 384, 808, 7.4, 'F2', COLORS.purple);
   c += texto(`Versão ${dados.numeroVersao}`, 384, 796, 8.8, 'F2', COLORS.navy);
-  c += texto(`Página ${numero} de ${numero}`, 474, 780, 7.2, 'F1', COLORS.muted);
+  c += texto('Página das assinaturas', 474, 780, 7.2, 'F1', COLORS.muted);
   c += line(MARGIN_X, A4_WIDTH - MARGIN_X, 770, COLORS.blue, 1.05);
 
   let y = 738;
@@ -94,7 +95,7 @@ function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, numero: number
 
   secao('ASSINATURAS ELETRÔNICAS');
   for (const a of ordenadas) {
-    paragrafo(`${a.parte}: ${a.nome}`, { fonte: 'F2', depois: 0 });
+    paragrafo(`${a.parte} (${a.parte === 'CONTRATADA' ? 'buffet' : 'cliente'}): assinado por ${a.nome}`, { fonte: 'F2', depois: 0 });
     paragrafo(`Assinou em ${diaEHoraBrasilia(a.assinadoEm)}`, { recuo: 13, depois: 0 });
     paragrafo(a.metodo, { recuo: 13, tamanho: 9, cor: COLORS.muted, depois: 10 });
   }
@@ -120,7 +121,7 @@ export function anexarRegistroAssinaturas(original: Buffer, dados: DadosRegistro
   const e = lerEstrutura(original);
   const paginaId = e.tamanho;
   const conteudoId = e.tamanho + 1;
-  const conteudo = latin1(pagina(dados, hashPdfContratoOficial(original), e.total + 1, e.logo));
+  const conteudo = latin1(pagina(dados, hashPdfContratoOficial(original), e.logo));
   const objetos: Array<{ id: number; bytes: Buffer }> = [
     { id: 2, bytes: latin1(`2 0 obj\n<< /Type /Pages /Kids [${e.paginas} ${paginaId} 0 R] /Count ${e.total + 1} >>\nendobj\n`) },
     { id: paginaId, bytes: latin1(`${paginaId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH} ${A4_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${e.logo ? ' /XObject << /Logo 6 0 R >>' : ''} >> /Contents ${conteudoId} 0 R >>\nendobj\n`) },
