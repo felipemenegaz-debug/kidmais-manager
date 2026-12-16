@@ -139,6 +139,13 @@ test("nomes: quebram na coluna pela largura real; o que não cabe em duas linhas
   assert.equal(linhas.map((m) => m[3]).join(" "), maiusculas);
   assert.equal(linhas.length, 2);
   for (const m of linhas) assert.ok(Number(m[1]) + larguraTextoPdf(m[3], 8.8) <= 48 + AREA_ASSINATURAS.largura);
+  const larga = "W".repeat(30);
+  const comLarga = anexarRegistroAssinaturas(original, dados(larga));
+  assert.equal(paginas(comLarga), paginas(original), "palavra larga que cabe em duas linhas fica no bloco");
+  const pedacos = [...ultimaPagina(comLarga).matchAll(/1 0 0 1 (\S+) \S+ Tm \((W+)\)/g)];
+  assert.equal(pedacos.map((m) => m[2]).join(""), larga);
+  assert.equal(pedacos.length, 2);
+  for (const m of pedacos) assert.ok(Number(m[1]) + larguraTextoPdf(m[2], 8.8) <= 48 + AREA_ASSINATURAS.largura - AREA_ASSINATURAS.margem + 0.01);
   for (const nome of ["Maria Aparecida dos Santos Albuquerque de Oliveira ".repeat(4).trim(), "W".repeat(60)]) {
     const junto = anexarRegistroAssinaturas(original, dados(nome));
     assert.equal(paginas(junto), paginas(original) + 1, "página separada");
@@ -149,7 +156,7 @@ test("nomes: quebram na coluna pela largura real; o que não cabe em duas linhas
     assert.doesNotMatch(ultimaPagina(junto), /sem alteração/);
     assert.ok(junto.subarray(0, original.length).equals(original));
     assert.match(ultimaPagina(junto), /REGISTRO DAS ASSINATURAS/);
-    assert.ok(ultimaPagina(junto).includes(hashPdfContratoOficial(original)));
+    assert.doesNotMatch(ultimaPagina(junto), /[0-9a-f]{64}|SHA-256/, "código completo só nos comprovantes");
     assert.ok(escrito(ultimaPagina(junto)).includes(nome.replaceAll(" ", "")), "nome inteiro na página separada");
     dentroDaMargem(ultimaPagina(junto));
   }
@@ -178,6 +185,7 @@ test("contrato até a V8 continua com a página separada", () => {
   const junto = anexarRegistroAssinaturas(original, dados());
   assert.equal(paginas(junto), paginas(original) + 1);
   assert.match(ultimaPagina(junto), /REGISTRO DAS ASSINATURAS/);
+  assert.ok(ultimaPagina(junto).includes(hashPdfContratoOficial(original)), "até a V8 o código completo continua na página");
 });
 
 test("texto do contrato não forja a área: quem manda é o dicionário da última página", () => {

@@ -1,4 +1,4 @@
-import { larguraTextoPdf, nomeNoEspacoPdf } from '../nome-empresa-pdf.ts';
+import { nomeNoEspacoPdf } from '../nome-empresa-pdf.ts';
 import { diaBrasilia, diaEHoraBrasilia, momentoBrasilia, ROTULO_FUSO_BRASILIA } from '../datas-brasilia.ts';
 import { A4_HEIGHT, A4_WIDTH, AREA_ASSINATURAS, charsPerLine, CHAVE_AREA_ASSINATURAS, COLORS, CONTENT_WIDTH, hashPdfContratoOficial, latin1, line, LOGO_PIXEL_HEIGHT, LOGO_PIXEL_WIDTH, MARGIN_X, quebrarPorLargura, rect, texto, wrap } from './pdf.ts';
 
@@ -64,18 +64,6 @@ function lerArea(paginaId: number, objeto: string): AreaReservada | null {
   return { paginaId, dicionario: m[1], conteudo: m[2], x, topo };
 }
 
-/** Quebra pela largura real: nome em maiúsculas não pode invadir a coluna ao lado. null quando passa de `maximo` linhas. */
-function quebrarNome(nome: string, tamanho: number, largura: number, maximo: number): string[] | null {
-  const linhas: string[] = [];
-  for (const palavra of nome.trim().split(/\s+/)) {
-    const junto = linhas.length ? `${linhas[linhas.length - 1]} ${palavra}` : palavra;
-    if (linhas.length && larguraTextoPdf(junto, tamanho) <= largura) linhas[linhas.length - 1] = junto;
-    else if (larguraTextoPdf(palavra, tamanho) <= largura) linhas.push(palavra);
-    else return null;
-  }
-  return linhas.length <= maximo ? linhas : null;
-}
-
 /** Nome, data e forma de cada assinatura dentro da área reservada. null se não couber: nome de quem assina nunca é cortado. */
 function preencherArea(dados: DadosRegistroAssinaturas, area: AreaReservada): string | null {
   const { margem, coluna, conteudo } = AREA_ASSINATURAS;
@@ -84,8 +72,9 @@ function preencherArea(dados: DadosRegistroAssinaturas, area: AreaReservada): st
   for (const [i, parte] of (['CONTRATADA', 'CONTRATANTE'] as const).entries()) {
     const a = dados.assinaturas.find((s) => s.parte === parte);
     const quando = a ? momentoBrasilia(a.assinadoEm) : null;
-    const nome = a ? quebrarNome(a.nome, 8.8, coluna - margem * 2, 2) : null;
-    if (!a || !quando || !nome) return null;
+    // Pela largura real: nome em maiúsculas não pode invadir a coluna ao lado.
+    const nome = a ? quebrarPorLargura(a.nome, 8.8, coluna - margem * 2) : [];
+    if (!a || !quando || nome.length < 1 || nome.length > 2) return null;
     const x = area.x + margem + i * coluna;
     let y = area.topo - conteudo;
     for (const l of nome) { c += texto(l, x, y, 8.8, 'F2', COLORS.navy); y -= 10.5; }
@@ -145,9 +134,12 @@ function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean,
   }
 
   secao('CONFERÊNCIA DO DOCUMENTO ACEITO');
-  paragrafo('Código SHA-256 do contrato aceito (arquivo original, sem esta página):', { tamanho: 9, depois: 1 });
-  paragrafo(pdfHash, { fonte: 'F3', tamanho: 8.4, cor: COLORS.navy });
-  paragrafo('Os comprovantes individuais de cada assinatura continuam disponíveis junto do contrato.', { tamanho: 9, cor: COLORS.muted });
+  // Desde a V9 (contrato com a área) os códigos completos ficam só nos comprovantes.
+  if (!comArea) {
+    paragrafo('Código SHA-256 do contrato aceito (arquivo original, sem esta página):', { tamanho: 9, depois: 1 });
+    paragrafo(pdfHash, { fonte: 'F3', tamanho: 8.4, cor: COLORS.navy });
+  }
+  paragrafo(`Os comprovantes individuais de cada assinatura ${comArea ? 'trazem o código completo do contrato aceito e ficam' : 'continuam'} disponíveis junto do contrato.`, { tamanho: 9, cor: COLORS.muted });
 
   if (y < 66) throw new Error('Registro das assinaturas não coube em uma página.');
   c += line(MARGIN_X, A4_WIDTH - MARGIN_X, 53, COLORS.line, 0.55);
