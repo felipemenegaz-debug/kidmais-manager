@@ -447,6 +447,10 @@ const ESTADO_POSTGRES = {
   // 16/12/2026 (LOCAL): ocupação por festa (163): ciclo, chamadas da formalização e equivalência, sobre a 160 (sem a 161 e a 162, como
   // production) e sobre a 162. Com o corpo novo (modelo 163) rodam também assinatura em papel, importados, pré-reserva e salões.
   "lib/festas/migration-163.postgres.test.ts": { descartavel: "160", tambem: ["162"] },
+  // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
+  // segue como antes na 162 (código novo sobre schema anterior).
+  "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
+  "lib/contratos/services/contrato-com-assinaturas.postgres.test.ts": { descartavel: "164", tambem: ["162"] },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.

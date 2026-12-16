@@ -16,7 +16,7 @@ const snap = (nome = "Aluguel do Salão", codigo = CODIGO, base: ContratoSnapsho
   if ("pacoteAplicado" in s && s.pacoteAplicado) s.pacoteAplicado = { ...s.pacoteAplicado, codigo, nome };
   return s;
 };
-const gerar = (s: ContratoSnapshot, templateVersao?: 7) =>
+const gerar = (s: ContratoSnapshot, templateVersao?: 7 | 8) =>
   renderizarContratoOficial({ snapshot: s, numeroVersao: 1, snapshotHash: hash, geradoEm: "2026-12-09T12:00:00Z", templateVersao });
 const festa = () => {
   const s = structuredClone(SNAP_V3_COM_SALAO) as ContratoSnapshot;
@@ -35,8 +35,12 @@ test("reconhece o Aluguel do Salão pelo nome, só com código de pacote extra",
 test("contrato de locação: 15 cláusulas, sem as regras de festa", () => {
   const d = gerar(snap())!;
   assert.ok(d);
-  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V1");
-  assert.equal(d.templateVersao, 7);
+  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V2");
+  assert.equal(d.templateVersao, 8);
+  assert.equal(d.criadoEm, "09/12/2026");
+  const v7 = gerar(snap(), 7)!;
+  assert.deepEqual([v7.modeloCodigo, v7.templateVersao, v7.criadoEm], ["KIDMAIS_ALUGUEL_SALAO_V1", 7, undefined]);
+  assert.deepEqual(d.clausulas, v7.clausulas, "cláusulas iguais às da versão 7");
   assert.equal(d.titulo, "CONTRATO DE LOCAÇÃO DE ESPAÇO PARA EVENTO");
   assert.equal(d.subtitulo, "ALUGUEL DO SALÃO");
   assert.equal(d.pacoteCodigo, CODIGO);
@@ -79,14 +83,14 @@ test("adicionais contratados aparecem na Cláusula 2, como na festa", () => {
 
 test("nome congelado no snapshot V3 também vale", () => {
   const d = gerar(snap("Aluguel do Salão", CODIGO, SNAP_V3_PACOTE_CONGELADO as ContratoSnapshot))!;
-  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V1");
+  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V2");
   assert.doesNotMatch(JSON.stringify(d.clausulas), /Completa congelada/);
 });
 
-test("registro: só na versão 7; outro nome, outro código ou versão anterior ficam sem modelo", () => {
-  assert.equal(resolverModeloContratoOficial(snap())?.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V1");
+test("registro: só nas versões 7 e 8; outro nome, outro código ou versão anterior ficam sem modelo", () => {
+  assert.equal(resolverModeloContratoOficial(snap())?.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V2");
   assert.equal(resolverModeloContratoOficial(snap(), 7)?.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V1");
-  for (const versao of [1, 2, 6]) assert.equal(resolverModeloContratoOficial(snap(), versao), null, `V${versao}`);
+  for (const versao of [1, 2, 6, 9]) assert.equal(resolverModeloContratoOficial(snap(), versao), null, `V${versao}`);
   assert.equal(resolverModeloContratoOficial(snap("Salão Livre")), null);
   assert.equal(gerar(snap("Salão Livre")), null);
   assert.throws(() => renderizarContratoAluguelSalao({ snapshot: snap("Salão Livre"), numeroVersao: 1, snapshotHash: hash }), /divergente/);
@@ -109,12 +113,12 @@ test("PDF do aluguel sai com o título de locação", () => {
 
 test("guarda: ao criar um template novo de contrato oficial, decidir o Aluguel do Salão junto", () => {
   assert.equal(PERFIL_ALUGUEL_SALAO.templateVersao, CONTRATO_OFICIAL_TEMPLATE_ATUAL,
-    "o template atual mudou: o aluguel só existe na V7 e passaria a ser recusado no servidor enquanto a tela diz que há modelo");
+    "o template atual mudou: o aluguel só existe na V7 e na V8 e passaria a ser recusado no servidor enquanto a tela diz que há modelo");
 });
 
 test("snapshot sem pacote congelado (V1) também sai como locação, sem nome de pacote de festa", () => {
   const d = gerar(snap("Aluguel do Salão", CODIGO, SNAP_V1 as ContratoSnapshot))!;
-  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V1");
+  assert.equal(d.modeloCodigo, "KIDMAIS_ALUGUEL_SALAO_V2");
   assert.equal(d.subtitulo, "ALUGUEL DO SALÃO");
   assert.match(d.clausulas[0].texto, /^O presente contrato tem como objeto a locação do espaço/);
   assert.doesNotMatch(JSON.stringify(d), /Compacta|Festa Completa/i);

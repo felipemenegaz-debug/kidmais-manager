@@ -10,7 +10,8 @@
   --bg: var(--main-bg);
   min-height: 100vh;
   position: relative;
-  overflow: hidden;
+  /* clip corta os enfeites sem criar contexto de formatação: com hidden, a página encolhia ao lado do atalho de ajuda (float). */
+  overflow: clip;
   background:
     var(--card-bg);
   color: var(--ink);

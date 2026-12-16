@@ -58,6 +58,7 @@ type Doc = {
     contrato_versao_id: string;
     categoria: string;
     revisao: number;
+    criado_em: string;
 };
 type Painel = {
     festaId?: string | null;
@@ -101,7 +102,7 @@ type Painel = {
 };
 const EDICAO_ABERTA = ['EM_ELABORACAO', 'ASSINADA_KIDMAIS', 'AGUARDANDO_CLIENTE'];
 const instante = (iso: string) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
-const tituloDocumento = (categoria: string) => categoria === 'CONTRATO' ? 'Contrato' : categoria === 'COMPROVANTE_ASSINATURA' ? 'Comprovante de assinatura' : categoria.replaceAll('_', ' ').toLowerCase();
+const tituloDocumento = (categoria: string) => categoria === 'CONTRATO' ? 'Contrato' : categoria === 'CONTRATO_ASSINADO' ? 'Contrato com assinaturas' : categoria === 'COMPROVANTE_ASSINATURA' ? 'Comprovante de assinatura' : categoria.replaceAll('_', ' ').toLowerCase();
 /**
  * Aviso da fonte do PDF (plano UX achados Frente C, rev. 3): a MESMA função do gerar_pdf, aplicada ao pacote congelado do
  * alvo de ação. Sem a base (servidor antigo) não afirma nada. Modelo da empresa e modelo oficial da Kidmais: sem aviso.
@@ -746,10 +747,14 @@ export default function ContratoAdmin() {
 }
 function ListaDocumentos({ docs, vazio, docUrl }: { docs: Doc[]; vazio: string; docUrl: (id: string) => string }) {
     if (!docs.length) return <p className={styles.discreto}>{vazio}</p>;
-    return <div className={styles.documentList}>{docs.map(d => <article key={d.id} className={styles.documentRow}><div><h3>{tituloDocumento(d.categoria)}</h3><p>Revisão {d.revisao}</p></div><div className={styles.documentActions}><a className={styles.documentButton} href={docUrl(d.id)} target="_blank" rel="noreferrer">Visualizar</a><a className={styles.documentButton} href={`${docUrl(d.id)}?baixar=1`}>Baixar PDF</a><a className={styles.documentButton} href={docUrl(d.id)} target="_blank" rel="noreferrer">Abrir para imprimir</a></div></article>)}</div>;
+    // 164: o arquivo único (contrato aceito + página das assinaturas) vem primeiro e é a ação principal; o original continua.
+    const unico = docs.find(d => d.categoria === 'CONTRATO_ASSINADO');
+    const demais = docs.filter(d => d !== unico);
+    return <div className={styles.documentList}>{unico && <article className={styles.documentRow} data-testid="contrato-com-assinaturas"><div><h3>{tituloDocumento(unico.categoria)}</h3><p>Contrato aceito e a página com as datas das assinaturas, no mesmo arquivo.</p></div><div className={styles.documentActions}><a className={classePrimaria} href={`${docUrl(unico.id)}?baixar=1`}>Baixar contrato com assinaturas</a><a className={styles.documentButton} href={docUrl(unico.id)} target="_blank" rel="noreferrer">Visualizar</a></div></article>}{demais.map(d => <article key={d.id} className={styles.documentRow}><div><h3>{tituloDocumento(d.categoria)}{unico && d.categoria === 'CONTRATO' && d.revisao === unico.revisao ? ' original' : ''}</h3><p>Revisão {d.revisao} · criado em {instante(d.criado_em)}</p></div><div className={styles.documentActions}><a className={styles.documentButton} href={docUrl(d.id)} target="_blank" rel="noreferrer">Visualizar</a><a className={styles.documentButton} href={`${docUrl(d.id)}?baixar=1`}>Baixar PDF</a></div></article>)}</div>;
 }
 function Comprovantes({ v, assinaturas, docUrl, papel }: { v: Versao; assinaturas: Painel['assinaturas']; docUrl: (id: string) => string; papel?: RegistroPapelPainel }) {
-    return <details className={styles.documentDetails}><summary>Assinaturas e comprovantes ({assinaturas.length + (papel ? 1 : 0)})</summary>{assinaturas.length === 0 && <p>{versaoConferenciaImportada(v) ? TEXTO_ASSINADO_EM_PAPEL : 'Nenhuma assinatura registrada nesta versão.'}</p>}{assinaturas.map(s => <p key={s.id}>{s.parte === 'KIDMAIS' ? 'Buffet' : 'Cliente'}: {s.identidade_snapshot.nome} · {instante(s.assinado_em)} · <a className={styles.documentButton} target="_blank" rel="noreferrer" href={docUrl(s.comprovante_documento_id)}>Ver comprovante</a></p>)}{papel && <LinhaPapelCliente registro={papel} instante={instante} />}</details>;
+    const buffet = !papel && (v.estado_edicao === 'ASSINADA_KIDMAIS' || v.estado_edicao === 'AGUARDANDO_CLIENTE') && !assinaturas.some(s => s.parte === 'CLIENTE') ? assinaturas.find(s => s.parte === 'KIDMAIS') : undefined;
+    return <>{buffet && <p className={styles.discreto} data-testid="aguardando-cliente">Buffet assinou em {instante(buffet.assinado_em)} · aguardando assinatura do cliente</p>}<details className={styles.documentDetails}><summary>Assinaturas e comprovantes ({assinaturas.length + (papel ? 1 : 0)})</summary>{assinaturas.length === 0 && <p>{versaoConferenciaImportada(v) ? TEXTO_ASSINADO_EM_PAPEL : 'Nenhuma assinatura registrada nesta versão.'}</p>}{assinaturas.map(s => <p key={s.id}>{s.parte === 'KIDMAIS' ? 'Buffet' : 'Cliente'}: {s.identidade_snapshot.nome} · {instante(s.assinado_em)} · <a className={styles.documentButton} target="_blank" rel="noreferrer" href={docUrl(s.comprovante_documento_id)}>Ver comprovante</a></p>)}{papel && <LinhaPapelCliente registro={papel} instante={instante} />}</details></>;
 }
 /** Diferenças de uma versão consultada em relação à própria origem — só leitura, sem nenhum controle. */
 function DiferencasDaVersao({ versao, origem }: { versao: Versao; origem: Versao | null }) {
