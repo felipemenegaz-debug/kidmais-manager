@@ -172,3 +172,44 @@ test("falha já na consulta que detecta a 164 não derruba a assinatura do clien
     assert.equal((await a.query("SELECT status FROM contrato_versoes WHERE id=$1", [x.versaoId])).rows[0].status, "ASSINADA");
   });
 });
+
+test("original logo abaixo de 10 MiB ainda ganha o arquivo único; o limite do original não muda", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  if (!com164) return t.skip("modelo sem a 164");
+  const LIMITE = 10 * 1024 * 1024;
+  const { anexarRegistroAssinaturas } = carregar<typeof import("../documento/oficial/registro-assinaturas-pdf.ts")>("lib/contratos/documento/oficial/registro-assinaturas-pdf.ts");
+  const { gerarPdfContratoOficial } = carregar<typeof import("../documento/oficial/pdf.ts")>("lib/contratos/documento/oficial/pdf.ts");
+  const { guardarDocumento } = carregar<typeof import("../storage/postgres.ts")>("lib/contratos/storage/postgres.ts");
+  const comTexto = (n: number) => gerarPdfContratoOficial({
+    templateVersao: 1, modeloCodigo: "TESTE_V1", pacoteCodigo: "TESTE", pacoteNome: "Teste", homologadoParaProducao: true, titulo: "Contrato", subtitulo: "Teste",
+    avisoHomologacao: null, contratada: ["CONTRATADA: Teste."], contratante: ["CONTRATANTE: Teste."], preambulo: [], observacoes: [], integridade: [], assinatura: ["Teste."],
+    clausulas: Array.from({ length: n }, (_, i) => ({ numero: i + 1, texto: "Texto longo da cláusula. ".repeat(400) })),
+  } as never, { logo: false });
+  // Tamanho por cláusula medido; chega perto do limite sem passar dele.
+  const porClausula = (comTexto(40).length - comTexto(20).length) / 20;
+  let n = Math.floor(LIMITE / porClausula);
+  let original = comTexto(n);
+  while (original.length > LIMITE) original = comTexto(--n);
+  assert.ok(LIMITE - original.length < 2 * porClausula, "perto do limite");
+  const unico = anexarRegistroAssinaturas(original, { numeroVersao: 1, criadoEm: "2026-12-14T13:00:00Z", marca: { kidmais: false, nome: "Buffet Teste" }, assinaturas: [
+    { parte: "CONTRATADA", nome: "Ana", assinadoEm: "2026-12-15T12:00:00Z", metodo: "Sessão" }, { parte: "CONTRATANTE", nome: "Maria", assinadoEm: "2026-12-16T12:00:00Z", metodo: "Código" }] });
+  assert.ok(unico.subarray(0, original.length).equals(original));
+  const gravados: number[] = [];
+  const tx = { query: async (_s: string, v: unknown[]) => { gravados.push(v[6] as number); return { rows: [{}], rowCount: 1 }; } } as never;
+  const guardar = (categoria: "CONTRATO" | "CONTRATO_ASSINADO", pdf: Buffer) =>
+    guardarDocumento(tx, { versaoId: "v", categoria, revisao: 1, snapshotHash: "a", templateCodigo: "T", usuarioId: null, pdf, ...(categoria === "CONTRATO" ? {} : { origemId: "o" }) });
+  const cheio = Buffer.concat([original, Buffer.alloc(LIMITE - original.length)]);
+  await guardar("CONTRATO", cheio);
+  await guardar("CONTRATO_ASSINADO", Buffer.concat([cheio, unico.subarray(original.length)]));
+  assert.equal(gravados[0], LIMITE);
+  assert.ok(gravados[1] > LIMITE, "o original no teto e a página das assinaturas cabem");
+  await assert.rejects(guardar("CONTRATO", Buffer.alloc(LIMITE + 1)), /limite de 10 MB/);
+  await assert.rejects(guardar("CONTRATO_ASSINADO", Buffer.alloc(LIMITE + 1024 * 1024 + 1)), /limite de 10 MB/);
+
+  // No banco de verdade: o gatilho e as restrições da 164 aceitam o arquivo acima de 10 MiB ligado ao original no teto.
+  await emTx(async () => {
+    const x = await aguardandoCliente();
+    const o = (await documentos(x.versaoId)).filter((d) => d.categoria === "CONTRATO").at(-1)!;
+    await recusa(() => inserir(x.versaoId, { revisao: o.revisao, snapshot: o.snapshot_hash, pdf: Buffer.concat([o.conteudo_pdf, Buffer.alloc(LIMITE)]), origem: o.id }),
+      /exige as duas assinaturas/, "o tamanho não é o motivo da recusa");
+  });
+});

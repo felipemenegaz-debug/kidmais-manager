@@ -14,6 +14,9 @@ export type DocumentoPersistido = {
     tamanho_bytes: string;
     conteudo_pdf: Buffer;
 };
+const LIMITE_BYTES = 10 * 1024 * 1024;
+/** 164: o arquivo único é o original, já aceito dentro do limite, mais uma página e a lista de páginas reescrita. */
+const FOLGA_ASSINATURAS_BYTES = 1024 * 1024;
 export async function guardarDocumento(tx: DbExecutor, input: {
     versaoId: string;
     categoria: 'CONTRATO' | 'COMPROVANTE_ASSINATURA' | 'CONTRATO_ASSINADO';
@@ -26,7 +29,7 @@ export async function guardarDocumento(tx: DbExecutor, input: {
     /** 164: só no CONTRATO_ASSINADO, o contrato aceito de onde ele nasceu. Ausente, o INSERT não cita a coluna nova. */
     origemId?: string;
 }) {
-    if (input.pdf.length > 10 * 1024 * 1024)
+    if (input.pdf.length > LIMITE_BYTES + (input.categoria === 'CONTRATO_ASSINADO' ? FOLGA_ASSINATURAS_BYTES : 0))
         throw new ContratoServiceError('DADOS_CONTRATUAIS_INCONSISTENTES', 'Documento excede o limite de 10 MB.', 400);
     const hash = createHash('sha256').update(input.pdf).digest('hex');
     if (input.origemId)
