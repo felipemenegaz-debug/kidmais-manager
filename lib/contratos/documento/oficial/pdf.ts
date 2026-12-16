@@ -1,4 +1,4 @@
-import { nomeNoEspacoPdf } from "../nome-empresa-pdf.ts";
+import { larguraTextoPdf, nomeNoEspacoPdf } from "../nome-empresa-pdf.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -260,22 +260,48 @@ const COLUNAS_ASSINATURAS = ["CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)"];
 type Corpo = { pages: string[]; areaTopo: number | null };
 type BlocoAssinaturas = NonNullable<ContratoOficialRenderizado["blocoAssinaturas"]>;
 
+/** Quebra pela largura real das letras, inclusive no meio de uma palavra maior que a linha: nada sai da página nem se perde. */
+export function quebrarPorLargura(valor: string, tamanho: number, largura: number): string[] {
+  const linhas: string[] = [];
+  let atual = "";
+  for (const palavra of normalizarTextoPdf(valor).split(/\s+/).filter(Boolean)) {
+    const junto = atual ? `${atual} ${palavra}` : palavra;
+    if (larguraTextoPdf(junto, tamanho) <= largura) { atual = junto; continue; }
+    if (atual) linhas.push(atual);
+    atual = "";
+    for (const letra of palavra) {
+      if (atual && larguraTextoPdf(atual + letra, tamanho) > largura) { linhas.push(atual); atual = ""; }
+      atual += letra;
+    }
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
 /** Altura inteira do bloco: ele nunca se divide entre páginas. */
 function alturaBlocoAssinaturas(bloco: BlocoAssinaturas) {
-  const linhas = (valor: string, tamanho: number) => wrap(valor, charsPerLine(CONTENT_WIDTH, tamanho)).length;
+  const linhas = (valor: string, tamanho: number) => quebrarPorLargura(valor, tamanho, CONTENT_WIDTH).length;
   return 30 + linhas(bloco.criacao, 8.9) * 11.2 + 2 + (bloco.aceite ? linhas(bloco.aceite, 8.6) * 10.8 + 3 : 0)
     + bloco.partes.reduce((total, p) => total + linhas(p, 8.9) * 11.2, 0) + AREA_ASSINATURAS.altura + 12;
 }
 
 function desenharBlocoAssinaturas(inicial: PageState, bloco: BlocoAssinaturas): { state: PageState; areaTopo: number } {
-  let state = sectionTitle(inicial, "ASSINATURAS", true);
-  state = appendWrappedLines(state, bloco.criacao, { font: "F2", size: 8.9, leading: 11.2, after: 2 });
-  if (bloco.aceite) state = appendWrappedLines(state, bloco.aceite, { size: 8.6, leading: 10.8, after: 3 });
-  for (const item of bloco.partes) state = appendWrappedLines(state, item, { size: 8.9, leading: 11.2, after: 0 });
+  const state = { ...sectionTitle(inicial, "ASSINATURAS", true) };
+  const escrever = (valor: string, fonte: PdfFont, tamanho: number, entrelinha: number, depois: number) => {
+    for (const l of quebrarPorLargura(valor, tamanho, CONTENT_WIDTH)) {
+      state.command += texto(l, MARGIN_X, state.y, tamanho, fonte, COLORS.text);
+      state.y -= entrelinha;
+    }
+    state.y -= depois;
+  };
+  escrever(bloco.criacao, "F2", 8.9, 11.2, 2);
+  if (bloco.aceite) escrever(bloco.aceite, "F1", 8.6, 10.8, 3);
+  for (const item of bloco.partes) escrever(item, "F1", 8.9, 11.2, 0);
   const areaTopo = Number(state.y.toFixed(2));
   const { largura, altura, margem, coluna } = AREA_ASSINATURAS;
   state.command += rect(MARGIN_X, areaTopo, largura, altura, { stroke: COLORS.line, lineWidth: 0.7 });
-  state.command += texto("Registro preenchido pelo sistema após a última assinatura. Horário de Brasília.", MARGIN_X + margem, areaTopo - 13, 7.6, "F1", COLORS.muted);
+  // Texto que também vale para o contrato assinado em papel, em que a área fica vazia.
+  state.command += texto("Registro das assinaturas eletrônicas. Horário de Brasília.", MARGIN_X + margem, areaTopo - 13, 7.6, "F1", COLORS.muted);
   COLUNAS_ASSINATURAS.forEach((rotulo, i) => {
     state.command += texto(rotulo, MARGIN_X + margem + i * coluna, areaTopo - 28, 7.6, "F2", COLORS.purple);
   });
@@ -496,6 +522,8 @@ export function latin1(value: string) {
  * regenerado e conferido com o hash da versão assinada: esse caminho precisa continuar idêntico, byte a byte.
  */
 export function gerarPdfContratoOficial(documento: ContratoOficialRenderizado, opcoes: { logo?: boolean } = {}): Buffer {
+  // Desde a V9 o fecho do contrato é o bloco de assinaturas, que depende do instante de criação. Sem ele só se leem cláusulas (Wall-e).
+  if (documento.templateVersao >= 9 && !documento.blocoAssinaturas) throw new Error("Contrato sem a data de criação: PDF não emitido.");
   const { pages: bodies, areaTopo } = documento.layout === "compacto" ? buildBodiesCompacto(documento) : buildBodies(documento);
   const logo = opcoes.logo === false ? null : carregarLogo();
   const neutra = marcaNeutra(documento, opcoes.logo !== false);

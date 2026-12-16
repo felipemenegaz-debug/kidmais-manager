@@ -1,6 +1,6 @@
 import { larguraTextoPdf, nomeNoEspacoPdf } from '../nome-empresa-pdf.ts';
 import { diaBrasilia, diaEHoraBrasilia, momentoBrasilia, ROTULO_FUSO_BRASILIA } from '../datas-brasilia.ts';
-import { A4_HEIGHT, A4_WIDTH, AREA_ASSINATURAS, charsPerLine, CHAVE_AREA_ASSINATURAS, COLORS, CONTENT_WIDTH, hashPdfContratoOficial, latin1, line, LOGO_PIXEL_HEIGHT, LOGO_PIXEL_WIDTH, MARGIN_X, rect, texto, wrap } from './pdf.ts';
+import { A4_HEIGHT, A4_WIDTH, AREA_ASSINATURAS, charsPerLine, CHAVE_AREA_ASSINATURAS, COLORS, CONTENT_WIDTH, hashPdfContratoOficial, latin1, line, LOGO_PIXEL_HEIGHT, LOGO_PIXEL_WIDTH, MARGIN_X, quebrarPorLargura, rect, texto, wrap } from './pdf.ts';
 
 export const REGISTRO_ASSINATURAS_CODIGO = 'CONTRATO_COM_ASSINATURAS_V1';
 
@@ -95,7 +95,7 @@ function preencherArea(dados: DadosRegistroAssinaturas, area: AreaReservada): st
   return c;
 }
 
-function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean): string {
+function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean, comArea: boolean): string {
   let c = '';
   if (logo) {
     const largura = 92;
@@ -106,14 +106,15 @@ function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean)
   }
   c += texto('CONTRATO COM ASSINATURAS', 384, 808, 7.4, 'F2', COLORS.purple);
   c += texto(`Versão ${dados.numeroVersao}`, 384, 796, 8.8, 'F2', COLORS.navy);
-  c += texto('Página das assinaturas', 474, 780, 7.2, 'F1', COLORS.muted);
+  c += texto('Registro de assinaturas', 384, 784, 7.2, 'F1', COLORS.muted);
   c += line(MARGIN_X, A4_WIDTH - MARGIN_X, 770, COLORS.blue, 1.05);
 
   let y = 738;
   const paragrafo = (valor: string, opcoes: { fonte?: 'F1' | 'F2' | 'F3'; tamanho?: number; cor?: string; recuo?: number; depois?: number } = {}) => {
     const tamanho = opcoes.tamanho ?? 10;
     const recuo = opcoes.recuo ?? 0;
-    for (const l of wrap(valor, charsPerLine(CONTENT_WIDTH - recuo, tamanho, opcoes.fonte === 'F3' ? 0.6 : 0.52))) {
+    const largura = CONTENT_WIDTH - recuo;
+    for (const l of opcoes.fonte === 'F3' ? wrap(valor, charsPerLine(largura, tamanho, 0.6)) : quebrarPorLargura(valor, tamanho, largura)) {
       c += texto(l, MARGIN_X + recuo, y, tamanho, opcoes.fonte ?? 'F1', opcoes.cor ?? COLORS.text);
       y -= tamanho + 4;
     }
@@ -128,7 +129,7 @@ function pagina(dados: DadosRegistroAssinaturas, pdfHash: string, logo: boolean)
   };
 
   paragrafo('REGISTRO DAS ASSINATURAS', { fonte: 'F2', tamanho: 18, cor: COLORS.navy, depois: 8 });
-  paragrafo('Esta página foi acrescentada depois da última assinatura. As páginas anteriores são o contrato aceito pelas partes, sem alteração.', { cor: COLORS.muted });
+  paragrafo(`Esta página foi acrescentada depois da última assinatura. As páginas anteriores são o contrato aceito pelas partes, ${comArea ? 'só com a indicação desta página na área das assinaturas' : 'sem alteração'}.`, { cor: COLORS.muted });
 
   const ordenadas = [...dados.assinaturas].sort((a, b) => new Date(a.assinadoEm).getTime() - new Date(b.assinadoEm).getTime());
   secao('DATAS DO CONTRATO');
@@ -183,25 +184,25 @@ function atualizar(original: Buffer, e: EstruturaPdf, objetos: Array<{ id: numbe
 
 /**
  * Contrato aceito + datas das assinaturas: dentro do bloco "Assinaturas" da última página, quando o contrato tem a área
- * reservada e os nomes cabem; senão, numa página a mais. É uma atualização incremental do PDF: o resultado começa exatamente
+ * reservada e os nomes cabem; senão, numa página a mais (indicada na área, se houver). É uma atualização incremental do PDF: o resultado começa exatamente
  * pelos bytes originais (o arquivo que cada parte aceitou continua inteiro e conferível dentro dele) e só acrescenta
  * objetos no fim. Determinístico: mesmos dados, mesmo arquivo.
  */
 export function anexarRegistroAssinaturas(original: Buffer, dados: DadosRegistroAssinaturas): Buffer {
   if (dados.assinaturas.length < 2) throw new Error('O registro das assinaturas exige todas as partes.');
   const e = lerEstrutura(original);
-  const naArea = e.area && preencherArea(dados, e.area);
-  if (e.area && naArea) {
-    return atualizar(original, e, [
-      { id: e.area.paginaId, corpo: latin1(`${e.area.dicionario} /Contents [${e.area.conteudo} ${e.tamanho} 0 R] >>`) },
-      { id: e.tamanho, corpo: fluxo(naArea) },
-    ]);
-  }
+  const { area } = e;
+  const naArea = area && preencherArea(dados, area);
+  // A última página passa a ler também o objeto `id`, escrito por cima da área reservada.
+  const naUltimaPagina = (a: AreaReservada, id: number) => ({ id: a.paginaId, corpo: latin1(`${a.dicionario} /Contents [${a.conteudo} ${id} 0 R] >>`) });
+  if (area && naArea) return atualizar(original, e, [naUltimaPagina(area, e.tamanho), { id: e.tamanho, corpo: fluxo(naArea) }]);
   const paginaId = e.tamanho;
   const conteudoId = e.tamanho + 1;
   return atualizar(original, e, [
     { id: 2, corpo: latin1(`<< /Type /Pages /Kids [${e.paginas} ${paginaId} 0 R] /Count ${e.total + 1} >>`) },
+    ...(area ? [naUltimaPagina(area, conteudoId + 1)] : []),
     { id: paginaId, corpo: latin1(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH} ${A4_HEIGHT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${e.logo ? ' /XObject << /Logo 6 0 R >>' : ''} >> /Contents ${conteudoId} 0 R >>`) },
-    { id: conteudoId, corpo: fluxo(pagina(dados, hashPdfContratoOficial(original), e.logo)) },
+    { id: conteudoId, corpo: fluxo(pagina(dados, hashPdfContratoOficial(original), e.logo, area !== null)) },
+    ...(area ? [{ id: conteudoId + 1, corpo: fluxo(texto('Nomes, datas e horários das duas assinaturas na página seguinte.', area.x + AREA_ASSINATURAS.margem, area.topo - AREA_ASSINATURAS.conteudo, 8.8, 'F1', COLORS.text)) }] : []),
   ]);
 }

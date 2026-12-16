@@ -11,7 +11,7 @@ export const ACEITE_BLOCO_ASSINATURAS = 'O contratante aceita esta versão por c
 /** "CONTRATANTE: Maria - CPF 1" vira "Contratante: Maria, CPF 1". */
 function parte(linhas: string[], rotulo: 'CONTRATANTE' | 'CONTRATADA') {
   for (const linha of linhas) {
-    const m = /^(CONTRATANTE|CONTRATADA): (.+) - (CPF|CNPJ) (.+)$/.exec(linha);
+    const m = /^(CONTRATANTE|CONTRATADA): (.+) - (CPF|CNPJ) (.+)$/.exec(linha.replace(/\s+/g, ' ').trim());
     if (m?.[1] === rotulo) return `${rotulo === 'CONTRATANTE' ? 'Contratante' : 'Contratada'}: ${m[2]}, ${m[3]} ${m[4]}`;
   }
   throw new Error('Base da formalização divergente.');
@@ -27,7 +27,7 @@ export function renderizarContratoOficialFestasV9(input: GerarContratoOficialInp
   if (!perfil) throw new Error('Pacote sem configuração oficial.');
   const documento = renderizarContratoOficialFestasV8(input);
   const base = { ...documento, modeloCodigo: perfil.modeloCodigo, templateVersao: perfil.templateVersao };
-  // Sem instante não há contrato a imprimir: o Wall-e só lê as cláusulas.
+  // Sem instante não há contrato a imprimir (o gerador de PDF recusa): o Wall-e só lê as cláusulas.
   if (!documento.criadoEm) return base;
   return {
     ...base,

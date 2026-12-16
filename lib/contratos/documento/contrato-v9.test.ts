@@ -31,6 +31,12 @@ const dados = (cliente = "Maria da Conceição Araújo", buffet = "Ana Souza"): 
     { parte: "CONTRATADA", nome: buffet, assinadoEm: "2026-12-17T12:05:00Z", metodo: "Sessão", metodoCurto: "Com senha confirmada" },
   ],
 });
+/** Texto da página na ordem em que foi escrito, sem espaços. */
+const escrito = (conteudo: string) => [...conteudo.matchAll(/ Tm \((.*)\) Tj/g)].map((m) => m[1]).join("").replaceAll(" ", "");
+const dentroDaMargem = (conteudo: string) => {
+  for (const m of conteudo.matchAll(/\/F[12] (\S+) Tf .*? 1 0 0 1 (\S+) \S+ Tm \((.*)\) Tj/g))
+    assert.ok(Number(m[2]) + larguraTextoPdf(m[3], Number(m[1])) <= 48 + AREA_ASSINATURAS.largura + 0.01, m[3]);
+};
 /** Última definição de cada objeto, como um leitor de PDF resolve (a xref mais nova vence). */
 function objetos(pdf: Buffer) {
   const s = pdf.toString("latin1");
@@ -86,7 +92,7 @@ test("V9: bloco único na última página, sem os dois fechos antigos e sem mais
     assert.ok(!tudo.includes(hash), "hash completo só nos comprovantes");
     assert.ok(tudo.includes(`Integridade ${hash.slice(0, 16)}`), "rodapé mantém o começo do hash");
     const fim = ultimaPagina(pdf);
-    for (const t of ["(ASSINATURAS)", "Brasília. Contrato criado em 16/12/2026. Versão 3.", "código de uso único (OTP)", "Registro preenchido pelo sistema após a última assinatura", "CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)", "Comprovantes individuais"])
+    for (const t of ["(ASSINATURAS)", "Brasília. Contrato criado em 16/12/2026. Versão 3.", "código de uso único (OTP)", "Registro das assinaturas eletrônicas. Horário de Brasília.", "CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)", "Comprovantes individuais"])
       assert.ok(fim.includes(t), `${codigo}: ${t}`);
     assert.doesNotMatch(fim, /Assinado em/, "nada preenchido antes das assinaturas");
     assert.ok(paginas(pdf) <= paginas(gerarPdfContratoOficial(oficial(codigo, 8))), `${codigo}: ${paginas(pdf)} páginas`);
@@ -136,10 +142,34 @@ test("nomes: quebram na coluna pela largura real; o que não cabe em duas linhas
   for (const nome of ["Maria Aparecida dos Santos Albuquerque de Oliveira ".repeat(4).trim(), "W".repeat(60)]) {
     const junto = anexarRegistroAssinaturas(original, dados(nome));
     assert.equal(paginas(junto), paginas(original) + 1, "página separada");
+    const o = objetos(junto);
+    const penultima = o.get(Number(/(\d+) 0 R \d+ 0 R\]/.exec(o.get(2)!)![1]))!;
+    const aviso = Number(/\/Contents \[\d+ 0 R (\d+) 0 R\]/.exec(penultima)![1]);
+    assert.match(o.get(aviso)!, /\(Nomes, datas e horários das duas assinaturas na página seguinte\.\)/, "a área não fica vazia");
+    assert.doesNotMatch(ultimaPagina(junto), /sem alteração/);
     assert.ok(junto.subarray(0, original.length).equals(original));
     assert.match(ultimaPagina(junto), /REGISTRO DAS ASSINATURAS/);
     assert.ok(ultimaPagina(junto).includes(hashPdfContratoOficial(original)));
+    assert.ok(escrito(ultimaPagina(junto)).includes(nome.replaceAll(" ", "")), "nome inteiro na página separada");
+    dentroDaMargem(ultimaPagina(junto));
   }
+});
+
+test("nome mais largo que a página: quebra dentro da margem, sem perder letra e sem invadir a área", () => {
+  for (const nome of ["W".repeat(80), "W".repeat(200), "MARIA WANDERLEY ".repeat(9).trim()]) {
+    const original = gerarPdfContratoOficial(oficial("COMPLETA", undefined, (s) => { s.contratante.nomeCompleto = nome; }));
+    const fim = ultimaPagina(original);
+    const bloco = fim.slice(fim.indexOf("(ASSINATURAS)"));
+    dentroDaMargem(bloco);
+    assert.ok(escrito(bloco).includes(`Contratante:${nome.replaceAll(" ", "")},CPF`), nome.slice(0, 20));
+    assert.equal(paginas(anexarRegistroAssinaturas(original, dados())), paginas(original));
+  }
+});
+
+test("nome com quebra de linha não impede a emissão; V9 sem data de criação não vira PDF", () => {
+  for (const codigo of CODIGOS) assert.equal(oficial(codigo, undefined, (s) => { s.contratante.nomeCompleto = "Maria\nSilva"; }).blocoAssinaturas!.partes[0].startsWith("Contratante: Maria Silva, CPF "), true);
+  assert.throws(() => gerarPdfContratoOficial(oficial("POCKET", 9, undefined, "")), /sem a data de criação/);
+  assert.ok(gerarPdfContratoOficial(oficial("POCKET", 8, undefined, "")).length, "até a V8, como antes");
 });
 
 test("contrato até a V8 continua com a página separada", () => {
