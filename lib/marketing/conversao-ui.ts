@@ -1,5 +1,6 @@
 import type { BlocoLeitura, Correcao, Indicador, ItemDetalhe, LinhaRef, NivelProposta, Taxa, TipoLinha, Unidade, ValorReais } from "./conversao-campanha.ts";
 import { percentual, reais } from "./apresentacao.ts";
+import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from "./origem-anuncio.ts";
 import { ROTULO_CANAL_ATENDIMENTO } from "./origens.ts";
 
 /**
@@ -34,7 +35,8 @@ export function taxaTexto(t: Taxa | undefined) {
 
 /** Nome da linha: campanha → nome; origem → rótulo de "Como conheceu"; demais → texto fixo. */
 export function nomeDaLinhaConversao(l: Pick<LinhaRef, "tipo" | "campanhaNome" | "comoConheceu">, rotulos: Array<{ codigo: string; rotulo: string }>) {
-  const rotulo = (codigo: string | null) => (codigo ? rotulos.find((o) => o.codigo === codigo)?.rotulo ?? codigo : null);
+  // Anúncio da Meta fica fora da lista de escolha (só o sistema grava): o nome vem daqui, nunca o código.
+  const rotulo = (codigo: string | null) => (codigo === ORIGEM_ANUNCIO_META ? ROTULO_ANUNCIO_META : codigo ? rotulos.find((o) => o.codigo === codigo)?.rotulo ?? codigo : null);
   const fixos: Record<TipoLinha, string> = {
     CAMPANHA: "Campanha", ORIGEM: "Origem", DESCONHECIDA: "Origem desconhecida", NAO_REGISTRADA: "Sem origem informada",
     ANTERIOR_A_MEDICAO: "De antes da medição", TOTAL: "Total",

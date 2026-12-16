@@ -37,3 +37,14 @@ test('no JSX o botão é irmão imediatamente anterior ao título (o seletor .vo
   const abertos = [...trecho![1].matchAll(/<([a-zA-Z][\w.]*)[\s>]/g)].map(m => m[1]);
   assert.deepEqual(abertos, [], 'nenhum elemento entre o botão e o título');
 });
+
+test('notebook com o resumo aberto: laterais estreitas e botões compactos, emendando com a faixa em que o resumo é gaveta', () => {
+  // Em 1280×900 os botões quebravam em cinco linhas e o histórico ficava com 29px (16/12/2026); agora são 391px.
+  const gaveta = css.match(/@media\(max-width:(\d+)px\)\{\.layout\[data-resumo=aberto\][^@]*?\.colunaResumo\{position:fixed/);
+  const notebook = css.match(/@media\(min-width:(\d+)px\) and \(max-width:(\d+)px\)\{\.layout\[data-resumo=aberto\]\{grid-template-columns:(\d+)px minmax\(0,1fr\) (\d+)px\}([^@]*)/);
+  assert.ok(gaveta && notebook, 'as duas faixas existem');
+  assert.equal(Number(notebook![1]), Number(gaveta![1]) + 1, 'nenhuma largura fica entre as duas regras');
+  assert.ok(Number(notebook![2]) >= 1440, 'cobre os notebooks comuns');
+  assert.ok(Number(notebook![3]) + Number(notebook![4]) <= 480, 'sobra largura para a conversa');
+  assert.match(notebook![5], /\.acoes button,[^{]*\.abrirWhatsapp\{min-height:40px;padding:6px 10px;font-size:14px\}/);
+});

@@ -194,6 +194,10 @@ const SENSIVEL = new RegExp('(?<![a-z])(?:' + [
 ].join('|') + ')(?![a-z])');
 const SIGLAS_SENSIVEIS = /(?<![\p{L}])(?:APLV|TEA|TDAH|TOD|CID|PKU|HIV|UTI|LGBTQIA\+?|PCD)(?![\p{L}])/u;
 const semAcentoMinusculo = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Nomes de empresa que começam por palavra masculina; os demais seguem com "da" (a empresa). */
+const NOME_MASCULINO = /^(?:atelie|bosque|buffet|bufe|cantinho|castelo|centro|circo|clube|complexo|espaco|estudio|grupo|hotel|instituto|jardim|mundo|palacio|parque|planeta|quintal|rancho|recanto|reino|restaurante|salao|sitio|studio)(?![\p{L}\p{N}])/u;
+/** "do Buffet Arco-Íris", "da Kidmais": usado na apresentação do Wall-e e na prévia da configuração. */
+export const daEmpresa = (nome: string) => `${NOME_MASCULINO.test(semAcentoMinusculo(nome.trim())) ? 'do' : 'da'} ${nome}`;
 export function dadoSensivel(texto: string | null | undefined) {
   const n = normalizarParaPrivacidade(texto);
   const s = semAcentoMinusculo(n);
