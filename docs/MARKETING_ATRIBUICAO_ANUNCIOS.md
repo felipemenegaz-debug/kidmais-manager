@@ -1,6 +1,6 @@
 # Atribuição de anúncios (fases 1 a 5)
 
-Estado em 15/12/2026: implementado e testado **só localmente**, sobre `54f1f45a`. Sem commit, PR, migration aplicada em ambiente, envio ou provedor real. Não usa OAuth de mídia nem API de anúncios.
+Estado em 15/12/2026: PR #841 aberta para `staging`, sem merge nem deploy. Testado só localmente e no CI, com dados sintéticos. A migration 162 não foi aplicada em nenhum ambiente, e nada foi enviado a provedor real. Não usa OAuth de mídia nem API de anúncios.
 
 ## O que conta como prova
 
@@ -23,7 +23,9 @@ Nunca atribuem: telefone, nome, texto livre, título do anúncio, clique sem men
 - O webhook valida e guarda só `source_id` e `ctwa_clid`. Título, texto e links do anúncio são descartados.
 - A origem é gravada na transação da mensagem, num savepoint: se falhar, a mensagem entra sem origem.
 - Uma origem por mensagem: reentrega não duplica.
-- O cartão recebe a chegada mais recente dos últimos 7 dias, anterior a ele, e só se ainda não tiver origem. Escolha da equipe e histórico nunca mudam.
+- O cartão recebe a chegada mais recente dos 7 dias anteriores ao pedido da festa, e só se ainda não tiver origem. Escolha da equipe e histórico nunca mudam.
+- O limite é a hora da mensagem que fez o pedido, não a da abertura do cartão. Se a abertura atrasar e chegar um anúncio nesse meio-tempo, ele não vira a origem. Sem a mensagem do pedido, nada é atribuído.
+- A prova (anúncio ou protocolo) vem antes da referência `Ref. iA.Fest` escrita na mensagem, que pode ser copiada. A referência só vale quando não há prova.
 - A conversa no Atendimento mostra a chegada mais recente ("Origem comprovada"), com ou sem negociação. A negociação só recebe a origem sozinha quando o Wall-e a abre; aberta pela equipe, a origem é escolhida por quem atende.
 - `ctwa_clid` e os IDs de clique não saem do servidor, nem na exportação de dados da empresa.
 
@@ -32,14 +34,19 @@ Nunca atribuem: telefone, nome, texto livre, título do anúncio, clique sem men
 1. A família toca no WhatsApp do site. Com campanha ou clique do Google, o servidor cria um protocolo (`XXXXX-XXXXX`) e guarda só o hash, por 24 horas, para aquela empresa, unidade, ambiente e número.
 2. O `wa.me` leva só o texto e o protocolo. Nenhum ID de clique vai para fora.
 3. Na chegada da mensagem, o protocolo é consumido (a linha some) e retirado do texto antes de gravar. O modelo e o histórico não o veem.
+4. Protocolo vencido não é mais aceito. A linha sai no próximo clique de qualquer site ou na rotina de retenção do atendimento, o que vier antes: não há exclusão exata às 24 horas.
 
-Limites: 20 protocolos por hora por visitante e site (sem IP confiável, 200 por site) e 2.000 vivos por site. No teto, o mais antigo sai para o novo entrar. Acima da cota o botão abre o WhatsApp do mesmo jeito, sem protocolo.
+Limites: 20 protocolos por hora por visitante e site (sem IP confiável, 200 por site) e 2.000 vivos por site. No teto, o mais antigo sai para o novo entrar. Uma trava por empresa e site, na transação do clique, faz o teto valer com cliques simultâneos. Acima da cota o botão abre o WhatsApp do mesmo jeito, sem protocolo.
 
-Só há protocolo se o WhatsApp do site for o número que a empresa atende no iA.Fest e o plano incluir Marketing. Nos outros casos, o link é o de sempre.
+Só há protocolo se o WhatsApp do site for o número que a empresa atende no iA.Fest e o plano incluir Marketing. Nos outros casos, o link é o de sempre. Na comparação, o nono dígito só é ignorado em celular antigo (começado por 6 a 9): fixo e celular parecidos são números diferentes.
 
 ## Fase 4: Marketing > Canais de aquisição
 
 `/admin/marketing/canais`, com a permissão e o recurso de Marketing. A pessoa escolhe o canal e o destino, vê o estado real (site publicado, número atendido, recebimento das conversas ligado, campanhas ativas), copia o endereço e lê onde colar. "Testar endereço" só lê: não abre a página, não conta visita, não cria protocolo.
+
+- "Recebe" usa a mesma regra da recepção das mensagens: empresa ativa, conexão e plano com atendimento.
+- Com o formulário do site desativado, a tela não promete pedido por ele. Se nenhum destino registra a campanha, ou o site está sem formulário e sem botão, o teste avisa antes de divulgar.
+- O resultado do teste só aparece para o endereço que foi enviado.
 
 ## Fase 5: Wall-e
 

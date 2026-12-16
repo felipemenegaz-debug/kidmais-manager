@@ -6,7 +6,7 @@ import { conectarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import { carregarComponente } from "../../../components/admin/teste-componente.ts";
 import { receberWebhookMeta } from "../../integracoes/meta/webhook.ts";
 import { registrarSeAusente } from "../../marketing/atribuicao.ts";
-import { carregarComBanco, executor } from "../../marketing/harness-postgres.ts";
+import { carregarComBanco, executor, porTransacao } from "../../marketing/harness-postgres.ts";
 import { consumirProtocolo, criarProtocolo, MAX_VIVOS_POR_SITE, textoDoProtocolo } from "../../marketing/protocolo-whatsapp.ts";
 import * as credencial from "../credencial.ts";
 import * as configuracaoReal from "./configuracao.ts";
@@ -38,7 +38,7 @@ import type { PortaWallE } from "./worker.ts";
 const SENHA = `scrypt$v=1$N=131072$r=8$p=1$${"A".repeat(22)}==$${"B".repeat(86)}==`;
 Object.assign(process.env, { WHATSAPP_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), WHATSAPP_CREDENTIAL_KEY_VERSION: "1", META_GRAPH_API_VERSION: "v23.0" });
 const SEGREDO = "segredo-sintetico-do-app-000001", APP = "1622943079270352", NEGOCIO = "1591095999057604";
-const NUMERO = "+55 61 90000-0162", FESTA = "quero fazer a festa do meu filho, quanto fica para 60 crianças?";
+const NUMERO = "+55 61 98000-0162", FESTA = "quero fazer a festa do meu filho, quanto fica para 60 crianças?";
 const ANUNCIO = "120200000000000162", CLID = "ARsintetico_clid-162";
 
 test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 300_000 }, async (t) => {
@@ -68,7 +68,7 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       [empresaId, APP, NEGOCIO, waba, fone, cifra.ciphertext, cifra.iv, cifra.tag, cifra.keyVersion, usuario, randomUUID(), numero]);
     };
     await conectar(A.empresa, A.usuario, "2000000162", "3000000162", NUMERO);
-    await conectar(B.empresa, B.usuario, "2000000163", "3000000163", "+55 61 90000-0163");
+    await conectar(B.empresa, B.usuario, "2000000163", "3000000163", "+55 61 98000-0163");
     delete process.env.GUPSHUP_SOURCE; delete process.env.WHATSAPP_ATENDIMENTO_EMPRESA_ID; process.env.KIDMAIS_DEPLOY_ENV = "staging";
 
     const aStg = carregarAtendimento(A.empresa, "staging");
@@ -173,11 +173,11 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
     await t.test("D protocolo que não vale: sem origem, e o de outro dono continua intacto", async () => {
       const usado = await protocolo();
       await postar("5561900016210", "wamid.D0", comProtocolo(usado));
-      const deB = await protocolo({ empresaId: B.empresa, siteId: B.site, campanhaId: null, identificadores: { gclid: "Cj0deB_162" }, numero: "+55 61 90000-0163" });
+      const deB = await protocolo({ empresaId: B.empresa, siteId: B.site, campanhaId: null, identificadores: { gclid: "Cj0deB_162" }, numero: "+55 61 98000-0163" });
       // Mesmo número de destino: só a empresa separa.
       await q("UPDATE marketing_whatsapp_protocolos SET numero_destino = $2 WHERE empresa_id = $1", [B.empresa, numeroCanonico(NUMERO)]);
       const emProducao = await protocolo(); await q("UPDATE marketing_whatsapp_protocolos SET ambiente = 'production' WHERE token_hash = $1", [createHash("sha256").update(emProducao!).digest("hex")]);
-      const outroNumero = await protocolo(); await q("UPDATE marketing_whatsapp_protocolos SET numero_destino = '556100000999' WHERE token_hash = $1", [createHash("sha256").update(outroNumero!).digest("hex")]);
+      const outroNumero = await protocolo(); await q("UPDATE marketing_whatsapp_protocolos SET numero_destino = '556180000999' WHERE token_hash = $1", [createHash("sha256").update(outroNumero!).digest("hex")]);
       const dois = [await protocolo(), await protocolo()];
       // Por último: criar outro protocolo apagaria o vencido, e o prazo não seria o que o barra.
       const vencido = await protocolo();
@@ -228,6 +228,51 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       const k = (await cartao(f))!;
       assert.deepEqual([k.origem, k.campanha], ["INSTAGRAM", A.campanha]);
       assert.deepEqual((await origens(f)).map((o) => [o.tipo, o.contato_id]), [["ANUNCIO_META", k.id], ["SITE", k.id]]);
+    });
+
+    await t.test("P captura adiada: o anúncio que chegou depois do pedido não vira a origem dele", async () => {
+      const campos = (fone: string) => q<{ contexto: Record<string, unknown>; pendente: boolean }>("SELECT contexto, oportunidade_pendente_em IS NOT NULL AS pendente FROM whatsapp_atendimento_conversas WHERE contato = $1", [fone]);
+      for (const [f, segunda, ligada] of [["5561900016241", "Oi, vi o anúncio", false], ["5561900016242", FESTA, true]] as const) {
+        // Falha recuperável só na captura deste número: a pendência é adiada, como na produção.
+        await q(`CREATE FUNCTION falhar_captura_162() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.telefone = '${f}' THEN RAISE EXCEPTION 'sintetico'; END IF; RETURN NEW; END $$`);
+        await q("CREATE TRIGGER falhar_captura_162 BEFORE INSERT ON marketing_contatos FOR EACH ROW EXECUTE FUNCTION falhar_captura_162()");
+        try {
+          await postar(f, `wamid.P1${f}`, FESTA); await processar();
+          assert.deepEqual([await cartao(f), (await campos(f))[0].pendente], [null, true], "pedido orgânico pendente");
+          await postar(f, `wamid.P2${f}`, segunda, { referral }); await processar();
+        } finally { await q("DROP TRIGGER falhar_captura_162 ON marketing_contatos"); await q("DROP FUNCTION falhar_captura_162()"); }
+        await q("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em = clock_timestamp() WHERE contato = $1", [f]);
+        await processar();
+        const k = (await cartao(f))!;
+        assert.equal(k.origem, null, `o pedido veio antes do anúncio: ${segunda}`);
+        assert.equal((await origens(f))[0].contato_id, ligada ? k.id : null, "só a chegada que também pediu a festa fica ligada a este cartão");
+        const [cv] = await campos(f);
+        assert.deepEqual([cv.pendente, "pedidoFestaMensagemId" in cv.contexto, "pedidoOrigemMensagemId" in cv.contexto], [false, false, false], "nada do pedido fica na conversa");
+      }
+      // O contrário: anúncio primeiro, captura adiada, novo pedido orgânico. A origem continua a do anúncio.
+      const g = "5561900016243";
+      await postar(g, "wamid.P3", FESTA, { referral, quando: Date.now() - 5000 }); await postar(g, "wamid.P4", FESTA); await processar();
+      assert.equal((await cartao(g))!.origem, "META_ANUNCIO");
+      // Sem a mensagem do pedido não há prova: nada é atribuído nem ligado.
+      const h = "5561900016244";
+      await postar(h, "wamid.P5", "Oi", { referral }); await processar();
+      await q("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em = clock_timestamp() WHERE contato = $1", [h]); await processar();
+      assert.deepEqual([(await cartao(h))?.origem ?? null, (await origens(h))[0].contato_id], [null, null], "marca sem pedido comprovado");
+    });
+
+    await t.test("Q anúncio comprovado vence a referência escrita na mensagem; sem anúncio, a referência vale", async () => {
+      const antes = process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = A.empresa;
+      try {
+        const externa = await id(`INSERT INTO marketing_campanhas (empresa_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, criada_por, atualizada_por, destino_externo)
+          VALUES ($1::uuid, $2, 'Site próprio', 'INSTAGRAM', 'INSTAGRAM', current_date - 5, 'instagram', 'social', $3::uuid, $3::uuid, true) RETURNING id::text`, [A.empresa, cod("camp-"), A.usuario]);
+        const texto = `${FESTA}\nRef. iA.Fest: ${externa}`;
+        await postar("5561900016246", "wamid.Q1", texto, { referral }); await processar();
+        const k = (await cartao("5561900016246"))!;
+        assert.deepEqual([k.origem, k.campanha], ["META_ANUNCIO", null]);
+        await postar("5561900016247", "wamid.Q2", texto); await processar();
+        const s = (await cartao("5561900016247"))!;
+        assert.deepEqual([s.origem, s.campanha], ["INSTAGRAM", externa]);
+      } finally { if (antes === undefined) delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = antes; }
     });
 
     await t.test("G exclusão a pedido leva as chegadas", async () => {
@@ -405,7 +450,7 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
     await t.test("N teto por site: o mais antigo dá lugar ao novo; vencido sai na criação seguinte", async () => {
       await q("DELETE FROM marketing_whatsapp_protocolos");
       const semear = (n: number, empresaId: string, siteId: string, campanhaId: string, idade: string) => q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
-        SELECT $1::uuid, $2::uuid, 'staging', '556190000162', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+        SELECT $1::uuid, $2::uuid, 'staging', '556180000162', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
           FROM (SELECT clock_timestamp() - $4::interval - make_interval(secs => i) AS t FROM generate_series(1, $5::int) i) x`, [empresaId, siteId, campanhaId, idade, n]);
       await semear(MAX_VIVOS_POR_SITE, A.empresa, A.site, A.campanha, "1 hour"); await semear(3, B.empresa, B.site, B.campanha, "2 hours");
       const maisAntigo = async () => (await q<{ id: string }>("SELECT id::text FROM marketing_whatsapp_protocolos WHERE empresa_id = $1 ORDER BY criado_em LIMIT 1", [A.empresa]))[0].id;
@@ -425,6 +470,49 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       await q("DELETE FROM marketing_whatsapp_protocolos WHERE empresa_id = $1", [A.empresa]);
       await semear(5, A.empresa, A.site, A.campanha, "25 hours"); await protocolo();
       assert.equal(await total(A.empresa), 1, "os vencidos saíram, só o novo fica");
+      await q("DELETE FROM marketing_whatsapp_protocolos");
+    });
+
+    await t.test("R teto com dois cliques ao mesmo tempo: o segundo espera e o teto vale", async () => {
+      const outra = await conectarDescartavel({ travar: false });
+      const clique = (banco: typeof c, empresa = A) => criarProtocolo(executor(banco), { empresaId: empresa.empresa, siteId: empresa.site, estabelecimentoId: null, ambiente: "staging", numero: empresa === A ? NUMERO : "+55 61 98000-0163", campanhaId: empresa.campanha, identificadores: {} });
+      try {
+        await q("DELETE FROM marketing_whatsapp_protocolos");
+        await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
+          SELECT $1::uuid, $2::uuid, 'staging', '556180000162', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+            FROM (SELECT clock_timestamp() - make_interval(secs => i) AS t FROM generate_series(1, $4::int) i) x`, [A.empresa, A.site, A.campanha, MAX_VIVOS_POR_SITE]);
+        await c.query("BEGIN"); await outra.query("BEGIN");
+        assert.ok(await clique(c));
+        let terminou = false;
+        assert.ok(await clique(outra, B), "outro site não espera");
+        const segundo = clique(outra).then((r) => { terminou = true; return r; });
+        await new Promise((r) => setTimeout(r, 300));
+        const esperou = !terminou;
+        await c.query("COMMIT");
+        assert.ok(await segundo); await outra.query("COMMIT");
+        assert.equal((await q<{ n: number }>("SELECT count(*)::int AS n FROM marketing_whatsapp_protocolos WHERE empresa_id = $1", [A.empresa]))[0].n, MAX_VIVOS_POR_SITE, "o teto vale com cliques simultâneos");
+        assert.equal(esperou, true, "o segundo espera o primeiro");
+      } finally { await c.query("ROLLBACK").catch(() => undefined); await outra.end(); await q("DELETE FROM marketing_whatsapp_protocolos"); }
+    });
+
+    await t.test("S rotina de retenção apaga os protocolos vencidos, mesmo sem novos cliques", async () => {
+      await protocolo(); await protocolo();
+      await q("UPDATE marketing_whatsapp_protocolos SET criado_em = criado_em - interval '25 hours', expira_em = expira_em - interval '25 hours' WHERE id = (SELECT id FROM marketing_whatsapp_protocolos ORDER BY id LIMIT 1)");
+      await q(`INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, campanha_id, criado_em, expira_em)
+        SELECT $1::uuid, $2::uuid, 'staging', '556180000163', encode(sha256((gen_random_uuid()::text)::bytea), 'hex'), $3::uuid, t, t + interval '24 hours'
+          FROM (SELECT clock_timestamp() - interval '30 hours' AS t FROM generate_series(1, 1500)) x`, [B.empresa, B.site, B.campanha]);
+      const r = await aStg.privacidade.executarRetencao();
+      assert.equal(r.estado, "CONCLUIDA", JSON.stringify(r));
+      const restantes = await q<{ empresa_id: string; vencido: boolean }>("SELECT empresa_id::text, expira_em < clock_timestamp() AS vencido FROM marketing_whatsapp_protocolos");
+      assert.deepEqual(restantes, [{ empresa_id: A.empresa, vencido: false }], "mais de um lote; o ainda válido fica");
+      // Falha ao apagar: a rotina termina e conta a falha, sem derrubar o resto.
+      await q("CREATE FUNCTION falhar_expurgo_162() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'sintetico' USING ERRCODE = '55000'; END $$");
+      await q("UPDATE marketing_whatsapp_protocolos SET criado_em = criado_em - interval '25 hours', expira_em = expira_em - interval '25 hours'");
+      await q("CREATE TRIGGER falhar_expurgo_162 BEFORE DELETE ON marketing_whatsapp_protocolos FOR EACH ROW EXECUTE FUNCTION falhar_expurgo_162()");
+      try {
+        const f = await aStg.privacidade.executarRetencao();
+        assert.deepEqual([f.estado, "falhas" in f ? f.falhas : null], ["CONCLUIDA_COM_FALHAS", 1]);
+      } finally { await q("DROP TRIGGER falhar_expurgo_162 ON marketing_whatsapp_protocolos"); await q("DROP FUNCTION falhar_expurgo_162()"); }
       await q("DELETE FROM marketing_whatsapp_protocolos");
     });
 
@@ -448,16 +536,18 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
 
     await t.test("J rota do site → wa.me → mensagem de volta", async () => {
       const site = (empresaId: string, siteId: string, whatsapp: string) => ({ empresaId, siteId, estabelecimentoId: null, versaoId: "v", slug: "alegria", dominioPrincipal: null, conteudo: { identidade: { nome: "Buffet sintético" }, contato: { whatsapp, botaoWhatsapp: true } } });
-      let permitido = true;
+      let permitido = true, transacoes = 0;
+      const naTransacao = porTransacao(c);
       const clicar = async (s: unknown, busca: string) => {
-        const m = carregarComBanco("lib/marketing/site/rotas-publicas.ts", c, () => null, { "http/limite-publico": { limitarPublico: async () => null, protocoloPermitido: () => permitido }, "site/publico": { sitePublicoPorSlug: async () => s, registrarClique: async () => {} } }, new Map()) as unknown as { respostaWhatsapp(v: unknown, r: unknown): Promise<{ status: number; headers: Headers }> };
+        const m = carregarComBanco("lib/marketing/site/rotas-publicas.ts", c, () => null, { "db/postgres": { db: () => executor(c), withTransaction: (w: never) => { transacoes++; return naTransacao(w); } }, "http/limite-publico": { limitarPublico: async () => null, protocoloPermitido: () => permitido }, "site/publico": { sitePublicoPorSlug: async () => s, registrarClique: async () => {} } }, new Map()) as unknown as { respostaWhatsapp(v: unknown, r: unknown): Promise<{ status: number; headers: Headers }> };
         const r = await m.respostaWhatsapp({ tipo: "PLATAFORMA", slug: "alegria" }, { headers: new Headers(), nextUrl: new URL(`https://iafest.test/s/alegria/whatsapp?${busca}`) });
         assert.equal(r.status, 302);
         return new URL(r.headers.get("location")!);
       };
-      const meu = site(A.empresa, A.site, "(61) 90000-0162");
+      const meu = site(A.empresa, A.site, "(61) 98000-0162");
       const destino = await clicar(meu, "gclid=Cj0volta_162&gad_source=1&gad_campaignid=55501");
       assert.equal(destino.host, "wa.me");
+      assert.equal(transacoes, 1, "protocolo numa transação: sem ela a trava do teto não vale");
       assert.doesNotMatch(destino.href, /Cj0volta|55501|gclid|gad_/, "nenhum ID no endereço externo");
       const texto = destino.searchParams.get("text")!;
       assert.match(texto, /\nProtocolo do site: [0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/);
@@ -466,7 +556,7 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       assert.deepEqual([(await cartao(f))?.origem, (await origens(f)).length], ["GOOGLE", 1]);
       assert.doesNotMatch((await textoGravado("wamid.J1"))!, /Protocolo/);
       // Clique orgânico, só gad_source/fbclid, ou número que a empresa não atende: o link de sempre, sem protocolo.
-      for (const [s, busca] of [[meu, ""], [meu, "gad_source=1&fbclid=abc"], [site(A.empresa, A.site, "(61) 90000-0777"), "gclid=x1"], [site(A.empresa, A.site, "(61) 90000-0163"), "gclid=x1"]] as const)
+      for (const [s, busca] of [[meu, ""], [meu, "gad_source=1&fbclid=abc"], [site(A.empresa, A.site, "(61) 98000-0777"), "gclid=x1"], [site(A.empresa, A.site, "(61) 98000-0163"), "gclid=x1"]] as const)
         assert.doesNotMatch((await clicar(s, busca)).searchParams.get("text")!, /Protocolo/, busca);
       // Acima da cota do visitante: o WhatsApp abre do mesmo jeito, sem protocolo.
       permitido = false;

@@ -440,7 +440,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     marketing_dns_simulado: 'Simulação técnica local de DNS.',
     oportunidades_resumos: 'Controle técnico de idempotência de e-mail diário; conteúdo já representado nas ações exportadas.',
     marketing_transporte_simulado: 'Simulação técnica local de envio.',
-    marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, some em 24 h ou no uso).',
+    marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, vale 24 h, some no uso; os vencidos saem na rotina de retenção).',
     whatsapp_atendimento_status: 'Recibos técnicos de entrega do provedor.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',

@@ -174,7 +174,7 @@ test('formulário público (P2-R4-2): acima do limite → 429 sem ler o corpo; t
 });
 
 type ModRotasPublicas = { viaDominioConfirmada(host: string, cabecalhos: Headers): { tipo: string; host: string } | null };
-const rotasPublicas = carregarModulo('lib/marketing/site/rotas-publicas.ts', { 'db/postgres': { db: () => { throw new Error('sem banco'); } } }) as unknown as ModRotasPublicas;
+const rotasPublicas = carregarModulo('lib/marketing/site/rotas-publicas.ts', { 'db/postgres': { db: () => { throw new Error('sem banco'); }, withTransaction: () => { throw new Error('sem banco'); } } }) as unknown as ModRotasPublicas;
 
 test('domínio: /sd/<host> só vale com o mesmo Host recebido (reescrita do proxy); outro Host, IP ou caminho malformado = null', () => {
   const via = (param: string, cabecalhos: Record<string, string>) => rotasPublicas.viaDominioConfirmada(param, new Headers(cabecalhos));

@@ -72,17 +72,29 @@ export type CliqueNoSite = {
   campanhaId: string | null; identificadores: IdentificadoresClique;
 };
 
-/** Cria o protocolo de um clique com origem comprovável. Devolve o token (nunca gravado) ou null: o texto sai sem ele. */
+/**
+ * Apaga um lote de vencidos, sem esperar ninguém. Sem a 162: 0. Chamada em cada clique novo e pela rotina de retenção.
+ * `= ANY(ARRAY(...))` e não `IN`: a subconsulta roda uma vez só em qualquer plano (com IN, o banco pode repetir a
+ * ordenação inteira por linha e o clique fica preso).
+ */
+export async function apagarProtocolosVencidos(tx: DbExecutor, limite: number): Promise<number> {
+  if (!await temProtocolos(tx)) return 0;
+  return (await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
+    SELECT id FROM marketing_whatsapp_protocolos WHERE expira_em < clock_timestamp() ORDER BY expira_em LIMIT $1 FOR UPDATE SKIP LOCKED)) RETURNING 1`, [limite])).rows.length;
+}
+
+/**
+ * Cria o protocolo de um clique com origem comprovável. Devolve o token (nunca gravado) ou null: o texto sai sem ele.
+ * Chamar DENTRO de uma transação: a trava por site, que faz o teto valer com cliques simultâneos, dura até o fim dela.
+ */
 export async function criarProtocolo(tx: DbExecutor, clique: CliqueNoSite): Promise<string | null> {
   if (clique.ambiente !== 'staging' && clique.ambiente !== 'production') return null;
   if (!clique.campanhaId && !cliqueDoGoogle(clique.identificadores)) return null;
   const numero = numeroCanonico(clique.numero);
   if (!numero || !await temProtocolos(tx)) return null;
   if (!await canalDoNumero(tx, clique.empresaId, clique.ambiente, numero)) return null;
-  // Limpeza dos vencidos em lote pequeno, sem esperar ninguém. `= ANY(ARRAY(...))` e não `IN`: a subconsulta roda uma vez
-  // só em qualquer plano (com IN, o banco pode repetir a ordenação inteira por linha e o clique fica preso).
-  await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
-    SELECT id FROM marketing_whatsapp_protocolos WHERE expira_em < clock_timestamp() ORDER BY expira_em LIMIT 100 FOR UPDATE SKIP LOCKED))`);
+  await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mk-protocolo:${clique.empresaId}:${clique.siteId}`]);
+  await apagarProtocolosVencidos(tx, 100);
   // Teto: trava só o excedente (com OFFSET e FOR UPDATE juntos, as linhas puladas também ficariam travadas).
   await tx.query(`DELETE FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(
     SELECT id FROM marketing_whatsapp_protocolos WHERE id = ANY(ARRAY(

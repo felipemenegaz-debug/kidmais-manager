@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { db } from "../../db/postgres.ts";
+import { db, withTransaction } from "../../db/postgres.ts";
 import { limitarPublico, protocoloPermitido } from "../../http/limite-publico.ts";
 import { contatoPublicoDe } from "../../fechamentos/marca-publica.ts";
 import { campanhaPorCodigo } from "../campanhas.ts";
@@ -129,6 +129,7 @@ export async function respostaWhatsapp(via: Via, request: RequisicaoPublica) {
   const c = pagina.site.conteudo.contato;
   const contato = c?.botaoWhatsapp ? contatoPublicoDe({ whatsapp: c.whatsapp }) : null;
   if (!contato?.whatsapp) return NAO_ENCONTRADO();
+  const numero = contato.whatsapp.url;
   const captura = capturarCampanha(request.nextUrl.searchParams);
   const campanha = captura.codigoCampanha ? await campanhaPorCodigo(db(), pagina.site.empresaId, captura.codigoCampanha).catch(() => null) : null;
   let protocolo: string | null = null;
@@ -137,13 +138,13 @@ export async function respostaWhatsapp(via: Via, request: RequisicaoPublica) {
     const daUnidade = campanhaServeAoSite(campanha?.unidadeId ?? null, pagina.site.estabelecimentoId);
     const campanhaId = daUnidade ? campanha?.id ?? null : null, identificadores = capturarIdentificadores(request.nextUrl.searchParams);
     // Clique sem origem comprovável não gasta a cota de protocolos do visitante.
-    if ((campanhaId || cliqueDoGoogle(identificadores)) && protocoloPermitido(request, pagina.site.siteId)) protocolo = await criarProtocolo(db(), {
+    if ((campanhaId || cliqueDoGoogle(identificadores)) && protocoloPermitido(request, pagina.site.siteId)) protocolo = await withTransaction((tx) => criarProtocolo(tx, {
       empresaId: pagina.site.empresaId, siteId: pagina.site.siteId, estabelecimentoId: pagina.site.estabelecimentoId, ambiente: ambienteDoDeploy(),
-      numero: contato.whatsapp.url, campanhaId, identificadores,
-    }).catch(() => null);
+      numero, campanhaId, identificadores,
+    })).catch(() => null);
   }
   const texto = `Olá! Vi o site do ${pagina.site.conteudo.identidade.nome} e gostaria de um orçamento.${protocolo ? `\n${textoDoProtocolo(protocolo)}` : ""}`;
-  return redirecionar(`${contato.whatsapp.url}?text=${encodeURIComponent(texto)}`);
+  return redirecionar(`${numero}?text=${encodeURIComponent(texto)}`);
 }
 
 export async function respostaSitemap(via: Via) {

@@ -33,9 +33,13 @@ test("clique do Google: só com identificador que prova o anúncio; gad_source e
 });
 
 test("número canônico: com e sem 55, nono dígito e pontuação são o mesmo; fora do formato é null", () => {
-  const alvo = numeroCanonico("5561900000000");
-  for (const n of ["+55 61 90000-0000", "61900000000", "https://wa.me/5561900000000", "556100000000"]) assert.equal(numeroCanonico(n), alvo, n);
-  assert.notEqual(numeroCanonico("5561900000001"), alvo);
+  const alvo = numeroCanonico("5561980000000");
+  for (const n of ["+55 61 98000-0000", "61980000000", "https://wa.me/5561980000000", "556180000000"]) assert.equal(numeroCanonico(n), alvo, n);
+  assert.notEqual(numeroCanonico("5561980000001"), alvo);
+  // O fixo com um 9 na frente é outro número: só celular antigo (6 a 9) ganhou o nono dígito.
+  assert.notEqual(numeroCanonico("(11) 3456-7890"), numeroCanonico("(11) 93456-7890"));
+  assert.equal(numeroCanonico("(11) 93456-7890"), "5511934567890");
+  assert.equal(numeroCanonico("(11) 96456-7890"), "551164567890");
   for (const n of [null, undefined, "", "123", "1".repeat(16)]) assert.equal(numeroCanonico(n), null);
 });
 

@@ -74,16 +74,22 @@ type LinhaOrigem = { id: string; tipo: 'ANUNCIO_META' | 'SITE'; campanha_id: str
  * a negociação já estar aberta fica registrado como nova chegada, mas não vira a origem dela. As chegadas usadas (ou já
  * superadas) ficam ligadas ao cartão e não servem a outro. `pedidoNovo`: cartão criado ou reativado por este pedido
  * (recebido_em de um cartão reativado é o do pedido antigo). Devolve false se a atribuição falhou (o cartão segue sem ela).
+ * `pedido`: ids das mensagens que pediram a festa. O limite é a hora da mensagem, nunca a da marca pendente, que avança
+ * quando a captura é adiada: `primeiro` limita o que pode ser a origem; `ultimo`, o que fica ligado a este cartão. Sem a
+ * mensagem comprovada na própria conversa, nada é atribuído nem ligado.
  */
-export async function atribuirChegada(tx: DbExecutor, conversa: { id: string; empresa: string; ambiente: string; marca: string }, contatoId: string, pedidoNovo: boolean): Promise<boolean> {
+export async function atribuirChegada(tx: DbExecutor, conversa: { id: string; empresa: string; ambiente: string }, pedido: { primeiro: unknown; ultimo: unknown }, contatoId: string, pedidoNovo: boolean): Promise<boolean> {
+  if (typeof pedido.primeiro !== 'string' || typeof pedido.ultimo !== 'string') return true;
   if (!await temOrigens(tx)) return true;
   return emSavepoint(tx, async () => {
     const origens = (await tx.query<LinhaOrigem>(`SELECT o.id::text,o.tipo,o.campanha_id::text,o.identificadores,
-        ($6::boolean OR o.recebida_em <= k.recebido_em) AS antes_do_cartao
+        (o.recebida_em <= p.criada_em AND ($6::boolean OR o.recebida_em <= k.recebido_em)) AS antes_do_cartao
       FROM whatsapp_atendimento_origens o JOIN marketing_contatos k ON k.id=$5::uuid AND k.empresa_id=o.empresa_id
+      JOIN whatsapp_atendimento_mensagens p ON p.id::text=$4 AND p.conversa_id=o.conversa_id AND p.empresa_id=o.empresa_id AND p.ambiente=o.ambiente AND p.direcao='ENTRADA'
+      JOIN whatsapp_atendimento_mensagens u ON u.id::text=$8 AND u.conversa_id=o.conversa_id AND u.empresa_id=o.empresa_id AND u.ambiente=o.ambiente AND u.direcao='ENTRADA'
       WHERE o.conversa_id=$1 AND o.empresa_id=$2 AND o.ambiente=$3 AND o.contato_id IS NULL
-        AND o.recebida_em <= $4::timestamptz AND o.recebida_em > $4::timestamptz - make_interval(days => $7)
-      ORDER BY o.recebida_em DESC,o.id DESC`, [conversa.id, conversa.empresa, conversa.ambiente, conversa.marca, contatoId, pedidoNovo, JANELA_ATRIBUICAO_DIAS])).rows;
+        AND o.recebida_em <= GREATEST(p.criada_em,u.criada_em) AND o.recebida_em > p.criada_em - make_interval(days => $7)
+      ORDER BY o.recebida_em DESC,o.id DESC`, [conversa.id, conversa.empresa, conversa.ambiente, pedido.primeiro, contatoId, pedidoNovo, JANELA_ATRIBUICAO_DIAS, pedido.ultimo])).rows;
     if (!origens.length || !await marketingDisponivel(tx, conversa.empresa)) return;
     const base = { alvoTipo: 'CONTATO' as const, alvoId: contatoId, contatoId, canalAtendimento: 'WHATSAPP' as const, metodo: 'CAPTURADO' as const };
     const o = origens.find((x) => x.antes_do_cartao);

@@ -21,21 +21,22 @@ test("Canais: estado real, teste do endereço, isolamento A×B e nada gravado", 
   try {
     await c.query("BEGIN");
     const usuario = await id(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo) VALUES ($1, 'Canais', $2, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text`, [`${cod("u")}@marketing.test`, SENHA_FALSA]);
+    const conteudo = (whatsapp: string, formulario = true, botaoWhatsapp = true) => JSON.stringify({ contato: { whatsapp, botaoWhatsapp }, formulario: { ativo: formulario } });
     const montar = async (nome: string, whatsapp: string, dominio: string) => {
       const e = await empresa(c, nome), slug = cod("site-");
       const u1 = await id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, 'Unidade 1', 'SUSPENSO') RETURNING id::text`, [e, cod("un-")]);
       const u2 = await id(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, 'Unidade 2', 'SUSPENSO') RETURNING id::text`, [e, cod("un-")]);
       const site = await id(`INSERT INTO marketing_sites (empresa_id, estabelecimento_id, slug, rascunho, criado_por, atualizado_por) VALUES ($1::uuid, $4::uuid, $2, '{}', $3::uuid, $3::uuid) RETURNING id::text`, [e, slug, usuario, u1]);
       const versao = await id(`INSERT INTO marketing_site_versoes (empresa_id, site_id, numero, conteudo, publicado_por) VALUES ($1::uuid, $2::uuid, 1, $3::jsonb, $4::uuid) RETURNING id::text`,
-        [e, site, JSON.stringify({ contato: { whatsapp, botaoWhatsapp: true } }), usuario]);
+        [e, site, conteudo(whatsapp), usuario]);
       await c.query(`UPDATE marketing_sites SET estado = 'PUBLICADO', versao_publicada_id = $2::uuid, publicado_em = now() WHERE id = $1::uuid`, [site, versao]);
       await c.query(`INSERT INTO marketing_dominios (empresa_id, site_id, host, principal, status, token_verificacao, verificado_em, ativado_em, criado_por) VALUES ($1::uuid, $2::uuid, $3, true, 'ATIVO', $4, now(), now(), $5::uuid)`,
         [e, site, dominio, randomUUID().replace(/-/g, ""), usuario]);
       const campanha = async (codigo: string, status = "ATIVA", unidade: string | null = null) => id(`INSERT INTO marketing_campanhas (empresa_id, estabelecimento_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, status, arquivada_em, criada_por, atualizada_por)
         VALUES ($1::uuid, $4::uuid, $2, 'Campanha ' || $2, 'GOOGLE', 'GOOGLE', current_date, 'google', 'cpc', $3, CASE WHEN $3 = 'ARQUIVADA' THEN now() END, $5::uuid, $5::uuid) RETURNING id::text`, [e, codigo, status, unidade, usuario]);
-      return { e, slug, site, u1, u2, dominio, campanha };
+      return { e, slug, site, versao, u1, u2, dominio, campanha };
     };
-    const A = await montar("Buffet canais A", "(61) 90000-0262", `${cod("a")}.buffet-a.com.br`), B = await montar("Buffet canais B", "(61) 90000-0263", `${cod("b")}.buffet-b.com.br`);
+    const A = await montar("Buffet canais A", "(61) 98000-0262", `${cod("a")}.buffet-a.com.br`), B = await montar("Buffet canais B", "(61) 98000-0263", `${cod("b")}.buffet-b.com.br`);
     const aberta = await A.campanha("camp-aberta"); await A.campanha("camp-pausada", "PAUSADA"); await A.campanha("camp-arquivada", "ARQUIVADA"); await A.campanha("camp-unidade2", "ATIVA", A.u2); await B.campanha("camp-de-b");
     const piloto = { ...env, WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED: "true", WHATSAPP_ATENDIMENTO_RECEPCAO_META: "true", WHATSAPP_ATENDIMENTO_EMPRESA_ID: A.e, WHATSAPP_ATENDIMENTO_MULTIEMPRESA: "false", WHATSAPP_ATENDIMENTO_RECEPTOR: "staging" } as NodeJS.ProcessEnv;
     const testar = (endereco: string, empresaId = A.e, ambiente: NodeJS.ProcessEnv = piloto) => testarEndereco(tx, empresaId, endereco, ambiente);
@@ -48,18 +49,50 @@ test("Canais: estado real, teste do endereço, isolamento A×B e nada gravado", 
       assert.equal(d.campanhas.find((x) => x.codigo === "camp-aberta")?.link, `${BASE}/s/${A.slug}/c/camp-aberta`);
       assert.deepEqual(d.chegadas, { anuncioMeta: null, site: null });
       await c.query(`INSERT INTO whatsapp_conexoes(ambiente,empresa_id,meta_app_id,business_id,waba_id,phone_number_id,numero_exibicao,nome_verificado,coexistencia_confirmada,status,escopos,credencial_cifrada,credencial_iv,credencial_tag,credencial_chave_versao,token_tipo,token_expira_em,meta_validada_em,criada_por_usuario_id,sessao_referencia_id,criada_em,atualizada_em)
-        SELECT 'STAGING',$1::uuid,'1622943079270352','1591095999057604','2000000262','3000000262','+55 61 90000-0262','Buffet sintético',true,'CONFIGURADA',ARRAY['whatsapp_business_messaging'],decode(repeat('ab',32),'hex'),decode(repeat('cd',12),'hex'),decode(repeat('ef',16),'hex'),1,'bearer',NULL,agora,$2::uuid,$3::uuid,agora,agora FROM (SELECT clock_timestamp() AS agora) i`, [A.e, usuario, randomUUID()]);
+        SELECT 'STAGING',$1::uuid,'1622943079270352','1591095999057604','2000000262','3000000262','+55 61 98000-0262','Buffet sintético',true,'CONFIGURADA',ARRAY['whatsapp_business_messaging'],decode(repeat('ab',32),'hex'),decode(repeat('cd',12),'hex'),decode(repeat('ef',16),'hex'),1,'bearer',NULL,agora,$2::uuid,$3::uuid,agora,agora FROM (SELECT clock_timestamp() AS agora) i`, [A.e, usuario, randomUUID()]);
       d = await estadoDosCanais(tx, A.e, env);
       assert.deepEqual([d.whatsapp.conectado, d.whatsapp.recebe, d.sites[0].whatsapp], [true, false, "SEM_RECEPCAO"], "conectado sem a recepção ligada não diz que recebe");
       d = await estadoDosCanais(tx, A.e, piloto);
       assert.deepEqual([d.whatsapp.recebe, d.sites[0].whatsapp], [true, "ATENDIDO"]);
       assert.equal((await testar(`${BASE}/s/${A.slug}/c/camp-aberta`, A.e, env)).whatsapp, "SEM_RECEPCAO", "o teste também não promete conversa que não chega");
       // Número do Gupshup na piloto: vale a recepção geral, sem depender da Meta.
-      const gupshup = { ...piloto, WHATSAPP_ATENDIMENTO_RECEPCAO_META: "false", GUPSHUP_SOURCE: "5561900000262" } as NodeJS.ProcessEnv;
+      const gupshup = { ...piloto, WHATSAPP_ATENDIMENTO_RECEPCAO_META: "false", GUPSHUP_SOURCE: "5561980000262" } as NodeJS.ProcessEnv;
       assert.equal((await estadoDosCanais(tx, A.e, gupshup)).sites[0].whatsapp, "ATENDIDO");
       assert.equal((await estadoDosCanais(tx, A.e, { ...gupshup, WHATSAPP_ATENDIMENTO_RECEIVE_ENABLED: "false" } as NodeJS.ProcessEnv)).sites[0].whatsapp, "SEM_RECEPCAO");
       assert.equal((await estadoDosCanais(tx, A.e, { ...piloto, WHATSAPP_ATENDIMENTO_EMPRESA_ID: B.e } as NodeJS.ProcessEnv)).whatsapp.recebe, false, "fora do modo multiempresa só a piloto recebe");
       assert.equal((await estadoDosCanais(tx, B.e, env)).whatsapp.conectado, false, "a conexão de A não aparece em B");
+    });
+
+    await t.test("multiempresa: só diz que recebe quem a recepção também aceita (empresa ativa e plano)", async () => {
+      const multi = { ...piloto, WHATSAPP_ATENDIMENTO_EMPRESA_ID: B.e, WHATSAPP_ATENDIMENTO_MULTIEMPRESA: "true" } as NodeJS.ProcessEnv;
+      const ler = async (ambiente = multi) => { const d = await estadoDosCanais(tx, A.e, ambiente); return [d.whatsapp.recebe, d.sites[0].whatsapp]; };
+      assert.deepEqual(await ler(), [false, "SEM_RECEPCAO"], "sem plano com atendimento, a recepção recusa");
+      await c.query("SAVEPOINT direito");
+      await c.query("INSERT INTO assinatura_isencoes (empresa_id, documento_verificado, motivo, concedida_por) VALUES ($1, '11222333000181', 'Isenção sintética canais', $2)", [A.e, usuario]);
+      assert.deepEqual(await ler(), [true, "ATENDIDO"]);
+      assert.equal((await ler({ ...multi, WHATSAPP_ATENDIMENTO_MULTIEMPRESA: "false" } as NodeJS.ProcessEnv))[0], false);
+      await c.query("UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1", [A.e]);
+      assert.equal((await ler())[0], false, "empresa suspensa não recebe");
+      assert.equal((await ler(piloto))[0], false, "nem a piloto");
+      await c.query("ROLLBACK TO SAVEPOINT direito");
+    });
+
+    await t.test("formulário desativado: o teste não promete pedido que não tem por onde chegar", async () => {
+      const link = `${BASE}/s/${A.slug}/c/camp-aberta`;
+      const publicar = (formulario: boolean, botao: boolean) => c.query("UPDATE marketing_site_versoes SET conteudo = $2::jsonb WHERE id = $1::uuid", [A.versao, conteudo("(61) 98000-0262", formulario, botao)]);
+      await c.query("SAVEPOINT formulario");
+      await c.query("SET LOCAL session_replication_role = replica");
+      assert.equal((await estadoDosCanais(tx, A.e, piloto)).sites[0].formulario, true);
+      await publicar(false, true);
+      assert.equal((await estadoDosCanais(tx, A.e, piloto)).sites[0].formulario, false);
+      let r = await testar(link); assert.deepEqual([r.situacao, r.formulario, r.whatsapp], ["LIGADO", "DESATIVADO", "CAMPANHA"], "o WhatsApp ainda registra");
+      r = await testar(link, A.e, env); assert.deepEqual([r.situacao, r.formulario, r.whatsapp], ["SEM_DESTINO", "DESATIVADO", "SEM_RECEPCAO"]);
+      await publicar(false, false);
+      r = await testar(link); assert.deepEqual([r.situacao, r.formulario, r.whatsapp, r.campanha?.nome], ["SEM_DESTINO", "DESATIVADO", "SEM_BOTAO", "Campanha camp-aberta"]);
+      r = await testar(`${BASE}/s/${A.slug}`); assert.equal(r.situacao, "SEM_DESTINO", "sem formulário nem botão, nenhum endereço deste site traz contato");
+      await publicar(true, false);
+      r = await testar(link); assert.deepEqual([r.situacao, r.formulario, r.whatsapp], ["LIGADO", "CAMPANHA", "SEM_BOTAO"]);
+      await c.query("ROLLBACK TO SAVEPOINT formulario");
     });
 
     await t.test("teste do endereço: campanha, Google, sem campanha, lixo, domínio próprio e unidade", async () => {
@@ -69,6 +102,8 @@ test("Canais: estado real, teste do endereço, isolamento A×B e nada gravado", 
       assert.deepEqual([r.situacao, r.campanha?.nome, r.formulario, r.whatsapp], ["LIGADO", "Campanha camp-aberta", "CAMPANHA", "CAMPANHA"]);
       assert.deepEqual([r.reconhecidos, r.descartados], [["gclid"], ["utm_campaign", "lixo"]]);
       assert.doesNotMatch(JSON.stringify(r), /Cj0segredo262|outra/, "valores nunca voltam");
+      r = await testar(`${BASE}/s/${A.slug}?kc=camp-aberta&constructor=1&toString=1&utm_source=x`); assert.deepEqual([r.reconhecidos, r.descartados], [["kc", "utm_source"], ["constructor", "toString"]], "nome herdado de objeto não é parâmetro reconhecido");
+      r = await testar(`${link}?constructor=1`); assert.deepEqual([r.reconhecidos, r.descartados], [[], ["constructor"]]);
       r = await testar(`${BASE}/s/${A.slug}?kc=camp-aberta&gad_source=1`); assert.equal(r.situacao, "LIGADO");
       r = await testar(`${BASE}/s/${A.slug}?gad_campaignid=55501&gad_source=1`);
       assert.deepEqual([r.situacao, r.formulario, r.whatsapp, r.campanha], ["SO_GOOGLE", "SEM_ORIGEM", "GOOGLE", null]);
@@ -86,7 +121,7 @@ test("Canais: estado real, teste do endereço, isolamento A×B e nada gravado", 
     await t.test("isolamento: endereço de outra empresa é igual a endereço inexistente", async () => {
       const inexistente = await testar(`${BASE}/s/nao-existe/c/camp-de-b`);
       assert.equal(inexistente.situacao, "NAO_RECONHECIDO");
-      for (const e of [`${BASE}/s/${B.slug}/c/camp-de-b`, `https://${B.dominio}/c/camp-de-b`, `https://wa.me/5561900000262`, `${BASE}/admin/marketing`]) assert.deepEqual(await testar(e), inexistente, e);
+      for (const e of [`${BASE}/s/${B.slug}/c/camp-de-b`, `https://${B.dominio}/c/camp-de-b`, `https://wa.me/5561980000262`, `${BASE}/admin/marketing`]) assert.deepEqual(await testar(e), inexistente, e);
       const doOutro = await testar(`${BASE}/s/${A.slug}/c/camp-de-b`);
       assert.deepEqual([doOutro.situacao, doOutro.campanha], ["SEM_CAMPANHA", null]);
       for (const e of ["javascript:alert(1)", "http://", "https://u:s@x.com.br/"]) assert.equal((await testar(e)).situacao, "NAO_RECONHECIDO", e);

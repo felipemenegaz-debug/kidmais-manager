@@ -3,7 +3,7 @@ import type { DbExecutor } from '../db/contracts.ts';
 import { contatoPublicoDe } from '../fechamentos/marca-publica.ts';
 import { ambienteDoDeploy } from '../oportunidades/ambiente.ts';
 import { empresaPiloto, recepcaoAtiva, recepcaoMetaAtiva, recepcaoTecnicaAtiva } from '../whatsapp/atendimento/configuracao.ts';
-import { conexaoMetaConfigurada, ehPilotoDe, modoEfetivo, pilotoOpcional } from '../whatsapp/atendimento/multiempresa.ts';
+import { conexaoMetaConfigurada, empresaOperaAtendimento, eTransitorio, pilotoOpcional } from '../whatsapp/atendimento/multiempresa.ts';
 import { temOrigens } from '../whatsapp/atendimento/origem-chegada.ts';
 import { campanhaPorCodigo, lerCampanha, listarCampanhas, temDestinoExterno, type Campanha } from './campanhas.ts';
 import { linkDaCampanha } from './campanhas-ui.ts';
@@ -22,12 +22,15 @@ import { campanhaServeAoSite, capturarCampanha, CAMPOS_UTM, CODIGO_CAMPANHA, des
  */
 type Env = NodeJS.ProcessEnv;
 export type SituacaoWhatsappSite = 'SEM_BOTAO' | 'ATENDIDO' | 'NAO_ATENDIDO' | 'SEM_RECEPCAO';
-export type SiteDoCanal = { id: string; slug: string; unidadeId: string | null; publicado: boolean; whatsapp: SituacaoWhatsappSite; hosts: string[] };
+export type SiteDoCanal = { id: string; slug: string; unidadeId: string | null; publicado: boolean; formulario: boolean; whatsapp: SituacaoWhatsappSite; hosts: string[] };
 
 /** As mensagens do número conectado na Meta entram no Atendimento desta empresa neste ambiente? */
-async function recebeDaMeta(tx: DbExecutor, empresaId: string, env: Env) {
-  return recepcaoTecnicaAtiva(env) && recepcaoMetaAtiva(env)
-    && (await modoEfetivo(tx, env) === 'MULTI' || ehPilotoDe(empresaId, pilotoOpcional(() => empresaPiloto(env))));
+async function recebeDaMeta(tx: DbExecutor, empresaId: string, ambiente: string | null, env: Env) {
+  if (!ambiente || !recepcaoTecnicaAtiva(env) || !recepcaoMetaAtiva(env)) return false;
+  if (!(await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid AND status = 'ATIVA'", [empresaId])).rows.length) return false;
+  // A MESMA decisão da recepção (modo, conexão e plano). Leitura comercial indisponível: não promete que recebe.
+  try { return await empresaOperaAtendimento(tx, empresaId, { piloto: pilotoOpcional(() => empresaPiloto(env)), ambiente, env }); }
+  catch (erro) { if (eTransitorio(erro)) return false; throw erro; }
 }
 
 /** `publicado` é a mesma decisão da página pública (chave, plano e publicação), não o estado gravado. */
@@ -38,13 +41,13 @@ async function sitesDoCanal(tx: DbExecutor, empresaId: string, env: Env): Promis
        FROM marketing_sites s WHERE s.empresa_id = $1::uuid ORDER BY s.slug`, [empresaId])).rows;
   const ambiente = ambienteDoDeploy(env);
   const sites: SiteDoCanal[] = [];
-  const recebe = { META: await recebeDaMeta(tx, empresaId, env), GUPSHUP: recepcaoAtiva(env) };
+  const recebe = { META: await recebeDaMeta(tx, empresaId, ambiente, env), GUPSHUP: recepcaoAtiva(env) };
   for (const l of linhas) {
-    const contato = (await sitePublicoPorSlug(tx, l.slug, env))?.conteudo.contato ?? null;
+    const conteudo = (await sitePublicoPorSlug(tx, l.slug, env))?.conteudo ?? null, contato = conteudo?.contato ?? null;
     const numero = contato?.botaoWhatsapp ? contatoPublicoDe({ whatsapp: contato.whatsapp })?.whatsapp?.url ?? null : null;
     const canal = numero && ambiente ? await canalDoNumero(tx, empresaId, ambiente, numero, env) : null;
     const whatsapp: SituacaoWhatsappSite = !numero ? 'SEM_BOTAO' : !canal ? 'NAO_ATENDIDO' : recebe[canal] ? 'ATENDIDO' : 'SEM_RECEPCAO';
-    sites.push({ id: l.id, slug: l.slug, unidadeId: l.unidade, publicado: contato !== null, whatsapp, hosts: l.hosts });
+    sites.push({ id: l.id, slug: l.slug, unidadeId: l.unidade, publicado: conteudo !== null, formulario: conteudo?.formulario?.ativo === true, whatsapp, hosts: l.hosts });
   }
   return sites;
 }
@@ -71,7 +74,7 @@ export async function estadoDosCanais(tx: DbExecutor, empresaId: string, env: En
   });
   const comRastreio = await temOrigens(tx) && await temProtocolos(tx);
   const conectado = ambiente !== null && await conexaoMetaConfigurada(tx, empresaId, ambiente);
-  const recebe = conectado && await recebeDaMeta(tx, empresaId, env);
+  const recebe = conectado && await recebeDaMeta(tx, empresaId, ambiente, env);
   // Chegadas comprovadas dos últimos 30 dias. Nenhum dado da pessoa nem identificador de clique.
   const chegadas = ambiente && comRastreio ? (await tx.query<{ tipo: 'ANUNCIO_META' | 'SITE'; total: number; ultima: string }>(
     `SELECT tipo, count(DISTINCT conversa_id)::int AS total, max(recebida_em)::text AS ultima FROM whatsapp_atendimento_origens
@@ -80,7 +83,7 @@ export async function estadoDosCanais(tx: DbExecutor, empresaId: string, env: En
     `SELECT campanha_id::text AS campanha, max(ocorrido_em)::text AS ultimo FROM marketing_eventos
       WHERE empresa_id = $1::uuid AND tipo = 'CLIQUE_LINK_CAMPANHA' AND campanha_id IS NOT NULL AND ocorrido_em > clock_timestamp() - interval '30 days' GROUP BY campanha_id`, [empresaId])).rows;
   return {
-    sites: sites.map(({ id, slug, unidadeId, publicado, whatsapp }) => ({ id, slug, unidadeId, publicado, whatsapp })),
+    sites: sites.map(({ id, slug, unidadeId, publicado, formulario, whatsapp }) => ({ id, slug, unidadeId, publicado, formulario, whatsapp })),
     campanhas: campanhas.map((c) => ({ ...c, ultimoClique: cliques.find((x) => x.campanha === c.id)?.ultimo ?? null })),
     siteExterno: externo ? new URL(SITE_KIDMAIS).host : null,
     whatsapp: { conectado, recebe, rastreio: comRastreio },
@@ -92,10 +95,10 @@ export type EstadoCanais = Awaited<ReturnType<typeof estadoDosCanais>>;
 export const esquemaTesteEndereco = z.object({ endereco: z.string().trim().min(1, 'Cole o endereço que você usou no anúncio.').max(2000, 'Endereço longo demais.') }).strict();
 
 export type ResultadoTeste = {
-  situacao: 'LIGADO' | 'SO_GOOGLE' | 'SEM_CAMPANHA' | 'FORA_DO_AR' | 'NAO_RECONHECIDO';
+  situacao: 'LIGADO' | 'SO_GOOGLE' | 'SEM_DESTINO' | 'SEM_CAMPANHA' | 'FORA_DO_AR' | 'NAO_RECONHECIDO';
   mensagem: string;
   campanha: { nome: string; status: Campanha['status'] } | null;
-  formulario: 'CAMPANHA' | 'SEM_ORIGEM' | null;
+  formulario: 'CAMPANHA' | 'SEM_ORIGEM' | 'DESATIVADO' | null;
   whatsapp: 'CAMPANHA' | 'GOOGLE' | 'SEM_ORIGEM' | 'SEM_BOTAO' | 'NAO_ATENDIDO' | 'SEM_RECEPCAO' | 'INDISPONIVEL' | null;
   /** Só os NOMES dos parâmetros; valores nunca voltam. */
   reconhecidos: string[]; descartados: string[];
@@ -128,14 +131,17 @@ export async function testarEndereco(tx: DbExecutor, empresaId: string, endereco
   const campanha = captura.codigoCampanha ? await campanhaPorCodigo(tx, empresaId, captura.codigoCampanha) : null;
   const google = cliqueDoGoogle(ids);
   const noLink = rota[2] !== undefined;
-  const reconhecidos = nomes.filter((n) => n in ids || (!noLink && (n in captura.utm || (n === 'kc' && campanha !== null))));
+  const reconhecidos = nomes.filter((n) => Object.hasOwn(ids, n) || (!noLink && (Object.hasOwn(captura.utm, n) || (n === 'kc' && campanha !== null))));
   const campanhaNoWhatsapp = campanha !== null && campanhaServeAoSite(campanha.unidadeId, site.unidadeId);
   const whatsapp: ResultadoTeste['whatsapp'] = site.whatsapp !== 'ATENDIDO' ? site.whatsapp : !await temProtocolos(tx) || !await temOrigens(tx) ? 'INDISPONIVEL'
     : campanhaNoWhatsapp ? 'CAMPANHA' : google ? 'GOOGLE' : 'SEM_ORIGEM';
-  const comum = { campanha: campanha && { nome: campanha.nome, status: campanha.status }, formulario: campanha ? 'CAMPANHA' as const : 'SEM_ORIGEM' as const, whatsapp,
+  const formulario: ResultadoTeste['formulario'] = !site.formulario ? 'DESATIVADO' : campanha ? 'CAMPANHA' : 'SEM_ORIGEM';
+  const comum = { campanha: campanha && { nome: campanha.nome, status: campanha.status }, formulario, whatsapp,
     reconhecidos, descartados: nomes.filter((n) => !reconhecidos.includes(n)) } satisfies Partial<ResultadoTeste>;
   const noAr = site.publicado && (naPlataforma || (await sitePublicoPorHost(tx, host!, env))?.site.siteId === site.id);
   if (!noAr) return { ...comum, situacao: 'FORA_DO_AR', mensagem: 'O endereço é deste buffet, mas o site não está no ar. Publique o site antes de divulgar.' };
+  if (formulario === 'DESATIVADO' && whatsapp === 'SEM_BOTAO') return { ...comum, situacao: 'SEM_DESTINO', mensagem: 'O site está no ar, mas sem formulário e sem botão de WhatsApp: ninguém consegue pedir a festa por ele. Ative um dos dois antes de divulgar.' };
+  if (campanha && formulario !== 'CAMPANHA' && whatsapp !== 'CAMPANHA') return { ...comum, situacao: 'SEM_DESTINO', mensagem: `O endereço leva a campanha ${campanha.nome}, mas nenhum contato seria ligado a ela: o formulário está desativado e o WhatsApp do site não registra a campanha. Resolva um dos dois antes de divulgar.` };
   if (campanha) return { ...comum, situacao: 'LIGADO', mensagem: `Funciona: quem usar este endereço é ligado à campanha ${campanha.nome}.` };
   if (whatsapp === 'GOOGLE') return { ...comum, situacao: 'SO_GOOGLE', mensagem: 'O endereço abre o site e traz o clique do Google, mas não leva uma campanha do iA.Fest.' };
   return { ...comum, situacao: 'SEM_CAMPANHA', mensagem: noLink ? 'O endereço abre o site, mas a campanha não existe ou foi arquivada. Copie o link de uma campanha ativa.'

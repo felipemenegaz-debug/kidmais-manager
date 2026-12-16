@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { db, withTransaction } from '../../db/postgres.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
+import { apagarProtocolosVencidos } from '../../marketing/protocolo-whatsapp.ts';
 import { withTenantTransaction, type SessaoParaTenant } from '../../saas/provar-tenant.ts';
 import { reautenticacaoPerfilRecente } from '../../perfil/reautenticacao.ts';
 import { ambienteAtendimento } from './configuracao.ts';
@@ -61,6 +62,8 @@ export const PROVEDOR = 'GUPSHUP';
 export async function tem082Privacidade(tx: DbExecutor) {
   return (await tx.query<{ e: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_controles_contato') IS NOT NULL AS e")).rows[0]?.e === true;
 }
+/** Protocolos de clique vencidos apagados por transação na rotina de retenção. */
+const LOTE_PROTOCOLOS = 1000;
 const codigoDoErro = (erro: unknown) => {
   const e = erro as { message?: unknown; code?: unknown } | null;
   if (typeof e?.message === 'string' && /^ATENDIMENTO_[A-Z_]+$/.test(e.message)) return e.message;
@@ -275,6 +278,13 @@ export async function executarRetencao(opcoes: { limitePorEmpresa?: number; poss
           return (await tx.query('DELETE FROM whatsapp_atendimento_eventos_excluidos WHERE ambiente=$1 AND excluido_em < clock_timestamp()-make_interval(days => $2) RETURNING 1', [ambiente, RETENCAO_DEDUP_DIAS])).rows.length;
         });
       } catch (erro) { if (!semPosse(erro)) throw erro; }
+    }
+    // 162: protocolos de clique vencidos e nunca usados, em lotes curtos. Falha aqui é contada e não derruba a rotina.
+    try {
+      for (let apagados = LOTE_PROTOCOLOS; !perdeuPosse && apagados === LOTE_PROTOCOLOS;)
+        apagados = await withTransaction(async (tx) => { await conferirPosse(tx); return apagarProtocolosVencidos(tx, LOTE_PROTOCOLOS); });
+    } catch (erro) {
+      if (!semPosse(erro)) { total.falhas++; if (erros.length < 20) erros.push(codigoDoErro(erro)); }
     }
     const estado = perdeuPosse ? 'INTERROMPIDA' : total.falhas ? 'CONCLUIDA_COM_FALHAS' : 'CONCLUIDA';
     // Só fecha a PRÓPRIA linha, com o próprio token e ainda EM_ANDAMENTO: nunca sobrescreve o que outra execução gravou.

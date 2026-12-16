@@ -243,6 +243,7 @@ test('worker marca no MESMO UPDATE da memória (r2: atômico) e captura ao fim d
   assert.ok(worker.includes('origemAtual, ultima?.id ?? mensagem.id)'));
   assert.ok(worker.includes('campanhaDaMensagemSite(empresa, texto)'));
   assert.ok(worker.includes('delete contexto.pedidoFestaMensagemId;'));
+  assert.ok(worker.includes('delete contexto.pedidoOrigemMensagemId;'));
   assert.ok(worker.includes("marca ? memoriaDaConversa(SQL_MARCA_PENDENTE) : memoriaDaConversa(''), marca ? [...memoria, qualificaPedidoFesta(resultado)] : memoria"), 'marca atômica');
   assert.equal(worker.includes('marcarPendente'), false, 'sem marcação separada');
   assert.ok(worker.indexOf('await capturarOportunidadesDoLote()') > worker.indexOf('const resultado = await processarAtendimento(deps);'));
@@ -314,11 +315,10 @@ test('r2 (P1): falha da atribuição do site desfaz só o SAVEPOINT e devolve fa
 
 test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova tentativa e sem nada guardado na conversa', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
-  assert.match(fonte, /if \(typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\) && sinal\) sinal\.atribuicaoFalhou = true;/);
-  assert.match(fonte, /if \(!await atribuirChegada\([^\n]+ && sinal\) sinal\.atribuicaoFalhou = true;/, '162: mesma sinalização');
+  assert.match(fonte, /const provada = await atribuirChegada\([^\n]+\n {4}if \(\(!provada \|\| \(typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\)\) && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
-  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
+  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');

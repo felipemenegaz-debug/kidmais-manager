@@ -7,15 +7,15 @@ import { carregarComponente, cssFalso, elementos, texto } from '../teste-compone
 
 const LINK = 'https://iafest.test/s/alegria/c/google-busca';
 const campanha = (extra: Record<string, unknown> = {}) => ({ id: 'c1', codigo: 'google-busca', nome: 'Busca Google', canal: 'GOOGLE', status: 'ATIVA', link: LINK, linkNoAr: true, ultimoClique: null, ...extra });
-function tela(mudar: Record<string, unknown> = {}) {
+function tela(mudar: Record<string, unknown> = {}, enviar?: (padrao: unknown) => Promise<unknown>) {
   const enviados: Array<[string, unknown]> = [];
-  const dados = { sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, whatsapp: 'ATENDIDO' }], campanhas: [campanha()], siteExterno: null,
+  const dados = { sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, formulario: true, whatsapp: 'ATENDIDO' }], campanhas: [campanha()], siteExterno: null,
     whatsapp: { conectado: true, recebe: true, rastreio: true }, chegadas: { anuncioMeta: null, site: null }, capacidades: ['MARKETING_VISUALIZAR', 'MARKETING_CAMPANHAS_EDITAR'], ...mudar };
   const resultado = { situacao: 'LIGADO', mensagem: 'Funciona: quem usar este endereço é ligado à campanha Busca Google.', campanha: { nome: 'Busca Google', status: 'ATIVA' }, formulario: 'CAMPANHA', whatsapp: 'CAMPANHA', reconhecidos: ['gclid'], descartados: [] };
   const h = carregarComponente('components/admin/marketing/MarketingCanais.tsx', {
     'next/link': { default: 'a' }, '@/lib/marketing/canais-guia': guia, '@/lib/marketing/campanhas-ui': campanhasUi, '@/lib/marketing/apresentacao': apresentacao,
     '../AdminPrimaryButton': { AdminPrimaryButton: 'button' },
-    './comum': { CabecalhoMarketing: 'header', EstadoCarga: 'div', useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (u: string, c: unknown) => { enviados.push([u, c]); return { resultado }; } },
+    './comum': { CabecalhoMarketing: 'header', EstadoCarga: 'div', useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (u: string, c: unknown) => { enviados.push([u, c]); return enviar ? enviar(resultado) : { resultado }; } },
     './marketing.module.css': cssFalso,
   });
   const render = () => h.render('default', {});
@@ -44,9 +44,9 @@ test('mostra só campanha ativa do canal escolhido e troca o destino junto com o
 });
 
 test('estado real: nada é dito pronto sem confirmação do servidor', () => {
-  const t = tela({ whatsapp: { conectado: true, recebe: false, rastreio: false }, sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, whatsapp: 'NAO_ATENDIDO' }] });
+  const t = tela({ whatsapp: { conectado: true, recebe: false, rastreio: false }, sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, formulario: true, whatsapp: 'NAO_ATENDIDO' }] });
   assert.match(texto(t.render()), /WhatsApp do site é outro número/);
-  assert.match(texto(tela({ sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, whatsapp: 'SEM_RECEPCAO' }] }).render()), /Conversas do site ainda não chegam/);
+  assert.match(texto(tela({ sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, formulario: true, whatsapp: 'SEM_RECEPCAO' }] }).render()), /Conversas do site ainda não chegam/);
   t.clicar('Anúncios no Facebook e Instagram');
   const s = texto(t.render());
   assert.match(s, /Conversas ainda não chegam/); assert.match(s, /Origem das conversas indisponível/); assert.doesNotMatch(s, /Conversas chegando/);
@@ -68,4 +68,27 @@ test('teste do endereço: POST com o endereço no corpo, nunca na URL, e resulta
   assert.deepEqual(t.enviados, [['/api/admin/marketing/canais', { endereco }]]);
   const s = texto(t.render());
   assert.match(s, /Funciona: quem usar/); assert.match(s, /Formulário do site: ligado à campanha/);
+});
+
+test('formulário desativado: a tela não promete o pedido e avisa quando não há por onde receber', () => {
+  const site = (whatsapp: string, formulario: boolean) => texto(tela({ sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, formulario, whatsapp }] }).render());
+  assert.match(site('ATENDIDO', true), /Pedidos feitos pelo formulário são ligados/);
+  assert.doesNotMatch(site('ATENDIDO', false), /Pedidos feitos pelo formulário|Só o formulário do site/);
+  assert.match(site('ATENDIDO', false), /formulário está desativado/);
+  assert.match(site('SEM_BOTAO', true), /Só o formulário do site liga/);
+  const nenhum = site('SEM_BOTAO', false);
+  assert.match(nenhum, /Site sem formulário e sem botão de WhatsApp/); assert.doesNotMatch(nenhum, /Só o formulário do site liga/);
+});
+
+test('endereço editado com o teste em andamento: a resposta do endereço anterior não aparece', async () => {
+  for (const falhar of [false, true]) {
+    let responder!: () => void;
+    const t = tela({}, (resultado) => new Promise((ok, erro) => { responder = () => falhar ? erro(new Error('falha do antigo')) : ok({ resultado }); }));
+    const digitar = (value: string) => (elementos(t.render()).find((e) => e.type === 'input')!.props.onChange as (e: unknown) => void)({ target: { value } });
+    digitar(LINK);
+    const envio = (elementos(t.render()).find((e) => e.type === 'form')!.props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault() {} });
+    digitar(`${LINK}-outro`);
+    responder(); await envio;
+    assert.doesNotMatch(texto(t.render()), /Funciona: quem usar|falha do antigo/);
+  }
 });

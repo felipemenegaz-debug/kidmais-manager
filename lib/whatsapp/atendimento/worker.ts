@@ -950,9 +950,10 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     // recebe em silêncio (LIMITE_MENSAL). Duas conversas ao mesmo tempo serializam na linha do consumo: nenhuma passa do teto.
     const coube = await gravarNoTeto(tx, mensagem, async () => {
     // Memória sem o último entendimento (trechos do texto do cliente): só os dados da festa, enviados e correções.
-    const contexto: typeof resultado.contexto & { campanhaSitePendente?: string; pedidoFestaMensagemId?: string } = { ...resultado.contexto };
+    const contexto: typeof resultado.contexto & { campanhaSitePendente?: string; pedidoFestaMensagemId?: string; pedidoOrigemMensagemId?: string } = { ...resultado.contexto };
     delete contexto.campanhaSitePendente;
     delete contexto.pedidoFestaMensagemId;
+    delete contexto.pedidoOrigemMensagemId;
     const marca = await temMarcaPendente(tx);
     if (marca) {
       // Só o worker indica a entrada qualificada. Adiar uma tentativa ou receber
@@ -963,6 +964,11 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       if(qualificaPedidoFesta(resultado)) contexto.pedidoFestaMensagemId=entradaId;
       else if(atual.oportunidade_pendente_em && typeof pedidoAnterior==='string')
         contexto.pedidoFestaMensagemId=pedidoAnterior;
+      // 162: o PRIMEIRO pedido ainda pendente decide a origem. Um anúncio que chega enquanto a captura está adiada não é
+      // a origem do pedido que já existia.
+      const primeiroAnterior=atual.contexto?.pedidoOrigemMensagemId ?? pedidoAnterior;
+      const primeiro=atual.oportunidade_pendente_em && typeof primeiroAnterior==='string' ? primeiroAnterior : contexto.pedidoFestaMensagemId;
+      if(primeiro) contexto.pedidoOrigemMensagemId=primeiro;
       // A referência pertence ao pedido pendente e vem da mensagem recebida, fora da interpretação do modelo.
       const anterior = atual.contexto?.campanhaSitePendente;
       const referencia = typeof anterior === 'string' && atual.oportunidade_pendente_em

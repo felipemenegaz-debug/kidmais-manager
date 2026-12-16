@@ -12,6 +12,7 @@ import styles from './marketing.module.css';
 type Dados = EstadoCanais & { capacidades: string[] };
 type Situacao = { ok: boolean; titulo: string; texto: string; link?: { href: string; rotulo: string } };
 const API = '/api/admin/marketing/canais';
+const SEM_TESTE = { endereco: '', resultado: null, erro: '' };
 
 /** Só o que o servidor confirmou. Cada item pendente diz o que fazer. */
 function situacoes(destino: Destino, d: Dados): Situacao[] {
@@ -20,18 +21,23 @@ function situacoes(destino: Destino, d: Dados): Situacao[] {
     d.whatsapp.conectado ? { ok: true, titulo: 'WhatsApp conectado', texto: 'O número do buffet está ligado ao iA.Fest.' }
       : { ok: false, titulo: 'WhatsApp não conectado', texto: 'Sem a conexão, a Meta não informa ao iA.Fest qual anúncio trouxe a conversa.', link: meta },
     ...(d.whatsapp.conectado ? [d.whatsapp.recebe ? { ok: true, titulo: 'Conversas chegando ao iA.Fest', texto: 'As mensagens desse número entram no Atendimento.' }
-      : { ok: false, titulo: 'Conversas ainda não chegam', texto: 'O número está conectado, mas o recebimento não está ligado neste ambiente. Fale com o suporte.' }] : []),
+      : { ok: false, titulo: 'Conversas ainda não chegam', texto: 'O número está conectado, mas o recebimento das conversas não está ligado para este buffet, pelo ambiente ou pelo plano. Fale com o suporte.' }] : []),
     rastreio(d),
   ];
   if (d.siteExterno && !d.sites.some((s) => s.publicado)) return [{ ok: true, titulo: `Site próprio: ${d.siteExterno}`, texto: 'As campanhas marcadas para esse site levam o link dele.' }];
+  const abrirSite = { href: '/admin/marketing/site', rotulo: 'Abrir Site do buffet' };
   const noAr = d.sites.filter((s) => s.publicado);
-  if (!noAr.length) return [{ ok: false, titulo: 'Site fora do ar', texto: 'Publique o site do buffet para os links funcionarem.', link: { href: '/admin/marketing/site', rotulo: 'Abrir Site do buffet' } }];
+  if (!noAr.length) return [{ ok: false, titulo: 'Site fora do ar', texto: 'Publique o site do buffet para os links funcionarem.', link: abrirSite }];
   const semAtendimento = noAr.filter((s) => s.whatsapp === 'NAO_ATENDIDO'), semRecepcao = noAr.filter((s) => s.whatsapp === 'SEM_RECEPCAO'), semBotao = noAr.filter((s) => s.whatsapp === 'SEM_BOTAO');
+  // Vários sites: o aviso vale para o pior caso, sem prometer pelo site que não tem formulário.
+  const semFormulario = noAr.some((s) => !s.formulario), semContato = noAr.some((s) => !s.formulario && s.whatsapp === 'SEM_BOTAO');
   return [
-    { ok: true, titulo: 'Site no ar', texto: 'Pedidos feitos pelo formulário são ligados à campanha do link.' },
-    semAtendimento.length ? { ok: false, titulo: 'WhatsApp do site é outro número', texto: 'O botão abre a conversa, mas em um número que não chega ao iA.Fest: essas conversas ficam sem origem.', link: meta }
-      : semRecepcao.length ? { ok: false, titulo: 'Conversas do site ainda não chegam', texto: 'O número do botão é o do buffet, mas o recebimento não está ligado neste ambiente: essas conversas ficam sem origem. Fale com o suporte.' }
-      : semBotao.length ? { ok: false, titulo: 'Site sem botão de WhatsApp', texto: 'Só o formulário do site liga o pedido à campanha.', link: { href: '/admin/marketing/site', rotulo: 'Abrir Site do buffet' } }
+    semFormulario ? { ok: true, titulo: 'Site no ar', texto: noAr.length > 1 ? 'Há site com o formulário desativado: nele, só as conversas do WhatsApp podem trazer a campanha.' : 'O formulário está desativado: só as conversas do WhatsApp podem trazer a campanha.' }
+      : { ok: true, titulo: 'Site no ar', texto: 'Pedidos feitos pelo formulário são ligados à campanha do link.' },
+    semContato ? { ok: false, titulo: 'Site sem formulário e sem botão de WhatsApp', texto: 'Ninguém consegue pedir a festa pelo site. Ative um dos dois antes de divulgar.', link: abrirSite }
+      : semAtendimento.length ? { ok: false, titulo: 'WhatsApp do site é outro número', texto: 'O botão abre a conversa, mas em um número que não chega ao iA.Fest: essas conversas ficam sem origem.', link: meta }
+      : semRecepcao.length ? { ok: false, titulo: 'Conversas do site ainda não chegam', texto: 'O número do botão é o do buffet, mas o recebimento das conversas não está ligado para este buffet, pelo ambiente ou pelo plano: essas conversas ficam sem origem. Fale com o suporte.' }
+      : semBotao.length ? { ok: false, titulo: 'Site sem botão de WhatsApp', texto: 'Só o formulário do site liga o pedido à campanha.', link: abrirSite }
         : { ok: true, titulo: 'Botão de WhatsApp certo', texto: 'O número do site é o mesmo que chega ao iA.Fest.' },
     ...(semAtendimento.length || semRecepcao.length || semBotao.length ? [] : [rastreio(d)]),
   ];
@@ -46,10 +52,10 @@ function ultimoSinal(destino: Destino, d: Dados) {
   return c ? `Conversas vindas ${de} com origem comprovada nos últimos 30 dias: ${c.total}. A mais recente: ${dataHoraBr(c.ultima)}.` : `Nenhuma conversa vinda ${de} com origem comprovada nos últimos 30 dias.`;
 }
 
-const TEXTO_FORMULARIO = { CAMPANHA: 'ligado à campanha', SEM_ORIGEM: 'chega sem campanha' } as const;
+const TEXTO_FORMULARIO = { CAMPANHA: 'ligado à campanha', SEM_ORIGEM: 'chega sem campanha', DESATIVADO: 'desativado' } as const;
 const TEXTO_WHATSAPP = {
   CAMPANHA: 'conversa ligada à campanha', GOOGLE: 'conversa com origem Google, sem campanha', SEM_ORIGEM: 'conversa sem origem comprovada',
-  SEM_BOTAO: 'o site não tem botão de WhatsApp', NAO_ATENDIDO: 'o número do site não chega ao iA.Fest: conversa sem origem', SEM_RECEPCAO: 'o recebimento das conversas não está ligado neste ambiente: conversa sem origem', INDISPONIVEL: 'este ambiente ainda não guarda a origem das conversas',
+  SEM_BOTAO: 'o site não tem botão de WhatsApp', NAO_ATENDIDO: 'o número do site não chega ao iA.Fest: conversa sem origem', SEM_RECEPCAO: 'o recebimento das conversas não está ligado para este buffet: conversa sem origem', INDISPONIVEL: 'este ambiente ainda não guarda a origem das conversas',
 } as const;
 
 export default function MarketingCanais() {
@@ -60,7 +66,7 @@ export default function MarketingCanais() {
   const [aviso, setAviso] = useState('');
   const [endereco, setEndereco] = useState('');
   const [testando, setTestando] = useState(false);
-  const [teste, setTeste] = useState<{ resultado: ResultadoTeste | null; erro: string }>({ resultado: null, erro: '' });
+  const [teste, setTeste] = useState<{ endereco: string; resultado: ResultadoTeste | null; erro: string }>(SEM_TESTE);
 
   const canal = GUIA_CANAIS.find((c) => c.id === canalId) ?? GUIA_CANAIS[0];
   const destinos = Object.keys(canal.destinos) as Destino[];
@@ -78,13 +84,14 @@ export default function MarketingCanais() {
   async function testar(evento: React.FormEvent) {
     evento.preventDefault();
     if (testando) return;
-    setTestando(true); setTeste({ resultado: null, erro: '' });
-    try { setTeste({ resultado: (await enviarMarketing<{ resultado: ResultadoTeste }>(API, { endereco })).resultado, erro: '' }); }
-    catch (e) { setTeste({ resultado: null, erro: e instanceof Error ? e.message : 'Não foi possível testar.' }); }
+    setTestando(true); setTeste(SEM_TESTE);
+    try { setTeste({ endereco, resultado: (await enviarMarketing<{ resultado: ResultadoTeste }>(API, { endereco })).resultado, erro: '' }); }
+    catch (e) { setTeste({ endereco, resultado: null, erro: e instanceof Error ? e.message : 'Não foi possível testar.' }); }
     finally { setTestando(false); }
   }
 
-  const r = teste.resultado;
+  // O campo pode mudar com o teste em andamento: a resposta só vale para o endereço que foi enviado.
+  const { resultado: r, erro: erroTeste } = teste.endereco === endereco ? teste : SEM_TESTE;
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Canais de aquisição" descricao="Escolha onde você divulga e veja o que copiar, onde colar e se os contatos vão chegar com a origem certa." />
     <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
@@ -131,11 +138,11 @@ export default function MarketingCanais() {
         <p className={styles.muted}>{guia.usaLink ? 'Cole o endereço exatamente como ficou no anúncio ou no perfil. ' : 'Anúncio direto para o WhatsApp não tem endereço para testar: confira o passo 2. Para os demais, cole o endereço abaixo. '}
           O teste só confere o endereço: não abre o site e não conta como clique, conversa ou contato.</p>
         <form onSubmit={testar} className={styles.filtros}>
-          <label className={styles.enderecoTeste}>Endereço do anúncio<input required maxLength={2000} value={endereco} onChange={(e) => { setEndereco(e.target.value); setTeste({ resultado: null, erro: '' }); }} inputMode="url" autoComplete="off" spellCheck={false} /></label>
+          <label className={styles.enderecoTeste}>Endereço do anúncio<input required maxLength={2000} value={endereco} onChange={(e) => { setEndereco(e.target.value); setTeste(SEM_TESTE); }} inputMode="url" autoComplete="off" spellCheck={false} /></label>
           <AdminPrimaryButton type="submit" carregando={testando}>Testar</AdminPrimaryButton>
         </form>
         <div role="status" aria-live="polite">
-          {teste.erro && <p className={styles.erro}>{teste.erro}</p>}
+          {erroTeste && <p className={styles.erro}>{erroTeste}</p>}
           {r && <><p><span className={r.situacao === 'LIGADO' ? styles.seloAtivo : styles.seloAlerta}>{r.situacao === 'LIGADO' ? 'Certo' : 'Atenção'}</span> {r.mensagem}</p>
             <ul>
               {r.campanha && r.campanha.status !== 'ATIVA' && <li>A campanha está {ROTULO_STATUS_CAMPANHA[r.campanha.status].toLowerCase()}, mas o link continua valendo.</li>}
