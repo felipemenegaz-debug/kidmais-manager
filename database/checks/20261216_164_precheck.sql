@@ -1,4 +1,5 @@
 -- Somente leitura. O registro só instala a 164 sobre a 013, com o CHECK de categoria exato dela e sem objetos da 164.
+-- O mesmo CHECK tem dois textos: o gravado pela 013 e o que o PostgreSQL devolve depois de um restore de dump (caso de staging).
 DO $$
 DECLARE
   item record;
@@ -18,7 +19,9 @@ BEGIN
   END IF;
   IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint
        WHERE conrelid = 'public.contrato_documentos'::regclass AND conname = 'contrato_documentos_categoria_check' AND convalidated)
-     IS DISTINCT FROM 'CHECK (((categoria)::text = ANY ((ARRAY[''CONTRATO''::character varying, ''COMPROVANTE_ASSINATURA''::character varying])::text[])))' THEN
+     IN ('CHECK (((categoria)::text = ANY ((ARRAY[''CONTRATO''::character varying, ''COMPROVANTE_ASSINATURA''::character varying])::text[])))',
+         'CHECK (((categoria)::text = ANY (ARRAY[(''CONTRATO''::character varying)::text, (''COMPROVANTE_ASSINATURA''::character varying)::text])))')
+     IS NOT TRUE THEN
     RAISE EXCEPTION '164: CHECK contrato_documentos_categoria_check fora do formato da 013';
   END IF;
   IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint
