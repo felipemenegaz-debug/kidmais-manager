@@ -528,6 +528,21 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('contrato_documentos', 'documento_origem_id'), funcao('kidmais164_contrato_assinado_coerente()')],
     // CREATE FUNCTION (CREATE no schema); ALTER TABLE, índice e gatilho em contrato_documentos (posse dela), que também é a referenciada.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_documentos'], funcoes: [], referenciadas: ['contrato_documentos']}}),
+  '165': congelar({escopo: 'ordem fixa das junções na formalização do contrato: ALTER FUNCTION SET join_collapse_limit = 1 em kidmais019_formalizacao(uuid,uuid), kidmais061_conferencia_historica(uuid,uuid) e kidmais124_papel_cliente(uuid,uuid), para o PostgreSQL não gastar a primeira consulta de cada conexão procurando a ordem das junções; nenhum corpo muda (o módulo Festa confere o prosrc: sem portão de deploy), mesmo resultado, dono e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige as definições vigentes da 061 e da 124 e, no registro, a 163 (independente da 161, da 162 e da 164)',
+    arquivos: [['precheck', 'database/checks/20261216_165_precheck.sql', '9a78e4d4341dd868f840ed3ecc87497ce0b68968bb874f7209118b985ad297a7'],
+      ['migration', 'database/migrations/20261216_165_ordem_juncoes_formalizacao.sql', '184ba27426661865f557a4d70bfd8734013767dfbd9b6c9e2ce9269d4029d949'],
+      ['postcheck', 'database/checks/20261216_165_postcheck.sql', '111262acb8798333871537f87e00986109844b87af5877dc03481aec7319d41f']],
+    // Só a configuração muda, mas o pg_get_functiondef a inclui: criados = as três definições da 165, origem = as três de antes (124 e
+    // 061). Uma ou duas trocadas, qualquer deriva (corpo ou configuração) ou sobrecarga = parcial, sem reserva no registro.
+    criados: [corpo('ordem fixa (165) em kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684'),
+      corpo('ordem fixa (165) em kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77'),
+      corpo('ordem fixa (165) em kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29')],
+    proibidos: ['kidmais019_formalizacao', 'kidmais061_conferencia_historica', 'kidmais124_papel_cliente'].map(f => [`sobrecarga de ${f}`, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = '${f}' AND p.oid IS DISTINCT FROM to_regprocedure('public.${f}(uuid,uuid)'))`]),
+    origem: [corpo('definição 124 de kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0'),
+      corpo('definição 061 de kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b'),
+      corpo('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3')],
+    // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
+    privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -712,7 +727,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162 e a 164 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164 e a 165 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -978,7 +993,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
