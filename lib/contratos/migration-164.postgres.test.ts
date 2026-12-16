@@ -54,6 +54,27 @@ test("164: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_00
   assert.deepEqual(await catalogo(), da164, "up de novo reproduz a 164");
 });
 
+test("164: base restaurada de um dump (CHECK da 013 com outro texto) passa pelo precheck e chega à 164", { skip: !opt(), timeout: 300_000 }, async () => {
+  const texto = async () => (await a.query<{ x: string }>(`SELECT pg_get_constraintdef(oid) AS x FROM pg_constraint WHERE conrelid = '${D}'::regclass AND conname = 'contrato_documentos_categoria_check'`)).rows[0].x;
+  const trocar = (def: string) => a.query(`ALTER TABLE ${D} DROP CONSTRAINT contrato_documentos_categoria_check, ADD CONSTRAINT contrato_documentos_categoria_check ${def}`);
+  await a.query("BEGIN");
+  try {
+    await a.query(CONFIRMA + corpo(DOWN));
+    const original = await texto();
+    await trocar(original); // o restore relê o texto da definição
+    const restaurado = await texto();
+    assert.notEqual(restaurado, original);
+    assert.match(restaurado, /ARRAY\[\('CONTRATO'::character varying\)::text, /);
+    await a.query(PRE);
+    await a.query("SAVEPOINT s");
+    await trocar(restaurado.replace("'COMPROVANTE_ASSINATURA'", "'OUTRA'"));
+    await assert.rejects(a.query(PRE), /fora do formato da 013/, "outro valor continua recusado");
+    await a.query("ROLLBACK TO SAVEPOINT s");
+    await a.query(corpo(UP));
+    await a.query(POS);
+  } finally { await a.query("ROLLBACK"); }
+});
+
 test("164: precheck recusa a base fora do esperado; postcheck recusa a 164 alterada", { skip: !opt(), timeout: 300_000 }, async () => {
   const casos: Array<[string, string, string, RegExp]> = [
     [PRE, CONFIRMA + corpo(DOWN), `ALTER TABLE ${D} DROP CONSTRAINT contrato_documentos_categoria_check`, /fora do formato da 013/],
