@@ -120,9 +120,9 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   }
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
-  // Fidelidade 3b (Astra r3): as suítes de comportamento da área também rodam sobre a 160; link do cliente: também sobre a 161, e o mapa da guarda e a exportação rodam nas duas e na 162 (atribuição de anúncios).
+  // Fidelidade 3b (Astra r3): as suítes de comportamento da área também rodam sobre a 160; link do cliente: também sobre a 161, e o mapa da guarda e a exportação rodam nas duas e na 162 (atribuição de anúncios); a exportação, também na 164 (contrato com assinaturas).
   assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161"] });
-  for (const modelo of ["160", "161", "162"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
+  for (const modelo of ["160", "161", "162", "164"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("161"), `${suite} sobre a 161`);
