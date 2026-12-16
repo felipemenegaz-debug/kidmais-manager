@@ -510,12 +510,13 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: ['marketing_atribuicoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos',
       'marketing_sites', 'marketing_campanhas', 'marketing_contatos', 'whatsapp_atendimento_conversas', 'whatsapp_atendimento_mensagens']}}),
   '163': congelar({escopo: 'a ocupação da festa avalia a formalização só do contrato dela: troca o corpo de kidmais019_ocupa(uuid), que para festa não confirmada avaliava kidmais019_formalizacao em todos os contratos do sistema a cada chamada; mesmo resultado, assinatura, volatilidade e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige o conjunto 124 do módulo Festa e o código que aceita o conjunto 163 LIVE em tudo (portão de deploy)',
-    arquivos: [['precheck', 'database/checks/20261216_163_precheck.sql', '6e7183d7180e995b241e8fc473c351092a8ea46898801f7a2494bee9899a8859'],
+    arquivos: [['precheck', 'database/checks/20261216_163_precheck.sql', '22675901f9870dac2b0dafbb883ec89719c2fc8ac595d5b0cb0fe7c88d5e1dbe'],
       ['migration', 'database/migrations/20261216_163_ocupa_por_festa.sql', 'd0e413f91bfcc80e77dfde6c11b790876cf3ab24dc3e009245928961ab06cc5b'],
       ['postcheck', 'database/checks/20261216_163_postcheck.sql', '076bbf9e27fda47b93934f220670cbd4a8bdcb59fd990a24eb1870ce6c6c3736']],
-    // Troca pura de um corpo (como a 150): criados = corpo da 163, removidos = corpo da 019. Nenhum dos dois = deriva, que o precheck recusa.
+    // Troca pura de um corpo: criados = corpo da 163, origem = corpo da 019. Nenhum dos dois (deriva ou função ausente) = parcial, sem
+    // reserva no registro. Sem `removidos`: os dois hashes são da mesma função e nunca valem juntos.
     criados: [corpo('corpo 163 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', 'a1c9649f72ec05c50a8788b427bdb13a895fbd821ed20d36255f8329b2e638e4')],
-    removidos: [corpo('corpo 019 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f')],
+    origem: [corpo('corpo 019 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f')],
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais019_ocupa(uuid)'], referenciadas: []}}),
 });
 /**

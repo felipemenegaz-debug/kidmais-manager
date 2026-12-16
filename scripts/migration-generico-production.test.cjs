@@ -916,11 +916,14 @@ test('162: duas tabelas novas e o CHECK de atribuição; tudo ou nada, sem mudar
 
 test('163: troca pura do corpo de kidmais019_ocupa; do corpo da 019 aplica, com o da 163 só o postcheck, sem mudar linha', () => {
   const id = '163', d = g.MIGRATIONS[id];
-  assert.deepEqual([d.criados.map(([nome]) => nome), d.removidos.map(([nome]) => nome)], [['corpo 163 de kidmais019_ocupa'], ['corpo 019 de kidmais019_ocupa']]);
-  assert.deepEqual([d.proibidos, d.origem, d.privilegios.funcoes, d.privilegios.alteradas], [[], [], ['kidmais019_ocupa(uuid)'], []]);
-  const plano = (novo, antigo) => g.planoEtapas(id, g.lerEstado(id, {c0: novo, r0: antigo}));
+  assert.deepEqual([d.criados.map(([nome]) => nome), d.origem.map(([nome]) => nome)], [['corpo 163 de kidmais019_ocupa'], ['corpo 019 de kidmais019_ocupa']]);
+  assert.deepEqual([d.proibidos, d.removidos, d.privilegios.funcoes, d.privilegios.alteradas], [[], [], ['kidmais019_ocupa(uuid)'], []]);
+  const estado = (novo, antigo) => g.lerEstado(id, {c0: novo, o0: antigo}), plano = (novo, antigo) => g.planoEtapas(id, estado(novo, antigo));
   assert.deepEqual(plano(false, true), ['precheck', 'migration', 'postcheck']);
-  assert.deepEqual(plano(true, false), ['postcheck']);
+  assert.deepEqual([estado(true, false).situacao, plano(true, false)], ['presente', ['postcheck']]);
+  // Nem o corpo da 019 nem o da 163 (deriva ou função ausente): parcial, nunca pronta para aplicar.
+  assert.deepEqual([estado(false, false).situacao, estado(false, false).divergencias], ['parcial', ['origem fora do formato corpo 019 de kidmais019_ocupa']]);
+  assert.throws(() => plano(false, false), /APLICACAO_PARCIAL_163 origem fora do formato/);
   const sql = g.carregar(raiz, id);
   assert.equal(sql.migration.match(/CREATE OR REPLACE FUNCTION/g).length, 1);
   // As DUAS comparações de contratos usam o parâmetro; f.id só aparece na linha da própria festa.

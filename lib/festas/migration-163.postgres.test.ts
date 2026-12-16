@@ -75,6 +75,13 @@ test("163: ciclo — portão, recusas, só o corpo da ocupação muda, down rep�
   ]) for (const sql of [PRE, semTransacao(UP)]) await recusa(`BEGIN; ${preparo}; ${sql}`, /163: definição divergente ou ausente da função kidmais019_ocupa/, rotulo);
   await recusa(`BEGIN; CREATE OR REPLACE FUNCTION public.kidmais019_formalizacao(cid uuid, vid uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_catalog AS 'SELECT false'; ${PRE}`,
     /163 requer o conjunto 124 do módulo Festa: .*kidmais019_formalizacao/, "outra função da Festa divergente");
+  // O corpo da 124 só numa sobrecarga (três argumentos), com a de dois, que a ocupação chama, divergente.
+  await recusa(`BEGIN; DO $x$ BEGIN EXECUTE replace(pg_get_functiondef('public.kidmais019_formalizacao(uuid,uuid)'::regprocedure), 'vid uuid)', 'vid uuid, extra uuid)'); END $x$;
+    DO $x$ BEGIN ASSERT (SELECT count(DISTINCT prosrc) = 1 AND count(*) = 2 FROM pg_proc WHERE proname = 'kidmais019_formalizacao'), 'sobrecarga sem o corpo da 124'; END $x$;
+    CREATE OR REPLACE FUNCTION public.kidmais019_formalizacao(cid uuid, vid uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_catalog AS 'SELECT false'; ${PRE}`,
+    /163 requer o conjunto 124 do módulo Festa: .*kidmais019_formalizacao\(uuid,uuid\)/, "corpo da 124 só na sobrecarga");
+  await recusa(`BEGIN; ALTER FUNCTION public.kidmais019_formalizacao(uuid,uuid) SECURITY DEFINER; ${PRE}`,
+    /163 requer o conjunto 124 do módulo Festa: .*kidmais019_formalizacao/, "SECURITY DEFINER");
   assert.deepEqual(await funcoes(), da019, "as recusas não alteram nada");
 
   await a.query(PRE);

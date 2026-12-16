@@ -10,6 +10,7 @@ const path = require('node:path');
 const {EventEmitter} = require('node:events');
 const {createHash} = require('node:crypto');
 const r = require('./registro-migrations-banco.cjs');
+const gen = require('./migration-generico-production.cjs');
 
 const raiz = path.resolve(__dirname, '..');
 const fonte = fs.readFileSync(path.join(__dirname, 'registro-migrations-banco.cjs'), 'utf8');
@@ -222,6 +223,13 @@ test('163: portão de deploy obrigatório (build sem o conjunto 163 responde 503
   assert.equal(r.ANTECESSORA['163'], '160'); assert.equal(r.ORDEM.at(-1), '163');
   const mig = fs.readFileSync(path.resolve(__dirname, '..', 'database/migrations/20261216_163_ocupa_por_festa.sql'), 'utf8');
   assert.ok(mig.includes("IF current_setting('kidmais.portao_163', true) IS DISTINCT FROM 'codigo-com-conjunto-163-live' THEN"));
+});
+
+test('163: corpo divergente da 019 e da 163 = ESTADO_PARCIAL_REVISAR sem reserva (Astra r1); com o da 019, pronta; com o da 163, presente', () => {
+  const estado = (novo, origem) => gen.lerEstado('163', {c0: novo, o0: origem});
+  assert.deepEqual(r.classificar('163', estado(false, false), undefined), {texto: 'ESTADO_PARCIAL_REVISAR 163 origem fora do formato corpo 019 de kidmais019_ocupa', codigo: 1});
+  assert.deepEqual(r.classificar('163', estado(false, true), undefined), {texto: 'PRONTA_PARA_APLICAR 163', codigo: 0, reserva: true});
+  assert.deepEqual(r.classificar('163', estado(true, false), {situacao: 'CONCLUIDA'}, {aprovado: true}), {texto: 'JA_APLICADA_POSTCHECK_PASS 163', codigo: 0});
 });
 
 test('160: portão de deploy obrigatório (Astra r1 da fidelidade 3b: build sem a assinatura de Festa da 160 responde 503)', () => {
