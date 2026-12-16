@@ -509,6 +509,14 @@ const MIGRATIONS = Object.freeze({
     // CREATE TABLE no schema; ALTER TABLE (troca do CHECK) em marketing_atribuicoes (posse); REFERENCES nas outras. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_atribuicoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos',
       'marketing_sites', 'marketing_campanhas', 'marketing_contatos', 'whatsapp_atendimento_conversas', 'whatsapp_atendimento_mensagens']}}),
+  '163': congelar({escopo: 'a ocupação da festa avalia a formalização só do contrato dela: troca o corpo de kidmais019_ocupa(uuid), que para festa não confirmada avaliava kidmais019_formalizacao em todos os contratos do sistema a cada chamada; mesmo resultado, assinatura, volatilidade e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige o conjunto 124 do módulo Festa e o código que aceita o conjunto 163 LIVE em tudo (portão de deploy)',
+    arquivos: [['precheck', 'database/checks/20261216_163_precheck.sql', '6e7183d7180e995b241e8fc473c351092a8ea46898801f7a2494bee9899a8859'],
+      ['migration', 'database/migrations/20261216_163_ocupa_por_festa.sql', 'd0e413f91bfcc80e77dfde6c11b790876cf3ab24dc3e009245928961ab06cc5b'],
+      ['postcheck', 'database/checks/20261216_163_postcheck.sql', '076bbf9e27fda47b93934f220670cbd4a8bdcb59fd990a24eb1870ce6c6c3736']],
+    // Troca pura de um corpo (como a 150): criados = corpo da 163, removidos = corpo da 019. Nenhum dos dois = deriva, que o precheck recusa.
+    criados: [corpo('corpo 163 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', 'a1c9649f72ec05c50a8788b427bdb13a895fbd821ed20d36255f8329b2e638e4')],
+    removidos: [corpo('corpo 019 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f')],
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais019_ocupa(uuid)'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -959,7 +967,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

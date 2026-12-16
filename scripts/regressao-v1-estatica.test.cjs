@@ -356,4 +356,8 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
   enviados.length = 0;
   await assert.rejects(receita.aplicarMigration(falso, "20261214_161_area_familia_link_cliente.sql", () => []), /erro original da migration/);
   assert.deepEqual(enviados, ["SET kidmais.portao_161 = 'codigo-com-inventario-161-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_161"]);
+  // 163 (ocupação por festa): idem.
+  enviados.length = 0;
+  await assert.rejects(receita.aplicarMigration(falso, "20261216_163_ocupa_por_festa.sql", () => []), /erro original da migration/);
+  assert.deepEqual(enviados, ["SET kidmais.portao_163 = 'codigo-com-conjunto-163-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_163"]);
 });
