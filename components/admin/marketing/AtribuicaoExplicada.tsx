@@ -11,7 +11,7 @@ export function AtribuicaoExplicada({ aberto = false }: { aberto?: boolean }) {
   return <details className={styles.definicoes} open={aberto}>
     <summary>Como o sistema liga uma campanha a um contrato</summary>
     <ol className={styles.fluxoAtribuicao}>
-      <li><strong>Link da campanha</strong> — o link gerado em <Link href="/admin/marketing/campanhas">Campanhas</Link> leva o código da campanha. Quem chega por ele e envia o formulário do site vira um contato já ligado à campanha.</li>
+      <li><strong>Link da campanha</strong> — o link gerado em <Link href="/admin/marketing/campanhas">Campanhas</Link> leva o código da campanha. No site publicado pelo iA.Fest, o formulário vincula o pedido à campanha do link. No site próprio, a integração precisa enviar a origem do contato.</li>
       <li><strong>Contato</strong> — aparece em <Link href="/admin/marketing/origens">Origens dos contatos</Link> e cria ou reaproveita o cadastro do cliente (a primeira origem de um cliente que já existia não é trocada).</li>
       <li><strong>Negociação vinculada</strong> — <em>ação da equipe</em>: abra o contato em Origens dos contatos e use “Vincular” na negociação do cliente. A negociação herda a origem do contato se ainda não tiver uma; uma origem já registrada é mantida. “Virou negociação” quer dizer só isso: ainda não há contrato.</li>
       <li><strong>Contrato assinado</strong> — quando o contrato dessa negociação é assinado, a Visão geral conta a conversão e a receita contratada da campanha. Receita recebida é outra conta: só o que foi efetivamente pago.</li>

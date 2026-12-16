@@ -3,19 +3,19 @@ import Link from 'next/link';
 import { useState } from 'react';
 import type { EstadoCanais, ResultadoTeste } from '@/lib/marketing/canais';
 import { GUIA_CANAIS, ROTULO_DESTINO, type Destino, type GuiaCanal } from '@/lib/marketing/canais-guia';
-import { baixarQrCampanha, ROTULO_CANAL_UI } from '@/lib/marketing/campanhas-ui';
+import { AVISO_SITE_PROPRIO, avisoSiteForaDoAr, baixarQrCampanha, ROTULO_CANAL_UI } from '@/lib/marketing/campanhas-ui';
 import { dataHoraBr, ROTULO_STATUS_CAMPANHA } from '@/lib/marketing/apresentacao';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { CabecalhoMarketing, EstadoCarga, enviarMarketing, useMarketing } from './comum';
 import styles from './marketing.module.css';
 
 type Dados = EstadoCanais & { capacidades: string[] };
-type Situacao = { ok: boolean; titulo: string; texto: string; link?: { href: string; rotulo: string } };
+type Situacao = { ok: boolean | null; titulo: string; texto: string; link?: { href: string; rotulo: string } };
 const API = '/api/admin/marketing/canais';
 const SEM_TESTE = { endereco: '', resultado: null, erro: '' };
 
 /** Só o que o servidor confirmou. Cada item pendente diz o que fazer. */
-function situacoes(destino: Destino, d: Dados): Situacao[] {
+function situacoes(destino: Destino, d: Dados, campanhas: Dados['campanhas']): Situacao[] {
   const meta = { href: '/admin/configuracoes/meta', rotulo: 'Abrir Configurações → Meta' };
   if (destino === 'WHATSAPP') return [
     d.whatsapp.conectado ? { ok: true, titulo: 'WhatsApp conectado', texto: 'O número do buffet está ligado ao iA.Fest.' }
@@ -24,14 +24,23 @@ function situacoes(destino: Destino, d: Dados): Situacao[] {
       : { ok: false, titulo: 'Conversas ainda não chegam', texto: 'O número está conectado, mas o recebimento das conversas não está ligado para este buffet, pelo ambiente ou pelo plano. Fale com o suporte.' }] : []),
     rastreio(d),
   ];
-  if (d.siteExterno && !d.sites.some((s) => s.publicado)) return [{ ok: true, titulo: `Site próprio: ${d.siteExterno}`, texto: 'As campanhas marcadas para esse site levam o link dele.' }];
+  if (!campanhas.length) return [{ ok: null, titulo: 'Sem campanha ativa', texto: 'O destino será conferido quando houver uma campanha ativa neste canal.' }];
+  const internas = campanhas.filter((c) => !c.destinoExterno);
+  const avisos: Situacao[] = internas.length < campanhas.length
+    ? [{ ok: null, titulo: `Site próprio (${d.siteExterno})`, texto: AVISO_SITE_PROPRIO }] : [];
+  if (!internas.length) return avisos;
   const abrirSite = { href: '/admin/marketing/site', rotulo: 'Abrir Site do buffet' };
-  const noAr = d.sites.filter((s) => s.publicado);
-  if (!noAr.length) return [{ ok: false, titulo: 'Site fora do ar', texto: 'Publique o site do buffet para os links funcionarem.', link: abrirSite }];
+  const noAr = d.sites.filter((s) => s.publicado && internas.some((c) => c.linkNoAr && c.siteId === s.id));
+  if (!noAr.length || internas.some((c) => !c.link || !c.linkNoAr)) {
+    avisos.unshift({ ok: false, titulo: 'Site fora do ar', texto: 'Confira no passo 3 quais campanhas precisam de outro destino ou da publicação do site.',
+      link: d.capacidades.includes('MARKETING_CAMPANHAS_EDITAR') ? { href: '/admin/marketing/campanhas', rotulo: 'Abrir Campanhas' } : undefined });
+  }
+  if (!noAr.length) return avisos;
   const semAtendimento = noAr.filter((s) => s.whatsapp === 'NAO_ATENDIDO'), semRecepcao = noAr.filter((s) => s.whatsapp === 'SEM_RECEPCAO'), semBotao = noAr.filter((s) => s.whatsapp === 'SEM_BOTAO');
   // Vários sites: o aviso vale para o pior caso, sem prometer pelo site que não tem formulário.
   const semFormulario = noAr.some((s) => !s.formulario), semContato = noAr.some((s) => !s.formulario && s.whatsapp === 'SEM_BOTAO');
   return [
+    ...avisos,
     semFormulario ? { ok: true, titulo: 'Site no ar', texto: noAr.length > 1 ? 'Há site com o formulário desativado: nele, só as conversas do WhatsApp podem trazer a campanha.' : 'O formulário está desativado: só as conversas do WhatsApp podem trazer a campanha.' }
       : { ok: true, titulo: 'Site no ar', texto: 'Pedidos feitos pelo formulário são ligados à campanha do link.' },
     semContato ? { ok: false, titulo: 'Site sem formulário e sem botão de WhatsApp', texto: 'Ninguém consegue pedir a festa pelo site. Ative um dos dois antes de divulgar.', link: abrirSite }
@@ -73,6 +82,10 @@ export default function MarketingCanais() {
   const destino = destinoEscolhido && destinos.includes(destinoEscolhido) ? destinoEscolhido : destinos[0];
   const guia = canal.destinos[destino]!;
   const campanhas = dados?.campanhas.filter((c) => c.status === 'ATIVA' && (canal.canais as readonly string[]).includes(c.canal)) ?? [];
+  const estados = dados ? situacoes(destino, dados, campanhas) : [];
+  const temLink = campanhas.some((c) => c.link && c.linkNoAr);
+  const apenasTeste = guia.usaLink && campanhas.length > 0 && !temLink;
+  const temInterno = guia.usaLink && campanhas.some((c) => !c.destinoExterno && c.linkNoAr);
   const podeEditar = dados?.capacidades.includes('MARKETING_CAMPANHAS_EDITAR') ?? false;
 
   function escolher(c: GuiaCanal) { setCanalId(c.id); setDestino(null); setAviso(''); }
@@ -110,27 +123,34 @@ export default function MarketingCanais() {
       <section className={styles.cartao} aria-labelledby="t-estado">
         <h2 id="t-estado">2. Está tudo pronto?</h2>
         <ul className={styles.listaSites}>
-          {situacoes(destino, dados).map((s) => <li key={s.titulo}><span className={s.ok ? styles.seloAtivo : styles.seloAlerta}>{s.ok ? 'Pronto' : 'Falta'}</span>
+          {estados.map((s) => <li key={s.titulo}><span className={s.ok ? styles.seloAtivo : styles.seloAlerta}>{s.ok === null ? 'Conferir' : s.ok ? 'Pronto' : 'Falta'}</span>
             <span><strong>{s.titulo}</strong><br /><span className={styles.muted}>{s.texto}</span></span>{s.link && <Link href={s.link.href}>{s.link.rotulo}</Link>}</li>)}
         </ul>
-        {dados.whatsapp.rastreio && <p className={styles.muted}>{ultimoSinal(destino, dados)}</p>}
+        {dados.whatsapp.rastreio && (!guia.usaLink || temInterno) && <p className={styles.muted}>{ultimoSinal(destino, dados)}</p>}
       </section>
 
       <section className={styles.cartao} aria-labelledby="t-copiar">
-        <h2 id="t-copiar">3. Copie e cole</h2>
-        <p><strong>O que copiar:</strong> {guia.oQueCopiar}</p>
+        <h2 id="t-copiar">{apenasTeste ? '3. Confira o destino' : '3. Copie e cole'}</h2>
+        {apenasTeste ? <p>Antes de divulgar, corrija o destino e teste o endereço no passo 4.</p>
+          : <p><strong>O que copiar:</strong> {guia.oQueCopiar}</p>}
         {aviso && <p className={styles.aviso} role="alert">{aviso}</p>}
         {guia.usaLink && (campanhas.length ? <ul className={styles.listaSites}>
           {campanhas.map((c) => <li key={c.id}><span><strong>{c.nome}</strong><br /><span className={styles.muted}>{ROTULO_CANAL_UI[c.canal]}{c.ultimoClique ? ` · último clique ${dataHoraBr(c.ultimoClique)}` : ' · nenhum clique nos últimos 30 dias'}</span></span>
+            {c.destinoExterno && <p id={`destino-${c.id}`} className={styles.info}>Site próprio ({dados.siteExterno}). {AVISO_SITE_PROPRIO}</p>}
+            {!c.linkNoAr && <p id={`destino-${c.id}`} className={styles.aviso}>{avisoSiteForaDoAr(dados.siteExterno, podeEditar)}</p>}
             {c.link ? <><code className={styles.link}>{c.link}</code>
-              {!c.linkNoAr && <span className={styles.seloAlerta}>Site fora do ar</span>}
-              <button type="button" className={styles.secundario} aria-label={`Copiar link de ${c.nome}`} onClick={() => void copiar(c.link!, c.id)}>{copiado === c.id ? 'Copiado!' : 'Copiar link'}</button>
-              {canal.id === 'impresso' && <button type="button" className={styles.secundario} aria-label={`Baixar QR code de ${c.nome}`} onClick={() => void baixarQrCampanha(c.link!, c.codigo).catch(() => setAviso('Não foi possível baixar o QR code.'))}>Baixar QR code</button>}</>
+              <button type="button" className={styles.secundario} aria-label={`${c.linkNoAr ? 'Copiar link' : 'Copiar para teste'} de ${c.nome}`}
+                aria-describedby={c.destinoExterno || !c.linkNoAr ? `destino-${c.id}` : undefined} onClick={() => void copiar(c.link!, c.id)}>
+                {copiado === c.id ? 'Copiado!' : c.linkNoAr ? 'Copiar link' : 'Copiar para teste'}
+              </button>
+              {canal.id === 'impresso' && c.linkNoAr && <button type="button" className={styles.secundario} aria-label={`Baixar QR code de ${c.nome}`} onClick={() => void baixarQrCampanha(c.link!, c.codigo).catch(() => setAviso('Não foi possível baixar o QR code.'))}>Baixar QR code</button>}</>
               : <span className={styles.muted}>O link aparece depois que o site existir.</span>}</li>)}
         </ul> : <p className={styles.info}>Nenhuma campanha ativa deste canal. {podeEditar ? <><Link href="/admin/marketing/campanhas">Crie uma em Campanhas</Link> e volte aqui para copiar o link.</> : 'Peça à Gestão para criar uma em Campanhas.'}</p>)}
-        <p><strong>Onde usar:</strong></p>
-        <ol className={styles.fluxoAtribuicao}>{guia.passos.map((p) => <li key={p}>{p}</li>)}</ol>
-        <p><strong>O que aparece no iA.Fest:</strong> {guia.oQueAparece}</p>
+        {!apenasTeste && <>
+          <p><strong>Onde usar:</strong></p>
+          <ol className={styles.fluxoAtribuicao}>{guia.passos.map((p) => <li key={p}>{p}</li>)}</ol>
+          {(!guia.usaLink || estados.every((s) => s.ok)) && <p><strong>O que aparece no iA.Fest:</strong> {guia.oQueAparece}</p>}
+        </>}
       </section>
 
       <section className={styles.cartao} aria-labelledby="t-teste">

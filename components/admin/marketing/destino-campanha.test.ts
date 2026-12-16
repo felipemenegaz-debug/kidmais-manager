@@ -64,6 +64,20 @@ test('136: na empresa da integração, campanha externa, interna com site e anti
   assert.equal(links[2], linkDaCampanha(ORIGEM, 'buffet-sintetico', 'interna'), 'interna: /s/<slug>');
 });
 
+test('Campanhas avisa antes do link quando a página pública não está disponível, mesmo com estado publicado', () => {
+  const site = { id: 's1', slug: 'buffet-sintetico', unidadeId: null, estado: 'PUBLICADO', noAr: false };
+  const dados = { siteKidmais: SITE_EXTERNO, sites: [site], campanhas: [campanha('c1', 'interna', { siteId: site.id })] };
+  const aviso = texto(montar(dadosBase(dados)).render());
+  assert.match(aviso, /Site fora do ar.*Site de destino.*buffet-sintetico.*Copiar para teste/);
+  assert.doesNotMatch(aviso, /Baixar QR code/);
+  const publicado = texto(montar(dadosBase({ ...dados, sites: [{ ...site, noAr: true }] })).render());
+  assert.match(publicado, /Copiar link.*Baixar QR code/);
+  assert.doesNotMatch(publicado, /Site fora do ar|precisa enviar a origem/);
+  const externa = texto(montar(dadosBase({ ...dados, campanhas: [campanha('c2', 'externa', { destinoExterno: true })] })).render());
+  assert.match(externa, /Site próprio.*precisa enviar a origem.*campaign_id=c2.*Copiar link/);
+  assert.doesNotMatch(externa, /Site fora do ar/);
+});
+
 test('136: seletor com Automático, o site externo e os sites; padrão externo só sem site PUBLICADO; salvar envia a escolha', async () => {
   const publicado = { id: 's1', slug: 'buffet-sintetico', unidadeId: null, estado: 'PUBLICADO' };
   const rascunho = { ...publicado, estado: 'RASCUNHO' };
