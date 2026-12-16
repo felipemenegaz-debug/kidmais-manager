@@ -159,6 +159,8 @@ test("123: contratante e segundo responsável entram (link + documento + código
     const resumo = await admin().resumoAreaFamilia(executor(a), f.ctx, f.festaId);
     assert.equal(resumo.aberta, true);
     assert.deepEqual(resumo.pessoas.map((p) => [p.papel, !!p.linkAtivoAte]), [["CONTRATANTE", true], ["SEGUNDO_RESPONSAVEL", true]]);
+    // A tela amarra o endereço ao id do link ativo (AF-LK-4): o id devolvido ao gerar é o do resumo.
+    assert.deepEqual(resumo.pessoas.map((p) => p.linkAtivoId), [link.linkId, link2.linkId]);
     assert.equal(resumo.aparelhos.length, 2);
     const texto = JSON.stringify(resumo);
     for (const proibido of [f.cpf, cpf2, tokenDo(link.caminho), tokenDo(link2.caminho), "11999998888", "21988887777"]) assert.ok(!texto.includes(proibido));
