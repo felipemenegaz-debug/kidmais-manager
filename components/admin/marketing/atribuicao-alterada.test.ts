@@ -109,3 +109,14 @@ test('sem janela (servidor), avisar e ouvir não fazem nada', () => {
   evento.avisarAtribuicaoAlterada(alvo);
   assert.equal(n, 1);
 });
+
+test('"Perdas por motivo e origem" mostra o nome do anúncio da Meta, nunca META_ANUNCIO', () => {
+  const dados = { perdas: [{ motivo: 'PRECO', origem: 'META_ANUNCIO', quantidade: 1 }, { motivo: 'PRECO', origem: 'INSTAGRAM', quantidade: 2 }], conversoes: [] };
+  const { react } = reactFalso();
+  const comum = { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), EstadoCarga: () => null };
+  const funil = carregarModulo('components/admin/oportunidades/RelatorioFunil.tsx', { react, comum, 'oportunidades.module.css': {} });
+  const tela = JSON.stringify((funil.default as (p: unknown) => unknown)({ consulta: '', origens: [{ codigo: 'INSTAGRAM', rotulo: 'Instagram' }] }));
+  assert.match(tela, /Anúncio da Meta \(Facebook ou Instagram\)/);
+  assert.match(tela, /"Instagram"/);
+  assert.doesNotMatch(tela, /"children":"META_ANUNCIO"/);
+});

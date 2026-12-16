@@ -133,6 +133,9 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
   assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'INSTAGRAM'},[{codigo:'INSTAGRAM',rotulo:'Instagram'}]),'Instagram');
   assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'DESCONHECIDA'},[]),'Origem desconhecida');
   assert.equal(nomeDaOrigemCorrigida({campanhaNome:'Dezembro',origemCodigo:'INSTAGRAM'},[]),'Dezembro');
+  // 16/12/2026: anúncio da Meta fica fora da lista de escolha (só o sistema grava), mas a tela mostra o nome, não META_ANUNCIO.
+  assert.equal(nomeDaLinhaConversao({tipo:'ORIGEM',campanhaNome:null,comoConheceu:'META_ANUNCIO'},[]),'Anúncio da Meta (Facebook ou Instagram)');
+  assert.equal(nomeDaOrigemCorrigida({campanhaNome:null,origemCodigo:'META_ANUNCIO'},[]),'Anúncio da Meta (Facebook ou Instagram)');
 });
 
 test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta separados, zeros numa linha, taxas que abrem as listas',()=>{
