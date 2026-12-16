@@ -1,19 +1,22 @@
 'use client';
 import { dialogo } from '@/components/JanelaConfirmacao';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import LinkClienteCartao, { cartaoDisponivel, linkClienteEmUso, useLinkCliente } from '@/components/area-familia/LinkClienteCartao';
+import { LinkNaTela, mensagemPronta, useEntregaDeLink, type LinkRecebido, type MotivoLink } from '@/components/area-familia/link-entregue';
 import type { ResumoAcoesPainel } from '@/lib/area-familia/admin';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import styles from './festa.module.css';
 
 type Papel = 'CONTRATANTE' | 'SEGUNDO_RESPONSAVEL';
 type Resumo = {
+  clienteId: string;
   aberta: boolean;
   fechaEm: string;
-  pessoas: Array<{ id: string; papel: Papel; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
+  pessoas: Array<{ id: string; papel: Papel; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null; linkAtivoId: string | null }>;
   aparelhos: Array<{ id: string; papel: Papel; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean; porOutraFesta?: string | null }>;
   acoes?: ResumoAcoesPainel;
 };
-type LinkGerado = { papel: Papel; url: string; expiraEm: string };
+type LinkGerado = { linkId: string; papel: Papel; url: string; expiraEm: string };
 type Copia = { alvo: 'link' | 'mensagem'; ok: boolean };
 
 const dia = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
@@ -25,7 +28,8 @@ const rotulo = (p: Papel) => (p === 'CONTRATANTE' ? 'Contratante' : 'Segundo res
 /**
  * Área "Minha festa" no painel da festa (123, F1): enviar o link (copiar ou mensagem pronta no WhatsApp), ver e
  * desconectar aparelhos, cadastrar e remover o segundo responsável. Ações só para a gestão.
- * O link aparece uma vez, logo depois de gerado: o sistema não guarda o link, só o hash.
+ * Contratante (D-LC-8): o link é do cliente, no cartão comum com a ficha. Sem a função ligada, ou com o cadastro juntado a
+ * outro, vale o link da festa, que aparece uma vez, logo depois de gerado. O do segundo responsável é sempre da festa.
  */
 export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string; gestao: boolean }) {
   const [dados, setDados] = useState<Resumo | null>(null);
@@ -33,25 +37,33 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
   const [desligada, setDesligada] = useState(false);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<LinkGerado | null>(null);
+  const [avisoCliente, setAvisoCliente] = useState('');
   const [novo, setNovo] = useState(false);
   const [copia, setCopia] = useState<Copia | null>(null);
   const url = `/api/admin/festas/${festaId}/area-familia`;
+  // Leitura antiga que chega depois de uma nova é descartada (AF-LK-4).
+  const leitura = useRef(0);
+  const vinculo = useLinkCliente(gestao ? dados?.clienteId ?? null : null);
+  const doSegundo = useEntregaDeLink();
 
   const carregar = useCallback(async () => {
+    const minha = ++leitura.current;
     try {
       const r = await adminFetch(url);
       const j = await r.json();
+      if (minha !== leitura.current) return;
       if (r.status === 404 && j?.codigo === 'AREA_FAMILIA_DESLIGADA') { setDesligada(true); return; }
       if (!j.ok) { setErro(j.erro || 'Não foi possível carregar a área da família.'); return; }
       setDados(j.data); setErro('');
-    } catch { setErro('Não foi possível carregar a área da família.'); }
+    } catch { if (minha === leitura.current) setErro('Não foi possível carregar a área da família.'); }
   }, [url]);
 
   useEffect(() => {
     let ativo = true;
+    const minha = ++leitura.current;
     adminFetch(url).then(async (r) => {
       const j = await r.json();
-      if (!ativo) return;
+      if (!ativo || minha !== leitura.current) return;
       if (r.status === 404 && j?.codigo === 'AREA_FAMILIA_DESLIGADA') setDesligada(true);
       else if (!j.ok) setErro(j.erro || 'Não foi possível carregar a área da família.');
       else { setDados(j.data); setErro(''); }
@@ -72,7 +84,19 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
   async function gerar(papel: Papel) {
     const d = await acao({ acao: 'GERAR_LINK', papel });
     setCopia(null);
-    if (d) setLink({ papel, url: `${window.location.origin}${String(d.caminho)}`, expiraEm: String(d.expiraEm) });
+    if (d?.linkId) setLink({ linkId: String(d.linkId), papel, url: `${window.location.origin}${String(d.caminho)}`, expiraEm: String(d.expiraEm) });
+    // A função pode ter sido ligada depois de a página abrir: o link veio do cliente, e o cartão dele confere de novo.
+    else if (d) setAvisoCliente('Este cliente agora tem um link só para todas as festas. Use os botões abaixo.');
+    if (papel === 'CONTRATANTE') vinculo.recarregar();
+  }
+
+  /** Segundo responsável com a função ligada: o servidor devolve o link em vigor e registra quem viu ou copiou. */
+  const entregarDoSegundo = (motivo: MotivoLink, corpo: Record<string, unknown>) =>
+    void doSegundo.entregar(motivo, async () => (await acao(corpo)) as LinkRecebido | null);
+
+  async function gerarDoSegundo(temLink: boolean, origem: HTMLElement) {
+    if (temLink && !(await dialogo.confirmar('Gerar link novo', 'O link atual do segundo responsável deixa de funcionar.', undefined, origem))) return;
+    entregarDoSegundo('MOSTRAR', { acao: 'GERAR_LINK', papel: 'SEGUNDO_RESPONSAVEL' });
   }
 
   /** Copia e avisa. Se o navegador recusar (permissão, aba sem foco, navegador embutido), mostra o texto para copiar à mão. */
@@ -94,7 +118,12 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
 
   if (desligada) return null;
   const segundo = dados?.pessoas.find((p) => p.papel === 'SEGUNDO_RESPONSAVEL');
-  const mensagem = link ? `Olá! Este é o link da área da sua festa: ${link.url}\nAo abrir, confirme seus dados e digite o código que chegará no seu WhatsApp. Não compartilhe este link.` : '';
+  // O endereço gerado some assim que deixa de ser o link ativo da pessoa (gerado de novo, removido ou outra festa).
+  const linkAtual = link && dados?.pessoas.some((p) => p.linkAtivoId === link.linkId) ? link : null;
+  const mensagem = linkAtual ? mensagemPronta(linkAtual.url) : '';
+  const recuperavel = linkClienteEmUso(vinculo);
+  // Enquanto o estado do link do cliente não chega (ou falhou), nada de gerar link de festa no lugar dele (D-LC-4).
+  const peloCartao = gestao && (vinculo.carregando || vinculo.erro !== '' || cartaoDisponivel(vinculo));
 
   return (
     <section className={styles.card}>
@@ -107,17 +136,33 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
           <article className={styles.row} key={p.papel + p.id}>
             <h3>{rotulo(p.papel)}: {p.nome || 'Sem nome'}{p.papel === 'SEGUNDO_RESPONSAVEL' && dados.acoes?.segundoPelaFamilia ? ' (convidado pela família)' : ''}</h3>
             <p>WhatsApp: {p.whatsappMascarado ?? 'não cadastrado'}</p>
-            <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : 'Nenhum link válido.'}</p>
-            {gestao && dados.aberta && <div className={styles.actions}>
-              <button type="button" disabled={busy} onClick={() => gerar(p.papel)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>
+            {p.papel === 'CONTRATANTE' && peloCartao
+              ? (vinculo.carregando ? <p role="status">Carregando o link…</p> : <>
+                {avisoCliente && <p role="status">{avisoCliente}</p>}
+                <LinkClienteCartao vinculo={vinculo} />
+              </>)
+              : <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : p.papel === 'CONTRATANTE' && !gestao ? 'Nenhum link só desta festa.' : 'Nenhum link válido.'}</p>}
+            {gestao && dados.aberta && !(p.papel === 'CONTRATANTE' && peloCartao) && <div className={styles.actions}>
+              {p.papel === 'SEGUNDO_RESPONSAVEL' && recuperavel ? <>
+                {p.linkAtivoAte && <>
+                  <button type="button" disabled={busy} onClick={() => entregarDoSegundo('COPIAR_MENSAGEM', { acao: 'MOSTRAR_LINK_SEGUNDO', motivo: 'COPIAR_MENSAGEM' })}>Copiar mensagem pronta</button>
+                  <button type="button" disabled={busy} onClick={() => entregarDoSegundo('COPIAR_LINK', { acao: 'MOSTRAR_LINK_SEGUNDO', motivo: 'COPIAR_LINK' })}>Copiar link</button>
+                  <button type="button" disabled={busy} onClick={() => entregarDoSegundo('MOSTRAR', { acao: 'MOSTRAR_LINK_SEGUNDO', motivo: 'MOSTRAR' })}>Mostrar link</button>
+                </>}
+                <button type="button" disabled={busy} onClick={(e) => void gerarDoSegundo(p.linkAtivoAte !== null, e.currentTarget)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>
+              </> : <button type="button" disabled={busy} onClick={() => gerar(p.papel)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>}
               {p.papel === 'SEGUNDO_RESPONSAVEL' && <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Remover responsável", 'Remover o segundo responsável? Os aparelhos dele serão desconectados.', undefined, evento.currentTarget)) void acao({ acao: 'REMOVER_SEGUNDO', pessoaId: p.id }); }}>Remover</button>}
             </div>}
+            {p.papel === 'SEGUNDO_RESPONSAVEL' && <>
+              {recuperavel && <LinkNaTela entrega={doSegundo.entrega} linkId={p.linkAtivoId} onEsconder={doSegundo.esconder} />}
+              {gestao && dados.aberta && recuperavel && p.linkAtivoAte && <p>Ver ou copiar fica registrado.</p>}
+            </>}
           </article>
         ))}
-        {link && <div className={styles.row}>
-          <p><strong>Link de {rotulo(link.papel).toLowerCase()}</strong> (aparece só agora; vale até {dia(link.expiraEm)}). Gerar outro cancela este.</p>
+        {linkAtual && <div className={styles.row}>
+          <p><strong>Link de {rotulo(linkAtual.papel).toLowerCase()}</strong> (aparece só agora; vale até {dia(linkAtual.expiraEm)}). Gerar outro cancela este.</p>
           <div className={styles.actions}>
-            <button type="button" onClick={() => void copiar('link', link.url)}>Copiar link</button>
+            <button type="button" onClick={() => void copiar('link', linkAtual.url)}>Copiar link</button>
             <button type="button" onClick={() => void copiar('mensagem', mensagem)}>Copiar mensagem pronta</button>
             <button type="button" onClick={() => { setLink(null); setCopia(null); }}>Fechar</button>
           </div>
@@ -125,7 +170,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
             ? (copia.alvo === 'link' ? 'Link copiado.' : 'Mensagem copiada.')
             : 'Não foi possível copiar automaticamente. Selecione o texto abaixo e copie.'}</p>}
           {copia && !copia.ok && (copia.alvo === 'link'
-            ? <label>Link da área<input readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} /></label>
+            ? <label>Link da área<input readOnly value={linkAtual.url} onFocus={(e) => e.currentTarget.select()} /></label>
             : <label>Mensagem pronta<textarea readOnly value={mensagem} onFocus={(e) => e.currentTarget.select()} /></label>)}
         </div>}
         {gestao && dados.aberta && !segundo && (novo
