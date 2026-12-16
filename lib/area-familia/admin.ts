@@ -83,7 +83,9 @@ export type ResumoAreaFamilia = {
   clienteId: string;
   aberta: boolean;
   fechaEm: string;
-  pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
+  pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null;
+    /** Id do link ativo (nunca o token): a tela descarta o endereço que já não é o dele. */
+    linkAtivoId: string | null }>;
   aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean;
     /** 156: o contratante entrou com o código de OUTRA festa do mesmo cadastro e trocou para esta; data (AAAA-MM-DD) dela. */
     porOutraFesta: string | null }>;
@@ -147,21 +149,23 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
   const f = await festaDaEmpresa(tx, ctx, festaId);
   const cliente = (await tx.query<{ nome: string; whatsapp: string | null }>(
     "SELECT coalesce(nome_completo, razao_social, '') AS nome, whatsapp FROM clientes WHERE id = $1::uuid", [f.clienteId])).rows[0];
-  const pessoas = (await tx.query<{ id: string; papel: PapelArea; nome: string | null; whatsapp: string | null; link_ate: Date | null }>(
+  const pessoas = (await tx.query<{ id: string; papel: PapelArea; nome: string | null; whatsapp: string | null; link_ate: Date | null; link_id: string | null }>(
     `SELECT p.id::text AS id, p.papel, p.nome, p.whatsapp,
-            (SELECT l.expira_em FROM festa_links_area l WHERE l.pessoa_id = p.id AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()) AS link_ate
-       FROM festa_pessoas p WHERE p.festa_id = $1::uuid AND p.removido_em IS NULL ORDER BY p.papel, p.criado_em`,
+            l.expira_em AS link_ate, l.id::text AS link_id
+       FROM festa_pessoas p
+       LEFT JOIN festa_links_area l ON l.pessoa_id = p.id AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()
+      WHERE p.festa_id = $1::uuid AND p.removido_em IS NULL ORDER BY p.papel, p.criado_em`,
     [f.festaId],
   )).rows;
   const doContratante = pessoas.find((p) => p.papel === "CONTRATANTE");
   const lista: ResumoAreaFamilia["pessoas"] = [{
     id: doContratante?.id ?? "", papel: "CONTRATANTE", nome: cliente?.nome ?? "",
     whatsappMascarado: cliente?.whatsapp ? mascararTelefoneIdentidade(cliente.whatsapp) : null,
-    linkAtivoAte: doContratante?.link_ate ? new Date(doContratante.link_ate).toISOString() : null,
+    linkAtivoAte: doContratante?.link_ate ? new Date(doContratante.link_ate).toISOString() : null, linkAtivoId: doContratante?.link_id ?? null,
   }];
   for (const p of pessoas.filter((x) => x.papel === "SEGUNDO_RESPONSAVEL")) {
     lista.push({ id: p.id, papel: p.papel, nome: p.nome ?? "", whatsappMascarado: p.whatsapp ? mascararTelefoneIdentidade(p.whatsapp) : null,
-      linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null });
+      linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null, linkAtivoId: p.link_id });
   }
   // Com a 156: a sessão filha cuja raiz é de outra festa entrou pela troca (a raiz na própria festa é só a volta à origem).
   // A data da outra festa vem do fechamento dela (mesmo cliente e mesmo buffet, garantido pelo gatilho da 156).
@@ -213,7 +217,7 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
     [pessoaId, f.festaId, f.empresaId, hashTokenArea(token), f.fechaEm, ctx.usuarioId, linkId],
   )).rows[0];
   await evento(tx, f, ctx, "LINK_GERADO", pessoaId);
-  return { caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
+  return { linkId, caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
 }
 
 /**
