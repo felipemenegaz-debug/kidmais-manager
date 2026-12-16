@@ -9,7 +9,7 @@ import { provarTenantParaExportacao, empresasSuspensasExportaveis } from "./guar
 import { ENTIDADES, FORA_DO_ESCOPO, SEGREDO } from "./entidades.ts";
 import { lerZip } from "./zip.ts";
 import type { Client } from "pg";
-import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
+import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_162, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
 
 /** Identidade sintética da suíte (senha em formato válido que não autentica). */
 const criarIdentidade: CriarIdentidade = (db, email, nome) =>
@@ -157,7 +157,8 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     // A 154 não cria tabela: é reconhecida pela coluna empresa_promocoes_pagamento.pacote_percentual e detectada antes da 153.
     const tem154 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.empresa_promocoes_pagamento') AND attname = 'pacote_percentual' AND NOT attisdropped")).rowCount === 1;
     // A 155 cria tabela (pagina_embutida_origens) e é detectada antes de tudo: o modelo 155 traz a 154; o recorte da 155 não.
-    const retrato = tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
+    // A 162 cria whatsapp_atendimento_origens e é detectada antes da 155 (o modelo 162 traz o inventário inteiro até a 160).
+    const retrato = tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
     if (process.env.KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO === "1") writeFileSync(retrato, `${JSON.stringify(colunas, null, 2)}\n`);
     assert.deepEqual(colunas, JSON.parse(readFileSync(retrato, "utf8")), "colunas exportadas mudaram: revise segredos e atualize o retrato");
     // Só as entidades de migrations posteriores à 089 ficam ausentes, com o motivo no manifesto.
@@ -380,6 +381,63 @@ test("exportação: reservas do horário (146) no pacote da empresa dona, contro
     await assert.rejects(gerarPacote(c as unknown as DbExecutor, A.empresa), (e: unknown) =>
       (e as { code?: string }).code === "EXPORTACAO_INVENTARIO_DESATUALIZADO" && (e as { httpStatus?: number }).httpStatus === 503);
     await c.query("ROLLBACK TO SAVEPOINT sem_classificacao");
+  } finally {
+    await c.query("ROLLBACK").catch(() => undefined);
+    await encerrarDescartavel(c);
+  }
+});
+
+/**
+ * Origem da chegada no WhatsApp (modelo 162; sem a tabela, a suíte pula): cada empresa tem uma mensagem vinda de anúncio
+ * da Meta e uma do site. O CSV de cada empresa traz só as duas dela, com o que o dono entende (tipo, anúncio, campanha),
+ * e nenhum arquivo do pacote traz os identificadores de clique nem o protocolo temporário.
+ */
+test("exportação: origens de anúncio e site (162) isoladas entre A e B, sem identificadores de clique", { timeout: 300_000 }, async (t) => {
+  if (!opt()) { t.skip("opt-in ausente: harness PostgreSQL não executado"); return; }
+  const c = await conectarDescartavel();
+  try {
+    if (!(await c.query(`SELECT to_regclass('public.whatsapp_atendimento_origens') IS NOT NULL AS ok`)).rows[0].ok) { t.skip("schema sem as origens (162 ausente)"); return; }
+    await c.query("BEGIN");
+    const cenario = async (letra: string) => {
+      const f = await montarEmpresa(c, letra);
+      const segredo = { ctwa: `ctwa_${randomUUID()}`, gclid: `gclid_${randomUUID()}`, protocolo: `gbraid_${randomUUID()}`, hash: sha(randomUUID()) };
+      const conversa = (await c.query<{ id: string }>(`SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id = $1::uuid`, [f.empresa])).rows[0].id;
+      const mensagem = (versao: number) => id(c, `INSERT INTO whatsapp_atendimento_mensagens (conversa_id, empresa_id, ambiente, direcao, estado, versao_conversa, externa_id, texto)
+        VALUES ($1::uuid, $2::uuid, 'staging', 'ENTRADA', 'PROCESSADA', $3, $4, 'Oi') RETURNING id`, [conversa, f.empresa, versao, `wamid.${randomUUID()}`]);
+      const campanha = await id(c, `INSERT INTO marketing_campanhas (empresa_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, criada_por, atualizada_por)
+        VALUES ($1::uuid, $2, 'Campanha', 'GOOGLE', 'GOOGLE', current_date, 'google', 'cpc', $3::uuid, $3::uuid) RETURNING id`, [f.empresa, cod(), f.gestao]);
+      const site = await id(c, `INSERT INTO marketing_sites (empresa_id, slug, rascunho, criado_por, atualizado_por) VALUES ($1::uuid, $2, '{}', $3::uuid, $3::uuid) RETURNING id`, [f.empresa, `site-${cod()}`, f.gestao]);
+      const anuncioId = String(Date.now()) + (letra === "OrigA" ? "1" : "2");
+      const doAnuncio = await mensagem(2), doSite = await mensagem(3);
+      const anuncio = await id(c, `INSERT INTO whatsapp_atendimento_origens (empresa_id, ambiente, conversa_id, mensagem_id, tipo, anuncio_id, ctwa_clid, recebida_em)
+        VALUES ($1::uuid, 'staging', $2::uuid, $3::uuid, 'ANUNCIO_META', $4, $5, now()) RETURNING id`, [f.empresa, conversa, doAnuncio, anuncioId, segredo.ctwa]);
+      const clique = await id(c, `INSERT INTO whatsapp_atendimento_origens (empresa_id, ambiente, conversa_id, mensagem_id, tipo, campanha_id, identificadores, recebida_em)
+        VALUES ($1::uuid, 'staging', $2::uuid, $3::uuid, 'SITE', $4::uuid, $5::jsonb, now()) RETURNING id`, [f.empresa, conversa, doSite, campanha, JSON.stringify({ gclid: segredo.gclid })]);
+      const protocolo = await id(c, `INSERT INTO marketing_whatsapp_protocolos (empresa_id, site_id, ambiente, numero_destino, token_hash, identificadores, expira_em)
+        VALUES ($1::uuid, $2::uuid, 'staging', '5511999990000', $3, $4::jsonb, now() + interval '24 hours') RETURNING id`, [f.empresa, site, segredo.hash, JSON.stringify({ gbraid: segredo.protocolo })]);
+      return { ...f, conversa, campanha, anuncioId, doAnuncio, doSite, anuncio, clique, sigilosos: [...Object.values(segredo), protocolo] };
+    };
+    const A = await cenario("OrigA"), B = await cenario("OrigB");
+    const { gerarPacote } = await import("./pacote.ts");
+    for (const [dona, outra] of [[A, B], [B, A]] as const) {
+      const p = await gerarPacote(c as unknown as DbExecutor, dona.empresa);
+      let zip: Map<string, Buffer>;
+      try { zip = lerZip(readFileSync(p.zipCaminho)); } finally { await p.limpar(); }
+      const entrada = p.manifesto.arquivos.find((a) => a.tabela === "whatsapp_atendimento_origens")!;
+      assert.equal(entrada.linhas, 2);
+      assert.deepEqual(entrada.colunasExcluidas?.map((x) => x.coluna).sort(), ["ctwa_clid", "identificadores"], "exclusão declarada no manifesto");
+      const bruto = zip.get(entrada.caminho)!;
+      assert.equal(sha(bruto), entrada.sha256, "SHA-256 do CSV = manifesto");
+      const [cab, ...linhas] = lerCsv(bruto.toString("utf8"));
+      assert.deepEqual(cab, entrada.colunas);
+      const linha = (origem: string) => { const l = linhas.find((x) => x[cab.indexOf("id")] === origem); assert.ok(l, "origem no CSV"); return Object.fromEntries(cab.map((col, n) => [col, l[n]])); };
+      const recorte = ({ empresa_id, conversa_id, mensagem_id, tipo, anuncio_id, campanha_id }: Record<string, string>) => ({ empresa_id, conversa_id, mensagem_id, tipo, anuncio_id, campanha_id });
+      assert.deepEqual(recorte(linha(dona.anuncio)), { empresa_id: dona.empresa, conversa_id: dona.conversa, mensagem_id: dona.doAnuncio, tipo: "ANUNCIO_META", anuncio_id: dona.anuncioId, campanha_id: "" });
+      assert.deepEqual(recorte(linha(dona.clique)), { empresa_id: dona.empresa, conversa_id: dona.conversa, mensagem_id: dona.doSite, tipo: "SITE", anuncio_id: "", campanha_id: dona.campanha });
+      const tudo = [...zip.values()].map((b) => b.toString("utf8")).join("\n");
+      for (const x of [...dona.sigilosos, ...outra.sigilosos]) assert.ok(!tudo.includes(x), `identificador técnico no pacote: ${x}`);
+      for (const x of [outra.empresa, outra.marca, outra.conversa, outra.campanha, outra.anuncioId, outra.doAnuncio, outra.doSite, outra.anuncio, outra.clique]) assert.ok(!tudo.includes(x), `vazou da outra empresa: ${x}`);
+    }
   } finally {
     await c.query("ROLLBACK").catch(() => undefined);
     await encerrarDescartavel(c);
