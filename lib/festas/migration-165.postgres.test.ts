@@ -32,6 +32,19 @@ const NOMES = ["kidmais019_formalizacao", "kidmais061_conferencia_historica", "k
 const LIMITE = ";join_collapse_limit=1";
 const semTransacao = (sql: string) => sql.replace(/^BEGIN;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
 
+type Funcoes = Awaited<ReturnType<typeof funcoes>>;
+const definicao = (f: Funcoes, nome: string) => f.get(`${nome}(uuid,uuid)`)!.def;
+/** CR isolado dentro de um literal de cada função: outra resposta, que um hash "sem CR" não vê. O de PAPEL_CLIENTE é o do parecer. */
+const CR_EM_LITERAL: Array<readonly [string, (f: Funcoes) => string]> = NOMES.map((nome) => [`CR num literal de ${nome}`, (f) => {
+  const def = definicao(f, nome), corpo = def.indexOf("$function$");
+  const trocada = def.slice(0, corpo) + def.slice(corpo).replace(nome === "kidmais124_papel_cliente" ? /'(PAPEL)(_CLIENTE)'/ : /'([A-Z]+)([A-Z]_?[A-Z]*)'/, (_, x, y) => `'${x}\r${y}'`);
+  assert.equal(trocada.length, def.length + 1, `${nome}: literal trocado`);
+  return `${trocada};`;
+}]);
+/** Mesmo search_path, outra grafia no proconfig (SET ... FROM CURRENT): o pg_get_functiondef mostra igual. */
+const GRAFIAS: Array<readonly [string, (f: Funcoes) => string]> = NOMES.map((nome) => [`grafia do search_path em ${nome}`, () =>
+  `SELECT set_config('search_path', 'public,pg_catalog', true); ALTER FUNCTION public.${nome}(uuid,uuid) SET search_path FROM CURRENT;`]);
+
 let a: Client;
 test.before(async () => { if (opt()) a = await conectarDescartavel(); });
 test.after(async () => { if (a) await encerrarDescartavel(a); });
@@ -39,7 +52,7 @@ test.after(async () => { if (a) await encerrarDescartavel(a); });
 const valida = async () => (await a.query<{ valida: boolean }>(estruturaFesta019Sql)).rows[0].valida;
 /** Toda função do schema: definição inteira e, à parte, o resto do catálogo (OID, corpo, dono, privilégios) sem a configuração. */
 const funcoes = async () => new Map((await a.query<{ nome: string; def: string; resto: string; config: string[] | null }>(`SELECT p.oid::regprocedure::text AS nome,
-    replace(pg_get_functiondef(p.oid), chr(13), '') AS def, (to_jsonb(p) - 'proconfig')::text AS resto, p.proconfig AS config
+    pg_get_functiondef(p.oid) AS def, (to_jsonb(p) - 'proconfig')::text AS resto, p.proconfig AS config
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' ORDER BY 1`)).rows.map(({ nome, ...x }) => [nome, x]));
 async function recusa(sql: string, re: RegExp, rotulo: string) {
   await assert.rejects(a.query(sql), re, rotulo);
@@ -85,6 +98,18 @@ test("165: ciclo — recusas função a função, só a configuração das três
     for (const sql of [PRE, semTransacao(UP)]) await recusa(`BEGIN; ${sobrecarga} ${sql}`, new RegExp(`165: ${nome} com sobrecarga`), `${nome}: sobrecarga`);
     assert.deepEqual(await sentinelas(sobrecarga), { situacao: "parcial", divergencias: [`sobra sobrecarga de ${nome}`] });
   }
+  for (const [rotulo, preparo, re] of [...CR_EM_LITERAL.map((x) => [...x, /165: definição divergente ou ausente da função/] as const), ...GRAFIAS.map((x) => [...x, /165: configuração divergente da função/] as const)]) {
+    for (const sql of [PRE, semTransacao(UP)]) await recusa(`BEGIN; ${preparo(antes)} ${sql}`, re, `entrada: ${rotulo}`);
+    assert.equal((await sentinelas(preparo(antes))).situacao, "parcial", `sentinelas de origem: ${rotulo}`);
+    await recusa(`BEGIN; ${preparo(antes)} ${CONFIRMA} ${semTransacao(DOWN)}`, /165 rollback: REVISAR — as três/, `down: ${rotulo}`);
+  }
+  // A conferência antes do COMMIT: algo que mexa nas funções no meio da migration faz a própria migration recusar, não o postcheck.
+  await recusa(`BEGIN; CREATE FUNCTION public.intruso_165() RETURNS event_trigger LANGUAGE plpgsql AS $i$ BEGIN
+      IF coalesce(current_setting('kidmais.intruso_165', true), '') = '' AND (SELECT proconfig[2] FROM pg_proc WHERE proname = '${NOMES[2]}') IS NOT NULL THEN
+        PERFORM set_config('kidmais.intruso_165', 'feito', true); ALTER FUNCTION public.${NOMES[0]}(uuid,uuid) SET work_mem = '8MB';
+      END IF; END $i$;
+    CREATE EVENT TRIGGER intruso_165 ON ddl_command_end WHEN TAG IN ('ALTER FUNCTION') EXECUTE FUNCTION public.intruso_165(); ${semTransacao(UP)}`,
+    /165: a definição final da função kidmais019_formalizacao\(uuid,uuid\) não é a esperada; nada foi aplicado/, "saída da migration");
   assert.deepEqual(await funcoes(), antes, "as recusas não alteram nada");
 
   await a.query(PRE);
@@ -114,6 +139,22 @@ test("165: ciclo — recusas função a função, só a configuração das três
     await recusa(`BEGIN; ALTER FUNCTION ${f} VOLATILE; ${CONFIRMA} ${semTransacao(DOWN)}`, /165 rollback: REVISAR/, `down com ${nome} derivada`);
   }
 
+  for (const [rotulo, preparo] of [...CR_EM_LITERAL, ...GRAFIAS]) {
+    await recusa(`BEGIN; ${preparo(depois)} ${POS}`, /165: (?:corpo|configuração) divergente/, `postcheck: ${rotulo}`);
+    assert.equal((await sentinelas(preparo(depois))).situacao, "parcial", `sentinelas de destino: ${rotulo}`);
+    await recusa(`BEGIN; ${preparo(depois)} ${CONFIRMA} ${semTransacao(DOWN)}`, /165 rollback: REVISAR — as três/, `down: ${rotulo}`);
+  }
+  // Sobrecarga surgida depois da aplicação: o down recusa e as três configurações ficam.
+  for (const nome of NOMES) {
+    const sobrecarga = `public.${nome}(text)`;
+    await a.query(`CREATE FUNCTION public.${nome}(t text) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false'`);
+    try {
+      await recusa(CONFIRMA + DOWN, /165 rollback: REVISAR — há sobrecarga/, `down: sobrecarga de ${nome}`);
+      const agora = await funcoes();
+      for (const n of NOMES) assert.deepEqual(agora.get(`${n}(uuid,uuid)`), depois.get(`${n}(uuid,uuid)`), `${n} intacta`);
+    } finally { await a.query(`DROP FUNCTION ${sobrecarga}`); }
+  }
+
   await a.query("RESET kidmais.rollback_165");
   await recusa(DOWN, /165 rollback: confirme/, "down sem a confirmação");
   assert.deepEqual(await funcoes(), depois, "as recusas do postcheck e do down não alteram nada");
@@ -123,6 +164,13 @@ test("165: ciclo — recusas função a função, só a configuração das três
   assert.deepEqual(await sentinelas(), { situacao: "ausente", divergencias: undefined });
   await a.query(CONFIRMA + DOWN);
   assert.deepEqual(await funcoes(), antes, "down repetido: nada a desfazer");
+  await recusa(`BEGIN; CREATE FUNCTION public.${NOMES[0]}(t text) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false'; ${CONFIRMA} ${semTransacao(DOWN)}`, /165 rollback: REVISAR — há sobrecarga/, "nem o down sem nada a desfazer passa com sobrecarga");
+  // Só a quebra de linha muda (arquivo aplicado com CRLF): mesmo código, e todas as etapas aceitam.
+  await a.query("BEGIN");
+  for (const n of NOMES) await a.query(antes.get(`${n}(uuid,uuid)`)!.def.replace(/\r?\n/g, "\r\n"));
+  for (const sql of [PRE, UP, POS, CONFIRMA + DOWN, PRE]) await a.query(semTransacao(sql));
+  await a.query("ROLLBACK");
+  await a.query("RESET kidmais.rollback_165");
   await a.query(PRE);
   await a.query(UP);
   await a.query(POS);

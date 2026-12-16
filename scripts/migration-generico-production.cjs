@@ -50,6 +50,10 @@ const funcao = f => [f, `to_regprocedure('public.${f}') IS NOT NULL`];
 /** Sentinela de corpo (150, Astra r2 C1): EXISTS sobre pg_proc pelo OID da assinatura e pelo sha256 do pg_get_functiondef sem CR;
  * assinatura ausente dá falso (to_regprocedure nulo não casa com nenhum OID), nunca NULL. */
 const corpo = (rotulo, f, hash) => [rotulo, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.${f}') AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') = '${hash}')`];
+/** Sentinela só da 165 (Astra r1): como a de corpo, mas no hash só o CRLF vale LF (CR isolado dentro de literal muda a resposta) e o
+ * proconfig é comparado com o array exato (o pg_get_functiondef reformata o search_path e esconde grafia diferente). */
+const CONFIG_ANTES_165 = "ARRAY['search_path=public, pg_catalog']", CONFIG_165 = "ARRAY['search_path=public, pg_catalog', 'join_collapse_limit=1']";
+const corpoEConfig165 = (rotulo, f, hash, config) => [rotulo, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.${f}') AND p.prokind = 'f' AND p.proconfig = ${config} AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${hash}')`];
 const restricao = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${c}')`];
 const restricaoNaTabela = (t, c) => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND conname = '${c}')`];
 /** Sentinela da 126: o par (tabela, restrição) com a definição EXATA da 126, CHECK e validada (não basta conter clientes:read). */
@@ -529,18 +533,18 @@ const MIGRATIONS = Object.freeze({
     // CREATE FUNCTION (CREATE no schema); ALTER TABLE, índice e gatilho em contrato_documentos (posse dela), que também é a referenciada.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_documentos'], funcoes: [], referenciadas: ['contrato_documentos']}}),
   '165': congelar({escopo: 'ordem fixa das junções na formalização do contrato: ALTER FUNCTION SET join_collapse_limit = 1 em kidmais019_formalizacao(uuid,uuid), kidmais061_conferencia_historica(uuid,uuid) e kidmais124_papel_cliente(uuid,uuid), para o PostgreSQL não gastar a primeira consulta de cada conexão procurando a ordem das junções; nenhum corpo muda (o módulo Festa confere o prosrc: sem portão de deploy), mesmo resultado, dono e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige as definições vigentes da 061 e da 124 e, no registro, a 163 (independente da 161, da 162 e da 164)',
-    arquivos: [['precheck', 'database/checks/20261216_165_precheck.sql', '9a78e4d4341dd868f840ed3ecc87497ce0b68968bb874f7209118b985ad297a7'],
-      ['migration', 'database/migrations/20261216_165_ordem_juncoes_formalizacao.sql', '184ba27426661865f557a4d70bfd8734013767dfbd9b6c9e2ce9269d4029d949'],
-      ['postcheck', 'database/checks/20261216_165_postcheck.sql', '111262acb8798333871537f87e00986109844b87af5877dc03481aec7319d41f']],
+    arquivos: [['precheck', 'database/checks/20261216_165_precheck.sql', 'e9ff6be8b1fe5f1de57b25f9c95fb95d46f81ef565e9a920ae2c82797f5ec294'],
+      ['migration', 'database/migrations/20261216_165_ordem_juncoes_formalizacao.sql', '8869b2b36420aad0e7ad199124c80a8550d3175420fc14dde74935b6a8e730e8'],
+      ['postcheck', 'database/checks/20261216_165_postcheck.sql', '991693dd8a540bc2e2b90787f8ac9d32863f5de5508e2b6c94583296c756ec2e']],
     // Só a configuração muda, mas o pg_get_functiondef a inclui: criados = as três definições da 165, origem = as três de antes (124 e
-    // 061). Uma ou duas trocadas, qualquer deriva (corpo ou configuração) ou sobrecarga = parcial, sem reserva no registro.
-    criados: [corpo('ordem fixa (165) em kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684'),
-      corpo('ordem fixa (165) em kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77'),
-      corpo('ordem fixa (165) em kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29')],
+    // 061), cada uma com o proconfig exato. Uma ou duas trocadas, qualquer deriva (corpo ou configuração) ou sobrecarga = parcial, sem reserva.
+    criados: [corpoEConfig165('ordem fixa (165) em kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684', CONFIG_165),
+      corpoEConfig165('ordem fixa (165) em kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77', CONFIG_165),
+      corpoEConfig165('ordem fixa (165) em kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29', CONFIG_165)],
     proibidos: ['kidmais019_formalizacao', 'kidmais061_conferencia_historica', 'kidmais124_papel_cliente'].map(f => [`sobrecarga de ${f}`, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = '${f}' AND p.oid IS DISTINCT FROM to_regprocedure('public.${f}(uuid,uuid)'))`]),
-    origem: [corpo('definição 124 de kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0'),
-      corpo('definição 061 de kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b'),
-      corpo('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3')],
+    origem: [corpoEConfig165('definição 124 de kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0', CONFIG_ANTES_165),
+      corpoEConfig165('definição 061 de kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b', CONFIG_ANTES_165),
+      corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
 });

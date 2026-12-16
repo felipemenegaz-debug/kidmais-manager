@@ -12,7 +12,7 @@
 -- linha ou gatilho. A configuração vale só durante a chamada: o valor da sessão volta ao sair da função.
 --
 -- Antecessora no registro: 163, por ordem de aplicação. Independente da 161, da 162 e da 164. As definições vigentes (da 124 e da 061)
--- são conferidas pelo hash.
+-- são conferidas pelo hash (CRLF vale LF; CR isolado conta) e pelo proconfig exato, na entrada e de novo antes do COMMIT.
 -- Rollback (só cluster descartável): database/rollback/20261216_165_ordem_juncoes_formalizacao_down.sql.
 -- SEM PORTÃO DE DEPLOY: o módulo Festa confere o corpo (prosrc), que não muda; qualquer build aceita antes e depois.
 -- =============================================================================
@@ -24,20 +24,24 @@ SET LOCAL search_path = public, pg_catalog;
 SET LOCAL quote_all_identifiers = off;
 
 DO $$
-DECLARE item record; atual text; fotografia jsonb;
+DECLARE item record; atual text; config text[]; fotografia jsonb;
 BEGIN
   FOR item IN SELECT * FROM (VALUES
       ('kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684'),
       ('kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77'),
       ('kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29')
     ) AS esperado(assinatura, antes, depois) LOOP
-    atual := (SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex')
-                FROM pg_proc p WHERE p.oid = to_regprocedure('public.' || item.assinatura));
-    IF atual IS NOT DISTINCT FROM item.depois THEN
+    atual := NULL; config := NULL;
+    SELECT encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13) || chr(10), chr(10)), 'UTF8')), 'hex'), p.proconfig INTO atual, config
+      FROM pg_proc p WHERE p.oid = to_regprocedure('public.' || item.assinatura) AND p.prokind = 'f';
+    IF atual IS NOT DISTINCT FROM item.depois AND config IS NOT DISTINCT FROM ARRAY['search_path=public, pg_catalog', 'join_collapse_limit=1'] THEN
       RAISE EXCEPTION '165: já aplicada (a função % já tem a ordem fixa das junções)', item.assinatura;
     END IF;
     IF atual IS DISTINCT FROM item.antes THEN
       RAISE EXCEPTION '165: definição divergente ou ausente da função %', item.assinatura;
+    END IF;
+    IF config IS DISTINCT FROM ARRAY['search_path=public, pg_catalog'] THEN
+      RAISE EXCEPTION '165: configuração divergente da função % (esperado só o search_path, com a grafia exata)', item.assinatura;
     END IF;
     IF (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = split_part(item.assinatura, '(', 1)) <> 1 THEN
       RAISE EXCEPTION '165: % com sobrecarga no schema public', split_part(item.assinatura, '(', 1);
@@ -55,6 +59,19 @@ BEGIN
     AND p.proname IN ('kidmais019_formalizacao', 'kidmais061_conferencia_historica', 'kidmais124_papel_cliente')) THEN
     RAISE EXCEPTION '165: algo além da configuração mudou nas três funções; nada foi aplicado';
   END IF;
+  -- Ainda antes do COMMIT, tudo o que o postcheck exige: ele nunca recusa algo já efetivado.
+  FOR item IN SELECT * FROM (VALUES
+      ('kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684'),
+      ('kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77'),
+      ('kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29')
+    ) AS esperado(assinatura, antes, depois) LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.' || item.assinatura) AND p.prokind = 'f'
+                    AND p.proconfig = ARRAY['search_path=public, pg_catalog', 'join_collapse_limit=1']
+                    AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = item.depois)
+       OR (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = split_part(item.assinatura, '(', 1)) <> 1 THEN
+      RAISE EXCEPTION '165: a definição final da função % não é a esperada; nada foi aplicado', item.assinatura;
+    END IF;
+  END LOOP;
 END $$;
 
 COMMIT;
