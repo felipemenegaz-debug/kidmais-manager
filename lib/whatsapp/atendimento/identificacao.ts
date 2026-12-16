@@ -1,4 +1,6 @@
+import { ROTULO_ANUNCIO_META } from '../../marketing/origem-anuncio.ts';
 import type { CadastroContato } from './core';
+import type { ChegadaDoContato } from './origem-chegada';
 
 /**
  * Como a tela de Atendimento identifica o contato. Três fontes, sempre rotuladas e nunca misturadas:
@@ -49,4 +51,10 @@ export function identificar(c: { contato: string; nome_perfil: string | null; ca
     return { ...semCadastro, telefone, cadastro: ambiguo, perfil, ambiguo };
   }
   return { ...semCadastro, telefone, cadastro: 'Nenhum cliente cadastrado com este número.', perfil, ambiguo: null };
+}
+
+/** 162: de onde a pessoa chegou, em palavras. O número do anúncio não é campanha do iA.Fest. */
+export function textoDaChegada(c: Pick<ChegadaDoContato, 'tipo' | 'anuncioId' | 'campanhaGoogleId' | 'campanhaNome'>) {
+  if (c.tipo === 'ANUNCIO_META') return `${ROTULO_ANUNCIO_META}${c.anuncioId ? `, anúncio ${c.anuncioId}` : ''}`;
+  return c.campanhaNome ? `campanha ${c.campanhaNome}, pelo site` : `Google, pelo site${c.campanhaGoogleId ? ` (campanha ${c.campanhaGoogleId} no Google Ads)` : ''}`;
 }

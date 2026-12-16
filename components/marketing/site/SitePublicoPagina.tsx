@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element -- Imagens do próprio site já reprocessadas (WebP) e servidas com cache; sem otimizador remoto. */
 import type { CSSProperties } from 'react';
 import type { ConteudoPublicado } from '@/lib/marketing/site/conteudo';
+import { acrescentarIdentificadores, type IdentificadoresClique } from '@/lib/marketing/identificadores-clique';
 import { temaDoSite } from '@/lib/marketing/site/tema';
 import { contatoPublicoDe } from '@/lib/fechamentos/marca-publica';
 import FormularioOrcamento, { type CapturaFormulario } from './FormularioOrcamento';
@@ -45,20 +46,22 @@ function Icone({ tipo }: { tipo: 'ok' | 'pessoas' | 'relogio' | 'local' | 'mensa
  * unidade (data-estilo) muda composição/tipografia; as cores vêm do tema calculado (contraste garantido).
  * Layout por container queries: a prévia "celular" dentro do editor mostra de fato o layout de celular.
  */
-export default function SitePublicoPagina({ conteudo, urlImagem, base, acaoFormulario, captura, datasLivres, previa = false }: {
+export default function SitePublicoPagina({ conteudo, urlImagem, base, acaoFormulario, captura, identificadores = {}, datasLivres, previa = false }: {
   conteudo: ConteudoPublicado;
   urlImagem: (id: string) => string;
   base: string;
   acaoFormulario: string;
   captura: CapturaFormulario;
+  /** IDs de clique do anúncio: só para a rota própria do WhatsApp; nunca entram no formulário. */
+  identificadores?: IdentificadoresClique;
   datasLivres: DatasLivresPublicas | null;
   previa?: boolean;
 }) {
   const c = conteudo;
   const { estilo, variaveis } = temaDoSite(c);
   const contato = contatoPublicoDe({ telefone: c.contato.telefone, whatsapp: c.contato.whatsapp, email: c.contato.email, instagram: c.contato.instagram });
-  const kc = captura.kc ? `?kc=${encodeURIComponent(captura.kc)}` : '';
-  const linkWhatsapp = c.contato.botaoWhatsapp && contato?.whatsapp ? (previa ? '#' : `${base}/whatsapp${kc}`) : null;
+  const buscaWhatsapp = acrescentarIdentificadores(new URLSearchParams(captura.kc ? { kc: captura.kc } : {}), identificadores).toString();
+  const linkWhatsapp = c.contato.botaoWhatsapp && contato?.whatsapp ? (previa ? '#' : `${base}/whatsapp${buscaWhatsapp ? `?${buscaWhatsapp}` : ''}`) : null;
   const local = c.localizacao;
   const temLocal = local.mostrar && Boolean(local.endereco || local.cidade);
   const cidade = [local.cidade, local.uf].filter(Boolean).join(' - ');

@@ -23,7 +23,7 @@ type Operacao='arquivar'|'restaurar'|'atender'|'spam'|'duplicado';
 const abas=['Fila de hoje','Entrada','Funil','Todas','Arquivadas','Perdidas'] as const;
 type Aba=typeof abas[number];
 const limpar=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-const origem=(i:Oportunidade)=>i.campanha||CANAIS_REGISTRO.find(([c])=>c===i.canal)?.[1]||(i.canal==='FORMULARIO_SITE'?'Site':'Sem origem');
+const origem=(i:Oportunidade)=>i.campanha||(i.origemAnuncio==='META_ANUNCIO'?'Anúncio da Meta':i.origemAnuncio==='GOOGLE'?'Google':'')||CANAIS_REGISTRO.find(([c])=>c===i.canal)?.[1]||(i.canal==='FORMULARIO_SITE'?'Site':'Sem origem');
 const prazo=(i:Oportunidade)=>i.retorno||i.proxima?.data;
 function atrasada(i:Oportunidade,hoje:string){const data=prazo(i);return !!data&&data<hoje;}
 const ativo=(i:Oportunidade)=>i.tipo==='CONTATO' && ['NOVO','EM_ATENDIMENTO'].includes(i.status);

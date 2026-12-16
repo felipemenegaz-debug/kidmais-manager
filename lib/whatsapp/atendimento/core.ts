@@ -386,7 +386,9 @@ export function responder(config: ConfiguracaoAtendimento, plano: Interpretacao,
 export const APP_META = 'META_CLOUD';
 /** `midia` (Wall-e A1): só áudio da Meta, com o id da mídia (1–512) e o tipo informado; o áudio em si nunca é guardado. */
 export type MidiaEntrada = { tipo: 'AUDIO'; id: string; mime: string | null };
-export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null; midia?: MidiaEntrada };
+export type Entrada = { id: string; app: string; source: string; texto: string | null; timestamp: number; nomePerfil?: string | null; midia?: MidiaEntrada;
+  /** 162: anúncio da Meta que abriu a conversa e número que recebeu a mensagem (escopo do protocolo do site). */
+  referral?: { anuncioId: string; ctwaClid: string | null }; numeroDestino?: string | null };
 export const NOME_PERFIL_MAX = 80;
 /**
  * Nome de perfil apresentável: sem caracteres de controle/formatação, espaços colapsados, até 80 caracteres.

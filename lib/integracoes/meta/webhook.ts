@@ -83,7 +83,10 @@ async function lerCorpoLimitado(request: Request): Promise<Uint8Array> {
  * `mime_type` informado pela Meta, ou null quando ausente ou fora do formato. Áudio continua com `texto` null.
  */
 export type MidiaEntradaMeta = { tipo: 'AUDIO'; id: string; mime: string | null };
-export type EntradaMeta = { phoneNumberId: string; wabaId: string; id: string; contato: string; texto: string | null; timestamp: number; nomePerfil: unknown; midia?: MidiaEntradaMeta };
+export type EntradaMeta = { phoneNumberId: string; wabaId: string; id: string; contato: string; texto: string | null; timestamp: number; nomePerfil: unknown; midia?: MidiaEntradaMeta;
+  /** Anúncio Click to WhatsApp que abriu a conversa. Só os identificadores: título, texto e links são descartados. */
+  referral?: ReferralMeta; /** Número que recebeu a mensagem, como a Meta o assina. */ numeroExibicao?: string };
+export type ReferralMeta = { anuncioId: string; ctwaClid: string | null };
 /** Status de uma mensagem enviada pelo número conectado. `sent` não muda nada no atendimento e não é devolvido. */
 export type StatusMeta = { phoneNumberId: string; wabaId: string; id: string; tipo: 'delivered' | 'read' | 'failed' };
 /**
@@ -99,12 +102,13 @@ const idMeta = z.string().regex(/^[0-9]{1,32}$/);
 const segundos = z.string().regex(/^[0-9]{1,12}$/);
 const valorMensagens = z.object({
   messaging_product: z.literal('whatsapp'),
-  metadata: z.object({ phone_number_id: idMeta }),
+  metadata: z.object({ phone_number_id: idMeta, display_phone_number: z.string().max(40).optional().catch(undefined) }),
   contacts: z.array(z.object({ wa_id: z.string(), profile: z.object({ name: z.unknown() }).partial().optional().catch(undefined) })).max(100).optional().catch(undefined),
   messages: z.array(z.unknown()).max(100).optional(),
   statuses: z.array(z.unknown()).max(100).optional(),
 });
-const mensagem = z.object({ from: z.string().regex(/^\d{8,15}$/), id: z.string().min(1).max(512), timestamp: segundos, type: z.string().max(64), text: z.object({ body: z.unknown() }).optional().catch(undefined), audio: z.object({ id: z.unknown(), mime_type: z.unknown() }).partial().optional().catch(undefined) });
+const mensagem = z.object({ from: z.string().regex(/^\d{8,15}$/), id: z.string().min(1).max(512), timestamp: segundos, type: z.string().max(64), text: z.object({ body: z.unknown() }).optional().catch(undefined), audio: z.object({ id: z.unknown(), mime_type: z.unknown() }).partial().optional().catch(undefined),
+  referral: z.object({ source_type: z.unknown(), source_id: z.unknown(), ctwa_clid: z.unknown() }).partial().optional().catch(undefined) });
 const status = z.object({ id: z.string().min(1).max(512), status: z.string().max(32) });
 const valorEcos = z.object({
   messaging_product: z.literal('whatsapp'),
@@ -125,6 +129,11 @@ function midiaDoAudio(tipo: string, audio: { id?: unknown; mime_type?: unknown }
   if (tipo !== 'audio' || typeof audio?.id !== 'string' || audio.id.length < 1 || audio.id.length > 512 || !semNulo(audio.id)) return undefined;
   const mime = typeof audio.mime_type === 'string' && /^[\x20-\x7e]{1,128}$/.test(audio.mime_type) ? audio.mime_type : null;
   return { tipo: 'AUDIO', id: audio.id, mime };
+}
+/** Só anúncio (`ad`) com ID numérico. Publicação (`post`) e formato inesperado: sem referral, a mensagem segue normal. */
+function referralDoAnuncio(r: { source_type?: unknown; source_id?: unknown; ctwa_clid?: unknown } | undefined): ReferralMeta | undefined {
+  if (r?.source_type !== 'ad' || typeof r.source_id !== 'string' || !/^[0-9]{1,32}$/.test(r.source_id)) return undefined;
+  return { anuncioId: r.source_id, ctwaClid: typeof r.ctwa_clid === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(r.ctwa_clid) ? r.ctwa_clid : null };
 }
 const envelope = z.object({
   object: z.literal('whatsapp_business_account'),
@@ -162,7 +171,10 @@ export function eventosMeta(valor: unknown): Required<EventosMeta> | null {
       const corpo = m.data.type === 'text' && typeof m.data.text?.body === 'string' ? m.data.text.body.trim() : '';
       const nome = v.data.contacts?.find((c) => c.wa_id === m.data.from)?.profile?.name;
       const midia = midiaDoAudio(m.data.type, m.data.audio);
-      eventos.entradas.push({ phoneNumberId, wabaId, id: m.data.id, contato: m.data.from, texto: corpo.length >= 1 && corpo.length <= 4000 ? corpo : null, timestamp: Number(m.data.timestamp) * 1000, nomePerfil: nome, ...(midia ? { midia } : {}) });
+      const referral = referralDoAnuncio(m.data.referral);
+      const numero = v.data.metadata.display_phone_number;
+      eventos.entradas.push({ phoneNumberId, wabaId, id: m.data.id, contato: m.data.from, texto: corpo.length >= 1 && corpo.length <= 4000 ? corpo : null, timestamp: Number(m.data.timestamp) * 1000, nomePerfil: nome, ...(midia ? { midia } : {}),
+        ...(referral ? { referral } : {}), ...(numero ? { numeroExibicao: numero } : {}) });
     }
     for (const item of v.data.statuses ?? []) {
       const s = status.safeParse(item);

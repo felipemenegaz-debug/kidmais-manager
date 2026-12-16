@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { carregarComponente, cssFalso, elementos, texto, tique } from '../teste-componente.ts';
 import * as acoesUi from '../../../lib/marketing/acoes-ui.ts';
+import * as origemAnuncio from '../../../lib/marketing/origem-anuncio.ts';
 import { TELEFONE_ANONIMIZADO } from '../../../lib/whatsapp/atendimento/walle/oportunidade.ts';
 
 // Wall-e 1a r4 (P1-2): o link "a revisar" da Privacidade do atendimento abre /admin/marketing/origens?contato=<id> e a
@@ -19,7 +20,7 @@ function carregar(urls: string[], respostaDetalhe: unknown = null) {
   };
   return { h: carregarComponente('components/admin/marketing/MarketingOrigens.tsx', {
     'next/link': { default: (p: { children?: unknown }) => p.children }, 'next/navigation': { useRouter: () => ({ push: () => undefined }) },
-    '@/lib/clientes/utils': { statusFechamentoLabel: () => '' }, '@/lib/marketing/acoes-ui': acoesUi,
+    '@/lib/clientes/utils': { statusFechamentoLabel: () => '' }, '@/lib/marketing/acoes-ui': acoesUi, '@/lib/marketing/origem-anuncio': origemAnuncio,
     '@/lib/http/admin-fetch': { adminFetch: async () => ({ ok: true, json: async () => ({}) }) },
     '@/lib/marketing/apresentacao': { clientesDaBusca: () => [], dataBr: () => '', dataHoraBr: (v: string) => v, ROTULO_STATUS_CONTATO: {} },
     '../AdminPrimaryButton': { AdminPrimaryButton: () => null }, './AtribuicaoExplicada': { AtribuicaoExplicada: () => null },

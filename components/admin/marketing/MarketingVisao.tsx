@@ -13,6 +13,7 @@ import { dataBr } from '@/lib/marketing/apresentacao';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
 import { CabecalhoMarketing, EstadoCarga, useMarketing } from './comum';
 import { useRecarregarComAtribuicao } from './atribuicao-alterada';
+import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from '@/lib/marketing/origem-anuncio';
 import styles from './marketing.module.css';
 
 type Dados = {
@@ -26,6 +27,7 @@ function nomeDaLinha(l: LinhaPainel, origens: OpcaoOrigem[]) {
   if (l.campanhaId) return l.campanhaNome ?? 'Campanha';
   if (l.origemCodigo === 'SEM_REGISTRO') return 'Origem não registrada';
   if (l.origemCodigo === 'DESCONHECIDA') return 'Desconhecida (sem evidência)';
+  if (l.origemCodigo === ORIGEM_ANUNCIO_META) return ROTULO_ANUNCIO_META;
   return origens.find((o) => o.codigo === l.origemCodigo)?.rotulo ?? l.origemCodigo ?? '—';
 }
 

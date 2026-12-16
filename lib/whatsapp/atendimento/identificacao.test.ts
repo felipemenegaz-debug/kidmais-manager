@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { entradaGupshup, nomePerfilSeguro, situacaoCadastro, NOME_PERFIL_MAX } from './core.ts';
-import { formatarTelefone, identificar, linkWhatsapp, ROTULO_PERFIL } from './identificacao.ts';
+import { formatarTelefone, identificar, linkWhatsapp, ROTULO_PERFIL, textoDaChegada } from './identificacao.ts';
 
 // Identificação do contato na tela de Atendimento: número completo, nome CADASTRADO e nome de PERFIL (não verificado).
 const evento = (sender?: unknown) => ({ app: 'KidmaisManager', version: 2, type: 'message', timestamp: 1, payload: { id: 'sintetico', source: '5561900000101', type: 'text', payload: { text: 'Olá' }, ...(sender === undefined ? {} : { sender }) } });
@@ -65,4 +65,12 @@ test('Abrir no WhatsApp: link wa.me só com os dígitos do número, sem texto pr
   assert.equal(linkWhatsapp('123'), null);
   assert.equal(linkWhatsapp('1234567890123456'), null, 'acima de 15 dígitos (E.164)');
   assert.ok(!linkWhatsapp('5561986027048')!.includes('?'), 'sem ?text=: nada é preenchido nem enviado');
+});
+
+test('162: origem da chegada em palavras: anúncio da Meta com o número, campanha do iA.Fest ou Google', () => {
+  const c = { tipo: 'SITE' as const, anuncioId: null, campanhaGoogleId: null, campanhaNome: null };
+  assert.equal(textoDaChegada({ ...c, tipo: 'ANUNCIO_META', anuncioId: '123' }), 'Anúncio da Meta (Facebook ou Instagram), anúncio 123');
+  assert.equal(textoDaChegada({ ...c, campanhaNome: 'Férias', campanhaGoogleId: '9' }), 'campanha Férias, pelo site');
+  assert.equal(textoDaChegada({ ...c, campanhaGoogleId: '9' }), 'Google, pelo site (campanha 9 no Google Ads)');
+  assert.equal(textoDaChegada(c), 'Google, pelo site');
 });

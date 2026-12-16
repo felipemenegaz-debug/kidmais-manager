@@ -9,6 +9,7 @@ import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { clientesDaBusca, dataBr, dataHoraBr, ROTULO_STATUS_CONTATO } from '@/lib/marketing/apresentacao';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
+import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from '@/lib/marketing/origem-anuncio';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
 import OrigemPainel from './OrigemPainel';
 import { CabecalhoMarketing, EstadoCarga, enviarMarketing, novaChave, useMarketing } from './comum';
@@ -20,12 +21,16 @@ type Dados = {
 };
 
 const CANAL: Record<string, string> = { FORMULARIO_SITE: 'Formulário do site', WHATSAPP: 'WhatsApp', TELEFONE: 'Telefone', PRESENCIAL: 'Presencial', EMAIL: 'E-mail', OUTRO: 'Outro' };
-const METODO: Record<string, string> = { CAPTURADO: 'capturada pelo link', INFORMADO: 'informada', HERDADO: 'herdada', DESCONHECIDO: 'sem evidência' };
+const METODO: Record<string, string> = { CAPTURADO: 'capturada automaticamente', INFORMADO: 'informada', HERDADO: 'herdada', DESCONHECIDO: 'sem evidência' };
 const VINCULO: Record<string, string> = { NOVO: 'cliente criado por este pedido', EXISTENTE_CONTATO: 'cliente existente (mesmo telefone/e-mail)', MANUAL: 'vinculado pela equipe', SEM_CLIENTE: 'sem cliente' };
 
+/** Rótulo de um código de origem; o anúncio da Meta fica fora da lista de escolha (só o sistema grava). */
+function nomeOrigem(codigo: string, origens: OpcaoOrigem[]) {
+  return codigo === 'DESCONHECIDA' ? 'Desconhecida' : codigo === ORIGEM_ANUNCIO_META ? ROTULO_ANUNCIO_META : origens.find((o) => o.codigo === codigo)?.rotulo ?? codigo;
+}
 function origemTexto(c: { origemCodigo: string | null; metodo: string | null; campanhaNome: string | null }, origens: OpcaoOrigem[]) {
   if (!c.origemCodigo) return 'Não registrada';
-  const nome = c.origemCodigo === 'DESCONHECIDA' ? 'Desconhecida' : origens.find((o) => o.codigo === c.origemCodigo)?.rotulo ?? c.origemCodigo;
+  const nome = nomeOrigem(c.origemCodigo, origens);
   return `${nome}${c.campanhaNome ? ` · ${c.campanhaNome}` : ''}${c.metodo ? ` (${METODO[c.metodo] ?? c.metodo})` : ''}`;
 }
 
@@ -121,10 +126,13 @@ export function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeE
             conheceu enquanto não há negociação; depois do vínculo vale a origem da negociação, que tem painel próprio. */}
         {editavel && !c.fechamentoId ? <OrigemPainel alvoTipo="CONTATO" alvoId={c.id} /> : <><h3>Origem</h3>
         <p>{origemTexto(c, dados.origens)}</p>
-        {c.atribuicoes.length > 1 && <ul className={styles.historico}>{c.atribuicoes.map((a) => <li key={a.id} data-vigente={a.vigente}>{a.origemCodigo} · {METODO[a.metodo]} · {dataHoraBr(a.registradoEm)}{a.motivo ? ` · ${a.motivo}` : ''}</li>)}</ul>}</>}
+        {c.atribuicoes.length > 1 && <ul className={styles.historico}>{c.atribuicoes.map((a) => <li key={a.id} data-vigente={a.vigente}>{nomeOrigem(a.origemCodigo, dados.origens)} · {METODO[a.metodo]} · {dataHoraBr(a.registradoEm)}{a.motivo ? ` · ${a.motivo}` : ''}</li>)}</ul>}</>}
+        {c.chegadas?.length > 0 && <><h3>Como chegou ao WhatsApp</h3><ul className={styles.historico}>{c.chegadas.map((x) => <li key={x.recebidaEm + x.tipo} data-chegada={x.tipo}>
+          {dataHoraBr(x.recebidaEm)} · {x.tipo === 'ANUNCIO_META' ? `Anúncio da Meta · ID do anúncio ${x.anuncioId}`
+            : `Clique no site${x.campanhaNome ? ` · campanha ${x.campanhaNome}` : ''}${x.campanhaGoogleId ? ` · ID da campanha no Google Ads ${x.campanhaGoogleId}` : ''}`}</li>)}</ul></>}
         <h3>Cliente</h3>
         {c.clienteId ? <p><Link href={`/clientes/${c.clienteId}`}>{c.clienteNome}</Link> <span className={styles.muted}>({VINCULO[c.vinculoCliente] ?? c.vinculoCliente})</span>
-          {c.origemCliente && <><br /><span className={styles.muted}>Primeira origem do cliente: {c.origemCliente.origemCodigo === 'DESCONHECIDA' ? 'desconhecida' : dados.origens.find((o) => o.codigo === c.origemCliente?.origemCodigo)?.rotulo ?? c.origemCliente.origemCodigo}</span></>}</p>
+          {c.origemCliente && <><br /><span className={styles.muted}>Primeira origem do cliente: {c.origemCliente.origemCodigo === 'DESCONHECIDA' ? 'desconhecida' : nomeOrigem(c.origemCliente.origemCodigo, dados.origens)}</span></>}</p>
           : <p className={styles.muted}>Sem cliente vinculado.</p>}
         {editavel && !c.fechamentoId && <div className={styles.acoes}>
           <input aria-label="Buscar cliente" placeholder="Buscar cliente pelo nome, telefone ou e-mail" value={busca} onChange={(e) => setBusca(e.target.value)} className={styles.link} />

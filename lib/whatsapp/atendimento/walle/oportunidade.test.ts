@@ -100,7 +100,7 @@ test('r2: trava por telefone igual à do site e do registro manual (com e sem 55
 test('captura só usa a integração de atribuição do site e mantém a exclusão sem escrita no histórico de origens', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const imports = [...fonte.matchAll(/^import (type )?.* from '([^']+)';$/gm)].map(m => `${m[1] ? 'type ' : ''}${m[2]}`);
-  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', '../../../marketing/auditoria-triagem.ts', 'node:crypto', 'type ../../../db/contracts.ts', 'type ./tipos.ts']);
+  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', '../../../marketing/auditoria-triagem.ts', 'node:crypto', 'type ../../../db/contracts.ts', '../origem-chegada.ts', 'type ./tipos.ts']);
   const vinculo=readFileSync('lib/marketing/auditoria-triagem.ts','utf8');
   assert.doesNotMatch(vinculo,/\b(?:import|insert|update|delete|execute|query)\b/i);
   // Nenhuma automação, atribuição, histórico ou cadastro de cliente na captura.
@@ -243,6 +243,7 @@ test('worker marca no MESMO UPDATE da memória (r2: atômico) e captura ao fim d
   assert.ok(worker.includes('origemAtual, ultima?.id ?? mensagem.id)'));
   assert.ok(worker.includes('campanhaDaMensagemSite(empresa, texto)'));
   assert.ok(worker.includes('delete contexto.pedidoFestaMensagemId;'));
+  assert.ok(worker.includes('delete contexto.pedidoOrigemMensagemId;'));
   assert.ok(worker.includes("marca ? memoriaDaConversa(SQL_MARCA_PENDENTE) : memoriaDaConversa(''), marca ? [...memoria, qualificaPedidoFesta(resultado)] : memoria"), 'marca atômica');
   assert.equal(worker.includes('marcarPendente'), false, 'sem marcação separada');
   assert.ok(worker.indexOf('await capturarOportunidadesDoLote()') > worker.indexOf('const resultado = await processarAtendimento(deps);'));
@@ -314,20 +315,24 @@ test('r2 (P1): falha da atribuição do site desfaz só o SAVEPOINT e devolve fa
 
 test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova tentativa e sem nada guardado na conversa', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
-  assert.match(fonte, /if \(!await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\) && sinal\) sinal\.atribuicaoFalhou = true;/);
+  assert.match(fonte, /const chegada = await atribuirChegada\([^\n]+\n {4}const falhou = chegada === 'FALHOU' \|\| \(chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\);\n {4}if \(falhou && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
-  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
+  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');
   assert.match(worker, /if \(r\.atribuicoesFalhas\) console\.warn\('\[Atendimento WhatsApp\] campanha do site não atribuída em %d cartão\(ões\) do funil; atribuir à mão\.', r\.atribuicoesFalhas\);/);
 });
 
-test('r3 (P2): primeira trava da empresa é FOR SHARE só para a empresa do opt-in, antes da conversa', async () => {
+test('r3 (P2): primeira trava da empresa é FOR SHARE para a empresa do opt-in e, com a 162, para todas, antes da conversa', async () => {
   const sqls: string[] = [];
-  const tx = { async query(sql: string) { sqls.push(sql); return { rows: [] }; } };
-  for (const [empresa, modo] of [[EMPRESA_SINTETICA, 'FOR SHARE'], ['7b7b7b7b-0000-4000-8000-000000000002', 'FOR KEY SHARE']] as const) {
+  let com162 = false;
+  // A consulta ao catálogo não é trava: fica fora da ordem conferida.
+  const tx = { async query(sql: string) { if (sql.includes('to_regclass')) return { rows: [{ ok: com162 }] }; sqls.push(sql); return { rows: [] }; } };
+  const outra = '7b7b7b7b-0000-4000-8000-000000000002';
+  for (const [empresa, modo, instalada] of [[EMPRESA_SINTETICA, 'FOR SHARE', false], [outra, 'FOR KEY SHARE', false], [outra, 'FOR SHARE', true]] as const) {
+    com162 = instalada;
     sqls.length = 0;
     await comEmpresaDoSite(EMPRESA_SINTETICA, async () => {
       assert.equal(await capturarOportunidade(tx as never, '7c7c7c7c-0000-4000-8000-000000000003', { empresaId: empresa, ambiente: 'staging' }), 'SEM_PENDENCIA');

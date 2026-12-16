@@ -297,6 +297,7 @@ function iconeDaRota(href: string): AdminIconName {
     if (href.startsWith('/admin/satisfacao')) return href.endsWith('/retornos') ? 'contact' : 'reports';
     if (href === '/admin/marketing') return 'marketing';
     if (href.includes('/marketing/campanhas')) return 'campaign';
+    if (href.includes('/marketing/canais')) return 'location';
     if (href.includes('/marketing/origens')) return 'origin';
     if (href.includes('/marketing/site')) return 'site';
     if (href === VISITAS_MARKETING.href) return 'site';

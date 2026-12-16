@@ -4,6 +4,8 @@ import type { DbExecutor } from '../../db/contracts.ts';
 import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado } from '../../saas/provar-tenant.ts';
 import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { contaNoTeto, reservarConsumo } from './teto-mensal.ts';
+import { chegadaDaConversa, registrarOrigemDaEntrada } from './origem-chegada.ts';
+import { retirarProtocolo } from '../../marketing/protocolo-whatsapp.ts';
 import { APP_META, JANELA_REENTREGA_DIAS, configuracaoSchema, comandoDireto, perguntaComDadoPessoal, passagemSemRespostaAutomatica, pausaPedidaNaRecepcao, semAutomatico, janelaAberta, nomePerfilSeguro, situacaoCadastro, type CadastroContato, type Entrada } from './core.ts';
 import { ARQUIVO_DISPONIVEL_SQL, caminhoPublicoArquivo } from './arquivos.ts';
 import { contextoNaFila, destinatariosAutorizados, limparAvisoEquipe, marcaNaFila } from './aviso-equipe.ts';
@@ -125,7 +127,10 @@ export async function existeEntradaPosteriorTratada(tx: DbExecutor, mensagem: Pi
  * informa (teste estático). `empresa`: a dona do número conectado na Meta (lib/whatsapp/atendimento/meta.ts); sem ela,
  * a piloto (Gupshup).
  */
-export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal?: boolean; empresa?: string } = {}) {
+export async function receberEntrada(recebida: Entrada, opcoes: { automacaoGlobal?: boolean; empresa?: string } = {}) {
+  // 162: o protocolo do clique no site sai do texto antes de tudo, consumido ou não: nunca é gravado nem chega ao modelo.
+  const protocolo = retirarProtocolo(recebida.texto);
+  const entrada: Entrada = { ...recebida, texto: protocolo.texto };
   const automacaoGlobal = opcoes.automacaoGlobal ?? true;
   // Gupshup (sem `empresa`) é só da piloto (D-ME-3). No MULTI sem piloto configurada: confirma sem gravar.
   const empresa = opcoes.empresa ?? (chaveMultiempresa() === 'MULTI' ? pilotoOpcional(empresaPiloto) : empresaPiloto()), ambiente = ambienteAtendimento();
@@ -181,6 +186,7 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
         await tx.query(`UPDATE whatsapp_atendimento_conversas SET ultima_entrada_em=GREATEST(ultima_entrada_em,$2) WHERE id=$1`, [existente.id, em]);
         await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo)
           VALUES($1,$2,$3,$4,'ENTRADA',NULL,'PROCESSADA',$5,$6,'AUDIO')`, [existente.id, empresa, ambiente, entrada.id, existente.versao, em]);
+        await registrarOrigemDaEntrada(tx, { empresa, ambiente, externaId: entrada.id, em }, { referral: entrada.referral, token: null });
         return;
       }
     }
@@ -218,6 +224,7 @@ export async function receberEntrada(entrada: Entrada, opcoes: { automacaoGlobal
     // O id da mídia só é gravado na entrada PENDENTE (o gatilho da 144 o apagaria em qualquer outro estado).
     if (audio) await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em,entrada_midia_tipo,entrada_midia_id) VALUES($1,$2,$3,$4,'ENTRADA',NULL,$5,$6,$7,'AUDIO',$8)`, [conversa.id, empresa, ambiente, entrada.id, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em, automatico ? audio.id : null]);
     else await tx.query(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,externa_id,direcao,texto,estado,versao_conversa,criada_em) VALUES($1,$2,$3,$4,'ENTRADA',$5,$6,$7,$8)`, [conversa.id, empresa, ambiente, entrada.id, entrada.texto, automatico ? 'PENDENTE' : 'PROCESSADA', conversa.versao, em]);
+    await registrarOrigemDaEntrada(tx, { empresa, ambiente, externaId: entrada.id, em }, { referral: entrada.referral, token: protocolo.token, numeroDestino: entrada.numeroDestino });
     if (audioInterrompido) await encaminharAudioNaoTranscrito(tx, conversa, em);
     else if (reaberta) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado=$2${marcaNaFila(await tem082(tx), '$2::text')},responsavel_id=NULL WHERE id=$1`, [conversa.id, automatico ? 'IA' : 'AGUARDANDO_HUMANO']);
     else if (estadoAtual === 'IA' && !automatico) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))} WHERE id=$1`, [conversa.id]);
@@ -601,11 +608,14 @@ export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida
     const mensagens = conversaId ? (await tx.query<LinhaMensagem>(`SELECT m.id,m.conversa_id,m.direcao,m.texto,m.estado,m.criada_em,m.autor_usuario_id IS NOT NULL AS humana,${colunaOrigem},${colunaTranscrita},${colunasMidia} FROM whatsapp_atendimento_mensagens m${juntaArquivo}
       WHERE m.empresa_id=$1 AND m.ambiente=$2 AND m.conversa_id=$3 ORDER BY m.criada_em DESC,${r082 ? 'm.ordem DESC,' : ''}m.id DESC LIMIT 100`, [empresa, ambiente, conversaId])).rows.reverse()
       .map(({ arquivo_id, arquivo_token, ...m }): MensagemLista => (r082 ? { ...m, midia_caminho: arquivo_id && arquivo_token && m.midia_nome ? caminhoPublicoArquivo(arquivo_id, arquivo_token, m.midia_nome) : null } : m)) : [];
+    // 162: de onde a pessoa chegou, com ou sem negociação aberta.
+    const origem = conversaId ? await chegadaDaConversa(tx, empresa, ambiente, conversaId) : null;
+    const chegada = origem && conversaId ? { ...origem, conversaId } : null;
     const canal: EstadoCanal = { ambiente, receptor: receptorDoNumero(), recepcao: recepcaoAtiva(), envio: atendimentoAtivo() };
     const lista: ConversaLista[] = conversas.map(({ clientes, cliente_nome, ...c }) => ({ ...c, versao: Number(c.versao), cadastro: situacaoCadastro(Number(clientes ?? 0), cliente_nome) }));
     // E-ME1: outra empresa só vê a automação disponível quando opera (MULTI + C2 + C4); leitura que falhou = indisponível.
     const opera = await empresaOperaAtendimento(tx, empresa, { piloto: pilotoOpcional(empresaPiloto), ambiente }).catch(() => false);
-    return { conversas: lista, mensagens, usuarioId: sessao.usuario_id, configuracao: await configuracao(tx, empresa), automacaoDisponivel: atendimentoAtivo() && opera, canal, podeConfigurar: papel === 'REPRESENTANTE_AUTORIZADO' };
+    return { conversas: lista, mensagens, chegada, usuarioId: sessao.usuario_id, configuracao: await configuracao(tx, empresa), automacaoDisponivel: atendimentoAtivo() && opera, canal, podeConfigurar: papel === 'REPRESENTANTE_AUTORIZADO' };
   });
 }
 /**
