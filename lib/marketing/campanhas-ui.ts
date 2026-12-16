@@ -19,6 +19,14 @@ export function linkDaCampanha(origemPlataforma: string, slugSite: string, codig
   return `${origemPlataforma.replace(/\/+$/, "")}/s/${encodeURIComponent(slugSite)}/c/${encodeURIComponent(codigoCampanha)}`;
 }
 
+export const AVISO_SITE_PROPRIO = 'Para identificar a campanha de cada contato, o site próprio precisa enviar a origem ao iA.Fest.';
+
+export function avisoSiteForaDoAr(dominio: string | null, podeEditar: boolean) {
+  if (!podeEditar) return 'Site fora do ar. Peça à Gestão para conferir o destino antes de divulgar.';
+  if (!dominio) return 'Site fora do ar. Confira a publicação do site do buffet antes de divulgar.';
+  return `Site fora do ar. Antes de divulgar, edite a campanha e escolha ${dominio} em “Site de destino” ou verifique a publicação do site do buffet.`;
+}
+
 /** Gera o arquivo localmente com a biblioteca já usada no projeto. Sem serviço externo. */
 export async function baixarQrCampanha(link:string,codigo:string){
  const {default:qrcode}=await import('qrcode-generator');

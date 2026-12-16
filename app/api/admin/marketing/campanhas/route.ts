@@ -5,6 +5,7 @@ import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { lerCorpo, rotaMarketing } from "@/lib/marketing/http";
 import { esquemaAcaoCampanha, executarAcaoCampanha, listarCampanhas, PADRAO_POR_CANAL, temDestinoExterno } from "@/lib/marketing/campanhas";
 import { exigirOrigemValida, lerOrigens } from "@/lib/marketing/origens";
+import { sitePublicoPorSlug } from "@/lib/marketing/site/publico";
 import { listarSites } from "@/lib/marketing/site/servico";
 import { empresaDoSiteKidmais, SITE_KIDMAIS } from '@/lib/marketing/site-kidmais';
 import { origemPlataforma } from "@/lib/marketing/site/seo";
@@ -17,11 +18,17 @@ export const GET = rota("/api/admin/marketing/campanhas", async function GET(req
   return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const empresaId = tenant.empresaComprovada;
     const incluirArquivadas = request.nextUrl.searchParams.get("arquivadas") === "1";
+    // A publicação gravada pode estar indisponível pelo plano ou pela configuração do ambiente.
+    const sites = [];
+    for (const site of await listarSites(tx, empresaId)) {
+      const publico = site.estado === "PUBLICADO" ? await sitePublicoPorSlug(tx, site.slug) : null;
+      sites.push({ ...site, noAr: publico?.siteId === site.id && publico.empresaId === empresaId });
+    }
     return {
       resultados: (await painelMarketing(tx,empresaId,{de:"1900-01-01",ate:hojeSaoPaulo(),unidadeId:null})).linhas,
       campanhas: await listarCampanhas(tx, empresaId, { incluirArquivadas }),
       origens: await lerOrigens(tx, empresaId),
-      sites: await listarSites(tx, empresaId),
+      sites,
       unidades: (await tx.query<{ id: string; nome: string }>(
         "SELECT id::text, nome FROM estabelecimentos WHERE empresa_id = $1::uuid AND status <> 'DESATIVADO' ORDER BY nome", [empresaId])).rows,
       padraoPorCanal: PADRAO_POR_CANAL,
