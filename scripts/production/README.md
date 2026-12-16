@@ -41,6 +41,8 @@ NO-GO: bloqueador técnico, segurança crítica ou evidência obrigatória ausen
 
 Staging aceita HTTP 200 degraded apenas com OTP explicitamente desabilitado nas duas variáveis previstas no código. HTTP 503 sempre bloqueia o smoke, inclusive quando a causa possível é OTP. A rota atual omite componentes no 503: o script não pode atribuir sua causa. Isso não impede preparar banco, secrets, migrations, disco e HTTPS mediante aprovação. OTP ausente é pendência separada no check-env; `console` ou `disabled` fora do staging autorizado são incoerências. Health ready comprova configuração, não entrega.
 
+O health guarda por 5 minutos, em cada processo, o sucesso da conferência da estrutura da Festa; banco e OTP são conferidos a cada chamada. Depois de uma mudança de estrutura, o 200 só prova a estrutura após 5 minutos ou num processo novo. A prova da mudança é a conferência do aplicador e o registro de migrations.
+
 ## Política TLS
 
 Production sempre exige `DATABASE_SSL=true`. O valor `false` continua sendo `FAIL_VERIFIED` (`PRODUCTION_TLS_REQUIRED`); ausência permanece `UNKNOWN`.
