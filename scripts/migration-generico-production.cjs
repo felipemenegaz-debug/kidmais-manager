@@ -489,6 +489,17 @@ const MIGRATIONS = Object.freeze({
     // (REFERENCES). Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['area_familia_eventos', 'fechamentos', 'contratos', 'festas', 'aniversariantes', 'contrato_fluxos', 'clientes'],
       funcoes: [], referenciadas: ['empresas', 'clientes', 'aniversariantes', 'festas', 'contratos', 'festa_pessoas', 'usuarios_administrativos']}}),
+  '161': congelar({escopo: 'link do cliente na área da família: tabelas novas cliente_links_area (um link ativo por cliente e empresa, só o SHA-256 do token, sem data) e area_familia_link_eventos (trilha só de acréscimo), seis funções kidmais161_*, gatilhos nas duas tabelas novas e AFTER UPDATE OF status em clientes (cadastro mesclado perde o link); nenhuma linha muda; SHARE ROW EXCLUSIVE em clientes e nas tabelas referenciadas até o COMMIT. Exige a 123, a 125 e a 156 e, no registro, a 160',
+    arquivos: [['precheck', 'database/checks/20261214_161_precheck.sql', 'fe42d17a48cb87cdb75350b85863b620dd9375f557f62f06f30d99083271827e'],
+      ['migration', 'database/migrations/20261214_161_area_familia_link_cliente.sql', 'dcca6ac21880dab25062dff14bdbb37ee2e8d706350a16a78234caceb0321261'],
+      ['postcheck', 'database/checks/20261214_161_postcheck.sql', 'bc893343ac606eee1d3fdda12717718c76cbfd6d29294567442a0eb85bf7edc9']],
+    // Todos presentes = presente; nenhum = ausente; mistura = parcial. Não troca objeto de migration anterior (sem sucessora).
+    criados: [tabela('cliente_links_area'), tabela('area_familia_link_eventos'), funcao('kidmais161_link_cliente_inserir()'),
+      funcao('kidmais161_link_cliente_imutavel()'), funcao('kidmais161_evento_link_coerente()'),
+      funcao('kidmais161_eventos_somente_acrescimo()'), funcao('kidmais161_revogar_link_cliente(uuid,uuid,text)'),
+      funcao('kidmais161_cliente_mesclado()')],
+    // CREATE TABLE/FUNCTION no schema; CREATE TRIGGER em clientes (posse); chaves das tabelas novas (REFERENCES). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['clientes'], funcoes: [], referenciadas: ['empresas', 'clientes', 'festa_links_area', 'usuarios_administrativos']}}),
   '162': congelar({escopo: 'atribuição de anúncios no WhatsApp: duas tabelas novas vazias (marketing_whatsapp_protocolos, o protocolo opaco de 24 h do clique no site, e whatsapp_atendimento_origens, a origem comprovada da mensagem recebida, que some com ela) e o CHECK marketing_atrib_capturada_tem_campanha, que passa a aceitar CAPTURADO sem campanha só para META_ANUNCIO e GOOGLE no canal WHATSAPP; nenhuma linha muda; ACCESS EXCLUSIVE em marketing_atribuicoes e SHARE ROW EXCLUSIVE nas tabelas referenciadas até o COMMIT; o código confere o catálogo a cada uso e funciona sem ela',
     arquivos: [['precheck', 'database/checks/20261215_162_precheck.sql', '175b410b220b84947f2e390c9468df78a73c8ea7cf7261db120fb3ae07b91804'],
       ['migration', 'database/migrations/20261215_162_atribuicao_anuncios.sql', 'c0206ae4fbc474d69b1d7d5d74574a5eaa4c5e054d1c7ab94ff0375d1184f98b'],
@@ -682,7 +693,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160 e a 162 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161 e a 162 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -948,7 +959,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '162']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

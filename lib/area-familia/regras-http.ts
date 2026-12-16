@@ -7,6 +7,28 @@ export function areaFamiliaLigada(env: Record<string, string | undefined> = proc
   return flagLigada("AREA_FAMILIA_ENABLED", env);
 }
 
+/** Link do contratante por cliente (161, D-LC-7): desligada por padrão; só vale com a área ligada. */
+export function linkClienteLigado(env: Record<string, string | undefined> = process.env) {
+  return areaFamiliaLigada(env) && flagLigada("AREA_FAMILIA_LINK_CLIENTE_ENABLED", env);
+}
+
+/**
+ * Segredo dos links calculados: base64 com 32 bytes ou mais, independente do pepper da identidade. Ausente, curto, fora do
+ * formato ou igual ao pepper: null (nunca um segredo fraco).
+ */
+export function segredoLinkArea(env: Record<string, string | undefined> = process.env): Buffer | null {
+  const valor = env.AREA_FAMILIA_LINK_SEGREDO?.trim();
+  if (!valor || !/^[A-Za-z0-9+/]+={0,2}$/.test(valor) || valor.length % 4 !== 0) return null;
+  if (valor === env.IDENTIDADE_OTP_PEPPER?.trim()) return null;
+  const bytes = Buffer.from(valor, "base64");
+  return bytes.length >= 32 ? bytes : null;
+}
+
+/** Segredo para gerar e mostrar links: só com a chave ligada. Desligada, os links nascem aleatórios, como sempre foram. */
+export function segredoLinkEmUso(env: Record<string, string | undefined> = process.env): Buffer | null {
+  return linkClienteLigado(env) ? segredoLinkArea(env) : null;
+}
+
 export function origemPublicaValida(request: Request, env: Record<string, string | undefined> = process.env) {
   const configurada = env.AREA_FAMILIA_PUBLIC_ORIGIN || env.ADMIN_AUTH_ORIGIN;
   if (!configurada) return false;

@@ -120,10 +120,12 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   }
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
-  // Fidelidade 3b (Astra r3): o mapa da guarda roda sobre a 160 e as suítes de comportamento da área também rodam sobre ela.
-  assert.equal(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"].descartavel, "162");
+  // Fidelidade 3b (Astra r3): as suítes de comportamento da área também rodam sobre a 160; link do cliente: também sobre a 161, e o mapa da guarda e a exportação rodam nas duas.
+  assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161"] });
+  for (const modelo of ["160", "161"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
+    assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("161"), `${suite} sobre a 161`);
   }
   assert.deepEqual({ ate: receita.MODELOS.atual.ate, sem: receita.MODELOS.atual.sem }, { ate: "057", sem: ["055a", "055b", "055c", "055d"] }, "estado atual = inventário até a 057 sem a 055a–d (autorização própria)");
   const runner = fs.readFileSync(path.join(raiz, "scripts", "regressao-v1-postgres.cjs"), "utf8");
@@ -350,4 +352,8 @@ test("Astra r1 (P3): a 135 que falha dentro do BEGIN dela mostra o erro original
   abortada = false;
   await assert.rejects(receita.aplicarMigration(falso, "20261213_160_lembrete_aniversario.sql", () => []), /erro original da migration/);
   assert.deepEqual(enviados, ["SET kidmais.portao_160 = 'codigo-com-assinatura-160-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_160"]);
+  // 161 (Astra r2 do link do cliente): idem.
+  enviados.length = 0;
+  await assert.rejects(receita.aplicarMigration(falso, "20261214_161_area_familia_link_cliente.sql", () => []), /erro original da migration/);
+  assert.deepEqual(enviados, ["SET kidmais.portao_161 = 'codigo-com-inventario-161-live'", "<migration>", "ROLLBACK", "RESET kidmais.portao_161"]);
 });

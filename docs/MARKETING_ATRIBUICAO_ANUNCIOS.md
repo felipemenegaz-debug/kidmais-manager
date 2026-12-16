@@ -70,7 +70,7 @@ As chegadas somem com a conversa (exclusão a pedido e retenção) e estão no m
 ## Limites conhecidos
 
 - Não há ligação entre o ID do anúncio da Meta, ou da campanha do Google, e uma campanha do iA.Fest. Anúncio direto para o WhatsApp aparece como Meta, sem dizer qual campanha.
-- A ordem no registro de migrations: a 162 aponta a 160 como antecessora. Se a 161 de outra frente entrar antes, ajustar essa antecessora (`scripts/registro-migrations-banco.cjs` e `scripts/promocao-production-ordem.cjs`).
+- A ordem no registro de migrations: a 162 e a 161 (link do cliente na área da família) apontam a 160 como antecessora. São independentes: qualquer uma pode entrar primeiro.
 - Se a família apagar o protocolo antes de enviar, a conversa chega sem origem.
 - O `referral` depende da Cloud API. Pela Gupshup, só o protocolo funciona.
 

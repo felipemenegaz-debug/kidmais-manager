@@ -56,6 +56,8 @@ services:
         sync: false
       - key: IDENTIDADE_OTP_PEPPER
         sync: false
+      - key: AREA_FAMILIA_LINK_SEGREDO
+        sync: false
       - key: IDENTIDADE_OTP_PROVIDER
         value: disabled
       - key: META_APP_ID

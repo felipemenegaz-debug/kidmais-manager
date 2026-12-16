@@ -51,6 +51,12 @@ test("código da área (AF-R1): amarrado ao WhatsApp de destino, à validade e a
   assert.notEqual(hashCodigoArea("123456", p, { ...base, clienteId: "c-2" }), h);
   assert.notEqual(hashCodigoArea("123457", p, base), h);
   assert.notEqual(hashCodigoArea("123456", p, { ...base, codigoExpiraEm: "2026-11-14T10:00:01.000Z" }), h);
+  // Amarrado ao link que pediu: outro link, outro tipo de link e o formato de antes (sem origem) não conferem.
+  const origem = { tipo: "festa" as const, linkId: "l-1" };
+  const doLink = hashCodigoArea("123456", p, { ...base, origem });
+  assert.notEqual(doLink, h);
+  assert.notEqual(hashCodigoArea("123456", p, { ...base, origem: { ...origem, linkId: "l-2" } }), doLink);
+  assert.notEqual(hashCodigoArea("123456", p, { ...base, origem: { tipo: "cliente", linkId: "l-1" } }), doLink);
 });
 
 test("comparação de hashes: só hex de 64; diferente ou malformado → false", () => {
