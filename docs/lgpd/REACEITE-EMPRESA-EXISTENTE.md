@@ -11,7 +11,7 @@ Fonte de verdade: `lib/cadastro/documentos-legais.ts`. Os Termos dizem: "Enquant
 | Documento | Versão | Endereço |
 |---|---|---|
 | Termos de uso do iA.Fest | `2026-12-10-termos` | `/termos` |
-| Aviso de privacidade do iA.Fest | `2026-12-13-privacidade` | `/privacidade` |
+| Aviso de privacidade do iA.Fest | `2026-12-16-privacidade` | `/privacidade` |
 | Acordo de Tratamento de Dados do iA.Fest (DPA) | `2026-12-10-dpa` | `/acordo-de-tratamento` |
 
 As impressões digitais (SHA-256 do texto canônico) estão em `lib/cadastro/textos-legais/manifesto.json`. **Não copiar os hashes para este documento**: eles ainda podem mudar até a publicação. No dia do reaceite, ler os valores do manifesto **no commit que estiver em produção** (seção 4).
@@ -23,6 +23,8 @@ Antes das 2026-12-10 vieram os Termos `2026-12-01-termos` (condição Fundador: 
 As versões 2026-12-02 (transcrição das mensagens de voz do atendimento pelo WhatsApp) mudam **os três documentos**. O DPA ganhou uma instrução nova (encaminhar as mensagens de voz recebidas para transcrição) e uma **finalidade nova da OpenAI**, a transcrição de voz. A OpenAI **não é suboperadora nova**: já estava na relação de suboperadores do DPA 2026-11-17 (convites com IA e assistente do atendimento). Como o DPA mudou, os Termos ganharam versão nova (eles citam o DPA por versão e impressão digital). Para empresas clientes que precisam de reaceite, vale o fluxo completo (seções 4 a 9), inclusive para as que já aceitaram as versões 2026-11-17, os Termos 2026-11-25 ou os Termos 2026-12-01; as variantes 9.1 e 9.2 não se aplicam a elas. **Quem aceitou os Termos 2026-12-01 ainda precisa aceitar os 2026-12-02** para ter a transcrição: aqueles Termos incorporam o DPA 2026-11-17, sem a transcrição. Os Termos novos também trazem a mudança das tarifas da Meta (Termos 2026-11-25) e a condição Fundador dos Termos 2026-12-01. Para a empresa em que essas tarifas ainda não valem (último aceite das versões 2026-11-17, ou Termos 2026-11-25 aceitos com início ainda futuro), ou que já recebeu data de início futura para os Termos 2026-12-01 (variante 9.2), qualquer data de início já comunicada ou pactuada fica protegida na cláusula 1 do termo (seção 8) e a comunicação explica as mudanças (seção 9).
 
 O Aviso `2026-12-07-privacidade` (área da família “Minha festa”) muda só o Aviso. O Aviso `2026-12-11-privacidade` é o 2026-12-10 com as várias festas na área da família (quem contratou mais de uma festa no mesmo buffet vê pela mesma entrada as festas abertas e, só para consulta, as anteriores dos últimos 5 anos, enquanto houver festa com a área aberta; o segundo responsável vê só a festa em que foi cadastrado), no parágrafo da área e na linha da tabela de retenção; Termos e DPA não mudaram. Para a empresa que já aceitou os Termos e o DPA 2026-12-10, vale a variante 9.3: só a comunicação, sem termo nem assinatura. A que aceitou os 2026-12-02 e ainda não assinou os 2026-12-10 recebe só a 9.4, que já traz a frase das várias festas (uma comunicação só); a 9.3 vale para ela apenas se não for assinar o termo novo agora.
+
+O Aviso `2026-12-16-privacidade` é o 2026-12-13 com o link do cliente na área da família (D-LC-10, migration 161): o link de quem contratou é do cadastro dele no buffet, o mesmo para todas as festas, e só muda quando o buffet gera outro; a equipe pode vê-lo e copiá-lo de novo, e cada vez fica registrada; o link e esse registro seguem a guarda do cadastro do cliente. Mudam, na seção da área da família, o parágrafo da entrada e o dos prazos, e a linha da área da família na tabela de retenção. Termos e DPA não mudaram. Ordem de publicação (D-LC-10): este Aviso vai ao ar em production antes de a chave do link do cliente ser ligada lá; a migration 161 vem antes da chave. Entre a publicação e a chave, o buffet ainda envia um link por festa. A comunicação 9.3 desta versão está **pendente de decisão de Felipe**; se for enviada, atualizar antes, na seção 9.3, a versão do Aviso e a frase sobre o link.
 
 O Aviso `2026-12-13-privacidade` é o 2026-12-11 com o lembrete de aniversário (fidelidade 3b): o contratante pessoa física pode autorizar, na área “Minha festa”, o lembrete dos próximos aniversários da criança; a escolha registrada se encerra quando o responsável desliga (na área ou pedindo ao buffet), quando a criança ou o contrato da festa mudam e quando a data de nascimento é apagada; o uso para contato só acontece dentro do prazo de contato para campanhas, e o pedido para sair das campanhas impede o uso. Muda o parágrafo do lembrete na seção “Guarda dos dados dos clientes do buffet e campanhas”, a linha do lembrete na tabela de finalidades e a linha da área da família na tabela de retenção. Termos e DPA não mudaram: a frase do DPA “Enquanto o sistema não registrar essa autorização, ele não oferece lembrete de aniversário” continua verdadeira. Como nas versões 2026-12-07 e 2026-12-11, só o Aviso muda, e Felipe dispensou a comunicação 9.3 (decisão G-1 do plano da fidelidade 3b, 12/12/2026); nenhum termo nem assinatura.
 
@@ -109,7 +111,7 @@ Nota do vault com o resumo do reaceite (uma linha por empresa), sem dados pessoa
 | Empresa | id da empresa em produção |
 | Termos | `2026-12-10-termos` · SHA-256 do manifesto |
 | DPA | `2026-12-10-dpa` · SHA-256 do manifesto |
-| Aviso (ciência) | `2026-12-13-privacidade` · SHA-256 do manifesto |
+| Aviso (ciência) | `2026-12-16-privacidade` · SHA-256 do manifesto |
 | Commit em produção | sha · deploy |
 | PDF assinado | SHA-256 · local da guarda |
 | Assinaturas | empresa: cargo, data, método · Demerzel Labs: cargo, data, método |
@@ -150,7 +152,7 @@ Fora desta entrega:
 >
 > **3. Papéis.** Para os dados pessoais que a Empresa insere ou recebe no iA.Fest, a Empresa é controladora e a Demerzel Labs é operadora, nos termos do Acordo de Tratamento de Dados. Para dados de conta, assinatura, cobrança, suporte e segurança da plataforma, a Demerzel Labs é controladora.
 >
-> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-13-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
+> **4. Ciência do Aviso de privacidade.** O representante declara ter recebido e lido o Aviso de privacidade versão 2026-12-16-privacidade, SHA-256 [64 caracteres, do manifesto], em [URL]/privacidade. A ciência não constitui consentimento para tratamentos específicos. Consentimentos específicos, como a autorização do responsável para convites com inteligência artificial e fotografia, são obtidos separadamente.
 >
 > **5. Exportação e acesso.** Este aceite não condiciona o acesso aos dados nem a exportação, que permanecem disponíveis nos termos dos documentos.
 >
@@ -174,7 +176,7 @@ Fora desta entrega:
 >
 > - **Termos de uso**, versão 2026-12-10-termos — [link]
 > - **Acordo de Tratamento de Dados**, versão 2026-12-10-dpa — [link]
-> - **Aviso de privacidade**, versão 2026-12-13-privacidade — [link]
+> - **Aviso de privacidade**, versão 2026-12-16-privacidade — [link]
 >
 > Para a sua empresa, elas passam a valer **somente depois que o termo de aceite anexo for assinado**[*, e nunca antes de [data de início comunicada]* (só quando o termo usa a variante da cláusula 1; ver abaixo)]. Até lá, continuam valendo os documentos que você já aceitou.
 >
@@ -197,7 +199,7 @@ Fora desta entrega:
 >
 > **O que você precisa fazer:**
 > - **Representante legal:** assinar o termo de aceite anexo.
-> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-13-privacidade".
+> - **Demais usuários:** responder a este e-mail com "Li e estou ciente do Aviso de privacidade versão 2026-12-16-privacidade".
 >
 > Sem a assinatura, o atendimento pelo WhatsApp continua como hoje, sem transcrição de voz, e a importação de contratos por IA não é liberada para a sua empresa. Seu acesso, seus dados e a exportação continuam disponíveis normalmente, com ou sem resposta.
 >

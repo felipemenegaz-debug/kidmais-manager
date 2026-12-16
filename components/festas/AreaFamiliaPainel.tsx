@@ -72,7 +72,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
   }, [url]);
 
   async function acao(corpo: Record<string, unknown>) {
-    setBusy(true); setErro('');
+    setBusy(true); setErro(''); setAvisoCliente('');
     try {
       const j = await (await adminFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })).json();
       if (!j.ok) { setErro(j.erro || 'Não foi possível concluir.'); return null; }
@@ -139,9 +139,9 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
             {p.papel === 'CONTRATANTE' && peloCartao
               ? (vinculo.carregando ? <p role="status">Carregando o link…</p> : <>
                 {avisoCliente && <p role="status">{avisoCliente}</p>}
-                <LinkClienteCartao vinculo={vinculo} />
+                <LinkClienteCartao vinculo={vinculo} aoAgir={() => setAvisoCliente('')} />
               </>)
-              : <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : p.papel === 'CONTRATANTE' && !gestao ? 'Nenhum link só desta festa.' : 'Nenhum link válido.'}</p>}
+              : <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : p.papel === 'CONTRATANTE' && !gestao ? 'Nenhum link de festa em vigor.' : 'Nenhum link válido.'}</p>}
             {gestao && dados.aberta && !(p.papel === 'CONTRATANTE' && peloCartao) && <div className={styles.actions}>
               {p.papel === 'SEGUNDO_RESPONSAVEL' && recuperavel ? <>
                 {p.linkAtivoAte && <>
@@ -150,7 +150,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
                   <button type="button" disabled={busy} onClick={() => entregarDoSegundo('MOSTRAR', { acao: 'MOSTRAR_LINK_SEGUNDO', motivo: 'MOSTRAR' })}>Mostrar link</button>
                 </>}
                 <button type="button" disabled={busy} onClick={(e) => void gerarDoSegundo(p.linkAtivoAte !== null, e.currentTarget)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>
-              </> : <button type="button" disabled={busy} onClick={() => gerar(p.papel)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>}
+              </> : <button type="button" disabled={busy || (p.papel === 'CONTRATANTE' && vinculo.relendo)} onClick={() => gerar(p.papel)}>{p.linkAtivoAte ? 'Gerar link novo' : 'Gerar link'}</button>}
               {p.papel === 'SEGUNDO_RESPONSAVEL' && <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Remover responsável", 'Remover o segundo responsável? Os aparelhos dele serão desconectados.', undefined, evento.currentTarget)) void acao({ acao: 'REMOVER_SEGUNDO', pessoaId: p.id }); }}>Remover</button>}
             </div>}
             {p.papel === 'SEGUNDO_RESPONSAVEL' && <>

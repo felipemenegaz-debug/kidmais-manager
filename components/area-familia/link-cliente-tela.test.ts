@@ -164,6 +164,7 @@ test('mostrar não mexe na área de transferência; esconder leva o foco ao bloc
   const e = elementos(m.render()).find((x) => typeof x.type === 'function' && 'entrega' in x.props) as Elemento;
   const bloco = (e.type as (p: unknown) => Elemento)(e.props);
   assert.equal(bloco.props.tabIndex, -1);
+  assert.deepEqual([bloco.props.role, bloco.props['aria-label']], ['group', 'Entrega do link'], 'o bloco que recebe o foco tem nome');
   let focos = 0;
   (achar(bloco, 'button', 'Esconder').props.onClick as (x: unknown) => void)({ currentTarget: { closest: () => ({ focus: () => { focos++; } }) } });
   assert.equal(focos, 1);
@@ -271,7 +272,7 @@ const resumo = (segundo: Record<string, unknown> | null = SEGUNDO, contratante: 
   pessoas: [{ id: 'p1', papel: 'CONTRATANTE', nome: 'Ana', whatsappMascarado: null, linkAtivoAte: null, linkAtivoId: null, ...contratante }, ...(segundo ? [segundo] : [])],
 });
 
-async function montarPainel(link: Resposta, dados: unknown = resumo()) {
+async function montarPainel(link: Resposta, dados: unknown = resumo(), gestao = true) {
   const s = servidor();
   const http = { '@/lib/http/admin-fetch': { adminFetch: s.adminFetch } };
   const perguntas: string[] = [];
@@ -281,12 +282,14 @@ async function montarPainel(link: Resposta, dados: unknown = resumo()) {
     '@/components/area-familia/link-entregue': moduloReal(ENTREGUE, css),
     '@/components/area-familia/LinkClienteCartao': moduloReal(CARTAO, { ...css, ...http, ...confirmacao, './link-entregue': {} }),
   });
-  const render = () => { const a = t.render('default', { festaId: 'f1', gestao: true }); t.efeitos(); return a; };
+  const render = () => { const a = t.render('default', { festaId: 'f1', gestao }); t.efeitos(); return a; };
   render(); await s.pedidos[0].responder(ok(dados));
   render(); // agora com o cliente: lê o link dele
-  assert.equal(s.pedidos[1].url, '/api/admin/clientes/c1/area-familia');
   const antes = render();
-  await s.pedidos[1].responder(link);
+  if (gestao) {
+    assert.equal(s.pedidos[1].url, '/api/admin/clientes/c1/area-familia');
+    await s.pedidos[1].responder(link);
+  }
   const artigo = (a: unknown, papel: string) => elementos(a).find((e) => e.type === 'article' && texto(e).startsWith(papel))!;
   return { ...s, t, render, antes, artigo, perguntas };
 }
@@ -315,12 +318,32 @@ test('festa: função ligada depois de a página abrir: o pedido antigo traz o l
   await clicar(m.artigo(m.render(), 'Contratante'), 'Gerar link');
   await m.pedidos[2].responder(ok({ caminho: '/b/minha-festa#tc', expiraEm: FESTA.fechaEm }));
   await m.pedidos[3].responder(ok(resumo()));
-  m.render();
+  const relendo = m.render();
+  assert.equal(achar(m.artigo(relendo, 'Contratante'), 'button', 'Gerar link').props.disabled, true, 'não gera de novo enquanto confere o link do cliente');
+  assert.equal(achar(m.artigo(relendo, 'Segundo'), 'button', 'Remover').props.disabled, false, 'o resto do painel segue');
   await m.pedidos[4].responder(ok(estado()));
   const c = m.artigo(m.render(), 'Contratante');
   assert.match(texto(c), /um link só para todas as festas/);
   assert.ok(elementos(c).some((e) => typeof e.type === 'function' && 'vinculo' in e.props));
   assert.equal(talvez(m.render(), 'button', 'Fechar'), undefined);
+
+  // O aviso vale até a próxima ação: no cartão do cliente ou no resto do painel.
+  const cartao = elementos(c).find((e) => typeof e.type === 'function' && 'vinculo' in e.props)!;
+  (cartao.props.aoAgir as () => void)();
+  assert.doesNotMatch(texto(m.artigo(m.render(), 'Contratante')), /um link só para todas as festas/);
+});
+
+test('cartão: avisa a tela em volta a cada pedido', async () => {
+  let avisos = 0;
+  const m = montarCartao(estado());
+  await clicar(m.t.render('Cartao', { vinculo: m.vinculo, aoAgir: () => { avisos++; } }), 'Copiar link');
+  assert.equal(avisos, 1);
+});
+
+test('festa só para consulta: a frase de nenhum link vale com a função ligada ou desligada', async () => {
+  const m = await montarPainel(ok(estado()), resumo(), false);
+  assert.match(texto(m.artigo(m.render(), 'Contratante')), /Nenhum link de festa em vigor\./);
+  assert.equal(m.pedidos.length, 1, 'sem gestão, o link do cliente não é lido');
 });
 
 test('festa: link de festa gerado some quando deixa de ser o link ativo', async () => {
