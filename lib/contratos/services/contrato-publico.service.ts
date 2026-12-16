@@ -57,6 +57,7 @@ import type {
 import { empresaDoContrato, travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { conferirDestinoDoAceite, lerFontesDoAceite, resolverReservaNoAceite } from "../reservas/aceite";
 import { prazosParaCliente } from '../reservas/leitura-tela';
+import { comprovantesDoContextoPublico, contratoComAssinaturasDaVersao } from './contrato-com-assinaturas';
 import { horarioParaCliente } from '../reservas/situacao';
 
 function acessoNegado(): never {
@@ -315,11 +316,12 @@ export async function obterContextoContratoPublico(input: {
 }) {
   const { contrato, versao } = await carregarContratoComVersao(input.contratoId,undefined,false,input.acessoToken);
   await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
-  const comprovantes = (await db().query<{id:string;parte:string;nome:string;assinado_em:string}>(`SELECT a.comprovante_documento_id AS id,a.parte,a.identidade_snapshot->>'nome' AS nome,a.assinado_em::text FROM contrato_assinaturas a WHERE a.contrato_versao_id=$1 ORDER BY assinado_em`,[versao.id])).rows;
+  const comprovantes = await comprovantesDoContextoPublico(db(), versao.id);
   return montarContextoContratoPublico(contrato, versao, comprovantes, documentoParaLeitura, await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
     await assinaturaPapelClientePublica(versao),
     // F4b (21.5): prazo da reserva da versão liberada (e o do sinal no mesmo destino), só leitura.
-    contrato.status === 'AGUARDANDO_ASSINATURA' ? horarioParaCliente(await prazosParaCliente(db(), contrato.id, versao.id)) : null);
+    contrato.status === 'AGUARDANDO_ASSINATURA' ? horarioParaCliente(await prazosParaCliente(db(), contrato.id, versao.id)) : null,
+    versao.status === 'ASSINADA' && await contratoComAssinaturasDaVersao(db(), versao.id) !== null);
 }
 
 /**
@@ -347,6 +349,8 @@ export async function montarContextoContratoPublico(
   assinaturaPapelCliente: { data: string } | null = null,
   /** F4b (D-F4-5): só o texto do prazo do horário; nada de ids. Null sem reserva aberta da versão. */
   horario: { vencida: boolean; texto: string } | null = null,
+  /** 164: existe o arquivo único (contrato aceito + página das assinaturas). O id não vai à página. */
+  contratoComAssinaturas = false,
 ) {
   const resumo = gerarResumoContratacaoPdfDaVersao(versao, marca);
   // Contrato histórico assinado em papel: sem documento eletrônico, sem aceite e sem comprovante (nada fictício).
@@ -370,6 +374,7 @@ export async function montarContextoContratoPublico(
       assinadoEm: contrato.assinadoEm,
     },
     comprovantes: papel ? [] : comprovantes,
+    contratoComAssinaturas: !papel && contratoComAssinaturas,
     versao: {
       id: versao.id,
       numero: versao.numeroVersao,
@@ -438,6 +443,20 @@ export async function gerarPdfContratoPublico(input: {
     // Marca opcional (só o nome do arquivo): mesmo orçamento curto do contexto, para não segurar a abertura.
     marca: await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
     ...documento,
+  };
+}
+
+/** O contrato aceito com a página das assinaturas, da versão provada pelo cliente. */
+export async function lerContratoComAssinaturasPublico(input: { contratoId: string; provaToken: string; acessoToken: string }) {
+  const { contrato, versao } = await carregarContratoComVersao(input.contratoId, undefined, false, input.acessoToken);
+  await validarProvaParaLeitura(input.provaToken, input.acessoToken, contrato, versao);
+  if (versaoConferenciaImportada(versao)) contratoEmPapel();
+  const id = await contratoComAssinaturasDaVersao(db(), versao.id);
+  if (!id) throw new ContratoServiceError('COMPROVANTE_NAO_ENCONTRADO', 'O contrato com as assinaturas não está disponível para esta versão. Abra o contrato e os comprovantes.', 404);
+  const documento = await lerDocumento(id);
+  return {
+    pdf: documento.conteudo_pdf, pdfHash: documento.pdf_hash, numeroVersao: versao.numeroVersao,
+    marca: await lerMarcaComPrazo(conexaoDescartavelDoPool, (tx) => marcaDoContratoNaTransacao(tx, contrato.id)),
   };
 }
 

@@ -192,6 +192,8 @@ const MODELOS = {
   "162": { banco: "kidmais_v1_modelo_162", ate: "162", sem: ["098"] },
   // 16/12/2026: ocupação por festa (163, LOCAL): as suítes de agenda e contratos com o corpo novo de kidmais019_ocupa.
   "163": { banco: "kidmais_v1_modelo_163", ate: "163", sem: ["098"] },
+  // Contrato com assinaturas (164, LOCAL 16/12/2026): o inventário inteiro até a 164 (a suíte da migration parte da 162).
+  "164": { banco: "kidmais_v1_modelo_164", ate: "164", sem: ["098"] },
   // Ordem fixa das junções na formalização (165, LOCAL 16/12/2026): o inventário inteiro até a 165 (a suíte parte da 163).
   "165": { banco: "kidmais_v1_modelo_165", ate: "165", sem: ["098"] },
   // Ordem real de production (17/12/2026, Astra r1 do recorte): a 162, a 163 e a 165 já aplicadas e a 161 só depois. O primeiro é o

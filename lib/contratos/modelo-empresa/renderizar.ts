@@ -3,6 +3,7 @@ import { salaoDoSnapshot, type ContratoSnapshot } from "../repositories/models.t
 import { camposUsados, preencher } from "./campos.ts";
 import { textosDoConteudo, type ConteudoModelo } from "./conteudo.ts";
 import { contratantePj, identificacaoPj } from "../documento/contratante-pj.ts";
+import { diaBrasilia, diaBrasiliaIso } from "../documento/datas-brasilia.ts";
 
 /**
  * Contrato no padrão da empresa: o texto aprovado do modelo com os {{campos}} preenchidos pelo snapshot congelado
@@ -15,7 +16,9 @@ export function renderizarModeloEmpresa(
 ): ContratoOficialRenderizado {
   const s = input.snapshot;
   const c = modelo.conteudo;
-  const dataContrato = (input.geradoEm ?? new Date().toISOString()).slice(0, 10);
+  const instante = input.geradoEm ?? new Date().toISOString();
+  const dataContrato = diaBrasiliaIso(instante);
+  const criadoEm = diaBrasilia(instante);
   const p = (texto: string) => preencher(texto, s, { dataContrato });
   const contratada = [
     `CONTRATADA: ${c.contratada.nome}${c.contratada.documento ? `, inscrita sob o nº ${c.contratada.documento}` : ""}${c.contratada.endereco ? `, com sede em ${c.contratada.endereco}` : ""}.`,
@@ -40,6 +43,7 @@ export function renderizarModeloEmpresa(
     titulo: p(c.titulo),
     subtitulo: `${s.evento.pacote.nome} · Versão ${input.numeroVersao}`,
     avisoHomologacao: null,
+    criadoEm,
     contratada,
     contratante,
     preambulo: c.preambulo.map(p),
@@ -51,7 +55,7 @@ export function renderizarModeloEmpresa(
       `Snapshot SHA-256: ${input.snapshotHash}`,
     ],
     assinatura: [
-      `${c.cidadeAssinatura}, ${p("{{contrato.data}}")}.`,
+      `${c.cidadeAssinatura}. Contrato criado em ${criadoEm}.`,
       `CONTRATADA: ${c.contratada.nome}`,
       p("CONTRATANTE: {{contratante.nome}}"),
     ],

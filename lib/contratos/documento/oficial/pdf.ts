@@ -4,17 +4,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ContratoOficialRenderizado } from "./models.ts";
 
-const A4_WIDTH = 595.28;
-const A4_HEIGHT = 841.89;
-const MARGIN_X = 48;
-const CONTENT_WIDTH = A4_WIDTH - MARGIN_X * 2;
+export const A4_WIDTH = 595.28;
+export const A4_HEIGHT = 841.89;
+export const MARGIN_X = 48;
+export const CONTENT_WIDTH = A4_WIDTH - MARGIN_X * 2;
 const TOP_Y = 720;
 const BOTTOM_Y = 72;
 const LOGO_PATH = join(process.cwd(), "public", "assets", "contratos", "kidmais-logo-template-v1.jpg");
-const LOGO_PIXEL_WIDTH = 1400;
-const LOGO_PIXEL_HEIGHT = 578;
+export const LOGO_PIXEL_WIDTH = 1400;
+export const LOGO_PIXEL_HEIGHT = 578;
 
-const COLORS = {
+export const COLORS = {
   navy: "0.055 0.090 0.180",
   text: "0.115 0.145 0.220",
   muted: "0.410 0.445 0.510",
@@ -89,7 +89,7 @@ function linhaClausulaCompacta(value: string, y: number, offset: number, ranges:
   return command + 'ET\n';
 }
 
-function texto(
+export function texto(
   value: string,
   x: number,
   y: number,
@@ -100,7 +100,7 @@ function texto(
   return `BT /${font} ${size.toFixed(2)} Tf ${color} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${escaparLiteralPdf(value)}) Tj ET\n`;
 }
 
-function rect(
+export function rect(
   x: number,
   top: number,
   width: number,
@@ -118,15 +118,15 @@ function rect(
   return chunks.join(" ");
 }
 
-function line(x1: number, x2: number, y: number, color = COLORS.line, width = 0.7) {
+export function line(x1: number, x2: number, y: number, color = COLORS.line, width = 0.7) {
   return `q ${color} RG ${width.toFixed(2)} w ${x1.toFixed(2)} ${y.toFixed(2)} m ${x2.toFixed(2)} ${y.toFixed(2)} l S Q\n`;
 }
 
-function charsPerLine(width: number, size: number, factor = 0.52) {
+export function charsPerLine(width: number, size: number, factor = 0.52) {
   return Math.max(18, Math.floor(width / (size * factor)));
 }
 
-function wrap(value: string, maxChars: number) {
+export function wrap(value: string, maxChars: number) {
   const words = normalizarTextoPdf(value).split(/\s+/).filter(Boolean);
   const lines: string[] = [];
   let current = "";
@@ -200,6 +200,10 @@ function renderTitle(state: PageState, documento: ContratoOficialRenderizado, co
   y -= compacto ? 19 : 24;
   command += texto(documento.subtitulo, MARGIN_X, y, compacto ? 10.4 : 11.2, "F2", COLORS.purple);
   y -= compacto ? 15 : 19;
+  if (documento.criadoEm) {
+    command += texto(`Contrato criado em ${documento.criadoEm}`, MARGIN_X, y, compacto ? 8.9 : 9.1, "F1", COLORS.text);
+    y -= compacto ? 13 : 17;
+  }
   if (documento.avisoHomologacao) {
     const lines = wrap(documento.avisoHomologacao, charsPerLine(CONTENT_WIDTH - 28, 8.1));
     const height = 25 + lines.length * 10.3;
@@ -436,7 +440,7 @@ function buildBodiesCompacto(documento: ContratoOficialRenderizado) {
   return pages;
 }
 
-function latin1(value: string) {
+export function latin1(value: string) {
   return Buffer.from(value, "latin1");
 }
 

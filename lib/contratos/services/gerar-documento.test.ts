@@ -46,6 +46,7 @@ function cenario(opcoes: { aplicada072: boolean; modelo: boolean; codigo: string
       if (sql.includes('SELECT codigo FROM empresas') || sql.includes('SELECT codigo FROM public.empresas')) return r([{ codigo: opcoes.codigo }]);
       if (sql.includes("to_regclass('public.perfil_empresas')")) return r([{ empresas: null, concessoes: null }]);
       if (sql.includes('SELECT nome FROM public.empresas')) return r([{ nome: 'Buffet Estrela Encantada' }]);
+      if (sql === 'SELECT now()::text AS t') return r([{ t: '2026-12-16 23:30:00-03' }]);
       throw new Error('consulta inesperada: ' + sql.slice(0, 80));
     },
   };

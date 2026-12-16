@@ -102,7 +102,7 @@ function confereMarcas(c: ConteudoModelo, esperado: { nome: boolean; cidade: boo
     assert.ok(doc.contratada[0].startsWith(`CONTRATADA: ${MARCA_NOME}`));
     assert.ok(doc.assinatura.includes(`CONTRATADA: ${MARCA_NOME}`));
   }
-  if (esperado.cidade) assert.ok(doc.assinatura[0].startsWith(`${MARCA_CIDADE}, `));
+  if (esperado.cidade) assert.ok(doc.assinatura[0].startsWith(`${MARCA_CIDADE}. Contrato criado em `));
   const base = opcoes.semPerfil ? AVISO_SEM_PERFIL : AVISO;
   assert.equal(doc.avisoHomologacao, esperado.nome || esperado.cidade ? `${base} ${AVISO_PREVIA_A_PREENCHER}` : base);
   assert.match(String(doc.avisoHomologacao), /sem valor contratual/);
@@ -119,7 +119,7 @@ test("prévia: rascunho incompleto gera o PDF com a marca no lugar do campo pend
   confereMarcas(D1, { nome: false, cidade: false });
   const doc = documentoDaPrevia(D1);
   assert.ok(doc.contratada[0].startsWith("CONTRATADA: Buffet do Modelo"));
-  assert.ok(doc.assinatura[0].startsWith("Goiânia/GO, "));
+  assert.ok(doc.assinatura[0].startsWith("Goiânia/GO. Contrato criado em "));
 });
 
 test("comMarcasDaPrevia: pura, só nos campos pendentes; sem pendência devolve igual", () => {

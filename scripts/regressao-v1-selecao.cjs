@@ -445,7 +445,11 @@ const ESTADO_POSTGRES = {
   "lib/festas/migration-163.postgres.test.ts": { descartavel: "160", tambem: ["162"] },
   // 16/12/2026 (LOCAL): ordem fixa das junções na formalização (165): ciclo, verificadores, planejamento e equivalência, sobre a 163, a
   // antecessora. As suítes que rodam no modelo 163 rodam também no 165.
-  "lib/festas/migration-165.postgres.test.ts": { descartavel: "163" },
+  "lib/festas/migration-165.postgres.test.ts": { descartavel: "163", tambem: ["164"] },
+  // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
+  // segue como antes na 162 (código novo sobre schema anterior).
+  "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
+  "lib/contratos/services/contrato-com-assinaturas.postgres.test.ts": { descartavel: "164", tambem: ["162"] },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
@@ -518,7 +522,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "160", "161", "162", "165-sem-161", "165-161-depois"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "165-sem-161", "165-161-depois"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

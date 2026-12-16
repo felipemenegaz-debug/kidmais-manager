@@ -1,5 +1,6 @@
-import { ehAluguelDoSalao, PERFIL_ALUGUEL_SALAO } from './aluguel-salao-perfil.ts';
+import { ehAluguelDoSalao, PERFIL_ALUGUEL_SALAO, perfilAluguelSalao } from './aluguel-salao-perfil.ts';
 import { renderizarContratoOficialFestasV7 } from './festas-v7.ts';
+import { renderizarContratoOficialFestasV8 } from './festas-v8.ts';
 import type { ContratoOficialClausula, ContratoOficialRenderizado, GerarContratoOficialInput } from './models.ts';
 
 /**
@@ -37,10 +38,14 @@ function exigir(condicao: boolean, onde: string): asserts condicao {
 export function renderizarContratoAluguelSalao(input: GerarContratoOficialInput): ContratoOficialRenderizado {
   const pacote = input.snapshot.evento.pacote;
   exigir(ehAluguelDoSalao(pacote), 'pacote');
-  // Base: contrato de festa V7 de um pacote sem excedente configurado; as cláusulas de festa são todas substituídas.
+  const perfil = perfilAluguelSalao(input.templateVersao ?? PERFIL_ALUGUEL_SALAO.templateVersao);
+  exigir(perfil !== null, 'versão');
+  // Base: contrato de festa da mesma versão (V7 ou V8, cláusulas iguais) de um pacote sem excedente configurado; as cláusulas de festa são todas substituídas.
   const snapshot = structuredClone(input.snapshot);
   snapshot.evento.pacote = { ...snapshot.evento.pacote, codigo: 'COMPACTA' };
-  const festa = renderizarContratoOficialFestasV7({ ...input, snapshot, templateVersao: 7 });
+  const festa = perfil.templateVersao === 7
+    ? renderizarContratoOficialFestasV7({ ...input, snapshot, templateVersao: 7 })
+    : renderizarContratoOficialFestasV8({ ...input, snapshot, templateVersao: 8 });
   const c = (numero: number) => {
     const clausula = festa.clausulas[numero - 1];
     exigir(clausula?.numero === numero, `Cláusula ${numero}`);
@@ -90,7 +95,7 @@ export function renderizarContratoAluguelSalao(input: GerarContratoOficialInput)
     pacoteNome: pacote.nome,
     preambulo: [festa.preambulo[0].replace(PREAMBULO_FESTA, 'Contrato de Locação de Espaço para realização de evento')],
     clausulas,
-    modeloCodigo: PERFIL_ALUGUEL_SALAO.modeloCodigo,
-    templateVersao: PERFIL_ALUGUEL_SALAO.templateVersao,
+    modeloCodigo: perfil.modeloCodigo,
+    templateVersao: perfil.templateVersao,
   };
 }
