@@ -37,6 +37,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
   const [desligada, setDesligada] = useState(false);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<LinkGerado | null>(null);
+  const [avisoCliente, setAvisoCliente] = useState('');
   const [novo, setNovo] = useState(false);
   const [copia, setCopia] = useState<Copia | null>(null);
   const url = `/api/admin/festas/${festaId}/area-familia`;
@@ -83,8 +84,9 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
   async function gerar(papel: Papel) {
     const d = await acao({ acao: 'GERAR_LINK', papel });
     setCopia(null);
-    if (d) setLink({ linkId: String(d.linkId), papel, url: `${window.location.origin}${String(d.caminho)}`, expiraEm: String(d.expiraEm) });
-    // A função pode ter sido ligada depois de a página abrir: o cartão do cliente confere de novo.
+    if (d?.linkId) setLink({ linkId: String(d.linkId), papel, url: `${window.location.origin}${String(d.caminho)}`, expiraEm: String(d.expiraEm) });
+    // A função pode ter sido ligada depois de a página abrir: o link veio do cliente, e o cartão dele confere de novo.
+    else if (d) setAvisoCliente('Este cliente agora tem um link só para todas as festas. Use os botões abaixo.');
     if (papel === 'CONTRATANTE') vinculo.recarregar();
   }
 
@@ -135,8 +137,11 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
             <h3>{rotulo(p.papel)}: {p.nome || 'Sem nome'}{p.papel === 'SEGUNDO_RESPONSAVEL' && dados.acoes?.segundoPelaFamilia ? ' (convidado pela família)' : ''}</h3>
             <p>WhatsApp: {p.whatsappMascarado ?? 'não cadastrado'}</p>
             {p.papel === 'CONTRATANTE' && peloCartao
-              ? (vinculo.carregando ? <p>Carregando o link…</p> : <LinkClienteCartao vinculo={vinculo} />)
-              : <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : 'Nenhum link válido.'}</p>}
+              ? (vinculo.carregando ? <p role="status">Carregando o link…</p> : <>
+                {avisoCliente && <p role="status">{avisoCliente}</p>}
+                <LinkClienteCartao vinculo={vinculo} />
+              </>)
+              : <p>{p.linkAtivoAte ? `Link enviado, vale até ${dia(p.linkAtivoAte)}.` : p.papel === 'CONTRATANTE' && !gestao ? 'Nenhum link só desta festa.' : 'Nenhum link válido.'}</p>}
             {gestao && dados.aberta && !(p.papel === 'CONTRATANTE' && peloCartao) && <div className={styles.actions}>
               {p.papel === 'SEGUNDO_RESPONSAVEL' && recuperavel ? <>
                 {p.linkAtivoAte && <>
@@ -149,7 +154,7 @@ export default function AreaFamiliaPainel({ festaId, gestao }: { festaId: string
               {p.papel === 'SEGUNDO_RESPONSAVEL' && <button type="button" disabled={busy} onClick={async (evento) => { if (await dialogo.confirmar("Remover responsável", 'Remover o segundo responsável? Os aparelhos dele serão desconectados.', undefined, evento.currentTarget)) void acao({ acao: 'REMOVER_SEGUNDO', pessoaId: p.id }); }}>Remover</button>}
             </div>}
             {p.papel === 'SEGUNDO_RESPONSAVEL' && <>
-              <LinkNaTela entrega={doSegundo.entrega} linkId={p.linkAtivoId} onEsconder={doSegundo.esconder} />
+              {recuperavel && <LinkNaTela entrega={doSegundo.entrega} linkId={p.linkAtivoId} onEsconder={doSegundo.esconder} />}
               {gestao && dados.aberta && recuperavel && p.linkAtivoAte && <p>Ver ou copiar fica registrado.</p>}
             </>}
           </article>

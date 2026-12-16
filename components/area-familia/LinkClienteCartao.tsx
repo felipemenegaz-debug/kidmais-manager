@@ -16,6 +16,8 @@ const festaCurta = (d: string) => d.slice(5, 10).split('-').reverse().join('/');
 export type VinculoLinkCliente = {
   clienteId: string | null;
   carregando: boolean;
+  /** Nova leitura pedida com a anterior ainda na tela. */
+  relendo: boolean;
   estado: EstadoLinkCliente | null;
   erro: string;
   recarregar: () => void;
@@ -29,12 +31,12 @@ export const cartaoDisponivel = (v: VinculoLinkCliente) => linkClienteEmUso(v) &
 
 /** Estado do link do cliente, sem endereço. Quem não é da gestão e a área desligada ficam sem estado e sem erro. */
 export function useLinkCliente(clienteId: string | null): VinculoLinkCliente {
-  const [lido, setLido] = useState<{ clienteId: string; estado: EstadoLinkCliente | null; erro: string } | null>(null);
+  const [lido, setLido] = useState<{ clienteId: string; versao: number; estado: EstadoLinkCliente | null; erro: string } | null>(null);
   const [versao, setVersao] = useState(0);
   useEffect(() => {
     if (!clienteId) return;
     let ativo = true;
-    const guardar = (estado: EstadoLinkCliente | null, erro = '') => { if (ativo) setLido({ clienteId, estado, erro }); };
+    const guardar = (estado: EstadoLinkCliente | null, erro = '') => { if (ativo) setLido({ clienteId, versao, estado, erro }); };
     adminFetch(urlDe(clienteId)).then(async (r) => {
       const j = await r.json();
       if (j.ok) guardar(j.data as EstadoLinkCliente);
@@ -45,7 +47,7 @@ export function useLinkCliente(clienteId: string | null): VinculoLinkCliente {
   }, [clienteId, versao]);
   const recarregar = useCallback(() => setVersao((v) => v + 1), []);
   const atual = lido?.clienteId === clienteId ? lido : null;
-  return { clienteId, carregando: clienteId !== null && !atual, estado: atual?.estado ?? null, erro: atual?.erro ?? '', recarregar };
+  return { clienteId, carregando: clienteId !== null && !atual, relendo: atual !== null && atual.versao !== versao, estado: atual?.estado ?? null, erro: atual?.erro ?? '', recarregar };
 }
 
 /**
@@ -65,8 +67,9 @@ export function Cartao({ vinculo }: { vinculo: VinculoLinkCliente }) {
   const { entrega, entregar, esconder } = useEntregaDeLink();
 
   if (vinculo.erro) return <div className={styles.cartao}>
-    <p role="alert">{vinculo.erro}</p>
-    <button type="button" className={styles.botao} onClick={recarregar}>Tentar de novo</button>
+    {!vinculo.relendo && <p role="alert">{vinculo.erro}</p>}
+    <div role="status">{vinculo.relendo ? 'Carregando o link…' : ''}</div>
+    <button type="button" className={styles.botao} aria-disabled={vinculo.relendo} onClick={() => { if (!vinculo.relendo) recarregar(); }}>Tentar de novo</button>
   </div>;
   if (!clienteId || !estado || !cartaoDisponivel(vinculo)) return null;
 
@@ -120,8 +123,7 @@ export function Cartao({ vinculo }: { vinculo: VinculoLinkCliente }) {
       {estado.link && <button type="button" className={styles.botao} disabled={ocupado} onClick={(e) => void gerarNovo(e.currentTarget)}>Gerar link novo</button>}
     </div>
     {erro && <p role="alert">{erro}</p>}
-    {aviso && <p role="status">{aviso}</p>}
-    <LinkNaTela entrega={entrega} linkId={linkAtual} onEsconder={esconder} />
+    <LinkNaTela entrega={entrega} linkId={linkAtual} aviso={aviso} onEsconder={esconder} />
     {pronto && festa && <p className={styles.nota}>Ver ou copiar fica registrado.</p>}
   </div>;
 }

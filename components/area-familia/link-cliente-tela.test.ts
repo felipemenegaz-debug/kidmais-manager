@@ -10,10 +10,25 @@ const ORIGEM = 'https://painel.invalid';
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: ORIGEM } } });
 let copiados: string[] = [];
 let recusarCopia = false;
+/** Navegador que aceita texto prometido (Safari e Chrome): a cópia começa no clique e termina quando o texto chega. */
+let comecouNoClique = 0;
+function aceitarTextoPrometido() {
+  Object.assign(globalThis, { ClipboardItem: class { dados: Record<string, Promise<Blob>>; constructor(d: Record<string, Promise<Blob>>) { this.dados = d; } } });
+  Object.assign(globalThis.navigator.clipboard, { write: async ([item]: Array<{ dados: Record<string, Promise<Blob>> }>) => {
+    comecouNoClique++;
+    const t = await (await item.dados['text/plain']).text();
+    if (recusarCopia) throw new Error('recusado');
+    copiados.push(t);
+  } });
+}
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: {
   writeText: async (t: string) => { if (recusarCopia) throw new Error('recusado'); copiados.push(t); },
 } } });
-afterEach(() => { copiados = []; recusarCopia = false; });
+afterEach(() => {
+  copiados = []; recusarCopia = false; comecouNoClique = 0;
+  delete (globalThis as { ClipboardItem?: unknown }).ClipboardItem;
+  delete (globalThis.navigator.clipboard as { write?: unknown }).write;
+});
 
 type Resposta = { status?: number; corpo: Record<string, unknown> };
 type Pedido = { url: string; corpo: Record<string, unknown> | null; responder: (r: Resposta) => Promise<void>; falhar: () => Promise<void> };
@@ -118,6 +133,56 @@ test('navegador recusa a cópia: o texto aparece para copiar à mão', async () 
   assert.equal(visto.valor, `${ORIGEM}/b/minha-festa#t1`);
 });
 
+test('a cópia começa no clique, antes da resposta do servidor (regra do Safari)', async () => {
+  aceitarTextoPrometido();
+  const m = montarCartao(estado());
+  await clicar(m.render(), 'Copiar link');
+  assert.equal(comecouNoClique, 1, 'começou antes da resposta');
+  assert.deepEqual(copiados, []);
+  await m.pedidos[0].responder(ok({ linkId: 'l1', caminho: '/b/minha-festa#t1', geradoAgora: false }));
+  await tique();
+  assert.deepEqual(copiados, [`${ORIGEM}/b/minha-festa#t1`]);
+  assert.deepEqual(naTela(m.render()), { texto: 'Link copiado.', valor: null });
+
+  // Recusa do servidor e tela fechada: a cópia começada termina sem copiar nada.
+  await clicar(m.render(), 'Copiar link');
+  await m.pedidos[1].responder(recusa(409, 'LINK_NAO_RECUPERAVEL', 'Este link não pode ser mostrado.'));
+  await clicar(m.render(), 'Copiar mensagem pronta');
+  m.t.desmontar();
+  await m.pedidos[2].responder(ok({ linkId: 'l1', caminho: '/b/minha-festa#t1', geradoAgora: false }));
+  await tique();
+  assert.equal(comecouNoClique, 3);
+  assert.equal(copiados.length, 1);
+});
+
+test('mostrar não mexe na área de transferência; esconder leva o foco ao bloco', async () => {
+  aceitarTextoPrometido();
+  const m = montarCartao(estado());
+  await clicar(m.render(), 'Mostrar link');
+  await m.pedidos[0].responder(ok({ linkId: 'l1', caminho: '/b/minha-festa#t1', geradoAgora: false }));
+  assert.equal(comecouNoClique, 0);
+  const e = elementos(m.render()).find((x) => typeof x.type === 'function' && 'entrega' in x.props) as Elemento;
+  const bloco = (e.type as (p: unknown) => Elemento)(e.props);
+  assert.equal(bloco.props.tabIndex, -1);
+  let focos = 0;
+  (achar(bloco, 'button', 'Esconder').props.onClick as (x: unknown) => void)({ currentTarget: { closest: () => ({ focus: () => { focos++; } }) } });
+  assert.equal(focos, 1);
+  assert.deepEqual(naTela(m.render()), { texto: '', valor: null });
+});
+
+test('tentar de novo avisa que está carregando e não repete o pedido', () => {
+  const m = montarCartao(null);
+  Object.assign(m.vinculo, { erro: 'Falhou.', relendo: false });
+  (achar(m.render(), 'button', 'Tentar de novo').props.onClick as () => void)();
+  assert.equal(m.recargas(), 1);
+  m.vinculo.relendo = true;
+  const a = m.render();
+  assert.match(texto(a), /Carregando o link…/);
+  assert.doesNotMatch(texto(a), /Falhou/);
+  (achar(a, 'button', 'Tentar de novo').props.onClick as () => void)();
+  assert.equal(m.recargas(), 1);
+});
+
 test('AF-LK-4: o endereço some quando o link em vigor passa a ser outro', async () => {
   const m = montarCartao(estado());
   await clicar(m.render(), 'Mostrar link');
@@ -164,7 +229,7 @@ test('gerar novo sem festa aberta não tem endereço e diz quando poderá copiar
   const m = montarCartao(estado({ funcionaAgora: false, festasAbertas: [] }));
   await clicar(m.render(), NOVO);
   await m.pedidos[0].responder(ok({ linkId: 'l2', caminho: null, geradoAgora: true }));
-  assert.match(texto(m.render()), /poderá ser copiado quando houver uma festa com a área aberta/);
+  assert.match(naTela(m.render()).texto, /poderá ser copiado quando houver uma festa com a área aberta/);
 
   const r = montarCartao(estado());
   await clicar(r.render(), 'Mostrar link');
@@ -179,7 +244,7 @@ test('gerar novo sem festa aberta não tem endereço e diz quando poderá copiar
 test('leitura do link: operador e área desligada ficam sem cartão e sem erro; resposta de outro cliente é descartada', async () => {
   const s = servidor();
   const t = carregarComponente(CARTAO, { ...css, './link-entregue': moduloReal(ENTREGUE, css), '@/lib/http/admin-fetch': { adminFetch: s.adminFetch } });
-  const ler = (id: string) => { const v = t.render('useLinkCliente', id as unknown as object) as { carregando: boolean; estado: { clienteId: string } | null; erro: string; recarregar: () => void }; t.efeitos(); return v; };
+  const ler = (id: string) => { const v = t.render('useLinkCliente', id as unknown as object) as { carregando: boolean; relendo: boolean; estado: { clienteId: string } | null; erro: string; recarregar: () => void }; t.efeitos(); return v; };
   assert.equal(ler('c1').carregando, true);
   ler('c2');
   await s.pedidos[1].responder(ok(estado({ clienteId: 'c2' })));
@@ -192,6 +257,10 @@ test('leitura do link: operador e área desligada ficam sem cartão e sem erro; 
   assert.equal(ler('c4').erro, '');
   ler('c5'); await s.pedidos[4].falhar();
   assert.match(ler('c5').erro, /Não foi possível/);
+  ler('c5').recarregar();
+  assert.equal(ler('c5').relendo, true);
+  await s.pedidos[5].falhar();
+  assert.equal(ler('c5').relendo, false);
 });
 
 // ---- Painel da festa
@@ -239,6 +308,19 @@ test('festa: função desligada ou cadastro juntado mantém o link da festa como
     assert.deepEqual(botoes(m.artigo(a, 'Contratante')), ['Gerar link'], recuperacao);
     assert.deepEqual(botoes(m.artigo(a, 'Segundo')), recuperacao === 'CADASTRO_MESCLADO' ? [...TRES, NOVO, 'Remover'] : [NOVO, 'Remover'], recuperacao);
   }
+});
+
+test('festa: função ligada depois de a página abrir: o pedido antigo traz o link do cliente, e o cartão assume', async () => {
+  const m = await montarPainel(ok(estado({ recuperacao: 'INDISPONIVEL', link: null })));
+  await clicar(m.artigo(m.render(), 'Contratante'), 'Gerar link');
+  await m.pedidos[2].responder(ok({ caminho: '/b/minha-festa#tc', expiraEm: FESTA.fechaEm }));
+  await m.pedidos[3].responder(ok(resumo()));
+  m.render();
+  await m.pedidos[4].responder(ok(estado()));
+  const c = m.artigo(m.render(), 'Contratante');
+  assert.match(texto(c), /um link só para todas as festas/);
+  assert.ok(elementos(c).some((e) => typeof e.type === 'function' && 'vinculo' in e.props));
+  assert.equal(talvez(m.render(), 'button', 'Fechar'), undefined);
 });
 
 test('festa: link de festa gerado some quando deixa de ser o link ativo', async () => {

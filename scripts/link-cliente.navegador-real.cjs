@@ -87,9 +87,11 @@ function arvore(raiz) {
 async function subir(chave) {
   PORTA_WEB = await portaLivre();
   assert.deepEqual(donosDaPorta(PORTA_WEB), [], 'porta do Next livre antes de subir');
-  const log = fs.openSync(path.join(saida, `next-${chave ? 'ligada' : 'desligada'}.log`), 'a');
   const filho = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(PORTA_WEB)],
-    { env: ambiente(chave), stdio: ['ignore', log, log], windowsHide: true });
+    { env: ambiente(chave), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  // A saída do servidor fica só em memória até o fim do cenário: nada bruto vai para o disco.
+  filho.saida = '';
+  for (const fluxo of [filho.stdout, filho.stderr]) fluxo.setEncoding('utf8').on('data', d => { filho.saida += d; });
   try {
     for (let n = 0; n < 240; n++) {
       if (filho.exitCode !== null) throw Error('servidor encerrou');
@@ -125,14 +127,21 @@ async function contexto(width) {
   ctx.setDefaultTimeout(30000); ctx.setDefaultNavigationTimeout(120000);
   // Nada sai do proxy local.
   await ctx.route(/^https?:\/\//, route => new URL(route.request().url()).origin === BASE ? route.continue() : route.abort());
-  // A cópia fica na página: a área de transferência desta máquina não é tocada.
+  // A cópia fica na página: a área de transferência desta máquina não é tocada. Vale a regra do Safari: só aceita a cópia
+  // começada dentro do clique, mesmo que o texto chegue depois.
   await ctx.addInitScript(() => {
     window.__copiados = [];
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__copiados.push(t); } } });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async t => { if (window.event?.type !== 'click') throw Error('fora do clique'); window.__copiados.push(t); },
+      write: async ([item]) => {
+        if (window.event?.type !== 'click') throw Error('fora do clique');
+        window.__copiados.push(await (await item.getType('text/plain')).text());
+      },
+    } });
     try { sessionStorage.setItem('kidmais-agenda-assistente-depois', '1'); } catch { /* sem armazenamento */ } });
   const pagina = await ctx.newPage();
   const erros = [];
-  pagina.on('pageerror', e => erros.push(e.message));
+  pagina.on('pageerror', () => erros.push('erro de página')); // sem a mensagem, que poderia trazer o endereço
   pagina.on('dialog', d => d.dismiss());
   return { ctx, pagina, erros };
 }
@@ -192,7 +201,9 @@ async function acionar(pagina, alvo, rota, status = 200) {
   await alvo.click();
   const r = await espera;
   assert.equal(r.status(), status, 'ação em ' + rota);
-  return (await r.json()).data;
+  const { data } = await r.json();
+  if (data?.caminho) tokens.push(data.caminho.split('#')[1]);
+  return data;
 }
 async function gerarNovo(pagina, cartao, rota) {
   await cartao.getByRole('button', { name: 'Gerar link novo' }).click();
@@ -201,6 +212,14 @@ async function gerarNovo(pagina, cartao, rota) {
   return { pergunta, data: await acionar(pagina, janela.getByRole('button', { name: 'Gerar link novo' }), rota) };
 }
 const noCampo = async escopo => escopo.getByLabel(/^Link da área/).inputValue();
+/** Espera o campo do próprio cartão exibir o endereço que a resposta trouxe (antes dela ele pode mostrar o anterior). */
+async function campoCom(escopo, data) {
+  for (let n = 0; n < 120; n++) {
+    if (await escopo.getByLabel(/^Link da área/).count() && await noCampo(escopo) === BASE + data.caminho) return BASE + data.caminho;
+    await espera(250);
+  }
+  assert.fail('o cartão não mostrou o endereço da resposta');
+}
 const ultimoCopiado = pagina => pagina.evaluate(() => window.__copiados.at(-1) ?? null);
 const formato = url => new RegExp('^' + BASE.replaceAll('.', '\\.') + '/b/[a-z0-9-]+/minha-festa#[A-Za-z0-9_-]{43}$').test(url);
 const igual = (x, y, rotulo) => assert.ok(x === y, rotulo); // sem mostrar os valores
@@ -213,144 +232,145 @@ async function abrir(pagina, caminho, rota) {
 }
 const tokens = [];
 const guardar = url => { assert.ok(formato(url), 'endereço no formato da área'); tokens.push(url.split('#')[1]); return url; };
-const semTokenNoLog = nome => {
-  const log = fs.readFileSync(path.join(saida, nome), 'utf8');
-  assert.ok(tokens.every(t => !log.includes(t)), 'nenhum token no log do servidor');
-};
+/** Apaga de um texto os tokens conhecidos e qualquer sequência com cara de token (43 caracteres base64url). */
+const limpar = texto => tokens.reduce((a, t) => a.replaceAll(t, '[oculto]'), String(texto))
+  .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, '[oculto]');
+/** Roda o cenário com o servidor no ar; passe ou falhe, confere a saída do servidor e só grava a versão limpa. */
+async function cenario(chave, passos) {
+  const servidor = await subir(chave);
+  let falha;
+  // O diagnóstico do Playwright pode citar o campo com o endereço: a falha também sai limpa.
+  try { await passos(); } catch (e) { falha = limpar(e.stack ?? e); } finally { await parar(servidor); }
+  fs.writeFileSync(path.join(saida, `next-${chave ? 'ligada' : 'desligada'}.log`), limpar(servidor.saida));
+  const vazou = tokens.some(t => servidor.saida.includes(t)) || /minha-festa#[A-Za-z0-9_-]{43}/.test(servidor.saida);
+  if (falha) throw Error(falha + (vazou ? '\nE há token na saída do servidor.' : ''));
+  assert.ok(!vazou, 'nenhum token na saída do servidor');
+}
 
-test('chave ligada: cartão na festa e na ficha, segundo responsável, link antigo, sem festa aberta e operador', async () => {
-  const servidor = await subir(true);
+test('chave ligada: cartão na festa e na ficha, segundo responsável, link antigo, sem festa aberta e operador', () => cenario(true, async () => {
+  const g = await entrar(ids.gestao);
+  const p = g.pagina;
   try {
-    const g = await entrar(ids.gestao);
-    const p = g.pagina;
-    try {
-      // Festa: o contratante ainda não tem link; gerar mostra, copiar entrega o mesmo.
-      assert.equal(await abrir(p, '/admin/festas/' + ids.semLink.festaId, doCliente(ids.semLink)), 200);
-      const contratante = artigo(p, 'Contratante');
-      await contratante.getByText('ainda não gerado').waitFor();
-      await acionar(p, contratante.getByRole('button', { name: 'Gerar o link do cliente' }), doCliente(ids.semLink));
-      await contratante.getByLabel(/^Link da área/).waitFor();
-      const primeiro = guardar(await noCampo(contratante));
-      await contratante.getByText('Funciona agora: festa de').waitFor();
-      await contratante.scrollIntoViewIfNeeded();
-      await foto(p, '1440-festa-link-do-cliente');
-      await acionar(p, contratante.getByRole('button', { name: 'Copiar link', exact: true }), doCliente(ids.semLink));
-      await contratante.getByText('Link copiado.').waitFor();
-      igual(await ultimoCopiado(p), primeiro, 'copiar entrega o mesmo link');
-      assert.equal(await contratante.getByLabel(/^Link da área/).count(), 0, 'copiado não fica na tela');
-      await acionar(p, contratante.getByRole('button', { name: 'Copiar mensagem pronta' }), doCliente(ids.semLink));
-      await contratante.getByText('Mensagem copiada.').waitFor();
-      assert.ok((await ultimoCopiado(p)).startsWith('Olá! Este é o link da área da sua festa: ' + primeiro + '\n'), 'mensagem pronta com o link');
-      assert.deepEqual((await semente.lerBanco(ids.empresa, ids.semLink.clienteId)).trilha.slice(-3),
-        ['LINK_GERADO:PRIMEIRO_LINK:cliente', 'LINK_VISTO:COPIAR_LINK:cliente', 'LINK_VISTO:COPIAR_MENSAGEM:cliente']);
+    // Festa: o contratante ainda não tem link; gerar mostra, copiar entrega o mesmo.
+    assert.equal(await abrir(p, '/admin/festas/' + ids.semLink.festaId, doCliente(ids.semLink)), 200);
+    const contratante = artigo(p, 'Contratante');
+    await contratante.getByText('ainda não gerado').waitFor();
+    await acionar(p, contratante.getByRole('button', { name: 'Gerar o link do cliente' }), doCliente(ids.semLink));
+    await contratante.getByLabel(/^Link da área/).waitFor();
+    const primeiro = guardar(await noCampo(contratante));
+    await contratante.getByText('Funciona agora: festa de').waitFor();
+    await contratante.scrollIntoViewIfNeeded();
+    await foto(p, '1440-festa-link-do-cliente');
+    await acionar(p, contratante.getByRole('button', { name: 'Copiar link', exact: true }), doCliente(ids.semLink));
+    await contratante.getByText('Link copiado.').waitFor();
+    igual(await ultimoCopiado(p), primeiro, 'copiar entrega o mesmo link');
+    assert.equal(await contratante.getByLabel(/^Link da área/).count(), 0, 'copiado não fica na tela');
+    await acionar(p, contratante.getByRole('button', { name: 'Copiar mensagem pronta' }), doCliente(ids.semLink));
+    await contratante.getByText('Mensagem copiada.').waitFor();
+    assert.ok((await ultimoCopiado(p)).startsWith('Olá! Este é o link da área da sua festa: ' + primeiro + '\n'), 'mensagem pronta com o link');
+    assert.deepEqual((await semente.lerBanco(ids.empresa, ids.semLink.clienteId)).trilha.slice(-3),
+      ['LINK_GERADO:PRIMEIRO_LINK:cliente', 'LINK_VISTO:COPIAR_LINK:cliente', 'LINK_VISTO:COPIAR_MENSAGEM:cliente']);
 
-      // Segundo responsável: gerar, mostrar e copiar o mesmo link da festa dele.
-      const segundo = artigo(p, 'Segundo responsável');
-      await acionar(p, segundo.getByRole('button', { name: 'Gerar link', exact: true }), daFesta(ids.semLink));
-      await segundo.getByLabel(/^Link da área/).waitFor();
-      const doSegundo = guardar(await noCampo(segundo));
-      await segundo.getByRole('button', { name: 'Esconder' }).click();
-      assert.equal(await segundo.getByLabel(/^Link da área/).count(), 0);
-      await acionar(p, segundo.getByRole('button', { name: 'Mostrar link' }), daFesta(ids.semLink));
-      await segundo.getByLabel(/^Link da área/).waitFor();
-      igual(await noCampo(segundo), doSegundo, 'mostrar devolve o mesmo link do segundo');
-      await acionar(p, segundo.getByRole('button', { name: 'Copiar link', exact: true }), daFesta(ids.semLink));
-      await segundo.getByText('Link copiado.').waitFor();
-      igual(await ultimoCopiado(p), doSegundo, 'copiar entrega o mesmo link do segundo');
+    // Segundo responsável: gerar, mostrar e copiar o mesmo link da festa dele.
+    const segundo = artigo(p, 'Segundo responsável');
+    await acionar(p, segundo.getByRole('button', { name: 'Gerar link', exact: true }), daFesta(ids.semLink));
+    await segundo.getByLabel(/^Link da área/).waitFor();
+    const doSegundo = guardar(await noCampo(segundo));
+    await segundo.getByRole('button', { name: 'Esconder' }).click();
+    assert.equal(await segundo.getByLabel(/^Link da área/).count(), 0);
+    await acionar(p, segundo.getByRole('button', { name: 'Mostrar link' }), daFesta(ids.semLink));
+    await segundo.getByLabel(/^Link da área/).waitFor();
+    igual(await noCampo(segundo), doSegundo, 'mostrar devolve o mesmo link do segundo');
+    await acionar(p, segundo.getByRole('button', { name: 'Copiar link', exact: true }), daFesta(ids.semLink));
+    await segundo.getByText('Link copiado.').waitFor();
+    igual(await ultimoCopiado(p), doSegundo, 'copiar entrega o mesmo link do segundo');
 
-      // Ficha (outra aba): o mesmo link; gerar novo troca, e a festa aberta na primeira aba não fica com o velho.
-      await acionar(p, contratante.getByRole('button', { name: 'Mostrar link' }), doCliente(ids.semLink));
-      await contratante.getByLabel(/^Link da área/).waitFor();
-      const f = await g.ctx.newPage();
-      f.on('pageerror', e => g.erros.push(e.message));
-      assert.equal(await abrir(f, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink)), 200);
-      const cartao = ficha(f);
-      await cartao.getByRole('button', { name: 'Mostrar link' }).waitFor();
-      assert.equal(await cartao.getByRole('link').getAttribute('href'), '/admin/festas/' + ids.semLink.festaId);
-      await acionar(f, cartao.getByRole('button', { name: 'Mostrar link' }), doCliente(ids.semLink));
-      await cartao.getByLabel(/^Link da área/).waitFor();
-      igual(await noCampo(cartao), primeiro, 'a ficha mostra o mesmo link da festa');
-      const troca = await gerarNovo(f, cartao, doCliente(ids.semLink));
-      assert.match(troca.pergunta, /^O link atual deixa de funcionar\./);
-      await f.waitForFunction(() => document.querySelector('input[readonly]'));
-      const novo = guardar(await noCampo(cartao));
-      assert.ok(novo !== primeiro, 'o link trocou');
-      const banco = await semente.lerBanco(ids.empresa, ids.semLink.clienteId);
-      assert.deepEqual(banco.links.map(l => l.ativo), [false, true]);
-      igual(banco.links[0].hash.trim(), hashToken(primeiro.split('#')[1]), 'o revogado é o primeiro');
-      igual(banco.links[1].hash.trim(), hashToken(novo.split('#')[1]), 'o ativo é o da tela');
-      await foto(f, '1440-ficha-link-novo');
-      // Primeira aba, ainda com o link velho na tela: copiar entrega o novo e o velho some.
-      await acionar(p, contratante.getByRole('button', { name: 'Copiar link', exact: true }), doCliente(ids.semLink));
-      await contratante.getByText('Link copiado.').waitFor();
-      igual(await ultimoCopiado(p), novo, 'a aba antiga copia o link em vigor');
-      assert.equal(await contratante.getByLabel(/^Link da área/).count(), 0, 'o endereço velho saiu da tela');
+    // Ficha (outra aba): o mesmo link; gerar novo troca, e a festa aberta na primeira aba não fica com o velho.
+    await acionar(p, contratante.getByRole('button', { name: 'Mostrar link' }), doCliente(ids.semLink));
+    await contratante.getByLabel(/^Link da área/).waitFor();
+    const f = await g.ctx.newPage();
+    f.on('pageerror', () => g.erros.push('erro na ficha'));
+    assert.equal(await abrir(f, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink)), 200);
+    const cartao = ficha(f);
+    await cartao.getByRole('button', { name: 'Mostrar link' }).waitFor();
+    assert.equal(await cartao.getByRole('link').getAttribute('href'), '/admin/festas/' + ids.semLink.festaId);
+    await acionar(f, cartao.getByRole('button', { name: 'Mostrar link' }), doCliente(ids.semLink));
+    await cartao.getByLabel(/^Link da área/).waitFor();
+    igual(await noCampo(cartao), primeiro, 'a ficha mostra o mesmo link da festa');
+    const troca = await gerarNovo(f, cartao, doCliente(ids.semLink));
+    assert.match(troca.pergunta, /^O link atual deixa de funcionar\./);
+    const novo = guardar(await campoCom(cartao, troca.data));
+    assert.ok(novo !== primeiro, 'o link trocou');
+    const banco = await semente.lerBanco(ids.empresa, ids.semLink.clienteId);
+    assert.deepEqual(banco.links.map(l => l.ativo), [false, true]);
+    igual(banco.links[0].hash.trim(), hashToken(primeiro.split('#')[1]), 'o revogado é o primeiro');
+    igual(banco.links[1].hash.trim(), hashToken(novo.split('#')[1]), 'o ativo é o da tela');
+    await foto(f, '1440-ficha-link-novo');
+    // Primeira aba, ainda com o link velho na tela: copiar entrega o novo e o velho some.
+    await acionar(p, contratante.getByRole('button', { name: 'Copiar link', exact: true }), doCliente(ids.semLink));
+    await contratante.getByText('Link copiado.').waitFor();
+    igual(await ultimoCopiado(p), novo, 'a aba antiga copia o link em vigor');
+    assert.equal(await contratante.getByLabel(/^Link da área/).count(), 0, 'o endereço velho saiu da tela');
 
-      // Link antigo: explica e só oferece gerar novo; depois volta a mostrar.
-      assert.equal(await abrir(f, '/clientes/' + ids.antigo.clienteId, doCliente(ids.antigo)), 200);
-      await cartao.getByText('Este link não pode mais ser mostrado.').waitFor();
-      assert.deepEqual(await cartao.getByRole('button').allInnerTexts(), ['Gerar link novo']);
-      await foto(f, '1440-ficha-link-antigo');
-      await gerarNovo(f, cartao, doCliente(ids.antigo));
-      await cartao.getByRole('button', { name: 'Mostrar link' }).waitFor();
-      guardar(await noCampo(cartao));
+    // Link antigo: explica e só oferece gerar novo; depois volta a mostrar.
+    assert.equal(await abrir(f, '/clientes/' + ids.antigo.clienteId, doCliente(ids.antigo)), 200);
+    await cartao.getByText('Este link não pode mais ser mostrado.').waitFor();
+    assert.deepEqual(await cartao.getByRole('button').allInnerTexts(), ['Gerar link novo']);
+    await foto(f, '1440-ficha-link-antigo');
+    await gerarNovo(f, cartao, doCliente(ids.antigo));
+    await cartao.getByRole('button', { name: 'Mostrar link' }).waitFor();
+    guardar(await noCampo(cartao));
 
-      // Sem festa aberta: o texto explica, só gerar novo, e o novo não tem endereço a mostrar ainda.
-      assert.equal(await abrir(f, '/clientes/' + ids.fechada.clienteId, doCliente(ids.fechada)), 200);
-      await cartao.getByText('o link volta a funcionar quando houver uma nova festa').waitFor();
-      assert.deepEqual(await cartao.getByRole('button').allInnerTexts(), ['Gerar link novo']);
-      const semFesta = await gerarNovo(f, cartao, doCliente(ids.fechada));
-      assert.equal(semFesta.data.caminho, null);
-      await cartao.getByText('Ele poderá ser copiado quando houver uma festa com a área aberta.').waitFor();
-      assert.equal(await cartao.locator('input[readonly]').count(), 0);
-      await foto(f, '1440-ficha-sem-festa-aberta');
+    // Sem festa aberta: o texto explica, só gerar novo, e o novo não tem endereço a mostrar ainda.
+    assert.equal(await abrir(f, '/clientes/' + ids.fechada.clienteId, doCliente(ids.fechada)), 200);
+    await cartao.getByText('o link volta a funcionar quando houver uma nova festa').waitFor();
+    assert.deepEqual(await cartao.getByRole('button').allInnerTexts(), ['Gerar link novo']);
+    const semFesta = await gerarNovo(f, cartao, doCliente(ids.fechada));
+    igual(semFesta.data.caminho, null, 'cliente sem festa aberta não recebe endereço');
+    await cartao.getByText('Ele poderá ser copiado quando houver uma festa com a área aberta.').waitFor();
+    assert.equal(await cartao.locator('input[readonly]').count(), 0);
+    await foto(f, '1440-ficha-sem-festa-aberta');
 
-      // Celular.
-      const m = await g.ctx.newPage();
-      await m.setViewportSize({ width: 375, height: 812 });
-      await abrir(m, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink));
-      await ficha(m).getByRole('button', { name: 'Mostrar link' }).waitFor();
-      await foto(m, '375-ficha');
-      await abrir(m, '/admin/festas/' + ids.semLink.festaId, doCliente(ids.semLink));
-      await artigo(m, 'Contratante').getByRole('button', { name: 'Mostrar link' }).waitFor();
-      await foto(m, '375-festa');
-      assert.deepEqual(g.erros, []);
-    } finally { await g.ctx.close(); }
+    // Celular.
+    const m = await g.ctx.newPage();
+    await m.setViewportSize({ width: 375, height: 812 });
+    await abrir(m, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink));
+    await ficha(m).getByRole('button', { name: 'Mostrar link' }).waitFor();
+    await foto(m, '375-ficha');
+    await abrir(m, '/admin/festas/' + ids.semLink.festaId, doCliente(ids.semLink));
+    await artigo(m, 'Contratante').getByRole('button', { name: 'Mostrar link' }).waitFor();
+    await foto(m, '375-festa');
+    assert.equal(g.erros.length, 0, 'sem erro de página');
+  } finally { await g.ctx.close(); }
 
-    // Operador: o servidor recusa e a ficha não mostra a seção nem erro.
-    const o = await entrar(ids.operador);
-    try {
-      assert.equal(await abrir(o.pagina, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink)), 403);
-      await o.pagina.getByText('Ana Sem Link').first().waitFor();
-      await o.pagina.waitForTimeout(500);
-      assert.equal(await ficha(o.pagina).count(), 0);
-      assert.deepEqual(o.erros, []);
-    } finally { await o.ctx.close(); }
-    semTokenNoLog('next-ligada.log');
-  } finally { await parar(servidor); }
-});
-
-test('chave desligada: a festa segue com o link por festa e a ficha não mostra a seção', async () => {
-  const servidor = await subir(false);
+  // Operador: o servidor recusa e a ficha não mostra a seção nem erro.
+  const o = await entrar(ids.operador);
   try {
-    const g = await entrar(ids.gestao);
-    const p = g.pagina;
-    try {
-      assert.equal(await abrir(p, '/admin/festas/' + ids.antigo.festaId, doCliente(ids.antigo)), 200);
-      const contratante = artigo(p, 'Contratante');
-      await acionar(p, contratante.getByRole('button', { name: 'Gerar link', exact: true }), daFesta(ids.antigo));
-      await p.getByText('aparece só agora').waitFor();
-      await p.getByRole('button', { name: 'Copiar link', exact: true }).click();
-      await p.getByText('Link copiado.').waitFor();
-      guardar(await ultimoCopiado(p));
-      assert.equal(await p.getByText('Link do cliente').count(), 0);
-      await foto(p, '1440-festa-chave-desligada');
-      assert.equal(await abrir(p, '/clientes/' + ids.antigo.clienteId, doCliente(ids.antigo)), 200);
-      await p.getByText('Bia Link Antigo').first().waitFor();
-      await p.waitForTimeout(500);
-      assert.equal(await ficha(p).count(), 0);
-      assert.deepEqual(g.erros, []);
-    } finally { await g.ctx.close(); }
-    semTokenNoLog('next-desligada.log');
-  } finally { await parar(servidor); }
-});
+    assert.equal(await abrir(o.pagina, '/clientes/' + ids.semLink.clienteId, doCliente(ids.semLink)), 403);
+    await o.pagina.getByText('Ana Sem Link').first().waitFor();
+    await o.pagina.waitForTimeout(500);
+    assert.equal(await ficha(o.pagina).count(), 0);
+    assert.equal(o.erros.length, 0, 'sem erro de página');
+  } finally { await o.ctx.close(); }
+}));
+
+test('chave desligada: a festa segue com o link por festa e a ficha não mostra a seção', () => cenario(false, async () => {
+  const g = await entrar(ids.gestao);
+  const p = g.pagina;
+  try {
+    assert.equal(await abrir(p, '/admin/festas/' + ids.antigo.festaId, doCliente(ids.antigo)), 200);
+    const contratante = artigo(p, 'Contratante');
+    await acionar(p, contratante.getByRole('button', { name: 'Gerar link', exact: true }), daFesta(ids.antigo));
+    await p.getByText('aparece só agora').waitFor();
+    await p.getByRole('button', { name: 'Copiar link', exact: true }).click();
+    await p.getByText('Link copiado.').waitFor();
+    guardar(await ultimoCopiado(p));
+    assert.equal(await p.getByText('Link do cliente').count(), 0);
+    await foto(p, '1440-festa-chave-desligada');
+    assert.equal(await abrir(p, '/clientes/' + ids.antigo.clienteId, doCliente(ids.antigo)), 200);
+    await p.getByText('Bia Link Antigo').first().waitFor();
+    await p.waitForTimeout(500);
+    assert.equal(await ficha(p).count(), 0);
+    assert.equal(g.erros.length, 0, 'sem erro de página');
+  } finally { await g.ctx.close(); }
+}));

@@ -13,7 +13,7 @@ export default function AreaFamiliaDoCliente({ clienteId }: { clienteId: string 
   const festas = vinculo.estado?.festasAbertas ?? [];
   return <article className={`${styles.profileCard} ${styles.fullWidth}`}>
     <div className={styles.cardLabel}>Área da família</div>
-    <LinkClienteCartao vinculo={vinculo} />
+    <div style={{ fontSize: 13 }}><LinkClienteCartao vinculo={vinculo} /></div>
     {festas.length > 0 && <>
       <p style={{ marginTop: 14 }}>Festas com a área aberta:</p>
       <ul className={styles.detailBullets}>
