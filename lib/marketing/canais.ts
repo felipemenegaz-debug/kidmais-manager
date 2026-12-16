@@ -69,6 +69,7 @@ export async function estadoDosCanais(tx: DbExecutor, empresaId: string, env: En
     const parametros = new URLSearchParams({ utm_source: c.utmSource, utm_medium: c.utmMedium, utm_campaign: c.codigo, campaign_id: c.id });
     const noExterno = externo && c.destinoExterno;
     return { id: c.id, codigo: c.codigo, nome: c.nome, canal: c.canal, status: c.status,
+      destinoExterno: noExterno, siteId: noExterno ? null : site?.id ?? null,
       link: noExterno ? `${SITE_KIDMAIS}/?${parametros}` : site ? linkDaCampanha(base, site.slug, c.codigo) : null,
       linkNoAr: noExterno || site?.publicado === true };
   });

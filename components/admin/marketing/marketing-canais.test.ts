@@ -6,7 +6,7 @@ import * as apresentacao from '../../../lib/marketing/apresentacao.ts';
 import { carregarComponente, cssFalso, elementos, texto } from '../teste-componente.ts';
 
 const LINK = 'https://iafest.test/s/alegria/c/google-busca';
-const campanha = (extra: Record<string, unknown> = {}) => ({ id: 'c1', codigo: 'google-busca', nome: 'Busca Google', canal: 'GOOGLE', status: 'ATIVA', link: LINK, linkNoAr: true, ultimoClique: null, ...extra });
+const campanha = (extra: Record<string, unknown> = {}) => ({ id: 'c1', codigo: 'google-busca', nome: 'Busca Google', canal: 'GOOGLE', status: 'ATIVA', link: LINK, siteId: 's', destinoExterno: false, linkNoAr: true, ultimoClique: null, ...extra });
 function tela(mudar: Record<string, unknown> = {}, enviar?: (padrao: unknown) => Promise<unknown>) {
   const enviados: Array<[string, unknown]> = [];
   const dados = { sites: [{ id: 's', slug: 'alegria', unidadeId: null, publicado: true, formulario: true, whatsapp: 'ATENDIDO' }], campanhas: [campanha()], siteExterno: null,
@@ -51,6 +51,54 @@ test('estado real: nada é dito pronto sem confirmação do servidor', () => {
   const s = texto(t.render());
   assert.match(s, /Conversas ainda não chegam/); assert.match(s, /Origem das conversas indisponível/); assert.doesNotMatch(s, /Conversas chegando/);
   assert.match(texto(tela({ sites: [] }).render()), /Site fora do ar/);
+});
+
+test('o domínio cadastrado não encobre o destino fora do ar e o aviso antecede a cópia de teste', () => {
+  const dados = { siteExterno: 'buffet.test', campanhas: [campanha({ siteId: 'rascunho', linkNoAr: false })] };
+  const t = tela(dados), s = texto(t.render());
+  assert.doesNotMatch(s, /Pronto|Site próprio|Pedidos feitos pelo formulário/);
+  assert.match(s, /Site fora do ar.*escolha buffet\.test.*Site de destino.*google-busca.*Copiar para teste/);
+  assert.equal(t.botao('Copiar para teste de Busca Google')?.props['aria-describedby'], 'destino-c1');
+  const leitura = texto(tela({ ...dados, capacidades: ['MARKETING_VISUALIZAR'] }).render());
+  assert.match(leitura, /Peça à Gestão/);
+  assert.doesNotMatch(leitura, /edite a campanha|Abrir Campanhas/);
+});
+
+test('site próprio e interno no mesmo canal respeitam a escolha de cada campanha', () => {
+  const externa = campanha({ id: 'c2', nome: 'Externa', link: 'https://buffet.test/?campaign_id=c2', siteId: null, destinoExterno: true });
+  const propria = texto(tela({ siteExterno: 'buffet.test', campanhas: [externa] }).render());
+  assert.match(propria, /Conferir.*Site próprio.*precisa enviar a origem.*Copiar link/);
+  assert.doesNotMatch(propria, /Pronto|Site fora do ar|Pedidos feitos pelo formulário/);
+  const mista = tela({ siteExterno: 'buffet.test', campanhas: [externa, campanha({ linkNoAr: false })] });
+  assert.ok(mista.botao('Copiar link de Externa'));
+  assert.ok(mista.botao('Copiar para teste de Busca Google'));
+  assert.doesNotMatch(texto(mista.render()), /Pronto/);
+  mista.clicar('Anúncios no Facebook e Instagram');
+  assert.doesNotMatch(texto(mista.render()), /Site próprio|Site fora do ar|Copiar para teste/);
+});
+
+test('site indisponível não gera QR para impressão e campanha sem site não oferece cópia', () => {
+  const t = tela({ campanhas: [campanha({ canal: 'OFFLINE', linkNoAr: false })] });
+  t.clicar('Panfleto, banner e fachada');
+  assert.ok(t.botao('Copiar para teste de Busca Google'));
+  assert.equal(t.botao('Baixar QR code de Busca Google'), undefined);
+  assert.match(texto(t.render()), /teste o endereço no passo 4/);
+  assert.doesNotMatch(texto(t.render()), /Onde usar|O que copiar/);
+  const sem = tela({ sites: [], campanhas: [campanha({ siteId: null, link: null, linkNoAr: false })] });
+  assert.doesNotMatch(texto(sem.render()), /Pronto|Copiar link|Copiar para teste/);
+});
+
+test('um destino fora do ar não oculta a falta de meios de contato de outro site do canal', () => {
+  const t = tela({
+    sites: [{ id: 's', publicado: true, formulario: false, whatsapp: 'SEM_BOTAO' }, { id: 'r', publicado: false }],
+    campanhas: [campanha(), campanha({ id: 'c2', nome: 'Rascunho', siteId: 'r', linkNoAr: false })],
+  });
+  const s = texto(t.render());
+  assert.match(s, /Site fora do ar/);
+  assert.match(s, /Site sem formulário e sem botão de WhatsApp/);
+  assert.doesNotMatch(s, /O pedido enviado pelo formulário do site chega ligado/);
+  assert.ok(t.botao('Copiar link de Busca Google'));
+  assert.ok(t.botao('Copiar para teste de Rascunho'));
 });
 
 test('sem campanha: quem edita recebe o caminho, quem só vê recebe a orientação', () => {

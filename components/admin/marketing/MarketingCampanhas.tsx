@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
 import type { Campanha, CanalCampanha } from '@/lib/marketing/campanhas';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
-import { CANAIS_CAMPANHA_UI, ROTULO_CANAL_UI, linkDaCampanha, baixarQrCampanha } from '@/lib/marketing/campanhas-ui';
+import { AVISO_SITE_PROPRIO, avisoSiteForaDoAr, CANAIS_CAMPANHA_UI, ROTULO_CANAL_UI, linkDaCampanha, baixarQrCampanha } from '@/lib/marketing/campanhas-ui';
 import { centavosDeTexto, dataBr, reais, receitaContratadaTexto, ROTULO_STATUS_CAMPANHA } from '@/lib/marketing/apresentacao';
 import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
@@ -13,7 +13,7 @@ import { CabecalhoMarketing, EstadoCarga, enviarMarketing, useMarketing } from '
 import styles from './marketing.module.css';
 
 type Dados = {
-  resultados: LinhaPainel[]; campanhas: Campanha[]; origens: OpcaoOrigem[]; sites: Array<{ id: string; slug: string; unidadeId: string | null; estado: string }>;
+  resultados: LinhaPainel[]; campanhas: Campanha[]; origens: OpcaoOrigem[]; sites: Array<{ id: string; slug: string; unidadeId: string | null; estado: string; noAr: boolean }>;
   unidades: Array<{ id: string; nome: string }>; padraoPorCanal: Record<CanalCampanha, { utmSource: string; utmMedium: string; origem: string }>;
   siteKidmais?: string | null; origemPlataforma: string; capacidades: string[];
 };
@@ -126,7 +126,7 @@ export default function MarketingCampanhas({ dataInicial }: { dataInicial?: stri
 
   const siteDe = (c: Campanha) => dados?.sites.find((s) => s.id === c.siteId) ?? dados?.sites.find((s) => s.unidadeId === c.unidadeId) ?? dados?.sites[0] ?? null;
   return <main className={styles.pagina}>
-    <CabecalhoMarketing titulo="Campanhas" descricao="Cada campanha gera um link rastreável para o site do buffet. Quem chega pelo link e pede orçamento fica atribuído à campanha."
+    <CabecalhoMarketing titulo="Campanhas" descricao="Confira o destino antes de divulgar. Use o link de cada campanha para identificar a origem dos pedidos."
       acao={podeEditar ? <AdminPrimaryButton type="button" onClick={nova}>+ Nova campanha</AdminPrimaryButton> : undefined} />
     <div className={styles.filtros}><label className={styles.check}><input type="checkbox" checked={arquivadas} onChange={(e) => setArquivadas(e.target.checked)} /> Mostrar arquivadas</label></div>
     {aviso && !form && <p className={styles.aviso} role="alert">{aviso}</p>}
@@ -140,7 +140,10 @@ export default function MarketingCampanhas({ dataInicial }: { dataInicial?: stri
           const site = siteDe(c);
           const parametros = new URLSearchParams({ utm_source: c.utmSource, utm_medium: c.utmMedium, utm_campaign: c.codigo, campaign_id: c.id });
           // r2 (P2 do Astra r1): externo só a campanha marcada; as demais (sem site inclusive) seguem a resolução de antes.
-          const link = dados.siteKidmais && c.destinoExterno ? `${dados.siteKidmais}/?${parametros}` : site ? linkDaCampanha(dados.origemPlataforma, site.slug, c.codigo) : null;
+          const externo = !!dados.siteKidmais && c.destinoExterno;
+          const indisponivel = !externo && !site?.noAr;
+          const dominio = dados.siteKidmais ? new URL(dados.siteKidmais).host : null;
+          const link = externo ? `${dados.siteKidmais}/?${parametros}` : site ? linkDaCampanha(dados.origemPlataforma, site.slug, c.codigo) : null;
           return <section key={c.id} className={styles.cartao} aria-labelledby={`camp-${c.id}`}>
             <div className={`${styles.topo} ${styles.cabecalhoCampanha}`}>
               <div><h2 id={`camp-${c.id}`}>{c.nome} <span className={c.status === 'ATIVA' ? styles.seloAtivo : c.status === 'PAUSADA' ? styles.seloAlerta : styles.selo}>{ROTULO_STATUS_CAMPANHA[c.status]}</span></h2>
@@ -155,10 +158,15 @@ export default function MarketingCampanhas({ dataInicial }: { dataInicial?: stri
               </div>}
             </div>
             <p>{resultado?.contatos ?? 0} pedidos · {resultado?.contratos ?? 0} contratos · Receita: {resultado ? receitaContratadaTexto(resultado) : reais(0)}</p><p className={styles.muted}>Resultados acumulados até hoje.</p>
+            {externo && <p className={styles.info} id={`destino-${c.id}`}>Site próprio ({dominio}). {AVISO_SITE_PROPRIO}</p>}
+            {indisponivel && <p className={styles.aviso} id={`destino-${c.id}`}>{avisoSiteForaDoAr(dominio, podeEditar && c.status !== 'ARQUIVADA')}</p>}
             {link ? <div className={styles.acoes}><code className={styles.link}>{link}</code>
-              <button type="button" className={styles.secundario} onClick={() => void copiar(link, c.id)}>{copiado === c.id ? 'Copiado!' : 'Copiar link'}</button><button type="button" className={styles.secundario} onClick={()=>void baixarQrCampanha(link,c.codigo).catch(()=>setAviso('Não foi possível baixar o QR code.'))}>Baixar QR code</button></div>
+              <button type="button" className={styles.secundario} aria-describedby={externo || indisponivel ? `destino-${c.id}` : undefined} onClick={() => void copiar(link, c.id)}>
+                {copiado === c.id ? 'Copiado!' : indisponivel ? 'Copiar para teste' : 'Copiar link'}
+              </button>
+              {!indisponivel && <button type="button" className={styles.secundario} onClick={() => void baixarQrCampanha(link, c.codigo).catch(() => setAviso('Não foi possível baixar o QR code.'))}>Baixar QR code</button>}</div>
               : <p className={styles.muted}>Link disponível depois que o site existir.</p>}
-            <p className={styles.muted}>Pausar ou passar da data de fim não quebra o link: contatos continuam sendo atribuídos; só arquivar deixa de atribuir.</p>
+            <p className={styles.muted}>Com o site no ar e integrado, pausar ou passar da data de fim mantém a atribuição. Entre essas ações, só arquivar deixa de atribuir novos contatos à campanha.</p>
           </section>;
         })}
     </>}
