@@ -293,6 +293,14 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       });
       assert.equal((await cartao(f))!.origem, null, "ordem não comprovada");
       assert.equal((await origens(f))[0].contato_id, null, "nem fica ligada a este cartão");
+      const g = "5561900016268";
+      await comCapturaAdiada(g, async () => {
+        await postar(g, "wamid.T3", FESTA, { quando }); await processar();
+        await postar(g, "wamid.T4", "Oi, vi o anúncio", { referral, quando }); await processar();
+        await postar(g, "wamid.T5", FESTA, { quando: quando + 1000 }); await processar();
+      });
+      const k = (await cartao(g))!;
+      assert.deepEqual([k.origem, (await origens(g))[0].contato_id], [null, k.id], "novo pedido depois do empate: ligada, sem virar origem");
     });
 
     await t.test("U protocolo comprovado de campanha arquivada: a referência escrita não ocupa o lugar", async () => {
@@ -510,6 +518,15 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       await q("DELETE FROM marketing_whatsapp_protocolos WHERE empresa_id = $1", [A.empresa]);
       await semear(5, A.empresa, A.site, A.campanha, "25 hours"); await protocolo();
       assert.equal(await total(A.empresa), 1, "os vencidos saíram, só o novo fica");
+      // Cada unidade pode ter o próprio site: o teto de um não conta nem apaga os protocolos do outro.
+      await q("DELETE FROM marketing_whatsapp_protocolos");
+      const unidade = await id("INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, 'Unidade sintética', 'SUSPENSO') RETURNING id::text", [A.empresa, cod("un-")]);
+      const outroSite = await id(`INSERT INTO marketing_sites (empresa_id, estabelecimento_id, slug, rascunho, criado_por, atualizado_por)
+        VALUES ($1::uuid, $2::uuid, $3, '{}', $4::uuid, $4::uuid) RETURNING id::text`, [A.empresa, unidade, cod("site-"), A.usuario]);
+      await semear(MAX_VIVOS_POR_SITE, A.empresa, A.site, A.campanha, "1 hour"); await semear(3, A.empresa, outroSite, A.campanha, "2 hours");
+      assert.ok(await protocolo());
+      const porSite = async (siteId: string) => (await q<{ n: number }>("SELECT count(*)::int AS n FROM marketing_whatsapp_protocolos WHERE site_id = $1", [siteId]))[0].n;
+      assert.deepEqual([await porSite(A.site), await porSite(outroSite)], [MAX_VIVOS_POR_SITE, 3], "o outro site da empresa não entra na conta nem perde nada");
       await q("DELETE FROM marketing_whatsapp_protocolos");
     });
 
