@@ -246,6 +246,15 @@ function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, re
   }
   return trocas;
 }
+/**
+ * Apresentação (16/12/2026): a versão nova concorda o artigo com o nome da empresa ("do Buffet p7b"; a cópia fixa diz
+ * "da"). É a única diferença de texto aceita, e só nessa frase exata; o resto da saída segue igual.
+ */
+function comArtigoNovo<T>(antiga: T): { saida: T; trocou: boolean } {
+  const bruta = JSON.stringify(antiga);
+  const nova = bruta.replaceAll(`Sou o Wall-e, agente inteligente da ${CONFIG.nome}.`, `Sou o Wall-e, agente inteligente do ${CONFIG.nome}.`);
+  return { saida: JSON.parse(nova) as T, trocou: nova !== bruta };
+}
 const contextoDe = (empresa: { codigoPacote: string; unidades: string[] }) => ({
   data: '2027-02-20', turno: 'TURNO_ANTIGO', convidados: 70, pacote: empresa.codigoPacote, unidade: empresa.unidades[1] ?? empresa.unidades[0] ?? null, tema: 'Dinossauros', apresentado: true,
   assuntos: ['PRECOS'],
@@ -339,7 +348,7 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
         process.env.AGENDA_PUBLICA_EMPRESA_ID = '00000000-0000-4000-8000-0000000000aa';
         const regime = caso === 'com a 139 fora do regime' ? consultaRegime : null;
         const com077 = (await a.query("SELECT to_regclass('public.empresa_regras_pagamento') IS NOT NULL AS ok")).rows[0].ok as boolean;
-        let comparacoes = 0, trocas = 0;
+        let comparacoes = 0, trocas = 0, apresentacoes = 0;
         for (const E of [C, D]) {
           const pag: PagamentoEsperado = { com077, empresa: E.empresa };
           const n = await catalogo(nova, E.empresa);
@@ -355,7 +364,9 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
             const rn = await chamar(nova, E.empresa, texto, ctx, semEfeito);
             const ro = await chamar(antiga, E.empresa, texto, ctx, semEfeito);
             const rotulo = `${caso} ${semEfeito ? 'sem efeito' : 'normal'} "${texto}"`;
-            assert.deepEqual(rn.saida, ro.saida, `${rotulo}: saídas, fontes e contexto iguais`);
+            const esperada = comArtigoNovo(ro.saida);
+            if (esperada.trocou) apresentacoes++;
+            assert.deepEqual(rn.saida, esperada.saida, `${rotulo}: saídas, fontes e contexto iguais`);
             assert.deepEqual(rn.pedidos, ro.pedidos, `${rotulo}: pedido ao modelo igual`);
             assert.equal(rn.modelo, ro.modelo, `${rotulo}: chamadas do modelo iguais`);
             trocas += mesmasIdas(rn.sql, ro.sql, rotulo, regime, pag);
@@ -371,6 +382,7 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
             trocas += mesmasIdas(en.sql, eo.sql, `${caso}: erro`, regime, null);
           } finally { vez.falhar = null; }
         }
+        assert.ok(apresentacoes > 0, `${caso}: a apresentação com o nome da empresa foi comparada`);
         if (regime) assert.ok(trocas > 0, `${caso}: a consulta do regime substituiu a das unidades`);
         medidas[`V5 ${caso}`] = { comparacoes, trocasDeConsulta: trocas, com077 };
         if (caso === 'sem a 062') await a.query('ROLLBACK TO SAVEPOINT sem062');
