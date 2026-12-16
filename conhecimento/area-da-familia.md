@@ -21,6 +21,8 @@ Se você não vê essa parte da tela, peça a quem tem acesso de Gestão.
 
 Se a família só perdeu a mensagem, não gere outro link: com o **Link do cliente** na tela, clique em **Copiar mensagem pronta** e envie de novo. Cada vez que alguém da equipe vê ou copia o link fica registrada.
 
+Se os botões de copiar não aparecerem, clique em **Gerar link novo** e envie o novo à família: o anterior deixa de funcionar.
+
 Se o link foi para a pessoa errada, clique em **Gerar link novo**. O anterior deixa de funcionar, e é preciso enviar o novo à família. Quem já entrou continua conectado. Para tirar todos, abra a festa e clique em **Desconectar todos**.
 
 ## Segundo responsável
