@@ -20,13 +20,14 @@ type AssinaturaGravada = {
   assinado_em: Date; identidade_snapshot: { nome?: string | null };
 };
 
-const METODOS: Record<string, string> = {
-  SESSAO_REAUTENTICADA: 'Assinatura eletrônica no sistema, com a senha confirmada na hora.',
-  OTP: 'Assinatura eletrônica com código de verificação enviado ao cliente.',
+/** Texto completo (página separada) e curto (bloco da última página). */
+const METODOS: Record<string, { metodo: string; metodoCurto: string }> = {
+  SESSAO_REAUTENTICADA: { metodo: 'Assinatura eletrônica no sistema, com a senha confirmada na hora.', metodoCurto: 'Com senha confirmada' },
+  OTP: { metodo: 'Assinatura eletrônica com código de verificação enviado ao cliente.', metodoCurto: 'Com código enviado ao cliente' },
 };
 
 /**
- * Depois da última assinatura eletrônica, grava uma vez o contrato aceito com a página das datas. Chamada dentro da
+ * Depois da última assinatura eletrônica, grava uma vez o contrato aceito com as datas (no bloco da última página ou, sem ele, numa página a mais). Chamada dentro da
  * transação do aceite, toda em SAVEPOINT (inclusive a consulta ao catálogo): se só este arquivo falhar, a assinatura continua valendo e o erro vai para o log.
  * Só usa assinaturas do MESMO documento, versão e hash; o banco repete a conferência (trigger da 164).
  */
@@ -58,7 +59,7 @@ export async function gravarContratoComAssinaturas(
         const nome = a.identidade_snapshot.nome?.trim();
         const metodo = METODOS[a.metodo];
         if (!nome || !metodo) throw new Error('Assinatura sem nome ou método conhecido.');
-        return { parte: a.parte === 'CLIENTE' ? 'CONTRATANTE' : 'CONTRATADA', nome, assinadoEm: a.assinado_em, metodo };
+        return { parte: a.parte === 'CLIENTE' ? 'CONTRATANTE' : 'CONTRATADA', nome, assinadoEm: a.assinado_em, ...metodo };
       }),
     });
     const d = await guardarDocumento(tx, {

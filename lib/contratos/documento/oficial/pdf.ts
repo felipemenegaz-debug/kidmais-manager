@@ -1,4 +1,4 @@
-import { nomeNoEspacoPdf } from "../nome-empresa-pdf.ts";
+import { larguraTextoPdf, nomeNoEspacoPdf } from "../nome-empresa-pdf.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -249,7 +249,67 @@ function appendWrappedLines(
   return { command, y };
 }
 
-function buildBodies(documento: ContratoOficialRenderizado) {
+/**
+ * Área que o registro das assinaturas preenche depois da última assinatura: `x`, `topo`, largura e altura da caixa. Vai
+ * no dicionário da última página (chave própria, ignorada pelos leitores), porque a posição muda com o contrato. As
+ * medidas valem para documentos que já estão aguardando assinatura: mudá-las pede outra chave.
+ */
+export const CHAVE_AREA_ASSINATURAS = "KMAssinaturasV1";
+export const AREA_ASSINATURAS = { largura: CONTENT_WIDTH, altura: 80, margem: 13, coluna: CONTENT_WIDTH / 2, conteudo: 41 } as const;
+const COLUNAS_ASSINATURAS = ["CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)"];
+type Corpo = { pages: string[]; areaTopo: number | null };
+type BlocoAssinaturas = NonNullable<ContratoOficialRenderizado["blocoAssinaturas"]>;
+
+/** Quebra pela largura real das letras, inclusive no meio de uma palavra maior que a linha: nada sai da página nem se perde. */
+export function quebrarPorLargura(valor: string, tamanho: number, largura: number): string[] {
+  const linhas: string[] = [];
+  let atual = "";
+  for (const palavra of normalizarTextoPdf(valor).split(/\s+/).filter(Boolean)) {
+    const junto = atual ? `${atual} ${palavra}` : palavra;
+    if (larguraTextoPdf(junto, tamanho) <= largura) { atual = junto; continue; }
+    if (atual) linhas.push(atual);
+    atual = "";
+    for (const letra of palavra) {
+      if (atual && larguraTextoPdf(atual + letra, tamanho) > largura) { linhas.push(atual); atual = ""; }
+      atual += letra;
+    }
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
+/** Altura inteira do bloco: ele nunca se divide entre páginas. */
+function alturaBlocoAssinaturas(bloco: BlocoAssinaturas) {
+  const linhas = (valor: string, tamanho: number) => quebrarPorLargura(valor, tamanho, CONTENT_WIDTH).length;
+  return 30 + linhas(bloco.criacao, 8.9) * 11.2 + 2 + (bloco.aceite ? linhas(bloco.aceite, 8.6) * 10.8 + 3 : 0)
+    + bloco.partes.reduce((total, p) => total + linhas(p, 8.9) * 11.2, 0) + AREA_ASSINATURAS.altura + 12;
+}
+
+function desenharBlocoAssinaturas(inicial: PageState, bloco: BlocoAssinaturas): { state: PageState; areaTopo: number } {
+  const state = { ...sectionTitle(inicial, "ASSINATURAS", true) };
+  const escrever = (valor: string, fonte: PdfFont, tamanho: number, entrelinha: number, depois: number) => {
+    for (const l of quebrarPorLargura(valor, tamanho, CONTENT_WIDTH)) {
+      state.command += texto(l, MARGIN_X, state.y, tamanho, fonte, COLORS.text);
+      state.y -= entrelinha;
+    }
+    state.y -= depois;
+  };
+  escrever(bloco.criacao, "F2", 8.9, 11.2, 2);
+  if (bloco.aceite) escrever(bloco.aceite, "F1", 8.6, 10.8, 3);
+  for (const item of bloco.partes) escrever(item, "F1", 8.9, 11.2, 0);
+  const areaTopo = Number(state.y.toFixed(2));
+  const { largura, altura, margem, coluna } = AREA_ASSINATURAS;
+  state.command += rect(MARGIN_X, areaTopo, largura, altura, { stroke: COLORS.line, lineWidth: 0.7 });
+  // Texto que também vale para o contrato assinado em papel, em que a área fica vazia.
+  state.command += texto("Registro das assinaturas eletrônicas. Horário de Brasília.", MARGIN_X + margem, areaTopo - 13, 7.6, "F1", COLORS.muted);
+  COLUNAS_ASSINATURAS.forEach((rotulo, i) => {
+    state.command += texto(rotulo, MARGIN_X + margem + i * coluna, areaTopo - 28, 7.6, "F2", COLORS.purple);
+  });
+  state.command += texto("Comprovantes individuais disponíveis junto do contrato.", MARGIN_X, areaTopo - altura - 11, 7.6, "F1", COLORS.muted);
+  return { state: { command: state.command, y: areaTopo - altura - 12 }, areaTopo };
+}
+
+function buildBodies(documento: ContratoOficialRenderizado): Corpo {
   const pages: string[] = [];
   let state: PageState = { command: "", y: TOP_Y };
 
@@ -314,6 +374,12 @@ function buildBodies(documento: ContratoOficialRenderizado) {
   state = sectionTitle(state, "OBSERVAÇÕES DA CONTRATAÇÃO");
   for (const item of documento.observacoes) paragraph(item, { size: 8.9, leading: 11.7 });
 
+  if (documento.blocoAssinaturas) {
+    ensure(alturaBlocoAssinaturas(documento.blocoAssinaturas));
+    const bloco = desenharBlocoAssinaturas(state, documento.blocoAssinaturas);
+    return { pages: [...pages, bloco.state.command], areaTopo: bloco.areaTopo };
+  }
+
   ensure(150);
   state = sectionTitle(state, "INTEGRIDADE E ACEITE ELETRÔNICO");
   for (const item of documento.integridade) {
@@ -338,7 +404,7 @@ function buildBodies(documento: ContratoOficialRenderizado) {
   }
 
   pages.push(state.command);
-  return pages;
+  return { pages, areaTopo: null };
 }
 
 const TOP_Y_COMPACTO = 742;
@@ -350,7 +416,7 @@ const LEADING_COMPACTO = 11.2;
  * caber em 2 páginas. Caminho separado de `buildBodies`, que fica intocado (bytes das versões 1 a 5 e dos modelos das
  * empresas).
  */
-function buildBodiesCompacto(documento: ContratoOficialRenderizado) {
+function buildBodiesCompacto(documento: ContratoOficialRenderizado): Corpo {
   const pages: string[] = [];
   let state: PageState = { command: "", y: TOP_Y_COMPACTO };
 
@@ -413,6 +479,13 @@ function buildBodiesCompacto(documento: ContratoOficialRenderizado) {
     for (const item of observacoes) paragraph(item);
   }
 
+  if (documento.blocoAssinaturas) {
+    ensure(alturaBlocoAssinaturas(documento.blocoAssinaturas) + 4);
+    state.y -= 4;
+    const bloco = desenharBlocoAssinaturas(state, documento.blocoAssinaturas);
+    return { pages: [...pages, bloco.state.command], areaTopo: bloco.areaTopo };
+  }
+
   ensure(70);
   state.y -= 4;
   state = sectionTitle(state, "INTEGRIDADE E ACEITE ELETRÔNICO", true);
@@ -437,7 +510,7 @@ function buildBodiesCompacto(documento: ContratoOficialRenderizado) {
   });
 
   pages.push(state.command);
-  return pages;
+  return { pages, areaTopo: null };
 }
 
 export function latin1(value: string) {
@@ -449,7 +522,9 @@ export function latin1(value: string) {
  * regenerado e conferido com o hash da versão assinada: esse caminho precisa continuar idêntico, byte a byte.
  */
 export function gerarPdfContratoOficial(documento: ContratoOficialRenderizado, opcoes: { logo?: boolean } = {}): Buffer {
-  const bodies = documento.layout === "compacto" ? buildBodiesCompacto(documento) : buildBodies(documento);
+  // Desde a V9 o fecho do contrato é o bloco de assinaturas, que depende do instante de criação. Sem ele só se leem cláusulas (Wall-e).
+  if (documento.templateVersao >= 9 && !documento.blocoAssinaturas) throw new Error("Contrato sem a data de criação: PDF não emitido.");
+  const { pages: bodies, areaTopo } = documento.layout === "compacto" ? buildBodiesCompacto(documento) : buildBodies(documento);
   const logo = opcoes.logo === false ? null : carregarLogo();
   const neutra = marcaNeutra(documento, opcoes.logo !== false);
   const regularId = 3;
@@ -491,7 +566,9 @@ export function gerarPdfContratoOficial(documento: ContratoOficialRenderizado, o
     const contentId = pageId + 1;
     const bytes = latin1(stream);
     const xObject = logoId ? ` /XObject << /Logo ${logoId} 0 R >>` : "";
-    add(pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH} ${A4_HEIGHT}] /Resources << /Font << /F1 ${regularId} 0 R /F2 ${boldId} 0 R /F3 ${monoId} 0 R >>${xObject} >> /Contents ${contentId} 0 R >>`);
+    const area = areaTopo !== null && index === streams.length - 1
+      ? ` /${CHAVE_AREA_ASSINATURAS} [${MARGIN_X} ${areaTopo.toFixed(2)} ${AREA_ASSINATURAS.largura} ${AREA_ASSINATURAS.altura}]` : "";
+    add(pageId, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH} ${A4_HEIGHT}] /Resources << /Font << /F1 ${regularId} 0 R /F2 ${boldId} 0 R /F3 ${monoId} 0 R >>${xObject} >> /Contents ${contentId} 0 R${area} >>`);
     add(contentId, Buffer.concat([latin1(`<< /Length ${bytes.length} >>\nstream\n`), bytes, latin1("endstream")]));
   });
 
