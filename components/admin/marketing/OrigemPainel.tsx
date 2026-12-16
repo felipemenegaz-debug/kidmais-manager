@@ -5,6 +5,7 @@ import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import { dataHoraBr } from '@/lib/marketing/apresentacao';
 import { enviarMarketing, useMarketing } from './comum';
 import { avisarAtribuicaoAlterada } from './atribuicao-alterada';
+import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from '@/lib/marketing/origem-anuncio';
 import styles from './marketing.module.css';
 
 type Dados = { vigente: Atribuicao | null; herdadaDoCliente?: Atribuicao | null; historico: Atribuicao[]; somenteLeitura?: boolean; origens: OpcaoOrigem[]; campanhas: Array<{ id: string; nome: string }>; outrasFestasDoCliente?: number | null };
@@ -23,10 +24,11 @@ export function sugestaoRecorrente(alvoTipo: AlvoAtribuicao, dados: Pick<Dados, 
 }
 
 const CANAIS: Array<[string, string]> = [['', 'Não informado'], ['WHATSAPP', 'WhatsApp'], ['TELEFONE', 'Telefone'], ['PRESENCIAL', 'Presencial'], ['EMAIL', 'E-mail'], ['FORMULARIO_SITE', 'Formulário do site'], ['OUTRO', 'Outro']];
-const METODO: Record<string, string> = { CAPTURADO: 'capturada pelo link', INFORMADO: 'informada', HERDADO: 'herdada do contato', DESCONHECIDO: 'sem evidência' };
+const METODO: Record<string, string> = { CAPTURADO: 'capturada automaticamente', INFORMADO: 'informada', HERDADO: 'herdada do contato', DESCONHECIDO: 'sem evidência' };
 
 function rotulo(codigo: string, origens: OpcaoOrigem[]) {
   if (codigo === 'DESCONHECIDA') return 'Desconhecida';
+  if (codigo === ORIGEM_ANUNCIO_META) return ROTULO_ANUNCIO_META;
   return origens.find((o) => o.codigo === codigo)?.rotulo ?? codigo;
 }
 

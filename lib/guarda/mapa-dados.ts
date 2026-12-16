@@ -199,6 +199,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   marketing_dominios: { EMPRESA: "host provedor status token_verificacao ultima_verificacao" },
   marketing_eventos: { SEM_DADO_PESSOAL: "tipo" },
   marketing_membership_capacidades: { EMPRESA: "capacidade motivo motivo_revogacao" },
+  // 162: protocolo do clique no site (vale 24 h, some no uso; os vencidos saem na rotina de retenção ou no próximo clique); só o hash do protocolo fica.
+  marketing_whatsapp_protocolos: { CAMPANHA: "identificadores", SEM_DADO_PESSOAL: "ambiente numero_destino token_hash" },
   marketing_origens_opcoes: { SEM_DADO_PESSOAL: "codigo rotulo" },
   marketing_saidas_contato: { PRESERVAR_SAIDA: "valor", SEM_DADO_PESSOAL: "motivo_encerramento origem tipo" },
   marketing_site_imagens: { EMPRESA: "conteudo descricao mime sha256" },
@@ -295,6 +297,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   // entrada_midia_id (144): referência da Meta que recupera a gravação de voz enquanto a entrada está pendente (o worker a
   // apaga ao sair de pendente); fica com as demais referências de mídia da conversa (textos r2, Astra r1, P2-5).
   whatsapp_atendimento_mensagens: { CAMPANHA: "entrada_midia_id midia_nome midia_url texto", SEM_DADO_PESSOAL: "ambiente direcao entrada_midia_tipo estado externa_id fonte midia_tipo motivo_cancelamento provedor_id texto_origem" },
+  // 162: o clique no anúncio é um identificador de quem clicou; o ID do anúncio e o tipo, não.
+  whatsapp_atendimento_origens: { CAMPANHA: "ctwa_clid identificadores", SEM_DADO_PESSOAL: "ambiente anuncio_id tipo" },
   whatsapp_atendimento_oportunidades: { SEM_DADO_PESSOAL: "ambiente" },
   whatsapp_atendimento_mensagens_prontas: { EMPRESA: "ambiente atalho categoria estado finalidade link midia_url pacote_codigo texto tipo titulo" },
   whatsapp_atendimento_mensagens_prontas_favoritas: { EMPRESA: "ambiente" },

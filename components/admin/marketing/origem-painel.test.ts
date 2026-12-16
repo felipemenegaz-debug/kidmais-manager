@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { carregarComponente, cssFalso, elementos, texto } from '../teste-componente.ts';
+import * as origemAnuncio from '../../../lib/marketing/origem-anuncio.ts';
 
 // 24/11/2026: contato registrado sem origem nasce "desconhecida (sem evidência)". No painel do CONTATO, informar a primeira
 // origem de verdade é "Informar origem", sem pedir motivo à equipe (o histórico recebe um motivo fixo, exigido pelo domínio).
@@ -17,7 +18,7 @@ function painel(alvoTipo: string, metodo: string, registradoPorNome: string | nu
   };
   if (comHistorico) dados.historico = [dados.vigente, { ...dados.vigente, id: 'h2', vigente: false, registradoPorNome: 'Bia' }];
   const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
-    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v },
+    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v }, '@/lib/marketing/origem-anuncio': origemAnuncio,
     './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => undefined }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; } },
     './marketing.module.css': cssFalso, './atribuicao-alterada': { avisarAtribuicaoAlterada: () => undefined },
   });
@@ -85,7 +86,7 @@ function painelRecorrente(opcoes: { alvoTipo?: string; vigente?: boolean; soment
     outrasFestasDoCliente: opcoes.outras === undefined ? 1 : opcoes.outras,
   };
   const h = carregarComponente('components/admin/marketing/OrigemPainel.tsx', {
-    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v },
+    '@/lib/marketing/apresentacao': { dataHoraBr: (v: string) => v }, '@/lib/marketing/origem-anuncio': origemAnuncio,
     './comum': { useMarketing: () => ({ dados, falha: null, carregando: false, recarregar: () => { recargas.n += 1; } }), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => {
       enviados.push(corpo);
       if (opcoes.erroGenerico) throw new Error('Sem conexão com o servidor.');

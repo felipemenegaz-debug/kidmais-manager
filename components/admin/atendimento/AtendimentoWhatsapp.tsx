@@ -8,10 +8,11 @@ import type { ResumoConversa } from '@/lib/whatsapp/atendimento/walle/resumo';
 import styles from './atendimento.module.css';
 import { MensagensProntas, type MidiaPronta } from './MensagensProntas';
 import { resumoEncerramento } from '@/lib/whatsapp/atendimento/encerramento';
-import { identificar, linkWhatsapp } from '@/lib/whatsapp/atendimento/identificacao';
+import { identificar, linkWhatsapp, textoDaChegada } from '@/lib/whatsapp/atendimento/identificacao';
 import { bloqueioDoCodigo, type BloqueioAtendimento } from '@/lib/whatsapp/atendimento/acesso-tela';
+import type { ChegadaDoContato } from '@/lib/whatsapp/atendimento/origem-chegada';
 
-type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; conversaId?: string | null; resumo: ResumoConversa | null } };
+type Dados = { usuarioId: string; conversas: ConversaLista[]; mensagens: MensagemLista[]; chegada?: ChegadaDoContato & { conversaId: string } | null; configuracao: ConfiguracaoAtendimento | null; automacaoDisponivel: boolean; canal: EstadoCanal; ia: { ia: boolean; orcamento: boolean }; podeConfigurar: boolean; wallE?: { disponivel: boolean; conversaId?: string | null; resumo: ResumoConversa | null } };
 type Filtro = 'TODAS' | 'AGUARDANDO_HUMANO' | 'MINHAS' | 'IA' | 'ENCERRADA';
 const FILTROS: [Filtro, string][] = [['TODAS', 'Todas'], ['AGUARDANDO_HUMANO', 'Aguardando equipe'], ['MINHAS', 'Com você'], ['IA', 'Com Wall-e'], ['ENCERRADA', 'Encerradas']];
 /** Estados em linguagem da equipe: quem está com a conversa agora. */
@@ -190,6 +191,7 @@ export default function AtendimentoWhatsapp() {
               <p className={styles.subtitulo}><span>{id.telefone}</span><span className={styles.selo} data-estado={conversa.estado}>{rotuloEstado(conversa, dados.usuarioId)}</span></p>
             </>; })()}
             <div className={styles.acoes}><button disabled={ocupado||conversa.nao_contatar||(conversa.estado==='HUMANO'&&conversa.responsavel_id===dados.usuarioId)} onClick={()=>void agir('assumir')}>Assumir</button><button className={styles.retomarIa} disabled={ocupado||conversa.nao_contatar||!dados.automacaoDisponivel||!dados.ia.ia||!dados.configuracao?.ativo||conversa.estado==='ENCERRADA'||conversa.estado==='IA'} onClick={()=>void agir('retomar')}>Devolver ao Wall-e</button><button ref={botaoEncerrar} aria-haspopup="dialog" disabled={ocupado||conversa.estado==='ENCERRADA'} onClick={abrirConfirmacaoEncerrar}>Encerrar</button><button type="button" aria-expanded={resumoAberto} aria-controls="resumo-conversa" onClick={()=>setResumoAberto(v=>!v)}>{resumoAberto ? 'Ocultar resumo' : 'Resumo'}</button>{(() => { const link = linkWhatsapp(conversa.contato); return link && <a className={styles.abrirWhatsapp} href={link} target="_blank" rel="noopener noreferrer" title="Abre esta conversa no WhatsApp do aparelho. Confira se é o WhatsApp do buffet.">Abrir no WhatsApp<span className={styles.oculto}> (abre em nova aba)</span></a>; })()}</div>
+            {dados.chegada?.conversaId === selecionada && <p className={styles.nota}>Origem comprovada: {textoDaChegada(dados.chegada)}, em {horario(dados.chegada.recebidaEm)}.</p>}
             {motivoRetomar && <p className={styles.nota}>{motivoRetomar}</p>}
             {conversa.nao_contatar && <p role="status">Este contato pediu para não receber mensagens. Novos envios estão bloqueados.</p>}
           </div>

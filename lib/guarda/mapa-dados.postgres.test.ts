@@ -4,7 +4,7 @@ import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-
 import { conferirMapa, TIPOS_CONFERIDOS } from "./mapa-dados.ts";
 
 /**
- * Guarda fase 3 (20/11/2026), PostgreSQL DESCARTÁVEL nos modelos 160 e 161 (inventário inteiro de migrations, menos a 098 como
+ * Guarda fase 3 (20/11/2026), PostgreSQL DESCARTÁVEL nos modelos 160, 161 e 162 (inventário inteiro de migrations, menos a 098 como
  * os demais modelos). Teste de guarda do mapa dos dados pessoais: toda coluna de texto, binária, JSON ou de endereço IP
  * do schema public precisa estar classificada em lib/guarda/mapa-dados.ts, e o mapa não pode citar coluna que não existe.
  * Coluna nova sem classificação faz a suíte FALHAR, para que a anonimização (fase 4) não deixe dado pessoal para trás.
@@ -22,10 +22,15 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
         ORDER BY 1, 2`, [TIPOS_CONFERIDOS.escalares, TIPOS_CONFERIDOS.vetores]);
     assert.ok(r.rows.length > 100, `inventário lido: ${r.rows.length} colunas`);
     const { faltam, sobram } = conferirMapa(r.rows);
-    // Sem a 161 no banco, o mapa já cita as duas tabelas dela: essas colunas, e só elas, sobram.
+    // Sem a 161 ou a 162 no banco, o mapa já cita as tabelas delas: essas colunas, e só elas, sobram.
     const com161 = (await c.query("SELECT to_regclass('public.cliente_links_area') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da161 = ["area_familia_link_eventos.motivo", "area_familia_link_eventos.tipo", "cliente_links_area.motivo_revogacao", "cliente_links_area.token_hash"];
-    assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: com161 ? [] : da161 },
+    const com162 = (await c.query("SELECT to_regclass('public.whatsapp_atendimento_origens') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da162 = ["marketing_whatsapp_protocolos.ambiente", "marketing_whatsapp_protocolos.identificadores", "marketing_whatsapp_protocolos.numero_destino",
+      "marketing_whatsapp_protocolos.token_hash", "whatsapp_atendimento_origens.ambiente", "whatsapp_atendimento_origens.anuncio_id",
+      "whatsapp_atendimento_origens.ctwa_clid", "whatsapp_atendimento_origens.identificadores", "whatsapp_atendimento_origens.tipo"];
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162)].sort();
+    assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }
 });

@@ -1,5 +1,6 @@
 import type { DbExecutor } from "../db/contracts.ts";
 import { MarketingError } from "./erros.ts";
+import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from "./origem-anuncio.ts";
 
 /**
  * Origem de AQUISIÇÃO (como a pessoa conheceu o buffet). Separada de:
@@ -37,7 +38,7 @@ export const ROTULO_CANAL_ATENDIMENTO: Record<CanalAtendimento, string> = {
 export const METODOS = ["CAPTURADO", "INFORMADO", "HERDADO", "DESCONHECIDO"] as const;
 export type MetodoAtribuicao = (typeof METODOS)[number];
 export const ROTULO_METODO: Record<MetodoAtribuicao, string> = {
-  CAPTURADO: "Capturado pelo link",
+  CAPTURADO: "Capturado automaticamente",
   INFORMADO: "Informado",
   HERDADO: "Herdado do contato",
   DESCONHECIDO: "Sem evidência",
@@ -61,6 +62,7 @@ export function mesclarOrigens(linhas: Array<{ codigo: string; rotulo: string; a
 
 export function rotuloOrigem(codigo: string, opcoes: OpcaoOrigem[]) {
   if (codigo === ORIGEM_DESCONHECIDA) return ROTULO_DESCONHECIDA;
+  if (codigo === ORIGEM_ANUNCIO_META) return ROTULO_ANUNCIO_META;
   return opcoes.find((o) => o.codigo === codigo)?.rotulo ?? ORIGENS_PADRAO.find((o) => o.codigo === codigo)?.rotulo ?? codigo;
 }
 
