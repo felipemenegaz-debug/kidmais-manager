@@ -89,8 +89,9 @@ async function subir(chave) {
   assert.deepEqual(donosDaPorta(PORTA_WEB), [], 'porta do Next livre antes de subir');
   const filho = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(PORTA_WEB)],
     { env: ambiente(chave), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  // A saída do servidor fica só em memória até o fim do cenário: nada bruto vai para o disco.
+  // A saída do servidor fica só em memória: nenhuma linha dela vai para o disco. `close` avisa que tudo foi lido.
   filho.saida = '';
+  filho.lido = new Promise(ok => filho.once('close', () => ok(true)));
   for (const fluxo of [filho.stdout, filho.stderr]) fluxo.setEncoding('utf8').on('data', d => { filho.saida += d; });
   try {
     for (let n = 0; n < 240; n++) {
@@ -232,19 +233,27 @@ async function abrir(pagina, caminho, rota) {
 }
 const tokens = [];
 const guardar = url => { assert.ok(formato(url), 'endereço no formato da área'); tokens.push(url.split('#')[1]); return url; };
-/** Apaga de um texto os tokens conhecidos e qualquer sequência com cara de token (43 caracteres base64url). */
-const limpar = texto => tokens.reduce((a, t) => a.replaceAll(t, '[oculto]'), String(texto))
-  .replace(/(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g, '[oculto]');
-/** Roda o cenário com o servidor no ar; passe ou falhe, confere a saída do servidor e só grava a versão limpa. */
+/**
+ * Token conhecido ou qualquer sequência onde caiba um (43 ou mais caracteres base64url, mesmo colada a um prefixo). Cobre o
+ * token que o servidor criou e o navegador nunca recebeu. A pasta do projeto sai antes: o nome dela também é longo.
+ */
+const SUSPEITA = /[A-Za-z0-9_-]{43,}/g;
+const semPasta = texto => [process.cwd(), process.cwd().replaceAll('\\', '/'), pathToFileURL(process.cwd()).href]
+  .reduce((a, p) => a.replaceAll(p, '.'), String(texto));
+const limpar = texto => tokens.reduce((a, t) => a.replaceAll(t, '[oculto]'), semPasta(texto)).replace(SUSPEITA, '[oculto]');
+const temToken = texto => tokens.some(t => texto.includes(t)) || semPasta(texto).search(SUSPEITA) >= 0;
+/** Roda o cenário com o servidor no ar; passe ou falhe, confere toda a saída dele e grava só o resultado da conferência. */
 async function cenario(chave, passos) {
   const servidor = await subir(chave);
   let falha;
   // O diagnóstico do Playwright pode citar o campo com o endereço: a falha também sai limpa.
   try { await passos(); } catch (e) { falha = limpar(e.stack ?? e); } finally { await parar(servidor); }
-  fs.writeFileSync(path.join(saida, `next-${chave ? 'ligada' : 'desligada'}.log`), limpar(servidor.saida));
-  const vazou = tokens.some(t => servidor.saida.includes(t)) || /minha-festa#[A-Za-z0-9_-]{43}/.test(servidor.saida);
-  if (falha) throw Error(falha + (vazou ? '\nE há token na saída do servidor.' : ''));
-  assert.ok(!vazou, 'nenhum token na saída do servidor');
+  const completa = await Promise.race([servidor.lido, espera(15000).then(() => false)]);
+  const problema = !completa ? 'a saída do servidor não terminou de ser lida' : temToken(servidor.saida) ? 'há token na saída do servidor' : null;
+  fs.writeFileSync(path.join(saida, `next-${chave ? 'ligada' : 'desligada'}.txt`),
+    `linhas do servidor conferidas: ${servidor.saida.split('\n').length}\nresultado: ${problema ?? 'nenhum token'}\n`);
+  if (falha) throw Error(falha + (problema ? '\nE ' + problema + '.' : ''));
+  assert.ok(!problema, problema ?? '');
 }
 
 test('chave ligada: cartão na festa e na ficha, segundo responsável, link antigo, sem festa aberta e operador', () => cenario(true, async () => {
