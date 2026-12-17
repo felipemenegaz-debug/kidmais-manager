@@ -219,13 +219,24 @@ async function precos(e: Estado) {
   const { itens, faltaUnidade } = await materiais(e, 'PRECOS', 'PRECOS');
   if (faltaUnidade) return;
   if (!itens.length) { dizer(e, 'Ainda não tenho a tabela de preços cadastrada para enviar por aqui.'); passar(e, 'INFORMACAO_INDISPONIVEL'); return; }
-  const novos = itens.filter((p) => p.tipo === 'DOCUMENTO' || p.tipo === 'IMAGEM').slice(0, 2);
-  const candidatos = novos.length ? novos : itens.slice(0, 1);
+  const ano = /\btabela(?: de (?:precos|valores))? (?:de |para |pra |em )?(20\d{2})\b/.exec(semAcento(e.texto))?.[1];
+  const anos = (p: ProntaAutorizada): string[] => [p.titulo, p.texto, p.arquivoNome].join(' ')
+    .replace(/R\$\s*[\d.,]+/gi, '').match(/(?<!\d)20\d{2}(?!\d)/g) ?? [];
+  const doAno = ano ? itens.filter(p => anos(p).includes(ano)) : [];
+  const validos = !ano ? itens : doAno.length ? doAno : itens.filter(p => !anos(p).length);
+  if (!validos.length) {
+    dizer(e, `Não encontrei uma tabela confirmada para ${ano}. Vou pedir à equipe que confira os valores.`);
+    passar(e, 'INFORMACAO_INDISPONIVEL');
+    return;
+  }
+  const novos = validos.filter((p) => p.tipo === 'DOCUMENTO' || p.tipo === 'IMAGEM').slice(0, 2);
+  const candidatos = novos.length ? novos : validos.slice(0, 1);
   // Pergunta de valor com tudo conhecido ("quanto fica o Completa dia 21 à noite?"): responde o cálculo sem repetir a
   // tabela já enviada. Pedido de reenvio: só a tabela, sem refazer o cálculo.
   const podeCalcular = !!(e.ctx.data && (e.ctx.turno || !e.catalogos.turnos.length) && e.ctx.convidados && e.ctx.pacote);
   const jaTem = candidatos.every((p) => jaEnviado(e.ctx, p.id, p.versao));
   if (!(podeCalcular && jaTem && !e.entendimento.reenviar) && candidatos.map((p) => usarMaterial(e, p)).some(Boolean)) dizer(e, 'Segue a nossa tabela de preços.');
+  if (ano && !doAno.length && !podeCalcular) dizer(e, `A tabela não informa o ano de validade. Para conferir o valor de uma festa em ${ano}, preciso da data, do horário, do pacote e do número de convidados.`);
   // Rodada 21: a capacidade não se repete a cada dado respondido ("segundo horário" não precisa dela de novo).
   if (!podeCalcular && (e.entendimento.entidades.convidados || pedeIntencao(e.texto, 'PRECOS'))) await capacidade(e);
   // Orçamento, continuação ("pra 80 pessoas" depois da tabela) ou resposta a só parte do que o preço perguntou ("sábado
@@ -344,7 +355,12 @@ async function disponibilidade(e: Estado, para: TipoIntencao = 'DISPONIBILIDADE'
   // Rodada 45 (h44 aa07): "o link pra eu ver as datas livres" sem data — o link pedido responde (sai mais abaixo); a data
   // não é perguntada. Sem link configurado, a data continua sendo pedida.
   if (!e.ctx.data && para === 'DISPONIBILIDADE' && e.entendimento.pedeLink && e.fontes.linkDisponibilidade?.()) return null;
-  if (!e.ctx.data) { perguntar(e, 'data', para); return null; }
+  if (!e.ctx.data) {
+    const ano = /\b(?:datas? (?:disponiveis|livres)|disponibilidade|agenda) (?:de |para |pra |em )?(20\d{2})\b/.exec(semAcento(e.texto))?.[1];
+    if (ano && para === 'DISPONIBILIDADE') dizer(e, `Para consultar os horários livres em ${ano}, preciso do dia e do mês da festa.`);
+    perguntar(e, 'data', para);
+    return null;
+  }
   // Rodada 44 (h43 aa76): "e no outro horário?" sem período na conversa — "outro" de nenhum: pergunta o período (como no
   // preço desde a rodada 38), sem repetir a consulta já feita.
   if (para === 'DISPONIBILIDADE' && /\b(?:o |no |do |pro |pra )?outro (?:horario|turno|periodo)\b/.test(semAcento(e.texto)) && !e.ctx.turno && !e.entendimento.entidades.turno) { perguntar(e, 'turno', para); return null; }
@@ -1053,6 +1069,16 @@ async function contrato(e: Estado, intencao: Intencao) {
   if (tema === 'SINAL') { dizer(e, 'O modelo de contrato vigente não tem uma cláusula de sinal. As condições de pagamento de cada festa ficam no Resumo da Contratação, preparado com a equipe.'); contratoPorAssunto(e); return; }
   if (tema === 'PAGAMENTO' && dizerFormasPagamento(e)) { contratoPorAssunto(e); return; }
   if (tema === 'PAGAMENTO') { dizer(e, 'As condições de pagamento são definidas na contratação de cada festa (Resumo da Contratação). Para combinar a forma de pagamento, a equipe ajuda.'); contratoPorAssunto(e); return; }
+  if (tema === 'GERAL' && e.entendimento.intencoes.some(i => ['PRECOS', 'DISPONIBILIDADE', 'PACOTES', 'CARDAPIO', 'DECORACAO', 'LOCALIZACAO'].includes(i.tipo)) && CONDICOES_EXPLICITAS.test(semAcento(e.texto))) {
+    // Somente depois de confirmar o modelo oficial, cláusulas integrais que independem do pacote.
+    const condicoes = [...clausulasDoTema('CORTESIA', null), ...clausulasDoTema('REMARCACAO', null)];
+    if (condicoes.length) {
+      dizer(e, 'Duas condições do contrato vigente sobre crianças e alteração de data\n' +
+        condicoes.map(({ clausula }) => `Cláusula ${clausula.numero} — “${clausula.texto}”`).join('\n'),
+        condicoes.map(({ modelo, clausula }) => ({ tipo: 'CONTRATO_MODELO', modelo: modelo.modeloCodigo, versao: modelo.templateVersao, clausula: clausula.numero, sha256: clausula.sha256 })));
+      return;
+    }
+  }
   if (tema === 'GERAL') { if (!contratoPorAssunto(e)) dizer(e, 'Posso explicar as condições gerais do contrato: cancelamento, remarcação, aumento de convidados, cortesia de crianças, horários, bebidas, danos e limpeza. Qual ponto você quer saber?'); return; }
   // Rodada 16: aumento de convidados e excedente SEM pacote ("pago o excedente?", "cada convidado a mais sai quanto?",
   // "dá pra aumentar o número de convidados depois?"). A cláusula 3 é a fonte e só o valor por pessoa excedente muda por
@@ -1177,13 +1203,17 @@ const MULTA_SEM_CLAUSULA = (texto: string) => { const t = semAcento(texto); retu
 const PEDE_TABELA = /\b(?:tabela|orcamento|pacotes?|valor(?:es)? da festa|preco da festa|quanto (?:custa|fica|sai) a festa)\b/;
 /** Pergunta sobre os pacotes em si (rodada 19): diferença, capacidade, duração, qual escolher. */
 // Rodada 23: também horas/tempo de festa ("a premium é 5 horas mesmo?", "quanto tempo de festa?") e o que inclui.
-const ATRIBUTO_DE_PACOTE = /\b(?:diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w*|duracao|quantas pessoas|quantos convidados|capacidade|qual pacote|quais pacotes|quais os pacotes|que pacotes|melhor pacote|pacote (?:ideal|indicado)|(?:tem|tenho|ter) quantos pacotes|quantas horas|\d+\s*horas|horas de festa|tempo de festa|quanto tempo|o que (?:vem|inclui|tem) n[oa])\b/;
+const CONDICOES_EXPLICITAS = /\b(?:condicoes|regras|clausulas) (?:gerais )?d[eo] contrato\b/;
+const ATRIBUTO_DE_PACOTE = /\b(?:(?:explique|explica|detalhe|detalha|conhecer|entender|mostre|mostrar) (?:os |seus |os seus )?pacotes?|diferen\w*|compar\w*|cabe\w*|comporta\w*|dura\w*|duracao|quantas pessoas|quantos convidados|capacidade|qual pacote|quais pacotes|quais os pacotes|que pacotes|melhor pacote|pacote (?:ideal|indicado)|(?:tem|tenho|ter) quantos pacotes|quantas horas|\d+\s*horas|horas de festa|tempo de festa|quanto tempo|o que (?:vem|inclui|tem) n[oa])\b/;
 /** Pedido explícito de tabela ou orçamento (rodada 19). */
 const TABELA_EXPLICITA = /\b(?:tabela|orcamento)\b/;
 /** Rodada 40: fechamento cordial, só com a dúvida resolvida. */
 const FECHAMENTO = 'Posso ajudar com mais alguma coisa?';
 /** Rodada 41: o cliente sabe que pode falar com uma pessoa (na apresentação e no fechamento; "quero falar com uma pessoa" passa à equipe). */
 const OFERTA_PESSOA = 'Se preferir falar com uma pessoa da equipe, é só pedir.';
+// Só reações positivas ou neutras. Não responder com entusiasmo a choro, raiva ou recusa.
+const REACAO_INICIAL = /^(?:(?:🌸|🌷|🌹|💐|🌻|😊|🙂|😄|😀|😍|🥰|❤️?|💕|💖|🎂|🎉|🎈|🥳|✨|👋|👍|🙏)[\uFE0F\u{1F3FB}-\u{1F3FF}]?\s*){1,5}$/u;
+const RESPOSTA_INICIAL = /^(?:s+i+m+|isso+|quero|claro|ok|pode ser)[!. ]*$/i;
 /** Menu do último recurso (nada a dizer). */
 const MENU = 'Posso ajudar com preços, datas disponíveis, pacotes, buffet, decoração, endereço e condições do contrato. Para falar com uma pessoa, escreva “atendente”.';
 /** Rodada 43: resposta a "já ficou reservado?" sem festa contratada nem pagamento na mensagem. */
@@ -1548,8 +1578,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (s?.reclamacao) intencoes = intencoes.filter((i) => !['PRECOS', 'PACOTES', 'CARDAPIO', 'DISPONIBILIDADE', 'DECORACAO', 'LOCALIZACAO', 'CONTRATAR', 'DUVIDA'].includes(i.tipo));
   if (MESMO_VALOR.test(semAcento(entrada.texto)) && intencoes.some((i) => i.tipo === 'NEGOCIACAO')) intencoes = intencoes.filter((i) => i.tipo !== 'PRECOS');
 
-  // Rodada 21: "condições gerais do contrato" sem tema só quando o contrato é o assunto da mensagem.
-  if (intencoes.some((i) => i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL') && (s?.reclamacao || intencoes.some((i) => !['CONTRATO', 'SAUDACAO', 'CONFIRMACAO', 'OUTRO'].includes(i.tipo))))
+  // Uma menção incidental ao contrato não abre o assunto. Preserve o pedido explícito junto com outras perguntas.
+  if (intencoes.some((i) => i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL') && (s?.reclamacao || (!CONDICOES_EXPLICITAS.test(semAcento(entrada.texto)) && intencoes.some((i) => !['CONTRATO', 'SAUDACAO', 'CONFIRMACAO', 'OUTRO'].includes(i.tipo)))))
     intencoes = intencoes.filter((i) => !(i.tipo === 'CONTRATO' && (i.tema ?? 'GERAL') === 'GERAL'));
   // Rodada 23 — prioridade das proteções sobre o comercial, antes de acessar as fontes: com alergia, reclamação ou festa
   // já contratada, nada comercial é consultado nem respondido (agenda de festa nova, tabela, pacotes, cardápio, endereço,
@@ -1564,7 +1594,23 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   if (formasPelasRegras) intencoes = [];
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
-  for (const i of intencoes) {
+  const reacao = REACAO_INICIAL.test(entrada.texto.trim());
+  const social = !opcoes.sugestao && !protecao && !e.encaminhar.length && !entrada.contexto.pendente
+    && !s?.instrucao && !s?.pagamento && !s?.pagamentoAcao && !e.ctx.data && !e.ctx.convidados
+    && intencoes.every(i => ['SAUDACAO', 'OUTRO', 'CONFIRMACAO'].includes(i.tipo));
+  const saudacao = intencoes.length === 1 && tipos.has('SAUDACAO');
+  const acolher = social && !jaApresentado && (saudacao || reacao);
+  const conviteInicial = social && entrada.contexto.aguardandoInteresse === true
+    && (saudacao || reacao || RESPOSTA_INICIAL.test(entrada.texto.trim()));
+  delete e.ctx.aguardandoInteresse;
+  if (acolher) {
+    const c = cumprimentoDoCliente(entrada.texto);
+    dizer(e, `${c.periodo ?? 'Olá'}!${c.comoVai ? ' Tudo bem, e você?' : ''} Sou o Wall-e, agente inteligente ${daEmpresa(e.config.nome)}. 😊 ${OFERTA_PESSOA}\n\nVocê está planejando uma festa?`);
+    e.ctx.aguardandoInteresse = true;
+  } else if (conviteInicial) {
+    dizer(e, 'Vou adorar ajudar! 😊 Você prefere conhecer os pacotes e valores ou consultar uma data?');
+  }
+  for (const i of acolher || conviteInicial ? [] : intencoes) {
     switch (i.tipo) {
       case 'PRECOS': await precos(e); break;
       case 'LOCALIZACAO': await localizacao(e); break;
@@ -1585,7 +1631,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
       case 'EXTERNO': await externo(e, i, intencoes); break;
       case 'HUMANO': passar(e, 'PEDIDO_CLIENTE'); break;
       case 'CONFIRMACAO': if (intencoes.length === 1) dizer(e, `${/\b(obrigad|brigad|valeu|vlw|agradec|obg|gratid|grat[ao]\b)/.test(semAcento(entrada.texto)) ? 'Por nada!' : 'Combinado!'} Se precisar de mais alguma informação, é só falar.`); break;
-      case 'SAUDACAO': if (intencoes.length === 1) { const s = cumprimentoDoCliente(entrada.texto); dizer(e, `${s.periodo ?? 'Olá'}!${s.comoVai ? ' Tudo bem, e você?' : ''} ${jaApresentado ? 'Em que posso ajudar?' : `Sou o Wall-e, agente inteligente ${daEmpresa(e.config.nome)}. Posso enviar a tabela de preços, consultar datas, explicar pacotes, buffet, decoração, endereço e as condições do contrato. ${OFERTA_PESSOA} Como posso ajudar?`}`); } break;
+      case 'SAUDACAO': if (saudacao) { const c = cumprimentoDoCliente(entrada.texto); dizer(e, `${c.periodo ?? 'Olá'}!${c.comoVai ? ' Tudo bem, e você?' : ''} Em que posso ajudar?`); } break;
       // Rodada 21: o menu genérico não entra aqui ("à tarde" no meio do orçamento recebia o menu antes da pergunta): sem
       // nada a dizer, o fim da rodada pergunta o que falta ou, como último recurso, mostra o menu.
       case 'OUTRO': break;
@@ -1689,7 +1735,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   } else e.ctx = comPendente(e.ctx, [], 'OUTRO');
 
   // Nunca uma resposta vazia (o worker a trataria como falha e passaria para a equipe): sem nada a dizer, o menu.
-  if (!e.paragrafos.length && !e.anexos.length) dizer(e, MENU);
+  if (!e.paragrafos.length && !e.anexos.length)
+    dizer(e, jaApresentado && reacao ? 'Quando quiser, é só me dizer como posso ajudar.' : MENU);
   // Rodada 20: com a explicação da variação por data, "Os valores dependem…" não repete a mesma ideia.
   if (e.paragrafos.some((p) => p.texto === VARIA_POR_DATA)) e.paragrafos = e.paragrafos.filter((p) => p.texto !== VALORES_DEPENDEM);
   // O mesmo parágrafo duas vezes (o assunto retomado refaz o que a mensagem já respondeu) sai uma vez só (rodada 18).
@@ -1700,7 +1747,7 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const soSaudacao = intencoes.length === 1 && intencoes[0].tipo === 'SAUDACAO';
   // Agradecimento ou "combinado" sozinhos não abrem com apresentação ("Por nada!" basta).
   const apresentar = !jaApresentado && !intencoes.every((i) => ['CONFIRMACAO', 'SAUDACAO'].includes(i.tipo));
-  if (!opcoes.sugestao && !s?.reclamacao && !soSaudacao && e.paragrafos.length) {
+  if (!opcoes.sugestao && !s?.reclamacao && !soSaudacao && !acolher && !conviteInicial && e.paragrafos.length) {
     const c = cumprimentoDoCliente(entrada.texto);
     const abertura = [c.periodo || c.comoVai ? `${c.periodo ?? 'Olá'}!${c.comoVai ? ' Tudo bem, e você?' : ''}` : apresentar ? 'Olá!' : '', apresentar ? `Sou o Wall-e, agente inteligente ${daEmpresa(e.config.nome)}.${e.encaminhar.length ? '' : ` ${OFERTA_PESSOA}`}` : ''].filter(Boolean).join(' ');
     // O menu (nada a dizer) fica na mesma frase da abertura: um parágrafo só, como a resposta à saudação.
@@ -1726,5 +1773,5 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // passagem, não vira dado da conversa comercial.
   // Rodada 40: a apresentação enviada fica marcada (não se repete nas próximas respostas).
   if (!opcoes.sugestao && e.paragrafos.some((p) => p.texto.includes('Sou o Wall-e, agente inteligente'))) e.ctx = { ...e.ctx, apresentado: true };
-  return { saidas, contexto: protecao ? semDadosDaMensagem(e.ctx, entrada.contexto) : e.ctx, passagem, ...(cuidadosAfastados.length ? { cuidadosAfastados } : {}) };
+  return { saidas, contexto: protecao ? semDadosDaMensagem(e.ctx, entrada.contexto) : e.ctx, passagem, ...(conviteInicial ? { conviteInicial: true } : {}), ...(cuidadosAfastados.length ? { cuidadosAfastados } : {}) };
 }

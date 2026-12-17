@@ -318,7 +318,7 @@ test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova te
   assert.match(fonte, /const chegada = await atribuirChegada\([^\n]+\n {4}const falhou = chegada === 'FALHOU' \|\| \(chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\);\n {4}if \(falhou && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
-  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
+  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND \(oportunidade_pendente_em IS NOT NULL OR contexto \? 'origemDeclaradaEntradaId'\)/, 'anonimização também antes do primeiro pedido');
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');

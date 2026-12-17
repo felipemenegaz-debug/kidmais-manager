@@ -141,6 +141,8 @@ export type ContextoWallE = {
   ultimoEntendimento?: Entendimento | null;
   /** Rodada 40: o Wall-e já se apresentou nesta conversa (a apresentação sai só na primeira resposta). */
   apresentado?: boolean;
+  /** Somente na rodada imediatamente após a saudação inicial. */
+  aguardandoInteresse?: true;
   /** Rodada 40: o link público de disponibilidade já foi enviado (não volta a cada consulta de agenda). */
   linkDisponibilidade?: boolean;
   /** Rodada 40: quando o Wall-e fechou a última dúvida com "Posso ajudar com mais alguma coisa?" (não repete logo em seguida). */
@@ -238,6 +240,8 @@ export type Passagem = {
  * nada. `silencio`: pedido ambíguo — nada é enviado e a conversa vai para a equipe (`passagem`), sem bloqueio.
  */
 export type ResultadoWallE = { saidas: Saida[]; contexto: ContextoWallE; passagem: Passagem | null; parar?: boolean; silencio?: boolean; cuidadosAfastados?: Array<{ tipo: TipoIntencao; criterio: CriterioConsultaComum }>;
+  /** O acolhimento pode oferecer a pergunta opcional sem marcar pedido no funil. */
+  conviteInicial?: true;
   /** Fatia 10a: quem entendeu a mensagem (o modelo revalidado, ou as regras). Lido só pela caixa "Testar o Wall-e". */
   entendidoPor?: 'MODELO' | 'REGRAS';
   /** Fatia 10a (Astra r1, P2-4): título de cada pronta lida, por id. Só no modo sem efeito, para rotular a fonte na tela. */
