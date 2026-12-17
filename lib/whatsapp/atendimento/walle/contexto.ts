@@ -28,6 +28,7 @@ export function lerContexto(bruto: unknown): ContextoWallE {
     correcoes: Array.isArray(c.correcoes) ? (c.correcoes as ContextoWallE['correcoes'])!.slice(-LIMITE_CORRECOES) : [],
     ultimoEntendimento: (c.ultimoEntendimento as ContextoWallE['ultimoEntendimento']) ?? null,
     ...(c.apresentado === true ? { apresentado: true } : {}),
+    ...(c.aguardandoInteresse === true ? { aguardandoInteresse: true } : {}),
     ...(c.linkDisponibilidade === true ? { linkDisponibilidade: true } : {}),
     ...(texto(c.fechamentoEm, 40) ? { fechamentoEm: texto(c.fechamentoEm, 40) } : {}),
     ...(c.avisoReserva === true ? { avisoReserva: true } : {}),

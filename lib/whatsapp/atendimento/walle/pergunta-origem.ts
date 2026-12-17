@@ -8,7 +8,7 @@ import { montarMenu, textoMenu, type MenuOrigem } from './origem-declarada.ts';
 import { registrarResposta, semEvidencia, type Resposta } from './registro-origem.ts';
 export { respostaDeOrigem } from './registro-origem.ts';
 
-// O pedido é marcado antes da captura do cartão no fim do lote. Só perguntar em conversa nova para o funil.
+// Vale no acolhimento e no primeiro pedido. Só perguntar em conversa nova para o funil.
 export async function perguntaDeOrigem(tx: DbExecutor, c: Conversa, hoje: string, unidade: string | null, espaco: number): Promise<{ texto: string; menu: MenuOrigem } | null> {
   let pergunta: { texto: string; menu: MenuOrigem } | null = null;
   const ok = await emSavepoint(tx, async () => {
@@ -43,7 +43,8 @@ export async function gravarRespostaDeOrigem(tx: DbExecutor, c: Conversa, m: Men
   const especificar = await registrarResposta(tx, c, m, resposta);
   const pendente = c.contexto?.pendente as { campos?: unknown; opcional?: boolean } | undefined;
   const campos = !pendente?.opcional && Array.isArray(pendente?.campos) ? pendente.campos : [];
-  const retomar = campos.includes('data') ? 'Para qual data você está pensando na festa?'
+  const retomar = menu.antecipada ? 'Quer ver os pacotes ou já tem uma data em mente?'
+    : campos.includes('data') ? 'Para qual data você está pensando na festa?'
     : campos.includes('convidados') ? 'Quantos convidados você espera?'
     : campos.includes('turno') ? 'Qual período do dia você prefere para a festa?' : 'Podemos seguir com o orçamento.';
   const texto = especificar ? 'Por onde você nos conheceu? Escreva em poucas palavras, como “rádio local” ou “TikTok”, sem dados pessoais. Se preferir, siga com o orçamento.'
