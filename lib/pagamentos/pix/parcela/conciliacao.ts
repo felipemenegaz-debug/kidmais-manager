@@ -369,7 +369,9 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
   await processarEventosPendentes(deps, empresaId, limite, fatia(0), antesDeCada);
   const resultados: ResultadoConciliacao[] = [];
   const vistos = new Set<string>();
-  for (const [n, filtro] of FILAS.entries()) {
+  let n = -1;
+  for (const filtro of FILAS) {
+    n += 1;
     const ids = await deps.transacao(async (tx) => {
       await escopoPix(tx, empresaId);
       return (await tx.query<{ id: string }>(`SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${filtro} ORDER BY consultado_em, id LIMIT $2`,
