@@ -19,6 +19,7 @@ import * as entendimento from "./walle/entendimento.ts";
 // Wall-e 1a (132): captura do funil e anonimização REAIS no worker e na privacidade (sem a 132, nada fazem).
 import * as oportunidade from "./walle/oportunidade.ts";
 import * as campanhaWallE from "./walle/campanha.ts";
+import * as perguntaOrigem from "./walle/pergunta-origem.ts";
 import * as origemChegada from "./origem-chegada.ts";
 import * as protocoloWhatsapp from "../../marketing/protocolo-whatsapp.ts";
 import * as motivoFalha from "./motivo-falha.ts";
@@ -92,7 +93,7 @@ export function carregarAtendimento(empresaPiloto: string, ambiente = "staging",
     "./configuracao.ts": configuracao, "./core.ts": core, "./arquivos.ts": arquivos, "./walle/oportunidade.ts": oportunidade, "./aviso-equipe.ts": avisoEquipe, "../../marketing/protocolo-whatsapp.ts": protocoloWhatsapp,
   }).modulo as typeof import("./privacidade.ts");
   const worker = carregarComponente("lib/whatsapp/atendimento/worker.ts", {
-    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./walle/campanha.ts": campanhaWallE, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
+    "../../db/postgres.ts": postgres, "./configuracao.ts": configuracao, "./core.ts": core, "./service.ts": servico, "./transporte.ts": transporteSemRede, "./arquivos.ts": arquivos, "./multiempresa.ts": multiempresa, "./aviso-equipe.ts": avisoEquipe, "./walle/oportunidade.ts": oportunidade, "./walle/pergunta-origem.ts": perguntaOrigem, "./walle/campanha.ts": campanhaWallE, "./motivo-falha.ts": motivoFalha, "./midia-meta.ts": midiaMetaSemRede,
     // 3b: ./teto-mensal.ts (e trocas do worker para injetar falhas nos testes).
     "./teto-mensal.ts": teto, ...trocasWorker,
   }).modulo as typeof import("./worker.ts");

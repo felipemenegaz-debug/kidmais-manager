@@ -20,6 +20,7 @@ import { painelMarketing, type LinhaPainel, type PainelMarketing } from "./metri
  * Cada cenário imprime o retrato do painel ANTES e DEPOIS numa linha "EVIDENCIA {json}". Os asserts fixam o comportamento
  * REAL observado; onde ele diverge do esperado pelo dono do buffet, o nome do assert diz "ACHADO".
  *
+ *  H10 aplica também a 162 para testar a pergunta de origem no atendimento sem código.
  *  H1 três campanhas (Instagram pago, Instagram bio, Google Perfil): 2 visitas + 1 clique no WhatsApp + 1 pedido cada;
  *     cliques são EVENTOS (uma 3ª visita repetida sobe o contador);
  *  H2 nova mensagem do mesmo pedido (com Ref igual, sem Ref, com Ref de outra campanha): primeira atribuição vence;
@@ -485,6 +486,75 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
       await recusa(B.empresa, B.usuario, { destinoExterno: true }, "MARKETING_DESTINO_EXTERNO_INDISPONIVEL");
       assert.equal((await q("SELECT 1 FROM marketing_campanhas WHERE empresa_id=$1 AND destino_externo", [B.empresa])).rows.length, 0, "H9: B sem campanha externa");
       await evidencia("H9", "DEPOIS", "A");
+    });
+
+    await t.test("H10 — pedido sem código, escolha opcional, Outro, silêncio e prioridade das evidências", async () => {
+      for (const f of ["database/checks/20261215_162_precheck.sql", "database/migrations/20261215_162_atribuicao_anuncios.sql",
+        "database/checks/20261215_162_postcheck.sql"]) await q(ler(f));
+      const saidas = async (fone: string) => (await q<{ texto: string; menu: { opcoes: string[] } | null; estado: string }>(
+        "SELECT texto,fonte->'origemDeclarada' AS menu,estado FROM whatsapp_atendimento_mensagens WHERE empresa_id=$1 AND ambiente='staging' AND conversa_id=$2 AND direcao='SAIDA' ORDER BY criada_em",
+        [A.empresa, (await conversa(A.empresa, fone)).id])).rows;
+      const [ig, outro, ignorou, manual, ref, meta, pulou, expirada] = Array.from({ length: 8 }, (_, i) => "556190000100" + i);
+      for (const fone of [ig, outro, ignorou, manual, pulou, expirada]) await receber(aStg, fone, PEDIDO);
+      await receber(aStg, ref, comRef(PEDIDO, igPago.id));
+      await aStg.servico.receberEntrada({ id: cod("evt-"), app: "KidmaisManager", source: meta, texto: PEDIDO,
+        timestamp: Date.now(), referral: { anuncioId: "123456789012345", ctwaClid: null } });
+      await processar(aStg);
+      const [pergunta] = await saidas(ig);
+      assert.deepEqual(pergunta.menu?.opcoes, ["INSTAGRAM", "GOOGLE", "INDICACAO", "OUTRO"]);
+      assert.match(pergunta.texto, /A\) Instagram/);
+      assert.doesNotMatch(pergunta.texto, /Sintético Instagram|Facebook/);
+      assert.equal(pergunta.estado, "SUBMETIDA");
+      for (const fone of [ref, meta]) assert.equal((await saidas(fone))[0].menu, null);
+      const id = async (fone: string) => (await cartoes(A.empresa, fone))[0].id;
+      assert.equal((await atribuicoes(await id(meta)))[0].metodo, "CAPTURADO");
+      assert.equal((await atribuicoes(await id(ref)))[0].campanha_id, igPago.id);
+      await q("INSERT INTO marketing_atribuicoes(empresa_id,alvo_tipo,alvo_id,origem_codigo,canal_atendimento,metodo) VALUES($1,'CONTATO',$2,'INDICACAO','WHATSAPP','INFORMADO')", [A.empresa, await id(manual)]);
+      await q("UPDATE whatsapp_atendimento_mensagens SET criada_em=clock_timestamp()-interval '25 hours' WHERE conversa_id=$1 AND direcao='SAIDA'", [(await conversa(A.empresa, expirada)).id]);
+      await receber(aStg, expirada, "Google");
+      await receber(aStg, ig, "A");
+      await receber(aStg, outro, "Outro");
+      await receber(aStg, ignorou, MAIS_CONVIDADOS);
+      await receber(aStg, manual, "Instagram");
+      await receber(aStg, pulou, "Prefiro não informar");
+      await processar(aStg);
+      assert.deepEqual((await atribuicoes(await id(ig))).map(a => [a.origem_codigo, a.metodo, a.campanha_id, a.canal_atendimento]),
+        [["INSTAGRAM", "INFORMADO", null, "WHATSAPP"]]);
+      assert.equal((await conversa(A.empresa, ig)).contexto?.convidados, 60);
+      assert.deepEqual((await atribuicoes(await id(manual))).map(a => a.origem_codigo), ["INDICACAO"]);
+      assert.equal((await conversa(A.empresa, ignorou)).contexto?.convidados, 80);
+      assert.match((await saidas(outro))[1].texto, /poucas palavras/);
+      await receber(aStg, outro, "Rádio da cidade");
+      await receber(aStg, ignorou, "Instagram");
+      await processar(aStg);
+      const detalhe = await q<{ detalhe: string }>("SELECT detalhe FROM marketing_atribuicoes WHERE alvo_id=$1 AND vigente AND origem_codigo='OUTRO' AND campanha_id IS NULL AND metodo='INFORMADO'", [await id(outro)]);
+      assert.match(detalhe.rows[0].detalhe, /Rádio da cidade/);
+      for (const fone of [ignorou, pulou, expirada]) {
+        assert.deepEqual(await atribuicoes(await id(fone)), []);
+        assert.equal((await saidas(fone)).filter(s => s.menu).length, 1);
+      }
+      // A família responde antes de o lote concluir a captura. O worker guarda só o ID até criar o cartão.
+      for (const [fone, respostas, codigo] of [
+        ["5561900001010", ["A"], "INSTAGRAM"], ["5561900001011", ["Outro", "Rádio local"], "OUTRO"],
+      ] as const) {
+        for (const texto of [PEDIDO, ...respostas]) {
+          await receber(aStg, fone, texto);
+          await aStg.worker.processarAtendimento(deps);
+          await aStg.worker.processarAtendimento(deps);
+        }
+        assert.deepEqual(await cartoes(A.empresa, fone), []);
+        assert.ok((await conversa(A.empresa, fone)).contexto?.origemDeclaradaEntradaId);
+        await processar(aStg);
+        assert.deepEqual((await atribuicoes(await id(fone))).map(a => [a.origem_codigo, a.metodo, a.campanha_id]), [[codigo, "INFORMADO", null]]);
+        assert.equal((await conversa(A.empresa, fone)).contexto?.origemDeclaradaEntradaId, undefined);
+      }
+      const atrasada = "5561900001012";
+      await receber(aStg, atrasada, PEDIDO);
+      await processar(aStg);
+      await q("UPDATE whatsapp_atendimento_mensagens SET iniciada_em=clock_timestamp()+interval '1 minute' WHERE conversa_id=$1 AND direcao='SAIDA'", [(await conversa(A.empresa, atrasada)).id]);
+      await receber(aStg, atrasada, "Instagram");
+      await processar(aStg);
+      assert.deepEqual(await atribuicoes(await id(atrasada)), []);
     });
   } finally {
     if (variavelAntes === undefined) delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = variavelAntes;
