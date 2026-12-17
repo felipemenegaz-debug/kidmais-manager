@@ -248,7 +248,7 @@ function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, re
 }
 /**
  * Apresentação (16/12/2026): a versão nova concorda o artigo com o nome da empresa ("do Buffet p7b"; a cópia fixa diz
- * "da"). É a única diferença de texto aceita, e só nessa frase exata; o resto da saída segue igual.
+ * "da"). A saudação de abertura também é conferida separadamente no roteiro V5.
  */
 function comArtigoNovo<T>(antiga: T): { saida: T; trocou: boolean } {
   const bruta = JSON.stringify(antiga);
@@ -365,6 +365,11 @@ test('U2r 7b V3/V2/V5: catálogo mínimo no regime, porta sem ida depois do cat�
             const ro = await chamar(antiga, E.empresa, texto, ctx, semEfeito);
             const rotulo = `${caso} ${semEfeito ? 'sem efeito' : 'normal'} "${texto}"`;
             const esperada = comArtigoNovo(ro.saida);
+            if (texto === 'Oi, boa tarde!' && !Object.keys(ctx).length) {
+              assert.ok(esperada.saida.ok);
+              esperada.saida.ok.saidas[0].texto = `Boa tarde! Sou o Wall-e, agente inteligente do ${CONFIG.nome}. 😊 Se preferir falar com uma pessoa da equipe, é só pedir.\n\nVocê está planejando uma festa?`;
+              esperada.saida.ok.contexto.aguardandoInteresse = true;
+            }
             if (esperada.trocou) apresentacoes++;
             assert.deepEqual(rn.saida, esperada.saida, `${rotulo}: saídas, fontes e contexto iguais`);
             assert.deepEqual(rn.pedidos, ro.pedidos, `${rotulo}: pedido ao modelo igual`);

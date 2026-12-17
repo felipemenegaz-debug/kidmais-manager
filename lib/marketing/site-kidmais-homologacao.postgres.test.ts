@@ -100,7 +100,8 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
       const r = roteiro.get(e.texto.split(/\r?\n/)[0]) ?? { tipos: ["OUTRO"] };
       const anterior = (e.contexto ?? {}) as { data?: string | null; convidados?: number | null };
       const contexto = { data: r.data ?? anterior.data ?? null, convidados: r.convidados ?? anterior.convidados ?? null, ultimoEntendimento: entendimento(r) };
-      return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: contexto as never, passagem: r.passagem ?? null };
+      return { saidas: [{ texto: "Resposta sintética do Wall-e", anexo: null, fontes: [] }], contexto: contexto as never, passagem: r.passagem ?? null,
+        ...(e.texto === "🌸" ? { conviteInicial: true as const } : {}) };
     } };
     const envios: { contato: string; conteudo: ConteudoSaida }[] = [];
     const deps = { interpretar: async () => ({ intencao: "OUTRO" as const, perguntaId: null, data: null, convidados: null }),
@@ -555,6 +556,37 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
       await receber(aStg, atrasada, "Instagram");
       await processar(aStg);
       assert.deepEqual(await atribuicoes(await id(atrasada)), []);
+
+      // O modelo é dublado. Menu, entrega, correlação das respostas, cartão e atribuição são reais.
+      const turno = async (fone: string, texto: string) => {
+        await receber(aStg, fone, texto);
+        await processar(aStg);
+      };
+      for (const [fone, respostas, esperado] of [
+        ["5561900001020", ["A"], "INSTAGRAM"], ["5561900001021", ["Outro", "TikTok"], "OUTRO"],
+        ["5561900001022", [], null], ["5561900001023", ["Pular"], null],
+        ["5561900001024", ["Google"], "REFERENCIA"], ["5561900001025", ["Google"], "EXPIRADA"],
+      ] as const) {
+        await turno(fone, SAUDACAO);
+        await turno(fone, "🌸");
+        const abertura = await saidas(fone);
+        assert.equal(abertura[0].menu, null);
+        assert.match(abertura[1].texto, /Como você nos conheceu/);
+        for (const resposta of respostas) await turno(fone, resposta);
+        const conversaInicial = await conversa(A.empresa, fone);
+        assert.equal(conversaInicial.oportunidade_pendente_em, null);
+        assert.deepEqual(await cartoes(A.empresa, fone), []);
+        assert.equal(!!conversaInicial.contexto?.origemDeclaradaEntradaId, !!esperado);
+        if (esperado === "EXPIRADA") await q("UPDATE whatsapp_atendimento_mensagens SET criada_em=clock_timestamp()-interval '25 hours' WHERE conversa_id=$1 AND direcao='SAIDA'", [conversaInicial.id]);
+        await turno(fone, esperado === "REFERENCIA" ? comRef(PEDIDO, igPago.id) : PEDIDO);
+        assert.equal((await cartoes(A.empresa, fone)).length, 1);
+        assert.equal((await saidas(fone)).filter(s => s.texto.includes("Como você nos conheceu")).length, 1);
+        const registros = await atribuicoes(await id(fone));
+        if (esperado === "REFERENCIA") assert.deepEqual(registros.map(a => a.campanha_id), [igPago.id]);
+        else if (!esperado || esperado === "EXPIRADA") assert.deepEqual(registros, []);
+        else assert.deepEqual(registros.map(a => [a.origem_codigo, a.metodo, a.campanha_id]), [[esperado, "INFORMADO", null]]);
+        assert.equal((await conversa(A.empresa, fone)).contexto?.origemDeclaradaEntradaId, undefined);
+      }
     });
   } finally {
     if (variavelAntes === undefined) delete process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID; else process.env.MARKETING_SITE_KIDMAIS_EMPRESA_ID = variavelAntes;

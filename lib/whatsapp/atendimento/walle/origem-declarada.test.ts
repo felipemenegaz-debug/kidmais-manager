@@ -1,9 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { interpretarEscolha, lerMenu, montarMenu, textoMenu } from './origem-declarada.ts';
+import { carregarModulo } from '../../../acessos/teste-carregador.ts';
+import type { DbExecutor } from '../../../db/contracts.ts';
+import type { Mensagem } from '../service.ts';
 
 const canais = ['GOOGLE', 'INSTAGRAM', 'FACEBOOK', 'OUTRO', 'INDICACAO', 'P_INTERNO'];
 const menu = montarMenu(['GOOGLE', 'GOOGLE', 'P_INTERNO'], canais);
+
+test('acolhimento guarda só a referência à resposta e revalida o cartão após o pedido', async () => {
+  let comprovada = false;
+  const cartao = 'novo';
+  const atribuicoes: unknown[] = [], pendencias: unknown[] = [];
+  const entrada = { id: 'entrada', versao_conversa: 4, texto: 'TikTok', empresa_id: 'buffet', ambiente: 'staging', conversa_id: 'conversa' } as Mensagem;
+  const conversa = { id: entrada.conversa_id, empresa_id: entrada.empresa_id, ambiente: entrada.ambiente, contato: 'sintetico', ultima_entrada_em: '2026-12-17' };
+  const tx = { query: async (sql: string, params: unknown[]) => {
+    if (sql.includes('FROM whatsapp_atendimento_origens')) return { rows: comprovada ? [{}] : [] };
+    if (sql.includes('FROM marketing_contatos')) return { rows: [{ id: cartao }] };
+    if (sql.includes('UPDATE whatsapp_atendimento_conversas')) { pendencias.push(params); return { rows: [] }; }
+    if (sql.includes('SELECT * FROM whatsapp_atendimento_mensagens')) return { rows: [entrada] };
+    if (sql.includes("fonte->'origemDeclarada'")) return { rows: [{ id: 'pergunta', menu: { ...menu, antecipada: true, outro: true } }] };
+    throw new Error('Consulta inesperada: ' + sql);
+  } } as unknown as DbExecutor;
+  const registro = carregarModulo('lib/whatsapp/atendimento/walle/registro-origem.ts', {
+    'atendimento/origem-chegada': { emSavepoint: async (_: unknown, fn: () => Promise<void>) => fn(),
+      temOrigens: async () => true, marketingDisponivel: async () => true },
+    'marketing/origens': { lerOrigens: async () => [{ codigo: 'OUTRO', ativa: true }] },
+    'marketing/atribuicao': { registrarSeAusente: async (_: unknown, empresa: string, dados: unknown) => atribuicoes.push([empresa, dados]) },
+    'walle/origem-declarada': { interpretarEscolha, lerMenu },
+  }) as typeof import('./registro-origem.ts');
+  const resposta = await registro.respostaDeOrigem(tx, entrada, 'TikTok');
+  assert.ok(resposta);
+  assert.equal(await registro.registrarResposta(tx, conversa, entrada, { ...resposta, escolha: 'especificar' }), true);
+  assert.deepEqual(pendencias, []);
+  await registro.registrarResposta(tx, conversa, entrada, resposta);
+  assert.deepEqual(pendencias, [['conversa', 'buffet', 'staging', 'entrada', true]]);
+  assert.deepEqual(atribuicoes, []);
+  comprovada = true;
+  await registro.concluirDeclaracao(tx, conversa, entrada.id, cartao);
+  comprovada = false;
+  await registro.concluirDeclaracao(tx, conversa, entrada.id, 'outra-oportunidade');
+  assert.deepEqual(atribuicoes, []);
+  await registro.concluirDeclaracao(tx, conversa, entrada.id, cartao);
+  assert.deepEqual(atribuicoes, [['buffet', { alvoTipo: 'CONTATO', alvoId: 'novo', canalAtendimento: 'WHATSAPP',
+    metodo: 'INFORMADO', origemCodigo: 'OUTRO', detalhe: 'TikTok' }]]);
+});
 
 test('exibe uma opção por canal ativo, sem nomes internos ou canais desativados', () => {
   assert.deepEqual(menu.opcoes, ['GOOGLE', 'INDICACAO', 'OUTRO']);
@@ -13,6 +54,8 @@ test('exibe uma opção por canal ativo, sem nomes internos ou canais desativado
   assert.equal(lerMenu({ opcoes: ['GOOGLE', 'GOOGLE'] }), null);
   assert.equal(lerMenu({ opcoes: ['P_INTERNO'] }), null);
   assert.equal(lerMenu({ opcoes: ['GOOGLE'], outro: true }), null);
+  assert.equal(lerMenu({ ...menu, antecipada: 'sim' }), null);
+  assert.equal(lerMenu({ ...menu, antecipada: true, outro: true })?.antecipada, true);
 });
 
 test('respeita a ordem que a pessoa recebeu, o nome, a recusa e o texto de Outro', () => {
