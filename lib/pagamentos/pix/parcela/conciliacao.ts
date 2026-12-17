@@ -62,6 +62,12 @@ export const LIMITE_INCONCLUSIVAS = 5;
 /** Aviso que não conclui (provedor fora): depois de tantas tentativas E desta idade vira ESGOTADO, pendência da Gestão. */
 export const AVISO_TENTATIVAS_MAX = 30;
 export const AVISO_IDADE_MAX_MS = 24 * 60 * 60_000;
+/**
+ * Aviso esgotado que só se liga a uma cobrança nossa pela consulta (outro id com a nossa referência) e com o provedor
+ * fora na hora: segue PENDENTE até esta idade. É o limite explícito do que segura a credencial da conta (aviso PENDENTE
+ * impede apagá-la): com a chave revogada e sem reconexão, ele cai aqui e vira ESGOTADO só com log.
+ */
+export const AVISO_IDADE_FINAL_MS = 7 * 24 * 60 * 60_000;
 /** Orçamento de tempo de uma empresa numa rodada (uma empresa lenta não trava as outras). */
 export const ORCAMENTO_EMPRESA_MS = 45_000;
 /** Prazo total da rodada de todas as empresas (abaixo do teto da rodada embutida). */
@@ -265,29 +271,37 @@ async function consultarOuNulo(provedor: ProvedorPix, id: string) {
 
 /**
  * Criação incerta (ou CRIANDO parado): candidatas = o pagamento do aviso (consulta direta pelo id, só com a nossa
- * referência) e a busca pela referência, sem repetir id; nunca repete o POST. Busca acima do teto = VARIAS_COBRANCAS.
+ * referência) e a busca pela referência, sem repetir id; nunca repete o POST. Busca acima do teto = VARIAS_COBRANCAS,
+ * com o pagamento do aviso registrado pelo id e valor.
  * Uma só: liga o id e o QR só sai se ela puder ser paga como Pix no valor emitido; o resto (crédito, divergência,
  * devolução) a cobrança aberta decide (conciliarAberta), com o mesmo aviso.
  */
 async function resolverIncerta(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, aviso: AvisoPix | null): Promise<ResultadoConciliacao> {
   const porId = new Map<string, CobrancaProvedor>();
-  let busca: CobrancaProvedor[] | 'LISTA_LONGA';
+  let muitas = false;
   try {
     const doAviso = aviso ? await consultarOuNulo(provedor, aviso.pagamentoId) : null;
     if (doAviso?.referencia === c.id) porId.set(doAviso.id, doAviso);
-    busca = await buscaDaReferencia(provedor, c);
+    const busca = await buscaDaReferencia(provedor, c);
+    if (busca === 'LISTA_LONGA') muitas = true;
+    else for (const p of busca) if (!porId.has(p.id)) porId.set(p.id, p);
   } catch {
     return 'INDISPONIVEL';
   }
-  if (busca === 'LISTA_LONGA')
-    return naCobranca(deps, c, async (tx, atual) => ['CRIANDO', 'INCERTA'].includes(atual.estado) ? paraConferir(tx, atual, 'VARIAS_COBRANCAS') : estadoMudou(aviso));
-  for (const p of busca) if (!porId.has(p.id)) porId.set(p.id, p);
-  const achadas = [...porId.values()].filter((p) => !p.excluida);
-  if (achadas.length > 1)
+  const todas = [...porId.values()];
+  const achadas = todas.filter((p) => !p.excluida);
+  const devolvidas: CobrancaProvedor[] = [];
+  for (const p of todas) if (await sinalDeDevolucao(p, aviso, null)) devolvidas.push(p);
+  // Várias (ou busca acima do teto): a Gestão decide, com cada pagamento comprovado como nosso registrado pelo id e
+  // valor (o do aviso inclusive, mesmo com a busca longa) e o sinal de devolução de cada um, excluído ou não.
+  if (muitas || achadas.length > 1 || devolvidas.some((p) => p.excluida))
     return naCobranca(deps, c, async (tx, atual) => {
       if (!['CRIANDO', 'INCERTA'].includes(atual.estado)) return estadoMudou(aviso);
-      for (const a of achadas) await registrarConferir(tx, atual, 'VARIAS_COBRANCAS', a.id, a.valorCentavos);
-      return paraConferir(tx, atual, 'VARIAS_COBRANCAS', achadas[0].id, achadas[0].valorCentavos);
+      const motivo = muitas || achadas.length > 1 ? 'VARIAS_COBRANCAS' : 'DEVOLUCAO_OU_DISPUTA';
+      for (const p of devolvidas) await registrarConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', p.id, p.valorCentavos);
+      if (motivo === 'VARIAS_COBRANCAS') for (const a of achadas) await registrarConferir(tx, atual, 'VARIAS_COBRANCAS', a.id, a.valorCentavos);
+      const primeira = motivo === 'VARIAS_COBRANCAS' ? achadas[0] : devolvidas[0];
+      return paraConferir(tx, atual, motivo, primeira?.id ?? '', primeira?.valorCentavos ?? null);
     });
   if (achadas.length === 0)
     return naCobranca(deps, c, async (tx, atual) => {
@@ -611,7 +625,8 @@ function comPrazoDoItem(deps: DepsPix): DepsPix {
   return { ...deps, esgotado: prazoDe(deps, PRAZO_ITEM_MS).esgotado };
 }
 
-type EventoPix = { id: string; conexao_id: string; evento_id: string; tipo: string | null; pagamento_externo_id: string | null; tentativas: number; esgotado: boolean };
+type EventoPix = { id: string; conexao_id: string; evento_id: string; tipo: string | null; pagamento_externo_id: string | null; tentativas: number; esgotado: boolean; vencido: boolean };
+type FecharAviso = (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => Promise<void>;
 
 /** Mesma conta da versão que recebeu o aviso (empresa, provedor, ambiente e conta_id), qualquer versão dela. */
 const DA_MESMA_CONTA = `JOIN empresa_pix_provedor d ON d.id = c.conexao_id
@@ -628,11 +643,46 @@ async function cobrancaDaConta(deps: DepsPix, empresaId: string, conexaoId: stri
 }
 
 /**
- * Aviso que não concluiu em AVISO_TENTATIVAS_MAX tentativas e AVISO_IDADE_MAX_MS: ESGOTADO (deixa de segurar a
- * credencial) e, se aponta para uma cobrança nossa, item AVISO_SEM_CONCLUSAO para a Gestão (a parcela fica bloqueada).
+ * Cobrança nossa para a qual o aviso aponta: pelo id externo gravado (porId) ou, sem ele, pela referência do pagamento
+ * consultado com a credencial da conta. 'ALHEIO' = sem id, sem credencial viva na conta, 404 ou referência que não é de
+ * uma cobrança desta conta; 'FORA' = o provedor não respondeu (não dá para saber).
  */
-async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix) {
-  const cobranca = ev.pagamento_externo_id ? await cobrancaDaConta(deps, empresaId, ev.conexao_id, ev.pagamento_externo_id, COBRANCA_DO_ID_EXTERNO) : null;
+async function cobrancaDoAviso(deps: DepsPix, empresaId: string, ev: EventoPix): Promise<{ id: string; porId: boolean } | 'ALHEIO' | 'FORA'> {
+  if (!ev.pagamento_externo_id) return 'ALHEIO';
+  const achada = await cobrancaDaConta(deps, empresaId, ev.conexao_id, ev.pagamento_externo_id, COBRANCA_DO_ID_EXTERNO);
+  if (achada) return { id: achada, porId: true };
+  // Aviso antes de o id ser gravado (criação incerta) ou de outra cobrança da mesma referência: a referência diz qual é.
+  const fonte = await deps.transacao(async (tx) => {
+    const conexao = await conexaoPorId(tx, empresaId, ev.conexao_id);
+    return conexao ? credencialDaConta(tx, conexao) : null;
+  });
+  // Sem credencial viva na conta (só depois de drenar): nada nosso a consultar.
+  if (!fonte) return 'ALHEIO';
+  let referencia: string | null;
+  try {
+    referencia = (await provedorDaConexao(fonte, deps).consultar(ev.pagamento_externo_id)).referencia;
+  } catch (e) {
+    return e instanceof ProvedorPixError && e.code === 'NAO_ENCONTRADA' ? 'ALHEIO' : 'FORA';
+  }
+  // UUID completo antes do cast: referência alheia com formato parecido não derruba a fila. Cobrança de outra conta ou
+  // de outro ambiente (ou que não é nossa: a conta do buffet tem outras): não toca em nada.
+  const nossa = referencia && UUID_PIX.test(referencia) ? await cobrancaDaConta(deps, empresaId, ev.conexao_id, referencia, COBRANCA_DA_REFERENCIA) : null;
+  return nossa ? { id: nossa, porId: false } : 'ALHEIO';
+}
+
+/**
+ * Aviso que não concluiu em AVISO_TENTATIVAS_MAX tentativas e AVISO_IDADE_MAX_MS: ESGOTADO (deixa de segurar a
+ * credencial) e, se aponta para uma cobrança nossa (pelo id ou pela referência do pagamento consultado), item
+ * AVISO_SEM_CONCLUSAO com a operação = id do pagamento, para a Gestão (a parcela fica bloqueada). Provedor fora na hora
+ * de ligar: segue PENDENTE até AVISO_IDADE_FINAL_MS e só então esgota com log.
+ */
+async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, fechar: FecharAviso) {
+  const achou = await cobrancaDoAviso(deps, empresaId, ev);
+  if (achou === 'FORA' && !ev.vencido) {
+    deps.log?.('pix_parcela_aviso_esgotado_sem_provedor', {});
+    return fechar('PENDENTE');
+  }
+  const cobranca = typeof achou === 'object' ? achou.id : null;
   const marcar = async (tx: DbExecutor) => {
     await escopoPix(tx, empresaId);
     await tx.query(`UPDATE pix_provedor_eventos SET estado = 'ESGOTADO', tentativas = least(tentativas + 1, 32767), tentado_em = clock_timestamp(),
@@ -647,7 +697,7 @@ async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix) {
   } else {
     await deps.transacao(marcar);
   }
-  deps.log?.('pix_parcela_aviso_esgotado', { cobrancaId: c?.id ?? null });
+  deps.log?.('pix_parcela_aviso_esgotado', { cobrancaId: c?.id ?? null, ligado: Boolean(c), provedorFora: achou === 'FORA' });
 }
 
 /**
@@ -660,17 +710,18 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
     await escopoPix(tx, empresaId);
     return (await tx.query<EventoPix>(
       `SELECT id::text, conexao_id::text, evento_id, tipo, pagamento_externo_id, tentativas,
-              (tentativas >= $3 AND recebido_em < clock_timestamp() - make_interval(secs => $4)) AS esgotado
+              (tentativas >= $3 AND recebido_em < clock_timestamp() - make_interval(secs => $4)) AS esgotado,
+              (recebido_em < clock_timestamp() - make_interval(secs => $5)) AS vencido
          FROM pix_provedor_eventos
         WHERE empresa_id = $1::uuid AND estado = 'PENDENTE' ORDER BY tentado_em, recebido_em, id LIMIT $2`,
-      [empresaId, limite, AVISO_TENTATIVAS_MAX, AVISO_IDADE_MAX_MS / 1000])).rows;
+      [empresaId, limite, AVISO_TENTATIVAS_MAX, AVISO_IDADE_MAX_MS / 1000, AVISO_IDADE_FINAL_MS / 1000])).rows;
   });
   let processados = 0;
   for (const [i, ev] of eventos.entries()) {
     if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
     // Fora do try: reserva da rodada perdida para outro dono para a rodada (não é falha do aviso).
     await antesDeCada?.();
-    const fechar = (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => deps.transacao(async (tx) => {
+    const fechar: FecharAviso = (estado) => deps.transacao(async (tx) => {
       await escopoPix(tx, empresaId);
       await tx.query(
         `UPDATE pix_provedor_eventos SET estado = $2::text, tentativas = least(tentativas + 1, 32767), tentado_em = clock_timestamp(),
@@ -678,7 +729,7 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
           WHERE id = $1::uuid AND empresa_id = $3::uuid AND estado = 'PENDENTE'`, [ev.id, estado, empresaId]);
     });
     try {
-      if (ev.esgotado) { await esgotarAviso(deps, empresaId, ev); continue; }
+      if (ev.esgotado) { await esgotarAviso(comPrazoDoItem(deps), empresaId, ev, fechar); continue; }
       await processarAviso(comPrazoDoItem(deps), empresaId, ev, fechar);
       processados += 1;
     } catch (e) {
@@ -691,37 +742,16 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
   return processados;
 }
 
-async function processarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, fechar: (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => Promise<void>) {
-  if (!ev.pagamento_externo_id) return fechar('DESCARTADO');
-  const aviso: AvisoPix = { pagamentoId: ev.pagamento_externo_id, tipo: ev.tipo, eventoId: ev.evento_id };
-  const achada = await cobrancaDaConta(deps, empresaId, ev.conexao_id, ev.pagamento_externo_id, COBRANCA_DO_ID_EXTERNO);
-  if (achada) {
-    const r = await conciliarCobranca(deps, empresaId, achada, aviso);
-    // Provedor fora (ou outra cobrança da referência ainda viva): o aviso fica PENDENTE (só vira PROCESSADO depois de tratado).
-    return fechar(r === 'INDISPONIVEL' ? 'PENDENTE' : 'PROCESSADO');
-  }
-  // Aviso antes de o id ser gravado (criação incerta) ou de outra cobrança da mesma referência: a referência diz qual é.
-  const fonte = await deps.transacao(async (tx) => {
-    const conexao = await conexaoPorId(tx, empresaId, ev.conexao_id);
-    return conexao ? credencialDaConta(tx, conexao) : null;
-  });
-  // Sem credencial viva na conta (só depois de drenar): nada nosso a consultar.
-  if (!fonte) return fechar('DESCARTADO');
-  let referencia: string | null = null;
-  try {
-    referencia = (await provedorDaConexao(fonte, deps).consultar(ev.pagamento_externo_id)).referencia;
-  } catch (e) {
-    // 404: não existe na conta; provedor fora: PENDENTE até tratar.
-    return fechar(e instanceof ProvedorPixError && e.code === 'NAO_ENCONTRADA' ? 'DESCARTADO' : 'PENDENTE');
-  }
-  // UUID completo antes do cast: referência alheia com formato parecido não derruba a fila. Cobrança de outra conta ou
-  // de outro ambiente (ou que não é nossa: a conta do buffet tem outras): descarta sem tocar em nada.
-  const nossa = referencia && UUID_PIX.test(referencia) ? await cobrancaDaConta(deps, empresaId, ev.conexao_id, referencia, COBRANCA_DA_REFERENCIA) : null;
-  if (!nossa) return fechar('DESCARTADO');
-  const r = await conciliarCobranca(deps, empresaId, nossa, aviso);
-  // Emissão ainda em curso (CRIANDO recente) ou criação ainda sem id: o aviso fica pendente até o id ser gravado (e o
-  // tipo dele ser tratado pela cobrança achada); sem conclusão, vira ESGOTADO e pendência da Gestão (esgotarAviso).
-  return fechar(r === 'INDISPONIVEL' || r === 'AGUARDANDO' ? 'PENDENTE' : 'PROCESSADO');
+async function processarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, fechar: FecharAviso) {
+  const achou = await cobrancaDoAviso(deps, empresaId, ev);
+  // Provedor fora: PENDENTE até tratar. 404, sem credencial ou referência alheia: descarta sem tocar em nada.
+  if (achou === 'FORA') return fechar('PENDENTE');
+  if (achou === 'ALHEIO') return fechar('DESCARTADO');
+  const r = await conciliarCobranca(deps, empresaId, achou.id, { pagamentoId: ev.pagamento_externo_id!, tipo: ev.tipo, eventoId: ev.evento_id });
+  // Provedor fora (ou outra cobrança da referência ainda viva): o aviso fica PENDENTE (só vira PROCESSADO depois de
+  // tratado). Pela referência, também em AGUARDANDO (emissão em curso ou criação ainda sem id: espera o id ser gravado e
+  // o tipo dele ser tratado pela cobrança achada); sem conclusão, vira ESGOTADO e pendência da Gestão (esgotarAviso).
+  return fechar(r === 'INDISPONIVEL' || (!achou.porId && r === 'AGUARDANDO') ? 'PENDENTE' : 'PROCESSADO');
 }
 
 /** Fração acumulada do orçamento da empresa ao fim de cada fila (avisos, abertas, baixadas recentes, CONFERIR pagáveis). */

@@ -2502,3 +2502,92 @@ test("166 r8 varredura: cobrança que muda de estado no meio do aviso — o avis
     await R.fechar();
   }
 });
+
+test("166 r9 sobra 1: aviso de OUTRO id com a nossa referência que esgota vira AVISO_SEM_CONCLUSAO (op = id do pagamento); provedor fora segura até o limite final", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r9-1";
+    const { E, conexao } = await R.empresa(cred);
+    const esgotar = (evt: string, idade = "25 hours") => R.db.query(
+      `UPDATE pix_provedor_eventos SET tentativas = $3, recebido_em = clock_timestamp() - $4::interval WHERE empresa_id = $1::uuid AND evento_id = $2`,
+      [E.id, evt, AVISO_TENTATIVAS_MAX, idade]);
+    const comSegunda = async () => {
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      R.sim.proxima("DUPLICAR", POST_COBRANCA);
+      await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      const [cob] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(cob.estado, "ATIVA");
+      const segunda = R.sim.pagamentos(cred).find((p) => p.externalReference === cob.id && p.id !== cob.id_externo)!;
+      mudar(R.sim, cred, segunda.id, { status: "CONFIRMED" });
+      return { c, cob, segunda };
+    };
+    {
+      // Segunda cobrança da referência CONFIRMED (não decide): o aviso fica PENDENTE e, esgotado, liga pela referência.
+      const { c, segunda } = await comSegunda();
+      const evt = `evt_r9_1a_${segunda.id}`;
+      await R.avisar(conexao, evt, "PAYMENT_CONFIRMED", segunda.id);
+      await processarEventosPendentes(R.deps(), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => l.estado), ["PENDENTE"]);
+      await esgotar(evt);
+      await processarEventosPendentes(R.deps(), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => l.estado), ["ESGOTADO"]);
+      assert.deepEqual((await conferir(R.db, c.parcelas[0])).filter((x) => x.motivo === "AVISO_SEM_CONCLUSAO").map((x) => [x.operacao, x.estado]),
+        [[segunda.id, "ABERTO"]], "ligação provada pela consulta vira pendência da Gestão");
+    }
+    {
+      // Provedor fora na hora de esgotar: não esgota sem saber (segue PENDENTE e segura a credencial) até o limite final.
+      const { c, segunda } = await comSegunda();
+      const evt = `evt_r9_1b_${segunda.id}`;
+      await R.avisar(conexao, evt, "PAYMENT_CONFIRMED", segunda.id);
+      await esgotar(evt);
+      const fora = async (url: string, init: RequestInit) => new URL(url).pathname.startsWith("/v3/payments") ? new Response("{}", { status: 503 }) : R.sim.fetch(url, init as never);
+      await processarEventosPendentes(R.deps({ fetch: fora as never }), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => l.estado), ["PENDENTE"], "provedor fora: não esgota sem saber");
+      await esgotar(evt, "8 days");
+      await processarEventosPendentes(R.deps({ fetch: fora as never }), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => l.estado), ["ESGOTADO"], "limite final: a credencial não fica presa para sempre");
+      assert.deepEqual((await conferir(R.db, c.parcelas[0])).filter((x) => x.motivo === "AVISO_SEM_CONCLUSAO"), [], "sem ligação provada, só log");
+    }
+    {
+      // 404 e referência alheia: ESGOTADO sem tocar em nada.
+      const evt404 = "evt_r9_1c_404";
+      await R.avisar(conexao, evt404, "PAYMENT_CONFIRMED", "pay_que_nao_existe");
+      await esgotar(evt404);
+      await processarEventosPendentes(R.deps(), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt404)).map((l) => l.estado), ["ESGOTADO"]);
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r9 sobra 2: INCERTA com a busca acima do teto e o pagamento do aviso comprovado como nosso — registra o id e o valor dele", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const sim = criarSimuladorAsaas({ hoje: () => HOJE, paginaMax: 1 });
+  const deps = (extra: Partial<Deps> = {}) => R.deps({ fetch: sim.fetch, ...extra });
+  try {
+    const cred = "cred-r9-2";
+    await R.db.query("BEGIN");
+    const E = await novaEmpresa(R.db);
+    await R.db.query("COMMIT");
+    await conectarProvedorPix(deps(), E.sessao as never, E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+    for (const tipo of ["PAYMENT_RECEIVED", "PAYMENT_REFUNDED"]) {
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      for (let i = 0; i < 4; i += 1) sim.proxima("DUPLICAR", POST_COBRANCA);
+      sim.proxima("PERDER_RESPOSTA", POST_COBRANCA);
+      await emitirPixDaParcela(deps(), E.id, c.parcelas[0]);
+      const [cob] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(cob.estado, "INCERTA");
+      const pag = sim.pagamentos(cred).find((p) => p.externalReference === cob.id)!;
+      sim.pagar(cred, pag.id);
+      if (tipo === "PAYMENT_REFUNDED") sim.estornar(cred, pag.id, 100);
+      assert.equal(await conciliarCobranca(deps(), E.id, cob.id, { pagamentoId: pag.id, tipo, eventoId: `evt_r9_2_${cob.id}` }), "CONFERIR");
+      const itens = (await conferir(R.db, c.parcelas[0])).map((x) => [x.motivo, x.operacao]);
+      assert.ok(itens.some(([m, o]) => m === "VARIAS_COBRANCAS" && o === pag.id), `${tipo}: o id do aviso não se perde (${JSON.stringify(itens)})`);
+      if (tipo === "PAYMENT_REFUNDED") assert.ok(itens.some(([m, o]) => m === "DEVOLUCAO_OU_DISPUTA" && o === pag.id), "sinal de devolução do aviso");
+      assert.deepEqual(await recebimentos(R.db, c.pagamento), []);
+    }
+  } finally {
+    await R.fechar();
+  }
+});
