@@ -5,6 +5,14 @@
  * - O código e o token do webhook são devolvidos UMA vez; o banco guarda só o hash.
  * - Desconectar não apaga nada: marca as cobranças abertas para cancelar e encerra a emissão. Webhook e conciliação
  *   continuam até não haver cobrança aberta; só então a credencial é apagada (apagarCredenciaisDrenadas).
+ *
+ * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
+ * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
+ * - desconectar: conexão FOR UPDATE → cobranças (conflita com a reserva: ou espera a CRIANDO ser gravada e a marca para
+ *   cancelar, ou a reserva espera e relê a conexão já DESCONECTADA);
+ * - aviso (webhook): conexão FOR SHARE com credencial → INSERT do evento;
+ * - apagar a credencial: conexão FOR UPDATE → conferências em comandos novos (cobranças e avisos) → UPDATE.
+ * Trocar credencial não existe: conectar outra só depois de desconectar (nova linha, nova versão).
  */
 import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
@@ -37,9 +45,10 @@ export async function conexaoPorId(tx: DbExecutor, empresaId: string, conexaoId:
   return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid`, [conexaoId, empresaId])).rows[0] ?? null;
 }
 
-export async function conexaoAtiva(tx: DbExecutor, empresaId: string) {
+/** Conexão ATIVA da empresa. travar = FOR SHARE (reserva da emissão): conflita com desconectar e revalida ATIVA depois da espera. */
+export async function conexaoAtiva(tx: DbExecutor, empresaId: string, travar = false) {
   await escopoPix(tx, empresaId);
-  return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA'`, [empresaId])).rows[0] ?? null;
+  return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA'${travar ? ' FOR SHARE' : ''}`, [empresaId])).rows[0] ?? null;
 }
 
 /** Adaptador da conexão: mesma API Asaas para ASAAS e FALSO (este só local, sobre o simulador). */
@@ -137,14 +146,28 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
   }));
 }
 
-/** Apaga a credencial das conexões desconectadas sem cobrança aberta nem CONFERIR ainda pagável (o gatilho da 166 recusa se ainda houver). */
+/**
+ * Apaga a credencial das conexões desconectadas já drenadas: sem cobrança aberta, sem CONFERIR ainda pagável e sem aviso
+ * PENDENTE (um aviso de devolução com o provedor fora segura a credencial até ser tratado ou virar ESGOTADO, pendência
+ * da Gestão). Trava a conexão primeiro (FOR UPDATE: espera o aviso que está sendo gravado, que a segura FOR SHARE) e só
+ * depois confere, em comandos novos, para enxergar o que foi gravado durante a espera. O gatilho da 166 confere de novo.
+ */
 export async function apagarCredenciaisDrenadas(tx: DbExecutor, empresaId: string) {
   await escopoPix(tx, empresaId);
-  const r = await tx.query(
-    `UPDATE empresa_pix_provedor c SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
-            credencial_apagada_em = clock_timestamp()
-      WHERE c.empresa_id = $1::uuid AND c.estado = 'DESCONECTADA' AND c.credencial_cifrada IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM parcela_cobrancas_pix p WHERE p.conexao_id = c.id
-          AND (p.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (p.estado = 'CONFERIR' AND p.encerrada_no_provedor_em IS NULL)))`, [empresaId]);
-  return r.rowCount ?? 0;
+  const candidatas = (await tx.query<{ id: string }>(
+    `SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
+      ORDER BY id FOR UPDATE`, [empresaId])).rows;
+  let apagadas = 0;
+  for (const { id } of candidatas) {
+    const pendente = (await tx.query(
+      `SELECT 1 FROM parcela_cobrancas_pix WHERE conexao_id = $1::uuid
+          AND (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL))
+        UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE conexao_id = $1::uuid AND estado = 'PENDENTE' LIMIT 1`, [id])).rows.length > 0;
+    if (pendente) continue;
+    apagadas += (await tx.query(
+      `UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
+              credencial_apagada_em = clock_timestamp()
+        WHERE id = $1::uuid AND credencial_cifrada IS NOT NULL`, [id])).rowCount ?? 0;
+  }
+  return apagadas;
 }

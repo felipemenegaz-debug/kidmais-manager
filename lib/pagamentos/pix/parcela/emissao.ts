@@ -13,7 +13,7 @@
 import { flagLigada } from '../../../config/ler';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
-import { ProvedorPixError, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
+import { ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, type DepsPix } from './banco.ts';
@@ -23,8 +23,8 @@ export type ResultadoEmissao =
   | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
       | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU'; cobrancaId?: string };
 
-type LinhaCobranca = { id: string; estado: string; cancelar: boolean; valor_centavos: string; vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string };
-const COLUNAS = `id::text, estado, cancelar, valor_centavos::text, vencimento::text, copia_e_cola, numero_parcela, conexao_id::text`;
+type LinhaCobranca = { id: string; estado: string; cancelar: boolean; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string };
+const COLUNAS = `id::text, estado, cancelar, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text`;
 
 function pronta(c: LinhaCobranca, reutilizada: boolean): ResultadoEmissao {
   return { ok: true, reutilizada, cobrancaId: c.id, copiaECola: c.copia_e_cola!, qrSvg: qrSvg(c.copia_e_cola!), valorCentavos: Number(c.valor_centavos), vencimento: c.vencimento, parcela: { numero: c.numero_parcela } };
@@ -37,7 +37,7 @@ type Preparada = { tipo: 'pronta'; resultado: ResultadoEmissao } | {
 
 export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parcelaId: string): Promise<ResultadoEmissao> {
   if (!flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', deps.env)) return { ok: false, motivo: 'EMISSAO_DESLIGADA' };
-  if (!/^[0-9a-f-]{36}$/i.test(parcelaId)) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
+  if (!UUID_PIX.test(parcelaId)) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
   const hoje = hojeBrasilia(deps.agora());
 
   const preparada = await deps.transacao<Preparada>(async (tx) => {
@@ -46,7 +46,9 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (!cadeia) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' } };
     await travarPagamentoParaPix(tx, empresaId, cadeia.pagamento_id);
     await escopoPix(tx, empresaId);
-    const conexao = await conexaoAtiva(tx, empresaId);
+    // Conexão travada FOR SHARE até o COMMIT da reserva (ordem: pagamento → conexão → cobrança). Desconectar espera a
+    // CRIANDO ser gravada e a marca para cancelar; se desconectou antes, a releitura depois da espera não acha ATIVA.
+    const conexao = await conexaoAtiva(tx, empresaId, true);
     if (!conexao) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_NAO_CONECTADO' } };
     const titulo = await tituloElegivel(tx, empresaId, cadeia, hoje);
     if (!titulo) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_SEM_SALDO' } };
@@ -58,11 +60,13 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       `SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') FOR UPDATE`,
       [empresaId, parcelaId])).rows[0];
     if (aberta) {
-      if (aberta.estado === 'ATIVA' && !aberta.cancelar && Number(aberta.valor_centavos) === titulo.saldoCentavos && aberta.copia_e_cola && aberta.conexao_id === conexao.id)
+      const mesmoVencimento = aberta.parcela_vencimento === titulo.vencimento;
+      if (aberta.estado === 'ATIVA' && !aberta.cancelar && Number(aberta.valor_centavos) === titulo.saldoCentavos && mesmoVencimento && aberta.copia_e_cola && aberta.conexao_id === conexao.id)
         return { tipo: 'pronta', resultado: pronta(aberta, true) };
-      if (aberta.estado === 'ATIVA' && Number(aberta.valor_centavos) !== titulo.saldoCentavos)
-        // Saldo mudou com o QR aberto: o antigo vai para cancelamento no provedor; um novo só depois de confirmado.
-        await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, 'SALDO_ALTERADO') WHERE id = $1::uuid`, [aberta.id]);
+      if (aberta.estado === 'ATIVA' && (Number(aberta.valor_centavos) !== titulo.saldoCentavos || !mesmoVencimento))
+        // Saldo ou vencimento mudou com o QR aberto: o antigo vai para cancelamento no provedor; um novo só depois de confirmado.
+        await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, $2::text) WHERE id = $1::uuid`,
+          [aberta.id, mesmoVencimento ? 'SALDO_ALTERADO' : 'PARCELA_ALTERADA']);
       return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
     }
     const contratante = (await tx.query<{ nome: string | null; documento: string | null }>(

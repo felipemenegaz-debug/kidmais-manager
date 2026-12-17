@@ -1258,6 +1258,8 @@ export type RecebimentoPixConciliadoInput = {
  * parcela. Trava na ordem pagamento → cobrança, revalida e registra pelo mesmo caminho da baixa manual: alocação,
  * confirmação, reserva da data (com conflito de agenda), histórico e auditoria na MESMA transação. Nenhuma rota de
  * administração chama esta função (teste estático). Repetida, devolve o recebimento existente (referência do provedor).
+ * Cobrança já PAGA: devolve o recebimento ligado a ela ANTES de revalidar o saldo (que já foi a zero com a própria baixa);
+ * a repetição só é aceita se o caminho idempotente achar exatamente esse recebimento.
  */
 export async function registrarRecebimentoPixConciliado(tx: DbExecutor, input: RecebimentoPixConciliadoInput) {
   if (!tx) throw new PagamentoServiceError("RECEBIMENTO_NAO_PODE_SER_CONFIRMADO", "Operação exige a transação da empresa.", 403);
@@ -1265,14 +1267,16 @@ export async function registrarRecebimentoPixConciliado(tx: DbExecutor, input: R
     throw new PagamentoServiceError("RECEBIMENTO_INVALIDO", "Valor do Pix inválido.", 400);
   await travarPagamentoParaPix(tx, input.empresaId, input.pagamentoId);
   await tx.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [input.empresaId]);
-  const cobranca = (await tx.query<{ id: string }>(
-    `SELECT id FROM parcela_cobrancas_pix
+  const cobranca = (await tx.query<{ id: string; estado: string; recebimento_id: string | null }>(
+    `SELECT id::text, estado, recebimento_id::text FROM parcela_cobrancas_pix
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND pagamento_id = $3::uuid AND parcela_id = $4::uuid
       FOR UPDATE`, [input.cobrancaPixId, input.empresaId, input.pagamentoId, input.parcelaId])).rows[0];
   if (!cobranca) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Cobrança Pix não encontrada.", 404);
-  await input.revalidar(tx);
+  const repeticao = cobranca.estado === "PAGA";
+  if (repeticao && !cobranca.recebimento_id) throw new PagamentoServiceError("RECEBIMENTO_NAO_PODE_SER_CONFIRMADO", "Cobrança Pix paga sem recebimento.", 409);
+  if (!repeticao) await input.revalidar(tx);
   const context = marcarSistemaPix({ origem: "PIX_PROVEDOR", requestId: input.requestId, executor: tx }, cobranca.id);
-  return registrarRecebimentoComTrava({
+  const resultado = await registrarRecebimentoComTrava({
     pagamentoId: input.pagamentoId,
     meioPagamento: "PIX",
     valorBruto: centavosParaDinheiro(input.valorCentavos),
@@ -1284,4 +1288,7 @@ export async function registrarRecebimentoPixConciliado(tx: DbExecutor, input: R
     confirmarAgora: true,
     alocacoes: [{ parcelaId: input.parcelaId, valor: centavosParaDinheiro(input.valorCentavos) }],
   }, context, "TOMAR");
+  if (repeticao && (!resultado.reutilizado || resultado.recebimento.id !== cobranca.recebimento_id))
+    throw new PagamentoServiceError("RECEBIMENTO_NAO_PODE_SER_CONFIRMADO", "Repetição da baixa Pix não corresponde ao recebimento da cobrança.", 409);
+  return resultado;
 }

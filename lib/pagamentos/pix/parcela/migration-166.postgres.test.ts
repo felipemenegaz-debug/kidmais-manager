@@ -49,3 +49,30 @@ test("166: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_00
   await a.query(PRE); await a.query(UP); await a.query(POS);
   assert.deepEqual(await catalogo(), da166, "up de novo reproduz a 166");
 });
+
+test("166: down trava as escritas antes de conferir o vazio (duas conexões reais)", { skip: !opt(), timeout: 120_000 }, async () => {
+  const b = await conectarDescartavel({ travar: false }) as unknown as Client;
+  try {
+    const empresa = (await b.query<{ id: string }>(`INSERT INTO empresas (codigo, nome, status) VALUES ($1, $1, 'PROVISIONAMENTO') RETURNING id::text`, [`m166${Date.now().toString(36)}`])).rows[0].id;
+    // Gravação concorrente da 166, ainda sem COMMIT, quando o down começa.
+    await b.query("BEGIN");
+    await b.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [empresa]);
+    await b.query(
+      `INSERT INTO empresa_pix_provedor (empresa_id, versao, provedor, ambiente, conta_id, credencial_cifrada, credencial_iv, credencial_tag, chave_versao, webhook_codigo_hash, webhook_token_hash)
+       VALUES ($1::uuid, 1, 'FALSO', 'LOCAL', 'conta_teste', '\\x01'::bytea, '\\x01'::bytea, '\\x01'::bytea, 1, $2, $2)`, [empresa, "a".repeat(64)]);
+    const pidA = (await a.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    const down = a.query(CONFIRMA + DOWN).then(() => null, (e: Error) => e);
+    for (let i = 0; ; i += 1) {
+      if ((await b.query(`SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted`, [pidA])).rowCount) break;
+      if (i === 150) throw new Error("o down não esperou a gravação concorrente");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await b.query("COMMIT");
+    const erro = await down;
+    await a.query("ROLLBACK");
+    assert.match(erro?.message ?? "o down passou e apagou o dado gravado", /há dados da 166/);
+    assert.equal((await a.query(`SELECT count(*)::int AS n FROM empresa_pix_provedor WHERE empresa_id = $1::uuid`, [empresa])).rows[0].n, 1, "dado preservado");
+  } finally {
+    await encerrarDescartavel(b, false);
+  }
+});

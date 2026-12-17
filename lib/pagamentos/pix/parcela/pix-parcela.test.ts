@@ -5,10 +5,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca, type FetchPix } from "../provedor/asaas.ts";
-import { ProvedorPixError } from "../provedor/contrato.ts";
+import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
 import { criarSimuladorAsaas, falsoPermitido } from "../provedor/falso.ts";
 import { extrairEventoPix } from "./evento.ts";
+import { criarRodadaUnica } from "./rodada.ts";
 
 /** 166 (L1) sem banco: adaptador Asaas, simulador, credencial, aviso do provedor e guardas estáticas. */
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -172,4 +173,71 @@ test("guarda: o QR estático é bloqueado nas duas entradas quando há cobrança
   };
   assert.match(corpo("pixDaParcela"), /parcelaComPixEmAndamento\(/);
   assert.match(corpo("pixDaParcelaDoContrato"), /parcelaComPixEmAndamento\(/);
+});
+
+// --- r3 (Astra r2): prazo até o fim do corpo, teto de tamanho, rodada sem trava eterna e UUID completo.
+
+/** Corre a promessa contra um relógio: true = terminou (resolveu ou rejeitou) antes do limite. */
+async function terminaEm<T>(p: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limite = new Promise<"PRESO">((r) => { timer = setTimeout(() => r("PRESO"), ms); });
+  const fim = p.then(() => "OK" as const, (e) => e);
+  const r = await Promise.race([fim, limite]);
+  clearTimeout(timer);
+  return r;
+}
+
+test("adaptador: cabeçalhos chegam e o corpo trava — o prazo vale até o fim da leitura (INCERTO, sem pendurar)", async () => {
+  let cancelado = false;
+  const travado: FetchPix = async () => new Response(new ReadableStream({
+    start(ctrl) { ctrl.enqueue(new TextEncoder().encode('{"id":')); }, // nunca fecha
+    cancel() { cancelado = true; },
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: travado, env: { ...ENV, PIX_PROVEDOR_TIMEOUT_MS: "200" } });
+  const r = await terminaEm(p.consultar("pay_1"), 3000);
+  assert.notEqual(r, "PRESO", "a leitura do corpo não pode pendurar a conciliação");
+  assert.ok(classe("INCERTO")(r), "corpo travado = INCERTO");
+  assert.equal(cancelado, true, "o corpo é cancelado ao estourar o prazo");
+});
+
+test("adaptador: fetch que ignora o sinal e nunca responde também estoura o prazo", async () => {
+  const surdo: FetchPix = () => new Promise<Response>(() => undefined);
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: surdo, env: { ...ENV, PIX_PROVEDOR_TIMEOUT_MS: "200" } });
+  const r = await terminaEm(p.consultar("pay_1"), 3000);
+  assert.ok(classe("INCERTO")(r));
+});
+
+test("adaptador: corpo acima do teto (declarado ou em fluxo) é INCERTO", async () => {
+  const grande = "x".repeat(600 * 1024);
+  const declarado: FetchPix = async () => new Response(JSON.stringify({ id: grande }), { status: 200, headers: { "content-length": String(grande.length + 10) } });
+  await assert.rejects(criarProvedorAsaas({ ambiente: "LOCAL", credencial: "c", fetch: declarado, env: ENV }).consultar("pay_1"), classe("INCERTO"));
+  const fluxo: FetchPix = async () => new Response(new ReadableStream({
+    pull(ctrl) { ctrl.enqueue(new TextEncoder().encode("x".repeat(64 * 1024))); },
+  }), { status: 200 });
+  const r = await terminaEm(criarProvedorAsaas({ ambiente: "LOCAL", credencial: "c", fetch: fluxo, env: ENV }).consultar("pay_1"), 5000);
+  assert.ok(classe("INCERTO")(r), "fluxo sem fim para no teto");
+});
+
+test("rodada única: uma por vez, mas a rodada presa além do teto não segura as seguintes", async () => {
+  let agora = 0; let vencidas = 0; let chamadas = 0;
+  const presa = new Promise<void>(() => undefined);
+  let primeira = true;
+  const rodar = criarRodadaUnica(async () => {
+    chamadas += 1;
+    if (primeira) { primeira = false; await presa; }
+  }, { tetoMs: 1000, agoraMs: () => agora, aoVencer: () => { vencidas += 1; } });
+  void rodar();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await rodar(), "OCUPADA", "dentro do teto, a segunda espera");
+  agora = 1500;
+  assert.equal(await rodar(), "RODOU", "passado o teto, a trava venceu");
+  assert.equal(await rodar(), "RODOU", "e a rodada nova liberou a trava ao terminar");
+  assert.equal(vencidas, 1);
+  assert.equal(chamadas, 3);
+});
+
+test("UUID completo: formato parecido (36 de hex e hífens fora do lugar) não passa", () => {
+  assert.ok(UUID_PIX.test("123e4567-e89b-42d3-a456-426614174000"));
+  for (const falso of ["123e4567e89b-42d3-a456-426614174000-", "------------------------------------", "0123456789abcdef0123456789abcdef0123", "123e4567-e89b-42d3-a456-42661417400g"])
+    assert.equal(UUID_PIX.test(falso), false, falso);
 });

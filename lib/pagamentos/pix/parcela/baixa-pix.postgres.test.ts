@@ -40,8 +40,10 @@ type Recebimento = typeof import("../recebimento.ts");
 type Ator = typeof import("../../services/ator-sistema-pix.ts");
 type Baixa = typeof import("../../../financeiro/baixa.ts");
 type Banco = typeof import("./banco.ts");
+type Servico = typeof import("../../services/pagamento.service.ts");
 const { emitirPixDaParcela } = carregar<Emissao>("lib/pagamentos/pix/parcela/emissao.ts");
-const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPixParcelas, LIMITE_BUSCAS_INCERTA, PRAZO_AUSENCIA_CONFIRMADA_MS } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
+const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPixParcelas, LIMITE_BUSCAS_INCERTA, PRAZO_AUSENCIA_CONFIRMADA_MS, LIMITE_INCONCLUSIVAS, AVISO_TENTATIVAS_MAX } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
+const { registrarRecebimentoPixConciliado } = carregar<Servico>("lib/pagamentos/services/pagamento.service.ts");
 const { receberWebhookPix } = carregar<Webhook>("lib/pagamentos/pix/parcela/webhook.ts");
 const { conectarProvedorPix, desconectarProvedorPix } = carregar<Conexao>("lib/pagamentos/pix/parcela/conexao.ts");
 const { parcelaComPixEmAndamento } = carregar<Bloqueio>("lib/pagamentos/pix/parcela/bloqueio.ts");
@@ -144,9 +146,10 @@ const VALIDADORES_DE_CONTRATO = [
 const pdfDe = (rotulo: string) => Buffer.from(`%PDF-1.4\n% ${rotulo} ${randomUUID()}\n%%EOF\n`);
 let horarioLivre = 0;
 function proximoHorario() {
-  const inicio = 6 * 60 + (horarioLivre++ % 32) * 30;
+  // 64 faixas de 15 min (06:00–22:00) por empresa e data: a suíte 1 passa de 32 contratos na empresa A.
+  const inicio = 6 * 60 + (horarioLivre++ % 64) * 15;
   const hora = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  return { inicio: hora(inicio), fim: hora(inicio + 30) };
+  return { inicio: hora(inicio), fim: hora(inicio + 15) };
 }
 
 type Empresa = { id: string; gestor: string; token: string; sessao: { usuario_id: string; papel: "REPRESENTANTE_AUTORIZADO"; autenticado_em: string; empresa_ativa_id: string } };
@@ -895,6 +898,254 @@ test("166: emissão, aviso, conciliação e baixa pelo ator SISTEMA, com todas a
       assert.deepEqual(await recebimentos(db, c.pagamento), []);
     }
 
+    // --- vencimento alterado (só a data, saldo igual): a cobrança vai a cancelar e, paga antes, nunca baixa (r2 P1-1).
+    //     No schema real a parcela é imutável (p015_legado) e o item do cronograma repete o vencimento dela, então a data
+    //     só muda com parcela nova; aqui a divergência é simulada (gatilhos desligados só no UPDATE, num savepoint) para
+    //     provar a defesa na revalidação sob trava e na reemissão.
+    const mudarVencimento = async (parcela: string, vencimento: string) => {
+      await db.query("SET LOCAL session_replication_role = replica");
+      await db.query(`UPDATE pagamento_parcelas SET vencimento = $2::date WHERE id = $1::uuid`, [parcela, vencimento]);
+      await db.query("SET LOCAL session_replication_role = origin");
+    };
+    {
+      await db.query("SAVEPOINT vencimento_alterado");
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      await mudarVencimento(c.parcelas[0], somarDias(FUTURO, 5));
+      // O que o gatilho de invalidação da 166 faria na mudança da parcela.
+      await db.query(`SELECT kidmais166_invalidar($1::uuid, $2::uuid, $3)`, [c.pagamento, c.parcelas[0], "PARCELA_ALTERADA"]);
+      assert.equal((await cobrancas(db, c.parcelas[0]))[0].estado, "CANCELANDO");
+      sim.pagar("cred-a", cob.id_externo!);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "CONFERIR");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => x.motivo), ["VENCIMENTO_ALTERADO"]);
+      assert.deepEqual(await recebimentos(db, c.pagamento), [], "saldo igual, mas o vencimento mudou: nada de baixa");
+      assert.equal(await statusParcela(db, c.parcelas[0]), "PENDENTE");
+      // Sem a invalidação (ATIVA): a revalidação sob trava recusa do mesmo jeito.
+      const c1v = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c1v.parcelas[0]));
+      const [cob1v] = await cobrancas(db, c1v.parcelas[0]);
+      await mudarVencimento(c1v.parcelas[0], somarDias(FUTURO, 6));
+      sim.pagar("cred-a", cob1v.id_externo!);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob1v.id), "CONFERIR");
+      assert.deepEqual((await conferir(db, c1v.parcelas[0])).map((x) => x.motivo), ["VENCIMENTO_ALTERADO"]);
+      assert.deepEqual(await recebimentos(db, c1v.pagamento), []);
+      // Irmão na emissão: cobrança ATIVA com o vencimento do contrato diferente não é reaproveitada; vai a cancelar.
+      const c2 = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c2.parcelas[0]));
+      const [cob2] = await cobrancas(db, c2.parcelas[0]);
+      await mudarVencimento(c2.parcelas[0], somarDias(FUTURO, 7));
+      assert.equal((await cobrancas(db, c2.parcelas[0]))[0].estado, "ATIVA");
+      assert.deepEqual(await emitirPixDaParcela(deps(), A.id, c2.parcelas[0]), { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: cob2.id }, "QR do vencimento antigo não é reaproveitado");
+      const marcada = (await cobrancas(db, c2.parcelas[0]))[0];
+      assert.equal(marcada.estado, "CANCELANDO");
+      assert.equal(marcada.cancelar, true);
+      await db.query("ROLLBACK TO SAVEPOINT vencimento_alterado");
+      // Parcela vencida (QR com vencimento de hoje, contrato no passado) continua baixando: o vencimento do contrato não mudou.
+      const cV = await contrato(db, A, [{ valor: 100, vencimento: somarDias(HOJE, -10) }]);
+      assert.equal(ok(await emitirPixDaParcela(deps(), A.id, cV.parcelas[0])).vencimento, HOJE);
+      const [cobV] = await cobrancas(db, cV.parcelas[0]);
+      sim.pagar("cred-a", cobV.id_externo!);
+      assert.equal(await conciliarCobranca(deps(), A.id, cobV.id), "BAIXADA", "vencida não cai em conferir");
+      assert.equal((await recebimentos(db, cV.pagamento)).length, 1);
+    }
+
+    // --- segundo crédito com a mesma referência (cobrança duplicada no provedor), depois da baixa e com a cobrança aberta:
+    //     item CREDITO_TARDIO pelo id do aviso (mesmo com a busca vazia) e pela busca da referência nas baixadas (r2 P1-2).
+    const duplicada = async () => {
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      sim.proxima("DUPLICAR", { metodo: "POST", caminho: /^\/payments$/ });
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      const [p1, p2] = sim.pagamentos("cred-a").filter((p) => p.externalReference === cob.id);
+      assert.equal(p1.id, cob.id_externo);
+      assert.ok(p2 && p2.id !== p1.id);
+      return { c, cob, p1, p2 };
+    };
+    {
+      // Pelo id do aviso, com a busca pela referência vazia.
+      const { c, cob, p1, p2 } = await duplicada();
+      sim.pagar("cred-a", p1.id);
+      sim.pagar("cred-a", p2.id);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "BAIXADA");
+      sim.proxima("BUSCA_VAZIA");
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id, p2.id), "CONFERIR");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => [x.motivo, x.operacao]), [["CREDITO_TARDIO", p2.id]]);
+      // O caminho completo do aviso (id que não é o ligado: a referência diz qual é) termina PROCESSADO, sem item repetido.
+      const evt = `evt_segundo_${p2.id}`;
+      assert.equal((await receberWebhookPix(pedidoWebhook(conexaoA.codigoWebhook, conexaoA.tokenWebhook, corpo(evt, "PAYMENT_RECEIVED", p2.id)), conexaoA.codigoWebhook, webhookDeps)).status, 200);
+      await processarEventosPendentes(deps(), A.id);
+      assert.equal(await estadoEvento(A.id, evt), "PROCESSADO");
+      assert.equal((await conferir(db, c.parcelas[0])).length, 1);
+      assert.equal((await recebimentos(db, c.pagamento)).length, 1, "um recebimento só");
+      assert.equal((await cobrancas(db, c.parcelas[0]))[0].estado, "PAGA");
+    }
+    {
+      // Sem aviso: a conferência das baixadas busca a referência.
+      const { c, cob, p1, p2 } = await duplicada();
+      sim.pagar("cred-a", p1.id);
+      sim.pagar("cred-a", p2.id);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "BAIXADA");
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "CONFERIR");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => [x.motivo, x.operacao]), [["CREDITO_TARDIO", p2.id]]);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "CONFERIR");
+      assert.equal((await conferir(db, c.parcelas[0])).length, 1, "um item por operação");
+      assert.equal((await recebimentos(db, c.pagamento)).length, 1);
+    }
+    {
+      // Duplicada ainda pendente depois da baixa: excluída no provedor, sem item.
+      const { c, cob, p1, p2 } = await duplicada();
+      sim.pagar("cred-a", p1.id);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "BAIXADA");
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "SEM_ACAO");
+      assert.equal(sim.pagamentos("cred-a").find((p) => p.id === p2.id)!.deleted, true);
+      assert.deepEqual(await conferir(db, c.parcelas[0]), []);
+    }
+    {
+      // Cobrança ainda ATIVA e o aviso de crédito da outra: item, e a ligada segue aguardando (nunca baixa pela outra).
+      const { c, cob, p2 } = await duplicada();
+      sim.pagar("cred-a", p2.id);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id, p2.id), "AGUARDANDO");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => [x.motivo, x.operacao]), [["CREDITO_TARDIO", p2.id]]);
+      assert.deepEqual(await recebimentos(db, c.pagamento), []);
+    }
+
+    // --- fila sem fome: limite 2 e três cobranças pendentes; em duas rodadas todas são consultadas (r2 P1-3).
+    {
+      const D = await novaEmpresa(db);
+      await conectarProvedorPix(deps(), D.sessao as never, D.id, { credencial: "cred-d", provedor: "FALSO" }, { requestId: randomUUID() });
+      const c = await contrato(db, D, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }]);
+      const externos: string[] = [];
+      for (const p of c.parcelas) {
+        ok(await emitirPixDaParcela(deps(), D.id, p));
+        externos.push((await cobrancas(db, p))[0].id_externo!);
+      }
+      const consultas = (id: string) => sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho === `/payments/${id}`).length;
+      const antes = externos.map(consultas);
+      await conciliarEmpresa(deps(), D.id, 2);
+      await conciliarEmpresa(deps(), D.id, 2);
+      const depois = externos.map(consultas);
+      assert.ok(externos.every((_, i) => depois[i] > antes[i]), `todas consultadas: ${JSON.stringify({ antes, depois })}`);
+    }
+
+    // --- drenagem: aviso de devolução PENDENTE (provedor fora) segura a credencial; tratado, libera; esgotado vira
+    //     pendência da Gestão e também libera (r2 P1-5).
+    const fora = deps({ fetch: async () => new Response("{}", { status: 503, headers: { "content-type": "application/json" } }) });
+    const credencialDe = async (conexao: string) => (await db.query<{ c: Buffer | null }>(`SELECT credencial_cifrada AS c FROM empresa_pix_provedor WHERE id = $1::uuid`, [conexao])).rows[0].c;
+    const baixadaEDesconectada = async (cred: string) => {
+      const E = await novaEmpresa(db);
+      const conexao = await conectarProvedorPix(deps(), E.sessao as never, E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+      const c = await contrato(db, E, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), E.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      sim.pagar(cred, cob.id_externo!);
+      assert.equal(await conciliarCobranca(deps(), E.id, cob.id), "BAIXADA");
+      await desconectarProvedorPix(deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+      sim.estornar(cred, cob.id_externo!, 100);
+      const evt = `evt_devolucao_${cob.id}`;
+      assert.equal((await receberWebhookPix(pedidoWebhook(conexao.codigoWebhook, conexao.tokenWebhook, corpo(evt, "PAYMENT_REFUNDED", cob.id_externo)), conexao.codigoWebhook, webhookDeps)).status, 200);
+      return { E, conexao, c, cob, evt };
+    };
+    {
+      const { E, conexao, c, evt } = await baixadaEDesconectada("cred-e");
+      await conciliarEmpresa(fora, E.id);
+      assert.equal(await estadoEvento(E.id, evt), "PENDENTE");
+      assert.ok(await credencialDe(conexao.conexaoId), "aviso PENDENTE segura a credencial");
+      await db.query("SAVEPOINT aviso_pendente");
+      await assert.rejects(db.query(`UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL, credencial_apagada_em = now() WHERE id = $1::uuid`, [conexao.conexaoId]));
+      await db.query("ROLLBACK TO SAVEPOINT aviso_pendente");
+      await conciliarEmpresa(deps(), E.id);
+      assert.equal(await estadoEvento(E.id, evt), "PROCESSADO");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => x.motivo), ["DEVOLUCAO_APOS_BAIXA"]);
+      assert.equal(await credencialDe(conexao.conexaoId), null, "tratado o aviso, a credencial é apagada");
+      assert.equal((await receberWebhookPix(pedidoWebhook(conexao.codigoWebhook, conexao.tokenWebhook, corpo(`${evt}_tarde`, "PAYMENT_REFUNDED", "pay_x")), conexao.codigoWebhook, webhookDeps)).status, 404);
+    }
+    {
+      const { E, conexao, c, evt } = await baixadaEDesconectada("cred-g");
+      await db.query(`UPDATE pix_provedor_eventos SET tentativas = $3, recebido_em = clock_timestamp() - interval '25 hours' WHERE empresa_id = $1::uuid AND evento_id = $2`,
+        [E.id, evt, AVISO_TENTATIVAS_MAX]);
+      await conciliarEmpresa(fora, E.id);
+      assert.equal(await estadoEvento(E.id, evt), "ESGOTADO");
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => [x.motivo, x.estado]), [["AVISO_SEM_CONCLUSAO", "ABERTO"]], "pendência da Gestão");
+      assert.equal(await credencialDe(conexao.conexaoId), null, "a credencial não fica presa para sempre");
+    }
+
+    // --- dados do crédito inconclusivos: sem tarifa nem data inventadas; reconsulta e, no limite, a conferir (r2 P2-7).
+    const casosInconclusivos: Array<[string, (p: Record<string, unknown>) => void]> = [
+      ["sem líquido", (p) => { p.netValue = null; }],
+      ["líquido acima do bruto", (p) => { p.netValue = Number(p.value) + 1; }],
+      ["sem data", (p) => { p.paymentDate = null; p.clientPaymentDate = null; }],
+      ["data futura", (p) => { p.paymentDate = "2099-01-01"; p.clientPaymentDate = "2099-01-01"; }],
+    ];
+    for (const [rotulo, mexer] of casosInconclusivos) {
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      sim.pagar("cred-a", cob.id_externo!);
+      mexer(sim.pagamentos("cred-a").find((p) => p.id === cob.id_externo)! as unknown as Record<string, unknown>);
+      for (let i = 1; i < LIMITE_INCONCLUSIVAS; i += 1) assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "AGUARDANDO", rotulo);
+      assert.deepEqual(await recebimentos(db, c.pagamento), [], rotulo);
+      assert.equal((await cobrancas(db, c.parcelas[0]))[0].estado, "ATIVA", rotulo);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "CONFERIR", rotulo);
+      assert.deepEqual((await conferir(db, c.parcelas[0])).map((x) => [x.motivo, x.operacao]), [["DADOS_INCONCLUSIVOS", cob.id_externo]], rotulo);
+      assert.deepEqual(await recebimentos(db, c.pagamento), [], rotulo);
+    }
+    {
+      // Dado que chega depois (data preenchida na reconsulta): baixa com a tarifa do líquido.
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      sim.pagar("cred-a", cob.id_externo!);
+      const p = sim.pagamentos("cred-a").find((x) => x.id === cob.id_externo)!;
+      p.paymentDate = null; p.clientPaymentDate = null;
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "AGUARDANDO");
+      p.paymentDate = p.clientPaymentDate = HOJE;
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "BAIXADA");
+      assert.deepEqual((await recebimentos(db, c.pagamento))[0].metadata, { forma: "PIX", taxaCentavos: 99, cobrancaPixId: cob.id });
+    }
+
+    // --- repetição da baixa de cobrança PAGA: devolve o recebimento existente antes de revalidar o saldo (r2 P2-8).
+    {
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      sim.pagar("cred-a", cob.id_externo!);
+      assert.equal(await conciliarCobranca(deps(), A.id, cob.id), "BAIXADA");
+      const paga = (await cobrancas(db, c.parcelas[0]))[0];
+      const [rec] = await recebimentos(db, c.pagamento);
+      let revalidou = 0;
+      const entrada = {
+        empresaId: A.id, pagamentoId: c.pagamento, parcelaId: c.parcelas[0], cobrancaPixId: cob.id, valorCentavos: 10000,
+        recebidoEm: new Date(Date.now() - 1000).toISOString(), referenciaExterna: rec.referencia!, chaveIdempotencia: `PIX_PARCELA:${cob.id}`,
+        taxaCentavos: 99, requestId: randomUUID(), revalidar: async () => { revalidou += 1; throw new Error("saldo já quitado"); },
+      };
+      const r = await transacao((tx) => registrarRecebimentoPixConciliado(tx, entrada));
+      assert.equal(r.reutilizado, true);
+      assert.equal(r.recebimento.id, paga.recebimento_id);
+      assert.equal(revalidou, 0, "repetição não revalida o saldo já quitado");
+      await assert.rejects(transacao((tx) => registrarRecebimentoPixConciliado(tx, { ...entrada, chaveIdempotencia: `PIX_PARCELA:${randomUUID()}`, referenciaExterna: `${rec.referencia}X` })));
+      assert.equal((await recebimentos(db, c.pagamento)).length, 1);
+    }
+
+    // --- aviso de cobrança alheia com referência parecida com UUID: descartado sem derrubar a fila (r2 P2-9).
+    {
+      const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      sim.proxima("DUPLICAR", { metodo: "POST", caminho: /^\/payments$/ });
+      ok(await emitirPixDaParcela(deps(), A.id, c.parcelas[0]));
+      const [cob] = await cobrancas(db, c.parcelas[0]);
+      const alheia = sim.pagamentos("cred-a").find((p) => p.externalReference === cob.id && p.id !== cob.id_externo)!;
+      alheia.externalReference = "-".repeat(36);
+      sim.pagar("cred-a", cob.id_externo!);
+      const e1 = `evt_parecida_${alheia.id}`;
+      const e2 = `evt_depois_${cob.id}`;
+      assert.equal((await receberWebhookPix(pedidoWebhook(conexaoA.codigoWebhook, conexaoA.tokenWebhook, corpo(e1, "PAYMENT_RECEIVED", alheia.id)), conexaoA.codigoWebhook, webhookDeps)).status, 200);
+      assert.equal((await receberWebhookPix(pedidoWebhook(conexaoA.codigoWebhook, conexaoA.tokenWebhook, corpo(e2, "PAYMENT_RECEIVED", cob.id_externo)), conexaoA.codigoWebhook, webhookDeps)).status, 200);
+      await processarEventosPendentes(deps(), A.id);
+      assert.equal(await estadoEvento(A.id, e1), "DESCARTADO");
+      assert.equal(await estadoEvento(A.id, e2), "PROCESSADO", "o aviso seguinte é tratado");
+      assert.equal((await cobrancas(db, c.parcelas[0]))[0].estado, "PAGA");
+    }
+
     // --- chave geral desligada com QR aberto: emissão para, aviso e conciliação seguem e baixam; bloqueio do estático segue.
     {
       const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
@@ -958,6 +1209,7 @@ test("166: dois cliques simultâneos emitem uma cobrança; baixa manual × aviso
     await db.query("BEGIN");
     const A = await novaEmpresa(db);
     const c = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }]);
+    const c3 = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
     await db.query("COMMIT");
     const deps1: Deps = { env: ENV, fetch: sim.fetch, agora: () => new Date(), transacao: transacaoReal(db) };
     const deps2: Deps = { env: ENV, fetch: sim.fetch, agora: () => new Date(), transacao: transacaoReal(db2) };
@@ -1014,6 +1266,37 @@ test("166: dois cliques simultâneos emitem uma cobrança; baixa manual × aviso
     assert.equal(recs.rows[0].n, 1, "uma baixa só");
     const itens = await db.query<{ motivo: string }>(`SELECT motivo FROM pix_a_conferir WHERE cobranca_id = $1::uuid`, [cob.id]);
     assert.deepEqual(itens.rows.map((x) => x.motivo), ["PARCELA_INELEGIVEL"]);
+
+    // Desconectar × emissão (r2 P1-4): a reserva segura a conexão (FOR SHARE) desde a leitura; a desconexão espera e,
+    // depois, marca a cobrança recém-gravada para cancelar. A pausa fica ENTRE a leitura da conexão e o INSERT da
+    // cobrança (a janela do achado): sem a trava, a desconexão passaria sem esperar e não veria a reserva.
+    let liberar3!: () => void;
+    const segurando3 = new Promise<void>((r) => { liberar3 = r; });
+    const pausarAntesDoInsert = <T extends object>(tx: T): T => new Proxy(tx, {
+      get(alvo, chave) {
+        const valor = Reflect.get(alvo, chave, alvo) as unknown;
+        if (chave === "query") {
+          return async (sql: unknown, ...resto: unknown[]) => {
+            if (typeof sql === "string" && /INSERT INTO parcela_cobrancas_pix/.test(sql)) await segurando3;
+            return (valor as (...a: unknown[]) => unknown).call(alvo, sql, ...resto);
+          };
+        }
+        return typeof valor === "function" ? (valor as (...a: unknown[]) => unknown).bind(alvo) : valor;
+      },
+    });
+    const emissao = emitirPixDaParcela({ ...deps1, transacao: async (trabalho) => transacaoReal(db)(async (tx) => trabalho(pausarAntesDoInsert(tx))) }, A.id, c3.parcelas[0]);
+    await new Promise((r) => setTimeout(r, 200));
+    const desconexao = desconectarProvedorPix(deps2, A.sessao as never, A.id, { requestId: randomUUID() }).then((v) => v, (e: unknown) => e);
+    try {
+      await esperaTrava();
+    } finally {
+      liberar3();
+    }
+    const [re, rd] = await Promise.all([emissao, desconexao]);
+    assert.ok(!(rd instanceof Error), String(rd));
+    assert.deepEqual(re.ok, false, JSON.stringify(re));
+    const depois = (await db.query<{ estado: string; cancelar: boolean }>(`SELECT estado, cancelar FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c3.parcelas[0]])).rows;
+    assert.deepEqual(depois, [{ estado: "CANCELANDO", cancelar: true }], "a cobrança da reserva fica marcada para cancelar");
   } finally {
     delete (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool;
     await encerrarDescartavel(db2, false);

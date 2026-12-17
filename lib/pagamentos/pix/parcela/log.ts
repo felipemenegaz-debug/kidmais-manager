@@ -29,6 +29,21 @@ export function registrarEventoPixParcela(evento: string, dados: Record<string, 
     case 'pix_parcela_ciclo_erro':
       registrar('[Pix parcelas]', 'ciclo falhou', { codigo: codigo(dados, 'codigo') }, 'erro');
       return;
+    case 'pix_parcela_aviso_erro':
+      registrar('[Pix parcelas]', 'aviso falhou', { codigo: codigo(dados, 'codigo') }, 'erro');
+      return;
+    case 'pix_parcela_aviso_esgotado':
+      registrar('[Pix parcelas]', 'aviso esgotado - pendência da Gestão', {}, 'aviso');
+      return;
+    case 'pix_parcela_dados_inconclusivos':
+      registrar('[Pix parcelas]', 'dados do crédito inconclusivos', {}, 'aviso');
+      return;
+    case 'pix_parcela_empresa_no_limite':
+      registrar('[Pix parcelas]', 'empresa no limite de tempo da rodada', {}, 'aviso');
+      return;
+    case 'pix_parcela_rodada_vencida':
+      registrar('[Pix parcelas]', 'rodada anterior vencida', {}, 'aviso');
+      return;
     default:
       registrar('[Pix parcelas]', 'evento sem linha própria', {}, 'info');
   }

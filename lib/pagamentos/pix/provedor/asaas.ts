@@ -43,6 +43,49 @@ export function tempoLimitePix(env: AmbientePix = process.env) {
   return Number.isSafeInteger(n) && n >= 200 && n <= 15_000 ? n : 8_000;
 }
 
+/** Teto do corpo de resposta do provedor (a maior resposta esperada é uma lista paginada curta). */
+export const LIMITE_RESPOSTA_PIX = 512 * 1024;
+
+/** Promessa que rejeita (INCERTO) quando o prazo da chamada estoura: vale mesmo para um fetch que ignore o sinal. */
+function quandoAbortar(sinal: AbortSignal) {
+  const p = new Promise<never>((_, rejeitar) => {
+    if (sinal.aborted) rejeitar(new ProvedorPixError('INCERTO'));
+    sinal.addEventListener('abort', () => rejeitar(new ProvedorPixError('INCERTO')), { once: true });
+  });
+  p.catch(() => undefined);
+  return p;
+}
+
+/**
+ * Lê o corpo inteiro dentro do MESMO prazo da chamada e com teto de tamanho: um provedor que manda os cabeçalhos e
+ * trava o corpo (ou manda corpo sem fim) não segura a conciliação.
+ */
+async function lerCorpo(resposta: Response, abortado: Promise<never>): Promise<string> {
+  const declarado = Number(resposta.headers.get('content-length'));
+  if (Number.isFinite(declarado) && declarado > LIMITE_RESPOSTA_PIX) throw new ProvedorPixError('INCERTO');
+  if (!resposta.body) return '';
+  const leitor = resposta.body.getReader();
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await Promise.race([leitor.read(), abortado]);
+      if (done) break;
+      total += value.byteLength;
+      if (total > LIMITE_RESPOSTA_PIX) throw new ProvedorPixError('INCERTO');
+      partes.push(value);
+    }
+  } catch (e) {
+    void leitor.cancel().catch(() => undefined);
+    throw e instanceof ProvedorPixError ? e : new ProvedorPixError('INCERTO');
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(partes));
+  } catch {
+    throw new ProvedorPixError('INCERTO');
+  }
+}
+
 function centavos(valor: unknown): number {
   if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0 || valor > 999_999_999) throw new ProvedorPixError('INCERTO');
   const c = Math.round(valor * 100);
@@ -91,29 +134,38 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
   async function chamar(metodo: 'GET' | 'POST' | 'DELETE', caminho: string, corpo?: unknown): Promise<unknown> {
     pronto();
     const controle = new AbortController();
+    const abortado = quandoAbortar(controle.signal);
+    // O prazo vale até o FIM da leitura do corpo (não só até os cabeçalhos); limpo só no finally de fora.
     const timer = setTimeout(() => controle.abort(), tempoLimitePix(env));
-    let resposta: Response;
     try {
-      resposta = await opcoes.fetch(`${base}${caminho}`, {
-        method: metodo,
-        headers: { access_token: opcoes.credencial, 'content-type': 'application/json', 'user-agent': 'kidmais-manager' },
-        body: corpo === undefined ? undefined : JSON.stringify(corpo),
-        redirect: 'error',
-        cache: 'no-store',
-        signal: controle.signal,
-      });
-    } catch {
-      throw new ProvedorPixError('INCERTO');
+      let resposta: Response;
+      try {
+        resposta = await Promise.race([opcoes.fetch(`${base}${caminho}`, {
+          method: metodo,
+          headers: { access_token: opcoes.credencial, 'content-type': 'application/json', 'user-agent': 'kidmais-manager' },
+          body: corpo === undefined ? undefined : JSON.stringify(corpo),
+          redirect: 'error',
+          cache: 'no-store',
+          signal: controle.signal,
+        }), abortado]);
+      } catch {
+        throw new ProvedorPixError('INCERTO');
+      }
+      if (!resposta.ok) {
+        void resposta.body?.cancel().catch(() => undefined);
+        if (resposta.status === 404) throw new ProvedorPixError('NAO_ENCONTRADA');
+        if (resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) throw new ProvedorPixError('RECUSADO');
+        throw new ProvedorPixError('INCERTO');
+      }
+      const textoCorpo = await lerCorpo(resposta, abortado);
+      try {
+        return JSON.parse(textoCorpo);
+      } catch {
+        throw new ProvedorPixError('INCERTO');
+      }
     } finally {
       clearTimeout(timer);
-    }
-    if (resposta.status === 404) throw new ProvedorPixError('NAO_ENCONTRADA');
-    if (resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) throw new ProvedorPixError('RECUSADO');
-    if (!resposta.ok) throw new ProvedorPixError('INCERTO');
-    try {
-      return await resposta.json();
-    } catch {
-      throw new ProvedorPixError('INCERTO');
+      controle.abort();
     }
   }
   const id = (valor: string) => {

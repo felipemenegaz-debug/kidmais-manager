@@ -32,6 +32,8 @@ export type DepsPix = {
   transacao: <T>(trabalho: (tx: DbExecutor) => Promise<T>) => Promise<T>;
   /** Log sem CPF, credencial nem corpo: só evento e identificadores internos. */
   log?: (evento: string, dados: Record<string, string | number | boolean | null>) => void;
+  /** Relógio monotônico (ms) do orçamento de tempo por empresa e por rodada; ausente = performance.now(). */
+  relogioMs?: () => number;
 };
 
 export function depsPadrao(extra: Partial<DepsPix> = {}): DepsPix {

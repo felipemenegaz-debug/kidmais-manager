@@ -5,6 +5,10 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL search_path = public, pg_catalog;
 SET LOCAL row_security = off;
+-- Trava as escritas ANTES de conferir o vazio e segura até o COMMIT: uma gravação concorrente ou espera e some com as tabelas
+-- (falha, sem efeito) ou chega antes e a conferência abaixo a vê e recusa. Nunca apaga dado gravado no meio do caminho.
+LOCK TABLE empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pagamento_eventos
+  IN ACCESS EXCLUSIVE MODE;
 
 DO $$
 DECLARE

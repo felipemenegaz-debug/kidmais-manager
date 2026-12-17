@@ -64,11 +64,17 @@ export async function receberWebhookPix(request: Request, codigo: string, deps: 
   const relevante = evento.tipo.startsWith('PAYMENT_') && evento.pagamentoId !== null;
   const gravado = await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
+    // Serializa a chegada do aviso com o apagamento da credencial (que trava a conexão FOR UPDATE e só depois confere os
+    // avisos pendentes): com a credencial já apagada, não enfileira nada (não haveria como consultar).
+    const viva = (await tx.query('SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid AND credencial_cifrada IS NOT NULL FOR SHARE',
+      [conexaoId, empresaId])).rows.length > 0;
+    if (!viva) return 'SEM_CONEXAO' as const;
     return (await tx.query<{ id: string }>(
       `INSERT INTO pix_provedor_eventos (empresa_id, conexao_id, provedor, evento_id, tipo, pagamento_externo_id, estado)
        VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7) ON CONFLICT (empresa_id, provedor, evento_id) DO NOTHING RETURNING id::text`,
       [empresaId, conexaoId, provedor, evento.id, evento.tipo, evento.pagamentoId, relevante ? 'PENDENTE' : 'DESCARTADO'])).rows[0] ?? null;
   });
+  if (gravado === 'SEM_CONEXAO') return resposta(404);
   if (gravado && relevante) deps.agendar(empresaId);
   return resposta(200, { recebido: true, duplicado: !gravado });
 }

@@ -549,8 +549,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
   '166': congelar({escopo: 'baixa automática do Pix das parcelas pela conta Asaas do buffet (L1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos e pix_a_conferir (vazias, RLS forçada nas quatro de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos), e o CHECK de pagamento_eventos ampliado só para o ator SISTEMA em RECEBIMENTO_CONFIRMADO com a cobrança Pix; nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
     arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'd401e478017c34ecad3b3bc88e0a092a4a3857c0e71f32778422937b7894d0ef'],
-      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'f4fcd6178e23ebe8f93fa11bbb1ce7b6d2d22175bc9643e3e944ed9e8e0b8a6b'],
-      ['postcheck', 'database/checks/20261216_166_postcheck.sql', 'cf0ecf2929483f13113452bf2c7849571f941904b251530d1d0856e6013bf641']],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'e2fea6c5b6a59d123a2dc2ad2da918a973e4793c0f7e985710b4077e039f5dd4'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '9e8307ebcbd8b4bc7e7473161ba213aad1ed7ce280f197e02addfdad53997977']],
     // Todos presentes = presente; nenhum = ausente; mistura = parcial. O CHECK de pagamento_eventos volta com o MESMO nome: o precheck
     // confere a definição da 015 e o postcheck, a nova.
     criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),

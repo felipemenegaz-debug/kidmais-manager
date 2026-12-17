@@ -33,6 +33,8 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SET LOCAL search_path = public, pg_catalog;
+-- As conferências abaixo valem sob trava (a mesma que o ALTER do CHECK pegaria): nada escreve em pagamento_eventos até o COMMIT.
+LOCK TABLE pagamento_eventos IN ACCESS EXCLUSIVE MODE;
 
 DO $$
 BEGIN
@@ -58,6 +60,9 @@ BEGIN
   IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.pagamento_eventos'::regclass AND contype = 'c'
        AND pg_get_constraintdef(oid) LIKE '%PENDENCIA_SUPERADA%' AND pg_get_constraintdef(oid) LIKE '%SISTEMA%') <> 1 THEN
     RAISE EXCEPTION '166: CHECK de ator da 015 em pagamento_eventos ausente ou divergente';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pagamento_eventos WHERE ator_tipo = 'SISTEMA' AND tipo <> 'PENDENCIA_SUPERADA') THEN
+    RAISE EXCEPTION '166: evento SISTEMA fora do formato da 015';
   END IF;
 END $$;
 
@@ -132,6 +137,10 @@ CREATE TABLE parcela_cobrancas_pix (
   -- conjunto aberto: CONFERIR sem esta marca ainda pode ser paga, então segura o QR estático, a nova emissão e a credencial.
   -- Não muda depois de marcada; só é limpa na reabertura (volta a CONFERIR quando o provedor a mostra pagável de novo).
   encerrada_no_provedor_em timestamptz,
+  -- Última consulta da conciliação (qualquer desfecho: pendente, provedor fora, erro). O lote anda por ela: ninguém passa fome.
+  consultado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
+  -- Crédito com líquido ou data inconclusivos: consultas seguidas sem baixa; no limite vai a conferir (nunca inventa tarifa nem data).
+  inconclusivas smallint NOT NULL DEFAULT 0 CHECK (inconclusivas >= 0),
   recebimento_id uuid REFERENCES pagamento_recebimentos(id) ON DELETE RESTRICT,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   atualizado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -144,11 +153,13 @@ CREATE TABLE parcela_cobrancas_pix (
 -- Nunca dois QRs pagáveis da mesma parcela: CANCELANDO ainda pode receber até o provedor confirmar a exclusão.
 CREATE UNIQUE INDEX kidmais166_cobranca_uma_aberta ON parcela_cobrancas_pix (parcela_id)
   WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO');
-CREATE INDEX kidmais166_cobranca_abertas ON parcela_cobrancas_pix (empresa_id, atualizado_em)
+CREATE INDEX kidmais166_cobranca_abertas ON parcela_cobrancas_pix (empresa_id, consultado_em)
   WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO');
+-- Baixadas: conferência de devolução e de segundo crédito pela referência, também pela última consulta.
+CREATE INDEX kidmais166_cobranca_pagas ON parcela_cobrancas_pix (empresa_id, consultado_em) WHERE estado = 'PAGA';
 CREATE INDEX kidmais166_cobranca_pagamento ON parcela_cobrancas_pix (pagamento_id);
--- Conferência periódica das cobranças em CONFERIR que ainda podem ser pagas (lote pelo carimbo).
-CREATE INDEX kidmais166_cobranca_conferir_pagavel ON parcela_cobrancas_pix (empresa_id, atualizado_em)
+-- Conferência periódica das cobranças em CONFERIR que ainda podem ser pagas (lote pela última consulta).
+CREATE INDEX kidmais166_cobranca_conferir_pagavel ON parcela_cobrancas_pix (empresa_id, consultado_em)
   WHERE estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL;
 CREATE UNIQUE INDEX kidmais166_cobranca_recebimento ON parcela_cobrancas_pix (recebimento_id) WHERE recebimento_id IS NOT NULL;
 
@@ -160,14 +171,19 @@ CREATE TABLE pix_provedor_eventos (
   evento_id varchar(100) NOT NULL CHECK (evento_id ~ '^[A-Za-z0-9_.:-]{1,100}$'),
   tipo varchar(60) NOT NULL CHECK (tipo ~ '^[A-Z_]{1,60}$'),
   pagamento_externo_id varchar(100) CHECK (pagamento_externo_id IS NULL OR pagamento_externo_id ~ '^[A-Za-z0-9_-]{1,100}$'),
-  estado varchar(12) NOT NULL DEFAULT 'PENDENTE' CHECK (estado IN ('PENDENTE', 'PROCESSADO', 'DESCARTADO')),
+  -- ESGOTADO: aviso que nunca chegou a uma conclusão (provedor fora por muito tempo); fica como pendência para a Gestão
+  -- e deixa de segurar a credencial.
+  estado varchar(12) NOT NULL DEFAULT 'PENDENTE' CHECK (estado IN ('PENDENTE', 'PROCESSADO', 'DESCARTADO', 'ESGOTADO')),
   tentativas smallint NOT NULL DEFAULT 0 CHECK (tentativas >= 0),
   recebido_em timestamptz NOT NULL DEFAULT clock_timestamp(),
+  -- Última tentativa (qualquer desfecho); a fila anda por ela.
+  tentado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   processado_em timestamptz,
   CONSTRAINT kidmais166_eventos_conexao_fk FOREIGN KEY (empresa_id, conexao_id) REFERENCES empresa_pix_provedor (empresa_id, id) ON DELETE RESTRICT,
   CONSTRAINT kidmais166_eventos_uk UNIQUE (empresa_id, provedor, evento_id)
 );
-CREATE INDEX kidmais166_eventos_pendentes ON pix_provedor_eventos (empresa_id, recebido_em) WHERE estado = 'PENDENTE';
+CREATE INDEX kidmais166_eventos_pendentes ON pix_provedor_eventos (empresa_id, tentado_em) WHERE estado = 'PENDENTE';
+CREATE INDEX kidmais166_eventos_conexao_pendentes ON pix_provedor_eventos (conexao_id) WHERE estado = 'PENDENTE';
 
 CREATE TABLE pix_a_conferir (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -177,7 +193,7 @@ CREATE TABLE pix_a_conferir (
   motivo varchar(30) NOT NULL CHECK (motivo IN (
     'VALOR_DIVERGENTE', 'SALDO_DIVERGENTE', 'PARCELA_INELEGIVEL', 'VENCIMENTO_ALTERADO', 'BAIXA_RECUSADA', 'NAO_E_PIX',
     'RECEBIDO_EM_DINHEIRO', 'DEVOLUCAO_OU_DISPUTA', 'COBRANCA_ENCERRADA', 'CRIACAO_INCERTA', 'VARIAS_COBRANCAS',
-    'DEVOLUCAO_APOS_BAIXA', 'DISPUTA_APOS_BAIXA', 'CREDITO_TARDIO')),
+    'DEVOLUCAO_APOS_BAIXA', 'DISPUTA_APOS_BAIXA', 'CREDITO_TARDIO', 'DADOS_INCONCLUSIVOS', 'AVISO_SEM_CONCLUSAO')),
   operacao varchar(100) NOT NULL DEFAULT '' CHECK (operacao ~ '^[A-Za-z0-9_.:-]{0,100}$'),
   valor_centavos bigint CHECK (valor_centavos IS NULL OR valor_centavos >= 0),
   estado varchar(10) NOT NULL DEFAULT 'ABERTO' CHECK (estado IN ('ABERTO', 'RESOLVIDO')),
@@ -239,8 +255,9 @@ BEGIN
   END IF;
   IF OLD.credencial_cifrada IS NOT NULL AND NEW.credencial_cifrada IS NULL THEN
     IF EXISTS (SELECT 1 FROM parcela_cobrancas_pix WHERE conexao_id = NEW.id AND (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO')
-               OR (estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL))) THEN
-      RAISE EXCEPTION '166: credencial só é apagada depois de conciliar as cobranças abertas' USING ERRCODE = '23514';
+               OR (estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL)))
+       OR EXISTS (SELECT 1 FROM pix_provedor_eventos WHERE conexao_id = NEW.id AND estado = 'PENDENTE') THEN
+      RAISE EXCEPTION '166: credencial só é apagada depois de conciliar as cobranças abertas e os avisos pendentes' USING ERRCODE = '23514';
     END IF;
     DELETE FROM pix_provedor_rotas WHERE conexao_id = NEW.id;
   END IF;

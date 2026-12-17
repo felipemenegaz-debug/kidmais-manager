@@ -53,5 +53,7 @@ export class ProvedorPixError extends Error {
 }
 
 export const ID_PROVEDOR = /^[A-Za-z0-9_-]{1,100}$/;
+/** UUID completo (8-4-4-4-12 hex): conferido ANTES de qualquer cast ::uuid de texto vindo de fora (referência do provedor, rota). */
+export const UUID_PIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const STATUS_DISPUTA = new Set(['REFUNDED', 'REFUND_REQUESTED', 'REFUND_IN_PROGRESS', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE',
   'AWAITING_CHARGEBACK_REVERSAL', 'PARTIALLY_REFUNDED']);
