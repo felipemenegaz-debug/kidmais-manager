@@ -836,7 +836,7 @@ test('Wall-e A1: transcrição indisponível não baixa o áudio (causa TRANSCRI
       return { rows: [] };
     });
     const aviso = console.warn;
-    console.warn = (...a: unknown[]) => { if (String(a[0]).includes('áudio não transcrito')) causas.push(String(a[1])); };
+    console.warn = (...a: unknown[]) => { if (String(a[0]).includes('áudio não transcrito')) causas.push((s => JSON.parse(s.slice(s.indexOf('{'))).falha)(String(a[0]))); };
     try {
       await worker.processarAtendimento({
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,
@@ -1050,7 +1050,7 @@ test('Wall-e A1 r3: contato não permitido ou entrada fora de PROCESSANDO antes 
       return { rows: [] };
     }, true, permitido);
     const aviso = console.warn;
-    console.warn = (...a: unknown[]) => { if (String(a[0]).includes('áudio não transcrito')) causas.push(String(a[1])); };
+    console.warn = (...a: unknown[]) => { if (String(a[0]).includes('áudio não transcrito')) causas.push((s => JSON.parse(s.slice(s.indexOf('{'))).falha)(String(a[0]))); };
     try {
       await worker.processarAtendimento({
         interpretar: async () => { throw Error('IA proibida'); }, enviar: async () => { throw Error('envio proibido'); }, direitoModelo: async () => true,

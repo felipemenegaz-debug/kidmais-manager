@@ -322,7 +322,7 @@ test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova te
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');
-  assert.match(worker, /if \(r\.atribuicoesFalhas\) console\.warn\('\[Atendimento WhatsApp\] campanha do site não atribuída em %d cartão\(ões\) do funil; atribuir à mão\.', r\.atribuicoesFalhas\);/);
+  assert.match(worker, /if \(r\.atribuicoesFalhas\) registrar\('\[Atendimento WhatsApp\]', 'campanha do site não atribuída', \{ quantidade: r\.atribuicoesFalhas \}\);/);
 });
 
 test('r3 (P2): primeira trava da empresa é FOR SHARE para a empresa do opt-in e, com a 162, para todas, antes da conversa', async () => {
