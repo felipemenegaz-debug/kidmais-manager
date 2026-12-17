@@ -2,7 +2,8 @@
  * Simulador da API Asaas para os testes e o uso local (provedor FALSO). Responde no formato do Asaas por um `fetch`
  * injetado, então o adaptador real (asaas.ts) é o mesmo nos testes. Nunca abre rede. Controles para os cenários da L1:
  * resposta perdida depois de criar, tempo esgotado, busca vazia, cobranças duplicadas pela mesma referência, pagamento
- * (Pix, em dinheiro, valor divergente), devolução parcial/total, disputa e recusa 4xx.
+ * (Pix, em dinheiro, valor divergente), devolução parcial/total, disputa e recusa 4xx. Listas paginadas como no Asaas
+ * (offset/limit, hasMore); `paginaMax` encolhe a página para os testes de paginação.
  */
 import { createHash } from 'node:crypto';
 import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
@@ -33,12 +34,13 @@ type Pagamento = {
 type Conta = { wallet: string; chavesPix: number; clientes: Map<string, string>; pagamentos: Map<string, Pagamento> };
 type Pendencia = 'PERDER_RESPOSTA' | 'TEMPO_ESGOTADO' | 'ERRO_5XX' | 'RECUSA_400' | 'BUSCA_VAZIA' | 'DUPLICAR';
 
-export function criarSimuladorAsaas(opcoes: { hoje?: () => string } = {}) {
+export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: number; validadeQrDias?: number } = {}) {
   const contas = new Map<string, Conta>();
   const pendencias: Array<{ tipo: Pendencia; metodo?: string; caminho?: RegExp }> = [];
   const chamadas: Array<{ metodo: string; caminho: string }> = [];
   const hoje = opcoes.hoje ?? (() => new Date().toISOString().slice(0, 10));
   let seq = 0;
+  let validadeQrDias = opcoes.validadeQrDias ?? 0;
 
   function conta(credencial: string) {
     let c = contas.get(credencial);
@@ -56,6 +58,14 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string } = {}) {
     return true;
   };
   const visivel = (p: Pagamento) => ({ object: 'payment', ...p, refunds: undefined });
+  /** Página da lista como o Asaas: offset/limit (máx. 100, ou paginaMax), hasMore e totalCount. */
+  const pagina = (u: URL, itens: unknown[]) => {
+    const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0) || 0);
+    const limit = Math.min(100, opcoes.paginaMax ?? 100, Math.max(1, Number(u.searchParams.get('limit') ?? 10) || 10));
+    const data = itens.slice(offset, offset + limit);
+    return json(200, { object: 'list', hasMore: offset + data.length < itens.length, totalCount: itens.length, limit, offset, data });
+  };
+  const somarDias = (data: string, dias: number) => new Date(Date.parse(data + 'T12:00:00Z') + dias * 86_400_000).toISOString().slice(0, 10);
 
   async function fetchSimulado(url: string, init: RequestInit): Promise<Response> {
     const u = new URL(url);
@@ -72,11 +82,11 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string } = {}) {
     const c = conta(credencial);
     const corpo = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     let m: RegExpMatchArray | null;
-    if (metodo === 'GET' && caminho === '/wallets') return json(200, { data: [{ object: 'wallet', id: c.wallet }] });
-    if (metodo === 'GET' && caminho === '/pix/addressKeys') return json(200, { totalCount: c.chavesPix, data: Array.from({ length: c.chavesPix }, (_, i) => ({ id: `k${i}`, status: 'ACTIVE' })) });
+    if (metodo === 'GET' && caminho === '/wallets') return pagina(u, [{ object: 'wallet', id: c.wallet }]);
+    if (metodo === 'GET' && caminho === '/pix/addressKeys') return pagina(u, Array.from({ length: c.chavesPix }, (_, i) => ({ id: `k${i}`, status: 'ACTIVE' })));
     if (metodo === 'GET' && caminho === '/customers') {
       const id = c.clientes.get(u.searchParams.get('cpfCnpj') ?? '');
-      return json(200, { data: id ? [{ id, deleted: false }] : [] });
+      return pagina(u, id ? [{ id, deleted: false }] : []);
     }
     if (metodo === 'POST' && caminho === '/customers') {
       const id = 'cus_' + hash(credencial + String(corpo.cpfCnpj)).slice(0, 16);
@@ -100,14 +110,14 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string } = {}) {
     }
     if (metodo === 'GET' && caminho === '/payments') {
       const ref = u.searchParams.get('externalReference');
-      if (tirar('BUSCA_VAZIA', metodo, caminho)) return json(200, { data: [] });
-      return json(200, { data: [...c.pagamentos.values()].filter((p) => p.externalReference === ref && !p.deleted).map(visivel) });
+      if (tirar('BUSCA_VAZIA', metodo, caminho)) return pagina(u, []);
+      return pagina(u, [...c.pagamentos.values()].filter((p) => p.externalReference === ref && !p.deleted).map(visivel));
     }
     if ((m = caminho.match(/^\/payments\/([^/]+)(\/pixQrCode|\/refunds)?$/))) {
       const p = c.pagamentos.get(decodeURIComponent(m[1]));
       if (!p) return json(404, {});
-      if (m[2] === '/pixQrCode' && metodo === 'GET') return json(200, { success: true, payload: payloadFalso(p.id, Math.round(p.value * 100)), expirationDate: `${p.dueDate} 23:59:59` });
-      if (m[2] === '/refunds' && metodo === 'GET') return json(200, { data: p.refunds });
+      if (m[2] === '/pixQrCode' && metodo === 'GET') return json(200, { success: true, payload: payloadFalso(p.id, Math.round(p.value * 100)), expirationDate: `${somarDias(p.dueDate, validadeQrDias)} 23:59:59` });
+      if (m[2] === '/refunds' && metodo === 'GET') return pagina(u, p.refunds);
       if (!m[2] && metodo === 'GET') return json(200, visivel(p));
       if (!m[2] && metodo === 'DELETE') {
         if (p.status !== 'PENDING' && p.status !== 'OVERDUE') return json(400, { errors: [{ code: 'invalid_action' }] });
@@ -128,6 +138,8 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string } = {}) {
     fetch: fetchSimulado,
     chamadas,
     proxima(tipo: Pendencia, filtro: { metodo?: string; caminho?: RegExp } = {}) { pendencias.push({ tipo, ...filtro }); },
+    /** Validade do QR em dias depois do vencimento (expirationDate), para as próximas leituras do QR. */
+    validadeQr(dias: number) { validadeQrDias = dias; },
     semChavePix(credencial: string) { conta(credencial).chavesPix = 0; },
     pagamentos(credencial: string) { return [...conta(credencial).pagamentos.values()]; },
     /** Pagamento recebido: Pix por padrão; `valor` diverge o bruto; `liquido` define a tarifa. */

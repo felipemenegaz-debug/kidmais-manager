@@ -16,15 +16,15 @@ import { qrSvg } from '../brcode.ts';
 import { ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
-import { escopoPix, hojeBrasilia, pixProvedorInstalado, type DepsPix } from './banco.ts';
+import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
 
 export type ResultadoEmissao =
   | { ok: true; reutilizada: boolean; cobrancaId: string; copiaECola: string; qrSvg: string; valorCentavos: number; vencimento: string; parcela: { numero: number } }
   | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
       | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU'; cobrancaId?: string };
 
-type LinhaCobranca = { id: string; estado: string; cancelar: boolean; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string };
-const COLUNAS = `id::text, estado, cancelar, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text`;
+type LinhaCobranca = { id: string; estado: string; cancelar: boolean; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string; expira_em: string | null };
+const COLUNAS = `id::text, estado, cancelar, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
 
 function pronta(c: LinhaCobranca, reutilizada: boolean): ResultadoEmissao {
   return { ok: true, reutilizada, cobrancaId: c.id, copiaECola: c.copia_e_cola!, qrSvg: qrSvg(c.copia_e_cola!), valorCentavos: Number(c.valor_centavos), vencimento: c.vencimento, parcela: { numero: c.numero_parcela } };
@@ -61,8 +61,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       [empresaId, parcelaId])).rows[0];
     if (aberta) {
       const mesmoVencimento = aberta.parcela_vencimento === titulo.vencimento;
-      if (aberta.estado === 'ATIVA' && !aberta.cancelar && Number(aberta.valor_centavos) === titulo.saldoCentavos && mesmoVencimento && aberta.copia_e_cola && aberta.conexao_id === conexao.id)
-        return { tipo: 'pronta', resultado: pronta(aberta, true) };
+      if (aberta.estado === 'ATIVA' && !aberta.cancelar && Number(aberta.valor_centavos) === titulo.saldoCentavos && mesmoVencimento && aberta.copia_e_cola && aberta.conexao_id === conexao.id) {
+        // QR já vencido (virada do dia) nunca é mostrado de novo: a conciliação o expira e exclui antes de um novo existir.
+        if (!qrVencido(aberta, deps.agora())) return { tipo: 'pronta', resultado: pronta(aberta, true) };
+        return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
+      }
       if (aberta.estado === 'ATIVA' && (Number(aberta.valor_centavos) !== titulo.saldoCentavos || !mesmoVencimento))
         // Saldo ou vencimento mudou com o QR aberto: o antigo vai para cancelamento no provedor; um novo só depois de confirmado.
         await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, $2::text) WHERE id = $1::uuid`,

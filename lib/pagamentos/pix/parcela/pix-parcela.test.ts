@@ -90,11 +90,12 @@ test("adaptador: redirect proibido, sem cache, chave no cabeçalho e ambiente ca
 });
 
 test("leitura da cobrança: valores com centavos exatos, referência e status validados", () => {
-  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 10.5, netValue: 10.01, externalReference: "ref", dueDate: "2027-01-01", paymentDate: "2027-01-02" };
-  assert.deepEqual(lerCobranca(base), { id: "pay_1", status: "RECEIVED", billingType: "PIX", valorCentavos: 1050, liquidoCentavos: 1001, referencia: "ref", vencimento: "2027-01-01", pagoEm: "2027-01-02", excluida: false });
+  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 10.5, netValue: 10.01, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-01", paymentDate: "2027-01-02" };
+  assert.deepEqual(lerCobranca(base), { id: "pay_1", status: "RECEIVED", billingType: "PIX", valorCentavos: 1050, liquidoCentavos: 1001, referencia: "123e4567-e89b-42d3-a456-426614174000", vencimento: "2027-01-01", pagoEm: "2027-01-02", excluida: false });
   assert.throws(() => lerCobranca({ ...base, value: 10.555 }), classe("INCERTO"));
   assert.throws(() => lerCobranca({ ...base, id: "a b" }), classe("INCERTO"));
-  assert.throws(() => lerCobranca({ ...base, externalReference: "<script>" }), classe("INCERTO"));
+  // r4 (Astra r3, achado 7): referência é texto opaco; só a nossa (UUID) exige campos estritos.
+  assert.equal(lerCobranca({ ...base, externalReference: "<script>" }).referencia, "<script>");
 });
 
 test("simulador: devolução parcial e total, pagamento em dinheiro e valor divergente", async () => {
@@ -137,7 +138,7 @@ test("credencial: AES-GCM ligado à empresa, troca de versão e sem chave config
 test("aviso do provedor: só identificadores sobrevivem ao corpo", () => {
   const corpo = { id: "evt_1", event: "PAYMENT_RECEIVED", payment: { id: "pay_1", customer: "cus_1", value: 10, cpfCnpj: "52998224725", description: "x" } };
   assert.deepEqual(extrairEventoPix(corpo), { id: "evt_1", tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1" });
-  assert.equal(extrairEventoPix({ id: "x y", event: "PAYMENT_RECEIVED" }), null);
+  assert.equal(extrairEventoPix({ id: "x\ny", event: "PAYMENT_RECEIVED" }), null, "caractere de controle no id");
   assert.equal(extrairEventoPix({ id: "evt", event: "payment" }), null);
   assert.deepEqual(extrairEventoPix({ id: "evt", event: "PAYMENT_RECEIVED", payment: { id: "../x" } }), { id: "evt", tipo: "PAYMENT_RECEIVED", pagamentoId: null });
   assert.equal(extrairEventoPix("texto"), null);
@@ -240,4 +241,80 @@ test("UUID completo: formato parecido (36 de hex e hífens fora do lugar) não p
   assert.ok(UUID_PIX.test("123e4567-e89b-42d3-a456-426614174000"));
   for (const falso of ["123e4567e89b-42d3-a456-426614174000-", "------------------------------------", "0123456789abcdef0123456789abcdef0123", "123e4567-e89b-42d3-a456-42661417400g"])
     assert.equal(UUID_PIX.test(falso), false, falso);
+});
+
+// --- r4 (Astra r3): id do evento opaco, paginação até o fim, referência alheia opaca.
+
+test("achado 1: id do evento é opaco (limite de tamanho, sem controle) — 'evt_x&123' passa", () => {
+  for (const id of ["evt_x&123", "evt 1", "a/b+c=d", "é", "x".repeat(100)])
+    assert.deepEqual(extrairEventoPix({ id, event: "PAYMENT_RECEIVED", payment: { id: "pay_1" } }), { id, tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1" }, id);
+  for (const id of ["", "x".repeat(101), "a\u0000b", "a\u0085b", "a\u007fb", "\ud800", 12])
+    assert.equal(extrairEventoPix({ id, event: "PAYMENT_RECEIVED" }), null, JSON.stringify(id));
+});
+
+/** Provedor com fetch roteado à mão: cada caminho responde a sua sequência de páginas. */
+function paginado(rotas: Record<string, (u: URL) => unknown>) {
+  const chamadas: string[] = [];
+  const fetch: FetchPix = async (url) => {
+    const u = new URL(url);
+    chamadas.push(u.pathname.replace(/^\/v3/, "") + u.search);
+    const r = rotas[u.pathname.replace(/^\/v3/, "")];
+    return r ? new Response(JSON.stringify(r(u)), { status: 200 }) : new Response("{}", { status: 404 });
+  };
+  return { chamadas, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
+}
+const cobrancaCrua = (id: string, extra: Record<string, unknown> = {}) => ({ id, status: "PENDING", billingType: "PIX", value: 10, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-10", ...extra });
+
+test("achado 5: busca pela referência pagina até hasMore=false — a pagável só na página 2 é achada", async () => {
+  const { p, chamadas } = paginado({
+    "/payments": (u) => Number(u.searchParams.get("offset")) === 0
+      ? { hasMore: true, data: [cobrancaCrua("pay_excluida", { deleted: true })] }
+      : { hasMore: false, data: [cobrancaCrua("pay_pagavel")] },
+  });
+  const achadas = await p.buscarPorReferencia("123e4567-e89b-42d3-a456-426614174000");
+  assert.deepEqual(achadas.map((c) => c.id), ["pay_excluida", "pay_pagavel"]);
+  assert.equal(chamadas.length, 2);
+  assert.match(chamadas[1], /offset=1&limit=100/, "o offset anda pelo que veio");
+});
+
+test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com mais, teto de páginas) em todas as listas", async () => {
+  const semHasMore = paginado({ "/payments": () => ({ data: [] }) });
+  await assert.rejects(semHasMore.p.buscarPorReferencia("r"), classe("INCERTO"), "sem hasMore não prova ausência");
+  const vaziaComMais = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [] }) });
+  await assert.rejects(vaziaComMais.p.estornos("pay_1"), classe("INCERTO"));
+  const sempreMais = paginado({ "/payments": () => ({ hasMore: true, data: [cobrancaCrua("pay_x", { deleted: true })] }) });
+  await assert.rejects(sempreMais.p.buscarPorReferencia("r"), classe("INCERTO"), "teto de páginas = INCERTO (mantém o bloqueio)");
+  assert.equal(sempreMais.chamadas.length, 20);
+  // Devoluções, chaves, clientes e carteiras usam o mesmo percurso.
+  const estornoNaSegunda = paginado({ "/payments/pay_1/refunds": (u) => Number(u.searchParams.get("offset")) === 0
+    ? { hasMore: true, data: [{ id: "r1", status: "DONE", value: 1 }] } : { hasMore: false, data: [{ id: "r2", status: "DONE", value: 2 }] } });
+  assert.deepEqual((await estornoNaSegunda.p.estornos("pay_1")).map((e) => e.valorCentavos), [100, 200]);
+  const chaveNaSegunda = paginado({ "/pix/addressKeys": (u) => Number(u.searchParams.get("offset")) === 0
+    ? { hasMore: true, data: [{ id: "k1", status: "INACTIVE" }] } : { hasMore: false, data: [{ id: "k2", status: "ACTIVE" }] } });
+  assert.equal(await chaveNaSegunda.p.temChavePixAtiva(), true);
+  await assert.rejects(paginado({ "/pix/addressKeys": () => ({ data: [] }) }).p.temChavePixAtiva(), classe("INCERTO"));
+  await assert.rejects(paginado({ "/wallets": () => ({ hasMore: true, data: [] }) }).p.conta(), classe("INCERTO"));
+  const clienteNaSegunda = paginado({ "/customers": (u) => Number(u.searchParams.get("offset")) === 0
+    ? { hasMore: true, data: [{ id: "cus_velho", deleted: true }] } : { hasMore: false, data: [{ id: "cus_vivo", deleted: false }] } });
+  assert.equal(await clienteNaSegunda.p.garantirCliente({ nome: "Maria", cpfCnpj: "52998224725" }), "cus_vivo", "cliente vivo na página 2 é reaproveitado");
+});
+
+test("achado 5: simulador pagina como o Asaas e o adaptador junta as páginas", async () => {
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10", paginaMax: 1 });
+  const { p } = local(sim);
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: "52998224725" });
+  const ref = "123e4567-e89b-42d3-a456-426614174000";
+  const a = await p.criarCobranca({ cliente, valorCentavos: 100, vencimento: "2027-02-01", descricao: "x", referencia: ref });
+  const b = await p.criarCobranca({ cliente, valorCentavos: 100, vencimento: "2027-02-01", descricao: "x", referencia: ref });
+  assert.deepEqual((await p.buscarPorReferencia(ref)).map((c) => c.id).sort(), [a.id, b.id].sort());
+});
+
+test("achado 7: cobrança alheia com referência livre ('Pedido 42') e campos fora do padrão não é INCERTA; a nossa segue estrita", () => {
+  const alheia = lerCobranca({ id: "pay_9", status: "RECEIVED", billingType: "CREDIT_CARD", value: 10.555, externalReference: "Pedido 42", dueDate: "10/01/2027" });
+  assert.equal(alheia.referencia, "Pedido 42");
+  assert.equal(UUID_PIX.test(alheia.referencia!), false);
+  assert.equal(lerCobranca({ id: "pay_9", status: "x", value: "dez", externalReference: null }).referencia, null, "sem referência: alheia");
+  assert.equal(lerCobranca({ id: "pay_9", status: "PENDING", value: 1, dueDate: "2027-01-01", externalReference: "a\u0001b" }).referencia, "#ilegivel");
+  assert.throws(() => lerCobranca({ id: "pay 9", externalReference: "Pedido 42" }), classe("INCERTO"), "id ilegível segue INCERTO");
+  assert.throws(() => lerCobranca(cobrancaCrua("pay_1", { value: 10.555 })), classe("INCERTO"), "a nossa (UUID) segue estrita");
 });

@@ -40,4 +40,20 @@ export function depsPadrao(extra: Partial<DepsPix> = {}): DepsPix {
   return { env: process.env, agora: () => new Date(), transacao: withTransaction, ...extra };
 }
 
-export { hojeBrasilia } from '../../../financeiro/calculos';
+import { hojeBrasilia } from '../../../financeiro/calculos';
+export { hojeBrasilia };
+
+/**
+ * Expiração da cobrança aberta e ainda pendente no provedor. Com a validade efetiva do QR (expira_em, lida do provedor):
+ * só depois dela; uma parcela vencida emitida hoje (vencimento do QR = hoje) segue pagável pelo prazo que o QR tem. Sem
+ * expira_em (QR ainda não lido ou provedor sem a data), a regra conservadora é a de antes: vencimento enviado ao provedor
+ * anterior a hoje em Brasília. Expirar cedo nunca dá baixa errada nem abre um segundo QR: a parcela só volta ao QR
+ * estático depois que o provedor confirma a exclusão.
+ */
+export function qrVencido(c: { vencimento: string; expira_em: string | null }, agora: Date) {
+  if (c.expira_em) {
+    const expira = new Date(c.expira_em);
+    if (!Number.isNaN(expira.getTime())) return expira.getTime() <= agora.getTime();
+  }
+  return c.vencimento < hojeBrasilia(agora);
+}

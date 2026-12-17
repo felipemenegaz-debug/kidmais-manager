@@ -962,10 +962,10 @@ test('165: só a configuração das três funções da formalização; uma parte
   assert.doesNotMatch(migration, /^\s*(?:CREATE|INSERT|UPDATE|DELETE|TRUNCATE|DROP|GRANT|REVOKE|LOCK)\b/im);
 });
 
-test('166: cinco tabelas, onze funções e o CHECK do ator SISTEMA; tudo ou nada, sem mudar linha', () => {
+test('166: seis tabelas, onze funções e o CHECK do ator SISTEMA; tudo ou nada, sem mudar linha', () => {
   const d = g.MIGRATIONS['166'];
-  assert.deepEqual(d.criados.slice(0, 5).map(([nome]) => nome), ['empresa_pix_provedor', 'pix_provedor_rotas', 'parcela_cobrancas_pix', 'pix_provedor_eventos', 'pix_a_conferir']);
-  assert.equal(d.criados.length, 16);
+  assert.deepEqual(d.criados.slice(0, 6).map(([nome]) => nome), ['empresa_pix_provedor', 'pix_provedor_rotas', 'parcela_cobrancas_pix', 'pix_provedor_eventos', 'pix_a_conferir', 'pix_conciliacao_rodadas']);
+  assert.equal(d.criados.length, 17);
   assert.ok(d.privilegios.alteradas.includes('pagamento_eventos'));
   assert.match(d.escopo, /nenhuma linha muda/);
 });

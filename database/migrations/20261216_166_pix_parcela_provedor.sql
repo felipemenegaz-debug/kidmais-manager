@@ -14,7 +14,10 @@
 --   parcela_cobrancas_pix  — cobrança Pix dinâmica de uma parcela. No máximo UMA aberta por parcela (índice parcial).
 --                            Gatilho de integridade prova parcela → plano → pagamento → versão → contrato → fechamento →
 --                            empresa, a conexão da mesma empresa e o recebimento do mesmo pagamento.
---   pix_provedor_eventos   — avisos do webhook, idempotentes por (empresa, provedor, evento); só identificadores.
+--   pix_provedor_eventos   — avisos do webhook, idempotentes por (empresa, conexão, provedor, evento); só identificadores.
+--   pix_conciliacao_rodadas — reserva da rodada de conciliação por empresa (uma por vez, com prazo para recuperar a de um
+--                            processo que caiu), pedido de nova rodada e fim da última (rodízio entre empresas). Sem dado
+--                            pessoal; sem RLS, como a rota, para o ciclo ordenar as empresas.
 --   pix_a_conferir         — crédito recebido que não virou baixa (ou devolução depois da baixa), uma linha por operação.
 --   pagamento_eventos      — o CHECK de ator da 015 passa a admitir SISTEMA em RECEBIMENTO_CONFIRMADO só com a referência
 --                            da cobrança Pix (resultado.cobrancaPixId), conferida por gatilho contra a cobrança aberta.
@@ -49,7 +52,7 @@ BEGIN
   END IF;
   IF to_regclass('public.empresa_pix_provedor') IS NOT NULL OR to_regclass('public.pix_provedor_rotas') IS NOT NULL
      OR to_regclass('public.parcela_cobrancas_pix') IS NOT NULL OR to_regclass('public.pix_provedor_eventos') IS NOT NULL
-     OR to_regclass('public.pix_a_conferir') IS NOT NULL THEN
+     OR to_regclass('public.pix_a_conferir') IS NOT NULL OR to_regclass('public.pix_conciliacao_rodadas') IS NOT NULL THEN
     RAISE EXCEPTION '166: tabela do Pix por provedor já existe';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE 'kidmais166\_%')
@@ -168,7 +171,9 @@ CREATE TABLE pix_provedor_eventos (
   empresa_id uuid NOT NULL,
   conexao_id uuid NOT NULL,
   provedor varchar(10) NOT NULL CHECK (provedor IN ('ASAAS', 'FALSO')),
-  evento_id varchar(100) NOT NULL CHECK (evento_id ~ '^[A-Za-z0-9_.:-]{1,100}$'),
+  -- Id OPACO do provedor (o Asaas usa ids como evt_x&123): só tamanho e nenhum caractere de controle (C0, DEL, C1),
+  -- o mesmo critério do leitor do aviso (evento.ts).
+  evento_id varchar(100) NOT NULL CHECK (char_length(evento_id) BETWEEN 1 AND 100 AND evento_id !~ '[\x01-\x1f\x7f-\x9f]'),
   tipo varchar(60) NOT NULL CHECK (tipo ~ '^[A-Z_]{1,60}$'),
   pagamento_externo_id varchar(100) CHECK (pagamento_externo_id IS NULL OR pagamento_externo_id ~ '^[A-Za-z0-9_-]{1,100}$'),
   -- ESGOTADO: aviso que nunca chegou a uma conclusão (provedor fora por muito tempo); fica como pendência para a Gestão
@@ -180,7 +185,9 @@ CREATE TABLE pix_provedor_eventos (
   tentado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   processado_em timestamptz,
   CONSTRAINT kidmais166_eventos_conexao_fk FOREIGN KEY (empresa_id, conexao_id) REFERENCES empresa_pix_provedor (empresa_id, id) ON DELETE RESTRICT,
-  CONSTRAINT kidmais166_eventos_uk UNIQUE (empresa_id, provedor, evento_id)
+  -- Uma entrega por VERSÃO da conexão: reconectada a mesma conta enquanto a anterior drena, o mesmo evento chega pelas duas
+  -- rotas e cada versão guarda o seu (a da cobrança concilia; a outra descarta). A idempotência financeira é por operação.
+  CONSTRAINT kidmais166_eventos_uk UNIQUE (empresa_id, conexao_id, provedor, evento_id)
 );
 CREATE INDEX kidmais166_eventos_pendentes ON pix_provedor_eventos (empresa_id, tentado_em) WHERE estado = 'PENDENTE';
 CREATE INDEX kidmais166_eventos_conexao_pendentes ON pix_provedor_eventos (conexao_id) WHERE estado = 'PENDENTE';
@@ -205,6 +212,18 @@ CREATE TABLE pix_a_conferir (
   CONSTRAINT kidmais166_conferir_uk UNIQUE (cobranca_id, motivo, operacao)
 );
 CREATE INDEX kidmais166_conferir_abertos ON pix_a_conferir (empresa_id, parcela_id) WHERE estado = 'ABERTO';
+
+-- Rodada de conciliação por empresa: dono e prazo da reserva (a rede roda FORA de transação; a reserva vence sozinha se o
+-- processo cair), pedido de nova rodada (aviso chegou durante a rodada) e fim da última (ordem do rodízio entre empresas).
+CREATE TABLE pix_conciliacao_rodadas (
+  empresa_id uuid PRIMARY KEY REFERENCES empresas(id) ON DELETE RESTRICT,
+  dono uuid,
+  reservada_ate timestamptz,
+  pedida_em timestamptz,
+  concluida_em timestamptz,
+  CONSTRAINT kidmais166_rodada_reserva CHECK ((dono IS NULL) = (reservada_ate IS NULL))
+);
+REVOKE ALL ON pix_conciliacao_rodadas FROM PUBLIC;
 
 -- Empresa dona da parcela pela cadeia completa (nunca pelo pedido).
 CREATE FUNCTION kidmais166_empresa_da_cadeia(parcela uuid, plano uuid, pagamento uuid) RETURNS uuid LANGUAGE sql STABLE

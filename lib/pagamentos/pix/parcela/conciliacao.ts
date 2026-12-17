@@ -21,7 +21,8 @@
  * CREDITO_TARDIO por operação; pendente = exclusão no provedor.
  *
  * Fila sem fome: cobranças andam por consultado_em e avisos por tentado_em, avançados em TODO desfecho; cada empresa tem
- * orçamento de tempo por rodada e a rodada tem prazo total com rodízio do ponto de partida entre empresas.
+ * orçamento de tempo por rodada dividido entre as filas (cada uma com a sua fatia e ao menos um item), uma rodada por
+ * empresa por vez (reserva no banco) e a rodada de todas tem prazo total com rodízio persistente entre empresas.
  */
 import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
@@ -29,17 +30,17 @@ import { registrarRecebimentoPixConciliado, travarPagamentoParaPix } from '../..
 import { ProvedorPixError, STATUS_DISPUTA, UUID_PIX, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
 import { apagarCredenciaisDrenadas, conexaoPorId, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
-import { escopoPix, hojeBrasilia, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
+import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, sha256, type DepsPix } from './banco.ts';
 
 export type LinhaCobrancaPix = {
   id: string; empresa_id: string; conexao_id: string; pagamento_id: string; parcela_id: string; valor_centavos: string;
   vencimento: string; id_externo: string | null; copia_e_cola: string | null; estado: string; cancelar: boolean;
   motivo_cancelamento: string | null; tentativas: number; recebimento_id: string | null; atualizado_em: string; criado_em: string;
-  encerrada_no_provedor_em: string | null; parcela_vencimento: string; inconclusivas: number;
+  encerrada_no_provedor_em: string | null; parcela_vencimento: string; inconclusivas: number; expira_em: string | null;
 };
 const COLUNAS = `id::text, empresa_id::text, conexao_id::text, pagamento_id::text, parcela_id::text, valor_centavos::text, vencimento::text,
   id_externo, copia_e_cola, estado, cancelar, motivo_cancelamento, tentativas, recebimento_id::text, atualizado_em::text, criado_em::text, encerrada_no_provedor_em::text,
-  parcela_vencimento::text, inconclusivas`;
+  parcela_vencimento::text, inconclusivas, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
 
 export type MotivoConferir = 'VALOR_DIVERGENTE' | 'SALDO_DIVERGENTE' | 'PARCELA_INELEGIVEL' | 'VENCIMENTO_ALTERADO' | 'BAIXA_RECUSADA' | 'NAO_E_PIX'
   | 'RECEBIDO_EM_DINHEIRO' | 'DEVOLUCAO_OU_DISPUTA' | 'COBRANCA_ENCERRADA' | 'CRIACAO_INCERTA' | 'VARIAS_COBRANCAS' | 'DEVOLUCAO_APOS_BAIXA' | 'DISPUTA_APOS_BAIXA'
@@ -91,12 +92,23 @@ async function naCobranca<T>(deps: DepsPix, c: LinhaCobrancaPix, trabalho: (tx: 
   });
 }
 
+/**
+ * Motivos de um crédito RECEBIDO que não virou baixa: o item leva o id do pagamento no provedor como operação. O mesmo
+ * crédito visto de novo (outro aviso, conferência periódica) não abre CREDITO_TARDIO, nem depois de resolvido.
+ */
+const MOTIVOS_DE_CREDITO: readonly MotivoConferir[] = ['VALOR_DIVERGENTE', 'SALDO_DIVERGENTE', 'PARCELA_INELEGIVEL', 'VENCIMENTO_ALTERADO',
+  'BAIXA_RECUSADA', 'NAO_E_PIX', 'RECEBIDO_EM_DINHEIRO', 'DEVOLUCAO_OU_DISPUTA', 'DADOS_INCONCLUSIVOS'];
+
+/** Sempre com a cobrança travada (naCobranca): dois avisos do mesmo crédito não abrem duas pendências. */
 async function registrarConferir(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoConferir, operacao = '', valorCentavos: number | null = null) {
   await escopoPix(tx, c.empresa_id);
   await tx.query(
     `INSERT INTO pix_a_conferir (empresa_id, cobranca_id, parcela_id, motivo, operacao, valor_centavos)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6) ON CONFLICT (cobranca_id, motivo, operacao) DO NOTHING`,
-    [c.empresa_id, c.id, c.parcela_id, motivo, operacao, valorCentavos]);
+     SELECT $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::bigint
+      WHERE NOT ($4::text = 'CREDITO_TARDIO' AND $5::text <> '' AND EXISTS (
+              SELECT 1 FROM pix_a_conferir WHERE cobranca_id = $2::uuid AND operacao = $5::text AND motivo = ANY ($7::text[])))
+     ON CONFLICT (cobranca_id, motivo, operacao) DO NOTHING`,
+    [c.empresa_id, c.id, c.parcela_id, motivo, operacao, valorCentavos, MOTIVOS_DE_CREDITO]);
 }
 
 /** Crédito que não vira baixa: item a conferir e a cobrança sai do conjunto aberto (CONFERIR). */
@@ -184,7 +196,7 @@ async function baixar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao,
       await tx.query('ROLLBACK TO SAVEPOINT pix_baixa');
       const motivo = e instanceof RecusaBaixa ? e.motivo : 'BAIXA_RECUSADA';
       deps.log?.('pix_parcela_baixa_recusada', { cobrancaId: atual.id, motivo });
-      return paraConferir(tx, atual, motivo, '', valor, true);
+      return paraConferir(tx, atual, motivo, p.id, valor, true);
     }
   });
 }
@@ -413,17 +425,17 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
   }
   if (p.referencia !== c.id) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'BAIXA_RECUSADA', p.id));
   if (p.status === 'RECEIVED') {
-    if (p.billingType !== 'PIX') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'NAO_E_PIX', '', p.valorCentavos, true));
-    if (p.valorCentavos !== Number(c.valor_centavos)) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'VALOR_DIVERGENTE', '', p.valorCentavos, true));
+    if (p.billingType !== 'PIX') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'NAO_E_PIX', p.id, p.valorCentavos, true));
+    if (p.valorCentavos !== Number(c.valor_centavos)) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'VALOR_DIVERGENTE', p.id, p.valorCentavos, true));
     let estornos;
     try { estornos = await provedor.estornos(p.id); } catch { return 'INDISPONIVEL'; }
-    if (estornos.length) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', '', p.valorCentavos, true));
+    if (estornos.length) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', p.id, p.valorCentavos, true));
     const dados = dadosDoCredito(p, deps.agora());
     if (!dados) return creditoInconclusivo(deps, c, p);
     return baixar(deps, c, conexao, p, dados);
   }
-  if (p.status === 'RECEIVED_IN_CASH') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'RECEBIDO_EM_DINHEIRO', '', p.valorCentavos, true));
-  if (STATUS_DISPUTA.has(p.status)) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', '', p.valorCentavos, true));
+  if (p.status === 'RECEIVED_IN_CASH') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'RECEBIDO_EM_DINHEIRO', p.id, p.valorCentavos, true));
+  if (STATUS_DISPUTA.has(p.status)) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', p.id, p.valorCentavos, true));
   if (p.status === 'CONFIRMED') return 'AGUARDANDO';
   if (p.excluida) {
     return naCobranca(deps, c, async (tx, atual) => {
@@ -435,7 +447,7 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
   }
   if (p.status === 'PENDING' || p.status === 'OVERDUE') {
     if (c.estado === 'CANCELANDO' || c.cancelar) return encerrarNoProvedor(deps, c, provedor, false);
-    if (c.vencimento < hojeBrasilia(deps.agora())) {
+    if (qrVencido(c, deps.agora())) {
       const marcada = await naCobranca(deps, c, async (tx, atual) => {
         if (atual.estado !== 'ATIVA') return false;
         await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, 'EXPIRADA') WHERE id = $1::uuid`, [atual.id]);
@@ -480,8 +492,9 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
 }
 
 type Prazo = { esgotado: () => boolean };
+const relogioDe = (deps: DepsPix) => deps.relogioMs ?? (() => performance.now());
 function prazoDe(deps: DepsPix, ms: number): Prazo {
-  const relogio = deps.relogioMs ?? (() => performance.now());
+  const relogio = relogioDe(deps);
   const inicio = relogio();
   return { esgotado: () => relogio() - inicio >= ms };
 }
@@ -517,7 +530,8 @@ async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix) {
 
 /**
  * Avisos pendentes da empresa: cada um só aponta qual cobrança consultar. A fila anda por tentado_em, avançado em todo
- * desfecho (inclusive erro, isolado por aviso); o orçamento de tempo limita a empresa na rodada.
+ * desfecho (inclusive erro, isolado por aviso); o prazo limita a fila na rodada, mas o primeiro aviso sempre é tentado
+ * (progresso garantido mesmo com o prazo já consumido por outra fila).
  */
 export async function processarEventosPendentes(deps: DepsPix, empresaId: string, limite = 50, prazo: Prazo = prazoDe(deps, ORCAMENTO_EMPRESA_MS)) {
   const eventos = await deps.transacao(async (tx) => {
@@ -530,8 +544,8 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
       [empresaId, limite, AVISO_TENTATIVAS_MAX, AVISO_IDADE_MAX_MS / 1000])).rows;
   });
   let processados = 0;
-  for (const ev of eventos) {
-    if (prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
+  for (const [i, ev] of eventos.entries()) {
+    if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
     const fechar = (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => deps.transacao(async (tx) => {
       await escopoPix(tx, empresaId);
       await tx.query(
@@ -588,63 +602,134 @@ async function processarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, f
   return fechar(r === 'INDISPONIVEL' || (r === 'AGUARDANDO' && ev.tentativas < 20) ? 'PENDENTE' : 'PROCESSADO');
 }
 
+/** Fração acumulada do orçamento da empresa ao fim de cada fila (avisos, abertas, baixadas recentes, CONFERIR pagáveis). */
+const FATIAS_DO_ORCAMENTO = [0.25, 0.5, 0.75, 1] as const;
+
+/** Cobranças de uma fila, as que esperam há mais tempo primeiro. */
+const FILA_ABERTAS =
+  `SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') ORDER BY consultado_em, id LIMIT $2`;
+const FILA_BAIXADAS =
+  `SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado = 'PAGA' AND pago_em > clock_timestamp() - interval '30 days' ORDER BY consultado_em, id LIMIT $2`;
+const FILA_CONFERIR =
+  `SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL ORDER BY consultado_em, id LIMIT $2`;
+
 /**
  * Rodada de uma empresa: avisos, cobranças abertas, baixadas recentes (devolução e segundo crédito), CONFERIR ainda
- * pagáveis e apagamento da credencial drenada. Cada cobrança tem consultado_em avançado ANTES da tentativa (vale para
- * pendente, provedor fora e erro): o lote sempre chega às que esperam há mais tempo. Orçamento de tempo por empresa.
+ * pagáveis e apagamento da credencial drenada. Cada fila tem a sua fatia do orçamento (acumulada: o que uma fila não usa
+ * passa para a seguinte) e sempre tenta ao menos um item, então nenhuma fila fica sem vez: avisos lentos não seguram as
+ * cobranças, nem as abertas seguram as baixadas e as CONFERIR. A ordem dentro de cada fila é persistente (consultado_em e
+ * tentado_em, avançados ANTES de cada tentativa, em todo desfecho): nada depende de memória do processo.
  */
 export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
-  const prazo = prazoDe(deps, orcamentoMs);
-  await processarEventosPendentes(deps, empresaId, limite, prazo);
-  const ids = prazo.esgotado() ? [] : await deps.transacao(async (tx) => {
-    await escopoPix(tx, empresaId);
-    return (await tx.query<{ id: string }>(
-      `(SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') ORDER BY consultado_em, id LIMIT $2)
-       UNION ALL
-       (SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado = 'PAGA' AND pago_em > clock_timestamp() - interval '30 days'
-         ORDER BY consultado_em, id LIMIT $3)
-       UNION ALL
-       (SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL
-         ORDER BY consultado_em, id LIMIT $3)`, [empresaId, limite, Math.max(1, Math.floor(limite / 2))])).rows.map((r) => r.id);
-  });
+  const relogio = relogioDe(deps);
+  const inicio = relogio();
+  const fatia = (i: number): Prazo => ({ esgotado: () => relogio() - inicio >= orcamentoMs * FATIAS_DO_ORCAMENTO[i] });
+  await processarEventosPendentes(deps, empresaId, limite, fatia(0));
   const resultados: ResultadoConciliacao[] = [];
-  for (const id of ids) {
-    if (prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
-    try {
-      await deps.transacao(async (tx) => {
-        await escopoPix(tx, empresaId);
-        await tx.query(`UPDATE parcela_cobrancas_pix SET consultado_em = clock_timestamp() WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
-      });
-      resultados.push(await conciliarCobranca(deps, empresaId, id));
-    } catch (e) {
-      deps.log?.('pix_parcela_conciliacao_erro', { cobrancaId: id, codigo: String((e as { code?: unknown })?.code ?? 'erro') });
+  for (const n of [0, 1, 2]) {
+    const prazo = fatia(n + 1);
+    const sql = n === 0 ? FILA_ABERTAS : n === 1 ? FILA_BAIXADAS : FILA_CONFERIR;
+    const ids = await deps.transacao(async (tx) => {
+      await escopoPix(tx, empresaId);
+      return (await tx.query<{ id: string }>(sql, [empresaId, n === 0 ? limite : Math.max(1, Math.ceil(limite / 2))])).rows.map((r) => r.id);
+    });
+    for (const [i, id] of ids.entries()) {
+      if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
+      try {
+        await deps.transacao(async (tx) => {
+          await escopoPix(tx, empresaId);
+          await tx.query(`UPDATE parcela_cobrancas_pix SET consultado_em = clock_timestamp() WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
+        });
+        resultados.push(await conciliarCobranca(deps, empresaId, id));
+      } catch (e) {
+        deps.log?.('pix_parcela_conciliacao_erro', { cobrancaId: id, codigo: String((e as { code?: unknown })?.code ?? 'erro') });
+      }
     }
   }
   await deps.transacao((tx) => apagarCredenciaisDrenadas(tx, empresaId));
   return resultados;
 }
 
-/** Ponto de partida do rodízio entre empresas: com o prazo total estourado, a próxima rodada começa de onde parou. */
-let rodizio = 0;
+/** Prazo da reserva da rodada de uma empresa: processo que cai no meio deixa a reserva vencer sozinha. */
+export const RESERVA_RODADA_MS = 5 * 60_000;
+/** Rodadas seguidas que um mesmo dono faz quando chegam avisos durante a rodada (depois, o ciclo periódico continua). */
+export const RODADAS_SEGUIDAS_MAX = 3;
 
-/** Ciclo de todas as empresas com rota (conexão com credencial: ativa ou drenando). Sem a 166: nada. */
+/**
+ * Reserva a rodada da empresa no banco (transação curta; a rede roda fora dela). Ocupada por outra rodada viva: registra
+ * o pedido (pedida_em) para o dono rodar de novo ao terminar, então o aviso que chegou no meio não é esquecido.
+ */
+async function reservarRodada(deps: DepsPix, empresaId: string, dono: string) {
+  return deps.transacao(async (tx) => {
+    const r = await tx.query(
+      `INSERT INTO pix_conciliacao_rodadas (empresa_id, dono, reservada_ate, pedida_em)
+       VALUES ($1::uuid, $2::uuid, clock_timestamp() + make_interval(secs => $3), NULL)
+       ON CONFLICT (empresa_id) DO UPDATE SET dono = EXCLUDED.dono, reservada_ate = EXCLUDED.reservada_ate, pedida_em = NULL
+        WHERE pix_conciliacao_rodadas.dono IS NULL OR pix_conciliacao_rodadas.reservada_ate < clock_timestamp()
+       RETURNING 1`, [empresaId, dono, RESERVA_RODADA_MS / 1000]);
+    if (r.rows.length) return true;
+    // A linha ficou travada pelo ON CONFLICT: o dono, ao terminar (FOR UPDATE), vê o pedido.
+    await tx.query(`UPDATE pix_conciliacao_rodadas SET pedida_em = clock_timestamp() WHERE empresa_id = $1::uuid AND dono IS NOT NULL`, [empresaId]);
+    return false;
+  });
+}
+
+/** Fim da rodada: com pedido pendente (e vez sobrando) renova a reserva e roda de novo; senão libera e marca o fim. */
+async function encerrarRodada(deps: DepsPix, empresaId: string, dono: string, podeRepetir: boolean) {
+  return deps.transacao(async (tx) => {
+    const r = (await tx.query<{ pedida: boolean }>(
+      `SELECT pedida_em IS NOT NULL AS pedida FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid AND dono = $2::uuid FOR UPDATE`, [empresaId, dono])).rows[0];
+    if (!r) return 'FIM' as const; // a reserva venceu e outra rodada a tomou: ela segue.
+    if (r.pedida && podeRepetir) {
+      await tx.query(`UPDATE pix_conciliacao_rodadas SET pedida_em = NULL, reservada_ate = clock_timestamp() + make_interval(secs => $2)
+                        WHERE empresa_id = $1::uuid`, [empresaId, RESERVA_RODADA_MS / 1000]);
+      return 'DE_NOVO' as const;
+    }
+    await tx.query(`UPDATE pix_conciliacao_rodadas SET dono = NULL, reservada_ate = NULL, concluida_em = clock_timestamp() WHERE empresa_id = $1::uuid`, [empresaId]);
+    return 'FIM' as const;
+  });
+}
+
+/**
+ * Rodada da empresa com reserva no banco: uma por empresa por vez, entre processos e instâncias (rajada de avisos não
+ * multiplica as consultas ao provedor). Ocupada = 'OCUPADA' (o pedido fica para o dono). A reserva vence sozinha se o
+ * processo cair. Usada pelo aviso (webhook) e pelo ciclo periódico.
+ */
+export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
+  const dono = randomUUID();
+  if (!await reservarRodada(deps, empresaId, dono)) return 'OCUPADA' as const;
+  for (let rodada = 1; ; rodada += 1) {
+    try {
+      await conciliarEmpresa(deps, empresaId, limite, orcamentoMs);
+    } catch (e) {
+      await encerrarRodada(deps, empresaId, dono, false).catch(() => undefined);
+      throw e;
+    }
+    if (await encerrarRodada(deps, empresaId, dono, rodada < RODADAS_SEGUIDAS_MAX) === 'FIM') return 'RODOU' as const;
+  }
+}
+
+/**
+ * Ciclo de todas as empresas com rota (conexão com credencial: ativa ou drenando). Sem a 166: nada. Rodízio persistente:
+ * começa pela empresa cuja última rodada terminou há mais tempo (nunca rodada primeiro), então um deploy no meio não
+ * volta sempre às mesmas. Ao menos uma empresa por ciclo; empresa já em rodada (reservada) é pulada.
+ */
 export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODADA_MS, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
   const empresas = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return [] as string[];
-    return (await tx.query<{ empresa_id: string }>('SELECT DISTINCT empresa_id::text FROM pix_provedor_rotas ORDER BY 1')).rows.map((r) => r.empresa_id);
+    return (await tx.query<{ empresa_id: string }>(
+      `SELECT r.empresa_id::text FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r
+         LEFT JOIN pix_conciliacao_rodadas c ON c.empresa_id = r.empresa_id
+        ORDER BY c.concluida_em NULLS FIRST, r.empresa_id`)).rows.map((r) => r.empresa_id);
   });
   const prazo = prazoDe(deps, prazoTotalMs);
-  const inicio = empresas.length ? rodizio % empresas.length : 0;
-  let feitas = 0;
-  for (; feitas < empresas.length; feitas += 1) {
-    if (prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
-    const empresa = empresas[(inicio + feitas) % empresas.length];
+  for (const [i, empresa] of empresas.entries()) {
+    if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
     try {
-      await conciliarEmpresa(deps, empresa, 50, orcamentoMs);
+      await conciliarEmpresaReservada(deps, empresa, 50, orcamentoMs);
     } catch (e) {
       deps.log?.('pix_parcela_ciclo_erro', { codigo: String((e as { code?: unknown })?.code ?? 'erro') });
     }
   }
-  rodizio = inicio + feitas;
   return empresas.length;
 }

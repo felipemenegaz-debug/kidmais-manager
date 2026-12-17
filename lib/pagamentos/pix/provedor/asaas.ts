@@ -7,11 +7,12 @@
  *   POST /v3/customers · GET /v3/customers?cpfCnpj= · POST /v3/payments (billingType PIX, externalReference)
  *   GET /v3/payments/{id} · GET /v3/payments/{id}/pixQrCode · GET /v3/payments?externalReference= · DELETE /v3/payments/{id}
  *   GET /v3/payments/{id}/refunds · GET /v3/pix/addressKeys?status=ACTIVE · GET /v3/wallets (identificador da conta)
+ * Listas paginadas por offset/limit até hasMore=false (lista pela metade nunca prova ausência).
  * Produção do Asaas só no deploy de production (KIDMAIS_DEPLOY_ENV=production) e com chave `$aact_prod_`; sandbox nunca nele.
  */
 import { createHash } from 'node:crypto';
 import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
-import { ID_PROVEDOR, ProvedorPixError, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type EstornoProvedor, type ProvedorPix } from './contrato.ts';
+import { ID_PROVEDOR, ProvedorPixError, UUID_PIX, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type EstornoProvedor, type ProvedorPix } from './contrato.ts';
 
 export const HOSTS_ASAAS = Object.freeze({
   SANDBOX: 'https://api-sandbox.asaas.com/v3',
@@ -98,19 +99,42 @@ function texto(valor: unknown, re?: RegExp): string {
   return valor;
 }
 
+/**
+ * Referência externa como texto OPACO: a conta do buffet tem cobranças alheias com qualquer texto ("Pedido 42"). Nunca
+ * derruba a leitura; ilegível (não texto, longa, com controle) vira um marcador que nunca é um UUID, logo nunca é nossa.
+ * A regra do UUID fica para quem decide se a cobrança é do iA.Fest.
+ */
+export const REFERENCIA_ILEGIVEL = '#ilegivel';
+function referenciaOpaca(valor: unknown): string | null {
+  if (valor == null) return null;
+  return typeof valor === 'string' && valor.length <= 1000 && !/[\u0000-\u001f\u007f-\u009f]/.test(valor) ? valor : REFERENCIA_ILEGIVEL;
+}
+
+/**
+ * Cobrança do provedor. Id sempre validado. Com referência que pode ser nossa (UUID), todo campo é estrito (ilegível =
+ * INCERTO: nunca decide crédito com dado duvidoso). Cobrança alheia (sem referência ou referência que não é UUID) só
+ * precisa do id e da referência para ser descartada: campo fora do formato não a torna INCERTA (vira neutro, nunca usado
+ * para baixa).
+ */
 export function lerCobranca(bruto: unknown): CobrancaProvedor {
   if (!bruto || typeof bruto !== 'object') throw new ProvedorPixError('INCERTO');
   const p = bruto as Record<string, unknown>;
+  const id = texto(p.id, ID_PROVEDOR);
+  const referencia = referenciaOpaca(p.externalReference);
+  const alheia = referencia === null || !UUID_PIX.test(referencia);
+  const campo = <T>(ler: () => T, neutro: T): T => {
+    try { return ler(); } catch (e) { if (alheia) return neutro; throw e; }
+  };
   const data = (v: unknown) => (v == null ? null : texto(v, DATA));
   return {
-    id: texto(p.id, ID_PROVEDOR),
-    status: texto(p.status, /^[A-Z_]{1,60}$/),
-    billingType: texto(p.billingType, /^[A-Z_]{1,30}$/),
-    valorCentavos: centavos(p.value),
-    liquidoCentavos: p.netValue == null ? null : centavos(p.netValue),
-    referencia: p.externalReference == null ? null : texto(p.externalReference, /^[A-Za-z0-9_.:-]{1,100}$/),
-    vencimento: texto(p.dueDate, DATA),
-    pagoEm: data(p.clientPaymentDate) ?? data(p.paymentDate),
+    id,
+    status: campo(() => texto(p.status, /^[A-Z_]{1,60}$/), 'ILEGIVEL'),
+    billingType: campo(() => texto(p.billingType, /^[A-Z_]{1,30}$/), 'ILEGIVEL'),
+    valorCentavos: campo(() => centavos(p.value), 0),
+    liquidoCentavos: campo(() => (p.netValue == null ? null : centavos(p.netValue)), null),
+    referencia,
+    vencimento: campo(() => texto(p.dueDate, DATA), '1970-01-01'),
+    pagoEm: campo(() => data(p.clientPaymentDate) ?? data(p.paymentDate), null),
     excluida: p.deleted === true,
   };
 }
@@ -120,6 +144,10 @@ function lista(bruto: unknown): unknown[] {
   if (!Array.isArray(d)) throw new ProvedorPixError('INCERTO');
   return d;
 }
+
+/** Tamanho de página pedido ao provedor (o máximo do Asaas) e teto de páginas por lista. */
+export const PAGINA_PIX = 100;
+export const PAGINAS_MAX_PIX = 20;
 
 export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credencial: string; fetch: FetchPix; env?: AmbientePix }): ProvedorPix {
   const env = opcoes.env ?? process.env;
@@ -172,20 +200,43 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     if (!ID_PROVEDOR.test(valor)) throw new ProvedorPixError('NAO_ENVIADO');
     return encodeURIComponent(valor);
   };
+  /**
+   * Lista inteira, página por página (offset/limit), até o provedor dizer que acabou (hasMore=false). Sem hasMore
+   * booleano, página maior que a pedida, página vazia dizendo que há mais ou o teto de páginas = INCERTO: quem decide
+   * ausência (busca pela referência, devoluções) nunca conclui com a lista pela metade. `achou` para cedo quando um item
+   * já responde (chave ativa, cliente existente, carteira).
+   */
+  async function listaInteira(caminho: string, achou?: (item: unknown) => boolean): Promise<unknown[]> {
+    const itens: unknown[] = [];
+    const sep = caminho.includes('?') ? '&' : '?';
+    // O offset anda pelo que veio (o provedor pode devolver menos que o pedido).
+    for (let pagina = 0; pagina < PAGINAS_MAX_PIX; pagina += 1) {
+      const r = await chamar('GET', `${caminho}${sep}offset=${itens.length}&limit=${PAGINA_PIX}`);
+      const d = lista(r);
+      if (d.length > PAGINA_PIX) throw new ProvedorPixError('INCERTO');
+      itens.push(...d);
+      if (achou && d.some(achou)) return itens;
+      const mais = (r as { hasMore?: unknown }).hasMore;
+      if (mais === false) return itens;
+      if (mais !== true || d.length === 0) throw new ProvedorPixError('INCERTO');
+    }
+    throw new ProvedorPixError('INCERTO');
+  }
 
   return {
     async conta() {
-      const carteiras = lista(await chamar('GET', '/wallets'));
+      const carteiras = await listaInteira('/wallets', () => true);
       return texto((carteiras[0] as { id?: unknown } | undefined)?.id, /^[A-Za-z0-9_-]{1,64}$/);
     },
     async temChavePixAtiva() {
-      const r = await chamar('GET', '/pix/addressKeys?status=ACTIVE');
-      return lista(r).some((k) => (k as { status?: unknown }).status === 'ACTIVE');
+      const ativa = (k: unknown) => (k as { status?: unknown } | null)?.status === 'ACTIVE';
+      return (await listaInteira('/pix/addressKeys?status=ACTIVE', ativa)).some(ativa);
     },
     async garantirCliente({ nome, cpfCnpj }) {
       const doc = cpfCnpj.replace(/\D/g, '');
       if (!/^(\d{11}|\d{14})$/.test(doc) || !nome.trim()) throw new ProvedorPixError('NAO_ENVIADO');
-      const achados = lista(await chamar('GET', `/customers?cpfCnpj=${doc}`)).filter((c) => (c as { deleted?: unknown }).deleted !== true);
+      const vivo = (c: unknown) => Boolean(c) && (c as { deleted?: unknown }).deleted !== true;
+      const achados = (await listaInteira(`/customers?cpfCnpj=${doc}`, vivo)).filter(vivo);
       if (achados[0]) return texto((achados[0] as { id?: unknown }).id, ID_PROVEDOR);
       const criado = await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true });
       return texto((criado as { id?: unknown }).id, ID_PROVEDOR);
@@ -209,7 +260,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     },
     async buscarPorReferencia(referencia) {
       if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
-      return lista(await chamar('GET', `/payments?externalReference=${encodeURIComponent(referencia)}`)).map(lerCobranca)
+      return (await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`)).map(lerCobranca)
         .filter((c) => c.referencia === referencia);
     },
     async excluir(cobranca) {
@@ -217,7 +268,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
     },
     async estornos(cobranca): Promise<EstornoProvedor[]> {
-      return lista(await chamar('GET', `/payments/${id(cobranca)}/refunds`)).map((e) => {
+      return (await listaInteira(`/payments/${id(cobranca)}/refunds`)).map((e) => {
         const x = e as Record<string, unknown>;
         const valor = centavos(x.value);
         const status = texto(x.status, /^[A-Z_]{1,40}$/);

@@ -451,6 +451,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     parcela_cobrancas_pix: 'Controle técnico das cobranças Pix no provedor (ids externos, estado, QR); a baixa entra no pacote como recebimento.',
     pix_provedor_eventos: 'Recibos técnicos dos avisos do provedor (só ids e estado do processamento).',
     pix_a_conferir: 'Pendências técnicas da conciliação Pix (motivo e cobrança); a resolução financeira entra no pacote pelos recebimentos e estornos.',
+    pix_conciliacao_rodadas: 'Controle técnico da rodada de conciliação Pix por empresa (reserva e rodízio; sem dado da empresa).',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',

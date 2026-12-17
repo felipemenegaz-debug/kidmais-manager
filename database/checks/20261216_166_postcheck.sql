@@ -1,4 +1,4 @@
--- Somente leitura. Confere o que a 166 deixa: cinco tabelas, RLS habilitada e forçada nas quatro com dado da empresa, políticas,
+-- Somente leitura. Confere o que a 166 deixa: seis tabelas, RLS habilitada e forçada nas quatro com dado da empresa, políticas,
 -- índice de uma cobrança aberta por parcela, crédito tardio (com reabertura), fila pela última consulta, drenagem dos avisos, CHECK de ator ampliado, gatilhos habilitados e funções presentes.
 DO $$
 DECLARE
@@ -16,6 +16,14 @@ BEGIN
   END LOOP;
   IF to_regclass('public.pix_provedor_rotas') IS NULL THEN
     RAISE EXCEPTION '166 postcheck: pix_provedor_rotas ausente';
+  END IF;
+  -- Reserva da rodada por empresa e aviso guardado por versão da conexão (id do evento opaco).
+  IF to_regclass('public.pix_conciliacao_rodadas') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_eventos_uk' AND conrelid = 'public.pix_provedor_eventos'::regclass
+          AND pg_get_constraintdef(oid) = 'UNIQUE (empresa_id, conexao_id, provedor, evento_id)')
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%evento_id%A-Za-z0-9%') THEN
+    RAISE EXCEPTION '166 postcheck: reserva da rodada ou unicidade do aviso por conexão ausente';
   END IF;
   IF (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_cobranca_uma_aberta') AND indisvalid AND indisunique)
      IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais166_cobranca_uma_aberta ON public.parcela_cobrancas_pix USING btree (parcela_id) WHERE ((estado)::text = ANY ((ARRAY[''CRIANDO''::character varying, ''INCERTA''::character varying, ''ATIVA''::character varying, ''CANCELANDO''::character varying])::text[]))' THEN

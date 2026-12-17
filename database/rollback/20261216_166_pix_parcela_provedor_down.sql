@@ -7,7 +7,7 @@ SET LOCAL search_path = public, pg_catalog;
 SET LOCAL row_security = off;
 -- Trava as escritas ANTES de conferir o vazio e segura até o COMMIT: uma gravação concorrente ou espera e some com as tabelas
 -- (falha, sem efeito) ou chega antes e a conferência abaixo a vê e recusa. Nunca apaga dado gravado no meio do caminho.
-LOCK TABLE empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pagamento_eventos
+LOCK TABLE empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_conciliacao_rodadas, pagamento_eventos
   IN ACCESS EXCLUSIVE MODE;
 
 DO $$
@@ -42,6 +42,8 @@ DROP TRIGGER kidmais166_invalidar_devolucao ON pagamento_devolucoes;
 DROP TRIGGER kidmais166_invalidar_pagamento ON pagamentos;
 DROP TRIGGER kidmais166_invalidar_contrato ON contratos;
 DROP TABLE pix_a_conferir;
+-- Só controle técnico das rodadas (sem dado financeiro nem pessoal): some com as tabelas.
+DROP TABLE pix_conciliacao_rodadas;
 DROP TABLE pix_provedor_eventos;
 DROP TABLE parcela_cobrancas_pix;
 DROP TABLE pix_provedor_rotas;

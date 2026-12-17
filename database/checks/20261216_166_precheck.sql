@@ -15,7 +15,7 @@ BEGIN
   END IF;
   IF to_regclass('public.empresa_pix_provedor') IS NOT NULL OR to_regclass('public.pix_provedor_rotas') IS NOT NULL
      OR to_regclass('public.parcela_cobrancas_pix') IS NOT NULL OR to_regclass('public.pix_provedor_eventos') IS NOT NULL
-     OR to_regclass('public.pix_a_conferir') IS NOT NULL THEN
+     OR to_regclass('public.pix_a_conferir') IS NOT NULL OR to_regclass('public.pix_conciliacao_rodadas') IS NOT NULL THEN
     RAISE EXCEPTION '166 precheck: tabela do Pix por provedor já existe';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE 'kidmais166\_%')
