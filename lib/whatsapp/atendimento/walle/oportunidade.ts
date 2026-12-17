@@ -387,7 +387,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   await tx.query(`SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     ORDER BY id FOR UPDATE`, [empresa, ambiente, conversaId, variantes]);
   await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
-    AND oportunidade_pendente_em IS NOT NULL`, [empresa, ambiente, conversaId, variantes]);
+    AND (oportunidade_pendente_em IS NOT NULL OR contexto ? 'origemDeclaradaEntradaId')`, [empresa, ambiente, conversaId, variantes]);
   if (/^[0-9]{10,15}$/.test(contato)) await travarTelefone(tx, empresa, contato);
   // A atribuição pode vir do site ou da equipe. O histórico e os dados associados podem citar o titular:
   // texto livre na atribuição, atribuição que liga o cartão a outro alvo (ex.: CLIENTE) ou evento no histórico do cliente.

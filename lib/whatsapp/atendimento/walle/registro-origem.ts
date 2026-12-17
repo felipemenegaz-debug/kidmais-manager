@@ -40,7 +40,9 @@ export async function registrarResposta(tx: DbExecutor, c: Escopo, m: Mensagem, 
     if (!await semEvidencia(tx, c)) return;
     const codigo = escolha === 'especificar' ? 'OUTRO' : escolha.codigo;
     if (!(await lerOrigens(tx, c.empresa_id)).some(o => o.ativa && o.codigo === codigo)) return;
-    const cartoes = (await tx.query<{ id: string }>(`SELECT k.id FROM marketing_contatos k
+    // Antes de um pedido só guardamos o ID, inclusive se um cartão apareceu por outra via nesse intervalo.
+    const antecipada = resposta.menu.antecipada === true && !alvo;
+    const cartoes = antecipada ? [] : (await tx.query<{ id: string }>(`SELECT k.id FROM marketing_contatos k
       JOIN whatsapp_atendimento_oportunidades o ON o.contato_id=k.id AND o.empresa_id=k.empresa_id
       JOIN whatsapp_atendimento_mensagens p ON p.conversa_id=o.conversa_id AND p.empresa_id=o.empresa_id AND p.ambiente=o.ambiente
       WHERE k.empresa_id=$1 AND o.ambiente=$2 AND o.conversa_id=$3 AND o.anonimizado_em IS NULL
@@ -50,11 +52,12 @@ export async function registrarResposta(tx: DbExecutor, c: Escopo, m: Mensagem, 
         AND NOT EXISTS (SELECT 1 FROM marketing_atribuicoes a WHERE a.empresa_id=k.empresa_id
           AND a.alvo_tipo='CONTATO' AND a.alvo_id=k.id AND a.vigente)
       LIMIT 2 FOR UPDATE OF k`, [c.empresa_id, c.ambiente, c.id, perguntaId, c.contato, Number(m.versao_conversa) - 1])).rows;
-    if (!cartoes.length && c.oportunidade_pendente_em && !alvo) {
+    if (!cartoes.length && (c.oportunidade_pendente_em || antecipada) && !alvo) {
       if (escolha === 'especificar') { especificar = true; return; }
       // Apenas o ID. A escolha é relida e revalidada na captura, após as provas.
       await tx.query(`UPDATE whatsapp_atendimento_conversas SET contexto=jsonb_set(COALESCE(contexto,'{}'::jsonb),'{origemDeclaradaEntradaId}',to_jsonb($4::text))
-        WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND oportunidade_pendente_em IS NOT NULL`, [c.id, c.empresa_id, c.ambiente, m.id]);
+        WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 AND (oportunidade_pendente_em IS NOT NULL OR $5::boolean)`,
+      [c.id, c.empresa_id, c.ambiente, m.id, antecipada]);
       return;
     }
     if (cartoes.length !== 1 || (alvo && cartoes[0].id !== alvo)) return;

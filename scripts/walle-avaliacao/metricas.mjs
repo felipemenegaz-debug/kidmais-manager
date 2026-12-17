@@ -187,6 +187,7 @@ export function menuIndevido(l) {
 /** Perguntas que o Wall-e pode fazer fora dos campos pendentes, e quando. */
 const PERGUNTAS_DO_FLUXO = [
   [/Como posso ajudar\?$/, (l) => l.esperado.intencoes.includes('SAUDACAO')],
+  [/^Você está planejando uma festa\?$/, (l) => l.esperado.intencoes.length === 1 && l.esperado.intencoes[0] === 'SAUDACAO' && l.decisao === 'RESPONDER' && !l.pendente?.length],
   // Rodada 40 (humanização; mudança de régua justificada em separado): o fechamento cordial só com a dúvida resolvida
   // (sem passagem para a equipe e sem dado pendente) e o "e você?" só devolvendo o "tudo bem?" do cliente.
   [/^Posso ajudar com mais alguma coisa\?$/, (l) => l.decisao !== 'EQUIPE' && !l.pendente?.length],

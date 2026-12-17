@@ -3011,9 +3011,9 @@ test('rodada 40 — cumprimento devolvido, apresentação só na primeira respos
   assert.doesNotMatch(r3, /Sou o Wall-e/);
   // Só a saudação: devolve e apresenta; depois de apresentado, sem o menu inteiro.
   const s = (await conversa(['oi, boa noite'])).ultima;
-  assert.match(texto(s), /^Boa noite! Sou o Wall-e, agente inteligente da Kidmais Demo\. Posso enviar/);
+  assert.match(texto(s), /^Boa noite! Sou o Wall-e, agente inteligente da Kidmais Demo\..*😊/);
   const s2 = (await conversa(['oi', 'bom dia'])).rodadas[1];
-  assert.equal(texto(s2), 'Bom dia! Em que posso ajudar?');
+  assert.match(texto(s2), /pacotes e valores ou consultar uma data\?/);
   // Passagem para a equipe: sem fechamento; reclamação: sem cordialidade automática.
   const h = (await conversa(['boa tarde! quero falar com uma pessoa'])).ultima;
   assert.ok(h.passagem);
@@ -3166,8 +3166,8 @@ test('rodada 41 — o Wall-e oferece falar com uma pessoa: na apresentação e n
   assert.equal(primeira.split(OFERTA).length - 1, 1, 'a oferta aparece uma vez (o fechamento não a repete na mesma resposta)');
   // Já apresentado: o fechamento traz a oferta.
   assert.match(texto((await conversa(['quantas horas dura o premium?'], {}, { apresentado: true })).ultima), /Posso ajudar com mais alguma coisa\? Se preferir falar com uma pessoa da equipe, é só pedir\.$/);
-  // Só a saudação: a oferta entra antes de "Como posso ajudar?".
-  assert.match(texto((await conversa(['oi, boa noite'])).ultima), /é só pedir\. Como posso ajudar\?$/);
+  // Mesmo na abertura curta a pessoa pode pedir a equipe.
+  assert.match(texto((await conversa(['oi, boa noite'])).ultima), /é só pedir\.\s+Você está planejando uma festa\?$/);
   // Mensagem que já vai para a equipe (pedido de pessoa, alergia): nada de oferecer o que já está acontecendo.
   for (const t of ['quero falar com uma pessoa', 'meu filho tem alergia a amendoim, o buffet serve?']) {
     const r = await conversa([t]);
@@ -4957,6 +4957,11 @@ test('U2r 7b V1: sem a marca do regime, os mesmos casos dão a resposta de hoje 
       const velho = fontesFake({ linkPublico: 'https://kidmais.example.test/disponibilidade' });
       const r1 = await resolverWallE({ texto: t, entendimento: entenderPorRegras(t, catalogos, contexto), contexto, config, catalogos, agora: AGORA_7B }, novo.fontes);
       const r0 = await deHoje({ texto: t, entendimento: entenderPorRegras(t, catalogos, contexto), contexto, config, catalogos, agora: AGORA_7B }, velho.fontes);
+      // A única alteração nesse roteiro é a abertura em conversa nova.
+      if (nome === 'saudação' && !Object.keys(contexto).length) {
+        r0.saidas[0].texto = 'Boa tarde! Sou o Wall-e, agente inteligente da Kidmais Demo. 😊 Se preferir falar com uma pessoa da equipe, é só pedir.\n\nVocê está planejando uma festa?';
+        r0.contexto.aguardandoInteresse = true;
+      }
       assert.deepEqual(r1, r0, nome);
       assert.deepEqual(novo.chamadas, velho.chamadas, nome);
       assert.equal('manterInteresse' in r1, false, nome);
@@ -5156,6 +5161,89 @@ test('empresa sem pacotes, unidades ou períodos cadastrados: a pendência não 
   const tudo = [texto(ultima), ...(ultima.passagem?.pendentes ?? [])].join('\n');
   assert.match(tudo, /qual pacote/);
   assert.doesNotMatch(tudo, /\(\s*\)/);
+});
+
+test('acolhimento curto, reação depois da saudação e convite de origem em apenas uma rodada', async () => {
+  const inicio = (await conversa(['Boa tarde'])).ultima;
+  assert.match(texto(inicio), /^Boa tarde! Sou o Wall-e, agente inteligente da Kidmais Demo\./);
+  assert.match(texto(inicio), /Você está planejando uma festa\?$/);
+  assert.doesNotMatch(texto(inicio), /tabela de preços|condições do contrato/);
+  assert.equal(inicio.conviteInicial, undefined);
+  const memoria = lerContexto({ apresentado: inicio.contexto.apresentado, aguardandoInteresse: inicio.contexto.aguardandoInteresse });
+  for (const curta of ['🌸', '👍🏽', '😊', 'Sim!', 'Isso', 'ok', 'Claro']) {
+    const [segunda, terceira] = (await conversa([curta, '🌸'], {}, memoria)).rodadas;
+    assert.equal(segunda.conviteInicial, true, curta);
+    assert.equal(qualificaPedidoFesta(segunda), false, curta);
+    assert.equal(segunda.passagem, null);
+    assert.match(texto(segunda), /pacotes e valores ou consultar uma data\?/, curta);
+    assert.doesNotMatch(texto(segunda), /Sou o Wall-e|condições do contrato/);
+    assert.equal(terceira.conviteInicial, undefined);
+    assert.doesNotMatch(texto(terceira), /Sou o Wall-e|condições do contrato|pacotes e valores/);
+  }
+  for (const frase of ['Obrigada!', 'Não', '😡', 'Quero falar com uma pessoa', 'PARAR', 'Qual o valor para 50 convidados?', 'Meu contrato']) {
+    const r = (await conversa([frase], {}, memoria)).ultima;
+    assert.equal(r.conviteInicial, undefined, frase);
+    assert.doesNotMatch(texto(r), /Vou adorar ajudar/, frase);
+  }
+  assert.equal((await conversa(['🌸'])).ultima.contexto.aguardandoInteresse, true);
+  assert.equal((await conversa(['🌸'], {}, { apresentado: true, assuntos: ['PRECOS'] })).ultima.conviteInicial, undefined);
+});
+
+test('abertura com pedido de envio recebe a tabela mesmo se o modelo leu uma confirmação', async () => {
+  const abertura = (await conversa(['Boa tarde'])).contexto;
+  for (const frase of ['Pode enviar', 'Pode me mandar, por favor!', 'Sim, pode enviar']) {
+    const entendimento = revalidarEntendimento(saidaModelo([intencao('CONFIRMACAO', frase)]), frase, catalogos, abertura);
+    const r = await resolverWallE({ texto: frase, entendimento, contexto: abertura, config, catalogos, agora: HOJE }, fontesFake().fontes);
+    assert.deepEqual(anexos(r), ['p-tabela'], frase);
+    assert.doesNotMatch(texto(r), /Combinado|se precisar de mais/i);
+    assert.equal(r.passagem, null);
+  }
+  const convite = (await conversa(['Boa tarde', '🌸'])).contexto;
+  const salvo = lerContexto({ ...convite, ultimoEntendimento: undefined });
+  assert.deepEqual(anexos((await conversa(['Pode enviar'], {}, salvo)).ultima), ['p-tabela']);
+  for (const historico of [[], ['Quero o cardápio']]) {
+    const r = await conversa([...historico, 'Pode enviar']);
+    assert.deepEqual(anexos(r.ultima), []);
+  }
+  assert.deepEqual(anexos((await conversa(['Boa tarde', 'Não precisa enviar'])).ultima), []);
+});
+
+test('seis pedidos juntos, inclusive depois da tabela e com leitura parcial do modelo', async () => {
+  const frase = 'Envie tabela de preços 2027, datas disponíveis 2027, explique pacotes, buffet, decoração e condições do contrato.';
+  const link = 'https://example.test/disponibilidade';
+  const abertura = (await conversa(['Boa tarde', 'Pode enviar'])).contexto;
+  for (const contexto of [{}, abertura]) {
+    const entendimento = revalidarEntendimento(saidaModelo([intencao('PRECOS', 'tabela de preços')]), frase, catalogos, contexto);
+    const { fontes, chamadas } = fontesFake({ linkPublico: link });
+    const r = await resolverWallE({ texto: frase, entendimento, contexto, config, catalogos, agora: HOJE }, fontes);
+    const corpo = texto(r);
+    assert.deepEqual(anexos(r), contexto === abertura ? [] : ['p-tabela']);
+    assert.match(corpo, /tabela de preços/i);
+    assert.ok(corpo.includes(link));
+    assert.match(corpo, /horários livres em 2027/);
+    assert.match(corpo, /Nossos pacotes/);
+    assert.match(corpo, /buffet com salgados e doces/i);
+    assert.match(corpo, /decoração/i);
+    assert.match(corpo, /condições do contrato vigente/);
+    assert.ok(corpo.includes(clausulasDoTema('REMARCACAO', null)[0].clausula.texto));
+    assert.equal(r.passagem, null);
+    assert.ok(!chamadas.some(x => x.startsWith('agenda:') || x.startsWith('preco:')));
+  }
+});
+
+test('ano da tabela sem confirmação, material de outro ano e contrato de outra empresa', async () => {
+  const frase = 'Tabela de preços 2027 e condições do contrato';
+  const entrada = { texto: frase, entendimento: entenderPorRegras(frase, catalogos), contexto: {}, config, catalogos, agora: HOJE };
+  for (const titulo of ['Tabela geral', 'Tabela 2026']) {
+    const { fontes } = fontesFake();
+    fontes.contratoDaEmpresa = async () => null;
+    fontes.prontasAutorizadas = async () => [pronta({ id: 't', titulo, tipo: 'DOCUMENTO', finalidade: 'PRECOS', arquivoId: 'a' })];
+    const r = await resolverWallE(entrada, fontes);
+    assert.deepEqual(anexos(r), titulo === 'Tabela geral' ? ['t'] : []);
+    assert.match(texto(r), titulo === 'Tabela geral' ? /não informa o ano/ : /Não encontrei uma tabela confirmada/);
+    assert.doesNotMatch(texto(r), /Cláusula 9/);
+    assert.ok(r.passagem);
+  }
 });
 
 test('apresentação concorda com o nome da empresa ("do Buffet", "da Kidmais")', async () => {

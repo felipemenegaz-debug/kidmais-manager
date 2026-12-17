@@ -962,6 +962,7 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     delete contexto.campanhaSitePendente;
     delete contexto.pedidoFestaMensagemId;
     delete contexto.pedidoOrigemMensagemId;
+    if (contexto.aguardandoInteresse && campanhaDaMensagemSite(empresa, texto)) delete contexto.aguardandoInteresse;
     const marca = await temMarcaPendente(tx);
     if (marca) {
       // Só o worker indica a entrada qualificada. Adiar uma tentativa ou receber
@@ -1007,10 +1008,14 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       const original = comCampanha ?? resposta;
       const comAviso = aviso && ordem === 0 ? comAvisoDeTranscricao(original, a ? LIMITE_LEGENDA_ENVIO : LIMITE_TEXTO_SAIDA, a ? 'UTF16' : 'CARACTERES') : null;
       const corpo = comAviso ?? original;
+      // Acolhimento não é pedido. Só a pergunta é antecipada, nunca a marca de oportunidade.
+      const antecipada = resultado.conviteInicial && !atual.oportunidade_pendente_em && !origem
+        && entradaId === mensagem.id && !campanhaDaMensagemSite(empresa, texto);
       const pergunta = ordem === 0 && corpo && !a && !campanha && marca && !contexto.campanhaSitePendente
-        && !resultado.passagem && !resultado.manterInteresse && !resultado.silencio && qualificaPedidoFesta(resultado)
+        && !resultado.passagem && !resultado.manterInteresse && !resultado.silencio && (antecipada || qualificaPedidoFesta(resultado))
         && !contexto.pendente?.confirmarData && !contexto.pendente?.campos.some(c => ['tema', 'pacote', 'unidade'].includes(c))
         ? await perguntaDeOrigem(tx, atual, hoje, contexto.unidade ?? null, LIMITE_TEXTO_SAIDA - [...corpo].length) : null;
+      if (pergunta && antecipada) pergunta.menu.antecipada = true;
       gravadas += (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,origem_grupo_id,ordem,direcao,texto,estado,versao_conversa,midia_tipo,midia_url,midia_arquivo_id,midia_nome,midia_pronta_id,midia_pronta_versao,fonte,criada_em)
         VALUES($1,$2,$3,$4,$5,$6,'SAIDA',$7,'PENDENTE',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::timestamptz + $17::interval) ON CONFLICT DO NOTHING RETURNING id`,
       [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, pergunta ? corpo + pergunta.texto : corpo, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,

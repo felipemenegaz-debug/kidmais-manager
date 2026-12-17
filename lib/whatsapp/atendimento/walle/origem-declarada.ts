@@ -7,7 +7,7 @@ const ROTULOS = {
   CLIENTE_RECORRENTE: 'Já era cliente', PASSAGEM_FRENTE: 'Passei em frente', OUTRO: 'Outro',
 } as const;
 export type CodigoDeclarado = keyof typeof ROTULOS;
-export type MenuOrigem = { opcoes: CodigoDeclarado[]; outro?: true };
+export type MenuOrigem = { opcoes: CodigoDeclarado[]; outro?: true; antecipada?: true };
 export type Escolha = { codigo: CodigoDeclarado; detalhe?: string } | 'pular' | 'especificar';
 const letra = (i: number) => String.fromCharCode(65 + i);
 const normal = (s: string) => s.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[.!]+$/, '').trim();
@@ -31,7 +31,9 @@ export function lerMenu(valor: unknown): MenuOrigem | null {
   const m = valor as Partial<MenuOrigem> | null;
   return m && Array.isArray(m.opcoes) && m.opcoes.length && m.opcoes.length <= codigos.length
     && new Set(m.opcoes).size === m.opcoes.length && m.opcoes.every(c => codigos.includes(c))
-    && (m.outro === undefined || (m.outro === true && m.opcoes.includes('OUTRO'))) ? { opcoes: m.opcoes, outro: m.outro } : null;
+    && (m.antecipada === undefined || m.antecipada === true)
+    && (m.outro === undefined || (m.outro === true && m.opcoes.includes('OUTRO')))
+    ? { opcoes: m.opcoes, outro: m.outro, ...(m.antecipada ? { antecipada: true as const } : {}) } : null;
 }
 
 const aliases: Partial<Record<CodigoDeclarado, string[]>> = {

@@ -1366,6 +1366,21 @@ export function limitar(intencoes: Intencao[]) {
   const assuntos = intencoes.filter((i) => !sociais(i) && (protegida(i) || vagas-- > 0));
   return assuntos.length >= LIMITE_INTENCOES ? assuntos : [...intencoes.filter(sociais).slice(0, LIMITE_INTENCOES - assuntos.length), ...assuntos];
 }
+// O modelo continua limitado a quatro. Na leitura local, preserve também cada assunto comercial
+// distinto reconhecido pelas regras, sem multiplicar cláusulas, FAQs ou sugestões do modelo.
+function limitarComAssuntosLocais(intencoes: Intencao[], locais = intencoes) {
+  const base = limitar(intencoes);
+  if (base.length === intencoes.length) return base;
+  const tipos = new Set(base.map(i => i.tipo));
+  const confirmados = new Set(locais.map(i => i.tipo));
+  for (const i of intencoes) {
+    if (!tipos.has(i.tipo) && confirmados.has(i.tipo) && COMERCIAIS.includes(i.tipo) && i.tipo !== 'DUVIDA') {
+      base.push(i);
+      tipos.add(i.tipo);
+    }
+  }
+  return base;
+}
 /** O texto pede este assunto pelas regras (usado para não repetir material numa simples retomada). */
 export function pedeIntencao(texto: string, tipo: TipoIntencao) {
   const regra = REGRAS.find(([t]) => t === tipo);
@@ -1870,6 +1885,12 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   // Pergunta ou condição ("se quiser mais cobra?", "quanto custa?") nunca vira o tema anotado.
   const pergunta = /\?/.test(texto) || INTERROGATIVO.test(c) || /^(?:e |mas )?se\b/.test(c) || /\b(?:cobra\w*|custa\w*|paga\w*|quanto|qual|quais|como|onde|quando|pode|posso|da pra|tem como)\b/.test(c);
   if (pendentes.includes('tema') && !entidades.tema && !pergunta && c.length >= 2 && c.length <= 40 && !intencoes.length && !ehSaudacao(c) && !ehConfirmacao(c)) entidades.tema = limparTema(texto.trim().replace(/[\s!?.…,;:\p{Extended_Pictographic}\u{FE0F}]+$/u, '')) || null; // rodada 22: sem a pontuação do fim
+  // Aceite do envio na abertura, inclusive em conversas iniciadas antes da saudação curta.
+  const abertura = (contexto.aguardandoInteresse || contexto.apresentado) && !contexto.data && !contexto.pacote && !contexto.convidados;
+  if (abertura && !contexto.pendente && !contexto.assuntos?.length && !contexto.enviados?.length && !intencoes.length
+    && /^(?:sim )?(?:pode (?:me )?(?:enviar|mandar)|(?:me )?(?:envie|manda|envia|mande))(?: sim)?(?: por favor| pfv)?$/.test(c)) {
+    intencoes.push({ tipo: 'PRECOS', trecho: texto.trim().slice(0, 120) });
+  }
   if (!intencoes.length && ehConfirmacao(c)) intencoes.push({ tipo: 'CONFIRMACAO', trecho: texto.trim() });
   // Rodada 22: agradecimento com elogio ou saudação e sem pergunta ("Oiii boa noitee obrigadaaa pelas informações, vcs
   // são demais", "brigadão, ajudou muito!", "mto obg!!"): é o agradecimento, não assunto sem fonte.
@@ -1955,7 +1976,7 @@ export function entenderPorRegras(texto: string, catalogos: Catalogos, contexto:
   if (escolhaDoMesmo) intencoes.splice(0, intencoes.length, ...intencoes.filter((i) => i.tipo !== 'PRECOS'));
   if (escolhaDoMesmo && !intencoes.length) intencoes.push({ tipo: 'OUTRO', trecho: texto.trim().slice(0, 300), perguntaId: null });
   const escolha = escolhe && entidades.pacotes.length === 1 && !intencoes.some((i) => ['CONTRATAR', 'PRECOS', 'PACOTES', 'NEGOCIACAO'].includes(i.tipo)) ? entidades.pacotes[0] : null;
-  const finais = limitar(combinarIntencoes(semPrecoDeItem((cardapioDispensado(t) && !itens.length && !semCadastro ? intencoes.filter((i) => i.tipo !== 'CARDAPIO') : intencoes).filter((i) => !(i.tipo === 'PRECOS' && !i.continuacao && tabelaDispensada(t))), texto, entidades), texto));
+  const finais = limitarComAssuntosLocais(combinarIntencoes(semPrecoDeItem((cardapioDispensado(t) && !itens.length && !semCadastro ? intencoes.filter((i) => i.tipo !== 'CARDAPIO') : intencoes).filter((i) => !(i.tipo === 'PRECOS' && !i.continuacao && tabelaDispensada(t))), texto, entidades), texto));
   const cobertasRegras = [...intencoes.filter((i) => i.continuacao).map((i) => i.trecho), ...(referencia ? [referencia] : []), ...cobreFazemSolto(texto, entidades.tema)];
   const aceitasRegras = finais.map((i) => i.perguntaId);
   return {
@@ -2231,7 +2252,7 @@ export function revalidarEntendimento(bruto: SaidaModelo, texto: string, catalog
   semContratoGeral(intencoes, texto);
   // Pergunta sem fonte: só a que NEM as regras NEM uma intenção específica aceita do modelo cobrem.
   const especificas = intencoes.filter((i) => !['OUTRO', 'SAUDACAO', 'CONFIRMACAO'].includes(i.tipo) && !(i.tipo === 'CONTRATO' && i.tema === 'GERAL')).map((i) => i.trecho);
-  const finais = limitar(combinarIntencoes(semPrecoDeItem(intencoes, texto, { data, turno, pacotes: pacotes.length ? pacotes : regras.entidades.pacotes }), texto));
+  const finais = limitarComAssuntosLocais(combinarIntencoes(semPrecoDeItem(intencoes, texto, { data, turno, pacotes: pacotes.length ? pacotes : regras.entidades.pacotes }), texto), regras.intencoes);
   const aceitas = finais.map((i) => i.perguntaId);
   return {
     intencoes: finais,

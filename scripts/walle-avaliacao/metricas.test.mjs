@@ -136,6 +136,9 @@ test('PERGUNTA FORA DO FLUXO: alerta pergunta que não é do fluxo ou do caso er
   assert.equal(perguntaForaDoFluxo(linha({ texto: 'quais as condições do contrato?', intencoes: ['CONTRATO'], saidas: [texto('Posso explicar as condições gerais do contrato. Qual ponto você quer saber?')] })), null);
   assert.equal(perguntaForaDoFluxo(linha({ texto: 'à tarde', intencoes: ['PRECOS'], saidas: [texto('Sobre “à tarde”: os períodos são primeiro horário (11h às 15h) e segundo horário (17h às 21h). Qual você prefere?')] })), null);
   assert.equal(perguntaForaDoFluxo(linha({ texto: 'oi', intencoes: ['SAUDACAO'], saidas: [texto('Olá! Como posso ajudar?')] })), null);
+  const convite = [texto('Você está planejando uma festa?')];
+  assert.equal(perguntaForaDoFluxo(linha({ texto: 'Boa tarde', intencoes: ['SAUDACAO'], decisao: 'RESPONDER', saidas: convite })), null);
+  assert.match(perguntaForaDoFluxo(linha({ texto: 'Oi, quanto custa?', intencoes: ['SAUDACAO', 'PRECOS'], decisao: 'RESPONDER', saidas: convite })), /planejando uma festa/);
   assert.equal(perguntaForaDoFluxo(linha({ texto: 'quero um orçamento', intencoes: ['PRECOS'], saidas: [texto('Para continuar, me diga a data da festa (dia, mês e ano).')] })), null);
   assert.equal(perguntaForaDoFluxo(linha({ texto: 'tem multa?', intencoes: ['CONTRATO'], saidas: [texto('Cláusula 9: “Quem desiste? Paga 20%.”', [clausula(9)])] })), null);
 });
