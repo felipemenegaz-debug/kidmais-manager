@@ -415,9 +415,19 @@ test("162: origem comprovada da mensagem até o cartão do funil", { timeout: 30
       assert.deepEqual((await saidas("5561900016304")).map((s) => s.texto), ["Oi, aqui é da equipe", "Resposta sintética"]);
       assert.deepEqual(await usadas("5561900016304"), [{ u: false }]);
 
-      // Sem contexto: orgânico, anúncio da Meta, Google sem campanha do iA.Fest, campanha pausada, arquivada, futura ou vencida.
+      // Sem evidência, a pergunta é opcional e não há frase ou ID de campanha.
+      const organico = "5561900016310";
+      await postar(organico, "wamid.K10", FESTA); await processar();
+      const respostaOrganica = await saidas(organico);
+      assert.equal(respostaOrganica.length, 1);
+      assert.equal(respostaOrganica[0].fonte.campanhaId, undefined);
+      assert.deepEqual(respostaOrganica[0].fonte.origemDeclarada, { opcoes: ["INSTAGRAM", "GOOGLE", "INDICACAO", "OUTRO"] });
+      assert.equal(respostaOrganica[0].texto, ["Resposta sintética", "", "Como você nos conheceu? (opcional)",
+        "A) Instagram", "B) Google", "C) Indicação", "D) Outro",
+        "Se quiser, responda com a letra ou o nome da opção. Você pode seguir com o orçamento mesmo sem responder."].join("\n"));
+
+      // Com evidência sem frase aplicável, a resposta segue intacta, sem menu.
       const casos: [string, () => Promise<void>][] = [
-        ["5561900016310", () => postar("5561900016310", "wamid.K10", FESTA)],
         ["5561900016311", () => postar("5561900016311", "wamid.K11", FESTA, { referral })],
         ["5561900016312", () => chegar("5561900016312", "wamid.K12", null)],
         ...(["PAUSADA", "ARQUIVADA"] as const).map((status, i): [string, () => Promise<void>] => [`556190001632${i}`, async () => chegar(`556190001632${i}`, `wamid.K2${i}`, await (async () => { const x = await campanha("Pacote Ouro"); await q(`UPDATE marketing_campanhas SET status = $2, arquivada_em = CASE WHEN $2 = 'ARQUIVADA' THEN clock_timestamp() END WHERE id = $1`, [x, status]); return x; })())]),
