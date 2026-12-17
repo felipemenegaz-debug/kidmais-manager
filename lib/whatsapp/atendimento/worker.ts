@@ -4,6 +4,7 @@ import { AVISO_TRANSCRICAO, comAvisoDeTranscricao, LIMITE_TEXTO_SAIDA, MARCA_AVI
 import { aplicarControlesDaRecepcao, configuracao, correlacionarStatus, encaminharAudioNaoTranscrito, existeEntradaPosteriorTratada, LIMITE_LEGENDA_ENVIO, limparStatusExpirados, recuperarTrabalhosInterrompidos, registroDaPausa, suprimirPesquisasDoContato, tem082, tem144, temControlesPrivacidade, tratarSaidaQueFalhou, type Conversa, type Mensagem, type SaidaQueFalhou } from './service.ts';
 import { conteudoDaMensagem, type ConteudoSaida } from './transporte.ts';
 import { motivoSeguro } from './motivo-falha.ts';
+import { registrar } from '../../log/registro.ts';
 import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './teto-mensal.ts';
 import { ARQUIVO_DISPONIVEL_SQL, urlPublicaArquivo } from './arquivos.ts';
 import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
@@ -196,9 +197,9 @@ export async function avisarEquipeDoLote(porta: PortaAvisoEquipe | undefined, li
       // Astra r3 (P2): o mesmo modo efetivo da fila (PILOTO depois do rollback: só a piloto).
       escopo: async (tx) => ({ multi: (await modoEfetivo(tx)) === 'MULTI', piloto: pilotoOpcional(empresaPiloto) }),
     });
-    for (const codigo of r.falhas) console.warn('[Atendimento WhatsApp] aviso à equipe não enviado (%s); tenta de novo depois.', codigo);
+    for (const codigo of r.falhas) registrar('[Atendimento WhatsApp]', 'aviso à equipe não enviado', { falha: codigo });
   } catch (erro) {
-    console.warn('[Atendimento WhatsApp] aviso à equipe não enviado (%s); tenta de novo depois.', motivoSeguro(erro));
+    registrar('[Atendimento WhatsApp]', 'aviso à equipe não enviado', { falha: motivoSeguro(erro) });
   }
 }
 /**
@@ -208,11 +209,11 @@ export async function avisarEquipeDoLote(porta: PortaAvisoEquipe | undefined, li
 async function capturarOportunidadesDoLote() {
   try {
     const r = await capturarOportunidadesPendentes(withTransaction, ambienteAtendimento());
-    for (const codigo of r.falhas) console.warn('[Atendimento WhatsApp] cartão do funil não gravado (%s); tenta no próximo lote.', codigo);
+    for (const codigo of r.falhas) registrar('[Atendimento WhatsApp]', 'cartão do funil não gravado', { falha: codigo });
     // r3 (P3): o cartão foi gravado; só a campanha do site não foi atribuída (sem nova tentativa, a equipe atribui à mão).
-    if (r.atribuicoesFalhas) console.warn('[Atendimento WhatsApp] campanha do site não atribuída em %d cartão(ões) do funil; atribuir à mão.', r.atribuicoesFalhas);
+    if (r.atribuicoesFalhas) registrar('[Atendimento WhatsApp]', 'campanha do site não atribuída', { quantidade: r.atribuicoesFalhas });
   } catch (erro) {
-    console.warn('[Atendimento WhatsApp] cartão do funil não gravado (%s); tenta no próximo lote.', motivoSeguro(erro));
+    registrar('[Atendimento WhatsApp]', 'cartão do funil não gravado', { falha: motivoSeguro(erro) });
   }
 }
 export async function processarAtendimento(deps: DependenciasWorker) {
@@ -364,7 +365,7 @@ async function limparAudiosSemDireito(empresa: string, ambiente: string) {
     });
   } catch (erro) {
     if (!eTransitorio(erro)) throw erro;
-    console.warn('[Atendimento WhatsApp] notas de voz de empresa sem direito não encaminhadas (%s); tenta no próximo ciclo.', motivoSeguro(erro));
+    registrar('[Atendimento WhatsApp]', 'notas de voz sem direito não encaminhadas', { falha: motivoSeguro(erro) });
     return 0;
   }
 }
@@ -460,7 +461,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
       if (!comando && deps.direitoModelo && !(await deps.direitoModelo(empresa))) return await encaminharSemModelo(mensagem, 'PROCESSADA', opera, agoraFrase);
       let plano: Interpretacao;
       try { plano = comando ?? await deps.interpretar!(empresa, entradaFaseB(historico.map(m => m.texto), atual, conversa.interesse), vigente); }
-      catch (erro) { console.warn('[Atendimento WhatsApp] interpretação falhou (%s); entrada encaminhada à equipe.', motivoSeguro(erro)); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
+      catch (erro) { registrar('[Atendimento WhatsApp]', 'interpretação falhou', { falha: motivoSeguro(erro) }); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
       const hoje = hojeOperacao(instante);
       // Data passada ou inexistente não substitui nem conserva interesse: uma data anterior já vencida também é descartada.
       const interesse = { data: dataDeInteresse(plano.data, hoje) ?? dataDeInteresse(conversa.interesse.data, hoje), convidados: plano.convidados ?? conversa.interesse.convidados };
@@ -536,7 +537,7 @@ async function executarTarefa(deps: DependenciasWorker, { mensagem, conversa, co
         await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
         if (await temControlesPrivacidade(tx)) await tratarSaidaQueFalhou(tx, saidaDe(doGrupo), { certamenteNaoSaiu: true, encaminhar: aindaValida, versaoEsperada: atual.versao });
         if (aindaValida) await tx.query(`UPDATE whatsapp_atendimento_conversas SET estado='AGUARDANDO_HUMANO'${marcaNaFila(await tem082(tx))},versao=versao+1,atualizada_em=clock_timestamp() WHERE id=$1 AND estado='IA' AND versao=$2`, [atual.id, atual.versao]);
-        console.warn('[Atendimento WhatsApp] saída automática cancelada: contagem mensal indisponível (135 ausente).');
+        registrar('[Atendimento WhatsApp]', 'saída cancelada - contagem mensal indisponível');
         return null;
       }
       if (await arquivoDoGrupoIndisponivel(tx, mensagem)) { await cancelarGrupoSemArquivo(tx, mensagem, atual); return null; }
@@ -632,9 +633,9 @@ async function portaoAntesDoModelo(empresa: string, opera: (tx: DbExecutor) => P
   return vigente;
 }
 /** Entrada recusada por um portão: CANCELADA, com o motivo só no log (sem empresa, contato ou texto). */
-async function cancelarEntrada(mensagem: Mensagem, motivo: string) {
+async function cancelarEntrada(mensagem: Mensagem, motivo: 'PORTAO_ANTES_DO_MODELO' | 'PORTAO_ENCAMINHAMENTO') {
   await db().query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
-  console.warn('[Atendimento WhatsApp] entrada cancelada pelo portão: %s', motivo);
+  registrar('[Atendimento WhatsApp]', 'entrada cancelada pelo portão', { motivo });
 }
 /** Saídas ainda na fila da conversa viram CANCELADA. SKIP LOCKED (como no encerramento): a linha que outro worker
  *  segura agora é cancelada por ele mesmo ao revalidar sob a trava da conversa (nao_contatar ou versão nova). */
@@ -744,7 +745,7 @@ async function transcreverAudioDaEntrada(deps: DependenciasWorker, mensagem: Men
       } catch (erro) { causa = erro instanceof AudioIndisponivel ? `DOWNLOAD_${erro.causa}` : motivoSeguro(erro); }
     }
   }
-  if (texto === null) console.warn('[Atendimento WhatsApp] áudio não transcrito (%s); entrada encaminhada à equipe.', causa);
+  if (texto === null) registrar('[Atendimento WhatsApp]', 'áudio não transcrito', { falha: causa });
   return withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
     const atual = (await conversaVigente(tx, true)).rows[0];
@@ -834,7 +835,7 @@ async function encaminharSemModelo(mensagem: Mensagem, estadoEntrada: 'FALHOU' |
     const valido = Boolean(vigente?.ativo && await opera(tx));
     if (!valido || !vigente) {
       await tx.query("UPDATE whatsapp_atendimento_mensagens SET estado='CANCELADA' WHERE id=$1 AND estado='PROCESSANDO'", [mensagem.id]);
-      console.warn('[Atendimento WhatsApp] entrada cancelada pelo portão: %s', 'PORTAO_ENCAMINHAMENTO'); return;
+      registrar('[Atendimento WhatsApp]', 'entrada cancelada pelo portão', { motivo: 'PORTAO_ENCAMINHAMENTO' }); return;
     }
     // 3b: o texto fixo de encaminhamento também conta para a Meta; sem vaga no teto, a equipe recebe em silêncio. O estado
     // final da entrada fica DENTRO do savepoint (Astra r2, P3): sem vaga, ele é desfeito e encaminharSemResposta acha a
@@ -935,13 +936,13 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: agoraFrase().toISOString() });
     } catch (erro) {
       // 20/11: sem log, a falha em production ficou invisível. Só o código do motivo, nunca o texto do cliente.
-      console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', motivoSeguro(erro));
+      registrar('[Atendimento WhatsApp]', 'resposta do Wall-e falhou', { falha: motivoSeguro(erro) });
       return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase);
     }
     // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
     if (resultado.parar) return await bloquearPorPedido(mensagem, conversa.contato, resultado.passagem);
     if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem, 'WALLE');
-    if (!resultado.saidas.length) { console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', 'WALLE_SEM_SAIDAS'); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
+    if (!resultado.saidas.length) { registrar('[Atendimento WhatsApp]', 'resposta do Wall-e falhou', { falha: 'WALLE_SEM_SAIDAS' }); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
   }
   await withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);

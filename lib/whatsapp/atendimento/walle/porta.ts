@@ -6,6 +6,7 @@ import { dadoSensivel, ocultarDadosPessoais } from '../core.ts';
 import { direitoAtendimentoWhatsApp } from '../multiempresa.ts';
 import { entendimentoSoRegras, modoEntendimento, type ModoEntendimento } from '../configuracao.ts';
 import { motivoSeguro } from '../motivo-falha.ts';
+import { registrar } from '../../../log/registro.ts';
 import { resolverLinkFechamento } from '../prontas-link.ts';
 import type { PortaWallE } from '../worker.ts';
 import { lerContexto } from './contexto.ts';
@@ -113,7 +114,7 @@ export function criarPortaWallE(entender: EntenderWallE | null, opcoes: { sinais
     let entendimento: ReturnType<typeof entenderPorRegras> | null = null;
     if (modelo) {
       try { entendimento = revalidarEntendimento(await modelo(e.empresa, e.texto, contexto, catalogos), e.texto, catalogos, contexto); }
-      catch (erro) { console.warn('[Atendimento WhatsApp] Wall-e: modelo falhou (%s); seguindo pelas regras.', motivoSeguro(erro)); }
+      catch (erro) { registrar('[Atendimento WhatsApp]', 'modelo do Wall-e falhou - seguindo pelas regras', { falha: motivoSeguro(erro) }); }
     }
     const entendidoPor = entendimento ? 'MODELO' as const : 'REGRAS' as const;
     entendimento ??= entenderPorRegras(e.texto, catalogos, contexto);

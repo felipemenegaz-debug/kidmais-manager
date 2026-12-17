@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { isClienteServiceError } from '@/lib/clientes/services/errors';
+import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { arquivarPronta, favoritarPronta, listarProntas, prepararRascunho, publicarPronta, salvarPronta } from '@/lib/whatsapp/atendimento/prontas-servico';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { OPCOES_CARDAPIO } from '@/lib/whatsapp/atendimento/prontas';
@@ -18,7 +21,14 @@ const pedidoSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('cardapio'), cardapio: z.enum(OPCOES_CARDAPIO), conversaId: z.uuid() }).strict(),
 ]);
 const resposta = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
-function erro(error: unknown) { const r = respostaDeErroAtendimento(error); return resposta(r.corpo, r.status); }
+function erro(error: unknown) {
+  if (isClienteServiceError(error) || error instanceof PacoteAdminError) {
+    registrarFalhaDeServico('[Kidmais Atendimento API]', error, error.httpStatus);
+    return resposta({ ok: false, erro: error.message, codigo: error.code }, error.httpStatus);
+  }
+  const r = respostaDeErroAtendimento(error);
+  return resposta(r.corpo, r.status);
+}
 
 export const GET = rota("/api/admin/atendimento/prontas", async function GET(request: NextRequest) {
   try { const sessao = await exigirApiAdminCrmDisponivel(request); return resposta({ ok: true, data: await listarProntas(sessao, { gerenciar: request.nextUrl.searchParams.get('gerenciar') === '1' }) }); } catch (e) { return erro(e); }

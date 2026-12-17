@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { planoComercialValido, type PlanoComercialId } from '../../assinatura/planos-comerciais.ts';
 import { RECURSOS_POR_PLANO } from '../../assinatura/recursos-plano.ts';
+import { registrar } from '../../log/registro.ts';
 
 /**
  * Atendimento WhatsApp multiempresa (E-ME1; plano "Plano Atendimento WhatsApp multiempresa 20261104" r6.1, APROVADO pelo
@@ -30,7 +31,7 @@ export function chaveMultiempresa(env: NodeJS.ProcessEnv = process.env): ChaveMu
   const v = env.WHATSAPP_ATENDIMENTO_MULTIEMPRESA;
   if (v === undefined || v === 'false') return 'PILOTO';
   if (v === 'true') return 'MULTI';
-  if (!avisoChaveInvalida) { avisoChaveInvalida = true; console.error('[Atendimento WhatsApp] WHATSAPP_ATENDIMENTO_MULTIEMPRESA inválida: tratada como desligada.'); }
+  if (!avisoChaveInvalida) { avisoChaveInvalida = true; registrar('[Atendimento WhatsApp]', 'chave multiempresa inválida - tratada como desligada', {}, 'erro'); }
   return 'INVALIDA';
 }
 
@@ -71,7 +72,7 @@ export async function modoEfetivo(tx: DbExecutor, env: NodeJS.ProcessEnv = proce
   if (chaveMultiempresa(env) !== 'MULTI') return 'PILOTO';
   const t = await tabelas117(tx);
   if (t.rodizio && t.colisoes) return 'MULTI';
-  if (!avisoSemTabelas) { avisoSemTabelas = true; console.error('[Atendimento WhatsApp] WHATSAPP_ATENDIMENTO_MULTIEMPRESA=true sem a migration 117: modo efetivo PILOTO.'); }
+  if (!avisoSemTabelas) { avisoSemTabelas = true; registrar('[Atendimento WhatsApp]', 'multiempresa sem a migration 117 - modo piloto', {}, 'erro'); }
   return 'PILOTO';
 }
 
@@ -242,7 +243,7 @@ export function contadorAnomaliasStatus() { return anomalias; }
 function anomalia(motivo: 'COLISAO_DETECTADA' | 'MARCA_VIGENTE' | 'ECO_COM_ID_DE_SAIDA') {
   anomalias++;
   // Só o motivo: identificador, empresa e contato não vão para o log.
-  console.warn('[Atendimento WhatsApp] status não aplicado: %s', motivo);
+  registrar('[Atendimento WhatsApp]', 'status não aplicado', { motivo });
 }
 /**
  * Conferência de unicidade sob a trava por identificador. Devolve true quando o status PODE ser aplicado (nenhuma marca

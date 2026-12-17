@@ -96,8 +96,11 @@ test('20/11: falha do modelo não derruba o Wall-e: registra só o código do mo
   } finally { console.warn = original; }
   assert.deepEqual(registro.origem, ['regras', 'regras'], 'as duas mensagens seguiram pelas regras');
   assert.equal(avisos.length, 2);
-  assert.equal(avisos[0][1], 'ATENDIMENTO_MODELO_INDISPONIVEL:SEM_CHAVE');
-  assert.equal(avisos[1][1], 'ERRO_TypeError');
+  // 6b-2d: uma linha só do logger, com o código em `falha`.
+  assert.deepEqual(avisos, [
+    ['[Atendimento WhatsApp] modelo do Wall-e falhou - seguindo pelas regras {"falha":"ATENDIMENTO_MODELO_INDISPONIVEL:SEM_CHAVE"}'],
+    ['[Atendimento WhatsApp] modelo do Wall-e falhou - seguindo pelas regras {"falha":"ERRO_TypeError"}'],
+  ]);
   assert.ok(!JSON.stringify(avisos).includes('quanto custa'), 'o texto do cliente nunca vai ao log');
 });
 

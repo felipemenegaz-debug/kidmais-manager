@@ -426,8 +426,8 @@ test("Homologação: site kidmaisfestas.com → eventos, Wall-e, cartão, negoci
         // Só a memória da festa (data, convidados) que o Wall-e grava: nenhuma chave sobre a campanha ou a falha.
         assert.deepEqual(Object.keys(cv.contexto ?? {}).filter((x) => !["data", "convidados"].includes(x)), [], "H8: contexto sem campanhaSitePendente, sem campanhaSiteAtribuir e sem outra chave da falha");
         assert.equal(cv.oportunidade_pendente_em, null, "H8: a marca foi limpa (a conversa não fica adiada)");
-        assert.deepEqual(avisos.map((a) => [a[0], a[1]]), [["[Atendimento WhatsApp] campanha do site não atribuída em %d cartão(ões) do funil; atribuir à mão.", 1]], "H8: contador de falhas da atribuição = 1");
-        assert.ok(!avisos.some((a) => a.slice(1).some((x) => String(x).includes(fone) || String(x).includes(falha.id))), "H8: o aviso não leva telefone nem campanha");
+        assert.deepEqual(avisos, [['[Atendimento WhatsApp] campanha do site não atribuída {"quantidade":1}']], "H8: contador de falhas da atribuição = 1");
+        assert.ok(!avisos.some((a) => a.some((x) => String(x).includes(fone) || String(x).includes(falha.id))), "H8: o aviso não leva telefone nem campanha");
         // A falha passa e os ciclos seguintes rodam: nada é tentado de novo.
         await q("DROP TRIGGER h8_sintetico_falha ON marketing_atribuicoes");
         removido = true;
