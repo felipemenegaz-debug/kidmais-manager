@@ -8,6 +8,8 @@ import * as ajusteInicio from '../../lib/agenda/ajuste-inicio.ts';
 import * as sondagemVisitas from './sondagem-visitas.ts';
 // Observabilidade 6b-1: todo route.ts importa o invólucro rota(); os testes carregam o módulo real (transparente).
 import * as rotaObservada from '../../lib/log/rota.ts';
+// Observabilidade 6b-2d: worker, Wall-e e modelo.ts do atendimento registram pelo logger; os testes carregam o módulo real.
+import * as registroDeLog from '../../lib/log/registro.ts';
 
 /**
  * Renderiza um componente TSX real com hooks isolados, sem DOM (mesma técnica de criacao-financeira.test.ts).
@@ -109,6 +111,7 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   todos['@/lib/oportunidades/modelo'] ??= modeloOportunidades;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
   todos['@/lib/log/rota'] ??= rotaObservada;
+  for (const id of ['@/lib/log/registro', '../../log/registro.ts', '../../../log/registro.ts']) todos[id] ??= registroDeLog;
   new Function('require', 'exports', js)((id: string) => { assert(id in todos, `dependência não prevista: ${id}`); return todos[id]; }, modulo);
 
   return {

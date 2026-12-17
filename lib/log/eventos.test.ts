@@ -4,17 +4,19 @@ import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import {
-  CODIGO, EVENTOS, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
-  MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PREFIXOS_DECLARADOS, RESULTADOS_DA_CONSULTA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
+  CODIGO, EVENTOS, FALHA, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
+  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
+import { motivoSeguro } from "../whatsapp/atendimento/motivo-falha.ts";
 import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
 
 /**
  * Tabela de eventos (observabilidade 6b-2b, 13/12/2026): validadores de lista fechada por evento, lote piloto das 33
  * linhas de app/api e a regra de que toda chamada registrar() em app/api usa um par declarado. 6b-2c (13/12/2026): lote
  * das 37 linhas da Área da família e de assinatura/cobrança/créditos, e a regra estendida a todo arquivo do servidor.
+ * 6b-2d (17/12/2026): lote das 21 linhas do atendimento no WhatsApp, com as chaves `falha` e `quantidade`.
  */
 
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
@@ -25,8 +27,8 @@ function jsonDaLinha(linha: string): Record<string, unknown> {
   return JSON.parse(linha.slice(linha.indexOf("{")));
 }
 
-/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`). */
-const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado"];
+/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`; 6b-2d: `falha` e `quantidade`). */
+const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado", "falha", "quantidade"];
 /** 6c-1: eventos do `[db]`, os únicos fora da 6b-1 com `ms` (inteiro, sem null). */
 const EVENTOS_DB = ["[db] consulta lenta", "[db] espera por conexão"];
 
@@ -43,6 +45,8 @@ function valido(chave: string, motivos?: readonly string[]): unknown {
     case "tipo": return "SELECT";
     case "consulta": return "0123456789ab";
     case "resultado": return "cancelada";
+    case "falha": return "ATENDIMENTO_MODELO_INDISPONIVEL:HTTP_4XX";
+    case "quantidade": return 3;
     default: throw new Error(chave);
   }
 }
@@ -139,6 +143,7 @@ for (const e of EVENTOS) {
     const ruins: Record<string, unknown> = {
       status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
       via: "cliente", tipo: "select", consulta: "SELECT * FROM clientes", resultado: "falhou",
+      falha: SENTINELA, quantidade: "3",
     };
     for (const c of e.chaves) {
       if (c === "erro") {
@@ -488,12 +493,13 @@ test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa
     chamadas += analise.chamadas.length;
     violacoes.push(...violacoesDaRegra(analise));
   }
-  assert.ok(chamadas >= 33 + 37, `só ${chamadas} chamadas`);
+  assert.ok(chamadas >= 33 + 37 + 21, `só ${chamadas} chamadas`);
   assert.deepEqual(violacoes, []);
   const rota = readFileSync("lib/log/rota.ts", "utf8");
   assert.ok(rota.includes('export const PREFIXO_REQUISICAO = "[Kidmais requisição]";') && rota.includes('export const EVENTO_LENTA = "lenta";'));
   assert.ok(declaracaoDoEvento("[Kidmais requisição]", "lenta"));
-  for (const a of ["app/b/[empresa]/minha-festa/page.tsx", "app/b/[empresa]/minha-festa/api/acao/route.ts", "lib/assinatura/cobranca.ts", "lib/creditos/compra.ts"]) {
+  for (const a of ["app/b/[empresa]/minha-festa/page.tsx", "app/b/[empresa]/minha-festa/api/acao/route.ts", "lib/assinatura/cobranca.ts", "lib/creditos/compra.ts",
+    "lib/whatsapp/atendimento/worker.ts", "app/api/admin/inteligencia/whatsapp/modelo.ts"]) {
     assert.ok(todos.includes(a), `${a} fora do conjunto do servidor`);
   }
 });
@@ -709,6 +715,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
     "[Kidmais contratos] contrato com assinaturas não gravado"]) pilotoOuAntes.add(par);
   // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
+  // 6b-2d: os pares do atendimento são conferidos pelo próprio lote (abaixo), com a mesma regra de nenhuma declaração sobrando.
+  for (const [, p, e] of LOTE_6B2D) pilotoOuAntes.add(`${p} ${e}`);
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
@@ -809,4 +817,200 @@ test("6c-1: eventos [db] declarados com ms, via, tipo, consulta e resultado por 
   }
   // A espera não leva tipo/consulta/resultado nem com eles nos campos.
   assert.deepEqual(jsonDaLinha(linhaDeLog("[db]", "espera por conexão", { ...base, via: "transacao" })), { ms: 612, via: "transacao" });
+});
+
+// ----- 6b-2d: atendimento no WhatsApp (21 linhas) -----
+
+const PREFIXO_ATENDIMENTO = "[Atendimento WhatsApp]";
+const WORKER = "lib/whatsapp/atendimento/worker.ts";
+/** As 21 linhas: arquivo, prefixo, evento e nível (o do console de antes), em ordem de aparição no arquivo. */
+const LOTE_6B2D: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  [WORKER, PREFIXO_ATENDIMENTO, "aviso à equipe não enviado", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "aviso à equipe não enviado", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "cartão do funil não gravado", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "campanha do site não atribuída", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "cartão do funil não gravado", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "notas de voz sem direito não encaminhadas", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "interpretação falhou", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "saída cancelada - contagem mensal indisponível", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "entrada cancelada pelo portão", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "áudio não transcrito", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "entrada cancelada pelo portão", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "resposta do Wall-e falhou", "aviso"],
+  [WORKER, PREFIXO_ATENDIMENTO, "resposta do Wall-e falhou", "aviso"],
+  ["lib/whatsapp/atendimento/multiempresa.ts", PREFIXO_ATENDIMENTO, "chave multiempresa inválida - tratada como desligada", "erro"],
+  ["lib/whatsapp/atendimento/multiempresa.ts", PREFIXO_ATENDIMENTO, "multiempresa sem a migration 117 - modo piloto", "erro"],
+  ["lib/whatsapp/atendimento/multiempresa.ts", PREFIXO_ATENDIMENTO, "status não aplicado", "aviso"],
+  ["lib/whatsapp/atendimento/erros.ts", PREFIXO_ATENDIMENTO, "falha na rota do painel", "erro"],
+  ["lib/whatsapp/atendimento/walle/porta.ts", PREFIXO_ATENDIMENTO, "modelo do Wall-e falhou - seguindo pelas regras", "aviso"],
+  ["lib/whatsapp/atendimento/walle/teste.ts", PREFIXO_ATENDIMENTO, "teste do Wall-e falhou", "aviso"],
+  ["app/api/admin/inteligencia/whatsapp/modelo.ts", PREFIXO_ATENDIMENTO, "modo modelo pedido - modo efetivo em regras", "aviso"],
+  ["app/api/admin/inteligencia/whatsapp/modelo.ts", PREFIXO_ATENDIMENTO, "uso da transcrição não registrado", "aviso"],
+];
+
+const fonteDe = (a: string) => readFileSync(a, "utf8");
+/** Literais de uma união de strings declarada como `type <nome> = ...;`, lidos da fonte: causa nova entra no teste sozinha. */
+function literaisDoTipo(arquivo: string, nome: string): string[] {
+  const fonte = ts.createSourceFile(arquivo, fonteDe(arquivo), ts.ScriptTarget.Latest, true);
+  const tipo = fonte.statements.find((s): s is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(s) && s.name.text === nome)?.type;
+  assert.ok(tipo, `${arquivo}: ${nome} existe`);
+  return (ts.isUnionTypeNode(tipo) ? [...tipo.types] : [tipo]).map((t) => {
+    assert.ok(ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal), `${nome}: só literais`);
+    return t.literal.text;
+  });
+}
+const MIDIA_META = "lib/whatsapp/atendimento/midia-meta.ts";
+const MODELO_WHATSAPP = "app/api/admin/inteligencia/whatsapp/modelo.ts";
+/** Todos os nós da fonte, em ordem de aparição. */
+function nosDe(arquivo: string): ts.Node[] {
+  const nos: ts.Node[] = [];
+  const visitar = (no: ts.Node) => { nos.push(no); ts.forEachChild(no, visitar); };
+  visitar(ts.createSourceFile(arquivo, fonteDe(arquivo), ts.ScriptTarget.Latest, true));
+  return nos;
+}
+/**
+ * Literais de uma expressão, os dois ramos do condicional incluídos e SEM filtrar o conteúdo (r1 do Astra: filtrar pela forma
+ * escondia justamente o código fora da forma). O que não é literal só passa se `aceito` o reconhecer; o resto reprova.
+ */
+function literaisDaExpressao(no: ts.Expression | undefined, onde: string, aceito: (no: ts.Expression) => boolean): string[] {
+  assert.ok(no, `${onde}: sem argumento`);
+  if (ts.isParenthesizedExpression(no)) return literaisDaExpressao(no.expression, onde, aceito);
+  if (ts.isStringLiteralLike(no)) return [no.text];
+  if (ts.isConditionalExpression(no)) return [...literaisDaExpressao(no.whenTrue, onde, aceito), ...literaisDaExpressao(no.whenFalse, onde, aceito)];
+  assert.ok(aceito(no), `${onde}: expressão que não se resolve em literais: ${no.getText()}`);
+  return [];
+}
+/** Aceita só as expressões da lista, pelo texto exato, e anota as vistas (quem chama confere que nenhuma sobrou na lista). */
+function soExpressoes(lista: readonly string[]) {
+  const vistas = new Set<string>();
+  return { aceito: (no: ts.Expression) => lista.includes(no.getText()) && Boolean(vistas.add(no.getText())), conferir: (onde: string) => assert.deepEqual([...vistas].sort(), [...lista].sort(), onde) };
+}
+/** Causas do download: `new AudioIndisponivel(causa)` e o terceiro argumento de `lerLimitado(r, limite, causa)`. */
+function causasDoDownload(): string[] {
+  const nos = nosDe(MIDIA_META);
+  const ler = nos.filter((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "lerLimitado");
+  assert.equal(ler.length, 1, "um lerLimitado");
+  const parametro = ler[0].parameters[2]?.name;
+  assert.ok(ler[0].parameters.length === 3 && parametro && ts.isIdentifier(parametro), "causa é o terceiro parâmetro de lerLimitado");
+  // Dentro de lerLimitado o nome da causa só aparece no parâmetro e nos repasses: sem outra declaração nem reatribuição.
+  const repasse = (no: ts.Node) => ts.isIdentifier(no) && no.text === parametro.text && ts.isNewExpression(no.parent) && no.parent.arguments?.[0] === no
+    && ts.findAncestor(no, (p) => ts.isFunctionLike(p)) === ler[0];
+  for (const n of nos) {
+    if (ts.isIdentifier(n) && n.text === parametro.text && n !== parametro && ts.findAncestor(n, (p) => p === ler[0])) assert.ok(repasse(n), `lerLimitado: uso inesperado de ${n.text}`);
+    // Só chamada direta: um apelido da função ou da classe esconderia causas daqui.
+    if (ts.isIdentifier(n) && n.text === "lerLimitado") assert.ok(n.parent === ler[0] || (ts.isCallExpression(n.parent) && n.parent.expression === n), "lerLimitado só em chamada direta");
+    if (ts.isIdentifier(n) && n.text === "AudioIndisponivel") {
+      assert.ok(ts.isClassDeclaration(n.parent) || (ts.isNewExpression(n.parent) && n.parent.expression === n)
+        || (ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && n.parent.right === n), "AudioIndisponivel só em new e instanceof");
+    }
+  }
+  return nos.flatMap((n) => {
+    if (ts.isNewExpression(n) && n.expression.getText() === "AudioIndisponivel") return literaisDaExpressao(n.arguments?.[0], "new AudioIndisponivel", repasse);
+    if (ts.isCallExpression(n) && n.expression.getText() === "lerLimitado") return literaisDaExpressao(n.arguments[2], "causa de lerLimitado", () => false);
+    return [];
+  });
+}
+/** Causas do worker: todo valor dado à variável `causa` e os literais de `falha:` nas linhas de log. */
+function causasDoWorker(): string[] {
+  // Não literais legítimos: causa da transcrição (CausaTranscricao), do download (causasDoDownload) e o motivo seguro do erro.
+  const daCausa = soExpressoes(["r.causa", "`DOWNLOAD_${erro.causa}`", "motivoSeguro(erro)"]);
+  const daFalha = soExpressoes(["codigo", "motivoSeguro(erro)", "causa"]);
+  const valores = nosDe(WORKER).flatMap((n) => {
+    if (ts.isVariableDeclaration(n) && n.name.getText() === "causa") return literaisDaExpressao(n.initializer, "causa do worker", daCausa.aceito);
+    if (ts.isBinaryExpression(n) && n.left.getText() === "causa" && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      assert.equal(n.operatorToken.kind, ts.SyntaxKind.EqualsToken, "causa do worker: só atribuição simples");
+      return literaisDaExpressao(n.right, "causa do worker", daCausa.aceito);
+    }
+    if (ts.isPropertyAssignment(n) && n.name.getText() === "falha") return literaisDaExpressao(n.initializer, "falha do worker", daFalha.aceito);
+    return [];
+  });
+  daCausa.conferir("não literais da causa"); daFalha.conferir("não literais da falha");
+  return valores;
+}
+/** Mensagens de `new Error(...)` das portas do modelo; as duas com a causa do roteador são montadas no teste. */
+function errosDoModelo(): string[] {
+  const comCausa = soExpressoes(["`ATENDIMENTO_MODELO_INDISPONIVEL:${resultado.causa}`", "`ATENDIMENTO_MODELO_INDISPONIVEL:${resultado.alertas.join(':')}`"]);
+  const valores = nosDe(MODELO_WHATSAPP).flatMap((n) => ts.isNewExpression(n) && n.expression.getText() === "Error" ? literaisDaExpressao(n.arguments?.[0], "new Error do modelo", comCausa.aceito) : []);
+  comCausa.conferir("não literais do modelo");
+  return valores;
+}
+const falhaNaLinha = (falha: unknown) => jsonDaLinha(linhaDeLog(PREFIXO_ATENDIMENTO, "áudio não transcrito", { falha })).falha;
+
+test("lote 6b-2d: as 21 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
+  assert.equal(LOTE_6B2D.length, 21);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2D) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  assert.deepEqual([...porArquivo].map(([a, l]) => [path.posix.basename(a), l.length]), [["worker.ts", 13], ["multiempresa.ts", 3], ["erros.ts", 1], ["porta.ts", 1], ["teste.ts", 1], ["modelo.ts", 2]]);
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    // Sem o quarto argumento vale o nível padrão do logger: aviso (console.warn).
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), c.args[3] ? literal(c.args[3]) : "aviso"]), esperado, arquivo);
+  }
+  const usados = new Set(LOTE_6B2D.map(([, , e]) => e));
+  // Pares do atendimento que já existiam (rotas do processador e da retenção, 6b-2b; origem-chegada.ts, 162).
+  const antes = new Set([...PILOTO_6B2B.filter(([, p]) => p === PREFIXO_ATENDIMENTO).map(([, , e]) => e), "origem da mensagem não aplicada"]);
+  for (const d of EVENTOS) if (d.prefixo === PREFIXO_ATENDIMENTO) assert.ok(usados.has(d.evento) || antes.has(d.evento), `par declarado sem uso: ${d.evento}`);
+});
+
+test("lote 6b-2d: chaves de cada evento e motivos iguais aos literais do código", () => {
+  const chaves = (evento: string) => declaracaoDoEvento(PREFIXO_ATENDIMENTO, evento)?.chaves;
+  const esperadas: Record<string, readonly string[]> = {
+    "falha na rota do painel": ["erro"], "campanha do site não atribuída": ["quantidade"],
+    "chave multiempresa inválida - tratada como desligada": [], "multiempresa sem a migration 117 - modo piloto": [], "saída cancelada - contagem mensal indisponível": [],
+    "status não aplicado": ["motivo"], "entrada cancelada pelo portão": ["motivo"], "modo modelo pedido - modo efetivo em regras": ["motivo"],
+  };
+  for (const e of new Set(LOTE_6B2D.map(([, , x]) => x))) assert.deepEqual(chaves(e), esperadas[e] ?? ["falha"], e);
+  const uniao = (m: readonly string[]) => m.map((x) => `'${x}'`).join(" | ");
+  assert.ok(fonteDe("lib/whatsapp/atendimento/multiempresa.ts").includes(`function anomalia(motivo: ${uniao(MOTIVOS_STATUS_NAO_APLICADO)}) {`));
+  assert.ok(fonteDe(WORKER).includes(`async function cancelarEntrada(mensagem: Mensagem, motivo: ${uniao(MOTIVOS_ENTRADA_CANCELADA)}) {`));
+  // Modo REGRAS: todos os motivos do tipo, menos AUTORIZADO, que só sai com modo MODELO (e a linha só sai em REGRAS).
+  assert.ok(fonteDe("lib/whatsapp/atendimento/configuracao.ts").includes(`motivo: ${uniao([...MOTIVOS_MODO_REGRAS, "AUTORIZADO"])} }`));
+  assert.equal(jsonDaLinha(linhaDeLog(PREFIXO_ATENDIMENTO, "entrada cancelada pelo portão", { motivo: "COLISAO_DETECTADA" })).motivo, OMITIDO);
+});
+
+test("falha: código real sai inteiro; texto livre, telefone, CPF, minúscula fora de ERRO_ e mais de 120 viram [omitido]", () => {
+  for (const ok of [
+    "ATENDIMENTO_MODELO_INDISPONIVEL:HTTP_4XX", "ATENDIMENTO_ORCAMENTO_SEM_TETO_EMPRESA", "DOWNLOAD_SHA256_DIFERENTE", "SQLSTATE_23505", "23505", "XX001",
+    "ERRO_TypeError", "ERRO_DESCONHECIDO", "WALLE_SEM_SAIDAS", "A:B:C", "A".repeat(TAMANHO_MAXIMO_FALHA),
+  ]) assert.equal(falhaNaLinha(ok), ok, ok);
+  for (const ruim of [
+    "", ":", "A:", ":A", "A::B", "falhou", "TypeError", "ERRO_Type Error", "ERRO_TypeError:X", "A:ERRO_TypeError", "quanto custa? 61 99999-0000", SENTINELA,
+    "5561999990000", "61999990000", "12345678901", "CPF_12345678901", "ERRO_5561999990000", "A:12345678", "A\nB", "A\n", "AÇÃO", "A".repeat(TAMANHO_MAXIMO_FALHA + 1),
+    null, undefined, 23505, { toString: () => "A" }, ["A"],
+  ]) assert.equal(falhaNaLinha(ruim), OMITIDO, JSON.stringify(ruim));
+  assert.ok(!FALHA.test("ERRO_Tipo-X"));
+  // motivoSeguro com texto livre: só o tipo do erro chega à linha.
+  assert.equal(falhaNaLinha(motivoSeguro(new TypeError(SENTINELA))), "ERRO_TypeError");
+});
+
+test("quantidade: inteiro de 0 a 9999; o resto vira [omitido]", () => {
+  const q = (quantidade: unknown) => jsonDaLinha(linhaDeLog(PREFIXO_ATENDIMENTO, "campanha do site não atribuída", { quantidade })).quantidade;
+  for (const ok of [0, 1, 250, QUANTIDADE_MAXIMA]) assert.equal(q(ok), ok);
+  for (const ruim of [-1, 1.5, QUANTIDADE_MAXIMA + 1, 5561999990000, NaN, Infinity, "1", null, undefined, [1]]) assert.equal(q(ruim), OMITIDO, String(ruim));
+});
+
+test("falha: nenhuma causa conhecida do modelo, da transcrição, do download de áudio ou do worker sai omitida", () => {
+  const modelo = literaisDoTipo("lib/inteligencia/contratos.ts", "CausaModelo");
+  const alertas = literaisDoTipo("lib/inteligencia/modelos/roteador.ts", "AlertaRoteador");
+  const transcricao = literaisDoTipo("lib/inteligencia/modelos/transcricao.ts", "CausaTranscricao");
+  const download = new Set(causasDoDownload());
+  for (const c of ["ID_INVALIDO", "SEM_CONEXAO", "SEM_VERSAO", "CONSULTA_HTTP", "CONSULTA_GRANDE", "CONSULTA_INVALIDA", "URL_FORA_DA_LISTA", "SEM_TAMANHO", "GRANDE_DEMAIS",
+    "REDIRECIONAMENTO", "DOWNLOAD_HTTP", "TAMANHO_DIFERENTE", "SHA256_DIFERENTE", "PRAZO", "REDE"]) assert.ok(download.has(c), `download sem ${c}`);
+  const doWorker = causasDoWorker();
+  assert.ok(doWorker.length >= 10 && doWorker.includes("WALLE_SEM_SAIDAS"), `só ${doWorker.length} causas no worker`);
+  // Códigos que as portas do modelo lançam (composition root), com e sem causa.
+  const raiz = errosDoModelo();
+  assert.ok(raiz.includes("ATENDIMENTO_ORCAMENTO_AUSENTE") && raiz.includes("ATENDIMENTO_ORCAMENTO_SEM_TETO_EMPRESA"));
+  const causas = [
+    ...[...modelo, ...alertas, alertas.join(":")].map((c) => motivoSeguro(new Error(`ATENDIMENTO_MODELO_INDISPONIVEL:${c}`))),
+    ...raiz, ...transcricao, ...[...download].map((c) => `DOWNLOAD_${c}`), ...doWorker,
+  ];
+  // O código da porta do modelo passa inteiro por motivoSeguro antes de chegar à linha.
+  for (const c of raiz) assert.equal(motivoSeguro(new Error(c)), c, c);
+  assert.ok(modelo.length >= 8 && transcricao.length >= 11 && causas.length >= 45, String(causas.length));
+  for (const c of causas) {
+    assert.ok(!c.startsWith("ERRO_"), c);
+    assert.equal(falhaNaLinha(c), c, c);
+  }
 });

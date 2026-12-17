@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MENSAGEM_ERRO_ARQUIVO } from './arquivos.ts';
-import { erroParaLog } from '../../http/erros-do-servidor.ts';
+import { registrar } from '../../log/registro.ts';
 
 /** Erro de domínio do atendimento → resposta HTTP. Compartilhado pelas rotas de atendimento e de mensagens prontas. */
 const MENSAGEM: Record<string, string> = {
@@ -67,6 +67,6 @@ export function respostaDeErroAtendimento(error: unknown): { status: number; cor
   const code = error instanceof Error && /^ATENDIMENTO_[A-Z_]+$/.test(error.message) ? error.message : 'ATENDIMENTO_INDISPONIVEL';
   const status = INVALIDO.includes(code) ? 400 : CONFLITO.includes(code) ? 409 : ACESSO.includes(code) ? 403 : NAO_ENCONTRADO.includes(code) ? 404 : 503;
   // Falha inesperada (banco, configuração): registrada sanitizada; a resposta não muda.
-  if (status === 503) console.error('[Atendimento WhatsApp] falha na rota do painel', erroParaLog(error));
+  if (status === 503) registrar('[Atendimento WhatsApp]', 'falha na rota do painel', { erro: error }, 'erro');
   return { status, corpo: { ok: false, erro: MENSAGEM[code] ?? 'Atendimento indisponível ou acesso não autorizado. Confira a configuração do piloto.', codigo: code } };
 }

@@ -7,6 +7,7 @@ import { RoteadorModelos, circuitoGlobal, criarAdaptadores, politicaDoAmbiente }
 import { criarTranscritorDoAmbiente, transcricaoDisponivel, transcreverComOrcamento, type AudioParaTranscrever, type ResultadoTranscricao } from '@/lib/inteligencia/modelos/transcricao.ts';
 import { interpretacaoSchema, ESQUEMA_INTERPRETACAO, ocultarDadosPessoais, type ConfiguracaoAtendimento } from '@/lib/whatsapp/atendimento/core';
 import { inteligenciaAtiva } from '@/lib/inteligencia/flags';
+import { registrar } from '@/lib/log/registro';
 import { processarLote } from '@/lib/whatsapp/atendimento/worker';
 import { enviarPelaEmpresa } from '@/lib/whatsapp/atendimento/meta';
 import { criarPortaWallE, direitoModeloAtendimento, modoEfetivoWallE, modoEntendimentoWallE, pedidoEntendimentoWallE } from '@/lib/whatsapp/atendimento/walle/porta';
@@ -25,7 +26,7 @@ export function portasDeModeloAtendimento(env: NodeJS.ProcessEnv = process.env) 
   const efetivo = modoEfetivoWallE(env);
   if (!avisoModoRegistrado && env.WHATSAPP_ATENDIMENTO_WALLE_ENTENDIMENTO === 'modelo' && efetivo.modo === 'REGRAS') {
     avisoModoRegistrado = true;
-    console.warn('[Atendimento WhatsApp] modo modelo pedido, mas o modo efetivo é regras: %s', efetivo.motivo);
+    registrar('[Atendimento WhatsApp]', 'modo modelo pedido - modo efetivo em regras', { motivo: efetivo.motivo });
   }
   // A1: a transcrição de áudio é modelo também: só existe no modo modelo (o worker confere ainda a chave
   // WHATSAPP_ATENDIMENTO_AUDIO, a 144 e o direito da empresa antes de baixar qualquer áudio).
@@ -53,7 +54,7 @@ export function transcreverPeloOrcamento(registro: RegistroUso, env: NodeJS.Proc
     if (typeof orcamento === 'string') return { ok: false, causa: 'ORCAMENTO' };
     try { exigirTetoPorEmpresa(orcamento, env); } catch { return { ok: false, causa: 'ORCAMENTO' }; }
     return transcreverComOrcamento({ transcritor: criarTranscritorDoAmbiente(env, buscar), precos: tabelaDoAmbiente(env), orcamento, registro, novoId: randomUUID, agora: () => new Date(), relogio: () => performance.now(), autorizarEnvio,
-      alertar: (a) => console.warn('[Atendimento WhatsApp] uso da transcrição não registrado (%s).', a.codigo) },
+      alertar: (a) => registrar('[Atendimento WhatsApp]', 'uso da transcrição não registrado', { falha: a.codigo }) },
     audio, { empresaId, capacidade: 'whatsapp_atendimento', correlationId: randomUUID(), hoje: new Date().toISOString().slice(0, 10) });
   };
 }
