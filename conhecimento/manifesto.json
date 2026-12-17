@@ -320,7 +320,7 @@
       "versao": 1,
       "vigenteDesde": "2026-12-16",
       "vigenteAte": null,
-      "situacao": "PENDENTE_APROVACAO",
+      "situacao": "APROVADO",
       "acl": {
         "tipo": "PLATAFORMA"
       },
