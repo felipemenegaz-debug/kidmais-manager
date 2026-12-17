@@ -50,6 +50,10 @@ const funcao = f => [f, `to_regprocedure('public.${f}') IS NOT NULL`];
 /** Sentinela de corpo (150, Astra r2 C1): EXISTS sobre pg_proc pelo OID da assinatura e pelo sha256 do pg_get_functiondef sem CR;
  * assinatura ausente dá falso (to_regprocedure nulo não casa com nenhum OID), nunca NULL. */
 const corpo = (rotulo, f, hash) => [rotulo, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.${f}') AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13), ''), 'UTF8')), 'hex') = '${hash}')`];
+/** Sentinela só da 165 (Astra r1): como a de corpo, mas no hash só o CRLF vale LF (CR isolado dentro de literal muda a resposta) e o
+ * proconfig é comparado com o array exato (o pg_get_functiondef reformata o search_path e esconde grafia diferente). */
+const CONFIG_ANTES_165 = "ARRAY['search_path=public, pg_catalog']", CONFIG_165 = "ARRAY['search_path=public, pg_catalog', 'join_collapse_limit=1']";
+const corpoEConfig165 = (rotulo, f, hash, config) => [rotulo, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.${f}') AND p.prokind = 'f' AND p.proconfig = ${config} AND encode(sha256(convert_to(replace(pg_get_functiondef(p.oid), chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${hash}')`];
 const restricao = c => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${c}')`];
 const restricaoNaTabela = (t, c) => [c, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.${t}') AND conname = '${c}')`];
 /** Sentinela da 126: o par (tabela, restrição) com a definição EXATA da 126, CHECK e validada (não basta conter clientes:read). */
@@ -498,6 +502,32 @@ const MIGRATIONS = Object.freeze({
     // CREATE TABLE no schema; ALTER TABLE (troca do CHECK) em marketing_atribuicoes (posse); REFERENCES nas outras. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['marketing_atribuicoes'], funcoes: [], referenciadas: ['empresas', 'estabelecimentos',
       'marketing_sites', 'marketing_campanhas', 'marketing_contatos', 'whatsapp_atendimento_conversas', 'whatsapp_atendimento_mensagens']}}),
+  '163': congelar({escopo: 'a ocupação da festa avalia a formalização só do contrato dela: troca o corpo de kidmais019_ocupa(uuid), que para festa não confirmada avaliava kidmais019_formalizacao em todos os contratos do sistema a cada chamada; mesmo resultado, assinatura, volatilidade e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige o conjunto 124 do módulo Festa e o código que aceita o conjunto 163 LIVE em tudo (portão de deploy)',
+    arquivos: [['precheck', 'database/checks/20261216_163_precheck.sql', 'f276f4e833abafe89246afbda618f8779031a10657559eaec7b00d509add9c18'],
+      ['migration', 'database/migrations/20261216_163_ocupa_por_festa.sql', 'd0e413f91bfcc80e77dfde6c11b790876cf3ab24dc3e009245928961ab06cc5b'],
+      ['postcheck', 'database/checks/20261216_163_postcheck.sql', '076bbf9e27fda47b93934f220670cbd4a8bdcb59fd990a24eb1870ce6c6c3736']],
+    // Troca pura de um corpo: criados = corpo da 163, origem = corpo da 019. Nenhum dos dois (deriva ou função ausente) = parcial, sem
+    // reserva no registro. Sem `removidos`: os dois hashes são da mesma função e nunca valem juntos. Qualquer outra assinatura de
+    // kidmais019_ocupa no schema public = parcial, antes ou depois da 163: o postcheck a recusa.
+    criados: [corpo('corpo 163 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', 'a1c9649f72ec05c50a8788b427bdb13a895fbd821ed20d36255f8329b2e638e4')],
+    proibidos: [['sobrecarga de kidmais019_ocupa', `EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'kidmais019_ocupa' AND p.oid IS DISTINCT FROM to_regprocedure('public.kidmais019_ocupa(uuid)'))`]],
+    origem: [corpo('corpo 019 de kidmais019_ocupa', 'kidmais019_ocupa(uuid)', '5ab176bb20ce2a4d9f407f71edd3a8996696bf7fb1eb7e0183312b42de03f67f')],
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais019_ocupa(uuid)'], referenciadas: []}}),
+  '165': congelar({escopo: 'ordem fixa das junções na formalização do contrato: ALTER FUNCTION SET join_collapse_limit = 1 em kidmais019_formalizacao(uuid,uuid), kidmais061_conferencia_historica(uuid,uuid) e kidmais124_papel_cliente(uuid,uuid), para o PostgreSQL não gastar a primeira consulta de cada conexão procurando a ordem das junções; nenhum corpo muda (o módulo Festa confere o prosrc: sem portão de deploy), mesmo resultado, dono e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige as definições vigentes da 061 e da 124 e, no registro, a 163 (independente da 162)',
+    arquivos: [['precheck', 'database/checks/20261216_165_precheck.sql', 'e9ff6be8b1fe5f1de57b25f9c95fb95d46f81ef565e9a920ae2c82797f5ec294'],
+      ['migration', 'database/migrations/20261216_165_ordem_juncoes_formalizacao.sql', '8869b2b36420aad0e7ad199124c80a8550d3175420fc14dde74935b6a8e730e8'],
+      ['postcheck', 'database/checks/20261216_165_postcheck.sql', '991693dd8a540bc2e2b90787f8ac9d32863f5de5508e2b6c94583296c756ec2e']],
+    // Só a configuração muda, mas o pg_get_functiondef a inclui: criados = as três definições da 165, origem = as três de antes (124 e
+    // 061), cada uma com o proconfig exato. Uma ou duas trocadas, qualquer deriva (corpo ou configuração) ou sobrecarga = parcial, sem reserva.
+    criados: [corpoEConfig165('ordem fixa (165) em kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', 'd4f40c449603ce1ba1139be9122095023c673b743daf58216f7d9a05d693a684', CONFIG_165),
+      corpoEConfig165('ordem fixa (165) em kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', 'ab609b8fb0e3a21e60c98aff9363008aee1237750b3e322efc4286e400c66a77', CONFIG_165),
+      corpoEConfig165('ordem fixa (165) em kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '33a0200c111b933e056dd38f01b142118dfb4ec99df9a48fac3ff3d399f12f29', CONFIG_165)],
+    proibidos: ['kidmais019_formalizacao', 'kidmais061_conferencia_historica', 'kidmais124_papel_cliente'].map(f => [`sobrecarga de ${f}`, `EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = '${f}' AND p.oid IS DISTINCT FROM to_regprocedure('public.${f}(uuid,uuid)'))`]),
+    origem: [corpoEConfig165('definição 124 de kidmais019_formalizacao', 'kidmais019_formalizacao(uuid,uuid)', '3f1ba7f1c6351c3a752aab55e375bc5e816a5ffe0323b2fad01c8a77504f3ed0', CONFIG_ANTES_165),
+      corpoEConfig165('definição 061 de kidmais061_conferencia_historica', 'kidmais061_conferencia_historica(uuid,uuid)', '244fdd9df9d39edf6dc0b1eb1fd6b37576901fe393f5d3656f9f4ef481ef1b7b', CONFIG_ANTES_165),
+      corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
+    // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
+    privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -682,7 +712,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154, a 155, a 156, a 157, a 158, a 159, a 160 e a 162 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 162, a 163 e a 165 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -948,7 +978,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162', '163', '165']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

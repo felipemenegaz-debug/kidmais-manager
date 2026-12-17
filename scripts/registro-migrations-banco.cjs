@@ -15,6 +15,7 @@
 //     --aplicar-<id>-autorizado --backup "<registro>"              130+: reserva, corpo e conclusão numa conexão só (C)
 //     --aplicar-135-autorizado --backup "<registro>" --portao-135 "<registro da conferência do deploy>"   a 135 exige o portão
 //     --aplicar-160-autorizado --backup "<registro>" --portao-160 "<registro da conferência do deploy>"   a 160 exige o portão
+//     --aplicar-163-autorizado --backup "<registro>" --portao-163 "<registro da conferência do deploy>"   a 163 exige o portão
 //     --aplicar-129-bootstrap-autorizado --backup "<registro>"     bootstrap da 129 (antecessoras pelo conferir-antecessoras)
 //     --arquivar-tentativa <id> --tentativa <uuid> --motivo "<texto>"   com decisão de Felipe no vault citando o uuid
 //     --concluir-verificacao <id> --tentativa <uuid>                     idem
@@ -30,7 +31,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '162', '163', '165']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -79,7 +80,11 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 159 (triagem) segue a 158 por ordem de aplicação. A 085 e a 122 são verificadas pelo precheck.
 // A 160 (lembrete de aniversário, fidelidade 3b) segue a 159 por ordem de aplicação. A 123 e a 125 são verificadas pelo precheck.
 // A 162 (atribuição de anúncios) segue a 160 por ordem de aplicação (a 161 é de outra frente). A 080 e a 085 são verificadas pelo precheck.
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '146': '150', '153': '152', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '162': '160'});
+// A 163 (ocupação por festa) também segue a 160: é independente da 162, e as duas entram em qualquer ordem. O corpo da 019 e o
+// conjunto 124 do módulo Festa são verificados pelo precheck. Com portão: um build sem o conjunto 163 responde 503 no módulo Festa.
+// A 165 (ordem fixa das junções na formalização) segue a 163 por ordem de aplicação e é independente da 162. As definições da 061 e da
+// 124 são verificadas pelo precheck. Sem portão: o módulo Festa confere o corpo (prosrc), que não muda.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '146': '150', '153': '152', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '162': '160', '163': '160', '165': '163'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
@@ -88,7 +93,9 @@ const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '13
  */
 const PORTOES = Object.freeze({'135': Object.freeze({flag: '--portao-135', set: "SET LOCAL kidmais.portao_135 = 'deploy-novo-live-sem-gravador-antigo'"}),
   // 160 (Astra r1 da fidelidade 3b): o gatilho novo em festas muda a assinatura de Festa; só com o código que a aceita LIVE em tudo.
-  '160': Object.freeze({flag: '--portao-160', set: "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'"})});
+  '160': Object.freeze({flag: '--portao-160', set: "SET LOCAL kidmais.portao_160 = 'codigo-com-assinatura-160-live'"}),
+  // 163: troca um corpo conferido pelo módulo Festa; só com o código que aceita o conjunto 163 LIVE em tudo.
+  '163': Object.freeze({flag: '--portao-163', set: "SET LOCAL kidmais.portao_163 = 'codigo-com-conjunto-163-live'"})});
 /** Texto livre do registro da conferência (letras com acento, números e pontuação simples; sem controle nem aspas): vai como parâmetro. */
 const PORTAO_TEXTO = /^[\p{L}\p{N}:._/ +;,()#-]{20,200}$/u;
 /**

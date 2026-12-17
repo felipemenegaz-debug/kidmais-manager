@@ -364,7 +364,7 @@ const ESTADO_POSTGRES = {
   // 20/11/2026 (LOCAL): dados fora do disco (128): travas, armazém, PDF pelo banco, script de cópia e ciclo up/down.
   "lib/pre-reserva/agenda.postgres.test.ts": { descartavel: "130" },
   "lib/pre-reserva/devolucao.postgres.test.ts": { descartavel: "131" },
-  "lib/pre-reserva/meu-pedido.postgres.test.ts": { descartavel: "131" },
+  "lib/pre-reserva/meu-pedido.postgres.test.ts": { descartavel: "131", tambem: ["163", "165"] },
   // Comprovante do sinal (145, LOCAL 01/12/2026): envio, repetição, limite, corrida, Gestão e gatilhos no modelo 145.
   "lib/pre-reserva/comprovante.postgres.test.ts": { descartavel: "145" },
   "lib/pre-reserva/comprovante-avisos.postgres.test.ts": { descartavel: "145" },
@@ -436,6 +436,12 @@ const ESTADO_POSTGRES = {
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
   "lib/whatsapp/atendimento/origem-chegada.postgres.test.ts": { descartavel: "162" },
+  // 16/12/2026 (LOCAL): ocupação por festa (163): ciclo, chamadas da formalização e equivalência, sobre a 160 (sem a 162) e
+  // sobre a 162. Com o corpo novo (modelo 163) rodam também assinatura em papel, importados, pré-reserva e salões.
+  "lib/festas/migration-163.postgres.test.ts": { descartavel: "160", tambem: ["162"] },
+  // 16/12/2026 (LOCAL): ordem fixa das junções na formalização (165): ciclo, verificadores, planejamento e equivalência, sobre a 163, a
+  // antecessora. As suítes que rodam no modelo 163 rodam também no 165.
+  "lib/festas/migration-165.postgres.test.ts": { descartavel: "163" },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
@@ -448,7 +454,7 @@ const ESTADO_POSTGRES = {
   // 20/11/2026 (LOCAL): guarda fase 3, simulação do lote (só leitura, só contagens).
   "lib/guarda/simulacao.postgres.test.ts": { descartavel: "127" },
   // 15/11/2026 (LOCAL): assinatura do cliente em papel (124): registro pela Gestão, travas do banco no COMMIT e down.
-  "lib/contratos/assinatura-papel-cliente.postgres.test.ts": { descartavel: "124", tambem: ["123", "131"] },
+  "lib/contratos/assinatura-papel-cliente.postgres.test.ts": { descartavel: "124", tambem: ["123", "131", "163", "165"] },
   // 15/11/2026 (LOCAL): ciclo da 124 — precheck/postcheck, up repetido, down com COMMIT, up/down/up com o mesmo catálogo.
   "lib/contratos/migration-124.postgres.test.ts": { descartavel: "124" },
   // 16/11/2026 (logo do buffet no convite, etapa 3): sessões/ordem da logo, intercalação real com travas, rotas reais,
@@ -543,7 +549,7 @@ const ESTADO_POSTGRES = {
   // Decisão de Felipe (29/10/2026, P2-1b): o código só suporta a 108; a 098 histórica é recusada. As suítes de serviço
   // com combinado saíram do modelo 098 para o 108.
   // Caminhos de serviço com combinado (formalização, pagamento, hold, remarcação, edição, proposta, troca, importação).
-  "lib/agenda/saloes-caminhos-098.postgres.test.ts": { descartavel: "108", tambem: ["114"] },
+  "lib/agenda/saloes-caminhos-098.postgres.test.ts": { descartavel: "108", tambem: ["114", "163", "165"] },
   // 23/10/2026: aplicador REAL da 098 para staging (retrato, papéis, parcial, deriva, falhas desfeita/indeterminada, retomada, uso legítimo).
   // Plano E4 (E4-6, 29/10/2026): no modelo 108, COM_108 nos três modos (completa e parcial), sem retrato nem escrita.
   "lib/agenda/aplicador-098.postgres.test.ts": { descartavel: "097-sem-087", tambem: ["108"], semGuardaSalao: { modelos: ["097-sem-087"], motivo: RETRATO_COM_GATILHOS } },
@@ -608,7 +614,7 @@ const ESTADO_POSTGRES = {
   // ordens, leitura pública e fotos, POST real com 409 e concorrência na trava da data, emissão com a preferência.
   "lib/agenda/saloes-publicos-sd.postgres.test.ts": { descartavel: "104" },
   // Plano importados com adicionais (rev. 2): A (pacote integral), B (revisão normalizada de legado) e misto; hash v1 e v2 no 106.
-  "lib/contratos/integracao-importados/importados-adicionais.postgres.test.ts": { descartavel: "106", tambem: ["108", "114", "143"] },
+  "lib/contratos/integracao-importados/importados-adicionais.postgres.test.ts": { descartavel: "106", tambem: ["108", "114", "143", "163", "165"] },
   // Retomada 098 (28/10/2026, rev. 2.1): 107 aplicada pela suíte sobre o 106 (base canônica e deriva do staging simulada)
   // e 108 aplicada pela suíte sobre o 107 (instalação, down/up, guardas, interseção, D5, concorrência, filtro público).
   "lib/agenda/reparo-agenda-107.postgres.test.ts": { descartavel: "106" },
