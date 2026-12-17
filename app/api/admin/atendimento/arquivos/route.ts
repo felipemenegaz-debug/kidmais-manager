@@ -1,6 +1,9 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { isClienteServiceError } from '@/lib/clientes/services/errors';
+import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { TEMPO_PADRAO, criarSemaforo, lerMultipartLimitado, limitesUpload, type CodigoMultipart } from '@/lib/importacao-contrato/multipart';
 import { LIMITE_ARQUIVO } from '@/lib/whatsapp/atendimento/arquivos';
 import { exigirGestaoBiblioteca, salvarArquivo } from '@/lib/whatsapp/atendimento/prontas-servico';
@@ -32,6 +35,10 @@ export const POST = rota("/api/admin/atendimento/arquivos", async function POST(
     if (!lido.ok) return resposta({ ok: false, erro: MENSAGENS[lido.codigo], codigo: lido.codigo }, lido.status);
     return resposta({ ok: true, data: await salvarArquivo(sessao, { nome: lido.arquivo.nome, bytes: lido.arquivo.bytes, tipoEsperado }) });
   } catch (e) {
+    if (isClienteServiceError(e) || e instanceof PacoteAdminError) {
+      registrarFalhaDeServico('[Kidmais Atendimento API]', e, e.httpStatus);
+      return resposta({ ok: false, erro: e.message, codigo: e.code }, e.httpStatus);
+    }
     const r = respostaDeErroAtendimento(e);
     return resposta(r.corpo, r.status);
   } finally {
