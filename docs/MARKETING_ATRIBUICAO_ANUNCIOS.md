@@ -10,7 +10,7 @@ Estado em 15/12/2026: PR #841 aberta para `staging`, sem merge nem deploy. Testa
 | Protocolo do site | código de uso único que o nosso site pôs no texto do WhatsApp | a da campanha do iA.Fest; sem campanha e com clique do Google, `GOOGLE` |
 | Formulário do site | `kc`/UTM da visita (regra de antes) | a da campanha |
 
-Nunca atribuem: telefone, nome, texto livre, título do anúncio, clique sem mensagem, protocolo apagado, vencido, repetido ou de outro dono.
+Telefone, nome, texto livre, título do anúncio, clique sem mensagem e protocolo apagado, vencido, repetido ou de outro dono nunca comprovam uma campanha.
 
 `META_ANUNCIO` aparece como "Anúncio da Meta (Facebook ou Instagram)": a Meta não diz em qual dos dois a família estava. O ID do anúncio fica na chegada, à parte. Ele não é uma campanha.
 
@@ -71,8 +71,18 @@ As chegadas somem com a conversa (exclusão a pedido e retenção) e estão no m
 
 - Não há ligação entre o ID do anúncio da Meta, ou da campanha do Google, e uma campanha do iA.Fest. Anúncio direto para o WhatsApp aparece como Meta, sem dizer qual campanha.
 - A ordem no registro de migrations: a 162 e a 161 (link do cliente na área da família) apontam a 160 como antecessora. São independentes: qualquer uma pode entrar primeiro.
-- Se a família apagar o protocolo antes de enviar, a conversa chega sem origem.
+- Apagar o protocolo elimina essa prova. Outra evidência válida, como um anúncio direto da Meta, continua valendo. Sem evidência, aplica-se a pergunta opcional descrita abaixo.
 - O `referral` depende da Cloud API. Pela Gupshup, só o protocolo funciona.
+
+## Origem declarada no WhatsApp
+
+Implementação local na branch `codex/walle-origem-20261216`, dependente da 162, sem alteração de banco. O envio continua pelo transporte de texto.
+
+- No primeiro pedido de festa elegível para o funil, o Wall-e pode incluir “Como você nos conheceu?” no fim da primeira resposta de texto. Não pergunta na passagem à equipe, se falta espaço, se a pergunta conflita com confirmação de data ou escolha de unidade, pacote ou tema, ou se já há cartão da conversa, atendimento comercial em aberto, referência do site ou evidência recente. Depende de Marketing disponível.
+- O menu agrupa as origens padrão das campanhas ativas no dia para a empresa e a unidade reconhecida. Sem canal reconhecido, oferece Instagram, Google e Facebook. Acrescenta Indicação e Outro, respeita desativações e exige ao menos duas opções. Nomes internos e IDs não saem no texto.
+- A ordem fica em `fonte.origemDeclarada`. Só vale a mensagem de texto seguinte a uma saída aceita pelo provedor nas últimas 24 horas, por letra ou nome. “Outro” aceita uma descrição curta na mensagem seguinte ou na própria resposta, como “Outro: rádio local”. O texto é livre na conversa. Para guardar a descrição em Marketing, todas as palavras precisam pertencer ao vocabulário de canais e complementos reconhecidos. Os demais textos seguem para atendimento. Apenas Outro guarda texto em `detalhe`, sujeito ao fluxo de revisão na anonimização.
+- Sem resposta ou com recusa, a origem permanece desconhecida e o orçamento segue. A escolha não passa pelo modelo, preserva os dados da festa e usa o mesmo teto de envio. Só grava `INFORMADO` sem campanha no cartão novo e único da conversa, no mesmo ambiente e empresa. Se a resposta chega antes do cartão, só o ID da entrada fica pendente. A captura relê a mensagem na mesma empresa e conversa, depois de verificar as provas. A gravação revalida o canal e a ausência de evidência e nunca substitui a atribuição vigente. Falha recuperável no Marketing não interrompe o atendimento.
+- Casos locais em `walle/origem-declarada.test.ts` e H10 de `lib/marketing/site-kidmais-homologacao.postgres.test.ts`, com transporte e entendimento simulados. Sem envio real ou reclassificação retroativa.
 
 ## Testes
 
