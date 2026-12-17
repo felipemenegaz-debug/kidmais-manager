@@ -7,14 +7,14 @@
  *   continuam até não haver cobrança aberta; só então a credencial é apagada (apagarCredenciaisDrenadas).
  * - Limite conhecido: cobrança PAGA não segura a credencial. Depois de apagada, devolução ou disputa de uma cobrança
  *   já baixada daquela versão só é vista se o buffet reconectar a MESMA conta (mesmo ambiente e conta_id): aviso, ciclo
- *   e esgotamento consultam com a credencial mais nova da conta (credencialDaConta). Buffet que desconecta e não reconecta
+ *   e ciclo consultam com a credencial mais nova da conta (credencialDaConta). Buffet que desconecta e não reconecta
  *   deixa de ser acompanhado no provedor; a devolução, aí, só aparece pelo extrato da conta.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
  * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
  * - desconectar: conexão FOR UPDATE → cobranças (conflita com a reserva: ou espera a CRIANDO ser gravada e a marca para
  *   cancelar, ou a reserva espera e relê a conexão já DESCONECTADA);
- * - aviso (webhook): conexão FOR SHARE com credencial → INSERT do evento;
+ * - aviso (webhook): conexão FOR SHARE (qualquer versão, com ou sem credencial: a rota nunca é apagada) → INSERT do evento;
  * - apagar a credencial: TODAS as versões com credencial da empresa FOR UPDATE em ordem de id → conferências da CONTA
  *   em comandos novos (cobranças e avisos de qualquer versão dela) → UPDATE (o gatilho trava as versões da conta, mesma ordem).
  * Trocar credencial não existe: conectar outra só depois de desconectar (nova linha, nova versão).
@@ -169,7 +169,8 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
  * Apaga a credencial das conexões desconectadas já drenadas, por CONTA (empresa, provedor, ambiente, conta_id) e não por
  * versão: a consulta usa sempre a credencial mais nova da conta (credencialDaConta), então uma versão desconectada só perde
  * a dela se uma versão MAIS NOVA da mesma conta ainda tem credencial (a antiga nunca mais seria usada) ou se NENHUMA versão
- * da conta tem cobrança aberta, CONFERIR ainda pagável ou aviso PENDENTE. Trava todas as versões com credencial da empresa
+ * da conta tem cobrança aberta, CONFERIR ainda pagável, cobrança acordada (qualquer estado) ou aviso PENDENTE. A rota do
+ * webhook fica (só hash): aviso pela URL antiga ainda é gravado e ligado. Trava todas as versões com credencial da empresa
  * em ordem de id (FOR UPDATE: espera o aviso que está sendo gravado, que segura a versão FOR SHARE, e a emissão) e só
  * depois confere, em comandos novos, para enxergar o que foi gravado durante a espera. O gatilho da 166 confere de novo.
  */
@@ -184,7 +185,7 @@ export async function apagarCredenciaisDrenadas(tx: DbExecutor, empresaId: strin
     const pendente = (await tx.query(
       `SELECT 1 FROM parcela_cobrancas_pix c JOIN empresa_pix_provedor v ON v.id = c.conexao_id
         WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2
-          AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (c.estado = 'CONFERIR' AND c.encerrada_no_provedor_em IS NULL))
+          AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (c.estado = 'CONFERIR' AND c.encerrada_no_provedor_em IS NULL) OR c.acordada_em IS NOT NULL)
        UNION ALL SELECT 1 FROM pix_provedor_eventos e JOIN empresa_pix_provedor v ON v.id = e.conexao_id
         WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2 AND e.estado = 'PENDENTE' LIMIT 1`,
       [empresaId, conta])).rows.length > 0;

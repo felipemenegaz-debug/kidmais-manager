@@ -6,8 +6,10 @@
  *      grava a cobrança CRIANDO (o id dela é a externalReference). Duas chamadas simultâneas: o índice parcial e a trava do
  *      pagamento deixam uma só; a outra recebe "em andamento" ou reaproveita a cobrança ativa do mesmo saldo.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje).
- *   3. Transação: ATIVA com o QR; ou CONFERIR sem QR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta conclusiva: NUNCA repete o POST; a conciliação
- *      procura pela referência); ou FALHOU (comprovadamente não enviado ou recusa definitiva 4xx: pode tentar de novo).
+ *   3. Transação: ATIVA com o QR (QR já vencido no relógio da conclusão não sai: vai a CANCELANDO); ou pendência e
+ *      CONFERIR sem QR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta conclusiva: NUNCA
+ *      repete o POST; a conciliação procura pela referência); ou FALHOU (não enviado ou recusa definitiva 4xx). Cobrança
+ *      que saiu de CRIANDO durante o POST só ganha o id (nenhum QR sai).
  * PIX_PARCELA_PROVEDOR_ENABLED desliga só este caminho.
  */
 import { flagLigada } from '../../../config/ler';
@@ -16,7 +18,8 @@ import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.re
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
-import { conferirNaEmissao } from './conciliacao.ts';
+import { avisar, travarCobranca } from './conciliacao.ts';
+import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
@@ -83,8 +86,8 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (!nome?.trim() || !documento) return { tipo: 'pronta', resultado: { ok: false, motivo: 'CONTRATANTE_SEM_DOCUMENTO' } };
     const vencimento = titulo.vencimento < hoje ? hoje : titulo.vencimento;
     const id = (await tx.query<{ id: string }>(
-      `INSERT INTO parcela_cobrancas_pix (empresa_id, conexao_id, pagamento_id, plano_id, parcela_id, numero_parcela, valor_centavos, vencimento, parcela_vencimento, tentativas)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::date, $9::date, 1) RETURNING id::text`,
+      `INSERT INTO parcela_cobrancas_pix (empresa_id, conexao_id, pagamento_id, plano_id, parcela_id, numero_parcela, valor_centavos, vencimento, parcela_vencimento)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::date, $9::date) RETURNING id::text`,
       [empresaId, conexao.id, cadeia.pagamento_id, cadeia.plano_id, cadeia.parcela_id, titulo.parcela, titulo.saldoCentavos, vencimento, titulo.vencimento])).rows[0].id;
     return { tipo: 'criar', cobrancaId: id, conexaoId: conexao.id, pagamentoId: cadeia.pagamento_id, valorCentavos: titulo.saldoCentavos, vencimento, numero: titulo.parcela, nome, documento: documento.valor };
   });
@@ -124,13 +127,20 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     await travarPagamentoParaPix(tx, empresaId, preparada.pagamentoId);
     await escopoPix(tx, empresaId);
     const atual = (await tx.query<LinhaCobranca>(`SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [preparada.cobrancaId, empresaId])).rows[0];
-    if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
+    if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) {
+      // Saiu de CRIANDO durante o POST (a conciliação agiu): grava o id se ainda não houver; nenhum QR sai.
+      if (atual && criada) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+      return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
+    }
     if (falha) {
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
       return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
     if (!pagavelComoPix(criada!)) {
-      await conferirNaEmissao(tx, empresaId, atual.id, criada!);
+      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, nenhum QR sai e a Gestão recebe a pendência.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid`, [atual.id, criada!.id]);
+      const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+      await avisar(tx, c, [evidenciaDe(criada!, c.id, undefined)], deps.log);
       deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
       return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
     }
@@ -138,6 +148,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     const linha = (await tx.query<LinhaCobranca>(
       `UPDATE parcela_cobrancas_pix SET estado = $2, id_externo = $3, copia_e_cola = $4, expira_em = $5 WHERE id = $1::uuid RETURNING ${COLUNAS}`,
       [atual.id, estado, criada!.id, qr?.copiaECola ?? null, qr?.expiraEm ?? null])).rows[0];
+    if (estado === 'ATIVA' && linha.copia_e_cola && qrVencido(linha, deps.agora())) {
+      // Venceu entre a resposta do provedor e a conclusão: não entrega; a conciliação exclui e só então libera a parcela.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, 'EXPIRADA') WHERE id = $1::uuid`, [atual.id]);
+      return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
+    }
     if (estado === 'ATIVA' && linha.copia_e_cola) return pronta(linha, false);
     return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
   });

@@ -260,7 +260,10 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       return { copiaECola, expiraEm: expira && !Number.isNaN(expira.getTime()) ? expira : null };
     },
     async consultar(cobranca) {
-      return lerCobranca(await chamar('GET', `/payments/${id(cobranca)}`));
+      const r = lerCobranca(await chamar('GET', `/payments/${id(cobranca)}`));
+      // Outra cobrança na resposta (mesmo com a nossa referência) não é a pedida: inconclusivo.
+      if (r.id !== cobranca) throw new ProvedorPixError('INCERTO');
+      return r;
     },
     async buscarPorReferencia(referencia) {
       if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
@@ -272,12 +275,10 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
     },
     async devolucoes(cobranca) {
-      // Só a 1ª página: o total (totalCount) diz se há devolução e se surgiu outra. Sem total, só a lista completa responde.
+      // Presença: uma devolução na 1ª página basta. Ausência só com prova de lista completa (sem mais páginas ou total 0).
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
-      const d = lista(r);
-      const total = (r as { totalCount?: unknown }).totalCount;
-      if (typeof total === 'number' && Number.isSafeInteger(total) && total >= d.length) return total;
-      if ((r as { hasMore?: unknown }).hasMore === false && d.length <= PAGINA_PIX) return d.length;
+      if (lista(r).length > 0) return true;
+      if ((r as { hasMore?: unknown }).hasMore === false || (r as { totalCount?: unknown }).totalCount === 0) return false;
       throw new ProvedorPixError('INCERTO');
     },
   };

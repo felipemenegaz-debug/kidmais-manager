@@ -2,9 +2,10 @@
  * Webhook do provedor Pix da conta do BUFFET (166, L1). Rota pública: app/api/integracoes/pix/asaas/[codigo]/route.ts.
  *
  * O código da URL (por conexão) só é resolvido pelo hash (kidmais166_rota_webhook); o token do cabeçalho é comparado
- * em tempo constante com o hash guardado. Corpo ≤ 64 KB. Grava só id do evento, tipo e id do pagamento (nada de CPF,
- * valor ou corpo) e responde 200; a conciliação roda depois e reconsulta o provedor. Ordem, repetição e aviso sem
- * conexão ativa (desconectada drenando) são indiferentes: o aviso só acorda a conciliação. Sem a 166: 404.
+ * em tempo constante com o hash guardado. Corpo ≤ 64 KB. Grava só id do evento, tipo, id do pagamento e a referência
+ * (só UUID completo; nada de CPF, valor ou corpo) e responde 200; a conciliação liga o aviso à cobrança só pelo banco e
+ * reconsulta o provedor. Ordem e repetição são indiferentes. A rota de qualquer versão vale, desconectada e sem
+ * credencial inclusive (a rota nunca é apagada). Sem a 166: 404.
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
@@ -61,20 +62,21 @@ export async function receberWebhookPix(request: Request, codigo: string, deps: 
   }
   if (!evento) return resposta(400);
   const { empresaId, conexaoId, provedor } = triagem;
-  const relevante = evento.tipo.startsWith('PAYMENT_') && evento.pagamentoId !== null;
+  const relevante = evento.tipo.startsWith('PAYMENT_') && (evento.pagamentoId !== null || evento.referencia !== null);
   const gravado = await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
     // Serializa a chegada do aviso com o apagamento da credencial (que trava a conexão FOR UPDATE e só depois confere os
-    // avisos pendentes): com a credencial já apagada, não enfileira nada (não haveria como consultar).
+    // avisos pendentes): o aviso gravado antes segura a credencial da conta. Sem credencial também grava: ligado a uma
+    // cobrança nossa, ele ainda acorda (e, se anormal, abre pendência) pela versão mais nova da mesma conta.
     // Idempotente por VERSÃO da conexão: o mesmo evento chegando pela rota da versão nova (mesma conta reconectada) não
     // impede a rota da versão que drena de guardar o seu; cada versão concilia só as próprias cobranças.
-    const viva = (await tx.query('SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid AND credencial_cifrada IS NOT NULL FOR SHARE',
+    const existe = (await tx.query('SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid FOR SHARE',
       [conexaoId, empresaId])).rows.length > 0;
-    if (!viva) return 'SEM_CONEXAO' as const;
+    if (!existe) return 'SEM_CONEXAO' as const;
     return (await tx.query<{ id: string }>(
-      `INSERT INTO pix_provedor_eventos (empresa_id, conexao_id, provedor, evento_id, tipo, pagamento_externo_id, estado)
-       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7) ON CONFLICT (empresa_id, conexao_id, provedor, evento_id) DO NOTHING RETURNING id::text`,
-      [empresaId, conexaoId, provedor, evento.id, evento.tipo, evento.pagamentoId, relevante ? 'PENDENTE' : 'DESCARTADO'])).rows[0] ?? null;
+      `INSERT INTO pix_provedor_eventos (empresa_id, conexao_id, provedor, evento_id, tipo, pagamento_externo_id, referencia, estado)
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::uuid, $8) ON CONFLICT (empresa_id, conexao_id, provedor, evento_id) DO NOTHING RETURNING id::text`,
+      [empresaId, conexaoId, provedor, evento.id, evento.tipo, evento.pagamentoId, evento.referencia, relevante ? 'PENDENTE' : 'DESCARTADO'])).rows[0] ?? null;
   });
   if (gravado === 'SEM_CONEXAO') return resposta(404);
   if (gravado && relevante) deps.agendar(empresaId);

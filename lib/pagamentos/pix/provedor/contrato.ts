@@ -31,8 +31,8 @@ export interface ProvedorPix {
   consultar(id: string): Promise<CobrancaProvedor>;
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;
   excluir(id: string): Promise<void>;
-  /** Quantas devoluções a cobrança tem (pela 1ª página da lista: o total basta). */
-  devolucoes(id: string): Promise<number>;
+  /** Há devolução na cobrança: 1ª página não vazia basta; ausência só com a lista provadamente completa (senão INCERTO). */
+  devolucoes(id: string): Promise<boolean>;
 }
 
 /**

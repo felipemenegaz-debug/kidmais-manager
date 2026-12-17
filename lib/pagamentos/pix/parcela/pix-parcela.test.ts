@@ -107,13 +107,14 @@ test("simulador: devolução parcial e total, pagamento em dinheiro e valor dive
   await assert.rejects(p.excluir(c.id), classe("RECUSADO"), "paga não se exclui");
   sim.estornar("cred", c.id, 30);
   assert.equal((await p.consultar(c.id)).status, "RECEIVED", "parcial não muda o status");
-  assert.equal(await p.devolucoes(c.id), 1);
+  assert.equal(await p.devolucoes(c.id), true);
   sim.estornar("cred", c.id, 70);
   assert.equal((await p.consultar(c.id)).status, "REFUNDED");
-  assert.equal(await p.devolucoes(c.id), 2, "o total conta cada devolução");
+  assert.equal(await p.devolucoes(c.id), true, "r7: presença de devolução (booleano)");
   const d = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-02-01", descricao: "x", referencia: "ref2" });
   sim.pagar("cred", d.id, { status: "RECEIVED_IN_CASH" });
   assert.equal((await p.consultar(d.id)).status, "RECEIVED_IN_CASH");
+  assert.equal(await p.devolucoes(d.id), false, "sem devolução e lista completa: false");
   // Contas separadas por credencial (duas empresas no mesmo simulador).
   const outra = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred-b", fetch: sim.fetch, env: ENV });
   await assert.rejects(outra.consultar(c.id), classe("NAO_ENCONTRADA"));
@@ -136,10 +137,13 @@ test("credencial: AES-GCM ligado à empresa, troca de versão e sem chave config
 
 test("aviso do provedor: só identificadores sobrevivem ao corpo", () => {
   const corpo = { id: "evt_1", event: "PAYMENT_RECEIVED", payment: { id: "pay_1", customer: "cus_1", value: 10, cpfCnpj: "52998224725", description: "x" } };
-  assert.deepEqual(extrairEventoPix(corpo), { id: "evt_1", tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1" });
+  assert.deepEqual(extrairEventoPix(corpo), { id: "evt_1", tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1", referencia: null });
+  const ref = "123E4567-E89B-42D3-A456-426614174000";
+  assert.equal(extrairEventoPix({ ...corpo, payment: { id: "pay_1", externalReference: ref } })!.referencia, ref.toLowerCase(), "r7: referência UUID liga o aviso");
+  assert.equal(extrairEventoPix({ ...corpo, payment: { id: "pay_1", externalReference: "Pedido 42" } })!.referencia, null, "referência livre não vale");
   assert.equal(extrairEventoPix({ id: "x\ny", event: "PAYMENT_RECEIVED" }), null, "caractere de controle no id");
   assert.equal(extrairEventoPix({ id: "evt", event: "payment" }), null);
-  assert.deepEqual(extrairEventoPix({ id: "evt", event: "PAYMENT_RECEIVED", payment: { id: "../x" } }), { id: "evt", tipo: "PAYMENT_RECEIVED", pagamentoId: null });
+  assert.deepEqual(extrairEventoPix({ id: "evt", event: "PAYMENT_RECEIVED", payment: { id: "../x" } }), { id: "evt", tipo: "PAYMENT_RECEIVED", pagamentoId: null, referencia: null });
   assert.equal(extrairEventoPix("texto"), null);
 });
 
@@ -246,7 +250,7 @@ test("UUID completo: formato parecido (36 de hex e hífens fora do lugar) não p
 
 test("achado 1: id do evento é opaco (limite de tamanho, sem controle) — 'evt_x&123' passa", () => {
   for (const id of ["evt_x&123", "evt 1", "a/b+c=d", "é", "x".repeat(100)])
-    assert.deepEqual(extrairEventoPix({ id, event: "PAYMENT_RECEIVED", payment: { id: "pay_1" } }), { id, tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1" }, id);
+    assert.deepEqual(extrairEventoPix({ id, event: "PAYMENT_RECEIVED", payment: { id: "pay_1" } }), { id, tipo: "PAYMENT_RECEIVED", pagamentoId: "pay_1", referencia: null }, id);
   for (const id of ["", "x".repeat(101), "a\u0000b", "a\u0085b", "a\u007fb", "\ud800", 12])
     assert.equal(extrairEventoPix({ id, event: "PAYMENT_RECEIVED" }), null, JSON.stringify(id));
 });
@@ -289,8 +293,17 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   assert.equal(chavesSempreMais.chamadas.length, 20);
   // Devoluções: só a 1ª página, pelo total. Chaves, clientes e carteiras usam o percurso inteiro.
   const devolucoesPeloTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 2, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
-  assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), 2);
+  assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), true);
   assert.equal(devolucoesPeloTotal.chamadas.length, 1, "uma página só");
+  // r7 achado 8: 1ª página não vazia basta, mesmo sem totalCount e com hasMore=true; vazia só prova ausência com fim claro.
+  const semTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
+  assert.equal(await semTotal.p.devolucoes("pay_1"), true);
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, data: [] }) }).p.devolucoes("pay_1"), false);
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), false);
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "vazia sem fim claro: INCERTO");
+  // r7 achado 7: consultar que devolve outro id é INCERTO (nunca usa a cobrança errada).
+  const outroId = paginado({ "/payments/pay_1": () => cobrancaCrua("pay_2") });
+  await assert.rejects(outroId.p.consultar("pay_1"), classe("INCERTO"));
   const chaveNaSegunda = paginado({ "/pix/addressKeys": (u) => Number(u.searchParams.get("offset")) === 0
     ? { hasMore: true, data: [{ id: "k1", status: "INACTIVE" }] } : { hasMore: false, data: [{ id: "k2", status: "ACTIVE" }] } });
   assert.equal(await chaveNaSegunda.p.temChavePixAtiva(), true);

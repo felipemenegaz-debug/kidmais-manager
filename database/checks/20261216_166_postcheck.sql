@@ -1,5 +1,6 @@
 -- Somente leitura. Confere o que a 166 deixa: seis tabelas, RLS habilitada e forçada nas quatro com dado da empresa, políticas,
--- índice de uma cobrança aberta por parcela, crédito tardio (com reabertura), fila pela última consulta, drenagem dos avisos, CHECK de ator ampliado, gatilhos habilitados e funções presentes.
+-- índice de uma cobrança aberta por parcela, pendência com evidências (uma aberta por cobrança, com reabertura da cobrança), fila pela
+-- última consulta e pelas acordadas, drenagem (avisos e acordadas, rota preservada), CHECK de ator ampliado, gatilhos habilitados e funções presentes.
 DO $$
 DECLARE
   t text;
@@ -31,19 +32,26 @@ BEGIN
   END IF;
   IF to_regclass('public.kidmais166_cobranca_conferir_pagavel') IS NULL
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'encerrada_no_provedor_em' AND NOT attisdropped)
-     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_a_conferir'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%CREDITO_TARDIO%')
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'evidencias' AND attnotnull AND NOT attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname IN ('motivo', 'operacao', 'valor_centavos') AND NOT attisdropped)
+     OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_conferir_uma_aberta') AND indisvalid AND indisunique)
+          IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON public.pix_a_conferir USING btree (cobranca_id) WHERE ((estado)::text = ''ABERTO''::text)'
+     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conferir_integro()') AND prosrc LIKE '%evidencias[1:cardinality(OLD.evidencias)]%')
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_cobranca_integra()') AND prosrc LIKE '%WHEN ''CANCELADA'' THEN ARRAY[''CONFERIR'']%') THEN
-    RAISE EXCEPTION '166 postcheck: crédito tardio (coluna, motivo, índice da conferência ou reabertura) ausente';
+    RAISE EXCEPTION '166 postcheck: pendência com evidências (coluna, uma aberta por cobrança, gatilho ou reabertura) ausente';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'consultado_em' AND attnotnull AND NOT attisdropped)
-     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'inconclusivas' AND attnotnull AND NOT attisdropped)
+     OR (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname IN ('acordada_em', 'sem_conclusao_desde') AND NOT attisdropped) <> 2
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname IN ('tentativas', 'inconclusivas') AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentado_em' AND attnotnull AND NOT attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'referencia' AND atttypid = 'uuid'::regtype AND NOT attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentativas' AND NOT attisdropped)
      OR to_regclass('public.kidmais166_cobranca_pagas') IS NULL OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
-     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')
-     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_a_conferir'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%DADOS_INCONCLUSIVOS%' AND pg_get_constraintdef(oid) LIKE '%AVISO_SEM_CONCLUSAO%')
-     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_imutavel()') AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%') THEN
-    RAISE EXCEPTION '166 postcheck: fila da conciliação (última consulta, avisos esgotados, dados inconclusivos ou drenagem dos avisos) ausente';
+     OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')
+     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_imutavel()')
+          AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%' AND prosrc LIKE '%acordada_em IS NOT NULL%' AND prosrc NOT LIKE '%DELETE FROM pix_provedor_rotas%') THEN
+    RAISE EXCEPTION '166 postcheck: fila da conciliação (última consulta, acordadas, referência do aviso ou drenagem com a rota preservada) ausente';
   END IF;
   IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.pagamento_eventos'::regclass AND contype = 'c' AND convalidated
        AND pg_get_constraintdef(oid) LIKE '%PENDENCIA_SUPERADA%' AND pg_get_constraintdef(oid) LIKE '%cobrancaPixId%') <> 1 THEN

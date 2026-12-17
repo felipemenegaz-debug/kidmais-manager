@@ -1,6 +1,6 @@
 /**
- * Bloqueio do QR estático (166): com cobrança dinâmica aberta, cobrança em CONFERIR ainda pagável no provedor ou item a
- * conferir aberto na parcela, nenhum outro QR pagável
+ * Bloqueio do QR estático (166): com cobrança dinâmica aberta, cobrança em CONFERIR ainda pagável no provedor (sem
+ * encerrada_no_provedor_em) ou pendência ABERTA na parcela, nenhum outro QR pagável
  * é mostrado (as duas entradas de lib/pagamentos/pix/recebimento.ts). Sem a 166 instalada: nunca bloqueia (como hoje).
  * Vale mesmo com a emissão desligada ou a conta desconectada, enquanto houver cobrança a drenar.
  */
