@@ -8,6 +8,7 @@ import { contaNoTeto, reservarConsumo, tem135, tetoDoMes, tetoMensal } from './t
 import { ARQUIVO_DISPONIVEL_SQL, urlPublicaArquivo } from './arquivos.ts';
 import type { Passagem, ResultadoWallE } from './walle/tipos.ts';
 import { campanhaDaMensagemSite, capturarOportunidadesPendentes, qualificaPedidoFesta, SQL_MARCA_PENDENTE, temMarcaPendente } from './walle/oportunidade.ts';
+import { gravarRespostaDeOrigem, perguntaDeOrigem, respostaDeOrigem } from './walle/pergunta-origem.ts';
 import { comFraseDaCampanha, contextoDaCampanha, MARCA_CAMPANHA } from './walle/campanha.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
 import { CHAVE_RODIZIO, eTransitorio, ehPilotoDe, empresaOperaAtendimento, empresasNaOrdemDoRodizio, lerPortao, modoEfetivo, pilotoOpcional, registrarVezDoRodizio, tentarAudioDaEmpresaCompartilhada, tentarLimpezaDeAudio, travarAudioDaEmpresa, travarProvedor } from './multiempresa.ts';
@@ -919,25 +920,29 @@ async function materialAindaAutorizado(tx: DbExecutor, mensagem: Mensagem, empre
  */
 /** Memória do Wall-e na conversa; `marca` = SQL_MARCA_PENDENTE (com a 132, 6º parâmetro) ou vazio. */
 function memoriaDaConversa(marca: string) {
-  const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe'))";
+  const base = "$3::jsonb || (SELECT COALESCE(jsonb_object_agg(k,v),'{}'::jsonb) FROM jsonb_each(COALESCE(contexto,'{}'::jsonb)) t(k,v) WHERE k IN ('semAutomatico','avisoEquipe','origemDeclaradaEntradaId'))";
   return `UPDATE whatsapp_atendimento_conversas SET interesse=$2::jsonb,contexto=${contextoNaFila(base, '$5::text', '$4::jsonb')},passagem=COALESCE($4::jsonb,passagem),estado=$5,atualizada_em=clock_timestamp()${marca} WHERE id=$1`;
 }
 async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: Conversa, texto: string, historico: string[], opera: (tx: DbExecutor) => Promise<boolean>, config: ConfiguracaoAtendimento, agoraFrase: () => Date, origem: string | null | undefined, entradaId: string) {
   const empresa = mensagem.empresa_id, ambiente = mensagem.ambiente;
   const hoje = hojeOperacao(agoraFrase());
-  let resultado: ResultadoWallE;
-  // F5: `config` é a VIGENTE lida pelo portão completo logo antes (ativo e Wall-e ligados), nunca a capturada na reserva.
-  try {
-    resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: agoraFrase().toISOString() });
-  } catch (erro) {
-    // 20/11: sem log, a falha em production ficou invisível. Só o código do motivo, nunca o texto do cliente.
-    console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', motivoSeguro(erro));
-    return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase);
+  const declaracao = entradaId === mensagem.id && !origem && !dadoSensivel(texto)
+    ? await respostaDeOrigem(db(), mensagem, texto).catch(() => null) : null;
+  let resultado: ResultadoWallE | null = null;
+  if (!declaracao) {
+    // F5: `config` é a VIGENTE lida pelo portão completo logo antes (ativo e Wall-e ligados), nunca a capturada na reserva.
+    try {
+      resultado = await porta.responder({ empresa, ambiente, contato: conversa.contato, texto, historico, contexto: conversa.contexto ?? {}, config, hoje, agora: agoraFrase().toISOString() });
+    } catch (erro) {
+      // 20/11: sem log, a falha em production ficou invisível. Só o código do motivo, nunca o texto do cliente.
+      console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', motivoSeguro(erro));
+      return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase);
+    }
+    // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
+    if (resultado.parar) return await bloquearPorPedido(mensagem, conversa.contato, resultado.passagem);
+    if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem, 'WALLE');
+    if (!resultado.saidas.length) { console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', 'WALLE_SEM_SAIDAS'); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
   }
-  // Pedido de parar entendido pelo Wall-e (paráfrase que a recepção não bloqueou, com o trecho validado sem modelo).
-  if (resultado.parar) return await bloquearPorPedido(mensagem, conversa.contato, resultado.passagem);
-  if (resultado.silencio && resultado.passagem) return await passarEmSilencio(mensagem, resultado.passagem, 'WALLE');
-  if (!resultado.saidas.length) { console.warn('[Atendimento WhatsApp] Wall-e falhou (%s); entrada encaminhada à equipe.', 'WALLE_SEM_SAIDAS'); return await encaminharSemModelo(mensagem, 'FALHOU', opera, agoraFrase); }
   await withTransaction(async tx => {
     const empresaAtiva = await empresaAtivaPortao(tx, empresa);
     const atual = (await tx.query<Conversa>('SELECT * FROM whatsapp_atendimento_conversas WHERE id=$1 AND empresa_id=$2 AND ambiente=$3 FOR UPDATE', [conversa.id, empresa, ambiente])).rows[0];
@@ -949,6 +954,8 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
     // INSERT gravou (retry com saída já existente reserva 0); não coube ⇒ o savepoint desfaz tudo, nenhuma saída, e a equipe
     // recebe em silêncio (LIMITE_MENSAL). Duas conversas ao mesmo tempo serializam na linha do consumo: nenhuma passa do teto.
     const coube = await gravarNoTeto(tx, mensagem, async () => {
+    if (declaracao) return gravarRespostaDeOrigem(tx, atual, mensagem, declaracao);
+    if (!resultado) throw new Error("WALLE_SEM_RESULTADO");
     // Memória sem o último entendimento (trechos do texto do cliente): só os dados da festa, enviados e correções.
     const contexto: typeof resultado.contexto & { campanhaSitePendente?: string; pedidoFestaMensagemId?: string; pedidoOrigemMensagemId?: string } = { ...resultado.contexto };
     delete contexto.campanhaSitePendente;
@@ -998,10 +1005,15 @@ async function responderWallE(porta: PortaWallE, mensagem: Mensagem, conversa: C
       const comCampanha = campanha && ordem === 0 && !a && resposta ? comFraseDaCampanha(resposta, campanha.frase) : null;
       const original = comCampanha ?? resposta;
       const comAviso = aviso && ordem === 0 ? comAvisoDeTranscricao(original, a ? LIMITE_LEGENDA_ENVIO : LIMITE_TEXTO_SAIDA, a ? 'UTF16' : 'CARACTERES') : null;
+      const corpo = comAviso ?? original;
+      const pergunta = ordem === 0 && corpo && !a && !campanha && marca && !contexto.campanhaSitePendente
+        && !resultado.passagem && !resultado.manterInteresse && !resultado.silencio && qualificaPedidoFesta(resultado)
+        && !contexto.pendente?.confirmarData && !contexto.pendente?.campos.some(c => ['tema', 'pacote', 'unidade'].includes(c))
+        ? await perguntaDeOrigem(tx, atual, hoje, contexto.unidade ?? null, LIMITE_TEXTO_SAIDA - [...corpo].length) : null;
       gravadas += (await tx.query<{ id: string }>(`INSERT INTO whatsapp_atendimento_mensagens(conversa_id,empresa_id,ambiente,origem_id,origem_grupo_id,ordem,direcao,texto,estado,versao_conversa,midia_tipo,midia_url,midia_arquivo_id,midia_nome,midia_pronta_id,midia_pronta_versao,fonte,criada_em)
         VALUES($1,$2,$3,$4,$5,$6,'SAIDA',$7,'PENDENTE',$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::timestamptz + $17::interval) ON CONFLICT DO NOTHING RETURNING id`,
-      [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, comAviso ?? original, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
-        JSON.stringify({ tipo: 'WALLE', fontes: s.fontes, ...(comAviso !== null ? { [MARCA_AVISO_TRANSCRICAO]: true } : {}), ...(comCampanha !== null ? { [MARCA_CAMPANHA]: campanha!.campanhaId } : {}) }), base, `${ordem} milliseconds`])).rows.length;
+      [atual.id, empresa, ambiente, ordem === 0 ? mensagem.id : null, mensagem.id, ordem, pergunta ? corpo + pergunta.texto : corpo, atual.versao, a?.tipo ?? null, a && !a.arquivoId ? a.midiaUrl : null, a?.arquivoId ?? null, a?.arquivoId ? a.nome : null, a?.prontaId ?? null, a?.versao ?? null,
+        JSON.stringify({ tipo: 'WALLE', fontes: s.fontes, ...(pergunta ? { origemDeclarada: pergunta.menu } : {}), ...(comAviso !== null ? { [MARCA_AVISO_TRANSCRICAO]: true } : {}), ...(comCampanha !== null ? { [MARCA_CAMPANHA]: campanha!.campanhaId } : {}) }), base, `${ordem} milliseconds`])).rows.length;
     }
     return gravadas;
     });

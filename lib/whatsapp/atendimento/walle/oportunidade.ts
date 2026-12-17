@@ -2,6 +2,7 @@ import { atribuirContatoDoSite, empresaDoSiteKidmais, ID_CAMPANHA } from '../../
 import { sqlVinculoTriagem } from '../../../marketing/auditoria-triagem.ts';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts.ts';
+import { concluirDeclaracao } from './registro-origem.ts';
 import { atribuirChegada, temOrigens } from '../origem-chegada.ts';
 import type { MotivoPassagem, ResultadoWallE, TipoIntencao } from './tipos.ts';
 
@@ -92,7 +93,7 @@ export async function temMarcaPendente(tx: DbExecutor) {
 
 export type ResultadoCaptura = 'CRIADO' | 'ATUALIZADO' | 'SEM_MUDANCA' | 'JA_ABERTO' | 'IGNORADO' | 'SEM_PENDENCIA';
 type ConversaCaptura = { id: string; empresa_id: string; ambiente: string; contato: string; interesse: { data?: unknown; convidados?: unknown } | null;
-  contexto?: { campanhaSitePendente?: unknown; pedidoFestaMensagemId?: unknown; pedidoOrigemMensagemId?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
+  ultima_entrada_em: string; contexto?: { origemDeclaradaEntradaId?: unknown; campanhaSitePendente?: unknown; pedidoFestaMensagemId?: unknown; pedidoOrigemMensagemId?: unknown }; nome_perfil?: string | null; oportunidade_pendente_em: string | null };
 
 // Formato gerado pelo site do buffet. Só o identificador da campanha é usado na consulta.
 export function campanhaDaMensagemSite(empresa: string, texto: string | null): string | null {
@@ -163,7 +164,7 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      AND c.oportunidade_pendente_em IS NOT NULL FOR UPDATE SKIP LOCKED`, [conversaId, escopo.empresaId, escopo.ambiente])).rows[0];
   if (!linha) return 'SEM_PENDENCIA';
   const c = linha.c;
-  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE id=$1", [c.id]);
+  const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE id=$1", [c.id]);
   async function atribuir(contatoId: string, pedidoNovo: boolean) {
     const campanha = c.contexto?.campanhaSitePendente, ultimo = c.contexto?.pedidoFestaMensagemId;
     // 162: primeiro a prova (anúncio assinado pela Meta ou protocolo do clique no site); a referência escrita na mensagem,
@@ -172,6 +173,9 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
     const chegada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro: c.contexto?.pedidoOrigemMensagemId ?? ultimo, ultimo }, contatoId, pedidoNovo);
     const falhou = chegada === 'FALHOU' || (chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha));
     if (falhou && sinal) sinal.atribuicaoFalhou = true;
+    const entrada = c.contexto?.origemDeclaradaEntradaId;
+    if (pedidoNovo && chegada === 'SEM_CHEGADA' && !campanha && typeof entrada === 'string')
+      await concluirDeclaracao(tx, c, entrada, contatoId);
   }
   // Número fora do formato do funil nunca vira cartão.
   if (!/^[0-9]{10,15}$/.test(c.contato)) { await limpar(); return 'IGNORADO'; }
@@ -382,7 +386,7 @@ export async function anonimizarOportunidadesDaConversa(tx: DbExecutor, empresa:
   // Uma marca ainda não confirmada numa irmã faz esta leitura esperar; o UPDATE seguinte, nova instrução, já a enxerga e limpa.
   await tx.query(`SELECT id FROM whatsapp_atendimento_conversas WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     ORDER BY id FOR UPDATE`, [empresa, ambiente, conversaId, variantes]);
-  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
+  await tx.query(`UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE empresa_id=$1 AND ambiente=$2 AND (id=$3 OR contato = ANY($4::text[]))
     AND oportunidade_pendente_em IS NOT NULL`, [empresa, ambiente, conversaId, variantes]);
   if (/^[0-9]{10,15}$/.test(contato)) await travarTelefone(tx, empresa, contato);
   // A atribuição pode vir do site ou da equipe. O histórico e os dados associados podem citar o titular:

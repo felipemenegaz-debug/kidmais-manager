@@ -97,10 +97,10 @@ test('r2: trava por telefone igual à do site e do registro manual (com e sem 55
   for (const i of inserts) assert.ok(fonte.lastIndexOf('await travarTelefoneNoFunil(', i) > fonte.lastIndexOf('\n}', i), 'trava antes do INSERT na mesma função');
 });
 
-test('captura só usa a integração de atribuição do site e mantém a exclusão sem escrita no histórico de origens', () => {
+test('captura usa as integrações de atribuição previstas e mantém a exclusão sem escrita no histórico de origens', () => {
   const fonte = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const imports = [...fonte.matchAll(/^import (type )?.* from '([^']+)';$/gm)].map(m => `${m[1] ? 'type ' : ''}${m[2]}`);
-  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', '../../../marketing/auditoria-triagem.ts', 'node:crypto', 'type ../../../db/contracts.ts', '../origem-chegada.ts', 'type ./tipos.ts']);
+  assert.deepEqual(imports, ['../../../marketing/site-kidmais.ts', '../../../marketing/auditoria-triagem.ts', 'node:crypto', 'type ../../../db/contracts.ts', './registro-origem.ts', '../origem-chegada.ts', 'type ./tipos.ts']);
   const vinculo=readFileSync('lib/marketing/auditoria-triagem.ts','utf8');
   assert.doesNotMatch(vinculo,/\b(?:import|insert|update|delete|execute|query)\b/i);
   // Nenhuma automação, atribuição, histórico ou cadastro de cliente na captura.
@@ -318,7 +318,7 @@ test('r3: falha da atribuição só sinaliza; o lote conta à parte, sem nova te
   assert.match(fonte, /const chegada = await atribuirChegada\([^\n]+\n {4}const falhou = chegada === 'FALHOU' \|\| \(chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer\(tx, c\.empresa_id, contatoId, campanha\)\);\n {4}if \(falhou && sinal\) sinal\.atribuicaoFalhou = true;/, '162: a prova antes da referência, mesma sinalização');
   assert.match(fonte, /return capturarOportunidade\(tx, candidata\.id, \{ empresaId: candidata\.empresa_id, ambiente \}, sinal\);/);
   assert.match(fonte, /if \(sinal\.atribuicaoFalhou\) saida\.atribuicoesFalhas\+\+;/, 'contador à parte');
-  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
+  assert.match(fonte, /contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE empresa_id=\$1 AND ambiente=\$2 AND \(id=\$3 OR contato = ANY\(\$4::text\[\]\)\)\n {4}AND oportunidade_pendente_em IS NOT NULL/, 'anonimização como na 1a');
   assert.doesNotMatch(fonte, /campanhaSiteAtribuir|eatribu/i, 'sem nova tentativa');
   const worker = readFileSync('lib/whatsapp/atendimento/worker.ts', 'utf8');
   assert.doesNotMatch(worker, /campanhaSiteAtribuir/, 'a memória não guarda nada da falha');
