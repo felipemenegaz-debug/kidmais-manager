@@ -26,12 +26,14 @@ export type CobrancaObservada = {
 
 /**
  * Observação (rede, fora da transação). principal: consulta do id gravado (null = sem id; 'AUSENTE' = 404; 'FALHOU' = sem
- * resposta). busca: pagamentos com a nossa referência. devolucao: presença de devolução por id de pagamento com crédito.
+ * resposta). busca: pagamentos com a nossa referência. devolucao: número de devoluções por id de pagamento com crédito (evidência
+ * DEVOLUCAO_<n>; a decisão só distingue 0 de mais de 0).
  */
 export type Observacao = {
   principal: CobrancaProvedor | 'AUSENTE' | 'FALHOU' | null;
   busca: readonly CobrancaProvedor[] | 'LISTA_LONGA' | 'FALHOU';
-  devolucao: ReadonlyMap<string, boolean | 'FALHOU'>;
+  /** Número de devoluções do pagamento (para a decisão só vale 0 ou mais de 0). */
+  devolucao: ReadonlyMap<string, number | 'FALHOU'>;
 };
 
 export type DadosCredito = { taxaCentavos: number; recebidoEm: string };
@@ -57,16 +59,18 @@ export function pagamentosDe(o: Observacao): CobrancaProvedor[] {
   return [...porId.values()];
 }
 
+const comDevolucao = (o: Observacao, id: string) => { const n = o.devolucao.get(id); return typeof n === 'number' && n > 0; };
+
 /** Todas as fontes responderam (lista longa é resposta: vira evidência). */
 export function completa(o: Observacao) {
   return o.principal !== 'FALHOU' && o.busca !== 'FALHOU'
-    && pagamentosDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'boolean');
+    && pagamentosDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
 }
 
 /** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404) ou '<status>:<valor>' com os sufixos que houver. */
-export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: boolean | 'FALHOU' | undefined) {
+export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined) {
   if (emAberto(p.status)) return `${p.id}:SEM_PAGAMENTO`;
-  return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${devolucao === true ? ':DEVOLUCAO' : ''}`
+  return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}` : ''}`
     + `${p.billingType !== 'PIX' ? ':NAO_PIX' : ''}${p.referencia !== referencia ? ':OUTRA_REFERENCIA' : ''}`;
 }
 
@@ -131,7 +135,7 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   // Evidência anormal: uma basta, com ou sem as outras fontes.
   const ausenteNormal = ['CANCELADA', 'EXPIRADA', 'FALHOU'].includes(c.estado);
   if (o.busca === 'LISTA_LONGA' || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
-      || pagamentos.some((p) => o.devolucao.get(p.id) === true || !cabeNoNormal(c, p))) return aviso;
+      || pagamentos.some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return aviso;
   if (!inteira) return { acao: 'INCONCLUSIVO' };
   const p = pagamentos[0] as CobrancaProvedor | undefined;
   switch (c.estado) {

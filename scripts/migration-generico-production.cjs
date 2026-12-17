@@ -549,8 +549,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
   '166': congelar({escopo: 'baixa automática do Pix das parcelas pela conta Asaas do buffet (L1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir e pix_conciliacao_rodadas (vazias, RLS forçada nas quatro de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos), e o CHECK de pagamento_eventos ampliado só para o ator SISTEMA em RECEBIMENTO_CONFIRMADO com a cobrança Pix; nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
     arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', '6b5e4fcac04550b8bcb916773503a96af7c82771142d63f0e517e5ccd653e413'],
-      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '7ab95998d7f83514c7624b161e41e23a1df9de4c760c2203d3780a8d0389381c'],
-      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '4d99ac0425eca0dba57afaa197c9083d0b7dabf8bf05c0d9636d0ebd4e3777ea']],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'd102232c1783c9979b8a9f7edb148ea8810a8289ef2c95052ca34e81d65885e6'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', 'ca8d3d9d13405b91bee8f52587a6bc3ce8350bc02305fde17039c381c7f42467']],
     // Todos presentes = presente; nenhum = ausente; mistura = parcial. O CHECK de pagamento_eventos volta com o MESMO nome: o precheck
     // confere a definição da 015 e o postcheck, a nova.
     criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),

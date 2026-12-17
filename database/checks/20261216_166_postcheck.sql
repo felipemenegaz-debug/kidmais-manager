@@ -34,6 +34,8 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'encerrada_no_provedor_em' AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'evidencias' AND attnotnull AND NOT attisdropped)
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname IN ('motivo', 'operacao', 'valor_centavos') AND NOT attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'conferido_no_provedor' AND attnotnull AND atttypid = 'boolean'::regtype AND NOT attisdropped)
+     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_conferir_resolucao' AND conrelid = 'public.pix_a_conferir'::regclass AND pg_get_constraintdef(oid) LIKE '%conferido_no_provedor%')
      OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_conferir_uma_aberta') AND indisvalid AND indisunique)
           IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON public.pix_a_conferir USING btree (cobranca_id) WHERE ((estado)::text = ''ABERTO''::text)'
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conferir_integro()') AND prosrc LIKE '%evidencias[1:cardinality(OLD.evidencias)]%')

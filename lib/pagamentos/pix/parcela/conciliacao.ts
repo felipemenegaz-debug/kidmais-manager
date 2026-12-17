@@ -7,8 +7,14 @@
  * Gestão por avisar(): uma linha aberta por cobrança, com as evidências, e só fato novo avisa de novo.
  *
  * Avisos do webhook só acordam (acordada_em), sem rede: ligam pela id gravada ou pela referência na mesma conta; tipo
- * fora da lista normal ou id diferente do gravado já viram pendência. A cobrança acordada só deixa de estar acordada com
+ * fora da lista normal, id diferente do gravado, referência (não nula) de outra cobrança ou crédito (RECEIVED/CONFIRMED)
+ * fora de CRIANDO/INCERTA/ATIVA/CANCELANDO/PAGA já viram pendência (AVISO:<evento>). PAYMENT_DELETED do id gravado numa
+ * cobrança já encerrada no provedor só confirma (não acorda). A cobrança acordada só deixa de estar acordada com
  * observação completa (ou depois de avisar SEM_CONCLUSAO): aviso nenhum se perde sem pendência ou conclusão.
+ *
+ * Nenhum relógio libera: sem conclusão por 24 h só avisa; o bloqueio sai apenas pela resolução de uma pessoa que declara ter
+ * conferido no Asaas (conferido_no_provedor). Encerrar com crédito avisado vai a CONFERIR; a baixa, sob a trava, desiste
+ * com aviso PENDENTE da cobrança ou pendência ABERTA; o DELETE é só do id gravado com a nossa referência.
  *
  * Fila sem fome: avisos por tentado_em e cobranças por consultado_em, avançados antes de cada tentativa; orçamento por
  * empresa dividido entre as filas (cada uma tenta ao menos um item), uma rodada por empresa por vez (reserva no banco,
@@ -46,6 +52,9 @@ export const PRAZO_ITEM_MS = 60_000;
 /** Tipos de aviso que só acordam a consulta; qualquer outro (devolução, disputa, desconhecido) já abre pendência. */
 export const TIPOS_NORMAIS: ReadonlySet<string> = new Set(['PAYMENT_CREATED', 'PAYMENT_UPDATED', 'PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED',
   'PAYMENT_OVERDUE', 'PAYMENT_DELETED', 'PAYMENT_BANK_SLIP_VIEWED', 'PAYMENT_CHECKOUT_VIEWED']);
+
+/** Estados em que PAYMENT_RECEIVED/CONFIRMED é normal (só acorda); fora deles vira AVISO:<evento>. */
+const ESTADOS_CREDITO_NORMAL: ReadonlySet<string> = new Set(['CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO', 'PAGA']);
 
 export type ResultadoConciliacao = 'BAIXADA' | 'CONFERIR' | 'AGUARDANDO' | 'CANCELADA' | 'EXPIRADA' | 'LIGADA' | 'SEM_ACAO';
 
@@ -120,7 +129,7 @@ export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 
     principal = await provedor.consultar(avisados[0]).then((p) => (p.referencia === c.id ? p : null), (e) => (codigo(e) === 'NAO_ENCONTRADA' ? null : 'FALHOU' as const));
   const busca: Observacao['busca'] = !c.id_externo && avisados.length > 1 ? 'LISTA_LONGA'
     : await provedor.buscarPorReferencia(c.id).catch((e) => (codigo(e) === 'LISTA_LONGA' ? 'LISTA_LONGA' : 'FALHOU'));
-  const devolucao = new Map<string, boolean | 'FALHOU'>();
+  const devolucao = new Map<string, number | 'FALHOU'>();
   for (const p of pagamentosDe({ principal, busca, devolucao }))
     if (STATUS_CREDITO.has(p.status)) devolucao.set(p.id, await provedor.devolucoes(p.id).catch(() => 'FALHOU' as const));
   return { principal, busca, devolucao };
@@ -128,12 +137,19 @@ export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 
 
 const naoObservada: Observacao = { principal: 'FALHOU', busca: 'FALHOU', devolucao: new Map() };
 
+/** Ação decidida que não se completou (exclusão ou QR que falhou, baixa adiada): o item conta como sem conclusão. */
+const NAO_FEITA = 'NAO_FEITA';
+
 /**
  * Baixa pelo ator SISTEMA, revalidando a posição atual sob trava (cadeia, título elegível, vencimento e saldo da
  * emissão). Recusa = pendência com a evidência do crédito (a cobrança vai a CONFERIR), nunca baixa errada.
  */
 async function baixar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, o: Observacao, id: string, dados: DadosCredito) {
-  return naMesma(deps, c, async (tx, atual): Promise<ResultadoConciliacao> => {
+  return naMesma(deps, c, async (tx, atual): Promise<ResultadoConciliacao | typeof NAO_FEITA> => {
+    // Sob a trava, antes de registrar: aviso PENDENTE desta cobrança ou pendência ABERTA = descarta a decisão (item não
+    // concluído); a próxima rodada trata o aviso e observa de novo.
+    if ((await avisosDaCobranca(tx, atual, `e.estado = 'PENDENTE'`)).length
+        || (await tx.query(`SELECT 1 FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO'`, [atual.id])).rows.length) return NAO_FEITA;
     const valor = Number(atual.valor_centavos);
     await tx.query('SAVEPOINT pix_baixa');
     try {
@@ -174,21 +190,43 @@ const observada = (c: LinhaCobrancaPix, agora: Date) => ({
   criadaEm: new Date(c.criado_em), qrVencido: qrVencido(c, agora), temQr: Boolean(c.copia_e_cola),
 });
 
-/** Exclui no provedor cada pagamento NOSSO (referência igual) ainda pendente; recusa ou incerteza: a próxima observação decide. */
+/**
+ * Exclui no provedor só a cobrança comprovadamente emitida por nós (id igual ao gravado E referência nossa), se ainda
+ * pendente; qualquer outro pagamento com a nossa referência só gera pendência e bloqueio (a equipe resolve no Asaas).
+ * Recusa ou incerteza: a próxima observação decide.
+ */
 async function excluirPendentes(provedor: ProvedorPix, c: LinhaCobrancaPix, o: Observacao) {
   for (const p of pagamentosDe(o))
-    if (p.referencia === c.id && !p.excluida && (p.status === 'PENDING' || p.status === 'OVERDUE')) await provedor.excluir(p.id).catch(() => undefined);
+    if (c.id_externo !== null && p.id === c.id_externo && p.referencia === c.id && !p.excluida && (p.status === 'PENDING' || p.status === 'OVERDUE'))
+      await provedor.excluir(p.id).catch(() => undefined);
 }
 
-/** Destino da cancelada confirmada no provedor: EXPIRADA quando foi o QR que venceu. */
-async function encerrar(tx: DbExecutor, atual: LinhaCobrancaPix): Promise<ResultadoConciliacao> {
+/** Mesma conta da cobrança (empresa, provedor, ambiente e conta), por qualquer versão da conexão. Parâmetro: $3 = conexao_id da cobrança. */
+const DA_CONTA_DA_COBRANCA = `JOIN empresa_pix_provedor r ON r.id = e.conexao_id
+  JOIN empresa_pix_provedor d ON d.id = $3::uuid AND r.empresa_id = d.empresa_id AND r.provedor = d.provedor AND r.ambiente = d.ambiente AND r.conta_id = d.conta_id`;
+
+/** Avisos desta cobrança (pelo id gravado ou pela referência, na mesma conta) com o filtro dado; até 20 ids de evento. */
+async function avisosDaCobranca(tx: DbExecutor, c: LinhaCobrancaPix, filtro: string) {
+  return (await tx.query<{ evento_id: string }>(
+    `SELECT e.evento_id FROM pix_provedor_eventos e ${DA_CONTA_DA_COBRANCA}
+      WHERE e.empresa_id = $1::uuid AND (e.referencia = $2::uuid OR ($4::text IS NOT NULL AND e.pagamento_externo_id = $4::text)) AND ${filtro}
+      ORDER BY e.recebido_em, e.id LIMIT 20`, [c.empresa_id, c.id, c.conexao_id, c.id_externo])).rows.map((x) => x.evento_id);
+}
+
+/**
+ * Destino da cancelada confirmada no provedor: EXPIRADA quando foi o QR que venceu. Crédito anunciado não some: com aviso
+ * RECEIVED/CONFIRMED gravado para esta cobrança, não encerra; avisa com esse evento e vai a CONFERIR.
+ */
+async function encerrar(tx: DbExecutor, atual: LinhaCobrancaPix, log?: DepsPix['log']): Promise<ResultadoConciliacao> {
+  const creditos = await avisosDaCobranca(tx, atual, `e.tipo IN ('PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED')`);
+  if (creditos.length) {
+    await avisar(tx, atual, creditos.map((e) => `AVISO:${e}`), log);
+    return 'CONFERIR';
+  }
   const destino = atual.motivo_cancelamento === 'EXPIRADA' ? 'EXPIRADA' : 'CANCELADA';
   await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, destino]);
   return destino;
 }
-
-/** Ação decidida que não se completou (exclusão ou QR que falhou): o item conta como sem conclusão. */
-const NAO_FEITA = 'NAO_FEITA';
 
 async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, o: Observacao, d: Decisao): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
   switch (d.acao) {
@@ -216,10 +254,10 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao
         c = { ...c, estado: 'CANCELANDO', cancelar: true, motivo_cancelamento: c.motivo_cancelamento ?? (vencido ? 'EXPIRADA' : null) };
       }
       try { await provedor.excluir(c.id_externo!); } catch { return NAO_FEITA; }
-      return naMesma(deps, c, (tx, atual) => encerrar(tx, atual));
+      return naMesma(deps, c, (tx, atual) => encerrar(tx, atual, deps.log));
     }
     case 'ENCERRAR':
-      return naMesma(deps, c, (tx, atual) => encerrar(tx, atual));
+      return naMesma(deps, c, (tx, atual) => encerrar(tx, atual, deps.log));
     case 'BUSCAR_QR': {
       const qr = await provedor.qrCode(c.id_externo!).catch(() => null);
       if (!qr) return NAO_FEITA;
@@ -335,7 +373,10 @@ async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log
     const c = await travarCobranca(tx, empresaId, ligada.pagamento_id, ligada.id);
     const semIdAinda = !c.id_externo && (c.estado === 'CRIANDO' || c.estado === 'INCERTA');
     const doId = c.id_externo !== null && c.id_externo === ev.pagamento_externo_id;
-    const normal = TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId);
+    // Crédito anunciado só é normal onde ainda pode virar baixa; id de uma cobrança com referência de outra nunca é normal.
+    const creditoForaDeLugar = (ev.tipo === 'PAYMENT_RECEIVED' || ev.tipo === 'PAYMENT_CONFIRMED') && !ESTADOS_CREDITO_NORMAL.has(c.estado);
+    const outraReferencia = ev.referencia !== null && ev.referencia !== c.id;
+    const normal = TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId) && !creditoForaDeLugar && !outraReferencia;
     // Exclusão do id gravado numa cobrança já dada como encerrada no provedor: só confirma o registrado, sem acordar.
     const soConfirma = ev.tipo === 'PAYMENT_DELETED' && doId
       && (c.estado === 'CANCELADA' || c.estado === 'EXPIRADA' || (c.estado === 'CONFERIR' && c.encerrada_no_provedor_em !== null));

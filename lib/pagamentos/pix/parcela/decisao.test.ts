@@ -40,9 +40,9 @@ function montar(k: Caso) {
     : p ?? 'AUSENTE';
   const lista = [...(p ? [p] : []), ...(k.outros === 1 ? [q] : [])];
   const busca: Observacao['busca'] = k.buscaFalhou ? 'FALHOU' : k.outros === 'MUITOS' ? 'LISTA_LONGA' : lista;
-  const devolucao = new Map<string, boolean | 'FALHOU'>();
-  if (p) devolucao.set(p.id, k.devolucao);
-  if (k.outros === 1) devolucao.set(q.id, false);
+  const devolucao = new Map<string, number | 'FALHOU'>();
+  if (p) devolucao.set(p.id, k.devolucao === 'FALHOU' ? 'FALHOU' : k.devolucao ? 1 : 0);
+  if (k.outros === 1) devolucao.set(q.id, 0);
   const c: CobrancaObservada = { id: NOSSA, estado: k.estado, idExterno, valorCentavos: VALOR, cancelar: false,
     criadaEm: new Date(AGORA.getTime() - (k.velha ? 25 * 3600_000 : 3 * 60_000)), qrVencido: false, temQr: true };
   return { c, o: { principal, busca, devolucao } as Observacao, p, q };
@@ -53,7 +53,7 @@ function oraculo(k: Caso, { c, o, p, q }: ReturnType<typeof montar>): { acao: st
   const vistos: CobrancaProvedor[] = [];
   if (o.principal && typeof o.principal === 'object') vistos.push(o.principal);
   if (Array.isArray(o.busca)) for (const x of o.busca) if (!vistos.some((v) => v.id === x.id)) vistos.push(x);
-  const respondeu = (x: CobrancaProvedor) => !CREDITO.has(x.status) || typeof o.devolucao.get(x.id) === 'boolean';
+  const respondeu = (x: CobrancaProvedor) => !CREDITO.has(x.status) || typeof o.devolucao.get(x.id) === 'number';
   const completa = o.principal !== 'FALHOU' && o.busca !== 'FALHOU' && vistos.every(respondeu);
   if (c.estado === 'CONFERIR') {
     const principalAlheiaViva = !!p && o.principal === p && !k.mesmaRef && !k.excluida;
@@ -74,7 +74,7 @@ function oraculo(k: Caso, { c, o, p, q }: ReturnType<typeof montar>): { acao: st
   };
   const ausenteNormal = ['CANCELADA', 'EXPIRADA', 'FALHOU'].includes(c.estado);
   const anormal = o.busca === 'LISTA_LONGA' || vistos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
-    || vistos.some((x) => o.devolucao.get(x.id) === true || !cabe(x));
+    || vistos.some((x) => Number(o.devolucao.get(x.id)) > 0 || !cabe(x));
   if (anormal) return { acao: 'AVISAR' };
   if (!completa) return { acao: 'INCONCLUSIVO' };
   const x = vistos[0];
@@ -165,9 +165,9 @@ test('166 r7: evidências curtas e estáveis (o mesmo fato gera o mesmo texto; f
   assert.ok(a.acao === 'AVISAR' && b.acao === 'AVISAR');
   assert.deepEqual(a.evidencias, ['pay_P:RECEIVED:15000', 'pay_Q:SEM_PAGAMENTO']);
   assert.deepEqual(b.evidencias, a.evidencias);
-  const devolvida = new Map(base.o.devolucao); devolvida.set('pay_P', true);
+  const devolvida = new Map(base.o.devolucao); devolvida.set('pay_P', 2);
   const c = decidir(base.c, { ...base.o, devolucao: devolvida }, AGORA);
-  assert.ok(c.acao === 'AVISAR' && c.evidencias.includes('pay_P:RECEIVED:15000:DEVOLUCAO'));
+  assert.ok(c.acao === 'AVISAR' && c.evidencias.includes('pay_P:RECEIVED:15000:DEVOLUCAO_2'), "r9 ponto 9: o número de devoluções entra na evidência");
   const ausente = montar({ estado: 'ATIVA', status: 'NENHUM', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: '404',
     mesmaRef: true, velha: false, buscaFalhou: false });
   const d = decidir(ausente.c, ausente.o, AGORA);

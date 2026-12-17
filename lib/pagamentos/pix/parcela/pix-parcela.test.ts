@@ -107,14 +107,14 @@ test("simulador: devolução parcial e total, pagamento em dinheiro e valor dive
   await assert.rejects(p.excluir(c.id), classe("RECUSADO"), "paga não se exclui");
   sim.estornar("cred", c.id, 30);
   assert.equal((await p.consultar(c.id)).status, "RECEIVED", "parcial não muda o status");
-  assert.equal(await p.devolucoes(c.id), true);
+  assert.equal(await p.devolucoes(c.id), 1);
   sim.estornar("cred", c.id, 70);
   assert.equal((await p.consultar(c.id)).status, "REFUNDED");
-  assert.equal(await p.devolucoes(c.id), true, "r7: presença de devolução (booleano)");
+  assert.equal(await p.devolucoes(c.id), 2, "r9 ponto 9: número de devoluções (a segunda aparece sem aviso)");
   const d = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-02-01", descricao: "x", referencia: "ref2" });
   sim.pagar("cred", d.id, { status: "RECEIVED_IN_CASH" });
   assert.equal((await p.consultar(d.id)).status, "RECEIVED_IN_CASH");
-  assert.equal(await p.devolucoes(d.id), false, "sem devolução e lista completa: false");
+  assert.equal(await p.devolucoes(d.id), 0, "sem devolução e lista completa: 0");
   // Contas separadas por credencial (duas empresas no mesmo simulador).
   const outra = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred-b", fetch: sim.fetch, env: ENV });
   await assert.rejects(outra.consultar(c.id), classe("NAO_ENCONTRADA"));
@@ -293,13 +293,14 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   assert.equal(chavesSempreMais.chamadas.length, 20);
   // Devoluções: só a 1ª página, pelo total. Chaves, clientes e carteiras usam o percurso inteiro.
   const devolucoesPeloTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 2, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
-  assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), true);
+  assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), 2, "totalCount válido vale sobre a página");
   assert.equal(devolucoesPeloTotal.chamadas.length, 1, "uma página só");
   // r7 achado 8: 1ª página não vazia basta, mesmo sem totalCount e com hasMore=true; vazia só prova ausência com fim claro.
   const semTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
-  assert.equal(await semTotal.p.devolucoes("pay_1"), true);
-  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, data: [] }) }).p.devolucoes("pay_1"), false);
-  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), false);
+  assert.equal(await semTotal.p.devolucoes("pay_1"), 1, "sem totalCount: o tamanho da 1ª página");
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, data: [] }) }).p.devolucoes("pay_1"), 0);
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), 0);
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: "3", data: [{ id: "r1", status: "DONE", value: 1 }] }) }).p.devolucoes("pay_1"), 1, "totalCount inválido: a página");
   await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "vazia sem fim claro: INCERTO");
   // r7 achado 7: consultar que devolve outro id é INCERTO (nunca usa a cobrança errada).
   const outroId = paginado({ "/payments/pay_1": () => cobrancaCrua("pay_2") });

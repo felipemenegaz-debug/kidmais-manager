@@ -210,9 +210,13 @@ CREATE TABLE pix_a_conferir (
   estado varchar(10) NOT NULL DEFAULT 'ABERTO' CHECK (estado IN ('ABERTO', 'RESOLVIDO')),
   resolvido_por uuid REFERENCES usuarios_administrativos(id) ON DELETE RESTRICT,
   resolvido_em timestamptz,
+  -- A pessoa que resolve declara que conferiu no Asaas: nenhum caminho resolve sem essa confirmação.
+  conferido_no_provedor boolean NOT NULL DEFAULT false,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais166_conferir_cobranca_fk FOREIGN KEY (empresa_id, cobranca_id) REFERENCES parcela_cobrancas_pix (empresa_id, id) ON DELETE RESTRICT,
-  CONSTRAINT kidmais166_conferir_resolucao CHECK ((estado = 'RESOLVIDO') = (resolvido_em IS NOT NULL AND resolvido_por IS NOT NULL))
+  -- RESOLVIDO só com quem, quando e a conferência no provedor; ABERTO só sem a conferência.
+  CONSTRAINT kidmais166_conferir_resolucao CHECK ((estado = 'RESOLVIDO') = (resolvido_em IS NOT NULL AND resolvido_por IS NOT NULL AND conferido_no_provedor)
+    AND (estado = 'RESOLVIDO' OR NOT conferido_no_provedor))
 );
 CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON pix_a_conferir (cobranca_id) WHERE estado = 'ABERTO';
 CREATE INDEX kidmais166_conferir_abertos ON pix_a_conferir (empresa_id, parcela_id) WHERE estado = 'ABERTO';

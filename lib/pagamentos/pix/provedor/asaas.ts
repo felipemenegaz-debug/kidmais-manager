@@ -275,10 +275,14 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
     },
     async devolucoes(cobranca) {
-      // Presença: uma devolução na 1ª página basta. Ausência só com prova de lista completa (sem mais páginas ou total 0).
+      // Número: totalCount válido; sem ele, o tamanho da 1ª página. Ausência (0) só com lista completa (sem mais páginas) ou
+      // total 0. Limite: sem totalCount, devolução além da 1ª página só aparece por aviso.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
-      if (lista(r).length > 0) return true;
-      if ((r as { hasMore?: unknown }).hasMore === false || (r as { totalCount?: unknown }).totalCount === 0) return false;
+      const n = lista(r).length;
+      const total = (r as { totalCount?: unknown }).totalCount;
+      if (typeof total === 'number' && Number.isSafeInteger(total) && total >= 0) return Math.max(total, n);
+      if (n > 0) return n;
+      if ((r as { hasMore?: unknown }).hasMore === false) return 0;
       throw new ProvedorPixError('INCERTO');
     },
   };
