@@ -36,6 +36,7 @@ type Pendencia = 'PERDER_RESPOSTA' | 'TEMPO_ESGOTADO' | 'ERRO_5XX' | 'RECUSA_400
 
 export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: number; validadeQrDias?: number } = {}) {
   const contas = new Map<string, Conta>();
+  const revogadas = new Set<string>();
   const pendencias: Array<{ tipo: Pendencia; metodo?: string; caminho?: RegExp }> = [];
   const chamadas: Array<{ metodo: string; caminho: string }> = [];
   const hoje = opcoes.hoje ?? (() => new Date().toISOString().slice(0, 10));
@@ -72,7 +73,7 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     if (u.hostname !== 'asaas-simulado.invalid' && u.hostname !== 'api-sandbox.asaas.com' && u.hostname !== 'api.asaas.com') throw new Error('host fora do simulador');
     if (init.redirect !== 'error') throw new Error('o adaptador precisa proibir redirecionamento');
     const credencial = String((init.headers as Record<string, string>).access_token ?? '');
-    if (!credencial) return json(401, {});
+    if (!credencial || revogadas.has(credencial)) return json(401, {});
     const metodo = String(init.method ?? 'GET');
     const caminho = u.pathname.replace(/^\/v3/, '');
     chamadas.push({ metodo, caminho: caminho + u.search });
@@ -140,6 +141,10 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     proxima(tipo: Pendencia, filtro: { metodo?: string; caminho?: RegExp } = {}) { pendencias.push({ tipo, ...filtro }); },
     /** Validade do QR em dias depois do vencimento (expirationDate), para as próximas leituras do QR. */
     validadeQr(dias: number) { validadeQrDias = dias; },
+    /** Chave nova da MESMA conta de `existente` (mesma wallet, mesmos pagamentos). */
+    ligarChave(nova: string, existente: string) { contas.set(nova, conta(existente)); },
+    /** Chave revogada ou expirada: 401 em tudo. */
+    revogar(credencial: string) { revogadas.add(credencial); },
     semChavePix(credencial: string) { conta(credencial).chavesPix = 0; },
     pagamentos(credencial: string) { return [...conta(credencial).pagamentos.values()]; },
     /** Pagamento recebido: Pix por padrão; `valor` diverge o bruto; `liquido` define a tarifa. */

@@ -7,7 +7,7 @@
  *   continuam até não haver cobrança aberta; só então a credencial é apagada (apagarCredenciaisDrenadas).
  * - Limite conhecido: cobrança PAGA não segura a credencial. Depois de apagada, devolução ou disputa de uma cobrança
  *   já baixada daquela versão só é vista se o buffet reconectar a MESMA conta (mesmo ambiente e conta_id): aviso, ciclo
- *   e esgotamento consultam com a credencial viva da conta (credencialDaConta). Buffet que desconecta e não reconecta
+ *   e esgotamento consultam com a credencial mais nova da conta (credencialDaConta). Buffet que desconecta e não reconecta
  *   deixa de ser acompanhado no provedor; a devolução, aí, só aparece pelo extrato da conta.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
@@ -56,11 +56,11 @@ export async function conexaoAtiva(tx: DbExecutor, empresaId: string, travar = f
 }
 
 /**
- * Credencial viva da MESMA conta da versão dona (empresa, provedor, ambiente e conta_id): a da própria dona, senão a da
- * versão mais nova da conta que ainda tem credencial (reconexão). Outra conta ou outro ambiente: nunca. Nulo = nenhuma.
+ * Credencial da MESMA conta da versão dona (empresa, provedor, ambiente e conta_id): sempre a da versão mais nova da conta
+ * que ainda tem credencial, inclusive quando a dona guarda a sua (chave revogada no provedor e conta reconectada com chave
+ * nova: a antiga só daria 401 e a cobrança nunca drenaria). Outra conta ou outro ambiente: nunca. Nulo = nenhuma.
  */
 export async function credencialDaConta(tx: DbExecutor, dona: LinhaConexao) {
-  if (dona.credencial_cifrada) return dona;
   await escopoPix(tx, dona.empresa_id);
   return (await tx.query<LinhaConexao>(
     `SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND provedor = $2 AND ambiente = $3 AND conta_id = $4

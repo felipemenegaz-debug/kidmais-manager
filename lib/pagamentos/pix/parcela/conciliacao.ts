@@ -493,7 +493,8 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
 
 /**
  * Concilia uma cobrança (empresa já comprovada pelo chamador pela rota). A versão dona segue responsável; a consulta usa a
- * credencial viva da MESMA conta (credencialDaConta), então a devolução depois da reconexão não se perde.
+ * credencial mais nova da MESMA conta (credencialDaConta): a devolução depois da reconexão não se perde e a chave nova
+ * drena o que a antiga, revogada, deixou aberto.
  */
 export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string, aviso: AvisoPix | null = null): Promise<ResultadoConciliacao> {
   const lido = await deps.transacao(async (tx) => {

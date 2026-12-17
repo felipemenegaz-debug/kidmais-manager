@@ -2060,3 +2060,80 @@ test("166 r6 achado 9: posse perdida no meio do item não grava nada; item que e
     await R.fechar();
   }
 });
+
+test("166 r7: chave antiga revogada e a mesma conta reconectada com chave nova — a nova drena, baixa uma vez e trata o aviso; outra conta nunca", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const credencialDe = async (id: string) => (await R.db.query<{ c: Buffer | null }>(`SELECT credencial_cifrada AS c FROM empresa_pix_provedor WHERE id = $1::uuid`, [id])).rows[0].c;
+  // Registra a chave de cada chamada ao provedor (prova de qual credencial foi usada).
+  const usadas: string[] = [];
+  const fetch = (url: string, init: RequestInit) => {
+    usadas.push(String((init.headers as Record<string, string>).access_token ?? ""));
+    return R.sim.fetch(url, init as never);
+  };
+  /** Cobrança ATIVA; desconecta; a chave velha é revogada no provedor; `reconectar` liga a chave nova (ou outra conta). */
+  const cenario = async (velha: string, nova: string, mesmaConta = true) => {
+    const { E, conexao } = await R.empresa(velha);
+    const x = await R.emitida(E);
+    await desconectarProvedorPix(R.deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+    R.sim.revogar(velha);
+    if (mesmaConta) R.sim.ligarChave(nova, velha);
+    const reconexao = await conectarProvedorPix(R.deps(), E.sessao as never, E.id, { credencial: nova, provedor: "FALSO" }, { requestId: randomUUID() });
+    return { E, velha: conexao, reconexao, ...x };
+  };
+  try {
+    {
+      // 1. O ciclo exclui a cobrança antiga pela chave nova; a credencial velha é apagada e a parcela volta a emitir.
+      const { E, velha, c, cob, externo } = await cenario("cred-r7-1-velha", "cred-r7-1-nova");
+      usadas.length = 0;
+      await conciliarEmpresa(R.deps({ fetch: fetch as never }), E.id);
+      assert.ok(!usadas.includes("cred-r7-1-velha"), "a chave revogada não é a escolhida");
+      assert.ok(usadas.includes("cred-r7-1-nova"));
+      assert.equal((await cobrancas(R.db, c.parcelas[0])).find((x) => x.id === cob.id)!.estado, "CANCELADA");
+      assert.equal(R.sim.pagamentos("cred-r7-1-nova").find((p) => p.id === externo)!.deleted, true, "excluída no provedor");
+      assert.equal(await credencialDe(velha.conexaoId), null, "credencial velha apagada depois de drenar");
+      const nova = ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+      assert.notEqual(nova.cobrancaId, cob.id);
+    }
+    {
+      // 2. A família pagou antes da exclusão: o ciclo baixa pela chave nova, exatamente uma vez.
+      const { E, c, cob, externo } = await cenario("cred-r7-2-velha", "cred-r7-2-nova");
+      R.sim.pagar("cred-r7-2-nova", externo);
+      await conciliarEmpresa(R.deps(), E.id);
+      await conciliarEmpresa(R.deps(), E.id);
+      assert.equal((await cobrancas(R.db, c.parcelas[0])).find((x) => x.id === cob.id)!.estado, "PAGA");
+      assert.equal((await recebimentos(R.db, c.pagamento)).length, 1, "uma baixa só");
+    }
+    {
+      // 3. Aviso pendente na rota velha (chave velha já revogada): tratado pela chave nova depois da reconexão.
+      const velhaCred = "cred-r7-3-velha";
+      const { E, conexao } = await R.empresa(velhaCred);
+      const { c, cob, externo } = await R.emitida(E);
+      await desconectarProvedorPix(R.deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+      R.sim.revogar(velhaCred);
+      R.sim.pagar(velhaCred, externo);
+      const evt = `evt_r7_3_${cob.id}`;
+      assert.equal((await R.avisar(conexao, evt, "PAYMENT_RECEIVED", externo)).status, 200);
+      await processarEventosPendentes(R.deps(), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => l.estado), ["PENDENTE"], "chave revogada e nenhuma outra: pendente");
+      R.sim.ligarChave("cred-r7-3-nova", velhaCred);
+      await conectarProvedorPix(R.deps(), E.sessao as never, E.id, { credencial: "cred-r7-3-nova", provedor: "FALSO" }, { requestId: randomUUID() });
+      await processarEventosPendentes(R.deps(), E.id);
+      assert.deepEqual((await R.eventos(E.id, evt)).map((l) => [l.conexao, l.estado]), [[conexao.conexaoId, "PROCESSADO"]]);
+      assert.equal((await cobrancas(R.db, c.parcelas[0])).find((x) => x.id === cob.id)!.estado, "PAGA");
+      assert.equal((await recebimentos(R.db, c.pagamento)).length, 1);
+    }
+    {
+      // 4. Chave velha revogada e OUTRA conta conectada: a credencial da outra conta nunca é usada; a parcela segue bloqueada.
+      const { E, velha, c, cob } = await cenario("cred-r7-4-velha", "cred-r7-4-outra", false);
+      usadas.length = 0;
+      await conciliarEmpresa(R.deps({ fetch: fetch as never }), E.id);
+      assert.ok(!usadas.includes("cred-r7-4-outra"), "outra conta: nunca");
+      assert.equal((await cobrancas(R.db, c.parcelas[0])).find((x) => x.id === cob.id)!.estado, "CANCELANDO", "segue aberta");
+      assert.notEqual(await credencialDe(velha.conexaoId), null, "credencial velha não é apagada com cobrança aberta");
+      const r = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      assert.deepEqual([r.ok, (r as { motivo?: string }).motivo], [false, "PIX_EM_ANDAMENTO"], "fail-closed");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
