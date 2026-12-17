@@ -121,7 +121,13 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   assert.deepEqual({ ate: receita.MODELOS["062"].ate, sem: receita.MODELOS["062"].sem }, { ate: "062", sem: [] }, "etapa 062 = inventário inteiro até a 062");
   assert.throws(() => estadoDaSuite(raiz, path.join(raiz, "lib", "nova", "nova.postgres.test.ts")), /sem estado declarado/);
   // Fidelidade 3b (Astra r3): as suítes de comportamento da área também rodam sobre a 160; link do cliente: também sobre a 161, e o mapa da guarda e a exportação rodam nas duas e na 162 (atribuição de anúncios).
-  assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161"] });
+  assert.deepEqual(ESTADO_POSTGRES["lib/guarda/mapa-dados.postgres.test.ts"], { descartavel: "162", tambem: ["160", "161", "165-sem-161", "165-161-depois"] });
+  // Ordem real de production (17/12/2026): a 161 aplicada depois da 162, da 163 e da 165.
+  assert.deepEqual([receita.MODELOS["165-sem-161"].sem, receita.MODELOS["165-161-depois"].depois], [["098", "161"], ["161"]]);
+  assert.ok(ESTADO_POSTGRES["lib/area-familia/migration-161.postgres.test.ts"].tambem.includes("165-sem-161"), "a 161 sobre a 165");
+  for (const suite of ["area-familia/area-familia", "area-familia/link-cliente", "guarda/mapa-dados", "exportacao/exportacao"]) {
+    for (const modelo of ["165-sem-161", "165-161-depois"]) assert.ok(ESTADO_POSTGRES[`lib/${suite}.postgres.test.ts`].tambem.includes(modelo), `${suite} em ${modelo}`);
+  }
   for (const modelo of ["160", "161", "162"]) assert.ok(ESTADO_POSTGRES["lib/exportacao/exportacao.postgres.test.ts"].tambem.includes(modelo), `exportação sobre a ${modelo}`);
   for (const suite of ["area-familia", "leitura", "acoes", "varias-festas", "festas-passadas"]) {
     assert.ok(ESTADO_POSTGRES[`lib/area-familia/${suite}.postgres.test.ts`].tambem.includes("160"), `${suite} sobre a 160`);
