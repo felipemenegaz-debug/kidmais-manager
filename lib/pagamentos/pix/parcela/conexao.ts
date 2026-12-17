@@ -5,6 +5,10 @@
  * - O código e o token do webhook são devolvidos UMA vez; o banco guarda só o hash.
  * - Desconectar não apaga nada: marca as cobranças abertas para cancelar e encerra a emissão. Webhook e conciliação
  *   continuam até não haver cobrança aberta; só então a credencial é apagada (apagarCredenciaisDrenadas).
+ * - Limite conhecido: cobrança PAGA não segura a credencial. Depois de apagada, devolução ou disputa de uma cobrança
+ *   já baixada daquela versão só é vista se o buffet reconectar a MESMA conta (mesmo ambiente e conta_id): o aviso que
+ *   chega pela rota da versão nova é conciliado com a credencial dela (conciliarCobranca, leituraConexaoId). Buffet que
+ *   desconecta e não reconecta deixa de ser acompanhado no provedor; a devolução, aí, só aparece pelo extrato da conta.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
  * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;

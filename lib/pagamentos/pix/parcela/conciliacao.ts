@@ -469,22 +469,36 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
   return 'AGUARDANDO';
 }
 
-/** Concilia uma cobrança da empresa (já com a empresa comprovada pelo chamador: webhook pela rota, ciclo pela rota). */
-/** Concilia uma cobrança; vindo de um aviso, avisoPagamentoId é o id externo que o provedor mandou nele. */
-export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string, avisoPagamentoId: string | null = null): Promise<ResultadoConciliacao> {
+/** Mesma conta no provedor: mesma empresa, provedor, ambiente e conta_id (versões diferentes da conexão do buffet). */
+export function mesmaConta(a: Pick<LinhaConexao, 'empresa_id' | 'provedor' | 'ambiente' | 'conta_id'>, b: Pick<LinhaConexao, 'empresa_id' | 'provedor' | 'ambiente' | 'conta_id'>) {
+  return a.empresa_id === b.empresa_id && a.provedor === b.provedor && a.ambiente === b.ambiente && a.conta_id === b.conta_id;
+}
+
+/**
+ * Concilia uma cobrança (empresa já comprovada pelo chamador: webhook pela rota, ciclo pela rota); vindo de um aviso,
+ * avisoPagamentoId é o id externo que o provedor mandou nele. A versão da conexão dona da cobrança é sempre a
+ * responsável (referência do provedor e escopo continuam dela). Só quando a credencial dela já foi apagada (drenada) e
+ * o aviso chegou pela rota de outra versão da MESMA conta (leituraConexaoId), a consulta usa a credencial dessa versão:
+ * a devolução depois da reconexão não se perde. Conta ou ambiente diferentes: nunca.
+ */
+export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string, avisoPagamentoId: string | null = null, leituraConexaoId: string | null = null): Promise<ResultadoConciliacao> {
   const lido = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return null;
     const c = await lerCobranca(tx, empresaId, cobrancaId);
     if (!c) return null;
     const conexao = await conexaoPorId(tx, empresaId, c.conexao_id);
-    return conexao ? { c, conexao } : null;
+    if (!conexao) return null;
+    const leitura = !conexao.credencial_cifrada && leituraConexaoId && leituraConexaoId !== conexao.id
+      ? await conexaoPorId(tx, empresaId, leituraConexaoId) : null;
+    return { c, conexao, leitura: leitura?.credencial_cifrada && mesmaConta(leitura, conexao) ? leitura : null };
   });
   if (!lido) return 'SEM_ACAO';
-  // Credencial apagada só depois de drenar (nada aberto nem pagável): não há o que consultar.
-  if (!lido.conexao.credencial_cifrada) return 'SEM_ACAO';
+  // Credencial apagada só depois de drenar (nada aberto nem pagável) e sem outra versão da mesma conta: nada a consultar.
+  const fonte = lido.conexao.credencial_cifrada ? lido.conexao : lido.leitura;
+  if (!fonte) return 'SEM_ACAO';
   let provedor: ProvedorPix;
   try {
-    provedor = provedorDaConexao(lido.conexao, deps);
+    provedor = provedorDaConexao(fonte, deps);
   } catch {
     return 'INDISPONIVEL';
   }
@@ -533,7 +547,7 @@ async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix) {
  * desfecho (inclusive erro, isolado por aviso); o prazo limita a fila na rodada, mas o primeiro aviso sempre é tentado
  * (progresso garantido mesmo com o prazo já consumido por outra fila).
  */
-export async function processarEventosPendentes(deps: DepsPix, empresaId: string, limite = 50, prazo: Prazo = prazoDe(deps, ORCAMENTO_EMPRESA_MS)) {
+export async function processarEventosPendentes(deps: DepsPix, empresaId: string, limite = 50, prazo: Prazo = prazoDe(deps, ORCAMENTO_EMPRESA_MS), antesDeCada?: () => Promise<void>) {
   const eventos = await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
     return (await tx.query<EventoPix>(
@@ -546,6 +560,8 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
   let processados = 0;
   for (const [i, ev] of eventos.entries()) {
     if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
+    // Fora do try: reserva da rodada perdida para outro dono para a rodada (não é falha do aviso).
+    await antesDeCada?.();
     const fechar = (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => deps.transacao(async (tx) => {
       await escopoPix(tx, empresaId);
       await tx.query(
@@ -590,14 +606,21 @@ async function processarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, f
     return fechar(e instanceof ProvedorPixError && e.code === 'NAO_ENCONTRADA' ? 'DESCARTADO' : 'PENDENTE');
   }
   // UUID completo antes do cast: referência alheia com formato parecido não derruba a fila.
+  // Cobrança da empresa por esta versão da conexão ou por outra versão da MESMA conta (reconexão): a dona segue
+  // responsável; a credencial desta só é usada se a da dona já foi apagada. A idempotência por operação evita pendência
+  // repetida se as duas rotas receberem o aviso. Outra conta ou outro ambiente: descarta sem tocar em nada.
   const nossa = referencia && UUID_PIX.test(referencia) ? await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
-    return (await tx.query<{ id: string }>(`SELECT id::text FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid AND conexao_id = $3::uuid`,
-      [referencia, empresaId, ev.conexao_id])).rows[0]?.id ?? null;
+    const linha = (await tx.query<{ id: string; conexao_id: string }>(`SELECT id::text, conexao_id::text FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid`,
+      [referencia, empresaId])).rows[0];
+    if (!linha) return null;
+    if (linha.conexao_id === ev.conexao_id) return linha.id;
+    const dona = await conexaoPorId(tx, empresaId, linha.conexao_id);
+    return dona && mesmaConta(dona, conexao) ? linha.id : null;
   }) : null;
   // Cobrança que não é nossa (a conta do buffet tem outras): descarta sem tocar em nada.
   if (!nossa) return fechar('DESCARTADO');
-  const r = await conciliarCobranca(deps, empresaId, nossa, ev.pagamento_externo_id);
+  const r = await conciliarCobranca(deps, empresaId, nossa, ev.pagamento_externo_id, ev.conexao_id);
   // Emissão ainda em curso (CRIANDO recente): o aviso fica pendente até o id ser gravado ou a busca pela referência ligar.
   return fechar(r === 'INDISPONIVEL' || (r === 'AGUARDANDO' && ev.tentativas < 20) ? 'PENDENTE' : 'PROCESSADO');
 }
@@ -620,11 +643,11 @@ const FILA_CONFERIR =
  * cobranças, nem as abertas seguram as baixadas e as CONFERIR. A ordem dentro de cada fila é persistente (consultado_em e
  * tentado_em, avançados ANTES de cada tentativa, em todo desfecho): nada depende de memória do processo.
  */
-export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
+export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS, antesDeCada?: () => Promise<void>) {
   const relogio = relogioDe(deps);
   const inicio = relogio();
   const fatia = (i: number): Prazo => ({ esgotado: () => relogio() - inicio >= orcamentoMs * FATIAS_DO_ORCAMENTO[i] });
-  await processarEventosPendentes(deps, empresaId, limite, fatia(0));
+  await processarEventosPendentes(deps, empresaId, limite, fatia(0), antesDeCada);
   const resultados: ResultadoConciliacao[] = [];
   for (const n of [0, 1, 2]) {
     const prazo = fatia(n + 1);
@@ -635,6 +658,7 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
     });
     for (const [i, id] of ids.entries()) {
       if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
+      await antesDeCada?.();
       try {
         await deps.transacao(async (tx) => {
           await escopoPix(tx, empresaId);
@@ -646,11 +670,15 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
       }
     }
   }
+  await antesDeCada?.();
   await deps.transacao((tx) => apagarCredenciaisDrenadas(tx, empresaId));
   return resultados;
 }
 
-/** Prazo da reserva da rodada de uma empresa: processo que cai no meio deixa a reserva vencer sozinha. */
+/** Reserva da rodada tomada por outro dono (a nossa venceu): a rodada para sem tocar em mais nada. */
+class RodadaPerdida extends Error {}
+
+/** Prazo da reserva da rodada de uma empresa (renovado antes de cada item): processo que cai deixa a reserva vencer sozinha. */
 export const RESERVA_RODADA_MS = 5 * 60_000;
 /** Rodadas seguidas que um mesmo dono faz quando chegam avisos durante a rodada (depois, o ciclo periódico continua). */
 export const RODADAS_SEGUIDAS_MAX = 3;
@@ -698,10 +726,18 @@ async function encerrarRodada(deps: DepsPix, empresaId: string, dono: string, po
 export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
   const dono = randomUUID();
   if (!await reservarRodada(deps, empresaId, dono)) return 'OCUPADA' as const;
+  // Antes de cada aviso e de cada cobrança: renova a reserva se ainda for deste dono; se outro a tomou (venceu), para.
+  const manter = async () => {
+    const minha = await deps.transacao(async (tx) => (await tx.query(
+      `UPDATE pix_conciliacao_rodadas SET reservada_ate = clock_timestamp() + make_interval(secs => $3) WHERE empresa_id = $1::uuid AND dono = $2::uuid RETURNING 1`,
+      [empresaId, dono, RESERVA_RODADA_MS / 1000])).rows.length > 0);
+    if (!minha) throw new RodadaPerdida();
+  };
   for (let rodada = 1; ; rodada += 1) {
     try {
-      await conciliarEmpresa(deps, empresaId, limite, orcamentoMs);
+      await conciliarEmpresa(deps, empresaId, limite, orcamentoMs, manter);
     } catch (e) {
+      if (e instanceof RodadaPerdida) { deps.log?.('pix_parcela_rodada_perdida', {}); return 'PERDIDA' as const; }
       await encerrarRodada(deps, empresaId, dono, false).catch(() => undefined);
       throw e;
     }

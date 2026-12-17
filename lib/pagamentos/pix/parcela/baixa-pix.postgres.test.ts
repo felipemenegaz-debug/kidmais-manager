@@ -1498,7 +1498,7 @@ test("166 r4 achado 4: avisos lentos não matam de fome abertas, baixadas e CONF
   }
 });
 
-test("166 r4 achados 6, 7 e 8: crédito divergente com uma pendência só; referência alheia livre descartada; expiração pela validade do QR", { skip: !opt(), timeout: 600_000 }, async () => {
+test("166 r4 achados 6 e 7: crédito divergente com uma pendência só; referência alheia livre descartada", { skip: !opt(), timeout: 600_000 }, async () => {
   const R = await abrirReal();
   try {
     const cred = "cred-r4-6";
@@ -1564,6 +1564,16 @@ test("166 r4 achados 6, 7 e 8: crédito divergente com uma pendência só; refer
       assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "ATIVA", "a nossa segue intacta");
     }
 
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r4 achado 8: expiração pela validade do QR (parcela vencida, QR válido 2 dias além)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r4-8";
+    const { E } = await R.empresa(cred);
     // --- achado 8: parcela vencida com QR que vale 2 dias além do vencimento: meia-noite não expira; passada a validade, expira.
     {
       R.sim.validadeQr(2);
@@ -1687,6 +1697,127 @@ test("166 r4 achado 9: rajada de avisos = uma rodada por empresa (reserva no ban
       await conciliarEmpresa(R.deps(), D.id);
       assert.deepEqual((await R.eventos(D.id, "evt_corrida_apagar")).map((e) => e.estado), ["DESCARTADO"]);
       assert.equal((await R.db.query<{ c: Buffer | null }>(`SELECT credencial_cifrada AS c FROM empresa_pix_provedor WHERE id = $1::uuid`, [cd.conexaoId])).rows[0].c, null, "tratado, apagada");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r5 A: devolução depois da reconexão da MESMA conta com a credencial antiga apagada; repetição não cria nada; outra conta é descartada", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const credencialDe = async (id: string) => (await R.db.query<{ c: Buffer | null }>(`SELECT credencial_cifrada AS c FROM empresa_pix_provedor WHERE id = $1::uuid`, [id])).rows[0].c;
+  try {
+    // --- mesma conta: a versão antiga drenou (só PAGA) e teve a credencial apagada; a devolução chega só pela rota nova.
+    const cred = "cred-r5-a";
+    const { E, conexao: velha } = await R.empresa(cred);
+    const { c, cob, externo } = await R.emitida(E);
+    R.sim.pagar(cred, externo);
+    assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "BAIXADA");
+    await desconectarProvedorPix(R.deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await credencialDe(velha.conexaoId), null, "PAGA não segura a credencial: apagada depois de drenar");
+    const nova = await conectarProvedorPix(R.deps(), E.sessao as never, E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+    R.sim.estornar(cred, externo, 100);
+    const evt = `evt_r5a_${cob.id}`;
+    assert.deepEqual(await (await R.avisar(nova, evt, "PAYMENT_REFUNDED", externo)).json(), { recebido: true, duplicado: false });
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.deepEqual((await R.eventos(E.id, evt)).map((l) => [l.conexao, l.estado]), [[nova.conexaoId, "PROCESSADO"]]);
+    assert.deepEqual((await conferir(R.db, c.parcelas[0])).map((x) => [x.motivo, x.estado]), [["DEVOLUCAO_APOS_BAIXA", "ABERTO"]], "um item de devolução");
+    const dona = (await R.db.query<{ conexao: string; estado: string }>(`SELECT conexao_id::text AS conexao, estado FROM parcela_cobrancas_pix WHERE id = $1::uuid`, [cob.id])).rows[0];
+    assert.deepEqual(dona, { conexao: velha.conexaoId, estado: "PAGA" }, "a cobrança continua da versão dona");
+    assert.equal(await credencialDe(velha.conexaoId), null, "nenhuma credencial guardada de volta");
+
+    // --- repetição: a mesma entrega (duplicada) e outro aviso da mesma devolução não criam nada novo.
+    assert.deepEqual(await (await R.avisar(nova, evt, "PAYMENT_REFUNDED", externo)).json(), { recebido: true, duplicado: true });
+    assert.equal((await R.avisar(nova, `${evt}_2`, "PAYMENT_REFUNDED", externo)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.deepEqual((await R.eventos(E.id, `${evt}_2`)).map((l) => l.estado), ["PROCESSADO"]);
+    assert.equal((await conferir(R.db, c.parcelas[0])).length, 1, "nenhuma pendência repetida");
+    assert.equal((await recebimentos(R.db, c.pagamento)).length, 1, "nenhuma baixa repetida");
+
+    // --- outra conta da mesma empresa: um pagamento dela com a referência da nossa cobrança antiga é descartado sem tocar em nada.
+    const { E: F, conexao: fa } = await R.empresa("cred-r5-a-conta1");
+    const fb = await R.emitida(F);
+    R.sim.pagar("cred-r5-a-conta1", fb.externo);
+    assert.equal(await conciliarCobranca(R.deps(), F.id, fb.cob.id), "BAIXADA");
+    await desconectarProvedorPix(R.deps(), F.sessao as never, F.id, { requestId: randomUUID() });
+    await conciliarEmpresa(R.deps(), F.id);
+    assert.equal(await credencialDe(fa.conexaoId), null);
+    const outra = await conectarProvedorPix(R.deps(), F.sessao as never, F.id, { credencial: "cred-r5-a-conta2", provedor: "FALSO" }, { requestId: randomUUID() });
+    const criado = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", { method: "POST", redirect: "error",
+      headers: { access_token: "cred-r5-a-conta2", "content-type": "application/json" },
+      body: JSON.stringify({ customer: "cus_outra", value: 100, dueDate: FUTURO, billingType: "PIX", externalReference: fb.cob.id }) } as never);
+    const alheio = (await criado.json() as { id: string }).id;
+    R.sim.pagar("cred-r5-a-conta2", alheio);
+    R.sim.estornar("cred-r5-a-conta2", alheio, 100);
+    const antes = (await R.db.query(`SELECT to_jsonb(c) AS l FROM parcela_cobrancas_pix c WHERE id = $1::uuid`, [fb.cob.id])).rows[0].l;
+    const evtOutra = `evt_r5a_outra_${fb.cob.id}`;
+    assert.equal((await R.avisar(outra, evtOutra, "PAYMENT_REFUNDED", alheio)).status, 200);
+    await processarEventosPendentes(R.deps(), F.id);
+    assert.deepEqual((await R.eventos(F.id, evtOutra)).map((l) => l.estado), ["DESCARTADO"], "conta diferente: nunca");
+    assert.deepEqual((await R.db.query(`SELECT to_jsonb(c) AS l FROM parcela_cobrancas_pix c WHERE id = $1::uuid`, [fb.cob.id])).rows[0].l, antes, "cobrança intocada");
+    assert.equal((await conferir(R.db, fb.c.parcelas[0])).length, 0, "nenhuma pendência na outra conta");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r5 B: reserva da rodada renovada a cada item; tomada por outro dono, a rodada antiga para", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal(2);
+  const { conciliarEmpresaReservada } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
+  const filas = [R.db, ...R.extras].map(transacaoEmFila);
+  const consultasPay = () => R.sim.chamadas.filter((x) => x.metodo === "GET" && /^\/payments\/pay_[^/]*$/.test(x.caminho)).length;
+  try {
+    const cred = "cred-r5-b";
+    const { E } = await R.empresa(cred);
+    for (let i = 0; i < 3; i += 1) await R.emitida(E);
+    const reserva = async () => (await R.extras[0].query<{ dono: string | null; folga: number | null }>(
+      `SELECT dono::text, extract(epoch FROM reservada_ate - clock_timestamp())::float AS folga FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid`, [E.id])).rows[0];
+
+    // --- rodada longa: o tempo da reserva quase acaba no 1º item; renovada antes do 2º, outra rodada não entra.
+    {
+      let n = 0;
+      let concorrente: string | null = null;
+      let folgaNo2: number | null = null;
+      const longa = async (url: string, init: RequestInit) => {
+        if (/\/payments\/pay_[^/?]*$/.test(new URL(url).pathname)) {
+          n += 1;
+          if (n === 1) await R.extras[0].query(`UPDATE pix_conciliacao_rodadas SET reservada_ate = clock_timestamp() + interval '2 seconds' WHERE empresa_id = $1::uuid`, [E.id]);
+          if (n === 2) {
+            await new Promise((r) => setTimeout(r, 2_500));
+            folgaNo2 = (await reserva()).folga;
+            concorrente = await conciliarEmpresaReservada({ ...R.deps(), transacao: filas[1] }, E.id);
+          }
+        }
+        return R.sim.fetch(url, init as never);
+      };
+      assert.equal(await conciliarEmpresaReservada({ ...R.deps({ fetch: longa as never }), transacao: filas[0] }, E.id), "RODOU");
+      assert.ok(n >= 3, `as três abertas consultadas (${n})`);
+      assert.ok(folgaNo2 !== null && folgaNo2 > 240, `reserva renovada antes do 2º item (folga ${folgaNo2} s)`);
+      assert.equal(concorrente, "OCUPADA", "sem segunda rodada ao mesmo tempo");
+      assert.deepEqual(await reserva(), { dono: null, folga: null }, "liberada ao terminar");
+    }
+
+    // --- reserva tomada por outro dono no meio: a rodada antiga para sem consultar mais nada e não mexe na reserva dele.
+    {
+      const outroDono = randomUUID();
+      let tomada = false;
+      let depois = 0;
+      const tomar = async (url: string, init: RequestInit) => {
+        if (/\/payments\/pay_[^/?]*$/.test(new URL(url).pathname)) {
+          if (tomada) depois += 1;
+          else {
+            tomada = true;
+            await R.extras[0].query(`UPDATE pix_conciliacao_rodadas SET dono = $2::uuid, reservada_ate = clock_timestamp() + interval '1 minute' WHERE empresa_id = $1::uuid`, [E.id, outroDono]);
+          }
+        }
+        return R.sim.fetch(url, init as never);
+      };
+      const antes = consultasPay();
+      assert.equal(await conciliarEmpresaReservada({ ...R.deps({ fetch: tomar as never }), transacao: filas[0] }, E.id), "PERDIDA");
+      assert.equal(depois, 0, "nenhuma consulta depois de perder a reserva");
+      assert.equal(consultasPay() - antes, 1, "parou no item em curso");
+      assert.equal((await reserva()).dono, outroDono, "a reserva do outro dono ficou intacta");
     }
   } finally {
     await R.fechar();
