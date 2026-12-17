@@ -92,8 +92,9 @@ test("V9: bloco único na última página, sem os dois fechos antigos e sem mais
     assert.ok(!tudo.includes(hash), "hash completo só nos comprovantes");
     assert.ok(tudo.includes(`Integridade ${hash.slice(0, 16)}`), "rodapé mantém o começo do hash");
     const fim = ultimaPagina(pdf);
-    for (const t of ["(ASSINATURAS)", "Brasília. Contrato criado em 16/12/2026. Versão 3.", "código de uso único (OTP)", "Registro das assinaturas eletrônicas. Horário de Brasília.", "CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)", "Comprovantes individuais"])
+    for (const t of ["(ASSINATURAS)", "Brasília. Contrato criado em 16/12/2026. Versão 3.", "(As partes aceitam a assinatura eletrônica deste contrato.)", "Registro das assinaturas eletrônicas. Horário de Brasília.", "CONTRATADA (BUFFET)", "CONTRATANTE (CLIENTE)", "Comprovantes individuais"])
       assert.ok(fim.includes(t), `${codigo}: ${t}`);
+    assert.doesNotMatch(tudo, /OTP|Alterações materiais/, codigo);
     assert.doesNotMatch(fim, /Assinado em/, "nada preenchido antes das assinaturas");
     assert.ok(paginas(pdf) <= paginas(gerarPdfContratoOficial(oficial(codigo, 8))), `${codigo}: ${paginas(pdf)} páginas`);
     assert.equal(tudo.split(`/${CHAVE_AREA_ASSINATURAS} [`).length, 2, "uma só área");
@@ -202,7 +203,7 @@ test("modelo da empresa: o mesmo bloco, sem frase que o buffet não escreveu, e 
   const original = gerarPdfContratoOficial({ ...d, marca: { kidmais: false, nome: "Buffet Alegria" } }, { logo: false });
   const antes = ultimaPagina(original);
   assert.ok(antes.includes("(Goiânia/GO. Contrato criado em 16/12/2026. Versão 1.)") && antes.includes("(Contratada: Buffet Alegria Ltda)"));
-  assert.doesNotMatch(antes, /OTP|FORMALIZAÇÃO|INTEGRIDADE E/);
+  assert.doesNotMatch(antes, /As partes aceitam|OTP|FORMALIZAÇÃO|INTEGRIDADE E/);
   const junto = anexarRegistroAssinaturas(original, { ...dados(), marca: { kidmais: false, nome: "Buffet Alegria" } });
   assert.equal(paginas(junto), paginas(original));
   assert.ok(ultimaPagina(junto).includes("(Assinado em 17/12/2026 às 23:30)"));
