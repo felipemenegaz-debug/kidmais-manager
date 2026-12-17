@@ -104,7 +104,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
 | Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b); linhas `[db]` da consulta lenta (6c-1). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2d); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -295,7 +295,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
   113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
-  os mesmos 19 nas 9 exceções.
+  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base.
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
@@ -491,6 +491,19 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   do `console.*`: de 139 acessos em 77 arquivos para 102 em 56. Nova dependência declarada na catraca de fronteiras:
   `area-familia`, `assinatura` e `creditos` -> `log`. Fora: `scripts/` (o `[creditos]` de
   `scripts/assinatura-reconciliar.cjs` segue igual), WhatsApp, IA/MCP, convites, infra da 6a e as avulsas.
+  **6b-2d (17/12/2026), atendimento no WhatsApp**: mais 21 linhas `console.*` de `[Atendimento WhatsApp]` passaram a
+  `registrar()`, no mesmo nível de antes: 13 do `worker.ts`, 3 de `multiempresa.ts`, 1 de `erros.ts`, 1 de
+  `walle/porta.ts` e 1 de `walle/teste.ts` (`lib/whatsapp/atendimento`), mais 2 de
+  `app/api/admin/inteligencia/whatsapp/modelo.ts`. Duas chaves novas: `falha`, o motivo que o atendimento já reduz a
+  código (`motivoSeguro`, causas do áudio, da transcrição e do funil): até 120 caracteres, partes `[A-Z0-9_]+` separadas
+  por `:` (`ATENDIMENTO_MODELO_INDISPONIVEL:HTTP_4XX`, `SQLSTATE_23505`, `23505`) ou `ERRO_<NomeDoErro>`, sem 8 dígitos
+  seguidos; e `quantidade`, inteiro de 0 a 9999. `codigo` não servia: não aceita `:` nem `ERRO_TypeError`. `motivo` tem
+  lista fechada em `status não aplicado`, `entrada cancelada pelo portão` (`cancelarEntrada` passou a receber a união) e
+  `modo modelo pedido - modo efetivo em regras`. O que a equipe faz depois (`tenta de novo`, `atribuir à mão`) saiu do
+  texto da linha. Um teste lê das fontes as causas do modelo, da transcrição, do download e do worker e reprova se alguma
+  sair `[omitido]`. Linha do worker em segundo plano, fora de `rota()`, sai sem `req`, `rota` e `empresa`. Catraca do
+  `console.*`: de 102 acessos em 56 arquivos para 81 em 50. Fora: webhooks Gupshup/Meta, IA/MCP, convites, infra da 6a e
+  as avulsas.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

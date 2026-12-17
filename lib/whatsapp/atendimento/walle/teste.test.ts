@@ -109,7 +109,7 @@ test('testarWallE: pedido de parar bloqueia como na recepção, sem chamar a por
   const avisos: unknown[] = []; const aviso = console.warn; console.warn = (...a: unknown[]) => { avisos.push(a); };
   try { assert.deepEqual(await carregarTeste([], porta).testarWallE({} as never, 'quanto custa?', porta as never), { desfecho: 'FALHA', entendidoPor: null, respostas: [], motivos: [tipos.NOME_MOTIVO.FALHA], mensagem: 'quanto custa?' }); }
   finally { console.warn = aviso; }
-  assert.equal(chamadas, 1); assert.ok(!JSON.stringify(avisos).includes('quanto custa'), 'o texto digitado não vai para o log');
+  assert.equal(chamadas, 1); assert.deepEqual(avisos, [['[Atendimento WhatsApp] teste do Wall-e falhou {"falha":"ATENDIMENTO_X"}']]); assert.ok(!JSON.stringify(avisos).includes('quanto custa'), 'o texto digitado não vai para o log');
 });
 
 test('resultadoDoTeste: desfechos do worker, legenda do anexo, fontes rotuladas sem repetição', async () => {
