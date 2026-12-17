@@ -32,8 +32,9 @@ SELECT
 //   094 — 062 com destino, contrato e agenda da revisão da 094 (capacidade, limite do dia e intervalo);
 //   098 — 094 com contrato e agenda da revisão da 098 (invariante de elegibilidade do salão combinado);
 //   114 — 098 com lock_ocupacao e agenda da revisão verificando a trava da configuração da agenda (D-LIB-6);
-//   124 — 114 com a formalização aceitando a assinatura do cliente em papel (PAPEL_CLIENTE).
-// kidmais019_ocupa, bloquear_contrato, lock_ocupacao e proteger_invalidacao são da 019 nos três. O postcheck da 019
+//   124 — 114 com a formalização aceitando a assinatura do cliente em papel (PAPEL_CLIENTE);
+//   163 — 124 com a ocupação avaliando a formalização só do contrato da própria festa (mesmo resultado).
+// bloquear_contrato e proteger_invalidacao são da 019 em todos; kidmais019_ocupa, até o conjunto 124. O postcheck da 019
 // continua exigindo exatamente a 019.
 const corpos = (arquivo, nomes) => {
   if (!fs.existsSync(arquivo)) return [];
@@ -57,6 +58,9 @@ const de114 = de098.length ? corpos('database/migrations/20261031_114_trava_conf
 // 124 (15/11/2026, assinatura do cliente em papel): a formalização passa a aceitar PAPEL_CLIENTE (kidmais124_papel_cliente);
 // o resto fica como na 114.
 const de124 = de114.length ? corpos('database/migrations/20261115_124_assinatura_papel_cliente.sql', ['kidmais019_formalizacao']) : [];
+// 163 (16/12/2026, agenda pública lenta): kidmais019_ocupa compara os contratos com o parâmetro (fid), sem avaliar a formalização
+// dos contratos das outras festas; o resto fica como na 124.
+const de163 = de124.length ? corpos('database/migrations/20261216_163_ocupa_por_festa.sql', ['kidmais019_ocupa']) : [];
 const sobre = (base, novos) => base.map(([n, h]) => novos.find(([x]) => x === n) ?? [n, h]);
 const conjuntos = [['019', functions]];
 if (de061.length) conjuntos.push(['061', sobre(functions, de061)]);
@@ -65,6 +69,7 @@ if (de094.length) conjuntos.push(['094', sobre(sobre(sobre(functions, de061), de
 if (de098.length) conjuntos.push(['098', sobre(sobre(sobre(sobre(functions, de061), de062), de094), de098)]);
 if (de114.length) conjuntos.push(['114', sobre(sobre(sobre(sobre(sobre(functions, de061), de062), de094), de098), de114)]);
 if (de124.length) conjuntos.push(['124', sobre(sobre(sobre(sobre(sobre(sobre(functions, de061), de062), de094), de098), de114), de124)]);
+if (de163.length) conjuntos.push(['163', sobre(sobre(sobre(sobre(sobre(sobre(sobre(functions, de061), de062), de094), de098), de114), de124), de163)]);
 for (const [, lista] of conjuntos) if (lista.length !== 10) throw Error('Conjunto incompleto');
 const estrito = ` NOT EXISTS(SELECT 1 FROM esperadas e WHERE NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
  WHERE n.nspname='public' AND p.proname=e.nome AND NOT p.prosecdef
