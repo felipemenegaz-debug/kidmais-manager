@@ -72,6 +72,25 @@ test("164: base restaurada de um dump (CHECK da 013 com outro texto) passa pelo 
     await a.query("ROLLBACK TO SAVEPOINT s");
     await a.query(corpo(UP));
     await a.query(POS);
+    // Restore de um dump tirado DEPOIS da 164: todo CHECK, índice e gatilho dela é relido do próprio texto.
+    const da164 = await texto();
+    const defs = (await a.query<{ origem: string; indice: string; gatilho: string }>(`SELECT
+      (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = '${D}'::regclass AND conname = 'kidmais164_documentos_origem_check') AS origem,
+      pg_get_indexdef('public.kidmais164_documentos_assinado_uk'::regclass) AS indice,
+      (SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = '${D}'::regclass AND tgname = 'kidmais164_contrato_assinado_trg') AS gatilho`)).rows[0];
+    await trocar(da164);
+    await a.query(`ALTER TABLE ${D} DROP CONSTRAINT kidmais164_documentos_origem_check, ADD CONSTRAINT kidmais164_documentos_origem_check ${defs.origem}`);
+    await a.query("DROP INDEX public.kidmais164_documentos_assinado_uk"); await a.query(defs.indice);
+    await a.query(`DROP TRIGGER kidmais164_contrato_assinado_trg ON ${D}`); await a.query(defs.gatilho);
+    const restaurado164 = await texto();
+    assert.notEqual(restaurado164, da164);
+    await a.query(POS);
+    await a.query("SAVEPOINT s2");
+    for (const [rotulo, def] of [["outro valor", restaurado164.replace("'CONTRATO_ASSINADO'", "'OUTRA'")], ["valor a mais", restaurado164.replace("ARRAY[", "ARRAY[('OUTRA'::character varying)::text, ")], ["não validado", `${restaurado164} NOT VALID`]]) {
+      await trocar(def);
+      await assert.rejects(a.query(POS), /CHECK de categoria fora do formato da 164/, `${rotulo} continua recusado`);
+      await a.query("ROLLBACK TO SAVEPOINT s2");
+    }
   } finally { await a.query("ROLLBACK"); }
 });
 

@@ -527,7 +527,7 @@ const MIGRATIONS = Object.freeze({
   '164': congelar({escopo: 'contrato com a página das assinaturas num arquivo só: contrato_documentos.categoria passa a aceitar CONTRATO_ASSINADO, coluna nova documento_origem_id (FK composta para o contrato da mesma versão, obrigatória só nessa categoria), índice único de um por versão, função kidmais164_contrato_assinado_coerente e gatilho BEFORE INSERT só dessa categoria (mesma versão, revisão e retrato, as duas assinaturas do mesmo documento e os bytes do original preservados); nenhuma linha muda; ACCESS EXCLUSIVE em contrato_documentos até o COMMIT; o código confere o catálogo a cada uso e funciona sem ela',
     arquivos: [['precheck', 'database/checks/20261216_164_precheck.sql', 'b995e8927d59290faef567a432358e937e54f08308e3720077d5126433cb6591'],
       ['migration', 'database/migrations/20261216_164_contrato_com_assinaturas.sql', 'f6bf8f54bfe4c378c31cc51592e90c38ec8652528e9c32d0a369604e6e26df5c'],
-      ['postcheck', 'database/checks/20261216_164_postcheck.sql', '00dd120c83f81c822d03eabeda24186e09793bda4fe13f191e7bff944a18cd4d']],
+      ['postcheck', 'database/checks/20261216_164_postcheck.sql', '0800ebe15ed1a14ce980c88bde0f8d67b6942033701035f6e299b75f71247280']],
     // O CHECK de categoria volta com o MESMO nome: o precheck confere a definição da 013 e o postcheck, a nova.
     criados: [coluna('contrato_documentos', 'documento_origem_id'), funcao('kidmais164_contrato_assinado_coerente()')],
     // CREATE FUNCTION (CREATE no schema); ALTER TABLE, índice e gatilho em contrato_documentos (posse dela), que também é a referenciada.
