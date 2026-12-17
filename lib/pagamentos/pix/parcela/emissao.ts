@@ -11,6 +11,8 @@
  * PIX_PARCELA_PROVEDOR_ENABLED desliga só este caminho.
  */
 import { flagLigada } from '../../../config/ler';
+import { documentoDoSnapshot } from '../../../identidade/documento';
+import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
@@ -72,17 +74,18 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
           [aberta.id, mesmoVencimento ? 'SALDO_ALTERADO' : 'PARCELA_ALTERADA']);
       return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
     }
-    const contratante = (await tx.query<{ nome: string | null; documento: string | null }>(
-      `SELECT coalesce(nullif(btrim(cl.razao_social), ''), cl.nome_completo) AS nome, coalesce(cl.cpf, cl.cnpj) AS documento
-         FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id JOIN clientes cl ON cl.id = f.cliente_id
-        WHERE c.id = $1::uuid AND f.empresa_id = $2::uuid`, [cadeia.contrato_id, empresaId])).rows[0];
-    if (!contratante?.nome || !contratante.documento) return { tipo: 'pronta', resultado: { ok: false, motivo: 'CONTRATANTE_SEM_DOCUMENTO' } };
+    // Contratante da versão financeiramente reconhecida (sob a trava do pagamento), nunca o cadastro atual do cliente.
+    // Troca de contratante com o QR aberto não cancela: o Pix paga a parcela do pagamento, e a baixa revalida saldo e vencimento.
+    const contratante = (await lerPosicaoFinanceira(tx, cadeia.contrato_id)).reconhecida.snapshot.contratante;
+    const documento = contratante ? documentoDoSnapshot(contratante) : null;
+    const nome = contratante?.tipoPessoa === 'PJ' ? contratante.razaoSocial || contratante.nomeFantasia || contratante.nomeCompleto : contratante?.nomeCompleto;
+    if (!nome?.trim() || !documento) return { tipo: 'pronta', resultado: { ok: false, motivo: 'CONTRATANTE_SEM_DOCUMENTO' } };
     const vencimento = titulo.vencimento < hoje ? hoje : titulo.vencimento;
     const id = (await tx.query<{ id: string }>(
       `INSERT INTO parcela_cobrancas_pix (empresa_id, conexao_id, pagamento_id, plano_id, parcela_id, numero_parcela, valor_centavos, vencimento, parcela_vencimento, tentativas)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8::date, $9::date, 1) RETURNING id::text`,
       [empresaId, conexao.id, cadeia.pagamento_id, cadeia.plano_id, cadeia.parcela_id, titulo.parcela, titulo.saldoCentavos, vencimento, titulo.vencimento])).rows[0].id;
-    return { tipo: 'criar', cobrancaId: id, conexaoId: conexao.id, pagamentoId: cadeia.pagamento_id, valorCentavos: titulo.saldoCentavos, vencimento, numero: titulo.parcela, nome: contratante.nome, documento: contratante.documento };
+    return { tipo: 'criar', cobrancaId: id, conexaoId: conexao.id, pagamentoId: cadeia.pagamento_id, valorCentavos: titulo.saldoCentavos, vencimento, numero: titulo.parcela, nome, documento: documento.valor };
   });
   if (preparada.tipo === 'pronta') return preparada.resultado;
 

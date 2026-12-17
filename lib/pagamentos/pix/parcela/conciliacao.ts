@@ -8,8 +8,10 @@
  * financeiras → cobrança, a parcela é revalidada na posição atual (saldo E vencimento iguais aos da emissão) e a baixa sai pelo ator SISTEMA
  * (registrarRecebimentoPixConciliado), com data efetiva e tarifa (bruto − líquido validado). Qualquer divergência vira
  * um item "a conferir" (um por motivo e operação) e a cobrança sai do conjunto aberto como CONFERIR — nunca baixa errada.
- * PAYMENT_CONFIRMED (CONFIRMED) é só prudência: espera. RECEIVED_IN_CASH vai a conferir. Devolução depois da baixa: um
- * item por operação. Criação incerta: procura pela referência (1 liga; 0 tenta de novo e depois conferir; várias = conferir).
+ * PAYMENT_CONFIRMED (CONFIRMED) é só prudência: espera. RECEIVED_IN_CASH vai a conferir. Devolução ou disputa depois da
+ * baixa: uma pendência aberta por cobrança (verificarAposBaixa). Cobrança ainda pagável com valor ou forma diferentes do
+ * emitido: COBRANCA_DIVERGENTE (sai do conjunto aberto e é excluída no provedor). Criação incerta: procura pela
+ * referência (1 liga; 0 tenta de novo e depois conferir; várias = conferir).
  *
  * Fora do conjunto aberto (CONFERIR, CANCELADA, EXPIRADA, FALHOU) a cobrança ainda é olhada: crédito tardio vira item
  * CREDITO_TARDIO (um por operação, nunca baixa sozinho) e, em CONFERIR, a conferência periódica reconsulta e exclui no
@@ -28,7 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
 import { registrarRecebimentoPixConciliado, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { ProvedorPixError, STATUS_DISPUTA, UUID_PIX, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
-import { apagarCredenciaisDrenadas, conexaoPorId, provedorDaConexao, type LinhaConexao } from './conexao.ts';
+import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, sha256, type DepsPix } from './banco.ts';
 
@@ -43,7 +45,7 @@ const COLUNAS = `id::text, empresa_id::text, conexao_id::text, pagamento_id::tex
   parcela_vencimento::text, inconclusivas, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
 
 export type MotivoConferir = 'VALOR_DIVERGENTE' | 'SALDO_DIVERGENTE' | 'PARCELA_INELEGIVEL' | 'VENCIMENTO_ALTERADO' | 'BAIXA_RECUSADA' | 'NAO_E_PIX'
-  | 'RECEBIDO_EM_DINHEIRO' | 'DEVOLUCAO_OU_DISPUTA' | 'COBRANCA_ENCERRADA' | 'CRIACAO_INCERTA' | 'VARIAS_COBRANCAS' | 'DEVOLUCAO_APOS_BAIXA' | 'DISPUTA_APOS_BAIXA'
+  | 'RECEBIDO_EM_DINHEIRO' | 'DEVOLUCAO_OU_DISPUTA' | 'COBRANCA_ENCERRADA' | 'CRIACAO_INCERTA' | 'VARIAS_COBRANCAS' | 'DEVOLUCAO_APOS_BAIXA' | 'COBRANCA_DIVERGENTE'
   | 'CREDITO_TARDIO' | 'DADOS_INCONCLUSIVOS' | 'AVISO_SEM_CONCLUSAO';
 
 /** Tentativas de busca pela referência antes de mandar a criação incerta para conferência manual. */
@@ -94,12 +96,16 @@ async function naCobranca<T>(deps: DepsPix, c: LinhaCobrancaPix, trabalho: (tx: 
 
 /**
  * Motivos de um crédito RECEBIDO que não virou baixa: o item leva o id do pagamento no provedor como operação. O mesmo
- * crédito visto de novo (outro aviso, conferência periódica) não abre CREDITO_TARDIO, nem depois de resolvido.
+ * crédito visto de novo (outro aviso, conferência periódica) não abre CREDITO_TARDIO, nem depois de resolvido. Cobrança
+ * ainda pagável divergente (COBRANCA_DIVERGENTE) não está aqui: o crédito que vier depois nela abre CREDITO_TARDIO.
  */
 const MOTIVOS_DE_CREDITO: readonly MotivoConferir[] = ['VALOR_DIVERGENTE', 'SALDO_DIVERGENTE', 'PARCELA_INELEGIVEL', 'VENCIMENTO_ALTERADO',
   'BAIXA_RECUSADA', 'NAO_E_PIX', 'RECEBIDO_EM_DINHEIRO', 'DEVOLUCAO_OU_DISPUTA', 'DADOS_INCONCLUSIVOS'];
 
-/** Sempre com a cobrança travada (naCobranca): dois avisos do mesmo crédito não abrem duas pendências. */
+/**
+ * Sempre com a cobrança travada (naCobranca): dois avisos do mesmo crédito não abrem duas pendências, e a cobrança tem
+ * no máximo uma devolução/disputa aberta (DEVOLUCAO_APOS_BAIXA).
+ */
 async function registrarConferir(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoConferir, operacao = '', valorCentavos: number | null = null) {
   await escopoPix(tx, c.empresa_id);
   await tx.query(
@@ -107,6 +113,8 @@ async function registrarConferir(tx: DbExecutor, c: LinhaCobrancaPix, motivo: Mo
      SELECT $1::uuid, $2::uuid, $3::uuid, $4::text, $5::text, $6::bigint
       WHERE NOT ($4::text = 'CREDITO_TARDIO' AND $5::text <> '' AND EXISTS (
               SELECT 1 FROM pix_a_conferir WHERE cobranca_id = $2::uuid AND operacao = $5::text AND motivo = ANY ($7::text[])))
+        AND NOT ($4::text = 'DEVOLUCAO_APOS_BAIXA' AND EXISTS (
+              SELECT 1 FROM pix_a_conferir WHERE cobranca_id = $2::uuid AND motivo = $4::text AND estado = 'ABERTO'))
      ON CONFLICT (cobranca_id, motivo, operacao) DO NOTHING`,
     [c.empresa_id, c.id, c.parcela_id, motivo, operacao, valorCentavos, MOTIVOS_DE_CREDITO]);
 }
@@ -240,8 +248,12 @@ async function resolverIncerta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
       return 'AGUARDANDO';
     });
   const achada = achadas[0];
-  if (achada.valorCentavos !== Number(c.valor_centavos))
-    return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'VALOR_DIVERGENTE', achada.id, achada.valorCentavos));
+  // Valor ou forma diferentes do emitido, antes de ligar o QR: crédito já recebido vai a conferir como crédito; ainda
+  // pagável = COBRANCA_DIVERGENTE (a conferência periódica a exclui, e o crédito que vier depois abre CREDITO_TARDIO).
+  if (achada.valorCentavos !== Number(c.valor_centavos) || achada.billingType !== 'PIX')
+    return naCobranca(deps, c, (tx, atual) => STATUS_CREDITO.has(achada.status)
+      ? paraConferir(tx, atual, achada.billingType !== 'PIX' ? 'NAO_E_PIX' : 'VALOR_DIVERGENTE', achada.id, achada.valorCentavos, true)
+      : paraConferir(tx, atual, 'COBRANCA_DIVERGENTE', achada.id, achada.valorCentavos));
   let qr: { copiaECola: string; expiraEm: Date | null } | null = null;
   try { qr = await provedor.qrCode(achada.id); } catch { qr = null; }
   const ligada = await naCobranca(deps, c, async (tx, atual) => {
@@ -294,23 +306,29 @@ async function outrasDaReferencia(c: LinhaCobrancaPix, provedor: ProvedorPix, av
   return { creditos, viva };
 }
 
+/** Aviso que acordou a conciliação: id do pagamento no provedor, tipo do evento e id da entrega. */
+export type AvisoPix = { pagamentoId: string; tipo: string | null; eventoId: string };
+
 /**
- * Depois da baixa: devolução (um item por operação) e disputa ficam a conferir; segundo crédito com a mesma referência
- * (pelo id do aviso e pela busca da referência: uma consulta a mais por baixada recente na rodada) vira CREDITO_TARDIO.
+ * Depois da baixa: UMA pendência aberta por cobrança (DEVOLUCAO_APOS_BAIXA) por qualquer sinal: status de devolução ou
+ * disputa, total de devoluções > 0 ou aviso de devolução/disputa desta cobrança (só depois de a consulta provar que é a
+ * nossa; abre mesmo que a consulta ainda não mostre nada). A operação é a situação vista (status:quantidade): resolvida,
+ * a mesma situação não reabre; devolução ou disputa nova muda a situação e abre outra. Segundo crédito com a mesma
+ * referência vira CREDITO_TARDIO.
  */
-async function verificarAposBaixa(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, avisoPagamentoId: string | null = null): Promise<ResultadoConciliacao> {
-  let p: CobrancaProvedor; let estornos: Awaited<ReturnType<ProvedorPix['estornos']>>;
+async function verificarAposBaixa(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, aviso: AvisoPix | null): Promise<ResultadoConciliacao> {
+  let p: CobrancaProvedor; let devolucoes: number;
   try {
     p = await provedor.consultar(c.id_externo!);
-    estornos = await provedor.estornos(c.id_externo!);
+    devolucoes = await provedor.devolucoes(c.id_externo!);
   } catch {
     return 'INDISPONIVEL';
   }
-  const outras = await outrasDaReferencia(c, provedor, avisoPagamentoId, true);
+  const avisoDeDevolucao = aviso?.pagamentoId === c.id_externo && p.referencia === c.id && /REFUND|CHARGEBACK/.test(aviso.tipo ?? '');
+  const sinal = STATUS_DISPUTA.has(p.status) || devolucoes > 0 || avisoDeDevolucao ? `${p.status}:${devolucoes}` : null;
+  const outras = await outrasDaReferencia(c, provedor, aviso?.pagamentoId ?? null, true);
   await naCobranca(deps, c, async (tx, atual) => {
-    for (const e of estornos) await registrarConferir(tx, atual, 'DEVOLUCAO_APOS_BAIXA', e.operacao, e.valorCentavos);
-    if (p.status.startsWith('CHARGEBACK') || p.status === 'AWAITING_CHARGEBACK_REVERSAL')
-      await registrarConferir(tx, atual, 'DISPUTA_APOS_BAIXA', p.status, p.valorCentavos);
+    if (sinal) await registrarConferir(tx, atual, 'DEVOLUCAO_APOS_BAIXA', sinal, p.valorCentavos);
     for (const o of outras?.creditos ?? []) await registrarConferir(tx, atual, 'CREDITO_TARDIO', o.id, o.valorCentavos);
   });
   if (outras?.creditos.length) deps.log?.('pix_parcela_credito_tardio', { cobrancaId: c.id });
@@ -384,8 +402,9 @@ async function verificarForaDoConjunto(deps: DepsPix, c: LinhaCobrancaPix, prove
   });
 }
 
-async function conciliarLinha(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, padrao: ResultadoConciliacao = 'SEM_ACAO', avisoPagamentoId: string | null = null): Promise<ResultadoConciliacao> {
-  if (c.estado === 'PAGA') return verificarAposBaixa(deps, c, provedor, avisoPagamentoId);
+async function conciliarLinha(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, padrao: ResultadoConciliacao = 'SEM_ACAO', aviso: AvisoPix | null = null): Promise<ResultadoConciliacao> {
+  if (c.estado === 'PAGA') return verificarAposBaixa(deps, c, provedor, aviso);
+  const avisoPagamentoId = aviso?.pagamentoId ?? null;
   if (c.estado === 'CRIANDO') {
     if (deps.agora().getTime() - new Date(c.criado_em).getTime() < CRIANDO_PARADO_MS) return 'AGUARDANDO';
     return resolverIncerta(deps, c, conexao, provedor);
@@ -423,13 +442,13 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
     if (e instanceof ProvedorPixError && e.code === 'NAO_ENCONTRADA') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'COBRANCA_ENCERRADA', '', null, true));
     return 'INDISPONIVEL';
   }
-  if (p.referencia !== c.id) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'BAIXA_RECUSADA', p.id));
+  if (p.referencia !== c.id) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'COBRANCA_DIVERGENTE', p.id));
   if (p.status === 'RECEIVED') {
     if (p.billingType !== 'PIX') return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'NAO_E_PIX', p.id, p.valorCentavos, true));
     if (p.valorCentavos !== Number(c.valor_centavos)) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'VALOR_DIVERGENTE', p.id, p.valorCentavos, true));
-    let estornos;
-    try { estornos = await provedor.estornos(p.id); } catch { return 'INDISPONIVEL'; }
-    if (estornos.length) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', p.id, p.valorCentavos, true));
+    let devolucoes;
+    try { devolucoes = await provedor.devolucoes(p.id); } catch { return 'INDISPONIVEL'; }
+    if (devolucoes > 0) return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'DEVOLUCAO_OU_DISPUTA', p.id, p.valorCentavos, true));
     const dados = dadosDoCredito(p, deps.agora());
     if (!dados) return creditoInconclusivo(deps, c, p);
     return baixar(deps, c, conexao, p, dados);
@@ -447,6 +466,9 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
   }
   if (p.status === 'PENDING' || p.status === 'OVERDUE') {
     if (c.estado === 'CANCELANDO' || c.cancelar) return encerrarNoProvedor(deps, c, provedor, false);
+    // Alterada no provedor (valor ou forma diferentes do emitido): o QR não é reaproveitado; a conferência periódica a exclui.
+    if (p.valorCentavos !== Number(c.valor_centavos) || p.billingType !== 'PIX')
+      return naCobranca(deps, c, (tx, atual) => paraConferir(tx, atual, 'COBRANCA_DIVERGENTE', p.id, p.valorCentavos));
     if (qrVencido(c, deps.agora())) {
       const marcada = await naCobranca(deps, c, async (tx, atual) => {
         if (atual.estado !== 'ATIVA') return false;
@@ -469,41 +491,35 @@ async function conciliarAberta(deps: DepsPix, c: LinhaCobrancaPix, conexao: Linh
   return 'AGUARDANDO';
 }
 
-/** Mesma conta no provedor: mesma empresa, provedor, ambiente e conta_id (versões diferentes da conexão do buffet). */
-export function mesmaConta(a: Pick<LinhaConexao, 'empresa_id' | 'provedor' | 'ambiente' | 'conta_id'>, b: Pick<LinhaConexao, 'empresa_id' | 'provedor' | 'ambiente' | 'conta_id'>) {
-  return a.empresa_id === b.empresa_id && a.provedor === b.provedor && a.ambiente === b.ambiente && a.conta_id === b.conta_id;
-}
-
 /**
- * Concilia uma cobrança (empresa já comprovada pelo chamador: webhook pela rota, ciclo pela rota); vindo de um aviso,
- * avisoPagamentoId é o id externo que o provedor mandou nele. A versão da conexão dona da cobrança é sempre a
- * responsável (referência do provedor e escopo continuam dela). Só quando a credencial dela já foi apagada (drenada) e
- * o aviso chegou pela rota de outra versão da MESMA conta (leituraConexaoId), a consulta usa a credencial dessa versão:
- * a devolução depois da reconexão não se perde. Conta ou ambiente diferentes: nunca.
+ * Concilia uma cobrança (empresa já comprovada pelo chamador pela rota). A versão dona segue responsável; a consulta usa a
+ * credencial viva da MESMA conta (credencialDaConta), então a devolução depois da reconexão não se perde.
  */
-export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string, avisoPagamentoId: string | null = null, leituraConexaoId: string | null = null): Promise<ResultadoConciliacao> {
+export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string, aviso: AvisoPix | null = null): Promise<ResultadoConciliacao> {
   const lido = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return null;
     const c = await lerCobranca(tx, empresaId, cobrancaId);
     if (!c) return null;
     const conexao = await conexaoPorId(tx, empresaId, c.conexao_id);
     if (!conexao) return null;
-    const leitura = !conexao.credencial_cifrada && leituraConexaoId && leituraConexaoId !== conexao.id
-      ? await conexaoPorId(tx, empresaId, leituraConexaoId) : null;
-    return { c, conexao, leitura: leitura?.credencial_cifrada && mesmaConta(leitura, conexao) ? leitura : null };
+    return { c, conexao, fonte: await credencialDaConta(tx, conexao) };
   });
-  if (!lido) return 'SEM_ACAO';
-  // Credencial apagada só depois de drenar (nada aberto nem pagável) e sem outra versão da mesma conta: nada a consultar.
-  const fonte = lido.conexao.credencial_cifrada ? lido.conexao : lido.leitura;
-  if (!fonte) return 'SEM_ACAO';
+  // Sem credencial viva na conta (drenada e não reconectada): nada a consultar.
+  if (!lido?.fonte) return 'SEM_ACAO';
   let provedor: ProvedorPix;
   try {
-    provedor = provedorDaConexao(fonte, deps);
+    provedor = provedorDaConexao(lido.fonte, deps);
   } catch {
     return 'INDISPONIVEL';
   }
-  return conciliarLinha(deps, lido.c, lido.conexao, provedor, 'SEM_ACAO', avisoPagamentoId);
+  return conciliarLinha(deps, lido.c, lido.conexao, provedor, 'SEM_ACAO', aviso);
 }
+
+/** Reserva da rodada tomada por outro dono (a nossa venceu): a rodada para sem tocar em mais nada. */
+class RodadaPerdida extends Error {}
+
+/** Tempo de um item, bem abaixo da reserva da rodada: estourado, as chamadas seguintes ao provedor viram incertas. */
+export const PRAZO_ITEM_MS = 60_000;
 
 type Prazo = { esgotado: () => boolean };
 const relogioDe = (deps: DepsPix) => deps.relogioMs ?? (() => performance.now());
@@ -513,18 +529,32 @@ function prazoDe(deps: DepsPix, ms: number): Prazo {
   return { esgotado: () => relogio() - inicio >= ms };
 }
 
-type EventoPix = { id: string; conexao_id: string; pagamento_externo_id: string | null; tentativas: number; esgotado: boolean };
+function comPrazoDoItem(deps: DepsPix): DepsPix {
+  return { ...deps, esgotado: prazoDe(deps, PRAZO_ITEM_MS).esgotado };
+}
+
+type EventoPix = { id: string; conexao_id: string; evento_id: string; tipo: string | null; pagamento_externo_id: string | null; tentativas: number; esgotado: boolean };
+
+/** Mesma conta da versão que recebeu o aviso (empresa, provedor, ambiente e conta_id), qualquer versão dela. */
+const DA_MESMA_CONTA = `JOIN empresa_pix_provedor d ON d.id = c.conexao_id
+  JOIN empresa_pix_provedor r ON r.id = $2::uuid AND r.empresa_id = d.empresa_id AND r.provedor = d.provedor AND r.ambiente = d.ambiente AND r.conta_id = d.conta_id`;
+const COBRANCA_DO_ID_EXTERNO = `SELECT c.id::text FROM parcela_cobrancas_pix c ${DA_MESMA_CONTA} WHERE c.empresa_id = $1::uuid AND c.id_externo = $3`;
+const COBRANCA_DA_REFERENCIA = `SELECT c.id::text FROM parcela_cobrancas_pix c ${DA_MESMA_CONTA} WHERE c.empresa_id = $1::uuid AND c.id = $3::uuid`;
+
+/** Cobrança nossa, de qualquer versão da MESMA conta do aviso, pelo id externo ou (UUID) pela referência. */
+async function cobrancaDaConta(deps: DepsPix, empresaId: string, conexaoId: string, chave: string, sql: string) {
+  return deps.transacao(async (tx) => {
+    await escopoPix(tx, empresaId);
+    return (await tx.query<{ id: string }>(sql, [empresaId, conexaoId, chave])).rows[0]?.id ?? null;
+  });
+}
 
 /**
  * Aviso que não concluiu em AVISO_TENTATIVAS_MAX tentativas e AVISO_IDADE_MAX_MS: ESGOTADO (deixa de segurar a
  * credencial) e, se aponta para uma cobrança nossa, item AVISO_SEM_CONCLUSAO para a Gestão (a parcela fica bloqueada).
  */
 async function esgotarAviso(deps: DepsPix, empresaId: string, ev: EventoPix) {
-  const cobranca = ev.pagamento_externo_id ? await deps.transacao(async (tx) => {
-    await escopoPix(tx, empresaId);
-    return (await tx.query<{ id: string }>(`SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND conexao_id = $2::uuid AND id_externo = $3`,
-      [empresaId, ev.conexao_id, ev.pagamento_externo_id])).rows[0]?.id ?? null;
-  }) : null;
+  const cobranca = ev.pagamento_externo_id ? await cobrancaDaConta(deps, empresaId, ev.conexao_id, ev.pagamento_externo_id, COBRANCA_DO_ID_EXTERNO) : null;
   const marcar = async (tx: DbExecutor) => {
     await escopoPix(tx, empresaId);
     await tx.query(`UPDATE pix_provedor_eventos SET estado = 'ESGOTADO', tentativas = least(tentativas + 1, 32767), tentado_em = clock_timestamp(),
@@ -551,7 +581,7 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
   const eventos = await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
     return (await tx.query<EventoPix>(
-      `SELECT id::text, conexao_id::text, pagamento_externo_id, tentativas,
+      `SELECT id::text, conexao_id::text, evento_id, tipo, pagamento_externo_id, tentativas,
               (tentativas >= $3 AND recebido_em < clock_timestamp() - make_interval(secs => $4)) AS esgotado
          FROM pix_provedor_eventos
         WHERE empresa_id = $1::uuid AND estado = 'PENDENTE' ORDER BY tentado_em, recebido_em, id LIMIT $2`,
@@ -571,9 +601,10 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
     });
     try {
       if (ev.esgotado) { await esgotarAviso(deps, empresaId, ev); continue; }
-      await processarAviso(deps, empresaId, ev, fechar);
+      await processarAviso(comPrazoDoItem(deps), empresaId, ev, fechar);
       processados += 1;
     } catch (e) {
+      if (e instanceof RodadaPerdida) throw e;
       // Falha isolada: este aviso volta para o fim da fila (tentado_em) e os demais seguem.
       deps.log?.('pix_parcela_aviso_erro', { codigo: String((e as { code?: unknown })?.code ?? 'ERRO') });
       try { await fechar('PENDENTE'); } catch { /* a próxima rodada tenta de novo */ }
@@ -584,43 +615,32 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
 
 async function processarAviso(deps: DepsPix, empresaId: string, ev: EventoPix, fechar: (estado: 'PROCESSADO' | 'DESCARTADO' | 'PENDENTE') => Promise<void>) {
   if (!ev.pagamento_externo_id) return fechar('DESCARTADO');
-  const achada = await deps.transacao(async (tx) => {
-    await escopoPix(tx, empresaId);
-    return (await tx.query<{ id: string }>(`SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND conexao_id = $2::uuid AND id_externo = $3`,
-      [empresaId, ev.conexao_id, ev.pagamento_externo_id])).rows[0]?.id ?? null;
-  });
+  const aviso: AvisoPix = { pagamentoId: ev.pagamento_externo_id, tipo: ev.tipo, eventoId: ev.evento_id };
+  const achada = await cobrancaDaConta(deps, empresaId, ev.conexao_id, ev.pagamento_externo_id, COBRANCA_DO_ID_EXTERNO);
   if (achada) {
-    const r = await conciliarCobranca(deps, empresaId, achada, ev.pagamento_externo_id);
+    const r = await conciliarCobranca(deps, empresaId, achada, aviso);
     // Provedor fora (ou outra cobrança da referência ainda viva): o aviso fica PENDENTE (só vira PROCESSADO depois de tratado).
     return fechar(r === 'INDISPONIVEL' ? 'PENDENTE' : 'PROCESSADO');
   }
   // Aviso antes de o id ser gravado (criação incerta) ou de outra cobrança da mesma referência: a referência diz qual é.
-  const conexao = await deps.transacao((tx) => conexaoPorId(tx, empresaId, ev.conexao_id));
-  // Credencial apagada (só depois de drenar): nada nosso a consultar.
-  if (!conexao?.credencial_cifrada) return fechar('DESCARTADO');
+  const fonte = await deps.transacao(async (tx) => {
+    const conexao = await conexaoPorId(tx, empresaId, ev.conexao_id);
+    return conexao ? credencialDaConta(tx, conexao) : null;
+  });
+  // Sem credencial viva na conta (só depois de drenar): nada nosso a consultar.
+  if (!fonte) return fechar('DESCARTADO');
   let referencia: string | null = null;
   try {
-    referencia = (await provedorDaConexao(conexao, deps).consultar(ev.pagamento_externo_id)).referencia;
+    referencia = (await provedorDaConexao(fonte, deps).consultar(ev.pagamento_externo_id)).referencia;
   } catch (e) {
     // 404: não existe na conta; provedor fora: PENDENTE até tratar.
     return fechar(e instanceof ProvedorPixError && e.code === 'NAO_ENCONTRADA' ? 'DESCARTADO' : 'PENDENTE');
   }
-  // UUID completo antes do cast: referência alheia com formato parecido não derruba a fila.
-  // Cobrança da empresa por esta versão da conexão ou por outra versão da MESMA conta (reconexão): a dona segue
-  // responsável; a credencial desta só é usada se a da dona já foi apagada. A idempotência por operação evita pendência
-  // repetida se as duas rotas receberem o aviso. Outra conta ou outro ambiente: descarta sem tocar em nada.
-  const nossa = referencia && UUID_PIX.test(referencia) ? await deps.transacao(async (tx) => {
-    await escopoPix(tx, empresaId);
-    const linha = (await tx.query<{ id: string; conexao_id: string }>(`SELECT id::text, conexao_id::text FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid`,
-      [referencia, empresaId])).rows[0];
-    if (!linha) return null;
-    if (linha.conexao_id === ev.conexao_id) return linha.id;
-    const dona = await conexaoPorId(tx, empresaId, linha.conexao_id);
-    return dona && mesmaConta(dona, conexao) ? linha.id : null;
-  }) : null;
-  // Cobrança que não é nossa (a conta do buffet tem outras): descarta sem tocar em nada.
+  // UUID completo antes do cast: referência alheia com formato parecido não derruba a fila. Cobrança de outra conta ou
+  // de outro ambiente (ou que não é nossa: a conta do buffet tem outras): descarta sem tocar em nada.
+  const nossa = referencia && UUID_PIX.test(referencia) ? await cobrancaDaConta(deps, empresaId, ev.conexao_id, referencia, COBRANCA_DA_REFERENCIA) : null;
   if (!nossa) return fechar('DESCARTADO');
-  const r = await conciliarCobranca(deps, empresaId, nossa, ev.pagamento_externo_id, ev.conexao_id);
+  const r = await conciliarCobranca(deps, empresaId, nossa, aviso);
   // Emissão ainda em curso (CRIANDO recente): o aviso fica pendente até o id ser gravado ou a busca pela referência ligar.
   return fechar(r === 'INDISPONIVEL' || (r === 'AGUARDANDO' && ev.tentativas < 20) ? 'PENDENTE' : 'PROCESSADO');
 }
@@ -664,8 +684,9 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
           await escopoPix(tx, empresaId);
           await tx.query(`UPDATE parcela_cobrancas_pix SET consultado_em = clock_timestamp() WHERE id = $1::uuid AND empresa_id = $2::uuid`, [id, empresaId]);
         });
-        resultados.push(await conciliarCobranca(deps, empresaId, id));
+        resultados.push(await conciliarCobranca(comPrazoDoItem(deps), empresaId, id));
       } catch (e) {
+        if (e instanceof RodadaPerdida) throw e;
         deps.log?.('pix_parcela_conciliacao_erro', { cobrancaId: id, codigo: String((e as { code?: unknown })?.code ?? 'erro') });
       }
     }
@@ -674,9 +695,6 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
   await deps.transacao((tx) => apagarCredenciaisDrenadas(tx, empresaId));
   return resultados;
 }
-
-/** Reserva da rodada tomada por outro dono (a nossa venceu): a rodada para sem tocar em mais nada. */
-class RodadaPerdida extends Error {}
 
 /** Prazo da reserva da rodada de uma empresa (renovado antes de cada item): processo que cai deixa a reserva vencer sozinha. */
 export const RESERVA_RODADA_MS = 5 * 60_000;
@@ -718,6 +736,9 @@ async function encerrarRodada(deps: DepsPix, empresaId: string, dono: string, po
   });
 }
 
+const POSSE_DA_RODADA =
+  `SELECT 1 FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid AND dono = $2::uuid AND reservada_ate > clock_timestamp() FOR SHARE`;
+
 /**
  * Rodada da empresa com reserva no banco: uma por empresa por vez, entre processos e instâncias (rajada de avisos não
  * multiplica as consultas ao provedor). Ocupada = 'OCUPADA' (o pedido fica para o dono). A reserva vence sozinha se o
@@ -727,6 +748,11 @@ export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string
   const dono = randomUUID();
   if (!await reservarRodada(deps, empresaId, dono)) return 'OCUPADA' as const;
   // Antes de cada aviso e de cada cobrança: renova a reserva se ainda for deste dono; se outro a tomou (venceu), para.
+  // E toda transação da rodada começa conferindo a posse (FOR SHARE, primeira trava): perdida no meio do item, nada é gravado.
+  const comPosse: DepsPix = { ...deps, transacao: (trabalho) => deps.transacao(async (tx) => {
+    if (!(await tx.query(POSSE_DA_RODADA, [empresaId, dono])).rows.length) throw new RodadaPerdida();
+    return trabalho(tx);
+  }) };
   const manter = async () => {
     const minha = await deps.transacao(async (tx) => (await tx.query(
       `UPDATE pix_conciliacao_rodadas SET reservada_ate = clock_timestamp() + make_interval(secs => $3) WHERE empresa_id = $1::uuid AND dono = $2::uuid RETURNING 1`,
@@ -735,7 +761,7 @@ export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string
   };
   for (let rodada = 1; ; rodada += 1) {
     try {
-      await conciliarEmpresa(deps, empresaId, limite, orcamentoMs, manter);
+      await conciliarEmpresa(comPosse, empresaId, limite, orcamentoMs, manter);
     } catch (e) {
       if (e instanceof RodadaPerdida) { deps.log?.('pix_parcela_rodada_perdida', {}); return 'PERDIDA' as const; }
       await encerrarRodada(deps, empresaId, dono, false).catch(() => undefined);

@@ -10,9 +10,8 @@
  * Listas paginadas por offset/limit até hasMore=false (lista pela metade nunca prova ausência).
  * Produção do Asaas só no deploy de production (KIDMAIS_DEPLOY_ENV=production) e com chave `$aact_prod_`; sandbox nunca nele.
  */
-import { createHash } from 'node:crypto';
 import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
-import { ID_PROVEDOR, ProvedorPixError, UUID_PIX, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type EstornoProvedor, type ProvedorPix } from './contrato.ts';
+import { ID_PROVEDOR, ProvedorPixError, UUID_PIX, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type ProvedorPix } from './contrato.ts';
 
 export const HOSTS_ASAAS = Object.freeze({
   SANDBOX: 'https://api-sandbox.asaas.com/v3',
@@ -203,7 +202,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
   /**
    * Lista inteira, página por página (offset/limit), até o provedor dizer que acabou (hasMore=false). Sem hasMore
    * booleano, página maior que a pedida, página vazia dizendo que há mais ou o teto de páginas = INCERTO: quem decide
-   * ausência (busca pela referência, devoluções) nunca conclui com a lista pela metade. `achou` para cedo quando um item
+   * ausência (busca pela referência) nunca conclui com a lista pela metade. `achou` para cedo quando um item
    * já responde (chave ativa, cliente existente, carteira).
    */
   async function listaInteira(caminho: string, achou?: (item: unknown) => boolean): Promise<unknown[]> {
@@ -267,16 +266,14 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       const r = (await chamar('DELETE', `/payments/${id(cobranca)}`)) as { deleted?: unknown } | null;
       if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
     },
-    async estornos(cobranca): Promise<EstornoProvedor[]> {
-      return (await listaInteira(`/payments/${id(cobranca)}/refunds`)).map((e) => {
-        const x = e as Record<string, unknown>;
-        const valor = centavos(x.value);
-        const status = texto(x.status, /^[A-Z_]{1,40}$/);
-        // A operação é estável por devolução: o id quando houver; senão a data e o valor (nunca o comprovante ou a descrição).
-        const operacao = typeof x.id === 'string' && ID_PROVEDOR.test(x.id) ? x.id
-          : 'r' + createHash('sha256').update(JSON.stringify([x.dateCreated ?? null, valor])).digest('hex').slice(0, 40);
-        return { operacao, status, valorCentavos: valor };
-      });
+    async devolucoes(cobranca) {
+      // Só a 1ª página: o total (totalCount) diz se há devolução e se surgiu outra. Sem total, só a lista completa responde.
+      const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
+      const d = lista(r);
+      const total = (r as { totalCount?: unknown }).totalCount;
+      if (typeof total === 'number' && Number.isSafeInteger(total) && total >= d.length) return total;
+      if ((r as { hasMore?: unknown }).hasMore === false && d.length <= PAGINA_PIX) return d.length;
+      throw new ProvedorPixError('INCERTO');
     },
   };
 }

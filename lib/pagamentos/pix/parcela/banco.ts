@@ -34,6 +34,8 @@ export type DepsPix = {
   log?: (evento: string, dados: Record<string, string | number | boolean | null>) => void;
   /** Relógio monotônico (ms) do orçamento de tempo por empresa e por rodada; ausente = performance.now(). */
   relogioMs?: () => number;
+  /** Prazo do item da conciliação estourado: as chamadas seguintes ao provedor falham como incertas. */
+  esgotado?: () => boolean;
 };
 
 export function depsPadrao(extra: Partial<DepsPix> = {}): DepsPix {

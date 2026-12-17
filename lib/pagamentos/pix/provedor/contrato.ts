@@ -19,7 +19,6 @@ export type CobrancaProvedor = {
   excluida: boolean;
 };
 export type QrCodeProvedor = { copiaECola: string; expiraEm: Date | null };
-export type EstornoProvedor = { operacao: string; status: string; valorCentavos: number };
 
 export interface ProvedorPix {
   /** Identificador da conta (wallet) da credencial. */
@@ -32,7 +31,8 @@ export interface ProvedorPix {
   consultar(id: string): Promise<CobrancaProvedor>;
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;
   excluir(id: string): Promise<void>;
-  estornos(id: string): Promise<EstornoProvedor[]>;
+  /** Quantas devoluções a cobrança tem (pela 1ª página da lista: o total basta). */
+  devolucoes(id: string): Promise<number>;
 }
 
 /**

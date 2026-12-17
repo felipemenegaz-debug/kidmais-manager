@@ -549,7 +549,7 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
   '166': congelar({escopo: 'baixa automática do Pix das parcelas pela conta Asaas do buffet (L1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir e pix_conciliacao_rodadas (vazias, RLS forçada nas quatro de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos), e o CHECK de pagamento_eventos ampliado só para o ator SISTEMA em RECEBIMENTO_CONFIRMADO com a cobrança Pix; nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
     arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', '6b5e4fcac04550b8bcb916773503a96af7c82771142d63f0e517e5ccd653e413'],
-      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'de7cf1114fec04afde7629a0b1cd54419df4b1c1b74ead8ea8e2235247598b61'],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'e990b599b77cc2407d647fa1e728969545c2ac77d77aafd950947d90db4bf67e'],
       ['postcheck', 'database/checks/20261216_166_postcheck.sql', 'f50edef87c68f54b4d14e65d4f5a648f60886ba8c08d7b7ec16763cb8a639e17']],
     // Todos presentes = presente; nenhum = ausente; mistura = parcial. O CHECK de pagamento_eventos volta com o MESMO nome: o precheck
     // confere a definição da 015 e o postcheck, a nova.

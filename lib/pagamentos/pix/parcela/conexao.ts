@@ -6,9 +6,9 @@
  * - Desconectar não apaga nada: marca as cobranças abertas para cancelar e encerra a emissão. Webhook e conciliação
  *   continuam até não haver cobrança aberta; só então a credencial é apagada (apagarCredenciaisDrenadas).
  * - Limite conhecido: cobrança PAGA não segura a credencial. Depois de apagada, devolução ou disputa de uma cobrança
- *   já baixada daquela versão só é vista se o buffet reconectar a MESMA conta (mesmo ambiente e conta_id): o aviso que
- *   chega pela rota da versão nova é conciliado com a credencial dela (conciliarCobranca, leituraConexaoId). Buffet que
- *   desconecta e não reconecta deixa de ser acompanhado no provedor; a devolução, aí, só aparece pelo extrato da conta.
+ *   já baixada daquela versão só é vista se o buffet reconectar a MESMA conta (mesmo ambiente e conta_id): aviso, ciclo
+ *   e esgotamento consultam com a credencial viva da conta (credencialDaConta). Buffet que desconecta e não reconecta
+ *   deixa de ser acompanhado no provedor; a devolução, aí, só aparece pelo extrato da conta.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
  * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
@@ -55,12 +55,26 @@ export async function conexaoAtiva(tx: DbExecutor, empresaId: string, travar = f
   return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA'${travar ? ' FOR SHARE' : ''}`, [empresaId])).rows[0] ?? null;
 }
 
+/**
+ * Credencial viva da MESMA conta da versão dona (empresa, provedor, ambiente e conta_id): a da própria dona, senão a da
+ * versão mais nova da conta que ainda tem credencial (reconexão). Outra conta ou outro ambiente: nunca. Nulo = nenhuma.
+ */
+export async function credencialDaConta(tx: DbExecutor, dona: LinhaConexao) {
+  if (dona.credencial_cifrada) return dona;
+  await escopoPix(tx, dona.empresa_id);
+  return (await tx.query<LinhaConexao>(
+    `SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND provedor = $2 AND ambiente = $3 AND conta_id = $4
+        AND credencial_cifrada IS NOT NULL ORDER BY versao DESC LIMIT 1`, [dona.empresa_id, dona.provedor, dona.ambiente, dona.conta_id])).rows[0] ?? null;
+}
+
 /** Adaptador da conexão: mesma API Asaas para ASAAS e FALSO (este só local, sobre o simulador). */
 export function provedorDaConexao(conexao: LinhaConexao, deps: DepsPix): ProvedorPix {
   if (!conexao.credencial_cifrada || !conexao.credencial_iv || !conexao.credencial_tag || !conexao.chave_versao) throw new ProvedorPixError('NAO_ENVIADO');
   if (conexao.provedor === 'FALSO' && !falsoPermitido(deps.env)) throw new ProvedorPixError('NAO_ENVIADO');
   const credencial = decifrarCredencialPix({ cifrado: conexao.credencial_cifrada, iv: conexao.credencial_iv, tag: conexao.credencial_tag, versao: conexao.chave_versao }, conexao.empresa_id, deps.env);
-  const fetch = deps.fetch ?? (conexao.provedor === 'FALSO' ? simuladorLocal().fetch : (url: string, init: RequestInit) => globalThis.fetch(url, init));
+  const base = deps.fetch ?? (conexao.provedor === 'FALSO' ? simuladorLocal().fetch : (url: string, init: RequestInit) => globalThis.fetch(url, init));
+  // Prazo do item estourado: nenhuma chamada nova (o adaptador a trata como incerta).
+  const fetch = (url: string, init: RequestInit) => deps.esgotado?.() ? Promise.reject(new Error('PRAZO_DO_ITEM')) : base(url, init);
   return criarProvedorAsaas({ ambiente: conexao.ambiente, credencial, fetch, env: deps.env });
 }
 

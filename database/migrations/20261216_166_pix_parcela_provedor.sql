@@ -18,7 +18,7 @@
 --   pix_conciliacao_rodadas — reserva da rodada de conciliação por empresa (uma por vez, com prazo para recuperar a de um
 --                            processo que caiu), pedido de nova rodada e fim da última (rodízio entre empresas). Sem dado
 --                            pessoal; sem RLS, como a rota, para o ciclo ordenar as empresas.
---   pix_a_conferir         — crédito recebido que não virou baixa (ou devolução depois da baixa), uma linha por operação.
+--   pix_a_conferir         — crédito recebido que não virou baixa, cobrança divergente ou devolução/disputa depois da baixa.
 --   pagamento_eventos      — o CHECK de ator da 015 passa a admitir SISTEMA em RECEBIMENTO_CONFIRMADO só com a referência
 --                            da cobrança Pix (resultado.cobrancaPixId), conferida por gatilho contra a cobrança aberta.
 --   Invalidação            — um ponto comum (kidmais166_invalidar) chamado por gatilhos nas tabelas que mudam parcela,
@@ -186,7 +186,7 @@ CREATE TABLE pix_provedor_eventos (
   processado_em timestamptz,
   CONSTRAINT kidmais166_eventos_conexao_fk FOREIGN KEY (empresa_id, conexao_id) REFERENCES empresa_pix_provedor (empresa_id, id) ON DELETE RESTRICT,
   -- Uma entrega por VERSÃO da conexão: reconectada a mesma conta enquanto a anterior drena, o mesmo evento chega pelas duas
-  -- rotas e cada versão guarda o seu (a da cobrança concilia; a outra descarta). A idempotência financeira é por operação.
+  -- rotas e cada versão guarda o seu; as duas acham a cobrança pela conta e a conciliação é idempotente por cobrança.
   CONSTRAINT kidmais166_eventos_uk UNIQUE (empresa_id, conexao_id, provedor, evento_id)
 );
 CREATE INDEX kidmais166_eventos_pendentes ON pix_provedor_eventos (empresa_id, tentado_em) WHERE estado = 'PENDENTE';
@@ -200,7 +200,7 @@ CREATE TABLE pix_a_conferir (
   motivo varchar(30) NOT NULL CHECK (motivo IN (
     'VALOR_DIVERGENTE', 'SALDO_DIVERGENTE', 'PARCELA_INELEGIVEL', 'VENCIMENTO_ALTERADO', 'BAIXA_RECUSADA', 'NAO_E_PIX',
     'RECEBIDO_EM_DINHEIRO', 'DEVOLUCAO_OU_DISPUTA', 'COBRANCA_ENCERRADA', 'CRIACAO_INCERTA', 'VARIAS_COBRANCAS',
-    'DEVOLUCAO_APOS_BAIXA', 'DISPUTA_APOS_BAIXA', 'CREDITO_TARDIO', 'DADOS_INCONCLUSIVOS', 'AVISO_SEM_CONCLUSAO')),
+    'DEVOLUCAO_APOS_BAIXA', 'COBRANCA_DIVERGENTE', 'CREDITO_TARDIO', 'DADOS_INCONCLUSIVOS', 'AVISO_SEM_CONCLUSAO')),
   operacao varchar(100) NOT NULL DEFAULT '' CHECK (operacao ~ '^[A-Za-z0-9_.:-]{0,100}$'),
   valor_centavos bigint CHECK (valor_centavos IS NULL OR valor_centavos >= 0),
   estado varchar(10) NOT NULL DEFAULT 'ABERTO' CHECK (estado IN ('ABERTO', 'RESOLVIDO')),

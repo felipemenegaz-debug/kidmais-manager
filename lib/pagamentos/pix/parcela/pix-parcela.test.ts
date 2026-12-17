@@ -107,11 +107,10 @@ test("simulador: devolução parcial e total, pagamento em dinheiro e valor dive
   await assert.rejects(p.excluir(c.id), classe("RECUSADO"), "paga não se exclui");
   sim.estornar("cred", c.id, 30);
   assert.equal((await p.consultar(c.id)).status, "RECEIVED", "parcial não muda o status");
-  assert.deepEqual((await p.estornos(c.id)).map((e) => e.valorCentavos), [3000]);
+  assert.equal(await p.devolucoes(c.id), 1);
   sim.estornar("cred", c.id, 70);
   assert.equal((await p.consultar(c.id)).status, "REFUNDED");
-  const operacoes = (await p.estornos(c.id)).map((e) => e.operacao);
-  assert.equal(new Set(operacoes).size, 2, "uma operação por devolução");
+  assert.equal(await p.devolucoes(c.id), 2, "o total conta cada devolução");
   const d = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-02-01", descricao: "x", referencia: "ref2" });
   sim.pagar("cred", d.id, { status: "RECEIVED_IN_CASH" });
   assert.equal((await p.consultar(d.id)).status, "RECEIVED_IN_CASH");
@@ -281,14 +280,14 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   const semHasMore = paginado({ "/payments": () => ({ data: [] }) });
   await assert.rejects(semHasMore.p.buscarPorReferencia("r"), classe("INCERTO"), "sem hasMore não prova ausência");
   const vaziaComMais = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [] }) });
-  await assert.rejects(vaziaComMais.p.estornos("pay_1"), classe("INCERTO"));
+  await assert.rejects(vaziaComMais.p.devolucoes("pay_1"), classe("INCERTO"));
   const sempreMais = paginado({ "/payments": () => ({ hasMore: true, data: [cobrancaCrua("pay_x", { deleted: true })] }) });
   await assert.rejects(sempreMais.p.buscarPorReferencia("r"), classe("INCERTO"), "teto de páginas = INCERTO (mantém o bloqueio)");
   assert.equal(sempreMais.chamadas.length, 20);
-  // Devoluções, chaves, clientes e carteiras usam o mesmo percurso.
-  const estornoNaSegunda = paginado({ "/payments/pay_1/refunds": (u) => Number(u.searchParams.get("offset")) === 0
-    ? { hasMore: true, data: [{ id: "r1", status: "DONE", value: 1 }] } : { hasMore: false, data: [{ id: "r2", status: "DONE", value: 2 }] } });
-  assert.deepEqual((await estornoNaSegunda.p.estornos("pay_1")).map((e) => e.valorCentavos), [100, 200]);
+  // Devoluções: só a 1ª página, pelo total. Chaves, clientes e carteiras usam o percurso inteiro.
+  const devolucoesPeloTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 2, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
+  assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), 2);
+  assert.equal(devolucoesPeloTotal.chamadas.length, 1, "uma página só");
   const chaveNaSegunda = paginado({ "/pix/addressKeys": (u) => Number(u.searchParams.get("offset")) === 0
     ? { hasMore: true, data: [{ id: "k1", status: "INACTIVE" }] } : { hasMore: false, data: [{ id: "k2", status: "ACTIVE" }] } });
   assert.equal(await chaveNaSegunda.p.temChavePixAtiva(), true);

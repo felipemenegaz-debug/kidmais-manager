@@ -176,7 +176,7 @@ export async function pixDaParcela(tx: DbExecutor, tenant: TenantComprovado, par
     const config = await linhaDaEmpresa(tx, tenant.empresaComprovada);
     if (!config)
         erro('PIX_NAO_CONFIGURADO', 'Cadastre a chave Pix da empresa em Configurações → Perfil da empresa → Recebimento por Pix.', 409);
-    // 166: bloqueio lido ANTES do saldo (ver bloqueioAntesDoSaldo).
+    // 166: o bloqueio trava o pagamento (FOR SHARE) até o fim: emissão e baixa não mudam nada até o saldo ser lido.
     const bloqueada = await parcelaComPixEmAndamento(tx, tenant.empresaComprovada, parcelaId);
     const parcela = (await listarRecebiveis(tx, tenant.empresaComprovada, hoje))
         .find((r) => r.id === parcelaId && r.origem === 'CONTRATO');
@@ -208,13 +208,6 @@ async function pixDoRecebivel(tx: DbExecutor, empresaId: string, config: Linha, 
     };
 }
 
-/**
- * bloqueioAntesDoSaldo: a baixa automática grava o recebimento e tira a cobrança do conjunto aberto (PAGA) no MESMO
- * commit. Lendo o bloqueio primeiro e o saldo depois, cada leitura vê ao menos o que a anterior viu (READ COMMITTED:
- * cada comando enxerga todo commit anterior ao seu início; REPEATABLE READ: uma foto só). Se o bloqueio já não viu a
- * cobrança aberta, a baixa (se houve) já estava gravada e o saldo a enxerga; se viu, bloqueia. Na ordem inversa, a baixa
- * entre as duas leituras mostrava o QR estático de uma parcela já paga. Sem subir o isolamento da transação de quem chama.
- */
 function semSaldo(parcela: Recebivel) {
     return parcela.saldoCentavos <= 0 || parcela.status === 'Cancelado' || parcela.status === 'Reembolsado' || parcela.status === 'Pago';
 }
@@ -235,7 +228,7 @@ export async function pixDaParcelaDoContrato(tx: DbExecutor, empresaId: string, 
     if (!await pixInstalado(tx)) return { ok: false, motivo: 'PIX_INDISPONIVEL' };
     const config = await linhaDaEmpresa(tx, empresaId);
     if (!config) return { ok: false, motivo: 'PIX_NAO_CONFIGURADO' };
-    // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis), lido ANTES do saldo (ver bloqueioAntesDoSaldo).
+    // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis), sob a trava do pagamento.
     const bloqueada = await parcelaComPixEmAndamento(tx, empresaId, parcelaId);
     const parcela = (await listarRecebiveisDoContrato(tx, empresaId, contratoId, hoje)).find((r) => r.id === parcelaId);
     if (!parcela) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
