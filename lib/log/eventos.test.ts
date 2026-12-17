@@ -704,8 +704,9 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   // Todo par novo da tabela é usado por alguma das 37 linhas (nenhuma declaração sobrando).
   const usados = new Set(LOTE_6B2C.map(([, p, e]) => `${p} ${e}`));
   const pilotoOuAntes = new Set(PILOTO_6B2B.map(([, p, e]) => `${p} ${e}`));
-  // Pares de outras frentes (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts; 162, atendimento/origem-chegada.ts.
-  for (const par of ["[Kidmais Área da família] falha ao ler o lembrete", "[Atendimento WhatsApp] origem da mensagem não aplicada"]) pilotoOuAntes.add(par);
+  // Pares de outras frentes (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts; 162, atendimento/origem-chegada.ts; 164, lib/contratos/services/contrato-com-assinaturas.ts.
+  for (const par of ["[Kidmais Área da família] falha ao ler o lembrete", "[Atendimento WhatsApp] origem da mensagem não aplicada",
+    "[Kidmais contratos] contrato com assinaturas não gravado"]) pilotoOuAntes.add(par);
   // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
   for (const d of EVENTOS) {

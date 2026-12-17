@@ -9,6 +9,7 @@ import { camposBuffet, escolhasEfetivas, nomeComIdade, rotulosBuffet, type Escol
 import { marcaDoContratoNaTransacao, type MarcaContrato } from "../contratos/marca-contrato.ts";
 import { gerarResumoContratacaoPdfDaVersao } from "../contratos/services/documento.service.ts";
 import { ContratoServiceError } from "../contratos/services/errors.ts";
+import { contratoComAssinaturasDaVersao } from "../contratos/services/contrato-com-assinaturas.ts";
 import { adquirirDocumentoParaLeitura, materializarDocumento, type DocumentoAdquirido } from "../contratos/services/fluxo-publico.ts";
 import { lerDocumento } from "../contratos/storage/postgres.ts";
 import type { SessaoArea } from "./acesso.ts";
@@ -37,6 +38,7 @@ export type ParcelaFamilia = {
 
 export type DocumentoFamilia =
   | { tipo: "contrato"; titulo: string }
+  | { tipo: "contrato-com-assinaturas"; titulo: string }
   | { tipo: "resumo"; titulo: string }
   | { tipo: "comprovante"; id: string; titulo: string };
 
@@ -165,7 +167,10 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
   const papel = versaoConferenciaImportada(versao);
   const salao = salaoDoSnapshot(s);
   const documentos: DocumentoFamilia[] = [];
-  if (!papel) documentos.push({ tipo: "contrato", titulo: "Contrato assinado" });
+  // 164: com o arquivo único, ele vem primeiro e o original continua logo abaixo, com nome que os distingue.
+  const unico = !papel && await contratoComAssinaturasDaVersao(tx, versao.id) !== null;
+  if (unico) documentos.push({ tipo: "contrato-com-assinaturas", titulo: "Contrato com assinaturas" });
+  if (!papel) documentos.push({ tipo: "contrato", titulo: unico ? "Contrato original, sem as datas das assinaturas" : "Contrato assinado" });
   documentos.push({ tipo: "resumo", titulo: "Resumo da contratação" });
   if (!papel) {
     for (const c of await comprovantesDaVersao(tx, versao.id)) {
@@ -207,12 +212,12 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
  * Documento pela sessão (sem o token HMAC de 30 min do link público). `adquirir` faz todas as consultas na transação
  * do pedido; `materializar` roda depois do commit, só em memória (mesmo padrão D1 das rotas do painel).
  */
-export type PedidoDocumento = { tipo: "contrato" } | { tipo: "resumo" } | { tipo: "comprovante"; id: string };
+export type PedidoDocumento = { tipo: "contrato" } | { tipo: "contrato-com-assinaturas" } | { tipo: "resumo" } | { tipo: "comprovante"; id: string };
 
 export type DocumentoAdquiridoFamilia =
   | { ok: true; tipo: "contrato"; documento: DocumentoAdquirido }
   | { ok: true; tipo: "resumo"; versao: ContratoVersaoRecord; marca: MarcaContrato }
-  | { ok: true; tipo: "comprovante"; id: string; pdf: Buffer }
+  | { ok: true; tipo: "comprovante" | "contrato-com-assinaturas"; id: string; pdf: Buffer }
   | { ok: false; motivo: "NAO_ENCONTRADO" | "INDISPONIVEL" };
 
 /** Com `passada` (conferida por alvoDaFestaPassada na mesma transação): o documento da festa passada, pela mesma regra. */
@@ -231,12 +236,15 @@ export async function adquirirDocumentoFamilia(tx: DbExecutor, sessao: SessaoAre
       throw erro;
     }
   }
-  // Comprovante: só um que pertença à versão vigente DESTE contrato.
-  if (!(await comprovantesDaVersao(tx, versao.id)).some((c) => c.id === pedido.id)) return { ok: false, motivo: "NAO_ENCONTRADO" };
+  // Arquivo único e comprovante: só os que pertencem à versão vigente DESTE contrato.
+  const id = pedido.tipo === "contrato-com-assinaturas"
+    ? await contratoComAssinaturasDaVersao(tx, versao.id)
+    : (await comprovantesDaVersao(tx, versao.id)).find((c) => c.id === pedido.id)?.id;
+  if (!id) return { ok: false, motivo: "NAO_ENCONTRADO" };
   try {
-    const d = await lerDocumento(pedido.id, tx);
+    const d = await lerDocumento(id, tx);
     if (d.contrato_versao_id !== versao.id) return { ok: false, motivo: "NAO_ENCONTRADO" };
-    return { ok: true, tipo: "comprovante", id: d.id, pdf: d.conteudo_pdf };
+    return { ok: true, tipo: pedido.tipo, id: d.id, pdf: d.conteudo_pdf };
   } catch (erro) {
     if (erro instanceof ContratoServiceError) return { ok: false, motivo: "INDISPONIVEL" };
     throw erro;
@@ -247,5 +255,5 @@ export async function adquirirDocumentoFamilia(tx: DbExecutor, sessao: SessaoAre
 export function materializarDocumentoFamilia(a: Extract<DocumentoAdquiridoFamilia, { ok: true }>): { pdf: Buffer; arquivo: string } {
   if (a.tipo === "contrato") return { pdf: materializarDocumento(a.documento).pdf, arquivo: "contrato.pdf" };
   if (a.tipo === "resumo") return { pdf: gerarResumoContratacaoPdfDaVersao(a.versao, a.marca).pdf, arquivo: "resumo-da-contratacao.pdf" };
-  return { pdf: a.pdf, arquivo: "comprovante.pdf" };
+  return { pdf: a.pdf, arquivo: a.tipo === "comprovante" ? "comprovante.pdf" : "contrato-com-assinaturas.pdf" };
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { gerarPdfContratoPublico } from "@/lib/contratos/services";
+import { gerarPdfContratoPublico, lerContratoComAssinaturasPublico } from "@/lib/contratos/services";
 import {
   contratoIdDaRota,
   erroContratoPublico,
@@ -14,12 +14,26 @@ export const dynamic = "force-dynamic";
 const schema = z.object({
   provaToken: z.string().trim().min(32).max(512),
   acessoToken: z.string().trim().min(32).max(2048),
+  /** 164: o contrato aceito com as datas das assinaturas. Ausente, o contrato original, como antes. */
+  comAssinaturas: z.literal(true).optional(),
 }).strict();
 
 export const POST = rota("/api/contratos/[contratoId]/pdf", async function POST(request: NextRequest, context: ContratoRouteContext) {
   try {
     const contratoId = z.string().uuid().parse(await contratoIdDaRota(context));
     const body = schema.parse(await request.json());
+    if (body.comAssinaturas) {
+      const unico = await lerContratoComAssinaturasPublico({ contratoId, provaToken: body.provaToken, acessoToken: body.acessoToken });
+      return new NextResponse(new Uint8Array(unico.pdf), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `inline; filename="contrato-com-assinaturas-${unico.marca.kidmais ? "kidmais-" : ""}v${unico.numeroVersao}.pdf"`,
+          "Cache-Control": "no-store",
+          "X-Contrato-Pdf-Sha256": unico.pdfHash,
+        },
+      });
+    }
     const data = await gerarPdfContratoPublico({ contratoId, provaToken: body.provaToken, acessoToken: body.acessoToken });
     return new NextResponse(new Uint8Array(data.pdf), {
       status: 200,

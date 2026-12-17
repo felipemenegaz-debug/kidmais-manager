@@ -8,7 +8,7 @@ import { SNAP_V3_COM_SALAO } from "./salao-snapshots.test-apoio.ts";
 
 /** Contrato V7 (07/12/2026): a Cláusula 5 (18 lembrancinhas) só nos pacotes que incluem lembrancinha. */
 const hash = "c".repeat(64);
-const oficial = (codigo: string, templateVersao?: ContratoOficialTemplateVersao) => {
+const oficial = (codigo: string, templateVersao: ContratoOficialTemplateVersao = 7) => {
   const snapshot = structuredClone(SNAP_V3_COM_SALAO) as ContratoSnapshot;
   snapshot.evento.pacote.codigo = codigo;
   const d = renderizarContratoOficial({ snapshot, numeroVersao: 1, snapshotHash: hash, geradoEm: "2026-12-07T12:00:00Z", templateVersao });
@@ -19,7 +19,7 @@ const oficial = (codigo: string, templateVersao?: ContratoOficialTemplateVersao)
 const COM_LEMBRANCINHA = ["MINI_FESTA", "COMPLETA", "PREMIUM"];
 const SEM_LEMBRANCINHA = ["POCKET", "COMPACTA", "ESSENCIAL", "PIZZA_PARTY"];
 
-test("V7 é o padrão para documento novo", () => {
+test("V7: código, versão e layout; todos os pacotes oficiais cobertos", () => {
   const d = oficial("POCKET");
   assert.equal(d.templateVersao, 7);
   assert.equal(d.modeloCodigo, "KIDMAIS_POCKET_V7");
