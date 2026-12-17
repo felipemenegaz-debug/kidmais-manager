@@ -7,7 +7,9 @@ import { pepperIdentidade } from "./regras-http.ts";
 import { registrar } from "../log/registro.ts";
 import type { MOTIVOS_AREA_FAMILIA_INDISPONIVEL } from "../log/eventos.ts";
 
-export { areaFamiliaLigada, leituraPermitida, lerCorpoJson, origemPublicaValida, pepperIdentidade } from "./regras-http.ts";
+export {
+  areaFamiliaLigada, leituraPermitida, lerCorpoJson, linkClienteLigado, origemPublicaValida, pepperIdentidade, segredoLinkArea, segredoLinkEmUso,
+} from "./regras-http.ts";
 
 /**
  * Borda HTTP da área "Minha festa". Desligada por padrão: só abre com AREA_FAMILIA_ENABLED=true (senão 404, como

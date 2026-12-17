@@ -47,6 +47,8 @@ export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
 // Página embutida (155): modelo 155 = modelo 154 + 155, reconhecido pela tabela pagina_embutida_origens com propostas_fechamento;
 // o retrato é o da 154 com a tabela nova (sem segredo: posição, origem e data).
 export const RETRATO_155 = "lib/exportacao/colunas-esperadas-155.json";
+/** 157 (eliminação dos documentos lidos): ia_eliminacoes e as marcas de eliminação; vale também nos modelos 160 e 161. */
+export const RETRATO_157 = "lib/exportacao/colunas-esperadas-157.json";
 /** 162 (atribuição de anúncios): inventário inteiro até a 160 com whatsapp_atendimento_origens, sem os identificadores de clique (ctwa_clid e identificadores). */
 export const RETRATO_162 = "lib/exportacao/colunas-esperadas-162.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).

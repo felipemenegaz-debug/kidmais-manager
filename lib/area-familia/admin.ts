@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
-import { SQL_FECHAMENTO_AREA } from "./acesso.ts";
+import { revogarLinksDaPessoa, SQL_FECHAMENTO_AREA } from "./acesso.ts";
 import { acoesInstaladas, textoLivre } from "./acoes.ts";
-import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
+import { segredoSeInstalado } from "./link-cliente-instalado.ts";
+import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
 import { travarCadastro, travarFestasDoCadastro, travarSessoes, variasFestasDisponivel } from "./varias-festas.ts";
 
 /**
@@ -77,9 +79,13 @@ async function segundo(tx: DbExecutor, festaId: string): Promise<{ id: string; w
 export type PapelArea = "CONTRATANTE" | "SEGUNDO_RESPONSAVEL";
 
 export type ResumoAreaFamilia = {
+  /** Cadastro do contratante: o link do cliente (161) é dele. */
+  clienteId: string;
   aberta: boolean;
   fechaEm: string;
-  pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null }>;
+  pessoas: Array<{ id: string; papel: PapelArea; nome: string; whatsappMascarado: string | null; linkAtivoAte: string | null;
+    /** Id do link ativo (nunca o token): a tela descarta o endereço que já não é o dele. */
+    linkAtivoId: string | null }>;
   aparelhos: Array<{ id: string; papel: PapelArea; aparelho: string | null; entrouEm: string; ultimoUsoEm: string; lembrar: boolean;
     /** 156: o contratante entrou com o código de OUTRA festa do mesmo cadastro e trocou para esta; data (AAAA-MM-DD) dela. */
     porOutraFesta: string | null }>;
@@ -143,21 +149,23 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
   const f = await festaDaEmpresa(tx, ctx, festaId);
   const cliente = (await tx.query<{ nome: string; whatsapp: string | null }>(
     "SELECT coalesce(nome_completo, razao_social, '') AS nome, whatsapp FROM clientes WHERE id = $1::uuid", [f.clienteId])).rows[0];
-  const pessoas = (await tx.query<{ id: string; papel: PapelArea; nome: string | null; whatsapp: string | null; link_ate: Date | null }>(
+  const pessoas = (await tx.query<{ id: string; papel: PapelArea; nome: string | null; whatsapp: string | null; link_ate: Date | null; link_id: string | null }>(
     `SELECT p.id::text AS id, p.papel, p.nome, p.whatsapp,
-            (SELECT l.expira_em FROM festa_links_area l WHERE l.pessoa_id = p.id AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()) AS link_ate
-       FROM festa_pessoas p WHERE p.festa_id = $1::uuid AND p.removido_em IS NULL ORDER BY p.papel, p.criado_em`,
+            l.expira_em AS link_ate, l.id::text AS link_id
+       FROM festa_pessoas p
+       LEFT JOIN festa_links_area l ON l.pessoa_id = p.id AND l.revogado_em IS NULL AND l.expira_em > clock_timestamp()
+      WHERE p.festa_id = $1::uuid AND p.removido_em IS NULL ORDER BY p.papel, p.criado_em`,
     [f.festaId],
   )).rows;
   const doContratante = pessoas.find((p) => p.papel === "CONTRATANTE");
   const lista: ResumoAreaFamilia["pessoas"] = [{
     id: doContratante?.id ?? "", papel: "CONTRATANTE", nome: cliente?.nome ?? "",
     whatsappMascarado: cliente?.whatsapp ? mascararTelefoneIdentidade(cliente.whatsapp) : null,
-    linkAtivoAte: doContratante?.link_ate ? new Date(doContratante.link_ate).toISOString() : null,
+    linkAtivoAte: doContratante?.link_ate ? new Date(doContratante.link_ate).toISOString() : null, linkAtivoId: doContratante?.link_id ?? null,
   }];
   for (const p of pessoas.filter((x) => x.papel === "SEGUNDO_RESPONSAVEL")) {
     lista.push({ id: p.id, papel: p.papel, nome: p.nome ?? "", whatsappMascarado: p.whatsapp ? mascararTelefoneIdentidade(p.whatsapp) : null,
-      linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null });
+      linkAtivoAte: p.link_ate ? new Date(p.link_ate).toISOString() : null, linkAtivoId: p.link_id });
   }
   // Com a 156: a sessão filha cuja raiz é de outra festa entrou pela troca (a raiz na própria festa é só a volta à origem).
   // A data da outra festa vem do fechamento dela (mesmo cliente e mesmo buffet, garantido pelo gatilho da 156).
@@ -178,7 +186,7 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
     [f.festaId],
   )).rows;
   return {
-    aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
+    clienteId: f.clienteId, aberta: f.aberta, fechaEm: f.fechaEm, pessoas: lista,
     aparelhos: aparelhos.map((a) => ({ id: a.id, papel: a.papel, aparelho: a.aparelho, entrouEm: new Date(a.criado_em).toISOString(),
       ultimoUsoEm: new Date(a.ultimo_uso_em).toISOString(), lembrar: a.lembrar, porOutraFesta: a.por_outra_festa?.slice(0, 10) ?? null })),
     acoes: await resumoAcoes(tx, f),
@@ -189,7 +197,7 @@ export async function resumoAreaFamilia(tx: DbExecutor, ctx: Ctx, festaId: strin
  * Link novo para a pessoa (o anterior dela cai com NOVO_LINK). Vale até o fechamento da área (no máximo 400 dias).
  * Devolve o caminho com o token no fragmento (#): o fragmento não vai ao servidor nem aos logs de acesso.
  */
-export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, papel: PapelArea) {
+export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, papel: PapelArea, segredo: Buffer | null = null) {
   const f = await festaDaEmpresa(tx, ctx, festaId, true);
   if (!f.aberta) throw FECHADA();
   let pessoaId: string;
@@ -199,15 +207,17 @@ export async function gerarLinkArea(tx: DbExecutor, ctx: Ctx, festaId: string, p
     if (!s) throw new AreaFamiliaError("SEGUNDO_AUSENTE", "Cadastre o segundo responsável antes de enviar o link.", 409);
     pessoaId = s.id;
   }
-  await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [f.festaId, pessoaId]);
-  const token = gerarTokenArea();
+  await revogarLinksDaPessoa(tx, f.festaId, pessoaId);
+  // Com o segredo (161), o token vem do id do link e pode ser mostrado de novo (lib/area-familia/link-cliente.ts).
+  const linkId = randomUUID();
+  const token = tokenDoLinkDaFesta(linkId, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ expira_em: Date }>(
-    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid) RETURNING expira_em`,
-    [pessoaId, f.festaId, f.empresaId, hashTokenArea(token), f.fechaEm, ctx.usuarioId],
+    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_usuario_id, id)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid, $7::uuid) RETURNING expira_em`,
+    [pessoaId, f.festaId, f.empresaId, hashTokenArea(token), f.fechaEm, ctx.usuarioId, linkId],
   )).rows[0];
   await evento(tx, f, ctx, "LINK_GERADO", pessoaId);
-  return { caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
+  return { linkId, caminho: `${caminhoArea(f.codigoEmpresa)}#${token}`, expiraEm: new Date(link.expira_em).toISOString() };
 }
 
 /**

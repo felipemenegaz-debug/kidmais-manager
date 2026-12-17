@@ -159,6 +159,8 @@ test("123: contratante e segundo responsável entram (link + documento + código
     const resumo = await admin().resumoAreaFamilia(executor(a), f.ctx, f.festaId);
     assert.equal(resumo.aberta, true);
     assert.deepEqual(resumo.pessoas.map((p) => [p.papel, !!p.linkAtivoAte]), [["CONTRATANTE", true], ["SEGUNDO_RESPONSAVEL", true]]);
+    // A tela amarra o endereço ao id do link ativo (AF-LK-4): o id devolvido ao gerar é o do resumo.
+    assert.deepEqual(resumo.pessoas.map((p) => p.linkAtivoId), [link.linkId, link2.linkId]);
     assert.equal(resumo.aparelhos.length, 2);
     const texto = JSON.stringify(resumo);
     for (const proibido of [f.cpf, cpf2, tokenDo(link.caminho), tokenDo(link2.caminho), "11999998888", "21988887777"]) assert.ok(!texto.includes(proibido));
@@ -241,12 +243,14 @@ test("123: contrato cancelado, festa invalidada, pessoa removida e área fechada
     assert.equal(await sessao(g, eg.token), null, "festa invalidada: sessão cai");
     assert.deepEqual(await iniciar(g, lg, g.cpf), { ok: false, motivo: "RECUSADO" });
 
-    // Área fechada (festa há mais de 30 dias): data movida sem gatilhos (só o predicado de tempo está em teste).
+    // Área fechada (festa há mais de 30 dias): data movida sem gatilhos (só o predicado de tempo está em teste). A data é a
+    // de São Paulo, como no fechamento (SQL_FECHAMENTO_AREA); current_date segue o fuso do servidor (UTC na CI) e, entre
+    // 00:00 e 03:00 UTC, ficaria um dia à frente e a área ainda estaria aberta.
     const h = await festa(160);
     const lh = tokenDo((await admin().gerarLinkArea(executor(a), h.ctx, h.festaId, "CONTRATANTE")).caminho);
     const eh = await entrar(h, lh, h.cpf);
     await a.query("SET LOCAL session_replication_role = replica");
-    await a.query("UPDATE fechamentos SET data_evento = current_date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [h.contratoId]);
+    await a.query("UPDATE fechamentos SET data_evento = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 31 WHERE id = (SELECT fechamento_id FROM contratos WHERE id = $1::uuid)", [h.contratoId]);
     await a.query("SET LOCAL session_replication_role = origin");
     assert.equal(await sessao(h, eh.token), null, "área fechada: sessão não vale");
     assert.deepEqual(await iniciar(h, lh, h.cpf), { ok: false, motivo: "RECUSADO" });

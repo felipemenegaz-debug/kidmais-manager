@@ -4,6 +4,7 @@ import { agirComSessao, type AcaoFamilia } from "@/lib/area-familia/acoes";
 import { corpoAcaoFamilia, MENSAGENS_ACAO } from "@/lib/area-familia/acoes-http";
 import {
   areaFamiliaLigada, indisponivelArea, lerCorpoJson, limitarAcaoDaSessao, naoEncontrada, origemPublicaValida, pepperIdentidade, responderArea,
+  segredoLinkEmUso,
 } from "@/lib/area-familia/http";
 import { raizDaSessao } from "@/lib/area-familia/varias-festas";
 import { CODIGO_EMPRESA_AREA, nomeCookieArea } from "@/lib/area-familia/tokens";
@@ -43,7 +44,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/acao", async function POS
     }
     const limite = await limitarAcaoDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
-    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia() }));
+    const r = await withTransaction((tx) => agirComSessao(tx, empresa, token, sessao, festa, acao as AcaoFamilia, { pepper, hoje: hojeBrasilia(), segredoLink: segredoLinkEmUso() }));
     if (r === "SESSAO") return SESSAO_ENCERRADA();
     if (r === "INDISPONIVEL") return indisponivelArea("ações da família indisponíveis - migration 125 ausente", { ok: false, erro: "Esta função ainda não está disponível.", codigo: "ACOES_INDISPONIVEIS" }, 503);
     if (!r.ok) {

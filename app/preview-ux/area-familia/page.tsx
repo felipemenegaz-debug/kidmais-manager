@@ -37,7 +37,7 @@ const DADOS: MinhaFesta = {
     disponivel: true, avisoFixo: "Lembrete: a lista de convidados fecha 7 dias antes da festa.",
     pendencias: [{ id: "x1", texto: "Enviar a lista de convidados", prazo: "2026-12-05", feita: false, devolvida: false }],
     parcelasAvisadas: [], segundo: null,
-    lembrete: { aniversarianteId: "00000000-0000-4000-8000-000000000001", primeiroNome: "Criança", areaAteDia: "2027-01-10", avisoVersao: "2026-12-13-privacidade", autorizacao: null },
+    lembrete: { aniversarianteId: "00000000-0000-4000-8000-000000000001", primeiroNome: "Criança", areaAteDia: "2027-01-10", avisoVersao: "2026-12-16-privacidade", autorizacao: null },
   },
 };
 

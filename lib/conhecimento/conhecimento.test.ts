@@ -176,6 +176,8 @@ const APROVADOS_POR_FELIPE: Readonly<Record<string, Aprovacao>> = {
   // 02/11/2026: os 3 primeiros artigos do MCP e os 21 da central de ajuda (S3).
   // 07/11/2026: Felipe aprovou a v2 de 7 artigos, com iA.Fest no lugar de Kidmais como nome do produto.
   "assistentes-externos": { versao: 2, sha256: "c3dd39339b422dbfe8eebe4ba32810dc890eff95e5fa0f9823f3408f032cfbe6", em: "2026-11-06" },
+  // 17/12/2026 (Felipe: "Aprovo."): artigo novo da área da família, com o link único do cliente.
+  "area-da-familia": { versao: 1, sha256: "4e71796cdc65888b2e4c362b6f05243f03a7dbe0de800fed21c576d5e340f858", em: "2026-12-17" },
   "agenda-do-dia": { versao: 1, sha256: "8781baaf336afca70fb79d4c421707a1abfb9a5eb590020e329ad0406fd92c24", em: "2026-11-02" },
   "contas-a-receber": { versao: 1, sha256: "2f103e22ed0937d299bb349ddc89f6bc56468bd0943a54f578d15aba174b13b0", em: "2026-11-02" },
   "agenda-e-horarios": { versao: 1, sha256: "5cfaf2463b32d7e9b34fb1a76185df8dcdccbf4d775c991d9d54f60f570a0ef4", em: "2026-11-02" },
@@ -230,12 +232,15 @@ test("corpus versionado do repositório: íntegro, só da plataforma e APROVADO 
   }
   assert.equal(buscar(real, leitorA, "2026-11-07", "como desconectar o assistente", 5)[0]?.doc.id, "assistentes-externos");
   // Rascunho, suspensão e retirada continuam permitidos e somem da busca do MCP (a central usa o mesmo filtro).
-  const depois = "2026-11-09";
   for (const d of real.documentos) {
+    // Data em que o próprio documento já vale: o que muda o resultado é só a situação.
+    const depois = d.vigenteDesde > "2026-11-09" ? d.vigenteDesde : "2026-11-09";
     for (const situacao of ["PENDENTE_APROVACAO", "SUSPENSO", "REVOGADO"] as const) {
       const corpus: Corpus = { documentos: real.documentos.map((x) => (x === d ? { ...x, situacao } : x)) };
       assert.equal(buscar(corpus, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} ${situacao} apareceu`);
     }
+    // Rascunho aguardando Felipe está no repositório e não aparece para ninguém.
+    if (d.situacao !== "APROVADO") { assert.equal(buscar(real, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), false, `${d.id} não aprovado apareceu`); continue; }
     assert.ok(buscar(real, leitorA, depois, d.titulo, 50).some((r) => r.doc.id === d.id), `controle: ${d.id} aprovado aparece pelo título`);
   }
 });

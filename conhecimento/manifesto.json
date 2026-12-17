@@ -312,6 +312,19 @@
         "tipo": "PLATAFORMA"
       },
       "sha256": "5b727b2aa6b81a533adb326ff425f2daf13b062b54ab19fba0ce059617a71797"
+    },
+    {
+      "arquivo": "area-da-familia.md",
+      "id": "area-da-familia",
+      "titulo": "Área da família",
+      "versao": 1,
+      "vigenteDesde": "2026-12-16",
+      "vigenteAte": null,
+      "situacao": "APROVADO",
+      "acl": {
+        "tipo": "PLATAFORMA"
+      },
+      "sha256": "4e71796cdc65888b2e4c362b6f05243f03a7dbe0de800fed21c576d5e340f858"
     }
   ]
 }

@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { DbExecutor } from "../db/contracts.ts";
 import { isUniqueViolation } from "../db/errors.ts";
 import { listarRecebiveisDoContrato } from "../financeiro/servico.ts";
 import { mascararTelefoneIdentidade } from "../identidade/services/identity.service.ts";
-import { lerSessao, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
+import { lerSessao, revogarLinksDaPessoa, SQL_FECHAMENTO_AREA, type SessaoArea } from "./acesso.ts";
 import { textoLivre } from "./formato.ts";
 import { contratoDaSessao, estadoDaParcela } from "./leitura.ts";
 import { registrar } from "../log/registro.ts";
@@ -11,7 +12,8 @@ import {
 } from "./lembrete.ts";
 
 export { textoLivre };
-import { caminhoArea, gerarTokenArea, hashDocumentoPessoa, hashTokenArea } from "./tokens.ts";
+import { segredoSeInstalado } from "./link-cliente-instalado.ts";
+import { caminhoArea, hashDocumentoPessoa, hashTokenArea, tokenDoLinkDaFesta } from "./tokens.ts";
 
 /**
  * F3 da área "Minha festa" (125): o que a FAMÍLIA faz. Tudo parte da SESSÃO (lerSessao), nunca de ids de festa,
@@ -125,8 +127,11 @@ async function segundoAtivo(tx: DbExecutor, festaId: string) {
   )).rows[0] ?? null;
 }
 
+/** segredoLink: com a chave do link do cliente (161) ligada, o link do segundo responsável pode ser mostrado de novo no painel. */
+type DepsAcao = { pepper: string; hoje: string; segredoLink?: Buffer | null };
+
 /** Link novo do segundo responsável, gerado pelo contratante (o anterior cai com NOVO_LINK). Mesmo prazo do painel. */
-async function linkDoSegundo(tx: DbExecutor, s: SessaoArea, pessoaId: string) {
+async function linkDoSegundo(tx: DbExecutor, s: SessaoArea, pessoaId: string, segredo: Buffer | null) {
   const area = (await tx.query<{ codigo: string; fecha_em: Date }>(
     `SELECT e.codigo, ${SQL_FECHAMENTO_AREA} AS fecha_em
        FROM festas f JOIN contratos c ON c.id = f.contrato_id JOIN fechamentos fe ON fe.id = c.fechamento_id
@@ -134,18 +139,19 @@ async function linkDoSegundo(tx: DbExecutor, s: SessaoArea, pessoaId: string) {
       WHERE f.id = $1::uuid`,
     [s.festaId, s.empresaId],
   )).rows[0];
-  await tx.query("SELECT kidmais_123_revogar_links($1::uuid, $2::uuid, 'NOVO_LINK')", [s.festaId, pessoaId]);
-  const token = gerarTokenArea();
+  await revogarLinksDaPessoa(tx, s.festaId, pessoaId);
+  const id = randomUUID();
+  const token = tokenDoLinkDaFesta(id, await segredoSeInstalado(tx, segredo));
   const link = (await tx.query<{ id: string; expira_em: Date }>(
-    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_pessoa_id)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid) RETURNING id::text AS id, expira_em`,
-    [pessoaId, s.festaId, s.empresaId, hashTokenArea(token), new Date(area.fecha_em).toISOString(), s.pessoaId],
+    `INSERT INTO festa_links_area (pessoa_id, festa_id, empresa_id, token_hash, expira_em, criado_por_pessoa_id, id)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4, LEAST($5::timestamptz, now() + interval '400 days'), $6::uuid, $7::uuid) RETURNING id::text AS id, expira_em`,
+    [pessoaId, s.festaId, s.empresaId, hashTokenArea(token), new Date(area.fecha_em).toISOString(), s.pessoaId, id],
   )).rows[0];
   await evento(tx, s, "LINK_GERADO", pessoaId);
   return { caminho: `${caminhoArea(area.codigo)}#${token}`, expiraEm: new Date(link.expira_em).toISOString(), linkId: link.id };
 }
 
-async function convidarSegundo(tx: DbExecutor, s: SessaoArea, input: { nome: string; whatsapp: string; documento?: string | null }, pepper: string): Promise<ResultadoAcao> {
+async function convidarSegundo(tx: DbExecutor, s: SessaoArea, input: { nome: string; whatsapp: string; documento?: string | null }, deps: DepsAcao): Promise<ResultadoAcao> {
   const nome = textoLivre(input.nome, 120);
   const whatsapp = whatsappValido(input.whatsapp);
   const documento = (input.documento ?? "").replace(/\D/g, "");
@@ -157,7 +163,7 @@ async function convidarSegundo(tx: DbExecutor, s: SessaoArea, input: { nome: str
     id = (await tx.query<{ id: string }>(
       `INSERT INTO festa_pessoas (festa_id, empresa_id, papel, nome, whatsapp, documento_hash, criado_por_pessoa_id)
        VALUES ($1::uuid, $2::uuid, 'SEGUNDO_RESPONSAVEL', $3, $4, $5, $6::uuid) RETURNING id::text AS id`,
-      [s.festaId, s.empresaId, nome, whatsapp, documento ? hashDocumentoPessoa(documento, pepper) : null, s.pessoaId],
+      [s.festaId, s.empresaId, nome, whatsapp, documento ? hashDocumentoPessoa(documento, deps.pepper) : null, s.pessoaId],
     )).rows[0].id;
     await tx.query("RELEASE SAVEPOINT convite_segundo");
   } catch (error) {
@@ -168,7 +174,7 @@ async function convidarSegundo(tx: DbExecutor, s: SessaoArea, input: { nome: str
     throw error;
   }
   await evento(tx, s, "PESSOA_CADASTRADA", id);
-  return { ok: true, acao: "CONVIDAR_SEGUNDO", ...(await linkDoSegundo(tx, s, id)) };
+  return { ok: true, acao: "CONVIDAR_SEGUNDO", ...(await linkDoSegundo(tx, s, id, deps.segredoLink ?? null)) };
 }
 
 /** Remove o segundo responsável: a 123 derruba os aparelhos e o link dele; a 125 confere a autoria. */
@@ -188,7 +194,7 @@ async function removerSegundo(tx: DbExecutor, s: SessaoArea): Promise<ResultadoA
  * Executa uma ação da família na transação do pedido. A sessão já foi relida e presa NESTA transação (agirComSessao). Convidar,
  * gerar link e remover são só do contratante (o segundo responsável vê tudo, mas não convida nem remove ninguém).
  */
-export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: AcaoFamilia, deps: { pepper: string; hoje: string }): Promise<ResultadoAcao> {
+export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: AcaoFamilia, deps: DepsAcao): Promise<ResultadoAcao> {
   // Trava a linha da festa: ações concorrentes da mesma festa (convite x remoção) ficam em fila.
   const festa = (await tx.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [s.festaId])).rowCount;
   if (festa !== 1) return recusa("NAO_ENCONTRADO");
@@ -198,13 +204,13 @@ export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: A
     default: break;
   }
   if (s.papel !== "CONTRATANTE") return recusa("SO_CONTRATANTE");
-  if (acao.acao === "CONVIDAR_SEGUNDO") return convidarSegundo(tx, s, acao, deps.pepper);
+  if (acao.acao === "CONVIDAR_SEGUNDO") return convidarSegundo(tx, s, acao, deps);
   if (acao.acao === "REMOVER_SEGUNDO") return removerSegundo(tx, s);
   // Fidelidade 3b (160): autorizar ou desligar o lembrete de aniversário, só o contratante.
   if (acao.acao === "AUTORIZAR_LEMBRETE" || acao.acao === "DESLIGAR_LEMBRETE") return executarAcaoLembrete(tx, s, acao);
   const alvo = await segundoAtivo(tx, s.festaId);
   if (!alvo) return recusa("SEGUNDO_AUSENTE");
-  return { ok: true, acao: "LINK_SEGUNDO", ...(await linkDoSegundo(tx, s, alvo.id)) };
+  return { ok: true, acao: "LINK_SEGUNDO", ...(await linkDoSegundo(tx, s, alvo.id, deps.segredoLink ?? null)) };
 }
 
 /**
@@ -219,7 +225,7 @@ export async function executarAcaoFamilia(tx: DbExecutor, s: SessaoArea, acao: A
  * gravado).
  */
 export async function agirComSessao(
-  tx: DbExecutor, empresa: string, token: string, previa: SessaoArea, festaExibida: string, acao: AcaoFamilia, deps: { pepper: string; hoje: string },
+  tx: DbExecutor, empresa: string, token: string, previa: SessaoArea, festaExibida: string, acao: AcaoFamilia, deps: DepsAcao,
 ): Promise<ResultadoAcao | "SESSAO" | "INDISPONIVEL"> {
   await tx.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE", [previa.empresaId]);
   const festa = (await tx.query("SELECT 1 FROM festas WHERE id = $1::uuid FOR UPDATE", [previa.festaId])).rowCount;

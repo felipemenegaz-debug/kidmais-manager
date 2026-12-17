@@ -54,7 +54,7 @@ test('documentos legais: versão no formato do banco, hash SHA-256 estável do t
 
 test('documentos legais 17/11 (R-5 sobre o staging com contratante PF/PJ e guarda dos clientes do buffet): versões novas, responsável Demerzel Labs, DPA incorporado aos Termos e controles descritos', () => {
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos');
-    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-13-privacidade');
+    assert.equal(DOCUMENTOS.PRIVACIDADE.versao, '2026-12-16-privacidade');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa');
     for (const d of Object.values(DOCUMENTOS)) {
         const texto = textoCanonico(d);
@@ -510,7 +510,7 @@ test('Termos 01/12 (decisão de Felipe): Fundador com 20% do 13º mês em diante
 
 test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da família antes de ligar a chave em production', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-13-privacidade');
+    assert.equal(p.versao, '2026-12-16-privacidade');
     const titulos = p.secoes.map((s) => s.titulo);
     const area = p.secoes.find((s) => s.id === 'area-familia');
     assert.ok(area, 'seção própria com âncora');
@@ -527,7 +527,7 @@ test('Aviso de privacidade 2026-12-07 (D-AFP-1, 07/12): descreve a área da fam�
         'sem endereço IP',
         'até 280 caracteres',
         'O aviso não registra o pagamento: quem confere é a equipe do buffet.',
-        'A área fecha 30 dias depois da festa',
+        'a área de cada festa fecha 30 dias depois dela',
         'o segundo responsável só informa o CPF se ele tiver sido cadastrado',
         'nunca o IP',
         'de todos os seus aparelhos',
@@ -582,7 +582,7 @@ test('textos 2026-12-10 (A3 do plano A): importação de contratos por IA descri
 
 test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área da família, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-13-privacidade');
+    assert.equal(p.versao, '2026-12-16-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     const area = p.secoes.find((s) => s.id === 'area-familia');
@@ -594,7 +594,7 @@ test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área d
         'dados da festa, resumo dos pagamentos e documentos, sem nenhuma ação',
         'As festas anteriores só aparecem enquanto houver uma festa com a área aberta naquele buffet; nenhum registro é copiado de uma festa para outra.',
         'O segundo responsável vê apenas a festa em que foi cadastrado.',
-        'com mais de uma festa, cada uma tem o seu prazo',
+        'a área de cada festa fecha 30 dias depois dela',
     ]) assert.ok(texto.includes(trecho), trecho);
     const linha = p.secoes.flatMap((s) => s.tabela?.linhas ?? []).find((l) => l[0].startsWith('Área da família ('));
     assert.ok(linha?.[1].includes('as festas anteriores dos últimos 5 anos ficam visíveis ao contratante, só para consulta, enquanto houver festa com a área aberta no mesmo buffet'), 'linha da retenção');
@@ -604,7 +604,7 @@ test('Aviso de privacidade 2026-12-11 (D-VF-3, 08/12): várias festas na área d
 
 test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de aniversário autorizado na área, sem mudar Termos nem DPA', () => {
     const p = DOCUMENTOS.PRIVACIDADE;
-    assert.equal(p.versao, '2026-12-13-privacidade');
+    assert.equal(p.versao, '2026-12-16-privacidade');
     assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
     assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
     assert.ok(textoCanonico(DOCUMENTOS.DPA).includes('Enquanto o sistema não registrar essa autorização'), 'a frase do DPA continua (G-1)');
@@ -626,4 +626,22 @@ test('Aviso de privacidade 2026-12-13 (fidelidade 3b, G-1/H-1/H-3): lembrete de 
     assert.ok(!/envia(mos|rá)? (o )?lembrete/i.test(texto), 'o Aviso não promete envio');
     const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-11-privacidade');
     assert.equal(anterior?.hash, 'e0f5784fe816ab63a0152ea9ff0fe2f9a4f1d5862f6176c669718c7bf74cdf5f', 'o Aviso 2026-12-11 publicado fica no histórico');
+});
+
+test('Aviso de privacidade 2026-12-16 (link do cliente, D-LC-10): link do cadastro na área da família, sem mudar Termos nem DPA', () => {
+    const p = DOCUMENTOS.PRIVACIDADE;
+    assert.equal(p.versao, '2026-12-16-privacidade');
+    assert.equal(DOCUMENTOS.TERMOS_USO.versao, '2026-12-10-termos', 'Termos não mudam');
+    assert.equal(DOCUMENTOS.DPA.versao, '2026-12-10-dpa', 'DPA não muda');
+    const area = p.secoes.find((s) => s.id === 'area-familia')!.paragrafos.join('\n');
+    // Os dois trechos aprovados por Felipe em 14/12/2026, inteiros.
+    for (const trecho of [
+        'guardamos apenas a impressão digital (hash). O link é gerado a partir de uma chave secreta do sistema, o que permite à equipe do buffet mostrá-lo de novo à família; cada vez que a equipe vê ou copia o link, isso fica registrado.',
+        'O link pessoal de quem contratou é do cadastro dele no buffet, e não de uma festa: é o mesmo para todas as festas e só muda quando o buffet gera um link novo. Ele só dá acesso enquanto houver uma festa com a área aberta, e a área de cada festa fecha 30 dias depois dela, ou antes, se o contrato for cancelado ou a festa invalidada. O link do segundo responsável vale, no máximo, até o fechamento da área da festa dele. O link deixa de valer quando o buffet gera um novo ou quando o cadastro é mesclado, eliminado ou anonimizado. Os dados da área seguem a guarda dos dados do contrato da festa, descrita na seção seguinte.',
+    ]) assert.ok(area.includes(trecho), trecho);
+    assert.ok(!area.includes('O link pessoal vale, no máximo, até o fechamento da área.'), 'sai a regra antiga do link');
+    const retencao = p.secoes.flatMap((s) => s.tabela?.linhas ?? []).find((l) => l[0].startsWith('Área da família ('));
+    assert.ok(retencao?.[1].includes('seguem a guarda do cadastro do cliente, conforme a mesma seção, assim como o link de quem contratou (só a impressão digital) e o registro de quem da equipe o gerou, viu ou copiou'), 'guarda do link do cliente, como no calendário de eliminações');
+    const anterior = VERSOES_PUBLICADAS.find((v) => v.documento === 'PRIVACIDADE' && v.versao === '2026-12-13-privacidade');
+    assert.equal(anterior?.hash, 'ad9fcd29523dbfafdc2c713bc0a3b333e07574eaa1cda897025ab4754a3c80fc', 'o Aviso 2026-12-13 publicado fica no histórico');
 });

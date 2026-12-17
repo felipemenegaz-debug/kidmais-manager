@@ -15,6 +15,9 @@ ADMIN_AUTH_SECRET=<SEGREDO_ALEATORIO_COM_NO_MINIMO_32_CARACTERES>
 
 # Identidade e aceite — Cloud API oficial da Meta; nunca WhatsApp Web.
 IDENTIDADE_OTP_PEPPER=<SEGREDO_ALEATORIO_INDEPENDENTE>
+# Área da família, link do cliente (161): 32 bytes ou mais em base64, diferente do pepper. Trocar invalida o "Mostrar link"
+# dos links já gerados (eles continuam abrindo). Sem ele, AREA_FAMILIA_LINK_CLIENTE_ENABLED não tem efeito.
+AREA_FAMILIA_LINK_SEGREDO=<SEGREDO_ALEATORIO_BASE64_32_BYTES>
 IDENTIDADE_OTP_PROVIDER=whatsapp_cloud
 WHATSAPP_CLOUD_API_VERSION=<VERSAO_GRAPH_ATIVA_EX_VXX.X>
 WHATSAPP_CLOUD_PHONE_NUMBER_ID=<ID_NUMERICO_DO_NUMERO>

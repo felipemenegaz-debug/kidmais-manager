@@ -33,6 +33,20 @@ export function referenciaDaSessao(sessaoId: string, pepper: string) {
   return createHmac("sha256", pepper).update("area-familia:origem|").update(sessaoId.toLowerCase()).digest("base64url");
 }
 
+/**
+ * Token do link pessoal (161): HMAC do id da linha com AREA_FAMILIA_LINK_SEGREDO. Por isso a equipe pode ver o mesmo link de
+ * novo sem o banco guardar nada além do SHA-256. `tipo` separa o link do cliente do link de uma festa; "v1" deixa lugar para
+ * trocar o segredo. Mesmo formato de gerarTokenArea.
+ */
+export function derivarTokenLink(segredo: Buffer, tipo: "cliente" | "festa", linkId: string) {
+  return createHmac("sha256", segredo).update(`area-familia:link|v1|${tipo}|${linkId.toLowerCase()}`).digest("base64url");
+}
+
+/** Link de uma festa: calculado do id quando há segredo (pode ser mostrado de novo); sem segredo, aleatório como antes. */
+export function tokenDoLinkDaFesta(linkId: string, segredo: Buffer | null | undefined) {
+  return segredo ? derivarTokenLink(segredo, "festa", linkId) : gerarTokenArea();
+}
+
 export function hashTokenArea(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -49,10 +63,15 @@ export function hashDocumentoPessoa(documento: string, pepper: string) {
 /**
  * HMAC do código da área, amarrado ao destino para onde foi enviado (AF-R1): se o WhatsApp mudar depois do envio, o
  * código antigo deixa de conferir mesmo que algum caminho deixe a validação pendente.
+ * origem: o link que pediu o código (do cliente, 161, ou de uma festa). Um link novo no lugar dele não faz o código valer.
+ * Sem origem: o formato de antes da 161. Sem ela no banco a emissão ainda o usa, e a confirmação aceita os dois (acesso.ts).
  */
-export function hashCodigoArea(codigo: string, pepper: string, ctx: { clienteId: string; destino: string; codigoExpiraEm: string }) {
+export type OrigemCodigo = { tipo: "cliente" | "festa"; linkId: string };
+export function hashCodigoArea(
+  codigo: string, pepper: string, ctx: { clienteId: string; destino: string; codigoExpiraEm: string; origem?: OrigemCodigo | null },
+) {
   return createHmac("sha256", pepper)
-    .update("area-familia:codigo|").update(ctx.clienteId).update("|")
+    .update(ctx.origem ? `area-familia:codigo-link-${ctx.origem.tipo}|${ctx.origem.linkId}|` : "area-familia:codigo|").update(ctx.clienteId).update("|")
     .update(ctx.destino.replace(/[^0-9]/g, "")).update("|")
     .update(new Date(ctx.codigoExpiraEm).toISOString()).update("|")
     .update(codigo)
