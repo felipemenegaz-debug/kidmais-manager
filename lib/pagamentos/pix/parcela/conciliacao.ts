@@ -107,12 +107,19 @@ export function referenciaProvedor(conexao: Pick<LinhaConexao, 'ambiente' | 'con
   return texto.length <= 160 ? texto : `ASAAS:H:${sha256(texto)}`;
 }
 
-/** A mesma observação para todos os estados; cada fonte que falha só torna a observação incompleta. */
-export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 'id' | 'id_externo'>): Promise<Observacao> {
+/**
+ * A mesma observação para todos os estados; cada fonte que falha só torna a observação incompleta. Sem id gravado, os
+ * pagamentos dos avisos com a nossa referência (avisados, da mesma conta) também entram: um = consultado como principal se
+ * a referência devolvida for a nossa (404 ou outra referência: não há principal); dois ou mais = várias (como LISTA_LONGA).
+ */
+export async function observar(provedor: ProvedorPix, c: Pick<LinhaCobrancaPix, 'id' | 'id_externo'>, avisados: readonly string[] = []): Promise<Observacao> {
   const codigo = (e: unknown) => (e instanceof ProvedorPixError ? e.code : null);
   let principal: Observacao['principal'] = null;
   if (c.id_externo) principal = await provedor.consultar(c.id_externo).catch((e) => (codigo(e) === 'NAO_ENCONTRADA' ? 'AUSENTE' : 'FALHOU'));
-  const busca: Observacao['busca'] = await provedor.buscarPorReferencia(c.id).catch((e) => (codigo(e) === 'LISTA_LONGA' ? 'LISTA_LONGA' : 'FALHOU'));
+  else if (avisados.length === 1)
+    principal = await provedor.consultar(avisados[0]).then((p) => (p.referencia === c.id ? p : null), (e) => (codigo(e) === 'NAO_ENCONTRADA' ? null : 'FALHOU' as const));
+  const busca: Observacao['busca'] = !c.id_externo && avisados.length > 1 ? 'LISTA_LONGA'
+    : await provedor.buscarPorReferencia(c.id).catch((e) => (codigo(e) === 'LISTA_LONGA' ? 'LISTA_LONGA' : 'FALHOU'));
   const devolucao = new Map<string, boolean | 'FALHOU'>();
   for (const p of pagamentosDe({ principal, busca, devolucao }))
     if (STATUS_CREDITO.has(p.status)) devolucao.set(p.id, await provedor.devolucoes(p.id).catch(() => 'FALHOU' as const));
@@ -180,7 +187,10 @@ async function encerrar(tx: DbExecutor, atual: LinhaCobrancaPix): Promise<Result
   return destino;
 }
 
-async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, o: Observacao, d: Decisao): Promise<ResultadoConciliacao | null> {
+/** Ação decidida que não se completou (exclusão ou QR que falhou): o item conta como sem conclusão. */
+const NAO_FEITA = 'NAO_FEITA';
+
+async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao, provedor: ProvedorPix, o: Observacao, d: Decisao): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
   switch (d.acao) {
     case 'ESPERAR': case 'INCONCLUSIVO':
       return 'AGUARDANDO';
@@ -205,14 +215,14 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao
         if (!marcada) return null;
         c = { ...c, estado: 'CANCELANDO', cancelar: true, motivo_cancelamento: c.motivo_cancelamento ?? (vencido ? 'EXPIRADA' : null) };
       }
-      try { await provedor.excluir(c.id_externo!); } catch { return 'AGUARDANDO'; }
+      try { await provedor.excluir(c.id_externo!); } catch { return NAO_FEITA; }
       return naMesma(deps, c, (tx, atual) => encerrar(tx, atual));
     }
     case 'ENCERRAR':
       return naMesma(deps, c, (tx, atual) => encerrar(tx, atual));
     case 'BUSCAR_QR': {
       const qr = await provedor.qrCode(c.id_externo!).catch(() => null);
-      if (!qr) return 'AGUARDANDO';
+      if (!qr) return NAO_FEITA;
       await naMesma(deps, c, (tx, atual) => tx.query(
         `UPDATE parcela_cobrancas_pix SET copia_e_cola = $2, expira_em = $3 WHERE id = $1::uuid AND copia_e_cola IS NULL`, [atual.id, qr.copiaECola, qr.expiraEm]));
       return 'AGUARDANDO';
@@ -235,7 +245,8 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, conexao: LinhaConexao
 /**
  * Fecha o item. Observação completa com decisão: limpa sem_conclusao_desde e limpa acordada_em só se ainda for a lida
  * no início (aviso novo durante a consulta não se perde). Sem conclusão: marca o início e, passadas 24 h, avisa uma vez
- * (SEM_CONCLUSAO:<início>) quando a cobrança está no conjunto aberto ou foi acordada; depois disso solta a acordada.
+ * (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>: cada despertar sem conclusão deixa rastro) quando a cobrança está no
+ * conjunto aberto ou foi acordada; depois disso solta a acordada. Ação decidida que não se completou também não conclui.
  */
 async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean): Promise<boolean> {
   return deps.transacao(async (tx) => {
@@ -251,7 +262,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean)
       [atual.id])).rows[0].sem_conclusao_desde;
     const vencido = deps.agora().getTime() - new Date(desde).getTime() >= PRAZO_SEM_CONCLUSAO_MS;
     if (vencido && ((ESTADOS_ABERTOS as readonly string[]).includes(atual.estado) || atual.acordada_em)) {
-      await avisar(tx, atual, [`SEM_CONCLUSAO:${desde}`], deps.log);
+      await avisar(tx, atual, [`SEM_CONCLUSAO:${atual.acordada_em ?? desde}`], deps.log);
       await tx.query(`UPDATE parcela_cobrancas_pix SET acordada_em = NULL WHERE id = $1::uuid`, [atual.id]);
       return true;
     }
@@ -268,7 +279,15 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
     if (!await pixProvedorInstalado(tx)) return null;
     const c = await lerCobranca(tx, empresaId, cobrancaId);
     const conexao = c ? await conexaoPorId(tx, empresaId, c.conexao_id) : null;
-    return c && conexao ? { c, conexao, fonte: await credencialDaConta(tx, conexao) } : null;
+    if (!c || !conexao) return null;
+    // Sem id gravado: os pagamentos dos avisos com a nossa referência, na mesma conta (dois bastam para "várias").
+    const avisados = c.id_externo ? [] : (await tx.query<{ id: string }>(
+      `SELECT DISTINCT e.pagamento_externo_id AS id FROM pix_provedor_eventos e
+         JOIN empresa_pix_provedor r ON r.id = e.conexao_id
+         JOIN empresa_pix_provedor d ON d.id = $3::uuid AND r.empresa_id = d.empresa_id AND r.provedor = d.provedor AND r.ambiente = d.ambiente AND r.conta_id = d.conta_id
+        WHERE e.empresa_id = $1::uuid AND e.referencia = $2::uuid AND e.pagamento_externo_id IS NOT NULL ORDER BY 1 LIMIT 2`,
+      [empresaId, c.id, c.conexao_id])).rows.map((x) => x.id);
+    return { c, conexao, avisados, fonte: await credencialDaConta(tx, conexao) };
   });
   if (!lido) return 'SEM_ACAO';
   const { c, conexao } = lido;
@@ -276,13 +295,14 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
   if (c.estado === 'CRIANDO' && agora.getTime() - new Date(c.criado_em).getTime() < CRIANDO_PARADO_MS) return 'AGUARDANDO';
   let provedor: ProvedorPix | null = null;
   try { provedor = lido.fonte ? provedorDaConexao(lido.fonte, deps) : null; } catch { provedor = null; }
-  const o = provedor ? await observar(provedor, c) : naoObservada;
+  const o = provedor ? await observar(provedor, c, lido.avisados) : naoObservada;
   const d = decidir(observada(c, agora), o, agora);
   // Sem provedor só a evidência que já existe pode sair (nenhuma): a observação vazia nunca avisa nem conclui.
   const r = provedor ? await aplicar(deps, c, conexao, provedor, o, d) : 'AGUARDANDO';
   if (r === null) return 'SEM_ACAO'; // mudou no meio: a próxima rodada observa de novo
-  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, Boolean(provedor) && completa(o) && d.acao !== 'INCONCLUSIVO')) return 'CONFERIR';
-  return r;
+  const concluiu = Boolean(provedor) && completa(o) && d.acao !== 'INCONCLUSIVO' && r !== NAO_FEITA;
+  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu)) return 'CONFERIR';
+  return r === NAO_FEITA ? 'AGUARDANDO' : r;
 }
 
 type Prazo = { esgotado: () => boolean };
@@ -302,7 +322,8 @@ const DA_MESMA_CONTA = `JOIN empresa_pix_provedor d ON d.id = c.conexao_id
 /**
  * Um aviso, só banco: liga pela id gravada ou pela referência (mesma conta). Não liga = DESCARTADO (a conta do buffet
  * tem outras cobranças). Liga: tipo normal com a id gravada (ou sem id ainda em CRIANDO/INCERTA, o aviso chegando antes
- * do id) só acorda; qualquer outra coisa já abre pendência (AVISO:<evento>) e acorda. Tudo na mesma transação; erro deixa o aviso PENDENTE.
+ * do id) só acorda; qualquer outra coisa já abre pendência (AVISO:<evento>) e acorda. Exceção que só confirma:
+ * PAYMENT_DELETED do id gravado numa CANCELADA/EXPIRADA ou CONFERIR encerrada no provedor (a nossa própria exclusão). Tudo na mesma transação; erro deixa o aviso PENDENTE.
  */
 async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log?: DepsPix['log']) {
   await escopoPix(tx, empresaId);
@@ -313,9 +334,13 @@ async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log
   if (ligada) {
     const c = await travarCobranca(tx, empresaId, ligada.pagamento_id, ligada.id);
     const semIdAinda = !c.id_externo && (c.estado === 'CRIANDO' || c.estado === 'INCERTA');
-    const normal = TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || (c.id_externo !== null && c.id_externo === ev.pagamento_externo_id));
+    const doId = c.id_externo !== null && c.id_externo === ev.pagamento_externo_id;
+    const normal = TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId);
+    // Exclusão do id gravado numa cobrança já dada como encerrada no provedor: só confirma o registrado, sem acordar.
+    const soConfirma = ev.tipo === 'PAYMENT_DELETED' && doId
+      && (c.estado === 'CANCELADA' || c.estado === 'EXPIRADA' || (c.estado === 'CONFERIR' && c.encerrada_no_provedor_em !== null));
     if (!normal) await avisar(tx, c, [`AVISO:${ev.evento_id}`], log);
-    await tx.query(`UPDATE parcela_cobrancas_pix SET acordada_em = clock_timestamp() WHERE id = $1::uuid`, [c.id]);
+    if (!soConfirma) await tx.query(`UPDATE parcela_cobrancas_pix SET acordada_em = clock_timestamp() WHERE id = $1::uuid`, [c.id]);
   }
   await tx.query(`UPDATE pix_provedor_eventos SET estado = $2, tentado_em = clock_timestamp(), processado_em = clock_timestamp()
                    WHERE id = $1::uuid AND estado = 'PENDENTE'`, [ev.id, ligada ? 'PROCESSADO' : 'DESCARTADO']);

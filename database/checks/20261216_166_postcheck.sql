@@ -47,7 +47,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'referencia' AND atttypid = 'uuid'::regtype AND NOT attisdropped)
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentativas' AND NOT attisdropped)
      OR to_regclass('public.kidmais166_cobranca_pagas') IS NULL OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
-     OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL
+     OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL OR to_regclass('public.kidmais166_eventos_referencia') IS NULL
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_imutavel()')
           AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%' AND prosrc LIKE '%acordada_em IS NOT NULL%' AND prosrc NOT LIKE '%DELETE FROM pix_provedor_rotas%') THEN

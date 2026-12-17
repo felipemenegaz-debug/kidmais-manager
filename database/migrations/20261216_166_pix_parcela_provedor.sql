@@ -195,6 +195,8 @@ CREATE TABLE pix_provedor_eventos (
 );
 CREATE INDEX kidmais166_eventos_pendentes ON pix_provedor_eventos (empresa_id, tentado_em) WHERE estado = 'PENDENTE';
 CREATE INDEX kidmais166_eventos_conexao_pendentes ON pix_provedor_eventos (conexao_id) WHERE estado = 'PENDENTE';
+-- Pagamentos avisados com a nossa referência (cobrança ainda sem id): a conciliação os consulta.
+CREATE INDEX kidmais166_eventos_referencia ON pix_provedor_eventos (empresa_id, referencia) WHERE referencia IS NOT NULL;
 
 CREATE TABLE pix_a_conferir (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -2314,7 +2314,7 @@ test("166 r7 achado 2: devolução parcial no segundo pagamento da referência �
   }
 });
 
-test("166 r7 achado 6: crédito excluído na INCERTA que a busca não mostra — aviso acorda e, sem conclusão por 24 h, avisa", { skip: !opt(), timeout: 300_000 }, async () => {
+test("166 r7 achado 6 (r8 ajuste 4): crédito excluído na INCERTA que a busca não mostra — o pagamento do aviso com a nossa referência é consultado e avisa na hora", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {
     const cred = "cred-r7-a6";
@@ -2331,12 +2331,9 @@ test("166 r7 achado 6: crédito excluído na INCERTA que a busca não mostra —
     assert.equal((await R.avisar(conexao, evt, "PAYMENT_RECEIVED", pag.id, R.webhookDeps, cob.id)).status, 200);
     await processarEventosPendentes(R.deps(), E.id);
     assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, true);
-    assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "AGUARDANDO", "zero achados numa INCERTA: inconclusivo");
-    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, true, "inconclusivo não solta a acordada");
-    assert.equal(await conciliarCobranca(R.deps({ agora: () => new Date(Date.now() + PRAZO_SEM_CONCLUSAO_MS + 60_000) }), E.id, cob.id), "CONFERIR");
-    const ev = await abertas(R.db, c.parcelas[0]);
-    assert.equal(ev.length, 1);
-    assert.match(ev[0], /^SEM_CONCLUSAO:/);
+    assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "CONFERIR", "o id avisado com a nossa referência é observado");
+    assert.deepEqual(await abertas(R.db, c.parcelas[0]), [`${pag.id}:RECEIVED:10000:EXCLUIDA`], "na hora, com id e valor");
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, false);
     assert.deepEqual(await recebimentos(R.db, c.pagamento), []);
     assert.equal(await emTransacao(R.db, () => parcelaComPixEmAndamento(executor(R.db), E.id, c.parcelas[0])), true);
   } finally {
@@ -2453,6 +2450,192 @@ test("166 r7: baixa × aviso de devolução nos dois sentidos — nunca baixa se
       assert.deepEqual(await abertas(R.db, c.parcelas[0]), [`AVISO:${evt}`, `${externo}:RECEIVED:10000:DEVOLUCAO`]);
       assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "PAGA");
       assert.equal((await recebimentos(R.db, c.pagamento)).length, 1);
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+// ------------------------------------------------------------------ r8 (quatro ajustes depois da a1eab3fa)
+
+const JSON_503 = () => new Response("{}", { status: 503, headers: { "content-type": "application/json" } });
+
+test("166 r8 ajuste 1: exclusão ou QR que falha sempre conta como sem conclusão e avisa depois de 24 h; sucesso limpa", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r8-aj1";
+    const { E } = await R.empresa(cred);
+    const semDelete = (async (url: string, init: RequestInit) => (String(init?.method).toUpperCase() === "DELETE" ? JSON_503() : R.sim.fetch(url, init as never))) as never;
+    const semQr = (async (url: string, init: RequestInit) => (new URL(url).pathname.endsWith("/pixQrCode") ? JSON_503() : R.sim.fetch(url, init as never))) as never;
+    const depois = (fetch: never) => R.deps({ fetch, agora: () => new Date(Date.now() + PRAZO_SEM_CONCLUSAO_MS + 60_000) });
+    for (const recupera of [true, false]) {
+      // Exclusão decidida (parcela alterada) com o DELETE sempre falhando.
+      const { c, cob } = await R.emitida(E);
+      await R.db.query(`SELECT kidmais166_invalidar($1::uuid, $2::uuid, $3)`, [c.pagamento, c.parcelas[0], "PARCELA_ALTERADA"]);
+      assert.equal(await conciliarCobranca(R.deps({ fetch: semDelete }), E.id, cob.id), "AGUARDANDO");
+      let [x] = await cobrancas(R.db, c.parcelas[0]);
+      assert.deepEqual([x.estado, x.sem_conclusao], ["CANCELANDO", true], "exclusão que não se completou não conclui");
+      assert.deepEqual(await abertas(R.db, c.parcelas[0]), []);
+      if (recupera) {
+        await conciliarCobranca(R.deps(), E.id, cob.id);
+        [x] = await cobrancas(R.db, c.parcelas[0]);
+        assert.deepEqual([x.estado, x.sem_conclusao], ["CANCELADA", false], "sucesso limpa");
+      } else {
+        assert.equal(await conciliarCobranca(depois(semDelete), E.id, cob.id), "CONFERIR");
+        const ev = await abertas(R.db, c.parcelas[0]);
+        assert.equal(ev.length, 1);
+        assert.match(ev[0], /^SEM_CONCLUSAO:\d{4}-/);
+      }
+    }
+    for (const recupera of [true, false]) {
+      // ATIVA sem QR (o QR falhou na emissão) e a busca do QR sempre falhando.
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      await emitirPixDaParcela(R.deps({ fetch: semQr }), E.id, c.parcelas[0]);
+      let [x] = await cobrancas(R.db, c.parcelas[0]);
+      assert.deepEqual([x.estado, x.copia_e_cola], ["ATIVA", null]);
+      assert.equal(await conciliarCobranca(R.deps({ fetch: semQr }), E.id, x.id), "AGUARDANDO");
+      [x] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(x.sem_conclusao, true, "QR que não veio não conclui");
+      if (recupera) {
+        await conciliarCobranca(R.deps(), E.id, x.id);
+        [x] = await cobrancas(R.db, c.parcelas[0]);
+        assert.ok(x.copia_e_cola);
+        assert.equal(x.sem_conclusao, false, "sucesso limpa");
+        assert.deepEqual(await abertas(R.db, c.parcelas[0]), []);
+      } else {
+        assert.equal(await conciliarCobranca(depois(semQr), E.id, x.id), "CONFERIR");
+        const ev = await abertas(R.db, c.parcelas[0]);
+        assert.equal(ev.length, 1);
+        assert.match(ev[0], /^SEM_CONCLUSAO:\d{4}-/);
+      }
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r8 ajuste 2: com a chave revogada, cada novo despertar sem conclusão deixa rastro (SEM_CONCLUSAO pela acordada)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r8-aj2";
+    const { E, conexao } = await R.empresa(cred);
+    const { c, cob, externo } = await R.emitida(E);
+    R.sim.pagar(cred, externo);
+    assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "BAIXADA");
+    const revogada = (ms: number) => R.deps({ fetch: (async () => new Response("{}", { status: 401, headers: { "content-type": "application/json" } })) as never, agora: () => new Date(Date.now() + ms) });
+    assert.equal((await R.avisar(conexao, `evt_r8_aj2_1_${cob.id}`, "PAYMENT_UPDATED", externo)).status, 200);
+    await desconectarProvedorPix(R.deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+    await conciliarEmpresa(revogada(0), E.id);
+    await conciliarEmpresa(revogada(PRAZO_SEM_CONCLUSAO_MS + 60_000), E.id);
+    const primeira = await abertas(R.db, c.parcelas[0]);
+    assert.equal(primeira.length, 1);
+    assert.match(primeira[0], /^SEM_CONCLUSAO:\d{4}-/);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, false);
+    await resolver(R.db, c.parcelas[0], E.gestor);
+    // Aviso novo: acorda de novo; a evidência é outra (a nova acordada), então abre uma pendência nova.
+    assert.equal((await R.avisar(conexao, `evt_r8_aj2_2_${cob.id}`, "PAYMENT_UPDATED", externo)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, true);
+    await conciliarEmpresa(revogada(2 * PRAZO_SEM_CONCLUSAO_MS), E.id);
+    const segunda = await abertas(R.db, c.parcelas[0]);
+    assert.equal(segunda.length, 1, "segundo aviso não é engolido");
+    assert.match(segunda[0], /^SEM_CONCLUSAO:\d{4}-/);
+    assert.notEqual(segunda[0], primeira[0]);
+    assert.equal((await conferir(R.db, c.parcelas[0])).length, 2);
+    const fim = (await cobrancas(R.db, c.parcelas[0]))[0];
+    assert.deepEqual([fim.estado, fim.acordada], ["PAGA", false]);
+    await conciliarEmpresa(revogada(3 * PRAZO_SEM_CONCLUSAO_MS), E.id);
+    assert.deepEqual(await abertas(R.db, c.parcelas[0]), segunda, "sem despertar novo, nada novo");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r8 ajuste 3: desconectar com o PAYMENT_DELETED da nossa exclusão chegando depois só confirma; a conta reconectada emite de novo", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const credencialDe = async (id: string) => (await R.db.query<{ c: Buffer | null }>(`SELECT credencial_cifrada AS c FROM empresa_pix_provedor WHERE id = $1::uuid`, [id])).rows[0].c;
+  try {
+    const cred = "cred-r8-aj3";
+    const { E, conexao } = await R.empresa(cred);
+    const { c, cob, externo } = await R.emitida(E);
+    await desconectarProvedorPix(R.deps(), E.sessao as never, E.id, { requestId: randomUUID() });
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "CANCELADA");
+    assert.equal(R.sim.pagamentos(cred).find((p) => p.id === externo)!.deleted, true, "a exclusão foi nossa");
+    assert.equal(await credencialDe(conexao.conexaoId), null, "drenada: a credencial sai");
+    // O aviso da nossa própria exclusão chega depois, pela rota da conexão desconectada.
+    const evt = `evt_r8_aj3_${cob.id}`;
+    assert.equal((await R.avisar(conexao, evt, "PAYMENT_DELETED", externo, R.webhookDeps, cob.id)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.deepEqual((await R.eventos(E.id, evt)).map((e) => e.estado), ["PROCESSADO"]);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].acordada, false, "só confirma: não acorda");
+    await conciliarEmpresa(R.deps(), E.id);
+    await conciliarEmpresa(R.deps({ agora: () => new Date(Date.now() + PRAZO_SEM_CONCLUSAO_MS + 60_000) }), E.id);
+    assert.deepEqual(await conferir(R.db, c.parcelas[0]), [], "nenhuma pendência");
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "CANCELADA");
+    assert.equal(await emTransacao(R.db, () => parcelaComPixEmAndamento(executor(R.db), E.id, c.parcelas[0])), false, "a parcela não trava");
+    // Reconecta a mesma conta e emite de novo para a mesma parcela.
+    await conectarProvedorPix(R.deps(), E.sessao as never, E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    const todas = await cobrancas(R.db, c.parcelas[0]);
+    assert.deepEqual(todas.map((x) => x.estado), ["CANCELADA", "ATIVA"]);
+    assert.ok(todas[1].copia_e_cola);
+    assert.notEqual(todas[1].id_externo, externo);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 r8 ajuste 4: cobrança sem id observa o pagamento dos avisos com a nossa referência", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r8-aj4";
+    const { E, conexao } = await R.empresa(cred);
+    const incerta = async () => {
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      R.sim.proxima("PERDER_RESPOSTA", POST_COBRANCA);
+      await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      const [cob] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(cob.estado, "INCERTA");
+      return { c, cob, pag: R.sim.pagamentos(cred).find((p) => p.externalReference === cob.id)! };
+    };
+    const avisar = async (evt: string, pagamento: string, referencia: string) => {
+      assert.equal((await R.avisar(conexao, evt, "PAYMENT_UPDATED", pagamento, R.webhookDeps, referencia)).status, 200);
+      await processarEventosPendentes(R.deps(), E.id);
+    };
+    {
+      // Dois ids distintos avisados com a nossa referência: várias (como LISTA_LONGA), mesmo com a busca mostrando uma só.
+      const { c, cob, pag } = await incerta();
+      await avisar(`evt_r8_aj4_a1_${cob.id}`, pag.id, cob.id);
+      await avisar(`evt_r8_aj4_a2_${cob.id}`, "pay_r8_aj4_outro", cob.id);
+      assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "CONFERIR");
+      assert.deepEqual(await abertas(R.db, c.parcelas[0]), ["LISTA_LONGA"]);
+    }
+    {
+      // Id avisado que o provedor não conhece (404): não há principal; a busca liga normalmente.
+      const { c, cob, pag } = await incerta();
+      await avisar(`evt_r8_aj4_b_${cob.id}`, "pay_r8_aj4_inexistente", cob.id);
+      assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "LIGADA");
+      assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].id_externo, pag.id);
+      assert.deepEqual(await abertas(R.db, c.parcelas[0]), []);
+    }
+    {
+      // Id avisado com a nossa referência, mas que no provedor é de outra cobrança: não é a principal.
+      const outra = await R.emitida(E);
+      const { c, cob, pag } = await incerta();
+      await avisar(`evt_r8_aj4_c_${cob.id}`, outra.externo, cob.id);
+      assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "LIGADA");
+      assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].id_externo, pag.id);
+    }
+    {
+      // Falha ao consultar o id avisado: observação incompleta (nada liga, o relógio corre); depois liga.
+      const { c, cob, pag } = await incerta();
+      await avisar(`evt_r8_aj4_d_${cob.id}`, pag.id, cob.id);
+      const falha = (async (url: string, init: RequestInit) => (new URL(url).pathname === `/v3/payments/${pag.id}` ? JSON_503() : R.sim.fetch(url, init as never))) as never;
+      assert.equal(await conciliarCobranca(R.deps({ fetch: falha }), E.id, cob.id), "AGUARDANDO");
+      const [x] = await cobrancas(R.db, c.parcelas[0]);
+      assert.deepEqual([x.estado, x.id_externo, x.sem_conclusao], ["INCERTA", null, true]);
+      assert.equal(await conciliarCobranca(R.deps(), E.id, cob.id), "LIGADA");
     }
   } finally {
     await R.fechar();
