@@ -322,6 +322,7 @@
     "pagamentos -> disponibilidade",
     "pagamentos -> fechamentos",
     "pagamentos -> financeiro",
+    "pagamentos -> identidade",
     "pagamentos -> log",
     "pagamentos -> oportunidades",
     "pagamentos -> perfil",
