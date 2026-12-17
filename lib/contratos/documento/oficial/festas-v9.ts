@@ -6,7 +6,8 @@ export function configuracaoModeloOficialV9(codigo: string) {
   return anterior ? { ...anterior, modeloCodigo: anterior.modeloCodigo.replace(/_V8$/, '_V9'), templateVersao: 9 as const } : null;
 }
 
-export const ACEITE_BLOCO_ASSINATURAS = 'O contratante aceita esta versão por código de uso único (OTP). Alterações materiais exigem nova versão, preservada a anterior.';
+/** Encurtada a pedido de Felipe em 16/12/2026, com a V9 só em staging. É o único ponto do contrato em que as partes aceitam o meio eletrônico. */
+export const ACEITE_BLOCO_ASSINATURAS = 'As partes aceitam a assinatura eletrônica deste contrato.';
 
 /** "CONTRATANTE: Maria - CPF 1" vira "Contratante: Maria, CPF 1". */
 function parte(linhas: string[], rotulo: 'CONTRATANTE' | 'CONTRATADA') {
