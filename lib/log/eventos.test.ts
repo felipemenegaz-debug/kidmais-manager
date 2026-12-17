@@ -859,6 +859,81 @@ function literaisDoTipo(arquivo: string, nome: string): string[] {
     return t.literal.text;
   });
 }
+const MIDIA_META = "lib/whatsapp/atendimento/midia-meta.ts";
+const MODELO_WHATSAPP = "app/api/admin/inteligencia/whatsapp/modelo.ts";
+/** Todos os nós da fonte, em ordem de aparição. */
+function nosDe(arquivo: string): ts.Node[] {
+  const nos: ts.Node[] = [];
+  const visitar = (no: ts.Node) => { nos.push(no); ts.forEachChild(no, visitar); };
+  visitar(ts.createSourceFile(arquivo, fonteDe(arquivo), ts.ScriptTarget.Latest, true));
+  return nos;
+}
+/**
+ * Literais de uma expressão, os dois ramos do condicional incluídos e SEM filtrar o conteúdo (r1 do Astra: filtrar pela forma
+ * escondia justamente o código fora da forma). O que não é literal só passa se `aceito` o reconhecer; o resto reprova.
+ */
+function literaisDaExpressao(no: ts.Expression | undefined, onde: string, aceito: (no: ts.Expression) => boolean): string[] {
+  assert.ok(no, `${onde}: sem argumento`);
+  if (ts.isParenthesizedExpression(no)) return literaisDaExpressao(no.expression, onde, aceito);
+  if (ts.isStringLiteralLike(no)) return [no.text];
+  if (ts.isConditionalExpression(no)) return [...literaisDaExpressao(no.whenTrue, onde, aceito), ...literaisDaExpressao(no.whenFalse, onde, aceito)];
+  assert.ok(aceito(no), `${onde}: expressão que não se resolve em literais: ${no.getText()}`);
+  return [];
+}
+/** Aceita só as expressões da lista, pelo texto exato, e anota as vistas (quem chama confere que nenhuma sobrou na lista). */
+function soExpressoes(lista: readonly string[]) {
+  const vistas = new Set<string>();
+  return { aceito: (no: ts.Expression) => lista.includes(no.getText()) && Boolean(vistas.add(no.getText())), conferir: (onde: string) => assert.deepEqual([...vistas].sort(), [...lista].sort(), onde) };
+}
+/** Causas do download: `new AudioIndisponivel(causa)` e o terceiro argumento de `lerLimitado(r, limite, causa)`. */
+function causasDoDownload(): string[] {
+  const nos = nosDe(MIDIA_META);
+  const ler = nos.filter((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "lerLimitado");
+  assert.equal(ler.length, 1, "um lerLimitado");
+  const parametro = ler[0].parameters[2]?.name;
+  assert.ok(ler[0].parameters.length === 3 && parametro && ts.isIdentifier(parametro), "causa é o terceiro parâmetro de lerLimitado");
+  // Dentro de lerLimitado o nome da causa só aparece no parâmetro e nos repasses: sem outra declaração nem reatribuição.
+  const repasse = (no: ts.Node) => ts.isIdentifier(no) && no.text === parametro.text && ts.isNewExpression(no.parent) && no.parent.arguments?.[0] === no
+    && ts.findAncestor(no, (p) => ts.isFunctionLike(p)) === ler[0];
+  for (const n of nos) {
+    if (ts.isIdentifier(n) && n.text === parametro.text && n !== parametro && ts.findAncestor(n, (p) => p === ler[0])) assert.ok(repasse(n), `lerLimitado: uso inesperado de ${n.text}`);
+    // Só chamada direta: um apelido da função ou da classe esconderia causas daqui.
+    if (ts.isIdentifier(n) && n.text === "lerLimitado") assert.ok(n.parent === ler[0] || (ts.isCallExpression(n.parent) && n.parent.expression === n), "lerLimitado só em chamada direta");
+    if (ts.isIdentifier(n) && n.text === "AudioIndisponivel") {
+      assert.ok(ts.isClassDeclaration(n.parent) || (ts.isNewExpression(n.parent) && n.parent.expression === n)
+        || (ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && n.parent.right === n), "AudioIndisponivel só em new e instanceof");
+    }
+  }
+  return nos.flatMap((n) => {
+    if (ts.isNewExpression(n) && n.expression.getText() === "AudioIndisponivel") return literaisDaExpressao(n.arguments?.[0], "new AudioIndisponivel", repasse);
+    if (ts.isCallExpression(n) && n.expression.getText() === "lerLimitado") return literaisDaExpressao(n.arguments[2], "causa de lerLimitado", () => false);
+    return [];
+  });
+}
+/** Causas do worker: todo valor dado à variável `causa` e os literais de `falha:` nas linhas de log. */
+function causasDoWorker(): string[] {
+  // Não literais legítimos: causa da transcrição (CausaTranscricao), do download (causasDoDownload) e o motivo seguro do erro.
+  const daCausa = soExpressoes(["r.causa", "`DOWNLOAD_${erro.causa}`", "motivoSeguro(erro)"]);
+  const daFalha = soExpressoes(["codigo", "motivoSeguro(erro)", "causa"]);
+  const valores = nosDe(WORKER).flatMap((n) => {
+    if (ts.isVariableDeclaration(n) && n.name.getText() === "causa") return literaisDaExpressao(n.initializer, "causa do worker", daCausa.aceito);
+    if (ts.isBinaryExpression(n) && n.left.getText() === "causa" && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      assert.equal(n.operatorToken.kind, ts.SyntaxKind.EqualsToken, "causa do worker: só atribuição simples");
+      return literaisDaExpressao(n.right, "causa do worker", daCausa.aceito);
+    }
+    if (ts.isPropertyAssignment(n) && n.name.getText() === "falha") return literaisDaExpressao(n.initializer, "falha do worker", daFalha.aceito);
+    return [];
+  });
+  daCausa.conferir("não literais da causa"); daFalha.conferir("não literais da falha");
+  return valores;
+}
+/** Mensagens de `new Error(...)` das portas do modelo; as duas com a causa do roteador são montadas no teste. */
+function errosDoModelo(): string[] {
+  const comCausa = soExpressoes(["`ATENDIMENTO_MODELO_INDISPONIVEL:${resultado.causa}`", "`ATENDIMENTO_MODELO_INDISPONIVEL:${resultado.alertas.join(':')}`"]);
+  const valores = nosDe(MODELO_WHATSAPP).flatMap((n) => ts.isNewExpression(n) && n.expression.getText() === "Error" ? literaisDaExpressao(n.arguments?.[0], "new Error do modelo", comCausa.aceito) : []);
+  comCausa.conferir("não literais do modelo");
+  return valores;
+}
 const falhaNaLinha = (falha: unknown) => jsonDaLinha(linhaDeLog(PREFIXO_ATENDIMENTO, "áudio não transcrito", { falha })).falha;
 
 test("lote 6b-2d: as 21 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
@@ -919,20 +994,20 @@ test("falha: nenhuma causa conhecida do modelo, da transcrição, do download de
   const modelo = literaisDoTipo("lib/inteligencia/contratos.ts", "CausaModelo");
   const alertas = literaisDoTipo("lib/inteligencia/modelos/roteador.ts", "AlertaRoteador");
   const transcricao = literaisDoTipo("lib/inteligencia/modelos/transcricao.ts", "CausaTranscricao");
-  const midia = fonteDe("lib/whatsapp/atendimento/midia-meta.ts");
-  const download = new Set([...midia.matchAll(/new AudioIndisponivel\(([^)]*)\)|lerLimitado\(([^;]*)\)/g)].flatMap((m) => [...(m[1] ?? m[2]).matchAll(/'([A-Z0-9_]+)'/g)].map((x) => x[1])));
+  const download = new Set(causasDoDownload());
   for (const c of ["ID_INVALIDO", "SEM_CONEXAO", "SEM_VERSAO", "CONSULTA_HTTP", "CONSULTA_GRANDE", "CONSULTA_INVALIDA", "URL_FORA_DA_LISTA", "SEM_TAMANHO", "GRANDE_DEMAIS",
     "REDIRECIONAMENTO", "DOWNLOAD_HTTP", "TAMANHO_DIFERENTE", "SHA256_DIFERENTE", "PRAZO", "REDE"]) assert.ok(download.has(c), `download sem ${c}`);
-  const worker = fonteDe(WORKER);
-  const doWorker = [...worker.matchAll(/\bcausa = '([A-Z0-9_]+)'/g)].map((m) => m[1]);
-  assert.ok(doWorker.length >= 9, `só ${doWorker.length} causas no worker`);
+  const doWorker = causasDoWorker();
+  assert.ok(doWorker.length >= 10 && doWorker.includes("WALLE_SEM_SAIDAS"), `só ${doWorker.length} causas no worker`);
   // Códigos que as portas do modelo lançam (composition root), com e sem causa.
-  const raiz = [...fonteDe("app/api/admin/inteligencia/whatsapp/modelo.ts").matchAll(/new Error\('(ATENDIMENTO_[A-Z_]+)'\)/g)].map((m) => m[1]);
+  const raiz = errosDoModelo();
   assert.ok(raiz.includes("ATENDIMENTO_ORCAMENTO_AUSENTE") && raiz.includes("ATENDIMENTO_ORCAMENTO_SEM_TETO_EMPRESA"));
   const causas = [
     ...[...modelo, ...alertas, alertas.join(":")].map((c) => motivoSeguro(new Error(`ATENDIMENTO_MODELO_INDISPONIVEL:${c}`))),
-    ...raiz.map((c) => motivoSeguro(new Error(c))), ...transcricao, ...[...download].map((c) => `DOWNLOAD_${c}`), ...doWorker, "WALLE_SEM_SAIDAS",
+    ...raiz, ...transcricao, ...[...download].map((c) => `DOWNLOAD_${c}`), ...doWorker,
   ];
+  // O código da porta do modelo passa inteiro por motivoSeguro antes de chegar à linha.
+  for (const c of raiz) assert.equal(motivoSeguro(new Error(c)), c, c);
   assert.ok(modelo.length >= 8 && transcricao.length >= 11 && causas.length >= 45, String(causas.length));
   for (const c of causas) {
     assert.ok(!c.startsWith("ERRO_"), c);
