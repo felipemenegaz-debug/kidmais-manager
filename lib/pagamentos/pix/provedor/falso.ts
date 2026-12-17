@@ -41,6 +41,8 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
   const chamadas: Array<{ metodo: string; caminho: string }> = [];
   const hoje = opcoes.hoje ?? (() => new Date().toISOString().slice(0, 10));
   let seq = 0;
+  /** Campos impostos à PRÓXIMA cobrança criada (POST que volta, por exemplo, como boleto ou já excluída). */
+  const criacoes: Array<Partial<Pick<Pagamento, 'billingType' | 'status' | 'deleted'>>> = [];
   let validadeQrDias = opcoes.validadeQrDias ?? 0;
 
   function conta(credencial: string) {
@@ -104,8 +106,8 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
         c.pagamentos.set(id, p);
         return p;
       };
-      const p = criar();
-      if (tirar('DUPLICAR', metodo, caminho)) criar();
+      const p = Object.assign(criar(), criacoes.shift() ?? {});
+      while (tirar('DUPLICAR', metodo, caminho)) criar();
       if (tirar('PERDER_RESPOSTA', metodo, caminho)) throw new DOMException('aborted', 'AbortError');
       return json(200, visivel(p));
     }
@@ -139,6 +141,8 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     fetch: fetchSimulado,
     chamadas,
     proxima(tipo: Pendencia, filtro: { metodo?: string; caminho?: RegExp } = {}) { pendencias.push({ tipo, ...filtro }); },
+    /** A próxima cobrança criada nasce com estes campos (forma, status ou exclusão divergentes do pedido). */
+    proximaCriacao(campos: Partial<Pick<Pagamento, 'billingType' | 'status' | 'deleted'>>) { criacoes.push(campos); },
     /** Validade do QR em dias depois do vencimento (expirationDate), para as próximas leituras do QR. */
     validadeQr(dias: number) { validadeQrDias = dias; },
     /** Chave nova da MESMA conta de `existente` (mesma wallet, mesmos pagamentos). */

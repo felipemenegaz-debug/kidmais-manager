@@ -15,7 +15,8 @@
  * - desconectar: conexão FOR UPDATE → cobranças (conflita com a reserva: ou espera a CRIANDO ser gravada e a marca para
  *   cancelar, ou a reserva espera e relê a conexão já DESCONECTADA);
  * - aviso (webhook): conexão FOR SHARE com credencial → INSERT do evento;
- * - apagar a credencial: conexão FOR UPDATE → conferências em comandos novos (cobranças e avisos) → UPDATE.
+ * - apagar a credencial: TODAS as versões com credencial da empresa FOR UPDATE em ordem de id → conferências da CONTA
+ *   em comandos novos (cobranças e avisos de qualquer versão dela) → UPDATE (o gatilho trava as versões da conta, mesma ordem).
  * Trocar credencial não existe: conectar outra só depois de desconectar (nova linha, nova versão).
  */
 import { randomBytes } from 'node:crypto';
@@ -165,27 +166,37 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
 }
 
 /**
- * Apaga a credencial das conexões desconectadas já drenadas: sem cobrança aberta, sem CONFERIR ainda pagável e sem aviso
- * PENDENTE (um aviso de devolução com o provedor fora segura a credencial até ser tratado ou virar ESGOTADO, pendência
- * da Gestão). Trava a conexão primeiro (FOR UPDATE: espera o aviso que está sendo gravado, que a segura FOR SHARE) e só
+ * Apaga a credencial das conexões desconectadas já drenadas, por CONTA (empresa, provedor, ambiente, conta_id) e não por
+ * versão: a consulta usa sempre a credencial mais nova da conta (credencialDaConta), então uma versão desconectada só perde
+ * a dela se uma versão MAIS NOVA da mesma conta ainda tem credencial (a antiga nunca mais seria usada) ou se NENHUMA versão
+ * da conta tem cobrança aberta, CONFERIR ainda pagável ou aviso PENDENTE. Trava todas as versões com credencial da empresa
+ * em ordem de id (FOR UPDATE: espera o aviso que está sendo gravado, que segura a versão FOR SHARE, e a emissão) e só
  * depois confere, em comandos novos, para enxergar o que foi gravado durante a espera. O gatilho da 166 confere de novo.
  */
 export async function apagarCredenciaisDrenadas(tx: DbExecutor, empresaId: string) {
   await escopoPix(tx, empresaId);
-  const candidatas = (await tx.query<{ id: string }>(
-    `SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
-      ORDER BY id FOR UPDATE`, [empresaId])).rows;
+  const versoes = (await tx.query<{ id: string; estado: string; conta: string; versao: number }>(
+    `SELECT id::text, estado, provedor || ':' || ambiente || ':' || conta_id AS conta, versao FROM empresa_pix_provedor
+      WHERE empresa_id = $1::uuid AND credencial_cifrada IS NOT NULL ORDER BY id FOR UPDATE`, [empresaId])).rows;
   let apagadas = 0;
-  for (const { id } of candidatas) {
+  for (const conta of new Set(versoes.filter((v) => v.estado === 'DESCONECTADA').map((v) => v.conta))) {
+    const daConta = versoes.filter((v) => v.conta === conta).sort((a, b) => a.versao - b.versao);
     const pendente = (await tx.query(
-      `SELECT 1 FROM parcela_cobrancas_pix WHERE conexao_id = $1::uuid
-          AND (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL))
-        UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE conexao_id = $1::uuid AND estado = 'PENDENTE' LIMIT 1`, [id])).rows.length > 0;
-    if (pendente) continue;
-    apagadas += (await tx.query(
-      `UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
-              credencial_apagada_em = clock_timestamp()
-        WHERE id = $1::uuid AND credencial_cifrada IS NOT NULL`, [id])).rowCount ?? 0;
+      `SELECT 1 FROM parcela_cobrancas_pix c JOIN empresa_pix_provedor v ON v.id = c.conexao_id
+        WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2
+          AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (c.estado = 'CONFERIR' AND c.encerrada_no_provedor_em IS NULL))
+       UNION ALL SELECT 1 FROM pix_provedor_eventos e JOIN empresa_pix_provedor v ON v.id = e.conexao_id
+        WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2 AND e.estado = 'PENDENTE' LIMIT 1`,
+      [empresaId, conta])).rows.length > 0;
+    for (const [i, v] of daConta.entries()) {
+      if (v.estado !== 'DESCONECTADA') continue;
+      // Com trabalho pendente na conta, só a mais nova com credencial fica (a última da lista).
+      if (pendente && i === daConta.length - 1) continue;
+      apagadas += (await tx.query(
+        `UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
+                credencial_apagada_em = clock_timestamp()
+          WHERE id = $1::uuid AND credencial_cifrada IS NOT NULL`, [v.id])).rowCount ?? 0;
+    }
   }
   return apagadas;
 }

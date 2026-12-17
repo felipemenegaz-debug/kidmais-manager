@@ -147,6 +147,11 @@ function lista(bruto: unknown): unknown[] {
 /** Tamanho de página pedido ao provedor (o máximo do Asaas) e teto de páginas por lista. */
 export const PAGINA_PIX = 100;
 export const PAGINAS_MAX_PIX = 20;
+/**
+ * Teto da busca pela referência: uma referência tem 1 cobrança (2 ou 3 com duplicação), nunca centenas. Duas páginas
+ * cabem com folga no prazo do item (2 x 15 s no pior tempo esgotado, contra 60 s); passou disso = LISTA_LONGA.
+ */
+export const PAGINAS_MAX_REFERENCIA = 2;
 
 export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credencial: string; fetch: FetchPix; env?: AmbientePix }): ProvedorPix {
   const env = opcoes.env ?? process.env;
@@ -205,11 +210,11 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
    * ausência (busca pela referência) nunca conclui com a lista pela metade. `achou` para cedo quando um item
    * já responde (chave ativa, cliente existente, carteira).
    */
-  async function listaInteira(caminho: string, achou?: (item: unknown) => boolean): Promise<unknown[]> {
+  async function listaInteira(caminho: string, achou?: (item: unknown) => boolean, paginas = PAGINAS_MAX_PIX, teto: 'INCERTO' | 'LISTA_LONGA' = 'INCERTO'): Promise<unknown[]> {
     const itens: unknown[] = [];
     const sep = caminho.includes('?') ? '&' : '?';
     // O offset anda pelo que veio (o provedor pode devolver menos que o pedido).
-    for (let pagina = 0; pagina < PAGINAS_MAX_PIX; pagina += 1) {
+    for (let pagina = 0; pagina < paginas; pagina += 1) {
       const r = await chamar('GET', `${caminho}${sep}offset=${itens.length}&limit=${PAGINA_PIX}`);
       const d = lista(r);
       if (d.length > PAGINA_PIX) throw new ProvedorPixError('INCERTO');
@@ -219,7 +224,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (mais === false) return itens;
       if (mais !== true || d.length === 0) throw new ProvedorPixError('INCERTO');
     }
-    throw new ProvedorPixError('INCERTO');
+    throw new ProvedorPixError(teto);
   }
 
   return {
@@ -259,7 +264,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     },
     async buscarPorReferencia(referencia) {
       if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
-      return (await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`)).map(lerCobranca)
+      return (await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`, undefined, PAGINAS_MAX_REFERENCIA, 'LISTA_LONGA')).map(lerCobranca)
         .filter((c) => c.referencia === referencia);
     },
     async excluir(cobranca) {

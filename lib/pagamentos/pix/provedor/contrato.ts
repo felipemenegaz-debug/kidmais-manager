@@ -41,8 +41,10 @@ export interface ProvedorPix {
  *   RECUSADO          — recusa definitiva do provedor (4xx exceto 404/408/429): o pedido não produziu efeito.
  *   NAO_ENCONTRADA    — 404.
  *   INCERTO           — enviado sem resposta conclusiva (tempo esgotado, rede, 5xx, 408/429, resposta ilegível).
+ *   LISTA_LONGA       — a busca pela referência passou do teto curto de páginas: há várias cobranças com ela (destino
+ *                       definitivo: a conferir, com o bloqueio mantido).
  */
-export type ClasseErroPix = 'NAO_ENVIADO' | 'RECUSADO' | 'NAO_ENCONTRADA' | 'INCERTO';
+export type ClasseErroPix = 'NAO_ENVIADO' | 'RECUSADO' | 'NAO_ENCONTRADA' | 'INCERTO' | 'LISTA_LONGA';
 export class ProvedorPixError extends Error {
   readonly code: ClasseErroPix;
   constructor(code: ClasseErroPix) {
@@ -57,3 +59,8 @@ export const ID_PROVEDOR = /^[A-Za-z0-9_-]{1,100}$/;
 export const UUID_PIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const STATUS_DISPUTA = new Set(['REFUNDED', 'REFUND_REQUESTED', 'REFUND_IN_PROGRESS', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE',
   'AWAITING_CHARGEBACK_REVERSAL', 'PARTIALLY_REFUNDED']);
+
+/** Cobrança que a família ainda pode pagar como Pix: forma PIX, não excluída e em aberto (PENDING ou OVERDUE). Só esta recebe QR. */
+export function pagavelComoPix(p: CobrancaProvedor): boolean {
+  return p.billingType === 'PIX' && !p.excluida && (p.status === 'PENDING' || p.status === 'OVERDUE');
+}

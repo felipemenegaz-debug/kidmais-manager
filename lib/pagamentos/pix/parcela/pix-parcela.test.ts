@@ -282,8 +282,11 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   const vaziaComMais = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [] }) });
   await assert.rejects(vaziaComMais.p.devolucoes("pay_1"), classe("INCERTO"));
   const sempreMais = paginado({ "/payments": () => ({ hasMore: true, data: [cobrancaCrua("pay_x", { deleted: true })] }) });
-  await assert.rejects(sempreMais.p.buscarPorReferencia("r"), classe("INCERTO"), "teto de páginas = INCERTO (mantém o bloqueio)");
-  assert.equal(sempreMais.chamadas.length, 20);
+  await assert.rejects(sempreMais.p.buscarPorReferencia("r"), classe("LISTA_LONGA"), "r5 achado 8: busca pela referência acima de 2 páginas = LISTA_LONGA (destino definitivo)");
+  assert.equal(sempreMais.chamadas.length, 2, "2 páginas x 15 s no pior caso cabem no prazo do item (60 s)");
+  const chavesSempreMais = paginado({ "/pix/addressKeys": () => ({ hasMore: true, data: [{ id: "k1", status: "INACTIVE" }] }) });
+  await assert.rejects(chavesSempreMais.p.temChavePixAtiva(), classe("INCERTO"), "as outras listas seguem com o teto de 20 = INCERTO");
+  assert.equal(chavesSempreMais.chamadas.length, 20);
   // Devoluções: só a 1ª página, pelo total. Chaves, clientes e carteiras usam o percurso inteiro.
   const devolucoesPeloTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 2, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
   assert.equal(await devolucoesPeloTotal.p.devolucoes("pay_1"), 2);

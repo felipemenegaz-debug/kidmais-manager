@@ -6,7 +6,7 @@
  *      grava a cobrança CRIANDO (o id dela é a externalReference). Duas chamadas simultâneas: o índice parcial e a trava do
  *      pagamento deixam uma só; a outra recebe "em andamento" ou reaproveita a cobrança ativa do mesmo saldo.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje).
- *   3. Transação: ATIVA com o QR; ou INCERTA (enviado sem resposta conclusiva: NUNCA repete o POST; a conciliação
+ *   3. Transação: ATIVA com o QR; ou CONFERIR sem QR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta conclusiva: NUNCA repete o POST; a conciliação
  *      procura pela referência); ou FALHOU (comprovadamente não enviado ou recusa definitiva 4xx: pode tentar de novo).
  * PIX_PARCELA_PROVEDOR_ENABLED desliga só este caminho.
  */
@@ -15,7 +15,8 @@ import { documentoDoSnapshot } from '../../../identidade/documento';
 import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
-import { ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
+import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
+import { conferirNaEmissao } from './conciliacao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
@@ -105,10 +106,13 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       throw new ProvedorPixError('NAO_ENVIADO');
     }
     criada = await provedor.criarCobranca({ cliente, valorCentavos: preparada.valorCentavos, vencimento: preparada.vencimento, descricao: `Parcela ${preparada.numero}`, referencia: preparada.cobrancaId });
-    try {
-      qr = await provedor.qrCode(criada.id);
-    } catch {
-      qr = null; // a conciliação busca o QR depois; a cobrança já está ligada pelo id
+    // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
+    if (pagavelComoPix(criada)) {
+      try {
+        qr = await provedor.qrCode(criada.id);
+      } catch {
+        qr = null; // a conciliação busca o QR depois; a cobrança já está ligada pelo id
+      }
     }
   } catch (e) {
     const code = e instanceof ProvedorPixError ? e.code : 'INCERTO';
@@ -124,6 +128,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (falha) {
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
       return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
+    }
+    if (!pagavelComoPix(criada!)) {
+      await conferirNaEmissao(tx, empresaId, atual.id, criada!);
+      deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
+      return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
     }
     const estado = atual.cancelar ? 'CANCELANDO' : 'ATIVA';
     const linha = (await tx.query<LinhaCobranca>(

@@ -272,10 +272,20 @@ BEGIN
   IF OLD.estado = 'DESCONECTADA' AND NEW.estado <> 'DESCONECTADA' THEN
     RAISE EXCEPTION '166: conexão desconectada não volta' USING ERRCODE = '23514';
   END IF;
+  -- Por CONTA (empresa, provedor, ambiente, conta_id), não por versão: a credencial só sai se uma versão mais nova da
+  -- mesma conta ainda tem a dela (a consulta sempre usa a mais nova) ou se nenhuma versão da conta tem trabalho pendente.
+  -- As versões da conta são travadas em ordem de id antes de conferir (mesma ordem do código).
   IF OLD.credencial_cifrada IS NOT NULL AND NEW.credencial_cifrada IS NULL THEN
-    IF EXISTS (SELECT 1 FROM parcela_cobrancas_pix WHERE conexao_id = NEW.id AND (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO')
-               OR (estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL)))
-       OR EXISTS (SELECT 1 FROM pix_provedor_eventos WHERE conexao_id = NEW.id AND estado = 'PENDENTE') THEN
+    PERFORM 1 FROM empresa_pix_provedor WHERE empresa_id = NEW.empresa_id AND provedor = NEW.provedor AND ambiente = NEW.ambiente
+      AND conta_id = NEW.conta_id ORDER BY id FOR UPDATE;
+    IF NOT EXISTS (SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = NEW.empresa_id AND provedor = NEW.provedor AND ambiente = NEW.ambiente
+                   AND conta_id = NEW.conta_id AND versao > NEW.versao AND credencial_cifrada IS NOT NULL)
+       AND (EXISTS (SELECT 1 FROM parcela_cobrancas_pix c JOIN empresa_pix_provedor v ON v.id = c.conexao_id
+                    WHERE v.empresa_id = NEW.empresa_id AND v.provedor = NEW.provedor AND v.ambiente = NEW.ambiente AND v.conta_id = NEW.conta_id
+                      AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (c.estado = 'CONFERIR' AND c.encerrada_no_provedor_em IS NULL)))
+         OR EXISTS (SELECT 1 FROM pix_provedor_eventos e JOIN empresa_pix_provedor v ON v.id = e.conexao_id
+                    WHERE v.empresa_id = NEW.empresa_id AND v.provedor = NEW.provedor AND v.ambiente = NEW.ambiente AND v.conta_id = NEW.conta_id
+                      AND e.estado = 'PENDENTE')) THEN
       RAISE EXCEPTION '166: credencial só é apagada depois de conciliar as cobranças abertas e os avisos pendentes' USING ERRCODE = '23514';
     END IF;
     DELETE FROM pix_provedor_rotas WHERE conexao_id = NEW.id;
