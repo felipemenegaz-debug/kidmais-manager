@@ -38,6 +38,15 @@ export async function registrarEventoFinanceiro(tx:DbExecutor,p:PosicaoFinanceir
   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'USUARIO',$10,$11,$12,$13,$14,$15,$16,$17,$18)`,[id,p.pagamento.id,seq,input.pendenciaId??null,input.tratamentoId??null,input.tipo,input.chave,hashSnapshotContrato(input.pedido),s.usuario_id,{usuarioId:s.usuario_id,nome:s.nome,cargo:s.cargo,papel:s.papel},context.requestId,s.id,context.ip,context.userAgent,input.justificativa??null,serializarFinanceiro({posicao:p.posicao,versaoReconhecida:p.reconhecida.id,versaoVigente:p.vigente.id,parcelas:p.parcelas,futuro:p.futuro,reservas:p.reservas}),serializarFinanceiro(input.depois??{}),input.resultado]);
   return id;
 }
+/** 166: evento do ator SISTEMA da baixa automática do Pix (sem usuário nem sessão). Chamado só por eventoMovimento com o contexto marcado. */
+export async function registrarEventoSistemaPix(tx:DbExecutor,p:PosicaoFinanceira,context:{requestId:string;cobrancaPixId:string},input:{tipo:'RECEBIMENTO_CONFIRMADO';chave:string;pedido:unknown;resultado:Record<string,unknown>;depois?:unknown}){
+  await tx.query('INSERT INTO pagamento_gestoes(pagamento_id,contrato_id) VALUES($1,$2) ON CONFLICT(pagamento_id) DO NOTHING',[p.pagamento.id,p.contrato.id]);
+  const seq=(await tx.query<{sequencia:string}>('UPDATE pagamento_gestoes SET sequencia=sequencia+1 WHERE pagamento_id=$1 RETURNING sequencia::text',[p.pagamento.id])).rows[0].sequencia;
+  const id=randomUUID();
+  await tx.query(`INSERT INTO pagamento_eventos(id,pagamento_id,sequencia,tipo,chave_idempotencia,pedido_hash,usuario_id,ator_tipo,identidade_snapshot,request_id,sessao_id,ip,user_agent,justificativa,dados_antes,dados_depois,resultado)
+  VALUES($1,$2,$3,$4,$5,$6,NULL,'SISTEMA',$7,$8,NULL,NULL,NULL,NULL,$9,$10,$11)`,[id,p.pagamento.id,seq,input.tipo,input.chave,hashSnapshotContrato(input.pedido),{sistema:'PIX_PROVEDOR',cobrancaPixId:context.cobrancaPixId},context.requestId,serializarFinanceiro({posicao:p.posicao,versaoReconhecida:p.reconhecida.id,versaoVigente:p.vigente.id,parcelas:p.parcelas,futuro:p.futuro,reservas:p.reservas}),serializarFinanceiro(input.depois??{}),input.resultado]);
+  return id;
+}
 export async function repetirEvento(tx:DbExecutor,pagamentoId:string,chave:string,pedido:unknown,usuarioId:string){
  const e=(await tx.query<{pedido_hash:string;usuario_id:string;resultado:Record<string,unknown>}>('SELECT pedido_hash,usuario_id,resultado FROM pagamento_eventos WHERE pagamento_id=$1 AND chave_idempotencia=$2',[pagamentoId,chave])).rows[0];
  if(!e)return null;

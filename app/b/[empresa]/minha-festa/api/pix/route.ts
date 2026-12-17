@@ -23,6 +23,7 @@ const MENSAGENS = {
   PIX_NAO_CONFIGURADO: ["O buffet ainda não cadastrou o Pix. Fale com o buffet.", 409],
   PARCELA_NAO_ENCONTRADA: ["Parcela não encontrada.", 404],
   PARCELA_SEM_SALDO: ["Esta parcela já está paga.", 409],
+  PIX_EM_ANDAMENTO: ["Esta parcela tem um pagamento Pix em andamento. Aguarde a confirmação.", 409],
 } as const;
 
 /**

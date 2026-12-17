@@ -82,6 +82,7 @@ import { sugerirParcelamentoPix } from './sugestao-pix';
 import { validarCondicaoContratual } from './condicao-contratual';
 import { fluxoInicialDoPagamento } from './pagamento-historico';
 import { validarRepeticaoEstorno, validarRepeticaoRecebimento } from "./idempotencia";
+import { marcarSistemaPix } from "./ator-sistema-pix";
 import type {
   CriarPagamentoInput,
   SugerirPagamentoInput,
@@ -1225,4 +1226,62 @@ export async function registrarComprovantePagamento(input: {
     );
     return { ...comprovante, reutilizado: false };
   });
+}
+
+/**
+ * 166 — trava do pagamento para a baixa automática do Pix, na ordem única: empresa/configuração da agenda →
+ * fechamento → pagamento. Quem mexe na cobrança Pix (parcela_cobrancas_pix) chama esta antes de travá-la.
+ */
+export async function travarPagamentoParaPix(tx: DbExecutor, empresaId: string, pagamentoId: string) {
+  if (!await pagamentoPertenceAoTenant(tx, empresaId, pagamentoId)) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
+  return bloquearPagamento(pagamentoId, tx);
+}
+
+export type RecebimentoPixConciliadoInput = {
+  empresaId: string;
+  pagamentoId: string;
+  parcelaId: string;
+  cobrancaPixId: string;
+  valorCentavos: number;
+  recebidoEm: string;
+  referenciaExterna: string;
+  chaveIdempotencia: string;
+  taxaCentavos: number;
+  requestId: string;
+  /** Revalida a cobrança e a parcela já com o pagamento e a cobrança travados; recusa lança. */
+  revalidar: (tx: DbExecutor) => Promise<void>;
+};
+
+/**
+ * 166 — ÚNICA entrada da baixa pelo ator SISTEMA (Pix conciliado no provedor da empresa). Exige o executor da
+ * transação do chamador, a empresa comprovada (dona do pagamento) e a cobrança desta empresa, deste pagamento e desta
+ * parcela. Trava na ordem pagamento → cobrança, revalida e registra pelo mesmo caminho da baixa manual: alocação,
+ * confirmação, reserva da data (com conflito de agenda), histórico e auditoria na MESMA transação. Nenhuma rota de
+ * administração chama esta função (teste estático). Repetida, devolve o recebimento existente (referência do provedor).
+ */
+export async function registrarRecebimentoPixConciliado(tx: DbExecutor, input: RecebimentoPixConciliadoInput) {
+  if (!tx) throw new PagamentoServiceError("RECEBIMENTO_NAO_PODE_SER_CONFIRMADO", "Operação exige a transação da empresa.", 403);
+  if (!Number.isSafeInteger(input.valorCentavos) || input.valorCentavos <= 0 || !Number.isSafeInteger(input.taxaCentavos) || input.taxaCentavos < 0 || input.taxaCentavos > input.valorCentavos)
+    throw new PagamentoServiceError("RECEBIMENTO_INVALIDO", "Valor do Pix inválido.", 400);
+  await travarPagamentoParaPix(tx, input.empresaId, input.pagamentoId);
+  await tx.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [input.empresaId]);
+  const cobranca = (await tx.query<{ id: string }>(
+    `SELECT id FROM parcela_cobrancas_pix
+      WHERE id = $1::uuid AND empresa_id = $2::uuid AND pagamento_id = $3::uuid AND parcela_id = $4::uuid
+      FOR UPDATE`, [input.cobrancaPixId, input.empresaId, input.pagamentoId, input.parcelaId])).rows[0];
+  if (!cobranca) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Cobrança Pix não encontrada.", 404);
+  await input.revalidar(tx);
+  const context = marcarSistemaPix({ origem: "PIX_PROVEDOR", requestId: input.requestId, executor: tx }, cobranca.id);
+  return registrarRecebimentoComTrava({
+    pagamentoId: input.pagamentoId,
+    meioPagamento: "PIX",
+    valorBruto: centavosParaDinheiro(input.valorCentavos),
+    recebidoEm: input.recebidoEm,
+    provedorCodigo: "ASAAS_PIX",
+    referenciaExterna: input.referenciaExterna,
+    chaveIdempotencia: input.chaveIdempotencia,
+    metadataProvedor: { forma: "PIX", taxaCentavos: input.taxaCentavos, cobrancaPixId: cobranca.id },
+    confirmarAgora: true,
+    alocacoes: [{ parcelaId: input.parcelaId, valor: centavosParaDinheiro(input.valorCentavos) }],
+  }, context, "TOMAR");
 }

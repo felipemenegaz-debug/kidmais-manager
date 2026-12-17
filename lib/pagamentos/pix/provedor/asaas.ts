@@ -1,0 +1,179 @@
+/**
+ * Adaptador da API Asaas para a conta Pix DO BUFFET (baixa automática das parcelas, L1). Não compartilha credencial, rota
+ * nem tabela com a assinatura do iA.Fest (lib/assinatura/asaas.ts); só reusa os padrões: fetch injetado, tempo-limite,
+ * redirecionamento proibido, hosts fixos por ambiente, resposta validada e erro sem corpo nem credencial.
+ *
+ * Contrato PLANEJADO pela documentação pública do Asaas (não executado contra o sandbox nesta fatia):
+ *   POST /v3/customers · GET /v3/customers?cpfCnpj= · POST /v3/payments (billingType PIX, externalReference)
+ *   GET /v3/payments/{id} · GET /v3/payments/{id}/pixQrCode · GET /v3/payments?externalReference= · DELETE /v3/payments/{id}
+ *   GET /v3/payments/{id}/refunds · GET /v3/pix/addressKeys?status=ACTIVE · GET /v3/wallets (identificador da conta)
+ * Produção do Asaas só no deploy de production (KIDMAIS_DEPLOY_ENV=production) e com chave `$aact_prod_`; sandbox nunca nele.
+ */
+import { createHash } from 'node:crypto';
+import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
+import { ID_PROVEDOR, ProvedorPixError, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type EstornoProvedor, type ProvedorPix } from './contrato.ts';
+
+export const HOSTS_ASAAS = Object.freeze({
+  SANDBOX: 'https://api-sandbox.asaas.com/v3',
+  PRODUCAO: 'https://api.asaas.com/v3',
+  // Provedor FALSO (só local): host reservado, nunca resolvido; o fetch é sempre o do simulador.
+  LOCAL: 'https://asaas-simulado.invalid/v3',
+} as const);
+const PREFIXO: Record<AmbienteProvedor, string | null> = { SANDBOX: '$aact_hmlg_', PRODUCAO: '$aact_prod_', LOCAL: null };
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+export type FetchPix = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Ambiente que a chave declara pelo prefixo (FALSO não tem prefixo). */
+export function ambienteDaChave(credencial: string): AmbienteProvedor | null {
+  if (credencial.startsWith('$aact_prod_')) return 'PRODUCAO';
+  if (credencial.startsWith('$aact_hmlg_')) return 'SANDBOX';
+  return null;
+}
+
+/** O ambiente do provedor precisa casar com o deploy: produção só em production; sandbox nunca em production. */
+export function ambientePermitido(ambiente: AmbienteProvedor, env: AmbientePix = process.env) {
+  const deploy = ambienteDoDeploy({ NODE_ENV: env.NODE_ENV === 'production' ? 'production' : 'development', KIDMAIS_DEPLOY_ENV: env.KIDMAIS_DEPLOY_ENV?.trim() });
+  if (ambiente === 'PRODUCAO') return deploy === 'production';
+  if (ambiente === 'SANDBOX') return deploy !== 'production';
+  return false;
+}
+
+export function tempoLimitePix(env: AmbientePix = process.env) {
+  const n = Number(env.PIX_PROVEDOR_TIMEOUT_MS);
+  return Number.isSafeInteger(n) && n >= 200 && n <= 15_000 ? n : 8_000;
+}
+
+function centavos(valor: unknown): number {
+  if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0 || valor > 999_999_999) throw new ProvedorPixError('INCERTO');
+  const c = Math.round(valor * 100);
+  if (Math.abs(c - valor * 100) > 0.001) throw new ProvedorPixError('INCERTO');
+  return c;
+}
+
+function texto(valor: unknown, re?: RegExp): string {
+  if (typeof valor !== 'string' || (re && !re.test(valor))) throw new ProvedorPixError('INCERTO');
+  return valor;
+}
+
+export function lerCobranca(bruto: unknown): CobrancaProvedor {
+  if (!bruto || typeof bruto !== 'object') throw new ProvedorPixError('INCERTO');
+  const p = bruto as Record<string, unknown>;
+  const data = (v: unknown) => (v == null ? null : texto(v, DATA));
+  return {
+    id: texto(p.id, ID_PROVEDOR),
+    status: texto(p.status, /^[A-Z_]{1,60}$/),
+    billingType: texto(p.billingType, /^[A-Z_]{1,30}$/),
+    valorCentavos: centavos(p.value),
+    liquidoCentavos: p.netValue == null ? null : centavos(p.netValue),
+    referencia: p.externalReference == null ? null : texto(p.externalReference, /^[A-Za-z0-9_.:-]{1,100}$/),
+    vencimento: texto(p.dueDate, DATA),
+    pagoEm: data(p.clientPaymentDate) ?? data(p.paymentDate),
+    excluida: p.deleted === true,
+  };
+}
+
+function lista(bruto: unknown): unknown[] {
+  const d = (bruto as { data?: unknown } | null)?.data;
+  if (!Array.isArray(d)) throw new ProvedorPixError('INCERTO');
+  return d;
+}
+
+export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credencial: string; fetch: FetchPix; env?: AmbientePix }): ProvedorPix {
+  const env = opcoes.env ?? process.env;
+  const base = HOSTS_ASAAS[opcoes.ambiente];
+  const prefixo = PREFIXO[opcoes.ambiente];
+  const pronto = () => {
+    if (opcoes.ambiente === 'LOCAL') return;
+    if (!ambientePermitido(opcoes.ambiente, env)) throw new ProvedorPixError('NAO_ENVIADO');
+    if (!prefixo || !opcoes.credencial.startsWith(prefixo) || opcoes.credencial.length > 300 || /\s/.test(opcoes.credencial)) throw new ProvedorPixError('NAO_ENVIADO');
+  };
+
+  async function chamar(metodo: 'GET' | 'POST' | 'DELETE', caminho: string, corpo?: unknown): Promise<unknown> {
+    pronto();
+    const controle = new AbortController();
+    const timer = setTimeout(() => controle.abort(), tempoLimitePix(env));
+    let resposta: Response;
+    try {
+      resposta = await opcoes.fetch(`${base}${caminho}`, {
+        method: metodo,
+        headers: { access_token: opcoes.credencial, 'content-type': 'application/json', 'user-agent': 'kidmais-manager' },
+        body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        redirect: 'error',
+        cache: 'no-store',
+        signal: controle.signal,
+      });
+    } catch {
+      throw new ProvedorPixError('INCERTO');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (resposta.status === 404) throw new ProvedorPixError('NAO_ENCONTRADA');
+    if (resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) throw new ProvedorPixError('RECUSADO');
+    if (!resposta.ok) throw new ProvedorPixError('INCERTO');
+    try {
+      return await resposta.json();
+    } catch {
+      throw new ProvedorPixError('INCERTO');
+    }
+  }
+  const id = (valor: string) => {
+    if (!ID_PROVEDOR.test(valor)) throw new ProvedorPixError('NAO_ENVIADO');
+    return encodeURIComponent(valor);
+  };
+
+  return {
+    async conta() {
+      const carteiras = lista(await chamar('GET', '/wallets'));
+      return texto((carteiras[0] as { id?: unknown } | undefined)?.id, /^[A-Za-z0-9_-]{1,64}$/);
+    },
+    async temChavePixAtiva() {
+      const r = await chamar('GET', '/pix/addressKeys?status=ACTIVE');
+      return lista(r).some((k) => (k as { status?: unknown }).status === 'ACTIVE');
+    },
+    async garantirCliente({ nome, cpfCnpj }) {
+      const doc = cpfCnpj.replace(/\D/g, '');
+      if (!/^(\d{11}|\d{14})$/.test(doc) || !nome.trim()) throw new ProvedorPixError('NAO_ENVIADO');
+      const achados = lista(await chamar('GET', `/customers?cpfCnpj=${doc}`)).filter((c) => (c as { deleted?: unknown }).deleted !== true);
+      if (achados[0]) return texto((achados[0] as { id?: unknown }).id, ID_PROVEDOR);
+      const criado = await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true });
+      return texto((criado as { id?: unknown }).id, ID_PROVEDOR);
+    },
+    async criarCobranca({ cliente, valorCentavos, vencimento, descricao, referencia }) {
+      if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0 || !DATA.test(vencimento)) throw new ProvedorPixError('NAO_ENVIADO');
+      const r = lerCobranca(await chamar('POST', '/payments', {
+        customer: cliente, billingType: 'PIX', value: valorCentavos / 100, dueDate: vencimento, description: descricao.slice(0, 100), externalReference: referencia,
+      }));
+      if (r.referencia !== referencia || r.valorCentavos !== valorCentavos) throw new ProvedorPixError('INCERTO');
+      return r;
+    },
+    async qrCode(cobranca) {
+      const r = (await chamar('GET', `/payments/${id(cobranca)}/pixQrCode`)) as { payload?: unknown; expirationDate?: unknown } | null;
+      const copiaECola = texto(r?.payload, /^[\x20-\x7e]{20,1000}$/);
+      const expira = typeof r?.expirationDate === 'string' ? new Date(r.expirationDate.replace(' ', 'T') + (r.expirationDate.length <= 19 ? '-03:00' : '')) : null;
+      return { copiaECola, expiraEm: expira && !Number.isNaN(expira.getTime()) ? expira : null };
+    },
+    async consultar(cobranca) {
+      return lerCobranca(await chamar('GET', `/payments/${id(cobranca)}`));
+    },
+    async buscarPorReferencia(referencia) {
+      if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
+      return lista(await chamar('GET', `/payments?externalReference=${encodeURIComponent(referencia)}`)).map(lerCobranca)
+        .filter((c) => c.referencia === referencia);
+    },
+    async excluir(cobranca) {
+      const r = (await chamar('DELETE', `/payments/${id(cobranca)}`)) as { deleted?: unknown } | null;
+      if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
+    },
+    async estornos(cobranca): Promise<EstornoProvedor[]> {
+      return lista(await chamar('GET', `/payments/${id(cobranca)}/refunds`)).map((e) => {
+        const x = e as Record<string, unknown>;
+        const valor = centavos(x.value);
+        const status = texto(x.status, /^[A-Z_]{1,40}$/);
+        // A operação é estável por devolução: o id quando houver; senão a data e o valor (nunca o comprovante ou a descrição).
+        const operacao = typeof x.id === 'string' && ID_PROVEDOR.test(x.id) ? x.id
+          : 'r' + createHash('sha256').update(JSON.stringify([x.dateCreated ?? null, valor])).digest('hex').slice(0, 40);
+        return { operacao, status, valorCentavos: valor };
+      });
+    },
+  };
+}

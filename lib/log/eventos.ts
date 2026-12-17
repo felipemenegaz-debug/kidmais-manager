@@ -231,6 +231,17 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais Identidade API]", evento: "erro ao solicitar recuperação", chaves: SO_ERRO },
   { prefixo: "[Asaas webhook]", evento: "serviço respondeu", chaves: ["status"] },
   { prefixo: "[Asaas webhook]", evento: "falha ao registrar", chaves: SO_ERRO },
+  // Pix das parcelas pela conta Asaas do buffet (166): lib/pagamentos/pix/parcela/log.ts e app/api/integracoes/pix/asaas/[codigo].
+  { prefixo: "[Pix parcelas]", evento: "parcela baixada", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "baixa recusada - vai para conferir", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "emissão falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "crédito tardio a conferir", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "ciclo falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "evento sem linha própria", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação embutida ligada", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação após aviso falhou", chaves: SO_ERRO },
+  { prefixo: "[Pix parcelas]", evento: "falha ao registrar aviso", chaves: SO_ERRO },
   { prefixo: "[Atendimento WhatsApp]", evento: "processador falhou", chaves: ["codigo", "erro"] },
   { prefixo: "[Atendimento WhatsApp]", evento: "retenção falhou", chaves: ["codigo"] },
   // Atribuição de anúncios (162): lib/whatsapp/atendimento/origem-chegada.ts.

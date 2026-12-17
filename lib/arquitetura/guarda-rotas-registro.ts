@@ -133,6 +133,10 @@ export const GUARDAS: readonly Guarda[] = [
     motivo: "Asaas: token do webhook conferido em tempo constante.",
   },
   {
+    nome: "receberWebhookPix", modulo: "lib/pagamentos/pix/parcela/webhook", tipo: "WEBHOOK_ASSINATURA", liga: [TEMPO_CONSTANTE],
+    motivo: "Pix das parcelas (166): código da conexão por hash e token do webhook da conta do buffet conferido em tempo constante.",
+  },
+  {
     nome: "receberWebhookMeta", modulo: "lib/integracoes/meta/webhook", tipo: "WEBHOOK_ASSINATURA", liga: [TEMPO_CONSTANTE],
     motivo: "Meta: HMAC-SHA256 do corpo (X-Hub-Signature-256) em tempo constante.",
   },

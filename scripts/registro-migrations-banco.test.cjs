@@ -307,7 +307,7 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   // A 151 (fechamento negociado, dados) segue a 148 só por ordem da promoção (a 147 é conferida pelo precheck), sem portão, e vem
   // antes da 152, da 153, da 146, da 154, da 155 e da 156 na ORDEM; o aplicar dela é o mesmo das outras (--aplicar-151-autorizado com backup).
   assert.equal(r.ANTECESSORA['151'], '148'); assert.equal(r.PORTOES['151'], undefined); assert.equal(r.ORDEM.at(-16), '151');
-  assert.deepEqual(r.ORDEM.slice(-18), ['150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165']);
+  assert.deepEqual(r.ORDEM.slice(-19), ['150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '166']);
   assert.match(recusa(['--ambiente', 'production', '--aplicar-151', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-151-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '151', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-151']), {ambiente: 'staging', modo: 'conferir-id', id: '151'});
@@ -370,9 +370,13 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-164-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-164-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '164', backup: B[1]});
   // A 165 (ordem fixa das junções) segue a 163, sem depender da 164 e sem portão.
-  assert.equal(r.ANTECESSORA['165'], '163'); assert.equal(r.PORTOES['165'], undefined); assert.equal(r.ORDEM.at(-1), '165');
+  assert.equal(r.ANTECESSORA['165'], '163'); assert.equal(r.PORTOES['165'], undefined); assert.equal(r.ORDEM.at(-2), '165');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-165-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-165-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '165', backup: B[1]});
+  // A 166 (baixa automática do Pix das parcelas) segue a 165, sem portão.
+  assert.equal(r.ANTECESSORA['166'], '164'); assert.equal(r.PORTOES['166'], undefined); assert.equal(r.ORDEM.at(-1), '166');
+  assert.match(recusa(['--ambiente', 'staging', '--aplicar-166-autorizado']), /BACKUP_OBRIGATORIO/);
+  assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-166-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '166', backup: B[1]});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.
   for (const ruim of [' '.repeat(20), ' '.repeat(200), '-'.repeat(25), '.;,:() /#+_'.repeat(3), P + '\n', '\t' + P, P.slice(0, 10) + '\n' + P.slice(10), 'x'.repeat(201), '  ' + 'x'.repeat(19) + '  ']) {
     assert.equal(r.validarPortao(ruim), null, JSON.stringify(ruim));

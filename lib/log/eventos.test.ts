@@ -717,6 +717,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   // Pares de outras frentes (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts; 162, atendimento/origem-chegada.ts; 164, lib/contratos/services/contrato-com-assinaturas.ts.
   for (const par of ["[Kidmais Área da família] falha ao ler o lembrete", "[Atendimento WhatsApp] origem da mensagem não aplicada",
     "[Kidmais contratos] contrato com assinaturas não gravado"]) pilotoOuAntes.add(par);
+  // 166 (Pix das parcelas): lib/pagamentos/pix/parcela/log.ts, ciclo-embutido.ts e a rota do aviso (conferidos pela regra do servidor inteiro).
+  for (const d of EVENTOS) if (d.prefixo === "[Pix parcelas]") pilotoOuAntes.add(`${d.prefixo} ${d.evento}`);
   // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
   // 6b-2d: os pares do atendimento são conferidos pelo próprio lote (abaixo), com a mesma regra de nenhuma declaração sobrando.

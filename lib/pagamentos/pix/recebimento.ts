@@ -10,6 +10,7 @@ import { perfilDoTenantOuNulo } from '../../perfil/tenant.ts';
 import {
     mascararChavePix, montarBrCodeEstatico, normalizarChavePix, qrSvg, textoBrCode, TIPOS_CHAVE_PIX, txidDaParcela, type TipoChavePix,
 } from './brcode.ts';
+import { parcelaComPixEmAndamento } from './parcela/bloqueio.ts';
 
 /**
  * Chave Pix da própria empresa (066) e Pix "copia e cola" / QR estático das parcelas das festas.
@@ -182,6 +183,9 @@ export async function pixDaParcela(tx: DbExecutor, tenant: TenantComprovado, par
         erro('PARCELA_NAO_ENCONTRADA', 'Parcela não encontrada.', 404);
     if (semSaldo(parcela))
         erro('PARCELA_SEM_SALDO', 'Esta parcela não tem saldo em aberto.', 409);
+    // 166: com Pix dinâmico aberto ou crédito a conferir, o QR estático (outro QR pagável) não aparece.
+    if (await parcelaComPixEmAndamento(tx, tenant.empresaComprovada, parcela.id))
+        erro('PIX_EM_ANDAMENTO', 'Esta parcela tem uma cobrança Pix em andamento. Aguarde a confirmação do pagamento.', 409);
     return { ...await pixDoRecebivel(tx, tenant.empresaComprovada, config, parcela), parcela: { id: parcela.id, numero: parcela.parcela, vencimento: parcela.vencimento, cliente: parcela.cliente } };
 }
 
@@ -208,7 +212,7 @@ function semSaldo(parcela: Recebivel) {
 
 export type PixDaFamilia =
     | { ok: true; copiaECola: string; qrSvg: string; valorCentavos: number; parcela: { numero: number; vencimento: string }; recebedor: { nome: string; tipoChave: TipoChavePix; chaveMascarada: string } }
-    | { ok: false; motivo: 'PIX_INDISPONIVEL' | 'PIX_NAO_CONFIGURADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO' };
+    | { ok: false; motivo: 'PIX_INDISPONIVEL' | 'PIX_NAO_CONFIGURADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO' | 'PIX_EM_ANDAMENTO' };
 
 /**
  * Pix de uma parcela para a área da família (123/F2). Empresa e contrato vêm da SESSÃO da área, nunca do pedido; a
@@ -225,6 +229,8 @@ export async function pixDaParcelaDoContrato(tx: DbExecutor, empresaId: string, 
     const parcela = (await listarRecebiveisDoContrato(tx, empresaId, contratoId, hoje)).find((r) => r.id === parcelaId);
     if (!parcela) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
     if (semSaldo(parcela)) return { ok: false, motivo: 'PARCELA_SEM_SALDO' };
+    // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis).
+    if (await parcelaComPixEmAndamento(tx, empresaId, parcela.id)) return { ok: false, motivo: 'PIX_EM_ANDAMENTO' };
     const pix = await pixDoRecebivel(tx, empresaId, config, parcela);
     return {
         ok: true, copiaECola: pix.copiaECola, qrSvg: pix.qrSvg, valorCentavos: pix.valorCentavos,

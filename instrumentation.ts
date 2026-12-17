@@ -56,6 +56,10 @@ export async function register() {
       log: (m) => console.info(m),
     });
   }
+  // Conciliação do Pix das parcelas pela conta do buffet (166): só com a chave de cifra da credencial configurada.
+  // Sem a 166 instalada cada rodada não faz nada; a flag PIX_PARCELA_PROVEDOR_ENABLED desliga só a emissão, não isto.
+  const { ligarCicloPixParcelas } = await import('./lib/pagamentos/pix/parcela/ciclo-embutido');
+  ligarCicloPixParcelas(process.env);
   // Retenção de 30 dias da importação por IA (157) no próprio web: só com IMPORTACAO_RETENCAO_EMBUTIDA=on.
   const { retencaoLigada, iniciarRetencao } = await import('./lib/importacao-contrato/retencao-embutida');
   if (retencaoLigada(process.env)) {

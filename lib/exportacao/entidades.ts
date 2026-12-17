@@ -445,6 +445,12 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     marketing_transporte_simulado: 'Simulação técnica local de envio.',
     marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, vale 24 h, some no uso; os vencidos saem na rotina de retenção).',
     whatsapp_atendimento_status: 'Recibos técnicos de entrega do provedor.',
+    // 166 (baixa automática do Pix das parcelas, L1, 16/12/2026): a baixa em si entra no pacote como recebimento (pagamento_recebimentos).
+    empresa_pix_provedor: 'Conexão da conta Asaas do buffet (credencial cifrada, hashes do código e do token do webhook); credencial, não dado da empresa.',
+    pix_provedor_rotas: 'Rota técnica do webhook (hash do código → conexão); sem dado da empresa.',
+    parcela_cobrancas_pix: 'Controle técnico das cobranças Pix no provedor (ids externos, estado, QR); a baixa entra no pacote como recebimento.',
+    pix_provedor_eventos: 'Recibos técnicos dos avisos do provedor (só ids e estado do processamento).',
+    pix_a_conferir: 'Pendências técnicas da conciliação Pix (motivo e cobrança); a resolução financeira entra no pacote pelos recebimentos e estornos.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',
