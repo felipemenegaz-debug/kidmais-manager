@@ -1,4 +1,5 @@
 -- Somente leitura. Confere o que a 164 deixa: coluna, restrições, índice, função (corpo por sha256) e gatilho habilitado.
+-- O CHECK de categoria tem dois textos com o mesmo sentido: o gravado pela 164 e o que o PostgreSQL devolve depois de um restore de dump.
 DO $$
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
@@ -8,9 +9,11 @@ BEGIN
      IS DISTINCT FROM 'uuid:false' THEN
     RAISE EXCEPTION '164: coluna documento_origem_id ausente ou divergente';
   END IF;
-  IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint
-       WHERE conrelid = 'public.contrato_documentos'::regclass AND conname = 'contrato_documentos_categoria_check' AND convalidated)
-     IS DISTINCT FROM 'CHECK (((categoria)::text = ANY ((ARRAY[''CONTRATO''::character varying, ''COMPROVANTE_ASSINATURA''::character varying, ''CONTRATO_ASSINADO''::character varying])::text[])))' THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+       WHERE conrelid = 'public.contrato_documentos'::regclass AND conname = 'contrato_documentos_categoria_check' AND convalidated
+         AND pg_get_constraintdef(oid) IN (
+           'CHECK (((categoria)::text = ANY ((ARRAY[''CONTRATO''::character varying, ''COMPROVANTE_ASSINATURA''::character varying, ''CONTRATO_ASSINADO''::character varying])::text[])))',
+           'CHECK (((categoria)::text = ANY (ARRAY[(''CONTRATO''::character varying)::text, (''COMPROVANTE_ASSINATURA''::character varying)::text, (''CONTRATO_ASSINADO''::character varying)::text])))')) THEN
     RAISE EXCEPTION '164: CHECK de categoria fora do formato da 164';
   END IF;
   IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint
