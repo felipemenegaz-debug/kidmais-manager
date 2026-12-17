@@ -16,7 +16,10 @@ import { ehMetodoHttp } from "./contexto.ts";
  *   (consulta lenta e espera por conexão), inteiro e sem null;
  * - 6c-1 (`[db]`): `via` (pool|transacao), `tipo` (SELECT|INSERT|UPDATE|DELETE|WITH|outro), `consulta` (12 hexadecimais
  *   minúsculos do SHA-256 do SQL, `^[0-9a-f]{12}$`) e `resultado` (ok|erro|cancelada), cada um por enumeração/formato
- *   fechado. Nunca o SQL, parâmetros nem mensagem de erro (lib/log/consulta-lenta.ts).
+ *   fechado. Nunca o SQL, parâmetros nem mensagem de erro (lib/log/consulta-lenta.ts);
+ * - 6b-2d (`[Atendimento WhatsApp]`): `falha`, o motivo já em código do atendimento (motivoSeguro, códigos do aviso à
+ *   equipe e do funil, causas da transcrição), no formato FALHA: até 120 caracteres, partes `[A-Z0-9_]+` separadas por
+ *   `:` (inclusive SQLSTATE puro) ou `ERRO_<NomeDoErro>`, sem 8 dígitos seguidos; e `quantidade`, inteiro de 0 a 9999.
  *
  * Um evento pode declarar zero chaves (6b-2c: linha sem valor variável, como `[creditos] resultado do estorno não
  * gravado`): sai só com o contexto, como o evento fora da tabela, mas o par fica declarado (a regra dos testes exige).
@@ -39,7 +42,7 @@ import { ehMetodoHttp } from "./contexto.ts";
 
 export const OMITIDO = "[omitido]";
 
-export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms" | "via" | "tipo" | "consulta" | "resultado";
+export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms" | "via" | "tipo" | "consulta" | "resultado" | "falha" | "quantidade";
 
 /** 6c-1: enumerações fechadas das chaves do `[db]` (as mesmas uniões de lib/db/observador-de-consulta.ts). */
 export const VIAS_DA_CONSULTA = ["pool", "transacao"] as const;
@@ -62,6 +65,18 @@ export type DeclaracaoDeEvento = Readonly<{
 
 /** Código de aplicação: maiúsculas, dígitos e `_`, começando por letra; até 60 caracteres. */
 export const CODIGO = /^[A-Z][A-Z0-9_]{0,59}$/;
+
+/**
+ * 6b-2d: motivo de falha em código, com as formas que o atendimento produz: `ATENDIMENTO_MODELO_INDISPONIVEL:HTTP_4XX`,
+ * `SQLSTATE_23505`, `23505` e `ERRO_TypeError` (lib/whatsapp/atendimento/motivo-falha.ts). O tamanho (até 120) e a recusa
+ * de 8 dígitos seguidos (telefone, CPF) são conferidos junto, em falhaValida.
+ */
+export const FALHA = /^(?:[A-Z0-9_]+(?::[A-Z0-9_]+)*|ERRO_[A-Za-z0-9_]+)$/;
+export const TAMANHO_MAXIMO_FALHA = 120;
+const falhaValida = (valor: unknown) =>
+  typeof valor === "string" && valor.length <= TAMANHO_MAXIMO_FALHA && FALHA.test(valor) && !/\d{8}/.test(valor);
+/** 6b-2d: teto de `quantidade` (contagem pequena de um lote; número maior não é contagem). */
+export const QUANTIDADE_MAXIMA = 9999;
 
 /** Motivos fixos das recusas da disponibilidade (app/api/disponibilidade/route.ts). */
 export const MOTIVOS_RECUSA_DISPONIBILIDADE = [
@@ -114,9 +129,18 @@ export const MOTIVOS_TRAVA_COBRANCA = [
   "AMBIENTE_NAO_RECONHECIDO",
 ] as const;
 
+// 6b-2d: motivos do atendimento no WhatsApp, com os literais dos tipos de origem.
+/** `motivo` de anomalia (lib/whatsapp/atendimento/multiempresa.ts). */
+export const MOTIVOS_STATUS_NAO_APLICADO = ["COLISAO_DETECTADA", "MARCA_VIGENTE", "ECO_COM_ID_DE_SAIDA"] as const;
+/** `motivo` de cancelarEntrada e do encaminhamento sem modelo (lib/whatsapp/atendimento/worker.ts). */
+export const MOTIVOS_ENTRADA_CANCELADA = ["PORTAO_ANTES_DO_MODELO", "PORTAO_ENCAMINHAMENTO"] as const;
+/** ModoEntendimento["motivo"] quando o modo é REGRAS (lib/whatsapp/atendimento/configuracao.ts). */
+export const MOTIVOS_MODO_REGRAS = ["PADRAO_REGRAS", "SEM_AUTORIZACAO_R6", "SEM_LISTA_DE_CONTATOS"] as const;
+
 const SO_ERRO: readonly ChaveDoEvento[] = ["erro"];
 /** 6b-2c: linha sem valor variável; sai só com o contexto, mas o par fica declarado. */
 const SEM_CHAVES: readonly ChaveDoEvento[] = [];
+const SO_FALHA: readonly ChaveDoEvento[] = ["falha"];
 const CHAVES_6B1: readonly ChaveDoEvento[] = ["metodo", "status", "ms", "erro"];
 
 /** A tabela. A ordem é a do arquivo de origem; o par `prefixo + evento` não se repete. */
@@ -247,6 +271,30 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[creditos]", evento: "resultado do estorno não gravado - fica EM_CURSO", chaves: SEM_CHAVES },
   { prefixo: "[franquias]", evento: "pendência não registrada - a sincronização segue", chaves: SO_ERRO },
 
+  // 6b-2d: atendimento no WhatsApp (21 linhas em lib/whatsapp/atendimento e app/api/admin/inteligencia/whatsapp).
+  { prefixo: "[Atendimento WhatsApp]", evento: "falha na rota do painel", chaves: SO_ERRO },
+  { prefixo: "[Atendimento WhatsApp]", evento: "chave multiempresa inválida - tratada como desligada", chaves: SEM_CHAVES },
+  { prefixo: "[Atendimento WhatsApp]", evento: "multiempresa sem a migration 117 - modo piloto", chaves: SEM_CHAVES },
+  { prefixo: "[Atendimento WhatsApp]", evento: "status não aplicado", chaves: ["motivo"], motivos: MOTIVOS_STATUS_NAO_APLICADO },
+  { prefixo: "[Atendimento WhatsApp]", evento: "modelo do Wall-e falhou - seguindo pelas regras", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "teste do Wall-e falhou", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "aviso à equipe não enviado", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "cartão do funil não gravado", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "campanha do site não atribuída", chaves: ["quantidade"] },
+  { prefixo: "[Atendimento WhatsApp]", evento: "notas de voz sem direito não encaminhadas", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "interpretação falhou", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "saída cancelada - contagem mensal indisponível", chaves: SEM_CHAVES },
+  { prefixo: "[Atendimento WhatsApp]", evento: "entrada cancelada pelo portão", chaves: ["motivo"], motivos: MOTIVOS_ENTRADA_CANCELADA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "áudio não transcrito", chaves: SO_FALHA },
+  { prefixo: "[Atendimento WhatsApp]", evento: "resposta do Wall-e falhou", chaves: SO_FALHA },
+  {
+    prefixo: "[Atendimento WhatsApp]",
+    evento: "modo modelo pedido - modo efetivo em regras",
+    chaves: ["motivo"],
+    motivos: MOTIVOS_MODO_REGRAS,
+  },
+  { prefixo: "[Atendimento WhatsApp]", evento: "uso da transcrição não registrado", chaves: SO_FALHA },
+
   // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
   { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },
   { prefixo: "[db]", evento: "espera por conexão", chaves: ["ms", "via"] },
@@ -292,6 +340,10 @@ export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: D
       return pertence(RESULTADOS_DA_CONSULTA, valor) ? valor : OMITIDO;
     case "consulta":
       return typeof valor === "string" && HASH_DA_CONSULTA.test(valor) ? valor : OMITIDO;
+    case "falha":
+      return falhaValida(valor) ? valor : OMITIDO;
+    case "quantidade":
+      return typeof valor === "number" && Number.isInteger(valor) && valor >= 0 && valor <= QUANTIDADE_MAXIMA ? valor : OMITIDO;
     default:
       return OMITIDO;
   }

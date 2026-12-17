@@ -2,6 +2,7 @@ import type { SessaoParaTenant } from '../../../saas/provar-tenant.ts';
 import { comandoDireto, hojeOperacao, pausaPedidaNaRecepcao, type ConfiguracaoAtendimento } from '../core.ts';
 import { ambienteAtendimento } from '../configuracao.ts';
 import { motivoSeguro } from '../motivo-falha.ts';
+import { registrar } from '../../../log/registro.ts';
 import { acessoAtendimento, configuracao, tem082 } from '../service.ts';
 import type { PortaWallE } from '../worker.ts';
 import { registroDaPausa, registroDoBloqueio } from './entendimento.ts';
@@ -105,7 +106,7 @@ async function testarNaPorta(texto: string, porta: PortaWallE, empresa: string, 
     // Conversa nova: sem contato (nenhum cadastro procurado), sem histórico e sem memória.
     r = await porta.responder({ empresa, ambiente: ambienteAtendimento(), contato: '', texto, historico: [], contexto: {}, config, hoje: hojeOperacao(agora), agora: agora.toISOString() });
   } catch (erro) {
-    console.warn('[Atendimento WhatsApp] Teste do Wall-e falhou (%s).', motivoSeguro(erro));
+    registrar('[Atendimento WhatsApp]', 'teste do Wall-e falhou', { falha: motivoSeguro(erro) });
     return { desfecho: 'FALHA', entendidoPor: null, respostas: [], motivos: [NOME_MOTIVO.FALHA] };
   }
   return resultadoDoTeste(r, config);
