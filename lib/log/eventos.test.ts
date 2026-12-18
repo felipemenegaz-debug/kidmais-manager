@@ -1076,8 +1076,16 @@ test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, �
   assert.deepEqual([...MOTIVOS_MCP_INDISPONIVEL], ["CANAL_DESLIGADO", "LEITURAS_NO_TETO", "SCHEMA_AUSENTE", "VERIFICACAO_FALHOU", "VERIFICACAO_INDISPONIVEL"]);
 
   // Auditoria: EventoFerramenta["capacidade"] é união fechada (as ferramentas do canal, as duas do follow-up e as da conversão).
-  assert.ok(fonteDe("lib/integracoes/mcp/ferramentas.ts").includes("  capacidade: NomeFerramentaMcp | 'iafest_atualizar_followup' | 'iafest_listar_followup' | typeof import('./conversao.ts').FERRAMENTAS_CONVERSAO[number];"));
-  assert.ok(fonteDe("lib/integracoes/mcp/followup.ts").includes("const nome=escrita?'iafest_atualizar_followup':'iafest_listar_followup';"));
+  // Pela AST (r1 do Astra, P3): o tipo de `capacidade` é a união de NomeFerramentaMcp, dos literais do follow-up e de
+  // FERRAMENTAS_CONVERSAO; os nomes que o follow-up registra são exatamente esses literais.
+  const capacidade = nosDe("lib/integracoes/mcp/ferramentas.ts").find((n): n is ts.PropertySignature => ts.isPropertySignature(n) && n.name.getText() === "capacidade");
+  assert.ok(capacidade?.type && ts.isUnionTypeNode(capacidade.type), "capacidade deixou de ser união");
+  const membros = capacidade.type.types;
+  const literaisDoTipo = membros.flatMap((m) => ts.isLiteralTypeNode(m) && ts.isStringLiteral(m.literal) ? [m.literal.text] : []);
+  assert.deepEqual([...literaisDoTipo].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
+  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map((m) => m.getText().replace(/\s+/g, "")), ["NomeFerramentaMcp", "typeofimport('./conversao.ts').FERRAMENTAS_CONVERSAO[number]"]);
+  const nomesDoFollowup = nosDe("lib/integracoes/mcp/followup.ts").flatMap((n) => ts.isStringLiteral(n) && /^iafest_/.test(n.text) ? [n.text] : []);
+  assert.deepEqual([...new Set(nomesDoFollowup)].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
   assert.deepEqual([...MOTIVOS_CAPACIDADE_MCP], [...FERRAMENTAS_MCP, "iafest_atualizar_followup", "iafest_listar_followup", ...FERRAMENTAS_CONVERSAO]);
   assert.ok(fonteDe("app/api/mcp/dependencias.ts").includes('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'));
 
