@@ -20,8 +20,13 @@ test("EQUIPE_ENABLED: desligada sem a variável; só \"true\" liga", () => {
   assert.match(fonte("lib/equipe/service.ts"), /export function equipeLigada\(env: Ambiente = process\.env\) \{ return flagLigada\('EQUIPE_ENABLED', env\); \}/);
 });
 
-test("rotas: cada handler confere a flag antes de tudo e responde 404 EQUIPE_DESLIGADA", () => {
-  assert.match(fonte("lib/equipe/http.ts"), /codigo: 'EQUIPE_DESLIGADA' \}, 404\)/);
+test("rotas: cada handler confere a flag antes de tudo e, desligada, responde como rota inexistente (C9)", () => {
+  const http = fonte("lib/equipe/http.ts");
+  assert.match(http, /import \{ notFound \} from 'next\/navigation';/);
+  assert.match(http, /export function desligada\(\): never \{ notFound\(\); \}/);
+  assert.doesNotMatch(http, /EQUIPE_DESLIGADA/, 'nenhum código que revele a função');
+  const proxy = fonte("proxy.ts");
+  assert.match(proxy, /if \(equipeDesligadaNoCaminho\(request\.nextUrl\.pathname, process\.env\)\) \{/);
   for (const rota of ROTAS) {
     const s = fonte(rota);
     const handlers = [...s.matchAll(/function (GET|POST|PUT|PATCH|DELETE)\b[^{]*\{([\s\S]*?)\n\}\)?;?\n/g)];

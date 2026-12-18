@@ -964,10 +964,15 @@ test('165: só a configuração das três funções da formalização; uma parte
 
 test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar tabela existente nem linha', () => {
   const d = g.MIGRATIONS['167'];
-  assert.deepEqual(d.criados.map(([nome]) => nome), ['prestadores', 'festa_vagas', 'festa_designacoes', 'festa_equipe_eventos']);
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['prestadores', 'festa_vagas', 'festa_designacoes', 'festa_equipe_eventos',
+    'kidmais167_vaga_conferir()', 'kidmais167_evento_conferir()']);
+  assert.deepEqual(d.privilegios.referenciadas, ['empresas', 'festas', 'contrato_versoes', 'contratos', 'fechamentos', 'usuarios_administrativos']);
   assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
   assert.match(d.escopo, /nenhuma linha muda/);
   const {migration} = g.carregar(raiz, '167');
   assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
   assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais167_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
+  // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vagas', 'festa_equipe_eventos']);
 });

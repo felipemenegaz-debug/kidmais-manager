@@ -1,5 +1,5 @@
 -- Volta da 167 para a anterior. Somente sem nenhum dado da equipe (profissional, vaga, designação ou evento): as quatro
--- tabelas saem. Com dados da 167, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior não lê as tabelas).
+-- tabelas saem (com os gatilhos) e depois as duas funções de conferência. Com dados da 167, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior não lê as tabelas).
 -- Confirmação: SET kidmais.rollback_167 = 'remover-equipe-festa-vazia';
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL lock_timeout = '5s';
@@ -43,4 +43,6 @@ DROP TABLE public.festa_equipe_eventos;
 DROP TABLE public.festa_designacoes;
 DROP TABLE public.festa_vagas;
 DROP TABLE public.prestadores;
+DROP FUNCTION public.kidmais167_evento_conferir();
+DROP FUNCTION public.kidmais167_vaga_conferir();
 COMMIT;

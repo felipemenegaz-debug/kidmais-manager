@@ -565,6 +565,22 @@ Logs: `ambientes-locais/mutacoes-exportacao-r2/logs/`. Na M10, o teste da vaga f
 4. Meça a memória com `ambientes-locais/memoria-exportacao-20261021/memoria-depois.mts <linhas> <bytes>`.
 5. Rode as mutações com `ambientes-locais/mutacoes-exportacao-r2/mutacoes-r2.cjs`.
 
+## Equipe da festa (167, M02-F1) e a chave EQUIPE_ENABLED
+
+Definição registrada em 18/12/2026 (correção da rodada 1):
+- **Com a 167 no banco**, as 4 entidades da equipe (`prestadores`, `festa_vagas`, `festa_designacoes`,
+  `festa_equipe_eventos`) entram no pacote da Gestão **mesmo com a chave desligada**: são dados da empresa já gravados.
+  Com a chave desligada a exportação não consulta nada da equipe fora da leitura do próprio pacote; a contratação
+  cancelada na pausa aparece no CSV de contratos e as vagas ficam como estavam gravadas.
+- **Com a chave ligada**, antes da fotografia (transação B) a exportação roda a retomada da equipe em transação própria:
+  vaga aberta de festa removida ou de contratação cancelada enquanto a chave estava desligada é encerrada, com evento
+  `retomada: true`. O pacote nunca mostra como vigente a designação de festa removida ou cancelada.
+- **Sem a 167**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`, como qualquer migration futura.
+- Operador (não Gestão) continua recebendo 403, sem ZIP.
+
+Testes: `lib/equipe/equipe.postgres.test.ts` ("C1/prova 1 ..." e "C11/Q7 + prova 4 ...") e
+`lib/exportacao/exportacao.postgres.test.ts` nos modelos 098 (sem a 167) e 167.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`

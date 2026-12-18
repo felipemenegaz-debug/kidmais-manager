@@ -3,6 +3,7 @@ import { classificarHost, criarContagem, grupoDaRota, type ResultadoProxy } from
 import { decidirEndereco } from "./lib/enderecos/roteamento";
 import { rotear } from "./lib/marketing/dominios/hosts";
 import { pareceListaDeContratos, urlSemBuscaAntiga } from "./components/admin/contrato-url";
+import { DESTINO_INEXISTENTE, equipeDesligadaNoCaminho } from "./lib/equipe/caminho-desligado";
 import { CABECALHO_MOLDURA, MOLDURA_CONFERIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura, politicaDaSaida, type SaidaDoProxy } from "./lib/pagina-embutida/moldura";
 
 const PAGINA_NEUTRA = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endereço em ajuste</title></head><body style="font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#090D1B;color:#F4F4F8;padding:24px;text-align:center"><p>Estamos ajustando o endereço. Tente de novo em alguns minutos.</p></body></html>';
@@ -79,6 +80,10 @@ export async function proxy(request: NextRequest) {
   // o valor do cliente. Chega à rota (lib/log/rota.ts) e ao onRequestError em toda saída que entrega o pedido (passar e
   // reescrita). O nome é o CABECALHO_REQUISICAO de lib/log/contexto.ts (conferido em lib/log/registro.test.ts).
   cabecalhos.set("x-kidmais-requisicao", crypto.randomUUID());
+  // Equipe com a chave desligada (C9): reescrita para um caminho privado; o Next responde a mesma 404 de rota inexistente.
+  if (equipeDesligadaNoCaminho(request.nextUrl.pathname, process.env)) {
+    return NextResponse.rewrite(new URL(DESTINO_INEXISTENTE, request.url), { request: { headers: cabecalhos } });
+  }
   // A lista do buffet só é consultada na saída que entrega a página /e (ou o 307 para ela); as outras saem com 'none'.
   const politicaPara = (saida: SaidaDoProxy) => politicaDaSaida(saida, embutida, () => politicaDaPaginaEmbutida(request.nextUrl.pathname));
   // Link antigo da lista de contratos: o termo pode ser o nome de uma pessoa. Sai antes de a aplicação ser entregue, porque

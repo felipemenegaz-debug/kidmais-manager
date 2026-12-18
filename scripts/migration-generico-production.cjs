@@ -547,13 +547,15 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
-  '167': congelar({escopo: 'equipe da festa (M02-F1): quatro tabelas novas vazias (prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos); sem gatilho e sem mudar tabela existente; nenhuma linha muda; o código roda com e sem a 167 e a tela fica atrás de EQUIPE_ENABLED',
-    arquivos: [['precheck', 'database/checks/20261217_167_precheck.sql', 'cdb40413630bc4b773af8c7328367b34286c5562839486e10ef7fa32a7c4d4ac'],
-      ['migration', 'database/migrations/20261217_167_equipe_festa.sql', 'ea6fbc186a36bb860f44c43a76a6628265a8b2660e100625a94f84bc8a161b1d'],
-      ['postcheck', 'database/checks/20261217_167_postcheck.sql', '5ec3d8ddd3d55d65964d495d561bc1ed2dfd30c89b3e6e3d9241d9dfe6c3e687']],
-    criados: [tabela('prestadores'), tabela('festa_vagas'), tabela('festa_designacoes'), tabela('festa_equipe_eventos')],
-    // CREATE TABLE no schema; REFERENCES nas existentes. Nenhuma tabela existente é alterada. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
+  '167': congelar({escopo: 'equipe da festa (M02-F1): quatro tabelas novas vazias (prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos), com dois gatilhos de conferência só nas tabelas novas (festa e versão pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; nenhuma linha muda; o código roda com e sem a 167 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261217_167_precheck.sql', '25668c5ef7c9d4f5f369b04facfe4e176ba7b18d7ee60db5804f823f52702310'],
+      ['migration', 'database/migrations/20261217_167_equipe_festa.sql', '1fca6c6d89861e607fd85c06b6410a242174aa956f95b2467edce29cada08362'],
+      ['postcheck', 'database/checks/20261217_167_postcheck.sql', '611b3d98c9a3fe0604537c87bf500d3a8cfbe7e6b87ec2372cc0e60d0e85b1ed']],
+    criados: [tabela('prestadores'), tabela('festa_vagas'), tabela('festa_designacoes'), tabela('festa_equipe_eventos'),
+      funcao('kidmais167_vaga_conferir()'), funcao('kidmais167_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas existentes; os gatilhos leem contratos e fechamentos (SECURITY INVOKER).
+    // Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'contratos', 'fechamentos', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de

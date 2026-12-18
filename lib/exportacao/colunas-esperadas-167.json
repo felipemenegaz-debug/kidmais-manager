@@ -1094,6 +1094,8 @@
     "ref_data",
     "ref_inicio",
     "ref_fim",
+    "ref_estabelecimento_id",
+    "ref_salao_id",
     "encerrada_em",
     "encerrada_motivo",
     "criado_por",

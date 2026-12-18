@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  conflita, foraDoHorario, instanteSaoPaulo, intervaloLocal, janelaDaFesta, localSaoPaulo, precisaRevisar, previsto, refDoSnapshot,
-  textoPrevisto, turnoLocal, turnoSugerido, veValores,
+  conflita, foraDoHorario, instanteSaoPaulo, intervaloLocal, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, MSG_TURNO_VAZIO,
+  precisaRevisar, previsto, refDoSnapshot, situacaoHorario, textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores,
 } from './domain.ts';
 
 test('22h–02h conflita com 01h–03h do dia seguinte (America/Sao_Paulo)', () => {
@@ -45,13 +45,42 @@ test('previsto honesto: zero, desconhecido e vaga descoberta são separados; des
   assert.equal(textoPrevisto(comZero), 'R$ 0 conhecidos · 1 vaga a R$ 0 · 1 vaga sem valor');
 });
 
-test('fora do horário: sem interseção com a festa avisa; sem horário no contrato não avisa', () => {
+test('C8 fora do horário: qualquer extremidade fora da janela avisa; sem horário no contrato não compara', () => {
   const ref = refDoSnapshot({ evento: { data: '2026-12-19', horarioInicio: '15:00', horarioFim: '19:00' } });
   const janela = janelaDaFesta(ref);
-  assert.equal(foraDoHorario(intervaloLocal('2026-12-19', '13:00', '16:00'), janela), false);
+  // 15h–19h com turno 18h55–23h avisa (era o caso que passava: havia interseção).
+  assert.equal(foraDoHorario(intervaloLocal('2026-12-19', '18:55', '23:00'), janela), true);
+  assert.equal(foraDoHorario(intervaloLocal('2026-12-19', '13:00', '16:00'), janela), true, 'montagem antes do início avisa');
   assert.equal(foraDoHorario(intervaloLocal('2026-12-19', '19:00', '21:00'), janela), true);
   assert.equal(foraDoHorario(intervaloLocal('2026-12-20', '15:00', '19:00'), janela), true);
-  assert.equal(foraDoHorario(intervaloLocal('2026-12-20', '15:00', '19:00'), janelaDaFesta(refDoSnapshot({ evento: { data: '2026-12-19' } }))), false);
+  assert.equal(situacaoHorario(intervaloLocal('2026-12-19', '15:00', '19:00'), janela), 'DENTRO', 'exatamente a janela não avisa');
+  assert.equal(situacaoHorario(intervaloLocal('2026-12-19', '16:00', '18:00'), janela), 'DENTRO');
+  const semHorario = janelaDaFesta(refDoSnapshot({ evento: { data: '2026-12-19' } }));
+  assert.equal(semHorario, null);
+  assert.equal(situacaoHorario(intervaloLocal('2026-12-20', '15:00', '19:00'), semHorario), 'SEM_HORARIO');
+  assert.equal(foraDoHorario(intervaloLocal('2026-12-20', '15:00', '19:00'), semHorario), false, 'sem janela não compara');
+  assert.match(mensagemForaDoHorario(ref), /15:00–19:00/);
+});
+
+test('C10 turno com início igual ao fim é recusado; madrugada segue válida', () => {
+  assert.equal(turnoVazio('18:00', '18:00'), true);
+  assert.equal(turnoVazio('18:00:00', '18:00'), true);
+  assert.equal(turnoVazio('22:00', '02:00'), false);
+  assert.throws(() => turnoLocal('2026-12-19', '18:00', '18:00'), (e) => (e as Error).message === MSG_TURNO_VAZIO);
+  assert.match(MSG_TURNO_VAZIO, /fim .*precisa ser diferente do início/);
+});
+
+test('C7 mudanças: data, início, fim (só a hora final), troca de unidade e troca de salão aparecem separadas', () => {
+  const vaga = { data: '2026-12-19', inicio: '15:00', fim: '19:00', estabelecimentoId: 'E1', salaoId: 'S1' };
+  const igual = { data: '2026-12-19', inicio: '15:00:00', fim: '19:00:00', estabelecimentoId: 'E1', salaoId: 'S1' };
+  assert.deepEqual(mudancas(vaga, igual), []);
+  assert.deepEqual(mudancas(vaga, { ...igual, fim: '20:00' }), ['fim'], 'só a hora final');
+  assert.deepEqual(mudancas(vaga, { ...igual, salaoId: 'S2' }), ['salao'], 'mesmo estabelecimento, outro salão');
+  assert.deepEqual(mudancas(vaga, { ...igual, estabelecimentoId: 'E2', salaoId: 'S9' }), ['estabelecimento', 'salao'], 'transferência entre unidades');
+  assert.deepEqual(mudancas(vaga, { ...igual, data: '2026-12-26', inicio: '16:00' }), ['data', 'inicio']);
+  assert.equal(precisaRevisar(vaga, { ...igual, estabelecimentoId: 'E2' }), true);
+  // Vaga sem unidade gravada contra festa sem unidade: nada muda.
+  assert.deepEqual(mudancas({ data: '2026-12-19', inicio: null, fim: null }, { data: '2026-12-19', inicio: null, fim: null }), []);
 });
 
 test('remarcação: data ou horário diferentes pedem revisão; turno ajustado à mão não importa', () => {

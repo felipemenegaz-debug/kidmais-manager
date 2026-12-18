@@ -31,6 +31,8 @@ extensoes[".ts"] = (m, filename) => {
   }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, caminho: string) => `require(${JSON.stringify(resolve(raiz, caminho))})`);
   m._compile(saida, filename);
 };
+// A equipe só age com a chave ligada (C1: desligada, nenhum caminho consulta tabela da equipe).
+process.env.EQUIPE_ENABLED = "true";
 process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${"x".repeat(24)}`;
 
 type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitada: null };
@@ -71,13 +73,16 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
   const c3 = await conectarDescartavel({ travar: false });
   const global = globalThis as { __kidmaisPgPool?: unknown };
   const tela = new AsyncLocalStorage<Client>();
+  /** SQL capturado (prova 1): toda consulta das duas telas e do pool da aplicação enquanto não for null. */
+  let capturado: string[] | null = null;
   let barreira: { conexao: Client; trecho: RegExp; chegou: ReturnType<typeof adiado>; seguir: ReturnType<typeof adiado> } | null = null;
   const conexaoDa = (c: Client) => ({ async query(sql: string, v?: unknown[]) {
+    capturado?.push(sql);
     const r = await c.query(sql, v);
     if (barreira && barreira.conexao === c && barreira.trecho.test(sql)) { const b = barreira; barreira = null; b.chegou.liberar(); await b.seguir.p; }
     return r;
   }, release() {} });
-  global.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v), connect: async () => conexaoDa(tela.getStore() ?? c1) };
+  global.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => { capturado?.push(sql); return (tela.getStore() ?? c1).query(sql, v); }, connect: async () => conexaoDa(tela.getStore() ?? c1) };
   const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
   try {
     const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Servico;
@@ -197,11 +202,11 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const ana = await novoPrestador({ nome: "Ana Monitora Sintética", telefone: "(61) 90000-1671", funcoes: ["Monitor"], valorPadraoCentavos: 18000 });
       const bia = await novoPrestador({ nome: "Bia Monitora Sintética", funcoes: ["Monitor"], valorPadraoCentavos: 22000 });
       const finAntes = await financeiro(A, p.festaId), tabAntes = await tabelasFinanceiras();
-      const { vagaId } = await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "14:00", horaFim: "20:00" }) as { vagaId: string };
-      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId, revisao: 1, prestadorId: ana.prestadorId });
+      const { vagaId } = await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "14:00", horaFim: "20:00", confirmarAvisos: true }) as { vagaId: string };
+      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId, revisao: 1, prestadorId: ana.prestadorId, confirmarAvisos: true });
       let e = await ler(p.festaId);
       assert.equal(vaga(e, vagaId).titular?.valorCentavos, 18000, "Gestão: cópia do padrão de Ana");
-      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId, revisao: vaga(e, vagaId).revisao, prestadorId: bia.prestadorId, motivo: "Ana ficou doente" });
+      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId, revisao: vaga(e, vagaId).revisao, prestadorId: bia.prestadorId, motivo: "Ana ficou doente", confirmarAvisos: true });
       e = await ler(p.festaId);
       assert.equal(e.previsto.conhecidoCentavos, 22000);
       assert.equal(e.previsto.texto, "R$ 220 conhecidos");
@@ -290,8 +295,8 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const p2 = await festaFormal(A, "00:30", "04:00"); // dia seguinte ao de p1 (dataUnica é sequencial)
       assert.equal(p2.data, new Date(Date.parse(p1.data + "T12:00:00Z") + 86_400_000).toISOString().slice(0, 10));
       const h = await novoPrestador({ nome: "Heitor Segurança Sintético", valorPadraoCentavos: 30000 });
-      const v1 = (await cmd(p1.festaId, { acao: "criar_vaga", versaoId: p1.versao, funcao: "Segurança", data: p1.data, horaInicio: "22:00", horaFim: "02:00" }) as { vagaId: string }).vagaId;
-      await cmd(p1.festaId, { acao: "designar", versaoId: p1.versao, vagaId: v1, revisao: 1, prestadorId: h.prestadorId });
+      const v1 = (await cmd(p1.festaId, { acao: "criar_vaga", versaoId: p1.versao, funcao: "Segurança", data: p1.data, horaInicio: "22:00", horaFim: "02:00", confirmarAvisos: true }) as { vagaId: string }).vagaId;
+      await cmd(p1.festaId, { acao: "designar", versaoId: p1.versao, vagaId: v1, revisao: 1, prestadorId: h.prestadorId, confirmarAvisos: true });
       const v2 = (await cmd(p2.festaId, { acao: "criar_vaga", versaoId: p2.versao, funcao: "Segurança", data: p2.data, horaInicio: "01:00", horaFim: "03:00" }) as { vagaId: string }).vagaId;
       const antes = await eventosDa(p2.festaId);
       await assert.rejects(cmd(p2.festaId, { acao: "designar", versaoId: p2.versao, vagaId: v2, revisao: 1, prestadorId: h.prestadorId }),
@@ -394,10 +399,10 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const p = await festaFormal(A, "15:00", "19:00");
       const l = await novoPrestador({ nome: "Lia Sintética", valorPadraoCentavos: 10000 });
       const va = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
-      const vb = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Cozinha", data: p.data, horaInicio: "13:00", horaFim: "20:30" }) as { vagaId: string }).vagaId;
+      const vb = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Cozinha", data: p.data, horaInicio: "13:00", horaFim: "20:30", confirmarAvisos: true }) as { vagaId: string }).vagaId;
       await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId: va, revisao: 1, prestadorId: l.prestadorId });
       // Ajuste manual do turno da cozinha antes da remarcação.
-      await cmd(p.festaId, { acao: "editar_vaga", versaoId: p.versao, vagaId: vb, revisao: 1, funcao: "Cozinha", data: p.data, horaInicio: "12:00", horaFim: "20:30" });
+      await cmd(p.festaId, { acao: "editar_vaga", versaoId: p.versao, vagaId: vb, revisao: 1, funcao: "Cozinha", data: p.data, horaInicio: "12:00", horaFim: "20:30", confirmarAvisos: true });
       const nova = dataUnica();
       const v2 = await remarcar(p, nova, "16:00", "20:00");
       const e = await ler(p.festaId);
@@ -461,6 +466,270 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       assert.equal(e.pendentes.aRevisar, 0);
       await assert.rejects(cmd(p.festaId, { acao: "revisar_turno", versaoId: v2, vagaId: va, revisao: vaga(e, va).revisao, data: "2027-12-01", horaInicio: "10:00", horaFim: "12:00" }), erro(409, /Contratação cancelada/));
       await assert.rejects(cmd(p.festaId, { acao: "revisar_turno", versaoId: p.versao, vagaId: va, revisao: vaga(e, va).revisao, data: "2027-12-01", horaInicio: "10:00", horaFim: "12:00" }), erro(409));
+    });
+
+    // ================================================================ Rodada 1 (C1, C6–C11, provas 1 e 4)
+    const exp = exigirCjs(resolve(raiz, "lib/exportacao/servico.ts")) as { exportarPacoteCompleto(s: unknown, e: string | null, ctx: { requestId?: string }, deps: unknown): Promise<{ zipCaminho: string; dir: string; limpar(): Promise<void> }> };
+    const { lerZip } = exigirCjs(resolve(raiz, "lib/exportacao/zip.ts")) as { lerZip(b: Buffer): Map<string, Buffer> };
+    const transacaoC3 = async <T>(work: (tx: unknown) => Promise<T>) => {
+      await c3.query("BEGIN");
+      try { const r = await work(executor(c3)); await c3.query("COMMIT"); return r; } catch (e) { await c3.query("ROLLBACK"); throw e; }
+    };
+    const ARQ_EQUIPE = ["festas/profissionais", "festas/equipe_vagas", "festas/equipe_designacoes", "festas/equipe_eventos"];
+    /** Exportação completa pelo serviço real (a mesma da rota), consumida como a rota faz; devolve os CSVs e o manifesto. */
+    async function exportar(usuario: string, papel: string, empresaId: string) {
+      const r = await exp.exportarPacoteCompleto({ usuario_id: usuario, papel }, empresaId, { requestId: randomUUID() }, { transacao: transacaoC3, uso: { porEmpresaHora: 1000, porPessoaHora: 1000 } });
+      let zip: Map<string, Buffer>;
+      try { zip = lerZip(readFileSync(r.zipCaminho)); } finally { await r.limpar(); }
+      const manifesto = JSON.parse(zip.get("MANIFESTO.json")!.toString("utf8")) as { entidadesAusentes: Array<{ tabela: string }> };
+      return { zip, manifesto, csv: (a: string) => zip.get(`dados/${a}.csv`)?.toString("utf8") ?? null };
+    }
+    const linhaCom = (csv: string, id: string) => csv.split(/\r?\n/).find((l) => l.includes(id)) ?? "";
+    const SQL_DA_EQUIPE = /festa_vagas|festa_designacoes|festa_equipe_eventos|\bprestadores\b|kidmais167|to_regclass\('public\.(festa_vagas|festa_designacoes|festa_equipe_eventos|prestadores)/i;
+    const comChave = async <T>(valor: string | undefined, f: () => Promise<T>) => {
+      const antes = process.env.EQUIPE_ENABLED;
+      if (valor === undefined) delete process.env.EQUIPE_ENABLED; else process.env.EQUIPE_ENABLED = valor;
+      try { return await f(); } finally { process.env.EQUIPE_ENABLED = antes; }
+    };
+    const aguardandoAssinatura = (contrato: string) => emTx(async () => {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE contratos SET status = 'AGUARDANDO_ASSINATURA', assinado_em = NULL WHERE id = $1::uuid", [contrato]);
+      await c3.query("SET LOCAL session_replication_role = origin");
+    });
+    const invalidar = (p: { festaId: string; versao: string }, revisao = 1) =>
+      naTela(c1, () => festas.comandarFesta(p.festaId, { acao: "invalidar", chave: randomUUID(), revisao, versaoId: p.versao, motivo: "Festa criada por engano (sintético)" }, gA.ctx()));
+    const status = async (pr: Promise<unknown>) => { try { await pr; return "ok"; } catch (e) { return `${(e as { status?: number }).status}:${(e as Error).message}`; } };
+
+    await t.test("C1/prova 1: chave desligada no cancelamento e na remoção reais não consulta nem grava a equipe; ao religar nada volta a parecer vigente (tela, previsto, conflitos, exportação)", async () => {
+      const data = dataUnica();
+      const pX = await festaFormal(A, "15:00", "19:00", data);      // contratação cancelada na pausa
+      const pZ = await festaFormal(A, "15:00", "19:00", data);      // festa removida na pausa
+      const pY = await festaFormal(A, "15:00", "19:00", data);      // outra festa no mesmo horário (conflito)
+      await aguardandoAssinatura(pZ.contrato);
+      const h = await novoPrestador({ nome: "Pausa Sintética", valorPadraoCentavos: 18000 });
+      const k = await novoPrestador({ nome: "Pausa Dois Sintético", valorPadraoCentavos: 12000 });
+      const vX = (await cmd(pX.festaId, { acao: "criar_vaga", versaoId: pX.versao, funcao: "Monitor", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await cmd(pX.festaId, { acao: "designar", versaoId: pX.versao, vagaId: vX, revisao: 1, prestadorId: h.prestadorId });
+      const vZ = (await cmd(pZ.festaId, { acao: "criar_vaga", versaoId: pZ.versao, funcao: "Garçom", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await cmd(pZ.festaId, { acao: "designar", versaoId: pZ.versao, vagaId: vZ, revisao: 1, prestadorId: k.prestadorId });
+      const vY = (await cmd(pY.festaId, { acao: "criar_vaga", versaoId: pY.versao, funcao: "Monitor", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const vY2 = (await cmd(pY.festaId, { acao: "criar_vaga", versaoId: pY.versao, funcao: "Garçom", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      // Controle com a chave ligada: h e k ocupados no mesmo horário em pX e pZ.
+      assert.match(await status(cmd(pY.festaId, { acao: "designar", versaoId: pY.versao, vagaId: vY, revisao: 1, prestadorId: h.prestadorId })), /^409:/, "controle: conflito antes da pausa");
+      const equipeAntes = (await um(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM (
+        SELECT v::text AS t FROM festa_vagas v WHERE empresa_id = $1::uuid UNION ALL SELECT d::text FROM festa_designacoes d WHERE empresa_id = $1::uuid
+        UNION ALL SELECT e::text FROM festa_equipe_eventos e WHERE empresa_id = $1::uuid UNION ALL SELECT p::text FROM prestadores p WHERE empresa_id = $1::uuid) x`, [A])).h;
+      const finAntes = await tabelasFinanceiras();
+
+      // Pausa: chave desligada. Cancelamento e remoção pelos serviços reais, com o SQL capturado.
+      let pacotePausa: Awaited<ReturnType<typeof exportar>> | null = null;
+      await comChave("false", async () => {
+        capturado = [];
+        await cancelar(pX, pX.versao);
+        await invalidar(pZ);
+        const sqlPausa = capturado; capturado = null;
+        assert.ok(sqlPausa.length > 10, "o SQL foi capturado");
+        const daEquipe = sqlPausa.filter((s) => SQL_DA_EQUIPE.test(s));
+        assert.deepEqual(daEquipe, [], "nenhuma consulta nem escrita da equipe (nem catálogo) com a chave desligada");
+        // Definição de "desligada" com a 167: as 4 entidades entram no pacote (tabela crua; sem retomada na pausa).
+        pacotePausa = await exportar(gA.u, "REPRESENTANTE_AUTORIZADO", A);
+      });
+      const equipeDepois = (await um(`SELECT md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM (
+        SELECT v::text AS t FROM festa_vagas v WHERE empresa_id = $1::uuid UNION ALL SELECT d::text FROM festa_designacoes d WHERE empresa_id = $1::uuid
+        UNION ALL SELECT e::text FROM festa_equipe_eventos e WHERE empresa_id = $1::uuid UNION ALL SELECT p::text FROM prestadores p WHERE empresa_id = $1::uuid) x`, [A])).h;
+      assert.equal(equipeDepois, equipeAntes, "tabelas da equipe intactas durante a pausa");
+      const fin = await tabelasFinanceiras();
+      assert.equal(fin.financeiro_contas_pagar, finAntes.financeiro_contas_pagar, "nenhuma conta a pagar criada ou alterada");
+      assert.equal((await um("SELECT count(*)::int AS n FROM financeiro_contas_pagar t WHERE t::text LIKE '%' || $1 || '%' OR t::text LIKE '%' || $2 || '%'", [h.prestadorId, k.prestadorId])).n, 0);
+      assert.equal((await um("SELECT status FROM contratos WHERE id = $1::uuid", [pX.contrato])).status, "CANCELADO", "o cancelamento real concluiu");
+      assert.ok((await um("SELECT invalidada_em FROM festas WHERE id = $1::uuid", [pZ.festaId])).invalidada_em, "a remoção real concluiu (sem consultar a equipe)");
+      const pp = pacotePausa!;
+      for (const a of ARQ_EQUIPE) assert.ok(pp.csv(a) !== null, `${a}.csv no pacote com a chave desligada e a 167`);
+      assert.ok(!pp.manifesto.entidadesAusentes.some((x) => ["prestadores", "festa_vagas", "festa_designacoes", "festa_equipe_eventos"].includes(x.tabela)), "com a 167, nenhuma das 4 é ausente");
+
+      // Religar.
+      // Conflitos: festa de contratação cancelada e festa removida não ocupam ninguém, mesmo antes da retomada gravar.
+      assert.equal(await status(cmd(pY.festaId, { acao: "designar", versaoId: pY.versao, vagaId: vY, revisao: 1, prestadorId: h.prestadorId })), "ok", "cancelada na pausa não conflita");
+      assert.equal(await status(cmd(pY.festaId, { acao: "designar", versaoId: pY.versao, vagaId: vY2, revisao: 1, prestadorId: k.prestadorId })), "ok", "removida na pausa não conflita");
+      // Tela de pX: a leitura reconcilia (evento próprio, retomada) e nada parece vigente.
+      const eX = await ler(pX.festaId);
+      assert.ok(eX.vagas.every((v) => v.encerrada && v.titular === null && v.revisar === null), "pX: vagas encerradas, sem titular");
+      assert.deepEqual([eX.previsto.conhecidoCentavos, eX.previsto.vagasDescobertas, eX.pendentes.conflitos], [0, 0, 0], "previsto e pendências zerados");
+      const evX = eX.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_CANCELAMENTO");
+      assert.equal(evX.length, 1);
+      assert.equal(evX[0].dados.retomada, true, "evento marca a retomada");
+      assert.equal(vaga(eX, vX).historico[0].valorCentavos, 18000, "histórico e valor preservados");
+      await ler(pX.festaId);
+      assert.equal((await ler(pX.festaId)).eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_CANCELAMENTO").length, 1, "retomada idempotente");
+      // Exportação com a chave ligada: reconcilia pZ (ainda não lida) antes da fotografia.
+      const pl = await exportar(gA.u, "REPRESENTANTE_AUTORIZADO", A);
+      const vagasCsv = pl.csv("festas/equipe_vagas")!, desigCsv = pl.csv("festas/equipe_designacoes")!, evCsv = pl.csv("festas/equipe_eventos")!;
+      assert.match(linhaCom(vagasCsv, vZ), /Festa removida/, "vaga da festa removida sai encerrada no pacote");
+      assert.match(linhaCom(vagasCsv, vX), /Contratação cancelada/, "vaga da contratação cancelada sai encerrada no pacote");
+      assert.match(linhaCom(desigCsv, vZ), /Festa removida/, "designação da festa removida sai com fim");
+      assert.ok(evCsv.includes("EQUIPE_ENCERRADA_FESTA_REMOVIDA") && evCsv.includes("EQUIPE_ENCERRADA_CANCELAMENTO"));
+      const eZ = await ler(pZ.festaId);
+      assert.ok(eZ.vagas.every((v) => v.encerrada && v.titular === null), "pZ: encerrada na tela");
+      assert.equal(eZ.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_FESTA_REMOVIDA").length, 1, "um evento só (a exportação reconciliou; a leitura não repete)");
+      // Operador não exporta.
+      await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
+    });
+
+    await t.test("C6: vaga ou designação é atividade registrada; remover a festa é recusado; sem escala a remoção segue", async () => {
+      const p = await festaFormal(A);
+      await aguardandoAssinatura(p.contrato);
+      await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" });
+      await assert.rejects(invalidar(p), /já possui atividades registradas/);
+      assert.equal((await um("SELECT invalidada_em FROM festas WHERE id = $1::uuid", [p.festaId])).invalidada_em, null);
+      const livre = await festaFormal(A);
+      await aguardandoAssinatura(livre.contrato);
+      await invalidar(livre);
+      assert.ok((await um("SELECT invalidada_em FROM festas WHERE id = $1::uuid", [livre.festaId])).invalidada_em, "controle: sem escala a remoção segue");
+    });
+
+    await t.test("C10: turno com início igual ao fim é recusado no serviço (criar, editar e revisar)", async () => {
+      const p = await festaFormal(A);
+      await assert.rejects(cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "15:00" }), erro(400, /fim do turno precisa ser diferente do início/));
+      const v = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await assert.rejects(cmd(p.festaId, { acao: "editar_vaga", versaoId: p.versao, vagaId: v, revisao: 1, funcao: "Monitor", data: p.data, horaInicio: "18:00", horaFim: "18:00" }), erro(400, /fim do turno precisa ser diferente do início/));
+      assert.equal((await ler(p.festaId)).vagas.length, 1);
+    });
+
+    await t.test("C8: qualquer extremidade fora da janela avisa (15h–19h com 18h55–23h); dentro não avisa; sem horário diz e não compara", async () => {
+      const p = await festaFormal(A, "15:00", "19:00");
+      const r = await status(cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "18:55", horaFim: "23:00" }));
+      assert.match(r, /^409:/, "18h55–23h passa do fim da festa");
+      await assert.rejects(cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "18:55", horaFim: "23:00" }),
+        (e) => (e as { avisos?: Array<{ tipo: string; mensagem: string }> }).avisos?.some((a) => a.tipo === "FORA_DO_HORARIO" && /15:00.*19:00/.test(a.mensagem)) === true);
+      await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" });
+      const conf = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Limpeza", data: p.data, horaInicio: "18:55", horaFim: "23:00", confirmarAvisos: true }) as { vagaId: string }).vagaId;
+      const e = await ler(p.festaId);
+      assert.equal(vaga(e, conf).foraDoHorario, true);
+      assert.equal((e as unknown as { horarioInformado: boolean }).horarioInformado, true);
+      // Sem horário conhecido: diz "horário da festa não informado" e não compara (nenhum aviso de horário).
+      const s = await festaFormal(A, "", "");
+      const es = await ler(s.festaId);
+      assert.equal((es as unknown as { horarioInformado: boolean }).horarioInformado, false);
+      const semAviso = (await cmd(s.festaId, { acao: "criar_vaga", versaoId: s.versao, funcao: "Limpeza", data: s.data, horaInicio: "08:00", horaFim: "10:00" }) as { vagaId: string }).vagaId;
+      assert.equal(vaga(await ler(s.festaId), semAviso).foraDoHorario, false);
+    });
+
+    await t.test("C7: transferência de unidade e só a hora final pedem revisão e mostram o que mudou (inclusive o fim)", async () => {
+      const p = await festaFormal(A, "15:00", "19:00");
+      const v = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      // Só a hora final muda (fixture da remarcação).
+      const v2 = await remarcar(p, p.data, "15:00", "20:00");
+      let e = await ler(p.festaId);
+      const r = vaga(e, v).revisar as unknown as { mudou: string[]; antes: R; depois: R };
+      assert.ok(r, "só o fim mudou: pede revisão");
+      assert.deepEqual(r.mudou, ["fim"]);
+      assert.deepEqual([r.antes.fim, r.depois.fim], ["19:00", "20:00"]);
+      await cmd(p.festaId, { acao: "revisar_turno", versaoId: v2, vagaId: v, revisao: vaga(e, v).revisao, data: p.data, horaInicio: "15:00", horaFim: "20:00" });
+      // Transferência entre duas unidades (estabelecimentos da empresa), sem mudar data nem horário.
+      const [u1, u2] = await emTx(async () => {
+        const novo = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO estabelecimentos (empresa_id, codigo, nome, status) VALUES ($1::uuid, $2, $3, 'SUSPENSO') RETURNING id::text AS id`, [A, `u-${cod("e")}`, nome])).rows[0].id;
+        return [await novo("Unidade Norte sintética"), await novo("Unidade Sul sintética")];
+      });
+      const mover = (u: string) => emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE fechamentos SET estabelecimento_id = $2::uuid WHERE id = $1::uuid", [p.f, u]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+      await mover(u1);
+      e = await ler(p.festaId);
+      const r1 = vaga(e, v).revisar as unknown as { mudou: string[]; antes: R; depois: R };
+      assert.ok(r1, "unidade definida depois: pede revisão");
+      await cmd(p.festaId, { acao: "revisar_turno", versaoId: v2, vagaId: v, revisao: vaga(e, v).revisao, data: p.data, horaInicio: "15:00", horaFim: "20:00" });
+      assert.equal(vaga(await ler(p.festaId), v).revisar, null);
+      await mover(u2);
+      e = await ler(p.festaId);
+      const r2 = vaga(e, v).revisar as unknown as { mudou: string[]; antes: R; depois: R };
+      assert.ok(r2, "transferência de unidade pede revisão");
+      assert.deepEqual(r2.mudou, ["estabelecimento"]);
+      assert.deepEqual([r2.antes.estabelecimento, r2.depois.estabelecimento], ["Unidade Norte sintética", "Unidade Sul sintética"]);
+      assert.deepEqual([r2.antes.data, r2.antes.inicio, r2.antes.fim, r2.depois.fim], [p.data, "15:00", "20:00", "20:00"], "mostra data, início e fim");
+      assert.equal(e.pendentes.aRevisar, 1);
+    });
+
+    await t.test("prova 4: histórico 180 → titular de valor desconhecido (operador) → Gestão confirma 220", async () => {
+      const p = await festaFormal(A);
+      const ana = await novoPrestador({ nome: "Ana Histórico Sintética", valorPadraoCentavos: 18000 });
+      const bia = await novoPrestador({ nome: "Bia Histórico Sintética", valorPadraoCentavos: 30000 });
+      const v = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId: v, revisao: 1, prestadorId: ana.prestadorId });
+      let e = await ler(p.festaId);
+      await cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId: v, revisao: vaga(e, v).revisao, prestadorId: bia.prestadorId, motivo: "Ana não pôde" }, opA);
+      e = await ler(p.festaId);
+      assert.deepEqual([vaga(e, v).titular?.valorCentavos, vaga(e, v).titular?.aConfirmar], [null, true], "titular novo com valor desconhecido");
+      assert.equal(e.previsto.texto, "R$ 0 conhecidos · 1 vaga sem valor");
+      await cmd(p.festaId, { acao: "confirmar_valor", versaoId: p.versao, vagaId: v, revisao: vaga(e, v).revisao, valorCentavos: 22000 });
+      e = await ler(p.festaId);
+      assert.deepEqual(vaga(e, v).historico.map((x) => [x.prestadorId, x.valorCentavos, x.aConfirmar]), [[ana.prestadorId, 18000, false], [bia.prestadorId, 22000, false]]);
+      assert.equal(e.previsto.texto, "R$ 220 conhecidos");
+      assert.deepEqual(e.eventos.filter((x) => x.tipo === "TITULAR_TROCADO").map((x) => x.valores), [{ anterior: 18000, novo: null }]);
+      assert.equal(e.eventos.filter((x) => x.tipo === "VALOR_CONFIRMADO").length, 1);
+    });
+
+    // ---------------------------------------------------------------- C11: casos do QA trazidos para a suíte
+    await t.test("C11/Q11 profissional editado por tela antiga (revisão velha) é recusado e nada muda", async () => {
+      const h = await novoPrestador({ nome: "QA Revisão" });
+      const rev = Number((await um("SELECT revisao FROM prestadores WHERE id=$1", [h.prestadorId])).revisao);
+      const editar = (nome: string) => naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: h.prestadorId, revisao: rev, tipo: "PESSOA", nome, funcoes: [], ativo: true }, gA.ctx()));
+      await editar("QA Revisão 2");
+      const r = await status(editar("QA Revisão 3"));
+      assert.match(r, /^409:/, r);
+      assert.equal((await um("SELECT nome FROM prestadores WHERE id=$1", [h.prestadorId])).nome, "QA Revisão 2");
+    });
+    const ocupar = async (rot: string, removivel = false) => {
+      const data = dataUnica();
+      const p1 = await festaFormal(A, "15:00", "19:00", data), p2 = await festaFormal(A, "15:00", "19:00", data);
+      if (removivel) await aguardandoAssinatura(p1.contrato);
+      const h = await novoPrestador({ nome: `QA ${rot}` });
+      const v1 = (await cmd(p1.festaId, { acao: "criar_vaga", versaoId: p1.versao, funcao: "Monitor", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      await cmd(p1.festaId, { acao: "designar", versaoId: p1.versao, vagaId: v1, revisao: 1, prestadorId: h.prestadorId });
+      const v2 = (await cmd(p2.festaId, { acao: "criar_vaga", versaoId: p2.versao, funcao: "Monitor", data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const tentar = () => status(cmd(p2.festaId, { acao: "designar", versaoId: p2.versao, vagaId: v2, revisao: 1, prestadorId: h.prestadorId }));
+      return { p1, v1, tentar };
+    };
+    await t.test("C11/Q13 titular removido da outra festa não conflita mais (controle: ainda escalado conflita)", async () => {
+      assert.match(await (await ocupar("Controle")).tentar(), /^409:/);
+      const o = await ocupar("Removido");
+      await cmd(o.p1.festaId, { acao: "remover_titular", versaoId: o.p1.versao, vagaId: o.v1, revisao: 2, motivo: "saiu da escala" });
+      assert.equal(await o.tentar(), "ok");
+    });
+    await t.test("C11/Q15 festa removida (pela remoção real, na pausa da chave) não ocupa o profissional", async () => {
+      const o = await ocupar("Festa removida", true);
+      await assert.rejects(invalidar(o.p1), /já possui atividades registradas/, "com a chave ligada a remoção com escala é recusada (C6)");
+      await comChave(undefined, () => invalidar(o.p1));
+      assert.equal(await o.tentar(), "ok");
+    });
+    await t.test("C11/Q16 designar em vaga com turno a revisar (festa remarcada) é recusado", async () => {
+      const p = await festaFormal(A);
+      const h = await novoPrestador({ nome: "QA Revisar" });
+      const v = (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const nova = await remarcar(p, dataUnica(), "16:00", "20:00");
+      assert.ok(vaga(await ler(p.festaId), v).revisar, "vaga marcada para revisar");
+      const r = await status(cmd(p.festaId, { acao: "designar", versaoId: nova, vagaId: v, revisao: 1, prestadorId: h.prestadorId, confirmarAvisos: true }));
+      assert.match(r, /^409:/, r);
+      assert.equal(vaga(await ler(p.festaId), v).titular, null);
+    });
+    await t.test("C11/Q7 + prova 4: exportação da Gestão leva as 4 tabelas só com dados da própria empresa (mesmo telefone em A e B); operador é recusado", async () => {
+      const tel = "61977776666";
+      const pa = await festaFormal(A), pb = await festaFormal(B, "15:00", "19:00", pa.data);
+      const xa = await novoPrestador({ nome: "Telefone Igual A", telefone: tel, valorPadraoCentavos: 12345 });
+      const xb = await novoPrestador({ nome: "Telefone Igual B", telefone: tel, valorPadraoCentavos: 54321 }, gB);
+      const va = (await cmd(pa.festaId, { acao: "criar_vaga", versaoId: pa.versao, funcao: "Monitor", data: pa.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const vb = (await cmd(pb.festaId, { acao: "criar_vaga", versaoId: pb.versao, funcao: "Monitor", data: pb.data, horaInicio: "15:00", horaFim: "19:00" }, gB) as { vagaId: string }).vagaId;
+      await cmd(pa.festaId, { acao: "designar", versaoId: pa.versao, vagaId: va, revisao: 1, prestadorId: xa.prestadorId });
+      await cmd(pb.festaId, { acao: "designar", versaoId: pb.versao, vagaId: vb, revisao: 1, prestadorId: xb.prestadorId }, gB);
+      for (const [eu, g, outro, meus, deles] of [[A, gA, B, [xa.prestadorId, va], [xb.prestadorId, vb]], [B, gB, A, [xb.prestadorId, vb], [xa.prestadorId, va]]] as const) {
+        const pk = await exportar(g.u, "REPRESENTANTE_AUTORIZADO", eu);
+        const tudo = ARQ_EQUIPE.map((a) => { const c = pk.csv(a); assert.ok(c !== null, `${a}.csv`); return c!; }).join("\n");
+        for (const id of meus) assert.ok(tudo.includes(id), `id próprio ${id} no pacote`);
+        for (const id of [...deles, outro]) assert.ok(!tudo.includes(id), `id da outra empresa ${id} fora do pacote`);
+        assert.ok(!tudo.includes(eu === A ? "54321" : "12345"), "valor da outra empresa fora do pacote");
+      }
+      await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
     });
 
     // ---------------------------------------------------------------- Planos

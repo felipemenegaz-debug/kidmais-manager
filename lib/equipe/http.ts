@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { notFound } from 'next/navigation';
 import { NextResponse, type NextRequest } from 'next/server';
 import { ZodError } from 'zod';
 import { tokenAdmin } from '../http/admin-crm-api';
@@ -9,7 +10,12 @@ import { EquipeAvisos, FestaError, type Contexto } from './service';
 /** Respostas das rotas da equipe: no-store; erro conhecido com mensagem humana; nunca erro genérico para regra de negócio. */
 export function json(data: unknown, status = 200) { return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } }); }
 
-export const desligada = () => json({ ok: false, erro: 'Recurso indisponível.', codigo: 'EQUIPE_DESLIGADA' }, 404);
+/**
+ * Chave desligada (C9): como rota inexistente. O proxy.ts já reescreve os caminhos da equipe para a 404 global
+ * (lib/equipe/caminho-desligado.ts); aqui fica a defesa para chamada direta: notFound() do Next, 404 sem corpo e sem
+ * código que revele a função.
+ */
+export function desligada(): never { notFound(); }
 
 /** `?empresaId=` só escolhe entre memberships ATIVA do próprio usuário (provarTenant no serviço). */
 export function contexto(request: NextRequest): Contexto {

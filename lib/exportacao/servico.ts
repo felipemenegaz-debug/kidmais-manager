@@ -3,6 +3,7 @@ import type { DbExecutor } from '../db/contracts';
 import { withTransaction } from '../db/postgres.ts';
 import { erroParaLog } from '../db/erro-seguro.ts';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
+import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service.ts';
 import type { SessaoParaTenant } from '../saas/provar-tenant.ts';
 import { provarTenantParaExportacao, revalidarTenantExportacao, type OpcoesGuarda } from './guarda.ts';
 import {
@@ -102,6 +103,10 @@ export async function exportarPacoteCompleto(
                 await auditarRecusa(deps, sessao, empresaSolicitada, erro.code, requestId);
             throw erro;
         }
+        // Retomada da equipe (M02-F1, C1) ANTES da fotografia: com a chave ligada e a 167, vaga aberta de festa removida ou de
+        // contratação cancelada na pausa é encerrada (com evento) em transação própria; a leitura B nunca a mostra vigente.
+        // Chave desligada: nada consultado aqui; o pacote leva as tabelas como estão (definição em docs/EXPORTACAO_DADOS_20261021.md, "Equipe da festa").
+        await deps.transacao((tx) => reconciliarEquipe(tx, prova.empresaComprovada, prova.usuarioId));
         await limparSobras(deps.base).catch(() => 0);
         dir = await criarPastaTemporaria(deps.base);
         limpar = limpadorDe(dir, liberar);

@@ -1,5 +1,6 @@
 -- Somente leitura. Confere o que a 167 deixa: colunas, restrições e índices das quatro tabelas novas (cada conjunto pelo sha256
--- da lista ordenada das definições) e ausência de gatilhos nelas.
+-- da lista ordenada das definições), exatamente os dois gatilhos de conferência nelas (definição e estado) e as duas funções
+-- kidmais167_* (assinatura e md5 da definição).
 DO $$
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
@@ -29,17 +30,17 @@ BEGIN
                 || COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'), ',' ORDER BY a.attnum), 'UTF8')), 'hex')
         FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
        WHERE a.attrelid = 'public.festa_vagas'::regclass AND a.attnum > 0 AND NOT a.attisdropped)
-     IS DISTINCT FROM '19ce6999e328e48a73095ab5822dbf99c471463ba2780183584ab122b9af4e5f' THEN
+     IS DISTINCT FROM 'e10190bf6a28fa24828ed5a6e45b6b7acf8c38c54234995f5e3c51b476cc2685' THEN
     RAISE EXCEPTION '167: colunas de festa_vagas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vagas'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '321e7e3a2e5c7ad3b02a01f684b539b123eec9cc49e7fbf2f897abb3ab66d986' THEN
+     IS DISTINCT FROM '271912e014b74f6b9cb494b3b9d75a194af6a372c31c22f246b21291adf3d52d' THEN
     RAISE EXCEPTION '167: restrições de festa_vagas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.festa_vagas'::regclass)
-     IS DISTINCT FROM '9f7abd0a4500e5c0f226e2547e291c61df431a2456c9aebe66f4840e27f8e2cb' THEN
+     IS DISTINCT FROM '35f76efd55050a1a870649f7a0ac1f6f1583a3b7ab4adf465eb2ff55b5c2f1d9' THEN
     RAISE EXCEPTION '167: índices de festa_vagas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
@@ -68,7 +69,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_equipe_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '5c13b88e3a0c44cd506346ff4c9231f99919cdd3d10864d95cd999b611c46a3c' THEN
+     IS DISTINCT FROM '7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a' THEN
     RAISE EXCEPTION '167: restrições de festa_equipe_eventos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
@@ -76,8 +77,15 @@ BEGIN
      IS DISTINCT FROM '5e19f63f1342a167ce1ba7ab46fbe96c2ca052f45213412ac327e6df7001269d' THEN
     RAISE EXCEPTION '167: índices de festa_equipe_eventos divergentes';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_trigger WHERE NOT tgisinternal
-              AND tgrelid IN ('public.prestadores'::regclass, 'public.festa_vagas'::regclass, 'public.festa_designacoes'::regclass, 'public.festa_equipe_eventos'::regclass)) THEN
-    RAISE EXCEPTION '167: gatilho inesperado';
+  IF (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(t.oid) || '|' || t.tgenabled::text, E'\n' ORDER BY t.tgname), 'UTF8')), 'hex')
+        FROM pg_trigger t WHERE NOT t.tgisinternal
+         AND t.tgrelid IN ('public.prestadores'::regclass, 'public.festa_vagas'::regclass, 'public.festa_designacoes'::regclass, 'public.festa_equipe_eventos'::regclass))
+     IS DISTINCT FROM '197661736ebd91592ab4b14cf0d819ad3b3a93c671bd7f7491d059842ec39b82' THEN
+    RAISE EXCEPTION '167: gatilhos divergentes';
+  END IF;
+  IF (SELECT encode(sha256(convert_to(string_agg(p.oid::regprocedure::text || '|' || md5(pg_get_functiondef(p.oid)), E'\n' ORDER BY p.oid::regprocedure::text), 'UTF8')), 'hex')
+        FROM pg_proc p WHERE p.proname LIKE 'kidmais167\_%')
+     IS DISTINCT FROM '22454251f2e2c928f4ddae5226ebe30d859e070ee682856aef5f8831e9abe402' THEN
+    RAISE EXCEPTION '167: funções divergentes';
   END IF;
 END $$;

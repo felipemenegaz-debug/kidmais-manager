@@ -2,7 +2,8 @@
  * Equipe da festa (M02-F1) — regras puras, sem banco.
  *
  * Turnos são intervalos semiabertos [início, fim): turnos encostados (um termina quando o outro começa) não conflitam.
- * Horários de entrada são de America/Sao_Paulo; fim menor ou igual ao início é no dia seguinte (22h–02h).
+ * Horários de entrada são de America/Sao_Paulo; fim menor que o início é no dia seguinte (22h–02h). Fim igual ao início é
+ * recusado (C10): não existe turno de duração zero nem de 24 h por engano.
  * O previsto nunca transforma desconhecido em zero: zero informado, valor desconhecido e vaga descoberta são contados
  * em separado.
  */
@@ -34,10 +35,16 @@ function diaSeguinte(data: string) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Turno local (sem fuso) a partir de data e horas; fim <= início vai para o dia seguinte. */
+export const MSG_TURNO_VAZIO = 'O fim do turno precisa ser diferente do início.';
+
+/** Fim igual ao início (15:00–15:00): recusado no schema, no serviço e na tela (C10). */
+export function turnoVazio(horaInicio: string, horaFim: string) { return hhmm(horaInicio) === hhmm(horaFim); }
+
+/** Turno local (sem fuso) a partir de data e horas; fim < início vai para o dia seguinte; fim = início é erro. */
 export function turnoLocal(data: string, horaInicio: string, horaFim: string) {
   const ini = hhmm(horaInicio), fim = hhmm(horaFim);
-  const dataFim = fim <= ini ? diaSeguinte(data) : data;
+  if (ini === fim) throw new RangeError(MSG_TURNO_VAZIO);
+  const dataFim = fim < ini ? diaSeguinte(data) : data;
   return { inicio: `${data}T${ini}:00`, fim: `${dataFim}T${fim}:00` };
 }
 
@@ -69,8 +76,11 @@ export function intervaloLocal(data: string, horaInicio: string, horaFim: string
   return { inicio: instanteSaoPaulo(t.inicio), fim: instanteSaoPaulo(t.fim) };
 }
 
-/** Horário da festa no snapshot da versão vigente: data obrigatória; horários opcionais ("HH:MM" ou "HH:MM:SS"). */
-export type RefFesta = { data: string | null; inicio: string | null; fim: string | null };
+/**
+ * Horário da festa no snapshot da versão vigente: data obrigatória; horários opcionais ("HH:MM" ou "HH:MM:SS").
+ * Unidade (C7): estabelecimento e salão do fechamento da festa, lidos pelo serviço; ausentes = não informados.
+ */
+export type RefFesta = { data: string | null; inicio: string | null; fim: string | null; estabelecimentoId?: string | null; salaoId?: string | null };
 
 export function refDoSnapshot(snapshot: unknown): RefFesta {
   const e = (snapshot as { evento?: { data?: unknown; horarioInicio?: unknown; horarioFim?: unknown } } | null)?.evento;
@@ -81,28 +91,50 @@ export function refDoSnapshot(snapshot: unknown): RefFesta {
 
 /** Janela da festa como intervalo real, ou null quando o snapshot não tem data e os dois horários. */
 export function janelaDaFesta(ref: RefFesta): Intervalo | null {
-  if (!ref.data || !ref.inicio || !ref.fim) return null;
+  if (!ref.data || !ref.inicio || !ref.fim || turnoVazio(ref.inicio, ref.fim)) return null;
   return intervaloLocal(ref.data, ref.inicio, ref.fim);
 }
 
+export type SituacaoHorario = 'DENTRO' | 'FORA' | 'SEM_HORARIO';
+
 /**
- * Turno fora do horário da festa (decisão provisória, registrada como dúvida de produto): sem nenhuma interseção com
- * a janela da festa. Montagem antes e desmontagem depois que encostam ou cruzam a janela não avisam.
- * Sem horário no snapshot, não há aviso.
+ * Turno contra o horário da festa (C8): qualquer extremidade fora da janela avisa (15h–19h com turno 18h55–23h avisa;
+ * montagem antes ou desmontagem depois também avisam, e quem opera confirma). Sem data e os dois horários no contrato
+ * não há comparação: a situação é SEM_HORARIO ("horário da festa não informado"), que só informa e não pede confirmação.
  */
-export function foraDoHorario(turno: Intervalo, janela: Intervalo | null) {
-  if (!janela) return false;
-  return !conflita(turno, janela);
+export function situacaoHorario(turno: Intervalo, janela: Intervalo | null): SituacaoHorario {
+  if (!janela) return 'SEM_HORARIO';
+  const dentro = turno.inicio.getTime() >= janela.inicio.getTime() && turno.fim.getTime() <= janela.fim.getTime();
+  return dentro ? 'DENTRO' : 'FORA';
+}
+export function foraDoHorario(turno: Intervalo, janela: Intervalo | null) { return situacaoHorario(turno, janela) === 'FORA'; }
+export const MSG_HORARIO_NAO_INFORMADO = 'Horário da festa não informado: o turno não foi comparado.';
+export function mensagemForaDoHorario(ref: RefFesta) {
+  return `O turno passa do horário da festa (${ref.inicio ?? '?'}–${ref.fim ?? '?'}). Confirme se é montagem, desmontagem ou hora extra.`;
 }
 
-/** Referência gravada na vaga (horário da festa quando o turno foi definido ou revisado). */
-export type RefVaga = { data: string; inicio: string | null; fim: string | null };
+/** Referência gravada na vaga (horário e unidade da festa quando o turno foi definido ou revisado). */
+export type RefVaga = { data: string; inicio: string | null; fim: string | null; estabelecimentoId?: string | null; salaoId?: string | null };
 
-/** Remarcação: data ou horário vigente da festa diferente do que a vaga conheceu. Ajuste manual do turno não importa. */
-export function precisaRevisar(vaga: RefVaga, atual: RefFesta) {
-  const n = (v: string | null) => (v ? hhmm(v) : null);
-  return vaga.data !== atual.data || n(vaga.inicio) !== n(atual.inicio) || n(vaga.fim) !== n(atual.fim);
+export type CampoRevisao = 'data' | 'inicio' | 'fim' | 'estabelecimento' | 'salao';
+
+/**
+ * Remarcação ou transferência: o que a festa vigente tem de diferente do que a vaga conheceu (data, início, fim,
+ * estabelecimento, salão). Ajuste manual do turno não importa. Troca de estabelecimento e troca de salão aparecem
+ * separadas (C7): a mesma unidade com outro salão é só "salao".
+ */
+export function mudancas(vaga: RefVaga, atual: RefFesta): CampoRevisao[] {
+  const n = (v: string | null | undefined) => (v ? hhmm(v) : null);
+  const u = (v: string | null | undefined) => v ?? null;
+  const r: CampoRevisao[] = [];
+  if (vaga.data !== atual.data) r.push('data');
+  if (n(vaga.inicio) !== n(atual.inicio)) r.push('inicio');
+  if (n(vaga.fim) !== n(atual.fim)) r.push('fim');
+  if (u(vaga.estabelecimentoId) !== u(atual.estabelecimentoId)) r.push('estabelecimento');
+  if (u(vaga.salaoId) !== u(atual.salaoId)) r.push('salao');
+  return r;
 }
+export function precisaRevisar(vaga: RefVaga, atual: RefFesta) { return mudancas(vaga, atual).length > 0; }
 
 /**
  * Turno sugerido depois da remarcação: o turno atual deslocado pela mesma diferença entre o início antigo e o novo da
