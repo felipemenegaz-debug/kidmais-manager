@@ -20,6 +20,11 @@ import { ehMetodoHttp } from "./contexto.ts";
  * - 6b-2d (`[Atendimento WhatsApp]`): `falha`, o motivo já em código do atendimento (motivoSeguro, códigos do aviso à
  *   equipe e do funil, causas da transcrição), no formato FALHA: até 120 caracteres, partes `[A-Z0-9_]+` separadas por
  *   `:` (inclusive SQLSTATE puro) ou `ERRO_<NomeDoErro>`, sem 8 dígitos seguidos; e `quantidade`, inteiro de 0 a 9999.
+ * - 6b-2e-1 (`[Kidmais MCP]`): nenhuma chave nova; `motivo` por enumeração (códigos do 503 do canal, nomes das ferramentas
+ *   na auditoria e categorias da falha de leitura do OAuth), `codigo`, `status` e `erro` pelos validadores de sempre.
+ * - 6b-2e-2 (`[Kidmais IA]` e `[meta]`): nenhuma chave nova; `motivo` por enumeração (rótulo da leitura de documento e
+ *   `finish_reason` da resposta sem texto), `codigo` (etapa), `falha` (1º problema ou 1º caminho aparado, em código) e
+ *   `quantidade` pelos validadores de sempre.
  *
  * Um evento pode declarar zero chaves (6b-2c: linha sem valor variável, como `[creditos] resultado do estorno não
  * gravado`): sai só com o contexto, como o evento fora da tabela, mas o par fica declarado (a regra dos testes exige).
@@ -136,6 +141,64 @@ export const MOTIVOS_STATUS_NAO_APLICADO = ["COLISAO_DETECTADA", "MARCA_VIGENTE"
 export const MOTIVOS_ENTRADA_CANCELADA = ["PORTAO_ANTES_DO_MODELO", "PORTAO_ENCAMINHAMENTO"] as const;
 /** ModoEntendimento["motivo"] quando o modo é REGRAS (lib/whatsapp/atendimento/configuracao.ts). */
 export const MOTIVOS_MODO_REGRAS = ["PADRAO_REGRAS", "SEM_AUTORIZACAO_R6", "SEM_LISTA_DE_CONTATOS"] as const;
+
+// 6b-2e-1: canal MCP e OAuth (lib/integracoes/mcp/servidor.ts, app/api/mcp/dependencias.ts e lib/integracoes/oauth).
+/**
+ * `motivo` de indisponivel() (lib/integracoes/mcp/servidor.ts, que recebe esta união): códigos no lugar dos 5 textos de
+ * antes, na ordem "canal desligado ou sem URL configurada", "leituras simultâneas no teto", "schema do canal ausente",
+ * "verificação do acesso falhou" e "verificação do acesso indisponível".
+ */
+export const MOTIVOS_MCP_INDISPONIVEL = [
+  "CANAL_DESLIGADO",
+  "LEITURAS_NO_TETO",
+  "SCHEMA_AUSENTE",
+  "VERIFICACAO_FALHOU",
+  "VERIFICACAO_INDISPONIVEL",
+] as const;
+/**
+ * `motivo` da auditoria não gravada: EventoFerramenta["capacidade"] (lib/integracoes/mcp/ferramentas.ts), união fechada de
+ * FERRAMENTAS_MCP, das duas do follow-up e de FERRAMENTAS_CONVERSAO. Não se importa de lá (o logger não carrega o canal);
+ * lib/log/eventos.test.ts confere que a lista é igual à do tipo.
+ */
+export const MOTIVOS_CAPACIDADE_MCP = [
+  "kidmais_consultar_agenda",
+  "kidmais_consultar_recebiveis_resumo",
+  "kidmais_buscar_conhecimento",
+  "kidmais_obter_trecho",
+  "kidmais_consultar_agenda_periodo",
+  "kidmais_consultar_datas_livres",
+  "kidmais_consultar_contratos_pendentes",
+  "kidmais_consultar_recebiveis_familias",
+  "kidmais_consultar_festa",
+  "iafest_atualizar_followup",
+  "iafest_listar_followup",
+  "iafest_consultar_conversao_campanhas",
+  "iafest_detalhar_conversao_campanhas",
+] as const;
+/**
+ * As 6 categorias de categoriaDaFalhaDeLeitura (lib/integracoes/oauth/conexoes.ts, que deriva o tipo de retorno daqui).
+ * Ficam aqui, e não em conexoes.ts, porque conexoes.ts importa o logger: o contrário faria um ciclo.
+ */
+export const CATEGORIAS_FALHA_DE_LEITURA = [
+  "PRAZO_DA_APLICACAO",
+  "VAGA_OCUPADA",
+  "SCHEMA_AUSENTE",
+  "CONSULTA_CANCELADA",
+  "TRAVA_INDISPONIVEL",
+  "OUTRA",
+] as const;
+
+// 6b-2e-2: leitura de documentos pela IA, resposta sem texto do provedor e lead do pedido público.
+/**
+ * `motivo` da leitura de documento: os rótulos de validarLeitura (lib/inteligencia/documentos/validar-leitura.ts, que
+ * deriva daqui o tipo do parâmetro `rotulo`), passados por documentos/modelo-contrato.ts e documentos/tabela-precos.ts.
+ */
+export const ROTULOS_LEITURA_DOCUMENTO = ["modelo de contrato", "tabela de preços"] as const;
+/**
+ * `motivo` da resposta sem texto (lib/inteligencia/modelos/openai-compativel.ts): os valores de `finish_reason` do Chat
+ * Completions. Outro valor, ou ausente, vira `[omitido]`.
+ */
+export const MOTIVOS_RESPOSTA_SEM_TEXTO = ["stop", "length", "content_filter", "tool_calls", "function_call"] as const;
 
 const SO_ERRO: readonly ChaveDoEvento[] = ["erro"];
 /** 6b-2c: linha sem valor variável; sai só com o contexto, mas o par fica declarado. */
@@ -294,6 +357,27 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
     motivos: MOTIVOS_MODO_REGRAS,
   },
   { prefixo: "[Atendimento WhatsApp]", evento: "uso da transcrição não registrado", chaves: SO_FALHA },
+
+  // 6b-2e-1: canal MCP e OAuth (6 linhas em 4 arquivos). O evento do 503 troca os parênteses de "(503)" por " - " (o formato
+  // do evento não aceita parênteses).
+  { prefixo: "[Kidmais MCP]", evento: "canal indisponível - 503", chaves: ["motivo", "erro"], motivos: MOTIVOS_MCP_INDISPONIVEL },
+  { prefixo: "[Kidmais MCP]", evento: "transporte respondeu", chaves: ["status"] },
+  { prefixo: "[Kidmais MCP]", evento: "auditoria não gravada", chaves: ["motivo", "codigo"], motivos: MOTIVOS_CAPACIDADE_MCP },
+  { prefixo: "[Kidmais MCP]", evento: "falhas registradas indisponíveis", chaves: ["motivo"], motivos: CATEGORIAS_FALHA_DE_LEITURA },
+  { prefixo: "[Kidmais MCP]", evento: "identidade indisponível", chaves: ["motivo"], motivos: CATEGORIAS_FALHA_DE_LEITURA },
+
+  // 6b-2e-2: leitura de documentos pela IA (4 linhas em lib/inteligencia/documentos/validar-leitura.ts; o rótulo saiu do
+  // texto do evento e entrou como `motivo`), resposta sem texto (lib/inteligencia/modelos/openai-compativel.ts) e lead do
+  // pedido público (padrão do `log` de lib/marketing/meta/lead-publico.ts, sem chaves; o evento começa em minúscula).
+  {
+    prefixo: "[Kidmais IA]",
+    evento: "leitura fora do formato",
+    chaves: ["motivo", "codigo", "falha", "quantidade"],
+    motivos: ROTULOS_LEITURA_DOCUMENTO,
+  },
+  { prefixo: "[Kidmais IA]", evento: "leitura aparada ao limite", chaves: ["motivo", "falha", "quantidade"], motivos: ROTULOS_LEITURA_DOCUMENTO },
+  { prefixo: "[Kidmais IA]", evento: "resposta sem texto", chaves: ["motivo", "quantidade"], motivos: MOTIVOS_RESPOSTA_SEM_TEXTO },
+  { prefixo: "[meta]", evento: "lead do pedido público não registrado", chaves: SEM_CHAVES },
 
   // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
   { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },

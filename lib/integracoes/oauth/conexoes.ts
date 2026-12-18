@@ -2,6 +2,8 @@ import { empresaNoPilotoMcp, mcpAtivo, urlsMcp, type AmbienteMcp } from "../mcp/
 import { consultaLiberadaNoAmbiente } from "../mcp/ferramentas.ts";
 import type { ConcessaoResumo, RepositorioOAuth } from "./repositorio.ts";
 import type { EvidenciasConexao, FalhaRegistrada } from "./situacao-conexao.ts";
+import { registrar } from "../../log/registro.ts";
+import type { CATEGORIAS_FALHA_DE_LEITURA } from "../../log/eventos.ts";
 
 /**
  * Tela "Assistentes conectados" (revisão P2-7): a lista de conexões é informação de SEGURANÇA e sai SEMPRE, inclusive com
@@ -19,7 +21,8 @@ export type EstadoConexoes = { canal: { ativo: boolean; urlServidor: string | nu
  * Categoria fechada para o log, para decidir sobre índice ou prazo: nunca mensagem, SQL, parâmetro ou identificador.
  * 57014 inclui statement_timeout; 55P03 inclui lock_timeout (só SQLSTATE conhecido, sem repassar valor vindo do erro).
  */
-export function categoriaDaFalhaDeLeitura(e: unknown): "PRAZO_DA_APLICACAO" | "VAGA_OCUPADA" | "SCHEMA_AUSENTE" | "CONSULTA_CANCELADA" | "TRAVA_INDISPONIVEL" | "OUTRA" {
+export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];
+export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {
   const { name, code } = (e ?? {}) as { name?: unknown; code?: unknown };
   if (name === "PrazoDaTransacaoVencido") return "PRAZO_DA_APLICACAO";
   if (name === "CanalOcupado") return "VAGA_OCUPADA";
@@ -33,7 +36,7 @@ async function falhasOuNulo(leitor: Pick<RepositorioOAuth, "lerUltimasFalhas">, 
   try {
     return await leitor.lerUltimasFalhas(usuarioId);
   } catch (e) {
-    console.warn(`[Kidmais MCP] falhas registradas indisponíveis: ${categoriaDaFalhaDeLeitura(e)}`);
+    registrar("[Kidmais MCP]", "falhas registradas indisponíveis", { motivo: categoriaDaFalhaDeLeitura(e) }, "aviso");
     return null;
   }
 }

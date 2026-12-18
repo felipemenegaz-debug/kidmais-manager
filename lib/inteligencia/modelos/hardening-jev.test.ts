@@ -392,6 +392,35 @@ test("H4: 200 sem texto e sem usage ⇒ uso DESCONHECIDO (null), nunca zero; cor
   }
 });
 
+test("observabilidade 6b-2e-2: resposta sem texto sai pelo logger com finish_reason fechado e tokens; o ErroModelo não muda", async () => {
+  const semTexto = (finish: unknown, completion: number | null) => () => new Response(JSON.stringify({
+    model: "gpt-6-luna", choices: [{ message: { content: "" }, ...(finish === undefined ? {} : { finish_reason: finish }) }],
+    ...(completion === null ? {} : { usage: { prompt_tokens: 300, completion_tokens: completion } }),
+  }), { status: 200 });
+  const avisos: string[] = [];
+  const aviso = console.warn;
+  console.warn = (...partes: unknown[]) => { avisos.push(partes.map(String).join(" ")); };
+  try {
+    for (const [finish, completion, esperado] of [
+      ["length", 160, '{"motivo":"length","quantidade":160}'],
+      ["content_filter", 0, '{"motivo":"content_filter","quantidade":0}'],
+      ["texto livre do provedor com cliente@exemplo.test", 12_000, '{"motivo":"[omitido]","quantidade":"[omitido]"}'],
+      [undefined, null, '{"motivo":"[omitido]","quantidade":"[omitido]"}'],
+    ] as const) {
+      avisos.length = 0;
+      const { adaptador } = openai([semTexto(finish, completion)]);
+      const erro = await adaptador.gerar(pedido(), "gpt-6-luna", new AbortController().signal).then(() => null, (e: unknown) => e);
+      assert.ok(erro instanceof ErroModelo);
+      assert.equal(erro.causa, "RESPOSTA_INVALIDA");
+      assert.equal(erro.tentavel, false);
+      assert.equal(erro.uso?.tokensSaida ?? null, completion);
+      assert.deepEqual(avisos, [`[Kidmais IA] resposta sem texto ${esperado}`]);
+    }
+  } finally {
+    console.warn = aviso;
+  }
+});
+
 test("H4: timeout e 5xx ⇒ desconhecido; retry soma chamadas no trace; conhecido + desconhecido nunca vira custo conhecido", async () => {
   let n = 0;
   const provedor = criarProvedorFake({

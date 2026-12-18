@@ -48,7 +48,9 @@ test("identidade nula registra só a categoria: vaga ocupada e prazo vencido fic
   } finally {
     console.warn = aviso;
   }
-  assert.deepEqual(linhas, ["[Kidmais MCP] identidade indisponível: VAGA_OCUPADA", "[Kidmais MCP] identidade indisponível: PRAZO_DA_APLICACAO"]);
+  // 6b-2e-1: linha do logger, só a categoria fechada em `motivo`.
+  assert.deepEqual(linhas, ['[Kidmais MCP] identidade indisponível {"motivo":"VAGA_OCUPADA"}', '[Kidmais MCP] identidade indisponível {"motivo":"PRAZO_DA_APLICACAO"}']);
+  assert.ok(!linhas.join("\n").includes("SELECT"), "nem SQL nem mensagem do erro");
 });
 
 test("consulta de falhas sem resposta: vence o prazo, descarta a conexão e a lista sai sem depender dela", async () => {

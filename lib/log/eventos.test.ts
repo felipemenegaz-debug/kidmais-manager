@@ -4,19 +4,24 @@ import path from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import {
-  CODIGO, EVENTOS, FALHA, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
-  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
+  CATEGORIAS_FALHA_DE_LEITURA, CODIGO, EVENTOS, FALHA, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_CAPACIDADE_MCP, MOTIVOS_MCP_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
+  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESPOSTA_SEM_TEXTO, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, ROTULOS_LEITURA_DOCUMENTO, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
 import { motivoSeguro } from "../whatsapp/atendimento/motivo-falha.ts";
 import { arquivosDoServidor } from "../arquitetura/arquivos-do-servidor.ts";
+import { FERRAMENTAS_MCP } from "../integracoes/mcp/ferramentas.ts";
+import { FERRAMENTAS_CONVERSAO } from "../integracoes/mcp/conversao.ts";
+import { categoriaDaFalhaDeLeitura } from "../integracoes/oauth/conexoes.ts";
 
 /**
  * Tabela de eventos (observabilidade 6b-2b, 13/12/2026): validadores de lista fechada por evento, lote piloto das 33
  * linhas de app/api e a regra de que toda chamada registrar() em app/api usa um par declarado. 6b-2c (13/12/2026): lote
  * das 37 linhas da Área da família e de assinatura/cobrança/créditos, e a regra estendida a todo arquivo do servidor.
  * 6b-2d (17/12/2026): lote das 21 linhas do atendimento no WhatsApp, com as chaves `falha` e `quantidade`.
+ * 6b-2e-1 (17/12/2026): lote das 6 linhas do canal MCP e do OAuth, com `motivo` por enumeração.
+ * 6b-2e-2 (18/12/2026): lote das 6 linhas da leitura de documentos pela IA, da resposta sem texto e do lead público.
  */
 
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
@@ -717,6 +722,10 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
   // 6b-2d: os pares do atendimento são conferidos pelo próprio lote (abaixo), com a mesma regra de nenhuma declaração sobrando.
   for (const [, p, e] of LOTE_6B2D) pilotoOuAntes.add(`${p} ${e}`);
+  // 6b-2e-1: idem, conferidos pelo lote do MCP e do OAuth (abaixo).
+  for (const [, p, e] of LOTE_6B2E1) pilotoOuAntes.add(`${p} ${e}`);
+  // 6b-2e-2: idem, conferidos pelo lote da leitura de documentos, da resposta sem texto e do lead público (abaixo).
+  for (const [, p, e] of LOTE_6B2E2) pilotoOuAntes.add(`${p} ${e}`);
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
@@ -1013,4 +1022,255 @@ test("falha: nenhuma causa conhecida do modelo, da transcrição, do download de
     assert.ok(!c.startsWith("ERRO_"), c);
     assert.equal(falhaNaLinha(c), c, c);
   }
+});
+
+// ----- 6b-2e-1: canal MCP e OAuth (6 linhas) -----
+
+const PREFIXO_MCP = "[Kidmais MCP]";
+const SERVIDOR_MCP = "lib/integracoes/mcp/servidor.ts";
+const CONEXOES_OAUTH = "lib/integracoes/oauth/conexoes.ts";
+/** As 6 linhas: arquivo, prefixo, evento e nível (o do console de antes), em ordem de aparição no arquivo. */
+const LOTE_6B2E1: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  [SERVIDOR_MCP, PREFIXO_MCP, "canal indisponível - 503", "erro"],
+  [SERVIDOR_MCP, PREFIXO_MCP, "canal indisponível - 503", "erro"],
+  [SERVIDOR_MCP, PREFIXO_MCP, "transporte respondeu", "erro"],
+  ["app/api/mcp/dependencias.ts", PREFIXO_MCP, "auditoria não gravada", "erro"],
+  [CONEXOES_OAUTH, PREFIXO_MCP, "falhas registradas indisponíveis", "aviso"],
+  ["lib/integracoes/oauth/identidade-sessao.ts", PREFIXO_MCP, "identidade indisponível", "aviso"],
+];
+
+test("lote 6b-2e-1: as 6 linhas usam registrar com prefixo, evento e nível esperados; nenhum console de log sobrou", () => {
+  assert.equal(LOTE_6B2E1.length, 6);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2E1) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  assert.equal(porArquivo.size, 4);
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    // servidor.ts: os 3 `console` que sobram são de semAvisoDeRespostaJson (filtro do aviso do SDK, fora da fatia).
+    assert.equal(consoles, arquivo === SERVIDOR_MCP ? 3 : 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), c.args[3] ? literal(c.args[3]) : "aviso"]), esperado, arquivo);
+  }
+  const servidor = fonteDe(SERVIDOR_MCP);
+  assert.equal((servidor.match(/console\.(error|info|log)/g) ?? []).length, 0, "nenhum console.error/info/log no servidor do MCP");
+  assert.equal((servidor.match(/console\.warn/g) ?? []).length, 3, "só os três de semAvisoDeRespostaJson");
+  // Todo par [Kidmais MCP] da tabela é usado por alguma das 6 linhas.
+  const usados = new Set(LOTE_6B2E1.map(([, , e]) => e));
+  for (const d of EVENTOS) if (d.prefixo === PREFIXO_MCP) assert.ok(usados.has(d.evento), `par declarado sem uso: ${d.evento}`);
+});
+
+test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, às ferramentas e às categorias do código", () => {
+  const chaves = (evento: string) => declaracaoDoEvento(PREFIXO_MCP, evento)?.chaves;
+  assert.deepEqual(chaves("canal indisponível - 503"), ["motivo", "erro"]);
+  assert.deepEqual(chaves("transporte respondeu"), ["status"]);
+  assert.deepEqual(chaves("auditoria não gravada"), ["motivo", "codigo"]);
+  assert.deepEqual(chaves("falhas registradas indisponíveis"), ["motivo"]);
+  assert.deepEqual(chaves("identidade indisponível"), ["motivo"]);
+  assert.equal(declaracaoDoEvento(PREFIXO_MCP, "canal indisponível - 503")?.motivos, MOTIVOS_MCP_INDISPONIVEL);
+  assert.equal(declaracaoDoEvento(PREFIXO_MCP, "auditoria não gravada")?.motivos, MOTIVOS_CAPACIDADE_MCP);
+  assert.equal(declaracaoDoEvento(PREFIXO_MCP, "falhas registradas indisponíveis")?.motivos, CATEGORIAS_FALHA_DE_LEITURA);
+  assert.equal(declaracaoDoEvento(PREFIXO_MCP, "identidade indisponível")?.motivos, CATEGORIAS_FALHA_DE_LEITURA);
+
+  // 503: indisponivel recebe a união; os primeiros argumentos das chamadas são exatamente os 5 códigos, cada um uma vez.
+  const servidor = fonteDe(SERVIDOR_MCP);
+  assert.ok(servidor.includes("function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {"));
+  assert.ok(servidor.includes('registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro");'));
+  const chamadasDoIndisponivel = nosDe(SERVIDOR_MCP).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "indisponivel" ? literaisDaExpressao(n.arguments[0], "motivo do 503", () => false) : []);
+  assert.deepEqual([...chamadasDoIndisponivel].sort(), [...MOTIVOS_MCP_INDISPONIVEL].sort());
+  assert.deepEqual([...MOTIVOS_MCP_INDISPONIVEL], ["CANAL_DESLIGADO", "LEITURAS_NO_TETO", "SCHEMA_AUSENTE", "VERIFICACAO_FALHOU", "VERIFICACAO_INDISPONIVEL"]);
+
+  // Auditoria: EventoFerramenta["capacidade"] é união fechada (as ferramentas do canal, as duas do follow-up e as da conversão).
+  // Pela AST (r1 do Astra, P3): o tipo de `capacidade` é a união de NomeFerramentaMcp, dos literais do follow-up e de
+  // FERRAMENTAS_CONVERSAO; os nomes que o follow-up registra são exatamente esses literais.
+  const capacidade = nosDe("lib/integracoes/mcp/ferramentas.ts").find((n): n is ts.PropertySignature => ts.isPropertySignature(n) && n.name.getText() === "capacidade");
+  assert.ok(capacidade?.type && ts.isUnionTypeNode(capacidade.type), "capacidade deixou de ser união");
+  const membros = capacidade.type.types;
+  const literaisDoTipo = membros.flatMap((m) => ts.isLiteralTypeNode(m) && ts.isStringLiteral(m.literal) ? [m.literal.text] : []);
+  assert.deepEqual([...literaisDoTipo].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
+  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map((m) => m.getText().replace(/\s+/g, "")), ["NomeFerramentaMcp", "typeofimport('./conversao.ts').FERRAMENTAS_CONVERSAO[number]"]);
+  const nomesDoFollowup = nosDe("lib/integracoes/mcp/followup.ts").flatMap((n) => ts.isStringLiteral(n) && /^iafest_/.test(n.text) ? [n.text] : []);
+  assert.deepEqual([...new Set(nomesDoFollowup)].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
+  assert.deepEqual([...MOTIVOS_CAPACIDADE_MCP], [...FERRAMENTAS_MCP, "iafest_atualizar_followup", "iafest_listar_followup", ...FERRAMENTAS_CONVERSAO]);
+  assert.ok(fonteDe("app/api/mcp/dependencias.ts").includes('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'));
+
+  // OAuth: o tipo de retorno de categoriaDaFalhaDeLeitura sai da constante; os literais devolvidos são as 6 categorias.
+  const conexoes = fonteDe(CONEXOES_OAUTH);
+  assert.ok(conexoes.includes("export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];"));
+  assert.ok(conexoes.includes("export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {"));
+  const funcao = nosDe(CONEXOES_OAUTH).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "categoriaDaFalhaDeLeitura");
+  assert.ok(funcao);
+  const devolvidos: string[] = [];
+  const visitar = (n: ts.Node) => { if (ts.isReturnStatement(n)) devolvidos.push(...literaisDaExpressao(n.expression, "categoria", () => false)); ts.forEachChild(n, visitar); };
+  visitar(funcao);
+  assert.deepEqual([...devolvidos].sort(), [...CATEGORIAS_FALHA_DE_LEITURA].sort());
+});
+
+test("lote 6b-2e-1: cada código do 503, cada ferramenta e cada categoria passa inteiro; fora da enumeração vira [omitido]", () => {
+  for (const motivo of MOTIVOS_MCP_INDISPONIVEL) {
+    assert.equal(linhaDeLog(PREFIXO_MCP, "canal indisponível - 503", { motivo }), `[Kidmais MCP] canal indisponível - 503 {"motivo":"${motivo}"}`);
+  }
+  for (const motivo of MOTIVOS_CAPACIDADE_MCP) {
+    assert.equal(linhaDeLog(PREFIXO_MCP, "auditoria não gravada", { motivo, codigo: "INDISPONIVEL" }), `[Kidmais MCP] auditoria não gravada {"motivo":"${motivo}","codigo":"INDISPONIVEL"}`);
+  }
+  for (const evento of ["falhas registradas indisponíveis", "identidade indisponível"]) {
+    for (const motivo of CATEGORIAS_FALHA_DE_LEITURA) assert.equal(linhaDeLog(PREFIXO_MCP, evento, { motivo }), `[Kidmais MCP] ${evento} {"motivo":"${motivo}"}`);
+  }
+  // As categorias reais que a função devolve chegam inteiras à linha.
+  for (const erro of [{ name: "PrazoDaTransacaoVencido" }, { name: "CanalOcupado" }, { name: "SchemaMcpAusente" }, { code: "57014" }, { code: "55P03" }, new Error(SENTINELA)]) {
+    const motivo = categoriaDaFalhaDeLeitura(erro);
+    assert.equal(jsonDaLinha(linhaDeLog(PREFIXO_MCP, "identidade indisponível", { motivo })).motivo, motivo);
+  }
+  const fora: Array<[string, Record<string, unknown>]> = [
+    // Os textos de antes viram [omitido]: a enumeração é só de códigos.
+    ["canal indisponível - 503", { motivo: "canal desligado ou sem URL configurada" }],
+    ["canal indisponível - 503", { motivo: "verificação do acesso falhou" }],
+    ["canal indisponível - 503", { motivo: "canal_desligado" }],
+    ["canal indisponível - 503", { motivo: "PRAZO_DA_APLICACAO" }],
+    ["auditoria não gravada", { motivo: "kidmais_apagar_tudo", codigo: "OK" }],
+    ["auditoria não gravada", { motivo: SENTINELA, codigo: "OK" }],
+    ["falhas registradas indisponíveis", { motivo: "57014" }],
+    ["falhas registradas indisponíveis", { motivo: "CANAL_DESLIGADO" }],
+    ["identidade indisponível", { motivo: "vaga_ocupada" }],
+    ["identidade indisponível", { motivo: SENTINELA }],
+  ];
+  for (const [evento, campos] of fora) {
+    const linha = linhaDeLog(PREFIXO_MCP, evento, campos);
+    assert.equal(jsonDaLinha(linha).motivo, OMITIDO, `${evento} ${JSON.stringify(campos)}`);
+    assert.ok(!linha.includes("maria") && !linha.includes("12345678901"), linha);
+  }
+  // codigo e status pelos validadores de sempre; erro só pela forma segura.
+  assert.equal(jsonDaLinha(linhaDeLog(PREFIXO_MCP, "auditoria não gravada", { motivo: "kidmais_consultar_festa", codigo: "falha livre" })).codigo, OMITIDO);
+  assert.equal(linhaDeLog(PREFIXO_MCP, "transporte respondeu", { status: 500 }), '[Kidmais MCP] transporte respondeu {"status":500}');
+  assert.equal(jsonDaLinha(linhaDeLog(PREFIXO_MCP, "transporte respondeu", { status: "500" })).status, OMITIDO);
+  const comErro = linhaDeLog(PREFIXO_MCP, "canal indisponível - 503", { motivo: "VERIFICACAO_FALHOU", erro: Object.assign(new Error(SENTINELA), { code: "57P01" }) });
+  assert.ok(comErro.startsWith('[Kidmais MCP] canal indisponível - 503 {"motivo":"VERIFICACAO_FALHOU","erro":{'), comErro);
+  assert.equal((jsonDaLinha(comErro).erro as Record<string, unknown>).codigo, "57P01");
+  assert.ok(!comErro.includes("maria") && !comErro.includes("12345678901") && !comErro.includes("Falha ao gravar"), comErro);
+});
+
+// ----- 6b-2e-2: leitura de documentos pela IA, resposta sem texto e lead do pedido público (6 linhas) -----
+
+const PREFIXO_IA = "[Kidmais IA]";
+const VALIDAR_LEITURA = "lib/inteligencia/documentos/validar-leitura.ts";
+/** As 6 linhas: arquivo, prefixo, evento e nível (o `console.warn` de antes), em ordem de aparição no arquivo. */
+const LOTE_6B2E2: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura aparada ao limite", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  ["lib/inteligencia/modelos/openai-compativel.ts", PREFIXO_IA, "resposta sem texto", "aviso"],
+  ["lib/marketing/meta/lead-publico.ts", "[meta]", "lead do pedido público não registrado", "aviso"],
+];
+/** Chaves passadas em cada chamada do lote, pela AST (nome das propriedades do objeto literal do 3º argumento). */
+const chavesDaChamada = (c: Chamada) => {
+  const campos = c.args[2];
+  assert.ok(campos && ts.isObjectLiteralExpression(campos), `${c.arquivo}:${c.linha}: campos em objeto literal`);
+  return campos.properties.map((p) => {
+    assert.ok((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name), `${c.arquivo}:${c.linha}: propriedade simples`);
+    return p.name.text;
+  });
+};
+
+test("lote 6b-2e-2: as 6 linhas usam registrar com prefixo, evento, nível e chaves esperados; nenhum console sobrou", () => {
+  assert.equal(LOTE_6B2E2.length, 6);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2E2) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  assert.equal(porArquivo.size, 3);
+  const chaves: string[][] = [];
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), literal(c.args[3])]), esperado, arquivo);
+    for (const c of chamadas) {
+      const declaradas = declaracaoDoEvento(literal(c.args[0]), literal(c.args[1]))?.chaves ?? [];
+      const passadas = chavesDaChamada(c);
+      for (const k of passadas) assert.ok(declaradas.includes(k as never), `${arquivo}:${c.linha}: chave ${k} fora da declaração`);
+      chaves.push(passadas);
+    }
+  }
+  // Uma chave, um valor: json e aparar levam o tamanho do texto; schema leva o 1º problema e o total de problemas.
+  assert.deepEqual(chaves, [
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "falha", "quantidade"],
+    ["motivo", "codigo", "falha", "quantidade"],
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "quantidade"],
+    [],
+  ]);
+  // As etapas em `codigo`, pela AST, na ordem do arquivo.
+  const etapas = analisar(VALIDAR_LEITURA).chamadas.flatMap((c) => {
+    const codigo = (c.args[2] as ts.ObjectLiteralExpression).properties.find((p) => p.name && ts.isIdentifier(p.name) && p.name.text === "codigo");
+    return codigo && ts.isPropertyAssignment(codigo) ? [literal(codigo.initializer)] : [];
+  });
+  assert.deepEqual(etapas, ["JSON", "SCHEMA", "APARAR"]);
+  // Todo par [Kidmais IA] novo e o [meta] da tabela são usados pelas linhas do lote.
+  const usados = new Set(LOTE_6B2E2.map(([, p, e]) => `${p} ${e}`));
+  for (const par of ["[Kidmais IA] leitura fora do formato", "[Kidmais IA] leitura aparada ao limite", "[Kidmais IA] resposta sem texto", "[meta] lead do pedido público não registrado"]) {
+    assert.ok(usados.has(par), par);
+    assert.ok(EVENTOS.some((d) => `${d.prefixo} ${d.evento}` === par), `${par} declarado`);
+  }
+});
+
+test("lote 6b-2e-2: chaves de cada evento; o tipo de `rotulo` sai da constante e os chamadores passam só os 2 rótulos", () => {
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.chaves, ["motivo", "codigo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.chaves, ["motivo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.chaves, ["motivo", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento("[meta]", "lead do pedido público não registrado")?.chaves, []);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.motivos, MOTIVOS_RESPOSTA_SEM_TEXTO);
+  assert.deepEqual([...ROTULOS_LEITURA_DOCUMENTO], ["modelo de contrato", "tabela de preços"]);
+  assert.deepEqual([...MOTIVOS_RESPOSTA_SEM_TEXTO], ["stop", "length", "content_filter", "tool_calls", "function_call"]);
+  assert.ok(PREFIXOS_DECLARADOS.has("[meta]"));
+
+  // Pela AST: o parâmetro `rotulo` de validarLeitura é `(typeof ROTULOS_LEITURA_DOCUMENTO)[number]`, sem lista duplicada.
+  const funcao = nosDe(VALIDAR_LEITURA).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "validarLeitura");
+  const rotulo = funcao?.parameters.find((p) => p.name.getText() === "rotulo");
+  assert.ok(rotulo?.type && ts.isIndexedAccessTypeNode(rotulo.type), "rotulo deixou de ser (typeof ...)[number]");
+  const objeto = ts.isParenthesizedTypeNode(rotulo.type.objectType) ? rotulo.type.objectType.type : rotulo.type.objectType;
+  assert.ok(ts.isTypeQueryNode(objeto) && objeto.exprName.getText() === "ROTULOS_LEITURA_DOCUMENTO");
+  assert.equal(rotulo.type.indexType.kind, ts.SyntaxKind.NumberKeyword);
+  assert.ok(!nosDe(VALIDAR_LEITURA).some((n) => ts.isStringLiteral(n) && (ROTULOS_LEITURA_DOCUMENTO as readonly string[]).includes(n.text)), "a lista dos rótulos não se repete no arquivo");
+  // Os chamadores passam literais, e juntos cobrem exatamente a enumeração.
+  const passados = ["lib/inteligencia/documentos/modelo-contrato.ts", "lib/inteligencia/documentos/tabela-precos.ts"].flatMap((a) =>
+    nosDe(a).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "validarLeitura" ? literaisDaExpressao(n.arguments[2], `${a}: rótulo`, () => false) : []));
+  assert.deepEqual([...passados].sort(), [...ROTULOS_LEITURA_DOCUMENTO].sort());
+});
+
+test("lote 6b-2e-2: rótulo, etapa, falha e quantidade passam inteiros; fora da enumeração ou acima de 9999 vira [omitido]", () => {
+  for (const motivo of ROTULOS_LEITURA_DOCUMENTO) {
+    for (const codigo of ["JSON", "SCHEMA", "APARAR"]) {
+      assert.equal(linhaDeLog(PREFIXO_IA, "leitura fora do formato", { motivo, codigo, quantidade: 13 }), `[Kidmais IA] leitura fora do formato {"motivo":"${motivo}","codigo":"${codigo}","quantidade":13}`);
+    }
+    assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo, falha: "TOO_BIG:PACOTES:SELO", quantidade: 2 }),
+      `[Kidmais IA] leitura aparada ao limite {"motivo":"${motivo}","falha":"TOO_BIG:PACOTES:SELO","quantidade":2}`);
+  }
+  for (const motivo of MOTIVOS_RESPOSTA_SEM_TEXTO) {
+    assert.equal(linhaDeLog(PREFIXO_IA, "resposta sem texto", { motivo, quantidade: 160 }), `[Kidmais IA] resposta sem texto {"motivo":"${motivo}","quantidade":160}`);
+  }
+  assert.equal(linhaDeLog("[meta]", "lead do pedido público não registrado", { erro: new Error(SENTINELA), motivo: "x" }), "[meta] lead do pedido público não registrado {}");
+  const fora: Array<[string, Record<string, unknown>, string]> = [
+    // O rótulo antigo no texto, outros rótulos e texto livre viram [omitido].
+    ["leitura fora do formato", { motivo: "Tabela de preços" }, "motivo"],
+    ["leitura fora do formato", { motivo: "pacotes" }, "motivo"],
+    ["leitura fora do formato", { motivo: SENTINELA }, "motivo"],
+    ["leitura aparada ao limite", { motivo: "SEGREDO" }, "motivo"],
+    ["resposta sem texto", { motivo: "STOP" }, "motivo"],
+    ["resposta sem texto", { motivo: "texto livre do provedor" }, "motivo"],
+    ["resposta sem texto", { motivo: null }, "motivo"],
+    ["resposta sem texto", { motivo: undefined }, "motivo"],
+    ["resposta sem texto", { motivo: "length", quantidade: 10_000 }, "quantidade"],
+    ["resposta sem texto", { motivo: "length", quantidade: null }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", quantidade: 25_000 }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", codigo: "json" }, "codigo"],
+    ["leitura fora do formato", { motivo: "tabela de preços", falha: "pacotes.0.cobranca" }, "falha"],
+    ["leitura aparada ao limite", { motivo: "tabela de preços", falha: "TOO_BIG:CONTATO12345678" }, "falha"],
+  ];
+  for (const [evento, campos, chave] of fora) {
+    const linha = linhaDeLog(PREFIXO_IA, evento, campos);
+    assert.equal(jsonDaLinha(linha)[chave], OMITIDO, `${evento} ${JSON.stringify(campos)}`);
+    assert.ok(!linha.includes("maria") && !linha.includes("12345678") && !linha.includes("SEGREDO") && !linha.includes("livre"), linha);
+  }
+  // Chave não declarada (os caminhos, os problemas e o tamanho de antes) é descartada.
+  assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo: "modelo de contrato", caminhos: ["conteudo.clausulas.0.texto"], problemas: [{ codigo: "too_big" }], tamanho: 10 }),
+    '[Kidmais IA] leitura aparada ao limite {"motivo":"modelo de contrato"}');
 });
