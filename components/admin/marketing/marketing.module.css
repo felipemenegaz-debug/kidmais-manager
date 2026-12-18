@@ -49,6 +49,8 @@
 .tabelaConversao th, .tabelaConversao th.num, .tabelaConversao td.num { white-space: normal; }
 .tabelaConversao .numero { white-space: nowrap; }
 .tabelaConversao td:first-child { overflow-wrap: anywhere; }
+/* Pedidos e contatos: a página usa overflow-wrap:anywhere, que encolhia a coluna Canal até cortar "WhatsApp" no meio. */
+.tabelaContatos td { overflow-wrap: break-word; }
 .tabela tr.linhaTotal td { border-top: 1px solid var(--km-border); background: rgba(255,255,255,.03); }
 .maisDetalhes { margin-top: 16px; }
 .maisDetalhes ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
