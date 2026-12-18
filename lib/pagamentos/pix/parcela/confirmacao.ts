@@ -127,6 +127,8 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
   const agora = deps.agora();
   const o: Observacao | null = provedor ? await observar(provedor, c, lido.conhecidos) : null;
   const d = o ? decidir(observada(c), o, agora) : null;
+  // PRONTO já exige as duas fontes iguais em tudo, inclusive nos dois campos crus de data (decisao.ts, assinatura); aqui o pagoEm
+  // derivado ainda tem de ser o da sugestão guardada.
   const mesmoCredito = d?.acao === 'PRONTO'
     && d.pagamento.id === l.sugestao_pagamento_id
     && d.pagamento.valorCentavos === Number(l.sugestao_valor_centavos)

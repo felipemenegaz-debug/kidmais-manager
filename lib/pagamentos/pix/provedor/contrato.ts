@@ -15,7 +15,11 @@ export type CobrancaProvedor = {
   liquidoCentavos: number | null;
   referencia: string | null;
   vencimento: string;
+  /** Data de pagamento derivada (clientPaymentDate, ou paymentDate na falta dela): a que o recebimento grava. */
   pagoEm: string | null;
+  /** Os dois campos crus de onde pagoEm sai (G3): fontes que discordam em qualquer um são divergentes, mesmo com pagoEm igual. */
+  pagoClienteEm: string | null;
+  pagoProvedorEm: string | null;
   excluida: boolean;
 };
 export type QrCodeProvedor = { copiaECola: string; expiraEm: Date | null };

@@ -91,6 +91,16 @@ async function naMesma<T>(deps: DepsPix, c: LinhaCobrancaPix, ids: readonly stri
   });
 }
 
+/**
+ * O id externo já está gravado em OUTRA cobrança da mesma conexão (kidmais166_cobranca_externo_uk)? Quem grava o id
+ * (ligação da conciliação e emissão) consulta antes: a colisão vira CONFERIR em vez de desfazer e repetir sem fim.
+ */
+export async function idDeOutraCobranca(tx: DbExecutor, c: Pick<LinhaCobrancaPix, 'id' | 'empresa_id' | 'conexao_id'>, idExterno: string) {
+  await escopoPix(tx, c.empresa_id);
+  return (await tx.query(`SELECT 1 FROM parcela_cobrancas_pix WHERE conexao_id = $1::uuid AND id_externo = $2 AND id <> $3::uuid LIMIT 1`,
+    [c.conexao_id, idExterno, c.id])).rows.length > 0;
+}
+
 /** Tamanho do resumo de evidências de uma linha (CHECK da 166); o total conta todas, e a identidade fica em pix_cobranca_vistos. */
 export const EVIDENCIAS_RESUMO = 20;
 /** Evidência acima de 200 caracteres (CHECK da 166) vira prefixo + hash do texto inteiro: dois fatos nunca viram o mesmo texto. */
@@ -301,11 +311,18 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
       return feito ? 'CANCELADA' : null;
     }
     case 'LIGAR': {
-      // CRIANDO/INCERTA passam a ATIVA com o id.
+      // CRIANDO/INCERTA passam a ATIVA com o id. Id já gravado em outra cobrança da mesma conexão (r13 P2): ligar bateria em
+      // kidmais166_cobranca_externo_uk e repetiria para sempre; a reserva fica como está (o vínculo original é preservado)
+      // e vai à equipe (CONFERIR), que a libera com "Já conferi".
       const ligada = await naMesma(deps, c, ids, async (tx, atual) => {
+        if (await idDeOutraCobranca(tx, atual, d.id)) {
+          await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: [evidenciaCabe(`ID_DE_OUTRA_COBRANCA:${d.id}`)] }, deps.log);
+          return 'CONFERIR' as const;
+        }
         await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'ATIVA', id_externo = $2 WHERE id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA')`, [atual.id, d.id]);
-        return true;
+        return 'LIGADA' as const;
       });
+      if (ligada === 'CONFERIR') return 'CONFERIR';
       // Ligada: observa de novo já com o id (essa passada fecha o item).
       return ligada ? (await conciliarCobranca(deps, c.empresa_id, c.id), 'LIGADA') : null;
     }

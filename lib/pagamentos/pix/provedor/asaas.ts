@@ -89,9 +89,27 @@ async function lerCorpo(resposta: Response, abortado: Promise<never>): Promise<s
 
 function centavos(valor: unknown): number {
   if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0 || valor > 999_999_999) throw new ProvedorPixError('INCERTO');
+  // Sem tolerância (r13 P1, G3): os centavos inteiros têm de reproduzir EXATAMENTE o número recebido. 100.000001 nunca
+  // vira 10000; assim duas respostas diferentes nunca viram o mesmo valor que o clique compara.
   const c = Math.round(valor * 100);
-  if (Math.abs(c - valor * 100) > 0.001) throw new ProvedorPixError('INCERTO');
+  if (c / 100 !== valor) throw new ProvedorPixError('INCERTO');
   return c;
+}
+
+const VALIDADE_QR = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?$/;
+/**
+ * Validade do QR (r13 P2): o fuso nunca depende do comprimento do texto. Fuso explícito (Z ou ±hh:mm) vale como veio; sem
+ * fuso, todo horário local aceito (com ou sem segundos e milissegundos) é de Brasília (-03:00). Fora do formato = INCERTO.
+ */
+export function validadeDoQr(valor: unknown): Date {
+  const m = typeof valor === 'string' ? VALIDADE_QR.exec(valor) : null;
+  if (!m) throw new ProvedorPixError('INCERTO');
+  const [, dia, hora, minuto, segundo, fracao, fuso] = m;
+  const zona = fuso === undefined ? '-03:00' : fuso === 'Z' ? 'Z' : `${fuso.slice(0, 3)}:${fuso.slice(-2)}`;
+  const iso = `${dia}T${hora}:${minuto}:${segundo ?? '00'}.${(fracao ?? '').padEnd(3, '0').slice(0, 3)}${zona}`;
+  const expira = new Date(iso);
+  if (Number.isNaN(expira.getTime())) throw new ProvedorPixError('INCERTO');
+  return expira;
 }
 
 function texto(valor: unknown, re?: RegExp): string {
@@ -135,6 +153,9 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     referencia,
     vencimento: campo(() => texto(p.dueDate, DATA), '1970-01-01'),
     pagoEm: campo(() => data(p.clientPaymentDate) ?? data(p.paymentDate), null),
+    // Crus, para a comparação entre fontes (r13 vizinho a): pagoEm igual com paymentDate diferente nunca passa por concordância.
+    pagoClienteEm: campo(() => data(p.clientPaymentDate), null),
+    pagoProvedorEm: campo(() => data(p.paymentDate), null),
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
   };
@@ -279,10 +300,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       const copiaECola = texto(r?.payload, /^[\x20-\x7e]{20,1000}$/);
       // Validade ausente = sem validade própria (vale o vencimento); presente e fora do formato = INCERTO.
       if (r?.expirationDate == null) return { copiaECola, expiraEm: null };
-      const bruto = texto(r.expirationDate, /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?/);
-      const expira = new Date(bruto.replace(' ', 'T') + (bruto.length <= 19 ? '-03:00' : ''));
-      if (Number.isNaN(expira.getTime())) throw new ProvedorPixError('INCERTO');
-      return { copiaECola, expiraEm: expira };
+      return { copiaECola, expiraEm: validadeDoQr(r.expirationDate) };
     },
     async consultar(cobranca) {
       const r = lerCobranca(await chamar('GET', `/payments/${id(cobranca)}`));

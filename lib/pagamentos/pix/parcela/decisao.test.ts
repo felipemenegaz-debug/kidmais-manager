@@ -37,10 +37,10 @@ function montar(k: Caso) {
     id: 'pay_P', status: k.status, billingType: k.pix ? 'PIX' : 'BOLETO', valorCentavos: k.difere !== 'VALOR' ? VALOR : VALOR + 1,
     liquidoCentavos: (k.difere !== 'VALOR' ? VALOR : VALOR + 1) - 99, referencia: k.mesmaRef ? NOSSA : OUTRA_REF,
     // r10 nº 4: vencimento mudado no provedor (nas duas fontes) nunca é o caminho normal.
-    vencimento: k.difere === 'VENCIMENTO' ? '2026-12-20' : ONTEM, pagoEm: ONTEM, excluida: k.excluida,
+    vencimento: k.difere === 'VENCIMENTO' ? '2026-12-20' : ONTEM, pagoEm: ONTEM, pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM, excluida: k.excluida,
   };
   const q: CobrancaProvedor = { id: 'pay_Q', status: 'PENDING', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: null, referencia: NOSSA,
-    vencimento: ONTEM, pagoEm: null, excluida: false };
+    vencimento: ONTEM, pagoEm: null, pagoClienteEm: null, pagoProvedorEm: null, excluida: false };
   // '404_MESMO' (r9 nº 1): a consulta do id gravado dá 404 e a busca mostra esse MESMO id.
   const idExterno = k.principal === 'SEM_ID' ? null : k.principal === '404' ? 'pay_X' : p ? 'pay_P' : 'pay_X';
   const principal: Observacao['principal'] = k.principal === 'SEM_ID' ? null : k.principal === '404' || k.principal === '404_MESMO' ? 'AUSENTE' : k.principal === 'FALHOU' ? 'FALHOU'
@@ -190,6 +190,18 @@ test('166 C1: divergência, avisado, busca parcial e estado fora da leitura vão
   assert.deepEqual(d1.evidencias, ['pay_P:RECEIVED:15000', 'pay_P:CHARGEBACK_DISPUTE:15000', 'pay_P:DIVERGENTE']);
   const d1b = decidir(m.c, { ...m.o, busca: [{ ...m.p!, liquidoCentavos: 1 }] }, AGORA);
   assert.ok(d1b.acao === 'CONFERIR' && d1b.evidencias.includes('pay_P:DIVERGENTE'), 'divergência fora do texto também');
+  // r13 vizinho a (G3): pagoEm derivado igual, campos crus diferentes (A: cliente=ONTEM e provedor=outro dia; B: só provedor=ONTEM),
+  // ou uma fonte omite um campo que a outra traz: divergente, nunca PRONTO.
+  for (const [ga, bu] of [
+    [{ pagoClienteEm: ONTEM, pagoProvedorEm: '2026-12-16' }, { pagoClienteEm: null, pagoProvedorEm: ONTEM }],
+    [{ pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM }, { pagoClienteEm: null, pagoProvedorEm: ONTEM }],
+    [{ pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM }, { pagoClienteEm: ONTEM, pagoProvedorEm: null }],
+  ]) {
+    const dd = decidir(m.c, { ...m.o, principal: { ...m.p!, ...ga }, busca: [{ ...m.p!, ...bu }] }, AGORA);
+    assert.ok(dd.acao === 'CONFERIR' && dd.evidencias.includes('pay_P:DIVERGENTE'), JSON.stringify([ga, bu]));
+  }
+  assert.equal(decidir(m.c, { ...m.o, principal: { ...m.p!, pagoProvedorEm: '2026-12-16' }, busca: [{ ...m.p!, pagoProvedorEm: '2026-12-16' }] }, AGORA).acao,
+    'PRONTO', 'as duas fontes iguais nos dois campos: segue PRONTO (pagoEm continua o derivado)');
   // Id conhecido B além do gravado: outro pagamento com a nossa referência.
   const b = { ...m.p!, id: 'pay_B', status: 'PENDING', liquidoCentavos: null, pagoEm: null };
   const d3 = decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: b }] }, AGORA);
@@ -240,7 +252,8 @@ test('r9 nº 1: 404 na consulta do id gravado e o MESMO id RECEIVED na busca = C
 
 test('r9 nº 6: id com outra referência na busca não vira vínculo; só compara versão de id já ligado; filtro violado = busca inconclusiva', () => {
   const p = (id: string, status: string, referencia: string): CobrancaProvedor => ({ id, status, billingType: 'PIX', valorCentavos: VALOR,
-    liquidoCentavos: status === 'RECEIVED' ? VALOR - 99 : null, referencia, vencimento: ONTEM, pagoEm: status === 'RECEIVED' ? ONTEM : null, excluida: false });
+    liquidoCentavos: status === 'RECEIVED' ? VALOR - 99 : null, referencia, vencimento: ONTEM, pagoEm: status === 'RECEIVED' ? ONTEM : null,
+    pagoClienteEm: status === 'RECEIVED' ? ONTEM : null, pagoProvedorEm: status === 'RECEIVED' ? ONTEM : null, excluida: false });
   const ligados = new Set(['pay_A']);
   // A (ligada) volta na busca com outra referência e outro status (conflito) e B alheia vem junto.
   const aAlheia = p('pay_A', 'PENDING', OUTRA_REF), bAlheia = p('pay_B', 'RECEIVED', OUTRA_REF);

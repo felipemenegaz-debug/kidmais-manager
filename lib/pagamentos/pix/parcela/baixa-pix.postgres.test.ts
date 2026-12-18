@@ -1553,6 +1553,103 @@ test("G4: empresa, ator e permissão vêm da sessão provada; outra empresa não
   }
 });
 
+// ================================================================== r13 (rodada r14)
+/** Fetch que troca um campo numérico da cobrança `externo` só numa fonte: o GET direto ou a busca pela referência. */
+function umaFonteCom(real: Sim["fetch"], externo: string, fonte: "GET" | "BUSCA", campo: "value" | "netValue" | "paymentDate" | "clientPaymentDate",
+  valor: number | string | null) {
+  return (async (url: string, init: RequestInit) => {
+    const resposta = await real(url, init);
+    const u = new URL(url);
+    const caminho = u.pathname.replace(/^\/v3/, "");
+    const alvo = String(init.method ?? "GET") === "GET"
+      && (fonte === "GET" ? caminho === "/payments/" + externo : caminho === "/payments" && u.searchParams.has("externalReference"));
+    if (!alvo || resposta.status !== 200) return resposta;
+    const j = await resposta.json() as Record<string, unknown> & { data?: Array<Record<string, unknown>> };
+    if (fonte === "GET") j[campo] = valor;
+    else for (const item of j.data ?? []) if (item.id === externo) item[campo] = valor;
+    return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+  }) as Sim["fetch"];
+}
+
+test("r13 P1 (G3): fração de centavo em só uma fonte (bruto ou líquido, no GET ou na busca) nunca vira o valor da outra; o clique recusa sem gravar", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r13-centavos";
+    const { E } = await R.empresa(cred);
+    // Vizinho a: pagoEm derivado igual nas duas fontes, mas um campo cru de data difere (paymentDate em outro dia) ou falta numa
+    // fonte (clientPaymentDate nulo; pagoEm cai no paymentDate, que é o mesmo dia): divergente, o clique recusa.
+    const casos = [["GET", "value", 100.000001], ["BUSCA", "value", 100.000001], ["GET", "netValue", 98.500001], ["BUSCA", "netValue", 98.500001],
+      ["GET", "paymentDate", "2026-01-05"], ["BUSCA", "clientPaymentDate", null]] as const;
+    for (const [fonte, campo, valor] of casos) {
+      const p = await R.pronta(E, cred);
+      const d = R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, fonte, campo, valor) });
+      assert.deepEqual(await R.clicar(E, p.linha, d), { ok: false, motivo: "OBSERVACAO_DIFERENTE" }, fonte + " " + campo);
+      assert.deepEqual(await recebimentos(R.db, p.c.pagamento), [], fonte + " " + campo + ": nada gravado");
+      assert.equal((await linhaAberta(R.db, p.c.parcelas[0]))!.tipo, "CONFERIR", fonte + " " + campo);
+    }
+    // A leitura periódica com a fração numa fonte também nunca publica PRONTO.
+    const e = await R.emitida(E);
+    R.sim.pagar(cred, e.externo, { liquido: 98.5 });
+    assert.notEqual(await conciliarCobranca(R.deps({ fetch: umaFonteCom(R.sim.fetch, e.externo, "BUSCA", "value", 100.000001) }), E.id, e.cob.id), "PRONTO");
+    assert.notEqual((await linhaAberta(R.db, e.c.parcelas[0]))?.tipo, "PRONTO");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r13 P2: reserva INCERTA cuja busca devolve id já gravado em outra cobrança da MESMA conexão vai a CONFERIR (sem repetir sem fim); 'Já conferi' aposenta só ela", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r13-colisao";
+    const { E } = await R.empresa(cred);
+    // a) Recuperação da emissão pela conciliação.
+    const a = await R.emitida(E);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    R.sim.proxima("PERDER_RESPOSTA", { metodo: "POST", caminho: /^\/payments$/ });
+    await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+    const [reserva] = await cobrancas(R.db, c.parcelas[0]);
+    assert.deepEqual([reserva.estado, reserva.id_externo], ["INCERTA", null]);
+    // O provedor passa a mostrar, com a referência da reserva, o id que já é da cobrança `a` (mesma conexão).
+    for (const x of R.sim.pagamentos(cred)) if (x.externalReference === reserva.id) x.externalReference = randomUUID();
+    R.sim.pagamentos(cred).find((x) => x.id === a.externo)!.externalReference = reserva.id;
+    for (let i = 0; i < 2; i += 1) assert.equal(await conciliarCobranca(R.deps(), E.id, reserva.id), "CONFERIR", "rodada " + (i + 1) + ": sem desfazer nem repetir");
+    const [r1] = await cobrancas(R.db, c.parcelas[0]);
+    assert.deepEqual([r1.estado, r1.id_externo], ["INCERTA", null], "a reserva não recebe o id da outra");
+    const [a1] = await cobrancas(R.db, a.c.parcelas[0]);
+    assert.deepEqual([a1.estado, a1.id_externo], ["ATIVA", a.externo], "o vínculo original é preservado");
+    const linha = (await linhaAberta(R.db, c.parcelas[0]))!;
+    assert.equal(linha.tipo, "CONFERIR");
+    assert.ok(linha.evidencias.includes("ID_DE_OUTRA_COBRANCA:" + a.externo), JSON.stringify(linha.evidencias));
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: linha.id, revisao: linha.revisao }));
+    const [r2] = await cobrancas(R.db, c.parcelas[0]);
+    assert.deepEqual([r2.estado, r2.motivo], ["CANCELADA", "VISTO"], "a reserva em conflito é aposentada");
+    const [a2] = await cobrancas(R.db, a.c.parcelas[0]);
+    assert.deepEqual([a2.estado, a2.id_externo], ["ATIVA", a.externo], "a outra cobrança segue intacta");
+    // b) Vizinho: a própria emissão recebe do POST um id já gravado em outra cobrança da mesma conexão.
+    const b = await R.emitida(E);
+    const c3 = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const idRepetido = (async (url: string, init: RequestInit) => {
+      const resposta = await R.sim.fetch(url, init);
+      if (String(init.method ?? "GET") !== "POST" || !new URL(url).pathname.endsWith("/payments")) return resposta;
+      const j = await resposta.json() as { id: string; externalReference: string };
+      R.sim.pagamentos(cred).find((x) => x.id === j.id)!.externalReference = randomUUID();
+      R.sim.pagamentos(cred).find((x) => x.id === b.externo)!.externalReference = j.externalReference;
+      return new Response(JSON.stringify({ ...j, id: b.externo }), { status: resposta.status, headers: { "content-type": "application/json" } });
+    }) as typeof R.sim.fetch;
+    const r = await emitirPixDaParcela(R.deps({ fetch: idRepetido }), E.id, c3.parcelas[0]);
+    const [incerta] = await cobrancas(R.db, c3.parcelas[0]);
+    assert.deepEqual(r, { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: incerta.id });
+    assert.deepEqual([incerta.estado, incerta.id_externo], ["INCERTA", null], "a emissão não grava o id da outra");
+    assert.equal(await conciliarCobranca(R.deps(), E.id, incerta.id), "CONFERIR");
+    const l3 = (await linhaAberta(R.db, c3.parcelas[0]))!;
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: l3.id, revisao: l3.revisao }));
+    assert.equal((await cobrancas(R.db, c3.parcelas[0]))[0].estado, "CANCELADA");
+    assert.deepEqual((await cobrancas(R.db, b.c.parcelas[0])).map((x) => [x.estado, x.id_externo]), [["ATIVA", b.externo]]);
+  } finally {
+    await R.fechar();
+  }
+});
+
 test("r10 nº 6 e vizinho d: os CHECKs das tabelas novas recusam combinação parcial de campos", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {

@@ -21,7 +21,7 @@ import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.re
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
-import { registrarLinha, travarCobranca } from './conciliacao.ts';
+import { idDeOutraCobranca, registrarLinha, travarCobranca } from './conciliacao.ts';
 import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
@@ -135,11 +135,15 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     await travarPagamentoParaPix(tx, empresaId, preparada.pagamentoId);
     await escopoPix(tx, empresaId);
     const atual = (await tx.query<LinhaCobranca>(`SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [preparada.cobrancaId, empresaId])).rows[0];
+    // Id devolvido já gravado em outra cobrança da mesma conexão (r13 vizinho b): nunca grava (a restrição única desfaria a
+    // transação); a reserva fica INCERTA e a conciliação a leva à equipe (CONFERIR, "Já conferi" a libera).
+    const colide = Boolean(atual && criada) && await idDeOutraCobranca(tx, { id: atual.id, empresa_id: empresaId, conexao_id: atual.conexao_id }, criada!.id);
     if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) {
       // Saiu de CRIANDO durante o POST (a conciliação agiu): grava o id se ainda não houver; nenhum QR sai.
-      if (atual && criada) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+      if (atual && criada && !colide) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
     }
+    if (colide) falha = 'INCERTA';
     if (falha) {
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
       return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;

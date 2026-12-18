@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca, type FetchPix } from "../provedor/asaas.ts";
+import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
 import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
 import { criarSimuladorAsaas, falsoPermitido } from "../provedor/falso.ts";
@@ -92,11 +92,34 @@ test("adaptador: redirect proibido, sem cache, chave no cabeçalho e ambiente ca
 
 test("leitura da cobrança: valores com centavos exatos, referência e status validados", () => {
   const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 10.5, netValue: 10.01, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
-  assert.deepEqual(lerCobranca(base), { id: "pay_1", status: "RECEIVED", billingType: "PIX", valorCentavos: 1050, liquidoCentavos: 1001, referencia: "123e4567-e89b-42d3-a456-426614174000", vencimento: "2027-01-01", pagoEm: "2027-01-02", excluida: false });
+  assert.deepEqual(lerCobranca(base), { id: "pay_1", status: "RECEIVED", billingType: "PIX", valorCentavos: 1050, liquidoCentavos: 1001, referencia: "123e4567-e89b-42d3-a456-426614174000", vencimento: "2027-01-01", pagoEm: "2027-01-02", pagoClienteEm: null, pagoProvedorEm: "2027-01-02", excluida: false });
   assert.throws(() => lerCobranca({ ...base, value: 10.555 }), classe("INCERTO"));
   assert.throws(() => lerCobranca({ ...base, id: "a b" }), classe("INCERTO"));
   // r4 (Astra r3, achado 7): referência é texto opaco; só a nossa (UUID) exige campos estritos.
   assert.equal(lerCobranca({ ...base, externalReference: "<script>" }).referencia, "<script>");
+});
+
+test("r13 P1 (G3): centavos sem tolerância — fração de centavo no bruto ou no líquido é INCERTO; todo valor de 2 casas volta exato", () => {
+  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
+  assert.equal(lerCobranca(base).valorCentavos, 10000);
+  for (const ruim of [{ value: 100.000001 }, { value: 99.999999 }, { netValue: 98.500001 }, { netValue: 98.4999999 }, { value: 100.0000000001 }])
+    assert.throws(() => lerCobranca({ ...base, ...ruim }), classe("INCERTO"), JSON.stringify(ruim));
+  // Todo valor com até 2 casas, como chega no JSON, é aceito e dá os centavos exatos (sem falso INCERTO).
+  for (let c = 0; c <= 2_000_000; c += 7) {
+    const valor = JSON.parse((c / 100).toFixed(2)) as number;
+    assert.equal(lerCobranca({ ...base, value: valor, netValue: valor }).valorCentavos, c);
+  }
+  for (const c of [99_999_999_900, 12_345_678_901, 1, 10, 99]) assert.equal(lerCobranca({ ...base, value: JSON.parse((c / 100).toFixed(2)) }).valorCentavos, c);
+});
+
+test("r13 P2: validade do QR — o fuso nunca depende do comprimento do texto (com ou sem segundos e milissegundos)", () => {
+  const instante = Date.parse("2026-12-18T18:00:00Z");
+  for (const texto of ["2026-12-18 15:00:00", "2026-12-18 15:00:00.000", "2026-12-18T15:00:00.0", "2026-12-18 15:00", "2026-12-18T15:00:00.000000",
+    "2026-12-18T15:00:00-03:00", "2026-12-18T15:00:00.000-0300", "2026-12-18T18:00:00Z", "2026-12-18T18:00:00.000Z", "2026-12-18T18:00:00+00:00"])
+    assert.equal(validadeDoQr(texto).getTime(), instante, texto);
+  assert.equal(validadeDoQr("2026-12-18 15:00:00.123").getTime(), instante + 123);
+  for (const ruim of ["2026-12-18", "2026-12-18 15", "2026-12-18 15:00:00 lixo", "2026-12-18 15:00:00.000Zx", "2026-13-18 15:00:00", "18/12/2026 15:00", 1, null])
+    assert.throws(() => validadeDoQr(ruim), classe("INCERTO"), String(ruim));
 });
 
 test("simulador: devolução parcial e total, pagamento em dinheiro e valor divergente", async () => {
