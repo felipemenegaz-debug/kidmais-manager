@@ -553,9 +553,12 @@ const MIGRATIONS = Object.freeze({
       ['postcheck', 'database/checks/20261217_167_postcheck.sql', '611b3d98c9a3fe0604537c87bf500d3a8cfbe7e6b87ec2372cc0e60d0e85b1ed']],
     criados: [tabela('prestadores'), tabela('festa_vagas'), tabela('festa_designacoes'), tabela('festa_equipe_eventos'),
       funcao('kidmais167_vaga_conferir()'), funcao('kidmais167_evento_conferir()')],
-    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES nas existentes; os gatilhos leem contratos e fechamentos (SECURITY INVOKER).
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais FKs apontam
+    // para tabelas criadas pela própria 167). Os gatilhos (SECURITY INVOKER) leem festas, contratos, fechamentos e
+    // contrato_versoes com o papel de QUEM ESCREVE nas tabelas novas, em tempo de execução: é o SELECT que o papel da
+    // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
     // Nenhuma tabela existente é alterada. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'contratos', 'fechamentos', 'usuarios_administrativos']}}),
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de

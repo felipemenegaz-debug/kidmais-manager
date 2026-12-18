@@ -558,12 +558,22 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const evX = eX.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_CANCELAMENTO");
       assert.equal(evX.length, 1);
       assert.equal(evX[0].dados.retomada, true, "evento marca a retomada");
+      // D4: origem automática, o que provocou, e a hora do fato (cancelamento) separada da hora da reconciliação.
+      assert.equal(evX[0].dados.origem, "RECONCILIACAO_AUTOMATICA");
+      assert.equal(evX[0].dados.provocadaPor, "LEITURA_DA_FESTA");
+      const fatoX = (await um("SELECT to_char(cancelado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS t FROM contratos WHERE id = $1::uuid", [pX.contrato])).t;
+      assert.ok(fatoX, "o cancelamento real gravou cancelado_em");
+      assert.equal(evX[0].dados.fatoEm, fatoX, "fatoEm = hora do cancelamento");
+      assert.equal((await um(`SELECT bool_and(e.criado_em > c.cancelado_em) AS ok FROM festa_equipe_eventos e JOIN contratos c ON c.id = $2::uuid
+        WHERE e.festa_id = $1::uuid AND e.tipo = 'EQUIPE_ENCERRADA_CANCELAMENTO'`, [pX.festaId, pX.contrato])).ok, true, "a hora da reconciliação (criado_em) é depois do fato");
+      assert.deepEqual((await um("SELECT array_agg(DISTINCT coalesce(encerrada_por::text, 'NULL')) AS a FROM festa_designacoes WHERE vaga_id = $1::uuid", [vX])).a, ["NULL"], "ninguém é autor do encerramento automático");
       assert.equal(vaga(eX, vX).historico[0].valorCentavos, 18000, "histórico e valor preservados");
       await ler(pX.festaId);
       assert.equal((await ler(pX.festaId)).eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_CANCELAMENTO").length, 1, "retomada idempotente");
-      // Exportação com a chave ligada: pZ já foi reconciliada pela leitura de pX (a retomada cobre a empresa inteira);
-      // aqui a exportação só prova que o pacote sai encerrado. A retomada feita SÓ pela exportação, sem leitura antes,
-      // está em equipe-retomada.postgres.test.ts ("K9 ...").
+      // D6: a leitura de pX reconcilia só pX; pZ continua aberta no banco (sem evento) e mesmo assim não ocupa ninguém.
+      assert.equal((await um("SELECT count(*)::int AS n FROM festa_vagas WHERE id = $1::uuid AND encerrada_em IS NULL", [vZ])).n, 1, "a leitura de pX não encerra a escala de pZ");
+      assert.equal((await um("SELECT count(*)::int AS n FROM festa_equipe_eventos WHERE festa_id = $1::uuid AND tipo LIKE 'EQUIPE_ENCERRADA%'", [pZ.festaId])).n, 0);
+      // Exportação com a chave ligada: reconcilia a empresa inteira antes da fotografia (pZ incluída) e o pacote sai encerrado.
       const pl = await exportar(gA.u, "REPRESENTANTE_AUTORIZADO", A);
       const vagasCsv = pl.csv("festas/equipe_vagas")!, desigCsv = pl.csv("festas/equipe_designacoes")!, evCsv = pl.csv("festas/equipe_eventos")!;
       assert.match(linhaCom(vagasCsv, vZ), /Festa removida/, "vaga da festa removida sai encerrada no pacote");
@@ -572,7 +582,11 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       assert.ok(evCsv.includes("EQUIPE_ENCERRADA_FESTA_REMOVIDA") && evCsv.includes("EQUIPE_ENCERRADA_CANCELAMENTO"));
       const eZ = await ler(pZ.festaId);
       assert.ok(eZ.vagas.every((v) => v.encerrada && v.titular === null), "pZ: encerrada na tela");
-      assert.equal(eZ.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_FESTA_REMOVIDA").length, 1, "um evento só (a leitura de pX reconciliou; nem a exportação nem esta leitura repetem)");
+      const evZ = eZ.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_FESTA_REMOVIDA");
+      assert.equal(evZ.length, 1, "um evento só (a exportação reconciliou; esta leitura não repete)");
+      assert.deepEqual([evZ[0].dados.origem, evZ[0].dados.provocadaPor], ["RECONCILIACAO_AUTOMATICA", "EXPORTACAO"], "D4: quem provocou foi a exportação");
+      const fatoZ = (await um("SELECT to_char(invalidada_em AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS t FROM festas WHERE id = $1::uuid", [pZ.festaId])).t;
+      assert.equal(evZ[0].dados.fatoEm, fatoZ, "fatoEm = hora da remoção");
       // Operador não exporta.
       await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
     });

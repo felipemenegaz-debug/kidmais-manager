@@ -94,7 +94,7 @@ export async function retomarEquipeNaExportacao(
     if (!(await equipeAtiva(tx))) return { vagas: 0, designacoes: 0 };
     const atual = await provarTenantParaExportacao(tx, sessao, empresaSolicitada, opcoesGuarda);
     if (atual.empresaComprovada !== prova.empresaComprovada || atual.membershipId !== prova.membershipId || atual.suspensa !== prova.suspensa) recusarTenant();
-    return reconciliarEquipe(tx, atual.empresaComprovada, atual.usuarioId);
+    return reconciliarEquipe(tx, atual.empresaComprovada, atual.usuarioId, { provocadaPor: 'EXPORTACAO' });
 }
 
 export async function exportarPacoteCompleto(

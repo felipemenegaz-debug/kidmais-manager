@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
-import { chaveDoEnvio, depoisDoEnvio, desfecho, MSG_RESULTADO_INCERTO, type ComandoPendente } from '@/lib/equipe/comando-pendente';
+import { decidir, desfecho, formularioLiberado, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
 import styles from './festa.module.css';
 
@@ -11,10 +11,12 @@ import styles from './festa.module.css';
  * Equipe da festa (M02-F1): vagas, titulares, troca com motivo, pendências e previsto. Valores só aparecem quando a API
  * os devolve (Gestão). O sistema avisa conflito de horário e turno fora do horário da festa e deixa decidir.
  *
- * - Repetição (C2): resultado incerto (rede, timeout, 5xx) mantém chave e corpo; "Tentar de novo" ou o mesmo "Salvar"
- *   repetem o MESMO comando com a MESMA chave (lib/equipe/comando-pendente.ts).
- * - Editor (C3): remontado por tipo e id; trocar de alvo limpa avisos e o reenvio pendentes e pede confirmação para
- *   descartar o que foi digitado.
+ * - Envio (C2, D1, D2, D3): um estado só para todos os botões que enviam, com a regra em lib/equipe/comando-pendente.ts
+ *   (decidir). Enquanto envia, com aviso aberto ou com resultado incerto, o formulário fica travado. Resultado incerto:
+ *   "Tentar de novo" (e Salvar, Enter) repete o envio efetivo guardado com a mesma chave, ou "Conferir o que foi salvo"
+ *   recarrega a equipe; nenhum outro caminho envia nem troca de alvo antes disso. Aviso: preso ao corpo que o originou;
+ *   "Voltar e ajustar" destrava o formulário. Resposta de envio antigo é descartada (seq).
+ * - Editor (C3): remontado por tipo e id; trocar de alvo pede confirmação para descartar o que foi digitado.
  * - Valor (C4): lib/equipe/dinheiro.ts, mesma regra em todos os campos.
  */
 
@@ -36,7 +38,6 @@ type Equipe = {
   eventos: { tipo: string; em: string; usuario: string | null; vagaId: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }[];
 };
 type Prestador = { id: string; tipo: string; nome: string; telefone: string | null; funcoes: string[]; ativo: boolean; revisao: number; valorPadraoCentavos?: number | null };
-type Aviso = { tipo: string; mensagem: string };
 type Form =
   | { tipo: 'vaga'; vaga?: Vaga }
   | { tipo: 'designar'; vaga: Vaga }
@@ -45,7 +46,6 @@ type Form =
   | { tipo: 'revisar'; vaga: Vaga }
   | { tipo: 'encerrar'; vaga: Vaga }
   | { tipo: 'prestador'; prestador?: Prestador };
-type Envio = { url: string; corpo: Record<string, unknown>; sucesso: string };
 
 const PRAZO_MS = 20000;
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : '');
@@ -57,6 +57,19 @@ const nomesEvento: Record<string, string> = {
   TITULAR_REMOVIDO: 'Titular removido', VALOR_CONFIRMADO: 'Valor confirmado pela Gestão', TURNO_REVISADO: 'Turno revisado', EQUIPE_ENCERRADA_CANCELAMENTO: 'Equipe encerrada pelo cancelamento',
   EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida',
 };
+const quando = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+/** Linha do histórico (D4): a reconciliação automática não tem autor; mostra o que a provocou, quem estava na tela e a hora do fato. */
+function linhaDoEvento(e: Equipe['eventos'][number]) {
+  const d = e.dados;
+  const partes = [quando(e.em), nomesEvento[e.tipo] ?? e.tipo];
+  if (d.origem === 'RECONCILIACAO_AUTOMATICA') {
+    partes.push(`reconciliação automática ${d.provocadaPor === 'EXPORTACAO' ? 'na exportação dos dados' : 'ao abrir a equipe da festa'}${e.usuario ? ` (tela de ${e.usuario})` : ''}`);
+    // fatoEm é ISO em UTC (gravado pela retomada); mostrado na hora local de quem vê.
+    if (typeof d.fatoEm === 'string' && !Number.isNaN(Date.parse(d.fatoEm))) partes.push(`fato em ${new Date(d.fatoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`);
+  } else if (e.usuario) partes.push(e.usuario);
+  if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
+  return partes.join(' · ');
+}
 const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}` : `${f.tipo}:${f.vaga.id}`);
 
 /** O que mudou na festa desde que o turno foi definido (C7): data, início, fim, unidade e salão, cada um com antes e depois. */
@@ -81,15 +94,12 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [aviso, setAviso] = useState('');
   const [telaAntiga, setTelaAntiga] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
-  const [avisos, setAvisos] = useState<Aviso[]>([]);
-  const [enviando, setEnviando] = useState(false);
-  const [incerto, setIncerto] = useState(false);
-  /** Comando à espera da confirmação dos avisos (409 AVISOS), sem chave: a confirmação é outro comando. */
-  const aConfirmar = useRef<Envio | null>(null);
-  /** Último envio de resultado incerto, para "Tentar de novo" com o mesmo corpo. */
-  const ultimoIncerto = useRef<Envio | null>(null);
-  /** Chave guardada enquanto o resultado do mesmo comando for incerto. */
-  const chavePendente = useRef<ComandoPendente | null>(null);
+  /** Estado do envio: o ref decide na hora (duplo clique não passa); o state só desenha. */
+  const envio = useRef<EstadoEnvio>(LIVRE);
+  const [estado, setEstado] = useState<EstadoEnvio>(LIVRE);
+  const [nota, setNota] = useState('');
+  const [conferindo, setConferindo] = useState(false);
+  const seq = useRef(0);
   const sujo = useRef(false);
 
   const buscarEquipe = useCallback(() => Promise.all([
@@ -108,42 +118,64 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     return () => { ativo = false; };
   }, [buscarEquipe, aplicar]);
 
-  /** Troca o editor de alvo (C3): confirma o descarte do que foi digitado e limpa avisos, reenvio e erro do alvo anterior. */
-  function abrir(novo: Form | null) {
-    if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return;
-    sujo.current = false; aConfirmar.current = null; ultimoIncerto.current = null;
-    setAvisos([]); setErro(''); setIncerto(false); setTelaAntiga(false); setForm(novo);
+  /** Aplica a regra única do envio; o efeito ENVIAR dispara o POST. Devolve o efeito para quem chamou. */
+  function despachar(p: Pedido) {
+    const r = decidir(envio.current, p, { chave: () => crypto.randomUUID(), seq: () => ++seq.current });
+    envio.current = r.estado; setEstado(r.estado);
+    if (r.efeito.tipo === 'RECUSAR') setNota(r.efeito.mensagem);
+    else if (r.efeito.tipo !== 'DESCARTAR' && r.efeito.tipo !== 'NENHUM') setNota('');
+    if (r.efeito.tipo === 'ENVIAR') void postar(r.efeito.seq, r.efeito.efetivo);
+    return r.efeito;
   }
 
-  async function enviar(e: Envio) {
-    const enviado = chaveDoEnvio(chavePendente.current, e.url, e.corpo, () => crypto.randomUUID());
-    chavePendente.current = enviado;
-    setEnviando(true); setErro(''); setAviso(''); setIncerto(false);
+  /** Troca o editor de alvo (C3), fecha (null) ou recarrega: recusado enquanto envia ou com resultado incerto. */
+  function abrir(novo: Form | null) {
+    const fase = envio.current.fase;
+    if (fase === 'LIVRE' || fase === 'AVISOS') {
+      if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return false;
+    }
+    if (despachar({ tipo: 'TROCAR_ALVO', alvo: alvoDoForm(novo) }).tipo === 'RECUSAR') return false;
+    sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
+    return true;
+  }
+
+  async function postar(meuSeq: number, e: EnvioEfetivo) {
+    setErro(''); setAviso('');
     const ctl = new AbortController();
     const prazo = setTimeout(() => ctl.abort(), PRAZO_MS);
     let status = 0, corpo: unknown = null, falhou = false;
     try {
-      const resp = await adminFetch(e.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...e.corpo, chave: enviado.chave }), signal: ctl.signal });
+      const resp = await adminFetch(e.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...e.corpo, chave: e.chave }), signal: ctl.signal });
       status = resp.status;
       corpo = await resp.json().catch(() => null);
     } catch { falhou = true; } finally { clearTimeout(prazo); }
     const d = falhou ? desfecho({ falhou: true }) : desfecho({ status, corpo });
-    chavePendente.current = depoisDoEnvio(enviado, d);
-    setEnviando(false);
-    if (d === 'INCERTO') { ultimoIncerto.current = e; setIncerto(true); setErro(MSG_RESULTADO_INCERTO); return; }
-    ultimoIncerto.current = null;
-    const r = corpo as { ok: boolean; erro?: string; codigo?: string; avisos?: Aviso[] };
-    if (r.ok) { aConfirmar.current = null; sujo.current = false; setAvisos([]); setForm(null); setAviso(e.sucesso); await carregar(); return; }
-    if (r.codigo === 'AVISOS') { aConfirmar.current = e; setAvisos(r.avisos ?? []); return; }
-    if (/Atualize a tela/.test(String(r.erro))) setTelaAntiga(true);
-    setErro(erroHumano(r.erro));
+    const ef = despachar({ tipo: 'RESPOSTA', seq: meuSeq, desfecho: d, resposta: d === 'DEFINITIVO' ? corpo as RespostaApi : null });
+    if (ef.tipo === 'SUCESSO') { sujo.current = false; setForm(null); setAviso(ef.mensagem); await carregar(); return; }
+    if (ef.tipo === 'ERRO') { if (/Atualize a tela/.test(String(ef.resposta.erro))) setTelaAntiga(true); setErro(erroHumano(ef.resposta.erro)); }
   }
-  function confirmarMesmoAssim() { const p = aConfirmar.current; if (p) void enviar({ ...p, corpo: { ...p.corpo, confirmarAvisos: true }, sucesso: 'Salvo com os avisos conferidos.' }); }
-  function tentarDeNovo() { const p = ultimoIncerto.current; if (p) void enviar(p); }
+
+  /** D3: recarrega a equipe para a pessoa ver o que foi gravado; só uma recarga bem-sucedida sai do resultado incerto. */
+  async function conferir() {
+    if (envio.current.fase !== 'INCERTO') return;
+    setConferindo(true);
+    try {
+      const r = await buscarEquipe();
+      if (!r[0]?.ok) throw new Error('equipe');
+      aplicar(r);
+      if (despachar({ tipo: 'CONFERIDO' }).tipo === 'RECUSAR') return;
+      sujo.current = false; setForm(null); setErro(''); setAviso('Equipe recarregada: confira na lista se o comando foi salvo antes de fazer de novo.');
+    } catch { setNota('Não foi possível conferir agora (a equipe pode estar indisponível). Tente de novo em instantes ou recarregue a página.'); }
+    finally { setConferindo(false); }
+  }
 
   const urlEquipe = `/api/admin/festas/${festaId}/equipe`;
   function submeter(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault(); if (!dados || !form) return;
+    const alvo = alvoDoForm(form);
+    // Fora do LIVRE o formulário não é lido: a regra repete o envio guardado (incerto) ou recusa (enviando, aviso aberto).
+    if (envio.current.fase !== 'LIVRE') { despachar({ tipo: 'SALVAR', alvo }); return; }
+    const enviar = (e: EnvioTela) => { despachar({ tipo: 'SALVAR', alvo, envio: e }); };
     const f = new FormData(ev.currentTarget);
     const lido = dados.veValores && f.has('valor') ? lerValorEmReais(f.get('valor')) : null;
     if (lido && !lido.ok) { setErro(lido.erro); return; }
@@ -212,13 +244,19 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     </section>
     {aviso && <p className={styles.success} role="status">{aviso}</p>}
     {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
-      {incerto && <button type="button" disabled={enviando} onClick={tentarDeNovo}>Tentar de novo</button>}
-      {telaAntiga && <button type="button" onClick={() => { sujo.current = false; abrir(null); void carregar(); }}>Recarregar a equipe</button>}</div>}
-    {avisos.length > 0 && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>Confira antes de salvar:</strong></p>
-      {avisos.map((a, i) => <p key={i}>{a.mensagem}</p>)}
-      <div className={styles.actions}><button type="button" disabled={enviando} onClick={confirmarMesmoAssim}>Salvar mesmo assim</button><button type="button" onClick={() => { setAvisos([]); aConfirmar.current = null; }}>Voltar e ajustar</button></div></div>}
+      {telaAntiga && <button type="button" onClick={() => { sujo.current = false; if (abrir(null)) void carregar(); }}>Recarregar a equipe</button>}</div>}
+    {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
+    {estado.fase === 'INCERTO' && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
+      <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
+      <div className={styles.actions}><button type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
+        <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
+    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>Confira antes de salvar:</strong></p>
+      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}</p>)}
+      <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
+      <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}
+    {nota && <p className={styles.warning} role="alert">{nota}</p>}
 
-    {form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; }}>
+    {form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; despachar({ tipo: 'EDITAR' }); }}><fieldset disabled={!formularioLiberado(estado)}>
       {form.tipo === 'vaga' && <><h3 id="equipe-form-titulo">{form.vaga ? `Alterar vaga ${form.vaga.funcao}` : 'Nova vaga'}</h3>
         <label>Função<input name="funcao" required maxLength={60} defaultValue={form.vaga?.funcao} placeholder="Ex.: Monitor, Garçom, Recepção" /></label>
         <label>Tarefas<textarea name="tarefas" maxLength={500} defaultValue={form.vaga?.tarefas} /></label>
@@ -248,7 +286,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.veValores && <label>Valor padrão (R$, opcional; ex.: 180,50)<input name="valorPadrao" inputMode="decimal" defaultValue={centavosParaCampo(form.prestador?.valorPadraoCentavos)} /></label>}
         {dados.veValores && form.prestador && <p className={styles.muted}>Mudar o valor padrão não altera escalas já feitas.</p>}
         <label><input name="ativo" type="checkbox" defaultChecked={form.prestador?.ativo ?? true} />Ativo</label></>}
-      <div className={styles.actions}><button className={styles.primary} type="submit" disabled={enviando}>Salvar</button><button type="button" onClick={() => { sujo.current = false; abrir(null); }}>Cancelar</button></div>
+      </fieldset>
+      {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica. */}
+      <div className={styles.actions}><button className={styles.primary} type="submit">Salvar</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
     </form></section>}
 
     {!dados.vagas.length && <section className={styles.card}><p>Nenhuma vaga criada para esta festa.</p></section>}
@@ -284,8 +324,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     </details>
 
     <details className={styles.card}><summary>Histórico da equipe ({dados.eventos.length})</summary>
-      {dados.eventos.slice().reverse().map((e, i) => <p key={i}>{e.em.slice(0, 16).replace('T', ' ')} · {nomesEvento[e.tipo] ?? e.tipo}{e.usuario ? ` · ${e.usuario}` : ''}
-        {typeof e.dados.motivo === 'string' && e.dados.motivo ? ` · motivo: ${e.dados.motivo}` : ''}</p>)}
+      {dados.eventos.slice().reverse().map((e, i) => <p key={i}>{linhaDoEvento(e)}</p>)}
     </details>
   </section>;
 }

@@ -169,9 +169,11 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const f = await festaNoTenant(tx, empresaId, festaId);
     exigir(f, 'Festa não encontrada.', 404);
-    // Retomada (C1): o que ficou aberto de festa removida ou contratação cancelada na pausa é encerrado antes de ler.
-    // Só aqui e na exportação completa; os comandos não reconciliam. Pré-condição: usuário e empresas já travados por provarTenant (abrir).
-    await reconciliarEquipe(tx, empresaId, s.usuario_id);
+    // Retomada (C1): o que ficou aberto NESTA festa (removida ou contratação cancelada na pausa) é encerrado antes de ler.
+    // Só a festa lida (D6): outras festas ficam para a leitura delas ou para a exportação, que reconcilia a empresa; os
+    // comandos não reconciliam, e conflitos e previsto já ignoram festa cancelada ou removida, então nada parece vigente.
+    // Pré-condição: usuário e empresas já travados por provarTenant (abrir).
+    await reconciliarEquipe(tx, empresaId, s.usuario_id, { provocadaPor: 'LEITURA_DA_FESTA', festaId });
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);
     const janela = janelaDaFesta(ref);

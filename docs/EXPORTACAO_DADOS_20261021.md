@@ -573,9 +573,11 @@ Definição registrada em 18/12/2026 (correção da rodada 1):
   Com a chave desligada a exportação não consulta nada da equipe fora da leitura do próprio pacote; a contratação
   cancelada na pausa aparece no CSV de contratos e as vagas ficam como estavam gravadas.
 - **Com a chave ligada**, antes da fotografia (transação B) a exportação roda a retomada da equipe em transação própria:
-  vaga aberta de festa removida ou de contratação cancelada enquanto a chave estava desligada é encerrada, com evento
-  `retomada: true`. O pacote nunca mostra como vigente a designação de festa removida ou cancelada. A mesma retomada
-  roda na leitura da equipe da festa; os comandos da equipe não a rodam. Na exportação, a transação da retomada refaz a
+  vaga aberta de festa removida ou de contratação cancelada enquanto a chave estava desligada, em qualquer festa da
+  empresa, é encerrada, com evento `retomada: true` e `origem: RECONCILIACAO_AUTOMATICA` (`provocadaPor: EXPORTACAO`,
+  `fatoEm` com a hora do cancelamento ou da remoção; a designação fica sem `encerrada_por`). O pacote nunca mostra como
+  vigente a designação de festa removida ou cancelada. A leitura da equipe de uma festa reconcilia só aquela festa; os
+  comandos da equipe não reconciliam. Na exportação, a transação da retomada refaz a
   prova do tenant pela própria guarda (usuário FOR UPDATE, depois todas as empresas do usuário por id, depois as
   memberships, como provarTenant) antes de travar as vagas, e confere que a prova bate com a da transação A. Assim ela
   não fecha ciclo (40P01) com outra requisição do mesmo usuário nem com a de outro usuário da mesma empresa. Com a chave

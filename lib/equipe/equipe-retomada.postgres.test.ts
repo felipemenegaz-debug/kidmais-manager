@@ -22,8 +22,11 @@ import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
  * formalizado gravado com session_replication_role = replica (as guardas da formalização não são o objeto aqui).
  *
  * "Pausa": A tem X (contratação cancelada com a chave desligada), Z (festa removida na pausa) e Y (vigente, mesma data);
- * B tem W (cancelada na pausa). Ao religar, a primeira leitura ou exportação de A encerra X e Z (um evento por festa) e
- * não toca Y nem W.
+ * B tem W (cancelada na pausa). Ao religar, a leitura da equipe de uma festa reconcilia só aquela festa (D6 da revisão r2:
+ * ler X encerra X e não Z; ler Y não encerra nada) e a exportação de A encerra X e Z (um evento por festa); nada toca Y
+ * nem W. O evento da retomada é marcado como reconciliação automática (D4: origem, quem provocou, hora do fato) e a
+ * designação fica sem encerrada_por. Onde a barreira para a retomada da leitura, a leitura é a de X (a de Y não chega ao
+ * UPDATE das designações).
  *
  * P2-1 do QA r2: a exportação reconciliava em transação própria travando as vagas e só depois a empresa (FK do evento),
  * enquanto a leitura trava a empresa (provarTenant) e depois as vagas: 40P01. A barreira para a primeira transação logo
@@ -189,6 +192,10 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
     async function pausa() {
       // Barreira que sobrou de um teste que falhou antes de alcançá-la: desarma, para o teste seguinte não parar nela.
       if (barreira) { barreira.seguir.liberar(); barreira = null; }
+      // Cada teste fecha o que a sua pausa deixou (a leitura só reconcilia a festa lida): as contagens exatas da retomada
+      // da exportação (K11) não podem herdar sobra de outro teste.
+      assert.equal(Number((await um(`SELECT count(*)::int n FROM festa_vagas v JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
+        WHERE v.empresa_id=ANY($1::uuid[]) AND v.encerrada_em IS NULL AND (f.invalidada_em IS NOT NULL OR co.status='CANCELADO')`, [[A]])).n), 0, "sobra de pausa anterior em A (W, de B, fica aberta de propósito)");
       const data = dataUnica();
       const pX = await festaFormal(A, "15:00", "19:00", data), pZ = await festaFormal(A, "15:00", "19:00", data), pY = await festaFormal(A, "15:00", "19:00", data);
       const pW = await festaFormal(B, "15:00", "19:00", data);
@@ -206,32 +213,48 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       return { data, pX, pZ, pY, pW, vX, vZ, vY, vW, h, hb };
     }
     type S = Awaited<ReturnType<typeof pausa>>;
+    /** Depois de uma leitura de X (sem exportação): só X reconciliada; Z continua aberta e sem evento. */
+    async function soX(s: S, rotulo: string) {
+      assert.equal(await eventos(s.pX.festaId, "EQUIPE_ENCERRADA_CANCELAMENTO"), 1, `${rotulo}: X um evento`);
+      assert.equal(await abertas(s.pX.festaId), 0, `${rotulo}: X encerrada`);
+      assert.equal(await eventos(s.pZ.festaId, "EQUIPE_ENCERRADA_FESTA_REMOVIDA"), 0, `${rotulo}: a leitura de X não grava evento de Z`);
+      assert.equal(await abertas(s.pZ.festaId), 1, `${rotulo}: a leitura de X não encerra Z`);
+    }
+    const origemDe = async (festaId: string) => (await um("SELECT usuario_id::text u, dados FROM festa_equipe_eventos WHERE festa_id=$1 AND tipo LIKE 'EQUIPE_ENCERRADA%'", [festaId]));
     async function umEventoPorFesta(s: S, rotulo: string) {
       assert.equal(await eventos(s.pX.festaId, "EQUIPE_ENCERRADA_CANCELAMENTO"), 1, `${rotulo}: X um evento`);
       assert.equal(await eventos(s.pZ.festaId, "EQUIPE_ENCERRADA_FESTA_REMOVIDA"), 1, `${rotulo}: Z um evento`);
       assert.equal(await abertas(s.pX.festaId) + await abertas(s.pZ.festaId), 0, `${rotulo}: X e Z encerradas`);
     }
 
-    await t.test("K1 duas leituras simultâneas ao religar (barreira): a segunda espera e não grava nada; um evento por festa; Y vigente e B (outra empresa) intocadas", async () => {
+    await t.test("K1 duas leituras simultâneas de X ao religar (barreira): a segunda espera e não grava nada; a leitura reconcilia só a festa lida (D6); Y vigente e B (outra empresa) intocadas", async () => {
       const s = await pausa();
       assert.equal(await abertas(s.pX.festaId), 1);
+      const eY = await ler(s.pY.festaId, gA, c1);
+      assert.equal(eY.vagas[0].encerrada, false, "Y vigente intocada");
+      assert.equal(await abertas(s.pX.festaId) + await abertas(s.pZ.festaId), 2, "D6: a leitura de Y não encerra a escala de X nem de Z");
       const [p1, p2] = [await pid(c1), await pid(c2)];
       const b = { conexao: c1, trecho: DESIGNACOES, chegou: adiado(), seguir: adiado() };
       barreira = b;
-      const l1 = ler(s.pY.festaId, gA, c1);
+      const l1 = ler(s.pX.festaId, gA, c1);
       await chegada(b);
       const l2 = ler(s.pX.festaId, gA2, c2);
       await esperarBloqueio(obs, p2, p1);
       b.seguir.liberar();
       const [e1, e2] = await Promise.all([l1, l2]);
-      await umEventoPorFesta(s, "K1");
-      const ev = await um("SELECT usuario_id::text u, dados FROM festa_equipe_eventos WHERE festa_id=$1 AND tipo='EQUIPE_ENCERRADA_CANCELAMENTO'", [s.pX.festaId]);
-      assert.equal(ev.u, gA.u, "quem reconciliou foi a primeira leitura");
+      await soX(s, "K1");
+      const ev = await origemDe(s.pX.festaId);
+      assert.equal(ev.u, gA.u, "o evento leva quem estava na tela que provocou a reconciliação (a primeira leitura)");
       assert.equal(ev.dados.retomada, true);
+      assert.deepEqual([ev.dados.origem, ev.dados.provocadaPor], ["RECONCILIACAO_AUTOMATICA", "LEITURA_DA_FESTA"], "D4: origem automática");
+      assert.ok(typeof ev.dados.fatoEm === "string" && ev.dados.fatoEm.length > 0, "D4: hora do fato");
+      assert.equal((await um("SELECT count(*)::int n FROM festa_designacoes WHERE vaga_id=$1 AND encerrada_por IS NOT NULL", [s.vX])).n, 0, "D4: a designação fica sem autor");
+      assert.equal(e1.vagas[0].encerrada, true, "a primeira leitura vê X encerrada");
       assert.equal(e2.vagas[0].encerrada, true, "a segunda leitura já vê X encerrada");
       assert.equal(e2.vagas[0].titular, null);
-      assert.equal(e1.vagas[0].encerrada, false, "Y vigente intocada");
       assert.equal(await abertas(s.pY.festaId), 1);
+      await ler(s.pZ.festaId, gA, c1);
+      await umEventoPorFesta(s, "K1 depois de ler Z");
       assert.equal(await abertas(s.pW.festaId), 1, "W (empresa B) não é reconciliada pela leitura de A");
       assert.equal(await desigAbertas(s.pW.festaId), 1);
       await ler(s.pW.festaId, gB, c2);
@@ -247,8 +270,8 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
         const b = { conexao: c1, trecho: DESIGNACOES, chegou: adiado(), seguir: adiado() };
         barreira = b;
         let pac: Promise<{ csv(a: string): string | null }>, l: Promise<R>;
-        if (ordem === "leitura-primeiro") { l = ler(s.pY.festaId, gA, c1); await chegada(b); pac = exportar(gA2, A, c2); }
-        else { pac = exportar(gA2, A, c1); await chegada(b); l = ler(s.pY.festaId, gA, c2); }
+        if (ordem === "leitura-primeiro") { l = ler(s.pX.festaId, gA, c1); await chegada(b); pac = exportar(gA2, A, c2); }
+        else { pac = exportar(gA2, A, c1); await chegada(b); l = ler(s.pX.festaId, gA, c2); }
         await esperarBloqueio(obs, p2, p1);
         b.seguir.liberar();
         const rs = await Promise.allSettled([pac, l]);
@@ -274,8 +297,10 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       assert.match(linhaCom(pk.csv("festas/equipe_designacoes")!, s.vX), /Contratação cancelada/, "designação de X sai com fim");
       await umEventoPorFesta(s, "K9");
       const ev = await um("SELECT usuario_id::text u, dados FROM festa_equipe_eventos WHERE festa_id=$1 AND tipo='EQUIPE_ENCERRADA_FESTA_REMOVIDA'", [s.pZ.festaId]);
-      assert.equal(ev.u, gA2.u, "evento em nome de quem exportou");
+      assert.equal(ev.u, gA2.u, "o evento leva quem exportou (provocou a reconciliação)");
       assert.equal(ev.dados.retomada, true);
+      assert.deepEqual([ev.dados.origem, ev.dados.provocadaPor], ["RECONCILIACAO_AUTOMATICA", "EXPORTACAO"], "D4: origem automática pela exportação");
+      assert.equal(ev.dados.fatoEm, (await um("SELECT to_char(invalidada_em AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') t FROM festas WHERE id=$1", [s.pZ.festaId])).t, "D4: fatoEm = hora da remoção");
       assert.equal(await abertas(s.pY.festaId), 1, "Y vigente intocada");
       assert.equal(await abertas(s.pW.festaId), 1, "B intocada");
     });
@@ -284,14 +309,14 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       const falhas: string[] = [];
       for (let i = 0; i < 30; i++) {
         const s = await pausa();
-        const r = await Promise.all([status(exportar(gA2, A, c2)), status(ler(s.pY.festaId, gA, c1))]);
+        const r = await Promise.all([status(exportar(gA2, A, c2)), status(ler(s.pX.festaId, gA, c1))]);
         if (r.some((x) => x !== "ok")) falhas.push(`rodada ${i}: ${JSON.stringify(r)}`);
         await umEventoPorFesta(s, `K2n rodada ${i}`);
       }
       assert.deepEqual(falhas, []);
     });
 
-    await t.test("K3 retomada × comando da equipe (designar h em Y no horário de X cancelada) nas duas ordens: sem deadlock, sem conflito falso, Y continua vigente", async () => {
+    await t.test("K3 retomada de Z × comando da equipe (designar h em Y no horário de X cancelada, ainda aberta) nas duas ordens: sem deadlock, sem conflito falso, Y continua vigente, X fica para a leitura dela", async () => {
       for (const ordem of ["retomada-primeiro", "comando-primeiro"]) {
         const s = await pausa();
         const designarY = (p: P, c: Client) => status(cmd(s.pY.festaId, { acao: "designar", versaoId: s.pY.versao, vagaId: s.vY, revisao: 1, prestadorId: s.h.prestadorId }, p, c));
@@ -315,10 +340,14 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
           assert.equal(await k, "ok", `${ordem}: comando`);
           assert.equal(rl === "esperando" ? await l : rl, "ok", `${ordem}: leitura`);
         }
-        await umEventoPorFesta(s, ordem);
+        assert.equal(await eventos(s.pZ.festaId, "EQUIPE_ENCERRADA_FESTA_REMOVIDA"), 1, `${ordem}: Z um evento`);
+        assert.equal(await abertas(s.pZ.festaId), 0, `${ordem}: Z encerrada`);
+        assert.deepEqual([await eventos(s.pX.festaId, "EQUIPE_ENCERRADA_CANCELAMENTO"), await abertas(s.pX.festaId)], [0, 1], `${ordem}: D6, a leitura de Z não encerra X (cancelada não ocupa h mesmo assim)`);
         assert.equal(await desigAbertas(s.pY.festaId), 1, `${ordem}: Y com titular (a retomada não encerra festa vigente)`);
         assert.equal(await abertas(s.pY.festaId), 1, `${ordem}: Y aberta`);
         assert.equal(await abertas(s.pW.festaId), 1, `${ordem}: B intocada`);
+        await ler(s.pX.festaId);
+        await umEventoPorFesta(s, `${ordem}: X reconciliada pela leitura dela`);
       }
     });
 
@@ -342,8 +371,8 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
         const b = { conexao: c1, trecho: DESIGNACOES, chegou: adiado(), seguir: adiado() };
         barreira = b;
         let x: Promise<string>, y: Promise<string>;
-        if (ordem === "retomada-primeiro") { x = status(ler(s.pY.festaId, gA, c1)); await chegada(b); y = status(cancelar(pQ, c2, gA2)); }
-        else { x = status(cancelar(pQ, c1, gA)); await chegada(b); y = status(ler(s.pY.festaId, gA2, c2)); }
+        if (ordem === "retomada-primeiro") { x = status(ler(s.pX.festaId, gA, c1)); await chegada(b); y = status(cancelar(pQ, c2, gA2)); }
+        else { x = status(cancelar(pQ, c1, gA)); await chegada(b); y = status(ler(s.pX.festaId, gA2, c2)); }
         await esperarBloqueio(obs, p2, p1);
         b.seguir.liberar();
         assert.deepEqual([await x, await y], ["ok", "ok"], ordem);
@@ -351,7 +380,9 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
         const evQ = await um("SELECT dados FROM festa_equipe_eventos WHERE festa_id=$1 AND tipo='EQUIPE_ENCERRADA_CANCELAMENTO'", [pQ.festaId]);
         assert.equal(evQ.dados.retomada, undefined, `${ordem}: Q encerrada pelo cancelamento, não pela retomada`);
         assert.equal(await abertas(pQ.festaId), 0);
-        await umEventoPorFesta(s, ordem);
+        await soX(s, ordem);
+        await ler(s.pZ.festaId);
+        await umEventoPorFesta(s, `${ordem}: Z reconciliada pela leitura dela`);
       }
     });
 
@@ -378,14 +409,14 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       }
     });
 
-    await t.test("N2 trava das vagas: outra transação encerra a vaga X sem passar pela empresa; a retomada espera, reavalia e não grava evento de X", async () => {
+    await t.test("N2 trava das vagas: outra transação encerra a vaga X sem passar pela empresa; a retomada (da exportação, que cobre X e Z) espera, reavalia e não grava evento de X", async () => {
       const s = await pausa();
       const [p1, p2] = [await pid(c1), await pid(c2)];
       await c2.query("BEGIN");
       try {
         await c2.query("UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(), motivo_fim='Encerrada por fora (sintético)' WHERE vaga_id=$1::uuid AND fim_vigencia IS NULL", [s.vX]);
         await c2.query("UPDATE festa_vagas SET encerrada_em=clock_timestamp(), encerrada_motivo='Encerrada por fora (sintético)', revisao=revisao+1 WHERE id=$1::uuid", [s.vX]);
-        const l = ler(s.pY.festaId, gA, c1);
+        const l = exportar(gA, A, c1);
         l.catch(() => undefined);
         await esperarBloqueio(obs, p1, p2);
         await c2.query("COMMIT");
@@ -424,7 +455,7 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       const f1 = await duas("exportacao-primeiro", () => exportar(gA, A, c1), DESIGNACOES, () => ler(s.pY.festaId, gA, c2));
       await umEventoPorFesta(s, "R1 exportacao-primeiro");
       s = await pausa();
-      const f2 = await duas("leitura-primeiro", () => ler(s.pY.festaId, gA, c1), DESIGNACOES, () => exportar(gA, A, c2));
+      const f2 = await duas("leitura-primeiro", () => ler(s.pX.festaId, gA, c1), DESIGNACOES, () => exportar(gA, A, c2));
       await umEventoPorFesta(s, "R1 leitura-primeiro");
       sem([f1, f2]);
     });
@@ -433,7 +464,7 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       const falhas: string[] = [];
       for (let i = 0; i < 40; i++) {
         const s = await pausa();
-        const r = await Promise.all([status(exportar(gA, A, c2)), status(ler(s.pY.festaId, gA, c1))]);
+        const r = await Promise.all([status(exportar(gA, A, c2)), status(ler(s.pX.festaId, gA, c1))]);
         if (r.some((x) => x !== "ok")) falhas.push(`rodada ${i}: ${JSON.stringify(r)}`);
         await umEventoPorFesta(s, `R1n rodada ${i}`);
       }
@@ -501,16 +532,24 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA
       const falhas: Array<string | null> = [];
       let s = await pausa();
       const sA = s;
-      falhas.push(await duas("M exporta B, depois M lê A", () => exportar(mB, B, c1), DESIGNACOES, () => ler(sA.pY.festaId, mA, c2)));
+      falhas.push(await duas("M exporta B, depois M lê X de A", () => exportar(mB, B, c1), DESIGNACOES, () => ler(sA.pX.festaId, mA, c2)));
       assert.equal(await abertas(s.pW.festaId), 0, "a exportação de B reconcilia W");
-      await umEventoPorFesta(s, "R6 M exporta B");
+      await soX(s, "R6 M exporta B, lê X");
+      await ler(s.pZ.festaId);
+      await umEventoPorFesta(s, "R6 M exporta B, lê X, depois lê Z");
       s = await pausa();
       const sB = s;
-      falhas.push(await duas("gB exporta B, depois M lê A", () => exportar(gB, B, c1), DESIGNACOES, () => ler(sB.pY.festaId, mA, c2)));
+      falhas.push(await duas("gB exporta B, depois M lê X de A", () => exportar(gB, B, c1), DESIGNACOES, () => ler(sB.pX.festaId, mA, c2)));
+      await soX(s, "R6 gB exporta B, M lê X");
+      await ler(s.pZ.festaId);
+      await umEventoPorFesta(s, "R6 gB exporta B, M lê X, depois lê Z");
       s = await pausa();
       const sC = s;
-      falhas.push(await duas("M lê A, depois M exporta B", () => ler(sC.pY.festaId, mA, c1), DESIGNACOES, () => exportar(mB, B, c2)));
+      falhas.push(await duas("M lê X de A, depois M exporta B", () => ler(sC.pX.festaId, mA, c1), DESIGNACOES, () => exportar(mB, B, c2)));
       assert.equal(await abertas(s.pW.festaId), 0, "W reconciliada pela exportação de B");
+      await soX(s, "R6 M lê X, M exporta B");
+      await ler(s.pZ.festaId);
+      await umEventoPorFesta(s, "R6 M lê X, M exporta B, depois lê Z");
       sem(falhas);
     });
 

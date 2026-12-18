@@ -966,10 +966,14 @@ test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar ta
   const d = g.MIGRATIONS['167'];
   assert.deepEqual(d.criados.map(([nome]) => nome), ['prestadores', 'festa_vagas', 'festa_designacoes', 'festa_equipe_eventos',
     'kidmais167_vaga_conferir()', 'kidmais167_evento_conferir()']);
-  assert.deepEqual(d.privilegios.referenciadas, ['empresas', 'festas', 'contrato_versoes', 'contratos', 'fechamentos', 'usuarios_administrativos']);
   assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
   assert.match(d.escopo, /nenhuma linha muda/);
   const {migration} = g.carregar(raiz, '167');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 167 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['contrato_versoes', 'empresas', 'festas', 'usuarios_administrativos']);
   assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
   assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
   assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais167_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
