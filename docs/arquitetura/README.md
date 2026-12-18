@@ -104,7 +104,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
 | Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2d); linhas `[db]` da consulta lenta (6c-1). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2e-1); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -291,7 +291,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
   os mesmos 19 nas 9 exceções. Esses números são de staging; no recorte de production de 15/12 são 116 acessos, 102 em
   56 arquivos na base e 14 em 8 exceções (o gerador de testes órfãos não faz parte do recorte). Em 17/12, no recorte da 6b-2d: 81 em
-  50 arquivos na base.
+  50 arquivos na base; depois da 6b-2e-1: 75 em 47.
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
@@ -491,6 +491,22 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   sair `[omitido]`. Linha do worker em segundo plano, fora de `rota()`, sai sem `req`, `rota` e `empresa`. Catraca do
   `console.*`: de 102 acessos em 56 arquivos para 81 em 50. Fora: webhooks Gupshup/Meta, IA/MCP, convites, infra da 6a e
   as avulsas.
+  **6b-2e-1 (17/12/2026), canal MCP e OAuth**: mais 6 linhas `console.*` de `[Kidmais MCP]` passaram a `registrar()`, no
+  mesmo prefixo e nível de antes: 3 de `lib/integracoes/mcp/servidor.ts`, 1 de `app/api/mcp/dependencias.ts`, 1 de
+  `lib/integracoes/oauth/conexoes.ts` e 1 de `lib/integracoes/oauth/identidade-sessao.ts`. Nenhuma chave nova. Eventos:
+  `canal indisponível - 503` (`motivo` e `erro`; o "(503)" do texto antigo virou " - 503", porque o formato do evento
+  não aceita parênteses), com `motivo` de `MOTIVOS_MCP_INDISPONIVEL`: `CANAL_DESLIGADO`, `LEITURAS_NO_TETO`,
+  `SCHEMA_AUSENTE`, `VERIFICACAO_FALHOU` e `VERIFICACAO_INDISPONIVEL`, os códigos que substituem os 5 textos de antes
+  (`indisponivel()` passou a receber essa união); `transporte respondeu` (`status`); `auditoria não gravada`
+  (`motivo` e `codigo`), com `motivo` de `MOTIVOS_CAPACIDADE_MCP`, os 13 nomes de ferramenta da união fechada
+  `EventoFerramenta["capacidade"]` (um teste confere que a lista é igual à do tipo); `falhas registradas indisponíveis` e
+  `identidade indisponível` (`motivo`), com as 6 categorias de `categoriaDaFalhaDeLeitura` em
+  `CATEGORIAS_FALHA_DE_LEITURA`, de onde `conexoes.ts` deriva o tipo de retorno (a constante mora em `lib/log/eventos.ts`
+  porque `conexoes.ts` importa o logger). As respostas HTTP, inclusive o corpo do 503, não mudam. Nova dependência
+  declarada na catraca de fronteiras: `integracoes -> log`. Catraca do `console.*`: de 81 acessos em 50 arquivos para 75
+  em 47; o total do inventário (94, com as exceções) passou abaixo de 100, e o piso de sanidade do teste caiu para 50. Os 3
+  `console.warn` que sobram em `servidor.ts` são de `semAvisoDeRespostaJson`, que filtra um aviso exato do SDK. Fora:
+  o agregado `[Kidmais MCP OAuth] recusas anônimas` de `oauth/rotas.ts`, as linhas da IA, webhooks e Meta.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres só à noite**, depois do merge (seção 8).
 
