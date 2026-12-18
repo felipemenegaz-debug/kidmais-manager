@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
 import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
 
@@ -76,4 +78,10 @@ test('recusar pede confirmação e então envia com os termos; resposta RECUSADA
   await (botao(m.render(), 'Sim, recusar')!.props.onClick as () => Promise<void>)();
   assert.deepEqual(m.chamadas[1], { acao: 'recusar', segredo: 'T'.repeat(43), termos: 'a'.repeat(64) });
   assert.match(texto(m.render()), /Convite recusado/);
+});
+
+test('título da aba sem travessão (Fable r1 P3)', () => {
+  const layout = readFileSync(path.join(process.cwd(), 'app/acesso/equipe/layout.tsx'), 'utf8');
+  assert.match(layout, /title: 'Convite de trabalho · iA\.Fest'/);
+  assert.doesNotMatch(layout, /\u2014/);
 });
