@@ -547,18 +547,17 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
-  '166': congelar({escopo: 'baixa automática do Pix das parcelas pela conta Asaas do buffet (L1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir e pix_conciliacao_rodadas (vazias, RLS forçada nas quatro de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos), e o CHECK de pagamento_eventos ampliado só para o ator SISTEMA em RECEBIMENTO_CONFIRMADO com a cobrança Pix; nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
-    arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', '6b5e4fcac04550b8bcb916773503a96af7c82771142d63f0e517e5ccd653e413'],
-      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', 'd102232c1783c9979b8a9f7edb148ea8810a8289ef2c95052ca34e81d65885e6'],
-      ['postcheck', 'database/checks/20261216_166_postcheck.sql', 'ca8d3d9d13405b91bee8f52587a6bc3ce8350bc02305fde17039c381c7f42467']],
-    // Todos presentes = presente; nenhum = ausente; mistura = parcial. O CHECK de pagamento_eventos volta com o MESMO nome: o precheck
-    // confere a definição da 015 e o postcheck, a nova.
+  '166': congelar({escopo: 'Pix das parcelas pela conta Asaas do buffet, confirmado com um clique (C1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_cobranca_vistos e pix_conciliacao_rodadas (vazias, RLS forçada nas cinco de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos); pagamento_eventos não muda (sem ator SISTEMA); nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
+    arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'f04ef96693b41edfe84f9fbec7f43a5a938d574f6e79fe244e794f1045d37c75'],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '03427c5f8afa324e71010d8fd2aa216d021b2a929bffe5bab693b5f2ac95e61f'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '412984a89b99a7babe0cb5bb3ac78af9b591a946dc437dc4d5926fd97fb523a9']],
+    // Todos presentes = presente; nenhum = ausente; mistura = parcial.
     criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),
-      tabela('pix_a_conferir'), tabela('pix_conciliacao_rodadas'),
-      funcao('kidmais166_alcance(uuid)'), funcao('kidmais166_empresa_da_cadeia(uuid,uuid,uuid)'), funcao('kidmais166_empresa_do_pagamento(uuid)'), funcao('kidmais166_conexao_imutavel()'), funcao('kidmais166_conexao_rota()'), funcao('kidmais166_cobranca_integra()'), funcao('kidmais166_conferir_integro()'), funcao('kidmais166_invalidar(uuid,uuid,text)'), funcao('kidmais166_gatilho_invalidar()'), funcao('kidmais166_evento_sistema_pix()'), funcao('kidmais166_rota_webhook(text)')],
-    // CREATE TABLE/FUNCTION no schema; ALTER TABLE (CHECK) e gatilhos nas tabelas financeiras (posse); chaves para empresas,
+      tabela('pix_a_conferir'), tabela('pix_conciliacao_rodadas'), tabela('pix_cobranca_vistos'),
+      funcao('kidmais166_alcance(uuid)'), funcao('kidmais166_empresa_da_cadeia(uuid,uuid,uuid)'), funcao('kidmais166_empresa_do_pagamento(uuid)'), funcao('kidmais166_conexao_imutavel()'), funcao('kidmais166_conexao_rota()'), funcao('kidmais166_cobranca_integra()'), funcao('kidmais166_conferir_integro()'), funcao('kidmais166_invalidar(uuid,uuid,text,text)'), funcao('kidmais166_gatilho_invalidar()'), funcao('kidmais166_vistos_imutaveis()'), funcao('kidmais166_rota_webhook(text)')],
+    // CREATE TABLE/FUNCTION no schema; gatilhos nas tabelas financeiras (posse); chaves para empresas,
     // usuarios_administrativos, pagamentos, pagamento_planos, pagamento_parcelas e pagamento_recebimentos (REFERENCES). Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: ['pagamento_eventos', 'pagamento_recebimento_alocacoes', 'pagamento_recebimentos', 'pagamento_estornos',
+    privilegios: {criaNoSchema: true, alteradas: ['pagamento_recebimento_alocacoes', 'pagamento_recebimentos', 'pagamento_estornos',
       'pagamento_parcelas', 'pagamento_planos', 'pagamento_cronogramas', 'pagamento_ajustes_contratuais', 'pagamento_devolucoes', 'pagamentos', 'contratos'],
       funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pagamentos', 'pagamento_planos', 'pagamento_parcelas', 'pagamento_recebimentos']}}),
 });

@@ -11,11 +11,11 @@ const codigo = (dados: Record<string, unknown>, chave: string) => {
 
 export function registrarEventoPixParcela(evento: string, dados: Record<string, string | number | boolean | null>) {
   switch (evento) {
-    case 'pix_parcela_baixada':
-      registrar('[Pix parcelas]', 'parcela baixada', {}, 'info');
+    case 'pix_parcela_confirmada':
+      registrar('[Pix parcelas]', 'recebimento confirmado pela equipe', {}, 'info');
       return;
-    case 'pix_parcela_baixa_recusada':
-      registrar('[Pix parcelas]', 'baixa recusada - vai para conferir', { codigo: codigo(dados, 'motivo') }, 'aviso');
+    case 'pix_parcela_confirmacao_recusada':
+      registrar('[Pix parcelas]', 'confirmação recusada - vai para conferir', { codigo: codigo(dados, 'motivo') }, 'aviso');
       return;
     case 'pix_parcela_a_conferir':
       registrar('[Pix parcelas]', 'pendência aberta - vai para conferir', {}, 'aviso');

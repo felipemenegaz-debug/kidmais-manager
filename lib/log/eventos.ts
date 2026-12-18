@@ -232,8 +232,8 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Asaas webhook]", evento: "serviço respondeu", chaves: ["status"] },
   { prefixo: "[Asaas webhook]", evento: "falha ao registrar", chaves: SO_ERRO },
   // Pix das parcelas pela conta Asaas do buffet (166): lib/pagamentos/pix/parcela/log.ts e app/api/integracoes/pix/asaas/[codigo].
-  { prefixo: "[Pix parcelas]", evento: "parcela baixada", chaves: SEM_CHAVES },
-  { prefixo: "[Pix parcelas]", evento: "baixa recusada - vai para conferir", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "recebimento confirmado pela equipe", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "confirmação recusada - vai para conferir", chaves: ["codigo"] },
   { prefixo: "[Pix parcelas]", evento: "emissão falhou", chaves: ["codigo"] },
   { prefixo: "[Pix parcelas]", evento: "pendência aberta - vai para conferir", chaves: SEM_CHAVES },
   { prefixo: "[Pix parcelas]", evento: "conciliação falhou", chaves: ["codigo"] },

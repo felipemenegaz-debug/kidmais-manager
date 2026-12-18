@@ -39,7 +39,7 @@ test("166: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_00
   await recusa(POS, /166 postcheck/, "postcheck antes da 166");
   await a.query(PRE); await a.query(UP); await a.query(POS);
   const da166 = await catalogo();
-  assert.ok(da166.politicas.length === da165.politicas.length + 4, "quatro políticas novas");
+  assert.ok(da166.politicas.length === da165.politicas.length + 5, "cinco políticas novas (com pix_cobranca_vistos)");
   await recusa(PRE, /166 precheck: tabela do Pix por provedor já existe/, "precheck repetido");
   await recusa(UP, /166: tabela do Pix por provedor já existe/, "up repetido");
   await recusa(DOWN, /confirme com SET kidmais.rollback_166/, "down sem confirmação");

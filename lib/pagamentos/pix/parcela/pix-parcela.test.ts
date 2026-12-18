@@ -31,8 +31,9 @@ test("adaptador: cria a cobrança Pix com referência, sem multa/juros, e lê o 
   const qr = await p.qrCode(c.id);
   assert.match(qr.copiaECola, /^000201/);
   assert.equal((await p.buscarPorReferencia("ref-1")).length, 1);
-  await p.excluir(c.id);
-  assert.equal((await p.consultar(c.id)).excluida, true);
+  // C1: o adaptador não tem como excluir (nem alterar) a cobrança no provedor.
+  assert.equal("excluir" in p, false);
+  assert.equal(sim.chamadas.some((x) => x.metodo === "DELETE"), false);
 });
 
 test("adaptador: classes de erro decidem se a criação é repetível", async () => {
@@ -104,7 +105,6 @@ test("simulador: devolução parcial e total, pagamento em dinheiro e valor dive
   const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-02-01", descricao: "x", referencia: "ref" });
   sim.pagar("cred", c.id, { liquido: 99 });
   assert.equal((await p.consultar(c.id)).liquidoCentavos, 9900);
-  await assert.rejects(p.excluir(c.id), classe("RECUSADO"), "paga não se exclui");
   sim.estornar("cred", c.id, 30);
   assert.equal((await p.consultar(c.id)).status, "RECEIVED", "parcial não muda o status");
   assert.equal(await p.devolucoes(c.id), 1);
@@ -157,11 +157,16 @@ function arquivos(dir: string, saida: string[] = []) {
   return saida;
 }
 
-test("guarda: o ator SISTEMA do Pix só entra pela conciliação; nenhuma rota administrativa o usa", () => {
+test("guarda C1: o sistema nunca grava dinheiro sozinho; só o clique (confirmacao.ts) registra recebimento do Pix; nenhum DELETE no provedor", () => {
   const todos = [...arquivos(join(raiz, "lib")), ...arquivos(join(raiz, "app"))];
   const usam = (re: RegExp) => todos.filter((f) => re.test(readFileSync(join(raiz, f), "utf8")));
-  assert.deepEqual(usam(/registrarRecebimentoPixConciliado\s*\(/).sort(), ["lib/pagamentos/pix/parcela/conciliacao.ts", "lib/pagamentos/services/pagamento.service.ts"]);
-  assert.deepEqual(usam(/ator-sistema-pix/).sort(), ["lib/pagamentos/services/movimentos-consolidados.ts", "lib/pagamentos/services/pagamento.service.ts"]);
+  assert.deepEqual(usam(/registrarRecebimentoPixConciliado|marcarSistemaPix|ator-sistema-pix/), [], "o ator SISTEMA do Pix não existe mais");
+  assert.deepEqual(usam(/registrarRecebimentoPagamento\s*\(/).filter((f) => f.startsWith("lib/pagamentos/pix/")), ["lib/pagamentos/pix/parcela/confirmacao.ts"]);
+  for (const f of ["conciliacao.ts", "emissao.ts", "webhook.ts", "conexao.ts", "ciclo-embutido.ts"])
+    assert.equal(/from '\.\/confirmacao|registrarRecebimento\w*\(/.test(readFileSync(join(raiz, "lib/pagamentos/pix/parcela", f), "utf8")), false, f);
+  const adaptador = readFileSync(join(raiz, "lib/pagamentos/pix/provedor/asaas.ts"), "utf8");
+  assert.equal(/'DELETE'|"DELETE"|excluir/.test(adaptador), false, "o adaptador não exclui cobrança");
+  assert.equal(/excluir/.test(readFileSync(join(raiz, "lib/pagamentos/pix/provedor/contrato.ts"), "utf8")), false);
   assert.deepEqual(usam(/pix\/parcela\/(conciliacao|emissao)/).filter((f) => f.startsWith("app/api/admin/")), []);
   // A rota da família segue só de leitura: não emite cobrança no provedor.
   assert.equal(/emitirPixDaParcela|parcela\/emissao/.test(readFileSync(join(raiz, "app/b/[empresa]/minha-festa/api/pix/route.ts"), "utf8")), false);
@@ -175,8 +180,11 @@ test("guarda: o QR estático é bloqueado nas duas entradas quando há cobrança
     const j = fonte.indexOf("\nexport ", i + 1);
     return fonte.slice(i, j < 0 ? undefined : j);
   };
-  assert.match(corpo("pixDaParcela"), /parcelaComPixEmAndamento\(/);
-  assert.match(corpo("pixDaParcelaDoContrato"), /parcelaComPixEmAndamento\(/);
+  assert.match(corpo("pixDaParcela"), /bloqueioPixDaParcela\(/);
+  assert.match(corpo("pixDaParcelaDoContrato"), /bloqueioPixDaParcela\(/);
+  // Linha aberta: a família recebe só o aviso, sem QR (dado; sem tela nova).
+  assert.match(corpo("pixDaParcelaDoContrato"), /PIX_RECEBIDO_A_CONFIRMAR', mensagem: MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR/);
+  assert.match(fonte, /MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR = 'Recebemos seu Pix\. O buffet está confirmando\.'/);
 });
 
 // --- r3 (Astra r2): prazo até o fim do corpo, teto de tamanho, rodada sem trava eterna e UUID completo.
@@ -299,8 +307,13 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   const semTotal = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
   assert.equal(await semTotal.p.devolucoes("pay_1"), 1, "sem totalCount: o tamanho da 1ª página");
   assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, data: [] }) }).p.devolucoes("pay_1"), 0);
-  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), 0);
-  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: "3", data: [{ id: "r1", status: "DONE", value: 1 }] }) }).p.devolucoes("pay_1"), 1, "totalCount inválido: a página");
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), 0);
+  // r8 nº 4: zero só com a página vazia E hasMore=false; total inválido é INCERTO; total positivo sem itens vale o total.
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "total 0 sem hasMore=false: INCERTO");
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: "3", data: [{ id: "r1", status: "DONE", value: 1 }] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "totalCount inválido: INCERTO");
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: -1, data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"));
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: 2, data: [] }) }).p.devolucoes("pay_1"), 2, "total positivo sem itens nunca vira zero");
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 1, data: [{ id: "r1" }, { id: "r2" }] }) }).p.devolucoes("pay_1"), 2, "o maior entre total e página");
   await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "vazia sem fim claro: INCERTO");
   // r7 achado 7: consultar que devolve outro id é INCERTO (nunca usa a cobrança errada).
   const outroId = paginado({ "/payments/pay_1": () => cobrancaCrua("pay_2") });

@@ -5,31 +5,32 @@
 -- Plano: vault "Plano baixa automatica do Pix das festas 20261216" (tarefa e revisão r2 após o Astra). Classe A
 -- (dinheiro, credencial e dado pessoal): exige revisão e o sim de Felipe antes de qualquer ambiente.
 --
+-- Regra (desenho "confirmar com um clique", aprovado por Felipe): o sistema nunca grava dinheiro nem altera o Asaas sozinho.
+-- Só emite a cobrança, lê e mantém a lista pix_a_conferir. O recebimento é gravado por uma pessoa autorizada (clique), no
+-- servidor, com ela como autora; a cobrança antiga é aposentada só do nosso lado e continua sendo lida.
+--
 -- O que muda:
 --   empresa_pix_provedor   — conexão do buffet com o provedor, uma VERSÃO imutável por conexão (credencial cifrada no
 --                            servidor; o banco só vê bytes). No máximo uma ativa por empresa. A credencial só pode ser
---                            apagada, e só depois que nenhuma cobrança daquela conexão estiver aberta (drenagem).
+--                            apagada depois da drenagem da conta.
 --   pix_provedor_rotas     — código opaco do webhook (hash) → empresa e conexão. Sem dado pessoal nem credencial; sem RLS
 --                            para que a rota do webhook ache a empresa sem leitura global das tabelas protegidas.
 --   parcela_cobrancas_pix  — cobrança Pix dinâmica de uma parcela. No máximo UMA aberta por parcela (índice parcial).
---                            Gatilho de integridade prova parcela → plano → pagamento → versão → contrato → fechamento →
---                            empresa, a conexão da mesma empresa e o recebimento do mesmo pagamento.
+--                            Aposentada (CANCELADA/EXPIRADA) segue lida até uma leitura completa provar que não é mais pagável.
 --   pix_provedor_eventos   — avisos do webhook, idempotentes por (empresa, conexão, provedor, evento); só identificadores.
---   pix_conciliacao_rodadas — reserva da rodada de conciliação por empresa (uma por vez, com prazo para recuperar a de um
---                            processo que caiu), pedido de nova rodada e fim da última (rodízio entre empresas). Sem dado
---                            pessoal; sem RLS, como a rota, para o ciclo ordenar as empresas.
---   pix_a_conferir         — pendência da Gestão ("na dúvida, avisa"): no máximo UMA aberta por cobrança, com a lista de
---                            evidências (fatos do provedor ou do aviso) que só cresce enquanto aberta; resolvida não muda.
---   pagamento_eventos      — o CHECK de ator da 015 passa a admitir SISTEMA em RECEBIMENTO_CONFIRMADO só com a referência
---                            da cobrança Pix (resultado.cobrancaPixId), conferida por gatilho contra a cobrança aberta.
+--   pix_conciliacao_rodadas — reserva da rodada de conciliação por empresa; sem dado pessoal e sem RLS (ordem das empresas).
+--   pix_a_conferir         — lista da equipe: PRONTO (crédito exato, pronto para confirmar com um clique) ou CONFERIR. Uma
+--                            aberta por cobrança; PRONTO só desce a CONFERIR; resolvida (CONFIRMADO, REGISTRADO_MANUAL ou
+--                            NAO_ERA_PAGAMENTO, com quem e quando) não muda mais.
+--   pix_cobranca_vistos    — fatos e ids do provedor já vistos por cobrança (fora do resumo de 20 evidências): fato repetido
+--                            não é novo; id descoberto é relido na próxima consulta.
 --   Invalidação            — um ponto comum (kidmais166_invalidar) chamado por gatilhos nas tabelas que mudam parcela,
---                            plano, cronograma, recebimento, estorno, devolução, ajuste, pagamento e contrato: marca a
---                            cobrança aberta para cancelar, na mesma transação e sem rede.
+--                            plano, cronograma, recebimento, estorno, devolução, ajuste, pagamento e contrato: aposenta a
+--                            cobrança aberta (CANCELADA), na mesma transação e sem rede; poupa a cobrança do próprio recebimento.
 --
--- Isolamento: RLS forçada (vale para o dono) nas quatro tabelas; cada transação declara a empresa com
+-- Isolamento: RLS forçada (vale para o dono) nas cinco tabelas de empresa; cada transação declara a empresa com
 -- set_config('kidmais.pix_empresa', <uuid>, true). Não existe configuração de leitura global.
--- Trava: ALTER TABLE pagamento_eventos (DROP/ADD CHECK) e CREATE TRIGGER pegam travas fortes nas tabelas financeiras até
--- o COMMIT; o ADD CHECK valida as linhas existentes (todas atendem ao CHECK antigo, que é mais estreito).
+-- Trava: CREATE TRIGGER pega trava nas tabelas financeiras até o COMMIT. Nenhuma tabela existente muda de forma.
 -- Rollback: database/rollback/20261216_166_pix_parcela_provedor_down.sql.
 -- =============================================================================
 
@@ -37,8 +38,6 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 SET LOCAL search_path = public, pg_catalog;
--- As conferências abaixo valem sob trava (a mesma que o ALTER do CHECK pegaria): nada escreve em pagamento_eventos até o COMMIT.
-LOCK TABLE pagamento_eventos IN ACCESS EXCLUSIVE MODE;
 
 DO $$
 BEGIN
@@ -53,20 +52,14 @@ BEGIN
   END IF;
   IF to_regclass('public.empresa_pix_provedor') IS NOT NULL OR to_regclass('public.pix_provedor_rotas') IS NOT NULL
      OR to_regclass('public.parcela_cobrancas_pix') IS NOT NULL OR to_regclass('public.pix_provedor_eventos') IS NOT NULL
-     OR to_regclass('public.pix_a_conferir') IS NOT NULL OR to_regclass('public.pix_conciliacao_rodadas') IS NOT NULL THEN
+     OR to_regclass('public.pix_a_conferir') IS NOT NULL OR to_regclass('public.pix_conciliacao_rodadas') IS NOT NULL
+     OR to_regclass('public.pix_cobranca_vistos') IS NOT NULL THEN
     RAISE EXCEPTION '166: tabela do Pix por provedor já existe';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE 'kidmais166\_%')
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'kidmais166\_%')
      OR EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND starts_with(relname, 'kidmais166_')) THEN
     RAISE EXCEPTION '166: objeto kidmais166_* já existe (colisão de nome)';
-  END IF;
-  IF (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.pagamento_eventos'::regclass AND contype = 'c'
-       AND pg_get_constraintdef(oid) LIKE '%PENDENCIA_SUPERADA%' AND pg_get_constraintdef(oid) LIKE '%SISTEMA%') <> 1 THEN
-    RAISE EXCEPTION '166: CHECK de ator da 015 em pagamento_eventos ausente ou divergente';
-  END IF;
-  IF EXISTS (SELECT 1 FROM pagamento_eventos WHERE ator_tipo = 'SISTEMA' AND tipo <> 'PENDENCIA_SUPERADA') THEN
-    RAISE EXCEPTION '166: evento SISTEMA fora do formato da 015';
   END IF;
 END $$;
 
@@ -131,14 +124,13 @@ CREATE TABLE parcela_cobrancas_pix (
   copia_e_cola text CHECK (copia_e_cola IS NULL OR length(copia_e_cola) BETWEEN 20 AND 1000),
   expira_em timestamptz,
   estado varchar(12) NOT NULL DEFAULT 'CRIANDO'
-    CHECK (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO', 'CANCELADA', 'EXPIRADA', 'PAGA', 'FALHOU', 'CONFERIR')),
-  cancelar boolean NOT NULL DEFAULT false,
+    CHECK (estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELADA', 'EXPIRADA', 'PAGA', 'FALHOU')),
+  -- Motivo da aposentadoria (CANCELADA/EXPIRADA): só do nosso lado; nada é apagado no provedor.
   motivo_cancelamento varchar(30) CHECK (motivo_cancelamento IS NULL OR motivo_cancelamento ~ '^[A-Z_]{1,30}$'),
   pago_em timestamptz,
   taxa_centavos bigint CHECK (taxa_centavos IS NULL OR taxa_centavos >= 0),
-  -- Comprovadamente não pagável no provedor (excluída, ausente na busca pela referência ou já paga). Só importa fora do
-  -- conjunto aberto: CONFERIR sem esta marca ainda pode ser paga, então segura o QR estático, a nova emissão e a credencial.
-  -- Não muda depois de marcada; só é limpa na reabertura (volta a CONFERIR quando o provedor a mostra pagável de novo).
+  -- Aposentada comprovadamente não pagável no provedor (leitura completa: excluída, ausente na busca ou já creditada). Sem
+  -- esta marca a aposentada segue na fila de leitura e segura a credencial. Marcada, não muda nem é limpa.
   encerrada_no_provedor_em timestamptz,
   -- Última consulta da conciliação (qualquer desfecho: pendente, provedor fora, erro). O lote anda por ela: ninguém passa fome.
   consultado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -152,20 +144,21 @@ CREATE TABLE parcela_cobrancas_pix (
   CONSTRAINT kidmais166_cobranca_conexao_fk FOREIGN KEY (empresa_id, conexao_id) REFERENCES empresa_pix_provedor (empresa_id, id) ON DELETE RESTRICT,
   CONSTRAINT kidmais166_cobranca_empresa_id_uk UNIQUE (empresa_id, id),
   CONSTRAINT kidmais166_cobranca_externo_uk UNIQUE (conexao_id, id_externo),
-  CONSTRAINT kidmais166_cobranca_com_id CHECK (estado NOT IN ('ATIVA', 'CANCELANDO', 'CANCELADA', 'EXPIRADA', 'PAGA') OR id_externo IS NOT NULL),
-  CONSTRAINT kidmais166_cobranca_paga CHECK ((estado = 'PAGA') = (recebimento_id IS NOT NULL))
+  CONSTRAINT kidmais166_cobranca_com_id CHECK (estado NOT IN ('ATIVA', 'PAGA') OR id_externo IS NOT NULL),
+  CONSTRAINT kidmais166_cobranca_paga CHECK ((estado = 'PAGA') = (recebimento_id IS NOT NULL)),
+  CONSTRAINT kidmais166_cobranca_encerrada CHECK (encerrada_no_provedor_em IS NULL OR estado IN ('CANCELADA', 'EXPIRADA'))
 );
--- Nunca dois QRs pagáveis da mesma parcela: CANCELANDO ainda pode receber até o provedor confirmar a exclusão.
+-- Uma cobrança aberta por parcela. A aposentada que ainda pode ser paga não conta aqui: crédito nela abre CONFERIR.
 CREATE UNIQUE INDEX kidmais166_cobranca_uma_aberta ON parcela_cobrancas_pix (parcela_id)
-  WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO');
+  WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA');
 CREATE INDEX kidmais166_cobranca_abertas ON parcela_cobrancas_pix (empresa_id, consultado_em)
-  WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO');
+  WHERE estado IN ('CRIANDO', 'INCERTA', 'ATIVA');
 -- Baixadas: conferência de devolução e de segundo crédito pela referência, também pela última consulta.
 CREATE INDEX kidmais166_cobranca_pagas ON parcela_cobrancas_pix (empresa_id, consultado_em) WHERE estado = 'PAGA';
 CREATE INDEX kidmais166_cobranca_pagamento ON parcela_cobrancas_pix (pagamento_id);
--- Conferência periódica das cobranças em CONFERIR que ainda podem ser pagas (lote pela última consulta).
-CREATE INDEX kidmais166_cobranca_conferir_pagavel ON parcela_cobrancas_pix (empresa_id, consultado_em)
-  WHERE estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL;
+-- Aposentadas que ainda podem ser pagas: leitura periódica (lote pela última consulta).
+CREATE INDEX kidmais166_cobranca_aposentadas ON parcela_cobrancas_pix (empresa_id, consultado_em)
+  WHERE estado IN ('CANCELADA', 'EXPIRADA') AND encerrada_no_provedor_em IS NULL;
 CREATE UNIQUE INDEX kidmais166_cobranca_recebimento ON parcela_cobrancas_pix (recebimento_id) WHERE recebimento_id IS NOT NULL;
 -- Acordadas por aviso (qualquer estado): fila da conciliação pela última consulta.
 CREATE INDEX kidmais166_cobranca_acordadas ON parcela_cobrancas_pix (empresa_id, consultado_em) WHERE acordada_em IS NOT NULL;
@@ -203,23 +196,52 @@ CREATE TABLE pix_a_conferir (
   empresa_id uuid NOT NULL,
   cobranca_id uuid NOT NULL,
   parcela_id uuid NOT NULL REFERENCES pagamento_parcelas(id) ON DELETE RESTRICT,
-  -- Fatos que abriram ou engrossaram a pendência: '<id do provedor>:<situação>', 'LISTA_LONGA', 'AVISO:<evento>' ou
-  -- 'SEM_CONCLUSAO:<desde>'. Só identificadores, status e valores; cada uma com 1 a 200 caracteres, sem controle.
-  evidencias text[] NOT NULL CHECK (cardinality(evidencias) BETWEEN 1 AND 1000 AND array_position(evidencias, NULL) IS NULL
+  -- PRONTO: crédito exato visto, a equipe confirma com um clique. CONFERIR: qualquer outra coisa. PRONTO só desce a CONFERIR.
+  tipo varchar(8) NOT NULL CHECK (tipo IN ('PRONTO', 'CONFERIR')),
+  -- Resumo das evidências (no máximo 20; o total conta todas): '<id do provedor>:<situação>', 'LISTA_LONGA', 'AVISO:<evento>'
+  -- ou 'SEM_CONCLUSAO:<desde>'. Só identificadores, status e valores; cada uma com 1 a 200 caracteres, sem controle.
+  evidencias text[] NOT NULL CHECK (cardinality(evidencias) BETWEEN 1 AND 20 AND array_position(evidencias, NULL) IS NULL
     AND array_to_string(evidencias, E'\x01') ~ '^[^\x01-\x1f\x7f-\x9f]{1,200}(\x01[^\x01-\x1f\x7f-\x9f]{1,200})*$'),
+  evidencias_total integer NOT NULL CHECK (evidencias_total >= cardinality(evidencias)),
+  -- Sobe a cada mudança: o clique só grava se a linha ainda é a que a pessoa viu.
+  revisao integer NOT NULL DEFAULT 1 CHECK (revisao > 0),
+  -- O crédito sugerido (obrigatório em PRONTO): id do pagamento no provedor, valor, taxa e data.
+  sugestao_pagamento_id varchar(100) CHECK (sugestao_pagamento_id IS NULL OR sugestao_pagamento_id ~ '^[A-Za-z0-9_-]{1,100}$'),
+  sugestao_valor_centavos bigint CHECK (sugestao_valor_centavos IS NULL OR sugestao_valor_centavos > 0),
+  sugestao_taxa_centavos bigint CHECK (sugestao_taxa_centavos IS NULL OR sugestao_taxa_centavos >= 0),
+  sugestao_pago_em date,
   estado varchar(10) NOT NULL DEFAULT 'ABERTO' CHECK (estado IN ('ABERTO', 'RESOLVIDO')),
+  resolucao varchar(20) CHECK (resolucao IS NULL OR resolucao IN ('CONFIRMADO', 'REGISTRADO_MANUAL', 'NAO_ERA_PAGAMENTO')),
   resolvido_por uuid REFERENCES usuarios_administrativos(id) ON DELETE RESTRICT,
   resolvido_em timestamptz,
-  -- A pessoa que resolve declara que conferiu no Asaas: nenhum caminho resolve sem essa confirmação.
+  recebimento_id uuid REFERENCES pagamento_recebimentos(id) ON DELETE RESTRICT,
+  -- "Não era pagamento" exige a declaração de quem resolve de que conferiu no Asaas.
   conferido_no_provedor boolean NOT NULL DEFAULT false,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais166_conferir_cobranca_fk FOREIGN KEY (empresa_id, cobranca_id) REFERENCES parcela_cobrancas_pix (empresa_id, id) ON DELETE RESTRICT,
-  -- RESOLVIDO só com quem, quando e a conferência no provedor; ABERTO só sem a conferência.
-  CONSTRAINT kidmais166_conferir_resolucao CHECK ((estado = 'RESOLVIDO') = (resolvido_em IS NOT NULL AND resolvido_por IS NOT NULL AND conferido_no_provedor)
-    AND (estado = 'RESOLVIDO' OR NOT conferido_no_provedor))
+  CONSTRAINT kidmais166_conferir_pronto CHECK (tipo <> 'PRONTO' OR (sugestao_pagamento_id IS NOT NULL AND sugestao_valor_centavos IS NOT NULL
+    AND sugestao_taxa_centavos IS NOT NULL AND sugestao_pago_em IS NOT NULL)),
+  -- RESOLVIDO só com resolução, quem e quando; ABERTO sem nada disso e sem a declaração de conferência.
+  CONSTRAINT kidmais166_conferir_resolucao CHECK (
+    (estado = 'RESOLVIDO') = (resolucao IS NOT NULL AND resolvido_em IS NOT NULL AND resolvido_por IS NOT NULL)
+    AND (estado = 'RESOLVIDO' OR (NOT conferido_no_provedor AND recebimento_id IS NULL))
+    AND ((resolucao IN ('CONFIRMADO', 'REGISTRADO_MANUAL')) IS NOT DISTINCT FROM (recebimento_id IS NOT NULL) OR resolucao IS NULL)
+    AND (resolucao IS DISTINCT FROM 'NAO_ERA_PAGAMENTO' OR conferido_no_provedor))
 );
 CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON pix_a_conferir (cobranca_id) WHERE estado = 'ABERTO';
 CREATE INDEX kidmais166_conferir_abertos ON pix_a_conferir (empresa_id, parcela_id) WHERE estado = 'ABERTO';
+
+-- Fatos e ids do provedor já vistos por cobrança: imutáveis, sem dado pessoal (só ids, status e valores).
+CREATE TABLE pix_cobranca_vistos (
+  empresa_id uuid NOT NULL,
+  cobranca_id uuid NOT NULL,
+  tipo varchar(4) NOT NULL CHECK (tipo IN ('FATO', 'ID')),
+  valor varchar(200) NOT NULL CHECK (char_length(valor) BETWEEN 1 AND 200 AND valor !~ '[\x01-\x1f\x7f-\x9f]'
+    AND (tipo = 'FATO' OR valor ~ '^[A-Za-z0-9_-]{1,100}$')),
+  visto_em timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (cobranca_id, tipo, valor),
+  CONSTRAINT kidmais166_vistos_cobranca_fk FOREIGN KEY (empresa_id, cobranca_id) REFERENCES parcela_cobrancas_pix (empresa_id, id) ON DELETE RESTRICT
+);
 
 -- Rodada de conciliação por empresa: dono e prazo da reserva (a rede roda FORA de transação; a reserva vence sozinha se o
 -- processo cair), pedido de nova rodada (aviso chegou durante a rodada) e fim da última (ordem do rodízio entre empresas).
@@ -282,7 +304,7 @@ BEGIN
   END IF;
   -- Por CONTA (empresa, provedor, ambiente, conta_id), não por versão: a credencial só sai se uma versão mais nova da
   -- mesma conta ainda tem a dela (a consulta sempre usa a mais nova) ou se nenhuma versão da conta tem trabalho pendente
-  -- (cobrança aberta, CONFERIR pagável, cobrança acordada por aviso ou aviso PENDENTE). A rota do webhook nunca é apagada.
+  -- (cobrança aberta, aposentada ainda pagável, acordada por aviso, com linha aberta na lista ou aviso PENDENTE). A rota do webhook nunca é apagada.
   -- As versões da conta são travadas em ordem de id antes de conferir (mesma ordem do código).
   IF OLD.credencial_cifrada IS NOT NULL AND NEW.credencial_cifrada IS NULL THEN
     PERFORM 1 FROM empresa_pix_provedor WHERE empresa_id = NEW.empresa_id AND provedor = NEW.provedor AND ambiente = NEW.ambiente
@@ -291,12 +313,14 @@ BEGIN
                    AND conta_id = NEW.conta_id AND versao > NEW.versao AND credencial_cifrada IS NOT NULL)
        AND (EXISTS (SELECT 1 FROM parcela_cobrancas_pix c JOIN empresa_pix_provedor v ON v.id = c.conexao_id
                     WHERE v.empresa_id = NEW.empresa_id AND v.provedor = NEW.provedor AND v.ambiente = NEW.ambiente AND v.conta_id = NEW.conta_id
-                      AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') OR (c.estado = 'CONFERIR' AND c.encerrada_no_provedor_em IS NULL)
-                           OR c.acordada_em IS NOT NULL))
+                      AND (c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA')
+                           OR (c.estado IN ('CANCELADA', 'EXPIRADA') AND c.encerrada_no_provedor_em IS NULL)
+                           OR c.acordada_em IS NOT NULL
+                           OR EXISTS (SELECT 1 FROM pix_a_conferir l WHERE l.cobranca_id = c.id AND l.estado = 'ABERTO')))
          OR EXISTS (SELECT 1 FROM pix_provedor_eventos e JOIN empresa_pix_provedor v ON v.id = e.conexao_id
                     WHERE v.empresa_id = NEW.empresa_id AND v.provedor = NEW.provedor AND v.ambiente = NEW.ambiente AND v.conta_id = NEW.conta_id
                       AND e.estado = 'PENDENTE')) THEN
-      RAISE EXCEPTION '166: credencial só é apagada depois de conciliar as cobranças abertas, acordadas e os avisos pendentes' USING ERRCODE = '23514';
+      RAISE EXCEPTION '166: credencial só é apagada depois de conciliar as cobranças abertas, aposentadas pagáveis, acordadas, a lista e os avisos pendentes' USING ERRCODE = '23514';
     END IF;
   END IF;
   RETURN NEW;
@@ -343,23 +367,20 @@ BEGIN
      OR NEW.parcela_vencimento IS DISTINCT FROM OLD.parcela_vencimento OR NEW.criado_em IS DISTINCT FROM OLD.criado_em
      OR (OLD.id_externo IS NOT NULL AND NEW.id_externo IS DISTINCT FROM OLD.id_externo)
      OR (OLD.recebimento_id IS NOT NULL AND NEW.recebimento_id IS DISTINCT FROM OLD.recebimento_id)
-     OR (OLD.cancelar AND NOT NEW.cancelar)
-     OR (OLD.encerrada_no_provedor_em IS NOT NULL AND NEW.encerrada_no_provedor_em IS NOT NULL
-         AND NEW.encerrada_no_provedor_em IS DISTINCT FROM OLD.encerrada_no_provedor_em)
-     OR (OLD.encerrada_no_provedor_em IS NOT NULL AND NEW.encerrada_no_provedor_em IS NULL AND NEW.estado <> 'CONFERIR') THEN
+     OR (OLD.motivo_cancelamento IS NOT NULL AND NEW.motivo_cancelamento IS DISTINCT FROM OLD.motivo_cancelamento)
+     OR (OLD.encerrada_no_provedor_em IS NOT NULL AND NEW.encerrada_no_provedor_em IS DISTINCT FROM OLD.encerrada_no_provedor_em) THEN
     RAISE EXCEPTION '166: identidade da cobrança Pix é imutável' USING ERRCODE = '23514';
   END IF;
   IF NEW.estado IS DISTINCT FROM OLD.estado THEN
+    -- Aposentar (CANCELADA/EXPIRADA) é só do nosso lado; aposentada, paga e falha não voltam.
     permitido := CASE OLD.estado
-      WHEN 'CRIANDO' THEN ARRAY['ATIVA', 'INCERTA', 'FALHOU', 'CANCELANDO']
-      WHEN 'INCERTA' THEN ARRAY['ATIVA', 'CANCELANDO', 'FALHOU', 'CONFERIR']
-      WHEN 'ATIVA' THEN ARRAY['CANCELANDO', 'CANCELADA', 'EXPIRADA', 'PAGA', 'CONFERIR']
-      WHEN 'CANCELANDO' THEN ARRAY['CANCELADA', 'EXPIRADA', 'PAGA', 'CONFERIR']
-      -- Reabertura: o provedor mostrou a cobrança ainda pagável (exclusão não confirmada); volta a bloquear a parcela.
-      WHEN 'CANCELADA' THEN ARRAY['CONFERIR']
-      WHEN 'EXPIRADA' THEN ARRAY['CONFERIR']
-      WHEN 'FALHOU' THEN ARRAY['CONFERIR']
+      WHEN 'CRIANDO' THEN ARRAY['ATIVA', 'INCERTA', 'FALHOU', 'CANCELADA', 'EXPIRADA']
+      WHEN 'INCERTA' THEN ARRAY['ATIVA', 'FALHOU', 'CANCELADA', 'EXPIRADA']
+      WHEN 'ATIVA' THEN ARRAY['CANCELADA', 'EXPIRADA', 'PAGA']
       ELSE ARRAY[]::text[] END;
+    IF NEW.estado IN ('CANCELADA', 'EXPIRADA') AND NEW.motivo_cancelamento IS NULL THEN
+      RAISE EXCEPTION '166: cobrança aposentada exige o motivo' USING ERRCODE = '23514';
+    END IF;
     IF NOT NEW.estado = ANY (permitido) THEN
       RAISE EXCEPTION '166: transição % → % recusada', OLD.estado, NEW.estado USING ERRCODE = '23514';
     END IF;
@@ -370,8 +391,10 @@ END $f$;
 CREATE TRIGGER kidmais166_cobranca_integra BEFORE INSERT OR UPDATE OR DELETE ON parcela_cobrancas_pix
   FOR EACH ROW EXECUTE FUNCTION kidmais166_cobranca_integra();
 
--- Conferir: a cobrança referida é da mesma empresa (FK composta) e a parcela é a da cobrança. Nasce aberta; aberta só ganha
--- evidências no fim da lista ou é resolvida (com a lista igual); resolvida não muda mais.
+-- Lista: a cobrança referida é da mesma empresa (FK composta) e a parcela é a da cobrança. Nasce aberta na revisão 1; aberta
+-- muda sempre com revisão + 1, PRONTO só desce a CONFERIR, o total de evidências não diminui e a resolução não mexe nas
+-- evidências. CONFIRMADO só de PRONTO. O recebimento da resolução é confirmado, do pagamento da cobrança e alocado na parcela.
+-- Resolvida não muda mais.
 CREATE FUNCTION kidmais166_conferir_integro() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -380,24 +403,47 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM parcela_cobrancas_pix WHERE id = NEW.cobranca_id AND empresa_id = NEW.empresa_id AND parcela_id = NEW.parcela_id) THEN
     RAISE EXCEPTION '166: item a conferir fora da cobrança' USING ERRCODE = '23514';
   END IF;
-  IF TG_OP = 'INSERT' AND NEW.estado <> 'ABERTO' THEN
-    RAISE EXCEPTION '166: item a conferir nasce aberto' USING ERRCODE = '23514';
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.estado <> 'ABERTO' OR NEW.revisao <> 1 THEN
+      RAISE EXCEPTION '166: item a conferir nasce aberto na revisão 1' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
   END IF;
-  IF TG_OP = 'UPDATE' AND (NEW.id IS DISTINCT FROM OLD.id OR NEW.empresa_id IS DISTINCT FROM OLD.empresa_id
-       OR NEW.cobranca_id IS DISTINCT FROM OLD.cobranca_id OR NEW.parcela_id IS DISTINCT FROM OLD.parcela_id
-       OR NEW.criado_em IS DISTINCT FROM OLD.criado_em OR OLD.estado = 'RESOLVIDO'
-       OR NEW.evidencias[1:cardinality(OLD.evidencias)] IS DISTINCT FROM OLD.evidencias
-       OR (NEW.estado = 'RESOLVIDO' AND NEW.evidencias IS DISTINCT FROM OLD.evidencias)) THEN
-    RAISE EXCEPTION '166: item a conferir aberto só ganha evidências ou é resolvido; resolvido não muda' USING ERRCODE = '23514';
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.empresa_id IS DISTINCT FROM OLD.empresa_id
+     OR NEW.cobranca_id IS DISTINCT FROM OLD.cobranca_id OR NEW.parcela_id IS DISTINCT FROM OLD.parcela_id
+     OR NEW.criado_em IS DISTINCT FROM OLD.criado_em OR OLD.estado = 'RESOLVIDO'
+     OR NEW.revisao IS DISTINCT FROM OLD.revisao + 1
+     OR (OLD.tipo = 'CONFERIR' AND NEW.tipo = 'PRONTO')
+     OR NEW.evidencias_total < OLD.evidencias_total
+     OR (NEW.estado = 'RESOLVIDO' AND (NEW.evidencias IS DISTINCT FROM OLD.evidencias OR NEW.tipo IS DISTINCT FROM OLD.tipo
+         OR NEW.evidencias_total IS DISTINCT FROM OLD.evidencias_total))
+     OR (NEW.resolucao = 'CONFIRMADO' AND OLD.tipo <> 'PRONTO') THEN
+    RAISE EXCEPTION '166: item a conferir aberto só ganha evidências, desce a CONFERIR ou é resolvido; resolvido não muda' USING ERRCODE = '23514';
+  END IF;
+  IF NEW.recebimento_id IS NOT NULL AND NOT EXISTS (
+       SELECT 1 FROM pagamento_recebimentos r JOIN parcela_cobrancas_pix c ON c.id = NEW.cobranca_id
+         JOIN pagamento_recebimento_alocacoes a ON a.recebimento_id = r.id AND a.parcela_id = NEW.parcela_id
+        WHERE r.id = NEW.recebimento_id AND r.pagamento_id = c.pagamento_id AND r.status = 'CONFIRMADO') THEN
+    RAISE EXCEPTION '166: recebimento da resolução é de outro pagamento ou de outra parcela' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $f$;
 CREATE TRIGGER kidmais166_conferir_integro BEFORE INSERT OR UPDATE OR DELETE ON pix_a_conferir
   FOR EACH ROW EXECUTE FUNCTION kidmais166_conferir_integro();
 
--- Ponto comum de invalidação: marca para cancelar as cobranças abertas do pagamento (ou só da parcela). Sem rede.
+-- Vistos: só nascem, da cobrança da mesma empresa (FK composta); nunca mudam nem são apagados.
+CREATE FUNCTION kidmais166_vistos_imutaveis() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
+BEGIN
+  RAISE EXCEPTION '166: visto do provedor não muda nem é apagado' USING ERRCODE = '23514';
+END $f$;
+CREATE TRIGGER kidmais166_vistos_imutaveis BEFORE UPDATE OR DELETE ON pix_cobranca_vistos
+  FOR EACH ROW EXECUTE FUNCTION kidmais166_vistos_imutaveis();
+
+-- Ponto comum de invalidação: aposenta (CANCELADA, só do nosso lado) as cobranças abertas do pagamento (ou só da parcela),
+-- menos a do próprio recebimento (poupar = metadata cobrancaPixId do recebimento que o clique grava) e a que já tem
+-- recebimento confirmado ligado a ela (a mudança de status da parcela, na mesma transação do clique, não a aposenta). Sem rede.
 -- A empresa é a da cadeia do próprio pagamento (o escopo é declarado só para esta escrita e restaurado em seguida).
-CREATE FUNCTION kidmais166_invalidar(pagamento uuid, parcela uuid, motivo text) RETURNS void LANGUAGE plpgsql
+CREATE FUNCTION kidmais166_invalidar(pagamento uuid, parcela uuid, motivo text, poupar text) RETURNS void LANGUAGE plpgsql
 SET search_path = public, pg_catalog AS $f$
 DECLARE
   empresa uuid;
@@ -409,11 +455,11 @@ BEGIN
   anterior := current_setting('kidmais.pix_empresa', true);
   PERFORM set_config('kidmais.pix_empresa', empresa::text, true);
   UPDATE parcela_cobrancas_pix
-     SET estado = CASE WHEN estado = 'ATIVA' THEN 'CANCELANDO' ELSE estado END,
-         cancelar = true,
-         motivo_cancelamento = coalesce(motivo_cancelamento, motivo)
+     SET estado = 'CANCELADA', motivo_cancelamento = coalesce(motivo_cancelamento, motivo)
    WHERE pagamento_id = pagamento AND (parcela IS NULL OR parcela_id = parcela)
-     AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') AND NOT (cancelar AND estado <> 'ATIVA');
+     AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA') AND id::text IS DISTINCT FROM poupar
+     AND NOT EXISTS (SELECT 1 FROM pagamento_recebimentos r WHERE r.pagamento_id = pagamento AND r.status = 'CONFIRMADO'
+                       AND r.metadata_provedor->>'cobrancaPixId' = parcela_cobrancas_pix.id::text);
   PERFORM set_config('kidmais.pix_empresa', coalesce(anterior, ''), true);
 END $f$;
 
@@ -424,29 +470,30 @@ BEGIN
   IF TG_OP = 'DELETE' THEN linha := OLD; ELSE linha := NEW; END IF;
   CASE TG_TABLE_NAME
     WHEN 'pagamento_recebimento_alocacoes' THEN
-      PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_recebimentos WHERE id = linha.recebimento_id), linha.parcela_id, 'RECEBIMENTO');
+      PERFORM kidmais166_invalidar(r.pagamento_id, linha.parcela_id, 'RECEBIMENTO', r.metadata_provedor->>'cobrancaPixId')
+         FROM pagamento_recebimentos r WHERE r.id = linha.recebimento_id;
     WHEN 'pagamento_recebimentos' THEN
-      PERFORM kidmais166_invalidar(linha.pagamento_id, a.parcela_id, 'RECEBIMENTO')
+      PERFORM kidmais166_invalidar(linha.pagamento_id, a.parcela_id, 'RECEBIMENTO', linha.metadata_provedor->>'cobrancaPixId')
          FROM pagamento_recebimento_alocacoes a WHERE a.recebimento_id = linha.id;
     WHEN 'pagamento_estornos' THEN
-      PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_recebimentos WHERE id = linha.recebimento_id), linha.parcela_id, 'ESTORNO');
+      PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_recebimentos WHERE id = linha.recebimento_id), linha.parcela_id, 'ESTORNO', NULL);
     WHEN 'pagamento_parcelas' THEN
-      PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_planos WHERE id = linha.plano_id), linha.id, 'PARCELA_ALTERADA');
+      PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_planos WHERE id = linha.plano_id), linha.id, 'PARCELA_ALTERADA', NULL);
       IF TG_OP = 'UPDATE' AND NEW.plano_id IS DISTINCT FROM OLD.plano_id THEN
-        PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_planos WHERE id = OLD.plano_id), OLD.id, 'PARCELA_ALTERADA');
+        PERFORM kidmais166_invalidar((SELECT pagamento_id FROM pagamento_planos WHERE id = OLD.plano_id), OLD.id, 'PARCELA_ALTERADA', NULL);
       END IF;
     WHEN 'pagamento_planos' THEN
-      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'PLANO_ALTERADO');
+      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'PLANO_ALTERADO', NULL);
     WHEN 'pagamento_cronogramas' THEN
-      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'CRONOGRAMA_ALTERADO');
+      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'CRONOGRAMA_ALTERADO', NULL);
     WHEN 'pagamento_ajustes_contratuais' THEN
-      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'AJUSTE_CONTRATUAL');
+      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'AJUSTE_CONTRATUAL', NULL);
     WHEN 'pagamento_devolucoes' THEN
-      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'DEVOLUCAO');
+      PERFORM kidmais166_invalidar(linha.pagamento_id, NULL, 'DEVOLUCAO', NULL);
     WHEN 'pagamentos' THEN
-      PERFORM kidmais166_invalidar(linha.id, NULL, 'PAGAMENTO_CANCELADO');
+      PERFORM kidmais166_invalidar(linha.id, NULL, 'PAGAMENTO_CANCELADO', NULL);
     WHEN 'contratos' THEN
-      PERFORM kidmais166_invalidar(p.id, NULL, 'CONTRATO_CANCELADO')
+      PERFORM kidmais166_invalidar(p.id, NULL, 'CONTRATO_CANCELADO', NULL)
          FROM pagamentos p JOIN contrato_versoes v ON v.id = p.contrato_versao_id WHERE v.contrato_id = linha.id;
     ELSE
       RAISE EXCEPTION '166: gatilho de invalidação em tabela inesperada %', TG_TABLE_NAME;
@@ -477,44 +524,6 @@ CREATE TRIGGER kidmais166_invalidar_pagamento AFTER UPDATE OF status ON pagament
 CREATE TRIGGER kidmais166_invalidar_contrato AFTER UPDATE OF status ON contratos
   FOR EACH ROW WHEN (NEW.status = 'CANCELADO' AND OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION kidmais166_gatilho_invalidar();
 
--- Ator SISTEMA em RECEBIMENTO_CONFIRMADO: só com a cobrança Pix aberta do MESMO pagamento e o recebimento dela.
-DO $$
-DECLARE
-  nome text;
-BEGIN
-  SELECT conname INTO nome FROM pg_constraint WHERE conrelid = 'public.pagamento_eventos'::regclass AND contype = 'c'
-     AND pg_get_constraintdef(oid) LIKE '%PENDENCIA_SUPERADA%' AND pg_get_constraintdef(oid) LIKE '%SISTEMA%';
-  EXECUTE format('ALTER TABLE pagamento_eventos DROP CONSTRAINT %I', nome);
-  EXECUTE format($c$ALTER TABLE pagamento_eventos ADD CONSTRAINT %I CHECK (
-    (ator_tipo = 'USUARIO' AND usuario_id IS NOT NULL)
-    OR (ator_tipo = 'SISTEMA' AND usuario_id IS NULL AND tipo = 'PENDENCIA_SUPERADA')
-    OR (ator_tipo = 'SISTEMA' AND usuario_id IS NULL AND tipo = 'RECEBIMENTO_CONFIRMADO' AND resultado ? 'cobrancaPixId'))$c$, nome);
-END $$;
-
-CREATE FUNCTION kidmais166_evento_sistema_pix() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
-DECLARE
-  empresa uuid;
-  anterior text;
-  ok boolean;
-BEGIN
-  empresa := kidmais166_empresa_do_pagamento(NEW.pagamento_id);
-  anterior := current_setting('kidmais.pix_empresa', true);
-  PERFORM set_config('kidmais.pix_empresa', coalesce(empresa::text, ''), true);
-  SELECT EXISTS (
-    SELECT 1 FROM parcela_cobrancas_pix c
-      JOIN pagamento_recebimentos r ON r.id::text = NEW.resultado->>'movimentoId'
-     WHERE c.id::text = NEW.resultado->>'cobrancaPixId' AND c.pagamento_id = NEW.pagamento_id AND c.empresa_id = empresa
-       AND c.estado IN ('ATIVA', 'CANCELANDO') AND c.recebimento_id IS NULL
-       AND r.pagamento_id = NEW.pagamento_id AND r.meio_pagamento = 'PIX' AND r.metadata_provedor->>'cobrancaPixId' = c.id::text) INTO ok;
-  PERFORM set_config('kidmais.pix_empresa', coalesce(anterior, ''), true);
-  IF NOT ok THEN
-    RAISE EXCEPTION '166: evento SISTEMA sem cobrança Pix aberta deste pagamento' USING ERRCODE = '23514';
-  END IF;
-  RETURN NEW;
-END $f$;
-CREATE TRIGGER kidmais166_evento_sistema_pix BEFORE INSERT ON pagamento_eventos
-  FOR EACH ROW WHEN (NEW.ator_tipo = 'SISTEMA' AND NEW.tipo = 'RECEBIMENTO_CONFIRMADO') EXECUTE FUNCTION kidmais166_evento_sistema_pix();
-
 -- Rota do webhook: devolve só empresa e conexão do código.
 CREATE FUNCTION kidmais166_rota_webhook(hash text) RETURNS TABLE (empresa_id uuid, conexao_id uuid) LANGUAGE sql STABLE
 SET search_path = public, pg_catalog AS $f$
@@ -533,5 +542,8 @@ CREATE POLICY kidmais166_provedor_empresa ON empresa_pix_provedor USING (kidmais
 CREATE POLICY kidmais166_cobrancas_empresa ON parcela_cobrancas_pix USING (kidmais166_alcance(empresa_id)) WITH CHECK (kidmais166_alcance(empresa_id));
 CREATE POLICY kidmais166_eventos_empresa ON pix_provedor_eventos USING (kidmais166_alcance(empresa_id)) WITH CHECK (kidmais166_alcance(empresa_id));
 CREATE POLICY kidmais166_conferir_empresa ON pix_a_conferir USING (kidmais166_alcance(empresa_id)) WITH CHECK (kidmais166_alcance(empresa_id));
+ALTER TABLE pix_cobranca_vistos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pix_cobranca_vistos FORCE ROW LEVEL SECURITY;
+CREATE POLICY kidmais166_vistos_empresa ON pix_cobranca_vistos USING (kidmais166_alcance(empresa_id)) WITH CHECK (kidmais166_alcance(empresa_id));
 
 COMMIT;

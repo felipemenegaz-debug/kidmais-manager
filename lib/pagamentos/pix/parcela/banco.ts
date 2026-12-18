@@ -1,5 +1,5 @@
 /**
- * Base comum da baixa automática do Pix das parcelas (166): detecção da migration, escopo por empresa (RLS) e as
+ * Base comum do Pix das parcelas pela conta do buffet (166): detecção da migration, escopo por empresa (RLS) e as
  * dependências injetáveis (fetch do provedor, relógio, transação). Sem a 166 instalada, tudo se comporta como hoje.
  */
 import { createHash } from 'node:crypto';
@@ -22,7 +22,18 @@ export async function escopoPix(tx: DbExecutor, empresaId: string) {
 
 export const sha256 = (texto: string) => createHash('sha256').update(texto).digest('hex');
 
-export const ESTADOS_ABERTOS = ['CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO'] as const;
+export const ESTADOS_ABERTOS = ['CRIANDO', 'INCERTA', 'ATIVA'] as const;
+
+export type ContaPix = { empresa_id: string; provedor: string; ambiente: string; conta_id: string };
+/**
+ * Trava comum da CONTA do provedor (empresa, provedor, ambiente e conta_id: igual entre versões da conexão), até o fim da
+ * transação. O clique pega exclusiva; a gravação do aviso pelo webhook, compartilhada: aviso gravado antes do clique é
+ * visto por ele; gravado depois, só depois do commit do clique. Ordem: pagamento → conta → conexão → cobrança.
+ */
+export async function travarContaPix(tx: DbExecutor, conta: ContaPix, exclusiva: boolean) {
+  const chave = ['kidmais:pix-conta', conta.empresa_id, conta.provedor, conta.ambiente, conta.conta_id].join(':');
+  await tx.query(exclusiva ? 'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))' : 'SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [chave]);
+}
 
 export type DepsPix = {
   env: AmbientePix;
@@ -49,8 +60,8 @@ export { hojeBrasilia };
  * Expiração da cobrança aberta e ainda pendente no provedor. Com a validade efetiva do QR (expira_em, lida do provedor):
  * só depois dela; uma parcela vencida emitida hoje (vencimento do QR = hoje) segue pagável pelo prazo que o QR tem. Sem
  * expira_em (QR ainda não lido ou provedor sem a data), a regra conservadora é a de antes: vencimento enviado ao provedor
- * anterior a hoje em Brasília. Expirar cedo nunca dá baixa errada nem abre um segundo QR: a parcela só volta ao QR
- * estático depois que o provedor confirma a exclusão.
+ * anterior a hoje em Brasília. QR vencido não é mostrado: a emissão aposenta a cobrança (EXPIRADA, só do nosso lado, que
+ * segue lida) e reserva uma nova na mesma transação.
  */
 export function qrVencido(c: { vencimento: string; expira_em: string | null }, agora: Date) {
   if (c.expira_em) {

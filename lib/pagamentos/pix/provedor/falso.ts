@@ -3,7 +3,8 @@
  * injetado, então o adaptador real (asaas.ts) é o mesmo nos testes. Nunca abre rede. Controles para os cenários da L1:
  * resposta perdida depois de criar, tempo esgotado, busca vazia, cobranças duplicadas pela mesma referência, pagamento
  * (Pix, em dinheiro, valor divergente), devolução parcial/total, disputa e recusa 4xx. Listas paginadas como no Asaas
- * (offset/limit, hasMore); `paginaMax` encolhe a página para os testes de paginação.
+ * (offset/limit, hasMore); `paginaMax` encolhe a página para os testes de paginação. Não há DELETE (C1: o sistema nunca
+ * exclui nada no provedor); toda chamada fica em `chamadas`, para os testes provarem que nenhuma exclusão sai.
  */
 import { createHash } from 'node:crypto';
 import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
@@ -122,11 +123,6 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
       if (m[2] === '/pixQrCode' && metodo === 'GET') return json(200, { success: true, payload: payloadFalso(p.id, Math.round(p.value * 100)), expirationDate: `${somarDias(p.dueDate, validadeQrDias)} 23:59:59` });
       if (m[2] === '/refunds' && metodo === 'GET') return pagina(u, p.refunds);
       if (!m[2] && metodo === 'GET') return json(200, visivel(p));
-      if (!m[2] && metodo === 'DELETE') {
-        if (p.status !== 'PENDING' && p.status !== 'OVERDUE') return json(400, { errors: [{ code: 'invalid_action' }] });
-        p.deleted = true;
-        return json(200, { deleted: true, id: p.id });
-      }
     }
     return json(404, {});
   }

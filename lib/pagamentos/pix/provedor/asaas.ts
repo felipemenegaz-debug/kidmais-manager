@@ -1,11 +1,12 @@
 /**
- * Adaptador da API Asaas para a conta Pix DO BUFFET (baixa automática das parcelas, L1). Não compartilha credencial, rota
+ * Adaptador da API Asaas para a conta Pix DO BUFFET (Pix das parcelas, 166). Só emite e lê: nunca exclui nem altera
+ * cobrança no provedor (C1, "confirmar com um clique"). Não compartilha credencial, rota
  * nem tabela com a assinatura do iA.Fest (lib/assinatura/asaas.ts); só reusa os padrões: fetch injetado, tempo-limite,
  * redirecionamento proibido, hosts fixos por ambiente, resposta validada e erro sem corpo nem credencial.
  *
  * Contrato PLANEJADO pela documentação pública do Asaas (não executado contra o sandbox nesta fatia):
  *   POST /v3/customers · GET /v3/customers?cpfCnpj= · POST /v3/payments (billingType PIX, externalReference)
- *   GET /v3/payments/{id} · GET /v3/payments/{id}/pixQrCode · GET /v3/payments?externalReference= · DELETE /v3/payments/{id}
+ *   GET /v3/payments/{id} · GET /v3/payments/{id}/pixQrCode · GET /v3/payments?externalReference=
  *   GET /v3/payments/{id}/refunds · GET /v3/pix/addressKeys?status=ACTIVE · GET /v3/wallets (identificador da conta)
  * Listas paginadas por offset/limit até hasMore=false (lista pela metade nunca prova ausência).
  * Produção do Asaas só no deploy de production (KIDMAIS_DEPLOY_ENV=production) e com chave `$aact_prod_`; sandbox nunca nele.
@@ -164,7 +165,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     if (!prefixo || !opcoes.credencial.startsWith(prefixo) || opcoes.credencial.length > 300 || /\s/.test(opcoes.credencial)) throw new ProvedorPixError('NAO_ENVIADO');
   };
 
-  async function chamar(metodo: 'GET' | 'POST' | 'DELETE', caminho: string, corpo?: unknown): Promise<unknown> {
+  async function chamar(metodo: 'GET' | 'POST', caminho: string, corpo?: unknown): Promise<unknown> {
     pronto();
     const controle = new AbortController();
     const abortado = quandoAbortar(controle.signal);
@@ -275,14 +276,16 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     async buscarPorReferencia(referencia) {
       if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
       // Cada página lida fica (válidos em `lidos`): falha numa página seguinte, teto ou item ilegível nunca jogam fora o que
-      // já veio. Item ilegível ou com outra referência (o filtro não foi aplicado como pedido) = busca INCERTA.
+      // já veio. Item ilegível ou com outra referência (o filtro não foi aplicado como pedido) = busca INCERTA; o item com
+      // outra referência também fica em `parciais` (r8 nº 7): um id conhecido visto com outra referência é evidência.
       const lidos: CobrancaProvedor[] = [];
       let duvidosa = false;
       const ler = (pagina: unknown[]) => {
         for (const bruto of pagina) {
           try {
             const c = lerCobranca(bruto);
-            if (c.referencia === referencia) lidos.push(c); else duvidosa = true;
+            lidos.push(c);
+            if (c.referencia !== referencia) duvidosa = true;
           } catch { duvidosa = true; }
         }
       };
@@ -294,18 +297,17 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (duvidosa) throw new ProvedorPixError('INCERTO', lidos);
       return lidos;
     },
-    async excluir(cobranca) {
-      const r = (await chamar('DELETE', `/payments/${id(cobranca)}`)) as { deleted?: unknown } | null;
-      if (r?.deleted !== true) throw new ProvedorPixError('INCERTO');
-    },
     async devolucoes(cobranca) {
-      // Número: totalCount válido; sem ele, o tamanho da 1ª página. Ausência (0) só com lista completa (sem mais páginas) ou
-      // total 0. Limite: sem totalCount, devolução além da 1ª página só aparece por aviso.
+      // Número: o maior entre totalCount válido e o tamanho da 1ª página. Ausência (0) só com a página vazia E hasMore=false
+      // (r8 nº 4: página vazia dizendo que há mais, ou total positivo sem itens, nunca vira zero). Limite: sem totalCount,
+      // devolução além da 1ª página só aparece por aviso.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
       const n = lista(r).length;
       const total = (r as { totalCount?: unknown }).totalCount;
-      if (typeof total === 'number' && Number.isSafeInteger(total) && total >= 0) return Math.max(total, n);
-      if (n > 0) return n;
+      const totalValido = typeof total === 'number' && Number.isSafeInteger(total) && total >= 0;
+      if (total !== undefined && !totalValido) throw new ProvedorPixError('INCERTO');
+      const maior = Math.max(totalValido ? total : 0, n);
+      if (maior > 0) return maior;
       if ((r as { hasMore?: unknown }).hasMore === false) return 0;
       throw new ProvedorPixError('INCERTO');
     },

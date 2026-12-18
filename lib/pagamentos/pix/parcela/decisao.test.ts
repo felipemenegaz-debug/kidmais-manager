@@ -1,8 +1,9 @@
 /**
- * 166 r7: propriedade da decisão pura por enumeração. A tabela esperada (oraculo) é escrita aqui a partir do desenho r7,
- * sem usar nada da implementação além dos tipos: estados × status (conhecidos + inventado + nenhum pagamento) ×
- * excluída × valor × forma × devolução × outros × principal × referência × idade × busca × versão da busca (r7 Astra achado
- * 1: o pagamento da consulta direta e o da busca são montados separados; a busca pode ver o mesmo id em disputa ou pendente).
+ * 166 C1 (confirmar com um clique): propriedade da classificação pura por enumeração. A tabela esperada (oraculo) é escrita
+ * aqui a partir do desenho, sem usar nada da implementação além dos tipos: estados × status (conhecidos + inventado +
+ * nenhum pagamento) × excluída × valor × forma × devolução × outros × principal × referência × idade × busca × versão da
+ * busca. A leitura só diz NADA, PRONTO ou CONFERIR (mais as ações de leitura: esperar, ligar, buscar o QR, inconclusivo);
+ * o padrão é CONFERIR e PRONTO só existe no caminho exato.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ const NOSSA = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
 const OUTRA_REF = '0a0a0a0a-0b0b-4c0c-8d0d-0e0e0e0e0e0e';
 const VALOR = 15_000;
 
-const ESTADOS = ['CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO', 'PAGA', 'CANCELADA', 'EXPIRADA', 'FALHOU', 'CONFERIR', 'ESTADO_INVENTADO'];
+const ESTADOS = ['CRIANDO', 'INCERTA', 'ATIVA', 'PAGA', 'CANCELADA', 'EXPIRADA', 'FALHOU', 'ESTADO_INVENTADO'];
 const STATUS = ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED', 'DUNNING_REQUESTED', 'AWAITING_RISK_ANALYSIS',
   'REFUNDED', 'REFUND_REQUESTED', 'REFUND_IN_PROGRESS', 'PARTIALLY_REFUNDED', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE', 'AWAITING_CHARGEBACK_REVERSAL',
   'STATUS_INVENTADO', 'NENHUM'];
@@ -23,6 +24,7 @@ const STATUS = ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH
 const CREDITO = new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED', 'REFUNDED', 'REFUND_REQUESTED', 'REFUND_IN_PROGRESS',
   'PARTIALLY_REFUNDED', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE', 'AWAITING_CHARGEBACK_REVERSAL']);
 const EM_ABERTO = new Set(['PENDING', 'OVERDUE']);
+const APOSENTADA = new Set(['CANCELADA', 'EXPIRADA']);
 
 type Caso = {
   estado: string; status: string; excluida: boolean; valorIgual: boolean; pix: boolean; devolucao: boolean | 'FALHOU';
@@ -50,14 +52,13 @@ function montar(k: Caso) {
   const devolucao = new Map<string, number | 'FALHOU'>();
   if (p) devolucao.set(p.id, k.devolucao === 'FALHOU' ? 'FALHOU' : k.devolucao ? 1 : 0);
   if (k.outros === 1) devolucao.set(q.id, 0);
-  const c: CobrancaObservada = { id: NOSSA, estado: k.estado, idExterno, valorCentavos: VALOR, cancelar: false,
-    criadaEm: new Date(AGORA.getTime() - (k.velha ? 25 * 3600_000 : 3 * 60_000)), qrVencido: false, temQr: true };
-  return { c, o: { principal, busca, devolucao } as Observacao, p, q };
+  const c: CobrancaObservada = { id: NOSSA, estado: k.estado, idExterno, valorCentavos: VALOR,
+    criadaEm: new Date(AGORA.getTime() - (k.velha ? 25 * 3600_000 : 3 * 60_000)), temQr: true };
+  return { c, o: { principal, busca, devolucao } as Observacao, p };
 }
 
 /** O que o desenho manda, escrito sem a implementação. */
-function oraculo(k: Caso, { c, o, p, q }: ReturnType<typeof montar>): { acao: string; encerrar?: boolean | null } {
-  // Todas as respostas, sem deduplicar: a consulta direta e cada item da busca.
+function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; encerrar?: boolean } {
   const versoes: CobrancaProvedor[] = [];
   if (o.principal && typeof o.principal === 'object') versoes.push(o.principal);
   if (Array.isArray(o.busca)) versoes.push(...o.busca);
@@ -66,42 +67,36 @@ function oraculo(k: Caso, { c, o, p, q }: ReturnType<typeof montar>): { acao: st
   const divergente = versoes.some((x) => versoes.some((y) => y.id === x.id && (y.status !== x.status || y.excluida !== x.excluida)));
   const respondeu = (x: CobrancaProvedor) => !CREDITO.has(x.status) || typeof o.devolucao.get(x.id) === 'number';
   const completa = o.principal !== 'FALHOU' && o.busca !== 'FALHOU' && versoes.every(respondeu);
-  if (c.estado === 'CONFERIR') {
-    // Pagável visto por QUALQUER fonte limpa a marca, mesmo com outra fonte sem resposta (r7 Astra achado 4).
-    const principalAlheiaViva = versoes.some((x) => x.id === c.idExterno && x.referencia !== NOSSA && !x.excluida);
-    const visto = o.busca === 'LISTA_LONGA' || principalAlheiaViva
-      || versoes.some((x) => x.referencia === NOSSA && !x.excluida && !CREDITO.has(x.status));
-    const semProva = c.idExterno === null && vistos.length === 0 && !k.velha;
-    return { acao: 'CONFERIR', encerrar: visto ? false : !completa || semProva ? null : true };
-  }
   const exato = (x: CobrancaProvedor) => x.referencia === NOSSA && x.billingType === 'PIX' && x.valorCentavos === VALOR;
   const ehPrincipal = (x: CobrancaProvedor) => exato(x) && x.id === c.idExterno;
   const cabe = (x: CobrancaProvedor) => {
     if (c.estado === 'CRIANDO' || c.estado === 'INCERTA') return exato(x) && !x.excluida && ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED'].includes(x.status);
-    if (c.estado === 'ATIVA' || c.estado === 'CANCELANDO')
-      return ehPrincipal(x) && (EM_ABERTO.has(x.status) || (!x.excluida && (x.status === 'RECEIVED' || x.status === 'CONFIRMED')));
+    if (c.estado === 'ATIVA') return ehPrincipal(x) && (EM_ABERTO.has(x.status) || (!x.excluida && (x.status === 'RECEIVED' || x.status === 'CONFIRMED')));
     if (c.estado === 'PAGA') return ehPrincipal(x) && !x.excluida && x.status === 'RECEIVED';
-    if (c.estado === 'CANCELADA' || c.estado === 'EXPIRADA') return ehPrincipal(x) && x.excluida && EM_ABERTO.has(x.status);
+    // Aposentada: crédito nela é sempre da equipe.
+    if (APOSENTADA.has(c.estado)) return (c.idExterno ? ehPrincipal(x) : exato(x)) && EM_ABERTO.has(x.status);
     return false;
   };
-  const ausenteNormal = ['CANCELADA', 'EXPIRADA', 'FALHOU'].includes(c.estado);
+  const pagavelVisto = o.busca === 'LISTA_LONGA' || versoes.some((x) => !x.excluida && (x.referencia === NOSSA ? !CREDITO.has(x.status) : x.id === c.idExterno));
+  const encerrar = APOSENTADA.has(c.estado) && completa && !pagavelVisto && (c.idExterno !== null || k.velha);
+  const ausenteNormal = APOSENTADA.has(c.estado) || c.estado === 'FALHOU' || c.estado === 'ATIVA';
   const anormal = o.busca === 'LISTA_LONGA' || vistos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal) || divergente
     || versoes.some((x) => Number(o.devolucao.get(x.id)) > 0 || !cabe(x));
-  if (anormal) return { acao: 'AVISAR' };
+  if (anormal) return { acao: 'CONFERIR', encerrar };
   if (!completa) return { acao: 'INCONCLUSIVO' };
   const x = vistos[0];
   switch (c.estado) {
     case 'CRIANDO': case 'INCERTA': return { acao: x ? 'LIGAR' : 'INCONCLUSIVO' };
-    case 'ATIVA': case 'CANCELANDO':
-      if (!x) return { acao: 'AVISAR' };
-      if (x.status === 'RECEIVED') return { acao: 'BAIXAR' };
+    case 'ATIVA':
+      if (!x || x.excluida) return { acao: 'NADA', encerrar: true };
+      if (x.status === 'RECEIVED') return { acao: 'PRONTO' };
       if (x.status === 'CONFIRMED') return { acao: 'INCONCLUSIVO' };
-      if (x.excluida) return { acao: 'ENCERRAR' };
-      return { acao: c.estado === 'CANCELANDO' ? 'EXCLUIR' : 'NORMAL' };
-    case 'PAGA': return { acao: x ? 'NORMAL' : 'AVISAR' };
-    case 'CANCELADA': case 'EXPIRADA': return { acao: x || o.principal === 'AUSENTE' ? 'NORMAL' : 'AVISAR' };
-    case 'FALHOU': return { acao: x ? 'AVISAR' : 'NORMAL' };
-    default: void q; return { acao: 'AVISAR' };
+      return { acao: 'NADA', encerrar: false };
+    case 'PAGA': return x ? { acao: 'NADA', encerrar: false } : { acao: 'CONFERIR', encerrar: false };
+    case 'CANCELADA': case 'EXPIRADA':
+      return x && !c.idExterno ? { acao: 'LIGAR' } : { acao: 'NADA', encerrar };
+    case 'FALHOU': return x ? { acao: 'CONFERIR', encerrar: false } : { acao: 'NADA', encerrar: false };
+    default: return { acao: 'CONFERIR', encerrar: false };
   }
 }
 
@@ -115,8 +110,8 @@ function* casos(): Generator<Caso> {
 
 const EVIDENCIA_VALIDA = /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/;
 
-test('166 r7: decidir segue a tabela do desenho em todas as combinações; baixa só no caminho exato; o resto avisa', () => {
-  let total = 0, baixas = 0, avisos = 0;
+test('166 C1: a classificação segue a tabela do desenho em todas as combinações; PRONTO só no caminho exato; o padrão é CONFERIR', () => {
+  let total = 0, prontos = 0, conferir = 0;
   const contagem = new Map<string, number>();
   for (const k of casos()) {
     total += 1;
@@ -126,112 +121,107 @@ test('166 r7: decidir segue a tabela do desenho em todas as combinações; baixa
     const rotulo = JSON.stringify(k);
     assert.equal(d.acao, esperado.acao, rotulo);
     contagem.set(d.acao, (contagem.get(d.acao) ?? 0) + 1);
-    if (d.acao === 'CONFERIR') assert.equal(d.encerrar, esperado.encerrar, rotulo);
-    if (d.acao === 'AVISAR' || d.acao === 'CONFERIR')
-      for (const e of d.evidencias) assert.match(e, EVIDENCIA_VALIDA, rotulo);
-    if (d.acao === 'AVISAR') { avisos += 1; assert.ok(d.evidencias.length > 0, rotulo); }
-    if (d.acao === 'BAIXAR') {
-      baixas += 1;
-      // Caminho exato, conferido aqui de novo sem o oráculo: estado aberto com id, principal RECEIVED nossa, PIX, valor,
-      // não excluída, sem devolução, sem outros, observação completa.
-      assert.ok(['ATIVA', 'CANCELANDO'].includes(k.estado) && k.status === 'RECEIVED' && !k.excluida && k.valorIgual && k.pix && k.devolucao === false
+    if (d.acao === 'CONFERIR' || d.acao === 'NADA') assert.equal(d.encerrar, esperado.encerrar, rotulo);
+    if (d.acao === 'CONFERIR' || d.acao === 'PRONTO') for (const e of d.evidencias) assert.match(e, EVIDENCIA_VALIDA, rotulo);
+    if (d.acao === 'CONFERIR') { conferir += 1; assert.ok(d.evidencias.length > 0, rotulo); }
+    if (d.acao === 'PRONTO') {
+      prontos += 1;
+      // Caminho exato, conferido aqui de novo sem o oráculo: ATIVA com id, principal RECEIVED nossa, PIX, valor, não
+      // excluída, sem devolução, sem outros, observação completa.
+      assert.ok(k.estado === 'ATIVA' && k.status === 'RECEIVED' && !k.excluida && k.valorIgual && k.pix && k.devolucao === false
         && k.outros === 0 && k.principal === 'PRESENTE' && k.mesmaRef && !k.buscaFalhou && k.buscaVe === 'IGUAL', rotulo);
       assert.equal(d.pagamento.id, 'pay_P');
+      assert.equal(d.pagamento.pagoEm, ONTEM);
       assert.equal(d.dados.taxaCentavos, 99);
     }
   }
   assert.equal(total, ESTADOS.length * STATUS.length * 2 * 2 * 2 * 3 * 3 * 4 * 2 * 2 * 2 * 3);
-  // 2 estados × 2 idades: o caminho exato existe e é único por estado e idade.
-  assert.equal(baixas, 4);
-  assert.ok(avisos > total / 2, 'o padrão é avisar');
-  for (const acao of ['AVISAR', 'INCONCLUSIVO', 'LIGAR', 'NORMAL', 'ENCERRAR', 'EXCLUIR', 'CONFERIR']) assert.ok((contagem.get(acao) ?? 0) > 0, acao);
+  // Só a ATIVA, nas duas idades: o caminho exato existe e é único.
+  assert.equal(prontos, 2);
+  assert.ok(conferir > total / 2, 'o padrão é CONFERIR');
+  for (const acao of ['CONFERIR', 'INCONCLUSIVO', 'LIGAR', 'NADA', 'PRONTO']) assert.ok((contagem.get(acao) ?? 0) > 0, acao);
+  assert.equal(contagem.get('BAIXAR') ?? 0, 0, 'a leitura nunca baixa');
 });
 
-test('166 r7: CRIANDO recente espera sem olhar nada; dados do crédito inconclusivos não baixam; QR e cancelamento da ATIVA', () => {
-  const k: Caso = { estado: 'CRIANDO', status: 'RECEIVED', excluida: true, valorIgual: false, pix: false, devolucao: true, outros: 'MUITOS',
-    principal: 'SEM_ID', mesmaRef: false, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' };
-  const m = montar(k);
-  assert.equal(decidir({ ...m.c, criadaEm: new Date(AGORA.getTime() - 60_000) }, m.o, AGORA).acao, 'ESPERAR');
-
-  const exata = montar({ ...k, estado: 'ATIVA', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: 'PRESENTE', mesmaRef: true });
-  assert.equal(decidir(exata.c, exata.o, AGORA).acao, 'BAIXAR');
+test('166 C1: estado desconhecido é CONFERIR; CRIANDO recente espera; crédito sem dados conclusivos vai a CONFERIR; QR', () => {
+  const exata: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0,
+    principal: 'PRESENTE', mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' };
+  const m = montar(exata);
+  assert.equal(decidir(m.c, m.o, AGORA).acao, 'PRONTO');
+  for (const estado of ['CANCELANDO', 'CONFERIR', 'X']) assert.equal(decidir({ ...m.c, estado }, m.o, AGORA).acao, 'CONFERIR', estado);
+  assert.equal(decidir({ ...m.c, estado: 'CRIANDO', criadaEm: new Date(AGORA.getTime() - 60_000) }, m.o, AGORA).acao, 'ESPERAR');
   for (const ruim of [{ liquidoCentavos: null }, { liquidoCentavos: 0 }, { liquidoCentavos: VALOR + 1 }, { pagoEm: null }, { pagoEm: '2026-12-18' }, { pagoEm: '2026-02-30' }]) {
-    const p = { ...exata.p!, ...ruim };
-    assert.equal(decidir(exata.c, { ...exata.o, principal: p, busca: [p] }, AGORA).acao, 'INCONCLUSIVO', JSON.stringify(ruim));
+    const p = { ...m.p!, ...ruim };
+    assert.equal(decidir(m.c, { ...m.o, principal: p, busca: [p] }, AGORA).acao, 'CONFERIR', JSON.stringify(ruim));
   }
-  const hoje = { ...exata.p!, pagoEm: '2026-12-17' };
-  const d = decidir(exata.c, { ...exata.o, principal: hoje, busca: [hoje] }, AGORA);
-  assert.ok(d.acao === 'BAIXAR' && d.dados.recebidoEm === AGORA.toISOString());
-
-  const pendente = montar({ ...k, estado: 'ATIVA', status: 'PENDING', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: 'PRESENTE', mesmaRef: true });
+  const hoje = { ...m.p!, pagoEm: '2026-12-17' };
+  const d = decidir(m.c, { ...m.o, principal: hoje, busca: [hoje] }, AGORA);
+  assert.ok(d.acao === 'PRONTO' && d.dados.recebidoEm === AGORA.toISOString());
+  const pendente = montar({ ...exata, status: 'PENDING' });
   assert.equal(decidir({ ...pendente.c, temQr: false }, pendente.o, AGORA).acao, 'BUSCAR_QR');
-  assert.equal(decidir({ ...pendente.c, qrVencido: true }, pendente.o, AGORA).acao, 'EXCLUIR');
-  assert.equal(decidir({ ...pendente.c, cancelar: true }, pendente.o, AGORA).acao, 'EXCLUIR');
+  assert.deepEqual(decidir(pendente.c, pendente.o, AGORA), { acao: 'NADA', encerrar: false });
+  // ATIVA excluída no provedor (ou 404 sem nada na busca): aposenta do nosso lado, já encerrada.
+  const excluida = montar({ ...exata, status: 'PENDING', excluida: true });
+  assert.deepEqual(decidir(excluida.c, excluida.o, AGORA), { acao: 'NADA', encerrar: true });
 });
 
-test('166 r7: evidências curtas e estáveis (o mesmo fato gera o mesmo texto; fato novo, texto novo)', () => {
+test('166 C1: evidências curtas e estáveis (o mesmo fato gera o mesmo texto; fato novo, texto novo)', () => {
   const base = montar({ estado: 'PAGA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 1, principal: 'PRESENTE',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
   const a = decidir(base.c, base.o, AGORA);
   const b = decidir(base.c, base.o, new Date(AGORA.getTime() + 3600_000));
-  assert.ok(a.acao === 'AVISAR' && b.acao === 'AVISAR');
+  assert.ok(a.acao === 'CONFERIR' && b.acao === 'CONFERIR');
   assert.deepEqual(a.evidencias, ['pay_P:RECEIVED:15000', 'pay_Q:SEM_PAGAMENTO']);
   assert.deepEqual(b.evidencias, a.evidencias);
   const devolvida = new Map(base.o.devolucao); devolvida.set('pay_P', 2);
   const c = decidir(base.c, { ...base.o, devolucao: devolvida }, AGORA);
-  assert.ok(c.acao === 'AVISAR' && c.evidencias.includes('pay_P:RECEIVED:15000:DEVOLUCAO_2'), "r9 ponto 9: o número de devoluções entra na evidência");
-  const ausente = montar({ estado: 'ATIVA', status: 'NENHUM', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: '404',
-    mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
-  const d = decidir(ausente.c, ausente.o, AGORA);
-  assert.ok(d.acao === 'AVISAR' && d.evidencias.join() === 'pay_X:SEM_PAGAMENTO');
+  assert.ok(c.acao === 'CONFERIR' && c.evidencias.includes('pay_P:RECEIVED:15000:DEVOLUCAO_2'), 'o número de devoluções entra na evidência');
   const longa = montar({ estado: 'ATIVA', status: 'NENHUM', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 'MUITOS', principal: '404',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
   const e = decidir(longa.c, longa.o, AGORA);
-  assert.ok(e.acao === 'AVISAR' && e.evidencias.includes('LISTA_LONGA'));
+  assert.ok(e.acao === 'CONFERIR' && e.evidencias.includes('LISTA_LONGA'));
 });
 
-test('r7 Astra achados 1, 3, 4, 6 e 7: toda resposta fica; divergência, avisado e busca parcial são evidência; pagável visto limpa a marca', () => {
+test('166 C1: divergência, avisado, busca parcial e aposentada creditada vão a CONFERIR; encerrar só com leitura completa sem pagável', () => {
   const k: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: 'PRESENTE',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' };
   const m = montar(k);
-  assert.equal(decidir(m.c, m.o, AGORA).acao, 'BAIXAR');
-  // Achado 1: o GET vê RECEIVED e a busca vê o MESMO id em disputa: nada de baixa, as duas versões na evidência.
+  // O GET vê RECEIVED e a busca vê o MESMO id em disputa: nada de PRONTO, as duas versões na evidência.
   const disputa = { ...m.p!, status: 'CHARGEBACK_DISPUTE' };
   const d1 = decidir(m.c, { ...m.o, busca: [disputa] }, AGORA);
-  assert.ok(d1.acao === 'AVISAR');
+  assert.ok(d1.acao === 'CONFERIR');
   assert.deepEqual(d1.evidencias, ['pay_P:RECEIVED:15000', 'pay_P:CHARGEBACK_DISPUTE:15000', 'pay_P:DIVERGENTE']);
-  // Divergência em campo que não aparece no texto (líquido) também avisa, com a marca.
   const d1b = decidir(m.c, { ...m.o, busca: [{ ...m.p!, liquidoCentavos: 1 }] }, AGORA);
-  assert.ok(d1b.acao === 'AVISAR' && d1b.evidencias.includes('pay_P:DIVERGENTE'));
-  // Achado 3: id avisado B (além do gravado) consultado direto entra; pagável ou não, é outro pagamento com a nossa referência.
+  assert.ok(d1b.acao === 'CONFERIR' && d1b.evidencias.includes('pay_P:DIVERGENTE'), 'divergência fora do texto também');
+  // Id conhecido B além do gravado: outro pagamento com a nossa referência.
   const b = { ...m.p!, id: 'pay_B', status: 'PENDING', liquidoCentavos: null, pagoEm: null };
   const d3 = decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: b }] }, AGORA);
-  assert.ok(d3.acao === 'AVISAR' && d3.evidencias.includes('pay_B:SEM_PAGAMENTO'));
-  assert.equal(decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: 'FALHOU' }] }, AGORA).acao, 'INCONCLUSIVO', 'avisado sem resposta: incompleta');
+  assert.ok(d3.acao === 'CONFERIR' && d3.evidencias.includes('pay_B:SEM_PAGAMENTO'));
+  assert.equal(decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: 'FALHOU' }] }, AGORA).acao, 'INCONCLUSIVO', 'conhecido sem resposta: incompleta');
   const d3c = decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: 'AUSENTE' }] }, AGORA);
-  assert.ok(d3c.acao === 'AVISAR' && d3c.evidencias.includes('pay_B:NAO_ENCONTRADA'), 'avisado que o provedor não acha: anormal');
-  const d3d = decidir(m.c, { ...m.o, avisados: [{ id: 'pay_B', r: { ...b, status: 'RECEIVED', referencia: OUTRA_REF } }] }, AGORA);
-  assert.ok(d3d.acao === 'AVISAR' && d3d.evidencias.some((e) => e.startsWith('pay_B:RECEIVED:15000') && e.endsWith(':OUTRA_REFERENCIA')), 'referência devolvida conferida');
+  assert.ok(d3c.acao === 'CONFERIR' && d3c.evidencias.includes('pay_B:NAO_ENCONTRADA'));
   const d3e = decidir(m.c, { ...m.o, avisadosDemais: true }, AGORA);
-  assert.ok(d3e.acao === 'AVISAR' && d3e.evidencias.includes('AVISADOS_DEMAIS'));
-  // Achado 7: busca que parou no meio: o já lido é evidência; baixa bloqueada até a busca terminar.
+  assert.ok(d3e.acao === 'CONFERIR' && d3e.evidencias.includes('AVISADOS_DEMAIS'));
+  // Busca que parou no meio (r8 nº7): o já lido é evidência; PRONTO bloqueado até a busca terminar.
   assert.equal(decidir(m.c, { ...m.o, busca: 'FALHOU', buscaParcial: [{ ...m.p! }] }, AGORA).acao, 'INCONCLUSIVO');
   const d7 = decidir(m.c, { ...m.o, busca: 'FALHOU', buscaParcial: [{ ...m.p! }, b] }, AGORA);
-  assert.ok(d7.acao === 'AVISAR' && d7.evidencias.includes('pay_B:SEM_PAGAMENTO'));
-  // Achado 4: CONFERIR já encerrada; a busca vê o pagamento PENDING e o GET falha: limpa a marca (false), nunca mantém.
-  const conferir = { ...m.c, estado: 'CONFERIR' };
+  assert.ok(d7.acao === 'CONFERIR' && d7.evidencias.includes('pay_B:SEM_PAGAMENTO'));
+  // Aposentada (só do nosso lado) que recebe crédito: CONFERIR; encerra a leitura só com observação completa.
+  for (const estado of ['CANCELADA', 'EXPIRADA']) {
+    const ap = { ...m.c, estado };
+    assert.deepEqual(decidir(ap, m.o, AGORA), { acao: 'CONFERIR', evidencias: ['pay_P:RECEIVED:15000'], encerrar: true }, estado);
+    const parcial = decidir(ap, { ...m.o, principal: 'FALHOU' }, AGORA);
+    assert.ok(parcial.acao === 'CONFERIR' && parcial.encerrar === false, 'resposta que falta nunca conta como "não pagável"');
+    const pendente = { ...m.p!, status: 'PENDING', liquidoCentavos: null, pagoEm: null };
+    assert.deepEqual(decidir(ap, { ...m.o, principal: pendente, busca: [pendente] }, AGORA), { acao: 'NADA', encerrar: false }, 'segue pagável: segue lida');
+    const fechada = { ...pendente, excluida: true };
+    assert.deepEqual(decidir(ap, { ...m.o, principal: fechada, busca: [fechada] }, AGORA), { acao: 'NADA', encerrar: true }, 'excluída no provedor: encerra');
+  }
+  // Aposentada sem id: nenhum pagável visto encerra só depois do prazo (o POST pode ter chegado).
+  const semId = { ...m.c, estado: 'CANCELADA', idExterno: null };
+  assert.deepEqual(decidir(semId, { principal: null, busca: [], devolucao: new Map() }, AGORA), { acao: 'NADA', encerrar: false });
+  assert.deepEqual(decidir({ ...semId, criadaEm: new Date(AGORA.getTime() - 25 * 3600_000) }, { principal: null, busca: [], devolucao: new Map() }, AGORA),
+    { acao: 'NADA', encerrar: true });
   const pendente = { ...m.p!, status: 'PENDING', liquidoCentavos: null, pagoEm: null };
-  const d4 = decidir(conferir, { ...m.o, principal: 'FALHOU', busca: [pendente] }, AGORA);
-  assert.ok(d4.acao === 'CONFERIR' && d4.encerrar === false);
-  const d4b = decidir(conferir, { ...m.o, principal: 'FALHOU', busca: 'FALHOU', buscaParcial: [pendente] }, AGORA);
-  assert.ok(d4b.acao === 'CONFERIR' && d4b.encerrar === false, 'parcial pagável também limpa');
-  const d4c = decidir(conferir, { ...m.o, principal: { ...m.p!, status: 'PENDING', excluida: true }, busca: 'FALHOU' }, AGORA);
-  assert.ok(d4c.acao === 'CONFERIR' && d4c.encerrar === null, 'resposta que falta nunca conta como "não pagável"');
-  // Achado 6: sem id, dois avisados excluídos e busca vazia completa: nenhum pagável, encerra.
-  const semId = { ...conferir, idExterno: null };
-  const ex = (id: string) => ({ ...pendente, id, excluida: true });
-  const d6 = decidir(semId, { principal: null, avisados: [{ id: 'pay_A', r: ex('pay_A') }, { id: 'pay_B', r: ex('pay_B') }], busca: [], devolucao: new Map() }, AGORA);
-  assert.ok(d6.acao === 'CONFERIR' && d6.encerrar === true);
-  const d6b = decidir(semId, { principal: null, avisados: [{ id: 'pay_A', r: ex('pay_A') }, { id: 'pay_B', r: { ...pendente, id: 'pay_B' } }], busca: [], devolucao: new Map() }, AGORA);
-  assert.ok(d6b.acao === 'CONFERIR' && d6b.encerrar === false);
+  assert.deepEqual(decidir(semId, { principal: null, busca: [pendente], devolucao: new Map() }, AGORA), { acao: 'LIGAR', id: 'pay_P' });
 });

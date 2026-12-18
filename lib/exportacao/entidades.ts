@@ -448,9 +448,10 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     // 166 (baixa automática do Pix das parcelas, L1, 16/12/2026): a baixa em si entra no pacote como recebimento (pagamento_recebimentos).
     empresa_pix_provedor: 'Conexão da conta Asaas do buffet (credencial cifrada, hashes do código e do token do webhook); credencial, não dado da empresa.',
     pix_provedor_rotas: 'Rota técnica do webhook (hash do código → conexão); sem dado da empresa.',
-    parcela_cobrancas_pix: 'Controle técnico das cobranças Pix no provedor (ids externos, estado, QR); a baixa entra no pacote como recebimento.',
+    parcela_cobrancas_pix: 'Controle técnico das cobranças Pix no provedor (ids externos, estado, QR); o recebimento confirmado entra no pacote como recebimento.',
     pix_provedor_eventos: 'Recibos técnicos dos avisos do provedor (só ids e estado do processamento).',
-    pix_a_conferir: 'Pendências técnicas da conciliação Pix (evidências e cobrança); a resolução financeira entra no pacote pelos recebimentos e estornos.',
+    pix_a_conferir: 'Lista técnica da conferência Pix (PRONTO/CONFERIR, evidências e resolução); o dinheiro entra no pacote pelos recebimentos e estornos.',
+    pix_cobranca_vistos: 'Fatos e ids do provedor já vistos por cobrança Pix (só identificadores e status), para não avisar de novo.',
     pix_conciliacao_rodadas: 'Controle técnico da rodada de conciliação Pix por empresa (reserva e rodízio; sem dado da empresa).',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',

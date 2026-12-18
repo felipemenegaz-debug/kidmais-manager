@@ -2,23 +2,26 @@
  * Emissão da cobrança Pix dinâmica de uma parcela pela conta do buffet (166, L1). Só serviço: nenhuma rota pública.
  *
  * Três passos, com a rede SEMPRE fora da transação:
- *   1. Transação: trava (agenda/empresa → fechamento → pagamento → cobrança), revalida a parcela na posição atual e
- *      grava a cobrança CRIANDO (o id dela é a externalReference). Duas chamadas simultâneas: o índice parcial e a trava do
- *      pagamento deixam uma só; a outra recebe "em andamento" ou reaproveita a cobrança ativa do mesmo saldo.
+ *   1. Transação: trava (agenda/empresa → fechamento → pagamento → cobrança), revalida a parcela na posição atual. Linha
+ *      aberta na lista da parcela = nenhum QR. Cobrança ATIVA do mesmo saldo, vencimento e QR válido é reaproveitada; com
+ *      saldo ou vencimento diferente ou QR vencido, é aposentada SÓ do nosso lado (segue lida, nenhum DELETE) e uma nova
+ *      CRIANDO é reservada na mesma transação (o id dela é a externalReference). Duas chamadas simultâneas: o índice
+ *      parcial e a trava do pagamento deixam uma só.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje).
- *   3. Transação: ATIVA com o QR (QR já vencido no relógio da conclusão não sai: vai a CANCELANDO); ou pendência e
- *      CONFERIR sem QR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta conclusiva: NUNCA
- *      repete o POST; a conciliação procura pela referência); ou FALHOU (não enviado ou recusa definitiva 4xx). Cobrança
- *      que saiu de CRIANDO durante o POST só ganha o id (nenhum QR sai).
+ *   3. Transação: ATIVA com o QR, entregue só sem linha aberta na parcela e com o QR ainda válido (vencido = EXPIRADA); ou
+ *      aposentada com linha CONFERIR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta
+ *      conclusiva: NUNCA repete o POST; a leitura procura pela referência); ou FALHOU (não enviado ou recusa definitiva
+ *      4xx). Cobrança que saiu de CRIANDO durante o POST só ganha o id (nenhum QR sai).
  * PIX_PARCELA_PROVEDOR_ENABLED desliga só este caminho.
  */
+import type { DbExecutor } from '../../../db/contracts';
 import { flagLigada } from '../../../config/ler';
 import { documentoDoSnapshot } from '../../../identidade/documento';
 import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
-import { avisar, travarCobranca } from './conciliacao.ts';
+import { registrarLinha, travarCobranca } from './conciliacao.ts';
 import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
@@ -29,8 +32,13 @@ export type ResultadoEmissao =
   | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
       | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU'; cobrancaId?: string };
 
-type LinhaCobranca = { id: string; estado: string; cancelar: boolean; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string; expira_em: string | null };
-const COLUNAS = `id::text, estado, cancelar, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
+type LinhaCobranca = { id: string; estado: string; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string; expira_em: string | null };
+const COLUNAS = `id::text, estado, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
+
+/** Linha aberta na lista da parcela (PRONTO ou CONFERIR): nenhum QR, nem o dinâmico nem o da chave. */
+async function linhaAberta(tx: DbExecutor, empresaId: string, parcelaId: string) {
+  return (await tx.query(`SELECT 1 FROM pix_a_conferir WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado = 'ABERTO' LIMIT 1`, [empresaId, parcelaId])).rows.length > 0;
+}
 
 function pronta(c: LinhaCobranca, reutilizada: boolean): ResultadoEmissao {
   return { ok: true, reutilizada, cobrancaId: c.id, copiaECola: c.copia_e_cola!, qrSvg: qrSvg(c.copia_e_cola!), valorCentavos: Number(c.valor_centavos), vencimento: c.vencimento, parcela: { numero: c.numero_parcela } };
@@ -53,30 +61,30 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     await travarPagamentoParaPix(tx, empresaId, cadeia.pagamento_id);
     await escopoPix(tx, empresaId);
     // Conexão travada FOR SHARE até o COMMIT da reserva (ordem: pagamento → conexão → cobrança). Desconectar espera a
-    // CRIANDO ser gravada e a marca para cancelar; se desconectou antes, a releitura depois da espera não acha ATIVA.
+    // CRIANDO ser gravada e a aposenta; se desconectou antes, a releitura depois da espera não acha ATIVA.
     const conexao = await conexaoAtiva(tx, empresaId, true);
     if (!conexao) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_NAO_CONECTADO' } };
     const titulo = await tituloElegivel(tx, empresaId, cadeia, hoje);
     if (!titulo) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_SEM_SALDO' } };
-    if ((await tx.query(`SELECT 1 FROM pix_a_conferir WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado = 'ABERTO'
-         UNION ALL SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado = 'CONFERIR' AND encerrada_no_provedor_em IS NULL`,
-        [empresaId, parcelaId])).rows.length)
-      return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_CONFERENCIA' } };
+    if (await linhaAberta(tx, empresaId, parcelaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_CONFERENCIA' } };
     const aberta = (await tx.query<LinhaCobranca>(
-      `SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA', 'CANCELANDO') FOR UPDATE`,
+      `SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA') FOR UPDATE`,
       [empresaId, parcelaId])).rows[0];
     if (aberta) {
+      if (aberta.estado !== 'ATIVA') return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
       const mesmoVencimento = aberta.parcela_vencimento === titulo.vencimento;
-      if (aberta.estado === 'ATIVA' && !aberta.cancelar && Number(aberta.valor_centavos) === titulo.saldoCentavos && mesmoVencimento && aberta.copia_e_cola && aberta.conexao_id === conexao.id) {
-        // QR já vencido (virada do dia) nunca é mostrado de novo: a conciliação o expira e exclui antes de um novo existir.
-        if (!qrVencido(aberta, deps.agora())) return { tipo: 'pronta', resultado: pronta(aberta, true) };
+      const mesmoSaldo = Number(aberta.valor_centavos) === titulo.saldoCentavos;
+      const vencido = Boolean(aberta.copia_e_cola) && qrVencido(aberta, deps.agora());
+      if (mesmoSaldo && mesmoVencimento && aberta.conexao_id === conexao.id && !vencido) {
+        if (aberta.copia_e_cola) return { tipo: 'pronta', resultado: pronta(aberta, true) };
+        // Sem QR ainda: a leitura busca o QR da cobrança ligada.
         return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
       }
-      if (aberta.estado === 'ATIVA' && (Number(aberta.valor_centavos) !== titulo.saldoCentavos || !mesmoVencimento))
-        // Saldo ou vencimento mudou com o QR aberto: o antigo vai para cancelamento no provedor; um novo só depois de confirmado.
-        await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, $2::text) WHERE id = $1::uuid`,
-          [aberta.id, mesmoVencimento ? 'SALDO_ALTERADO' : 'PARCELA_ALTERADA']);
-      return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
+      // Não vale mais (QR vencido, saldo ou vencimento alterado): aposenta só do nosso lado (segue lida; crédito nela abre
+      // CONFERIR) e reserva a nova abaixo, na mesma transação.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2, motivo_cancelamento = coalesce(motivo_cancelamento, $3::text) WHERE id = $1::uuid`,
+        [aberta.id, vencido && mesmoSaldo && mesmoVencimento ? 'EXPIRADA' : 'CANCELADA',
+          vencido && mesmoSaldo && mesmoVencimento ? 'EXPIRADA' : !mesmoVencimento ? 'PARCELA_ALTERADA' : !mesmoSaldo ? 'SALDO_ALTERADO' : 'CONEXAO_ALTERADA']);
     }
     // Contratante da versão financeiramente reconhecida (sob a trava do pagamento), nunca o cadastro atual do cliente.
     // Troca de contratante com o QR aberto não cancela: o Pix paga a parcela do pagamento, e a baixa revalida saldo e vencimento.
@@ -137,23 +145,26 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
     if (!pagavelComoPix(criada!)) {
-      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, nenhum QR sai e a Gestão recebe a pendência.
-      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid`, [atual.id, criada!.id]);
+      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta (segue lida), nenhum QR sai e a
+      // equipe recebe a linha CONFERIR.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = 'NAO_PAGAVEL_COMO_PIX' WHERE id = $1::uuid`,
+        [atual.id, criada!.id]);
       const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
-      await avisar(tx, c, [evidenciaDe(criada!, c.id, undefined)], deps.log);
+      await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada!, c.id, undefined)] }, deps.log);
       deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
       return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
     }
-    const estado = atual.cancelar ? 'CANCELANDO' : 'ATIVA';
     const linha = (await tx.query<LinhaCobranca>(
-      `UPDATE parcela_cobrancas_pix SET estado = $2, id_externo = $3, copia_e_cola = $4, expira_em = $5 WHERE id = $1::uuid RETURNING ${COLUNAS}`,
-      [atual.id, estado, criada!.id, qr?.copiaECola ?? null, qr?.expiraEm ?? null])).rows[0];
-    if (estado === 'ATIVA' && linha.copia_e_cola && qrVencido(linha, deps.agora())) {
-      // Venceu entre a resposta do provedor e a conclusão: não entrega; a conciliação exclui e só então libera a parcela.
-      await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELANDO', cancelar = true, motivo_cancelamento = coalesce(motivo_cancelamento, 'EXPIRADA') WHERE id = $1::uuid`, [atual.id]);
+      `UPDATE parcela_cobrancas_pix SET estado = 'ATIVA', id_externo = $2, copia_e_cola = $3, expira_em = $4 WHERE id = $1::uuid RETURNING ${COLUNAS}`,
+      [atual.id, criada!.id, qr?.copiaECola ?? null, qr?.expiraEm ?? null])).rows[0];
+    if (linha.copia_e_cola && qrVencido(linha, deps.agora())) {
+      // Venceu entre a resposta do provedor e a conclusão: não entrega; aposenta só do nosso lado (segue lida).
+      await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'EXPIRADA', motivo_cancelamento = coalesce(motivo_cancelamento, 'EXPIRADA') WHERE id = $1::uuid`, [atual.id]);
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
-    if (estado === 'ATIVA' && linha.copia_e_cola) return pronta(linha, false);
+    // Linha aberta na parcela (aviso que chegou durante o POST): nenhum QR sai.
+    if (await linhaAberta(tx, empresaId, parcelaId)) return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
+    if (linha.copia_e_cola) return pronta(linha, false);
     return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
   });
 }

@@ -3,15 +3,15 @@
  *
  * O código da URL (por conexão) só é resolvido pelo hash (kidmais166_rota_webhook); o token do cabeçalho é comparado
  * em tempo constante com o hash guardado. Corpo ≤ 64 KB. Grava só id do evento, tipo, id do pagamento e a referência
- * (só UUID completo; nada de CPF, valor ou corpo) e responde 200; a conciliação liga o aviso à cobrança só pelo banco e
- * reconsulta o provedor. Ordem e repetição são indiferentes. A rota de qualquer versão vale, desconectada e sem
+ * (só UUID completo; nada de CPF, valor ou corpo) e responde 200; a leitura liga o aviso à cobrança só pelo banco e
+ * reconsulta o provedor. Nunca grava dinheiro. Ordem e repetição são indiferentes. A rota de qualquer versão vale, desconectada e sem
  * credencial inclusive (a rota nunca é apagada). Sem a 166: 404.
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
 import { CABECALHO_TOKEN, CorpoInvalido, lerCorpoLimitado, type ConsumirLimite } from '../../../assinatura/webhook-asaas.ts';
 import { extrairEventoPix } from './evento.ts';
-import { escopoPix, pixProvedorInstalado, sha256 } from './banco.ts';
+import { escopoPix, pixProvedorInstalado, sha256, travarContaPix, type ContaPix } from './banco.ts';
 
 export { extrairEventoPix };
 export const REGRA_IP_PIX = { namespace: 'WEBHOOK_PIX_PARCELA', janelaSegundos: 60, limite: 600 };
@@ -72,6 +72,12 @@ export async function receberWebhookPix(request: Request, codigo: string, deps: 
     // cobrança nossa, ele ainda acorda (e, se anormal, abre pendência) pela versão mais nova da mesma conta.
     // Idempotente por VERSÃO da conexão: o mesmo evento chegando pela rota da versão nova (mesma conta reconectada) não
     // impede a rota da versão que drena de guardar o seu; cada versão concilia só as próprias cobranças.
+    // Trava comum da conta, COMPARTILHADA, antes da conexão (ordem conta → conexão): o clique (exclusiva) ou vê este aviso
+    // já gravado, ou o aviso só é gravado depois do commit do clique (e então abre linha nova se não for normal).
+    const conta = (await tx.query<ContaPix>('SELECT empresa_id::text, provedor, ambiente, conta_id FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid',
+      [conexaoId, empresaId])).rows[0];
+    if (!conta) return 'SEM_CONEXAO' as const;
+    await travarContaPix(tx, conta, false);
     const existe = (await tx.query('SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid FOR SHARE',
       [conexaoId, empresaId])).rows.length > 0;
     if (!existe) return 'SEM_CONEXAO' as const;

@@ -31,7 +31,6 @@ export interface ProvedorPix {
   consultar(id: string): Promise<CobrancaProvedor>;
   /** Todos os pagamentos com a referência; parou no meio = ProvedorPixError com os já lidos em `parciais`. */
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;
-  excluir(id: string): Promise<void>;
   /** Número de devoluções (totalCount; sem ele, o tamanho da 1ª página). Sem totalCount, devolução além da 1ª página só aparece por aviso. */
   devolucoes(id: string): Promise<number>;
 }

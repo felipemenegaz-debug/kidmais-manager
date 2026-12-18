@@ -2,12 +2,11 @@ import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../db/contracts';
 import { consultarSessao } from '../../autenticacao/service';
 import { lerPosicaoFinanceira, type PosicaoFinanceira } from '../repositories/alteracao-financeira.repository';
-import { registrarEventoFinanceiro, registrarEventoSistemaPix, conferirPosicao, simularPosicao } from './alteracao-financeira.service';
+import { registrarEventoFinanceiro, conferirPosicao, simularPosicao } from './alteracao-financeira.service';
 import { gravarCronograma } from './cronograma.service';
 import type { PedidoResolucao } from './alteracao-financeira.models';
 import { reaisCentavos, recusarFinanceiro } from './alteracao-financeira-core';
 import type { PagamentoServiceContext } from './models';
-import { sistemaPixDo } from './ator-sistema-pix';
 
 export async function posicaoDoPagamento(tx:DbExecutor,pagamentoId:string){
  const row=(await tx.query<{contrato_id:string}>('SELECT v.contrato_id FROM pagamentos p JOIN contrato_versoes v ON v.id=p.contrato_versao_id WHERE p.id=$1',[pagamentoId])).rows[0];
@@ -28,19 +27,10 @@ export function validarCapacidadeConsolidada(p:PosicaoFinanceira,valor:number,al
 
 /** A identidade operacional é conferida na mesma transação do fato. */
 export async function eventoMovimento(tx:DbExecutor,p:PosicaoFinanceira,ctx:PagamentoServiceContext,tipo:'RECEBIMENTO_REGISTRADO'|'RECEBIMENTO_CONFIRMADO'|'ESTORNO_SOLICITADO'|'ESTORNO_CONFIRMADO',id:string,extra:Record<string,unknown>={}){
- const sistema=sistemaPixDo(ctx);
- let eventoId:string;
- if(sistema){
-  // 166: baixa automática do Pix. Só a confirmação do recebimento conciliado; o banco confere cobrança e recebimento.
-  if(tipo!=='RECEBIMENTO_CONFIRMADO')recusarFinanceiro('OPERACAO_NAO_AUTORIZADA','O sistema só confirma recebimento Pix conciliado.',403);
-  const depois=await lerPosicaoFinanceira(tx,p.contrato.id,true);
-  eventoId=await registrarEventoSistemaPix(tx,p,{requestId:ctx.requestId??randomUUID(),cobrancaPixId:sistema.cobrancaPixId},{tipo,chave:randomUUID(),pedido:{tipo,id,...extra},resultado:{movimentoId:id,cobrancaPixId:sistema.cobrancaPixId,...extra},depois:depois.posicao});
- } else {
  const sessao=await consultarSessao(ctx.token??'',tx,true);
  if(sessao.usuario_id!==ctx.usuarioId)recusarFinanceiro('OPERACAO_NAO_AUTORIZADA','Sessão e responsável financeiro divergentes.',403);
  const depois=await lerPosicaoFinanceira(tx,p.contrato.id,true);
- eventoId=await registrarEventoFinanceiro(tx,p,sessao,{token:ctx.token!,requestId:ctx.requestId??randomUUID(),ip:ctx.ip??null,userAgent:ctx.userAgent??null},{tipo,chave:randomUUID(),pedido:{tipo,id,...extra},resultado:{movimentoId:id,...extra},depois:depois.posicao});
- }
+ const eventoId=await registrarEventoFinanceiro(tx,p,sessao,{token:ctx.token!,requestId:ctx.requestId??randomUUID(),ip:ctx.ip??null,userAgent:ctx.userAgent??null},{tipo,chave:randomUUID(),pedido:{tipo,id,...extra},resultado:{movimentoId:id,...extra},depois:depois.posicao});
  const recebimento=tipo.startsWith('RECEBIMENTO');
  // O contexto de origem nasce uma vez. A confirmação posterior tem seu próprio evento.
  await tx.query(`INSERT INTO pagamento_movimentos_contextos(pagamento_id,recebimento_id,estorno_id,evento_id,versao_financeira_id,pagador_cliente_id,identidade_economica_snapshot)

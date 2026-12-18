@@ -1,17 +1,17 @@
 /**
- * Decisão da conciliação do Pix das parcelas (166, desenho r7 "na dúvida, avisa"): função PURA, sem banco nem rede.
+ * Classificação da leitura do Pix das parcelas (166, desenho "confirmar com um clique"): função PURA, sem banco nem rede.
  *
- * Princípios: (1) só o caminho normal exato dá baixa; (2) anormal precisa de UMA evidência, normal precisa de TODAS as
- * fontes respondidas, e fonte que falhou nunca apaga evidência de outra; (3) o que não está na lista fechada de situações
- * normais (status, combinação ou estado desconhecidos inclusive) vira AVISAR: é o padrão; (4) é o chamador que garante
- * que aviso ligado a uma cobrança só se encerra com pendência ou com consulta completa normal.
+ * O sistema nunca grava dinheiro: a leitura só diz NADA (nada a fazer), PRONTO (crédito exato, pronto para a equipe
+ * confirmar com um clique) ou CONFERIR (qualquer outra coisa: é o padrão). Princípios: (1) PRONTO só no caminho normal
+ * exato, com todas as fontes respondidas; (2) anormal precisa de UMA evidência, e fonte que falhou nunca apaga evidência
+ * de outra; (3) o que não está na lista fechada de situações normais vira CONFERIR.
  */
 import { STATUS_DISPUTA, type CobrancaProvedor } from '../provedor/contrato.ts';
 import { hojeBrasilia } from '../../../financeiro/calculos.ts';
 
 /** CRIANDO há menos disto: a emissão ainda pode gravar o id; espera, sem consultar nem contar prazo. */
 export const CRIANDO_PARADO_MS = 2 * 60_000;
-/** Sem conclusão por tanto tempo (ou cobrança sem id e sem achado em CONFERIR): avisa / conta a ausência. */
+/** Sem conclusão por tanto tempo: avisa. Aposentada sem id e sem achado por tanto tempo: deixa de ser lida. */
 export const PRAZO_SEM_CONCLUSAO_MS = 24 * 60 * 60_000;
 
 /** Status de quem já recebeu (mesmo que depois devolvido ou disputado): a lista de devoluções é pedida para todos. */
@@ -20,8 +20,7 @@ const emAberto = (s: string) => s === 'PENDING' || s === 'OVERDUE';
 
 /** O que a decisão precisa da cobrança (lida no banco no início do item). */
 export type CobrancaObservada = {
-  id: string; estado: string; idExterno: string | null; valorCentavos: number; cancelar: boolean;
-  criadaEm: Date; qrVencido: boolean; temQr: boolean;
+  id: string; estado: string; idExterno: string | null; valorCentavos: number; criadaEm: Date; temQr: boolean;
 };
 
 /**
@@ -43,18 +42,21 @@ export type Observacao = {
 
 export type DadosCredito = { taxaCentavos: number; recebidoEm: string };
 
+/**
+ * NADA: encerrar = a aposentada (ou a ATIVA excluída no provedor) comprovadamente não é mais pagável. CONFERIR: encerrar idem,
+ * para a aposentada creditada sair da fila de leitura. LIGAR: grava o id achado pela referência (CRIANDO, INCERTA ou aposentada
+ * sem id). PRONTO: o crédito exato e os dados para a sugestão da linha.
+ */
 export type Decisao =
   | { acao: 'ESPERAR' }
-  | { acao: 'NORMAL' }
   | { acao: 'LIGAR'; id: string }
-  | { acao: 'BAIXAR'; pagamento: CobrancaProvedor; dados: DadosCredito }
-  | { acao: 'EXCLUIR' }
-  | { acao: 'ENCERRAR' }
   | { acao: 'BUSCAR_QR' }
   | { acao: 'INCONCLUSIVO' }
-  | { acao: 'AVISAR'; evidencias: string[] }
-  /** CONFERIR: avisa o que for novo; encerrar = marca não pagável (true), limpa a marca (false) ou mantém (null). */
-  | { acao: 'CONFERIR'; evidencias: string[]; encerrar: boolean | null };
+  | { acao: 'NADA'; encerrar: boolean }
+  | { acao: 'PRONTO'; pagamento: CobrancaProvedor; dados: DadosCredito; evidencias: string[] }
+  | { acao: 'CONFERIR'; evidencias: string[]; encerrar: boolean };
+
+export const APOSENTADA: ReadonlySet<string> = new Set(['CANCELADA', 'EXPIRADA']);
 
 /** Toda resposta de toda fonte, sem deduplicar (consulta do gravado, dos avisados, busca e busca parcial). */
 export function versoesDe(o: Observacao): CobrancaProvedor[] {
@@ -150,12 +152,13 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
   switch (c.estado) {
     case 'CRIANDO': case 'INCERTA':
       return exato && !p.excluida && ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED'].includes(p.status);
-    case 'ATIVA': case 'CANCELANDO':
+    case 'ATIVA':
       return principal && (emAberto(p.status) || (!p.excluida && (p.status === 'RECEIVED' || p.status === 'CONFIRMED')));
     case 'PAGA':
       return principal && !p.excluida && p.status === 'RECEIVED';
+    // Aposentada: só sem crédito. Crédito numa cobrança aposentada sempre vai para a equipe conferir.
     case 'CANCELADA': case 'EXPIRADA':
-      return principal && p.excluida && emAberto(p.status);
+      return (c.idExterno ? principal : exato) && emAberto(p.status);
     default:
       return false;
   }
@@ -166,42 +169,40 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   const pagamentos = pagamentosDe(o);
   const evidencias = evidenciasDe(c, o);
   const inteira = completa(o);
-  if (c.estado === 'CONFERIR') {
-    // Pagável visto por qualquer fonte limpa a marca de encerrada (mesmo com outra fonte sem resposta); só a observação
-    // completa sem nada pagável a põe; incompleta sem pagável visto mantém.
-    const semProva = !c.idExterno && pagamentos.length === 0 && agora.getTime() - c.criadaEm.getTime() < PRAZO_SEM_CONCLUSAO_MS;
-    return { acao: 'CONFERIR', evidencias, encerrar: pagavelVisto(c, o) ? false : !inteira || semProva ? null : true };
-  }
-  // Avisar sempre leva ao menos uma evidência (sem pagamento nenhum visto: a própria cobrança, sem pagamento).
-  const aviso: Decisao = { acao: 'AVISAR', evidencias: evidencias.length ? evidencias : [`${c.id}:SEM_PAGAMENTO`] };
+  const aposentada = APOSENTADA.has(c.estado);
+  // Aposentada sai da fila só com leitura completa sem nada pagável (a sem id, só depois do prazo: o POST pode ter chegado).
+  const encerrar = aposentada && inteira && !pagavelVisto(c, o)
+    && (Boolean(c.idExterno) || agora.getTime() - c.criadaEm.getTime() >= PRAZO_SEM_CONCLUSAO_MS);
+  // Conferir sempre leva ao menos uma evidência (sem pagamento nenhum visto: a própria cobrança, sem pagamento).
+  const conferir: Decisao = { acao: 'CONFERIR', evidencias: evidencias.length ? evidencias : [`${c.id}:SEM_PAGAMENTO`], encerrar };
   // Evidência anormal: uma basta, com ou sem as outras fontes.
-  const ausenteNormal = ['CANCELADA', 'EXPIRADA', 'FALHOU'].includes(c.estado);
+  const ausenteNormal = aposentada || c.estado === 'FALHOU' || c.estado === 'ATIVA';
   if (o.busca === 'LISTA_LONGA' || o.avisadosDemais || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
       || divergentes(o).length > 0 || avisadosAusentes(o).length > 0
-      || versoesDe(o).some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return aviso;
+      || versoesDe(o).some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return conferir;
   if (!inteira) return { acao: 'INCONCLUSIVO' };
   const p = pagamentos[0] as CobrancaProvedor | undefined;
   switch (c.estado) {
     case 'CRIANDO': case 'INCERTA':
       return p ? { acao: 'LIGAR', id: p.id } : { acao: 'INCONCLUSIVO' };
-    case 'ATIVA': case 'CANCELANDO': {
-      if (!p) return aviso;
+    case 'ATIVA': {
+      // Excluída no provedor por outra pessoa (ou 404 sem nada na busca): aposenta do nosso lado, já encerrada.
+      if (!p || p.excluida) return { acao: 'NADA', encerrar: true };
       if (p.status === 'RECEIVED') {
         const dados = dadosDoCredito(p, agora);
-        return dados ? { acao: 'BAIXAR', pagamento: p, dados } : { acao: 'INCONCLUSIVO' };
+        return dados ? { acao: 'PRONTO', pagamento: p, dados, evidencias } : conferir;
       }
       if (p.status === 'CONFIRMED') return { acao: 'INCONCLUSIVO' };
-      if (p.excluida) return { acao: 'ENCERRAR' };
-      if (c.estado === 'CANCELANDO' || c.cancelar || c.qrVencido) return { acao: 'EXCLUIR' };
-      return c.temQr ? { acao: 'NORMAL' } : { acao: 'BUSCAR_QR' };
+      return c.temQr ? { acao: 'NADA', encerrar: false } : { acao: 'BUSCAR_QR' };
     }
     case 'PAGA':
-      return p ? { acao: 'NORMAL' } : aviso;
+      return p ? { acao: 'NADA', encerrar: false } : conferir;
     case 'CANCELADA': case 'EXPIRADA':
-      return p || o.principal === 'AUSENTE' ? { acao: 'NORMAL' } : aviso;
+      if (p && !c.idExterno) return { acao: 'LIGAR', id: p.id };
+      return { acao: 'NADA', encerrar };
     case 'FALHOU':
-      return p ? aviso : { acao: 'NORMAL' };
+      return p ? conferir : { acao: 'NADA', encerrar: false };
     default:
-      return aviso;
+      return conferir;
   }
 }
