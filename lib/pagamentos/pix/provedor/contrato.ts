@@ -29,6 +29,7 @@ export interface ProvedorPix {
   criarCobranca(dados: { cliente: string; valorCentavos: number; vencimento: string; descricao: string; referencia: string }): Promise<CobrancaProvedor>;
   qrCode(id: string): Promise<QrCodeProvedor>;
   consultar(id: string): Promise<CobrancaProvedor>;
+  /** Todos os pagamentos com a referência; parou no meio = ProvedorPixError com os já lidos em `parciais`. */
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;
   excluir(id: string): Promise<void>;
   /** Número de devoluções (totalCount; sem ele, o tamanho da 1ª página). Sem totalCount, devolução além da 1ª página só aparece por aviso. */
@@ -43,14 +44,18 @@ export interface ProvedorPix {
  *   INCERTO           — enviado sem resposta conclusiva (tempo esgotado, rede, 5xx, 408/429, resposta ilegível).
  *   LISTA_LONGA       — a busca pela referência passou do teto curto de páginas: há várias cobranças com ela (destino
  *                       definitivo: a conferir, com o bloqueio mantido).
+ * `parciais`: na busca pela referência, os pagamentos válidos já lidos antes de ela parar (falha numa página seguinte,
+ * item ilegível ou teto): são evidência, mas a busca não terminou (nunca prova ausência).
  */
 export type ClasseErroPix = 'NAO_ENVIADO' | 'RECUSADO' | 'NAO_ENCONTRADA' | 'INCERTO' | 'LISTA_LONGA';
 export class ProvedorPixError extends Error {
   readonly code: ClasseErroPix;
-  constructor(code: ClasseErroPix) {
+  readonly parciais: readonly CobrancaProvedor[];
+  constructor(code: ClasseErroPix, parciais: readonly CobrancaProvedor[] = []) {
     super(`PROVEDOR_PIX_${code}`);
     this.name = 'ProvedorPixError';
     this.code = code;
+    this.parciais = parciais;
   }
 }
 

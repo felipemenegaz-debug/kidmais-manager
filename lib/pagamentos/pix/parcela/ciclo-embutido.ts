@@ -1,11 +1,11 @@
 /**
- * Ciclo embutido da conciliação Pix das parcelas (166): no web, como os avisos do comprovante. Só liga com a chave de
- * cifra configurada; sem a 166 instalada, cada rodada não faz nada. 60 s até a 1ª rodada, depois a cada 2 min.
+ * Ciclo embutido da conciliação Pix das parcelas (166): no web, como os avisos do comprovante. Liga sempre: sem a 166
+ * instalada, cada rodada não faz nada; sem a chave de cifra (credencial ilegível), a conciliação segue o caminho "sem
+ * provedor" e a Gestão recebe SEM_CONCLUSAO em 24 h. 60 s até a 1ª rodada, depois a cada 2 min.
  * Uma rodada por vez, com teto: rodada presa além de TETO_RODADA_MS não segura as seguintes (rodada.ts).
  */
 import { registrarEventoPixParcela } from './log.ts';
 import { registrar } from '../../../log/registro';
-import { chaveDeCifraConfigurada } from '../provedor/credencial.ts';
 import { depsPadrao } from './banco.ts';
 import { cicloPixParcelas } from './conciliacao.ts';
 import { criarRodadaUnica } from './rodada.ts';
@@ -17,7 +17,7 @@ const TETO_RODADA_MS = 15 * 60_000;
 let ligado = false;
 
 export function ligarCicloPixParcelas(env: Record<string, string | undefined> = process.env) {
-  if (ligado || !chaveDeCifraConfigurada(env)) return false;
+  if (ligado) return false;
   ligado = true;
   const rodar = criarRodadaUnica(async () => {
     try {

@@ -62,7 +62,9 @@ export async function receberWebhookPix(request: Request, codigo: string, deps: 
   }
   if (!evento) return resposta(400);
   const { empresaId, conexaoId, provedor } = triagem;
-  const relevante = evento.tipo.startsWith('PAYMENT_') && (evento.pagamentoId !== null || evento.referencia !== null);
+  // Todo aviso válido com id de pagamento ou referência vai à fila, qualquer que seja o tipo (prefixo inclusive): quem
+  // decide é a conciliação (liga pela conta e pela lista fechada TIPOS_NORMAIS; tipo desconhecido ligado = pendência).
+  const relevante = evento.pagamentoId !== null || evento.referencia !== null;
   const gravado = await deps.transacao(async (tx) => {
     await escopoPix(tx, empresaId);
     // Serializa a chegada do aviso com o apagamento da credencial (que trava a conexão FOR UPDATE e só depois confere os

@@ -110,8 +110,8 @@ function referenciaOpaca(valor: unknown): string | null {
 }
 
 /**
- * Cobrança do provedor. Id sempre validado. Com referência que pode ser nossa (UUID), todo campo é estrito (ilegível =
- * INCERTO: nunca decide crédito com dado duvidoso). Cobrança alheia (sem referência ou referência que não é UUID) só
+ * Cobrança do provedor. Id sempre validado. Com referência que pode ser nossa (UUID), todo campo é estrito, `deleted`
+ * inclusive (ausente ou fora do tipo = INCERTO: nunca um padrão favorável, nunca decide crédito com dado duvidoso). Cobrança alheia (sem referência ou referência que não é UUID) só
  * precisa do id e da referência para ser descartada: campo fora do formato não a torna INCERTA (vira neutro, nunca usado
  * para baixa).
  */
@@ -134,7 +134,8 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     referencia,
     vencimento: campo(() => texto(p.dueDate, DATA), '1970-01-01'),
     pagoEm: campo(() => data(p.clientPaymentDate) ?? data(p.paymentDate), null),
-    excluida: p.deleted === true,
+    // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
+    excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
   };
 }
 
@@ -210,7 +211,8 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
    * ausência (busca pela referência) nunca conclui com a lista pela metade. `achou` para cedo quando um item
    * já responde (chave ativa, cliente existente, carteira).
    */
-  async function listaInteira(caminho: string, achou?: (item: unknown) => boolean, paginas = PAGINAS_MAX_PIX, teto: 'INCERTO' | 'LISTA_LONGA' = 'INCERTO'): Promise<unknown[]> {
+  async function listaInteira(caminho: string, achou?: (item: unknown) => boolean, paginas = PAGINAS_MAX_PIX, teto: 'INCERTO' | 'LISTA_LONGA' = 'INCERTO',
+    aoLer?: (pagina: unknown[]) => void): Promise<unknown[]> {
     const itens: unknown[] = [];
     const sep = caminho.includes('?') ? '&' : '?';
     // O offset anda pelo que veio (o provedor pode devolver menos que o pedido).
@@ -219,6 +221,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       const d = lista(r);
       if (d.length > PAGINA_PIX) throw new ProvedorPixError('INCERTO');
       itens.push(...d);
+      aoLer?.(d);
       if (achou && d.some(achou)) return itens;
       const mais = (r as { hasMore?: unknown }).hasMore;
       if (mais === false) return itens;
@@ -256,8 +259,12 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     async qrCode(cobranca) {
       const r = (await chamar('GET', `/payments/${id(cobranca)}/pixQrCode`)) as { payload?: unknown; expirationDate?: unknown } | null;
       const copiaECola = texto(r?.payload, /^[\x20-\x7e]{20,1000}$/);
-      const expira = typeof r?.expirationDate === 'string' ? new Date(r.expirationDate.replace(' ', 'T') + (r.expirationDate.length <= 19 ? '-03:00' : '')) : null;
-      return { copiaECola, expiraEm: expira && !Number.isNaN(expira.getTime()) ? expira : null };
+      // Validade ausente = sem validade própria (vale o vencimento); presente e fora do formato = INCERTO.
+      if (r?.expirationDate == null) return { copiaECola, expiraEm: null };
+      const bruto = texto(r.expirationDate, /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?/);
+      const expira = new Date(bruto.replace(' ', 'T') + (bruto.length <= 19 ? '-03:00' : ''));
+      if (Number.isNaN(expira.getTime())) throw new ProvedorPixError('INCERTO');
+      return { copiaECola, expiraEm: expira };
     },
     async consultar(cobranca) {
       const r = lerCobranca(await chamar('GET', `/payments/${id(cobranca)}`));
@@ -267,8 +274,25 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     },
     async buscarPorReferencia(referencia) {
       if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(referencia)) throw new ProvedorPixError('NAO_ENVIADO');
-      return (await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`, undefined, PAGINAS_MAX_REFERENCIA, 'LISTA_LONGA')).map(lerCobranca)
-        .filter((c) => c.referencia === referencia);
+      // Cada página lida fica (válidos em `lidos`): falha numa página seguinte, teto ou item ilegível nunca jogam fora o que
+      // já veio. Item ilegível ou com outra referência (o filtro não foi aplicado como pedido) = busca INCERTA.
+      const lidos: CobrancaProvedor[] = [];
+      let duvidosa = false;
+      const ler = (pagina: unknown[]) => {
+        for (const bruto of pagina) {
+          try {
+            const c = lerCobranca(bruto);
+            if (c.referencia === referencia) lidos.push(c); else duvidosa = true;
+          } catch { duvidosa = true; }
+        }
+      };
+      try {
+        await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`, undefined, PAGINAS_MAX_REFERENCIA, 'LISTA_LONGA', ler);
+      } catch (e) {
+        throw new ProvedorPixError(e instanceof ProvedorPixError ? e.code : 'INCERTO', lidos);
+      }
+      if (duvidosa) throw new ProvedorPixError('INCERTO', lidos);
+      return lidos;
     },
     async excluir(cobranca) {
       const r = (await chamar('DELETE', `/payments/${id(cobranca)}`)) as { deleted?: unknown } | null;

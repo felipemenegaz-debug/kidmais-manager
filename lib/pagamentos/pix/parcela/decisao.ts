@@ -26,12 +26,17 @@ export type CobrancaObservada = {
 
 /**
  * Observação (rede, fora da transação). principal: consulta do id gravado (null = sem id; 'AUSENTE' = 404; 'FALHOU' = sem
- * resposta). busca: pagamentos com a nossa referência. devolucao: número de devoluções por id de pagamento com crédito (evidência
- * DEVOLUCAO_<n>; a decisão só distingue 0 de mais de 0).
+ * resposta). avisados: consulta direta dos OUTROS ids avisados com a nossa referência na mesma conta (até o teto;
+ * avisadosDemais = havia mais). busca: pagamentos com a nossa referência; buscaParcial: os válidos já lidos de uma busca
+ * que não terminou. devolucao: número de devoluções por id de pagamento com crédito (evidência DEVOLUCAO_<n>; a decisão só
+ * distingue 0 de mais de 0). Toda resposta fica: o mesmo id visto diferente por duas fontes é evidência (DIVERGENTE).
  */
 export type Observacao = {
   principal: CobrancaProvedor | 'AUSENTE' | 'FALHOU' | null;
+  avisados?: readonly { id: string; r: CobrancaProvedor | 'AUSENTE' | 'FALHOU' }[];
+  avisadosDemais?: boolean;
   busca: readonly CobrancaProvedor[] | 'LISTA_LONGA' | 'FALHOU';
+  buscaParcial?: readonly CobrancaProvedor[];
   /** Número de devoluções do pagamento (para a decisão só vale 0 ou mais de 0). */
   devolucao: ReadonlyMap<string, number | 'FALHOU'>;
 };
@@ -51,20 +56,44 @@ export type Decisao =
   /** CONFERIR: avisa o que for novo; encerrar = marca não pagável (true), limpa a marca (false) ou mantém (null). */
   | { acao: 'CONFERIR'; evidencias: string[]; encerrar: boolean | null };
 
-/** Pagamentos vistos, sem repetir id (a consulta direta vale sobre a busca). */
+/** Toda resposta de toda fonte, sem deduplicar (consulta do gravado, dos avisados, busca e busca parcial). */
+export function versoesDe(o: Observacao): CobrancaProvedor[] {
+  const r: CobrancaProvedor[] = [];
+  if (o.principal && typeof o.principal === 'object') r.push(o.principal);
+  for (const a of o.avisados ?? []) if (typeof a.r === 'object') r.push(a.r);
+  if (Array.isArray(o.busca)) r.push(...o.busca);
+  r.push(...(o.buscaParcial ?? []));
+  return r;
+}
+
+/** Pagamentos vistos, um por id (para contar quantos há; a divergência entre versões é tratada à parte). */
 export function pagamentosDe(o: Observacao): CobrancaProvedor[] {
   const porId = new Map<string, CobrancaProvedor>();
-  if (o.principal && typeof o.principal === 'object') porId.set(o.principal.id, o.principal);
-  if (Array.isArray(o.busca)) for (const p of o.busca) if (!porId.has(p.id)) porId.set(p.id, p);
+  for (const p of versoesDe(o)) if (!porId.has(p.id)) porId.set(p.id, p);
   return [...porId.values()];
 }
 
+const assinatura = (p: CobrancaProvedor) => JSON.stringify([p.id, p.status, p.billingType, p.valorCentavos, p.liquidoCentavos, p.referencia,
+  p.vencimento, p.pagoEm, p.excluida]);
+/** Ids vistos diferentes por duas fontes (ou duas vezes na mesma): status, exclusão, forma, referência, valor ou datas. */
+export function divergentes(o: Observacao): string[] {
+  const porId = new Map<string, string>();
+  const r = new Set<string>();
+  for (const p of versoesDe(o)) {
+    const a = assinatura(p);
+    const antes = porId.get(p.id);
+    if (antes === undefined) porId.set(p.id, a); else if (antes !== a) r.add(p.id);
+  }
+  return [...r];
+}
+
+const avisadosAusentes = (o: Observacao) => (o.avisados ?? []).filter((a) => a.r === 'AUSENTE').map((a) => a.id);
 const comDevolucao = (o: Observacao, id: string) => { const n = o.devolucao.get(id); return typeof n === 'number' && n > 0; };
 
-/** Todas as fontes responderam (lista longa é resposta: vira evidência). */
+/** Todas as fontes responderam (lista longa é resposta: vira evidência); busca parcial nunca é completa. */
 export function completa(o: Observacao) {
-  return o.principal !== 'FALHOU' && o.busca !== 'FALHOU'
-    && pagamentosDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
+  return o.principal !== 'FALHOU' && o.busca !== 'FALHOU' && !(o.avisados ?? []).some((a) => a.r === 'FALHOU')
+    && versoesDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
 }
 
 /** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404) ou '<status>:<valor>' com os sufixos que houver. */
@@ -75,16 +104,27 @@ export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: 
 }
 
 export function evidenciasDe(c: CobrancaObservada, o: Observacao) {
-  const r = pagamentosDe(o).map((p) => evidenciaDe(p, c.id, o.devolucao.get(p.id)));
-  if (o.principal === 'AUSENTE' && c.idExterno) r.push(`${c.idExterno}:SEM_PAGAMENTO`);
-  if (o.busca === 'LISTA_LONGA') r.push('LISTA_LONGA');
-  return r;
+  const r = new Set(versoesDe(o).map((p) => evidenciaDe(p, c.id, o.devolucao.get(p.id))));
+  for (const id of divergentes(o)) r.add(`${id}:DIVERGENTE`);
+  if (o.principal === 'AUSENTE' && c.idExterno) r.add(`${c.idExterno}:SEM_PAGAMENTO`);
+  for (const id of avisadosAusentes(o)) r.add(`${id}:NAO_ENCONTRADA`);
+  if (o.busca === 'LISTA_LONGA') r.add('LISTA_LONGA');
+  if (o.avisadosDemais) r.add('AVISADOS_DEMAIS');
+  return [...r];
 }
 
-/** Ainda pode ser paga: algum nosso não excluído fora de crédito, lista longa, principal alheia viva ou observação incompleta. */
+/**
+ * Pagável visto POSITIVAMENTE por alguma fonte (vale com outra fonte sem resposta): algum nosso não excluído fora de
+ * crédito (em qualquer versão), principal alheia viva, lista longa ou avisados além do teto (há cobranças que não vimos).
+ */
+export function pagavelVisto(c: CobrancaObservada, o: Observacao) {
+  return o.busca === 'LISTA_LONGA' || Boolean(o.avisadosDemais)
+    || versoesDe(o).some((p) => !p.excluida && (p.referencia === c.id ? !STATUS_CREDITO.has(p.status) : p.id === c.idExterno));
+}
+
+/** Ainda pode ser paga: visto pagável ou observação incompleta (resposta que falta nunca conta como "não pagável"). */
 export function pagavel(c: CobrancaObservada, o: Observacao) {
-  return !completa(o) || o.busca === 'LISTA_LONGA'
-    || pagamentosDe(o).some((p) => !p.excluida && (p.referencia === c.id ? !STATUS_CREDITO.has(p.status) : p.id === c.idExterno));
+  return !completa(o) || pagavelVisto(c, o);
 }
 
 /**
@@ -127,15 +167,18 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   const evidencias = evidenciasDe(c, o);
   const inteira = completa(o);
   if (c.estado === 'CONFERIR') {
+    // Pagável visto por qualquer fonte limpa a marca de encerrada (mesmo com outra fonte sem resposta); só a observação
+    // completa sem nada pagável a põe; incompleta sem pagável visto mantém.
     const semProva = !c.idExterno && pagamentos.length === 0 && agora.getTime() - c.criadaEm.getTime() < PRAZO_SEM_CONCLUSAO_MS;
-    return { acao: 'CONFERIR', evidencias, encerrar: pagavel(c, o) ? (inteira ? false : null) : semProva ? null : true };
+    return { acao: 'CONFERIR', evidencias, encerrar: pagavelVisto(c, o) ? false : !inteira || semProva ? null : true };
   }
   // Avisar sempre leva ao menos uma evidência (sem pagamento nenhum visto: a própria cobrança, sem pagamento).
   const aviso: Decisao = { acao: 'AVISAR', evidencias: evidencias.length ? evidencias : [`${c.id}:SEM_PAGAMENTO`] };
   // Evidência anormal: uma basta, com ou sem as outras fontes.
   const ausenteNormal = ['CANCELADA', 'EXPIRADA', 'FALHOU'].includes(c.estado);
-  if (o.busca === 'LISTA_LONGA' || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
-      || pagamentos.some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return aviso;
+  if (o.busca === 'LISTA_LONGA' || o.avisadosDemais || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
+      || divergentes(o).length > 0 || avisadosAusentes(o).length > 0
+      || versoesDe(o).some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return aviso;
   if (!inteira) return { acao: 'INCONCLUSIVO' };
   const p = pagamentos[0] as CobrancaProvedor | undefined;
   switch (c.estado) {

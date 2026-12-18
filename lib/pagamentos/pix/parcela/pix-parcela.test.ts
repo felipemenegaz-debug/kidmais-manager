@@ -90,7 +90,7 @@ test("adaptador: redirect proibido, sem cache, chave no cabeçalho e ambiente ca
 });
 
 test("leitura da cobrança: valores com centavos exatos, referência e status validados", () => {
-  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 10.5, netValue: 10.01, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-01", paymentDate: "2027-01-02" };
+  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 10.5, netValue: 10.01, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
   assert.deepEqual(lerCobranca(base), { id: "pay_1", status: "RECEIVED", billingType: "PIX", valorCentavos: 1050, liquidoCentavos: 1001, referencia: "123e4567-e89b-42d3-a456-426614174000", vencimento: "2027-01-01", pagoEm: "2027-01-02", excluida: false });
   assert.throws(() => lerCobranca({ ...base, value: 10.555 }), classe("INCERTO"));
   assert.throws(() => lerCobranca({ ...base, id: "a b" }), classe("INCERTO"));
@@ -266,7 +266,7 @@ function paginado(rotas: Record<string, (u: URL) => unknown>) {
   };
   return { chamadas, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
 }
-const cobrancaCrua = (id: string, extra: Record<string, unknown> = {}) => ({ id, status: "PENDING", billingType: "PIX", value: 10, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-10", ...extra });
+const cobrancaCrua = (id: string, extra: Record<string, unknown> = {}) => ({ id, status: "PENDING", billingType: "PIX", value: 10, externalReference: "123e4567-e89b-42d3-a456-426614174000", dueDate: "2027-01-10", deleted: false, ...extra });
 
 test("achado 5: busca pela referência pagina até hasMore=false — a pagável só na página 2 é achada", async () => {
   const { p, chamadas } = paginado({
@@ -333,4 +333,47 @@ test("achado 7: cobrança alheia com referência livre ('Pedido 42') e campos fo
   assert.equal(lerCobranca({ id: "pay_9", status: "PENDING", value: 1, dueDate: "2027-01-01", externalReference: "a\u0001b" }).referencia, "#ilegivel");
   assert.throws(() => lerCobranca({ id: "pay 9", externalReference: "Pedido 42" }), classe("INCERTO"), "id ilegível segue INCERTO");
   assert.throws(() => lerCobranca(cobrancaCrua("pay_1", { value: 10.555 })), classe("INCERTO"), "a nossa (UUID) segue estrita");
+});
+
+test("r7 Astra achado 5: na nossa, todo campo que sustenta baixa tem o tipo do contrato; fora dele (ou deleted ausente) é INCERTO", () => {
+  const nossa = cobrancaCrua("pay_1", { status: "RECEIVED", netValue: 9.01, paymentDate: "2027-01-10" });
+  assert.equal(lerCobranca(nossa).excluida, false);
+  assert.equal(lerCobranca({ ...nossa, deleted: true }).excluida, true);
+  const ruins: Record<string, unknown>[] = [
+    { deleted: "true" }, { deleted: 1 }, { deleted: null }, { deleted: undefined }, { deleted: "false" },
+    { status: 7 }, { status: "received" }, { value: "10" }, { value: -1 }, { netValue: "9" }, { billingType: 1 }, { billingType: "pix" },
+    { dueDate: 20270110 }, { dueDate: "10/01/2027" }, { paymentDate: "ontem" }, { clientPaymentDate: 5 }, { id: 1 },
+  ];
+  for (const ruim of ruins) assert.throws(() => lerCobranca({ ...nossa, ...ruim }), classe("INCERTO"), JSON.stringify(ruim));
+  // Alheia (referência que não é UUID): campo fora do formato vira neutro, e o neutro de deleted é "não excluída" (segue pagável).
+  assert.equal(lerCobranca({ ...nossa, externalReference: "Pedido 42", deleted: "sim" }).excluida, false);
+});
+
+test("r7 Astra achado 7: busca que para numa página seguinte (ou com item ilegível) devolve o já lido, sem concluir", async () => {
+  const ref = "123e4567-e89b-42d3-a456-426614174000";
+  const falhaNa2 = paginado({ "/payments": (u) => {
+    if (Number(u.searchParams.get("offset")) > 0) throw new Error("rede");
+    return { hasMore: true, data: [cobrancaCrua("pay_1", { status: "CHARGEBACK_DISPUTE" })] };
+  } });
+  const e1 = await falhaNa2.p.buscarPorReferencia(ref).then(() => null, (e) => e);
+  assert.ok(e1 instanceof ProvedorPixError && e1.code === "INCERTO");
+  assert.deepEqual(e1.parciais.map((c: { id: string; status: string }) => c.id + ":" + c.status), ["pay_1:CHARGEBACK_DISPUTE"]);
+  const longa = paginado({ "/payments": (u) => ({ hasMore: true, data: [cobrancaCrua("pay_" + u.searchParams.get("offset"))] }) });
+  const e2 = await longa.p.buscarPorReferencia(ref).then(() => null, (e) => e);
+  assert.ok(e2 instanceof ProvedorPixError && e2.code === "LISTA_LONGA");
+  assert.deepEqual(e2.parciais.map((c: { id: string }) => c.id), ["pay_0", "pay_1"]);
+  const ilegivel = paginado({ "/payments": () => ({ hasMore: false, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { deleted: "x" })] }) });
+  const e3 = await ilegivel.p.buscarPorReferencia(ref).then(() => null, (e) => e);
+  assert.ok(e3 instanceof ProvedorPixError && e3.code === "INCERTO");
+  assert.deepEqual(e3.parciais.map((c: { id: string }) => c.id), ["pay_1"], "o item legível fica; o ilegível torna a busca incompleta");
+  const outraRef = paginado({ "/payments": () => ({ hasMore: false, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { externalReference: "Pedido 42" })] }) });
+  await assert.rejects(outraRef.p.buscarPorReferencia(ref), classe("INCERTO"), "filtro não aplicado como pedido: a busca não prova nada");
+});
+
+test("r7 Astra achado 9: o ciclo embutido liga sempre (sem portão da chave de cifra; a 166 e a credencial decidem cada rodada)", () => {
+  const fonte = readFileSync(join(raiz, "lib/pagamentos/pix/parcela/ciclo-embutido.ts"), "utf8");
+  const corpo = fonte.slice(fonte.indexOf("export function ligarCicloPixParcelas"));
+  assert.ok(corpo.length > 0);
+  assert.doesNotMatch(fonte, /chaveDeCifraConfigurada|ENCRYPTION_KEY/);
+  assert.match(corpo, /^export function ligarCicloPixParcelas\([^)]*\) \{\n  if \(ligado\) return false;\n  ligado = true;/);
 });
