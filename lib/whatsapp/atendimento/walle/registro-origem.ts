@@ -20,7 +20,7 @@ export type Resposta = { perguntaId: string; menu: MenuOrigem; escolha: Escolha 
 // Só a entrada imediatamente posterior a uma pergunta aceita pelo provedor pode ser uma escolha.
 // Uma edição nas campanhas não muda o significado das letras que a família recebeu.
 export async function respostaDeOrigem(ex: DbExecutor, m: Mensagem, texto: string): Promise<Resposta | null> {
-  if (texto.length > 140 || !/^\s*\p{L}/u.test(texto) || Number(m.versao_conversa) < 1) return null;
+  if (texto.length > 140 || !/^\s*\(?\p{L}/u.test(texto) || Number(m.versao_conversa) < 1) return null;
   const pergunta = (await ex.query<{ id: string; menu: unknown }>(`SELECT id, fonte->'origemDeclarada' AS menu
     FROM whatsapp_atendimento_mensagens WHERE empresa_id=$1 AND ambiente=$2 AND conversa_id=$3
       AND direcao='SAIDA' AND autor_usuario_id IS NULL AND estado IN ('SUBMETIDA','ENTREGUE')
