@@ -15,7 +15,7 @@ function resumo(valores:boolean){
   const safraInd={contatos:{unidade:'PESSOA',quantidade:3},proposta:{unidade:'PESSOA',quantidade:2},assinaram:{unidade:'PESSOA',quantidade:2},
     cancelaram:{unidade:'PESSOA',quantidade:0},emAberto:{unidade:'PESSOA',quantidade:1},arquivadas:{unidade:'PESSOA',quantidade:0},perdidas:{unidade:'PESSOA',quantidade:0},
     contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:1},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
-    pedidos:{unidade:'OPORTUNIDADE',quantidade:4},propostaRegistrada:{unidade:'PESSOA',quantidade:1},propostaIdentificadaNaConversa:{unidade:'PESSOA',quantidade:1},
+    pedidosBrutos:{unidade:'PEDIDO',quantidade:5},pedidos:{unidade:'PEDIDO',quantidade:4},propostaRegistrada:{unidade:'PESSOA',quantidade:1},propostaIdentificadaNaConversa:{unidade:'PESSOA',quantidade:1},
     propostaInferidaPelaEtapa:{unidade:'PESSOA',quantidade:0},cancelamentos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(80000),semValor:1}};
   const movInd={propostas:{unidade:'OPORTUNIDADE',quantidade:2},contratos:{unidade:'CONTRATO',quantidade:2,valorCentavos:v(500000),semValor:0},
     cancelamentos:{unidade:'CONTRATO',quantidade:0,valorCentavos:v(0)},recebidoLiquido:{unidade:'LANCAMENTO',quantidade:1,valorCentavos:v(100000)},
@@ -141,8 +141,9 @@ test('apresentação: valor nunca vira R$ 0 sem permissão; taxa pequena só "n 
 test('Mais detalhes: indicadores fora da tabela com listas, níveis de proposta separados, zeros numa linha, taxas que abrem as listas',()=>{
   const {modulo}=carregar(resumo(true));
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType<Record<string,unknown>>,{consulta:'',origens:[]}));
-  for(const t of ['<details','<summary>Mais detalhes</summary>','Pedidos de contato (a mesma pessoa pode pedir mais de uma vez)',
-    'aria-label="Pedidos de contato (a mesma pessoa pode pedir mais de uma vez) · Total: 4 propostas. Ver lista">4</button>',
+  for(const t of ['<details','<summary>Mais detalhes</summary>','Pedidos registrados','Pedidos válidos',
+    'aria-label="Pedidos registrados · Total: 5 pedidos. Ver lista">5</button>',
+    'aria-label="Pedidos válidos · Total: 4 pedidos. Ver lista">4</button>',
     'aria-label="Proposta enviada · registrada · Total: 1 pessoa. Ver lista">1</button>',
     'aria-label="Proposta enviada · vista na conversa · Dezembro: 1 pessoa. Ver lista">1</button>',
     'aria-label="Em aberto · Total: 1 pessoa. Ver lista">1</button>',

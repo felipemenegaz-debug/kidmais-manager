@@ -43,7 +43,6 @@ export default function MarketingVisao() {
   const p = dados?.painel;
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Resultados" descricao="Veja de onde vieram os contatos e o que cada campanha rendeu." acao={<Link className={styles.secundario} href="/admin/marketing/campanhas">Campanhas</Link>} />
-    <FilaComercial />
     <form className={styles.filtros} onSubmit={(e) => e.preventDefault()} aria-label="Filtros do período">
       <label>De<input type="date" value={de || p?.periodo.de || ''} onChange={(e) => setDe(e.target.value)} /></label>
       <label>Até<input type="date" value={ate || p?.periodo.ate || ''} onChange={(e) => setAte(e.target.value)} /></label>
@@ -55,6 +54,9 @@ export default function MarketingVisao() {
     {dados && p && <>
       <ConversaoCampanha consulta={consulta} origens={dados.origens} periodoDosCliques={dadosDe === urlResumo ? p.periodo : null} cliques={p.linhas.map((l) => ({ chave: l.chave, campanhaId: l.campanhaId, nome: nomeDaLinha(l, dados.origens), cliquesLink: l.cliquesLink, cliquesWhatsapp: l.cliquesWhatsapp, orcamentoCentavos: l.orcamentoCentavos }))}
         editarOrigemContato={dados.capacidades.includes('MARKETING_CAMPANHAS_EDITAR')} />
+    </>}
+    <FilaComercial recolhivel />
+    {dados && p && <>
       <section className={styles.cartao} aria-label="Atribuição"><AtribuicaoExplicada /></section>
       <RelatorioFunil consulta={consulta} origens={dados.origens}/>
       <FunilPaginasPublicas de={de} ate={ate} comUnidade={Boolean(unidadeId)}/>

@@ -289,7 +289,7 @@ test('real identity + signature + formalization services, two signatures and one
   assert.equal(before.assinaturas.length, 1); assert.equal(before.festas.length, 0);
   const result = await sign(f.domain, before, smokeId, commit, f.read);
   assert.equal(result.festas, 1); assert.equal(result.assinaturas, 2);
-  for (const stage of ['challenge', 'confirm-code', 'consume-proof', 'mark-signed', 'signature-repository', 'formalization-validation', 'automatic-party']) assert(f.state.calls.includes(stage), stage);
+  for (const stage of ['challenge', 'confirm-code', 'consume-proof', 'mark-signed', 'signature-repository', 'formalization-validation', 'automatic-party', 'sale-link-read']) assert(f.state.calls.includes(stage), stage);
   assert.equal(f.state.calls.filter(x => x === 'automatic-party').length, 1);
   assert.equal(f.state.validations[0].status, 'CONSUMIDA');
   assert.equal(f.state.validations[0].codigoHash.length, 64); assert(!('codigo' in f.state.validations[0]));
@@ -391,6 +391,22 @@ test('transaction coordinator commits real domain flow, preserves signed hashes 
   assert.equal(h.commands.at(-1), 'COMMIT');
   const state = structuredClone(h.f.state), second = await h.run();
   assert.equal(second.reutilizado, true); assert.deepEqual(h.f.state, state);
+});
+
+test('sale verification failure keeps OTP, signature and Festa, with a sanitized audit', async () => {
+  const h = coordinator(); h.f.failSaleRead();
+  const result = await h.run();
+  assert.equal(result.assinaturas, 2);
+  assert.equal(result.festas, 1);
+  assert.equal(h.f.state.closing.status, 'CONTRATO_ASSINADO');
+  assert.equal(h.f.state.validations[0].status, 'CONSUMIDA');
+  assert.equal(h.commands.at(-1), 'COMMIT');
+  const audit = h.f.state.audits.filter(a => a.acao === 'VERIFICACAO_VENDA_FALHOU');
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].atorTipo, 'SISTEMA');
+  assert.equal(audit[0].origem, 'CONTRATO_PUBLICO');
+  assert.deepEqual(audit[0].dadosDepois, { empresaId: 'empresa', gatilho: 'ASSINATURA_OTP', motivo: 'SQLSTATE_23514' });
+  assert(!JSON.stringify(audit).includes('synthetic private detail'));
 });
 
 test('audit failure rolls back OTP, signatures, Festa, occupancy, events and all state', async () => {

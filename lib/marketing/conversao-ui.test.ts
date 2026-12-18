@@ -45,6 +45,15 @@ test("cancelamentos da safra seguem em Mais detalhes; tabela + Mais detalhes cob
   assert.deepEqual(Object.keys(INDICADORES_MOVIMENTO).filter((c) => !movimento.includes(c)), []);
 });
 
+test("Mais detalhes abre os pedidos registrados e os pedidos válidos com o mesmo recorte", () => {
+  const q = consultaDosFiltros({ de: "2026-11-01", ate: "2026-11-30", unidadeId: UNIDADE });
+  const pedidos = DETALHES_SAFRA.filter((s) => s.indicador === "pedidosBrutos" || s.indicador === "pedidos");
+  assert.deepEqual(pedidos.map((s) => s.rotulo), ["Pedidos registrados", "Pedidos válidos"]);
+  const urls = pedidos.map(({ indicador }) => new URL(urlConversao(q, { leitura: "SAFRA", indicador, linha: "total" }), "http://x"));
+  assert.deepEqual(urls.map((url) => url.searchParams.get("indicador")), ["pedidosBrutos", "pedidos"]);
+  assert.ok(urls.every((url) => url.searchParams.get("unidadeId") === UNIDADE));
+});
+
 test("revisão adversarial (classe 6): custo por contrato só quando cliques e conversão leram o mesmo período e unidade", () => {
   const conv = { de: "2026-11-01", ate: "2026-11-30", unidadeId: null };
   assert.equal(cliquesDoMesmoPeriodo({ de: "2026-11-01", ate: "2026-11-30", unidadeId: null }, conv), true);

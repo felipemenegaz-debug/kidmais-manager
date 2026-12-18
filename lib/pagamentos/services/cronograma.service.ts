@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../../db/contracts';
 import { naTransacao } from './transacao';
+import { verificarVendaDoGatilho } from './confirmacao-venda-gatilho';
 import { lerPosicaoFinanceira, type PosicaoFinanceira } from '../repositories/alteracao-financeira.repository';
 import { reaisCentavos, reaisSql, recusarFinanceiro } from './alteracao-financeira-core';
 import type { PedidoResolucao, VersaoFinanceira, ContextoFinanceiro } from './alteracao-financeira.models';
@@ -31,5 +32,9 @@ export async function reprogramarCronograma(contratoId:string,input:PedidoResolu
  if(!p.ajustes.length)recusarFinanceiro('CRONOGRAMA_LEGADO','Use a substituição de plano existente antes da primeira regularização.');
  const sim=simularPosicao(p,input,true),id=randomUUID(),resultado={cronogramaId:id};
  const eventoId=await registrarEventoFinanceiro(tx,p,s,context,{tipo:'CRONOGRAMA_REPROGRAMADO',chave,pedido,justificativa:input.justificativa,resultado,depois:sim});
- await gravarCronograma(tx,p,input,{id,eventoId,usuarioId:s.usuario_id,saldo:sim.depois.saldo,versao:p.reconhecida});return{resultado,reutilizado:false};
+ await gravarCronograma(tx,p,input,{id,eventoId,usuarioId:s.usuario_id,saldo:sim.depois.saldo,versao:p.reconhecida});
+ await verificarVendaDoGatilho(tx, { fechamentoId: p.contrato.fechamento_id, gatilho: 'CRONOGRAMA_REPROGRAMADO' }, {
+   usuarioId: s.usuario_id, requestId: context.requestId, ip: context.ip, userAgent: context.userAgent,
+ });
+ return{resultado,reutilizado:false};
 });}
