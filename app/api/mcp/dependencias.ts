@@ -20,6 +20,7 @@ import { criarTransporteMcp } from "@/lib/integracoes/mcp/servidor";
 import { buscaHttpsFixada } from "@/lib/integracoes/oauth/cimd";
 import { LimitadorPublicoOAuth, type DependenciasRotasOAuth } from "@/lib/integracoes/oauth/rotas";
 import { chaveDaOrigem, origemConfiavel } from "@/lib/http/origem-cliente";
+import { registrar } from "@/lib/log/registro";
 import { concessaoVigentePostgres, criarRepositorioOAuthPostgres } from "@/lib/integracoes/oauth/postgres";
 import type { RepositorioOAuth } from "@/lib/integracoes/oauth/repositorio";
 import type { DependenciasConsentimento, DependenciasOAuth } from "@/lib/integracoes/oauth/servico";
@@ -185,7 +186,7 @@ function dependenciasFerramentas(repo: RepositorioOAuth): DependenciasFerramenta
     registrar(evento) {
       repo.auditar({ evento: "FERRAMENTA", ...evento })
         .then(() => (evento.resultado === "OK" || evento.resultado === "SEM_DADOS" ? repo.marcarUso(evento.concessaoId, true) : undefined))
-        .catch(() => console.error(`[Kidmais MCP] auditoria não gravada: ${evento.capacidade} ${evento.codigo}`));
+        .catch(() => registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro"));
     },
   };
 }

@@ -2,7 +2,8 @@ import { McpServer, createMcpHandler, type AuthInfo, type CallToolResult } from 
 import { registrarFollowup } from './followup.ts';
 import { registrarConversao } from './conversao.ts';
 import { SchemaMcpAusente } from "../oauth/postgres.ts";
-import { erroParaLog } from "../../db/erro-seguro.ts";
+import { registrar } from "../../log/registro.ts";
+import type { MOTIVOS_MCP_INDISPONIVEL } from "../../log/eventos.ts";
 import { desafioBearer, verificarAcesso, type DependenciasOAuth } from "../oauth/servico.ts";
 import { LIMITES_MCP, mcpAtivo, urlsMcp, type EscopoMcp } from "./config.ts";
 import { lerCorpoLimitado } from "./corpo.ts";
@@ -132,9 +133,9 @@ function json(status: number, corpo: unknown, headers: Record<string, string> = 
 }
 
 /** 503 do canal com uma linha de motivo fixo (observabilidade 6a r5); o erro, quando há, só pelo sanitizador. */
-function indisponivel(motivo: string, erro?: unknown, headers: Record<string, string> = {}) {
-  if (erro === undefined) console.error(`[Kidmais MCP] ${motivo} (503)`);
-  else console.error(`[Kidmais MCP] ${motivo} (503)`, erroParaLog(erro));
+function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {
+  if (erro === undefined) registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo }, "erro");
+  else registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro");
   return json(503, { error: "temporarily_unavailable" }, headers);
 }
 
@@ -165,7 +166,7 @@ export function criarTransporteMcp(deps: DependenciasTransporte) {
   return async function atender(request: Request): Promise<Response> {
     const env = deps.oauth.env;
     // Desligado: recusa antes de autenticar ou abrir banco.
-    if (!mcpAtivo(env) || !urlsMcp(env)) return indisponivel("canal desligado ou sem URL configurada");
+    if (!mcpAtivo(env) || !urlsMcp(env)) return indisponivel("CANAL_DESLIGADO");
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
     // DNS rebinding / navegador: os clientes oficiais chamam servidor-a-servidor; Origin presente só da própria origem.
     const origem = request.headers.get("origin");
@@ -182,11 +183,11 @@ export function criarTransporteMcp(deps: DependenciasTransporte) {
     try {
       verificacao = await deps.limitador.autenticacoes.com(() => verificarAcesso(request.headers.get("authorization"), deps.oauth));
     } catch (error) {
-      if (error instanceof SchemaMcpAusente) return indisponivel("schema do canal ausente");
-      return indisponivel("verificação do acesso falhou", error);
+      if (error instanceof SchemaMcpAusente) return indisponivel("SCHEMA_AUSENTE");
+      return indisponivel("VERIFICACAO_FALHOU", error);
     }
     if (!verificacao.ok) {
-      if (verificacao.status === 503) return indisponivel("verificação do acesso indisponível");
+      if (verificacao.status === 503) return indisponivel("VERIFICACAO_INDISPONIVEL");
       return json(401, { error: "invalid_token" }, { "www-authenticate": desafioBearer(env, { erro: "invalid_token" }) });
     }
     const { acesso } = verificacao;
@@ -197,7 +198,7 @@ export function criarTransporteMcp(deps: DependenciasTransporte) {
       // ocupa no máximo concorrenciaPorConcessao leituras; tentativa ADMITIDA consome a taxa por minuto (recusa por concorrência
       // não consome a taxa da concessão, só a admissão global de autenticação). Leitura com teto,
       // PRAZO total e teto global; o SDK recebe um corpo já completo.
-      if (!deps.limitador.leituras.iniciar()) return indisponivel("leituras simultâneas no teto", undefined, { "retry-after": "1" });
+      if (!deps.limitador.leituras.iniciar()) return indisponivel("LEITURAS_NO_TETO", undefined, { "retry-after": "1" });
       let leitura: Awaited<ReturnType<typeof lerCorpoLimitado>>;
       try {
         leitura = await lerCorpoLimitado(request, LIMITES_MCP.corpoBytes, deps.prazoCorpoMs ?? LIMITES_MCP.corpoPrazoMs);
@@ -221,7 +222,7 @@ export function criarTransporteMcp(deps: DependenciasTransporte) {
         resource: new URL(acesso.recurso), extra: { principal },
       };
       const resposta = await handler.fetch(completo, { authInfo });
-      if (resposta.status >= 500) console.error(`[Kidmais MCP] transporte respondeu ${resposta.status}`);
+      if (resposta.status >= 500) registrar("[Kidmais MCP]", "transporte respondeu", { status: resposta.status }, "erro");
       deps.oauth.repo.marcarUso(acesso.concessaoId, false).catch(() => undefined);
       const headers = new Headers(resposta.headers);
       headers.set("cache-control", "no-store");

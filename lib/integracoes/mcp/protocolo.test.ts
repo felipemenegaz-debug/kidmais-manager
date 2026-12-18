@@ -1034,7 +1034,8 @@ test("experiência: leitura das falhas que falha não derruba a lista; revogar s
     assert.equal(tela.conexoes.length, 1);
     assert.equal(tela.conexoes[0].evidencias.ultimaFalha, null);
     assert.equal(situacaoDaConexao(tela.conexoes[0]).codigo, "AUTORIZADA_SEM_CONSULTA");
-    assert.deepEqual(avisos, ["[Kidmais MCP] falhas registradas indisponíveis: PRAZO_DA_APLICACAO"]);
+    // 6b-2e-1: linha do logger, só a categoria fechada em `motivo`.
+    assert.deepEqual(avisos, ['[Kidmais MCP] falhas registradas indisponíveis {"motivo":"PRAZO_DA_APLICACAO"}']);
     assert.equal(await a.repo.revogarConcessao(tela.conexoes[0].id, "USUARIO", UA), true);
     // Sem conexão ativa, nem tenta ler a auditoria.
     avisos.length = 0;
@@ -1131,9 +1132,16 @@ test("observabilidade 6a r5: cada 503 do canal sai com uma linha de motivo fixo;
       method: "POST", body: "{}", headers: { authorization: `Bearer kma_${randomBytes(32).toString("base64url")}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
     }));
     a.env.MCP_ENABLED = "false";
+    // 6b-2e-1: a resposta do 503 não muda (status, corpo e cabeçalhos de antes); só a linha de log.
+    const desligado = await pedido();
+    assert.equal(desligado.status, 503);
+    assert.deepEqual(await desligado.json(), { error: "temporarily_unavailable" });
+    assert.equal(desligado.headers.get("content-type"), "application/json");
+    assert.equal(desligado.headers.get("cache-control"), "no-store");
+    assert.equal(desligado.headers.get("retry-after"), null);
     assert.equal((await pedido()).status, 503);
-    assert.equal((await pedido()).status, 503);
-    assert.deepEqual(linhas, Array(2).fill("[Kidmais MCP] canal desligado ou sem URL configurada (503)"));
+    // 6b-2e-1: evento fixo do logger; o motivo de antes virou o código CANAL_DESLIGADO.
+    assert.deepEqual(linhas, Array(2).fill('[Kidmais MCP] canal indisponível - 503 {"motivo":"CANAL_DESLIGADO"}'));
     a.env.MCP_ENABLED = ENV_OK.MCP_ENABLED;
     linhas.length = 0;
     a.repo.verificarAcesso = () => Promise.reject(Object.assign(new Error("conexão de fulano@exemplo.test caiu"), { code: "57P01" }));
@@ -1141,7 +1149,7 @@ test("observabilidade 6a r5: cada 503 do canal sai com uma linha de motivo fixo;
     assert.equal(r.status, 503);
     assert.deepEqual(await r.json(), { error: "temporarily_unavailable" });
     assert.equal(linhas.length, 1, linhas.join("\n"));
-    assert.ok(linhas[0].startsWith("[Kidmais MCP] "), linhas[0]);
+    assert.ok(linhas[0].startsWith('[Kidmais MCP] canal indisponível - 503 {"motivo":"VERIFICACAO_FALHOU","erro":{'), linhas[0]);
     assert.ok(!/fulano|exemplo|caiu/.test(linhas[0]), linhas[0]);
   } finally {
     console.error = original;
