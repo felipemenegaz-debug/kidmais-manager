@@ -1,0 +1,441 @@
+import { createHash } from 'node:crypto';
+import { withTransaction } from '../db/postgres';
+import type { DbExecutor } from '../db/contracts';
+import { consultarSessao, type SessaoAdmin } from '../autenticacao/service';
+import { provarTenant, revalidarTenant, type TenantComprovado } from '../saas/provar-tenant';
+import { validarAmbienteFesta } from '../festas/ambiente';
+import { exigir, FestaError } from '../festas/domain';
+import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
+import { flagLigada, type Ambiente } from '../config/ler';
+import {
+  FUSO, foraDoHorario, janelaDaFesta, localSaoPaulo, precisaRevisar, previsto, refDoSnapshot, textoPrevisto,
+  turnoLocal, turnoSugerido, veValores, type Intervalo, type RefFesta,
+} from './domain';
+import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
+
+/**
+ * Equipe da festa (M02-F1). Mesma ordem das Festas: sessão (travada quando escreve) → tenant comprovado (a empresa vem
+ * sempre do vínculo autenticado) → capacidade → posse da festa na empresa → travas (fechamento → contrato → fluxo) →
+ * repetição → conferências de tela antiga → ação + evento no mesmo tx → revalidarTenant.
+ *
+ * - Identificador de outra empresa responde igual a inexistente (404 com a mesma mensagem).
+ * - Valores só para a Gestão (papel REPRESENTANTE_AUTORIZADO nesta empresa). Quem só opera troca o titular sem receber nem
+ *   sobrescrever valor; a designação dele fica "a confirmar pela Gestão" (valor desconhecido).
+ * - Nada aqui cria ou altera conta a pagar, saída, margem ou título. Sem gating de plano: todo plano cadastra e escala.
+ */
+
+export type Contexto = { token: string; requestId: string; userAgent: string | null; empresaSolicitada?: string | null };
+
+export const MSG_TELA_ANTIGA_FESTA = 'Festa ou versão contratual atualizada por outra operação. Atualize a tela.';
+export const MSG_TELA_ANTIGA_VAGA = 'Esta vaga foi alterada por outra operação. Atualize a tela.';
+export const MSG_TELA_ANTIGA_PRESTADOR = 'Este cadastro foi alterado por outra operação. Atualize a tela.';
+export const MSG_SO_GESTAO_VALOR = 'Somente a Gestão informa valores.';
+
+export type Aviso = { tipo: 'CONFLITO' | 'FORA_DO_HORARIO'; mensagem: string; festaId?: string; inicio?: string; fim?: string };
+
+/** 409 com a lista de avisos: o sistema avisa e deixa decidir (o cliente reenvia com confirmarAvisos). */
+export class EquipeAvisos extends FestaError {
+  avisos: Aviso[];
+  constructor(avisos: Aviso[]) { super('Confira os avisos antes de salvar.', 409); this.avisos = avisos; }
+}
+
+export function equipeLigada(env: Ambiente = process.env) { return flagLigada('EQUIPE_ENABLED', env); }
+
+function hash(v: unknown) { return createHash('sha256').update(JSON.stringify(v)).digest('hex'); }
+
+async function schemaInstalado(tx: DbExecutor) {
+  return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
+}
+
+async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
+  await validarAmbienteFesta(tx);
+  const s = await consultarSessao(ctx.token, tx, lock);
+  const tenant = await provarTenant(tx, s, ctx.empresaSolicitada);
+  exigir(await schemaInstalado(tx), 'A equipe da festa ainda não está disponível.', 503);
+  return { s, tenant };
+}
+
+async function capacidades(tx: DbExecutor, t: TenantComprovado) {
+  return (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
+    [t.membershipId, t.empresaComprovada])).rows.map(r => r.capacidade);
+}
+async function autorizar(tx: DbExecutor, t: TenantComprovado, cap: string) {
+  exigir((await capacidades(tx, t)).includes(cap), `Capacidade necessária: ${cap}.`, 403);
+}
+
+type FestaLida = { id: string; contrato_id: string; invalidada_em: string | null };
+async function festaNoTenant(tx: DbExecutor, empresaId: string, id: string) {
+  return (await tx.query<FestaLida>('SELECT f.id,f.contrato_id,f.invalidada_em::text FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id WHERE f.id=$1 AND fe.empresa_id=$2::uuid',
+    [id, empresaId])).rows[0];
+}
+
+type VagaLinha = {
+  id: string; festa_id: string; funcao: string; tarefas: string | null; inicio: Date; fim: Date; valor_centavos: number | null; revisao: number;
+  ref_versao_id: string; ref_data: string; ref_inicio: string | null; ref_fim: string | null; encerrada_em: string | null; encerrada_motivo: string | null;
+};
+const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
+  v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
+  v.encerrada_em::text AS encerrada_em,v.encerrada_motivo`;
+
+type DesignacaoLinha = {
+  id: string; vaga_id: string; prestador_id: string; nome: string; tipo: string; valor_centavos: number | null; valor_a_confirmar: boolean;
+  inicio_vigencia: string; fim_vigencia: string | null; motivo_fim: string | null;
+};
+const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_centavos::int AS valor_centavos,d.valor_a_confirmar,
+  d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim`;
+
+const local = (d: Date) => localSaoPaulo(new Date(d));
+
+/** Turno real a partir da entrada local (America/Sao_Paulo), convertido pelo banco. */
+async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaFim: string): Promise<Intervalo> {
+  const t = turnoLocal(data, horaInicio, horaFim);
+  const r = (await tx.query<{ inicio: Date; fim: Date }>(`SELECT ($1::timestamp AT TIME ZONE '${FUSO}') AS inicio,($2::timestamp AT TIME ZONE '${FUSO}') AS fim`, [t.inicio, t.fim])).rows[0];
+  return { inicio: new Date(r.inicio), fim: new Date(r.fim) };
+}
+
+/** Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas. */
+async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
+  return (await tx.query<{ festa_id: string; inicio: Date; fim: Date; funcao: string }>(
+    `SELECT v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
+       JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
+       JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
+      WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL
+        AND ($3::uuid IS NULL OR d.vaga_id<>$3::uuid) AND v.inicio<$5 AND $4<v.fim
+      ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, turno.inicio, turno.fim])).rows;
+}
+
+async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null) {
+  const avisos: Aviso[] = [];
+  if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
+    avisos.push({ tipo: 'CONFLITO', festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
+      mensagem: `O profissional já está escalado como ${c.funcao} de ${local(c.inicio).replace('T', ' ')} a ${local(c.fim).replace('T', ' ')}.` });
+  }
+  if (foraDoHorario(turno, janelaDaFesta(ref))) avisos.push({ tipo: 'FORA_DO_HORARIO', mensagem: 'O turno fica fora do horário da festa.' });
+  return avisos;
+}
+function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
+
+async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
+  usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
+  await tx.query(`INSERT INTO festa_equipe_eventos(empresa_id,festa_id,vaga_id,prestador_id,tipo,usuario_id,chave_idempotencia,payload_hash,dados,valores)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
+  [e.empresaId, e.festaId, e.vagaId ?? null, e.prestadorId ?? null, e.tipo, e.usuarioId, e.chave ?? null, e.payloadHash ?? null,
+    JSON.stringify(e.dados), e.valores ? JSON.stringify(e.valores) : null]);
+}
+
+/** Repetição: mesma chave na mesma empresa, mesmo comando e mesmo usuário devolve o resultado gravado; senão recusa. */
+async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string | null) {
+  // Mesma chave em paralelo: a segunda espera a primeira e devolve o resultado dela (nunca 23505).
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:equipe:' || $1::text || ':' || $2::text, 0))", [empresaId, chave]);
+  const e = (await tx.query<{ payload_hash: string; usuario_id: string; festa_id: string | null; dados: { resultado?: unknown } }>(
+    'SELECT payload_hash,usuario_id,festa_id,dados FROM festa_equipe_eventos WHERE empresa_id=$1::uuid AND chave_idempotencia=$2::uuid', [empresaId, chave])).rows[0];
+  if (!e) return null;
+  exigir(e.payload_hash === payloadHash && e.usuario_id === s.usuario_id && e.festa_id === festaId, 'Chave já utilizada com outro comando.');
+  return (e.dados.resultado ?? {}) as Record<string, unknown>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leitura da equipe da festa
+// ---------------------------------------------------------------------------------------------------------------------
+
+export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
+  return withTransaction(async tx => {
+    const { tenant } = await abrir(tx, ctx, false);
+    const caps = await capacidades(tx, tenant);
+    exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
+    const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
+    const f = await festaNoTenant(tx, empresaId, festaId);
+    exigir(f, 'Festa não encontrada.', 404);
+    const c = await contratoDaFesta(tx, f.contrato_id);
+    const ref = refDoSnapshot(c.snapshot);
+    const janela = janelaDaFesta(ref);
+    const cancelada = c.status === 'CANCELADO', removida = !!f.invalidada_em;
+    const vagas = (await tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid ORDER BY v.inicio,v.criado_em`,
+      [empresaId, festaId])).rows;
+    const ids = vagas.map(v => v.id);
+    const designacoes = ids.length ? (await tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d
+      JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
+      WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) ORDER BY d.inicio_vigencia,d.id`, [empresaId, ids])).rows : [];
+    const saida = [];
+    for (const v of vagas) {
+      const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
+      const aberta = designacoes.find(d => d.vaga_id === v.id && !d.fim_vigencia) ?? null;
+      const encerrada = !!v.encerrada_em;
+      const revisar = !encerrada && precisaRevisar({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim }, ref);
+      const sugerido = revisar ? turnoSugerido(turno, { data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim }, ref) : null;
+      const conflitosTitular = aberta && !encerrada ? (await conflitos(tx, empresaId, aberta.prestador_id, turno, v.id))
+        .map(x => ({ festaId: x.festa_id, funcao: x.funcao, inicio: local(x.inicio), fim: local(x.fim) })) : [];
+      saida.push({
+        id: v.id, revisao: v.revisao, funcao: v.funcao, tarefas: v.tarefas ?? '', inicio: local(turno.inicio), fim: local(turno.fim),
+        encerrada, encerradaMotivo: v.encerrada_motivo,
+        ...(gestao ? { valorCentavos: v.valor_centavos } : {}),
+        foraDoHorario: !encerrada && foraDoHorario(turno, janela),
+        revisar: revisar ? {
+          antes: { data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, turnoInicio: local(turno.inicio), turnoFim: local(turno.fim) },
+          depois: { data: ref.data, inicio: ref.inicio, fim: ref.fim, turnoInicio: sugerido ? local(sugerido.inicio) : null, turnoFim: sugerido ? local(sugerido.fim) : null },
+        } : null,
+        titular: aberta ? {
+          designacaoId: aberta.id, prestadorId: aberta.prestador_id, nome: aberta.nome, tipo: aberta.tipo, desde: aberta.inicio_vigencia,
+          ...(gestao ? { valorCentavos: aberta.valor_centavos, aConfirmar: aberta.valor_a_confirmar } : {}),
+          conflitos: conflitosTitular,
+        } : null,
+        historico: designacoes.filter(d => d.vaga_id === v.id).map(d => ({
+          designacaoId: d.id, prestadorId: d.prestador_id, nome: d.nome, inicio: d.inicio_vigencia, fim: d.fim_vigencia, motivoFim: d.motivo_fim,
+          ...(gestao ? { valorCentavos: d.valor_centavos, aConfirmar: d.valor_a_confirmar } : {}),
+        })),
+      });
+    }
+    const conta = previsto(vagas.map(v => {
+      const d = designacoes.find(x => x.vaga_id === v.id && !x.fim_vigencia);
+      return { encerrada: !!v.encerrada_em, titular: d ? { valorCentavos: d.valor_a_confirmar ? null : d.valor_centavos } : null };
+    }));
+    const eventos = (await tx.query<{ tipo: string; criado_em: string; usuario: string | null; vaga_id: string | null; dados: Record<string, unknown>; valores: Record<string, unknown> | null }>(
+      `SELECT e.tipo,e.criado_em::text,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
+        WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
+      .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, em: e.criado_em, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
+    const abertas = saida.filter(v => !v.encerrada);
+    await revalidarTenant(tx, tenant);
+    return {
+      festaId, versaoId: c.versao_id, horarioFesta: ref, cancelada, removida,
+      podeOperar: caps.includes('FESTA_OPERAR') && !cancelada && !removida, veValores: gestao,
+      vagas: saida,
+      pendentes: {
+        descobertas: abertas.filter(v => !v.titular).length,
+        aRevisar: abertas.filter(v => v.revisar).length,
+        conflitos: abertas.filter(v => v.titular && v.titular.conflitos.length).length,
+        ...(gestao ? { aConfirmar: designacoes.filter(d => !d.fim_vigencia && d.valor_a_confirmar).length } : {}),
+      },
+      previsto: gestao ? { ...conta, texto: textoPrevisto(conta) } : { vagasDescobertas: conta.vagasDescobertas },
+      eventos,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Comandos da equipe da festa
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Ambito = { tx: DbExecutor; s: SessaoAdmin; tenant: TenantComprovado; gestao: boolean; festaId: string; c: Contrato; ref: RefFesta; chave: string; payloadHash: string };
+
+async function vagaTravada(a: Ambito, vagaId: string, revisao: number) {
+  const v = (await a.tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.id=$1::uuid AND v.empresa_id=$2::uuid AND v.festa_id=$3::uuid FOR UPDATE`,
+    [vagaId, a.tenant.empresaComprovada, a.festaId])).rows[0];
+  exigir(v, 'Vaga não encontrada.', 404);
+  exigir(v.revisao === revisao, MSG_TELA_ANTIGA_VAGA);
+  exigir(!v.encerrada_em, 'Esta vaga foi encerrada.');
+  return v;
+}
+async function titularAberto(a: Ambito, vagaId: string) {
+  return (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
+    WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL FOR UPDATE OF d`, [a.tenant.empresaComprovada, vagaId])).rows[0] ?? null;
+}
+function revisaoPendente(v: VagaLinha, ref: RefFesta) { return precisaRevisar({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim }, ref); }
+const MSG_REVISAR = 'A festa foi remarcada: revise o turno desta vaga antes.';
+async function subirRevisao(a: Ambito, vagaId: string) {
+  await a.tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [vagaId, a.tenant.empresaComprovada]);
+}
+function exigirRefComData(ref: RefFesta): asserts ref is RefFesta & { data: string } { exigir(ref.data, 'A festa não tem data no contrato.'); }
+const turnoJson = (t: Intervalo) => ({ inicio: local(t.inicio), fim: local(t.fim) });
+
+async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unknown>> {
+  const { tx, s, tenant, gestao, festaId, c, ref, chave, payloadHash } = a;
+  const empresaId = tenant.empresaComprovada;
+  const base = { empresaId, festaId, usuarioId: s.usuario_id, chave, payloadHash };
+  if (i.acao === 'criar_vaga') {
+    exigirRefComData(ref);
+    const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
+    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, null, null);
+    decidirAvisos(avisos, i.confirmarAvisos);
+    const valor = gestao ? (i.valorCentavos ?? null) : null;
+    const v = (await tx.query<{ id: string }>(`INSERT INTO festa_vagas(empresa_id,festa_id,funcao,tarefas,inicio,fim,valor_centavos,ref_versao_id,ref_data,ref_inicio,ref_fim,criado_por)
+      VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9::date,$10::time,$11::time,$12) RETURNING id`,
+    [empresaId, festaId, i.funcao, i.tarefas, turno.inicio, turno.fim, valor, c.versao_id, ref.data, ref.inicio, ref.fim, s.usuario_id])).rows[0];
+    const resultado = { vagaId: v.id };
+    await evento(tx, { ...base, vagaId: v.id, tipo: 'VAGA_CRIADA', dados: { funcao: i.funcao, turno: turnoJson(turno), avisos: avisos.map(x => x.tipo), resultado },
+      valores: valor !== null ? { vaga: valor } : null });
+    return resultado;
+  }
+  const v = await vagaTravada(a, i.vagaId, i.revisao);
+  const pendente = revisaoPendente(v, ref);
+  const turnoAtual = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
+  if (i.acao === 'editar_vaga') {
+    exigir(!pendente, MSG_REVISAR);
+    const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
+    const t = await titularAberto(a, v.id);
+    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, t?.prestador_id ?? null, v.id);
+    decidirAvisos(avisos, i.confirmarAvisos);
+    const mudaValor = gestao && i.valorCentavos !== undefined;
+    await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
+      revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2`,
+    [v.id, empresaId, i.funcao, i.tarefas, turno.inicio, turno.fim, mudaValor, mudaValor ? i.valorCentavos : null]);
+    const resultado = { vagaId: v.id };
+    await evento(tx, { ...base, vagaId: v.id, tipo: 'VAGA_ATUALIZADA', dados: {
+      antes: { funcao: v.funcao, tarefas: v.tarefas ?? '', turno: turnoJson(turnoAtual) }, depois: { funcao: i.funcao, tarefas: i.tarefas, turno: turnoJson(turno) },
+      avisos: avisos.map(x => x.tipo), resultado,
+    }, valores: mudaValor ? { vagaAntes: v.valor_centavos, vagaDepois: i.valorCentavos ?? null } : null });
+    return resultado;
+  }
+  if (i.acao === 'designar') {
+    exigir(!pendente, MSG_REVISAR);
+    const p = (await tx.query<{ id: string; nome: string; ativo: boolean; valor_padrao_centavos: number | null }>(
+      'SELECT id,nome,ativo,valor_padrao_centavos::int AS valor_padrao_centavos FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [i.prestadorId, empresaId])).rows[0];
+    exigir(p, 'Profissional não encontrado.', 404);
+    exigir(p.ativo, 'Profissional inativo: reative o cadastro antes de escalar.');
+    const atual = await titularAberto(a, v.id);
+    exigir(!atual || atual.prestador_id !== p.id, 'Este profissional já é o titular da vaga.');
+    if (atual) exigir(i.motivo.trim().length >= 3, 'Informe o motivo da troca.', 400);
+    const avisos = await avisosDoTurno(tx, empresaId, turnoAtual, ref, p.id, v.id);
+    decidirAvisos(avisos, i.confirmarAvisos);
+    // Gestão: valor informado ou, sem ele, cópia do valor da vaga ou do padrão do profissional NESTE momento (mudar o padrão
+    // depois não altera esta designação). Quem só opera: valor desconhecido, "a confirmar pela Gestão".
+    const valor = gestao ? (i.valorCentavos !== undefined ? i.valorCentavos : (v.valor_centavos ?? p.valor_padrao_centavos ?? null)) : null;
+    if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2',
+      [atual.id, empresaId, i.motivo.trim(), s.usuario_id]);
+    const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [empresaId, v.id, p.id, valor, !gestao, s.usuario_id])).rows[0];
+    await subirRevisao(a, v.id);
+    const resultado = { vagaId: v.id, designacaoId: d.id };
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: p.id, tipo: atual ? 'TITULAR_TROCADO' : 'TITULAR_DESIGNADO', dados: {
+      de: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, para: { prestadorId: p.id, nome: p.nome },
+      motivo: atual ? i.motivo.trim() : null, aConfirmar: !gestao, avisos: avisos.map(x => x.tipo), resultado,
+    }, valores: { anterior: atual ? (atual.valor_a_confirmar ? null : atual.valor_centavos) : null, novo: valor } });
+    return resultado;
+  }
+  if (i.acao === 'remover_titular') {
+    const atual = await titularAberto(a, v.id);
+    exigir(atual, 'A vaga não tem titular.');
+    await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
+    await subirRevisao(a, v.id);
+    const resultado = { vagaId: v.id };
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: atual.prestador_id, tipo: 'TITULAR_REMOVIDO', dados: { de: { prestadorId: atual.prestador_id, nome: atual.nome }, motivo: i.motivo, resultado },
+      valores: { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } });
+    return resultado;
+  }
+  if (i.acao === 'confirmar_valor') {
+    exigir(gestao, MSG_SO_GESTAO_VALOR, 403);
+    const atual = await titularAberto(a, v.id);
+    exigir(atual, 'A vaga não tem titular.');
+    await tx.query('UPDATE festa_designacoes SET valor_centavos=$3,valor_a_confirmar=false WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.valorCentavos]);
+    await subirRevisao(a, v.id);
+    const resultado = { vagaId: v.id, designacaoId: atual.id };
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: atual.prestador_id, tipo: 'VALOR_CONFIRMADO', dados: { para: { prestadorId: atual.prestador_id, nome: atual.nome }, resultado },
+      valores: { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos, novo: i.valorCentavos } });
+    return resultado;
+  }
+  if (i.acao === 'revisar_turno') {
+    exigirRefComData(ref);
+    const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
+    const t = await titularAberto(a, v.id);
+    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, t?.prestador_id ?? null, v.id);
+    decidirAvisos(avisos, i.confirmarAvisos);
+    await tx.query(`UPDATE festa_vagas SET inicio=$3,fim=$4,ref_versao_id=$5,ref_data=$6::date,ref_inicio=$7::time,ref_fim=$8::time,revisao=revisao+1,atualizado_em=clock_timestamp()
+      WHERE id=$1 AND empresa_id=$2`, [v.id, empresaId, turno.inicio, turno.fim, c.versao_id, ref.data, ref.inicio, ref.fim]);
+    const resultado = { vagaId: v.id };
+    await evento(tx, { ...base, vagaId: v.id, tipo: 'TURNO_REVISADO', dados: {
+      antes: { festa: { data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim }, turno: turnoJson(turnoAtual) },
+      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo), resultado,
+    } });
+    return resultado;
+  }
+  // encerrar_vaga
+  const atual = await titularAberto(a, v.id);
+  if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
+  await tx.query('UPDATE festa_vagas SET encerrada_em=clock_timestamp(),encerrada_motivo=$3,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [v.id, empresaId, i.motivo]);
+  const resultado = { vagaId: v.id };
+  await evento(tx, { ...base, vagaId: v.id, prestadorId: atual?.prestador_id ?? null, tipo: 'VAGA_ENCERRADA', dados: { motivo: i.motivo, titular: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, resultado },
+    valores: atual ? { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } : null });
+  return resultado;
+}
+
+export async function comandarEquipe(festaId: string, raw: unknown, ctx: Contexto) {
+  const i = comandoEquipeSchema.parse(raw);
+  return withTransaction(async tx => {
+    const { s, tenant } = await abrir(tx, ctx, true);
+    await autorizar(tx, tenant, 'FESTA_OPERAR');
+    const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
+    const pre = await festaNoTenant(tx, empresaId, festaId);
+    exigir(pre, 'Festa não encontrada.', 404);
+    // Mesma ordem de travas do cancelamento e das Festas: fechamento → contrato → fluxo.
+    const c = await contratoDaFesta(tx, pre.contrato_id, true);
+    const f = await festaNoTenant(tx, empresaId, festaId);
+    exigir(f, 'Festa não encontrada.', 404);
+    const payloadHash = hash({ festaId, ...i });
+    const replay = await repeticao(tx, empresaId, i.chave, payloadHash, s, festaId);
+    if (replay) { await revalidarTenant(tx, tenant); return replay; }
+    exigir(c.versao_id === i.versaoId, MSG_TELA_ANTIGA_FESTA);
+    exigir(!f.invalidada_em, 'Esta Festa foi removida e permanece somente para consulta.');
+    exigir(c.status !== 'CANCELADO', 'Contratação cancelada: Festa disponível somente para consulta.');
+    if (!gestao && 'valorCentavos' in i && i.valorCentavos !== undefined) throw new FestaError(MSG_SO_GESTAO_VALOR, 403);
+    const resultado = await executar({ tx, s, tenant, gestao, festaId, c, ref: refDoSnapshot(c.snapshot), chave: i.chave, payloadHash }, i);
+    await revalidarTenant(tx, tenant);
+    return resultado;
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Profissionais (cadastro local por empresa)
+// ---------------------------------------------------------------------------------------------------------------------
+
+type PrestadorLinha = { id: string; tipo: string; nome: string; telefone: string | null; funcoes: string[]; valor_padrao_centavos: number | null; ativo: boolean; revisao: number };
+const COLUNAS_PRESTADOR = 'p.id,p.tipo,p.nome,p.telefone,p.funcoes,p.valor_padrao_centavos::int AS valor_padrao_centavos,p.ativo,p.revisao';
+function prestadorSaida(p: PrestadorLinha, gestao: boolean) {
+  return { id: p.id, tipo: p.tipo, nome: p.nome, telefone: p.telefone, funcoes: p.funcoes, ativo: p.ativo, revisao: p.revisao,
+    ...(gestao ? { valorPadraoCentavos: p.valor_padrao_centavos } : {}) };
+}
+
+export async function consultarPrestadores(ctx: Contexto, filtro: { busca?: string | null; incluirInativos?: boolean } = {}) {
+  return withTransaction(async tx => {
+    const { tenant } = await abrir(tx, ctx, false);
+    const caps = await capacidades(tx, tenant);
+    exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
+    const gestao = veValores(tenant.papelAtual);
+    const busca = (filtro.busca ?? '').trim().slice(0, 60);
+    const digitos = busca.replace(/\D+/g, '');
+    const linhas = (await tx.query<PrestadorLinha>(`SELECT ${COLUNAS_PRESTADOR} FROM prestadores p
+      WHERE p.empresa_id=$1::uuid AND ($2::boolean OR p.ativo)
+        AND ($3::text='' OR p.nome ILIKE '%'||$3||'%' OR EXISTS(SELECT 1 FROM unnest(p.funcoes) f WHERE f ILIKE '%'||$3||'%') OR ($4::text<>'' AND p.telefone LIKE '%'||$4||'%'))
+      ORDER BY p.ativo DESC,p.nome,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos])).rows;
+    await revalidarTenant(tx, tenant);
+    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => prestadorSaida(p, gestao)) };
+  });
+}
+
+export async function comandarPrestador(raw: unknown, ctx: Contexto) {
+  const i = prestadorSchema.parse(raw);
+  return withTransaction(async tx => {
+    const { s, tenant } = await abrir(tx, ctx, true);
+    await autorizar(tx, tenant, 'FESTA_OPERAR');
+    const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
+    const payloadHash = hash(i);
+    const replay = await repeticao(tx, empresaId, i.chave, payloadHash, s, null);
+    if (replay) { await revalidarTenant(tx, tenant); return replay; }
+    if (!gestao && i.valorPadraoCentavos !== undefined) throw new FestaError(MSG_SO_GESTAO_VALOR, 403);
+    const base = { empresaId, festaId: null, usuarioId: s.usuario_id, chave: i.chave, payloadHash };
+    if (i.acao === 'criar') {
+      const valor = gestao ? (i.valorPadraoCentavos ?? null) : null;
+      const p = (await tx.query<{ id: string; revisao: number }>(`INSERT INTO prestadores(empresa_id,tipo,nome,telefone,funcoes,valor_padrao_centavos,ativo,criado_por)
+        VALUES($1,$2,$3,$4,$5::text[],$6,$7,$8) RETURNING id,revisao`, [empresaId, i.tipo, i.nome, i.telefone, i.funcoes, valor, i.ativo, s.usuario_id])).rows[0];
+      const resultado = { prestadorId: p.id, revisao: p.revisao };
+      await evento(tx, { ...base, prestadorId: p.id, tipo: 'PRESTADOR_CRIADO', dados: { nome: i.nome, tipo: i.tipo, funcoes: i.funcoes, ativo: i.ativo, resultado },
+        valores: valor !== null ? { padraoNovo: valor } : null });
+      await revalidarTenant(tx, tenant);
+      return resultado;
+    }
+    const antes = (await tx.query<PrestadorLinha>(`SELECT ${COLUNAS_PRESTADOR} FROM prestadores p WHERE p.id=$1::uuid AND p.empresa_id=$2::uuid FOR UPDATE`, [i.id, empresaId])).rows[0];
+    exigir(antes, 'Profissional não encontrado.', 404);
+    exigir(antes.revisao === i.revisao, MSG_TELA_ANTIGA_PRESTADOR);
+    const mudaValor = gestao && i.valorPadraoCentavos !== undefined;
+    // Só o cadastro muda: designações já feitas guardam o próprio valor e nunca são tocadas aqui.
+    const p = (await tx.query<{ revisao: number }>(`UPDATE prestadores SET tipo=$3,nome=$4,telefone=$5,funcoes=$6::text[],ativo=$7,
+      valor_padrao_centavos=CASE WHEN $8 THEN $9::bigint ELSE valor_padrao_centavos END,revisao=revisao+1,atualizado_em=clock_timestamp()
+      WHERE id=$1 AND empresa_id=$2 RETURNING revisao`, [antes.id, empresaId, i.tipo, i.nome, i.telefone, i.funcoes, i.ativo, mudaValor, mudaValor ? i.valorPadraoCentavos : null])).rows[0];
+    const resultado = { prestadorId: antes.id, revisao: p.revisao };
+    await evento(tx, { ...base, prestadorId: antes.id, tipo: 'PRESTADOR_ATUALIZADO', dados: {
+      antes: { nome: antes.nome, tipo: antes.tipo, funcoes: antes.funcoes, ativo: antes.ativo }, depois: { nome: i.nome, tipo: i.tipo, funcoes: i.funcoes, ativo: i.ativo }, resultado,
+    }, valores: mudaValor ? { padraoAntes: antes.valor_padrao_centavos, padraoNovo: i.valorPadraoCentavos ?? null } : null });
+    await revalidarTenant(tx, tenant);
+    return resultado;
+  });
+}
+
+export { FestaError };

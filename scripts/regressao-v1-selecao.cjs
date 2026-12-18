@@ -439,7 +439,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -450,6 +450,9 @@ const ESTADO_POSTGRES = {
   // 16/12/2026 (LOCAL): ordem fixa das junções na formalização (165): ciclo, verificadores, planejamento e equivalência, sobre a 163 (a
   // antecessora, sem a 164) e sobre a 164. As suítes que rodam no modelo 163 rodam também no 165.
   "lib/festas/migration-165.postgres.test.ts": { descartavel: "163", tambem: ["164"] },
+  // M02-F1 (17/12): a 167 nasce sobre a 165 (a 166 é de outra frente); a suíte da equipe roda já com a 167.
+  "lib/equipe/migration-167.postgres.test.ts": { descartavel: "165" },
+  "lib/equipe/equipe.postgres.test.ts": { descartavel: "167" },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
@@ -526,7 +529,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

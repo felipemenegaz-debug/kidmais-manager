@@ -30,6 +30,8 @@ function caso(op: { revisaoAberta?: number | null } = {}) {
         '../../clientes/repositories/historico.repository': { registrarEventoHistorico: async () => undefined },
         '../../clientes/repositories/auditoria.repository': { registrarAuditoria: async () => undefined },
         '../../pagamentos/services/cancelamento.service': { cancelarFinanceiroDaContratacao: async () => { financeiroCancelado = true; } },
+        // M02-F1: a equipe da festa é encerrada no mesmo tx (coberto com banco em lib/equipe/equipe.postgres.test.ts).
+        './equipe-cancelamento.service': { encerrarEquipeDoContrato: async () => ({ vagas: 0, designacoes: 0 }) },
     });
     const executar = () => cancelar(tx, 'contrato', { usuario_id: 'u', nome: 'Gestor' }, 'Cliente desistiu', 'chave', { requestId: 'r', userAgent: null },
         { membershipId: 'm', empresaId: 'e', papel: 'GESTAO' });
