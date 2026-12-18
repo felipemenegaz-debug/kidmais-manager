@@ -104,7 +104,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
 | Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2e-1); linhas `[db]` da consulta lenta (6c-1). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2e-2); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -295,7 +295,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
   113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
-  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base; depois da 6b-2e-1: 75 em 47.
+  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base; depois da 6b-2e-1: 75 em 47; depois da 6b-2e-2: 69 em 44.
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
@@ -520,6 +520,25 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   em 47; o total do inventário (94, com as exceções) passou abaixo de 100, e o piso de sanidade do teste caiu para 50. Os 3
   `console.warn` que sobram em `servidor.ts` são de `semAvisoDeRespostaJson`, que filtra um aviso exato do SDK. Fora:
   o agregado `[Kidmais MCP OAuth] recusas anônimas` de `oauth/rotas.ts`, as linhas da IA, webhooks e Meta.
+  **6b-2e-2 (18/12/2026), leitura de documentos pela IA, resposta sem texto e lead público**: mais 6 linhas
+  `console.warn` passaram a `registrar()`, no nível `aviso`: 4 de `lib/inteligencia/documentos/validar-leitura.ts` e 1 de
+  `lib/inteligencia/modelos/openai-compativel.ts`, no prefixo `[Kidmais IA]`, e o padrão do parâmetro `log` de
+  `lib/marketing/meta/lead-publico.ts`, no prefixo `[meta]` (quem injeta `log` continua recebendo o texto de antes).
+  Nenhuma chave nova. Eventos: `leitura fora do formato` (`motivo`, `codigo`, `falha` e `quantidade`), com `codigo` da
+  etapa (`JSON`, `SCHEMA` ou `APARAR`); `leitura aparada ao limite` (`motivo`, `falha` e `quantidade`); `resposta sem
+  texto` (`motivo` e `quantidade`); e `lead do pedido público não registrado` (sem chaves). O `motivo` da leitura é o
+  rótulo do documento, de `ROTULOS_LEITURA_DOCUMENTO` (`modelo de contrato` e `tabela de preços`), de onde
+  `validarLeitura` deriva o tipo do parâmetro `rotulo`. O da resposta sem texto é o `finish_reason` do provedor, de
+  `MOTIVOS_RESPOSTA_SEM_TEXTO` (`stop`, `length`, `content_filter`, `tool_calls` e `function_call`); outro valor ou
+  ausente vira `[omitido]`, e `quantidade` leva os tokens de saída. Nas etapas `JSON` e `APARAR`, `quantidade` é o tamanho
+  do texto. Na etapa `SCHEMA`, `quantidade` passa a ser o total de problemas do zod e o tamanho do texto sai da linha;
+  `falha` leva o 1º problema. Na linha aparada, `falha` leva o 1º caminho aparado e `quantidade` o total de caminhos. A
+  conversão do caminho (`falhaDoCaminho`, exportada e testada) junta o código do zod e as partes do caminho com `:`, em
+  maiúsculas, tira os índices numéricos, troca outro caractere por `_` e corta na última parte inteira que cabe em 120
+  caracteres (ex.: `TOO_BIG:PACOTES:SELO`, `INVALID_VALUE:PACOTES:COBRANCA`). Os caminhos e os problemas por extenso saíram
+  da linha. Novas dependências declaradas na catraca de fronteiras: `inteligencia -> log` e `marketing -> log`; a lista
+  de imports permitidos de `lib/inteligencia` (`arquitetura.test.ts`) ganhou `registrar`, `ROTULOS_LEITURA_DOCUMENTO` e
+  `TAMANHO_MAXIMO_FALHA`. Catraca do `console.*`: de 75 acessos em 47 arquivos para 69 em 44.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

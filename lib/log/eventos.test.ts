@@ -5,8 +5,8 @@ import test from "node:test";
 import ts from "typescript";
 import {
   CATEGORIAS_FALHA_DE_LEITURA, CODIGO, EVENTOS, FALHA, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_CAPACIDADE_MCP, MOTIVOS_MCP_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
-  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
+  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESPOSTA_SEM_TEXTO, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, ROTULOS_LEITURA_DOCUMENTO, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
 import { motivoSeguro } from "../whatsapp/atendimento/motivo-falha.ts";
@@ -21,6 +21,7 @@ import { categoriaDaFalhaDeLeitura } from "../integracoes/oauth/conexoes.ts";
  * das 37 linhas da Área da família e de assinatura/cobrança/créditos, e a regra estendida a todo arquivo do servidor.
  * 6b-2d (17/12/2026): lote das 21 linhas do atendimento no WhatsApp, com as chaves `falha` e `quantidade`.
  * 6b-2e-1 (17/12/2026): lote das 6 linhas do canal MCP e do OAuth, com `motivo` por enumeração.
+ * 6b-2e-2 (18/12/2026): lote das 6 linhas da leitura de documentos pela IA, da resposta sem texto e do lead público.
  */
 
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
@@ -723,6 +724,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   for (const [, p, e] of LOTE_6B2D) pilotoOuAntes.add(`${p} ${e}`);
   // 6b-2e-1: idem, conferidos pelo lote do MCP e do OAuth (abaixo).
   for (const [, p, e] of LOTE_6B2E1) pilotoOuAntes.add(`${p} ${e}`);
+  // 6b-2e-2: idem, conferidos pelo lote da leitura de documentos, da resposta sem texto e do lead público (abaixo).
+  for (const [, p, e] of LOTE_6B2E2) pilotoOuAntes.add(`${p} ${e}`);
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
@@ -1142,4 +1145,132 @@ test("lote 6b-2e-1: cada código do 503, cada ferramenta e cada categoria passa 
   assert.ok(comErro.startsWith('[Kidmais MCP] canal indisponível - 503 {"motivo":"VERIFICACAO_FALHOU","erro":{'), comErro);
   assert.equal((jsonDaLinha(comErro).erro as Record<string, unknown>).codigo, "57P01");
   assert.ok(!comErro.includes("maria") && !comErro.includes("12345678901") && !comErro.includes("Falha ao gravar"), comErro);
+});
+
+// ----- 6b-2e-2: leitura de documentos pela IA, resposta sem texto e lead do pedido público (6 linhas) -----
+
+const PREFIXO_IA = "[Kidmais IA]";
+const VALIDAR_LEITURA = "lib/inteligencia/documentos/validar-leitura.ts";
+/** As 6 linhas: arquivo, prefixo, evento e nível (o `console.warn` de antes), em ordem de aparição no arquivo. */
+const LOTE_6B2E2: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura aparada ao limite", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  ["lib/inteligencia/modelos/openai-compativel.ts", PREFIXO_IA, "resposta sem texto", "aviso"],
+  ["lib/marketing/meta/lead-publico.ts", "[meta]", "lead do pedido público não registrado", "aviso"],
+];
+/** Chaves passadas em cada chamada do lote, pela AST (nome das propriedades do objeto literal do 3º argumento). */
+const chavesDaChamada = (c: Chamada) => {
+  const campos = c.args[2];
+  assert.ok(campos && ts.isObjectLiteralExpression(campos), `${c.arquivo}:${c.linha}: campos em objeto literal`);
+  return campos.properties.map((p) => {
+    assert.ok((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name), `${c.arquivo}:${c.linha}: propriedade simples`);
+    return p.name.text;
+  });
+};
+
+test("lote 6b-2e-2: as 6 linhas usam registrar com prefixo, evento, nível e chaves esperados; nenhum console sobrou", () => {
+  assert.equal(LOTE_6B2E2.length, 6);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2E2) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  assert.equal(porArquivo.size, 3);
+  const chaves: string[][] = [];
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), literal(c.args[3])]), esperado, arquivo);
+    for (const c of chamadas) {
+      const declaradas = declaracaoDoEvento(literal(c.args[0]), literal(c.args[1]))?.chaves ?? [];
+      const passadas = chavesDaChamada(c);
+      for (const k of passadas) assert.ok(declaradas.includes(k as never), `${arquivo}:${c.linha}: chave ${k} fora da declaração`);
+      chaves.push(passadas);
+    }
+  }
+  // Uma chave, um valor: json e aparar levam o tamanho do texto; schema leva o 1º problema e o total de problemas.
+  assert.deepEqual(chaves, [
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "falha", "quantidade"],
+    ["motivo", "codigo", "falha", "quantidade"],
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "quantidade"],
+    [],
+  ]);
+  // As etapas em `codigo`, pela AST, na ordem do arquivo.
+  const etapas = analisar(VALIDAR_LEITURA).chamadas.flatMap((c) => {
+    const codigo = (c.args[2] as ts.ObjectLiteralExpression).properties.find((p) => p.name && ts.isIdentifier(p.name) && p.name.text === "codigo");
+    return codigo && ts.isPropertyAssignment(codigo) ? [literal(codigo.initializer)] : [];
+  });
+  assert.deepEqual(etapas, ["JSON", "SCHEMA", "APARAR"]);
+  // Todo par [Kidmais IA] novo e o [meta] da tabela são usados pelas linhas do lote.
+  const usados = new Set(LOTE_6B2E2.map(([, p, e]) => `${p} ${e}`));
+  for (const par of ["[Kidmais IA] leitura fora do formato", "[Kidmais IA] leitura aparada ao limite", "[Kidmais IA] resposta sem texto", "[meta] lead do pedido público não registrado"]) {
+    assert.ok(usados.has(par), par);
+    assert.ok(EVENTOS.some((d) => `${d.prefixo} ${d.evento}` === par), `${par} declarado`);
+  }
+});
+
+test("lote 6b-2e-2: chaves de cada evento; o tipo de `rotulo` sai da constante e os chamadores passam só os 2 rótulos", () => {
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.chaves, ["motivo", "codigo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.chaves, ["motivo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.chaves, ["motivo", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento("[meta]", "lead do pedido público não registrado")?.chaves, []);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.motivos, MOTIVOS_RESPOSTA_SEM_TEXTO);
+  assert.deepEqual([...ROTULOS_LEITURA_DOCUMENTO], ["modelo de contrato", "tabela de preços"]);
+  assert.deepEqual([...MOTIVOS_RESPOSTA_SEM_TEXTO], ["stop", "length", "content_filter", "tool_calls", "function_call"]);
+  assert.ok(PREFIXOS_DECLARADOS.has("[meta]"));
+
+  // Pela AST: o parâmetro `rotulo` de validarLeitura é `(typeof ROTULOS_LEITURA_DOCUMENTO)[number]`, sem lista duplicada.
+  const funcao = nosDe(VALIDAR_LEITURA).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "validarLeitura");
+  const rotulo = funcao?.parameters.find((p) => p.name.getText() === "rotulo");
+  assert.ok(rotulo?.type && ts.isIndexedAccessTypeNode(rotulo.type), "rotulo deixou de ser (typeof ...)[number]");
+  const objeto = ts.isParenthesizedTypeNode(rotulo.type.objectType) ? rotulo.type.objectType.type : rotulo.type.objectType;
+  assert.ok(ts.isTypeQueryNode(objeto) && objeto.exprName.getText() === "ROTULOS_LEITURA_DOCUMENTO");
+  assert.equal(rotulo.type.indexType.kind, ts.SyntaxKind.NumberKeyword);
+  assert.ok(!nosDe(VALIDAR_LEITURA).some((n) => ts.isStringLiteral(n) && (ROTULOS_LEITURA_DOCUMENTO as readonly string[]).includes(n.text)), "a lista dos rótulos não se repete no arquivo");
+  // Os chamadores passam literais, e juntos cobrem exatamente a enumeração.
+  const passados = ["lib/inteligencia/documentos/modelo-contrato.ts", "lib/inteligencia/documentos/tabela-precos.ts"].flatMap((a) =>
+    nosDe(a).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "validarLeitura" ? literaisDaExpressao(n.arguments[2], `${a}: rótulo`, () => false) : []));
+  assert.deepEqual([...passados].sort(), [...ROTULOS_LEITURA_DOCUMENTO].sort());
+});
+
+test("lote 6b-2e-2: rótulo, etapa, falha e quantidade passam inteiros; fora da enumeração ou acima de 9999 vira [omitido]", () => {
+  for (const motivo of ROTULOS_LEITURA_DOCUMENTO) {
+    for (const codigo of ["JSON", "SCHEMA", "APARAR"]) {
+      assert.equal(linhaDeLog(PREFIXO_IA, "leitura fora do formato", { motivo, codigo, quantidade: 13 }), `[Kidmais IA] leitura fora do formato {"motivo":"${motivo}","codigo":"${codigo}","quantidade":13}`);
+    }
+    assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo, falha: "TOO_BIG:PACOTES:SELO", quantidade: 2 }),
+      `[Kidmais IA] leitura aparada ao limite {"motivo":"${motivo}","falha":"TOO_BIG:PACOTES:SELO","quantidade":2}`);
+  }
+  for (const motivo of MOTIVOS_RESPOSTA_SEM_TEXTO) {
+    assert.equal(linhaDeLog(PREFIXO_IA, "resposta sem texto", { motivo, quantidade: 160 }), `[Kidmais IA] resposta sem texto {"motivo":"${motivo}","quantidade":160}`);
+  }
+  assert.equal(linhaDeLog("[meta]", "lead do pedido público não registrado", { erro: new Error(SENTINELA), motivo: "x" }), "[meta] lead do pedido público não registrado {}");
+  const fora: Array<[string, Record<string, unknown>, string]> = [
+    // O rótulo antigo no texto, outros rótulos e texto livre viram [omitido].
+    ["leitura fora do formato", { motivo: "Tabela de preços" }, "motivo"],
+    ["leitura fora do formato", { motivo: "pacotes" }, "motivo"],
+    ["leitura fora do formato", { motivo: SENTINELA }, "motivo"],
+    ["leitura aparada ao limite", { motivo: "SEGREDO" }, "motivo"],
+    ["resposta sem texto", { motivo: "STOP" }, "motivo"],
+    ["resposta sem texto", { motivo: "texto livre do provedor" }, "motivo"],
+    ["resposta sem texto", { motivo: null }, "motivo"],
+    ["resposta sem texto", { motivo: undefined }, "motivo"],
+    ["resposta sem texto", { motivo: "length", quantidade: 10_000 }, "quantidade"],
+    ["resposta sem texto", { motivo: "length", quantidade: null }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", quantidade: 25_000 }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", codigo: "json" }, "codigo"],
+    ["leitura fora do formato", { motivo: "tabela de preços", falha: "pacotes.0.cobranca" }, "falha"],
+    ["leitura aparada ao limite", { motivo: "tabela de preços", falha: "TOO_BIG:CONTATO12345678" }, "falha"],
+  ];
+  for (const [evento, campos, chave] of fora) {
+    const linha = linhaDeLog(PREFIXO_IA, evento, campos);
+    assert.equal(jsonDaLinha(linha)[chave], OMITIDO, `${evento} ${JSON.stringify(campos)}`);
+    assert.ok(!linha.includes("maria") && !linha.includes("12345678") && !linha.includes("SEGREDO") && !linha.includes("livre"), linha);
+  }
+  // Chave não declarada (os caminhos, os problemas e o tamanho de antes) é descartada.
+  assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo: "modelo de contrato", caminhos: ["conteudo.clausulas.0.texto"], problemas: [{ codigo: "too_big" }], tamanho: 10 }),
+    '[Kidmais IA] leitura aparada ao limite {"motivo":"modelo de contrato"}');
 });
