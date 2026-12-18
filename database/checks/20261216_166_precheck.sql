@@ -12,6 +12,13 @@ BEGIN
      OR to_regclass('public.pagamento_devolucoes') IS NULL OR to_regclass('public.usuarios_administrativos') IS NULL THEN
     RAISE EXCEPTION '166 precheck: tabelas de pagamentos, tratamento financeiro, contratos ou empresas ausentes';
   END IF;
+  -- G2: um recebimento por (provedor, referência externa) no histórico inteiro, pelo índice único da 011 (a referência do
+  -- clique é qualificada pela empresa, ambiente e conta).
+  IF (SELECT pg_get_indexdef(indexrelid) FROM pg_index
+       WHERE indexrelid = to_regclass('public.pagamento_recebimentos_referencia_provedor_uk') AND indisvalid AND indisunique AND indimmediate)
+     IS DISTINCT FROM 'CREATE UNIQUE INDEX pagamento_recebimentos_referencia_provedor_uk ON public.pagamento_recebimentos USING btree (provedor_codigo, referencia_externa) WHERE ((provedor_codigo IS NOT NULL) AND (referencia_externa IS NOT NULL))' THEN
+    RAISE EXCEPTION '166 precheck: índice único pagamento_recebimentos_referencia_provedor_uk ausente ou divergente';
+  END IF;
   IF to_regclass('public.empresa_pix_provedor') IS NOT NULL OR to_regclass('public.pix_provedor_rotas') IS NOT NULL
      OR to_regclass('public.parcela_cobrancas_pix') IS NOT NULL OR to_regclass('public.pix_provedor_eventos') IS NOT NULL
      OR to_regclass('public.pix_a_conferir') IS NOT NULL OR to_regclass('public.pix_conciliacao_rodadas') IS NOT NULL

@@ -4,7 +4,7 @@
  * Três passos, com a rede SEMPRE fora da transação:
  *   1. Transação: trava (agenda/empresa → fechamento → pagamento → cobrança), revalida a parcela na posição atual. Linha
  *      aberta na lista da parcela = nenhum QR. Cobrança ATIVA do mesmo saldo, vencimento e QR válido é reaproveitada; com
- *      saldo ou vencimento diferente ou QR vencido, é aposentada SÓ do nosso lado (segue lida, nenhum DELETE) e uma nova
+ *      saldo ou vencimento diferente ou QR vencido, é aposentada SÓ do nosso lado (nenhum DELETE; aviso sobre ela abre CONFERIR) e uma nova
  *      CRIANDO é reservada na mesma transação (o id dela é a externalReference). Duas chamadas simultâneas: o índice
  *      parcial e a trava do pagamento deixam uma só.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje).
@@ -80,7 +80,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
         // Sem QR ainda: a leitura busca o QR da cobrança ligada.
         return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
       }
-      // Não vale mais (QR vencido, saldo ou vencimento alterado): aposenta só do nosso lado (segue lida; crédito nela abre
+      // Não vale mais (QR vencido, saldo ou vencimento alterado): aposenta só do nosso lado (aviso de crédito nela abre
       // CONFERIR) e reserva a nova abaixo, na mesma transação.
       await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2, motivo_cancelamento = coalesce(motivo_cancelamento, $3::text) WHERE id = $1::uuid`,
         [aberta.id, vencido && mesmoSaldo && mesmoVencimento ? 'EXPIRADA' : 'CANCELADA',
@@ -145,7 +145,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
     if (!pagavelComoPix(criada!)) {
-      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta (segue lida), nenhum QR sai e a
+      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta, nenhum QR sai e a
       // equipe recebe a linha CONFERIR.
       await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = 'NAO_PAGAVEL_COMO_PIX' WHERE id = $1::uuid`,
         [atual.id, criada!.id]);
@@ -158,7 +158,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       `UPDATE parcela_cobrancas_pix SET estado = 'ATIVA', id_externo = $2, copia_e_cola = $3, expira_em = $4 WHERE id = $1::uuid RETURNING ${COLUNAS}`,
       [atual.id, criada!.id, qr?.copiaECola ?? null, qr?.expiraEm ?? null])).rows[0];
     if (linha.copia_e_cola && qrVencido(linha, deps.agora())) {
-      // Venceu entre a resposta do provedor e a conclusão: não entrega; aposenta só do nosso lado (segue lida).
+      // Venceu entre a resposta do provedor e a conclusão: não entrega; aposenta só do nosso lado.
       await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'EXPIRADA', motivo_cancelamento = coalesce(motivo_cancelamento, 'EXPIRADA') WHERE id = $1::uuid`, [atual.id]);
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }

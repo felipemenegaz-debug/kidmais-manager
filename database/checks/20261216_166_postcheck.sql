@@ -1,7 +1,8 @@
 -- Somente leitura. Confere o que a 166 deixa: sete tabelas, RLS habilitada e forçada nas cinco com dado da empresa, políticas,
 -- índice de uma cobrança aberta por parcela (sem CANCELANDO), lista PRONTO/CONFERIR com revisão e resolução (uma aberta por cobrança),
--- vistos imutáveis, fila pela última consulta, das aposentadas e das acordadas, drenagem (avisos, acordadas, aposentadas e lista, rota
+-- vistos imutáveis, fila pela última consulta e das acordadas, drenagem (só cobranças em leitura e avisos pendentes, rota
 -- preservada), pagamento_eventos sem mudança (nenhum ator SISTEMA novo), gatilhos habilitados e funções presentes.
+-- Desenho reduzido: resoluções só CONFIRMADO e VISTO; contador de avisos na sugestão; sem leitura de aposentadas e pagas.
 DO $$
 DECLARE
   t text;
@@ -31,26 +32,32 @@ BEGIN
      IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais166_cobranca_uma_aberta ON public.parcela_cobrancas_pix USING btree (parcela_id) WHERE ((estado)::text = ANY ((ARRAY[''CRIANDO''::character varying, ''INCERTA''::character varying, ''ATIVA''::character varying])::text[]))' THEN
     RAISE EXCEPTION '166 postcheck: índice de uma cobrança aberta por parcela divergente';
   END IF;
-  IF to_regclass('public.kidmais166_cobranca_aposentadas') IS NULL
+  IF to_regclass('public.kidmais166_cobranca_aposentadas') IS NOT NULL OR to_regclass('public.kidmais166_cobranca_pagas') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'cancelar' AND NOT attisdropped)
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.parcela_cobrancas_pix'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%CANCELANDO%')
      OR (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND NOT attisdropped AND attnotnull
           AND attname IN ('tipo', 'evidencias_total', 'revisao')) <> 3
      OR (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND NOT attisdropped
-          AND attname IN ('resolucao', 'recebimento_id', 'sugestao_pagamento_id', 'sugestao_valor_centavos', 'sugestao_taxa_centavos', 'sugestao_pago_em')) <> 6
+          AND attname IN ('resolucao', 'recebimento_id', 'sugestao_pagamento_id', 'sugestao_valor_centavos', 'sugestao_taxa_centavos', 'sugestao_pago_em',
+            'sugestao_avisos')) <> 7
      OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_conferir_pronto' AND conrelid = 'public.pix_a_conferir'::regclass)
      OR to_regclass('public.pix_cobranca_vistos') IS NULL
      OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_cobranca_vistos'::regclass AND contype = 'p'
           AND pg_get_constraintdef(oid) = 'PRIMARY KEY (cobranca_id, tipo, valor)')
-     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'encerrada_no_provedor_em' AND NOT attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'encerrada_no_provedor_em' AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'evidencias' AND attnotnull AND NOT attisdropped)
-     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname IN ('motivo', 'operacao', 'valor_centavos') AND NOT attisdropped)
-     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'conferido_no_provedor' AND attnotnull AND atttypid = 'boolean'::regtype AND NOT attisdropped)
+     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass
+          AND attname IN ('motivo', 'operacao', 'valor_centavos', 'conferido_no_provedor', 'credito_registrado') AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_conferir_resolucao' AND conrelid = 'public.pix_a_conferir'::regclass
-          AND pg_get_constraintdef(oid) LIKE '%conferido_no_provedor%' AND pg_get_constraintdef(oid) LIKE '%NAO_ERA_PAGAMENTO%'
           AND pg_get_constraintdef(oid) LIKE '%''ABERTO''%' AND pg_get_constraintdef(oid) LIKE '%resolvido_por IS NULL%'
-          AND pg_get_constraintdef(oid) LIKE '%credito_registrado IS NULL%')
-     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'credito_registrado' AND NOT attnotnull AND NOT attisdropped)
+          AND pg_get_constraintdef(oid) LIKE '%''CONFIRMADO''%recebimento_id IS NOT NULL%')
+     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_a_conferir'::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%resolucao%''CONFIRMADO''%''VISTO''%' AND pg_get_constraintdef(oid) NOT LIKE '%REGISTRADO_MANUAL%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%NAO_ERA_PAGAMENTO%')
+     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_conferir_pronto' AND conrelid = 'public.pix_a_conferir'::regclass
+          AND pg_get_constraintdef(oid) LIKE '%sugestao_avisos IS NOT NULL%')
+     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conferir_integro()')
+          AND prosrc LIKE '%NEW.resolucao = ''VISTO'' AND OLD.tipo <> ''CONFERIR''%' AND prosrc LIKE '%NEW.resolucao = ''CONFIRMADO'' AND OLD.tipo <> ''PRONTO''%')
      OR (SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND conname IN ('kidmais166_conferir_sugestao', 'kidmais166_cobranca_paga_dados',
           'kidmais166_cobranca_motivo', 'kidmais166_cobranca_qr', 'kidmais166_eventos_processado')) <> 5
      OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_conferir_uma_aberta') AND indisvalid AND indisunique)
@@ -65,11 +72,12 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentado_em' AND attnotnull AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'referencia' AND atttypid = 'uuid'::regtype AND NOT attisdropped)
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentativas' AND NOT attisdropped)
-     OR to_regclass('public.kidmais166_cobranca_pagas') IS NULL OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
+     OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
      OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL OR to_regclass('public.kidmais166_eventos_referencia') IS NULL
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_imutavel()')
-          AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%' AND prosrc LIKE '%acordada_em IS NOT NULL%' AND prosrc LIKE '%encerrada_no_provedor_em IS NULL%' AND prosrc LIKE '%pix_a_conferir%'
+          AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%' AND prosrc LIKE '%c.estado IN (''CRIANDO'', ''INCERTA'', ''ATIVA'')%'
+          AND prosrc NOT LIKE '%acordada_em%' AND prosrc NOT LIKE '%pix_a_conferir%' AND prosrc NOT LIKE '%encerrada%'
           AND prosrc NOT LIKE '%DELETE FROM pix_provedor_rotas%') THEN
     RAISE EXCEPTION '166 postcheck: fila da conciliação (última consulta, acordadas, referência do aviso ou drenagem com a rota preservada) ausente';
   END IF;

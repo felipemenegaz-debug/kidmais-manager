@@ -9,12 +9,13 @@
  * equipe: uma linha aberta por cobrança, fato novo só uma vez (pix_cobranca_vistos), PRONTO só desce a CONFERIR e linha
  * resolvida nunca é reaberta.
  *
- * Avisos do webhook só acordam (acordada_em), sem rede: ligam TODAS as cobranças da conta pelo id gravado, por id já
- * descoberto ou pela referência. Tipo fora da lista normal, id diferente do gravado, referência de outra cobrança, crédito
- * fora de CRIANDO/INCERTA/ATIVA/PAGA ou aviso que liga duas cobranças abrem CONFERIR (AVISO:<evento>) em cada uma.
+ * Leitura periódica SÓ de CRIANDO, INCERTA e ATIVA (desenho reduzido; L-B): cobrança terminal (aposentada, PAGA, FALHOU)
+ * não é relida. Sem conclusão por 24 h vira CONFERIR.
  *
- * Cobrança aposentada (CANCELADA/EXPIRADA, só do nosso lado) segue lida até a leitura completa provar que não é mais
- * pagável (encerrada_no_provedor_em). Nenhum relógio libera: sem conclusão por 24 h vira CONFERIR.
+ * Avisos do webhook, sem rede: ligam TODAS as cobranças da conta pelo id gravado, por id já descoberto ou pela referência.
+ * Na cobrança lida pela rotina, o aviso normal só acorda (acordada_em). Tipo fora da lista normal, id diferente do gravado,
+ * referência de outra cobrança, cobrança terminal ou aviso que liga duas cobranças abrem CONFERIR (AVISO:<evento>) em cada
+ * uma; a terminal não é acordada. O aviso é concluído na mesma transação.
  *
  * Fila sem fome: avisos por tentado_em e cobranças por consultado_em, avançados antes de cada tentativa; orçamento por
  * empresa dividido entre as filas (cada uma tenta ao menos um item), uma rodada por empresa por vez (reserva no banco,
@@ -26,7 +27,7 @@ import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { APOSENTADA, buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, pagavelVisto, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
+import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
   type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
@@ -34,14 +35,14 @@ export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
 export type LinhaCobrancaPix = {
   id: string; empresa_id: string; conexao_id: string; pagamento_id: string; parcela_id: string; valor_centavos: string;
   vencimento: string; id_externo: string | null; copia_e_cola: string | null; estado: string;
-  motivo_cancelamento: string | null; recebimento_id: string | null; criado_em: string; encerrada_no_provedor_em: string | null;
+  motivo_cancelamento: string | null; recebimento_id: string | null; criado_em: string;
   parcela_vencimento: string; expira_em: string | null; acordada_em: string | null; sem_conclusao_desde: string | null;
-  /** Contador monotônico de avisos ligados a esta cobrança (r9 nº 2): o clique compara sob a trava da conta. */
+  /** Contador monotônico de avisos ligados a esta cobrança: gravado na linha PRONTO e comparado pelo clique (G3). */
   avisos_ligados: string;
 };
 const ISO = (coluna: string) => `to_char(${coluna} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS ${coluna}`;
 const COLUNAS = `id::text, empresa_id::text, conexao_id::text, pagamento_id::text, parcela_id::text, valor_centavos::text, vencimento::text,
-  id_externo, copia_e_cola, estado, motivo_cancelamento, recebimento_id::text, ${ISO('criado_em')}, encerrada_no_provedor_em::text,
+  id_externo, copia_e_cola, estado, motivo_cancelamento, recebimento_id::text, ${ISO('criado_em')},
   parcela_vencimento::text, ${ISO('expira_em')}, ${ISO('acordada_em')}, ${ISO('sem_conclusao_desde')}, avisos_ligados::text`;
 
 /** Orçamento de tempo de uma empresa numa rodada (uma empresa lenta não trava as outras). */
@@ -54,8 +55,9 @@ export const PRAZO_ITEM_MS = 60_000;
 export const TIPOS_NORMAIS: ReadonlySet<string> = new Set(['PAYMENT_CREATED', 'PAYMENT_UPDATED', 'PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED',
   'PAYMENT_OVERDUE', 'PAYMENT_DELETED', 'PAYMENT_BANK_SLIP_VIEWED', 'PAYMENT_CHECKOUT_VIEWED']);
 
-/** Estados em que PAYMENT_RECEIVED/CONFIRMED é normal (só acorda); fora deles (aposentada, falha) vira AVISO:<evento>. */
-const ESTADOS_CREDITO_NORMAL: ReadonlySet<string> = new Set(['CRIANDO', 'INCERTA', 'ATIVA', 'PAGA']);
+/** Os únicos estados lidos pela rotina; aviso de qualquer outro (terminal) abre CONFERIR direto e não acorda. */
+export const ESTADOS_LIDOS: ReadonlySet<string> = new Set(['CRIANDO', 'INCERTA', 'ATIVA']);
+const LIDA = `estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`;
 
 export type ResultadoConciliacao = 'PRONTO' | 'CONFERIR' | 'AGUARDANDO' | 'CANCELADA' | 'LIGADA' | 'SEM_ACAO';
 
@@ -96,21 +98,24 @@ export function evidenciaCabe(e: string) {
   return e.length <= 200 ? e : `${e.slice(0, 150)}#${sha256(e).slice(0, 32)}`;
 }
 
-/** Crédito sugerido numa linha PRONTO: id do pagamento no provedor, valor, tarifa e a DATA do provedor (YYYY-MM-DD). */
-export type Sugestao = { pagamentoId: string; valorCentavos: number; taxaCentavos: number; pagoEm: string };
+/**
+ * Crédito sugerido numa linha PRONTO: id do pagamento no provedor, valor, tarifa, a DATA do provedor (YYYY-MM-DD) e o
+ * contador de avisos da cobrança lido ANTES da observação que a gerou (G3: o clique exige o mesmo contador).
+ */
+export type Sugestao = { pagamentoId: string; valorCentavos: number; taxaCentavos: number; pagoEm: string; avisos: string };
 export type Registro = { tipo: 'PRONTO'; evidencias: readonly string[]; sugestao: Sugestao } | { tipo: 'CONFERIR'; evidencias: readonly string[] };
 
 type LinhaAberta = {
   id: string; tipo: 'PRONTO' | 'CONFERIR'; evidencias: string[]; sugestao_pagamento_id: string | null;
-  sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null; sugestao_pago_em: string | null;
+  sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null; sugestao_pago_em: string | null; sugestao_avisos: string | null;
 };
 
 /**
  * A ÚNICA saída para a equipe (cobrança já travada; o estado da cobrança não muda). Fato novo = ainda não está em
  * pix_cobranca_vistos desta cobrança (gravado ali na mesma transação). Com linha aberta: os novos entram no topo do resumo
  * (até 20), o total soma, a revisão sobe e o tipo só fica PRONTO se a linha era PRONTO e chega o MESMO crédito; qualquer
- * outra coisa desce a CONFERIR. Sem linha aberta: abre uma (revisão 1) só com fato novo. Linha resolvida nunca é tocada.
- * Devolve se havia fato novo.
+ * outra coisa desce a CONFERIR. PRONTO que continua PRONTO com contador de avisos novo grava o contador e sobe a revisão.
+ * Sem linha aberta: abre uma (revisão 1) só com fato novo. Linha resolvida nunca é tocada. Devolve se havia fato novo.
  */
 export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, 'id' | 'empresa_id' | 'parcela_id'>, r: Registro, log?: DepsPix['log']) {
   await escopoPix(tx, c.empresa_id);
@@ -120,24 +125,26 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
      ON CONFLICT DO NOTHING RETURNING valor`, [c.empresa_id, c.id, evidencias])).rows.map((x) => x.valor) : []);
   const novas = evidencias.filter((e) => gravadas.has(e));
   const aberta = (await tx.query<LinhaAberta>(
-    `SELECT id::text, tipo, evidencias, sugestao_pagamento_id, sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text
+    `SELECT id::text, tipo, evidencias, sugestao_pagamento_id, sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text,
+            sugestao_avisos::text
        FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' FOR UPDATE`, [c.id])).rows[0];
   const s = r.tipo === 'PRONTO' ? r.sugestao : null;
   if (aberta) {
     const mesmoCredito = s !== null && aberta.sugestao_pagamento_id === s.pagamentoId && Number(aberta.sugestao_valor_centavos) === s.valorCentavos
       && Number(aberta.sugestao_taxa_centavos) === s.taxaCentavos && aberta.sugestao_pago_em === s.pagoEm;
     const tipo = aberta.tipo === 'PRONTO' && mesmoCredito ? 'PRONTO' : 'CONFERIR';
-    if (!novas.length && tipo === aberta.tipo) return false;
+    const avisos = tipo === 'PRONTO' ? s!.avisos : aberta.sugestao_avisos;
+    if (!novas.length && tipo === aberta.tipo && avisos === aberta.sugestao_avisos) return false;
     const resumo = [...novas, ...aberta.evidencias.filter((e) => !gravadas.has(e))].slice(0, EVIDENCIAS_RESUMO);
-    await tx.query(`UPDATE pix_a_conferir SET tipo = $2, evidencias = $3::text[], evidencias_total = evidencias_total + $4, revisao = revisao + 1 WHERE id = $1::uuid`,
-      [aberta.id, tipo, resumo, novas.length]);
+    await tx.query(`UPDATE pix_a_conferir SET tipo = $2, evidencias = $3::text[], evidencias_total = evidencias_total + $4, sugestao_avisos = $5::bigint,
+                           revisao = revisao + 1 WHERE id = $1::uuid`, [aberta.id, tipo, resumo, novas.length, avisos]);
   } else if (novas.length) {
     await tx.query(
       `INSERT INTO pix_a_conferir (empresa_id, cobranca_id, parcela_id, tipo, evidencias, evidencias_total,
-         sugestao_pagamento_id, sugestao_valor_centavos, sugestao_taxa_centavos, sugestao_pago_em)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::text[], $6, $7, $8, $9, $10::date)`,
+         sugestao_pagamento_id, sugestao_valor_centavos, sugestao_taxa_centavos, sugestao_pago_em, sugestao_avisos)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::text[], $6, $7, $8, $9, $10::date, $11::bigint)`,
       [c.empresa_id, c.id, c.parcela_id, r.tipo, novas.slice(0, EVIDENCIAS_RESUMO), novas.length,
-        s?.pagamentoId ?? null, s?.valorCentavos ?? null, s?.taxaCentavos ?? null, s?.pagoEm ?? null]);
+        s?.pagamentoId ?? null, s?.valorCentavos ?? null, s?.taxaCentavos ?? null, s?.pagoEm ?? null, s?.avisos ?? null]);
   }
   if (novas.length) log?.('pix_parcela_a_conferir', { tipo: r.tipo });
   return novas.length > 0;
@@ -268,48 +275,50 @@ export async function descerSeContradiz(tx: DbExecutor, atual: LinhaCobrancaPix,
   return true;
 }
 
-/** Linha PRONTO da decisão: o crédito exato com a DATA do provedor (nunca o horário sintetizado da leitura). */
-export function registroPronto(d: Extract<Decisao, { acao: 'PRONTO' }>): Registro {
+/**
+ * Linha PRONTO da decisão: o crédito exato com a DATA do provedor (nunca o horário sintetizado da leitura) e o contador de
+ * avisos lido antes da observação.
+ */
+export function registroPronto(d: Extract<Decisao, { acao: 'PRONTO' }>, avisos: string): Registro {
   return { tipo: 'PRONTO', evidencias: d.evidencias, sugestao: {
-    pagamentoId: d.pagamento.id, valorCentavos: d.pagamento.valorCentavos, taxaCentavos: d.dados.taxaCentavos, pagoEm: d.pagamento.pagoEm! } };
+    pagamentoId: d.pagamento.id, valorCentavos: d.pagamento.valorCentavos, taxaCentavos: d.dados.taxaCentavos, pagoEm: d.pagamento.pagoEm!, avisos } };
 }
 
 async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, d: Decisao, ids: readonly string[], o: Observacao): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
   switch (d.acao) {
     case 'ESPERAR': case 'INCONCLUSIVO':
       return 'AGUARDANDO';
-    case 'NADA': {
-      if (!d.encerrar) return 'SEM_ACAO';
-      // ATIVA excluída no provedor (ou ausente na leitura completa): aposenta do nosso lado, já encerrada. Aposentada: encerra.
-      // A linha PRONTO desce na MESMA transação que aposenta (r10 vizinho b): depois dela o estado mudou e fecharItem não a vê.
+    case 'NADA':
+      return 'SEM_ACAO';
+    case 'APOSENTAR': {
+      // ATIVA excluída no provedor (ou ausente na leitura completa): aposenta do nosso lado. A linha PRONTO desce na MESMA
+      // transação que aposenta (r10 vizinho b): depois dela o estado mudou e fecharItem não a vê.
       const feito = await naMesma(deps, c, ids, async (tx, atual) => {
         await descerSeContradiz(tx, atual, c, { o, d }, deps.log);
-        return tx.query(
-        `UPDATE parcela_cobrancas_pix SET estado = CASE WHEN estado = 'ATIVA' THEN 'CANCELADA' ELSE estado END,
-                motivo_cancelamento = coalesce(motivo_cancelamento, 'EXCLUIDA_NO_PROVEDOR'),
-                encerrada_no_provedor_em = coalesce(encerrada_no_provedor_em, clock_timestamp()) WHERE id = $1::uuid`, [atual.id]);
+        return tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELADA', motivo_cancelamento = coalesce(motivo_cancelamento, 'EXCLUIDA_NO_PROVEDOR')
+                          WHERE id = $1::uuid AND estado = 'ATIVA'`, [atual.id]);
       });
-      return feito ? (c.estado === 'ATIVA' ? 'CANCELADA' : 'SEM_ACAO') : null;
+      return feito ? 'CANCELADA' : null;
     }
     case 'LIGAR': {
-      // CRIANDO/INCERTA passam a ATIVA; a aposentada só ganha o id (segue aposentada e lida).
+      // CRIANDO/INCERTA passam a ATIVA com o id.
       const ligada = await naMesma(deps, c, ids, async (tx, atual) => {
-        await tx.query(`UPDATE parcela_cobrancas_pix SET estado = CASE WHEN estado IN ('CRIANDO', 'INCERTA') THEN 'ATIVA' ELSE estado END, id_externo = $2
-                         WHERE id = $1::uuid`, [atual.id, d.id]);
+        await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'ATIVA', id_externo = $2 WHERE id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA')`, [atual.id, d.id]);
         return true;
       });
       // Ligada: observa de novo já com o id (essa passada fecha o item).
       return ligada ? (await conciliarCobranca(deps, c.empresa_id, c.id), 'LIGADA') : null;
     }
     case 'PRONTO': {
-      const feito = await naMesma(deps, c, ids, (tx, atual) => registrarLinha(tx, atual, registroPronto(d), deps.log));
+      // G3: só publica se nenhum aviso chegou desde a leitura que precedeu a consulta externa (o contador sob a trava é o
+      // lido antes). Chegou: nada é publicado; a cobrança segue acordada e a próxima passada observa de novo.
+      const feito = await naMesma(deps, c, ids, async (tx, atual) =>
+        atual.avisos_ligados === c.avisos_ligados ? registrarLinha(tx, atual, registroPronto(d, c.avisos_ligados), deps.log) : null);
       return feito === null ? null : 'PRONTO';
     }
     case 'CONFERIR': {
       const feito = await naMesma(deps, c, ids, async (tx, atual) => {
         await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
-        if (d.encerrar) await tx.query(`UPDATE parcela_cobrancas_pix SET encerrada_no_provedor_em = coalesce(encerrada_no_provedor_em, clock_timestamp())
-                                         WHERE id = $1::uuid`, [atual.id]);
         return true;
       });
       return feito ? 'CONFERIR' : null;
@@ -327,10 +336,10 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
 /**
  * Fecha o item e guarda os ids vistos. Observação completa com decisão: limpa sem_conclusao_desde e limpa acordada_em só
  * se ainda for a lida no início (aviso novo durante a consulta não se perde). Sem conclusão: marca o início e, passadas
- * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) e solta a acordada. Vale para TODA cobrança lida
- * (r11 nº 5: a PAGA da janela de 30 dias também; nenhum estado da fila fica fora do prazo).
+ * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) e solta a acordada. Só CRIANDO, INCERTA e ATIVA
+ * são lidas, então só elas têm o prazo.
  */
-async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[], reabrir: boolean,
+async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[],
   leitura: { o: Observacao; d: Decisao } | null): Promise<boolean> {
   return deps.transacao(async (tx) => {
     const atual = await travarCobranca(tx, c.empresa_id, c.pagamento_id, c.id);
@@ -339,10 +348,8 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
     // revisão nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU).
     const desceu = leitura !== null && atual.estado === c.estado && atual.id_externo === c.id_externo
       && await descerSeContradiz(tx, atual, c, leitura, deps.log);
-    // Aposentada já encerrada que uma leitura nova viu pagável de novo (r9 nº 3): volta à fila de leitura e segura a
-    // credencial, ANTES de o aviso que a acordou ser consumido (mesma transação).
-    if (reabrir && atual.estado === c.estado && atual.id_externo === c.id_externo)
-      await tx.query(`UPDATE parcela_cobrancas_pix SET encerrada_no_provedor_em = NULL WHERE id = $1::uuid AND estado IN ('CANCELADA', 'EXPIRADA')`, [atual.id]);
+    // Saiu da leitura no meio (aposentada, paga ou falhou): nada de prazo.
+    if (!ESTADOS_LIDOS.has(atual.estado)) return desceu;
     if (concluiu) {
       await tx.query(`UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = NULL,
                         acordada_em = CASE WHEN acordada_em IS NOT DISTINCT FROM $2::timestamptz THEN NULL ELSE acordada_em END WHERE id = $1::uuid`,
@@ -371,7 +378,7 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
     if (!await pixProvedorInstalado(tx)) return null;
     const c = await lerCobranca(tx, empresaId, cobrancaId);
     const conexao = c ? await conexaoPorId(tx, empresaId, c.conexao_id) : null;
-    if (!c || !conexao) return null;
+    if (!c || !conexao || !ESTADOS_LIDOS.has(c.estado)) return null;
     return { c, conhecidos: await idsConhecidos(tx, c), fonte: await credencialDaConta(tx, conexao) };
   });
   if (!lido) return 'SEM_ACAO';
@@ -387,8 +394,7 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
   const r = provedor ? await aplicar(deps, c, provedor, d, ids, o) : 'AGUARDANDO';
   if (r === null) return 'SEM_ACAO'; // mudou no meio: a próxima rodada observa de novo
   const concluiu = Boolean(provedor) && completa(o) && d.acao !== 'INCONCLUSIVO' && r !== NAO_FEITA;
-  const reabrir = APOSENTADA.has(c.estado) && c.encerrada_no_provedor_em !== null && pagavelVisto(observada(c), o);
-  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu, ids, reabrir, provedor ? { o, d } : null)) return 'CONFERIR';
+  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu, ids, provedor ? { o, d } : null)) return 'CONFERIR';
   return r === NAO_FEITA ? 'AGUARDANDO' : r;
 }
 
@@ -409,9 +415,10 @@ const DA_MESMA_CONTA = `JOIN empresa_pix_provedor d ON d.id = c.conexao_id
 /**
  * Um aviso, só banco: liga TODAS as cobranças da mesma conta pelo id gravado, por id já descoberto ou pela referência
  * (travadas em ordem de id, cada uma com o seu pagamento antes). Não liga = DESCARTADO. Tipo normal com o id gravado (ou
- * sem id ainda em CRIANDO/INCERTA) numa única cobrança só acorda; qualquer outra coisa (inclusive aviso cruzado, que liga
- * duas) abre CONFERIR com AVISO:<evento> em cada uma e acorda todas. Exceção que só confirma: PAYMENT_DELETED do id
- * gravado numa aposentada já encerrada no provedor. Tudo na mesma transação; erro deixa o aviso PENDENTE.
+ * sem id ainda em CRIANDO/INCERTA) numa única cobrança lida pela rotina só acorda; qualquer outra coisa (inclusive aviso
+ * cruzado, que liga duas, e todo aviso de cobrança terminal) abre CONFERIR com AVISO:<evento> em cada uma. Só a cobrança
+ * lida pela rotina é acordada; todas sobem o contador. Tudo na mesma transação, com a conclusão do aviso; erro deixa o
+ * aviso PENDENTE.
  */
 async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log?: DepsPix['log']) {
   await escopoPix(tx, empresaId);
@@ -424,17 +431,16 @@ async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log
   const cruzado = ligadas.length > 1;
   for (const ligada of ligadas) {
     const c = await travarCobranca(tx, empresaId, ligada.pagamento_id, ligada.id);
+    const lida = ESTADOS_LIDOS.has(c.estado);
     const semIdAinda = !c.id_externo && (c.estado === 'CRIANDO' || c.estado === 'INCERTA');
     const doId = c.id_externo !== null && c.id_externo === ev.pagamento_externo_id;
-    // Crédito anunciado só é normal onde ainda pode virar recebimento; id de uma cobrança com referência de outra nunca é normal.
-    const creditoForaDeLugar = (ev.tipo === 'PAYMENT_RECEIVED' || ev.tipo === 'PAYMENT_CONFIRMED') && !ESTADOS_CREDITO_NORMAL.has(c.estado);
+    // Id de uma cobrança com referência de outra nunca é normal; cobrança terminal não é relida, então o aviso vai direto à equipe.
     const outraReferencia = ev.referencia !== null && ev.referencia !== c.id;
-    const normal = !cruzado && TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId) && !creditoForaDeLugar && !outraReferencia;
-    const soConfirma = !cruzado && ev.tipo === 'PAYMENT_DELETED' && doId && APOSENTADA.has(c.estado) && c.encerrada_no_provedor_em !== null;
-    if (!normal && !soConfirma) await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`AVISO:${ev.evento_id}`] }, log);
-    // Todo aviso ligado sobe o contador (r9 nº 2), mesmo o que só confirma: o clique compara o número, não a marca da fila.
+    const normal = lida && !cruzado && TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId) && !outraReferencia;
+    if (!normal) await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`AVISO:${ev.evento_id}`] }, log);
+    // Todo aviso ligado sobe o contador (G3: o clique compara o número gravado na sugestão); só a lida é acordada.
     await tx.query(`UPDATE parcela_cobrancas_pix SET avisos_ligados = avisos_ligados + 1,
-                      acordada_em = CASE WHEN $2 THEN acordada_em ELSE clock_timestamp() END WHERE id = $1::uuid`, [c.id, soConfirma]);
+                      acordada_em = CASE WHEN $2 THEN clock_timestamp() ELSE acordada_em END WHERE id = $1::uuid`, [c.id, lida]);
   }
   await tx.query(`UPDATE pix_provedor_eventos SET estado = $2, tentado_em = clock_timestamp(), processado_em = clock_timestamp()
                    WHERE id = $1::uuid AND estado = 'PENDENTE'`, [ev.id, ligadas.length ? 'PROCESSADO' : 'DESCARTADO']);
@@ -467,18 +473,13 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
   return processados;
 }
 
-/** Filas de cobranças, na ordem: acordadas, abertas, aposentadas ainda pagáveis, PAGA dos últimos 30 dias. */
-const FILAS = [
-  `acordada_em IS NOT NULL`,
-  `estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`,
-  `estado IN ('CANCELADA', 'EXPIRADA') AND encerrada_no_provedor_em IS NULL`,
-  `estado = 'PAGA' AND pago_em > clock_timestamp() - interval '30 days'`,
-];
-/** Fração acumulada do orçamento ao fim de cada fila (avisos e as quatro de cobranças): o que uma não usa passa adiante. */
-const FATIAS_DO_ORCAMENTO = [0.2, 0.4, 0.6, 0.8, 1] as const;
+/** Filas de cobranças, na ordem: as lidas acordadas por aviso, depois todas as lidas (CRIANDO, INCERTA, ATIVA). */
+const FILAS = [`${LIDA} AND acordada_em IS NOT NULL`, LIDA];
+/** Fração acumulada do orçamento ao fim de cada fila (avisos e as duas de cobranças): o que uma não usa passa adiante. */
+const FATIAS_DO_ORCAMENTO = [0.3, 0.6, 1] as const;
 
 /**
- * Rodada de uma empresa: avisos, as quatro filas de cobranças e o apagamento da credencial drenada. Cada fila tem a sua
+ * Rodada de uma empresa: avisos, as duas filas de cobranças e o apagamento da credencial drenada. Cada fila tem a sua
  * fatia e sempre tenta ao menos um item; consultado_em avança ANTES de cada tentativa (nada depende de memória).
  */
 export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS, antesDeCada?: () => Promise<void>) {
@@ -591,16 +592,28 @@ export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string
 }
 
 /**
- * Ciclo de todas as empresas com rota (rotas nunca são apagadas). Sem a 166: nada. Rodízio persistente: começa pela
- * empresa cuja última rodada terminou há mais tempo; empresa já em rodada (reservada) é pulada.
+ * Ciclo das empresas com rota (rotas nunca são apagadas) que têm trabalho: cobrança lida pela rotina (CRIANDO, INCERTA,
+ * ATIVA), aviso PENDENTE ou credencial de conexão desconectada ainda por apagar. Cobrança terminal não traz a empresa ao
+ * ciclo. A conferência é feita empresa a empresa com o escopo declarado (as tabelas têm RLS forçada). Sem a 166: nada.
+ * Rodízio persistente: começa pela empresa cuja última rodada terminou há mais tempo; empresa já em rodada é pulada.
  */
 export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODADA_MS, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
   const empresas = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return [] as string[];
-    return (await tx.query<{ empresa_id: string }>(
+    const todas = (await tx.query<{ empresa_id: string }>(
       `SELECT r.empresa_id::text FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r
          LEFT JOIN pix_conciliacao_rodadas c ON c.empresa_id = r.empresa_id
         ORDER BY c.concluida_em NULLS FIRST, r.empresa_id`)).rows.map((r) => r.empresa_id);
+    const comTrabalho: string[] = [];
+    for (const empresa of todas) {
+      await escopoPix(tx, empresa);
+      if ((await tx.query(
+        `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
+         UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
+         UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
+         LIMIT 1`, [empresa])).rows.length) comTrabalho.push(empresa);
+    }
+    return comTrabalho;
   });
   const prazo = prazoDe(deps, prazoTotalMs);
   for (const [i, empresa] of empresas.entries()) {

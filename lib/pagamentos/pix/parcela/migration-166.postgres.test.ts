@@ -37,6 +37,11 @@ async function recusa(sql: string, re: RegExp, rotulo: string) {
 test("166: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_000 }, async () => {
   const da165 = await catalogo();
   await recusa(POS, /166 postcheck/, "postcheck antes da 166");
+  // G2: sem o índice único da referência (011), ou com ele divergente, o precheck recusa.
+  await recusa("BEGIN; DROP INDEX public.pagamento_recebimentos_referencia_provedor_uk; " + PRE, /166 precheck: índice único pagamento_recebimentos_referencia_provedor_uk/, "precheck sem o índice da referência");
+  await recusa("BEGIN; DROP INDEX public.pagamento_recebimentos_referencia_provedor_uk; CREATE UNIQUE INDEX pagamento_recebimentos_referencia_provedor_uk ON public.pagamento_recebimentos (provedor_codigo, referencia_externa); " + PRE,
+    /166 precheck: índice único pagamento_recebimentos_referencia_provedor_uk/, "precheck com o índice divergente");
+  assert.deepEqual(await catalogo(), da165, "as recusas do precheck não deixam efeito");
   await a.query(PRE); await a.query(UP); await a.query(POS);
   const da166 = await catalogo();
   assert.ok(da166.politicas.length === da165.politicas.length + 5, "cinco políticas novas (com pix_cobranca_vistos)");
