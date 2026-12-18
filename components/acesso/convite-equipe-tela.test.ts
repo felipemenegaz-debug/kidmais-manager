@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
+import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
+
+/**
+ * Página pública do convite da equipe (M02-F2, r2): nada é pedido ao servidor ao abrir (os detalhes só saem no POST
+ * "ver", feito pelo botão), aceitar e recusar levam os termos vistos, a compensação vazia aparece como "sem compensação",
+ * a região viva é fixa e o convite que já não vale mostra a mensagem do servidor.
+ */
+type Resposta = { ok: true; data: unknown } | { ok: false; erro: string; status: number };
+const ABERTA = {
+  situacao: 'ABERTA', buffet: 'Buffet Sintético', nome: 'Ana', funcao: 'Monitor', tarefas: 'Recreação', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00',
+  local: { estabelecimento: 'Unidade Centro', salao: 'Salão Azul' }, valorCentavos: 18000, compensacaoCentavos: null, prazo: '2027-06-04T12:00', termos: 'a'.repeat(64),
+};
+
+function montar(respostas: Resposta[]) {
+  const chamadas: Array<Record<string, unknown>> = [];
+  const t = carregarComponente('app/acesso/equipe/page.tsx', {
+    '@/components/admin/admin.module.css': cssFalso,
+    '@/lib/equipe/convites-mensagem': mensagem,
+    '@/components/acesso/token': {
+      useTokenDoFragmento: () => 'T'.repeat(43),
+      postarPublico: async (_url: string, corpo: Record<string, unknown>) => { chamadas.push(corpo); return respostas.shift()!; },
+    },
+  });
+  return { t, chamadas, render: () => t.render('default') };
+}
+const botao = (arvore: unknown, rotulo: string) => elementos(arvore).find(e => e.type === 'button' && texto(e) === rotulo);
+const viva = (arvore: unknown) => elementos(arvore).find(e => e.props['aria-live'] === 'polite')!;
+
+test('abrir a página não chama o servidor; "Ver convite" faz o POST ver e mostra os detalhes', async () => {
+  const m = montar([{ ok: true, data: ABERTA }]);
+  let a = m.render(); m.t.efeitos(); await tique();
+  a = m.render(); m.t.efeitos(); await tique();
+  assert.equal(m.chamadas.length, 0, 'nenhum POST antes da ação explícita');
+  assert.match(texto(a), /Você recebeu um convite para trabalhar em uma festa/);
+  assert.doesNotMatch(texto(a), /Buffet Sintético|Monitor|180/, 'sem detalhes antes de "Ver convite"');
+  assert.ok(viva(a), 'região viva presente desde a entrada');
+
+  await (botao(a, 'Ver convite')!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(m.chamadas, [{ acao: 'ver', segredo: 'T'.repeat(43) }]);
+  a = m.render();
+  assert.match(texto(a), /Buffet Sintético/);
+  assert.match(texto(a), /Unidade Centro · Salão Azul/, 'separador " · " entre unidade e salão');
+  assert.doesNotMatch(texto(a), / — /);
+  assert.match(texto(a), /sem compensação/, 'compensação vazia = "sem compensação"');
+  assert.doesNotMatch(texto(a), /R\$ 0|sem compensação combinada/);
+  const titulo = elementos(a).find(e => e.type === 'h3' && texto(e) === 'Detalhes do convite');
+  assert.ok(titulo && titulo.props.tabIndex === -1 && titulo.props.ref, 'título dos detalhes recebe o foco');
+  assert.equal(texto(viva(a)), 'Detalhes do convite abertos.');
+  assert.equal(elementos(a).filter(e => e.props['aria-live']).length, 1, 'uma região viva só, fixa');
+});
+
+test('aceitar leva os termos vistos; convite que já não vale mostra a mensagem do servidor na região viva', async () => {
+  const m = montar([
+    { ok: true, data: ABERTA },
+    { ok: true, data: { situacao: 'INDISPONIVEL', mensagem: 'Esta vaga já foi preenchida.' } },
+  ]);
+  m.render(); m.t.efeitos(); await tique();
+  await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
+  await (botao(m.render(), 'Aceitar')!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(m.chamadas[1], { acao: 'aceitar', segredo: 'T'.repeat(43), termos: 'a'.repeat(64) });
+  const a = m.render();
+  assert.match(texto(a), /Esta vaga já foi preenchida\./);
+  assert.equal(texto(viva(a)), 'Esta vaga já foi preenchida.');
+  assert.doesNotMatch(texto(a), /Ana|Monitor/, 'detalhes saem da tela');
+});
+
+test('recusar pede confirmação e então envia com os termos; resposta RECUSADA', async () => {
+  const m = montar([{ ok: true, data: ABERTA }, { ok: true, data: { situacao: 'RECUSADA' } }]);
+  m.render(); m.t.efeitos(); await tique();
+  await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
+  (botao(m.render(), 'Recusar')!.props.onClick as () => void)();
+  assert.equal(m.chamadas.length, 1, 'tocar em Recusar só pede confirmação');
+  await (botao(m.render(), 'Sim, recusar')!.props.onClick as () => Promise<void>)();
+  assert.deepEqual(m.chamadas[1], { acao: 'recusar', segredo: 'T'.repeat(43), termos: 'a'.repeat(64) });
+  assert.match(texto(m.render()), /Convite recusado/);
+});

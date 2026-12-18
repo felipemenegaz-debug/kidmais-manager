@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
+import * as comando from '../../lib/equipe/comando-pendente.ts';
+import * as dinheiro from '../../lib/equipe/dinheiro.ts';
+import * as dominio from '../../lib/equipe/domain.ts';
+import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
+import * as ux from '../../lib/festas/ux.ts';
+
+/**
+ * Convites da equipe na tela da festa (M02-F2, r2): rótulos com o nome, aviso antes de "Gerar link novo", resultado
+ * incerto repetido sem segredo (Fable r1 P2), copiar sem área de transferência, versão da lista nos comandos e nota de
+ * recarga que some. Tudo com a regra de envio real (lib/equipe/comando-pendente.ts).
+ */
+const VAGA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', OFERTA = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', RES = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const LISTA = 'f'.repeat(64);
+const equipe = {
+  festaId: 'f1', versaoId: 'v1', horarioFesta: { data: '2027-06-05', inicio: '15:00', fim: '19:00' }, horarioInformado: true, cancelada: false, removida: false,
+  podeOperar: true, veValores: true, pendentes: { descobertas: 1, aRevisar: 0, conflitos: 0 }, previsto: { vagasDescobertas: 1 }, eventos: [],
+  vagas: [{ id: VAGA, revisao: 3, funcao: 'Monitor', tarefas: '', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00', encerrada: false, encerradaMotivo: null,
+    foraDoHorario: false, revisar: null, titular: null, historico: [] }],
+};
+const reserva = (aprovacaoVale: boolean) => ({ id: RES, prestadorId: 'p1', nome: 'Ana Souza', telefone: '61999990000', ordem: 1, ativo: true, aprovada: true, aprovacaoVale, jaConvidado: !aprovacaoVale,
+  valorCentavos: 18000, compensacaoCentavos: 0 });
+function convites(comConvite: boolean, noPlano = true) {
+  return { instalado: true, convitesNoPlano: noPlano, veValores: true, podeOperar: true, buffet: 'Buffet Sintético', vagas: [{
+    vagaId: VAGA, revisao: 3, lista: LISTA, funcao: 'Monitor', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00', encerrada: false, revisarTurno: false,
+    situacao: comConvite ? 'AGUARDANDO' : 'DESCOBERTA', oQueFazer: null, reservas: [reserva(!comConvite)], proxima: null,
+    convite: comConvite ? { id: OFERTA, prestadorId: 'p1', nome: 'Ana Souza', telefone: '61999990000', prazo: '2027-06-04T15:00:00.000Z', emissoes: 1, linkAbertoEm: null } : null,
+    historico: [],
+  }] };
+}
+
+type Post = { url: string; corpo: Record<string, unknown> };
+function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>) {
+  const posts: Post[] = [];
+  const adminFetch = async (url: string, init?: { method?: string; body?: string }) => {
+    if (init?.method === 'POST') { posts.push({ url, corpo: JSON.parse(init.body!) }); return respostasPost.shift()!(); }
+    const data = url.endsWith('/equipe') ? equipe : url.includes('prestadores') ? { prestadores: [] } : c();
+    return { status: 200, json: async () => ({ ok: true, data }) };
+  };
+  const t = carregarComponente('components/festas/FestaEquipe.tsx', {
+    '@/lib/http/admin-fetch': { adminFetch }, '@/lib/festas/ux': ux, '@/lib/equipe/dinheiro': dinheiro, '@/lib/equipe/comando-pendente': comando,
+    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, './festa.module.css': cssFalso,
+  });
+  return { t, posts, render: () => t.render('default', { festaId: 'f1' }) };
+}
+const ok = (data: unknown) => async () => ({ status: 200, json: async () => ({ ok: true, data }) });
+const botao = (a: unknown, rotulo: string) => elementos(a).find(e => e.type === 'button' && (texto(e) === rotulo || e.props['aria-label'] === rotulo)) as Elemento | undefined;
+async function pronto(m: ReturnType<typeof montar>) { m.render(); m.t.efeitos(); await tique(); await tique(); return m.render(); }
+async function clicar(m: ReturnType<typeof montar>, rotulo: string) {
+  const b = botao(m.render(), rotulo); assert.ok(b, 'botão ' + rotulo); (b.props.onClick as () => void)();
+  for (let i = 0; i < 6; i++) await tique();
+  m.t.efeitos(); return m.render();
+}
+
+test('rótulos com o nome em Aprovar, Convidar e Remover; aviso ao lado de "Gerar link novo"', async () => {
+  let a = await pronto(montar(() => convites(false), []));
+  for (const r of ['Aprovar de novo Ana Souza', 'Convidar Ana Souza', 'Remover Ana Souza']) assert.ok(botao(a, r), r);
+  a = await pronto(montar(() => convites(true), []));
+  assert.ok(botao(a, 'Gerar link novo'));
+  assert.match(texto(a), /Gerar link novo faz o link já enviado parar de funcionar/);
+  assert.match(texto(a), /sem compensação/, 'compensação zero aparece como "sem compensação"');
+});
+
+test('resultado incerto repetido sem segredo: explica que o convite já estava criado e como montar a mensagem (Fable r1 P2)', async () => {
+  const m = montar(() => convites(true), [
+    async () => { throw new Error('rede'); },
+    ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', repetido: true }),
+  ]);
+  await pronto(m);
+  let a = await clicar(m, 'Gerar link novo');
+  assert.match(texto(a), /Não foi possível confirmar se o comando foi salvo/);
+  a = await clicar(m, 'Tentar de novo');
+  assert.equal(m.posts.length, 2);
+  assert.equal(m.posts[1].corpo.chave, m.posts[0].corpo.chave, 'mesma chave na repetição');
+  assert.match(texto(a), /O convite já estava criado\. Toque em Gerar link novo para montar a mensagem\./);
+  assert.doesNotMatch(texto(a), /Mensagem pronta/);
+});
+
+test('link novo: copiar sem área de transferência mostra a nota; WhatsApp é botão', async () => {
+  const g = globalThis as { window?: unknown };
+  const antes = g.window;
+  g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true };
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+  try {
+    const m = montar(() => convites(true), [ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', segredo: 'S'.repeat(43) })]);
+    await pronto(m);
+    let a = await clicar(m, 'Gerar link novo');
+    assert.match(texto(a), /Mensagem pronta/);
+    assert.match(texto(a), /acesso\/equipe#t=S{43}/);
+    const zap = elementos(a).find(e => e.type === 'a' && texto(e) === 'Abrir no WhatsApp')!;
+    assert.equal(zap.props.className, 'button primary');
+    a = await clicar(m, 'Copiar mensagem');
+    assert.match(texto(a), /Não foi possível copiar: selecione o texto acima\./);
+  } finally {
+    g.window = antes;
+    if (nav) Object.defineProperty(globalThis, 'navigator', nav);
+  }
+});
+
+test('comandos da lista levam a versão vista; aprovar leva também a revisão da vaga', async () => {
+  const g = globalThis as { window?: unknown };
+  const antes = g.window;
+  g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true };
+  try {
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })]);
+    await pronto(m);
+    await clicar(m, 'Remover Ana Souza');
+    assert.equal(m.posts[0].corpo.acao, 'remover_reserva');
+    assert.equal(m.posts[0].corpo.lista, LISTA);
+  } finally { g.window = antes; }
+  const fonte = (await import('node:fs')).readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
+  assert.match(fonte, /acao: 'aprovar_reserva', \.\.\.base, vagaId: form\.vaga\.id, revisao: form\.vaga\.revisao, lista: listaDaVaga\(form\.vaga\.id\)/);
+  assert.match(fonte, /acao: 'adicionar_reserva', \.\.\.base, vagaId: form\.vaga\.id, lista: listaDaVaga\(form\.vaga\.id\)/);
+  assert.match(fonte, /acao: 'reordenar_reservas', lista: c\.lista/);
+});
+
+test('Essencial com convite aberto: só o aviso do topo e o botão de revogar (sem gerar link nem convidar)', async () => {
+  const a = await pronto(montar(() => convites(true, false), []));
+  assert.match(texto(a), /Reservas e convites com link estão nos planos Profissional e Premium/);
+  assert.ok(botao(a, 'Revogar convite de Ana Souza'));
+  assert.equal(botao(a, 'Gerar link novo'), undefined);
+  assert.equal(botao(a, 'Convidar Ana Souza'), undefined);
+});

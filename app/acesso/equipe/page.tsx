@@ -1,12 +1,15 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import admin from '@/components/admin/admin.module.css';
 import { postarPublico, useTokenDoFragmento } from '@/components/acesso/token';
+import { textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 
 /**
  * Convite de trabalho da equipe (M02-F2), para quem recebeu o link. A página é sempre a mesma entrada genérica: os
  * detalhes (buffet, função, tarefas, turno, local, valor, prazo e compensação) só aparecem depois de tocar em "Ver
- * convite", e aceitar e recusar são botões próprios. Link errado, antigo, revogado ou vencido mostram a mesma mensagem.
+ * convite", e aceitar e recusar são botões próprios. Link errado ou antigo mostra a mensagem genérica; convite que já não
+ * vale mostra a mensagem simples do servidor (vaga preenchida ou convite encerrado), sem dado de terceiros.
+ * Acessibilidade: uma região aria-live fixa anuncia cada resultado; depois de "Ver convite" o foco vai ao título dos detalhes.
  */
 
 type Aberta = {
@@ -17,8 +20,16 @@ type Resposta = Aberta | { situacao: 'INDISPONIVEL' | 'NAO_CONFIRMADO'; mensagem
 
 const INDISPONIVEL = 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.';
 const URL_API = '/api/acesso/equipe';
-const reais = (c: number | null) => c === null ? 'a combinar com o buffet' : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dataHora = (l: string) => `${l.slice(8, 10)}/${l.slice(5, 7)}/${l.slice(0, 4)} às ${l.slice(11, 16)}`;
+
+/** Texto curto para a região viva (o resultado também aparece na tela). */
+function anuncio(r: Resposta | null) {
+  if (!r) return '';
+  if (r.situacao === 'ABERTA') return 'Detalhes do convite abertos.';
+  if (r.situacao === 'ACEITA') return 'Convite aceito.';
+  if (r.situacao === 'RECUSADA') return 'Convite recusado.';
+  return 'mensagem' in r ? r.mensagem : '';
+}
 
 export default function ConviteEquipe() {
   const segredo = useTokenDoFragmento();
@@ -26,6 +37,9 @@ export default function ConviteEquipe() {
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [confirmarRecusa, setConfirmarRecusa] = useState(false);
+  const tituloRef = useRef<HTMLHeadingElement | null>(null);
+  const aberta = r?.situacao === 'ABERTA';
+  useEffect(() => { if (aberta) tituloRef.current?.focus(); }, [aberta]);
 
   async function pedir(acao: 'ver' | 'aceitar' | 'recusar') {
     if (!segredo || ocupado) return;
@@ -42,20 +56,22 @@ export default function ConviteEquipe() {
   return <main className={`${admin.page} ${admin.login}`}>
     <h1>iA.Fest</h1>
     <h2>Convite de trabalho</h2>
+    <p aria-live="polite" role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{anuncio(r)}</p>
     {erro && <p role="alert">{erro}</p>}
     {!r && <>
       <p>{semLink ? INDISPONIVEL : 'Você recebeu um convite para trabalhar em uma festa. Toque abaixo para ver os detalhes e responder.'}</p>
       {!semLink && <button type="button" disabled={ocupado || segredo === undefined} onClick={() => pedir('ver')}>{ocupado ? 'Abrindo…' : 'Ver convite'}</button>}
     </>}
-    {r?.situacao === 'ABERTA' && <section aria-live="polite">
+    {r?.situacao === 'ABERTA' && <section aria-labelledby="convite-detalhes">
+      <h3 id="convite-detalhes" ref={tituloRef} tabIndex={-1}>Detalhes do convite</h3>
       <p>Olá, {r.nome}! <b>{r.buffet}</b> convida você:</p>
       <dl>
         <dt>Função</dt><dd>{r.funcao}</dd>
         {r.tarefas && <><dt>Tarefas</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{r.tarefas}</dd></>}
         <dt>Turno</dt><dd>{dataHora(r.inicio)} até {r.fim.slice(11, 16)}</dd>
-        {(r.local.estabelecimento || r.local.salao) && <><dt>Local</dt><dd>{[r.local.estabelecimento, r.local.salao].filter(Boolean).join(' — ')}</dd></>}
-        <dt>Valor</dt><dd>{reais(r.valorCentavos)}</dd>
-        <dt>Se o buffet dispensar você depois do aceite</dt><dd>{r.compensacaoCentavos ? reais(r.compensacaoCentavos) : 'sem compensação combinada'}</dd>
+        {(r.local.estabelecimento || r.local.salao) && <><dt>Local</dt><dd>{[r.local.estabelecimento, r.local.salao].filter(Boolean).join(' · ')}</dd></>}
+        <dt>Valor</dt><dd>{textoValor(r.valorCentavos)}</dd>
+        <dt>Se o buffet dispensar você depois do aceite</dt><dd>{textoCompensacao(r.compensacaoCentavos)}</dd>
         <dt>Responda até</dt><dd>{dataHora(r.prazo)}</dd>
       </dl>
       {!confirmarRecusa ? <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>

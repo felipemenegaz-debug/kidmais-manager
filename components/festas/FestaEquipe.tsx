@@ -5,7 +5,7 @@ import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
 import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
-import { linkDoConvite, linkWhatsApp, mensagemPronta } from '@/lib/equipe/convites-mensagem';
+import { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import styles from './festa.module.css';
 
 /**
@@ -48,7 +48,7 @@ type Equipe = {
 type ReservaConvite = { id: string; prestadorId: string; nome: string; telefone: string | null; ordem: number; ativo: boolean; aprovada: boolean; aprovacaoVale: boolean;
   jaConvidado: boolean; valorCentavos?: number | null; compensacaoCentavos?: number | null };
 type VagaConvites = {
-  vagaId: string; revisao: number; funcao: string; inicio: string; fim: string; encerrada: boolean; revisarTurno: boolean;
+  vagaId: string; revisao: number; lista: string; funcao: string; inicio: string; fim: string; encerrada: boolean; revisarTurno: boolean;
   situacao: 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA'; oQueFazer: string | null;
   reservas: ReservaConvite[]; proxima: { reservaId: string; nome: string | null } | null;
   convite: null | { id: string; prestadorId: string; nome: string; telefone: string | null; prazo: string; emissoes: number; linkAbertoEm: string | null; valorCentavos?: number | null; compensacaoCentavos?: number | null };
@@ -77,6 +77,9 @@ type Form =
   | { tipo: 'revogar'; vaga: Vaga; ofertaId: string };
 
 const PRAZO_MS = 20000;
+export const MSG_REPETIDO_SEM_LINK = 'O convite já estava criado. Toque em Gerar link novo para montar a mensagem.';
+export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acima.';
+export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : '');
 const diaBr = (data: string | null | undefined) => (data ? data.slice(0, 10).split('-').reverse().join('/') : 'sem data');
 const turnoTexto = (ini: string, fim: string) => `${diaBr(ini)} ${hora(ini)} – ${ini.slice(0, 10) === fim.slice(0, 10) ? '' : diaBr(fim) + ' '}${hora(fim)}`;
@@ -177,13 +180,14 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
 
   /** Troca o editor de alvo (C3), fecha (null) ou recarrega: recusado enquanto envia ou com resultado incerto. */
   function abrir(novo: Form | null) {
-    if (novo && recarregando) { setNota('Aguarde a equipe recarregar.'); return false; }
+    if (novo && recarregando) { setNota(MSG_AGUARDE_RECARGA); return false; }
     const fase = envio.current.fase;
     if (fase === 'LIVRE' || fase === 'AVISOS') {
       if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return false;
     }
     if (despachar({ tipo: 'TROCAR_ALVO', alvo: alvoDoForm(novo) }).tipo === 'RECUSAR') return false;
     sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
+    setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n));
     return true;
   }
 
@@ -204,8 +208,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       const d = (corpo as { data?: { segredo?: unknown; ofertaId?: unknown; vagaId?: unknown; prazo?: unknown } } | null)?.data;
       if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string')
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
+      else if (d && (d as { repetido?: unknown }).repetido === true && typeof d.ofertaId === 'string' && (e.corpo.acao === 'criar_oferta' || e.corpo.acao === 'gerar_link'))
+        setAviso(MSG_REPETIDO_SEM_LINK);
       setRecarregando(true);
-      try { await carregar(); } finally { setRecarregando(false); }
+      try { await carregar(); } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
       return;
     }
     if (ef.tipo === 'ERRO') { if (/Atualize a tela/.test(String(ef.resposta.erro))) setTelaAntiga(true); setErro(erroHumano(ef.resposta.erro)); }
@@ -250,6 +256,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     sujo.current = false; setForm(null);
     despachar({ tipo: 'SALVAR', alvo: `convite:${vagaId}`, envio: { url: urlConvites, corpo: { versaoId: dados.versaoId, vagaId, ...corpo }, sucesso } });
   }
+  /** Versão da lista de reservas que esta tela mostra (o servidor recusa se outra pessoa mudou a lista). */
+  const listaDaVaga = (vagaId: string) => convites?.vagas.find(x => x.vagaId === vagaId)?.lista ?? '';
   function submeter(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault(); if (!dados || !form) return;
     const alvo = alvoDoForm(form);
@@ -279,13 +287,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     } else if (form.tipo === 'revisar') {
       void enviar({ url: urlEquipe, corpo: { acao: 'revisar_turno', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, ...turno }, sucesso: 'Turno revisado.' });
     } else if (form.tipo === 'reserva') {
-      void enviar({ url: urlConvites, corpo: { acao: 'adicionar_reserva', ...base, vagaId: form.vaga.id, prestadorId: String(f.get('prestadorId')) }, sucesso: 'Reserva adicionada.' });
+      void enviar({ url: urlConvites, corpo: { acao: 'adicionar_reserva', ...base, vagaId: form.vaga.id, lista: listaDaVaga(form.vaga.id), prestadorId: String(f.get('prestadorId')) }, sucesso: 'Reserva adicionada.' });
     } else if (form.tipo === 'aprovar') {
       const v = lerValorEmReais(f.get('valorReserva')), c = lerValorEmReais(f.get('compensacao'));
       if (!v.ok) { setErro(v.erro); return; }
       if (v.centavos === null) { setErro('Informe o valor da reserva.'); return; }
       if (!c.ok) { setErro(c.erro); return; }
-      void enviar({ url: urlConvites, corpo: { acao: 'aprovar_reserva', ...base, vagaId: form.vaga.id, reservaId: form.reserva.id, valorCentavos: v.centavos, compensacaoCentavos: c.centavos ?? 0 },
+      void enviar({ url: urlConvites, corpo: { acao: 'aprovar_reserva', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, lista: listaDaVaga(form.vaga.id), reservaId: form.reserva.id, valorCentavos: v.centavos, compensacaoCentavos: c.centavos ?? 0 },
         sucesso: `Reserva de ${form.reserva.nome} aprovada.` });
     } else if (form.tipo === 'oferta') {
       void enviar({ url: urlConvites, corpo: { acao: 'criar_oferta', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, reservaId: form.reserva.id, prazoMinutos: Number(f.get('prazoMinutos')) },
@@ -331,35 +339,39 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const texto = link && c.convite ? mensagemPronta({ nome: c.convite.nome.split(' ')[0] ?? c.convite.nome, buffet: convites.buffet ?? '', funcao: v.funcao, inicio: v.inicio, fim: v.fim,
       prazo: c.convite.prazo, link: linkDoConvite(window.location.origin, link.segredo) }) : '';
     const ids = c.reservas.map(r => r.id);
-    const mover = (i: number, d: -1 | 1) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; comandoRapido(v.id, { acao: 'reordenar_reservas', ordem: o }, 'Ordem das reservas atualizada.'); };
+    const mover = (i: number, d: -1 | 1) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; comandoRapido(v.id, { acao: 'reordenar_reservas', lista: c.lista, ordem: o }, 'Ordem das reservas atualizada.'); };
     return <section aria-label={`Convites de ${v.funcao}`} className={styles.row}>
       <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.convite ? ` · ${c.convite.nome}, até ${quando(new Date(c.convite.prazo).toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T'))}` : ''}
         {c.convite && dados.veValores && c.convite.valorCentavos != null ? ` · ${reais(c.convite.valorCentavos)}` : ''}{c.convite?.linkAbertoEm ? ' · link aberto' : ''}</p>
       {c.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}
+      {operar && !convites.convitesNoPlano && c.convite && !v.encerrada && <div className={styles.actions}>
+        <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'revogar', vaga: v, ofertaId: c.convite!.id })} aria-label={`Revogar convite de ${c.convite.nome}`}>Revogar convite</button>
+      </div>}
       {c.convite && link && <div className={styles.success}>
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
         <p style={{ overflowWrap: 'anywhere' }}>{texto}</p>
         <div className={styles.actions}>
-          <button type="button" onClick={() => { void navigator.clipboard?.writeText(texto).then(() => setCopiado(link.ofertaId), () => setNota('Não foi possível copiar: selecione o texto acima.')); }}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
-          <a className={styles.primary} href={linkWhatsApp(c.convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
+          <button type="button" onClick={() => { const cb = typeof navigator !== 'undefined' ? navigator.clipboard : undefined; if (!cb?.writeText) { setNota(MSG_SEM_COPIAR); return; } void cb.writeText(texto).then(() => setCopiado(link.ofertaId), () => setNota(MSG_SEM_COPIAR)); }}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+          <a className={`${styles.button} ${styles.primary}`} href={linkWhatsApp(c.convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
         </div></div>}
       {pode && c.convite && <div className={styles.actions}>
         {!link && <button type="button" disabled={travado} onClick={() => comandoRapido(v.id, { acao: 'gerar_link', ofertaId: c.convite!.id }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')}>Gerar link novo</button>}
         <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'revogar', vaga: v, ofertaId: c.convite!.id })}>Revogar convite</button>
       </div>}
+      {pode && c.convite && !link && <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
       {pode && !c.convite && c.proxima && !v.titular && !v.revisar && <div className={styles.actions}>
         <button type="button" className={styles.primary} disabled={travado} onClick={() => { const r = c.reservas.find(x => x.id === c.proxima!.reservaId); if (r) abrir({ tipo: 'oferta', vaga: v, reserva: r }); }}>Convidar {c.proxima.nome}</button>
       </div>}
       {(c.reservas.length > 0 || pode) && <details open={c.reservas.length > 0 && !v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
         {c.reservas.map((r, i) => <div key={r.id} className={styles.row}>
           <p><strong>{i + 1}. {r.nome}</strong>{r.ativo ? '' : ' · inativo'} · {r.aprovacaoVale ? 'aprovada' : r.aprovada ? 'termos mudaram: precisa de nova aprovação' : 'aguardando aprovação da Gestão'}
-            {dados.veValores && r.aprovada ? ` · ${reais(r.valorCentavos)}${r.compensacaoCentavos ? ` (compensação ${reais(r.compensacaoCentavos)})` : ''}` : ''}{r.jaConvidado ? ' · já convidada nesta vaga' : ''}</p>
+            {dados.veValores && r.aprovada ? ` · ${reais(r.valorCentavos)} (${r.compensacaoCentavos ? `compensação ${textoCompensacao(r.compensacaoCentavos)}` : textoCompensacao(r.compensacaoCentavos)})` : ''}{r.jaConvidado ? ' · já convidada nesta vaga' : ''}</p>
           {pode && <div className={styles.actions}>
             <button type="button" aria-label={`Subir ${r.nome}`} disabled={travado || i === 0} onClick={() => mover(i, -1)}>↑</button>
             <button type="button" aria-label={`Descer ${r.nome}`} disabled={travado || i === c.reservas.length - 1} onClick={() => mover(i, 1)}>↓</button>
-            {dados.veValores && <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'aprovar', vaga: v, reserva: r })}>{r.aprovada ? 'Aprovar de novo' : 'Aprovar'}</button>}
-            {r.aprovacaoVale && !c.convite && !v.titular && !v.revisar && <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'oferta', vaga: v, reserva: r })}>Convidar</button>}
-            <button type="button" disabled={travado || c.convite?.prestadorId === r.prestadorId} onClick={() => { if (window.confirm(`Remover ${r.nome} da lista de reservas?`)) comandoRapido(v.id, { acao: 'remover_reserva', reservaId: r.id }, 'Reserva removida.'); }}>Remover</button>
+            {dados.veValores && <button type="button" aria-label={`${r.aprovada ? 'Aprovar de novo' : 'Aprovar'} ${r.nome}`} disabled={travado} onClick={() => abrir({ tipo: 'aprovar', vaga: v, reserva: r })}>{r.aprovada ? 'Aprovar de novo' : 'Aprovar'}</button>}
+            {r.aprovacaoVale && !c.convite && !v.titular && !v.revisar && <button type="button" aria-label={`Convidar ${r.nome}`} disabled={travado} onClick={() => abrir({ tipo: 'oferta', vaga: v, reserva: r })}>Convidar</button>}
+            <button type="button" aria-label={`Remover ${r.nome}`} disabled={travado || c.convite?.prestadorId === r.prestadorId} onClick={() => { if (window.confirm(`Remover ${r.nome} da lista de reservas?`)) comandoRapido(v.id, { acao: 'remover_reserva', lista: c.lista, reservaId: r.id }, 'Reserva removida.'); }}>Remover</button>
           </div>}
         </div>)}
         {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })}>Adicionar reserva</button></div>}
