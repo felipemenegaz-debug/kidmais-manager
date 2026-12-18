@@ -3,6 +3,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { rotaMarketing, lerCorpo, parametroUuid } from '@/lib/marketing/http';
 import { esquemaAcaoContato, executarAcaoContato } from '@/lib/marketing/contatos';
 import { hojeSaoPaulo } from '@/lib/marketing/utm';
+import { podeLerFinanceiro } from '@/lib/financeiro/leitura';
 import { comandoSchema } from '@/lib/oportunidades/modelo';
 import { executarOportunidade, clienteDoAlvo, exigirSchema } from '@/lib/oportunidades/service';
 import { contadoresMes, listarPainel, responsaveis } from '@/lib/oportunidades/consultas';
@@ -26,9 +27,10 @@ export const GET = rota("/api/admin/oportunidades", async function GET(request: 
     const opcoesRegistro=podeEditar?{origens:await lerOrigens(tx,empresaId),campanhas:(await listarCampanhas(tx,empresaId)).map(c=>({id:c.id,nome:c.nome}))}:{};
     const busca=request.nextUrl.searchParams;
     const visao=busca.get('visao')??'ativas',inicio=Number(busca.get('inicio')??0);
-    if(!['ativas','arquivo','perdas'].includes(visao)||!Number.isInteger(inicio)||inicio<0||inicio>1000000)
+    if((visao!=='ativas'&&visao!=='arquivo'&&visao!=='perdas'&&visao!=='confirmadas')||!Number.isInteger(inicio)||inicio<0||inicio>1000000)
       throw new MarketingError('FILTRO_INVALIDO','Página inválida.',400);
-    const painel=await listarPainel(tx,empresaId,responsavelId,visao==='arquivo'||visao==='perdas'?visao:'ativas',inicio);
+    const financeiro=podeLerFinanceiro(tenant),gestao=tenant.papelAtual==='REPRESENTANTE_AUTORIZADO';
+    const painel=await listarPainel(tx,empresaId,responsavelId,visao,inicio,{financeiro,gestao:gestao&&podeEditar});
     // O telefone alimenta busca e duplicidade apenas na triagem ativa de quem edita.
     if(!podeEditar||visao!=='ativas') for(const i of painel.itens) delete i.telefone;
     if(visao==='ativas' && await temRascunhoFollowup(tx)){
@@ -38,7 +40,7 @@ export const GET = rota("/api/admin/oportunidades", async function GET(request: 
         if(sinal) Object.assign(i,sinal);
       }
     }
-    return {hoje,usuarioId:tenant.usuarioId,podeEditar,gestao:tenant.papelAtual==='REPRESENTANTE_AUTORIZADO',
+    return {hoje,usuarioId:tenant.usuarioId,podeEditar,gestao,podeConferirVenda:gestao&&podeEditar&&financeiro,
       triagem:await temTriagem(tx),...opcoesRegistro,...painel,responsaveis:await responsaveis(tx,empresaId),contadores:await contadoresMes(tx,empresaId,hoje,responsavelId)};
   });
 });

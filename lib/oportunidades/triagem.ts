@@ -3,12 +3,14 @@ import type { DbExecutor } from '../db/contracts.ts';
 import { registrarAuditoria } from '../clientes/repositories/auditoria.repository.ts';
 import { exigirContatoEditavel } from '../marketing/conversao.ts';
 import { conflito, naoEncontrado } from '../marketing/erros.ts';
-import { chaveTravaTelefone } from '../marketing/contatos.ts';
+import { chaveTravaTelefone, variantesTelefone } from '../marketing/contatos.ts';
 import { SQL_SAIDA_DA_EQUIPE } from './mensagem-proposta.ts';
 import { FRASE_RETORNO_EQUIPE, sqlDataPrometida, sinaisDoPainel } from './fila-comercial.ts';
 import { ambienteDoDeploy } from './ambiente.ts';
 import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { acaoAberta, temRascunhoFollowup } from './service.ts';
+
+export const MOTIVOS_ARQUIVO = ['TESTE', 'FORNECEDOR', 'ENGANO'] as const;
 
 export const pedidoTriagem = z.object({
   acao: z.literal('triagem'),
@@ -17,9 +19,11 @@ export const pedidoTriagem = z.object({
     id: z.string().uuid().toLowerCase(), versao: z.string().regex(/^[0-9]+$/),
     esperada: z.string().uuid().nullable(), versaoAcao: z.string().regex(/^[0-9]+$/).optional(), promessa: z.string().uuid().optional(),
   }).strict()).min(1).max(25),
+  motivo: z.enum(MOTIVOS_ARQUIVO).optional(),
   original: z.string().uuid().toLowerCase().optional(),
 }).strict().refine(p => new Set(p.contatos.map(i=>i.id)).size===p.contatos.length
-  && (p.contatos.length===1 || ['arquivar','restaurar'].includes(p.operacao))
+  && (p.contatos.length===1 || ['arquivar','restaurar','spam'].includes(p.operacao))
+  && (p.motivo === undefined || p.operacao === 'arquivar')
   && (p.operacao==='duplicado' ? !!p.original && p.original!==p.contatos[0].id : !p.original));
 
 type Pedido = z.infer<typeof pedidoTriagem>;
@@ -95,7 +99,7 @@ export async function triar(tx:DbExecutor,empresa:string,usuario:string,entrada:
   if(posicao>=0) conflito('Há um retorno em envio no contato da posição '+(posicao+1)+' da seleção. Confira a conversa e atualize antes de continuar.');
   const promessas=new Map(sinais.map(i=>[i.id,i.promessa]));
   const original=linhas.find(c=>c.id===p.original);
-  const alterados=[];
+  const transicoes = [];
   for(const c of linhas){
     if(c.id===p.original) continue;
     const alvo=p.contatos.find(a=>a.id===c.id)!;
@@ -107,15 +111,31 @@ export async function triar(tx:DbExecutor,empresa:string,usuario:string,entrada:
        original.estabelecimento_id!==c.estabelecimento_id ||
        !(c.telefone && original.telefone===c.telefone || c.email && original.email===c.email)))
       conflito('Escolha um contato ativo da mesma unidade com telefone ou e-mail igual.');
-    const status=destino(c.status,p.operacao);
+    transicoes.push({ c, alvo, status: destino(c.status,p.operacao) });
+  }
+  const alterados=[];
+  for (const {c, alvo, status} of transicoes) {
     const novo=(await tx.query<{versao:string}>(`UPDATE marketing_contatos SET status=$3, atualizado_por=$4,
       atualizado_em=clock_timestamp() WHERE empresa_id=$1 AND id=$2 AND fechamento_id IS NULL RETURNING xmin::text AS versao`,
       [empresa,c.id,status,usuario])).rows[0];
     if(!novo) conflito();
     await registrarAuditoria({atorTipo:'USUARIO',usuarioId:usuario,
       acao:'OPORTUNIDADE_TRIAGEM',entidadeTipo:'MARKETING_CONTATO',entidadeId:c.id,
-      origem:'CRM_INTERNO',dadosAntes:{status:c.status},dadosDepois:{status,empresaId:empresa,originalId:p.original}},tx);
+      origem:'CRM_INTERNO',dadosAntes:{status:c.status},dadosDepois:{status,empresaId:empresa,originalId:p.original,...(p.motivo ? {motivo:p.motivo} : {})}},tx);
     alterados.push({...alvo,versao:novo.versao});
+  }
+  if(p.operacao==='restaurar'){
+    const pares=linhas.flatMap(c => c.telefone ? variantesTelefone(c.telefone).map(t => [c.id,t]) : []);
+    if(pares.length){
+      const com132=(await tx.query<{ok:boolean}>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok")).rows[0]?.ok;
+      const corte=com132 ? "AND NOT EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunidades w WHERE w.contato_id=k.id AND w.empresa_id=k.empresa_id AND (w.ambiente IS DISTINCT FROM $4::text OR w.anonimizado_em IS NOT NULL))" : '';
+      const coincidencia=await tx.query<{ok:boolean}>(`SELECT EXISTS (
+        SELECT 1 FROM marketing_contatos k
+        JOIN unnest($2::uuid[], $3::text[]) AS restaurado(id,telefone) ON restaurado.telefone=k.telefone AND restaurado.id<>k.id
+        WHERE k.empresa_id=$1::uuid AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO') ${corte}
+      ) AS ok`,[empresa,pares.map(p=>p[0]),pares.map(p=>p[1]),...(com132?[ambienteDoDeploy()]:[])]);
+      if(coincidencia.rows[0]?.ok) return {alterados,telefoneJaAtivo:true as const};
+    }
   }
   return {alterados};
 }

@@ -10,9 +10,13 @@ test('etapas seguem exclusivamente o estado real',()=>{
  for(const s of ['CONTRATO_ASSINADO','AGUARDANDO_PAGAMENTO'])assert.equal(etapaDoEstado(s),'Sinal');
  for(const s of ['CONFIRMADO','CANCELADO','RECUSADO','EXPIRADO'])assert.equal(etapaDoEstado(s),null);
 });
-test('conclusão pede ação seguinte; perda exige motivo fixo e data válida',()=>{
+test('conclusão aceita retorno opcional e validado; perda exige motivo fixo',()=>{
  const base={acao:'concluir',alvo:{tipo:'CONTATO',id},esperada:id};
- assert.equal(comandoSchema.safeParse(base).success,false);
+ assert.deepEqual(comandoSchema.parse(base),base);
+ assert.equal(comandoSchema.safeParse({...base,esperada:null}).success,false);
+ assert.equal(comandoSchema.safeParse({...base,proxima:null}).success,false);
+ assert.equal(comandoSchema.safeParse({...base,perda:{motivo:'Preço'}}).success,false);
+ assert.equal(comandoSchema.safeParse({...base,acao:'agendar'}).success,false);
  assert.equal(comandoSchema.safeParse({...base,proxima:{tipo:'Ligar',data:'2026-02-30',responsavelId:id}}).success,false);
  assert.equal(comandoSchema.safeParse({...base,proxima:{tipo:'Ligar',data:'2026-11-14',responsavelId:id}}).success,true);
  for(const entrada of [{},{motivo:'Porque sim'},{motivo:''}])assert.equal(perdaSchema.safeParse(entrada).success,false);

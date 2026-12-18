@@ -66,3 +66,9 @@
   .lote input,.pessoa input{width:22px;height:22px}
   .contadores{gap:12px}
 }
+.modal .opcaoCheckbox{flex-direction:row;align-items:center}
+.opcaoCheckbox input{margin:0;accent-color:#a78bfa}
+.conferencia{display:grid;gap:10px;margin:16px 0}
+.conferencia>div{padding:10px 0;border-bottom:1px solid #35304d}
+.conferencia dt{font-size:13px;color:#bcb6d2}
+.conferencia dd{margin:4px 0 0}

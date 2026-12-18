@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { VerificacaoVenda } from './estado-venda.ts';
 
 export const TIPOS_ACAO = ['Ligar', 'WhatsApp', 'Enviar proposta', 'Visita', 'Cobrar'] as const;
 export const MOTIVOS_PERDA = ['Preço', 'Data ocupada', 'Fechou com outro buffet', 'Desistiu da festa', 'Parou de responder', 'Outro'] as const;
@@ -17,7 +18,7 @@ export const perdaSchema = z.object({ motivo: z.enum(MOTIVOS_PERDA), observacao:
   .refine(p => p.motivo !== "Outro" || Boolean(p.observacao), { path: ["observacao"], message: "Explique o motivo Outro." });
 export const comandoSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('agendar'), alvo: alvoSchema, esperada: z.string().uuid().nullable(), proxima: proximaSchema }).strict(),
-  z.object({ acao: z.literal('concluir'), alvo: alvoSchema, esperada: z.string().uuid(), proxima: proximaSchema }).strict(),
+  z.object({ acao: z.literal('concluir'), alvo: alvoSchema, esperada: z.string().uuid(), proxima: proximaSchema.optional() }).strict(),
   z.object({ acao: z.literal('perder'), alvo: alvoSchema, esperada: z.string().uuid().nullable(), perda: perdaSchema, concluir: z.boolean().optional() }).strict(),
 ]);
 export type Alvo = z.infer<typeof alvoSchema>;
@@ -27,6 +28,7 @@ export type Oportunidade = { id: string; tipo: Alvo['tipo']; nome: string; clien
   /** Wall-e 1a: canal do contato (WHATSAPP, FORMULARIO_SITE…), se o cartão nasceu de uma conversa do Wall-e e qual. */
   versao?:string; versaoAcao?:string|null; estabelecimentoId?:string|null; promessa?:string|null; dataPromessa?:string|null; telefone?:string|null; motivoPerda?:string|null; alteradaEm?:string; criadaEm?:string;
   motivo?:string|null; retorno?:string|null; ultima?:string|null; campanha?:string|null; /** 162: META_ANUNCIO ou GOOGLE, sem campanha do iA.Fest. */ origemAnuncio?:string|null; naoContatar?:boolean;
+  confirmadaEm?: string | null; verificacaoVenda?: VerificacaoVenda | null;
   canal?: string | null; origemWalle?: boolean; conversaId?: string | null };
 export const paginaFollowupSchema = z.object({ inicio:z.number().int().min(0).default(0), limite:z.number().int().min(1).max(100).default(25) }).strict();
 /** Limite do rascunho gravado (o mesmo CHECK da 148). */

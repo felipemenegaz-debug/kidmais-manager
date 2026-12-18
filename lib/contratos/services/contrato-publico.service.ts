@@ -4,6 +4,7 @@ import { lerMarcaComPrazo } from '../marca-com-prazo';
 import { papelClienteInstalado } from '../papel-cliente-instalado';
 import { bloquearAgendaFormalizacao, garantirFestaFormalizada } from '../../festas/formalizacao';
 import { validarAmbienteFesta } from '../../festas/ambiente';
+import { verificarVendaDoGatilho } from '../../pagamentos/services/confirmacao-venda-gatilho';
 import { criarPlanoFinanceiroAutomatico, dataCivilBrasilia, planoFinanceiroAutomaticoLigado } from '../../pagamentos/services/plano-automatico-assinatura';
 import { normalizarCpf } from "../../clientes/repositories/normalizers";
 import { normalizarCnpj } from "../../cadastro/cnpj";
@@ -793,6 +794,10 @@ export async function assinarContratoPublico(
         gatilho: 'ASSINATURA_OTP',
       }, context);
     }
+
+    if (empresa) await verificarVendaDoGatilho(tx, { empresaId: empresa, fechamentoId: fechamento.id, gatilho: 'ASSINATURA_OTP' }, {
+      requestId: context.requestId, ip: context.ip, userAgent: context.userAgent,
+    });
 
     return {
       contrato: contratoAssinado,

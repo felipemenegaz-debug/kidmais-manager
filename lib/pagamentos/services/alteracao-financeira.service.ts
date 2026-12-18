@@ -9,6 +9,8 @@ import { gravarCronograma } from './cronograma.service';
 import { travarConfiguracaoAgenda } from '../../agenda/trava-configuracao';
 import { naTransacao } from './transacao';
 
+import { verificarVendaDoGatilho } from './confirmacao-venda-gatilho';
+
 export async function consultarFinanceiro(contratoId:string,executor?:DbExecutor){return naTransacao(executor,async tx=>serializarFinanceiro(await lerPosicaoFinanceira(tx,contratoId)));}
 export async function bloquearFinanceiro(tx:DbExecutor,contratoId:string,context:ContextoFinanceiro){
   const c=(await tx.query<{fechamento_id:string;empresa_id:string|null}>('SELECT c.fechamento_id,f.empresa_id::text empresa_id FROM contratos c JOIN fechamentos f ON f.id=c.fechamento_id WHERE c.id=$1',[contratoId])).rows[0];
@@ -114,5 +116,8 @@ export async function resolverAlteracao(contratoId:string,id:string,input:Pedido
  await gravarCronograma(tx,p,input,{id:cronogramaId,eventoId,ajusteId,usuarioId:s.usuario_id,saldo:simulacao.depois.saldo,versao:p.vigente});
  await tx.query("UPDATE pagamento_tratamentos SET estado='RESOLVIDA',encerrado_em=clock_timestamp() WHERE id=$1",[id]);
  const final=await lerPosicaoFinanceira(tx,contratoId);if(final.vigente.id!==p.vigente.id||final.posicao.obrigacao!==p.valorVigente)recusarFinanceiro('POSICAO_FINANCEIRA_ALTERADA','Versão vigente alterada durante a confirmação.');
+ await verificarVendaDoGatilho(tx, { fechamentoId: p.contrato.fechamento_id, gatilho: 'ALTERACAO_FINANCEIRA' }, {
+   usuarioId: s.usuario_id, requestId: context.requestId, ip: context.ip, userAgent: context.userAgent,
+ });
  return{resultado,reutilizado:false};
 });}

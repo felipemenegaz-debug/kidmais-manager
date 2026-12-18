@@ -1,9 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useState, type ReactNode } from 'react';
 import { statusFechamentoLabel } from '@/lib/clientes/utils';
-import { linkChamar, linkNegociacao } from '@/lib/marketing/acoes-ui';
+import { linkChamar } from '@/lib/marketing/acoes-ui';
 import type { ContatoLista, DetalheContato } from '@/lib/marketing/contatos';
 import type { OpcaoOrigem } from '@/lib/marketing/origens';
 import { adminFetch } from '@/lib/http/admin-fetch';
@@ -12,6 +11,8 @@ import { AdminPrimaryButton } from '../AdminPrimaryButton';
 import { ORIGEM_ANUNCIO_META, ROTULO_ANUNCIO_META } from '@/lib/marketing/origem-anuncio';
 import { AtribuicaoExplicada } from './AtribuicaoExplicada';
 import OrigemPainel from './OrigemPainel';
+import PropostaPedido from './PropostaPedido';
+import { API_CONTATOS, AvisoTriagem, contatoEmAberto, LIMITE_LOTE, removido, RemoverContatos, situacaoContato, useAtualizarComTriagem, useTriagemContatos } from './TriagemContatos';
 import { CabecalhoMarketing, EstadoCarga, enviarMarketing, novaChave, useMarketing } from './comum';
 import styles from './marketing.module.css';
 
@@ -35,50 +36,102 @@ function origemTexto(c: { origemCodigo: string | null; metodo: string | null; ca
 }
 
 export default function MarketingOrigens() {
+  const [visao, setVisao] = useState<'ativos' | 'removidos'>('ativos');
   const [status, setStatus] = useState('');
   const [campanhaId, setCampanhaId] = useState('');
-  const consulta = new URLSearchParams({ ...(status ? { status } : {}), ...(campanhaId ? { campanhaId } : {}) }).toString();
-  const { dados, falha, carregando, recarregar } = useMarketing<Dados>(`/api/admin/marketing/contatos${consulta ? `?${consulta}` : ''}`);
+  const [selecao, setSelecao] = useState<string[]>([]);
+  const [removerAlvos, setRemoverAlvos] = useState<ContatoLista[] | null>(null);
+  const consulta = new URLSearchParams({ visao, ...(status ? { status } : {}), ...(campanhaId ? { campanhaId } : {}) });
+  const url = API_CONTATOS + '?' + consulta;
+  const { dados, dadosDe, falha, carregando, recarregar } = useMarketing<Dados>(url);
+  useAtualizarComTriagem(recarregar);
+  const controle = useTriagemContatos(recarregar);
   const [abertoId, setAbertoId] = useState<string | null>(null);
   // Wall-e 1a r4: ?contato=<uuid> abre direto o detalhe do cartão (link "a revisar" da Privacidade do atendimento).
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('contato');
-    if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return;
-    const t = window.setTimeout(() => setAbertoId(id), 0); return () => window.clearTimeout(t);
+    const busca = new URLSearchParams(window.location.search);
+    const id = busca.get('contato');
+    const abrirContato = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const abrirRemovidos = busca.get('visao') === 'removidos';
+    if (!abrirContato && !abrirRemovidos) return;
+    const t = window.setTimeout(() => {
+      if (abrirContato) setAbertoId(id);
+      if (abrirRemovidos) setVisao('removidos');
+    }, 0);
+    return () => window.clearTimeout(t);
   }, []);
   const [registrando, setRegistrando] = useState(false);
   const podeEditar = dados?.capacidades.includes('MARKETING_CAMPANHAS_EDITAR') ?? false;
+  const pronta = Boolean(dados && dadosDe === url && !carregando && !falha);
+  const selecionados = dados?.contatos.filter(c => c.triagem && selecao.includes(c.id)) ?? [];
+  const ocupado = controle.ocupado || !!removerAlvos;
+  function abrirRemocao(contatos: ContatoLista[]) {
+    controle.limparErro();
+    setRemoverAlvos(contatos);
+  }
+  async function restaurar(contatos: ContatoLista[]) {
+    const refs = contatos.flatMap(c => c.triagem ? [c.triagem.referencia] : []);
+    if (await controle.executar({ operacao: 'restaurar' }, refs)) setSelecao([]);
+  }
+  function selecionar(c: ContatoLista) {
+    const marcado = selecao.includes(c.id);
+    return podeEditar && c.triagem && <input type="checkbox" aria-label={'Selecionar ' + c.nome} checked={marcado}
+      disabled={!pronta || ocupado || (!marcado && selecionados.length >= LIMITE_LOTE)}
+      onChange={() => setSelecao(marcado ? selecao.filter(id => id !== c.id) : [...selecionados.map(i => i.id), c.id])} />;
+  }
+  function acoes(c: ContatoLista) {
+    const podeTriar = podeEditar && c.triagem;
+    return <div className={styles.acoesPedido}>
+      <AcoesPedido contato={c} podeEditar={podeEditar && pronta} triagem={podeTriar && (removido(c.status)
+        ? <button type="button" className={styles.secundario} disabled={!pronta || ocupado} onClick={() => void restaurar([c])}>Restaurar</button>
+        : <button type="button" className={styles.secundario} disabled={!pronta || ocupado} onClick={() => abrirRemocao([c])}>Remover</button>)} />
+      <button type="button" className={styles.fantasma} onClick={() => setAbertoId(c.id)}>Detalhes</button>
+    </div>;
+  }
   return <main className={styles.pagina}>
     <CabecalhoMarketing titulo="Pedidos e contatos" descricao="Responda aos pedidos de orçamento e acompanhe cada cliente até o contrato."
       acao={podeEditar ? <AdminPrimaryButton type="button" onClick={() => setRegistrando(true)}>+ Registrar contato</AdminPrimaryButton> : undefined} />
+    <div className={styles.acoes} role="group" aria-label="Visão de pedidos e contatos">
+      <button type="button" className={styles.secundario} aria-pressed={visao === 'ativos'} onClick={() => { setVisao('ativos'); setStatus(''); setSelecao([]); }}>Ativos</button>
+      <button type="button" className={styles.secundario} aria-pressed={visao === 'removidos'} onClick={() => { setVisao('removidos'); setStatus(''); setSelecao([]); }}>Removidos</button>
+    </div>
+    <AvisoTriagem controle={controle} noDialogo={!!removerAlvos} />
     {dados && <form className={styles.filtros} onSubmit={(e) => e.preventDefault()} aria-label="Filtros">
-      <label>Situação<select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todas</option>{Object.entries(ROTULO_STATUS_CONTATO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      {dados.campanhas.length > 0 && <label>Campanha<select value={campanhaId} onChange={(e) => setCampanhaId(e.target.value)}><option value="">Todas</option>{dados.campanhas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>}
+      <label>Situação<select value={status} onChange={(e) => { setStatus(e.target.value); setSelecao([]); }}><option value="">Todas</option>{Object.entries(ROTULO_STATUS_CONTATO).filter(([status]) => removido(status) === (visao === 'removidos')).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      {dados.campanhas.length > 0 && <label>Campanha<select value={campanhaId} onChange={(e) => { setCampanhaId(e.target.value); setSelecao([]); }}><option value="">Todas</option>{dados.campanhas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>}
     </form>}
-    <EstadoCarga carregando={carregando && !dados} falha={falha} aoTentar={recarregar} />
+    <EstadoCarga carregando={carregando && dadosDe !== url} falha={falha} aoTentar={recarregar} />
     {dados && <section className={styles.cartao} aria-label="Da campanha ao contrato"><AtribuicaoExplicada /></section>}
-    {dados && <>
+    {dados && dadosDe === url && !falha && <>
       <section className={styles.cartao} aria-labelledby="t-contatos">
         <h2 id="t-contatos">Contatos ({dados.contatos.length})</h2>
+        {!!selecionados.length && <div className={styles.acoes}>
+          <span role="status">{selecionados.length} de {LIMITE_LOTE} selecionados</span>
+          <button type="button" className={styles.secundario} disabled={!pronta || ocupado}
+            onClick={() => visao === 'removidos' ? void restaurar(selecionados) : abrirRemocao(selecionados)}>
+            {visao === 'removidos' ? 'Restaurar selecionados' : 'Remover selecionados'}
+          </button>
+          <button type="button" className={styles.fantasma} onClick={() => setSelecao([])}>Limpar seleção</button>
+        </div>}
         {dados.contatos.length === 0 ? <p className={styles.vazio}>Nenhum contato neste filtro. Pedidos do site aparecem aqui assim que chegam.</p> : <>
           <div className={`${styles.tabelaWrap} ${styles.responsiva}`}><table className={styles.tabela}>
             <thead><tr><th>Recebido</th><th>Nome</th><th>Canal</th><th>Origem</th><th>Situação</th><th>Cliente</th><th></th></tr></thead>
             <tbody>{dados.contatos.map((c) => <tr key={c.id}>
-              <td>{dataHoraBr(c.recebidoEm)}</td><td>{c.nome}</td><td>{CANAL[c.canal] ?? c.canal}</td><td>{origemTexto(c, dados.origens)}</td>
-              <td><span className={c.status === 'CONVERTIDO' ? styles.seloAtivo : c.status === 'NOVO' ? styles.seloVioleta : styles.selo}>{ROTULO_STATUS_CONTATO[c.status]}</span></td>
+              <td>{selecionar(c)} {dataHoraBr(c.recebidoEm)}</td><td>{c.nome}</td><td>{CANAL[c.canal] ?? c.canal}</td><td>{origemTexto(c, dados.origens)}</td>
+              <td><span className={c.status === 'CONVERTIDO' ? styles.seloAtivo : c.status === 'NOVO' ? styles.seloVioleta : styles.selo}>{situacaoContato(c)}</span></td>
               <td>{c.clienteId ? <Link href={`/clientes/${c.clienteId}`}>{c.clienteNome ?? 'Abrir'}</Link> : <span className={styles.muted}>—</span>}</td>
-              <td><div className={styles.acoesPedido}><AcoesPedido contato={c} podeEditar={podeEditar} /><button type="button" className={styles.fantasma} onClick={() => setAbertoId(c.id)}>Detalhes</button></div></td>
+              <td>{acoes(c)}</td>
             </tr>)}</tbody>
           </table></div>
           <div className={styles.cards}>{dados.contatos.map((c) => <article key={c.id} className={styles.card}>
-            <strong>{c.nome}</strong><AcoesPedido contato={c} podeEditar={podeEditar} /><p className={styles.muted}>{dataHoraBr(c.recebidoEm)} · {CANAL[c.canal] ?? c.canal}</p>
-            <p>{origemTexto(c, dados.origens)}</p><p>{ROTULO_STATUS_CONTATO[c.status]}</p>
-            <button type="button" className={styles.secundario} onClick={() => setAbertoId(c.id)}>Detalhes</button>
+            <strong>{selecionar(c)} {c.nome}</strong>{acoes(c)}<p className={styles.muted}>{dataHoraBr(c.recebidoEm)} · {CANAL[c.canal] ?? c.canal}</p>
+            <p>{origemTexto(c, dados.origens)}</p><p>{situacaoContato(c)}</p>
           </article>)}</div>
         </>}
       </section>
 
     </>}
+    {removerAlvos && <RemoverContatos contatos={removerAlvos} controle={controle} aoFechar={() => { setRemoverAlvos(null); setSelecao([]); }} />}
     {abertoId && <DetalheDialogo id={abertoId} podeEditar={podeEditar} aoFechar={() => { setAbertoId(null); recarregar(); }} />}
     {registrando && dados && <RegistroDialogo dados={dados} aoFechar={(salvou) => { setRegistrando(false); if (salvou) recarregar(); }} />}
   </main>;
@@ -107,7 +160,7 @@ export function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeE
   useEffect(() => { const fechar = (e: KeyboardEvent) => { if (e.key === 'Escape') aoFechar(); }; document.addEventListener('keydown', fechar); return () => document.removeEventListener('keydown', fechar); }, [aoFechar]);
   const c = dados?.contato;
   // r5 (P2): cartão anonimizado a pedido do titular é só leitura (o servidor também recusa qualquer alteração).
-  const editavel = podeEditar && !c?.anonimizado && !['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO'].includes(c?.status??'');
+  const editavel = podeEditar && !c?.anonimizado && !!c && !removido(c.status);
   return <div className={styles.dialogo} role="dialog" aria-modal="true" aria-labelledby="t-detalhe">
     <div>
       <h2 id="t-detalhe">Contato</h2>
@@ -139,10 +192,10 @@ export function DetalheDialogo({ id, podeEditar, aoFechar }: { id: string; podeE
           <button type="button" className={styles.secundario} onClick={() => void buscar()}>Buscar</button>
           {resultados.map((r) => <button key={r.id} type="button" className={styles.fantasma} onClick={() => void acao({ acao: 'vincular-cliente', id: c.id, clienteId: r.id })}>Vincular {r.nomeCompleto}</button>)}
         </div>}
-        <h3>Negociação</h3><AcoesPedido contato={c} podeEditar={podeEditar} />
+        <h3>Negociação</h3><AcoesPedido contato={c} podeEditar={editavel} />
         {c.fechamentoId ? <p className={styles.ok}>Vinculado a uma negociação — o contrato dela herda esta origem.</p>
           : !c.clienteId ? <p className={styles.muted}>Vincule a um cliente primeiro.</p>
-            : c.fechamentosDoCliente.length === 0 ? <p className={styles.muted}>O cliente ainda não tem negociação. {editavel && ['NOVO','EM_ATENDIMENTO'].includes(c.status) && <> <Link href={`/admin/clientes/${c.clienteId}/fechamento`}>Abrir negociação</Link>. O pedido mais recente será vinculado automaticamente.</>}</p>
+            : c.fechamentosDoCliente.length === 0 ? <p className={styles.muted}>O cliente ainda não tem negociação.</p>
               : <ul className={styles.historico}>{c.fechamentosDoCliente.map((f) => <li key={f.id}>{dataBr(f.dataEvento)} · {statusFechamentoLabel(f.status as Parameters<typeof statusFechamentoLabel>[0]) ?? 'Em andamento'}{f.origemDefinida ? ' · já tem origem' : ''}
                 {editavel && !f.vinculadoAOutroContato && <> <button type="button" className={styles.fantasma} onClick={() => void acao({ acao: 'vincular-negociacao', id: c.id, fechamentoId: f.id })}>Vincular</button></>}
                 {f.vinculadoAOutroContato && <span className={styles.muted}> · vinculada a outro contato</span>}</li>)}</ul>}
@@ -201,14 +254,12 @@ function RegistroDialogo({ dados, aoFechar }: { dados: Dados; aoFechar: (salvou:
   </div>;
 }
 
-export function AcoesPedido({ contato: c, podeEditar }: { contato: ContatoLista; podeEditar: boolean }) {
-  const router = useRouter(); const [erro,setErro] = useState(''); const [abrindo,setAbrindo] = useState(false);
-  async function abrir() { setAbrindo(true); setErro(''); try {
-    const clienteId = c.clienteId ?? (await enviarMarketing<{clienteId: string}>('/api/admin/marketing/contatos',{acao:'preparar-negociacao',id:c.id})).clienteId;
-    router.push(linkNegociacao({...c,clienteId}));
-  } catch(e) {setErro(e instanceof Error?e.message:'Não foi possível abrir.');setAbrindo(false);} }
-  // r6 (P3-1): o anonimizado guarda um telefone neutro; nunca há atalho para chamar.
-  const chamar=c.anonimizado ? null : linkChamar(c.telefone,c.nome);
-  return <div className={styles.acoes}>{podeEditar && !c.anonimizado && !c.fechamentoId && ['NOVO','EM_ATENDIMENTO'].includes(c.status) && <button className={styles.secundario} disabled={abrindo} type="button" onClick={()=>void abrir()}>Abrir negociação</button>}
-    {chamar && <a className={styles.secundario} href={chamar} target="_blank" rel="noopener noreferrer">Chamar</a>}{erro && <p role="alert">{erro}</p>}</div>;
+export function AcoesPedido({ contato: c, podeEditar, triagem }: { contato: ContatoLista; podeEditar: boolean; triagem?: ReactNode }) {
+  const ativo = !c.anonimizado && !removido(c.status);
+  const responder = ativo && (linkChamar(c.telefone, c.nome) ?? (c.email ? 'mailto:' + encodeURIComponent(c.email).replace('%40', '@') : null));
+  return <div className={styles.acoes}>
+    {responder && <a className={styles.secundario} href={responder} target="_blank" rel="noopener noreferrer">Responder</a>}
+    {triagem}
+    {podeEditar && contatoEmAberto(c) && <PropostaPedido contato={c} />}
+  </div>;
 }

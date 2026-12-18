@@ -168,3 +168,14 @@
 .enderecoTeste input { width: 100%; }
 .escolha { margin: 12px 0; }
 .escolha button[aria-pressed="true"] { background: var(--km-violet-soft); color: var(--km-lilac); border-color: color-mix(in srgb, var(--km-violet) 40%, transparent); }
+
+.triagemDialogo { position: fixed; inset: 0; margin: auto; width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 24px; color: var(--km-text); background: var(--km-card); border: 1px solid var(--km-border); border-radius: var(--km-radius); }
+.triagemDialogo::backdrop { background: rgba(9,13,27,.72); }
+.triagemDialogo form { display: grid; gap: 12px; }
+.triagemDialogo h2, .triagemDialogo p { margin: 0; }
+.filaRecolhivel > summary { cursor: pointer; color: var(--km-text); font-size: 1.1rem; font-weight: 700; }
+.filaRecolhivel[open] > summary { margin-bottom: 12px; }
+.propostaPedido { min-width: 0; }
+.propostaOpcoes { padding: 8px; color: var(--km-text); white-space: normal; max-width: 36ch; }
+.acoesPedido:has(.propostaOpcoes) { flex-wrap: wrap; }
+.acoes [aria-pressed="true"] { border-color: var(--km-lilac); color: var(--km-lilac); }
