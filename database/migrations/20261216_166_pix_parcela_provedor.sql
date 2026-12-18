@@ -130,7 +130,8 @@ CREATE TABLE parcela_cobrancas_pix (
   pago_em timestamptz,
   taxa_centavos bigint CHECK (taxa_centavos IS NULL OR taxa_centavos >= 0),
   -- Aposentada comprovadamente não pagável no provedor (leitura completa: excluída, ausente na busca ou já creditada). Sem
-  -- esta marca a aposentada segue na fila de leitura e segura a credencial. Marcada, não muda nem é limpa.
+  -- esta marca a aposentada segue na fila de leitura e segura a credencial. Marcada, não muda de valor; só é limpa quando uma
+  -- leitura posterior prova pagamento pagável de novo (volta à fila e segura a credencial).
   encerrada_no_provedor_em timestamptz,
   -- Última consulta da conciliação (qualquer desfecho: pendente, provedor fora, erro). O lote anda por ela: ninguém passa fome.
   consultado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -138,6 +139,8 @@ CREATE TABLE parcela_cobrancas_pix (
   acordada_em timestamptz,
   -- Início da série atual de consultas sem conclusão (provedor fora, dado inconclusivo); 24 h assim = evidência SEM_CONCLUSAO.
   sem_conclusao_desde timestamptz,
+  -- Contador monotônico dos avisos do provedor ligados a esta cobrança; o clique compara sob a trava da conta (só sobe).
+  avisos_ligados bigint NOT NULL DEFAULT 0 CHECK (avisos_ligados >= 0),
   recebimento_id uuid REFERENCES pagamento_recebimentos(id) ON DELETE RESTRICT,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   atualizado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -352,7 +355,8 @@ BEGIN
     RAISE EXCEPTION '166: recebimento da cobrança é de outro pagamento ou de outra cobrança' USING ERRCODE = '23514';
   END IF;
   IF TG_OP = 'INSERT' THEN
-    IF NEW.estado <> 'CRIANDO' OR NEW.id_externo IS NOT NULL OR NEW.recebimento_id IS NOT NULL OR NEW.encerrada_no_provedor_em IS NOT NULL THEN
+    IF NEW.estado <> 'CRIANDO' OR NEW.id_externo IS NOT NULL OR NEW.recebimento_id IS NOT NULL OR NEW.encerrada_no_provedor_em IS NOT NULL
+       OR NEW.avisos_ligados <> 0 THEN
       RAISE EXCEPTION '166: cobrança nasce CRIANDO, sem id externo' USING ERRCODE = '23514';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM empresa_pix_provedor WHERE id = NEW.conexao_id AND empresa_id = NEW.empresa_id AND estado = 'ATIVA') THEN
@@ -368,7 +372,9 @@ BEGIN
      OR (OLD.id_externo IS NOT NULL AND NEW.id_externo IS DISTINCT FROM OLD.id_externo)
      OR (OLD.recebimento_id IS NOT NULL AND NEW.recebimento_id IS DISTINCT FROM OLD.recebimento_id)
      OR (OLD.motivo_cancelamento IS NOT NULL AND NEW.motivo_cancelamento IS DISTINCT FROM OLD.motivo_cancelamento)
-     OR (OLD.encerrada_no_provedor_em IS NOT NULL AND NEW.encerrada_no_provedor_em IS DISTINCT FROM OLD.encerrada_no_provedor_em) THEN
+     OR (OLD.encerrada_no_provedor_em IS NOT NULL AND NEW.encerrada_no_provedor_em IS NOT NULL
+         AND NEW.encerrada_no_provedor_em IS DISTINCT FROM OLD.encerrada_no_provedor_em)
+     OR NEW.avisos_ligados < OLD.avisos_ligados THEN
     RAISE EXCEPTION '166: identidade da cobrança Pix é imutável' USING ERRCODE = '23514';
   END IF;
   IF NEW.estado IS DISTINCT FROM OLD.estado THEN

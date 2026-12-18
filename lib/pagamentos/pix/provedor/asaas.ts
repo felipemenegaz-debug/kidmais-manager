@@ -300,12 +300,16 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     async devolucoes(cobranca) {
       // Número: o maior entre totalCount válido e o tamanho da 1ª página. Ausência (0) só com a página vazia E hasMore=false
       // (r8 nº 4: página vazia dizendo que há mais, ou total positivo sem itens, nunca vira zero). Limite: sem totalCount,
-      // devolução além da 1ª página só aparece por aviso.
+      // devolução além da 1ª página só aparece por aviso. totalCount inválido com itens na página: há devolução, não é falha
+      // (r9 nº 7); inválido sem itens nunca vira zero.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
       const n = lista(r).length;
       const total = (r as { totalCount?: unknown }).totalCount;
       const totalValido = typeof total === 'number' && Number.isSafeInteger(total) && total >= 0;
-      if (total !== undefined && !totalValido) throw new ProvedorPixError('INCERTO');
+      if (total !== undefined && !totalValido) {
+        if (n > 0) return n;
+        throw new ProvedorPixError('INCERTO');
+      }
       const maior = Math.max(totalValido ? total : 0, n);
       if (maior > 0) return maior;
       if ((r as { hasMore?: unknown }).hasMore === false) return 0;

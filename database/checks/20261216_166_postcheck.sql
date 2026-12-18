@@ -55,7 +55,7 @@ BEGIN
     RAISE EXCEPTION '166 postcheck: lista PRONTO/CONFERIR (colunas, uma aberta por cobrança, gatilho), vistos ou estados da cobrança divergentes';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname = 'consultado_em' AND attnotnull AND NOT attisdropped)
-     OR (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname IN ('acordada_em', 'sem_conclusao_desde') AND NOT attisdropped) <> 2
+     OR (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname IN ('acordada_em', 'sem_conclusao_desde', 'avisos_ligados') AND NOT attisdropped) <> 3
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.parcela_cobrancas_pix'::regclass AND attname IN ('tentativas', 'inconclusivas') AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentado_em' AND attnotnull AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'referencia' AND atttypid = 'uuid'::regtype AND NOT attisdropped)

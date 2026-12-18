@@ -288,6 +288,13 @@ test("achado 5: busca pela referência pagina até hasMore=false — a pagável 
   assert.match(chamadas[1], /offset=1&limit=100/, "o offset anda pelo que veio");
 });
 
+test("r9 nº 7: duas leituras seguidas com totalCount inválido e item na página dão a mesma devolução (nunca FALHOU)", async () => {
+  const { p, chamadas } = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 1.5, data: [{ id: "r1", status: "DONE", value: 1 }] }) });
+  assert.equal(await p.devolucoes("pay_1"), 1, "1ª leitura");
+  assert.equal(await p.devolucoes("pay_1"), 1, "2ª leitura");
+  assert.equal(chamadas.length, 2);
+});
+
 test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com mais, teto de páginas) em todas as listas", async () => {
   const semHasMore = paginado({ "/payments": () => ({ data: [] }) });
   await assert.rejects(semHasMore.p.buscarPorReferencia("r"), classe("INCERTO"), "sem hasMore não prova ausência");
@@ -310,7 +317,10 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), 0);
   // r8 nº 4: zero só com a página vazia E hasMore=false; total inválido é INCERTO; total positivo sem itens vale o total.
   await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ totalCount: 0, data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "total 0 sem hasMore=false: INCERTO");
-  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: "3", data: [{ id: "r1", status: "DONE", value: 1 }] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "totalCount inválido: INCERTO");
+  // r9 nº 7: totalCount inválido COM itens = há devolução (o tamanho da página); sem itens segue INCERTO.
+  assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: "3", data: [{ id: "r1", status: "DONE", value: 1 }] }) }).p.devolucoes("pay_1"), 1, "totalCount inválido com item: há devolução");
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: "0", data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "totalCount inválido sem item: INCERTO, nunca zero");
+  await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: null, data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"), "totalCount null sem item: INCERTO");
   await assert.rejects(paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: -1, data: [] }) }).p.devolucoes("pay_1"), classe("INCERTO"));
   assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: false, totalCount: 2, data: [] }) }).p.devolucoes("pay_1"), 2, "total positivo sem itens nunca vira zero");
   assert.equal(await paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, totalCount: 1, data: [{ id: "r1" }, { id: "r2" }] }) }).p.devolucoes("pay_1"), 2, "o maior entre total e página");

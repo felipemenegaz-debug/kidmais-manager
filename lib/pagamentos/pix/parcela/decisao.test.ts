@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decidir, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, decidir, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -28,7 +28,7 @@ const APOSENTADA = new Set(['CANCELADA', 'EXPIRADA']);
 
 type Caso = {
   estado: string; status: string; excluida: boolean; valorIgual: boolean; pix: boolean; devolucao: boolean | 'FALHOU';
-  outros: 0 | 1 | 'MUITOS'; principal: 'PRESENTE' | '404' | 'FALHOU' | 'SEM_ID'; mesmaRef: boolean; velha: boolean; buscaFalhou: boolean;
+  outros: 0 | 1 | 'MUITOS'; principal: 'PRESENTE' | '404' | '404_MESMO' | 'FALHOU' | 'SEM_ID'; mesmaRef: boolean; velha: boolean; buscaFalhou: boolean;
   /** O mesmo id na busca: igual à consulta direta, em disputa ou pendente (não excluída). */
   buscaVe: 'IGUAL' | 'DISPUTA' | 'PENDENTE';
 };
@@ -40,8 +40,9 @@ function montar(k: Caso) {
   };
   const q: CobrancaProvedor = { id: 'pay_Q', status: 'PENDING', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: null, referencia: NOSSA,
     vencimento: ONTEM, pagoEm: null, excluida: false };
+  // '404_MESMO' (r9 nº 1): a consulta do id gravado dá 404 e a busca mostra esse MESMO id.
   const idExterno = k.principal === 'SEM_ID' ? null : k.principal === '404' ? 'pay_X' : p ? 'pay_P' : 'pay_X';
-  const principal: Observacao['principal'] = k.principal === 'SEM_ID' ? null : k.principal === '404' ? 'AUSENTE' : k.principal === 'FALHOU' ? 'FALHOU'
+  const principal: Observacao['principal'] = k.principal === 'SEM_ID' ? null : k.principal === '404' || k.principal === '404_MESMO' ? 'AUSENTE' : k.principal === 'FALHOU' ? 'FALHOU'
     : p ?? 'AUSENTE';
   // A busca devolve o SEU objeto (nunca o mesmo da consulta direta), igual ou divergente.
   const pb: CobrancaProvedor | null = !p ? null : k.buscaVe === 'IGUAL' ? { ...p }
@@ -80,7 +81,8 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
   const pagavelVisto = o.busca === 'LISTA_LONGA' || versoes.some((x) => !x.excluida && (x.referencia === NOSSA ? !CREDITO.has(x.status) : x.id === c.idExterno));
   const encerrar = APOSENTADA.has(c.estado) && completa && !pagavelVisto && (c.idExterno !== null || k.velha);
   const ausenteNormal = APOSENTADA.has(c.estado) || c.estado === 'FALHOU' || c.estado === 'ATIVA';
-  const anormal = o.busca === 'LISTA_LONGA' || vistos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal) || divergente
+  const contradito = o.principal === 'AUSENTE' && versoes.some((x) => x.id === c.idExterno);
+  const anormal = o.busca === 'LISTA_LONGA' || vistos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal) || divergente || contradito
     || versoes.some((x) => Number(o.devolucao.get(x.id)) > 0 || !cabe(x));
   if (anormal) return { acao: 'CONFERIR', encerrar };
   if (!completa) return { acao: 'INCONCLUSIVO' };
@@ -103,7 +105,7 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
 function* casos(): Generator<Caso> {
   for (const estado of ESTADOS) for (const status of STATUS) for (const excluida of [false, true]) for (const valorIgual of [true, false])
     for (const pix of [true, false]) for (const devolucao of [false, true, 'FALHOU'] as const) for (const outros of [0, 1, 'MUITOS'] as const)
-      for (const principal of ['PRESENTE', '404', 'FALHOU', 'SEM_ID'] as const) for (const mesmaRef of [true, false]) for (const velha of [false, true])
+      for (const principal of ['PRESENTE', '404', '404_MESMO', 'FALHOU', 'SEM_ID'] as const) for (const mesmaRef of [true, false]) for (const velha of [false, true])
         for (const buscaFalhou of [false, true]) for (const buscaVe of ['IGUAL', 'DISPUTA', 'PENDENTE'] as const)
           yield { estado, status, excluida, valorIgual, pix, devolucao, outros, principal, mesmaRef, velha, buscaFalhou, buscaVe };
 }
@@ -135,7 +137,7 @@ test('166 C1: a classificação segue a tabela do desenho em todas as combinaç�
       assert.equal(d.dados.taxaCentavos, 99);
     }
   }
-  assert.equal(total, ESTADOS.length * STATUS.length * 2 * 2 * 2 * 3 * 3 * 4 * 2 * 2 * 2 * 3);
+  assert.equal(total, ESTADOS.length * STATUS.length * 2 * 2 * 2 * 3 * 3 * 5 * 2 * 2 * 2 * 3);
   // Só a ATIVA, nas duas idades: o caminho exato existe e é único.
   assert.equal(prontos, 2);
   assert.ok(conferir > total / 2, 'o padrão é CONFERIR');
@@ -224,4 +226,46 @@ test('166 C1: divergência, avisado, busca parcial e aposentada creditada vão a
     { acao: 'NADA', encerrar: true });
   const pendente = { ...m.p!, status: 'PENDING', liquidoCentavos: null, pagoEm: null };
   assert.deepEqual(decidir(semId, { principal: null, busca: [pendente], devolucao: new Map() }, AGORA), { acao: 'LIGAR', id: 'pay_P' });
+});
+
+test('r9 nº 1: 404 na consulta do id gravado e o MESMO id RECEIVED na busca = CONFERIR (nunca PRONTO), nas aposentadas e na PAGA também', () => {
+  const m = montar({ estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: '404_MESMO',
+    mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
+  assert.equal(m.c.idExterno, 'pay_P');
+  const d = decidir(m.c, m.o, AGORA);
+  assert.ok(d.acao === 'CONFERIR', JSON.stringify(d));
+  assert.ok(d.evidencias.includes('pay_P:SEM_PAGAMENTO') && d.evidencias.includes('pay_P:DIVERGENTE') && d.evidencias.includes('pay_P:RECEIVED:15000'));
+  // Mesmo dado com o GET presente: PRONTO (o caminho exato segue existindo).
+  assert.equal(decidir(m.c, { ...m.o, principal: { ...m.p! } }, AGORA).acao, 'PRONTO');
+  // 404 com a busca vazia segue o normal da ATIVA (excluída por outra pessoa): NADA e encerra.
+  assert.deepEqual(decidir(m.c, { ...m.o, busca: [] }, AGORA), { acao: 'NADA', encerrar: true });
+  for (const estado of ['CANCELADA', 'EXPIRADA', 'PAGA']) {
+    const pendente = { ...m.p!, status: estado === 'PAGA' ? 'RECEIVED' : 'PENDING' };
+    const x = decidir({ ...m.c, estado }, { ...m.o, busca: [pendente] }, AGORA);
+    assert.ok(x.acao === 'CONFERIR' && x.evidencias.includes('pay_P:DIVERGENTE'), estado);
+  }
+});
+
+test('r9 nº 6: id com outra referência na busca não vira vínculo; só compara versão de id já ligado; filtro violado = busca inconclusiva', () => {
+  const p = (id: string, status: string, referencia: string): CobrancaProvedor => ({ id, status, billingType: 'PIX', valorCentavos: VALOR,
+    liquidoCentavos: status === 'RECEIVED' ? VALOR - 99 : null, referencia, vencimento: ONTEM, pagoEm: status === 'RECEIVED' ? ONTEM : null, excluida: false });
+  const ligados = new Set(['pay_A']);
+  // A (ligada) volta na busca com outra referência e outro status (conflito) e B alheia vem junto.
+  const aAlheia = p('pay_A', 'PENDING', OUTRA_REF), bAlheia = p('pay_B', 'RECEIVED', OUTRA_REF);
+  const r = buscaDaCobranca(NOSSA, ligados, [aAlheia, bAlheia], []);
+  assert.equal(r.busca, 'FALHOU', 'filtro violado: busca inconclusiva');
+  assert.deepEqual(r.buscaParcial.map((x) => x.id), ['pay_A'], 'só a versão do id já ligado fica para comparar');
+  const c: CobrancaObservada = { id: NOSSA, estado: 'ATIVA', idExterno: 'pay_A', valorCentavos: VALOR, criadaEm: new Date(AGORA.getTime() - 3 * 60_000), temQr: true };
+  const o: Observacao = { principal: p('pay_A', 'RECEIVED', NOSSA), busca: r.busca, buscaParcial: r.buscaParcial, devolucao: new Map([['pay_A', 0]]) };
+  const d = decidir(c, o, AGORA);
+  assert.ok(d.acao === 'CONFERIR' && d.evidencias.includes('pay_A:DIVERGENTE'), JSON.stringify(d));
+  assert.ok(!d.evidencias.some((e) => e.startsWith('pay_B')), 'a alheia nunca vira evidência');
+  assert.deepEqual(idsDaCobranca(NOSSA, o), ['pay_A'], 'a alheia nunca vira vínculo');
+  // Busca toda da nossa referência: passa inteira; parcial guarda só os nossos e os ligados.
+  const nossa = [p('pay_A', 'RECEIVED', NOSSA), p('pay_C', 'PENDING', NOSSA)];
+  assert.deepEqual(buscaDaCobranca(NOSSA, ligados, nossa, []).busca, nossa);
+  assert.deepEqual(buscaDaCobranca(NOSSA, ligados, 'FALHOU', [p('pay_C', 'PENDING', NOSSA), bAlheia, aAlheia]).buscaParcial.map((x) => x.id), ['pay_C', 'pay_A']);
+  assert.equal(buscaDaCobranca(NOSSA, ligados, 'LISTA_LONGA', []).busca, 'LISTA_LONGA');
+  // idsDaCobranca: avisado com outra referência também fica fora.
+  assert.deepEqual(idsDaCobranca(NOSSA, { principal: null, busca: [], avisados: [{ id: 'pay_B', r: bAlheia }, { id: 'pay_C', r: nossa[1] }], devolucao: new Map() }), ['pay_C']);
 });

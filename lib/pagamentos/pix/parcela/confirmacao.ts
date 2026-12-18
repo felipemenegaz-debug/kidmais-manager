@@ -22,8 +22,8 @@ import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../ser
 import { centavosParaDinheiro } from '../../services/financeiro-core';
 import type { ProvedorPix } from '../provedor/contrato.ts';
 import { conexaoPorId, credencialDaConta, provedorDaConexao } from './conexao.ts';
-import { avisoPendente, idsConhecidos, lerCobranca, observada, observar, referenciaProvedor, registrarLinha, type LinhaCobrancaPix } from './conciliacao.ts';
-import { decidir } from './decisao.ts';
+import { avisoPendente, guardarIds, idsConhecidos, lerCobranca, observada, observar, referenciaProvedor, registrarLinha, type LinhaCobrancaPix } from './conciliacao.ts';
+import { decidir, evidenciasDe, idsDaCobranca, type Observacao } from './decisao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, travarContaPix, type ContaPix, type DepsPix } from './banco.ts';
 
@@ -83,11 +83,14 @@ async function travarLinha(tx: DbExecutor, tenant: TenantComprovado, linhaId: st
   return c && l ? { c, l } : null;
 }
 
-/** Desce a linha aberta a CONFERIR com o motivo como evidência (cobrança já travada). Resolvida não é tocada. */
-async function descer(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoRecusa, log?: DepsPix['log']) {
+/**
+ * Desce a linha aberta a CONFERIR com o motivo e a evidência concreta da observação do clique (cobrança já travada).
+ * Resolvida não é tocada.
+ */
+async function descer(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoRecusa, log?: DepsPix['log'], vistas: readonly string[] = []) {
   const l = (await tx.query<{ estado: string }>(`SELECT estado FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' FOR UPDATE`, [c.id])).rows[0];
   if (!l) return;
-  await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`CONFIRMACAO_RECUSADA:${motivo}`] }, log);
+  await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`CONFIRMACAO_RECUSADA:${motivo}`, ...vistas] }, log);
   log?.('pix_parcela_confirmacao_recusada', { motivo });
 }
 
@@ -117,7 +120,8 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
   let provedor: ProvedorPix | null = null;
   try { provedor = lido.fonte ? provedorDaConexao(lido.fonte, deps) : null; } catch { provedor = null; }
   const agora = deps.agora();
-  const d = provedor ? decidir(observada(c), await observar(provedor, c, lido.conhecidos), agora) : null;
+  const o: Observacao | null = provedor ? await observar(provedor, c, lido.conhecidos) : null;
+  const d = o ? decidir(observada(c), o, agora) : null;
   const mesmoCredito = d?.acao === 'PRONTO'
     && d.pagamento.id === l.sugestao_pagamento_id
     && d.pagamento.valorCentavos === Number(l.sugestao_valor_centavos)
@@ -130,14 +134,19 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
     const travado = await travarLinha(tx, tenant, l.id, true);
     if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
     const { c: atual, l: linha } = travado;
+    // Os ids que o clique viu (só os da referência da cobrança) ficam ligados em QUALQUER desfecho (r9 nº 5 e vizinhos:
+    // linha já resolvida por outro clique ou revisão nova): o id novo descoberto aqui não se perde.
+    if (o) await guardarIds(tx, atual, idsDaCobranca(c.id, o));
     if (linha.estado === 'RESOLVIDO') return jaResolvida(linha, 'CONFIRMADO');
     if (linha.revisao !== pedido.revisao || linha.tipo !== 'PRONTO') return { ok: false, motivo: 'REVISAO_MUDOU' };
     const recusar = async (motivo: MotivoRecusa): Promise<ResultadoResolucao> => {
-      await descer(tx, atual, motivo, deps.log);
+      // A recusa leva a evidência concreta que o clique viu (r9 nº 5).
+      await descer(tx, atual, motivo, deps.log, o ? evidenciasDe(observada(c), o) : []);
       return { ok: false, motivo };
     };
     if (!mesmoCredito || d?.acao !== 'PRONTO') return recusar('OBSERVACAO_DIFERENTE');
-    if (atual.estado !== 'ATIVA' || atual.recebimento_id !== null || atual.id_externo !== c.id_externo || atual.acordada_em !== c.acordada_em)
+    if (atual.estado !== 'ATIVA' || atual.recebimento_id !== null || atual.id_externo !== c.id_externo || atual.acordada_em !== c.acordada_em
+        || atual.avisos_ligados !== c.avisos_ligados)
       return recusar('COBRANCA_MUDOU');
     if (await avisoPendente(tx, atual)) return recusar('AVISO_PENDENTE');
     if ((await tx.query(`SELECT 1 FROM pix_a_conferir WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado = 'ABERTO' AND id <> $3::uuid LIMIT 1`,

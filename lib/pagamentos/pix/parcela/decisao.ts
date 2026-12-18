@@ -68,6 +68,23 @@ export function versoesDe(o: Observacao): CobrancaProvedor[] {
   return r;
 }
 
+/**
+ * Resultado da busca pela referência como a observação o usa (r9 nº 6). Item com outra referência = o filtro não foi aplicado
+ * como pedido: a busca é inconclusiva (FALHOU) e o que veio fica como parcial só com os itens da nossa referência e as
+ * versões de ids JÁ ligados à cobrança (gravado ou conhecidos), que servem para comparar versões. Id alheio desconhecido é
+ * descartado: nunca vira evidência nem vínculo.
+ */
+export function buscaDaCobranca(referencia: string, ligados: ReadonlySet<string>, busca: Observacao['busca'], parcial: readonly CobrancaProvedor[]) {
+  const util = (p: CobrancaProvedor) => p.referencia === referencia || ligados.has(p.id);
+  if (Array.isArray(busca) && busca.every((p) => p.referencia === referencia)) return { busca, buscaParcial: parcial.filter(util) };
+  return { busca: Array.isArray(busca) ? 'FALHOU' as const : busca, buscaParcial: [...(Array.isArray(busca) ? busca : []), ...parcial].filter(util) };
+}
+
+/** Ids que ficam ligados à cobrança (pix_cobranca_vistos ID): só os vistos com a referência DELA (r9 nº 6). */
+export function idsDaCobranca(referencia: string, o: Observacao) {
+  return [...new Set(versoesDe(o).filter((p) => p.referencia === referencia).map((p) => p.id))];
+}
+
 /** Pagamentos vistos, um por id (para contar quantos há; a divergência entre versões é tratada à parte). */
 export function pagamentosDe(o: Observacao): CobrancaProvedor[] {
   const porId = new Map<string, CobrancaProvedor>();
@@ -89,6 +106,10 @@ export function divergentes(o: Observacao): string[] {
   return [...r];
 }
 
+/** O id gravado deu 404 e outra fonte mostrou esse MESMO id: as fontes se contradizem (r9 nº 1); nunca é normal. */
+const principalContradito = (c: CobrancaObservada, o: Observacao) =>
+  o.principal === 'AUSENTE' && c.idExterno !== null && versoesDe(o).some((p) => p.id === c.idExterno);
+
 const avisadosAusentes = (o: Observacao) => (o.avisados ?? []).filter((a) => a.r === 'AUSENTE').map((a) => a.id);
 const comDevolucao = (o: Observacao, id: string) => { const n = o.devolucao.get(id); return typeof n === 'number' && n > 0; };
 
@@ -109,6 +130,7 @@ export function evidenciasDe(c: CobrancaObservada, o: Observacao) {
   const r = new Set(versoesDe(o).map((p) => evidenciaDe(p, c.id, o.devolucao.get(p.id))));
   for (const id of divergentes(o)) r.add(`${id}:DIVERGENTE`);
   if (o.principal === 'AUSENTE' && c.idExterno) r.add(`${c.idExterno}:SEM_PAGAMENTO`);
+  if (principalContradito(c, o)) r.add(`${c.idExterno}:DIVERGENTE`);
   for (const id of avisadosAusentes(o)) r.add(`${id}:NAO_ENCONTRADA`);
   if (o.busca === 'LISTA_LONGA') r.add('LISTA_LONGA');
   if (o.avisadosDemais) r.add('AVISADOS_DEMAIS');
@@ -178,7 +200,7 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   // Evidência anormal: uma basta, com ou sem as outras fontes.
   const ausenteNormal = aposentada || c.estado === 'FALHOU' || c.estado === 'ATIVA';
   if (o.busca === 'LISTA_LONGA' || o.avisadosDemais || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
-      || divergentes(o).length > 0 || avisadosAusentes(o).length > 0
+      || divergentes(o).length > 0 || principalContradito(c, o) || avisadosAusentes(o).length > 0
       || versoesDe(o).some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return conferir;
   if (!inteira) return { acao: 'INCONCLUSIVO' };
   const p = pagamentos[0] as CobrancaProvedor | undefined;
@@ -189,7 +211,9 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
       // Excluída no provedor por outra pessoa (ou 404 sem nada na busca): aposenta do nosso lado, já encerrada.
       if (!p || p.excluida) return { acao: 'NADA', encerrar: true };
       if (p.status === 'RECEIVED') {
-        const dados = dadosDoCredito(p, agora);
+        // PRONTO só com o crédito provado pela consulta do id gravado (r9 nº 1): a busca sozinha nunca basta.
+        const g = o.principal;
+        const dados = typeof g === 'object' && g !== null && g.id === p.id ? dadosDoCredito(g, agora) : null;
         return dados ? { acao: 'PRONTO', pagamento: p, dados, evidencias } : conferir;
       }
       if (p.status === 'CONFIRMED') return { acao: 'INCONCLUSIVO' };

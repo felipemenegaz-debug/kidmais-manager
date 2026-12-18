@@ -549,8 +549,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
   '166': congelar({escopo: 'Pix das parcelas pela conta Asaas do buffet, confirmado com um clique (C1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_cobranca_vistos e pix_conciliacao_rodadas (vazias, RLS forçada nas cinco de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos); pagamento_eventos não muda (sem ator SISTEMA); nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
     arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'f04ef96693b41edfe84f9fbec7f43a5a938d574f6e79fe244e794f1045d37c75'],
-      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '03427c5f8afa324e71010d8fd2aa216d021b2a929bffe5bab693b5f2ac95e61f'],
-      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '412984a89b99a7babe0cb5bb3ac78af9b591a946dc437dc4d5926fd97fb523a9']],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '68e9065f7435422cc875f64317e5d3e192085a68a6a0ed52f0f434e43593bb2c'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '29b9122ac3a4b7af712dbaf96da74549a40f0f6a6c63d497890851caad1ba476']],
     // Todos presentes = presente; nenhum = ausente; mistura = parcial.
     criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),
       tabela('pix_a_conferir'), tabela('pix_conciliacao_rodadas'), tabela('pix_cobranca_vistos'),

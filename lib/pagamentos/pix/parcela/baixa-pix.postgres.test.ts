@@ -908,3 +908,262 @@ test("166 C1: regra do QR na reserva e na entrega; 'não era pagamento' libera a
     await R.fechar();
   }
 });
+
+// ================================================================== r10: achados da r9 do Astra (um teste por achado)
+
+const vistosId = async (db: Client, cobranca: string) => (await db.query<{ valor: string }>(
+  `SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'ID' ORDER BY valor`, [cobranca])).rows.map((r) => r.valor);
+const avisosLigados = async (db: Client, cobranca: string) => Number((await db.query<{ n: string }>(
+  `SELECT avisos_ligados::text AS n FROM parcela_cobrancas_pix WHERE id = $1::uuid`, [cobranca])).rows[0].n);
+const credencialGuardada = async (db: Client, conexao: string) => (await db.query<{ tem: boolean }>(
+  `SELECT credencial_cifrada IS NOT NULL AS tem FROM empresa_pix_provedor WHERE id = $1::uuid`, [conexao])).rows[0].tem;
+const estadoDoEvento = async (db: Client, evento: string) => (await db.query<{ estado: string }>(
+  `SELECT estado FROM pix_provedor_eventos WHERE evento_id = $1`, [evento])).rows[0]?.estado ?? null;
+
+test("r9 nº 2: aviso que completa o ciclo (o worker trata, lê PENDING e solta a acordada) antes da gravação do clique: recusa pelo contador", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-contador";
+    const { E, conexao } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    assert.equal(await avisosLigados(R.db, p.cob.id), 0);
+    // Durante a observação do clique: aviso, worker inteiro com o provedor mostrando PENDING (acordada limpa), e o
+    // provedor volta a mostrar o MESMO crédito. A acordada lida pelo clique (nula) é igual à atual: só o contador vê.
+    R.durante({ metodo: "GET", h: async () => {
+      const pg = R.sim.pagamentos(cred).find((x) => x.id === p.externo)!;
+      const status = pg.status;
+      pg.status = "PENDING";
+      assert.equal((await R.avisar(conexao, "evt_ciclo", "PAYMENT_UPDATED", p.externo)).status, 200);
+      await processarEventosPendentes(R.deps(), E.id);
+      await conciliarCobranca(R.deps(), E.id, p.cob.id);
+      const [cob] = await cobrancas(R.db, p.c.parcelas[0]);
+      assert.equal(cob.acordada, false, "o ciclo terminou antes da gravação: a acordada já foi solta");
+      assert.equal(await estadoDoEvento(R.db, "evt_ciclo"), "PROCESSADO");
+      pg.status = status;
+    } });
+    assert.deepEqual(await R.clicar(E, p.linha), { ok: false, motivo: "COBRANCA_MUDOU" });
+    assert.deepEqual(await recebimentos(R.db, p.c.pagamento), [], "nenhum recebimento");
+    const l = (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    assert.deepEqual([l.tipo, l.evidencias[0]], ["CONFERIR", RECUSA_DE("COBRANCA_MUDOU")]);
+    assert.equal(await avisosLigados(R.db, p.cob.id), 1);
+    // O contador só sobe: o banco recusa voltar e a cobrança nasce com zero.
+    await R.db.query("BEGIN");
+    await R.db.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await assert.rejects(R.db.query(`UPDATE parcela_cobrancas_pix SET avisos_ligados = 0 WHERE id = $1::uuid`, [p.cob.id]), /imutável/);
+    await R.db.query("ROLLBACK");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r9 nº 3: aposentada encerrada que volta a ser pagável no provedor sai do encerramento, segue lida e segura a credencial", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-reaberta";
+    const { E, conexao } = await R.empresa(cred);
+    const e = await R.emitida(E);
+    const pg = R.sim.pagamentos(cred).find((x) => x.id === e.externo)!;
+    pg.deleted = true;
+    assert.equal(await conciliarCobranca(R.deps(), E.id, e.cob.id), "CANCELADA");
+    assert.deepEqual((({ estado, encerrada }) => [estado, encerrada])((await cobrancas(R.db, e.c.parcelas[0]))[0]), ["CANCELADA", true]);
+    // O provedor mostra a cobrança pagável de novo; o aviso acorda; a leitura prova o pagável ANTES de consumir o aviso.
+    pg.deleted = false;
+    pg.status = "PENDING";
+    assert.equal((await R.avisar(conexao, "evt_volta", "PAYMENT_UPDATED", e.externo)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    await conciliarCobranca(R.deps(), E.id, e.cob.id);
+    const [reaberta] = await cobrancas(R.db, e.c.parcelas[0]);
+    assert.deepEqual([reaberta.estado, reaberta.encerrada, reaberta.acordada], ["CANCELADA", false, false], "volta à fila das aposentadas");
+    // Desconectar com a aposentada pagável: a drenagem mantém a credencial.
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() });
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await credencialGuardada(R.db, conexao.conexaoId), true, "credencial retida enquanto a aposentada é pagável");
+    assert.equal((await cobrancas(R.db, e.c.parcelas[0]))[0].encerrada, false);
+    // Excluída de novo no provedor: a leitura encerra e só então a credencial sai.
+    pg.deleted = true;
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal((await cobrancas(R.db, e.c.parcelas[0]))[0].encerrada, true);
+    assert.equal(await credencialGuardada(R.db, conexao.conexaoId), false, "drenada: a credencial é apagada");
+    // A marca só é limpa, nunca trocada por outro valor.
+    await R.db.query("BEGIN");
+    await R.db.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await assert.rejects(R.db.query(`UPDATE parcela_cobrancas_pix SET encerrada_no_provedor_em = encerrada_no_provedor_em + interval '1 second' WHERE id = $1::uuid`, [e.cob.id]), /imutável/);
+    await R.db.query("ROLLBACK");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r9 nº 4: id novo com a nossa referência fica ligado na MESMA transação da evidência; queda antes de fechar o item não o perde", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-queda";
+    const { E } = await R.empresa(cred);
+    R.sim.proxima("DUPLICAR", { metodo: "POST", caminho: /^\/payments$/ });
+    const e = await R.emitida(E);
+    const b = R.sim.pagamentos(cred).find((x) => x.externalReference === e.cob.id && x.id !== e.externo)!.id;
+    // Transações da leitura: 1 lê, 2 aplica (CONFERIR), 3 fecha o item. A 3ª cai.
+    let n = 0;
+    const real = transacaoReal(R.db);
+    const caindo = (async (trabalho: Parameters<Deps["transacao"]>[0]) => {
+      n += 1;
+      if (n === 3) throw new Error("queda antes de fechar o item");
+      return real(trabalho);
+    }) as Deps["transacao"];
+    await assert.rejects(conciliarCobranca(R.deps({ transacao: caindo }), E.id, e.cob.id), /queda antes de fechar o item/);
+    assert.equal(n, 3);
+    assert.deepEqual(await vistosId(R.db, e.cob.id), [b], "B ligada junto com a evidência");
+    const l = (await linhaAberta(R.db, e.c.parcelas[0]))!;
+    assert.ok(l.tipo === "CONFERIR" && l.evidencias.some((x) => x.startsWith(b + ":")), JSON.stringify(l.evidencias));
+    // Retomada com B fora da busca: a consulta direta de B ainda a vê pagável.
+    R.sim.proxima("BUSCA_VAZIA");
+    const antes = R.sim.chamadas.length;
+    assert.equal(await conciliarCobranca(R.deps(), E.id, e.cob.id), "CONFERIR");
+    assert.ok(R.sim.chamadas.slice(antes).some((x) => x.metodo === "GET" && x.caminho === "/payments/" + b), "B consultada direto");
+    assert.ok(R.sim.chamadas.slice(antes).some((x) => x.metodo === "GET" && x.caminho.startsWith("/payments?")), "a busca rodou (vazia)");
+    assert.equal((await linhaAberta(R.db, e.c.parcelas[0]))!.tipo, "CONFERIR");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r9 nº 5: id descoberto na releitura do clique fica ligado e na evidência da recusa; aviso só com ele acha a cobrança", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-clique-b";
+    const { E, conexao } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    // B nasce no provedor com a nossa referência depois da linha PRONTO (só a releitura do clique a vê).
+    const criada = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", {
+      method: "POST", redirect: "error", headers: { access_token: cred, "content-type": "application/json" },
+      body: JSON.stringify({ customer: "cus_x", billingType: "PIX", value: 100, dueDate: FUTURO, externalReference: p.cob.id }) });
+    const b = ((await criada.json()) as { id: string }).id;
+    assert.deepEqual(await R.clicar(E, p.linha), { ok: false, motivo: "OBSERVACAO_DIFERENTE" });
+    assert.deepEqual(await recebimentos(R.db, p.c.pagamento), []);
+    const l = (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    assert.equal(l.evidencias[0], RECUSA_DE("OBSERVACAO_DIFERENTE"));
+    assert.ok(l.evidencias.includes(b + ":SEM_PAGAMENTO"), "a evidência concreta do clique: " + JSON.stringify(l.evidencias));
+    assert.deepEqual(await vistosId(R.db, p.cob.id), [b], "B ligada pela recusa");
+    // Aviso posterior só com B (sem referência): acha a cobrança pelo vínculo.
+    R.sim.pagar(cred, b, { liquido: 98.5 });
+    assert.equal((await R.avisar(conexao, "evt_so_b", "PAYMENT_RECEIVED", b)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.equal(await estadoDoEvento(R.db, "evt_so_b"), "PROCESSADO", "não DESCARTADO");
+    assert.ok((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.includes("AVISO:evt_so_b"));
+    assert.equal((await cobrancas(R.db, p.c.parcelas[0]))[0].acordada, true);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r9 nº 6: busca que devolve id com outra referência fica inconclusiva; a alheia não vira evidência nem vínculo", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-alheia";
+    const { E } = await R.empresa(cred);
+    const e = await R.emitida(E);
+    R.sim.pagar(cred, e.externo, { liquido: 98.5 });
+    // A resposta da busca ganha um pagamento de outra referência (filtro do provedor violado).
+    let injetar = true;
+    const comAlheia = (async (url: string, init: RequestInit) => {
+      const r = await R.sim.fetch(url, init);
+      const u = new URL(url);
+      if (!injetar || String(init.method ?? "GET") !== "GET" || !u.pathname.endsWith("/payments") || !u.searchParams.get("externalReference")) return r;
+      const corpo = (await r.json()) as { data: Array<Record<string, unknown>>; totalCount: number };
+      const a = corpo.data.find((x) => x.id === e.externo)!;
+      corpo.data.push({ ...a, id: "pay_alheia_r10", externalReference: randomUUID() });
+      corpo.totalCount += 1;
+      return new Response(JSON.stringify(corpo), { status: 200 });
+    }) as Deps["fetch"];
+    assert.equal(await conciliarCobranca(R.deps({ fetch: comAlheia }), E.id, e.cob.id), "AGUARDANDO", "busca inconclusiva");
+    assert.equal(await linhaAberta(R.db, e.c.parcelas[0]), null, "a alheia não abre linha nem vira evidência");
+    assert.deepEqual(await vistosId(R.db, e.cob.id), [], "a alheia não vira vínculo");
+    injetar = false;
+    assert.equal(await conciliarCobranca(R.deps(), E.id, e.cob.id), "PRONTO", "busca limpa: segue o normal");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r10 vizinho do nº 5: clique que acha a linha já resolvida por outro clique também liga o id novo que viu", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-resolvida-b";
+    const { E, conexao } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    let b = "";
+    // Durante a observação do 2º clique: o 1º grava inteiro e só então B nasce com a nossa referência (o 2º vê B).
+    R.durante({ metodo: "GET", h: async () => {
+      ok(await R.clicar(E, p.linha));
+      const criada = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", {
+        method: "POST", redirect: "error", headers: { access_token: cred, "content-type": "application/json" },
+        body: JSON.stringify({ customer: "cus_x", billingType: "PIX", value: 100, dueDate: FUTURO, externalReference: p.cob.id }) });
+      b = ((await criada.json()) as { id: string }).id;
+    } });
+    const tarde = await R.clicar(E, p.linha, R.deps2());
+    assert.equal(tarde.ok, true, JSON.stringify(tarde));
+    assert.equal((tarde as { reutilizado: boolean }).reutilizado, true);
+    assert.equal((await recebimentos(R.db, p.c.pagamento)).length, 1);
+    assert.deepEqual(await vistosId(R.db, p.cob.id), [b], "B ligada mesmo com a linha já resolvida");
+    R.sim.pagar(cred, b, { liquido: 98.5 });
+    assert.equal((await R.avisar(conexao, "evt_b_paga", "PAYMENT_RECEIVED", b)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    assert.equal(await estadoDoEvento(R.db, "evt_b_paga"), "PROCESSADO", "o 2º pagamento acha a cobrança paga");
+    const abertas = (await conferir(R.db, p.c.parcelas[0])).filter((x) => x.estado === "ABERTO");
+    assert.deepEqual(abertas.map((x) => [x.tipo, x.evidencias]), [["CONFERIR", ["AVISO:evt_b_paga"]]]);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r9 nº 8: dois emissores disputam a reserva (duas conexões); resposta do POST perdida não reemite e o id volta pela referência", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r10-reserva";
+    const { E } = await R.empresa(cred);
+    // Corrida real: o 1º segura o COMMIT da reserva; o 2º (outra conexão) espera a trava do pagamento.
+    {
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      const g = porta();
+      const primeiro = emitirPixDaParcela(R.deps({ transacao: transacaoSegurada(R.db, 1, g.segura, g.parou) }), E.id, c.parcelas[0]);
+      await segurou(g, primeiro);
+      const segundo = emitirPixDaParcela(R.deps2(), E.id, c.parcelas[0]).then((v) => v, (e: unknown) => e);
+      try {
+        await R.esperarTrava(R.db, R.pid2);
+      } finally {
+        g.abrir();
+      }
+      const r1 = ok(await primeiro);
+      const r2 = (await segundo) as { ok: boolean; motivo?: string; cobrancaId?: string };
+      const lista = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(lista.length, 1, "uma cobrança");
+      assert.equal(postsDeCobranca(R.sim), 1, "um POST");
+      assert.equal(r1.cobrancaId, lista[0].id);
+      assert.equal(r2.cobrancaId, lista[0].id, JSON.stringify(r2));
+      assert.ok(r2.ok === true || r2.motivo === "PIX_EM_ANDAMENTO", JSON.stringify(r2));
+    }
+    // O provedor aceita o POST e a resposta se perde: INCERTA, sem reenvio; a leitura acha o id pela referência.
+    {
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      const antes = postsDeCobranca(R.sim);
+      R.sim.proxima("PERDER_RESPOSTA", { metodo: "POST", caminho: /^\/payments$/ });
+      const r = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      const [incerta] = await cobrancas(R.db, c.parcelas[0]);
+      assert.deepEqual(r, { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: incerta.id });
+      assert.deepEqual([incerta.estado, incerta.id_externo], ["INCERTA", null]);
+      assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: incerta.id });
+      assert.equal(postsDeCobranca(R.sim), antes + 1, "nenhum reenvio");
+      const noProvedor = R.sim.pagamentos(cred).filter((x) => x.externalReference === incerta.id);
+      assert.equal(noProvedor.length, 1, "uma cobrança no provedor");
+      assert.equal(await conciliarCobranca(R.deps(), E.id, incerta.id), "LIGADA");
+      const lista = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(lista.length, 1);
+      assert.deepEqual([lista[0].estado, lista[0].id_externo], ["ATIVA", noProvedor[0].id], "id recuperado pela referência");
+      const depois = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      assert.equal((depois as { cobrancaId?: string }).cobrancaId, incerta.id);
+      assert.equal(postsDeCobranca(R.sim), antes + 1, "ainda um POST");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
