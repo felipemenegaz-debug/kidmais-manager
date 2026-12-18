@@ -363,7 +363,10 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       barreira = { conexao: primeira, trecho, chegou: adiado(), seguir: adiado() };
       const bar = barreira;
       const pa = naTela(primeira, a);
-      await bar.chegou.p;
+      // Se a primeira terminar sem chegar ao trecho, a corrida não aconteceu: falha na hora em vez de esperar o tempo-limite.
+      const semBarreira = pa.then(() => { throw new Error(`a primeira operação terminou sem passar por ${trecho}`); });
+      semBarreira.catch(() => undefined);
+      await Promise.race([bar.chegou.p, semBarreira]).finally(() => { if (barreira === bar) barreira = null; });
       const pb = b(segunda).then((x) => ({ ok: x }), (e: unknown) => ({ erro: `${(e as { status?: number }).status}:${(e as Error).message}` }));
       await esperarBloqueio(c3, await pid(segunda), await pid(primeira));
       bar.seguir.liberar();
