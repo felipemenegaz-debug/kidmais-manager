@@ -14,7 +14,12 @@
  *             "Tentar de novo" e "Salvar" (botão, Enter) repetem esse envio com a mesma chave: o servidor devolve o que
  *             gravou em vez de criar outra vaga. Nenhum outro caminho substitui a chave nem envia outro comando: trocar de
  *             alvo, editar, cancelar e confirmar avisos são recusados até a pessoa repetir o envio ou conferir o que foi
- *             salvo ("Conferir o que foi salvo" recarrega a equipe; só uma recarga bem-sucedida libera).
+ *             salvo ("Conferir o que foi salvo").
+ *   CONFERINDO "Conferir o que foi salvo" em andamento (E2 da r3): guarda o mesmo envio e a mesma chave e recusa todo pedido
+ *             (Salvar, Enter, Tentar de novo, trocar de alvo, editar, cancelar) até a leitura voltar. A conclusão leva a
+ *             sequência e a chave da conferência; se não corresponderem ao estado atual, é descartada sem mudar nada, antes
+ *             de a tela aplicar os dados lidos ou fechar o editor. Só libera (LIVRE) com todas as leituras ok
+ *             (leiturasConferidas, E1); falha volta ao INCERTO com o mesmo envio e a mesma chave.
  *
  * Recarregar a página apaga o estado em memória: a tela volta a ler a equipe do servidor, que é o mesmo que conferir.
  */
@@ -29,7 +34,8 @@ export type EstadoEnvio =
   | { fase: 'LIVRE' }
   | { fase: 'ENVIANDO'; alvo: string; seq: number; efetivo: EnvioEfetivo; original: EnvioTela }
   | { fase: 'AVISOS'; alvo: string; original: EnvioTela; avisos: Aviso[] }
-  | { fase: 'INCERTO'; alvo: string; efetivo: EnvioEfetivo };
+  | { fase: 'INCERTO'; alvo: string; efetivo: EnvioEfetivo }
+  | { fase: 'CONFERINDO'; alvo: string; efetivo: EnvioEfetivo; seq: number };
 
 export type RespostaApi = { ok: boolean; erro?: string; codigo?: string; avisos?: Aviso[] };
 
@@ -43,8 +49,12 @@ export type Pedido =
   | { tipo: 'TROCAR_ALVO'; alvo: string }
   /** Primeira digitação num campo do formulário. */
   | { tipo: 'EDITAR' }
-  /** A recarga de "Conferir o que foi salvo" terminou bem. */
-  | { tipo: 'CONFERIDO' }
+  /** "Conferir o que foi salvo": só sai do INCERTO para o CONFERINDO. */
+  | { tipo: 'CONFERIR' }
+  /** A conferência `seq` (do envio de chave `chave`) leu tudo com sucesso. */
+  | { tipo: 'CONFERIDO'; seq: number; chave: string }
+  /** A conferência `seq` falhou (rede, leitura com ok:false ou resposta que não é da API). */
+  | { tipo: 'FALHA_CONFERENCIA'; seq: number; chave: string }
   | { tipo: 'RESPOSTA'; seq: number; desfecho: Desfecho; resposta: RespostaApi | null };
 
 export type Efeito =
@@ -55,13 +65,23 @@ export type Efeito =
   | { tipo: 'SUCESSO'; mensagem: string }
   | { tipo: 'AVISOS'; avisos: Aviso[] }
   | { tipo: 'ERRO'; resposta: RespostaApi }
-  | { tipo: 'INCERTO' };
+  | { tipo: 'INCERTO' }
+  | { tipo: 'CONFERIR'; seq: number; chave: string }
+  /** Conferência concluída: a tela aplica os dados lidos e fecha o editor. Traz o envio conferido para orientar a pessoa. */
+  | { tipo: 'CONFERIDO'; alvo: string; efetivo: EnvioEfetivo };
 
 export const LIVRE: EstadoEnvio = Object.freeze({ fase: 'LIVRE' });
 export const MSG_RESULTADO_INCERTO = 'Não foi possível confirmar se o comando foi salvo. Tente de novo (a repetição usa a mesma chave e não duplica) ou confira o que foi salvo.';
 export const MSG_AGUARDE = 'Aguarde a resposta do envio anterior.';
 export const MSG_RESOLVA_INCERTO = 'O envio anterior ficou sem confirmação. Antes de outra ação, tente de novo ou confira o que foi salvo.';
 export const MSG_RESOLVA_AVISOS = 'Confira os avisos: salve mesmo assim ou clique em Voltar e ajustar para editar.';
+export const MSG_CONFERINDO = 'Aguarde a conferência do que foi salvo terminar.';
+
+/** E1: a conferência só conta se vieram TODAS as leituras esperadas e cada uma é resposta da API com ok: true. */
+export function leiturasConferidas(rs: unknown, esperadas: number): boolean {
+  if (!Array.isArray(rs) || rs.length !== esperadas) return false;
+  return rs.every(r => !!r && typeof r === 'object' && (r as { ok?: unknown }).ok === true);
+}
 
 /** Desfecho de uma tentativa: `falhou` = exceção (rede, timeout, abort); senão status HTTP e corpo lido (ou null). */
 export function desfecho(r: { falhou: true } | { falhou?: false; status: number; corpo: unknown }): Desfecho {
@@ -95,13 +115,25 @@ export function decidir(e: EstadoEnvio, p: Pedido, ids: Ids): { estado: EstadoEn
     return { estado: LIVRE, efeito: { tipo: 'ERRO', resposta: r } };
   }
 
+  if (p.tipo === 'CONFERIDO' || p.tipo === 'FALHA_CONFERENCIA') {
+    // Conclusão de outra conferência (ou de nenhuma): descartada antes de qualquer efeito.
+    if (e.fase !== 'CONFERINDO' || e.seq !== p.seq || e.efetivo.chave !== p.chave) return { estado: e, efeito: { tipo: 'DESCARTAR' } };
+    if (p.tipo === 'FALHA_CONFERENCIA') return { estado: { fase: 'INCERTO', alvo: e.alvo, efetivo: e.efetivo }, efeito: { tipo: 'INCERTO' } };
+    return { estado: LIVRE, efeito: { tipo: 'CONFERIDO', alvo: e.alvo, efetivo: e.efetivo } };
+  }
+
   switch (e.fase) {
     case 'ENVIANDO':
       return recusa(MSG_AGUARDE);
+    case 'CONFERINDO':
+      return recusa(MSG_CONFERINDO);
     case 'INCERTO':
       // Salvar e Tentar de novo repetem o envio EFETIVO guardado (mesmo corpo, mesma chave); nada mais passa.
       if (p.tipo === 'SALVAR' || p.tipo === 'TENTAR_DE_NOVO') return enviar(e.alvo, e.efetivo, e.efetivo);
-      if (p.tipo === 'CONFERIDO') return { estado: LIVRE, efeito: { tipo: 'NENHUM' } };
+      if (p.tipo === 'CONFERIR') {
+        const seq = ids.seq();
+        return { estado: { fase: 'CONFERINDO', alvo: e.alvo, efetivo: e.efetivo, seq }, efeito: { tipo: 'CONFERIR', seq, chave: e.efetivo.chave } };
+      }
       return recusa(MSG_RESOLVA_INCERTO);
     case 'AVISOS':
       if (p.tipo === 'CONFIRMAR_AVISOS') {

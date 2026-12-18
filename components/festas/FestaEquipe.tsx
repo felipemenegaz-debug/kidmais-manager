@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
-import { decidir, desfecho, formularioLiberado, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
+import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
 import styles from './festa.module.css';
 
@@ -98,7 +98,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const envio = useRef<EstadoEnvio>(LIVRE);
   const [estado, setEstado] = useState<EstadoEnvio>(LIVRE);
   const [nota, setNota] = useState('');
-  const [conferindo, setConferindo] = useState(false);
   const seq = useRef(0);
   const sujo = useRef(false);
 
@@ -155,19 +154,34 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (ef.tipo === 'ERRO') { if (/Atualize a tela/.test(String(ef.resposta.erro))) setTelaAntiga(true); setErro(erroHumano(ef.resposta.erro)); }
   }
 
-  /** D3: recarrega a equipe para a pessoa ver o que foi gravado; só uma recarga bem-sucedida sai do resultado incerto. */
+  /**
+   * D3, E1 e E2 da r3: recarrega a equipe e os profissionais para a pessoa ver o que foi gravado. A regra única
+   * (CONFERINDO) recusa qualquer outro pedido enquanto confere. Só libera com as DUAS leituras ok; a conclusão leva a
+   * sequência e a chave da conferência e, se for de outra, é descartada antes de aplicar os dados ou fechar o editor.
+   */
   async function conferir() {
-    if (envio.current.fase !== 'INCERTO') return;
-    setConferindo(true);
-    try {
-      const r = await buscarEquipe();
-      if (!r[0]?.ok) throw new Error('equipe');
-      aplicar(r);
-      if (despachar({ tipo: 'CONFERIDO' }).tipo === 'RECUSAR') return;
-      sujo.current = false; setForm(null); setErro(''); setAviso('Equipe recarregada: confira na lista se o comando foi salvo antes de fazer de novo.');
-    } catch { setNota('Não foi possível conferir agora (a equipe pode estar indisponível). Tente de novo em instantes ou recarregue a página.'); }
-    finally { setConferindo(false); }
+    const inicio = despachar({ tipo: 'CONFERIR' });
+    if (inicio.tipo !== 'CONFERIR') return;
+    const { seq: meuSeq, chave } = inicio;
+    let lidas: unknown = null;
+    try { lidas = await buscarEquipe(); } catch { lidas = null; }
+    if (!leiturasConferidas(lidas, 2)) {
+      if (despachar({ tipo: 'FALHA_CONFERENCIA', seq: meuSeq, chave }).tipo === 'INCERTO') {
+        setNota('Não foi possível conferir agora (a equipe ou a lista de profissionais pode estar indisponível). Tente de novo em instantes ou recarregue a página.');
+      }
+      return;
+    }
+    const fim = despachar({ tipo: 'CONFERIDO', seq: meuSeq, chave });
+    if (fim.tipo !== 'CONFERIDO') return;
+    aplicar(lidas as Array<{ ok: boolean; data?: unknown; erro?: string }>);
+    sujo.current = false; setForm(null); setErro('');
+    // A lista de profissionais mostra só os ativos e os 200 primeiros (service.ts): orientar a busca antes de cadastrar de novo.
+    const prestador = fim.efetivo.url === '/api/admin/equipe/prestadores';
+    setAviso(prestador
+      ? 'Equipe recarregada. A lista de profissionais mostra só os ativos e os 200 primeiros: antes de concluir que o cadastro não foi salvo, busque pelo nome em Profissionais (a busca inclui inativos).'
+      : 'Equipe recarregada: confira na lista se o comando foi salvo antes de fazer de novo.');
   }
+  const conferindo = estado.fase === 'CONFERINDO';
 
   const urlEquipe = `/api/admin/festas/${festaId}/equipe`;
   function submeter(ev: FormEvent<HTMLFormElement>) {
@@ -246,7 +260,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
       {telaAntiga && <button type="button" onClick={() => { sujo.current = false; if (abrir(null)) void carregar(); }}>Recarregar a equipe</button>}</div>}
     {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
-    {estado.fase === 'INCERTO' && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
+    {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
       <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
       <div className={styles.actions}><button type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
         <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
@@ -287,8 +301,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.veValores && form.prestador && <p className={styles.muted}>Mudar o valor padrão não altera escalas já feitas.</p>}
         <label><input name="ativo" type="checkbox" defaultChecked={form.prestador?.ativo ?? true} />Ativo</label></>}
       </fieldset>
-      {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica. */}
-      <div className={styles.actions}><button className={styles.primary} type="submit">Salvar</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
+      {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica; conferindo, fica desabilitado e a regra também recusa (E2). */}
+      <div className={styles.actions}><button className={styles.primary} type="submit" disabled={conferindo}>Salvar</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
     </form></section>}
 
     {!dados.vagas.length && <section className={styles.card}><p>Nenhuma vaga criada para esta festa.</p></section>}

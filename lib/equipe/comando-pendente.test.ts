@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decidir, desfecho, formularioLiberado, LIVRE, MSG_AGUARDE, MSG_RESOLVA_AVISOS, MSG_RESOLVA_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido } from './comando-pendente.ts';
+import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_AGUARDE, MSG_CONFERINDO, MSG_RESOLVA_AVISOS, MSG_RESOLVA_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido } from './comando-pendente.ts';
 
 const URL = '/api/admin/festas/f1/equipe';
 const ids = () => { let c = 0, s = 0; return { chave: () => `chave-${++c}`, seq: () => ++s }; };
@@ -83,7 +83,11 @@ test('D1/D3: com resultado incerto nenhum outro caminho envia nem troca a chave;
     assert.equal(r.estado, incerto, `${p.tipo}: estado não muda`);
   }
   assert.equal(formularioLiberado(incerto), false, 'formulário travado');
-  assert.equal(decidir(incerto, { tipo: 'CONFERIDO' }, g).estado.fase, 'LIVRE');
+  // CONFERIDO sem conferência em andamento é descartado; só o caminho CONFERIR → CONFERIDO (mesma seq e chave) libera.
+  assert.equal(decidir(incerto, { tipo: 'CONFERIDO', seq: 1, chave: 'k-incerta' }, g).estado, incerto);
+  const conf = decidir(incerto, { tipo: 'CONFERIR' }, g);
+  const c = conf.efeito as { seq: number; chave: string };
+  assert.equal(decidir(conf.estado, { tipo: 'CONFERIDO', seq: c.seq, chave: c.chave }, g).estado.fase, 'LIVRE');
   // 404 em HTML (chave desligada com a tela aberta) é incerta e cai no mesmo estado.
   assert.equal(desfecho({ status: 404, corpo: null }), 'INCERTO');
 });
@@ -92,9 +96,73 @@ test('D1: enquanto envia, duplo clique, Enter, Salvar mesmo assim, Tentar de nov
   const g = ids();
   const r = decidir(LIVRE, { tipo: 'SALVAR', alvo: 'vaga:nova', envio: criar('19:00') }, g);
   assert.equal(r.efeito.tipo, 'ENVIAR');
-  for (const p of [{ tipo: 'SALVAR', alvo: 'vaga:nova', envio: criar('19:00') }, { tipo: 'CONFIRMAR_AVISOS' }, { tipo: 'TENTAR_DE_NOVO' }, { tipo: 'TROCAR_ALVO', alvo: 'vaga:x' }, { tipo: 'EDITAR' }, { tipo: 'CONFERIDO' }] as Pedido[]) {
+  for (const p of [{ tipo: 'SALVAR', alvo: 'vaga:nova', envio: criar('19:00') }, { tipo: 'CONFIRMAR_AVISOS' }, { tipo: 'TENTAR_DE_NOVO' }, { tipo: 'TROCAR_ALVO', alvo: 'vaga:x' }, { tipo: 'EDITAR' }, { tipo: 'CONFERIR' }] as Pedido[]) {
     assert.deepEqual(decidir(r.estado, p, g).efeito, { tipo: 'RECUSAR', mensagem: MSG_AGUARDE }, p.tipo);
   }
+  const tardio = decidir(r.estado, { tipo: 'CONFERIDO', seq: 1, chave: 'chave-1' }, g);
+  assert.deepEqual([tardio.efeito.tipo, tardio.estado], ['DESCARTAR', r.estado], 'conclusão de conferência durante o envio é descartada');
+});
+
+/** Estado INCERTO de A (chave k-A) e a conferência dele em andamento. */
+function conferindoA() {
+  const g = ids();
+  const incerto: EstadoEnvio = { fase: 'INCERTO', alvo: 'prestador:novo', efetivo: { url: '/api/admin/equipe/prestadores', corpo: { acao: 'criar', nome: 'Ana' }, sucesso: 'Profissional cadastrado.', chave: 'k-A' } };
+  const r = decidir(incerto, { tipo: 'CONFERIR' }, g);
+  return { g, incerto, r, conf: r.efeito as { tipo: string; seq: number; chave: string } };
+}
+
+test('E2 (a): enquanto confere, Salvar, Enter, Tentar de novo, trocar de alvo, cancelar, editar, avisos e outra conferência são recusados sem enviar', () => {
+  const { g, r, conf } = conferindoA();
+  assert.deepEqual([r.estado.fase, conf.tipo, conf.chave], ['CONFERINDO', 'CONFERIR', 'k-A']);
+  assert.equal(formularioLiberado(r.estado), false);
+  for (const p of [{ tipo: 'SALVAR', alvo: 'prestador:novo' }, { tipo: 'SALVAR', alvo: 'prestador:novo', envio: criar() }, { tipo: 'TENTAR_DE_NOVO' },
+    { tipo: 'TROCAR_ALVO', alvo: 'vaga:B' }, { tipo: 'TROCAR_ALVO', alvo: '' }, { tipo: 'EDITAR' }, { tipo: 'CONFIRMAR_AVISOS' }, { tipo: 'VOLTAR_E_AJUSTAR' }, { tipo: 'CONFERIR' }] as Pedido[]) {
+    const x = decidir(r.estado, p, g);
+    assert.deepEqual(x.efeito, { tipo: 'RECUSAR', mensagem: MSG_CONFERINDO }, JSON.stringify(p));
+    assert.equal(x.estado, r.estado, `${p.tipo}: estado (envio e chave) não muda`);
+  }
+});
+
+test('E2 (b): CONFERIDO obsoleto (outra seq, outra chave ou fora da conferência) é descartado sem mudar o estado', () => {
+  const { g, incerto, r, conf } = conferindoA();
+  for (const p of [{ tipo: 'CONFERIDO', seq: conf.seq + 7, chave: 'k-A' }, { tipo: 'CONFERIDO', seq: conf.seq, chave: 'k-B' }, { tipo: 'FALHA_CONFERENCIA', seq: conf.seq + 7, chave: 'k-A' }] as Pedido[]) {
+    const x = decidir(r.estado, p, g);
+    assert.deepEqual([x.efeito.tipo, x.estado], ['DESCARTAR', r.estado], JSON.stringify(p));
+  }
+  // B ficou incerto com outra chave (cenário do parecer): o CONFERIDO de A não libera B nem apaga a chave dele.
+  const incertoB: EstadoEnvio = { fase: 'INCERTO', alvo: 'vaga:B', efetivo: { ...criar(), chave: 'k-B' } };
+  const xB = decidir(incertoB, { tipo: 'CONFERIDO', seq: conf.seq, chave: 'k-A' }, g);
+  assert.deepEqual([xB.efeito.tipo, xB.estado], ['DESCARTAR', incertoB]);
+  // B em edição (LIVRE): a resposta antiga não produz efeito que feche o editor.
+  assert.equal(decidir(LIVRE, { tipo: 'CONFERIDO', seq: conf.seq, chave: 'k-A' }, g).efeito.tipo, 'DESCARTAR');
+  // Conferência nova de B não aceita a conclusão da antiga de A, mesmo com B conferindo.
+  const confB = decidir(incertoB, { tipo: 'CONFERIR' }, g);
+  assert.equal(decidir(confB.estado, { tipo: 'CONFERIDO', seq: conf.seq, chave: 'k-A' }, g).efeito.tipo, 'DESCARTAR');
+  // A conclusão certa libera e devolve o envio conferido.
+  const ok = decidir(r.estado, { tipo: 'CONFERIDO', seq: conf.seq, chave: 'k-A' }, g);
+  assert.deepEqual(ok, { estado: LIVRE, efeito: { tipo: 'CONFERIDO', alvo: 'prestador:novo', efetivo: incerto.efetivo } });
+});
+
+test('E2 (c): falha da conferência volta ao INCERTO com o mesmo envio e a mesma chave; repetir usa essa chave', () => {
+  const { g, incerto, r, conf } = conferindoA();
+  const x = decidir(r.estado, { tipo: 'FALHA_CONFERENCIA', seq: conf.seq, chave: conf.chave }, g);
+  assert.equal(x.efeito.tipo, 'INCERTO');
+  assert.deepEqual(x.estado, incerto);
+  const rep = decidir(x.estado, { tipo: 'TENTAR_DE_NOVO' }, g).efeito as { tipo: string; efetivo: EnvioEfetivo };
+  assert.deepEqual([rep.tipo, rep.efetivo], ['ENVIAR', incerto.efetivo]);
+});
+
+test('E1 (d): a conferência só conclui com as duas leituras (equipe e profissionais) ok', () => {
+  const ok = { ok: true, data: {} };
+  assert.equal(leiturasConferidas([ok, ok], 2), true);
+  for (const rs of [[ok, { ok: false, erro: 'x' }], [{ ok: false }, ok], [ok], [ok, null], [ok, '<html>'], [ok, { ok: 'true' }], null, undefined, {}]) {
+    assert.equal(leiturasConferidas(rs, 2), false, JSON.stringify(rs));
+  }
+  // Ligado à regra: leitura parcial → FALHA_CONFERENCIA preserva o INCERTO; só as duas ok → CONFERIDO.
+  const { g, incerto, r, conf } = conferindoA();
+  const concluir = (rs: unknown) => decidir(r.estado, leiturasConferidas(rs, 2) ? { tipo: 'CONFERIDO', seq: conf.seq, chave: conf.chave } : { tipo: 'FALHA_CONFERENCIA', seq: conf.seq, chave: conf.chave }, g);
+  assert.deepEqual(concluir([ok, { ok: false }]).estado, incerto);
+  assert.equal(concluir([ok, ok]).estado.fase, 'LIVRE');
 });
 
 test('D2: aviso aberto trava o formulário; Salvar é recusado; editar, voltar ou trocar de alvo descarta o aviso e o próximo Salvar leva o corpo novo', () => {
