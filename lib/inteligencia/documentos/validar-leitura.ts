@@ -21,11 +21,12 @@ export function validarLeitura<T>(schema: z.ZodType<T>, texto: string, rotulo: (
     registrar("[Kidmais IA]", "leitura fora do formato", { motivo: rotulo, codigo: "JSON", quantidade: texto.length }, "aviso");
     throw erro;
   }
-  const aparados: string[] = [];
+  // Caminhos aparados guardados em partes (6b-2e P3): juntar por "." e separar de novo quebrava uma chave literal "a.b".
+  const aparados: (readonly PropertyKey[])[] = [];
   for (let rodada = 0; rodada < 8; rodada++) {
     const r = schema.safeParse(valor);
     if (r.success) {
-      if (aparados.length) registrar("[Kidmais IA]", "leitura aparada ao limite", { motivo: rotulo, falha: falhaDoCaminho("too_big", aparados[0].split(".")), quantidade: aparados.length }, "aviso");
+      if (aparados.length) registrar("[Kidmais IA]", "leitura aparada ao limite", { motivo: rotulo, falha: falhaDoCaminho("too_big", aparados[0]), quantidade: aparados.length }, "aviso");
       return r.data;
     }
     const aparaveis = r.error.issues.filter((p) => p.code === "too_big" && (p.origin === "string" || p.origin === "array") && p.path.length > 0);
@@ -41,7 +42,7 @@ export function validarLeitura<T>(schema: z.ZodType<T>, texto: string, rotulo: (
       if (!Number.isFinite(limite) || !pai) continue;
       if (typeof atual === "string" || Array.isArray(atual)) {
         pai[chave] = atual.slice(0, limite);
-        aparados.push(p.path.join("."));
+        aparados.push(p.path);
       }
     }
   }
