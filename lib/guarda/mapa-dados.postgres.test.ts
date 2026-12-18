@@ -29,7 +29,12 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     const da162 = ["marketing_whatsapp_protocolos.ambiente", "marketing_whatsapp_protocolos.identificadores", "marketing_whatsapp_protocolos.numero_destino",
       "marketing_whatsapp_protocolos.token_hash", "whatsapp_atendimento_origens.ambiente", "whatsapp_atendimento_origens.anuncio_id",
       "whatsapp_atendimento_origens.ctwa_clid", "whatsapp_atendimento_origens.identificadores", "whatsapp_atendimento_origens.tipo"];
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162)].sort();
+    // Sem a 167 (equipe da festa), as quatro tabelas dela sobram.
+    const com167 = (await c.query("SELECT to_regclass('public.prestadores') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da167 = ["festa_designacoes.motivo_fim", "festa_equipe_eventos.dados", "festa_equipe_eventos.payload_hash", "festa_equipe_eventos.tipo",
+      "festa_equipe_eventos.valores", "festa_vagas.encerrada_motivo", "festa_vagas.funcao", "festa_vagas.tarefas", "prestadores.funcoes",
+      "prestadores.nome", "prestadores.telefone", "prestadores.tipo"];
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com167 ? [] : da167)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

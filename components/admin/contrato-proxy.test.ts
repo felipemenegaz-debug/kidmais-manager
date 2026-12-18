@@ -10,6 +10,7 @@ import * as contratoUrl from './contrato-url.ts';
 import { pareceListaDeContratos } from './contrato-url.ts';
 import * as moldura from '../../lib/pagina-embutida/moldura.ts';
 import * as origens from '../../lib/pagina-embutida/origens.ts';
+import * as caminhoEquipe from '../../lib/equipe/caminho-desligado.ts';
 
 /**
  * Sonda do proxy real com o `NextRequest` do Next: o link antigo da lista de contratos nunca leva o termo a outro host,
@@ -51,6 +52,7 @@ function carregarProxy(): (pedido: unknown) => Promise<Response> {
     './lib/pagina-embutida/moldura': moldura,
     './lib/pagina-embutida/origens': origens,
     './lib/db/postgres': dbFalso,
+    './lib/equipe/caminho-desligado': caminhoEquipe,
   };
   const modulo = { exports: {} as Record<string, unknown> };
   new Function('require', 'module', 'exports', fonte)((nome: string) => {
@@ -70,7 +72,7 @@ const MODOS: Array<[string, Record<string, string>, string]> = [
   ['REVERSAO', { ...base, ENDERECOS_MODO: 'REVERSAO', ADMIN_AUTH_ORIGIN: A }, N],
   ['sem modo', { ADMIN_AUTH_ORIGIN: A }, A],
 ];
-const CHAVES = ['ENDERECOS_MODO', 'ENDERECOS_ORIGEM_ANTIGA', 'ENDERECOS_ORIGEM_NOVA', 'ADMIN_AUTH_ORIGIN', 'MARKETING_DOMINIOS_PERSONALIZADOS', 'KIDMAIS_DEPLOY_ENV'];
+const CHAVES = ['ENDERECOS_MODO', 'ENDERECOS_ORIGEM_ANTIGA', 'ENDERECOS_ORIGEM_NOVA', 'ADMIN_AUTH_ORIGIN', 'MARKETING_DOMINIOS_PERSONALIZADOS', 'KIDMAIS_DEPLOY_ENV', 'EQUIPE_ENABLED'];
 
 async function comAmbiente<T>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> {
   const antes = Object.fromEntries(CHAVES.map((k) => [k, process.env[k]]));
@@ -299,4 +301,57 @@ test('proxy, página embutida (Astra r6): o HTML "Endereço em ajuste" (503) nun
     assert.equal(r.headers.get(AVISO), null);
     assert.equal(bancoFalso.consultas, 0);
   });
+});
+
+// M02-F1 C9: com EQUIPE_ENABLED desligada, as rotas da equipe vão para um caminho privado (a 404 de rota inexistente).
+test('proxy, equipe desligada: rotas da equipe reescritas para o caminho inexistente; ligada ou fora da equipe, nada muda', async () => {
+  prepararBanco({});
+  const rotas = [`${A}/api/admin/equipe/prestadores`, `${A}/api/admin/festas/1b0c2c55-0000-4000-8000-000000000001/equipe`];
+  await comAmbiente({ ADMIN_AUTH_ORIGIN: A }, async () => {
+    for (const url of rotas) {
+      const r = await pedir(url);
+      assert.match(r.headers.get('x-middleware-rewrite') ?? '', /\/_kidmais\/rota-inexistente$/, url);
+    }
+    assert.equal((await pedir(`${A}/api/admin/festas/1b0c2c55-0000-4000-8000-000000000001`)).headers.get('x-middleware-rewrite'), null, 'outra rota da festa segue');
+    assert.equal((await pedir(`${A}/admin/festas/1b0c2c55-0000-4000-8000-000000000001`)).headers.get('x-middleware-rewrite'), null, 'a tela da festa segue');
+  });
+  await comAmbiente({ ADMIN_AUTH_ORIGIN: A, EQUIPE_ENABLED: 'true' }, async () => {
+    for (const url of rotas) assert.equal((await pedir(url)).headers.get('x-middleware-rewrite'), null, url);
+  });
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/admin/equipeX', {}), false, 'prefixo parecido não é a equipe');
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/admin/festas/x/equipe/extra', {}), true);
+});
+
+// QA r2 (P3-e): a reescrita do C9 sai pelos mesmos passos da rota inexistente (endereço, X-Robots-Tag de staging, moldura e
+// contagem). Compara TODOS os cabeçalhos da resposta do proxy, menos os dois que são por natureza diferentes e nunca chegam
+// ao navegador: o destino interno da reescrita (x-middleware-rewrite × x-middleware-next, consumidos pelo Next) e o id da
+// requisição (gerado a cada pedido, cabeçalho de PEDIDO).
+test('proxy, equipe desligada: mesmos cabeçalhos da rota inexistente (local, staging e modos de endereço)', async () => {
+  prepararBanco({});
+  const F = '1b0c2c55-0000-4000-8000-000000000001';
+  const pedirMetodo = (url: string, method: string) => proxy(new NextRequest(url, { method, headers: { host: new URL(url).host } }));
+  const cabecalhos = (r: Response) => {
+    const o: Record<string, string> = {};
+    r.headers.forEach((v, k) => { if (!['x-middleware-rewrite', 'x-middleware-next', 'x-middleware-request-x-kidmais-requisicao'].includes(k)) o[k] = v; });
+    return o;
+  };
+  const ambientes: Array<[string, Record<string, string>, string]> = [
+    ['local', { ADMIN_AUTH_ORIGIN: A }, A],
+    ['staging', { ADMIN_AUTH_ORIGIN: A, KIDMAIS_DEPLOY_ENV: 'staging' }, A],
+    ...MODOS.map(([nome, env, origem]): [string, Record<string, string>, string] => ['modo ' + nome, env, origem]),
+    ...MODOS.map(([nome, env, origem]): [string, Record<string, string>, string] => ['staging modo ' + nome, { ...env, KIDMAIS_DEPLOY_ENV: 'staging' }, origem]),
+  ];
+  for (const [nome, env, origem] of ambientes) {
+    await comAmbiente(env, async () => {
+      for (const [equipe, inexistente] of [[`/api/admin/festas/${F}/equipe`, `/api/admin/festas/${F}/nao-existe`], ['/api/admin/equipe/prestadores', '/api/admin/nao-existe/prestadores']]) {
+        for (const metodo of ['GET', 'POST']) {
+          const d = await pedirMetodo(origem + equipe, metodo), x = await pedirMetodo(origem + inexistente, metodo);
+          assert.equal(d.status, x.status, `${nome} ${metodo} ${equipe}: status`);
+          assert.deepEqual(cabecalhos(d), cabecalhos(x), `${nome} ${metodo} ${equipe}: cabeçalhos`);
+          if (d.status === 200) assert.match(d.headers.get('x-middleware-rewrite') ?? '', /\/_kidmais\/rota-inexistente$/, `${nome} ${metodo} ${equipe}: reescrita`);
+        }
+      }
+      if (env.KIDMAIS_DEPLOY_ENV === 'staging') assert.equal((await pedir(`${origem}/api/admin/festas/${F}/equipe`)).headers.get('x-robots-tag'), 'noindex, nofollow', `${nome}: staging não indexa`);
+    });
+  }
 });

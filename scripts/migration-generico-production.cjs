@@ -547,6 +547,18 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
+  '167': congelar({escopo: 'equipe da festa (M02-F1): quatro tabelas novas vazias (prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos), com dois gatilhos de conferência só nas tabelas novas (festa e versão pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; nenhuma linha muda; o código roda com e sem a 167 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261217_167_precheck.sql', '25668c5ef7c9d4f5f369b04facfe4e176ba7b18d7ee60db5804f823f52702310'],
+      ['migration', 'database/migrations/20261217_167_equipe_festa.sql', '1fca6c6d89861e607fd85c06b6410a242174aa956f95b2467edce29cada08362'],
+      ['postcheck', 'database/checks/20261217_167_postcheck.sql', '611b3d98c9a3fe0604537c87bf500d3a8cfbe7e6b87ec2372cc0e60d0e85b1ed']],
+    criados: [tabela('prestadores'), tabela('festa_vagas'), tabela('festa_designacoes'), tabela('festa_equipe_eventos'),
+      funcao('kidmais167_vaga_conferir()'), funcao('kidmais167_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais FKs apontam
+    // para tabelas criadas pela própria 167). Os gatilhos (SECURITY INVOKER) leem festas, contratos, fechamentos e
+    // contrato_versoes com o papel de QUEM ESCREVE nas tabelas novas, em tempo de execução: é o SELECT que o papel da
+    // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
+    // Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -731,7 +743,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164 e a 165 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165 e a 167 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -997,7 +1009,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
