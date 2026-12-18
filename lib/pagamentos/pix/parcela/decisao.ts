@@ -21,6 +21,8 @@ const emAberto = (s: string) => s === 'PENDING' || s === 'OVERDUE';
 /** O que a decisão precisa da cobrança (lida no banco no início do item). */
 export type CobrancaObservada = {
   id: string; estado: string; idExterno: string | null; valorCentavos: number; criadaEm: Date; temQr: boolean;
+  /** Vencimento ENVIADO ao provedor na emissão (dueDate; parcela vencida sai com a data do dia). */
+  vencimento: string;
 };
 
 /**
@@ -166,10 +168,11 @@ export function dadosDoCredito(p: CobrancaProvedor, agora: Date): DadosCredito |
 
 /**
  * Pagamento que cabe numa linha normal do estado (fora isso, é evidência anormal mesmo com a observação incompleta).
- * Exato = referência nossa, forma PIX e valor emitido; nas cobranças com id, também o id gravado.
+ * Exato = referência nossa, forma PIX, valor e vencimento emitidos (r10 nº 4: vencimento mudado no provedor nunca é normal);
+ * nas cobranças com id, também o id gravado.
  */
 function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
-  const exato = p.referencia === c.id && p.billingType === 'PIX' && p.valorCentavos === c.valorCentavos;
+  const exato = p.referencia === c.id && p.billingType === 'PIX' && p.valorCentavos === c.valorCentavos && p.vencimento === c.vencimento;
   const principal = exato && p.id === c.idExterno;
   switch (c.estado) {
     case 'CRIANDO': case 'INCERTA':
@@ -211,9 +214,12 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
       // Excluída no provedor por outra pessoa (ou 404 sem nada na busca): aposenta do nosso lado, já encerrada.
       if (!p || p.excluida) return { acao: 'NADA', encerrar: true };
       if (p.status === 'RECEIVED') {
-        // PRONTO só com o crédito provado pela consulta do id gravado (r9 nº 1): a busca sozinha nunca basta.
+        // PRONTO só com o crédito visto pelas DUAS fontes (r9 nº 1 e r10 nº 1): a consulta do id gravado e a busca completa
+        // pela referência. Busca vazia (ou sem esse id) contradiz a consulta: CONFERIR. A igualdade das versões já é exigida
+        // acima (divergentes).
         const g = o.principal;
-        const dados = typeof g === 'object' && g !== null && g.id === p.id ? dadosDoCredito(g, agora) : null;
+        const naBusca = Array.isArray(o.busca) && o.busca.some((b) => b.id === p.id);
+        const dados = typeof g === 'object' && g !== null && g.id === p.id && naBusca ? dadosDoCredito(g, agora) : null;
         return dados ? { acao: 'PRONTO', pagamento: p, dados, evidencias } : conferir;
       }
       if (p.status === 'CONFIRMED') return { acao: 'INCONCLUSIVO' };

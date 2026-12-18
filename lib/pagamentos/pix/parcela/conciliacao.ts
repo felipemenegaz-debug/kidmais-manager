@@ -26,7 +26,7 @@ import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { ESTADOS_ABERTOS, escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { APOSENTADA, buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, idsDaCobranca, pagamentosDe, pagavelVisto, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
+import { APOSENTADA, buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, pagavelVisto, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
   type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
@@ -226,8 +226,41 @@ const NAO_FEITA = 'NAO_FEITA';
 
 export const observada = (c: LinhaCobrancaPix): CobrancaObservada => ({
   id: c.id, estado: c.estado, idExterno: c.id_externo, valorCentavos: Number(c.valor_centavos), criadaEm: new Date(c.criado_em),
-  temQr: Boolean(c.copia_e_cola),
+  temQr: Boolean(c.copia_e_cola), vencimento: c.vencimento,
 });
+
+type LinhaSugerida = { id: string; sugestao_pagamento_id: string | null; sugestao_valor_centavos: string | null;
+  sugestao_taxa_centavos: string | null; sugestao_pago_em: string | null };
+
+/**
+ * A leitura contradiz a sugestão da linha PRONTO (r10 nº 2 e vizinhos)? PRONTO e CONFERIR já passam por registrarLinha (o
+ * crédito diferente desce). Nas outras decisões: alguma versão do id sugerido diferente do crédito sugerido (status,
+ * valor, líquido, data ou exclusão), mesmo com outra fonte sem resposta; ou leitura completa que não refaz o PRONTO
+ * (pendente, ausente, excluída, confirmada sem crédito). Fonte que só falhou não contradiz.
+ */
+export function contradizSugestao(o: Observacao, d: Decisao, l: LinhaSugerida) {
+  if (d.acao === 'PRONTO' || d.acao === 'CONFERIR') return false;
+  const valor = Number(l.sugestao_valor_centavos);
+  const liquido = valor - Number(l.sugestao_taxa_centavos);
+  const igual = (p: CobrancaProvedor) => p.status === 'RECEIVED' && !p.excluida && p.valorCentavos === valor && p.liquidoCentavos === liquido
+    && p.pagoEm === l.sugestao_pago_em;
+  return versoesDe(o).some((p) => p.id === l.sugestao_pagamento_id && !igual(p)) || completa(o);
+}
+
+/**
+ * Sob a trava da cobrança (a mesma do clique): linha PRONTO aberta que a leitura contradiz desce a CONFERIR com revisão
+ * nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU). Devolve se desceu.
+ */
+async function descerSeContradiz(tx: DbExecutor, atual: LinhaCobrancaPix, c: LinhaCobrancaPix, leitura: { o: Observacao; d: Decisao }, log?: DepsPix['log']) {
+  await escopoPix(tx, atual.empresa_id);
+  const pronta = (await tx.query<LinhaSugerida>(
+    `SELECT id::text, sugestao_pagamento_id, sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text
+       FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'PRONTO' FOR UPDATE`, [atual.id])).rows[0];
+  if (!pronta || !contradizSugestao(leitura.o, leitura.d, pronta)) return false;
+  await registrarLinha(tx, atual, { tipo: 'CONFERIR',
+    evidencias: [`LEITURA_CONTRADIZ:${pronta.sugestao_pagamento_id}`, ...evidenciasDe(observada(c), leitura.o)] }, log);
+  return true;
+}
 
 /** Linha PRONTO da decisão: o crédito exato com a DATA do provedor (nunca o horário sintetizado da leitura). */
 export function registroPronto(d: Extract<Decisao, { acao: 'PRONTO' }>): Registro {
@@ -235,17 +268,21 @@ export function registroPronto(d: Extract<Decisao, { acao: 'PRONTO' }>): Registr
     pagamentoId: d.pagamento.id, valorCentavos: d.pagamento.valorCentavos, taxaCentavos: d.dados.taxaCentavos, pagoEm: d.pagamento.pagoEm! } };
 }
 
-async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, d: Decisao, ids: readonly string[]): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
+async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, d: Decisao, ids: readonly string[], o: Observacao): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
   switch (d.acao) {
     case 'ESPERAR': case 'INCONCLUSIVO':
       return 'AGUARDANDO';
     case 'NADA': {
       if (!d.encerrar) return 'SEM_ACAO';
       // ATIVA excluída no provedor (ou ausente na leitura completa): aposenta do nosso lado, já encerrada. Aposentada: encerra.
-      const feito = await naMesma(deps, c, ids, (tx, atual) => tx.query(
+      // A linha PRONTO desce na MESMA transação que aposenta (r10 vizinho b): depois dela o estado mudou e fecharItem não a vê.
+      const feito = await naMesma(deps, c, ids, async (tx, atual) => {
+        await descerSeContradiz(tx, atual, c, { o, d }, deps.log);
+        return tx.query(
         `UPDATE parcela_cobrancas_pix SET estado = CASE WHEN estado = 'ATIVA' THEN 'CANCELADA' ELSE estado END,
                 motivo_cancelamento = coalesce(motivo_cancelamento, 'EXCLUIDA_NO_PROVEDOR'),
-                encerrada_no_provedor_em = coalesce(encerrada_no_provedor_em, clock_timestamp()) WHERE id = $1::uuid`, [atual.id]));
+                encerrada_no_provedor_em = coalesce(encerrada_no_provedor_em, clock_timestamp()) WHERE id = $1::uuid`, [atual.id]);
+      });
       return feito ? (c.estado === 'ATIVA' ? 'CANCELADA' : 'SEM_ACAO') : null;
     }
     case 'LIGAR': {
@@ -290,10 +327,15 @@ const A_DRENAR = (c: LinhaCobrancaPix) => (ESTADOS_ABERTOS as readonly string[])
  * se ainda for a lida no início (aviso novo durante a consulta não se perde). Sem conclusão: marca o início e, passadas
  * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) quando ainda há o que ler; depois solta a acordada.
  */
-async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[], reabrir: boolean): Promise<boolean> {
+async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[], reabrir: boolean,
+  leitura: { o: Observacao; d: Decisao } | null): Promise<boolean> {
   return deps.transacao(async (tx) => {
     const atual = await travarCobranca(tx, c.empresa_id, c.pagamento_id, c.id);
     await guardarIds(tx, atual, ids);
+    // Leitura que contradiz a linha PRONTO (r10 nº 2): sob a trava da cobrança (a mesma do clique), desce a CONFERIR com
+    // revisão nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU).
+    const desceu = leitura !== null && atual.estado === c.estado && atual.id_externo === c.id_externo
+      && await descerSeContradiz(tx, atual, c, leitura, deps.log);
     // Aposentada já encerrada que uma leitura nova viu pagável de novo (r9 nº 3): volta à fila de leitura e segura a
     // credencial, ANTES de o aviso que a acordou ser consumido (mesma transação).
     if (reabrir && atual.estado === c.estado && atual.id_externo === c.id_externo)
@@ -302,7 +344,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
       await tx.query(`UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = NULL,
                         acordada_em = CASE WHEN acordada_em IS NOT DISTINCT FROM $2::timestamptz THEN NULL ELSE acordada_em END WHERE id = $1::uuid`,
         [atual.id, c.acordada_em]);
-      return false;
+      return desceu;
     }
     const desde = atual.sem_conclusao_desde ?? (await tx.query<{ sem_conclusao_desde: string }>(
       `UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = clock_timestamp() WHERE id = $1::uuid RETURNING ${ISO('sem_conclusao_desde')}`,
@@ -313,7 +355,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
       await tx.query(`UPDATE parcela_cobrancas_pix SET acordada_em = NULL WHERE id = $1::uuid`, [atual.id]);
       return true;
     }
-    return false;
+    return desceu;
   });
 }
 
@@ -339,11 +381,11 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
   const d = decidir(observada(c), o, agora);
   // Sem provedor nada é registrado: a observação vazia nunca abre linha nem conclui.
   const ids = idsDaCobranca(c.id, o);
-  const r = provedor ? await aplicar(deps, c, provedor, d, ids) : 'AGUARDANDO';
+  const r = provedor ? await aplicar(deps, c, provedor, d, ids, o) : 'AGUARDANDO';
   if (r === null) return 'SEM_ACAO'; // mudou no meio: a próxima rodada observa de novo
   const concluiu = Boolean(provedor) && completa(o) && d.acao !== 'INCONCLUSIVO' && r !== NAO_FEITA;
   const reabrir = APOSENTADA.has(c.estado) && c.encerrada_no_provedor_em !== null && pagavelVisto(observada(c), o);
-  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu, ids, reabrir)) return 'CONFERIR';
+  if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu, ids, reabrir, provedor ? { o, d } : null)) return 'CONFERIR';
   return r === NAO_FEITA ? 'AGUARDANDO' : r;
 }
 

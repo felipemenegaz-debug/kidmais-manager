@@ -47,7 +47,10 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname IN ('motivo', 'operacao', 'valor_centavos') AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_a_conferir'::regclass AND attname = 'conferido_no_provedor' AND attnotnull AND atttypid = 'boolean'::regtype AND NOT attisdropped)
      OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais166_conferir_resolucao' AND conrelid = 'public.pix_a_conferir'::regclass
-          AND pg_get_constraintdef(oid) LIKE '%conferido_no_provedor%' AND pg_get_constraintdef(oid) LIKE '%NAO_ERA_PAGAMENTO%')
+          AND pg_get_constraintdef(oid) LIKE '%conferido_no_provedor%' AND pg_get_constraintdef(oid) LIKE '%NAO_ERA_PAGAMENTO%'
+          AND pg_get_constraintdef(oid) LIKE '%''ABERTO''%' AND pg_get_constraintdef(oid) LIKE '%resolvido_por IS NULL%')
+     OR (SELECT count(*) FROM pg_constraint WHERE contype = 'c' AND conname IN ('kidmais166_conferir_sugestao', 'kidmais166_cobranca_paga_dados',
+          'kidmais166_cobranca_motivo', 'kidmais166_cobranca_qr', 'kidmais166_eventos_processado')) <> 5
      OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_conferir_uma_aberta') AND indisvalid AND indisunique)
           IS DISTINCT FROM 'CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON public.pix_a_conferir USING btree (cobranca_id) WHERE ((estado)::text = ''ABERTO''::text)'
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conferir_integro()') AND prosrc LIKE '%OLD.revisao + 1%' AND prosrc LIKE '%OLD.tipo = ''CONFERIR'' AND NEW.tipo = ''PRONTO''%')

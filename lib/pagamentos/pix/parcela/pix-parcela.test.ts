@@ -279,8 +279,8 @@ const cobrancaCrua = (id: string, extra: Record<string, unknown> = {}) => ({ id,
 test("achado 5: busca pela referência pagina até hasMore=false — a pagável só na página 2 é achada", async () => {
   const { p, chamadas } = paginado({
     "/payments": (u) => Number(u.searchParams.get("offset")) === 0
-      ? { hasMore: true, data: [cobrancaCrua("pay_excluida", { deleted: true })] }
-      : { hasMore: false, data: [cobrancaCrua("pay_pagavel")] },
+      ? { hasMore: true, totalCount: 2, data: [cobrancaCrua("pay_excluida", { deleted: true })] }
+      : { hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_pagavel")] },
   });
   const achadas = await p.buscarPorReferencia("123e4567-e89b-42d3-a456-426614174000");
   assert.deepEqual(achadas.map((c) => c.id), ["pay_excluida", "pay_pagavel"]);
@@ -300,7 +300,7 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   await assert.rejects(semHasMore.p.buscarPorReferencia("r"), classe("INCERTO"), "sem hasMore não prova ausência");
   const vaziaComMais = paginado({ "/payments/pay_1/refunds": () => ({ hasMore: true, data: [] }) });
   await assert.rejects(vaziaComMais.p.devolucoes("pay_1"), classe("INCERTO"));
-  const sempreMais = paginado({ "/payments": () => ({ hasMore: true, data: [cobrancaCrua("pay_x", { deleted: true })] }) });
+  const sempreMais = paginado({ "/payments": (u) => ({ hasMore: true, totalCount: 500, data: [cobrancaCrua("pay_x" + u.searchParams.get("offset"), { deleted: true })] }) });
   await assert.rejects(sempreMais.p.buscarPorReferencia("r"), classe("LISTA_LONGA"), "r5 achado 8: busca pela referência acima de 2 páginas = LISTA_LONGA (destino definitivo)");
   assert.equal(sempreMais.chamadas.length, 2, "2 páginas x 15 s no pior caso cabem no prazo do item (60 s)");
   const chavesSempreMais = paginado({ "/pix/addressKeys": () => ({ hasMore: true, data: [{ id: "k1", status: "INACTIVE" }] }) });
@@ -376,21 +376,68 @@ test("r7 Astra achado 7: busca que para numa página seguinte (ou com item ileg�
   const ref = "123e4567-e89b-42d3-a456-426614174000";
   const falhaNa2 = paginado({ "/payments": (u) => {
     if (Number(u.searchParams.get("offset")) > 0) throw new Error("rede");
-    return { hasMore: true, data: [cobrancaCrua("pay_1", { status: "CHARGEBACK_DISPUTE" })] };
+    return { hasMore: true, totalCount: 2, data: [cobrancaCrua("pay_1", { status: "CHARGEBACK_DISPUTE" })] };
   } });
   const e1 = await falhaNa2.p.buscarPorReferencia(ref).then(() => null, (e) => e);
   assert.ok(e1 instanceof ProvedorPixError && e1.code === "INCERTO");
   assert.deepEqual(e1.parciais.map((c: { id: string; status: string }) => c.id + ":" + c.status), ["pay_1:CHARGEBACK_DISPUTE"]);
-  const longa = paginado({ "/payments": (u) => ({ hasMore: true, data: [cobrancaCrua("pay_" + u.searchParams.get("offset"))] }) });
+  const longa = paginado({ "/payments": (u) => ({ hasMore: true, totalCount: 500, data: [cobrancaCrua("pay_" + u.searchParams.get("offset"))] }) });
   const e2 = await longa.p.buscarPorReferencia(ref).then(() => null, (e) => e);
   assert.ok(e2 instanceof ProvedorPixError && e2.code === "LISTA_LONGA");
   assert.deepEqual(e2.parciais.map((c: { id: string }) => c.id), ["pay_0", "pay_1"]);
-  const ilegivel = paginado({ "/payments": () => ({ hasMore: false, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { deleted: "x" })] }) });
+  const ilegivel = paginado({ "/payments": () => ({ hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { deleted: "x" })] }) });
   const e3 = await ilegivel.p.buscarPorReferencia(ref).then(() => null, (e) => e);
   assert.ok(e3 instanceof ProvedorPixError && e3.code === "INCERTO");
   assert.deepEqual(e3.parciais.map((c: { id: string }) => c.id), ["pay_1"], "o item legível fica; o ilegível torna a busca incompleta");
-  const outraRef = paginado({ "/payments": () => ({ hasMore: false, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { externalReference: "Pedido 42" })] }) });
+  const outraRef = paginado({ "/payments": () => ({ hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_1"), cobrancaCrua("pay_2", { externalReference: "Pedido 42" })] }) });
   await assert.rejects(outraRef.p.buscarPorReferencia(ref), classe("INCERTO"), "filtro não aplicado como pedido: a busca não prova nada");
+});
+
+test("r10 nº 3: a busca pela referência confere o totalCount contra o que leu; inconsistente = INCERTO com o já lido (nunca completa)", async () => {
+  const ref = "123e4567-e89b-42d3-a456-426614174000";
+  const erroDe = async (pagina: (u: URL) => unknown) => paginado({ "/payments": pagina }).p.buscarPorReferencia(ref).then(() => null, (e) => e);
+  // O caso do Astra: data=[A], hasMore=false, totalCount=2.
+  const e1 = await erroDe(() => ({ hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_A", { status: "RECEIVED" })] }));
+  assert.ok(e1 instanceof ProvedorPixError && e1.code === "INCERTO", "total maior que o lido com hasMore=false");
+  assert.deepEqual(e1.parciais.map((c: { id: string }) => c.id), ["pay_A"], "o lido vira parcial");
+  const casos: Array<[string, (u: URL) => unknown]> = [
+    ["sem totalCount", () => ({ hasMore: false, data: [cobrancaCrua("pay_A")] })],
+    ["totalCount null", () => ({ hasMore: false, totalCount: null, data: [cobrancaCrua("pay_A")] })],
+    ["totalCount texto", () => ({ hasMore: false, totalCount: "1", data: [cobrancaCrua("pay_A")] })],
+    ["totalCount fracionário", () => ({ hasMore: false, totalCount: 1.5, data: [cobrancaCrua("pay_A")] })],
+    ["totalCount negativo", () => ({ hasMore: false, totalCount: -1, data: [] })],
+    ["total menor que o lido", () => ({ hasMore: false, totalCount: 0, data: [cobrancaCrua("pay_A")] })],
+    ["total muda entre páginas", (u) => Number(u.searchParams.get("offset")) === 0
+      ? { hasMore: true, totalCount: 3, data: [cobrancaCrua("pay_A")] } : { hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_B")] }],
+    ["mesmo id em duas páginas", (u) => ({ hasMore: Number(u.searchParams.get("offset")) === 0, totalCount: 2, data: [cobrancaCrua("pay_A")] })],
+  ];
+  for (const [nome, pagina] of casos) {
+    const e = await erroDe(pagina);
+    assert.ok(e instanceof ProvedorPixError && e.code === "INCERTO", nome);
+  }
+  // hasMore=true com o total já lido: INCERTO na 1ª página (nunca segue lendo até o teto).
+  const semMais = paginado({ "/payments": (u) => ({ hasMore: true, totalCount: 1, data: [cobrancaCrua("pay_" + u.searchParams.get("offset"))] }) });
+  const e2 = await semMais.p.buscarPorReferencia(ref).then(() => null, (e) => e);
+  assert.ok(e2 instanceof ProvedorPixError && e2.code === "INCERTO", "hasMore=true sem nada além do lido");
+  assert.equal(semMais.chamadas.length, 1);
+  // Coerente: vazia com total 0 é ausência provada; duas páginas com total 2 é completa.
+  assert.deepEqual(await paginado({ "/payments": () => ({ hasMore: false, totalCount: 0, data: [] }) }).p.buscarPorReferencia(ref), []);
+  const duas = await paginado({ "/payments": (u) => Number(u.searchParams.get("offset")) === 0
+    ? { hasMore: true, totalCount: 2, data: [cobrancaCrua("pay_A")] } : { hasMore: false, totalCount: 2, data: [cobrancaCrua("pay_B")] } }).p.buscarPorReferencia(ref);
+  assert.deepEqual(duas.map((c) => c.id), ["pay_A", "pay_B"]);
+  // O simulador manda totalCount como o Asaas: a busca dele segue completa.
+  const { p } = local();
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: "52998224725" });
+  await p.criarCobranca({ cliente, valorCentavos: 100, vencimento: "2027-02-01", descricao: "P", referencia: ref });
+  assert.equal((await p.buscarPorReferencia(ref)).length, 1);
+});
+
+test("r10 vizinho a: a criação com vencimento diferente do enviado é INCERTA (a conciliação confere pela referência)", async () => {
+  const ref = "123e4567-e89b-42d3-a456-426614174000";
+  const criar = (dueDate: string) => paginado({ "/payments": () => cobrancaCrua("pay_novo", { dueDate, value: 10 }) }).p
+    .criarCobranca({ cliente: "cus_1", valorCentavos: 1000, vencimento: "2027-01-10", descricao: "P", referencia: ref });
+  assert.equal((await criar("2027-01-10")).id, "pay_novo");
+  await assert.rejects(criar("2027-01-11"), classe("INCERTO"));
 });
 
 test("r7 Astra achado 9: o ciclo embutido liga sempre (sem portão da chave de cifra; a 166 e a credencial decidem cada rodada)", () => {

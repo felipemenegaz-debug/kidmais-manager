@@ -27,16 +27,18 @@ const EM_ABERTO = new Set(['PENDING', 'OVERDUE']);
 const APOSENTADA = new Set(['CANCELADA', 'EXPIRADA']);
 
 type Caso = {
-  estado: string; status: string; excluida: boolean; valorIgual: boolean; pix: boolean; devolucao: boolean | 'FALHOU';
+  estado: string; status: string; excluida: boolean; difere: 'NADA' | 'VALOR' | 'VENCIMENTO'; pix: boolean; devolucao: boolean | 'FALHOU';
   outros: 0 | 1 | 'MUITOS'; principal: 'PRESENTE' | '404' | '404_MESMO' | 'FALHOU' | 'SEM_ID'; mesmaRef: boolean; velha: boolean; buscaFalhou: boolean;
-  /** O mesmo id na busca: igual à consulta direta, em disputa ou pendente (não excluída). */
-  buscaVe: 'IGUAL' | 'DISPUTA' | 'PENDENTE';
+  /** O mesmo id na busca: igual à consulta direta, em disputa, pendente (não excluída) ou ausente da busca completa (r10 nº 1). */
+  buscaVe: 'IGUAL' | 'DISPUTA' | 'PENDENTE' | 'SEM';
 };
 
 function montar(k: Caso) {
   const p: CobrancaProvedor | null = k.status === 'NENHUM' ? null : {
-    id: 'pay_P', status: k.status, billingType: k.pix ? 'PIX' : 'BOLETO', valorCentavos: k.valorIgual ? VALOR : VALOR + 1,
-    liquidoCentavos: (k.valorIgual ? VALOR : VALOR + 1) - 99, referencia: k.mesmaRef ? NOSSA : OUTRA_REF, vencimento: ONTEM, pagoEm: ONTEM, excluida: k.excluida,
+    id: 'pay_P', status: k.status, billingType: k.pix ? 'PIX' : 'BOLETO', valorCentavos: k.difere !== 'VALOR' ? VALOR : VALOR + 1,
+    liquidoCentavos: (k.difere !== 'VALOR' ? VALOR : VALOR + 1) - 99, referencia: k.mesmaRef ? NOSSA : OUTRA_REF,
+    // r10 nº 4: vencimento mudado no provedor (nas duas fontes) nunca é o caminho normal.
+    vencimento: k.difere === 'VENCIMENTO' ? '2026-12-20' : ONTEM, pagoEm: ONTEM, excluida: k.excluida,
   };
   const q: CobrancaProvedor = { id: 'pay_Q', status: 'PENDING', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: null, referencia: NOSSA,
     vencimento: ONTEM, pagoEm: null, excluida: false };
@@ -45,7 +47,7 @@ function montar(k: Caso) {
   const principal: Observacao['principal'] = k.principal === 'SEM_ID' ? null : k.principal === '404' || k.principal === '404_MESMO' ? 'AUSENTE' : k.principal === 'FALHOU' ? 'FALHOU'
     : p ?? 'AUSENTE';
   // A busca devolve o SEU objeto (nunca o mesmo da consulta direta), igual ou divergente.
-  const pb: CobrancaProvedor | null = !p ? null : k.buscaVe === 'IGUAL' ? { ...p }
+  const pb: CobrancaProvedor | null = !p || k.buscaVe === 'SEM' ? null : k.buscaVe === 'IGUAL' ? { ...p }
     : k.buscaVe === 'DISPUTA' ? { ...p, status: p.status === 'CHARGEBACK_DISPUTE' ? 'RECEIVED' : 'CHARGEBACK_DISPUTE' }
     : { ...p, status: p.status === 'PENDING' ? 'OVERDUE' : 'PENDING', excluida: false };
   const lista = [...(pb ? [pb] : []), ...(k.outros === 1 ? [q] : [])];
@@ -54,7 +56,7 @@ function montar(k: Caso) {
   if (p) devolucao.set(p.id, k.devolucao === 'FALHOU' ? 'FALHOU' : k.devolucao ? 1 : 0);
   if (k.outros === 1) devolucao.set(q.id, 0);
   const c: CobrancaObservada = { id: NOSSA, estado: k.estado, idExterno, valorCentavos: VALOR,
-    criadaEm: new Date(AGORA.getTime() - (k.velha ? 25 * 3600_000 : 3 * 60_000)), temQr: true };
+    criadaEm: new Date(AGORA.getTime() - (k.velha ? 25 * 3600_000 : 3 * 60_000)), temQr: true, vencimento: ONTEM };
   return { c, o: { principal, busca, devolucao } as Observacao, p };
 }
 
@@ -68,7 +70,7 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
   const divergente = versoes.some((x) => versoes.some((y) => y.id === x.id && (y.status !== x.status || y.excluida !== x.excluida)));
   const respondeu = (x: CobrancaProvedor) => !CREDITO.has(x.status) || typeof o.devolucao.get(x.id) === 'number';
   const completa = o.principal !== 'FALHOU' && o.busca !== 'FALHOU' && versoes.every(respondeu);
-  const exato = (x: CobrancaProvedor) => x.referencia === NOSSA && x.billingType === 'PIX' && x.valorCentavos === VALOR;
+  const exato = (x: CobrancaProvedor) => x.referencia === NOSSA && x.billingType === 'PIX' && x.valorCentavos === VALOR && x.vencimento === c.vencimento;
   const ehPrincipal = (x: CobrancaProvedor) => exato(x) && x.id === c.idExterno;
   const cabe = (x: CobrancaProvedor) => {
     if (c.estado === 'CRIANDO' || c.estado === 'INCERTA') return exato(x) && !x.excluida && ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED'].includes(x.status);
@@ -91,7 +93,9 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
     case 'CRIANDO': case 'INCERTA': return { acao: x ? 'LIGAR' : 'INCONCLUSIVO' };
     case 'ATIVA':
       if (!x || x.excluida) return { acao: 'NADA', encerrar: true };
-      if (x.status === 'RECEIVED') return { acao: 'PRONTO' };
+      // r10 nº 1: PRONTO só com o id na consulta direta E na busca completa.
+      if (x.status === 'RECEIVED') return Array.isArray(o.busca) && o.busca.some((b) => b.id === x.id) && typeof o.principal === 'object' && o.principal?.id === x.id
+        ? { acao: 'PRONTO' } : { acao: 'CONFERIR', encerrar: false };
       if (x.status === 'CONFIRMED') return { acao: 'INCONCLUSIVO' };
       return { acao: 'NADA', encerrar: false };
     case 'PAGA': return x ? { acao: 'NADA', encerrar: false } : { acao: 'CONFERIR', encerrar: false };
@@ -103,11 +107,11 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
 }
 
 function* casos(): Generator<Caso> {
-  for (const estado of ESTADOS) for (const status of STATUS) for (const excluida of [false, true]) for (const valorIgual of [true, false])
+  for (const estado of ESTADOS) for (const status of STATUS) for (const excluida of [false, true]) for (const difere of ['NADA', 'VALOR', 'VENCIMENTO'] as const)
     for (const pix of [true, false]) for (const devolucao of [false, true, 'FALHOU'] as const) for (const outros of [0, 1, 'MUITOS'] as const)
       for (const principal of ['PRESENTE', '404', '404_MESMO', 'FALHOU', 'SEM_ID'] as const) for (const mesmaRef of [true, false]) for (const velha of [false, true])
-        for (const buscaFalhou of [false, true]) for (const buscaVe of ['IGUAL', 'DISPUTA', 'PENDENTE'] as const)
-          yield { estado, status, excluida, valorIgual, pix, devolucao, outros, principal, mesmaRef, velha, buscaFalhou, buscaVe };
+        for (const buscaFalhou of [false, true]) for (const buscaVe of ['IGUAL', 'DISPUTA', 'PENDENTE', 'SEM'] as const)
+          yield { estado, status, excluida, difere, pix, devolucao, outros, principal, mesmaRef, velha, buscaFalhou, buscaVe };
 }
 
 const EVIDENCIA_VALIDA = /^[^\u0000-\u001f\u007f-\u009f]{1,200}$/;
@@ -130,14 +134,14 @@ test('166 C1: a classificação segue a tabela do desenho em todas as combinaç�
       prontos += 1;
       // Caminho exato, conferido aqui de novo sem o oráculo: ATIVA com id, principal RECEIVED nossa, PIX, valor, não
       // excluída, sem devolução, sem outros, observação completa.
-      assert.ok(k.estado === 'ATIVA' && k.status === 'RECEIVED' && !k.excluida && k.valorIgual && k.pix && k.devolucao === false
+      assert.ok(k.estado === 'ATIVA' && k.status === 'RECEIVED' && !k.excluida && k.difere === 'NADA' && k.pix && k.devolucao === false
         && k.outros === 0 && k.principal === 'PRESENTE' && k.mesmaRef && !k.buscaFalhou && k.buscaVe === 'IGUAL', rotulo);
       assert.equal(d.pagamento.id, 'pay_P');
       assert.equal(d.pagamento.pagoEm, ONTEM);
       assert.equal(d.dados.taxaCentavos, 99);
     }
   }
-  assert.equal(total, ESTADOS.length * STATUS.length * 2 * 2 * 2 * 3 * 3 * 5 * 2 * 2 * 2 * 3);
+  assert.equal(total, ESTADOS.length * STATUS.length * 2 * 3 * 2 * 3 * 3 * 5 * 2 * 2 * 2 * 4);
   // Só a ATIVA, nas duas idades: o caminho exato existe e é único.
   assert.equal(prontos, 2);
   assert.ok(conferir > total / 2, 'o padrão é CONFERIR');
@@ -146,7 +150,7 @@ test('166 C1: a classificação segue a tabela do desenho em todas as combinaç�
 });
 
 test('166 C1: estado desconhecido é CONFERIR; CRIANDO recente espera; crédito sem dados conclusivos vai a CONFERIR; QR', () => {
-  const exata: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0,
+  const exata: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, difere: 'NADA', pix: true, devolucao: false, outros: 0,
     principal: 'PRESENTE', mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' };
   const m = montar(exata);
   assert.equal(decidir(m.c, m.o, AGORA).acao, 'PRONTO');
@@ -168,7 +172,7 @@ test('166 C1: estado desconhecido é CONFERIR; CRIANDO recente espera; crédito 
 });
 
 test('166 C1: evidências curtas e estáveis (o mesmo fato gera o mesmo texto; fato novo, texto novo)', () => {
-  const base = montar({ estado: 'PAGA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 1, principal: 'PRESENTE',
+  const base = montar({ estado: 'PAGA', status: 'RECEIVED', excluida: false, difere: 'NADA', pix: true, devolucao: false, outros: 1, principal: 'PRESENTE',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
   const a = decidir(base.c, base.o, AGORA);
   const b = decidir(base.c, base.o, new Date(AGORA.getTime() + 3600_000));
@@ -178,14 +182,14 @@ test('166 C1: evidências curtas e estáveis (o mesmo fato gera o mesmo texto; f
   const devolvida = new Map(base.o.devolucao); devolvida.set('pay_P', 2);
   const c = decidir(base.c, { ...base.o, devolucao: devolvida }, AGORA);
   assert.ok(c.acao === 'CONFERIR' && c.evidencias.includes('pay_P:RECEIVED:15000:DEVOLUCAO_2'), 'o número de devoluções entra na evidência');
-  const longa = montar({ estado: 'ATIVA', status: 'NENHUM', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 'MUITOS', principal: '404',
+  const longa = montar({ estado: 'ATIVA', status: 'NENHUM', excluida: false, difere: 'NADA', pix: true, devolucao: false, outros: 'MUITOS', principal: '404',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
   const e = decidir(longa.c, longa.o, AGORA);
   assert.ok(e.acao === 'CONFERIR' && e.evidencias.includes('LISTA_LONGA'));
 });
 
 test('166 C1: divergência, avisado, busca parcial e aposentada creditada vão a CONFERIR; encerrar só com leitura completa sem pagável', () => {
-  const k: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: 'PRESENTE',
+  const k: Caso = { estado: 'ATIVA', status: 'RECEIVED', excluida: false, difere: 'NADA', pix: true, devolucao: false, outros: 0, principal: 'PRESENTE',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' };
   const m = montar(k);
   // O GET vê RECEIVED e a busca vê o MESMO id em disputa: nada de PRONTO, as duas versões na evidência.
@@ -229,7 +233,7 @@ test('166 C1: divergência, avisado, busca parcial e aposentada creditada vão a
 });
 
 test('r9 nº 1: 404 na consulta do id gravado e o MESMO id RECEIVED na busca = CONFERIR (nunca PRONTO), nas aposentadas e na PAGA também', () => {
-  const m = montar({ estado: 'ATIVA', status: 'RECEIVED', excluida: false, valorIgual: true, pix: true, devolucao: false, outros: 0, principal: '404_MESMO',
+  const m = montar({ estado: 'ATIVA', status: 'RECEIVED', excluida: false, difere: 'NADA', pix: true, devolucao: false, outros: 0, principal: '404_MESMO',
     mesmaRef: true, velha: false, buscaFalhou: false, buscaVe: 'IGUAL' });
   assert.equal(m.c.idExterno, 'pay_P');
   const d = decidir(m.c, m.o, AGORA);
@@ -255,7 +259,7 @@ test('r9 nº 6: id com outra referência na busca não vira vínculo; só compar
   const r = buscaDaCobranca(NOSSA, ligados, [aAlheia, bAlheia], []);
   assert.equal(r.busca, 'FALHOU', 'filtro violado: busca inconclusiva');
   assert.deepEqual(r.buscaParcial.map((x) => x.id), ['pay_A'], 'só a versão do id já ligado fica para comparar');
-  const c: CobrancaObservada = { id: NOSSA, estado: 'ATIVA', idExterno: 'pay_A', valorCentavos: VALOR, criadaEm: new Date(AGORA.getTime() - 3 * 60_000), temQr: true };
+  const c: CobrancaObservada = { id: NOSSA, estado: 'ATIVA', idExterno: 'pay_A', valorCentavos: VALOR, criadaEm: new Date(AGORA.getTime() - 3 * 60_000), temQr: true, vencimento: ONTEM };
   const o: Observacao = { principal: p('pay_A', 'RECEIVED', NOSSA), busca: r.busca, buscaParcial: r.buscaParcial, devolucao: new Map([['pay_A', 0]]) };
   const d = decidir(c, o, AGORA);
   assert.ok(d.acao === 'CONFERIR' && d.evidencias.includes('pay_A:DIVERGENTE'), JSON.stringify(d));

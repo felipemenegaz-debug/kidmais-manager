@@ -211,10 +211,14 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
    * booleano, página maior que a pedida, página vazia dizendo que há mais ou o teto de páginas = INCERTO: quem decide
    * ausência (busca pela referência) nunca conclui com a lista pela metade. `achou` para cedo quando um item
    * já responde (chave ativa, cliente existente, carteira).
+   * Total (r10 nº 3): totalCount presente tem de ser inteiro, o mesmo em todas as páginas, nunca menor que o já lido, maior
+   * que o lido enquanto hasMore=true e IGUAL ao lido no fim; fora disso = INCERTO (data=[A], hasMore=false, totalCount=2 não
+   * é lista inteira). Com exigeTotal (busca pela referência), totalCount ausente também é INCERTO.
    */
   async function listaInteira(caminho: string, achou?: (item: unknown) => boolean, paginas = PAGINAS_MAX_PIX, teto: 'INCERTO' | 'LISTA_LONGA' = 'INCERTO',
-    aoLer?: (pagina: unknown[]) => void): Promise<unknown[]> {
+    aoLer?: (pagina: unknown[]) => void, exigeTotal = false): Promise<unknown[]> {
     const itens: unknown[] = [];
+    let totalVisto: number | undefined;
     const sep = caminho.includes('?') ? '&' : '?';
     // O offset anda pelo que veio (o provedor pode devolver menos que o pedido).
     for (let pagina = 0; pagina < paginas; pagina += 1) {
@@ -225,6 +229,16 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       aoLer?.(d);
       if (achou && d.some(achou)) return itens;
       const mais = (r as { hasMore?: unknown }).hasMore;
+      const total = (r as { totalCount?: unknown }).totalCount;
+      if (total === undefined) {
+        if (exigeTotal) throw new ProvedorPixError('INCERTO');
+      } else {
+        if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) throw new ProvedorPixError('INCERTO');
+        if (totalVisto !== undefined && total !== totalVisto) throw new ProvedorPixError('INCERTO');
+        totalVisto = total;
+        if ((mais === false && total !== itens.length) || (mais === true && total <= itens.length))
+          throw new ProvedorPixError('INCERTO');
+      }
       if (mais === false) return itens;
       if (mais !== true || d.length === 0) throw new ProvedorPixError('INCERTO');
     }
@@ -254,7 +268,10 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       const r = lerCobranca(await chamar('POST', '/payments', {
         customer: cliente, billingType: 'PIX', value: valorCentavos / 100, dueDate: vencimento, description: descricao.slice(0, 100), externalReference: referencia,
       }));
-      if (r.referencia !== referencia || r.valorCentavos !== valorCentavos) throw new ProvedorPixError('INCERTO');
+      // A resposta tem de ser a cobrança pedida: referência, valor e vencimento (r10 vizinho a; a forma não-PIX segue para a
+      // emissão, que aposenta e abre CONFERIR). Vencimento diferente = INCERTA; a conciliação acha pela referência e confere.
+      if (r.referencia !== referencia || r.valorCentavos !== valorCentavos || r.vencimento !== vencimento)
+        throw new ProvedorPixError('INCERTO');
       return r;
     },
     async qrCode(cobranca) {
@@ -290,11 +307,12 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         }
       };
       try {
-        await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`, undefined, PAGINAS_MAX_REFERENCIA, 'LISTA_LONGA', ler);
+        await listaInteira(`/payments?externalReference=${encodeURIComponent(referencia)}`, undefined, PAGINAS_MAX_REFERENCIA, 'LISTA_LONGA', ler, true);
       } catch (e) {
         throw new ProvedorPixError(e instanceof ProvedorPixError ? e.code : 'INCERTO', lidos);
       }
-      if (duvidosa) throw new ProvedorPixError('INCERTO', lidos);
+      // O mesmo id em duas páginas = a lista andou durante a leitura (offset deslocado): o total não prova a lista inteira.
+      if (duvidosa || new Set(lidos.map((c) => c.id)).size !== lidos.length) throw new ProvedorPixError('INCERTO', lidos);
       return lidos;
     },
     async devolucoes(cobranca) {

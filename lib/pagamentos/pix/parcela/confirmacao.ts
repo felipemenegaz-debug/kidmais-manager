@@ -10,13 +10,16 @@
  * baixa manual (com a pessoa como ator), a cobrança vira PAGA e a linha RESOLVIDO/CONFIRMADO, tudo na mesma transação.
  * Qualquer diferença: nada é gravado e a linha desce a CONFERIR. Repetido: devolve o mesmo recebimento.
  *
- * registrarRecebimentoPix: liga a linha a um recebimento já registrado à mão (confirmado, do pagamento, na parcela).
+ * registrarRecebimentoPix: liga a linha a um recebimento já registrado à mão (confirmado, do pagamento, na parcela) ou faz
+ * a baixa manual e resolve a linha na mesma transação (r10 nº 5).
  * naoEraPagamento: exige a conferência no provedor; aposenta do nosso lado a cobrança aberta (segue lida) e libera a parcela.
  *
  * Quem pode: quem já registra recebimento manual (a mesma prova de tenant da rota de contas a receber, sem papel extra).
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { auditarRecebimento } from '../../../financeiro/servico.ts';
+import { baixarRecebimentoNoTenant, type PedidoBaixa } from '../../../financeiro/baixa.ts';
+import { chaveNoTenant } from '../../../financeiro/idempotencia.ts';
 import { executarNoTenant, type SessaoParaTenant, type TenantComprovado } from '../../../saas/provar-tenant.ts';
 import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { centavosParaDinheiro } from '../../services/financeiro-core';
@@ -185,17 +188,48 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
   return r;
 }
 
-/** "Registrei o recebimento à mão": liga a linha ao recebimento confirmado deste pagamento, alocado nesta parcela. */
-export async function registrarRecebimentoPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoLinha & { recebimentoId: string }): Promise<ResultadoResolucao> {
-  if (!pedidoValido(pedido) || !uuid.test(pedido.recebimentoId)) return { ok: false, motivo: 'NAO_ENCONTRADA' };
-  const recebimentoId = pedido.recebimentoId.toLowerCase();
+/** Baixa manual feita pela própria resolução (r10 nº 5): os dados da baixa de contas a receber, na parcela da linha. */
+export type BaixaDaLinha = Omit<PedidoBaixa, 'parcelaId'>;
+export type PedidoRegistro = PedidoLinha & ({ recebimentoId: string; baixa?: undefined } | { baixa: BaixaDaLinha; recebimentoId?: undefined });
+
+/**
+ * "Registrei o recebimento à mão". Duas formas, sempre numa transação só com as travas da linha:
+ *  - recebimentoId: liga a linha a um recebimento confirmado deste pagamento, alocado nesta parcela;
+ *  - baixa (r10 nº 5): cria (ou reutiliza, pela chave) a baixa manual na parcela da linha pelo caminho de contas a receber,
+ *    com a pessoa como autora, e resolve a linha no MESMO executor. Falha em qualquer das duas escritas desfaz as duas;
+ *    repetido com a mesma chave devolve o mesmo recebimento.
+ */
+export async function registrarRecebimentoPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoRegistro, ctx?: ContextoClique): Promise<ResultadoResolucao> {
+  if (!pedidoValido(pedido)) return { ok: false, motivo: 'NAO_ENCONTRADA' };
+  const baixa = pedido.baixa;
+  if (baixa ? !ctx || typeof baixa.chave !== 'string' || !baixa.chave.trim() : typeof pedido.recebimentoId !== 'string' || !uuid.test(pedido.recebimentoId))
+    return { ok: false, motivo: baixa ? 'RECEBIMENTO_INVALIDO' : 'NAO_ENCONTRADA' };
   return naTransacao(deps, sessao, async (tx, tenant) => {
     if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
     const travado = await travarLinha(tx, tenant, pedido.linhaId, false);
     if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
     const { c, l } = travado;
-    if (l.estado === 'RESOLVIDO') return jaResolvida(l, 'REGISTRADO_MANUAL', recebimentoId);
+    const daChave = async () => baixa ? (await tx.query<{ id: string }>(
+      `SELECT id::text FROM pagamento_recebimentos WHERE chave_idempotencia = $1`,
+      [chaveNoTenant(tenant.empresaComprovada, 'recebimento', baixa.chave)])).rows[0]?.id ?? null : null;
+    if (l.estado === 'RESOLVIDO') {
+      const alvo = baixa ? await daChave() : pedido.recebimentoId!.toLowerCase();
+      return alvo ? jaResolvida(l, 'REGISTRADO_MANUAL', alvo) : { ok: false, motivo: 'JA_RESOLVIDA' };
+    }
     if (l.revisao !== pedido.revisao) return { ok: false, motivo: 'REVISAO_MUDOU' };
+    let recebimentoId: string;
+    if (baixa) {
+      // Mesma transação e mesmas travas: a baixa manual (que aposenta a cobrança aberta pelos gatilhos da 166) e a resolução.
+      const feita = await baixarRecebimentoNoTenant(tx, tenant, hojeBrasilia(deps.agora()), { ...baixa, parcelaId: c.parcela_id }, {
+        token: ctx!.token, usuarioId: tenant.usuarioId, origem: 'PIX_REGISTRADO_PELA_EQUIPE', requestId: ctx!.requestId ?? null,
+        ip: ctx!.ip ?? null, userAgent: ctx!.userAgent ?? null,
+      });
+      const id = await daChave();
+      if (!feita || !id) return { ok: false, motivo: 'RECEBIMENTO_INVALIDO' };
+      recebimentoId = id;
+    } else {
+      recebimentoId = pedido.recebimentoId!.toLowerCase();
+    }
     const valido = (await tx.query(
       `SELECT 1 FROM pagamento_recebimentos r JOIN pagamento_recebimento_alocacoes a ON a.recebimento_id = r.id AND a.parcela_id = $3::uuid
         WHERE r.id = $1::uuid AND r.pagamento_id = $2::uuid AND r.status = 'CONFIRMADO' LIMIT 1`, [recebimentoId, c.pagamento_id, c.parcela_id])).rows.length > 0;

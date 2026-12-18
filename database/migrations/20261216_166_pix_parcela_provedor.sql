@@ -93,7 +93,7 @@ CREATE TABLE empresa_pix_provedor (
     (credencial_cifrada IS NULL AND credencial_iv IS NULL AND credencial_tag IS NULL AND chave_versao IS NULL AND credencial_apagada_em IS NOT NULL)
     OR (credencial_cifrada IS NOT NULL AND credencial_iv IS NOT NULL AND credencial_tag IS NOT NULL AND chave_versao IS NOT NULL AND credencial_apagada_em IS NULL)),
   CONSTRAINT kidmais166_credencial_so_desconectada CHECK (credencial_apagada_em IS NULL OR estado = 'DESCONECTADA'),
-  CONSTRAINT kidmais166_desconexao CHECK ((estado = 'DESCONECTADA') = (desconectado_em IS NOT NULL)),
+  CONSTRAINT kidmais166_desconexao CHECK ((estado = 'DESCONECTADA') = (desconectado_em IS NOT NULL) AND (desconectado_por IS NULL OR desconectado_em IS NOT NULL)),
   CONSTRAINT kidmais166_provedor_empresa_versao_uk UNIQUE (empresa_id, versao),
   CONSTRAINT kidmais166_provedor_empresa_id_uk UNIQUE (empresa_id, id)
 );
@@ -149,7 +149,12 @@ CREATE TABLE parcela_cobrancas_pix (
   CONSTRAINT kidmais166_cobranca_externo_uk UNIQUE (conexao_id, id_externo),
   CONSTRAINT kidmais166_cobranca_com_id CHECK (estado NOT IN ('ATIVA', 'PAGA') OR id_externo IS NOT NULL),
   CONSTRAINT kidmais166_cobranca_paga CHECK ((estado = 'PAGA') = (recebimento_id IS NOT NULL)),
-  CONSTRAINT kidmais166_cobranca_encerrada CHECK (encerrada_no_provedor_em IS NULL OR estado IN ('CANCELADA', 'EXPIRADA'))
+  CONSTRAINT kidmais166_cobranca_encerrada CHECK (encerrada_no_provedor_em IS NULL OR estado IN ('CANCELADA', 'EXPIRADA')),
+  -- Combinações inteiras (r10 vizinho d): PAGA com data e tarifa (e só ela); motivo só na aposentada (e sempre nela);
+  -- validade do QR só com o QR.
+  CONSTRAINT kidmais166_cobranca_paga_dados CHECK ((estado = 'PAGA') = (pago_em IS NOT NULL) AND (pago_em IS NULL) = (taxa_centavos IS NULL)),
+  CONSTRAINT kidmais166_cobranca_motivo CHECK ((estado IN ('CANCELADA', 'EXPIRADA')) = (motivo_cancelamento IS NOT NULL)),
+  CONSTRAINT kidmais166_cobranca_qr CHECK (expira_em IS NULL OR copia_e_cola IS NOT NULL)
 );
 -- Uma cobrança aberta por parcela. A aposentada que ainda pode ser paga não conta aqui: crédito nela abre CONFERIR.
 CREATE UNIQUE INDEX kidmais166_cobranca_uma_aberta ON parcela_cobrancas_pix (parcela_id)
@@ -184,6 +189,9 @@ CREATE TABLE pix_provedor_eventos (
   -- Última tentativa (qualquer desfecho); a fila anda por ela.
   tentado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   processado_em timestamptz,
+  -- PENDENTE nunca tem processado_em; PROCESSADO sempre tem (DESCARTADO pode nascer descartado, sem tratamento).
+  CONSTRAINT kidmais166_eventos_processado CHECK ((estado = 'PENDENTE' AND processado_em IS NULL) OR (estado = 'PROCESSADO' AND processado_em IS NOT NULL)
+    OR estado = 'DESCARTADO'),
   CONSTRAINT kidmais166_eventos_conexao_fk FOREIGN KEY (empresa_id, conexao_id) REFERENCES empresa_pix_provedor (empresa_id, id) ON DELETE RESTRICT,
   -- Uma entrega por VERSÃO da conexão: reconectada a mesma conta enquanto a anterior drena, o mesmo evento chega pelas duas
   -- rotas e cada versão guarda o seu; as duas acham a cobrança pela conta e a conciliação é idempotente por cobrança.
@@ -224,12 +232,17 @@ CREATE TABLE pix_a_conferir (
   CONSTRAINT kidmais166_conferir_cobranca_fk FOREIGN KEY (empresa_id, cobranca_id) REFERENCES parcela_cobrancas_pix (empresa_id, id) ON DELETE RESTRICT,
   CONSTRAINT kidmais166_conferir_pronto CHECK (tipo <> 'PRONTO' OR (sugestao_pagamento_id IS NOT NULL AND sugestao_valor_centavos IS NOT NULL
     AND sugestao_taxa_centavos IS NOT NULL AND sugestao_pago_em IS NOT NULL)),
-  -- RESOLVIDO só com resolução, quem e quando; ABERTO sem nada disso e sem a declaração de conferência.
+  -- Sugestão inteira ou nenhuma (nunca parte do crédito).
+  CONSTRAINT kidmais166_conferir_sugestao CHECK (num_nulls(sugestao_pagamento_id, sugestao_valor_centavos, sugestao_taxa_centavos, sugestao_pago_em) IN (0, 4)),
+  -- Dois estados separados (r10 nº 6). ABERTO: nenhum campo da resolução (nem quem, nem quando, nem recebimento, nem a
+  -- declaração). RESOLVIDO: resolução, quem e quando; recebimento exatamente em CONFIRMADO/REGISTRADO_MANUAL; a declaração
+  -- de conferência exatamente em NAO_ERA_PAGAMENTO.
   CONSTRAINT kidmais166_conferir_resolucao CHECK (
-    (estado = 'RESOLVIDO') = (resolucao IS NOT NULL AND resolvido_em IS NOT NULL AND resolvido_por IS NOT NULL)
-    AND (estado = 'RESOLVIDO' OR (NOT conferido_no_provedor AND recebimento_id IS NULL))
-    AND ((resolucao IN ('CONFIRMADO', 'REGISTRADO_MANUAL')) IS NOT DISTINCT FROM (recebimento_id IS NOT NULL) OR resolucao IS NULL)
-    AND (resolucao IS DISTINCT FROM 'NAO_ERA_PAGAMENTO' OR conferido_no_provedor))
+    (estado = 'ABERTO' AND resolucao IS NULL AND resolvido_por IS NULL AND resolvido_em IS NULL AND recebimento_id IS NULL
+      AND NOT conferido_no_provedor)
+    OR (estado = 'RESOLVIDO' AND resolucao IS NOT NULL AND resolvido_por IS NOT NULL AND resolvido_em IS NOT NULL
+      AND (resolucao IN ('CONFIRMADO', 'REGISTRADO_MANUAL')) = (recebimento_id IS NOT NULL)
+      AND (resolucao = 'NAO_ERA_PAGAMENTO') = conferido_no_provedor))
 );
 CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON pix_a_conferir (cobranca_id) WHERE estado = 'ABERTO';
 CREATE INDEX kidmais166_conferir_abertos ON pix_a_conferir (empresa_id, parcela_id) WHERE estado = 'ABERTO';
