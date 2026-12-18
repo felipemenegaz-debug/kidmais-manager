@@ -214,6 +214,7 @@ export const ISENTAS: readonly Isenta[] = [
   { arquivo: "app/api/acesso/convite/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Aceite de convite de acesso: token do convite + origem; limite por origem no serviço." },
   { arquivo: "app/api/acesso/recuperacao/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Pedido de recuperação de senha: origem + chave de recuperação pública ligada; limites no serviço." },
   { arquivo: "app/api/acesso/redefinir/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Nova senha com o token de recuperação; origem conferida." },
+  { arquivo: "app/api/acesso/equipe/route.ts", metodo: "POST", categoria: "PUBLICO_POR_TOKEN", motivo: "Convite da equipe (M02-F2): segredo do link no corpo, conferido pelo hash no serviço; chave EQUIPE_ENABLED antes de tudo, origem e limite por origem." },
   { arquivo: "app/api/cadastro/route.ts", metodo: "GET", categoria: "PUBLICO_POR_DESENHO", motivo: "Situação do cadastro público, preço e versão dos documentos legais; sem dado pessoal." },
   { arquivo: "app/api/cadastro/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Pedido de cadastro de empresa: origem, cadastro ligado e trava de pedidos no serviço." },
   { arquivo: "app/api/cadastro/confirmar/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Confirmação do cadastro pelo código enviado; origem conferida." },

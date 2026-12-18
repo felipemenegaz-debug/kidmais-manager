@@ -8,7 +8,7 @@ import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
 import { flagLigada, type Ambiente } from '../config/ler';
 import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service';
-import { revogarOfertasAbertas } from './ofertas-invalidar';
+import { revogarOfertasAbertas } from '../contratos/services/equipe-ofertas-invalidar';
 import {
   FUSO, MSG_TURNO_VAZIO, foraDoHorario, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, previsto, refDoSnapshot,
   textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, type Intervalo, type RefFesta, type RefVaga,

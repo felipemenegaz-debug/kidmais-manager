@@ -1,7 +1,7 @@
-import type { DbExecutor } from '../db/contracts';
+import type { DbExecutor } from '../../db/contracts.ts';
 
 /**
- * Convites da equipe (M02-F2): revogar a oferta aberta quando a vaga muda por fora do convite (edição, troca ou designação
+ * Convites da equipe (M02-F2), vistos de fora do módulo da equipe (como equipe-cancelamento.service.ts): revogar a oferta aberta quando a vaga muda por fora do convite (edição, troca ou designação
  * direta de titular, revisão de turno, encerramento, cancelamento ou remoção da festa). Roda na MESMA transação de quem
  * muda a vaga, depois da trava da vaga, e grava o evento OFERTA_REVOGADA junto. A tela aberta pelo link morre porque o
  * estado deixa de ser ABERTA (o aceite confere estado, segredo, revisão e termos com a vaga travada).

@@ -1,6 +1,6 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { flagLigada, type Ambiente } from '../../config/ler.ts';
-import { revogarOfertasAbertas } from '../../equipe/ofertas-invalidar.ts';
+import { revogarOfertasAbertas } from './equipe-ofertas-invalidar.ts';
 
 /**
  * Equipe da festa vista de fora do módulo da equipe (M02-F1): cancelamento, remoção da festa e retomada.

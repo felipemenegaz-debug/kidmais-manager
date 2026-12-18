@@ -74,7 +74,7 @@ test("cancelamento da contratação encerra a equipe no mesmo tx, depois do esto
 test("M02-F2: só o serviço dos convites confere o plano; F1, página pública e domínio não importam plano nem IA", () => {
   assert.match(fonte("lib/equipe/convites.ts"), /import \{ exigirRecursoPlano, recursoIncluido \} from '\.\.\/assinatura\/recursos-plano';/);
   assert.match(fonte("lib/equipe/convites.ts"), /exigirRecursoPlano\(tx, empresaId, 'EQUIPE_CONVITES'\)/);
-  for (const arquivo of ["lib/equipe/convites-publico.ts", "lib/equipe/convites-dominio.ts", "lib/equipe/convites-schema.ts", "lib/equipe/convites-mensagem.ts", "lib/equipe/ofertas-invalidar.ts", PUBLICA]) {
+  for (const arquivo of ["lib/equipe/convites-publico.ts", "lib/equipe/convites-dominio.ts", "lib/equipe/convites-schema.ts", "lib/equipe/convites-mensagem.ts", "lib/contratos/services/equipe-ofertas-invalidar.ts", PUBLICA]) {
     const s = fonte(arquivo);
     const imports = [...s.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]);
     for (const i of imports) assert.doesNotMatch(i, /assinatura|recursos-plano|financeiro|pagamentos|contas|\/ai\/|\/ia\/|openai|anthropic|whatsapp|gupshup/i, `${arquivo} importa ${i}`);

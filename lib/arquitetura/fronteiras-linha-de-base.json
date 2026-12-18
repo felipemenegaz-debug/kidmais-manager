@@ -187,6 +187,7 @@
     "enderecos -> http",
     "enderecos -> integracoes",
     "enderecos -> marketing",
+    "equipe -> assinatura",
     "equipe -> autenticacao",
     "equipe -> config",
     "equipe -> contratos",
