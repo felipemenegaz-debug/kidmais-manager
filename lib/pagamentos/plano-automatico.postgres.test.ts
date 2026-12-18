@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
+import type { DbExecutor } from "../db/contracts.ts";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import {
   ambienteAssinatura, assinarComoCliente, carregar, catalogoNativo, cenario, comSalaoEscolhido, congelarEAssinarKidmais, cpfValido, decisoes, dia, executor, id, importacao,
@@ -303,7 +304,7 @@ test("papel do cliente com a chave ligada: plano pela data declarada", { skip: !
 const pagamentoSvc = () => carregar<typeof import("./services/pagamento.service.ts")>("lib/pagamentos/services/pagamento.service.ts");
 const pagamentoRepo = () => carregar<typeof import("./repositories/pagamento.repository.ts")>("lib/pagamentos/repositories/pagamento.repository.ts");
 
-async function gravarSinalExistente(x: Aguardando, valor: number, chaveIdempotencia?: string) {
+async function gravarSinalExistente(x: Aguardando, valor: number, referenciaPreReserva?: string) {
   const tx = executor(a);
   const repo = pagamentoRepo();
   const pagamento = await repo.criarPagamento({ contratoVersaoId: x.versaoId, valorTotalContratado: 100 }, tx);
@@ -313,7 +314,13 @@ async function gravarSinalExistente(x: Aguardando, valor: number, chaveIdempoten
   const parcela = await repo.criarParcelaPagamento({
     planoId: plano.id, numero: 1, valorPrevisto: 100, confirmaReserva: true, vencimento: await hojeSp(),
   }, tx);
-  const recebimento = await repo.criarRecebimento({ pagamentoId: pagamento.id, meioPagamento: "PIX", valorBruto: valor, chaveIdempotencia }, tx);
+  const recebimento = await repo.criarRecebimento({
+    pagamentoId: pagamento.id, meioPagamento: "PIX", valorBruto: valor,
+    ...(referenciaPreReserva ? {
+      chaveIdempotencia: "PRE_RESERVA:" + x.contratoId,
+      metadataProvedor: { origem: "PRE_RESERVA", endToEndId: referenciaPreReserva },
+    } : {}),
+  }, tx);
   await repo.criarRecebimentoAlocacao({ recebimentoId: recebimento.id, parcelaId: parcela.id, valorAlocado: valor }, tx);
   await repo.marcarRecebimentoStatus(recebimento.id, "CONFIRMADO", tx);
   return { pagamento, parcela, recebimento };
@@ -338,11 +345,15 @@ async function assinarPapel(x: Aguardando) {
 }
 
 for (const metodo of ["OTP", "PAPEL"] as const) {
-  test(`segunda assinatura ${metodo} concilia o sinal de pré-reserva que já consta no financeiro`, { skip: !opt(), timeout: 300_000 }, async () => {
+  test(`segunda assinatura ${metodo} concilia o sinal já confirmado no financeiro`, { skip: !opt(), timeout: 300_000 }, async () => {
     await emTx(undefined, async () => {
       const x = await aguardandoCliente(130, "PIX_AVISTA");
-      await inserirSinal(x, 10000);
-      const { pagamento } = await gravarSinalExistente(x, 100, "PRE_RESERVA:" + x.contratoId);
+      // O modelo 124 já confirma vendas com movimentos do Financeiro. A origem pré-reserva veio na 130.
+      const temPreReserva = (await a.query<{ instalada: boolean }>(`SELECT
+        to_regclass('public.pre_reserva_aceites') IS NOT NULL AND
+        to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS instalada`)).rows[0].instalada;
+      const referenciaPreReserva = temPreReserva ? await inserirSinal(x, 10000) : undefined;
+      const { pagamento, recebimento } = await gravarSinalExistente(x, 100, referenciaPreReserva);
       await a.query(`INSERT INTO oportunidades_acoes(empresa_id,fechamento_id,responsavel_id,tipo,data,criada_por)
         VALUES($1,$2,$3,'Cobrar',current_date,$3)`, [x.c.empresa, x.fechamentoId, x.c.usuario]);
       assert.notEqual(await pagamentoSvc().verificarEConcluirVenda(executor(a), alvoDaVenda(x)), "CONFIRMADA");
@@ -357,7 +368,13 @@ for (const metodo of ["OTP", "PAPEL"] as const) {
       assert.deepEqual(await confirmacaoDaVenda(x, pagamento.id), primeira);
       const pagamentos = (await estado(x)).planos;
       assert.equal(pagamentos.length, 1);
-      assert.equal((await a.query("SELECT count(*)::int AS n FROM pagamento_recebimentos WHERE pagamento_id=$1", [pagamento.id])).rows[0].n, 1);
+      const recebimentos = (await a.query("SELECT id::text,status FROM pagamento_recebimentos WHERE pagamento_id=$1", [pagamento.id])).rows;
+      assert.deepEqual(recebimentos, [{ id: recebimento.id, status: "CONFIRMADO" }]);
+      if (referenciaPreReserva) {
+        const origem = (await a.query(`SELECT encerramento,contrato_id::text FROM pre_reserva_recebimentos
+          WHERE empresa_id=$1 AND end_to_end_id=$2`, [x.c.empresa, referenciaPreReserva])).rows;
+        assert.deepEqual(origem, [{ encerramento: "FORMALIZACAO", contrato_id: x.contratoId }]);
+      }
       assert.equal((await a.query("SELECT resultado FROM oportunidades_acoes WHERE fechamento_id=$1", [x.fechamentoId])).rows[0].resultado, "CONVERTIDA");
       const trilha = await auditorias("RESERVA_CONFIRMADA_PAGAMENTO", pagamento.id);
       assert.equal(trilha.length, 1);
@@ -459,16 +476,40 @@ test("bloqueio de agenda na conferência grava um único conflito e preserva o r
     const x = await aguardandoCliente(130, "PIX_AVISTA");
     await assinarComoCliente(x.contratoId, x.cpf);
     const { pagamento } = await gravarSinalExistente(x, 100);
-    await travarConfiguracaoAgenda(executor(a), x.c.empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
-    const bloqueio = await id(a, `INSERT INTO bloqueios_agenda(empresa_id,data,dia_inteiro,motivo)
-      VALUES($1,$2,true,'Bloqueio sintético') RETURNING id`, [x.c.empresa, dia(130)]);
+    const tx = executor(a);
+    await validarAgora(a);
+    await travarConfiguracaoAgenda(tx, x.c.empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+    await a.query("SAVEPOINT testar_bloqueio_contratacao_vigente");
+    try {
+      await assert.rejects(a.query(`INSERT INTO bloqueios_agenda(empresa_id,data,dia_inteiro,motivo)
+        SELECT empresa_id,data_evento,true,'Bloqueio sintético' FROM fechamentos WHERE id=$1`, [x.fechamentoId]), {
+        code: "23514", message: /Bloqueio conflita com contratação vigente/,
+      });
+    } finally {
+      await a.query("ROLLBACK TO SAVEPOINT testar_bloqueio_contratacao_vigente");
+      await a.query("RELEASE SAVEPOINT testar_bloqueio_contratacao_vigente");
+    }
+    // O banco impede que o conflito seja gravado. Para cobrir a reação do serviço,
+    // executa a leitura oficial e simula um bloqueio somente no resultado devolvido ao Core.
+    let leiturasAgenda = 0;
+    const agendaComConflito: DbExecutor = {
+      async query<Row extends object>(sql: string, valores?: readonly unknown[]) {
+        const resultado = await tx.query<Row>(sql, valores);
+        if (valores?.[0] !== x.fechamentoId || !/AS bloqueio_agenda\b/.test(sql)) return resultado;
+        assert.deepEqual(resultado.rows, [{ bloqueio_agenda: false, fechamento_confirmado: false }]);
+        leiturasAgenda++;
+        return { ...resultado, rows: resultado.rows.map(linha => ({ ...linha, bloqueio_agenda: true })) };
+      },
+    };
     const svc = pagamentoSvc();
-    assert.equal(await svc.verificarEConcluirVenda(executor(a), alvoDaVenda(x)), "CONFLITO_AGENDA");
-    await a.query("UPDATE bloqueios_agenda SET ativo=false WHERE id=$1", [bloqueio]);
-    assert.equal(await svc.verificarEConcluirVenda(executor(a), alvoDaVenda(x)), "CONFLITO_AGENDA");
+    assert.equal(await svc.verificarEConcluirVenda(agendaComConflito, alvoDaVenda(x)), "CONFLITO_AGENDA");
+    assert.equal(leiturasAgenda, 1);
+    assert.equal(await svc.verificarEConcluirVenda(tx, alvoDaVenda(x)), "CONFLITO_AGENDA");
     const final = await confirmacaoDaVenda(x, pagamento.id);
     assert.deepEqual([final.reserva_status, final.confirmada_em], ["CONFLITO", null]);
-    assert.equal((await auditorias("PAGAMENTO_RECEBIDO_CONFLITO_AGENDA", pagamento.id)).length, 1);
+    const conflitos = await auditorias("PAGAMENTO_RECEBIDO_CONFLITO_AGENDA", pagamento.id);
+    assert.equal(conflitos.length, 1);
+    assert.equal(conflitos[0].dados_depois.bloqueioAgenda, true);
     assert.equal((await a.query("SELECT count(*)::int AS n FROM pagamento_recebimentos WHERE pagamento_id=$1 AND status='CONFIRMADO'", [pagamento.id])).rows[0].n, 1);
     await validarAgora(a);
   });
