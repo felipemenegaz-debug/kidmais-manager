@@ -561,7 +561,9 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       assert.equal(vaga(eX, vX).historico[0].valorCentavos, 18000, "histórico e valor preservados");
       await ler(pX.festaId);
       assert.equal((await ler(pX.festaId)).eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_CANCELAMENTO").length, 1, "retomada idempotente");
-      // Exportação com a chave ligada: reconcilia pZ (ainda não lida) antes da fotografia.
+      // Exportação com a chave ligada: pZ já foi reconciliada pela leitura de pX (a retomada cobre a empresa inteira);
+      // aqui a exportação só prova que o pacote sai encerrado. A retomada feita SÓ pela exportação, sem leitura antes,
+      // está em equipe-retomada.postgres.test.ts ("K9 ...").
       const pl = await exportar(gA.u, "REPRESENTANTE_AUTORIZADO", A);
       const vagasCsv = pl.csv("festas/equipe_vagas")!, desigCsv = pl.csv("festas/equipe_designacoes")!, evCsv = pl.csv("festas/equipe_eventos")!;
       assert.match(linhaCom(vagasCsv, vZ), /Festa removida/, "vaga da festa removida sai encerrada no pacote");
@@ -570,7 +572,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       assert.ok(evCsv.includes("EQUIPE_ENCERRADA_FESTA_REMOVIDA") && evCsv.includes("EQUIPE_ENCERRADA_CANCELAMENTO"));
       const eZ = await ler(pZ.festaId);
       assert.ok(eZ.vagas.every((v) => v.encerrada && v.titular === null), "pZ: encerrada na tela");
-      assert.equal(eZ.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_FESTA_REMOVIDA").length, 1, "um evento só (a exportação reconciliou; a leitura não repete)");
+      assert.equal(eZ.eventos.filter((x) => x.tipo === "EQUIPE_ENCERRADA_FESTA_REMOVIDA").length, 1, "um evento só (a leitura de pX reconciliou; nem a exportação nem esta leitura repetem)");
       // Operador não exporta.
       await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
     });

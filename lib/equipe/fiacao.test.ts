@@ -26,7 +26,10 @@ test("rotas: cada handler confere a flag antes de tudo e, desligada, responde co
   assert.match(http, /export function desligada\(\): never \{ notFound\(\); \}/);
   assert.doesNotMatch(http, /EQUIPE_DESLIGADA/, 'nenhum código que revele a função');
   const proxy = fonte("proxy.ts");
-  assert.match(proxy, /if \(equipeDesligadaNoCaminho\(request\.nextUrl\.pathname, process\.env\)\) \{/);
+  // QA r2 (P3-e): a reescrita fica na saída "passar" e passa por comIndexacao/comMoldura/comContagem como a rota inexistente
+  // (cabeçalhos comparados em components/admin/contrato-proxy.test.ts).
+  assert.match(proxy, /const passar = equipeDesligadaNoCaminho\(request\.nextUrl\.pathname, process\.env\)\s*\? NextResponse\.rewrite\(new URL\(DESTINO_INEXISTENTE, request\.url\)/);
+  assert.match(proxy, /return comContagem\(comMoldura\(comIndexacao\(passar\), politica\), request, host, "passar"\);/);
   for (const rota of ROTAS) {
     const s = fonte(rota);
     const handlers = [...s.matchAll(/function (GET|POST|PUT|PATCH|DELETE)\b[^{]*\{([\s\S]*?)\n\}\)?;?\n/g)];

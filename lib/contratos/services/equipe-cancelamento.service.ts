@@ -9,8 +9,9 @@ import { flagLigada, type Ambiente } from '../../config/ler.ts';
  * das tabelas com a chave desligada (definição do plano: com a 167 as 4 entidades entram no pacote).
  *
  * Retomada: o que acontecer na pausa (contratação cancelada ou festa removida com a chave desligada) é reconciliado na
- * primeira leitura, comando ou exportação com a chave ligada: a designação aberta e a vaga são encerradas, com evento
- * próprio, e nunca voltam a parecer vigentes (nem no previsto, nos conflitos ou no pacote exportado).
+ * primeira leitura da equipe (consultarEquipeDaFesta) ou exportação completa com a chave ligada: a designação aberta e a
+ * vaga são encerradas, com evento próprio. Os comandos da equipe NÃO reconciliam; eles e os conflitos já ignoram festa
+ * cancelada ou removida, então nada volta a parecer vigente (nem no previsto, nos conflitos ou no pacote exportado).
  * Nada aqui cria ou altera conta a pagar.
  */
 
@@ -54,11 +55,19 @@ export async function encerrarEquipeDoContrato(tx: DbExecutor, empresaId: string
 
 /**
  * Retomada (C1): vagas ainda abertas de festa removida ou de contratação cancelada (o que aconteceu com a chave
- * desligada) são encerradas agora. Idempotente e seguro em paralelo: o FOR UPDATE reavalia `encerrada_em IS NULL`
- * depois da espera, então a segunda chamada não acha nada. Escopo: a empresa (e a festa, quando informada).
+ * desligada) são encerradas agora. Chamada pela leitura da equipe e pela exportação completa (não pelos comandos).
+ * Idempotente e seguro em paralelo: o FOR UPDATE reavalia `encerrada_em IS NULL` depois da espera, então a segunda
+ * chamada não acha nada. Escopo: a empresa (e a festa, quando informada).
+ *
+ * Ordem das travas (P2-1 do QA r2): a empresa (FOR UPDATE) ANTES das vagas, a mesma ordem de todos os caminhos que
+ * passam por provarTenant (leitura e comandos da equipe, cancelamento e remoção reais: usuário → empresas → contrato/
+ * festa → vagas). Na leitura a empresa já está travada (no-op); na exportação a transação da retomada é própria e, sem
+ * esta trava, pegava as vagas e só depois a empresa (FOR KEY SHARE pela FK do evento): ciclo 40P01 com a leitura.
+ * Agora a segunda retomada da mesma empresa (leitura, exportação de outra instância) espera a primeira e não acha nada.
  */
 export async function reconciliarEquipe(tx: DbExecutor, empresaId: string, usuarioId: string, festaId: string | null = null) {
   if (!(await equipeAtiva(tx))) return { vagas: 0, designacoes: 0 };
+  await tx.query('SELECT id FROM empresas WHERE id=$1::uuid FOR UPDATE', [empresaId]);
   const linhas = (await tx.query<VagaAberta & { removida: boolean }>(`SELECT v.id,v.festa_id,(f.invalidada_em IS NOT NULL) AS removida
       FROM festa_vagas v JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
      WHERE v.empresa_id=$1::uuid AND ($2::uuid IS NULL OR v.festa_id=$2::uuid) AND v.encerrada_em IS NULL

@@ -80,10 +80,6 @@ export async function proxy(request: NextRequest) {
   // o valor do cliente. Chega à rota (lib/log/rota.ts) e ao onRequestError em toda saída que entrega o pedido (passar e
   // reescrita). O nome é o CABECALHO_REQUISICAO de lib/log/contexto.ts (conferido em lib/log/registro.test.ts).
   cabecalhos.set("x-kidmais-requisicao", crypto.randomUUID());
-  // Equipe com a chave desligada (C9): reescrita para um caminho privado; o Next responde a mesma 404 de rota inexistente.
-  if (equipeDesligadaNoCaminho(request.nextUrl.pathname, process.env)) {
-    return NextResponse.rewrite(new URL(DESTINO_INEXISTENTE, request.url), { request: { headers: cabecalhos } });
-  }
   // A lista do buffet só é consultada na saída que entrega a página /e (ou o 307 para ela); as outras saem com 'none'.
   const politicaPara = (saida: SaidaDoProxy) => politicaDaSaida(saida, embutida, () => politicaDaPaginaEmbutida(request.nextUrl.pathname));
   // Link antigo da lista de contratos: o termo pode ser o nome de uma pessoa. Sai antes de a aplicação ser entregue, porque
@@ -110,7 +106,13 @@ export async function proxy(request: NextRequest) {
     // Só aqui a página /e/ chega a ser montada: o aviso vai junto com a política já posta na resposta.
     const politica = await politicaPara("passar");
     if (embutida && politica) cabecalhos.set(CABECALHO_MOLDURA, MOLDURA_CONFERIDA);
-    const passar = NextResponse.next({ request: { headers: cabecalhos } });
+    // Equipe com a chave desligada (C9): no lugar de entregar, reescrita para um caminho privado; o Next responde a mesma
+    // 404 de rota inexistente. Fica AQUI, na saída em que uma rota inexistente seria entregue, para sair pelos mesmos
+    // passos (endereço, X-Robots-Tag de staging, moldura e contagem) e com os mesmos cabeçalhos dela; num domínio
+    // personalizado a rota inexistente e a desligada já caem juntas na reescrita do domínio, logo abaixo.
+    const passar = equipeDesligadaNoCaminho(request.nextUrl.pathname, process.env)
+      ? NextResponse.rewrite(new URL(DESTINO_INEXISTENTE, request.url), { request: { headers: cabecalhos } })
+      : NextResponse.next({ request: { headers: cabecalhos } });
     return comContagem(comMoldura(comIndexacao(passar), politica), request, host, "passar");
   }
   // Reescrita interna (mesma origem do servidor). Atenção local: com `next dev --hostname 127.0.0.1` o Next troca
