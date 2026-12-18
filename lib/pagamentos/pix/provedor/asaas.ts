@@ -87,24 +87,127 @@ async function lerCorpo(resposta: Response, abortado: Promise<never>): Promise<s
   }
 }
 
-function centavos(valor: unknown): number {
-  if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0 || valor > 999_999_999) throw new ProvedorPixError('INCERTO');
-  // Sem tolerância (r13 P1, G3): os centavos inteiros têm de reproduzir EXATAMENTE o número recebido. 100.000001 nunca
-  // vira 10000; assim duas respostas diferentes nunca viram o mesmo valor que o clique compara.
-  const c = Math.round(valor * 100);
-  if (c / 100 !== valor) throw new ProvedorPixError('INCERTO');
-  return c;
+/**
+ * Número do corpo do provedor como VEIO, em texto (r14 P1, G3). O JSON.parse arredonda o literal antes de qualquer
+ * validação (100.000000000000001 vira 100), então o corpo é lido por lerJsonPix, que nunca converte número: cada
+ * número chega aqui como o literal original e só centavos()/inteiroDoProvedor() o convertem, por aritmética inteira.
+ */
+export class LiteralNumerico {
+  readonly texto: string;
+  constructor(texto: string) { this.texto = texto; Object.freeze(this); }
 }
 
-const VALIDADE_QR = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?$/;
+/**
+ * Leitor JSON estrito do corpo do provedor (RFC 8259, sem dependência): números ficam como LiteralNumerico; chave repetida
+ * no mesmo objeto (o JSON.parse ficaria com a última, em silêncio) e qualquer desvio da gramática = INCERTO. Vale para a
+ * resposta inteira, em todas as rotas: uma resposta ambígua nunca chega à comparação do clique nem à sugestão.
+ */
+export function lerJsonPix(fonte: string): unknown {
+  const falha = (): never => { throw new ProvedorPixError('INCERTO'); };
+  const NUMERO = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
+  const TEXTO = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
+  let i = 0;
+  const espaco = () => { while (i < fonte.length && (fonte[i] === ' ' || fonte[i] === '\t' || fonte[i] === '\n' || fonte[i] === '\r')) i += 1; };
+  const casar = (re: RegExp) => { re.lastIndex = i; const m = re.exec(fonte); if (!m) falha(); i = re.lastIndex; return m![0]; };
+  const palavra = (p: string, v: unknown) => { if (!fonte.startsWith(p, i)) falha(); i += p.length; return v; };
+  const valor = (profundidade: number): unknown => {
+    if (profundidade > 32) falha();
+    espaco();
+    const c = fonte[i];
+    if (c === '{') {
+      i += 1;
+      const o: Record<string, unknown> = {};
+      espaco();
+      if (fonte[i] === '}') { i += 1; return o; }
+      for (;;) {
+        espaco();
+        if (fonte[i] !== '"') falha();
+        const chave = JSON.parse(casar(TEXTO)) as string;
+        if (Object.hasOwn(o, chave)) falha();
+        espaco();
+        if (fonte[i] !== ':') falha();
+        i += 1;
+        // defineProperty: "__proto__" vira propriedade própria (como no JSON.parse), nunca troca o protótipo.
+        Object.defineProperty(o, chave, { value: valor(profundidade + 1), enumerable: true, writable: true, configurable: true });
+        espaco();
+        if (fonte[i] === ',') { i += 1; continue; }
+        if (fonte[i] === '}') { i += 1; return o; }
+        falha();
+      }
+    }
+    if (c === '[') {
+      i += 1;
+      const a: unknown[] = [];
+      espaco();
+      if (fonte[i] === ']') { i += 1; return a; }
+      for (;;) {
+        a.push(valor(profundidade + 1));
+        espaco();
+        if (fonte[i] === ',') { i += 1; continue; }
+        if (fonte[i] === ']') { i += 1; return a; }
+        falha();
+      }
+    }
+    if (c === '"') return JSON.parse(casar(TEXTO)) as string;
+    if (c === 't') return palavra('true', true);
+    if (c === 'f') return palavra('false', false);
+    if (c === 'n') return palavra('null', null);
+    return new LiteralNumerico(casar(NUMERO));
+  };
+  const r = valor(0);
+  espaco();
+  if (i !== fonte.length) falha();
+  return r;
+}
+
+/**
+ * Valor em reais do provedor -> centavos, pelo LITERAL (r14 P1, G3), sem passar por Number. Aceito só decimal sem sinal,
+ * sem expoente, sem zero à esquerda, até 9 dígitos inteiros (teto de 999.999.999 reais) e no máximo 2 casas: "100",
+ * "100.0", "100.00" e "98.5" valem (o mesmo número decimal escrito de outro jeito: nenhuma informação se perde).
+ * "100.001", "100.000000000000001", "1e2", "-0", número em texto ("100.00" entre aspas) ou Number solto = INCERTO.
+ */
+const REAIS = /^(0|[1-9]\d{0,8})(?:\.(\d{1,2}))?$/;
+function centavos(valor: unknown): number {
+  const m = valor instanceof LiteralNumerico ? REAIS.exec(valor.texto) : null;
+  if (!m) throw new ProvedorPixError('INCERTO');
+  return Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+}
+
+/** Inteiro do provedor (totalCount), pelo literal (r14 vizinho c): "2.0", "2e0", "-1" ou acima de 2^53 = INCERTO. */
+function inteiroDoProvedor(valor: unknown): number {
+  const m = valor instanceof LiteralNumerico ? /^(0|[1-9]\d{0,15})$/.exec(valor.texto) : null;
+  const n = m ? Number(m[1]) : NaN;
+  if (!Number.isSafeInteger(n)) throw new ProvedorPixError('INCERTO');
+  return n;
+}
+
+/** Dia que existe no calendário (r14 P2 e vizinho a): 2026-02-30 nunca vira 2 de março. */
+function diaExiste(ano: number, mes: number, dia: number) {
+  const bissexto = (ano % 4 === 0 && ano % 100 !== 0) || ano % 400 === 0;
+  const dias = [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return ano >= 1 && mes >= 1 && mes <= 12 && dia >= 1 && dia <= dias[mes - 1];
+}
+/** Data AAAA-MM-DD do provedor como texto estrito validado contra o calendário; nunca passa por Date. */
+function dataDoProvedor(valor: unknown): string {
+  const t = texto(valor, DATA);
+  if (!diaExiste(Number(t.slice(0, 4)), Number(t.slice(5, 7)), Number(t.slice(8, 10)))) throw new ProvedorPixError('INCERTO');
+  return t;
+}
+
+const VALIDADE_QR = /^((\d{4})-(\d{2})-(\d{2}))[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?$/;
 /**
  * Validade do QR (r13 P2): o fuso nunca depende do comprimento do texto. Fuso explícito (Z ou ±hh:mm) vale como veio; sem
  * fuso, todo horário local aceito (com ou sem segundos e milissegundos) é de Brasília (-03:00). Fora do formato = INCERTO.
+ * r14 P2: dia contra mês e ano, hora 00-23, minuto e segundo 00-59 e fuso até ±23:59, ANTES de aplicar o fuso; o Date
+ * nunca normaliza (30/02 15:00 nunca vira 02/03).
  */
 export function validadeDoQr(valor: unknown): Date {
   const m = typeof valor === 'string' ? VALIDADE_QR.exec(valor) : null;
   if (!m) throw new ProvedorPixError('INCERTO');
-  const [, dia, hora, minuto, segundo, fracao, fuso] = m;
+  const [, dia, ano, mes, d, hora, minuto, segundo, fracao, fuso] = m;
+  const fusoOk = fuso === undefined || fuso === 'Z' || (Number(fuso.slice(1, 3)) <= 23 && Number(fuso.slice(-2)) <= 59);
+  if (!diaExiste(Number(ano), Number(mes), Number(d)) || Number(hora) > 23 || Number(minuto) > 59 || Number(segundo ?? '0') > 59 || !fusoOk)
+    throw new ProvedorPixError('INCERTO');
   const zona = fuso === undefined ? '-03:00' : fuso === 'Z' ? 'Z' : `${fuso.slice(0, 3)}:${fuso.slice(-2)}`;
   const iso = `${dia}T${hora}:${minuto}:${segundo ?? '00'}.${(fracao ?? '').padEnd(3, '0').slice(0, 3)}${zona}`;
   const expira = new Date(iso);
@@ -143,7 +246,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
   const campo = <T>(ler: () => T, neutro: T): T => {
     try { return ler(); } catch (e) { if (alheia) return neutro; throw e; }
   };
-  const data = (v: unknown) => (v == null ? null : texto(v, DATA));
+  const data = (v: unknown) => (v == null ? null : dataDoProvedor(v));
   return {
     id,
     status: campo(() => texto(p.status, /^[A-Z_]{1,60}$/), 'ILEGIVEL'),
@@ -151,7 +254,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     valorCentavos: campo(() => centavos(p.value), 0),
     liquidoCentavos: campo(() => (p.netValue == null ? null : centavos(p.netValue)), null),
     referencia,
-    vencimento: campo(() => texto(p.dueDate, DATA), '1970-01-01'),
+    vencimento: campo(() => dataDoProvedor(p.dueDate), '1970-01-01'),
     pagoEm: campo(() => data(p.clientPaymentDate) ?? data(p.paymentDate), null),
     // Crus, para a comparação entre fontes (r13 vizinho a): pagoEm igual com paymentDate diferente nunca passa por concordância.
     pagoClienteEm: campo(() => data(p.clientPaymentDate), null),
@@ -212,12 +315,8 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         if (resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) throw new ProvedorPixError('RECUSADO');
         throw new ProvedorPixError('INCERTO');
       }
-      const textoCorpo = await lerCorpo(resposta, abortado);
-      try {
-        return JSON.parse(textoCorpo);
-      } catch {
-        throw new ProvedorPixError('INCERTO');
-      }
+      // Nunca JSON.parse (r14 P1): números ficam como o literal e chave repetida é INCERTO (lerJsonPix).
+      return lerJsonPix(await lerCorpo(resposta, abortado));
     } finally {
       clearTimeout(timer);
       controle.abort();
@@ -250,11 +349,11 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       aoLer?.(d);
       if (achou && d.some(achou)) return itens;
       const mais = (r as { hasMore?: unknown }).hasMore;
-      const total = (r as { totalCount?: unknown }).totalCount;
-      if (total === undefined) {
+      const totalBruto = (r as { totalCount?: unknown }).totalCount;
+      if (totalBruto === undefined) {
         if (exigeTotal) throw new ProvedorPixError('INCERTO');
       } else {
-        if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) throw new ProvedorPixError('INCERTO');
+        const total = inteiroDoProvedor(totalBruto);
         if (totalVisto !== undefined && total !== totalVisto) throw new ProvedorPixError('INCERTO');
         totalVisto = total;
         if ((mais === false && total !== itens.length) || (mais === true && total <= itens.length))
@@ -340,13 +439,14 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       // (r9 nº 7); inválido sem itens nunca vira zero.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
       const n = lista(r).length;
-      const total = (r as { totalCount?: unknown }).totalCount;
-      const totalValido = typeof total === 'number' && Number.isSafeInteger(total) && total >= 0;
-      if (total !== undefined && !totalValido) {
+      const totalBruto = (r as { totalCount?: unknown }).totalCount;
+      let total: number | null = null;
+      try { total = totalBruto === undefined ? null : inteiroDoProvedor(totalBruto); } catch { total = null; }
+      if (totalBruto !== undefined && total === null) {
         if (n > 0) return n;
         throw new ProvedorPixError('INCERTO');
       }
-      const maior = Math.max(totalValido ? total : 0, n);
+      const maior = Math.max(total ?? 0, n);
       if (maior > 0) return maior;
       if ((r as { hasMore?: unknown }).hasMore === false) return 0;
       throw new ProvedorPixError('INCERTO');

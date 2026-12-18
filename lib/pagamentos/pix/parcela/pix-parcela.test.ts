@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
+import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
 import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
 import { criarSimuladorAsaas, falsoPermitido } from "../provedor/falso.ts";
@@ -15,6 +15,10 @@ import { criarRodadaUnica } from "./rodada.ts";
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const classe = (c: string) => (e: unknown) => e instanceof ProvedorPixError && e.code === c;
 const ENV = { NODE_ENV: "test" };
+/** r14 P1: a cobrança só chega ao lerCobranca pelo corpo em texto (lerJsonPix); o objeto do teste vira esse texto antes. */
+const lerCobranca = (o: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify(o)));
+const BASE_TEXTO = (value: string, netValue = "98.5") => `{"id":"pay_1","status":"RECEIVED","billingType":"PIX","value":${value},"netValue":${netValue},` +
+  `"externalReference":"123e4567-e89b-42d3-a456-426614174000","dueDate":"2027-01-01","paymentDate":"2027-01-02","deleted":false}`;
 
 function local(sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" }), credencial = "cred") {
   return { sim, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial, fetch: sim.fetch, env: ENV }) };
@@ -120,6 +124,62 @@ test("r13 P2: validade do QR — o fuso nunca depende do comprimento do texto (c
   assert.equal(validadeDoQr("2026-12-18 15:00:00.123").getTime(), instante + 123);
   for (const ruim of ["2026-12-18", "2026-12-18 15", "2026-12-18 15:00:00 lixo", "2026-12-18 15:00:00.000Zx", "2026-13-18 15:00:00", "18/12/2026 15:00", 1, null])
     assert.throws(() => validadeDoQr(ruim), classe("INCERTO"), String(ruim));
+});
+
+test("r14 P2: validade do QR com data ou hora impossível é INCERTO antes do fuso (o Date nunca normaliza); a equivalência com e sem milissegundos segue", () => {
+  for (const ruim of ["2026-02-30 15:00:00", "2026-02-29 15:00:00", "2100-02-29 15:00:00", "2026-04-31T10:00:00Z", "2026-00-10 10:00", "2026-12-00 10:00",
+    "2026-12-18 24:00:00", "2026-12-18 24:00", "2026-12-18 23:60:00", "2026-12-18 23:59:60", "2026-12-18T15:00:00+24:00", "2026-12-18T15:00:00-03:60"])
+    assert.throws(() => validadeDoQr(ruim), classe("INCERTO"), ruim);
+  // 29/02 em ano bissexto (inclusive o de 400) existe; com e sem milissegundos, o mesmo instante.
+  for (const [texto, iso] of [["2028-02-29 15:00:00", "2028-02-29T18:00:00Z"], ["2028-02-29 15:00:00.000", "2028-02-29T18:00:00Z"], ["2028-02-29 15:00", "2028-02-29T18:00:00Z"],
+    ["2000-02-29T23:59:59Z", "2000-02-29T23:59:59Z"], ["2026-12-31 23:59:59.999", "2027-01-01T02:59:59.999Z"]])
+    assert.equal(validadeDoQr(texto).getTime(), Date.parse(iso), texto);
+});
+
+test("r14 P1 (G3): valor pelo LITERAL do corpo — o que o JSON.parse arredondaria (100.000000000000001) é INCERTO; 2 casas no máximo, sem sinal nem expoente", () => {
+  const ler = (value: string, netValue?: string) => lerCobrancaLida(lerJsonPix(BASE_TEXTO(value, netValue)));
+  // Decidido: "100", "100.0" e "100.00" são o mesmo decimal (nenhuma informação se perde) e valem 10000; "98.5" vale 9850.
+  for (const v of ["100", "100.0", "100.00"]) assert.equal(ler(v).valorCentavos, 10000, v);
+  assert.equal(ler("100", "98.50").liquidoCentavos, 9850);
+  assert.equal(ler("999999999.99").valorCentavos, 99_999_999_999);
+  assert.equal(ler("0.07").valorCentavos, 7);
+  for (const ruim of ["100.000000000000001", "1e2", "1E2", "100.001", "100.000", "-0", "-1", "0100", "1000000000", "\"100.00\"", "100.", ".5", "+1", "NaN", "Infinity"])
+    assert.throws(() => ler(ruim), classe("INCERTO"), "value " + ruim);
+  for (const ruim of ["98.500000000000001", "9.85e1", "98.501", "\"98.5\""]) assert.throws(() => ler("100", ruim), classe("INCERTO"), "netValue " + ruim);
+  // O JSON.parse daria exatamente 100 nos dois: o literal é que difere.
+  assert.equal(JSON.parse("100.000000000000001"), 100);
+  // Number solto (fora do corpo do provedor) nunca é aceito como valor.
+  assert.throws(() => lerCobrancaLida({ ...JSON.parse(BASE_TEXTO("100")), value: 100 }), classe("INCERTO"));
+  assert.ok(lerJsonPix("[1.50]") instanceof Array && (lerJsonPix("[1.50]") as unknown[])[0] instanceof LiteralNumerico);
+});
+
+test("r14 vizinhos: chave repetida, JSON fora da gramática, data impossível e totalCount não inteiro pelo literal = INCERTO", async () => {
+  // b) chave repetida (o JSON.parse ficaria com a última) em qualquer objeto, inclusive dentro da lista.
+  for (const ruim of [BASE_TEXTO("100").replace("\"value\":100,", "\"value\":100,\"value\":100,"), "{\"data\":[{\"id\":\"a\",\"id\":\"b\"}]}",
+    "{\"a\":1,}", "[1,]", "{'a':1}", "{\"a\":01}", "{\"a\":1} x", "{\"a\":\"\u0001\"}", "", "{\"a\":tru}"])
+    assert.throws(() => lerJsonPix(ruim), classe("INCERTO"), ruim);
+  const proto = lerJsonPix("{\"__proto__\":{\"x\":1}}") as Record<string, unknown>;
+  assert.equal(Object.getPrototypeOf(proto), Object.prototype, "__proto__ vira propriedade própria");
+  assert.ok(Object.hasOwn(proto, "__proto__"));
+  // a) data impossível em dueDate, paymentDate e clientPaymentDate da nossa = INCERTO (nunca normalizada).
+  const nossa = JSON.parse(BASE_TEXTO("100")) as Record<string, unknown>;
+  for (const campo of ["dueDate", "paymentDate", "clientPaymentDate"])
+    for (const dia of ["2026-02-30", "2026-02-29", "2026-13-01", "2026-04-31", "2026-01-00"])
+      assert.throws(() => lerCobranca({ ...nossa, [campo]: dia }), classe("INCERTO"), campo + " " + dia);
+  assert.equal(lerCobranca({ ...nossa, paymentDate: "2028-02-29" }).pagoEm, "2028-02-29");
+  // c) totalCount pelo literal: "1.0", "1e0" e acima de 2^53 = INCERTO na busca; a devolução sem itens também nunca vira zero.
+  const ref = "123e4567-e89b-42d3-a456-426614174000";
+  const item = BASE_TEXTO("100").replace("\"value\"", "\"externalReference2\":null,\"value\"");
+  const provedorTexto = (corpo: string) => criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", env: ENV,
+    fetch: (async () => new Response(corpo, { status: 200, headers: { "content-type": "application/json" } })) as FetchPix });
+  for (const total of ["1.0", "1e0", "9007199254740993", "-0"]) {
+    const e = await provedorTexto(`{"hasMore":false,"totalCount":${total},"data":[${item}]}`).buscarPorReferencia(ref).then(() => null, (x) => x);
+    assert.ok(e instanceof ProvedorPixError && e.code === "INCERTO", "busca totalCount " + total);
+    const d = await provedorTexto(`{"hasMore":false,"totalCount":${total},"data":[]}`).devolucoes("pay_1").then(() => null, (x) => x);
+    assert.ok(d instanceof ProvedorPixError && d.code === "INCERTO", "devolução totalCount " + total);
+  }
+  assert.equal((await provedorTexto(`{"hasMore":false,"totalCount":1,"data":[${item}]}`).buscarPorReferencia(ref)).length, 1);
+  assert.equal(await provedorTexto("{\"hasMore\":false,\"totalCount\":0,\"data\":[]}").devolucoes("pay_1"), 0);
 });
 
 test("simulador: devolução parcial e total, pagamento em dinheiro e valor divergente", async () => {

@@ -1556,7 +1556,9 @@ test("G4: empresa, ator e permissão vêm da sessão provada; outra empresa não
 // ================================================================== r13 (rodada r14)
 /** Fetch que troca um campo numérico da cobrança `externo` só numa fonte: o GET direto ou a busca pela referência. */
 function umaFonteCom(real: Sim["fetch"], externo: string, fonte: "GET" | "BUSCA", campo: "value" | "netValue" | "paymentDate" | "clientPaymentDate",
-  valor: number | string | null) {
+  valor: number | string | null | { literal: string }) {
+  // r14 P1: { literal } entra no corpo como TEXTO (nunca JSON.stringify de Number, que já teria arredondado).
+  const MARCA = "__literal_r14__";
   return (async (url: string, init: RequestInit) => {
     const resposta = await real(url, init);
     const u = new URL(url);
@@ -1565,9 +1567,12 @@ function umaFonteCom(real: Sim["fetch"], externo: string, fonte: "GET" | "BUSCA"
       && (fonte === "GET" ? caminho === "/payments/" + externo : caminho === "/payments" && u.searchParams.has("externalReference"));
     if (!alvo || resposta.status !== 200) return resposta;
     const j = await resposta.json() as Record<string, unknown> & { data?: Array<Record<string, unknown>> };
-    if (fonte === "GET") j[campo] = valor;
-    else for (const item of j.data ?? []) if (item.id === externo) item[campo] = valor;
-    return new Response(JSON.stringify(j), { status: 200, headers: { "content-type": "application/json" } });
+    const v = valor !== null && typeof valor === "object" ? MARCA : valor;
+    if (fonte === "GET") j[campo] = v;
+    else for (const item of j.data ?? []) if (item.id === externo) item[campo] = v;
+    let corpo = JSON.stringify(j);
+    if (valor !== null && typeof valor === "object") corpo = corpo.split(JSON.stringify(MARCA)).join(valor.literal);
+    return new Response(corpo, { status: 200, headers: { "content-type": "application/json" } });
   }) as Sim["fetch"];
 }
 
@@ -1579,7 +1584,14 @@ test("r13 P1 (G3): fração de centavo em só uma fonte (bruto ou líquido, no G
     // Vizinho a: pagoEm derivado igual nas duas fontes, mas um campo cru de data difere (paymentDate em outro dia) ou falta numa
     // fonte (clientPaymentDate nulo; pagoEm cai no paymentDate, que é o mesmo dia): divergente, o clique recusa.
     const casos = [["GET", "value", 100.000001], ["BUSCA", "value", 100.000001], ["GET", "netValue", 98.500001], ["BUSCA", "netValue", 98.500001],
-      ["GET", "paymentDate", "2026-01-05"], ["BUSCA", "clientPaymentDate", null]] as const;
+      ["GET", "paymentDate", "2026-01-05"], ["BUSCA", "clientPaymentDate", null],
+      // r14 P1: o literal que o JSON.parse arredondaria para o mesmo número da outra fonte (100 e 98.5), em texto no corpo.
+      ["BUSCA", "value", { literal: "100.000000000000001" }], ["GET", "value", { literal: "100.000000000000001" }],
+      ["GET", "netValue", { literal: "98.500000000000001" }], ["BUSCA", "netValue", { literal: "98.500000000000001" }],
+      // r14 vizinho a: data impossível numa fonte.
+      ["GET", "paymentDate", "2026-02-30"],
+      // r14 vizinho b: chave repetida em campo comparado; ficar com a última (100) igualaria a outra fonte.
+      ["GET", "value", { literal: "100.01,\"value\":100" }], ["BUSCA", "netValue", { literal: "1,\"netValue\":98.5" }]] as const;
     for (const [fonte, campo, valor] of casos) {
       const p = await R.pronta(E, cred);
       const d = R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, fonte, campo, valor) });
