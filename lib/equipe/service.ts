@@ -8,6 +8,7 @@ import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
 import { flagLigada, type Ambiente } from '../config/ler';
 import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service';
+import { revogarOfertasAbertas } from './ofertas-invalidar';
 import {
   FUSO, MSG_TURNO_VAZIO, foraDoHorario, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, previsto, refDoSnapshot,
   textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, type Intervalo, type RefFesta, type RefVaga,
@@ -42,13 +43,14 @@ export class EquipeAvisos extends FestaError {
 
 export function equipeLigada(env: Ambiente = process.env) { return flagLigada('EQUIPE_ENABLED', env); }
 
-function hash(v: unknown) { return createHash('sha256').update(JSON.stringify(v)).digest('hex'); }
+/** Exportados para os convites (M02-F2, lib/equipe/convites.ts), que seguem a mesma ordem de travas e as mesmas conferências. */
+export function hash(v: unknown) { return createHash('sha256').update(JSON.stringify(v)).digest('hex'); }
 
-async function schemaInstalado(tx: DbExecutor) {
+export async function schemaInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 
-async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
+export async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, lock);
   const tenant = await provarTenant(tx, s, ctx.empresaSolicitada);
@@ -56,32 +58,32 @@ async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
   return { s, tenant };
 }
 
-async function capacidades(tx: DbExecutor, t: TenantComprovado) {
+export async function capacidades(tx: DbExecutor, t: TenantComprovado) {
   return (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
     [t.membershipId, t.empresaComprovada])).rows.map(r => r.capacidade);
 }
-async function autorizar(tx: DbExecutor, t: TenantComprovado, cap: string) {
+export async function autorizar(tx: DbExecutor, t: TenantComprovado, cap: string) {
   exigir((await capacidades(tx, t)).includes(cap), `Capacidade necessária: ${cap}.`, 403);
 }
 
 type FestaLida = { id: string; contrato_id: string; invalidada_em: string | null };
-async function festaNoTenant(tx: DbExecutor, empresaId: string, id: string) {
+export async function festaNoTenant(tx: DbExecutor, empresaId: string, id: string) {
   return (await tx.query<FestaLida>('SELECT f.id,f.contrato_id,f.invalidada_em::text FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id WHERE f.id=$1 AND fe.empresa_id=$2::uuid',
     [id, empresaId])).rows[0];
 }
 
-type VagaLinha = {
+export type VagaLinha = {
   id: string; festa_id: string; funcao: string; tarefas: string | null; inicio: Date; fim: Date; valor_centavos: number | null; revisao: number;
   ref_versao_id: string; ref_data: string; ref_inicio: string | null; ref_fim: string | null; encerrada_em: string | null; encerrada_motivo: string | null;
   ref_estabelecimento_id: string | null; ref_salao_id: string | null;
 };
-const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
+export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
   v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
   v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id`;
-const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
+export const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
 
 /** Horário (snapshot da versão vigente) e unidade (estabelecimento e salão do fechamento) da festa, para a referência do turno (C7). */
-async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta> {
+export async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta> {
   const u = (await tx.query<{ estabelecimento_id: string | null; salao_id: string | null }>(
     'SELECT estabelecimento_id,salao_id FROM fechamentos WHERE id=$1::uuid', [c.fechamento_id])).rows[0];
   return { ...refDoSnapshot(c.snapshot), estabelecimentoId: u?.estabelecimento_id ?? null, salaoId: u?.salao_id ?? null };
@@ -94,7 +96,7 @@ type DesignacaoLinha = {
 const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_centavos::int AS valor_centavos,d.valor_a_confirmar,
   d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim`;
 
-const local = (d: Date) => localSaoPaulo(new Date(d));
+export const local = (d: Date) => localSaoPaulo(new Date(d));
 
 /** Turno real a partir da entrada local (America/Sao_Paulo), convertido pelo banco. */
 async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaFim: string): Promise<Intervalo> {
@@ -105,7 +107,7 @@ async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaF
 }
 
 /** Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas e de contratação não cancelada. */
-async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
+export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
   return (await tx.query<{ festa_id: string; inicio: Date; fim: Date; funcao: string }>(
     `SELECT v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
@@ -116,7 +118,7 @@ async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string,
       ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, turno.inicio, turno.fim])).rows;
 }
 
-async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null) {
+export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null) {
   const avisos: Aviso[] = [];
   if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
     avisos.push({ tipo: 'CONFLITO', festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
@@ -125,7 +127,7 @@ async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo
   if (foraDoHorario(turno, janelaDaFesta(ref))) avisos.push({ tipo: 'FORA_DO_HORARIO', mensagem: mensagemForaDoHorario(ref) });
   return avisos;
 }
-function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
+export function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
 
 async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
   usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
@@ -147,7 +149,7 @@ async function repeticao(tx: DbExecutor, empresaId: string, chave: string, paylo
 }
 
 /** Nomes de estabelecimentos e salões da empresa (salão com ou sem unidade), para mostrar a transferência. Id de outra empresa não tem nome. */
-async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (string | null | undefined)[], vagas: VagaLinha[] = []) {
+export async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (string | null | undefined)[], vagas: VagaLinha[] = []) {
   const ids = [...new Set([...extras, ...vagas.flatMap(v => [v.ref_estabelecimento_id, v.ref_salao_id])].filter((x): x is string => !!x))];
   if (!ids.length) return new Map<string, string>();
   const r = (await tx.query<{ id: string; nome: string }>(`SELECT e.id,e.nome FROM estabelecimentos e WHERE e.empresa_id=$1::uuid AND e.id=ANY($2::uuid[])
@@ -155,7 +157,7 @@ async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (stri
   [empresaId, ids])).rows;
   return new Map(r.map(x => [x.id, x.nome]));
 }
-const nomeDe = (m: Map<string, string>, id: string | null | undefined) => (id ? m.get(id) ?? 'unidade sem nome' : null);
+export const nomeDe = (m: Map<string, string>, id: string | null | undefined) => (id ? m.get(id) ?? 'unidade sem nome' : null);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Leitura da equipe da festa
@@ -263,12 +265,20 @@ async function titularAberto(a: Ambito, vagaId: string) {
     WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL FOR UPDATE OF d`, [a.tenant.empresaComprovada, vagaId])).rows[0] ?? null;
 }
 function revisaoPendente(v: VagaLinha, ref: RefFesta) { return mudancas(refDaVaga(v), ref).length > 0; }
-const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';
+export const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';
 async function subirRevisao(a: Ambito, vagaId: string) {
   await a.tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [vagaId, a.tenant.empresaComprovada]);
 }
 function exigirRefComData(ref: RefFesta): asserts ref is RefFesta & { data: string } { exigir(ref.data, 'A festa não tem data no contrato.'); }
 const turnoJson = (t: Intervalo) => ({ inicio: local(t.inicio), fim: local(t.fim) });
+
+/** Ações da F1 que mudam os termos ou o titular da vaga: a oferta aberta (M02-F2) deixa de valer, com este motivo. */
+const REVOGA_OFERTA: Partial<Record<ComandoEquipe['acao'], string>> = {
+  editar_vaga: 'A vaga foi alterada (função, tarefas, turno ou valor).',
+  designar: 'O titular foi escolhido direto na vaga.',
+  revisar_turno: 'O turno foi revisado depois da remarcação.',
+  encerrar_vaga: 'A vaga foi encerrada.',
+};
 
 async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unknown>> {
   const { tx, s, tenant, gestao, festaId, c, ref, chave, payloadHash } = a;
@@ -291,6 +301,9 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     return resultado;
   }
   const v = await vagaTravada(a, i.vagaId, i.revisao);
+  // M02-F2: mudança da vaga por fora do convite revoga a oferta aberta na mesma transação (se a ação falhar, nada muda).
+  const revoga = REVOGA_OFERTA[i.acao];
+  if (revoga) await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga, usuarioId: s.usuario_id });
   const pendente = revisaoPendente(v, ref);
   const turnoAtual = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
   if (i.acao === 'editar_vaga') {

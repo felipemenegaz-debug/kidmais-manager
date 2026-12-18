@@ -1,0 +1,89 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+/**
+ * Convites da equipe (M02-F2) — regras puras, sem banco.
+ *
+ * Termos: o que a pessoa aceita. A aprovação de uma reserva (só a Gestão) e a oferta guardam o hash destes termos; mudou
+ * função, tarefas, turno, local, valor ou compensação, o hash muda e a aprovação antiga não serve mais.
+ * Segredo do link: 32 bytes aleatórios em base64url (43 caracteres); no banco, só o sha256 em hex. O segredo vai no
+ * fragmento (#t=), que não chega ao servidor, aos logs, ao Referer nem ao Umami.
+ */
+
+export type Termos = {
+  funcao: string; tarefas: string; inicio: string; fim: string;
+  estabelecimentoId: string | null; salaoId: string | null;
+  valorCentavos: number | null; compensacaoCentavos: number | null;
+};
+
+export type VagaTermos = { funcao: string; tarefas: string | null; inicio: Date | string; fim: Date | string; ref_estabelecimento_id: string | null; ref_salao_id: string | null };
+
+/** Termos atuais da vaga com o valor e a compensação dados (instantes em ISO UTC: independem do fuso de quem lê). */
+export function termosDaVaga(v: VagaTermos, valorCentavos: number | null, compensacaoCentavos: number | null): Termos {
+  return {
+    funcao: v.funcao, tarefas: v.tarefas ?? '', inicio: new Date(v.inicio).toISOString(), fim: new Date(v.fim).toISOString(),
+    estabelecimentoId: v.ref_estabelecimento_id ?? null, salaoId: v.ref_salao_id ?? null,
+    valorCentavos: valorCentavos ?? null, compensacaoCentavos: compensacaoCentavos ?? null,
+  };
+}
+
+/** Hash estável dos termos (ordem fixa dos campos). */
+export function hashTermos(t: Termos) {
+  const ordem = [t.funcao, t.tarefas, t.inicio, t.fim, t.estabelecimentoId, t.salaoId, t.valorCentavos, t.compensacaoCentavos];
+  return createHash('sha256').update(JSON.stringify(ordem)).digest('hex');
+}
+
+export const FORMATO_SEGREDO = /^[A-Za-z0-9_-]{43}$/;
+
+/** Segredo novo do link: só volta na resposta de quem criou ou reemitiu; nunca é gravado nem registrado. */
+export function novoSegredo() {
+  const segredo = randomBytes(32).toString('base64url');
+  return { segredo, hash: hashSegredo(segredo) };
+}
+export function hashSegredo(segredo: string) { return createHash('sha256').update(segredo, 'utf8').digest('hex'); }
+export function segredoConfere(segredo: string, hashGravado: string) {
+  const a = Buffer.from(hashSegredo(segredo), 'hex'), b = Buffer.from(hashGravado, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Prazo do convite: de 15 minutos a 14 dias. */
+export const PRAZO_MIN_MINUTOS = 15;
+export const PRAZO_MAX_MINUTOS = 14 * 24 * 60;
+
+/** Vencida quando agora >= prazo (pela hora do servidor; nada depende de rotina). */
+export function vencida(prazo: Date | string, agora: Date) { return agora.getTime() >= new Date(prazo).getTime(); }
+
+export type EstadoOferta = 'ABERTA' | 'ACEITA' | 'RECUSADA' | 'VENCIDA' | 'REVOGADA';
+export type SituacaoVaga = 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA';
+
+/**
+ * Situação da vaga no painel: titular por aceite = ACEITA; titular direto = COBERTA; oferta aberta no prazo = AGUARDANDO;
+ * última oferta recusada ou vencida (inclusive aberta com prazo passado) = RECUSADA/VENCIDA; senão DESCOBERTA.
+ */
+export function situacaoDaVaga(e: { encerrada: boolean; titular: boolean; titularPorAceite: boolean; ultima: { estado: EstadoOferta; prazo: Date | string } | null }, agora: Date): SituacaoVaga {
+  if (e.encerrada) return 'ENCERRADA';
+  if (e.titular) return e.titularPorAceite ? 'ACEITA' : 'COBERTA';
+  const u = e.ultima;
+  if (!u) return 'DESCOBERTA';
+  if (u.estado === 'ABERTA') return vencida(u.prazo, agora) ? 'VENCIDA' : 'AGUARDANDO';
+  if (u.estado === 'RECUSADA') return 'RECUSADA';
+  if (u.estado === 'VENCIDA') return 'VENCIDA';
+  return 'DESCOBERTA';
+}
+
+export type ReservaResumo = { id: string; prestadorId: string; ordem: number; aprovada: boolean; termosValem: boolean; ativo: boolean };
+
+/**
+ * Próxima reserva elegível depois de recusa ou vencimento: a primeira na ordem, aprovada para os termos atuais, com cadastro
+ * ativo e que ainda não teve oferta nesta vaga (quem recusou ou deixou vencer não volta sozinho). Só indica: nada é automático.
+ */
+export function proximaReserva(reservas: ReservaResumo[], jaOfertados: Set<string>) {
+  return [...reservas].sort((a, b) => a.ordem - b.ordem).find(r => r.aprovada && r.termosValem && r.ativo && !jaOfertados.has(r.prestadorId)) ?? null;
+}
+
+/** Ordem nova: exatamente as mesmas reservas ativas, sem repetição. */
+export function ordemValida(atuais: string[], nova: string[]) {
+  return nova.length === atuais.length && new Set(nova).size === nova.length && nova.every(id => atuais.includes(id));
+}
+
+// Mensagem pronta e links (sem node:crypto, usados também na tela): lib/equipe/convites-mensagem.ts.
+export { linkDoConvite, linkWhatsApp, mensagemPronta, textoValor, type DadosMensagem } from './convites-mensagem.ts';

@@ -37,6 +37,7 @@ test('matriz de planos (29/11/2026): Wall-e no Profissional e no Premium, Essenc
         ORCAMENTO_ONLINE: { essencial: false, profissional: true, premium: true },
         MARKETING: { essencial: false, profissional: true, premium: true },
         ATENDIMENTO_WHATSAPP: { essencial: false, profissional: true, premium: true },
+        EQUIPE_CONVITES: { essencial: false, profissional: true, premium: true },
     } as const;
     assert.deepEqual(Object.keys(RECURSOS_POR_PLANO).sort(), Object.keys(esperado).sort());
     for (const [recurso, planos] of Object.entries(esperado)) for (const [plano, inclui] of Object.entries(planos))

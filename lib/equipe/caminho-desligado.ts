@@ -14,7 +14,9 @@ import { flagLigada, type Ambiente } from '../config/ler.ts';
  * recusam a chamada de qualquer jeito.
  */
 
-const CAMINHOS = [/^\/api\/admin\/equipe(?:\/|$)/, /^\/api\/admin\/festas\/[^/]+\/equipe(?:\/|$)/];
+// M02-F2: a resposta pública do convite (/api/acesso/equipe) também some com a chave desligada; a página
+// /acesso/equipe continua existindo e mostra só a entrada genérica.
+const CAMINHOS = [/^\/api\/admin\/equipe(?:\/|$)/, /^\/api\/admin\/festas\/[^/]+\/equipe(?:\/|$)/, /^\/api\/acesso\/equipe(?:\/|$)/];
 
 /** Caminho privado (pasta "_kidmais" fora do roteamento): a reescrita cai sempre na 404 global. */
 export const DESTINO_INEXISTENTE = '/_kidmais/rota-inexistente';

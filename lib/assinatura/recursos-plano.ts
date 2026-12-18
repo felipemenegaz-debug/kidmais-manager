@@ -22,12 +22,16 @@ import type { PlanoComercialId } from './planos-comerciais.ts';
  *                         NÃO é conferido por recursoIncluido: o portão do atendimento (lib/whatsapp/atendimento/
  *                         multiempresa.ts) segue a ordem própria de §2.3 (isenção, contrato, teste, legado) e nega sem
  *                         informação. Esta linha é a matriz declarada que aquele portão lê.
+ *   EQUIPE_CONVITES     → reservas em ordem e convites com link para a equipe da festa (M02-F2, D-EF-2): Profissional e
+ *                         Premium. O Essencial segue com o cadastro e a escala da F1; o histórico continua visível em
+ *                         qualquer plano (só criar reserva e convite é barrado). Conferido em lib/equipe/convites.ts.
  */
 export const RECURSOS_POR_PLANO = {
     FINANCEIRO_COMPLETO: ['profissional', 'premium'],
     ORCAMENTO_ONLINE: ['profissional', 'premium'],
     MARKETING: ['profissional', 'premium'],
     ATENDIMENTO_WHATSAPP: ['profissional', 'premium'],
+    EQUIPE_CONVITES: ['profissional', 'premium'],
 } as const satisfies Record<string, readonly PlanoComercialId[]>;
 export type RecursoPlano = keyof typeof RECURSOS_POR_PLANO;
 
@@ -36,6 +40,7 @@ const RECUSA: Record<RecursoPlano, string> = {
     ORCAMENTO_ONLINE: 'O orçamento online não faz parte do plano contratado.',
     MARKETING: 'Marketing (campanhas, site e automações) não faz parte do plano contratado.',
     ATENDIMENTO_WHATSAPP: 'O Atendimento WhatsApp não faz parte do plano contratado.',
+    EQUIPE_CONVITES: 'Reservas e convites com link para a equipe fazem parte dos planos Profissional e Premium. No seu plano, continue escalando a equipe direto em cada vaga.',
 };
 
 export function planoIncluiRecurso(plano: PlanoComercialId, recurso: RecursoPlano) {

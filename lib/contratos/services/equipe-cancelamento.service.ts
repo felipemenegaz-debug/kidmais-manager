@@ -1,5 +1,6 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { flagLigada, type Ambiente } from '../../config/ler.ts';
+import { revogarOfertasAbertas } from '../../equipe/ofertas-invalidar.ts';
 
 /**
  * Equipe da festa vista de fora do módulo da equipe (M02-F1): cancelamento, remoção da festa e retomada.
@@ -36,6 +37,9 @@ async function encerrar(tx: DbExecutor, empresaId: string, vagas: VagaAberta[], 
   extra: (festaId: string) => Record<string, unknown>) {
   if (!vagas.length) return { vagas: 0, designacoes: 0 };
   const ids = vagas.map(v => v.id);
+  // M02-F2: convite aberto das vagas encerradas é revogado junto (sem a 168, nada). Evento sem autor (SISTEMA) na
+  // reconciliação automática; com autor (PAINEL) no cancelamento.
+  await revogarOfertasAbertas(tx, { empresaId, vagaIds: ids, motivo: texto, usuarioId: encerradaPor });
   const fechadas = (await tx.query<{ vaga_id: string }>(`UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4
     WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND fim_vigencia IS NULL RETURNING vaga_id`, [empresaId, ids, texto, encerradaPor])).rows;
   await tx.query(`UPDATE festa_vagas SET encerrada_em=clock_timestamp(),encerrada_motivo=$3,revisao=revisao+1,atualizado_em=clock_timestamp()

@@ -11,7 +11,8 @@ import { flagLigada } from "../config/ler.ts";
  */
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const fonte = (p: string) => readFileSync(resolve(raiz, p), "utf8");
-const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts"];
+const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts"];
+const PUBLICA = "app/api/acesso/equipe/route.ts";
 
 test("EQUIPE_ENABLED: desligada sem a variável; só \"true\" liga", () => {
   assert.equal(flagLigada("EQUIPE_ENABLED", {}), false);
@@ -30,10 +31,10 @@ test("rotas: cada handler confere a flag antes de tudo e, desligada, responde co
   // (cabeçalhos comparados em components/admin/contrato-proxy.test.ts).
   assert.match(proxy, /const passar = equipeDesligadaNoCaminho\(request\.nextUrl\.pathname, process\.env\)\s*\? NextResponse\.rewrite\(new URL\(DESTINO_INEXISTENTE, request\.url\)/);
   assert.match(proxy, /return comContagem\(comMoldura\(comIndexacao\(passar\), politica\), request, host, "passar"\);/);
-  for (const rota of ROTAS) {
+  for (const rota of [...ROTAS, PUBLICA]) {
     const s = fonte(rota);
     const handlers = [...s.matchAll(/function (GET|POST|PUT|PATCH|DELETE)\b[^{]*\{([\s\S]*?)\n\}\)?;?\n/g)];
-    assert.ok(handlers.length >= 2, `${rota}: handlers não encontrados`);
+    assert.ok(handlers.length >= (rota === PUBLICA ? 1 : 2), `${rota}: handlers não encontrados`);
     for (const [, metodo, corpo] of handlers) {
       const linhas = corpo.split("\n").map((l) => l.trim()).filter(Boolean);
       assert.ok(linhas.some((l) => l === "if (!equipeLigada()) return desligada();"), `${rota} ${metodo} sem a flag`);
@@ -68,4 +69,29 @@ test("cancelamento da contratação encerra a equipe no mesmo tx, depois do esto
   assert.match(s, /import \{encerrarEquipeDoContrato\} from '\.\/equipe-cancelamento\.service';/);
   const i = s.indexOf("await encerrarEquipeDoContrato(tx, autoridade.empresaId, id, s.usuario_id, motivo);");
   assert.ok(i > 0 && s.indexOf("reverterCreditoSemBaixa") < i, "encerrarEquipeDoContrato com o tx do cancelamento, depois do estorno");
+});
+
+test("M02-F2: só o serviço dos convites confere o plano; F1, página pública e domínio não importam plano nem IA", () => {
+  assert.match(fonte("lib/equipe/convites.ts"), /import \{ exigirRecursoPlano, recursoIncluido \} from '\.\.\/assinatura\/recursos-plano';/);
+  assert.match(fonte("lib/equipe/convites.ts"), /exigirRecursoPlano\(tx, empresaId, 'EQUIPE_CONVITES'\)/);
+  for (const arquivo of ["lib/equipe/convites-publico.ts", "lib/equipe/convites-dominio.ts", "lib/equipe/convites-schema.ts", "lib/equipe/convites-mensagem.ts", "lib/equipe/ofertas-invalidar.ts", PUBLICA]) {
+    const s = fonte(arquivo);
+    const imports = [...s.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    for (const i of imports) assert.doesNotMatch(i, /assinatura|recursos-plano|financeiro|pagamentos|contas|\/ai\/|\/ia\/|openai|anthropic|whatsapp|gupshup/i, `${arquivo} importa ${i}`);
+    assert.doesNotMatch(s, /(INSERT INTO|UPDATE|DELETE FROM)\s+(public\.)?(financeiro_|titulos|contas_pagar|assinatura_)/i, `${arquivo} escreve fora da equipe`);
+  }
+});
+
+test("M02-F2: link público só por POST, segredo fora da URL, sem cache, sem Referer e sem indexação; nada é enviado pelo sistema", () => {
+  const rota = fonte(PUBLICA);
+  assert.doesNotMatch(rota, /export const (GET|HEAD)\b/, "GET/HEAD não respondem detalhes");
+  assert.match(fonte("lib/equipe/http.ts"), /no-store/);
+  const layout = fonte("app/acesso/equipe/layout.tsx");
+  assert.match(layout, /referrer: 'no-referrer'/);
+  assert.match(layout, /robots: \{ index: false, follow: false \}/);
+  assert.doesNotMatch(layout + fonte("app/acesso/equipe/page.tsx"), /data-website-id|umami\.js|from ['"][^'"]*(umami|analytics)/i);
+  assert.match(fonte("lib/equipe/convites-publico.ts"), /hashSegredo|segredoConfere/);
+  // Mensagem pronta: só copiar ou wa.me; nenhuma chamada de envio.
+  for (const arquivo of ["lib/equipe/convites.ts", "lib/equipe/convites-mensagem.ts", "components/festas/FestaEquipe.tsx"])
+    assert.doesNotMatch(fonte(arquivo), /enviarMensagem|enviarWhatsApp|gupshup|graph\.facebook/i, `${arquivo} envia mensagem`);
 });
