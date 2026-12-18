@@ -93,7 +93,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -145,7 +145,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -414,7 +414,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -979,4 +979,22 @@ test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar ta
   assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais167_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
   // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vagas', 'festa_equipe_eventos']);
+});
+
+test('168: quatro tabelas novas dos convites da equipe; tudo ou nada, sem alterar tabela existente nem linha', () => {
+  const d = g.MIGRATIONS['168'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
+    'kidmais168_aceite_imutavel()']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/);
+  const {migration} = g.carregar(raiz, '168');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 168 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['festa_designacoes', 'festa_vagas', 'prestadores', 'usuarios_administrativos']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  // Gatilho só no aceite (tabela nova).
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vaga_aceites']);
 });

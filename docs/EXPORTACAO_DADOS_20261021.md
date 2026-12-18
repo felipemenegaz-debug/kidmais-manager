@@ -590,6 +590,17 @@ Testes: `lib/equipe/equipe.postgres.test.ts` ("C1/prova 1 ..." e "C11/Q7 + prova
 mesmo usuário, inclusive com duas empresas) e
 `lib/exportacao/exportacao.postgres.test.ts` nos modelos 098 (sem a 167) e 167.
 
+## Reservas e convites da equipe (168, M02-F2)
+
+- **Com a 168 no banco**, 4 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/equipe_reservas` (`festa_vaga_reservas`), `festas/equipe_convites` (`festa_vaga_ofertas`),
+  `festas/equipe_aceites` (`festa_vaga_aceites`) e `festas/equipe_convite_eventos` (`festa_equipe_convite_eventos`).
+- O hash do segredo do link (`festa_vaga_ofertas.token_hash`) **não** entra: cai no padrão `SEGREDO`. O segredo em si
+  nunca é gravado. Retrato das colunas: `lib/exportacao/colunas-esperadas-168.json`.
+- **Sem a 168**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 168, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`

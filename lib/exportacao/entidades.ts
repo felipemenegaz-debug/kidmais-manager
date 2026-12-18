@@ -197,6 +197,11 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/equipe_vagas', tabela: 'festa_vagas', grupo: 'Festas', descricao: 'Vagas da equipe de cada festa (função, tarefas, turno e valor).', onde: EMP, migracao: '167' },
     { arquivo: 'festas/equipe_designacoes', tabela: 'festa_designacoes', grupo: 'Festas', descricao: 'Titulares das vagas e o histórico de trocas, com valor e motivo.', onde: EMP, migracao: '167' },
     { arquivo: 'festas/equipe_eventos', tabela: 'festa_equipe_eventos', grupo: 'Festas', descricao: 'Histórico de alterações da equipe.', onde: EMP, migracao: '167' },
+    // 168 (M02-F2): reservas, convites, aceites e histórico. O hash do segredo do link (token_hash) sai pelo padrão SEGREDO.
+    { arquivo: 'festas/equipe_reservas', tabela: 'festa_vaga_reservas', grupo: 'Festas', descricao: 'Reservas de cada vaga, em ordem, com a aprovação da Gestão (valor e compensação).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_convites', tabela: 'festa_vaga_ofertas', grupo: 'Festas', descricao: 'Convites enviados pelo link: termos, valor, prazo e desfecho (sem o segredo do link).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_aceites', tabela: 'festa_vaga_aceites', grupo: 'Festas', descricao: 'Aceites dos convites (termos aceitos e origem: posse do link).', onde: EMP, migracao: '168' },
+    { arquivo: 'festas/equipe_convite_eventos', tabela: 'festa_equipe_convite_eventos', grupo: 'Festas', descricao: 'Histórico das reservas e dos convites.', onde: EMP, migracao: '168' },
     { arquivo: 'festas/solicitacoes', tabela: 'festa_solicitacoes', grupo: 'Festas', descricao: 'Solicitações da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/tarefas', tabela: 'festa_tarefas', grupo: 'Festas', descricao: 'Tarefas da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/areas', tabela: 'festa_areas', grupo: 'Festas', descricao: 'Áreas da equipe.', onde: EMP },

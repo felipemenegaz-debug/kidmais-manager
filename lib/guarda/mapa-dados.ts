@@ -147,6 +147,11 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_vagas: { CONTRATO: "tarefas", HISTORICO: "encerrada_motivo", SEM_DADO_PESSOAL: "funcao" },
   festa_designacoes: { HISTORICO: "motivo_fim" },
   festa_equipe_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
+  // 168 (convites da equipe): termos e eventos são histórico da contratação do profissional; hashes e estados são técnicos.
+  festa_vaga_reservas: { SEM_DADO_PESSOAL: "termos_hash" },
+  festa_vaga_ofertas: { HISTORICO: "termos motivo_fim", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
+  festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
+  festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
   festa_pessoas: { CONTRATO: "documento_hash email nome whatsapp", SEM_DADO_PESSOAL: "papel" },
   festa_solicitacoes: { CONTRATO: "conteudo_solicitado descricao motivo_cancelamento", SEM_DADO_PESSOAL: "tipo" },
   festa_tarefas: { CONTRATO: "descricao titulo", SEM_DADO_PESSOAL: "categoria estado prioridade" },
