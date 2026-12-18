@@ -4,16 +4,18 @@ import { FORMATO_SEGREDO, PRAZO_MAX_MINUTOS, PRAZO_MIN_MINUTOS } from './convite
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
 const centavos = z.number().int().min(0).max(99999999);
 const base = { chave: uuid, versaoId: uuid, vagaId: uuid };
+const lista = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
- * Comandos das reservas e convites (M02-F2). Todos levam a versão vigente da festa vista na tela; a oferta leva também a
- * revisão da vaga. Valores (aprovação) só da Gestão; quem só opera cria a oferta da reserva aprovada sem mandar valor.
+ * Comandos das reservas e convites (M02-F2). Todos levam a versão vigente da festa vista na tela; a oferta e a aprovação
+ * levam também a revisão da vaga; os comandos da lista de reservas levam a versão da lista vista na tela (r2, P1).
+ * Valores (aprovação) só da Gestão; quem só opera cria a oferta da reserva aprovada sem mandar valor.
  */
 export const comandoConviteSchema = z.discriminatedUnion('acao', [
-  z.object({ acao: z.literal('adicionar_reserva'), ...base, prestadorId: uuid }).strict(),
-  z.object({ acao: z.literal('reordenar_reservas'), ...base, ordem: z.array(uuid).min(1).max(50) }).strict(),
-  z.object({ acao: z.literal('remover_reserva'), ...base, reservaId: uuid }).strict(),
-  z.object({ acao: z.literal('aprovar_reserva'), ...base, reservaId: uuid, valorCentavos: centavos, compensacaoCentavos: centavos }).strict(),
+  z.object({ acao: z.literal('adicionar_reserva'), ...base, lista, prestadorId: uuid }).strict(),
+  z.object({ acao: z.literal('reordenar_reservas'), ...base, lista, ordem: z.array(uuid).min(1).max(50) }).strict(),
+  z.object({ acao: z.literal('remover_reserva'), ...base, lista, reservaId: uuid }).strict(),
+  z.object({ acao: z.literal('aprovar_reserva'), ...base, lista, revisao: z.number().int().min(1), reservaId: uuid, valorCentavos: centavos, compensacaoCentavos: centavos }).strict(),
   z.object({ acao: z.literal('criar_oferta'), ...base, revisao: z.number().int().min(1), reservaId: uuid,
     prazoMinutos: z.number().int().min(PRAZO_MIN_MINUTOS).max(PRAZO_MAX_MINUTOS),
     valorCentavos: centavos.optional(), compensacaoCentavos: centavos.optional(), confirmarAvisos: z.boolean().default(false) }).strict(),

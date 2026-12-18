@@ -108,8 +108,8 @@ async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaF
 
 /** Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas e de contratação não cancelada. */
 export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
-  return (await tx.query<{ festa_id: string; inicio: Date; fim: Date; funcao: string }>(
-    `SELECT v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
+  return (await tx.query<{ designacao_id: string; festa_id: string; inicio: Date; fim: Date; funcao: string }>(
+    `SELECT d.id AS designacao_id,v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
        JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
        JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'

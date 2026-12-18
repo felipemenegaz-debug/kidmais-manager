@@ -10,7 +10,8 @@ import {
   abrir, autorizar, avisosDoTurno, capacidades, COLUNAS_VAGA, decidirAvisos, festaNoTenant, hash, local, MSG_REVISAR, MSG_SO_GESTAO_VALOR,
   MSG_TELA_ANTIGA_FESTA, MSG_TELA_ANTIGA_VAGA, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type Contexto, type VagaLinha,
 } from './service';
-import { hashTermos, novoSegredo, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, type EstadoOferta, type SituacaoVaga } from './convites-dominio';
+import { conflitos } from './service';
+import { hashTermos, novoSegredo, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta, type SituacaoVaga } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
 /**
@@ -33,6 +34,10 @@ export const MSG_LISTA_MUDOU = 'A lista de reservas mudou. Atualize a tela.';
 export const MSG_NAO_APROVADA = 'Esta reserva ainda não foi aprovada pela Gestão.';
 export const MSG_CONVITE_FECHADO = 'Este convite não está mais aberto.';
 export const MSG_CONVITES_INDISPONIVEIS = 'Reservas e convites ainda não estão disponíveis.';
+export const MOTIVO_NOVA_APROVACAO = 'A Gestão aprovou novos termos para esta reserva.';
+
+/** Hora gravada pelo banco (timestamptz em texto ou Date) como horário local de São Paulo, "AAAA-MM-DDTHH:MM". */
+const localDoBanco = (t: string | Date | null) => t === null ? null : localSaoPaulo(new Date(t));
 
 export async function convitesInstalados(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.festa_vaga_reservas') IS NOT NULL AND to_regclass('public.festa_vaga_ofertas') IS NOT NULL
@@ -84,11 +89,11 @@ const COLUNAS_RESERVA = `r.id,r.vaga_id,r.prestador_id,r.ordem,r.termos_hash,r.v
 type OfertaLinha = {
   id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string; valor_centavos: number | null;
   compensacao_centavos: number | null; prazo: Date; estado: EstadoOferta; emissoes: number; link_emitido_em: string; link_aberto_em: string | null;
-  encerrada_em: string | null; motivo_fim: string | null; criado_em: string; nome: string; telefone: string | null;
+  encerrada_em: Date | null; motivo_fim: string | null; criado_em: Date; nome: string; telefone: string | null;
 };
 const COLUNAS_OFERTA = `o.id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.emissoes,o.link_emitido_em::text AS link_emitido_em,
-  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em::text AS encerrada_em,o.motivo_fim,o.criado_em::text AS criado_em,p.nome,p.telefone`;
+  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em,o.motivo_fim,o.criado_em,p.nome,p.telefone`;
 
 async function reservasAtivas(tx: DbExecutor, empresaId: string, vagaIds: string[], lock = false) {
   if (!vagaIds.length) return [];
@@ -102,6 +107,7 @@ async function titularAberto(tx: DbExecutor, empresaId: string, vagaId: string) 
 }
 
 const termosValem = (v: VagaLinha, r: ReservaLinha) => !!r.termos_hash && hashTermos(termosDaVaga(v, r.valor_centavos, r.compensacao_centavos)) === r.termos_hash;
+const listaDe = (rs: ReservaLinha[]) => versaoDaLista(rs);
 
 type AmbitoConvite = { tx: DbExecutor; s: SessaoAdmin; tenant: TenantComprovado; gestao: boolean; festaId: string; c: Contrato; ref: RefFesta; v: VagaLinha; chave: string; payloadHash: string };
 
@@ -118,9 +124,12 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     exigir(p, 'Profissional não encontrado.', 404);
     exigir(p.ativo, 'Profissional inativo: reative o cadastro antes de reservar.');
     const atuais = await reservasAtivas(tx, empresaId, [v.id], true);
+    exigir(listaDe(atuais) === i.lista, MSG_LISTA_MUDOU);
     exigir(!atuais.some(r => r.prestador_id === p.id), 'Este profissional já está na lista de reservas desta vaga.');
     exigir(atuais.length < 50, 'A lista de reservas desta vaga está cheia.');
-    const ordem = atuais.reduce((m, r) => Math.max(m, r.ordem), 0) + 1;
+    // Posições compactas: a lista ativa volta a 1..n antes de entrar a nova (remoções não deixam buracos crescendo).
+    for (const [n, r] of atuais.entries()) if (r.ordem !== n + 1) await tx.query('UPDATE festa_vaga_reservas SET ordem=$3 WHERE id=$1 AND empresa_id=$2', [r.id, empresaId, n + 1]);
+    const ordem = atuais.length + 1;
     const r = (await tx.query<{ id: string }>(`INSERT INTO festa_vaga_reservas(empresa_id,festa_id,vaga_id,prestador_id,ordem,criado_por) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
       [empresaId, festaId, v.id, p.id, ordem, s.usuario_id])).rows[0];
     const resultado = { vagaId: v.id, reservaId: r.id };
@@ -129,7 +138,7 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
   }
   if (i.acao === 'reordenar_reservas') {
     const atuais = await reservasAtivas(tx, empresaId, [v.id], true);
-    exigir(ordemValida(atuais.map(r => r.id), i.ordem), MSG_LISTA_MUDOU);
+    exigir(listaDe(atuais) === i.lista && ordemValida(atuais.map(r => r.id), i.ordem), MSG_LISTA_MUDOU);
     for (const [n, id] of i.ordem.entries()) await tx.query('UPDATE festa_vaga_reservas SET ordem=$3 WHERE id=$1 AND empresa_id=$2', [id, empresaId, n + 1]);
     const resultado = { vagaId: v.id };
     await eventoConvite(tx, { ...base, tipo: 'RESERVA_REORDENADA', dados: {
@@ -137,7 +146,9 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     return { resultado };
   }
   if (i.acao === 'remover_reserva') {
-    const r = (await reservasAtivas(tx, empresaId, [v.id], true)).find(x => x.id === i.reservaId);
+    const atuais = await reservasAtivas(tx, empresaId, [v.id], true);
+    exigir(listaDe(atuais) === i.lista, MSG_LISTA_MUDOU);
+    const r = atuais.find(x => x.id === i.reservaId);
     exigir(r, 'Reserva não encontrada.', 404);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, r.id])).rowCount;
     exigir(!aberta, 'Esta reserva tem convite aguardando resposta: revogue o convite antes de remover.');
@@ -148,13 +159,29 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
   }
   if (i.acao === 'aprovar_reserva') {
     exigir(gestao, MSG_SO_GESTAO_VALOR, 403);
+    // Aprovação sobre a vaga e a lista que a tela viu (r2, P1): edição do turno ou da lista em paralelo = tela antiga.
+    exigir(v.revisao === i.revisao, MSG_TELA_ANTIGA_VAGA);
     exigir(!pendente, MSG_REVISAR);
-    const r = (await reservasAtivas(tx, empresaId, [v.id], true)).find(x => x.id === i.reservaId);
+    const atuais = await reservasAtivas(tx, empresaId, [v.id], true);
+    exigir(listaDe(atuais) === i.lista, MSG_LISTA_MUDOU);
+    const r = atuais.find(x => x.id === i.reservaId);
     exigir(r, 'Reserva não encontrada.', 404);
     exigir(r.ativo, 'Profissional inativo: reative o cadastro antes de aprovar.');
     const termos = termosDaVaga(v, i.valorCentavos, i.compensacaoCentavos);
+    const termosHash = hashTermos(termos);
+    // Nova aprovação com termos diferentes revoga o convite aberto desta reserva na mesma transação (r2, decisão 8): a tela
+    // aberta antes da nova aprovação não aceita os termos antigos.
+    const abertas = (await tx.query<{ id: string; termos_hash: string }>(`SELECT id,termos_hash FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid
+      AND estado='ABERTA' FOR UPDATE`, [empresaId, r.id])).rows;
+    for (const o of abertas) if (o.termos_hash !== termosHash) {
+      const fim = (await tx.query<{ estado: string; motivo_fim: string }>(`UPDATE festa_vaga_ofertas SET estado=CASE WHEN clock_timestamp()>=prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+          encerrada_em=clock_timestamp(),motivo_fim=CASE WHEN clock_timestamp()>=prazo THEN 'Prazo encerrado' ELSE $3 END
+        WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA' RETURNING estado,motivo_fim`, [o.id, empresaId, MOTIVO_NOVA_APROVACAO])).rows[0];
+      if (fim) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
+        tipo: fim.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: fim.motivo_fim } });
+    }
     await tx.query(`UPDATE festa_vaga_reservas SET termos_hash=$3,valor_centavos=$4,compensacao_centavos=$5,aprovada_em=clock_timestamp(),aprovada_por=$6
-      WHERE id=$1 AND empresa_id=$2`, [r.id, empresaId, hashTermos(termos), i.valorCentavos, i.compensacaoCentavos, s.usuario_id]);
+      WHERE id=$1 AND empresa_id=$2`, [r.id, empresaId, termosHash, i.valorCentavos, i.compensacaoCentavos, s.usuario_id]);
     const resultado = { vagaId: v.id, reservaId: r.id };
     await eventoConvite(tx, { ...base, reservaId: r.id, prestadorId: r.prestador_id, tipo: 'RESERVA_APROVADA', dados: {
       nome: r.nome, termos: { funcao: termos.funcao, tarefas: termos.tarefas, turno: { inicio: local(v.inicio), fim: local(v.fim) } }, resultado },
@@ -179,13 +206,17 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
     const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id);
     decidirAvisos(avisos, i.confirmarAvisos);
+    // Conflitos confirmados pelo buffet agora ficam gravados na oferta: no aceite só um conflito NOVO segura (r2, decisão 2).
+    const autorizados = [...new Set((await conflitos(tx, empresaId, r.prestador_id, turno, v.id)).map(c => c.designacao_id))].slice(0, 50);
     const revisao = (await tx.query<{ revisao: number }>('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 RETURNING revisao',
       [v.id, empresaId])).rows[0].revisao;
     const { segredo, hash: tokenHash } = novoSegredo();
-    const o = (await tx.query<{ id: string; prazo: Date }>(`INSERT INTO festa_vaga_ofertas(empresa_id,festa_id,vaga_id,reserva_id,prestador_id,vaga_revisao,termos,termos_hash,
-        valor_centavos,compensacao_centavos,prazo,token_hash,criado_por)
-      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,clock_timestamp()+make_interval(mins=>$11::int),$12,$13) RETURNING id,prazo`,
-    [empresaId, festaId, v.id, r.id, r.prestador_id, revisao, JSON.stringify(termos), termosHash, valor, compensacao, i.prazoMinutos, tokenHash, s.usuario_id])).rows[0];
+    // Um só relógio para criação, emissão e prazo (a restrição de prazo da 168 compara com criado_em).
+    const o = (await tx.query<{ id: string; prazo: Date }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+      INSERT INTO festa_vaga_ofertas(empresa_id,festa_id,vaga_id,reserva_id,prestador_id,vaga_revisao,termos,termos_hash,
+        valor_centavos,compensacao_centavos,prazo,token_hash,criado_por,criado_em,link_emitido_em,conflitos_autorizados)
+      SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,agora.t+make_interval(mins=>$11::int),$12,$13,agora.t,agora.t,$14::uuid[] FROM agora RETURNING id,prazo`,
+    [empresaId, festaId, v.id, r.id, r.prestador_id, revisao, JSON.stringify(termos), termosHash, valor, compensacao, i.prazoMinutos, tokenHash, s.usuario_id, autorizados])).rows[0];
     const resultado = { vagaId: v.id, ofertaId: o.id, prazo: new Date(o.prazo).toISOString(), revisao };
     await eventoConvite(tx, { ...base, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id, tipo: 'OFERTA_CRIADA', dados: {
       nome: r.nome, prazo: localSaoPaulo(new Date(o.prazo)), avisos: avisos.map(x => x.tipo), resultado }, valores: { valor, compensacao } });
@@ -199,7 +230,9 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
   if (i.acao === 'gerar_link') {
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
-    await tx.query('UPDATE festa_vaga_ofertas SET token_hash=$3,emissoes=emissoes+1,link_emitido_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [o.id, empresaId, tokenHash]);
+    // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.
+    await tx.query('UPDATE festa_vaga_ofertas SET token_hash=$3,emissoes=emissoes+1,link_emitido_em=clock_timestamp(),link_aberto_em=NULL WHERE id=$1 AND empresa_id=$2',
+      [o.id, empresaId, tokenHash]);
     const resultado = { vagaId: v.id, ofertaId: o.id, prazo: new Date(o.prazo).toISOString() };
     await eventoConvite(tx, { ...base, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id, tipo: 'LINK_GERADO', dados: { nome: o.nome, emissao: o.emissoes + 1, resultado } });
     return { resultado, segredo };
@@ -218,8 +251,9 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
     exigir(await convitesInstalados(tx), MSG_CONVITES_INDISPONIVEIS, 503);
     await autorizar(tx, tenant, 'FESTA_OPERAR');
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
-    // D-EF-2: reservas e convites só no Profissional e no Premium, conferido aqui (o Essencial segue com a F1).
-    await exigirRecursoPlano(tx, empresaId, 'EQUIPE_CONVITES');
+    // D-EF-2: reservas e convites só no Profissional e no Premium, conferido aqui (o Essencial segue com a F1). Revogar o
+    // convite que ficou aberto depois de mudar para o Essencial continua permitido (decisão 1 do maestro, r2).
+    if (i.acao !== 'revogar_oferta') await exigirRecursoPlano(tx, empresaId, 'EQUIPE_CONVITES');
     const pre = await festaNoTenant(tx, empresaId, festaId);
     exigir(pre, 'Festa não encontrada.', 404);
     const c = await contratoDaFesta(tx, pre.contrato_id, true);
@@ -251,7 +285,8 @@ const PROXIMO: Record<SituacaoVaga, string> = {
 /** O que fazer agora em cada vaga (texto curto para a tela). */
 function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
   if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
-  if (!e.noPlano) return 'Escale direto na vaga. Reservas e convites com link estão nos planos Profissional e Premium.';
+  // Fora do plano, só o aviso do topo da equipe (P3 da r1): nada repetido em cada vaga.
+  if (!e.noPlano) return null;
   if (e.pendente) return 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.';
   if (sit === 'AGUARDANDO') return `Aguardando resposta até ${e.prazo}. Se precisar, gere o link de novo ou revogue o convite.`;
   if (e.proxima) return `${PROXIMO[sit]} Próxima reserva: ${e.proxima}. Crie o convite com um toque.`;
@@ -291,7 +326,8 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const t = titulares.find(x => x.vaga_id === v.id) ?? null;
       const encerrada = !!v.encerrada_em;
       const sit = situacaoDaVaga({ encerrada, titular: !!t, titularPorAceite: !!t?.por_aceite, ultima: ultima ? { estado: ultima.estado, prazo: ultima.prazo } : null }, agora);
-      const rs = reservas.filter(r => r.vaga_id === v.id).map(r => ({ r, valem: termosValem(v, r) }));
+      const daLista = reservas.filter(r => r.vaga_id === v.id);
+      const rs = daLista.map(r => ({ r, valem: termosValem(v, r) }));
       const ofertados = new Set(daVaga.map(o => o.prestador_id));
       const prox = (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
         ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), ofertados) : null;
@@ -299,7 +335,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const pendente = !encerrada && mudancas(refDaVaga(v), ref).length > 0;
       const aberta = ultima && ultima.estado === 'ABERTA' && !vencida(ultima.prazo, agora) ? ultima : null;
       return {
-        vagaId: v.id, revisao: v.revisao, funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
+        vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
         oQueFazer: oQueFazer(sit, { noPlano, pendente, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
           prazo: aberta ? localSaoPaulo(new Date(aberta.prazo)).replace('T', ' ') : null }),
@@ -315,16 +351,16 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
           ...valores({ valorCentavos: aberta.valor_centavos, compensacaoCentavos: aberta.compensacao_centavos }),
         } : null,
         historico: daVaga.map(o => ({
-          id: o.id, nome: o.nome, estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado, criadoEm: o.criado_em,
-          prazo: new Date(o.prazo).toISOString(), encerradaEm: o.encerrada_em, motivoFim: o.motivo_fim,
+          id: o.id, nome: o.nome, estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado, criadoEm: localDoBanco(o.criado_em)!,
+          prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.motivo_fim,
           ...valores({ valorCentavos: o.valor_centavos, compensacaoCentavos: o.compensacao_centavos }),
         })),
       };
     });
-    const eventos = (await tx.query<{ tipo: string; origem: string; criado_em: string; usuario: string | null; vaga_id: string; dados: Record<string, unknown>; valores: Record<string, unknown> | null }>(
-      `SELECT e.tipo,e.origem,e.criado_em::text,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_convite_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
+    const eventos = (await tx.query<{ tipo: string; origem: string; criado_em: Date; usuario: string | null; vaga_id: string; dados: Record<string, unknown>; valores: Record<string, unknown> | null }>(
+      `SELECT e.tipo,e.origem,e.criado_em,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_convite_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
-      .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, origem: e.origem, em: e.criado_em, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
+      .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, origem: e.origem, em: localDoBanco(e.criado_em)!, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     await revalidarTenant(tx, tenant);
     return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: caps.includes('FESTA_OPERAR') && c.status !== 'CANCELADO' && !f.invalidada_em,
       buffet, vagas: saida, eventos };

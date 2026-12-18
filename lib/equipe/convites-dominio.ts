@@ -45,9 +45,22 @@ export function segredoConfere(segredo: string, hashGravado: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Prazo do convite: de 15 minutos a 14 dias. */
-export const PRAZO_MIN_MINUTOS = 15;
-export const PRAZO_MAX_MINUTOS = 14 * 24 * 60;
+/** Prazo do convite: de 1 hora a 7 dias (o mesmo na tela, no servidor e na restrição da 168; decisão 4 do maestro). */
+export const PRAZO_MIN_MINUTOS = 60;
+export const PRAZO_MAX_MINUTOS = 7 * 24 * 60;
+
+export type ReservaVersao = { id: string; ordem: number; aprovada_em: string | null; termos_hash: string | null; valor_centavos: number | null; compensacao_centavos: number | null };
+
+/**
+ * Versão da lista de reservas ativas de uma vaga (r2, P1): o hash de id, ordem e aprovação (data, termos, valor e
+ * compensação) de cada reserva ativa, na ordem da lista. A tela manda a versão que viu; com a vaga travada, versão
+ * diferente = "a lista mudou" (reordenar, aprovar, adicionar ou remover sobre uma lista que outra pessoa já mudou).
+ * Não muda a revisão da vaga: reordenar não derruba o convite aberto.
+ */
+export function versaoDaLista(reservas: ReservaVersao[]) {
+  const linhas = reservas.map(r => [r.id, r.ordem, r.aprovada_em ?? '', r.termos_hash ?? '', r.valor_centavos ?? '', r.compensacao_centavos ?? ''].join('|'));
+  return createHash('sha256').update(linhas.join('\n'), 'utf8').digest('hex');
+}
 
 /** Vencida quando agora >= prazo (pela hora do servidor; nada depende de rotina). */
 export function vencida(prazo: Date | string, agora: Date) { return agora.getTime() >= new Date(prazo).getTime(); }
@@ -86,4 +99,4 @@ export function ordemValida(atuais: string[], nova: string[]) {
 }
 
 // Mensagem pronta e links (sem node:crypto, usados também na tela): lib/equipe/convites-mensagem.ts.
-export { linkDoConvite, linkWhatsApp, mensagemPronta, textoValor, type DadosMensagem } from './convites-mensagem.ts';
+export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoValor, type DadosMensagem } from './convites-mensagem.ts';

@@ -4,8 +4,12 @@ import { localSaoPaulo, reais } from './domain.ts';
 
 export type DadosMensagem = { nome: string; buffet: string; funcao: string; inicio: Date | string; fim: Date | string; prazo: Date | string; link: string };
 
+/** Texto local sem fuso ("2027-06-04T15:00", como vem a vaga da tela) já está no horário de São Paulo: lido pelos próprios caracteres. */
+const LOCAL_SEM_FUSO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+
 function dataHora(d: Date | string) {
-  const l = localSaoPaulo(new Date(d));
+  // Sem isto, new Date("…T15:00") seria lido no fuso do navegador e o convite sairia com a hora errada fora de Brasília (r2, P2).
+  const l = typeof d === 'string' && LOCAL_SEM_FUSO.test(d) ? d : localSaoPaulo(new Date(d));
   return { data: `${l.slice(8, 10)}/${l.slice(5, 7)}`, hora: l.slice(11, 16) };
 }
 
@@ -30,3 +34,6 @@ export function linkWhatsApp(telefone: string | null, texto: string) {
 export function linkDoConvite(origem: string, segredo: string) { return `${origem.replace(/\/+$/, '')}/acesso/equipe#t=${segredo}`; }
 
 export function textoValor(centavos: number | null) { return centavos === null ? 'a combinar com o buffet' : reais(centavos); }
+
+/** Compensação por dispensa: vazio ou zero = "sem compensação" (decisão 5 do maestro), nunca "R$ 0,00". */
+export function textoCompensacao(centavos: number | null | undefined) { return !centavos ? 'sem compensação' : reais(centavos); }
