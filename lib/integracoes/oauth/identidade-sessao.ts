@@ -1,6 +1,7 @@
 import { contextoDaSessao, type ContextoSessao } from "../../autenticacao/contexto.ts";
 import type { DbExecutor } from "../../db/contracts.ts";
 import { categoriaDaFalhaDeLeitura } from "./conexoes.ts";
+import { registrar } from "../../log/registro.ts";
 
 /**
  * Quem está autorizando, para destacar nas telas de conexão com assistentes. Só dados da PRÓPRIA sessão, nunca de outro
@@ -25,7 +26,7 @@ export async function identidadeOuNulo(transacao: <T>(trabalho: (tx: DbExecutor)
   } catch (erro) {
     // Só a categoria fechada (vaga ocupada, prazo, cancelamento...), nunca mensagem, SQL ou dado: mede a taxa de identidade
     // nula em staging separando vaga ocupada de prazo vencido (10º parecer, roteiro).
-    console.warn(`[Kidmais MCP] identidade indisponível: ${categoriaDaFalhaDeLeitura(erro)}`);
+    registrar("[Kidmais MCP]", "identidade indisponível", { motivo: categoriaDaFalhaDeLeitura(erro) }, "aviso");
     return null;
   }
 }

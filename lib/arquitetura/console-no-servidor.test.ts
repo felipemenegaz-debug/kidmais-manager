@@ -60,7 +60,8 @@ test("inventário real: arquivos varridos e totais", (t) => {
     assert.ok(analise.varridos.includes(arquivo), `${arquivo} fora da varredura`);
   }
   assert.ok(!analise.varridos.some((a) => /^(scripts|components|docs)\//.test(a) || /\.test\.tsx?$/.test(a) || a.endsWith(".d.ts")), "a varredura pegou arquivo fora do alcance");
-  assert.ok(totais.total >= 100, `só ${totais.total} acessos; a contagem quebrou?`);
+  // Piso só de sanidade: o total cai a cada fatia que troca console.* pelo registro (95 em production após a 6b-2d).
+  assert.ok(totais.total >= 50, `só ${totais.total} acessos; a contagem quebrou?`);
 });
 
 test("linha de base: formato estável (gerador)", () => {
