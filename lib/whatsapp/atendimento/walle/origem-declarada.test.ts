@@ -89,3 +89,29 @@ test('Outro não absorve dados pessoais, reclamação ou orçamento, mesmo com o
   for (const texto of ['TikTok', 'Vi um panfleto na escola', 'Grupo de mães do WhatsApp'])
     assert.deepEqual(interpretarEscolha({ ...menu, outro: true }, texto), { codigo: 'OUTRO', detalhe: texto });
 });
+
+// Produção, 17/12/2026: a família copiou o formato do menu ("C)") e a escolha foi ignorada.
+test('aceita a letra escrita como no menu: com parêntese, traço, "letra" ou seguida do nome da mesma opção', () => {
+  for (const s of ['B)', 'b)', '(B)', 'B -', 'B: ', 'Letra B', 'opção b', 'B) Indicação', 'b - indicação', '(B) Por indicação.'])
+    assert.deepEqual(interpretarEscolha(menu, s), { codigo: 'INDICACAO' }, s);
+  assert.deepEqual(interpretarEscolha(menu, 'A) Google'), { codigo: 'GOOGLE' });
+  assert.equal(interpretarEscolha(menu, 'C)'), 'especificar');
+  // Letra e nome de opções diferentes, letra fora do menu ou palavra que só começa com a letra: ambíguo, nada é gravado.
+  for (const s of ['B) Google', 'A - Indicação', 'D)', '(E)', 'a festa', 'a) festa dia 12', 'Bom dia', 'b)50 convidados', 'C) rádio'])
+    assert.equal(interpretarEscolha(menu, s), null, s);
+  // Depois de pedir para especificar Outro, as letras deixam de valer (como antes).
+  assert.equal(interpretarEscolha({ ...menu, outro: true }, 'B)'), null);
+});
+
+test('a resposta "(B)" chega à interpretação mesmo começando por parêntese', async () => {
+  const entrada = { id: 'e', versao_conversa: 2, texto: '(B)', empresa_id: 'buffet', ambiente: 'staging', conversa_id: 'c', criada_em: '2026-12-17' } as unknown as Mensagem;
+  const tx = { query: async () => ({ rows: [{ id: 'pergunta', menu }] }) } as unknown as DbExecutor;
+  const registro = carregarModulo('lib/whatsapp/atendimento/walle/registro-origem.ts', {
+    'atendimento/origem-chegada': { emSavepoint: async () => undefined, temOrigens: async () => true, marketingDisponivel: async () => true },
+    'marketing/origens': { lerOrigens: async () => [] },
+    'marketing/atribuicao': { registrarSeAusente: async () => undefined },
+    'walle/origem-declarada': { interpretarEscolha, lerMenu },
+  }) as typeof import('./registro-origem.ts');
+  assert.deepEqual((await registro.respostaDeOrigem(tx, entrada, '(B)'))?.escolha, { codigo: 'INDICACAO' });
+  assert.equal(await registro.respostaDeOrigem(tx, entrada, '50'), null);
+});

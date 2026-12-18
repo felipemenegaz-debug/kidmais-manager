@@ -45,6 +45,15 @@ export function interpretarEscolha(menu: MenuOrigem, texto: string): Escolha | n
   const valor = normal(texto);
   if (!valor || texto.length > 140 || comandoDireto(texto) || pausaPedidaNaRecepcao(texto) || dadoSensivel(texto)) return null;
   if (/^(pular|prefiro nao informar|nao lembro|nao sei)$/.test(valor)) return 'pular';
+  // A letra pode vir como no menu: "C)", "(C)", "C -", "letra C" ou "C) Indicação". Se vier com um nome, ele precisa ser o da
+  // mesma opção; letra e nome de opções diferentes são ambíguos e nada é gravado.
+  const marcada = menu.outro ? null : /^(?:(?:letra|opcao)\s+)?\(?([a-z])(?:\)|\s*[:–-]|$)\s*(.*)$/.exec(valor);
+  const daLetra = marcada ? menu.opcoes[marcada[1].charCodeAt(0) - 97] : undefined;
+  if (daLetra) {
+    const resto = marcada![2];
+    if (resto && resto !== normal(ROTULOS[daLetra]) && !aliases[daLetra]?.includes(resto)) return null;
+    return daLetra === 'OUTRO' ? 'especificar' : { codigo: daLetra };
+  }
   const prefixo = /^outr[oa]\s*[:–-]\s*/i;
   const nome = valor.replace(prefixo, '');
   const codigo = menu.opcoes.find((c, i) => (!menu.outro && valor === letra(i).toLowerCase())
