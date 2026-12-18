@@ -114,7 +114,7 @@ export default function MarketingOrigens() {
           <button type="button" className={styles.fantasma} onClick={() => setSelecao([])}>Limpar seleção</button>
         </div>}
         {dados.contatos.length === 0 ? <p className={styles.vazio}>Nenhum contato neste filtro. Pedidos do site aparecem aqui assim que chegam.</p> : <>
-          <div className={`${styles.tabelaWrap} ${styles.responsiva}`}><table className={styles.tabela}>
+          <div className={`${styles.tabelaWrap} ${styles.responsiva}`}><table className={`${styles.tabela} ${styles.tabelaContatos}`}>
             <thead><tr><th>Recebido</th><th>Nome</th><th>Canal</th><th>Origem</th><th>Situação</th><th>Cliente</th><th></th></tr></thead>
             <tbody>{dados.contatos.map((c) => <tr key={c.id}>
               <td>{selecionar(c)} {dataHoraBr(c.recebidoEm)}</td><td>{c.nome}</td><td>{CANAL[c.canal] ?? c.canal}</td><td>{origemTexto(c, dados.origens)}</td>
