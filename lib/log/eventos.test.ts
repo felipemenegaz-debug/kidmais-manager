@@ -1039,6 +1039,65 @@ const LOTE_6B2E1: ReadonlyArray<readonly [string, string, string, "erro" | "avis
   ["lib/integracoes/oauth/identidade-sessao.ts", PREFIXO_MCP, "identidade indisponível", "aviso"],
 ];
 
+/**
+ * Forma de um nó da AST (r2 do Astra, P3): tipo do nó e filhos, com o texto dos literais e dos nomes, sem posição, espaço,
+ * quebra de linha, comentário nem estilo de aspas. Trocar um nome, um literal, um tipo ou a ordem muda a forma.
+ */
+function forma(no: ts.Node): unknown {
+  if (ts.isStringLiteralLike(no)) return ["texto", no.text];
+  if (ts.isIdentifier(no) || ts.isPrivateIdentifier(no) || ts.isNumericLiteral(no)) return [ts.SyntaxKind[no.kind], no.text];
+  const filhos: unknown[] = [];
+  ts.forEachChild(no, (f) => { filhos.push(forma(f)); });
+  // `typeof import(...)`: o typeof é um sinalizador do nó, não um filho.
+  return [ts.SyntaxKind[no.kind], ...(ts.isImportTypeNode(no) ? [no.isTypeOf] : []), ...filhos];
+}
+/** A 1ª instrução de um trecho de código esperado, conferida pelo tipo de nó. */
+function declaracaoEsperada<T extends ts.Node>(codigo: string, eh: (n: ts.Node) => n is T): T {
+  const st = ts.createSourceFile("esperado.ts", codigo, ts.ScriptTarget.Latest, true).statements[0];
+  assert.ok(st && eh(st), `trecho esperado mal formado: ${codigo}`);
+  return st;
+}
+const expressaoEsperada = (codigo: string) => declaracaoEsperada(`${codigo};`, ts.isExpressionStatement).expression;
+/** Assinatura de uma função (modificadores, nome, parâmetros e tipo de retorno), sem o corpo. */
+const assinatura = (f: ts.FunctionDeclaration) => [(f.modifiers ?? []).map(forma), f.name && forma(f.name), (f.typeParameters ?? []).map(forma), f.parameters.map(forma), f.type && forma(f.type)];
+/** Chamadas diretas de `registrar(...)` dentro de um nó. */
+function chamadasDeRegistrar(raiz: ts.Node): ts.CallExpression[] {
+  const achadas: ts.CallExpression[] = [];
+  const visitar = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "registrar") achadas.push(n); ts.forEachChild(n, visitar); };
+  visitar(raiz);
+  return achadas;
+}
+/**
+ * Capacidades que a auditoria do follow-up recebe, pelos símbolos: o argumento de `deps.registrar(evento)` → a `const` do
+ * evento → a propriedade `capacidade` do objeto → a `const` que a fornece → os literais de cada ramo (repetidos contam).
+ * Atribuir `.capacidade` depois da criação reprova.
+ */
+function capacidadesDaAuditoriaDoFollowup(): string[] {
+  const arquivo = "lib/integracoes/mcp/followup.ts";
+  const { fonte, checker } = fonteComSimbolos(arquivo, fonteDe(arquivo));
+  const nos: ts.Node[] = [];
+  const visitar = (n: ts.Node) => { nos.push(n); ts.forEachChild(n, visitar); };
+  visitar(fonte);
+  const inicialDaConst = (id: ts.Expression, onde: string): ts.Expression => {
+    assert.ok(ts.isIdentifier(id), `${onde}: esperado um identificador, veio ${id.getText()}`);
+    const decl = checker.getSymbolAtLocation(id)?.valueDeclaration;
+    assert.ok(decl && ts.isVariableDeclaration(decl) && decl.initializer, `${onde}: ${id.text} sem declaração com valor`);
+    assert.ok(ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0, `${onde}: ${id.text} não é const`);
+    return decl.initializer;
+  };
+  const auditorias = nos.filter((n): n is ts.CallExpression => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "registrar" && n.expression.expression.getText() === "deps");
+  assert.equal(auditorias.length, 1, "uma chamada de auditoria no follow-up");
+  assert.equal(auditorias[0].arguments.length, 1);
+  const evento = inicialDaConst(auditorias[0].arguments[0], "evento da auditoria");
+  assert.ok(ts.isObjectLiteralExpression(evento), "o evento é um objeto literal");
+  const props = evento.properties.filter((p) => p.name?.getText() === "capacidade");
+  assert.ok(props.length === 1 && ts.isPropertyAssignment(props[0]), "uma propriedade capacidade com valor");
+  const reatribuida = nos.some((n) => ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && n.left.name.text === "capacidade");
+  assert.equal(reatribuida, false, "capacidade não é reatribuída depois");
+  const valor = (props[0] as ts.PropertyAssignment).initializer;
+  return literaisDaExpressao(ts.isIdentifier(valor) ? inicialDaConst(valor, "capacidade") : valor, "capacidade do follow-up", () => false);
+}
+
 test("lote 6b-2e-1: as 6 linhas usam registrar com prefixo, evento e nível esperados; nenhum console de log sobrou", () => {
   assert.equal(LOTE_6B2E1.length, 6);
   const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
@@ -1071,9 +1130,14 @@ test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, �
   assert.equal(declaracaoDoEvento(PREFIXO_MCP, "identidade indisponível")?.motivos, CATEGORIAS_FALHA_DE_LEITURA);
 
   // 503: indisponivel recebe a união; os primeiros argumentos das chamadas são exatamente os 5 códigos, cada um uma vez.
-  const servidor = fonteDe(SERVIDOR_MCP);
-  assert.ok(servidor.includes("function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {"));
-  assert.ok(servidor.includes('registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro");'));
+  // Pela AST (r2 do Astra, P3): assinatura e chamadas comparadas nó a nó; quebra de linha, aspas e espaços não contam.
+  const indisponivel = nosDe(SERVIDOR_MCP).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "indisponivel");
+  assert.ok(indisponivel, "indisponivel existe");
+  assert.deepEqual(assinatura(indisponivel), assinatura(declaracaoEsperada("function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {}", ts.isFunctionDeclaration)));
+  assert.deepEqual(chamadasDeRegistrar(indisponivel).map(forma), [
+    'registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo }, "erro")',
+    'registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro")',
+  ].map((c) => forma(expressaoEsperada(c))));
   const chamadasDoIndisponivel = nosDe(SERVIDOR_MCP).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "indisponivel" ? literaisDaExpressao(n.arguments[0], "motivo do 503", () => false) : []);
   assert.deepEqual([...chamadasDoIndisponivel].sort(), [...MOTIVOS_MCP_INDISPONIVEL].sort());
   assert.deepEqual([...MOTIVOS_MCP_INDISPONIVEL], ["CANAL_DESLIGADO", "LEITURAS_NO_TETO", "SCHEMA_AUSENTE", "VERIFICACAO_FALHOU", "VERIFICACAO_INDISPONIVEL"]);
@@ -1086,18 +1150,25 @@ test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, �
   const membros = capacidade.type.types;
   const literaisDoTipo = membros.flatMap((m) => ts.isLiteralTypeNode(m) && ts.isStringLiteral(m.literal) ? [m.literal.text] : []);
   assert.deepEqual([...literaisDoTipo].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
-  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map((m) => m.getText().replace(/\s+/g, "")), ["NomeFerramentaMcp", "typeofimport('./conversao.ts').FERRAMENTAS_CONVERSAO[number]"]);
-  const nomesDoFollowup = nosDe("lib/integracoes/mcp/followup.ts").flatMap((n) => ts.isStringLiteral(n) && /^iafest_/.test(n.text) ? [n.text] : []);
-  assert.deepEqual([...new Set(nomesDoFollowup)].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
+  const tipoEsperado = declaracaoEsperada("type T = NomeFerramentaMcp | typeof import('./conversao.ts').FERRAMENTAS_CONVERSAO[number];", ts.isTypeAliasDeclaration).type;
+  assert.ok(ts.isUnionTypeNode(tipoEsperado));
+  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map(forma), tipoEsperado.types.map(forma));
+  // Follow-up (r2 do Astra, P3): a capacidade que chega à auditoria (`deps.registrar(evento)`) vem dos ramos da expressão
+  // que a fornece; cada ramo conta (sem juntar repetidos), então os dois ramos com o mesmo nome reprovam.
+  assert.deepEqual([...capacidadesDaAuditoriaDoFollowup()].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
   assert.deepEqual([...MOTIVOS_CAPACIDADE_MCP], [...FERRAMENTAS_MCP, "iafest_atualizar_followup", "iafest_listar_followup", ...FERRAMENTAS_CONVERSAO]);
-  assert.ok(fonteDe("app/api/mcp/dependencias.ts").includes('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'));
+  assert.equal(MOTIVOS_CAPACIDADE_MCP.length, 13, "as 13 capacidades");
+  const auditoria = nosDe("app/api/mcp/dependencias.ts").filter((n): n is ts.CallExpression => ts.isCallExpression(n) && n.expression.getText() === "registrar" && literal(n.arguments[1]) === "auditoria não gravada");
+  assert.deepEqual(auditoria.map(forma), [forma(expressaoEsperada('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'))]);
 
   // OAuth: o tipo de retorno de categoriaDaFalhaDeLeitura sai da constante; os literais devolvidos são as 6 categorias.
-  const conexoes = fonteDe(CONEXOES_OAUTH);
-  assert.ok(conexoes.includes("export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];"));
-  assert.ok(conexoes.includes("export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {"));
-  const funcao = nosDe(CONEXOES_OAUTH).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "categoriaDaFalhaDeLeitura");
+  const nosConexoes = nosDe(CONEXOES_OAUTH);
+  const aliasCategoria = nosConexoes.find((n): n is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(n) && n.name.text === "CategoriaDaFalhaDeLeitura");
+  assert.ok(aliasCategoria, "CategoriaDaFalhaDeLeitura existe");
+  assert.deepEqual(forma(aliasCategoria), forma(declaracaoEsperada("export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];", ts.isTypeAliasDeclaration)));
+  const funcao = nosConexoes.find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "categoriaDaFalhaDeLeitura");
   assert.ok(funcao);
+  assert.deepEqual(assinatura(funcao), assinatura(declaracaoEsperada("export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {}", ts.isFunctionDeclaration)));
   const devolvidos: string[] = [];
   const visitar = (n: ts.Node) => { if (ts.isReturnStatement(n)) devolvidos.push(...literaisDaExpressao(n.expression, "categoria", () => false)); ts.forEachChild(n, visitar); };
   visitar(funcao);
