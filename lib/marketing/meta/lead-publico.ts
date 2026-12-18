@@ -1,4 +1,5 @@
 import { CODIGO_EMPRESA_PUBLICA } from '../../http/empresas-publicas.ts';
+import { registrar } from '../../log/registro.ts';
 import { escopoDaEmpresaMeta } from './escopo.ts';
 import { registrarLeadDoPedido, urlOrigemCanonica, type Transacao } from './fila.ts';
 import type { HashesContato } from './payload.ts';
@@ -32,7 +33,7 @@ export async function registrarLeadPublico(
   transacao: Transacao,
   empresaId: string, fechamentoId: string, consentimento: number | undefined, hashesContato: HashesContato, origem: string | null,
   fbc?: string,
-  log: (m: string) => void = (m) => console.warn(m),
+  log: (m: string) => void = () => registrar('[meta]', 'lead do pedido público não registrado', {}, 'aviso'),
 ) {
   if (consentimento === undefined) return null;
   try {
