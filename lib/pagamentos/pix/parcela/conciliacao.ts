@@ -25,7 +25,7 @@ import type { DbExecutor } from '../../../db/contracts';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
-import { ESTADOS_ABERTOS, escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
+import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
 import { APOSENTADA, buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, pagavelVisto, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
   type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
@@ -236,27 +236,33 @@ type LinhaSugerida = { id: string; sugestao_pagamento_id: string | null; sugesta
  * A leitura contradiz a sugestão da linha PRONTO (r10 nº 2 e vizinhos)? PRONTO e CONFERIR já passam por registrarLinha (o
  * crédito diferente desce). Nas outras decisões: alguma versão do id sugerido diferente do crédito sugerido (status,
  * valor, líquido, data ou exclusão), mesmo com outra fonte sem resposta; ou leitura completa que não refaz o PRONTO
- * (pendente, ausente, excluída, confirmada sem crédito). Fonte que só falhou não contradiz.
+ * (pendente, ausente, excluída, confirmada sem crédito). Cada fonte obrigatória vale SOZINHA (r11 nº 1), com a outra
+ * falhando: 404 na consulta do id sugerido (gravado ou conhecido) ou busca COMPLETA sem esse id. Busca parcial ou lista
+ * longa não provam ausência; fonte que só falhou não contradiz.
  */
-export function contradizSugestao(o: Observacao, d: Decisao, l: LinhaSugerida) {
+export function contradizSugestao(o: Observacao, d: Decisao, l: LinhaSugerida, idExterno: string | null = null) {
   if (d.acao === 'PRONTO' || d.acao === 'CONFERIR') return false;
+  const id = l.sugestao_pagamento_id;
   const valor = Number(l.sugestao_valor_centavos);
   const liquido = valor - Number(l.sugestao_taxa_centavos);
   const igual = (p: CobrancaProvedor) => p.status === 'RECEIVED' && !p.excluida && p.valorCentavos === valor && p.liquidoCentavos === liquido
     && p.pagoEm === l.sugestao_pago_em;
-  return versoesDe(o).some((p) => p.id === l.sugestao_pagamento_id && !igual(p)) || completa(o);
+  const ausente = (o.principal === 'AUSENTE' && idExterno !== null && idExterno === id) || (o.avisados ?? []).some((a) => a.id === id && a.r === 'AUSENTE');
+  const foraDaBusca = Array.isArray(o.busca) && !o.busca.some((p) => p.id === id);
+  return ausente || foraDaBusca || versoesDe(o).some((p) => p.id === id && !igual(p)) || completa(o);
 }
 
 /**
  * Sob a trava da cobrança (a mesma do clique): linha PRONTO aberta que a leitura contradiz desce a CONFERIR com revisão
- * nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU). Devolve se desceu.
+ * nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU). Devolve se desceu. Também usada pelo
+ * clique que achou a linha resolvida ou com revisão nova (r11 nº 4).
  */
-async function descerSeContradiz(tx: DbExecutor, atual: LinhaCobrancaPix, c: LinhaCobrancaPix, leitura: { o: Observacao; d: Decisao }, log?: DepsPix['log']) {
+export async function descerSeContradiz(tx: DbExecutor, atual: LinhaCobrancaPix, c: LinhaCobrancaPix, leitura: { o: Observacao; d: Decisao }, log?: DepsPix['log']) {
   await escopoPix(tx, atual.empresa_id);
   const pronta = (await tx.query<LinhaSugerida>(
     `SELECT id::text, sugestao_pagamento_id, sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text
        FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO' AND tipo = 'PRONTO' FOR UPDATE`, [atual.id])).rows[0];
-  if (!pronta || !contradizSugestao(leitura.o, leitura.d, pronta)) return false;
+  if (!pronta || !contradizSugestao(leitura.o, leitura.d, pronta, c.id_externo)) return false;
   await registrarLinha(tx, atual, { tipo: 'CONFERIR',
     evidencias: [`LEITURA_CONTRADIZ:${pronta.sugestao_pagamento_id}`, ...evidenciasDe(observada(c), leitura.o)] }, log);
   return true;
@@ -318,14 +324,11 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
   }
 }
 
-/** Ainda há o que ler: aberta, aposentada sem encerramento provado ou acordada por aviso. */
-const A_DRENAR = (c: LinhaCobrancaPix) => (ESTADOS_ABERTOS as readonly string[]).includes(c.estado)
-  || (APOSENTADA.has(c.estado) && !c.encerrada_no_provedor_em) || Boolean(c.acordada_em);
-
 /**
  * Fecha o item e guarda os ids vistos. Observação completa com decisão: limpa sem_conclusao_desde e limpa acordada_em só
  * se ainda for a lida no início (aviso novo durante a consulta não se perde). Sem conclusão: marca o início e, passadas
- * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) quando ainda há o que ler; depois solta a acordada.
+ * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) e solta a acordada. Vale para TODA cobrança lida
+ * (r11 nº 5: a PAGA da janela de 30 dias também; nenhum estado da fila fica fora do prazo).
  */
 async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[], reabrir: boolean,
   leitura: { o: Observacao; d: Decisao } | null): Promise<boolean> {
@@ -350,7 +353,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
       `UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = clock_timestamp() WHERE id = $1::uuid RETURNING ${ISO('sem_conclusao_desde')}`,
       [atual.id])).rows[0].sem_conclusao_desde;
     const vencido = deps.agora().getTime() - new Date(desde).getTime() >= PRAZO_SEM_CONCLUSAO_MS;
-    if (vencido && A_DRENAR(atual)) {
+    if (vencido) {
       await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: [`SEM_CONCLUSAO:${atual.acordada_em ?? desde}`] }, deps.log);
       await tx.query(`UPDATE parcela_cobrancas_pix SET acordada_em = NULL WHERE id = $1::uuid`, [atual.id]);
       return true;

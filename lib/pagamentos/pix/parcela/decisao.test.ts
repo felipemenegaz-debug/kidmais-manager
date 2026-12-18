@@ -81,7 +81,13 @@ function oraculo(k: Caso, { c, o }: ReturnType<typeof montar>): { acao: string; 
     return false;
   };
   const pagavelVisto = o.busca === 'LISTA_LONGA' || versoes.some((x) => !x.excluida && (x.referencia === NOSSA ? !CREDITO.has(x.status) : x.id === c.idExterno));
-  const encerrar = APOSENTADA.has(c.estado) && completa && !pagavelVisto && (c.idExterno !== null || k.velha);
+  // r11 nº 3: só com evidência de encerramento remoto (id gravado 404 ou final, e toda versão da nossa referência
+  // excluída ou final); sem id nunca, a qualquer idade; CONFIRMED não é final.
+  const FINAL = new Set(['RECEIVED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED', 'REFUNDED']);
+  const fim = (x: CobrancaProvedor) => x.excluida || FINAL.has(x.status);
+  const principalFechada = o.principal === 'AUSENTE' || (typeof o.principal === 'object' && o.principal !== null && fim(o.principal));
+  const encerrar = APOSENTADA.has(c.estado) && completa && !pagavelVisto && c.idExterno !== null && principalFechada
+    && versoes.filter((x) => x.referencia === NOSSA).every(fim);
   const ausenteNormal = APOSENTADA.has(c.estado) || c.estado === 'FALHOU' || c.estado === 'ATIVA';
   const contradito = o.principal === 'AUSENTE' && versoes.some((x) => x.id === c.idExterno);
   const anormal = o.busca === 'LISTA_LONGA' || vistos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal) || divergente || contradito
@@ -222,12 +228,26 @@ test('166 C1: divergência, avisado, busca parcial e aposentada creditada vão a
     assert.deepEqual(decidir(ap, { ...m.o, principal: pendente, busca: [pendente] }, AGORA), { acao: 'NADA', encerrar: false }, 'segue pagável: segue lida');
     const fechada = { ...pendente, excluida: true };
     assert.deepEqual(decidir(ap, { ...m.o, principal: fechada, busca: [fechada] }, AGORA), { acao: 'NADA', encerrar: true }, 'excluída no provedor: encerra');
+    // r11 nº 3: CONFIRMED (ainda vira RECEIVED) não é encerramento remoto; disputa e devolução parcial também não.
+    for (const status of ['CONFIRMED', 'CHARGEBACK_REQUESTED', 'PARTIALLY_REFUNDED', 'REFUND_REQUESTED']) {
+      const v = { ...m.p!, status };
+      const r = decidir(ap, { ...m.o, principal: v, busca: [{ ...v }] }, AGORA);
+      assert.ok(r.acao === 'CONFERIR' && r.encerrar === false, `${estado} ${status}: segue lida`);
+    }
+    const devolvida = { ...m.p!, status: 'REFUNDED' };
+    assert.equal((decidir(ap, { ...m.o, principal: devolvida, busca: [{ ...devolvida }] }, AGORA) as { encerrar: boolean }).encerrar, true, 'devolvida inteira: final');
+    // O id gravado final, mas outra versão da nossa referência ainda CONFIRMED: segue lida.
+    const outra = { ...m.p!, id: 'pay_C', status: 'CONFIRMED' };
+    assert.equal((decidir(ap, { ...m.o, busca: [{ ...m.p! }, outra], devolucao: new Map([['pay_P', 0], ['pay_C', 0]]) }, AGORA) as { encerrar: boolean }).encerrar,
+      false, 'versão CONFIRMED com a nossa referência');
   }
-  // Aposentada sem id: nenhum pagável visto encerra só depois do prazo (o POST pode ter chegado).
+  // Aposentada sem id (POST incerto): busca vazia NUNCA encerra, a qualquer idade (r11 nº 3; o id pode aparecer tarde).
   const semId = { ...m.c, estado: 'CANCELADA', idExterno: null };
   assert.deepEqual(decidir(semId, { principal: null, busca: [], devolucao: new Map() }, AGORA), { acao: 'NADA', encerrar: false });
   assert.deepEqual(decidir({ ...semId, criadaEm: new Date(AGORA.getTime() - 25 * 3600_000) }, { principal: null, busca: [], devolucao: new Map() }, AGORA),
-    { acao: 'NADA', encerrar: true });
+    { acao: 'NADA', encerrar: false });
+  assert.deepEqual(decidir({ ...semId, criadaEm: new Date(AGORA.getTime() - 400 * 24 * 3600_000) }, { principal: null, busca: [], devolucao: new Map() }, AGORA),
+    { acao: 'NADA', encerrar: false });
   const pendente = { ...m.p!, status: 'PENDING', liquidoCentavos: null, pagoEm: null };
   assert.deepEqual(decidir(semId, { principal: null, busca: [pendente], devolucao: new Map() }, AGORA), { acao: 'LIGAR', id: 'pay_P' });
 });

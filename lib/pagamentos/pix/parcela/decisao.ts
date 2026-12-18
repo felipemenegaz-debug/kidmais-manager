@@ -11,7 +11,7 @@ import { hojeBrasilia } from '../../../financeiro/calculos.ts';
 
 /** CRIANDO há menos disto: a emissão ainda pode gravar o id; espera, sem consultar nem contar prazo. */
 export const CRIANDO_PARADO_MS = 2 * 60_000;
-/** Sem conclusão por tanto tempo: avisa. Aposentada sem id e sem achado por tanto tempo: deixa de ser lida. */
+/** Sem conclusão por tanto tempo: avisa (nenhum relógio encerra a leitura; r11 nº 3). */
 export const PRAZO_SEM_CONCLUSAO_MS = 24 * 60 * 60_000;
 
 /** Status de quem já recebeu (mesmo que depois devolvido ou disputado): a lista de devoluções é pedida para todos. */
@@ -148,6 +148,21 @@ export function pagavelVisto(c: CobrancaObservada, o: Observacao) {
     || versoesDe(o).some((p) => !p.excluida && (p.referencia === c.id ? !STATUS_CREDITO.has(p.status) : p.id === c.idExterno));
 }
 
+/** Estados em que o pagamento não muda mais no provedor (CONFIRMED vira RECEIVED; disputa e devolução parcial andam). */
+const STATUS_FINAL: ReadonlySet<string> = new Set(['RECEIVED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED', 'REFUNDED']);
+const fimRemoto = (p: CobrancaProvedor) => p.excluida || STATUS_FINAL.has(p.status);
+
+/**
+ * Evidência de encerramento no provedor (r11 nº 3): a cobrança tem id, o id gravado deu 404 ou está excluído/final, e toda
+ * versão vista com a nossa referência está excluída ou final. Sem id nunca há evidência (o POST pode ter chegado).
+ */
+export function encerradaNoProvedor(c: CobrancaObservada, o: Observacao) {
+  if (!c.idExterno) return false;
+  const g = o.principal;
+  const principalFechada = g === 'AUSENTE' || (typeof g === 'object' && g !== null && fimRemoto(g));
+  return principalFechada && versoesDe(o).filter((p) => p.referencia === c.id).every(fimRemoto);
+}
+
 /** Ainda pode ser paga: visto pagável ou observação incompleta (resposta que falta nunca conta como "não pagável"). */
 export function pagavel(c: CobrancaObservada, o: Observacao) {
   return !completa(o) || pagavelVisto(c, o);
@@ -195,9 +210,10 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   const evidencias = evidenciasDe(c, o);
   const inteira = completa(o);
   const aposentada = APOSENTADA.has(c.estado);
-  // Aposentada sai da fila só com leitura completa sem nada pagável (a sem id, só depois do prazo: o POST pode ter chegado).
-  const encerrar = aposentada && inteira && !pagavelVisto(c, o)
-    && (Boolean(c.idExterno) || agora.getTime() - c.criadaEm.getTime() >= PRAZO_SEM_CONCLUSAO_MS);
+  // Aposentada sai da fila só com EVIDÊNCIA de encerramento remoto (r11 nº 3): leitura completa sem nada pagável, o id
+  // gravado 404 ou em estado final, e toda versão com a nossa referência excluída ou final. CONFIRMED (ainda vira
+  // RECEIVED), disputa e devolução parcial seguem lidas; sem id (POST incerto) nunca encerra por busca vazia, a qualquer idade.
+  const encerrar = aposentada && inteira && !pagavelVisto(c, o) && encerradaNoProvedor(c, o);
   // Conferir sempre leva ao menos uma evidência (sem pagamento nenhum visto: a própria cobrança, sem pagamento).
   const conferir: Decisao = { acao: 'CONFERIR', evidencias: evidencias.length ? evidencias : [`${c.id}:SEM_PAGAMENTO`], encerrar };
   // Evidência anormal: uma basta, com ou sem as outras fontes.

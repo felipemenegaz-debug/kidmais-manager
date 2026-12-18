@@ -24,9 +24,10 @@ import { executarNoTenant, type SessaoParaTenant, type TenantComprovado } from '
 import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { centavosParaDinheiro } from '../../services/financeiro-core';
 import type { ProvedorPix } from '../provedor/contrato.ts';
-import { conexaoPorId, credencialDaConta, provedorDaConexao } from './conexao.ts';
-import { avisoPendente, guardarIds, idsConhecidos, lerCobranca, observada, observar, referenciaProvedor, registrarLinha, type LinhaCobrancaPix } from './conciliacao.ts';
-import { decidir, evidenciasDe, idsDaCobranca, type Observacao } from './decisao.ts';
+import { conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
+import { avisoPendente, descerSeContradiz, guardarIds, idsConhecidos, lerCobranca, observada, observar, referenciaProvedor, registrarLinha,
+  type LinhaCobrancaPix } from './conciliacao.ts';
+import { decidir, evidenciasDe, idsDaCobranca, STATUS_CREDITO, type Observacao } from './decisao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, travarContaPix, type ContaPix, type DepsPix } from './banco.ts';
 
@@ -36,21 +37,58 @@ export type ContextoClique = { token: string; requestId?: string | null; ip?: st
 /** Recusas sem gravação de dinheiro. As de "diferença" também descem a linha a CONFERIR. */
 export type MotivoRecusa =
   | 'INDISPONIVEL' | 'NAO_ENCONTRADA' | 'JA_RESOLVIDA' | 'REVISAO_MUDOU' | 'NAO_PRONTO' | 'CONFERENCIA_OBRIGATORIA' | 'RECEBIMENTO_INVALIDO'
-  | 'OBSERVACAO_DIFERENTE' | 'COBRANCA_MUDOU' | 'AVISO_PENDENTE' | 'OUTRA_LINHA_ABERTA' | 'PARCELA_MUDOU' | 'SALDO_MUDOU';
+  | 'OBSERVACAO_DIFERENTE' | 'COBRANCA_MUDOU' | 'AVISO_PENDENTE' | 'OUTRA_LINHA_ABERTA' | 'PARCELA_MUDOU' | 'SALDO_MUDOU' | 'CREDITO_INVALIDO';
 export type ResultadoResolucao = { ok: true; recebimentoId: string | null; reutilizado: boolean } | { ok: false; motivo: MotivoRecusa };
 
 type Linha = {
   id: string; cobranca_id: string; parcela_id: string; tipo: string; estado: string; resolucao: string | null; recebimento_id: string | null;
   revisao: number; sugestao_pagamento_id: string | null; sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null;
-  sugestao_pago_em: string | null;
+  sugestao_pago_em: string | null; credito_registrado: string | null;
 };
 
 async function lerLinha(tx: DbExecutor, empresaId: string, linhaId: string, travar = false) {
   await escopoPix(tx, empresaId);
   return (await tx.query<Linha>(
     `SELECT id::text, cobranca_id::text, parcela_id::text, tipo, estado, resolucao, recebimento_id::text, revisao, sugestao_pagamento_id,
-            sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text
+            sugestao_valor_centavos::text, sugestao_taxa_centavos::text, sugestao_pago_em::text, credito_registrado
        FROM pix_a_conferir WHERE id = $1::uuid AND empresa_id = $2::uuid${travar ? ' FOR UPDATE' : ''}`, [linhaId, empresaId])).rows[0] ?? null;
+}
+
+const ID_PROVEDOR = /^[A-Za-z0-9_-]{1,100}$/;
+
+/**
+ * Créditos vistos na cobrança ainda SEM destino explícito (r11 nº 2): ids de FATO '<id>:<status de crédito>:<valor>...'
+ * que nenhuma linha resolvida cobre. Destino = sugestão de uma linha CONFIRMADO, crédito escolhido numa REGISTRADO_MANUAL
+ * (identidade qualificada pela conta) ou "não era pagamento" resolvido depois de todo fato de crédito daquele id.
+ */
+export async function creditosSemDestino(tx: DbExecutor, c: Pick<LinhaCobrancaPix, 'id' | 'empresa_id'>, conexao: Pick<LinhaConexao, 'ambiente' | 'conta_id' | 'empresa_id'>) {
+  await escopoPix(tx, c.empresa_id);
+  const fatos = (await tx.query<{ valor: string; antes_de_nao_era: boolean }>(
+    `SELECT v.valor, EXISTS (SELECT 1 FROM pix_a_conferir l WHERE l.cobranca_id = v.cobranca_id AND l.resolucao = 'NAO_ERA_PAGAMENTO'
+                               AND l.resolvido_em >= v.visto_em) AS antes_de_nao_era
+       FROM pix_cobranca_vistos v WHERE v.cobranca_id = $1::uuid AND v.tipo = 'FATO' ORDER BY v.visto_em, v.valor`, [c.id])).rows;
+  const resolvidas = (await tx.query<{ resolucao: string; sugestao_pagamento_id: string | null; credito_registrado: string | null }>(
+    `SELECT resolucao, sugestao_pagamento_id, credito_registrado FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'RESOLVIDO'`, [c.id])).rows;
+  const cobertoPorNaoEra = new Map<string, boolean>();
+  for (const f of fatos) {
+    const partes = f.valor.split(':');
+    if (partes.length < 3 || !ID_PROVEDOR.test(partes[0]) || !STATUS_CREDITO.has(partes[1])) continue;
+    cobertoPorNaoEra.set(partes[0], (cobertoPorNaoEra.get(partes[0]) ?? true) && f.antes_de_nao_era);
+  }
+  return [...cobertoPorNaoEra].filter(([id, naoEra]) => !naoEra && !resolvidas.some((l) =>
+    (l.resolucao === 'CONFIRMADO' && l.sugestao_pagamento_id === id)
+    || (l.resolucao === 'REGISTRADO_MANUAL' && l.credito_registrado === referenciaProvedor(conexao, id)))).map(([id]) => id);
+}
+
+/**
+ * Depois do "registrei à mão": todo crédito visto sem destino volta para a equipe numa linha nova (mesma transação). O clique
+ * "Confirmar" não precisa: crédito sem destino sempre tem linha aberta, e com ela a cobrança nunca tem PRONTO (registrarLinha
+ * desce o fato novo a CONFERIR); "não era pagamento" dá destino a todo crédito visto até ali.
+ */
+async function reabrirSemDestino(tx: DbExecutor, c: Pick<LinhaCobrancaPix, 'id' | 'empresa_id' | 'parcela_id'>, conexao: Pick<LinhaConexao, 'ambiente' | 'conta_id' | 'empresa_id'>,
+  linhaResolvida: string, log?: DepsPix['log']) {
+  const ids = await creditosSemDestino(tx, c, conexao);
+  if (ids.length) await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: ids.map((id) => `CREDITO_SEM_DESTINO:${id}:${linhaResolvida}`) }, log);
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -140,8 +178,16 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
     // Os ids que o clique viu (só os da referência da cobrança) ficam ligados em QUALQUER desfecho (r9 nº 5 e vizinhos:
     // linha já resolvida por outro clique ou revisão nova): o id novo descoberto aqui não se perde.
     if (o) await guardarIds(tx, atual, idsDaCobranca(c.id, o));
-    if (linha.estado === 'RESOLVIDO') return jaResolvida(linha, 'CONFIRMADO');
-    if (linha.revisao !== pedido.revisao || linha.tipo !== 'PRONTO') return { ok: false, motivo: 'REVISAO_MUDOU' };
+    if (linha.estado === 'RESOLVIDO' || linha.revisao !== pedido.revisao || linha.tipo !== 'PRONTO') {
+      // r11 nº 4: o retorno segue idempotente, mas o fato anormal que ESTA observação viu não se perde. Sob a mesma trava:
+      // CONFERIR registra (linha nova se a anterior está resolvida; a aberta ganha o fato e a revisão sobe); as outras
+      // decisões descem a PRONTO aberta que contradizem, como a leitura periódica.
+      if (o && d) {
+        if (d.acao === 'CONFERIR') await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
+        else await descerSeContradiz(tx, atual, c, { o, d }, deps.log);
+      }
+      return linha.estado === 'RESOLVIDO' ? jaResolvida(linha, 'CONFIRMADO') : { ok: false, motivo: 'REVISAO_MUDOU' };
+    }
     const recusar = async (motivo: MotivoRecusa): Promise<ResultadoResolucao> => {
       // A recusa leva a evidência concreta que o clique viu (r9 nº 5).
       await descer(tx, atual, motivo, deps.log, o ? evidenciasDe(observada(c), o) : []);
@@ -190,7 +236,7 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
 
 /** Baixa manual feita pela própria resolução (r10 nº 5): os dados da baixa de contas a receber, na parcela da linha. */
 export type BaixaDaLinha = Omit<PedidoBaixa, 'parcelaId'>;
-export type PedidoRegistro = PedidoLinha & ({ recebimentoId: string; baixa?: undefined } | { baixa: BaixaDaLinha; recebimentoId?: undefined });
+export type PedidoRegistro = PedidoLinha & { creditoId?: string } & ({ recebimentoId: string; baixa?: undefined } | { baixa: BaixaDaLinha; recebimentoId?: undefined });
 
 /**
  * "Registrei o recebimento à mão". Duas formas, sempre numa transação só com as travas da linha:
@@ -198,25 +244,33 @@ export type PedidoRegistro = PedidoLinha & ({ recebimentoId: string; baixa?: und
  *  - baixa (r10 nº 5): cria (ou reutiliza, pela chave) a baixa manual na parcela da linha pelo caminho de contas a receber,
  *    com a pessoa como autora, e resolve a linha no MESMO executor. Falha em qualquer das duas escritas desfaz as duas;
  *    repetido com a mesma chave devolve o mesmo recebimento.
+ * creditoId (r11 nº 2): o crédito do provedor que este recebimento registra, um dos vistos sem destino nesta cobrança; fica
+ * na linha qualificado pela conta. Os demais créditos sem destino voltam numa linha nova na mesma transação.
  */
 export async function registrarRecebimentoPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoRegistro, ctx?: ContextoClique): Promise<ResultadoResolucao> {
   if (!pedidoValido(pedido)) return { ok: false, motivo: 'NAO_ENCONTRADA' };
   const baixa = pedido.baixa;
   if (baixa ? !ctx || typeof baixa.chave !== 'string' || !baixa.chave.trim() : typeof pedido.recebimentoId !== 'string' || !uuid.test(pedido.recebimentoId))
     return { ok: false, motivo: baixa ? 'RECEBIMENTO_INVALIDO' : 'NAO_ENCONTRADA' };
+  const creditoId = pedido.creditoId ?? null;
+  if (creditoId !== null && (typeof creditoId !== 'string' || !ID_PROVEDOR.test(creditoId))) return { ok: false, motivo: 'CREDITO_INVALIDO' };
   return naTransacao(deps, sessao, async (tx, tenant) => {
     if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
     const travado = await travarLinha(tx, tenant, pedido.linhaId, false);
     if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
     const { c, l } = travado;
+    const conexao = await conexaoPorId(tx, tenant.empresaComprovada, c.conexao_id);
+    if (!conexao) return { ok: false, motivo: 'NAO_ENCONTRADA' };
+    const credito = creditoId === null ? null : referenciaProvedor(conexao, creditoId);
     const daChave = async () => baixa ? (await tx.query<{ id: string }>(
       `SELECT id::text FROM pagamento_recebimentos WHERE chave_idempotencia = $1`,
       [chaveNoTenant(tenant.empresaComprovada, 'recebimento', baixa.chave)])).rows[0]?.id ?? null : null;
     if (l.estado === 'RESOLVIDO') {
       const alvo = baixa ? await daChave() : pedido.recebimentoId!.toLowerCase();
-      return alvo ? jaResolvida(l, 'REGISTRADO_MANUAL', alvo) : { ok: false, motivo: 'JA_RESOLVIDA' };
+      return alvo && l.credito_registrado === credito ? jaResolvida(l, 'REGISTRADO_MANUAL', alvo) : { ok: false, motivo: 'JA_RESOLVIDA' };
     }
     if (l.revisao !== pedido.revisao) return { ok: false, motivo: 'REVISAO_MUDOU' };
+    if (creditoId !== null && !(await creditosSemDestino(tx, c, conexao)).includes(creditoId)) return { ok: false, motivo: 'CREDITO_INVALIDO' };
     let recebimentoId: string;
     if (baixa) {
       // Mesma transação e mesmas travas: a baixa manual (que aposenta a cobrança aberta pelos gatilhos da 166) e a resolução.
@@ -235,7 +289,9 @@ export async function registrarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
         WHERE r.id = $1::uuid AND r.pagamento_id = $2::uuid AND r.status = 'CONFIRMADO' LIMIT 1`, [recebimentoId, c.pagamento_id, c.parcela_id])).rows.length > 0;
     if (!valido) return { ok: false, motivo: 'RECEBIMENTO_INVALIDO' };
     await tx.query(`UPDATE pix_a_conferir SET estado = 'RESOLVIDO', resolucao = 'REGISTRADO_MANUAL', recebimento_id = $2::uuid, resolvido_por = $3::uuid,
-                           resolvido_em = clock_timestamp(), revisao = revisao + 1 WHERE id = $1::uuid`, [l.id, recebimentoId, tenant.usuarioId]);
+                           resolvido_em = clock_timestamp(), revisao = revisao + 1, credito_registrado = $4 WHERE id = $1::uuid`,
+      [l.id, recebimentoId, tenant.usuarioId, credito]);
+    await reabrirSemDestino(tx, c, conexao, l.id, deps.log);
     return { ok: true, recebimentoId, reutilizado: false };
   });
 }

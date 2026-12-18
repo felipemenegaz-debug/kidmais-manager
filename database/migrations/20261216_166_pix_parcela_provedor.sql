@@ -228,6 +228,9 @@ CREATE TABLE pix_a_conferir (
   recebimento_id uuid REFERENCES pagamento_recebimentos(id) ON DELETE RESTRICT,
   -- "Não era pagamento" exige a declaração de quem resolve de que conferiu no Asaas.
   conferido_no_provedor boolean NOT NULL DEFAULT false,
+  -- "Registrei à mão": o crédito do provedor que o recebimento registra, qualificado pela conta (ASAAS:<ambiente>:<conta>:
+  -- <empresa>:<id>, ou o hash). Os demais créditos vistos sem destino voltam numa linha nova.
+  credito_registrado varchar(160) CHECK (credito_registrado IS NULL OR credito_registrado ~ '^ASAAS:[A-Za-z0-9_:.-]{1,154}$'),
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais166_conferir_cobranca_fk FOREIGN KEY (empresa_id, cobranca_id) REFERENCES parcela_cobrancas_pix (empresa_id, id) ON DELETE RESTRICT,
   CONSTRAINT kidmais166_conferir_pronto CHECK (tipo <> 'PRONTO' OR (sugestao_pagamento_id IS NOT NULL AND sugestao_valor_centavos IS NOT NULL
@@ -239,10 +242,11 @@ CREATE TABLE pix_a_conferir (
   -- de conferência exatamente em NAO_ERA_PAGAMENTO.
   CONSTRAINT kidmais166_conferir_resolucao CHECK (
     (estado = 'ABERTO' AND resolucao IS NULL AND resolvido_por IS NULL AND resolvido_em IS NULL AND recebimento_id IS NULL
-      AND NOT conferido_no_provedor)
+      AND NOT conferido_no_provedor AND credito_registrado IS NULL)
     OR (estado = 'RESOLVIDO' AND resolucao IS NOT NULL AND resolvido_por IS NOT NULL AND resolvido_em IS NOT NULL
       AND (resolucao IN ('CONFIRMADO', 'REGISTRADO_MANUAL')) = (recebimento_id IS NOT NULL)
-      AND (resolucao = 'NAO_ERA_PAGAMENTO') = conferido_no_provedor))
+      AND (resolucao = 'NAO_ERA_PAGAMENTO') = conferido_no_provedor
+      AND (credito_registrado IS NULL OR resolucao = 'REGISTRADO_MANUAL')))
 );
 CREATE UNIQUE INDEX kidmais166_conferir_uma_aberta ON pix_a_conferir (cobranca_id) WHERE estado = 'ABERTO';
 CREATE INDEX kidmais166_conferir_abertos ON pix_a_conferir (empresa_id, parcela_id) WHERE estado = 'ABERTO';
