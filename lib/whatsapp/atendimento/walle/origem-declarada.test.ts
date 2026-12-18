@@ -92,15 +92,18 @@ test('Outro não absorve dados pessoais, reclamação ou orçamento, mesmo com o
 
 // Produção, 17/12/2026: a família copiou o formato do menu ("C)") e a escolha foi ignorada.
 test('aceita a letra escrita como no menu: com parêntese, traço, "letra" ou seguida do nome da mesma opção', () => {
-  for (const s of ['B)', 'b)', '(B)', 'B -', 'B: ', 'Letra B', 'opção b', 'B) Indicação', 'b - indicação', '(B) Por indicação.'])
+  for (const s of ['B)', 'b)', '(B)', 'B -', 'B: ', 'Letra B', 'opção b', 'B) Indicação', 'b - indicação', '(B) Por indicação.', 'B Indicação', 'B por indicação'])
     assert.deepEqual(interpretarEscolha(menu, s), { codigo: 'INDICACAO' }, s);
   assert.deepEqual(interpretarEscolha(menu, 'A) Google'), { codigo: 'GOOGLE' });
   assert.equal(interpretarEscolha(menu, 'C)'), 'especificar');
   // Letra e nome de opções diferentes, letra fora do menu ou palavra que só começa com a letra: ambíguo, nada é gravado.
-  for (const s of ['B) Google', 'A - Indicação', 'D)', '(E)', 'a festa', 'a) festa dia 12', 'Bom dia', 'b)50 convidados', 'C) rádio'])
+  for (const s of ['B) Google', 'A - Indicação', 'D)', '(E)', 'a festa', 'a) festa dia 12', 'Bom dia', 'b)50 convidados', 'C) rádio', 'B Google', 'A indicação'])
     assert.equal(interpretarEscolha(menu, s), null, s);
   // Depois de pedir para especificar Outro, as letras deixam de valer (como antes).
   assert.equal(interpretarEscolha({ ...menu, outro: true }, 'B)'), null);
+  // r1 do Astra: letra fora do menu seguida de um nome não vira detalhe livre de Outro.
+  for (const s of ['E indicação', 'B Indicação', 'a) Google']) assert.equal(interpretarEscolha({ ...menu, outro: true }, s), null, s);
+  assert.deepEqual(interpretarEscolha({ ...menu, outro: true }, 'rádio local'), { codigo: 'OUTRO', detalhe: 'rádio local' });
 });
 
 test('a resposta "(B)" chega à interpretação mesmo começando por parêntese', async () => {
