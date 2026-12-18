@@ -82,6 +82,14 @@ test("6b-2e-2: texto aparado retorna a leitura aparada e emite leitura aparada a
   }
 });
 
+test("6b-2e P3: chave literal com ponto aparada vira uma parte só (TOO_BIG:A_B), sem se partir em duas", () => {
+  const comPonto = z.object({ "a.b": z.string().max(3) }).strict();
+  avisos.length = 0;
+  const lido = validarLeitura(comPonto as unknown as z.ZodType<{ "a.b": string }>, JSON.stringify({ "a.b": "abcdef" }), "modelo de contrato");
+  assert.deepEqual(lido, { "a.b": "abc" }, "o valor aparado fica no limite");
+  assert.deepEqual(avisos, ['[Kidmais IA] leitura aparada ao limite {"motivo":"modelo de contrato","falha":"TOO_BIG:A_B","quantidade":1}']);
+});
+
 test("6b-2e-2: falhaDoCaminho converte o caminho do zod em código aceito pela chave falha", () => {
   const falha = (valor: string) => jsonDe(linhaDeLog("[Kidmais IA]", "leitura aparada ao limite", { motivo: "tabela de preços", falha: valor })).falha;
   // Exemplo do plano; índice numérico (número ou texto só de dígitos) sai.

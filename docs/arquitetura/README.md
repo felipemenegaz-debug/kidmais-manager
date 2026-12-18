@@ -521,8 +521,12 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   do texto. Na etapa `SCHEMA`, `quantidade` passa a ser o total de problemas do zod e o tamanho do texto sai da linha;
   `falha` leva o 1º problema. Na linha aparada, `falha` leva o 1º caminho aparado e `quantidade` o total de caminhos. A
   conversão do caminho (`falhaDoCaminho`, exportada e testada) junta o código do zod e as partes do caminho com `:`, em
-  maiúsculas, tira os índices numéricos, troca outro caractere por `_` e corta na última parte inteira que cabe em 120
-  caracteres (ex.: `TOO_BIG:PACOTES:SELO`, `INVALID_VALUE:PACOTES:COBRANCA`). Os caminhos e os problemas por extenso saíram
+  maiúsculas, tira os índices numéricos, troca outro caractere por `_` (uma chave literal com ponto, como `a.b`, fica uma
+  parte só, `A_B`) e corta na última parte inteira que cabe em 120 caracteres (ex.: `TOO_BIG:PACOTES:SELO`,
+  `INVALID_VALUE:PACOTES:COBRANCA`). O que ainda não passar no formato `FALHA` sai `[omitido]` pelo validador: mais de 120
+  caracteres sem `:` para cortar, ou 8 dígitos seguidos. `quantidade` acima de 9999 (tamanho do texto ou tokens de saída)
+  sai `[omitido]`, limite aceito nesta fatia. `[meta]` entrou na lista de prefixos declarados nesta fatia; é o prefixo que
+  a linha antiga já usava, sem renomear. Os caminhos e os problemas por extenso saíram
   da linha. Novas dependências declaradas na catraca de fronteiras: `inteligencia -> log` e `marketing -> log`; a lista
   de imports permitidos de `lib/inteligencia` (`arquitetura.test.ts`) ganhou `registrar`, `ROTULOS_LEITURA_DOCUMENTO` e
   `TAMANHO_MAXIMO_FALHA`. Catraca do `console.*`: de 75 acessos em 47 arquivos para 69 em 44.
