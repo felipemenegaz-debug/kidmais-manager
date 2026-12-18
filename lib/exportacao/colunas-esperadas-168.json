@@ -1158,6 +1158,7 @@
     "termos_hash",
     "valor_centavos",
     "compensacao_centavos",
+    "conflitos_autorizados",
     "prazo",
     "emissoes",
     "link_emitido_em",

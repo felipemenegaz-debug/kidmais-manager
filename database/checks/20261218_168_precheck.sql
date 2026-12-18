@@ -1,5 +1,5 @@
 -- Somente leitura. O registro só instala a 168 sobre a 167, com as colunas usadas pelas chaves da 168 e sem objetos da 168
--- (tabelas, restrições, índices, funções e gatilhos).
+-- (tabelas, restrições, índices, funções e gatilhos, inclusive os gatilhos kidmais168_* em contrato_fluxos e fechamentos).
 DO $$
 DECLARE
   item record;
@@ -26,7 +26,12 @@ BEGIN
   END IF;
   FOR item IN SELECT * FROM (VALUES
       ('festa_vagas', 'id'), ('festa_vagas', 'empresa_id'), ('festa_vagas', 'festa_id'), ('prestadores', 'id'), ('prestadores', 'empresa_id'),
-      ('festa_designacoes', 'id'), ('usuarios_administrativos', 'id')
+      ('festa_designacoes', 'id'), ('festa_designacoes', 'empresa_id'), ('festa_designacoes', 'vaga_id'), ('festa_designacoes', 'prestador_id'),
+      ('usuarios_administrativos', 'id'),
+      -- Gatilhos da remarcação (r2): colunas lidas e observadas em tabelas existentes.
+      ('contrato_fluxos', 'contrato_id'), ('contrato_fluxos', 'versao_vigente_id'), ('contrato_versoes', 'id'), ('contrato_versoes', 'snapshot'),
+      ('fechamentos', 'id'), ('fechamentos', 'estabelecimento_id'), ('fechamentos', 'salao_id'), ('contratos', 'id'), ('contratos', 'fechamento_id'),
+      ('festas', 'id'), ('festas', 'contrato_id')
     ) AS esperado(tabela, coluna) LOOP
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = item.tabela
                     AND column_name = item.coluna) THEN

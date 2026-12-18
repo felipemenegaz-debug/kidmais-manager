@@ -11,8 +11,15 @@
 --   4. festa_equipe_convite_eventos: histórico das reservas e convites, com chave de idempotência por empresa. Valores ficam
 --      só em `valores` (restrito à Gestão); `dados` nunca leva valor nem segredo. Ações pelo link não têm usuário.
 -- Amarração pela cadeia: toda linha nova aponta para a vaga com FK composta (empresa, vaga, festa) da 167, cuja festa já é
--- conferida pelo gatilho da 167; o profissional também por FK composta (empresa, profissional). Nada muda em tabela existente
--- (nenhuma coluna, restrição, índice ou gatilho nas tabelas da 167 nem em outras). Nenhuma conta a pagar é criada ou alterada.
+-- conferida pelo gatilho da 167; o profissional também por FK composta (empresa, profissional). A cadeia reserva → oferta →
+-- aceite/evento repete (empresa, vaga, festa, profissional) na FK composta, para uma oferta não apontar para a reserva de outra
+-- vaga ou de outro profissional; a designação do aceite é conferida por gatilho (mesma empresa, vaga e profissional).
+-- Conflitos de agenda confirmados pelo buffet ao convidar ficam na oferta (conflitos_autorizados); conflito novo trava o aceite.
+-- 5. Remarcação (r2, decisão 7 do maestro): gatilhos AFTER UPDATE em contrato_fluxos (versão vigente com outra data ou outro
+--    horário no snapshot) e em fechamentos (outro estabelecimento ou salão) encerram de vez as ofertas ABERTA das festas do
+--    contrato, na MESMA transação da remarcação, com evento OFERTA_REVOGADA (ou OFERTA_VENCIDA). A oferta não volta se a festa
+--    voltar ao horário original. São os únicos objetos em tabela existente: nenhuma coluna, restrição ou índice delas muda, e
+--    nenhuma linha muda na aplicação. Nenhuma conta a pagar é criada ou alterada.
 -- Exige a 167. Antecessora no registro: 167. O código roda com e sem esta migration: a presença é conferida no catálogo.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -24,7 +31,8 @@ DO $$ BEGIN
      OR to_regclass('public.festa_designacoes') IS NULL OR to_regclass('public.festa_equipe_eventos') IS NULL THEN
     RAISE EXCEPTION '168 exige a 167.';
   END IF;
-  IF to_regprocedure('public.kidmais168_aceite_imutavel()') IS NOT NULL OR to_regclass('public.festa_vaga_reservas') IS NOT NULL
+  IF to_regprocedure('public.kidmais168_aceite_imutavel()') IS NOT NULL OR to_regprocedure('public.kidmais168_aceite_conferir()') IS NOT NULL
+     OR to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()') IS NOT NULL OR to_regclass('public.festa_vaga_reservas') IS NOT NULL
      OR to_regclass('public.festa_vaga_ofertas') IS NOT NULL OR to_regclass('public.festa_vaga_aceites') IS NOT NULL
      OR to_regclass('public.festa_equipe_convite_eventos') IS NOT NULL THEN
     RAISE EXCEPTION '168 já aplicada.';
@@ -54,6 +62,8 @@ CREATE TABLE public.festa_vaga_reservas (
   CONSTRAINT kidmais168_reservas_removida_por_fk FOREIGN KEY (removida_por) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais168_reservas_criado_por_fk FOREIGN KEY (criado_por) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais168_reservas_empresa_uk UNIQUE (empresa_id, id),
+  CONSTRAINT kidmais168_reservas_cadeia_uk UNIQUE (empresa_id, id, vaga_id, festa_id, prestador_id),
+  CONSTRAINT kidmais168_reservas_vaga_uk UNIQUE (empresa_id, id, vaga_id, festa_id),
   CONSTRAINT kidmais168_reservas_ordem_check CHECK (ordem BETWEEN 1 AND 1000),
   CONSTRAINT kidmais168_reservas_aprovacao_check CHECK ((aprovada_em IS NULL) = (aprovada_por IS NULL) AND (aprovada_em IS NULL) = (termos_hash IS NULL)
     AND (aprovada_em IS NOT NULL OR (valor_centavos IS NULL AND compensacao_centavos IS NULL))),
@@ -78,6 +88,7 @@ CREATE TABLE public.festa_vaga_ofertas (
   termos_hash text NOT NULL,
   valor_centavos bigint,
   compensacao_centavos bigint,
+  conflitos_autorizados uuid[] NOT NULL DEFAULT '{}'::uuid[],
   prazo timestamptz NOT NULL,
   token_hash text NOT NULL,
   emissoes integer NOT NULL DEFAULT 1,
@@ -89,10 +100,13 @@ CREATE TABLE public.festa_vaga_ofertas (
   criado_por uuid NOT NULL,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais168_ofertas_vaga_fk FOREIGN KEY (empresa_id, vaga_id, festa_id) REFERENCES public.festa_vagas(empresa_id, id, festa_id),
-  CONSTRAINT kidmais168_ofertas_reserva_fk FOREIGN KEY (empresa_id, reserva_id) REFERENCES public.festa_vaga_reservas(empresa_id, id),
+  CONSTRAINT kidmais168_ofertas_reserva_fk FOREIGN KEY (empresa_id, reserva_id, vaga_id, festa_id, prestador_id)
+    REFERENCES public.festa_vaga_reservas(empresa_id, id, vaga_id, festa_id, prestador_id),
   CONSTRAINT kidmais168_ofertas_prestador_fk FOREIGN KEY (empresa_id, prestador_id) REFERENCES public.prestadores(empresa_id, id),
   CONSTRAINT kidmais168_ofertas_criado_por_fk FOREIGN KEY (criado_por) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais168_ofertas_empresa_uk UNIQUE (empresa_id, id),
+  CONSTRAINT kidmais168_ofertas_cadeia_uk UNIQUE (empresa_id, id, vaga_id, festa_id, prestador_id),
+  CONSTRAINT kidmais168_ofertas_vaga_uk UNIQUE (empresa_id, id, vaga_id, festa_id),
   CONSTRAINT kidmais168_ofertas_token_uk UNIQUE (token_hash),
   CONSTRAINT kidmais168_ofertas_estado_check CHECK (estado IN ('ABERTA', 'ACEITA', 'RECUSADA', 'VENCIDA', 'REVOGADA')),
   CONSTRAINT kidmais168_ofertas_fim_check CHECK ((estado = 'ABERTA') = (encerrada_em IS NULL) AND (estado IN ('ABERTA', 'ACEITA')) = (motivo_fim IS NULL)),
@@ -101,11 +115,13 @@ CREATE TABLE public.festa_vaga_ofertas (
   CONSTRAINT kidmais168_ofertas_termos_check CHECK (jsonb_typeof(termos) = 'object' AND octet_length(termos::text) <= 4000),
   CONSTRAINT kidmais168_ofertas_valor_check CHECK (valor_centavos BETWEEN 0 AND 99999999),
   CONSTRAINT kidmais168_ofertas_compensacao_check CHECK (compensacao_centavos BETWEEN 0 AND 99999999),
-  CONSTRAINT kidmais168_ofertas_prazo_check CHECK (prazo > criado_em AND prazo - criado_em <= interval '30 days'),
+  CONSTRAINT kidmais168_ofertas_prazo_check CHECK (prazo - criado_em BETWEEN interval '1 hour' AND interval '7 days'),
+  CONSTRAINT kidmais168_ofertas_conflitos_check CHECK (cardinality(conflitos_autorizados) <= 50 AND array_position(conflitos_autorizados, NULL) IS NULL),
   CONSTRAINT kidmais168_ofertas_emissoes_check CHECK (emissoes BETWEEN 1 AND 1000 AND vaga_revisao >= 1)
 );
 CREATE UNIQUE INDEX kidmais168_ofertas_aberta_uk ON public.festa_vaga_ofertas (vaga_id) WHERE estado = 'ABERTA';
 CREATE INDEX kidmais168_ofertas_vaga_idx ON public.festa_vaga_ofertas (empresa_id, vaga_id, criado_em);
+CREATE INDEX kidmais168_ofertas_festa_aberta_idx ON public.festa_vaga_ofertas (festa_id) WHERE estado = 'ABERTA';
 
 -- 3. Aceites (imutáveis).
 CREATE TABLE public.festa_vaga_aceites (
@@ -123,7 +139,8 @@ CREATE TABLE public.festa_vaga_aceites (
   origem text NOT NULL DEFAULT 'POSSE_DO_LINK',
   aceito_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais168_aceites_vaga_fk FOREIGN KEY (empresa_id, vaga_id, festa_id) REFERENCES public.festa_vagas(empresa_id, id, festa_id),
-  CONSTRAINT kidmais168_aceites_oferta_fk FOREIGN KEY (empresa_id, oferta_id) REFERENCES public.festa_vaga_ofertas(empresa_id, id),
+  CONSTRAINT kidmais168_aceites_oferta_fk FOREIGN KEY (empresa_id, oferta_id, vaga_id, festa_id, prestador_id)
+    REFERENCES public.festa_vaga_ofertas(empresa_id, id, vaga_id, festa_id, prestador_id),
   CONSTRAINT kidmais168_aceites_prestador_fk FOREIGN KEY (empresa_id, prestador_id) REFERENCES public.prestadores(empresa_id, id),
   CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY (designacao_id) REFERENCES public.festa_designacoes(id),
   CONSTRAINT kidmais168_aceites_oferta_uk UNIQUE (oferta_id),
@@ -153,8 +170,10 @@ CREATE TABLE public.festa_equipe_convite_eventos (
   valores jsonb,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais168_eventos_vaga_fk FOREIGN KEY (empresa_id, vaga_id, festa_id) REFERENCES public.festa_vagas(empresa_id, id, festa_id),
-  CONSTRAINT kidmais168_eventos_reserva_fk FOREIGN KEY (empresa_id, reserva_id) REFERENCES public.festa_vaga_reservas(empresa_id, id),
-  CONSTRAINT kidmais168_eventos_oferta_fk FOREIGN KEY (empresa_id, oferta_id) REFERENCES public.festa_vaga_ofertas(empresa_id, id),
+  CONSTRAINT kidmais168_eventos_reserva_fk FOREIGN KEY (empresa_id, reserva_id, vaga_id, festa_id)
+    REFERENCES public.festa_vaga_reservas(empresa_id, id, vaga_id, festa_id),
+  CONSTRAINT kidmais168_eventos_oferta_fk FOREIGN KEY (empresa_id, oferta_id, vaga_id, festa_id)
+    REFERENCES public.festa_vaga_ofertas(empresa_id, id, vaga_id, festa_id),
   CONSTRAINT kidmais168_eventos_prestador_fk FOREIGN KEY (empresa_id, prestador_id) REFERENCES public.prestadores(empresa_id, id),
   CONSTRAINT kidmais168_eventos_usuario_fk FOREIGN KEY (usuario_id) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais168_eventos_chave_uk UNIQUE (empresa_id, chave_idempotencia),
@@ -176,4 +195,61 @@ BEGIN
 END $f$;
 CREATE TRIGGER kidmais168_aceites_imutavel BEFORE UPDATE OR DELETE ON public.festa_vaga_aceites
   FOR EACH ROW EXECUTE FUNCTION public.kidmais168_aceite_imutavel();
+
+-- 6. A designação do aceite é da mesma empresa, vaga e profissional do aceite.
+CREATE FUNCTION public.kidmais168_aceite_conferir() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS $f$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.festa_designacoes d WHERE d.id = NEW.designacao_id AND d.empresa_id = NEW.empresa_id
+                   AND d.vaga_id = NEW.vaga_id AND d.prestador_id = NEW.prestador_id) THEN
+    RAISE EXCEPTION '168: a designação do aceite não é desta vaga e deste profissional' USING ERRCODE = '23503';
+  END IF;
+  RETURN NEW;
+END $f$;
+CREATE TRIGGER kidmais168_aceites_conferir BEFORE INSERT ON public.festa_vaga_aceites
+  FOR EACH ROW EXECUTE FUNCTION public.kidmais168_aceite_conferir();
+
+-- 7. Remarcação encerra de vez as ofertas abertas das festas do contrato (mesma transação, com evento). Trava as vagas em ordem
+--    de id antes de mudar as ofertas (a ordem do aceite é contrato → vaga → oferta). Comparação textual, sem conversão: não falha.
+CREATE FUNCTION public.kidmais168_remarcacao_encerra_ofertas() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS $f$
+DECLARE
+  antes jsonb;
+  depois jsonb;
+  motivo text;
+  festas_ids uuid[];
+BEGIN
+  IF TG_TABLE_NAME = 'contrato_fluxos' THEN
+    SELECT v.snapshot -> 'evento' INTO antes FROM public.contrato_versoes v WHERE v.id = OLD.versao_vigente_id;
+    SELECT v.snapshot -> 'evento' INTO depois FROM public.contrato_versoes v WHERE v.id = NEW.versao_vigente_id;
+    IF left(antes ->> 'data', 10) IS NOT DISTINCT FROM left(depois ->> 'data', 10)
+       AND left(antes ->> 'horarioInicio', 5) IS NOT DISTINCT FROM left(depois ->> 'horarioInicio', 5)
+       AND left(antes ->> 'horarioFim', 5) IS NOT DISTINCT FROM left(depois ->> 'horarioFim', 5) THEN
+      RETURN NULL;
+    END IF;
+    motivo := 'A festa foi remarcada.';
+    SELECT array_agg(f.id) INTO festas_ids FROM public.festas f WHERE f.contrato_id = NEW.contrato_id;
+  ELSE
+    motivo := 'A festa mudou de unidade ou salão.';
+    SELECT array_agg(f.id) INTO festas_ids FROM public.festas f JOIN public.contratos c ON c.id = f.contrato_id WHERE c.fechamento_id = NEW.id;
+  END IF;
+  IF festas_ids IS NULL OR NOT EXISTS (SELECT 1 FROM public.festa_vaga_ofertas o WHERE o.festa_id = ANY (festas_ids) AND o.estado = 'ABERTA') THEN
+    RETURN NULL;
+  END IF;
+  PERFORM 1 FROM public.festa_vagas v WHERE v.festa_id = ANY (festas_ids)
+    AND EXISTS (SELECT 1 FROM public.festa_vaga_ofertas o WHERE o.vaga_id = v.id AND o.estado = 'ABERTA') ORDER BY v.id FOR UPDATE OF v;
+  WITH fim AS (
+    UPDATE public.festa_vaga_ofertas o SET estado = CASE WHEN clock_timestamp() >= o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em = clock_timestamp(), motivo_fim = CASE WHEN clock_timestamp() >= o.prazo THEN 'Prazo encerrado' ELSE motivo END
+      WHERE o.festa_id = ANY (festas_ids) AND o.estado = 'ABERTA'
+      RETURNING o.empresa_id, o.festa_id, o.vaga_id, o.reserva_id, o.id, o.prestador_id, o.estado, o.motivo_fim)
+  INSERT INTO public.festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados)
+    SELECT fim.empresa_id, fim.festa_id, fim.vaga_id, fim.reserva_id, fim.id, fim.prestador_id,
+           CASE fim.estado WHEN 'VENCIDA' THEN 'OFERTA_VENCIDA' ELSE 'OFERTA_REVOGADA' END, 'SISTEMA', jsonb_build_object('motivo', fim.motivo_fim)
+      FROM fim;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public.contrato_fluxos
+  FOR EACH ROW WHEN (OLD.versao_vigente_id IS DISTINCT FROM NEW.versao_vigente_id) EXECUTE FUNCTION public.kidmais168_remarcacao_encerra_ofertas();
+CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public.fechamentos
+  FOR EACH ROW WHEN (OLD.estabelecimento_id IS DISTINCT FROM NEW.estabelecimento_id OR OLD.salao_id IS DISTINCT FROM NEW.salao_id)
+  EXECUTE FUNCTION public.kidmais168_remarcacao_encerra_ofertas();
 COMMIT;

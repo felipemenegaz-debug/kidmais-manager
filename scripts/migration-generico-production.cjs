@@ -559,15 +559,17 @@ const MIGRATIONS = Object.freeze({
     // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
     // Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
-  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos) e um gatilho que impede alterar ou apagar aceite, só nas tabelas novas; exige a 167 e não muda tabela existente; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
-    arquivos: [['precheck', 'database/checks/20261218_168_precheck.sql', '87b2d92edcb91968d094586ea860e45edf1d8ebf5b8ecefd2010d4719874103d'],
-      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'd654d0d80effbd0123b91f9858f119f37a666dba763665a9494d5a82ee58ce8a'],
-      ['postcheck', 'database/checks/20261218_168_postcheck.sql', 'e6fbff21068e5fe6fbfb4a0aa9b6d1c3243ddcad2961894733b3cf778331d30b']],
+  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos), gatilhos que impedem alterar ou apagar aceite e conferem a designação dele (tabelas novas), e dois gatilhos AFTER UPDATE em contrato_fluxos e fechamentos que encerram as ofertas abertas quando a festa é remarcada ou muda de unidade ou salão; nenhuma coluna, restrição ou índice de tabela existente muda; exige a 167; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261218_168_precheck.sql', '74ed1bf31dce572433a2c75c8d39b377ab202373f5b30c8b4debf3fd22e2a4c2'],
+      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'b94fb01fac50e465f1e73f096200f71c27e7ac4888c2e0155dc2587500ce8dfd'],
+      ['postcheck', 'database/checks/20261218_168_postcheck.sql', '90f833050feebc2851086ae5c21f45d1113066b709644f12b1393e1302ecf0b6']],
     criados: [tabela('festa_vaga_reservas'), tabela('festa_vaga_ofertas'), tabela('festa_vaga_aceites'), tabela('festa_equipe_convite_eventos'),
-      funcao('kidmais168_aceite_imutavel()')],
+      funcao('kidmais168_aceite_imutavel()'), funcao('kidmais168_aceite_conferir()'), funcao('kidmais168_remarcacao_encerra_ofertas()')],
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos que já existem (167 e usuários); as demais FKs
-    // apontam para tabelas criadas pela própria 168. Nenhuma tabela existente é alterada. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),
+    // apontam para tabelas criadas pela própria 168. CREATE TRIGGER em contrato_fluxos e fechamentos exige a posse delas
+    // (alteradas); os gatilhos (SECURITY INVOKER) leem contrato_versoes, festas e contratos com o papel de quem remarca, em
+    // tempo de execução. Nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['contrato_fluxos', 'fechamentos'], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de

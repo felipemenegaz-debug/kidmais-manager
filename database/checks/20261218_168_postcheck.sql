@@ -1,5 +1,5 @@
 -- Somente leitura. Confere o que a 168 deixa: colunas, restrições e índices das quatro tabelas novas (cada conjunto pelo sha256
--- da lista ordenada das definições), exatamente o gatilho de imutabilidade do aceite (definição e estado) e a função
+-- da lista ordenada das definições), os gatilhos (os das tabelas novas e os kidmais168_* da remarcação em contrato_fluxos e fechamentos, definição e estado) e as funções
 -- kidmais168_* (assinatura e md5 da definição). As tabelas da 167 seguem conferidas pelo postcheck da 167.
 DO $$
 BEGIN
@@ -18,29 +18,29 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vaga_reservas'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '3b2628884c40a6a34cac65a8fe2b3289d2529cad3126e3b6a5330a3755e88d68' THEN
+     IS DISTINCT FROM 'baf4abafeb7915e86f0403e4973b130399c9969ea9a46f13cf127e26f1eefd6e' THEN
     RAISE EXCEPTION '168: restrições de festa_vaga_reservas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.festa_vaga_reservas'::regclass)
-     IS DISTINCT FROM 'e3bef5d58db7ff409006f87fd18265d4fe581f52d30b77d94ebac266b8c7ccf1' THEN
+     IS DISTINCT FROM 'eb0ae5dd3d8f4dca8c69d30b03d6ab29596235db73611c06919b2c0b37f914a2' THEN
     RAISE EXCEPTION '168: índices de festa_vaga_reservas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
                 || COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'), ',' ORDER BY a.attnum), 'UTF8')), 'hex')
         FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
        WHERE a.attrelid = 'public.festa_vaga_ofertas'::regclass AND a.attnum > 0 AND NOT a.attisdropped)
-     IS DISTINCT FROM '394efd93e3813690ad3b61a48bdd432767f09df2011da171b79e31765a0790a1' THEN
+     IS DISTINCT FROM 'e80ed0d470f64443013c40ab7cd0aaeec9c39813add2521f4db0d978c00b3cf9' THEN
     RAISE EXCEPTION '168: colunas de festa_vaga_ofertas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vaga_ofertas'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '0faf266789f08d973eb70755c287e40e9dd776c984864f11ff181c5155598dc0' THEN
+     IS DISTINCT FROM '8f6b2957493a59e315911ff7bd56c66e05b9479d82b434f00590ec07d8b596e7' THEN
     RAISE EXCEPTION '168: restrições de festa_vaga_ofertas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.festa_vaga_ofertas'::regclass)
-     IS DISTINCT FROM '2c12f9fb3ed104e6314f38840f3901c542a4977a756a80e45b9b9d4b3f85fd0c' THEN
+     IS DISTINCT FROM '5a1f282c7a9f1a35841b36a679642201dcfc69ac53405256c95c26d99a713a5b' THEN
     RAISE EXCEPTION '168: índices de festa_vaga_ofertas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
@@ -52,7 +52,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vaga_aceites'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'e38e830448d677ff6532c6f647d07b9d1840c6d5f4d2b44139ca79e5c7e9b62b' THEN
+     IS DISTINCT FROM 'da4f74a678d8ee2dcbd1b008239ee3e143c8ae6c0ab9b8ba71a3ec7ee51752fd' THEN
     RAISE EXCEPTION '168: restrições de festa_vaga_aceites divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
@@ -69,7 +69,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_equipe_convite_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '86fb3e26119062bb7d9ee0c841e5409f60439b5b8a56f3837b47ec42b6dfd77f' THEN
+     IS DISTINCT FROM '2c6f53ac2a4173d61c201c9512db3ee062a30132232453c7ff98bcf0d3003401' THEN
     RAISE EXCEPTION '168: restrições de festa_equipe_convite_eventos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
@@ -79,13 +79,14 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_triggerdef(t.oid) || '|' || t.tgenabled::text, E'\n' ORDER BY t.tgname), 'UTF8')), 'hex')
         FROM pg_trigger t WHERE NOT t.tgisinternal
-         AND t.tgrelid IN ('public.festa_vaga_reservas'::regclass, 'public.festa_vaga_ofertas'::regclass, 'public.festa_vaga_aceites'::regclass, 'public.festa_equipe_convite_eventos'::regclass))
-     IS DISTINCT FROM '69ec82c9b18b82b1fcf6d6cc4df63fa137ab17a625c30cbf666bbca543733100' THEN
+         AND (t.tgrelid IN ('public.festa_vaga_reservas'::regclass, 'public.festa_vaga_ofertas'::regclass, 'public.festa_vaga_aceites'::regclass, 'public.festa_equipe_convite_eventos'::regclass)
+              OR t.tgname LIKE 'kidmais168\_%'))
+     IS DISTINCT FROM '7e30a37af3069e6dd605a9979e38e22cbfb2dc5c6a7595332298b923414bab71' THEN
     RAISE EXCEPTION '168: gatilhos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(p.oid::regprocedure::text || '|' || md5(pg_get_functiondef(p.oid)), E'\n' ORDER BY p.oid::regprocedure::text), 'UTF8')), 'hex')
         FROM pg_proc p WHERE p.proname LIKE 'kidmais168\_%')
-     IS DISTINCT FROM '2d63cfe9a51d74035d62454127b9c86119d30ba08056aa0c29934bd18a846e50' THEN
+     IS DISTINCT FROM 'd7b816cdcb6a47d306f2c3914483c46f186bcfa7e947282f373f86be47bd4ec2' THEN
     RAISE EXCEPTION '168: funções divergentes';
   END IF;
 END $$;

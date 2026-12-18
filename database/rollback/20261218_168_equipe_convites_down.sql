@@ -1,6 +1,7 @@
 -- Volta da 168 para a 167. Somente sem nenhum dado de reservas ou convites (reserva, oferta, aceite ou evento): as quatro
--- tabelas saem (com o gatilho) e depois a função. Com dados da 168, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED
--- (o código anterior não lê as tabelas). As tabelas da 167 não são tocadas.
+-- tabelas saem (com os gatilhos delas), os dois gatilhos da remarcação saem de contrato_fluxos e fechamentos (posse dessas
+-- tabelas) e depois as funções. Com dados da 168, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior
+-- não lê as tabelas). As tabelas da 167 não são tocadas.
 -- Privilégios de quem roda: além da posse das tabelas e da função, SELECT em operacao_migration_tentativas (129), que esta
 -- volta lê para recusar quando a 168 tem tentativa ativa no registro (P3 da F1, registrado também para a 167).
 -- Confirmação: SET kidmais.rollback_168 = 'remover-convites-equipe-vazios';
@@ -42,9 +43,13 @@ BEGIN
   END IF;
 END $$;
 
+DROP TRIGGER kidmais168_fluxos_remarcacao ON public.contrato_fluxos;
+DROP TRIGGER kidmais168_fechamentos_remarcacao ON public.fechamentos;
 DROP TABLE public.festa_equipe_convite_eventos;
 DROP TABLE public.festa_vaga_aceites;
 DROP TABLE public.festa_vaga_ofertas;
 DROP TABLE public.festa_vaga_reservas;
+DROP FUNCTION public.kidmais168_remarcacao_encerra_ofertas();
+DROP FUNCTION public.kidmais168_aceite_conferir();
 DROP FUNCTION public.kidmais168_aceite_imutavel();
 COMMIT;

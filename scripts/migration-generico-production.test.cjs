@@ -981,11 +981,12 @@ test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar ta
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vagas', 'festa_equipe_eventos']);
 });
 
-test('168: quatro tabelas novas dos convites da equipe; tudo ou nada, sem alterar tabela existente nem linha', () => {
+test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcação; tudo ou nada, sem alterar coluna, restrição ou linha existente', () => {
   const d = g.MIGRATIONS['168'];
   assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
-    'kidmais168_aceite_imutavel()']);
-  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
+    'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()']);
+  // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas): exigem a posse dessas tabelas.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos'], [], true]);
   assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/);
   const {migration} = g.carregar(raiz, '168');
   // REFERENCES exigido = alvos das FKs da SQL que a própria 168 não cria (derivado da SQL, não copiado).
@@ -993,8 +994,13 @@ test('168: quatro tabelas novas dos convites da equipe; tudo ou nada, sem altera
   const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
   assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
   assert.deepEqual([...d.privilegios.referenciadas].sort(), ['festa_designacoes', 'festa_vagas', 'prestadores', 'usuarios_administrativos']);
-  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  // Fora dos blocos DO e dos corpos das funções de gatilho (que só rodam depois, na remarcação), nenhuma escrita.
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?END \$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
   assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
-  // Gatilho só no aceite (tabela nova).
-  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vaga_aceites']);
+  // Gatilhos: dois no aceite (tabela nova) e os dois da remarcação, AFTER UPDATE de colunas específicas, em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')),
+    ['festa_vaga_aceites', 'festa_vaga_aceites', 'contrato_fluxos', 'fechamentos']);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public\.contrato_fluxos$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public\.fechamentos$/m);
+  assert.doesNotMatch(migration, /ALTER TABLE/);
 });
