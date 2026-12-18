@@ -3,7 +3,7 @@ import type { DbExecutor } from '../db/contracts';
 import { withTransaction } from '../db/postgres.ts';
 import { erroParaLog } from '../db/erro-seguro.ts';
 import { PacoteAdminError } from '../comercial/pacotes-admin.ts';
-import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service.ts';
+import { equipeAtiva, equipeLigadaNoAmbiente, reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service.ts';
 import type { SessaoParaTenant } from '../saas/provar-tenant.ts';
 import { provarTenantParaExportacao, revalidarTenantExportacao, type OpcoesGuarda } from './guarda.ts';
 import {
@@ -75,6 +75,28 @@ async function exigirLimiteDeUso(tx: DbExecutor, empresaId: string, usuarioId: s
         throw new PacoteAdminError('EXPORTACAO_LIMITE', 'O limite de exportações completas por hora foi atingido. Use o último pacote baixado ou tente de novo mais tarde.', 429);
 }
 
+type ProvaExportacao = { empresaComprovada: string; membershipId: string; usuarioId: string; suspensa: boolean };
+
+/**
+ * Retomada da equipe (M02-F1, C1) na exportação, em transação própria entre A e B. N1 do QA r3: as travas vêm pelo MESMO
+ * caminho e na MESMA ordem de provarTenant (usuário FOR UPDATE → todas as empresas do usuário, por id → memberships), pela
+ * própria guarda da exportação (provarTenantParaExportacao), e só depois as vagas. Antes, a retomada travava só a empresa
+ * e depois pedia KEY SHARE no usuário (FK de encerrada_por e do evento): qualquer requisição do MESMO usuário (que trava o
+ * usuário e depois a empresa) fechava o ciclo 40P01. Com o usuário primeiro, as transações do mesmo usuário se enfileiram
+ * no usuário; entre usuários diferentes, as empresas em comum são travadas na mesma ordem (por id).
+ * A nova prova tem de bater com a de A (mesma empresa, vínculo e situação), como na transação C; se não bater, nada sai.
+ * Chave desligada: nenhuma transação nem consulta. 167 ausente: só o catálogo, sem prova nem trava.
+ * Exportada para o teste de duas instâncias (retomada × retomada), que não cabe no limite de uma exportação por processo.
+ */
+export async function retomarEquipeNaExportacao(
+    tx: DbExecutor, sessao: SessaoParaTenant, empresaSolicitada: string | null | undefined, opcoesGuarda: OpcoesGuarda, prova: ProvaExportacao,
+) {
+    if (!(await equipeAtiva(tx))) return { vagas: 0, designacoes: 0 };
+    const atual = await provarTenantParaExportacao(tx, sessao, empresaSolicitada, opcoesGuarda);
+    if (atual.empresaComprovada !== prova.empresaComprovada || atual.membershipId !== prova.membershipId || atual.suspensa !== prova.suspensa) recusarTenant();
+    return reconciliarEquipe(tx, atual.empresaComprovada, atual.usuarioId);
+}
+
 export async function exportarPacoteCompleto(
     sessao: SessaoParaTenant,
     empresaSolicitada: string | null | undefined,
@@ -105,8 +127,12 @@ export async function exportarPacoteCompleto(
         }
         // Retomada da equipe (M02-F1, C1) ANTES da fotografia: com a chave ligada e a 167, vaga aberta de festa removida ou de
         // contratação cancelada na pausa é encerrada (com evento) em transação própria; a leitura B nunca a mostra vigente.
-        // Chave desligada: nada consultado aqui; o pacote leva as tabelas como estão (definição em docs/EXPORTACAO_DADOS_20261021.md, "Equipe da festa").
-        await deps.transacao((tx) => reconciliarEquipe(tx, prova.empresaComprovada, prova.usuarioId));
+        // Travas na ordem de provarTenant (retomarEquipeNaExportacao, N1 do QA r3).
+        // Chave desligada: nem abre a transação; o pacote leva as tabelas como estão (definição em docs/EXPORTACAO_DADOS_20261021.md, "Equipe da festa").
+        if (equipeLigadaNoAmbiente()) {
+            const provaA = prova;
+            await deps.transacao((tx) => retomarEquipeNaExportacao(tx, sessao, empresaSolicitada, opcoesGuarda, provaA));
+        }
         await limparSobras(deps.base).catch(() => 0);
         dir = await criarPastaTemporaria(deps.base);
         limpar = limpadorDe(dir, liberar);

@@ -59,15 +59,34 @@ export async function encerrarEquipeDoContrato(tx: DbExecutor, empresaId: string
  * Idempotente e seguro em paralelo: o FOR UPDATE reavalia `encerrada_em IS NULL` depois da espera, então a segunda
  * chamada não acha nada. Escopo: a empresa (e a festa, quando informada).
  *
- * Ordem das travas (P2-1 do QA r2): a empresa (FOR UPDATE) ANTES das vagas, a mesma ordem de todos os caminhos que
- * passam por provarTenant (leitura e comandos da equipe, cancelamento e remoção reais: usuário → empresas → contrato/
- * festa → vagas). Na leitura a empresa já está travada (no-op); na exportação a transação da retomada é própria e, sem
- * esta trava, pegava as vagas e só depois a empresa (FOR KEY SHARE pela FK do evento): ciclo 40P01 com a leitura.
- * Agora a segunda retomada da mesma empresa (leitura, exportação de outra instância) espera a primeira e não acha nada.
+ * PRÉ-CONDIÇÃO (P2-1 do QA r2 e N1 do QA r3): chamar só DEPOIS da prova travada do tenant na MESMA transação —
+ * provarTenant (leitura da equipe) ou a guarda da exportação (retomarEquipeNaExportacao, em lib/exportacao/servico.ts). Esta função não pega trava
+ * de usuário nem de empresa: elas vêm da prova, no caminho e na ordem únicos dos fluxos de tenant.
+ *
+ * Inventário das travas da transação da retomada, na ordem em que são pegas (FK = trava implícita da checagem de chave
+ * estrangeira, FOR KEY SHARE na linha referida; só quando a coluna da FK é gravada com valor novo):
+ *   1. catálogo: to_regclass (equipeAtiva) — sem trava de linha.
+ *   2. prova do tenant: usuarios_administrativos(usuário) FOR UPDATE → sessoes_administrativas lida sem trava →
+ *      empresas de TODAS as memberships do usuário FOR UPDATE, por id → memberships ATIVAS FOR UPDATE, por id.
+ *      (Empresa suspensa, na exportação: usuário FOR UPDATE → as empresas do usuário, pela tentativa de provarTenant que
+ *      recusa depois de travá-las → a empresa pedida FOR UPDATE → a membership FOR UPDATE.)
+ *   3. festa_vagas abertas da empresa FOR UPDATE OF v, por id (festas e contratos só lidos, sem trava).
+ *   4. UPDATE festa_designacoes (linhas das vagas já travadas): FK encerrada_por → KEY SHARE no usuário (já em FOR
+ *      UPDATE pelo passo 2). vaga_id e prestador_id não mudam: sem checagem (o prestador nunca é travado).
+ *   5. UPDATE festa_vagas (já travadas; só colunas sem FK nem chave referida: FOR NO KEY UPDATE, sem KEY SHARE).
+ *   6. INSERT festa_equipe_eventos: FK empresa → KEY SHARE na empresa (já em FOR UPDATE), FK festa → KEY SHARE na
+ *      festa (única trava nova), FK usuário → KEY SHARE no usuário (já em FOR UPDATE); vaga_id e prestador_id nulos, sem
+ *      checagem. O gatilho kidmais167_evento_conferir só lê (sem trava).
+ * Comparação: provarTenant e os comandos seguem usuário → empresas → memberships → (agenda) → contrato → festa FOR UPDATE
+ * → vagas; o cancelamento real, idem, até as vagas do contrato. A retomada pega usuário → empresas → memberships → vagas →
+ * KEY SHARE na festa: a festa vem depois das vagas, mas todo escritor de vagas, designações e festa desses fluxos já
+ * segura a empresa FOR UPDATE antes, então eles se serializam na empresa e esse trecho nunca corre em paralelo.
+ * A trava das vagas (passo 3) é redundante para esses fluxos e fica como defesa: um escritor que encerre a vaga sem passar
+ * pela empresa faz a retomada esperar e reavaliar `encerrada_em IS NULL`; sem ela, a retomada gravaria evento de uma vaga
+ * que outra transação encerrou (teste N2 em equipe-retomada.postgres.test.ts).
  */
 export async function reconciliarEquipe(tx: DbExecutor, empresaId: string, usuarioId: string, festaId: string | null = null) {
   if (!(await equipeAtiva(tx))) return { vagas: 0, designacoes: 0 };
-  await tx.query('SELECT id FROM empresas WHERE id=$1::uuid FOR UPDATE', [empresaId]);
   const linhas = (await tx.query<VagaAberta & { removida: boolean }>(`SELECT v.id,v.festa_id,(f.invalidada_em IS NOT NULL) AS removida
       FROM festa_vagas v JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
      WHERE v.empresa_id=$1::uuid AND ($2::uuid IS NULL OR v.festa_id=$2::uuid) AND v.encerrada_em IS NULL

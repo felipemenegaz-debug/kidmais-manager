@@ -29,6 +29,12 @@ import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
  * enquanto a leitura trava a empresa (provarTenant) e depois as vagas: 40P01. A barreira para a primeira transação logo
  * antes do UPDATE das designações (vagas já travadas) e a segunda entra; sem a correção, K2 "exportacao-primeiro" e K4
  * falham com deadlock.
+ *
+ * N1 do QA r3: a correção da r2 travava só a empresa e depois pedia KEY SHARE no usuário (FK de encerrada_por e do
+ * evento), enquanto toda requisição do MESMO usuário trava o usuário e depois a empresa: 40P01 com a exportação primeiro.
+ * R1, R1n, R2, R3, R4 e R6 (mesmo usuário, inclusive com duas empresas) falham no commit 929743b8 e passam com a retomada
+ * da exportação refazendo a prova do tenant (usuário → empresas → memberships) antes das vagas. N2: a trava das vagas
+ * segura a retomada quando outra transação encerra a vaga sem passar pela empresa.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -56,7 +62,7 @@ async function esperarBloqueio(obs: Client, alvo: number, bloqueador: number) {
   throw new Error(`backend ${alvo} não ficou bloqueado por ${bloqueador}`);
 }
 
-test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9, K10)", { skip: !opt(), timeout: 900_000 }, async (t) => {
+test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9-K11; QA r3: R1-R4, R6, N2)", { skip: !opt(), timeout: 900_000 }, async (t) => {
   const c1 = await conectarDescartavel();
   const c2 = await conectarDescartavel({ travar: false });
   const c3 = await conectarDescartavel({ travar: false });
@@ -91,7 +97,6 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9, K10)",
     const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts"));
     const festas = exigirCjs(resolve(raiz, "lib/festas/service.ts"));
     const exp = exigirCjs(resolve(raiz, "lib/exportacao/servico.ts"));
-    const { reconciliarEquipe } = exigirCjs(resolve(raiz, "lib/contratos/services/equipe-cancelamento.service.ts"));
     const { lerZip } = exigirCjs(resolve(raiz, "lib/exportacao/zip.ts"));
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
@@ -182,6 +187,8 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9, K10)",
     const DESIGNACOES = /UPDATE festa_designacoes SET fim_vigencia/;
 
     async function pausa() {
+      // Barreira que sobrou de um teste que falhou antes de alcançá-la: desarma, para o teste seguinte não parar nela.
+      if (barreira) { barreira.seguir.liberar(); barreira = null; }
       const data = dataUnica();
       const pX = await festaFormal(A, "15:00", "19:00", data), pZ = await festaFormal(A, "15:00", "19:00", data), pY = await festaFormal(A, "15:00", "19:00", data);
       const pW = await festaFormal(B, "15:00", "19:00", data);
@@ -348,21 +355,163 @@ test("M02-F1: retomada da equipe em concorrência real (QA r2: K1-K5, K9, K10)",
       }
     });
 
-    await t.test("K11 retomada × retomada (exportações em duas instâncias): a segunda espera a empresa e não acha nada; um evento por festa", async () => {
+    await t.test("K11 retomada × retomada (exportações em duas instâncias, usuários diferentes e o mesmo): a segunda espera e não acha nada; um evento por festa", async () => {
+      // O limite de uma exportação por processo impede duas exportações aqui: as duas instâncias são a transação da
+      // retomada da exportação (retomarEquipeNaExportacao, com a prova do tenant) em duas conexões.
+      const retomar = (p: P) => (tx: unknown) => exp.retomarEquipeNaExportacao(tx, { usuario_id: p.u, papel: p.papel }, A, {},
+        { empresaComprovada: A, membershipId: p.membership, usuarioId: p.u, suspensa: false });
+      for (const [primeiro, segundo, rot] of [[gA, gA2, "usuários diferentes"], [gA, gA, "mesmo usuário"]] as const) {
+        const s = await pausa();
+        const [p1, p2] = [await pid(c1), await pid(c2)];
+        const b = { conexao: c1, trecho: DESIGNACOES, chegou: adiado(), seguir: adiado() };
+        barreira = b;
+        const r1 = transacaoNa(c1)(retomar(primeiro));
+        await chegada(b);
+        const r2 = transacaoNa(c2)(retomar(segundo));
+        await esperarBloqueio(obs, p2, p1);
+        b.seguir.liberar();
+        const [a, z] = await Promise.all([r1, r2]) as Array<{ vagas: number }>;
+        assert.deepEqual([a.vagas, z.vagas], [2, 0], `${rot}: a primeira encerra X e Z; a segunda não acha nada`);
+        await umEventoPorFesta(s, `K11 ${rot}`);
+        assert.equal(await abertas(s.pY.festaId), 1, `${rot}: Y vigente intocada`);
+        assert.equal(await abertas(s.pW.festaId), 1, `${rot}: B intocada`);
+      }
+    });
+
+    await t.test("N2 trava das vagas: outra transação encerra a vaga X sem passar pela empresa; a retomada espera, reavalia e não grava evento de X", async () => {
       const s = await pausa();
       const [p1, p2] = [await pid(c1), await pid(c2)];
-      const b = { conexao: c1, trecho: DESIGNACOES, chegou: adiado(), seguir: adiado() };
+      await c2.query("BEGIN");
+      try {
+        await c2.query("UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(), motivo_fim='Encerrada por fora (sintético)' WHERE vaga_id=$1::uuid AND fim_vigencia IS NULL", [s.vX]);
+        await c2.query("UPDATE festa_vagas SET encerrada_em=clock_timestamp(), encerrada_motivo='Encerrada por fora (sintético)', revisao=revisao+1 WHERE id=$1::uuid", [s.vX]);
+        const l = ler(s.pY.festaId, gA, c1);
+        l.catch(() => undefined);
+        await esperarBloqueio(obs, p1, p2);
+        await c2.query("COMMIT");
+        await l;
+      } catch (e) { await c2.query("ROLLBACK").catch(() => undefined); throw e; }
+      assert.equal(await eventos(s.pX.festaId, "EQUIPE_ENCERRADA_CANCELAMENTO"), 0, "X foi encerrada pela outra transação: a retomada não grava evento dela");
+      assert.match((await um("SELECT encerrada_motivo m FROM festa_vagas WHERE id=$1", [s.vX])).m, /por fora/, "X fica com o encerramento da outra transação");
+      assert.equal(await eventos(s.pZ.festaId, "EQUIPE_ENCERRADA_FESTA_REMOVIDA"), 1, "Z continua reconciliada pela retomada");
+      assert.equal(await abertas(s.pX.festaId) + await abertas(s.pZ.festaId), 0);
+    });
+
+    // ================= N1 do QA r3: exportação e outra requisição do MESMO usuário =================
+    const desc = (rs: PromiseSettledResult<unknown>[]) => rs.map((x) => x.status === "fulfilled" ? "ok" : `${(x.reason as { code?: string }).code ?? (x.reason as { status?: number }).status}:${(x.reason as Error).message}`.slice(0, 90));
+    const prestadorEm = (c: Client, p: P = gA) => naTela(c, () => eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo: "PESSOA", funcoes: [], nome: `Retomada r3 ${cod("n")}`, valorPadraoCentavos: 15000 }, p.ctx())) as Promise<R>;
+    /** A primeira operação (c1) para logo antes do trecho, com as travas já pegas; a segunda entra em c2; espera o bloqueio, se houver, e libera. */
+    async function duas(nome: string, primeira: () => Promise<unknown>, trecho: RegExp, segunda: () => Promise<unknown>) {
+      const [p1, p2] = [await pid(c1), await pid(c2)];
+      const b = { conexao: c1, trecho, chegou: adiado(), seguir: adiado() };
       barreira = b;
-      const r1 = transacaoNa(c1)((tx) => reconciliarEquipe(tx, A, gA.u));
+      const a = primeira();
+      a.catch(() => undefined);
       await chegada(b);
-      const r2 = transacaoNa(c2)((tx) => reconciliarEquipe(tx, A, gA2.u));
-      await esperarBloqueio(obs, p2, p1);
+      const z = segunda();
+      z.catch(() => undefined);
+      let bloqueou = "bloqueou";
+      try { await esperarBloqueio(obs, p2, p1); } catch { bloqueou = "nao-bloqueou"; }
       b.seguir.liberar();
-      const [a, z] = await Promise.all([r1, r2]) as Array<{ vagas: number }>;
-      assert.deepEqual([a.vagas, z.vagas], [2, 0], "a primeira encerra X e Z; a segunda não acha nada");
-      await umEventoPorFesta(s, "K11");
-      assert.equal(await abertas(s.pY.festaId), 1, "Y vigente intocada");
-      assert.equal(await abertas(s.pW.festaId), 1, "B intocada");
+      const r = desc(await Promise.allSettled([a, z]));
+      return r.join() === "ok,ok" ? null : `${nome} (${bloqueou}): ${JSON.stringify(r)}`;
+    }
+    const sem = (falhas: Array<string | null>) => assert.deepEqual(falhas.filter(Boolean), []);
+    const vagaEmY = (s: S, quem: P, c: Client) => cmd(s.pY.festaId, { acao: "criar_vaga", versaoId: s.pY.versao, funcao: "Garçom", data: s.data, horaInicio: "15:00", horaFim: "19:00" }, quem, c);
+
+    await t.test("R1 MESMO usuário: exportação × leitura nas duas ordens (barreira): sem 40P01, um evento por festa", async () => {
+      let s = await pausa();
+      const f1 = await duas("exportacao-primeiro", () => exportar(gA, A, c1), DESIGNACOES, () => ler(s.pY.festaId, gA, c2));
+      await umEventoPorFesta(s, "R1 exportacao-primeiro");
+      s = await pausa();
+      const f2 = await duas("leitura-primeiro", () => ler(s.pY.festaId, gA, c1), DESIGNACOES, () => exportar(gA, A, c2));
+      await umEventoPorFesta(s, "R1 leitura-primeiro");
+      sem([f1, f2]);
+    });
+
+    await t.test("R1n MESMO usuário: exportação × leitura SEM barreira, 40 rodadas: nenhum 40P01", async () => {
+      const falhas: string[] = [];
+      for (let i = 0; i < 40; i++) {
+        const s = await pausa();
+        const r = await Promise.all([status(exportar(gA, A, c2)), status(ler(s.pY.festaId, gA, c1))]);
+        if (r.some((x) => x !== "ok")) falhas.push(`rodada ${i}: ${JSON.stringify(r)}`);
+        await umEventoPorFesta(s, `R1n rodada ${i}`);
+      }
+      assert.deepEqual(falhas, []);
+    });
+
+    await t.test("R2 exportação × cancelamento real (outra festa de A), duas ordens, usuários diferentes e o mesmo", async () => {
+      const falhas: Array<string | null> = [];
+      for (const [quemExp, rot] of [[gA2, "outro"], [gA, "mesmo"]] as const) {
+        let s = await pausa(); let q = await festaFormal(A, "15:00", "19:00", s.data);
+        await cmd(q.festaId, { acao: "criar_vaga", versaoId: q.versao, funcao: "Monitor", data: s.data, horaInicio: "15:00", horaFim: "19:00" });
+        falhas.push(await duas(`${rot} exportacao-primeiro`, () => exportar(quemExp, A, c1), DESIGNACOES, () => cancelar(q, c2, gA)));
+        assert.equal(await abertas(q.festaId), 0, `${rot} exportacao-primeiro: Q encerrada pelo cancelamento`);
+        s = await pausa(); q = await festaFormal(A, "15:00", "19:00", s.data);
+        const v = (await cmd(q.festaId, { acao: "criar_vaga", versaoId: q.versao, funcao: "Monitor", data: s.data, horaInicio: "15:00", horaFim: "19:00" })).vagaId;
+        await cmd(q.festaId, { acao: "designar", versaoId: q.versao, vagaId: v, revisao: 1, prestadorId: s.h.prestadorId, confirmarAvisos: true });
+        falhas.push(await duas(`${rot} cancelamento-primeiro`, () => cancelar(q, c1, gA), DESIGNACOES, () => exportar(quemExp, A, c2)));
+        await umEventoPorFesta(s, `R2 ${rot}`);
+      }
+      sem(falhas);
+    });
+
+    await t.test("R3 exportação × comando da equipe (criar_vaga em Y), duas ordens, usuários diferentes e o mesmo", async () => {
+      const falhas: Array<string | null> = [];
+      for (const [quem, rot] of [[gA2, "outro"], [gA, "mesmo"]] as const) {
+        let s = await pausa();
+        const s1 = s;
+        falhas.push(await duas(`${rot} exportacao-primeiro`, () => exportar(gA, A, c1), DESIGNACOES, () => vagaEmY(s1, quem, c2)));
+        s = await pausa();
+        const s2 = s;
+        falhas.push(await duas(`${rot} comando-primeiro`, () => vagaEmY(s2, quem, c1), /INSERT INTO festa_vagas/, () => exportar(gA, A, c2)));
+        await umEventoPorFesta(s, `R3 ${rot}`);
+      }
+      sem(falhas);
+    });
+
+    await t.test("R4 exportação × comando de prestador (criar), duas ordens, usuários diferentes e o mesmo", async () => {
+      const falhas: Array<string | null> = [];
+      for (const [quem, rot] of [[gA2, "outro"], [gA, "mesmo"]] as const) {
+        await pausa();
+        falhas.push(await duas(`${rot} exportacao-primeiro`, () => exportar(gA, A, c1), DESIGNACOES, () => prestadorEm(c2, quem)));
+        const s = await pausa();
+        falhas.push(await duas(`${rot} prestador-primeiro`, () => prestadorEm(c1, quem), /INSERT INTO prestadores/, () => exportar(gA, A, c2)));
+        await umEventoPorFesta(s, `R4 ${rot}`);
+      }
+      sem(falhas);
+    });
+
+    await t.test("R6 usuário com duas empresas: lê A enquanto ele mesmo (e outro) exporta B, nas duas ordens", async () => {
+      const M = await emTx(async () => {
+        const u = await identidade("Retomada duas empresas");
+        const mA = await vincular(c3, A, u, "REPRESENTANTE_AUTORIZADO", "M");
+        const mB = await vincular(c3, B, u, "REPRESENTANTE_AUTORIZADO", "M");
+        for (const [e, m] of [[A, mA.membership], [B, mB.membership]]) for (const cap of TODAS) await c3.query(`INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, 'Fixture retomada')`, [e, m, cap, u]);
+        const sessao = async (e: string) => {
+          const token = randomBytes(32).toString("base64url");
+          await c3.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em, empresa_ativa_id)
+            VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours', $4::uuid)`, [u, hashToken(token), hashToken(randomBytes(32).toString("base64url")), e]);
+          return token;
+        };
+        return { u, mA: mA.membership, mB: mB.membership, tA: await sessao(A), tB: await sessao(B) };
+      });
+      const naEmpresa = (token: string, membership: string): P => ({ u: M.u, token, membership, papel: "REPRESENTANTE_AUTORIZADO", ctx: (): Ctx => ({ token, requestId: randomUUID(), userAgent: null, empresaSolicitada: null }) });
+      const mA = naEmpresa(M.tA, M.mA), mB = naEmpresa(M.tB, M.mB);
+      const falhas: Array<string | null> = [];
+      let s = await pausa();
+      const sA = s;
+      falhas.push(await duas("M exporta B, depois M lê A", () => exportar(mB, B, c1), DESIGNACOES, () => ler(sA.pY.festaId, mA, c2)));
+      assert.equal(await abertas(s.pW.festaId), 0, "a exportação de B reconcilia W");
+      await umEventoPorFesta(s, "R6 M exporta B");
+      s = await pausa();
+      const sB = s;
+      falhas.push(await duas("gB exporta B, depois M lê A", () => exportar(gB, B, c1), DESIGNACOES, () => ler(sB.pY.festaId, mA, c2)));
+      s = await pausa();
+      const sC = s;
+      falhas.push(await duas("M lê A, depois M exporta B", () => ler(sC.pY.festaId, mA, c1), DESIGNACOES, () => exportar(mB, B, c2)));
+      assert.equal(await abertas(s.pW.festaId), 0, "W reconciliada pela exportação de B");
+      sem(falhas);
     });
 
     await t.test("K10 C6: festa só com vaga ENCERRADA também não pode ser removida", async () => {

@@ -110,6 +110,9 @@ export async function proxy(request: NextRequest) {
     // 404 de rota inexistente. Fica AQUI, na saída em que uma rota inexistente seria entregue, para sair pelos mesmos
     // passos (endereço, X-Robots-Tag de staging, moldura e contagem) e com os mesmos cabeçalhos dela; num domínio
     // personalizado a rota inexistente e a desligada já caem juntas na reescrita do domínio, logo abaixo.
+    // Limite conhecido (N3 do QA r3): fora do domínio personalizado, a resposta da desligada leva x-middleware-rewrite com
+    // o destino privado (o roteador do Next 16 copia esse cabeçalho para a resposta, resolve-routes.js), e a inexistente
+    // não. Não há forma documentada de suprimi-lo numa reescrita do proxy; ver lib/equipe/caminho-desligado.ts.
     const passar = equipeDesligadaNoCaminho(request.nextUrl.pathname, process.env)
       ? NextResponse.rewrite(new URL(DESTINO_INEXISTENTE, request.url), { request: { headers: cabecalhos } })
       : NextResponse.next({ request: { headers: cabecalhos } });

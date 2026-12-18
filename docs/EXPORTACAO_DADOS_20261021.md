@@ -575,13 +575,17 @@ Definição registrada em 18/12/2026 (correção da rodada 1):
 - **Com a chave ligada**, antes da fotografia (transação B) a exportação roda a retomada da equipe em transação própria:
   vaga aberta de festa removida ou de contratação cancelada enquanto a chave estava desligada é encerrada, com evento
   `retomada: true`. O pacote nunca mostra como vigente a designação de festa removida ou cancelada. A mesma retomada
-  roda na leitura da equipe da festa; os comandos da equipe não a rodam. Ela trava a empresa (FOR UPDATE) antes das
-  vagas, na mesma ordem dos demais caminhos da equipe, para a leitura e a exportação simultâneas não se travarem (40P01).
+  roda na leitura da equipe da festa; os comandos da equipe não a rodam. Na exportação, a transação da retomada refaz a
+  prova do tenant pela própria guarda (usuário FOR UPDATE, depois todas as empresas do usuário por id, depois as
+  memberships, como provarTenant) antes de travar as vagas, e confere que a prova bate com a da transação A. Assim ela
+  não fecha ciclo (40P01) com outra requisição do mesmo usuário nem com a de outro usuário da mesma empresa. Com a chave
+  desligada essa transação nem é aberta.
 - **Sem a 167**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`, como qualquer migration futura.
 - Operador (não Gestão) continua recebendo 403, sem ZIP.
 
 Testes: `lib/equipe/equipe.postgres.test.ts` ("C1/prova 1 ..." e "C11/Q7 + prova 4 ..."),
-`lib/equipe/equipe-retomada.postgres.test.ts` (retomada só pela exportação e concorrência com a leitura) e
+`lib/equipe/equipe-retomada.postgres.test.ts` (retomada só pela exportação; concorrência com a leitura, os comandos e o cancelamento, de usuários diferentes e do
+mesmo usuário, inclusive com duas empresas) e
 `lib/exportacao/exportacao.postgres.test.ts` nos modelos 098 (sem a 167) e 167.
 
 ## Integração com a 089 (devolução) e migrations futuras

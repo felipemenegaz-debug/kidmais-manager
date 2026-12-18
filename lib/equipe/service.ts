@@ -170,7 +170,7 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
     const f = await festaNoTenant(tx, empresaId, festaId);
     exigir(f, 'Festa não encontrada.', 404);
     // Retomada (C1): o que ficou aberto de festa removida ou contratação cancelada na pausa é encerrado antes de ler.
-    // Só aqui e na exportação completa; os comandos não reconciliam. A empresa já está travada por provarTenant.
+    // Só aqui e na exportação completa; os comandos não reconciliam. Pré-condição: usuário e empresas já travados por provarTenant (abrir).
     await reconciliarEquipe(tx, empresaId, s.usuario_id);
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);
