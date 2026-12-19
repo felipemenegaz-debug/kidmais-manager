@@ -217,10 +217,38 @@ export async function executarNoTenantLeitura<T>(
 }
 
 /**
+ * Leitura do painel: além da prova sem travas, confere a sessão que a guarda da rota aceitou (fora desta transação) com a
+ * `relida` no instantâneo. A guarda conferiu a situação comercial da empresa DAQUELA sessão; outra sessão, outro usuário
+ * ou outra empresa ativa, ou sessão que deixou de valer (`null`), é a mesma recusa da versão travada
+ * (TENANT_NAO_COMPROVADO). Sem a 063 nenhuma das duas tem `empresa_ativa_id` e a comparação da empresa não muda nada.
+ * Quem abre a transação e relê a sessão é withTenantLeitura (lib/autenticacao/leitura-do-tenant.ts).
+ */
+export async function executarNoTenantLeituraConferida<T>(
+  tx: DbExecutor,
+  aceita: SessaoParaTenant,
+  relida: SessaoParaTenant | null,
+  empresaSolicitada: string | null | undefined,
+  work: (tx: DbExecutor, tenant: TenantLido) => Promise<T>,
+): Promise<T> {
+  if (!relida || relida.id !== aceita.id || relida.usuario_id !== aceita.usuario_id
+    || relida.empresa_ativa_id !== aceita.empresa_ativa_id) recusar();
+  return executarNoTenantLeitura(tx, relida, empresaSolicitada, (leitura, tenant) => {
+    // Como em executarNoTenant: a empresa comprovada entra no contexto do log da requisição.
+    anotarEmpresa(tenant.empresaComprovada);
+    return work(leitura, tenant);
+  });
+}
+
+/**
  * 056 — autoridade de Gestão NESTA empresa: o papel da membership comprovada (`papelAtual`), nunca o papel
  * da identidade global nem o da sessão. Chamar dentro da transação do tenant.
  */
 export function exigirGestaoNoTenant(tenant: TenantComprovado, mensagem: string): void {
+  if (tenant.papelAtual !== "REPRESENTANTE_AUTORIZADO") throw new PacoteAdminError("PAPEL_NAO_AUTORIZADO", mensagem, 403);
+}
+
+/** A mesma autoridade na prova de leitura. À parte de propósito: exigirGestaoNoTenant segue só para a prova travada. */
+export function exigirGestaoNaLeitura(tenant: TenantLido, mensagem: string): void {
   if (tenant.papelAtual !== "REPRESENTANTE_AUTORIZADO") throw new PacoteAdminError("PAPEL_NAO_AUTORIZADO", mensagem, 403);
 }
 

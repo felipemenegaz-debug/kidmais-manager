@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { withTenantLeitura } from '@/lib/autenticacao/leitura-do-tenant';
+import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { withTenantTransaction } from '@/lib/saas/provar-tenant';
 import { perfilDoTenant } from '@/lib/perfil/tenant';
@@ -25,7 +26,7 @@ function fail(error: unknown) {
 export const GET = rota("/api/admin/configuracoes/perfil-empresa/logo", async function GET(request: NextRequest) {
     try {
         const sessao = await exigirApiAdminCrmDisponivel(request);
-        const logoDataUrl = await withTenantTransaction(sessao, null, async (tx, tenant) => consultarLogoPerfil(tx, sessao.usuario_id, false, await perfilDoTenant(tx, tenant.empresaComprovada)));
+        const logoDataUrl = await withTenantLeitura(sessao, tokenAdmin(request), null, async (tx, tenant) => consultarLogoPerfil(tx, sessao.usuario_id, false, await perfilDoTenant(tx, tenant.empresaComprovada)));
         return json({ ok:true, data:{logoDataUrl} });
     } catch(error) { return fail(error); }
 });

@@ -2,7 +2,7 @@ import type { DbExecutor } from '../../../db/contracts.ts';
 import { db } from '../../../db/postgres.ts';
 import type { SessaoParaTenant } from '../../../saas/provar-tenant.ts';
 import { ambienteAtendimento } from '../configuracao.ts';
-import { acessoAtendimento, tem082 } from '../service.ts';
+import { acessoAtendimento, tem082, type AcessoAtendimento } from '../service.ts';
 import { lerContexto } from './contexto.ts';
 import { NOME_MOTIVO, type MotivoPassagem, type Passagem, type TipoIntencao } from './tipos.ts';
 import { ambienteDoLink, linkDisponibilidadeDaEmpresa } from './link-disponibilidade.ts';
@@ -53,8 +53,8 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
 }
 
 /** Para a tela: a 082 está aplicada (Wall-e, biblioteca completa) e o resumo da conversa aberta. */
-export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null) {
-  const { empresa, ...estado } = await acessoAtendimento(sessao, async (tx, empresa) => {
+export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null, acesso: AcessoAtendimento = acessoAtendimento) {
+  const { empresa, ...estado } = await acesso(sessao, async (tx, empresa) => {
     const disponivel = await tem082(tx);
     const resumo = disponivel && conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null;
     return { empresa, disponivel, conversaId, resumo };

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { withTransaction, db } from '../../db/postgres.ts';
 import type { DbExecutor } from '../../db/contracts.ts';
-import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado } from '../../saas/provar-tenant.ts';
+import { withTenantTransaction, type SessaoParaTenant, type TenantComprovado, type TenantLido } from '../../saas/provar-tenant.ts';
 import { atendimentoAtivo, audioAtivo, ambienteAtendimento, contatoPermitido, ecosMetaAtivos, empresaPiloto, recepcaoAtiva, receptorDoNumero } from './configuracao.ts';
 import { contaNoTeto, reservarConsumo } from './teto-mensal.ts';
 import { chegadaDaConversa, registrarOrigemDaEntrada } from './origem-chegada.ts';
@@ -517,7 +517,10 @@ export async function tratarSaidaQueFalhou(tx: DbExecutor, saida: SaidaQueFalhou
  */
 const EMPRESAS_ATIVAS_DO_USUARIO = `SELECT count(*) AS n FROM memberships m JOIN empresas e ON e.id = m.empresa_id
   WHERE m.usuario_id = $1::uuid AND m.status = 'ATIVA' AND e.status = 'ATIVA'`;
-async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>) {
+/** O que o atendimento usa da prova: vale para a travada e para a de leitura. */
+type TenantDaTela = Pick<TenantComprovado, 'empresaComprovada' | 'papelAtual'>;
+type AbrirNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>) => Promise<T>;
+async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>, abrir: AbrirNoTenant = withTenantTransaction) {
   // E-ME1 (§2.2/§6.9; F3 da revisão): em QUALQUER modo a tela abre na empresa ATIVA da sessão (a mesma prova de tenant do
   // painel e da privacidade). Ler o próprio histórico nunca depende do modo; agir passa por exigirOperacao/exigirEscrita.
   // Só a sessão sem o campo da 063 (anterior ao seletor de empresa) continua presa à piloto no modo PILOTO, como antes.
@@ -526,7 +529,7 @@ async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: Db
   const piloto = !tem063 && chaveMultiempresa() !== 'MULTI' ? empresaPiloto() : null;
   const situacao = tem063 && (ativa === null || ativa === '') ? 'SEM_ESCOLHA' : 'SESSAO';
   try {
-    return await withTenantTransaction(sessao, piloto, async (tx, tenant) => {
+    return await abrir(sessao, piloto, async (tx, tenant) => {
       if (situacao === 'SEM_ESCOLHA') {
         const ativas = Number((await tx.query<{ n: string }>(EMPRESAS_ATIVAS_DO_USUARIO, [sessao.usuario_id])).rows[0]?.n ?? 0);
         if (ativas !== 1) throw new Error('ATENDIMENTO_EMPRESA_NAO_SELECIONADA');
@@ -565,20 +568,36 @@ export async function exigirEscritaAtendimento(tx: DbExecutor, empresa: string) 
   catch { throw new Error('ATENDIMENTO_INDISPONIVEL'); }
   if (!permitida) throw new Error('ATENDIMENTO_RECURSO_NAO_INCLUIDO');
 }
-export async function acessoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: DbExecutor, empresaId: string, papel: string) => Promise<T>) {
-  return naEmpresaDoAtendimento(sessao, async (tx, tenant) => {
+type TrabalhoDoAtendimento<T> = (tx: DbExecutor, empresaId: string, papel: string) => Promise<T>;
+export type AcessoAtendimento = <T>(sessao: SessaoParaTenant, work: TrabalhoDoAtendimento<T>) => Promise<T>;
+/** Papel conferido na empresa comprovada, igual com a prova travada e com a de leitura. */
+function comPapelDoAtendimento<T>(work: TrabalhoDoAtendimento<T>) {
+  return async (tx: DbExecutor, tenant: TenantDaTela) => {
     if (!['ADMINISTRATIVO','REPRESENTANTE_AUTORIZADO'].includes(tenant.papelAtual)) throw new Error('ATENDIMENTO_ACESSO_NEGADO');
     return work(tx, tenant.empresaComprovada, tenant.papelAtual);
-  });
+  };
+}
+export async function acessoAtendimento<T>(sessao: SessaoParaTenant, work: TrabalhoDoAtendimento<T>) {
+  return naEmpresaDoAtendimento(sessao, comPapelDoAtendimento(work));
+}
+/** Abre a leitura sem travas (withTenantLeitura com o token da requisição). O tipo não aceita a transação travada. */
+export type AbrirLeituraNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantLido) => Promise<T>) => Promise<T>;
+/**
+ * O mesmo acesso, com as mesmas recusas, na transação de leitura sem travas: SÓ para o GET da tela (listarAtendimento e
+ * estadoWallE). Quem grava ou enfileira segue em acessoAtendimento. A leitura chega pronta da rota: este módulo não
+ * importa a sessão administrativa.
+ */
+export function acessoAtendimentoLeitura(abrir: AbrirLeituraNoTenant): AcessoAtendimento {
+  return (sessao, work) => naEmpresaDoAtendimento(sessao, comPapelDoAtendimento(work), abrir);
 }
 /** Conversa pedida na tela: só um uuid entra no ORDER BY; o resto vira null (nenhuma conversa é puxada). */
 export function conversaAberta(conversaId?: string | null): string | null {
   return conversaId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversaId) ? conversaId : null;
 }
-export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida?: string) {
+export async function listarAtendimento(sessao: SessaoParaTenant, conversaPedida?: string, acesso: AcessoAtendimento = acessoAtendimento) {
   // r3 (P3): id fora do formato de uuid vale como nenhuma conversa, na lista e nas mensagens (sem erro 22P02 no banco).
   const conversaId = conversaAberta(conversaPedida);
-  return acessoAtendimento(sessao, async (tx, empresa, papel) => {
+  return acesso(sessao, async (tx, empresa, papel) => {
     const ambiente = ambienteAtendimento();
     const nomePerfil = await temNomePerfil(tx);
     const funil = await tem132(tx);

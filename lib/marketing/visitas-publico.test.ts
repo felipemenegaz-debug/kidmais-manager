@@ -66,13 +66,22 @@ function carregarRota(leitor: ReturnType<typeof criarLeitorUmami>, empresa: stri
     }
     return { rows: [] };
   } };
+  const naTransacao = async (work: (t: unknown, tenant: unknown) => unknown) => {
+    log.push('BEGIN');
+    try { return await work(tx, { empresaComprovada: empresa, membershipId: 'm', papelAtual: papel }); }
+    finally { log.push('COMMIT'); }
+  };
   const rota = carregarModulo(`app/api/admin/marketing/${rotaNome}/route.ts`, {
-    'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ empresa_ativa_id: empresa }) },
+    'lib/http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({ empresa_ativa_id: empresa }), tokenAdmin: () => 'token-sintetico' },
     'db/postgres': { db: () => tx },
+    // "visitas" lê sem travas, com a sessão da guarda e o token da requisição; as demais seguem na transação travada.
     'saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (t: unknown, tenant: unknown) => unknown) => {
-      log.push('BEGIN');
-      try { return await work(tx, { empresaComprovada: empresa, membershipId: 'm', papelAtual: papel }); }
-      finally { log.push('COMMIT'); }
+      assert.notEqual(rotaNome, 'visitas', 'visitas não trava a empresa');
+      return naTransacao(work);
+    } },
+    'autenticacao/leitura-do-tenant': { withTenantLeitura: async (s: { empresa_ativa_id: string }, token: string, e: unknown, work: (t: unknown, tenant: unknown) => unknown) => {
+      assert.deepEqual([rotaNome, s.empresa_ativa_id, token, e], ['visitas', empresa, 'token-sintetico', null]);
+      return naTransacao(work);
     } },
     'assinatura/recursos-plano': { exigirRecursoPlano: async (_tx: unknown, id: string, recurso: string) => {
       assert.equal(id, empresa);

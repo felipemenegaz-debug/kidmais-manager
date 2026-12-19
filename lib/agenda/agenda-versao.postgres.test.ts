@@ -214,6 +214,14 @@ function carregarRota(sessao: Record<string, unknown>, ganchos: Ganchos = {}) {
       }
     },
   };
+  // O GET lê sem travas: prova e conferência da sessão reais, transação READ ONLY; a sessão da suíte vale como relida.
+  const leituraDoTenant = {
+    withTenantLeitura: (aceita: unknown, _token: string, empresa: string | null, work: unknown) => postgres.withTransaction(async (tx) => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      const { executarNoTenantLeituraConferida } = load(resolve(raiz, "lib/saas/provar-tenant.ts")) as { executarNoTenantLeituraConferida: (...a: unknown[]) => Promise<unknown> };
+      return executarNoTenantLeituraConferida(tx, aceita, aceita, empresa, work);
+    }),
+  };
   function load(file: string): Record<string, unknown> {
     const normal = resolve(file).replaceAll("\\", "/");
     const hit = cache.get(normal);
@@ -229,7 +237,8 @@ function carregarRota(sessao: Record<string, unknown>, ganchos: Ganchos = {}) {
       const alvo = caminhoTs(base.replace(/\.tsx?$/, ""));
       const chave = resolve(alvo).replaceAll("\\", "/");
       if (chave.endsWith("lib/db/postgres.ts")) return postgres;
-      if (chave.endsWith("lib/http/admin-crm-api.ts")) return { exigirApiAdminCrmDisponivel: async () => sessao };
+      if (chave.endsWith("lib/http/admin-crm-api.ts")) return { exigirApiAdminCrmDisponivel: async () => sessao, tokenAdmin: () => "" };
+      if (chave.endsWith("lib/autenticacao/leitura-do-tenant.ts")) return leituraDoTenant;
       return load(alvo);
     };
     new Function("require", "exports", code)(localRequire, exportsObj);
@@ -1013,32 +1022,67 @@ test("T-D1/T-D3 (rota real): GET devolve a versão (com e sem Gestão); outra em
 /**
  * P3-1: reproduz o PROTOCOLO CRÍTICO da troca de empresa (empresa-ativa.ts:16–17: provarTenant trava o usuário sem UPDATE e a
  * sessão antiga é revogada), não a função selecionarEmpresaAtiva inteira (consulta/rotação/criação de sessão e auditoria).
- * O GET usa a rota e a guarda reais; só a autenticação de entrada e o provedor da conexão são dublados.
+ * Quem grava (POST) usa a rota e a guarda reais; só a autenticação de entrada e o provedor da conexão são dublados. Era
+ * provado pelo GET, que desde 18/12/2026 lê sem travas (teste seguinte).
  */
-test("T-D1: protocolo crítico da troca de empresa concorrente — o GET espera NA LINHA do usuário e recusa a sessão revogada; mutante RR antes da prova a aceita", async () => {
+test("T-D1: protocolo crítico da troca de empresa concorrente — o POST espera NA LINHA do usuário e recusa a sessão revogada; mutante RR antes da prova a aceita", async () => {
   for (const mutanteRR of [false, true]) {
     const c = await cenario(a, 0);
     await agendaUmSalao(c);
-    const sessao = await sessaoAtiva(c, c.usuario);
+    const gestor = (await representante(a, c)).usuarioId;
+    const lida = await ler(c);
+    const corpo = corpoSalvar(entradaDe(lida), "CONFIGURACOES", lida.versaoAgenda);
+    const antes = await fotografia(c);
+    const sessao = await sessaoAtiva(c, gestor);
     const X = await conexao();
     try {
       // "Troca de empresa" (empresa-ativa.ts:16–17): prova de tenant (trava o usuário, sem UPDATE) e revoga a sessão antiga.
       await X.query("BEGIN");
-      await provarTenant(ex(X), { usuario_id: c.usuario, papel: "ADMINISTRATIVO" }, c.empresa);
+      await provarTenant(ex(X), { usuario_id: gestor, papel: "REPRESENTANTE_AUTORIZADO" }, c.empresa);
       await X.query(`UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid`, [sessao.id]);
       let pidGet = 0;
       const rota = carregarRota(sessao, { aoConectar: (p) => { pidGet = p; }, primeira: mutanteRR ? "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" : undefined });
-      const lendo = rota.GET(pedidoGet());
+      const gravando = rota.POST(pedidoPost(corpo));
       for (let i = 0; i < 200 && !pidGet; i++) await new Promise((fim) => setTimeout(fim, 10));
       const evento = await esperaObservada(pidGet, await pid(X), ["tuple", "transactionid"]);
       assert.ok(["tuple", "transactionid"].includes(evento));
       await X.query("COMMIT");
-      const r = await resposta(await lendo);
-      if (mutanteRR) assert.equal(r.status, 200, "mutante RR antes da prova: a sessão revogada foi aceita (regressão demonstrada)");
-      else assert.deepEqual([r.status, r.json.codigo], [403, "TENANT_NAO_COMPROVADO"]);
+      const r = await resposta(await gravando);
+      if (mutanteRR) assert.equal(r.status, 201, "mutante RR antes da prova: a sessão revogada foi aceita (regressão demonstrada)");
+      else {
+        assert.deepEqual([r.status, r.json.codigo], [403, "TENANT_NAO_COMPROVADO"]);
+        assert.deepEqual(await fotografia(c), antes, "recusa sem nenhuma escrita");
+      }
     } finally {
       await encerrarDescartavel(X, false);
     }
+  }
+});
+
+/**
+ * Leitura sem travas (18/12/2026): com a troca ainda não confirmada, o GET não espera e responde pelo instantâneo em que a
+ * sessão vale, só com a empresa dela. Confirmada a troca, a mesma sessão é recusada com o mesmo erro do protocolo acima.
+ * Troca no meio da leitura e releitura pelo token: lib/autenticacao/leitura-do-tenant.postgres.test.ts.
+ */
+test("T-D1 (leitura): o GET não espera a troca de empresa em curso e recusa a sessão assim que a troca é confirmada", async () => {
+  const c = await cenario(a, 0);
+  await agendaUmSalao(c);
+  const versao = (await ler(c)).versaoAgenda;
+  const sessao = await sessaoAtiva(c, c.usuario);
+  const X = await conexao();
+  try {
+    await X.query("BEGIN");
+    await provarTenant(ex(X), { usuario_id: c.usuario, papel: "ADMINISTRATIVO" }, c.empresa);
+    await X.query(`UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid`, [sessao.id]);
+    const lendo = carregarRota(sessao, { primeira: "SET LOCAL lock_timeout = '1s'" }).GET(pedidoGet());
+    const r = await resposta(await lendo);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal((r.json.data!.agenda as { versaoAgenda: string }).versaoAgenda, versao, "a agenda da empresa da sessão");
+    await X.query("COMMIT");
+    const depois = await resposta(await carregarRota(sessao).GET(pedidoGet()));
+    assert.deepEqual([depois.status, depois.json.codigo], [403, "TENANT_NAO_COMPROVADO"]);
+  } finally {
+    await encerrarDescartavel(X, false);
   }
 });
 
@@ -1058,5 +1102,6 @@ test("T-D2: o GET não altera o agregado nem as regras; só chama leitores", asy
   for (const escritor of ["salvarAgendaEscopo", "desativarHorarioAPartirDe", "cancelarDesativacao", "criarSalaoCombinado", "desativarSalao"]) {
     assert.doesNotMatch(get, new RegExp(escritor), escritor);
   }
-  assert.match(get, /withTenantTransaction\(/, "GET continua na guarda de tenant");
+  assert.match(get, /withTenantLeitura\(/, "GET continua na guarda de tenant, na leitura sem travas");
+  assert.doesNotMatch(get, /withTenantTransaction\(/, "GET não volta a travar usuário, empresa e membership");
 });

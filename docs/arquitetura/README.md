@@ -114,7 +114,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [endereco](../../lib/endereco) | Consulta de CEP externa. |
 | | [saude](../../lib/saude) | Estado dos componentes para `/api/health`; o sucesso da conferência da Festa vale 5 minutos por processo, e banco e OTP são conferidos a cada chamada. |
 | | [config](../../lib/config) | Registro das flags de ambiente (só dados). |
-| | [arquitetura](../../lib/arquitetura) | Os três testes de arquitetura e suas linhas de base. |
+| | [arquitetura](../../lib/arquitetura) | Os testes de arquitetura, seus registros e suas linhas de base. |
 | | [promocao](../../lib/promocao) | Só um teste com Postgres da promoção para production; sem código de produto. |
 
 ## 4. Isolamento entre empresas e acesso
@@ -124,6 +124,17 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
   empresa (`empresa_ativa_id`), membership ATIVA de empresa ATIVA e o papel daquela membership. Um id de empresa vindo da
   página só escolhe entre as memberships do usuário e é recusado se diverge da empresa selecionada na sessão. A
   membership fica travada até o commit e é relida antes dele.
+- **Leitura sem trava.** GET/HEAD que não grava nem trava usa `withTenantLeitura`
+  ([lib/autenticacao/leitura-do-tenant.ts](../../lib/autenticacao/leitura-do-tenant.ts)): uma transação REPEATABLE READ
+  READ ONLY relê a sessão pelo token, recusa se ela mudou desde a guarda (usuário, sessão ou empresa ativa), prova a
+  empresa sem travar ninguém e lê tudo no mesmo instantâneo. O resultado é um `TenantLido`, que as funções que gravam não
+  aceitam. O marketing usa `rotaMarketingLeitura` e o atendimento, `acessoAtendimentoLeitura`. Quem grava, ou precisa que
+  papel e vínculo valham até o commit, segue em `withTenantTransaction`.
+  O banco recusa escrita e `FOR UPDATE`/`FOR SHARE` nessa transação (25006, que vira 500), mas **não** recusa
+  `pg_advisory_lock`: antes de converter uma rota, siga cada chamada até o SQL. A lista fechada de rotas está em
+  [lib/arquitetura/leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts). Ficam travados de
+  propósito o painel geral (grava as categorias financeiras padrão) e o GET da disponibilidade (concessão da plataforma
+  lida com `FOR SHARE`).
 - **A guarda é por rota.** O `proxy.ts` não autentica. Cada `app/**/route.ts` chama uma guarda registrada em
   [lib/arquitetura/guarda-rotas-registro.ts](../../lib/arquitetura/guarda-rotas-registro.ts). A padrão do painel é
   `exigirApiAdminCrmDisponivel` ([lib/http/admin-crm-api.ts](../../lib/http/admin-crm-api.ts)): sessão, empresa da

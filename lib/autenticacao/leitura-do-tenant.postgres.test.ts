@@ -1,0 +1,476 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { NextRequest } from "next/server.js";
+import type { Client } from "pg";
+import * as postgres from "../db/postgres.ts";
+import { carregarModulo } from "../acessos/teste-carregador.ts";
+import { travarConfiguracaoAgenda } from "../agenda/trava-configuracao.ts";
+import { cabecalhoVersaoFinanceira } from "../financeiro/calculos.ts";
+import { BASE_CLOUD } from "../marketing/funil-publico.ts";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { cliente, comercial, fechamento } from "../marketing/harness-postgres.ts";
+import { cenario, cod, dia, id, representante, type Cenario } from "../../scripts/integracao-importados-test-support.ts";
+
+/**
+ * Leituras do painel sem trava (18/12/2026) no PostgreSQL DESCARTÁVEL. Os handlers GET/HEAD são os reais, com a guarda
+ * administrativa real (cookie e sessão no banco) e o lib/db/postgres real; só o leitor do Umami (rede) é dublado.
+ *
+ * Três conexões num banco EXCLUSIVO copiado do modelo 165 e apagado no fim: `a` é o cliente das transações (connect()),
+ * `fora` atende db() e `b` é a outra pessoa, que trava ou muda dados. O controle é a MESMA rota com a transação travada de
+ * antes (withTenantTransaction) no lugar de withTenantLeitura.
+ *
+ * Os dados de cada empresa levam a marca dela (MARCA-A, MARCA-B): nenhuma resposta de A pode conter a marca de B.
+ */
+const ligado = process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+const MODELO = "kidmais_v1_modelo_165";
+const ORIGEM = "http://localhost:3000";
+const INICIO_LEITURA = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+const VINCULO_LIDO = /FROM memberships m\s+JOIN empresas/;
+const SESSAO_RELIDA = /FROM sessoes_administrativas s JOIN usuarios_administrativos u/;
+const FESTA = dia(90);
+const hashToken = (valor: string) => createHash("sha256").update(valor).digest("hex");
+
+type Handler = (pedido: NextRequest) => Promise<Response>;
+type Modulo = Record<string, Handler>;
+type Versao = "leitura" | "travada";
+type Comando = [string, unknown[]];
+type Pedido = { nome: string; rota: string; q: string; metodo?: "HEAD"; marca?: boolean };
+
+/** Cada pedido provado: rota, método e consulta. `marca: false`: a resposta não traz dado com a marca da empresa. */
+const PEDIDOS: Pedido[] = [
+  { nome: "agenda", rota: "configuracoes/agenda", q: "" },
+  { nome: "agenda, pendentes", rota: "configuracoes/agenda", q: "?pendentes=1" },
+  { nome: "agenda, por unidade", rota: "configuracoes/agenda", q: "?unidadeId=UNIDADE&empresaId=EMPRESA" },
+  { nome: "logo", rota: "configuracoes/perfil-empresa/logo", q: "" },
+  { nome: "visitas", rota: "marketing/visitas", q: "?dias=7" },
+  { nome: "visitas, HEAD", rota: "marketing/visitas", q: "", metodo: "HEAD", marca: false },
+  { nome: "follow-up", rota: "marketing/followup", q: "" },
+  { nome: "follow-up, resumo", rota: "marketing/followup", q: "?resumo=1", marca: false },
+  { nome: "marketing, resumo", rota: "marketing/resumo", q: "" },
+  { nome: "sinais aguardando", rota: "pre-reserva/sinais-aguardando", q: "" },
+  { nome: "atendimento", rota: "atendimento", q: "" },
+  { nome: "atendimento, conversa", rota: "atendimento", q: "?conversaId=CONVERSA" },
+];
+const ROTAS = [...new Set(PEDIDOS.map((p) => p.rota))];
+/** Um pedido por rota e método: basta para as recusas e para as travas. */
+const POR_ROTA = PEDIDOS.filter((p, i) => PEDIDOS.findIndex((x) => x.rota === p.rota && x.metodo === p.metodo) === i);
+const ok = (p: Pedido) => (p.metodo ? 204 : 200);
+
+const AMBIENTE: Record<string, string | undefined> = {
+  KIDMAIS_DEPLOY_ENV: "staging", ADMIN_AUTH_ORIGIN: undefined, WHATSAPP_ATENDIMENTO_EMPRESA_ID: undefined,
+  UMAMI_API_URL: BASE_CLOUD, UMAMI_API_KEY: "chave-sintetica", UMAMI_FUNIL_WEBSITE_ID: "11111111-1111-4111-8111-111111111111",
+  UMAMI_PAINEL_MEDICAO_DESDE: "2026-01-01",
+};
+
+/** Leitor do Umami sem rede: devolve a tag pedida, para o código da empresa aparecer na resposta. */
+const umami = {
+  leitorUmamiDoProcesso: () => ({
+    lerMetrica: async (_c: unknown, _e: string, tag: string) => ({ ok: true, dados: [{ value: `/${tag}`, total: 3 }] }),
+    lerSerie: async () => ({ ok: true, dados: [] }),
+    lerEstatisticas: async () => ({ ok: true, dados: { pageviews: 3, visitors: 2, visits: 2, bounces: 1, totaltime: 60 } }),
+  }),
+};
+
+/** Carrega as rotas reais. Na travada, só withTenantLeitura é trocada pela transação de antes. */
+function carregarRotas(versao: Versao) {
+  const cache = new Map<string, Record<string, unknown>>();
+  const dubles: Record<string, unknown> = { "db/postgres": postgres, "marketing/funil-publico-umami": umami };
+  if (versao === "travada") {
+    const leitura: Record<string, unknown> = {};
+    dubles["autenticacao/leitura-do-tenant"] = leitura;
+    const { withTenantTransaction } = carregarModulo("lib/saas/provar-tenant.ts", dubles, cache) as typeof import("../saas/provar-tenant.ts");
+    type Args = Parameters<typeof withTenantTransaction>;
+    leitura.withTenantLeitura = (sessao: Args[0], _token: string, empresa: Args[1], work: Args[2]) => withTenantTransaction(sessao, empresa, work);
+  }
+  const carregar = (arquivo: string) => carregarModulo(arquivo, dubles, cache);
+  return { carregar, rotas: Object.fromEntries(ROTAS.map((rota) => [rota, carregar(`app/api/admin/${rota}/route.ts`) as Modulo])) };
+}
+
+type Ganchos = { antes?: (sql: string) => Promise<void>; depois?: (sql: string) => Promise<void> };
+type Lado = Cenario & { marca: string; conversa: string; codigo: string };
+
+async function comBancoExclusivo(corpo: (a: Client, b: Client, fora: Client) => Promise<void>) {
+  const admin = await conectarDescartavel();
+  const nome = `kidmais_019_${process.pid}${Date.now() % 100_000}`;
+  const abertas: Client[] = [];
+  try {
+    assert.equal((await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [MODELO])).rowCount, 1, "modelo 165 ausente no cluster");
+    await admin.query("SET statement_timeout = 0");
+    await admin.query(`CREATE DATABASE ${nome} TEMPLATE ${MODELO}`);
+    for (let i = 0; i < 3; i++) abertas.push(await conectarDescartavel({ database: nome, travar: false }));
+    await corpo(abertas[0], abertas[1], abertas[2]);
+  } finally {
+    for (const conexao of abertas) await encerrarDescartavel(conexao, false).catch(() => undefined);
+    await admin.query("SET statement_timeout = 0");
+    await admin.query(`DROP DATABASE IF EXISTS ${nome} WITH (FORCE)`);
+    await encerrarDescartavel(admin);
+  }
+}
+
+/** Preparação ou mudança de estado confirmada, sem gatilhos (só neste banco exclusivo). */
+async function semGatilhos(c: Client, comandos: Comando[]) {
+  await c.query("BEGIN");
+  try {
+    await c.query("SET LOCAL session_replication_role = replica");
+    for (const [sql, valores] of comandos) assert.ok(((await c.query(sql, valores)).rowCount ?? 0) > 0, `nada mudou: ${sql}`);
+    await c.query("COMMIT");
+  } catch (erro) { await c.query("ROLLBACK"); throw erro; }
+}
+
+/** Uma empresa com dado marcado em cada coisa que as rotas leem. `gestorPronto`: a mesma pessoa é Gestão nas duas. */
+async function montarLado(c: Client, marca: string, gestorPronto?: string): Promise<{ lado: Lado; gestor: string }> {
+  await c.query("BEGIN");
+  const base = await cenario(c, 1);
+  const { empresa } = base;
+  await c.query("UPDATE empresas SET nome = $2 WHERE id = $1::uuid", [empresa, `Empresa ${marca}`]);
+  await c.query("UPDATE estabelecimentos SET nome = $2 WHERE id = $1::uuid", [base.unidade, `Unidade ${marca}`]);
+  await c.query("UPDATE pacotes SET nome = $2 WHERE id = $1::uuid", [base.pacote, `Pacote ${marca}`]);
+  let gestor = gestorPronto;
+  if (!gestor) gestor = (await representante(c, base)).usuarioId;
+  else {
+    const vinculo = await id(c, `INSERT INTO memberships (empresa_id, usuario_id, status, vigente_desde, papel) VALUES ($1::uuid, $2::uuid, 'PENDENTE', clock_timestamp(), 'REPRESENTANTE_AUTORIZADO') RETURNING id`, [empresa, gestor]);
+    await c.query("UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid", [vinculo]);
+  }
+  // Logo aplicada do perfil ligado à empresa, com a concessão de consulta.
+  const { codigo } = (await c.query<{ codigo: string }>("SELECT codigo FROM empresas WHERE id = $1::uuid", [empresa])).rows[0];
+  await c.query("INSERT INTO perfil_empresas (id, codigo) VALUES ($1::uuid, $2)", [empresa, codigo]);
+  const sede = await id(c, "INSERT INTO perfil_unidades (empresa_id, codigo, nome, mesmo_endereco_sede) VALUES ($1::uuid, $2, 'Sede', true) RETURNING id", [empresa, cod()]);
+  await c.query(`INSERT INTO perfil_empresa_revisoes (empresa_id, unidade_id, numero, estado, versao_base, edicao, conteudo, motivo, autor_id, aplicado_em, aplicado_por)
+    VALUES ($1::uuid, $2::uuid, 1, 'APLICADA', 0, 1, $3::jsonb, 'Logo sintética', $4::uuid, now(), $4::uuid)`, [empresa, sede, JSON.stringify({ logoDataUrl: `data:image/png;base64,${marca}` }), gestor]);
+  await c.query(`INSERT INTO perfil_empresa_concessoes (empresa_id, usuario_id, capacidade, concedido_por, motivo, referencia_autorizacao)
+    VALUES ($1::uuid, $2::uuid, 'PERFIL_CONSULTAR', $2::uuid, 'Cenário sintético', 'TESTE')`, [empresa, gestor]);
+  // Um pedido com comprovante pendente e outro com a garantia da pré-reserva viva, em clientes com a marca.
+  const agenda = await comercial(c, empresa);
+  await travarConfiguracaoAgenda(c as never, empresa, { modo: "COMPARTILHADA", linha: "KEY_SHARE" });
+  const pedido = async (nome: string, data: string) => {
+    const titular = await cliente(c, empresa, `${nome} ${marca}`, null);
+    return { titular, data, fechamento: await fechamento(c, empresa, agenda, titular, { data, status: "AGUARDANDO_CONTRATO" }) };
+  };
+  const pendente = await pedido("Cliente do sinal", dia(89));
+  const garantido = await pedido("Cliente da garantia", FESTA);
+  await c.query(`INSERT INTO marketing_campanhas (empresa_id, codigo, nome, canal, origem_codigo, inicio, utm_source, utm_medium, criada_por, atualizada_por)
+    VALUES ($1::uuid, 'camp-teste', $2, 'INSTAGRAM', 'INSTAGRAM', current_date, 'instagram', 'social', $3::uuid, $3::uuid)`, [empresa, `Campanha ${marca}`, gestor]);
+  const contato = await id(c, `INSERT INTO marketing_contatos (empresa_id, canal_atendimento, nome, telefone, chave_idempotencia, vinculo_cliente)
+    VALUES ($1::uuid, 'TELEFONE', $2, '11999990001', $3, 'SEM_CLIENTE') RETURNING id`, [empresa, `Contato ${marca}`, randomUUID()]);
+  await c.query(`INSERT INTO oportunidades_acoes (empresa_id, contato_id, responsavel_id, tipo, data, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 'WhatsApp', current_date, $3::uuid)`, [empresa, contato, gestor]);
+  const conversa = await id(c, `INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato, nome_perfil, nome_perfil_em) VALUES ($1::uuid, 'staging', '5511999990001', $2, clock_timestamp()) RETURNING id`, [empresa, `Perfil ${marca}`]);
+  await c.query(`INSERT INTO whatsapp_atendimento_mensagens (empresa_id, ambiente, conversa_id, direcao, externa_id, texto, estado, versao_conversa)
+    VALUES ($1::uuid, 'staging', $2::uuid, 'ENTRADA', $3, $4, 'PROCESSADA', 0)`, [empresa, conversa, randomUUID(), `Mensagem ${marca}`]);
+  await c.query("COMMIT");
+
+  const pdf = Buffer.from(`%PDF-1.4 ${marca}`);
+  const aceites = [pendente, garantido].map(({ titular, data, fechamento: f }): Comando => [`INSERT INTO pre_reserva_aceites
+    (empresa_id, fechamento_id, sequencia, cliente_id, inicio_evento, fim_evento, preco_aceito_centavos, sinal_centavos, recebedor, chave_pix, termos_versao, termos_aceitos)
+    VALUES ($1::uuid, $2::uuid, 1, $3::uuid, ($4::date + time '14:00') AT TIME ZONE 'America/Sao_Paulo', ($4::date + time '18:00') AT TIME ZONE 'America/Sao_Paulo',
+      450000, 10000, 'Recebedor', 'chave', 'v1', 'termos')`, [empresa, f, titular, data]]);
+  await semGatilhos(c, [...aceites,
+    [`INSERT INTO pre_reserva_recebimentos (empresa_id, fechamento_id, end_to_end_id, valor_centavos, confirmado_por, aceite_sequencia, garantia_ate, sinal_garantido_centavos)
+      VALUES ($1::uuid, $2::uuid, $3, 10000, $4::uuid, 1, clock_timestamp() + interval '5 days', 10000)`,
+    [empresa, garantido.fechamento, `E${String(Date.now()).padStart(20, "0")}${randomUUID().replaceAll("-", "").slice(0, 11)}`, gestor]],
+    [`INSERT INTO pre_reserva_comprovantes (empresa_id, fechamento_id, cliente_id, aceite_sequencia, chave_idempotencia, enviado_em, arquivo, arquivo_tipo, arquivo_tamanho, arquivo_sha256)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, 1, $4, clock_timestamp(), $5, 'application/pdf', $6, $7)`,
+    [empresa, pendente.fechamento, pendente.titular, randomBytes(32).toString("hex"), pdf, pdf.length, createHash("sha256").update(pdf).digest("hex")]]]);
+  return { lado: { ...base, marca, conversa, codigo }, gestor };
+}
+
+async function abrirSessao(c: Client, usuario: string, empresa: string | null) {
+  const token = randomBytes(32).toString("base64url");
+  await c.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em, empresa_ativa_id)
+    VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours', $4::uuid)`, [usuario, hashToken(token), hashToken(randomUUID()), empresa]);
+  return token;
+}
+
+test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout: 900_000 }, async (t) => {
+  const g = globalThis as { __kidmaisPgPool?: unknown };
+  const poolAnterior = g.__kidmaisPgPool;
+  const ambienteAnterior = Object.fromEntries(Object.keys(AMBIENTE).map((nome) => [nome, process.env[nome]]));
+  const aplicarAmbiente = (valores: Record<string, string | undefined>) => {
+    for (const [nome, valor] of Object.entries(valores)) { if (valor === undefined) delete process.env[nome]; else process.env[nome] = valor; }
+  };
+  try {
+    await comBancoExclusivo(async (a, b, fora) => {
+      const { lado: ladoA, gestor } = await montarLado(fora, "MARCA-A");
+      const { lado: ladoB } = await montarLado(fora, "MARCA-B", gestor);
+      for (const lado of [ladoA, ladoB]) lado.token = await abrirSessao(fora, gestor, lado.empresa);
+      aplicarAmbiente({ ...AMBIENTE, WHATSAPP_ATENDIMENTO_EMPRESA_ID: ladoA.empresa });
+
+      let ganchos: Ganchos = {};
+      let enviados: string[] = [];
+      let errosPg: string[] = [];
+      g.__kidmaisPgPool = {
+        query: (sql: string, valores?: unknown[]) => fora.query(sql, valores),
+        connect: async () => ({
+          async query(sql: string, valores?: unknown[]) {
+            await ganchos.antes?.(sql);
+            enviados.push(sql);
+            try {
+              const r = await a.query(sql, valores);
+              await ganchos.depois?.(sql);
+              return r;
+            } catch (erro) { errosPg.push(String((erro as { code?: string }).code)); throw erro; }
+          },
+          release() {},
+        }),
+      };
+      const modulos = { leitura: carregarRotas("leitura"), travada: carregarRotas("travada") };
+      const chamar = async (versao: Versao, p: Pedido, lado: Lado = ladoA, opcoes: Ganchos & { token?: string; q?: string } = {}) => {
+        ganchos = opcoes;
+        enviados = [];
+        errosPg = [];
+        const q = (opcoes.q ?? p.q).replace("UNIDADE", String(lado.unidade)).replace("EMPRESA", lado.empresa).replace("CONVERSA", lado.conversa);
+        const metodo = p.metodo ?? "GET";
+        const pedido = new NextRequest(`${ORIGEM}/api/admin/${p.rota}${q}`, { method: metodo, headers: { host: "localhost:3000", cookie: `kidmais_admin_dev=${opcoes.token ?? lado.token}` } });
+        try {
+          const resposta = await modulos[versao].rotas[p.rota][metodo](pedido);
+          return { status: resposta.status, cache: resposta.headers.get("cache-control"), texto: await resposta.text() };
+        } finally { ganchos = {}; }
+      };
+      const marcasDe = (lado: Lado) => [lado.marca, lado.codigo, lado.empresa];
+      const semDadosDe = (lado: Lado, texto: string, nome: string) => {
+        for (const marca of marcasDe(lado)) assert.ok(!texto.includes(marca), `${nome}: dado de ${lado.marca} (${marca}) na resposta`);
+      };
+
+      await t.test("(a) mesma resposta da versão travada, com os dados da empresa da sessão e nada da outra", async () => {
+        for (const p of PEDIDOS) for (const [lado, outro] of [[ladoA, ladoB], [ladoB, ladoA]]) {
+          const antes = await chamar("travada", p, lado);
+          assert.match(enviados.join("\n"), /FOR UPDATE/, `${p.nome}: o controle deixou de travar`);
+          const agora = await chamar("leitura", p, lado);
+          assert.deepEqual(errosPg, [], p.nome);
+          assert.deepEqual(agora, antes, p.nome);
+          assert.equal(agora.status, ok(p), `${p.nome}: ${agora.texto.slice(0, 300)}`);
+          if (p.marca !== false) assert.ok(marcasDe(lado).some((m) => agora.texto.includes(m)), `${p.nome}: sem dado de ${lado.marca}: ${agora.texto.slice(0, 300)}`);
+          semDadosDe(outro, agora.texto, p.nome);
+          assert.equal(enviados[0], INICIO_LEITURA, p.nome);
+          assert.match(enviados[1], SESSAO_RELIDA, `${p.nome}: a sessão não é a primeira leitura`);
+          assert.doesNotMatch(enviados.join("\n"), /FOR (UPDATE|SHARE|NO KEY|KEY SHARE)|pg_advisory|\b(INSERT INTO|DELETE FROM)\b|\bUPDATE \w+ SET\b/, p.nome);
+        }
+        // Os casos que só valem com dado de verdade.
+        const dados = async (nome: string) => {
+          const corpo = JSON.parse((await chamar("leitura", PEDIDOS.find((p) => p.nome === nome)!)).texto);
+          return corpo.data ?? corpo;
+        };
+        assert.equal((await dados("sinais aguardando")).length, 1);
+        assert.ok((await dados("follow-up")).itens.length >= 1);
+        assert.ok((await dados("agenda, pendentes")).pendentes.length >= 1);
+      });
+
+      const TRAVAR = ["SELECT 1 FROM usuarios_administrativos WHERE id = $1::uuid", "SELECT 1 FROM empresas WHERE id IN (SELECT empresa_id FROM memberships WHERE usuario_id = $1::uuid)",
+        "SELECT 1 FROM memberships WHERE usuario_id = $1::uuid"];
+      await t.test("(b) outra conexão segura usuário, empresas e vínculos: a leitura não espera; a travada estoura o prazo", async () => {
+        await a.query("SET lock_timeout = '400ms'");
+        await b.query("BEGIN");
+        try {
+          for (const sql of TRAVAR) assert.ok((await b.query(`${sql} FOR UPDATE`, [gestor])).rowCount);
+          for (const p of PEDIDOS) {
+            const inicio = Date.now();
+            const r = await chamar("leitura", p);
+            assert.equal(r.status, ok(p), p.nome);
+            assert.deepEqual(errosPg, [], p.nome);
+            assert.ok(Date.now() - inicio < 10_000, `${p.nome}: ${Date.now() - inicio} ms`);
+          }
+          for (const p of POR_ROTA) {
+            const r = await chamar("travada", p);
+            assert.ok(r.status >= 500, `${p.nome}: controle ${r.status}`);
+            assert.ok(errosPg.includes("55P03"), `${p.nome}: controle sem espera pela trava (${errosPg})`);
+          }
+        } finally { await b.query("ROLLBACK"); await a.query("RESET lock_timeout"); }
+      });
+
+      await t.test("(b) com a leitura aberta, outra conexão trava usuário, empresas e vínculos sem esperar", async () => {
+        const tentar = async (versao: Versao, p: Pedido) => {
+          const resultado = new Set<string>();
+          const r = await chamar(versao, p, ladoA, { depois: async (sql) => {
+            if (!VINCULO_LIDO.test(sql)) return;
+            await b.query("BEGIN");
+            try { for (const trava of TRAVAR) await b.query(`${trava} FOR UPDATE NOWAIT`, [gestor]); resultado.add("travou"); }
+            catch (erro) { resultado.add(String((erro as { code?: string }).code)); }
+            finally { await b.query("ROLLBACK"); }
+          } });
+          assert.equal(r.status, ok(p), `${p.nome}: ${versao}`);
+          return [...resultado];
+        };
+        for (const p of POR_ROTA) {
+          assert.deepEqual(await tentar("leitura", p), ["travou"], p.nome);
+          assert.deepEqual(await tentar("travada", p), ["55P03"], `${p.nome}: controle`);
+        }
+      });
+
+      await t.test("(c) recusas: mesmo status e corpo da versão travada", async (t2) => {
+        const sessaoA = hashToken(ladoA.token);
+        const vinculoA = [gestor, ladoA.empresa];
+        const semTenant = (p: Pedido): [number, string] => [403, p.rota === "atendimento" ? "ATENDIMENTO_SEM_ACESSO" : "TENANT_NAO_COMPROVADO"];
+        const sessaoCaiu = (p: Pedido, momento: string): [number, string] => (momento === "antes" ? [401, "AUTENTICACAO_ADMINISTRATIVA"] : semTenant(p));
+        const semPapel = (p: Pedido): [number, string?] => {
+          if (p.rota.startsWith("marketing/")) return [403, "MARKETING_SEM_PERMISSAO"];
+          if (p.rota.startsWith("pre-reserva/")) return [403, "PAPEL_NAO_AUTORIZADO"];
+          return p.rota.endsWith("/logo") ? [403, "PERFIL_SEM_CONCESSAO"] : [200];
+        };
+        const mudancas: Array<{ nome: string; mudar: Comando[]; voltar: Comando[]; momentos?: string[]; recusa: (p: Pedido, momento: string) => [number, string?] }> = [
+          { nome: "sessão revogada", recusa: sessaoCaiu,
+            mudar: [["UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE token_hash = $1", [sessaoA]]],
+            voltar: [["UPDATE sessoes_administrativas SET revogado_em = NULL WHERE token_hash = $1", [sessaoA]]] },
+          { nome: "usuário inativo", recusa: sessaoCaiu,
+            mudar: [["UPDATE usuarios_administrativos SET ativo = false WHERE id = $1::uuid", [gestor]]],
+            voltar: [["UPDATE usuarios_administrativos SET ativo = true WHERE id = $1::uuid", [gestor]]] },
+          { nome: "empresa trocada na sessão", recusa: semTenant, momentos: ["entre"],
+            mudar: [["UPDATE sessoes_administrativas SET empresa_ativa_id = $2::uuid WHERE token_hash = $1", [sessaoA, ladoB.empresa]]],
+            voltar: [["UPDATE sessoes_administrativas SET empresa_ativa_id = $2::uuid WHERE token_hash = $1", [sessaoA, ladoA.empresa]]] },
+          { nome: "vínculo encerrado", recusa: semTenant,
+            mudar: [["UPDATE memberships SET status = 'REVOGADA', revogado_em = clock_timestamp() WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA]],
+            voltar: [["UPDATE memberships SET status = 'ATIVA', revogado_em = NULL WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA]] },
+          { nome: "empresa inativa", recusa: semTenant,
+            mudar: [["UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1::uuid", [ladoA.empresa]]],
+            voltar: [["UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [ladoA.empresa]]] },
+          { nome: "papel sem permissão", recusa: semPapel,
+            mudar: [["UPDATE memberships SET papel = 'ADMINISTRATIVO' WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA],
+              ["UPDATE perfil_empresa_concessoes SET revogado_em = now(), revogado_por = $1::uuid, motivo_revogacao = 'Cenário' WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA]],
+            voltar: [["UPDATE memberships SET papel = 'REPRESENTANTE_AUTORIZADO' WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA],
+              ["UPDATE perfil_empresa_concessoes SET revogado_em = NULL, revogado_por = NULL, motivo_revogacao = NULL WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid", vinculoA]] },
+        ];
+        for (const m of mudancas) for (const momento of m.momentos ?? ["antes", "entre"]) await t2.test(`${m.nome}, ${momento === "antes" ? "antes da guarda" : "entre a guarda e a transação"}`, async () => {
+          for (const p of POR_ROTA) {
+            const respostas: Awaited<ReturnType<typeof chamar>>[] = [];
+            for (const versao of ["travada", "leitura"] as const) {
+              let mudou = momento === "antes";
+              if (mudou) await semGatilhos(b, m.mudar);
+              try {
+                respostas.push(await chamar(versao, p, ladoA, { antes: async (sql) => {
+                  if (mudou || !sql.startsWith("BEGIN")) return;
+                  mudou = true;
+                  await semGatilhos(b, m.mudar);
+                } }));
+                assert.ok(mudou, `${p.nome}: a mudança não aconteceu`);
+              } finally { if (mudou) await semGatilhos(b, m.voltar); }
+            }
+            const [travada, leitura] = respostas;
+            assert.deepEqual(leitura, travada, `${p.nome}: ${leitura.texto.slice(0, 300)} × ${travada.texto.slice(0, 300)}`);
+            const [status, codigo] = m.recusa(p, momento);
+            assert.equal(leitura.status, status === 200 ? ok(p) : status, `${p.nome}: ${leitura.texto.slice(0, 300)}`);
+            if (codigo && !p.metodo) assert.equal(JSON.parse(leitura.texto).codigo, codigo, p.nome);
+            semDadosDe(ladoB, leitura.texto, p.nome);
+          }
+        });
+
+        await t2.test("empresa pedida diferente da empresa da sessão", async () => {
+          for (const p of PEDIDOS.filter((x) => x.nome === "agenda")) {
+            const q = `?empresaId=${ladoB.empresa}`;
+            const travada = await chamar("travada", p, ladoA, { q });
+            const leitura = await chamar("leitura", p, ladoA, { q });
+            assert.deepEqual(leitura, travada, p.nome);
+            assert.equal(leitura.status, 403);
+            assert.equal(JSON.parse(leitura.texto).codigo, "TENANT_NAO_COMPROVADO");
+          }
+        });
+
+        await t2.test("duas empresas sem escolha: o atendimento pede a escolha, as outras recusam", async () => {
+          const token = await abrirSessao(fora, gestor, null);
+          for (const p of POR_ROTA) {
+            const travada = await chamar("travada", p, ladoA, { token });
+            const leitura = await chamar("leitura", p, ladoA, { token });
+            assert.deepEqual(leitura, travada, p.nome);
+            if (p.rota !== "atendimento") assert.equal(leitura.status, 403, p.nome);
+            if (!p.metodo) assert.equal(JSON.parse(leitura.texto).codigo, p.rota === "atendimento" ? "ATENDIMENTO_EMPRESA_NAO_SELECIONADA" : "TENANT_NAO_COMPROVADO", p.nome);
+          }
+        });
+
+        await t2.test("plano sem Marketing", async () => {
+          const contratacao = randomUUID();
+          await semGatilhos(b, [
+            [`INSERT INTO assinatura_contratacoes (id, empresa_id, chave_idempotencia, plano, ciclo, catalogo_versao, valor_regular_centavos, valor_final_centavos, criada_por, estado, confirmada_em, pagamento_confirmacao_id, provedor_assinatura_id)
+              VALUES ($1::uuid, $2::uuid, $3, 'ESSENCIAL', 'MENSAL', 'sintetico', 9900, 9900, $4::uuid, 'CONFIRMADA', clock_timestamp(), 'pay_sint', 'sub_sint')`, [contratacao, ladoA.empresa, randomUUID(), gestor]],
+            [`INSERT INTO empresa_assinaturas (empresa_id, situacao, teste_inicio, teste_fim, plano, ciclo, provedor, contratacao_atual_id, provedor_assinatura_id, periodo_atual_fim)
+              VALUES ($1::uuid, 'ATIVA', clock_timestamp() - interval '2 days', clock_timestamp() + interval '20 days', 'ESSENCIAL', 'MENSAL', 'ASAAS', $2::uuid, 'sub_sint', clock_timestamp() + interval '29 days')`, [ladoA.empresa, contratacao]],
+          ]);
+          try {
+            for (const p of POR_ROTA) {
+              const travada = await chamar("travada", p);
+              const leitura = await chamar("leitura", p);
+              assert.deepEqual(leitura, travada, p.nome);
+              if (!p.rota.startsWith("marketing/")) continue;
+              assert.equal(leitura.status, 403, p.nome);
+              if (!p.metodo) assert.equal(JSON.parse(leitura.texto).codigo, "RECURSO_FORA_DO_PLANO", p.nome);
+            }
+          } finally {
+            await semGatilhos(b, [["DELETE FROM empresa_assinaturas WHERE empresa_id = $1::uuid", [ladoA.empresa]], ["DELETE FROM assinatura_contratacoes WHERE id = $1::uuid", [contratacao]]]);
+          }
+        });
+      });
+
+      await t.test("(d) troca de empresa confirmada no meio da leitura: nada da outra empresa", async () => {
+        for (const p of PEDIDOS) {
+          const esperado = await chamar("leitura", p);
+          let trocou = false;
+          try {
+            const r = await chamar("leitura", p, ladoA, { depois: async (sql) => {
+              if (trocou || !SESSAO_RELIDA.test(sql)) return;
+              trocou = true;
+              await semGatilhos(b, [["UPDATE sessoes_administrativas SET empresa_ativa_id = $2::uuid WHERE token_hash = $1", [hashToken(ladoA.token), ladoB.empresa]],
+                ["UPDATE estabelecimentos SET nome = 'Trocado no meio' WHERE id = $1::uuid", [ladoA.unidade]]]);
+            } });
+            assert.ok(trocou, p.nome);
+            semDadosDe(ladoB, r.texto, p.nome);
+            // O atendimento abre uma segunda transação (Wall-e): ela relê a sessão, vê a troca e recusa o pedido inteiro, como antes.
+            if (p.rota === "atendimento") { assert.equal(r.status, 403, p.nome); assert.equal(JSON.parse(r.texto).codigo, "ATENDIMENTO_SEM_ACESSO"); }
+            else assert.deepEqual(r, esperado, `${p.nome}: leu o que foi confirmado depois do instantâneo`);
+          } finally {
+            await semGatilhos(b, [["UPDATE sessoes_administrativas SET empresa_ativa_id = $2::uuid WHERE token_hash = $1", [hashToken(ladoA.token), ladoA.empresa]],
+              ["UPDATE estabelecimentos SET nome = $2 WHERE id = $1::uuid", [ladoA.unidade, "Unidade MARCA-A"]]]);
+          }
+        }
+      });
+
+      await t.test("(e) na transação de leitura o banco recusa escrita e FOR UPDATE (25006)", async () => {
+        const recusas: string[] = [];
+        for (const p of POR_ROTA) {
+          let tentou = false;
+          const r = await chamar("leitura", p, ladoA, { depois: async (sql) => {
+            if (tentou || !VINCULO_LIDO.test(sql)) return;
+            tentou = true;
+            for (const comando of [`UPDATE empresas SET nome = nome WHERE id = '${ladoA.empresa}'`, `DELETE FROM marketing_campanhas WHERE empresa_id = '${ladoA.empresa}'`,
+              `SELECT 1 FROM empresas WHERE id = '${ladoA.empresa}' FOR UPDATE`, `SELECT 1 FROM empresas WHERE id = '${ladoA.empresa}' FOR SHARE`]) {
+              await a.query("SAVEPOINT tentativa");
+              try { await a.query(comando); recusas.push(`aceitou: ${comando}`); }
+              catch (erro) { recusas.push(String((erro as { code?: string }).code)); }
+              await a.query("ROLLBACK TO SAVEPOINT tentativa");
+            }
+          } });
+          assert.equal(r.status, ok(p), p.nome);
+        }
+        assert.deepEqual([...new Set(recusas)], ["25006"]);
+        assert.equal(recusas.length, POR_ROTA.length * 4);
+      });
+
+      await t.test("painel geral e disponibilidade ficam travados: gravam ou travam, e na leitura dariam 25006", async () => {
+        const { carregar } = modulos.leitura;
+        const { withTenantLeitura } = carregar("lib/autenticacao/leitura-do-tenant.ts") as typeof import("./leitura-do-tenant.ts");
+        const { consultarSessao } = carregar("lib/autenticacao/service.ts") as typeof import("./service.ts");
+        const { painelGeral } = carregar("lib/financeiro/servico.ts") as typeof import("../financeiro/servico.ts");
+        const { podeResolverBloqueioLegado } = carregar("lib/disponibilidade/bloqueios-legados.ts") as typeof import("../disponibilidade/bloqueios-legados.ts");
+        const categorias = async () => Number((await fora.query<{ n: string }>("SELECT count(*) AS n FROM financeiro_categorias WHERE empresa_id = $1::uuid", [ladoA.empresa])).rows[0].n);
+        const recusado = (erro: { code?: string }) => erro.code === "25006";
+        assert.equal(await categorias(), 0);
+        const sessao = await consultarSessao(ladoA.token);
+        await assert.rejects(withTenantLeitura(sessao, ladoA.token, null, (tx, tenant) => painelGeral(tx, tenant.empresaComprovada, dia(0), true)), recusado);
+        await assert.rejects(withTenantLeitura(sessao, ladoA.token, null, (tx) => podeResolverBloqueioLegado(tx, gestor)), recusado);
+        // As duas rotas reais, como estão: respondem com os dados da empresa, e o painel grava as categorias.
+        const abrir = async (rota: string, q = "") => {
+          const modulo = carregar(`app/api/admin/${rota}/route.ts`) as Modulo;
+          const r = await modulo.GET(new NextRequest(`${ORIGEM}/api/admin/${rota}${q}`, { headers: { host: "localhost:3000", cookie: `kidmais_admin_dev=${ladoA.token}`, ...cabecalhoVersaoFinanceira() } }));
+          const texto = await r.text();
+          assert.equal(r.status, 200, `${rota}${q}: ${texto.slice(0, 300)}`);
+          semDadosDe(ladoB, texto, rota);
+          return texto;
+        };
+        await abrir("dashboard");
+        assert.ok(await categorias() > 0, "a rota do painel deixou de gravar as categorias: reavaliar a exclusão dela");
+        enviados = [];
+        assert.equal(JSON.parse(await abrir("disponibilidade", `?data=${FESTA}&preReservas=1&pacote=completa`)).preReservas.length, 1);
+        assert.match(enviados.join("\n"), /FOR SHARE OF d/, "a disponibilidade deixou de travar a concessão: reavaliar a exclusão dela");
+      });
+    });
+  } finally {
+    g.__kidmaisPgPool = poolAnterior;
+    aplicarAmbiente(ambienteAnterior);
+  }
+});

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { carregarModulo, executorFalso } from "../acessos/teste-carregador.ts";
-import type { TenantComprovado, TenantLido } from "./provar-tenant.ts";
+import { comContexto } from "../log/contexto.ts";
+import type { exigirCapacidadeMarketing } from "../marketing/capacidades.ts";
+import type { atualizarFollowup, lerFila } from "../oportunidades/gestao-followup.ts";
+import type { exigirGestaoNaLeitura, exigirGestaoNoTenant, revalidarTenant, TenantComprovado, TenantLido, withTenantTransaction } from "./provar-tenant.ts";
 
 /**
  * Prova de tenant SÓ PARA LEITURA (prévia do fechamento): nenhuma trava, e as mesmas recusas da prova com trava.
@@ -19,6 +22,9 @@ const m = carregarModulo("lib/saas/provar-tenant.ts", {
   provarTenant: (tx: unknown, s: unknown, e?: string | null) => Promise<{ empresaComprovada: string; papelAtual: string; membershipId: string }>;
   provarTenantParaLeitura: (tx: unknown, s: unknown, e?: string | null) => Promise<{ empresaComprovada: string; papelAtual: string; membershipId: string }>;
   executarNoTenantLeitura: (tx: unknown, s: unknown, e: string | null, w: (tx: unknown, t: { empresaComprovada: string }) => Promise<string>) => Promise<string>;
+  executarNoTenantLeituraConferida: (tx: unknown, aceita: unknown, relida: unknown, e: string | null, w: (tx: unknown, t: { empresaComprovada: string }) => Promise<string>) => Promise<string>;
+  exigirGestaoNaLeitura: (t: unknown, mensagem: string) => void;
+  exigirGestaoNoTenant: (t: unknown, mensagem: string) => void;
 };
 
 const U = "00000000-0000-4000-8000-000000000001";
@@ -95,4 +101,73 @@ test("executarNoTenantLeitura entrega o tenant ao trabalho e não revalida com t
   assert.equal(await m.executarNoTenantLeitura(tx, { usuario_id: U, papel: "X" }, null, async (_tx, t) => `ok ${t.empresaComprovada}`), `ok ${A}`);
   assert.deepEqual(travas(tx), []);
   assert.equal(tx.executados.filter((e) => /FROM empresas WHERE id/.test(e.sql)).length, 0);
+});
+
+/* ---- Leituras do painel sem trava (18/12/2026): a sessão relida na transação é comparada com a que a guarda aceitou ---- */
+const ACEITA = { usuario_id: U, papel: "X", id: "s1", empresa_ativa_id: A };
+const DUAS: Mb[] = [{ id: "m1", empresa_id: A, papel: "ADMINISTRATIVO" }, { id: "m2", empresa_id: B, papel: "ADMINISTRATIVO" }];
+const SEM_063 = { usuario_id: U, papel: "X", id: "s1" };
+const conferidas: Array<[string, object, object | null, Parameters<typeof banco>[0], string]> = [
+  ["a mesma sessão lê a empresa dela", ACEITA, { ...ACEITA }, { sessaoEmpresa: A, memberships: DUAS }, `ok ${A}`],
+  // A relida é coerente com o banco: só a comparação com a guarda impede a leitura da empresa B, sem a situação comercial conferida.
+  ["empresa trocada entre a guarda e a transação", ACEITA, { ...ACEITA, empresa_ativa_id: B }, { sessaoEmpresa: B, memberships: DUAS }, "ERRO TENANT_NAO_COMPROVADO 403"],
+  ["seleção desfeita entre a guarda e a transação", ACEITA, { ...ACEITA, empresa_ativa_id: null }, { sessaoEmpresa: null }, "ERRO TENANT_NAO_COMPROVADO 403"],
+  ["outra sessão do mesmo usuário", ACEITA, { ...ACEITA, id: "s2" }, { sessaoEmpresa: A, memberships: DUAS }, "ERRO TENANT_NAO_COMPROVADO 403"],
+  ["outro usuário", ACEITA, { ...ACEITA, usuario_id: B }, { sessaoEmpresa: A, memberships: DUAS }, "ERRO TENANT_NAO_COMPROVADO 403"],
+  ["sessão que deixou de valer", ACEITA, null, { sessaoEmpresa: A, memberships: DUAS }, "ERRO TENANT_NAO_COMPROVADO 403"],
+  ["sem a 063 (campo ausente nas duas) a regra antiga continua", SEM_063, { ...SEM_063 }, {}, `ok ${A}`],
+  ["sem a 063 e duas empresas sem escolha", SEM_063, { ...SEM_063 }, { memberships: DUAS }, "ERRO TENANT_NAO_COMPROVADO 403"],
+];
+for (const [nome, aceita, relida, b, esperado] of conferidas) {
+  test(`leitura conferida com a guarda: ${nome}`, async () => {
+    const tx = banco(b);
+    let obtido: string;
+    try { obtido = await m.executarNoTenantLeituraConferida(tx, aceita, relida, null, async (_tx, t) => `ok ${t.empresaComprovada}`); }
+    catch (e) { obtido = `ERRO ${(e as PacoteAdminError).code} ${(e as PacoteAdminError).httpStatus}`; }
+    assert.equal(obtido, esperado);
+    assert.deepEqual(travas(tx), []);
+  });
+}
+
+test("leitura conferida anota a empresa comprovada no contexto do log, antes do trabalho; recusa não anota", async () => {
+  const contexto = () => ({ req: "r", rota: "/api/admin/x", metodo: "GET" }) as { req: string; rota: string; metodo: string; empresa?: string };
+  const aceito = contexto();
+  await comContexto(aceito, () => m.executarNoTenantLeituraConferida(banco({ sessaoEmpresa: A }), ACEITA, ACEITA, null, async () => { assert.equal(aceito.empresa, A); return "ok"; }));
+  const recusado = contexto();
+  await assert.rejects(comContexto(recusado, () => m.executarNoTenantLeituraConferida(banco({ sessaoEmpresa: B }), ACEITA, { ...ACEITA, empresa_ativa_id: B }, null, async () => "ok")));
+  assert.equal(recusado.empresa, undefined);
+});
+
+test("Gestão na leitura: mesmo código, status e mensagem da checagem travada", () => {
+  for (const papelAtual of ["ADMINISTRATIVO", "VISITANTE", ""]) {
+    const erros = [m.exigirGestaoNaLeitura, m.exigirGestaoNoTenant].map((exigir) => {
+      try { exigir({ papelAtual }, "Só a Gestão."); return null; }
+      catch (e) { const x = e as PacoteAdminError; return [x.code, x.httpStatus, x.message]; }
+    });
+    assert.deepEqual(erros, [["PAPEL_NAO_AUTORIZADO", 403, "Só a Gestão."], ["PAPEL_NAO_AUTORIZADO", 403, "Só a Gestão."]]);
+  }
+  m.exigirGestaoNaLeitura({ papelAtual: "REPRESENTANTE_AUTORIZADO" }, "Só a Gestão.");
+});
+
+test("tipos: TenantLido não entra em nenhuma função que grava ou que exige a prova travada; os leitores aceitam as duas", () => {
+  // Só o compilador executa este corpo (`tsc --noEmit`): se uma função que grava passar a aceitar a leitura, o @ts-expect-error vira erro.
+  type Grava = Parameters<typeof atualizarFollowup>[1];
+  type Gestao = Parameters<typeof exigirGestaoNoTenant>[0];
+  type Revalida = Parameters<typeof revalidarTenant>[1];
+  type TrabalhoTravado = Parameters<typeof withTenantTransaction>[2];
+  const provar = (lido: TenantLido, travado: TenantComprovado) => {
+    // @ts-expect-error gravação do acompanhamento exige a prova travada
+    const grava: Grava = lido;
+    // @ts-expect-error autoridade de Gestão para gravar exige a prova travada
+    const gestao: Gestao = lido;
+    // @ts-expect-error revalidação antes do commit é só da prova travada
+    const revalida: Revalida = lido;
+    // @ts-expect-error trabalho escrito para a leitura não roda na transação travada
+    const trabalho: TrabalhoTravado = async (_tx: unknown, t: TenantLido) => t.empresaComprovada;
+    // @ts-expect-error a checagem de Gestão da leitura não serve à prova travada
+    const gestaoLeitura: Parameters<typeof exigirGestaoNaLeitura>[0] = travado;
+    const leitores: [Parameters<typeof lerFila>[1], Parameters<typeof lerFila>[1], Parameters<typeof exigirCapacidadeMarketing>[1]] = [lido, travado, lido];
+    return [grava, gestao, revalida, trabalho, gestaoLeitura, leitores];
+  };
+  assert.equal(typeof provar, "function");
 });
