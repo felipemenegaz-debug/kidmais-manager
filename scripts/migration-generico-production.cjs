@@ -559,6 +559,19 @@ const MIGRATIONS = Object.freeze({
     // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
     // Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
+  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos), gatilhos que impedem alterar ou apagar aceite e conferem a designação dele (tabelas novas), dois gatilhos AFTER UPDATE em contrato_fluxos e fechamentos que encerram as ofertas abertas quando a festa é remarcada ou muda de unidade ou salão, um gatilho AFTER UPDATE em festa_vagas que desfaz a aprovação das reservas quando os termos da vaga mudam e um BEFORE UPDATE em festa_designacoes que impede trocar empresa, vaga ou profissional da designação citada por um aceite, e uma chave única (empresa_id, vaga_id, prestador_id, id) em festa_designacoes, alvo da FK composta do aceite (r4; o id já é único, nenhuma linha é recusada); nenhuma coluna de tabela existente muda; trava festa_designacoes em ACCESS EXCLUSIVE (ADD CONSTRAINT UNIQUE com o índice criado na hora, sem CONCURRENTLY: o registro aplica o corpo numa transação só e festa_designacoes é da 167, pequena) e contrato_fluxos, fechamentos e festa_vagas em SHARE ROW EXCLUSIVE (CREATE TRIGGER) até o COMMIT; exige a 167; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261218_168_precheck.sql', '92975d159ef5f08e8a0d027f3b91fc179b32930bcfb98584eefdfc1aa4f706d6'],
+      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'cc25c339b5f85a1e9a2e4530df2eee80cfad753f80fbcaf28f4dbc2255f39437'],
+      ['postcheck', 'database/checks/20261218_168_postcheck.sql', '00c764b2f6978e21da7cfb707c5d5fde199ea7ff988929c49b274bf32c9aab17']],
+    criados: [tabela('festa_vaga_reservas'), tabela('festa_vaga_ofertas'), tabela('festa_vaga_aceites'), tabela('festa_equipe_convite_eventos'),
+      funcao('kidmais168_aceite_imutavel()'), funcao('kidmais168_aceite_conferir()'), funcao('kidmais168_remarcacao_encerra_ofertas()'),
+      funcao('kidmais168_vaga_invalida_aprovacoes()'), funcao('kidmais168_designacao_do_aceite()'),
+      restricaoNaTabela('festa_designacoes', 'kidmais168_designacoes_aceite_uk')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos que já existem (167 e usuários); as demais FKs
+    // apontam para tabelas criadas pela própria 168. CREATE TRIGGER em contrato_fluxos, fechamentos, festa_vagas e festa_designacoes e o ADD CONSTRAINT UNIQUE em festa_designacoes (r4) exigem a posse delas
+    // (alteradas); os gatilhos (SECURITY INVOKER) leem contrato_versoes, festas e contratos com o papel de quem remarca, em
+    // tempo de execução. Nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -743,7 +756,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165 e a 167 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167 e a 168 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1009,7 +1022,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

@@ -1,5 +1,8 @@
 -- Volta da 167 para a anterior. Somente sem nenhum dado da equipe (profissional, vaga, designação ou evento): as quatro
 -- tabelas saem (com os gatilhos) e depois as duas funções de conferência. Com dados da 167, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior não lê as tabelas).
+-- Privilégios de quem roda (P3-3 do QA da F1): além da posse das tabelas e das funções, SELECT em
+-- operacao_migration_tentativas (129), que esta volta lê para recusar quando a 167 tem tentativa ativa no registro.
+-- Com a 168 aplicada, a volta da 167 recusa (as tabelas da 168 dependem das da 167): volte a 168 antes.
 -- Confirmação: SET kidmais.rollback_167 = 'remover-equipe-festa-vazia';
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL lock_timeout = '5s';

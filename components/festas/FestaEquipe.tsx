@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
-import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
+import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_CONFLITO_NOVO, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
+import { diaEHora, linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import styles from './festa.module.css';
 
 /**
@@ -18,6 +19,13 @@ import styles from './festa.module.css';
  *   "Voltar e ajustar" destrava o formulário. Resposta de envio antigo é descartada (seq).
  * - Editor (C3): remontado por tipo e id; trocar de alvo pede confirmação para descartar o que foi digitado.
  * - Valor (C4): lib/equipe/dinheiro.ts, mesma regra em todos os campos.
+ * - Reservas e convites (M02-F2): por vaga, a lista de reservas em ordem, o convite aguardando e o que fazer agora. Os
+ *   comandos passam pela mesma regra de envio. O link do convite só existe na memória desta tela (o servidor guarda só o
+ *   hash): a mensagem pronta é copiada ou aberta no WhatsApp pela pessoa; o sistema não envia nada. Recarregou a página,
+ *   "Gerar link novo" mantém a oferta e o prazo e invalida o link anterior. Essencial: só a F1, com aviso claro.
+ * - Foco (P3 da F1): "Voltar e ajustar" devolve o foco ao primeiro campo do editor; resultado incerto foca "Tentar de novo".
+ * - Recarga (P3 da F1): depois de um sucesso, os botões que abrem editor ficam travados até a equipe recarregar, para
+ *   nenhum editor abrir com a revisão antiga da vaga.
  */
 
 type Titular = { designacaoId: string; prestadorId: string; nome: string; tipo: string; desde: string; valorCentavos?: number | null; aConfirmar?: boolean;
@@ -37,6 +45,25 @@ type Equipe = {
   previsto: { texto?: string; vagasDescobertas: number };
   eventos: { tipo: string; em: string; usuario: string | null; vagaId: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }[];
 };
+type ReservaConvite = { id: string; prestadorId: string; nome: string; telefone: string | null; ordem: number; ativo: boolean; aprovada: boolean; aprovacaoVale: boolean;
+  jaConvidado: boolean; valorCentavos?: number | null; compensacaoCentavos?: number | null;
+  /** Id opaco da aprovação (sem valores): volta no criar_oferta. */ aprovacao?: string | null; aprovacaoInvalidada?: boolean };
+type VagaConvites = {
+  vagaId: string; revisao: number; lista: string; funcao: string; inicio: string; fim: string; encerrada: boolean; revisarTurno: boolean;
+  /** r4: o aceite deixou de valer porque os termos da vaga mudaram (a vaga está descoberta). */ termosMudaramDepoisDoAceite?: boolean;
+  situacao: 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA'; oQueFazer: string | null;
+  reservas: ReservaConvite[]; proxima: { reservaId: string; nome: string | null } | null;
+  convite: null | { id: string; prestadorId: string; nome: string; telefone: string | null; prazo: string; emissoes: number; linkAbertoEm: string | null; valorCentavos?: number | null; compensacaoCentavos?: number | null };
+  historico: { id: string; nome: string; estado: string; criadoEm: string; prazo: string; encerradaEm: string | null; motivoFim: string | null; valorCentavos?: number | null }[];
+};
+type Convites = { instalado: boolean; convitesNoPlano: boolean; veValores?: boolean; podeOperar?: boolean; buffet?: string; vagas: VagaConvites[] };
+/** Link recém-gerado: só nesta tela (o servidor não o guarda). */
+type LinkNovo = { vagaId: string; ofertaId: string; segredo: string; prazo: string };
+const SITUACAO: Record<VagaConvites['situacao'], string> = {
+  ENCERRADA: 'Encerrada', ACEITA: 'Aceita pelo link', COBERTA: 'Coberta', AGUARDANDO: 'Convite aguardando resposta', RECUSADA: 'Convite recusado',
+  VENCIDA: 'Convite vencido', DESCOBERTA: 'Descoberta',
+};
+const PRAZOS = [{ m: 60, t: '1 hora' }, { m: 180, t: '3 horas' }, { m: 720, t: '12 horas' }, { m: 1440, t: '24 horas' }, { m: 2880, t: '2 dias' }, { m: 4320, t: '3 dias' }, { m: 10080, t: '7 dias' }];
 type Prestador = { id: string; tipo: string; nome: string; telefone: string | null; funcoes: string[]; ativo: boolean; revisao: number; valorPadraoCentavos?: number | null };
 type Form =
   | { tipo: 'vaga'; vaga?: Vaga }
@@ -45,19 +72,32 @@ type Form =
   | { tipo: 'valor'; vaga: Vaga }
   | { tipo: 'revisar'; vaga: Vaga }
   | { tipo: 'encerrar'; vaga: Vaga }
-  | { tipo: 'prestador'; prestador?: Prestador };
+  | { tipo: 'prestador'; prestador?: Prestador }
+  | { tipo: 'reserva'; vaga: Vaga }
+  | { tipo: 'aprovar'; vaga: Vaga; reserva: ReservaConvite }
+  | { tipo: 'oferta'; vaga: Vaga; reserva: ReservaConvite }
+  | { tipo: 'revogar'; vaga: Vaga; ofertaId: string };
 
 const PRAZO_MS = 20000;
+export const MSG_REPETIDO_SEM_LINK = 'O convite já estava criado. Toque em Gerar link novo para montar a mensagem.';
+export const MSG_REPETIDO_LINK_TROCADO = 'O link já tinha sido trocado. Toque em Gerar link novo para montar a mensagem.';
+export const MSG_CONVITE_VENCEU = 'O convite venceu antes do comando: nenhum link novo foi gerado. Convide de novo para mandar outro prazo.';
+export const MSG_SEM_COPIAR = 'Não foi possível copiar: selecione o texto acima.';
+export const MSG_AGUARDE_RECARGA = 'Aguarde a equipe recarregar.';
 const hora = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : '');
 const diaBr = (data: string | null | undefined) => (data ? data.slice(0, 10).split('-').reverse().join('/') : 'sem data');
 const turnoTexto = (ini: string, fim: string) => `${diaBr(ini)} ${hora(ini)} – ${ini.slice(0, 10) === fim.slice(0, 10) ? '' : diaBr(fim) + ' '}${hora(fim)}`;
 const reais = (c: number | null | undefined) => (c === null || c === undefined ? 'sem valor' : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const nomesEvento: Record<string, string> = {
-  VAGA_CRIADA: 'Vaga criada', VAGA_ATUALIZADA: 'Vaga alterada', VAGA_ENCERRADA: 'Vaga encerrada', TITULAR_DESIGNADO: 'Titular escalado', TITULAR_TROCADO: 'Titular trocado',
+  VAGA_CRIADA: 'Vaga criada', APROVACAO_INVALIDADA: 'Aprovação desfeita: os termos da vaga mudaram', VAGA_ATUALIZADA: 'Vaga alterada', VAGA_ENCERRADA: 'Vaga encerrada', TITULAR_DESIGNADO: 'Titular escalado', TITULAR_TROCADO: 'Titular trocado',
   TITULAR_REMOVIDO: 'Titular removido', VALOR_CONFIRMADO: 'Valor confirmado pela Gestão', TURNO_REVISADO: 'Turno revisado', EQUIPE_ENCERRADA_CANCELAMENTO: 'Equipe encerrada pelo cancelamento',
   EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida',
 };
-const quando = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+const ESTADO_DA_RESERVA = (r: ReservaConvite) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : 'aguardando aprovação da Gestão');
+const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', ACEITE_ENCERRADO: 'aceito, deixou de valer', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
+/** Data e hora no fuso do buffet: dd/mm às hh:mm (P3 da Fable, r3). Sem new Date no texto: diaEHora lê ISO, texto do banco e
+ * hora local sem fuso (já em São Paulo); data inválida aparece como veio, sem derrubar a tela (r4, P2 da Fable). */
+const quando = (t: string) => diaEHora(t);
 /** Linha do histórico (D4): a reconciliação automática não tem autor; mostra o que a provocou, quem estava na tela e a hora do fato. */
 function linhaDoEvento(e: Equipe['eventos'][number]) {
   const d = e.dados;
@@ -67,10 +107,14 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
     // fatoEm é ISO em UTC (gravado pela retomada); mostrado na hora local de quem vê.
     if (typeof d.fatoEm === 'string' && !Number.isNaN(Date.parse(d.fatoEm))) partes.push(`fato em ${new Date(d.fatoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`);
   } else if (e.usuario) partes.push(e.usuario);
+  // P3 da Fable (r4): a mudança que encerrou a escala vinda de aceite diz de quem era o aceite.
+  const encerrado = d.titularEncerrado as { nome?: unknown } | undefined;
+  if (encerrado && typeof encerrado.nome === 'string' && encerrado.nome.trim()) partes.push(`aceite de ${encerrado.nome.trim().split(/\s+/)[0]} deixou de valer`);
   if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
   return partes.join(' · ');
 }
-const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}` : `${f.tipo}:${f.vaga.id}`);
+const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}`
+  : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
 
 /** O que mudou na festa desde que o turno foi definido (C7): data, início, fim, unidade e salão, cada um com antes e depois. */
 function linhasDaMudanca(r: NonNullable<Vaga['revisar']>) {
@@ -100,15 +144,24 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [nota, setNota] = useState('');
   const seq = useRef(0);
   const sujo = useRef(false);
+  const [convites, setConvites] = useState<Convites | null>(null);
+  const [linkNovo, setLinkNovo] = useState<LinkNovo | null>(null);
+  const [copiado, setCopiado] = useState('');
+  const [recarregando, setRecarregando] = useState(false);
+  const editorRef = useRef<HTMLFormElement | null>(null);
+  const tentarRef = useRef<HTMLButtonElement | null>(null);
+  const faseAnterior = useRef<EstadoEnvio['fase']>('LIVRE');
 
   const buscarEquipe = useCallback(() => Promise.all([
     adminFetch(`/api/admin/festas/${festaId}/equipe`).then(r => r.json()),
     adminFetch('/api/admin/equipe/prestadores').then(r => r.json()),
+    adminFetch(`/api/admin/festas/${festaId}/equipe/convites`).then(r => r.json()),
   ]), [festaId]);
-  const aplicar = useCallback(([e, p]: Array<{ ok: boolean; data?: unknown; erro?: string }>) => {
+  const aplicar = useCallback(([e, p, c]: Array<{ ok: boolean; data?: unknown; erro?: string }>) => {
     if (!e.ok) { setErro(erroHumano(e.erro)); return; }
     setDados(e.data as Equipe); setTelaAntiga(false);
     if (p.ok) setPrestadores((p.data as { prestadores: Prestador[] }).prestadores);
+    if (c?.ok) setConvites(c.data as Convites);
   }, []);
   const carregar = useCallback(async () => aplicar(await buscarEquipe()), [buscarEquipe, aplicar]);
   useEffect(() => {
@@ -116,6 +169,14 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     buscarEquipe().then(r => { if (ativo) aplicar(r); }).catch(() => { if (ativo) setErro('Não foi possível carregar a equipe.'); });
     return () => { ativo = false; };
   }, [buscarEquipe, aplicar]);
+
+  // P3 da F1: o foco não pode cair no BODY. Voltar e ajustar (AVISOS → LIVRE com editor aberto) foca o primeiro campo;
+  // resultado incerto foca "Tentar de novo".
+  useEffect(() => {
+    const antes = faseAnterior.current; faseAnterior.current = estado.fase;
+    if (estado.fase === 'INCERTO' && antes !== 'INCERTO' && antes !== 'CONFERINDO') tentarRef.current?.focus();
+    if (estado.fase === 'LIVRE' && antes === 'AVISOS') editorRef.current?.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea')?.focus();
+  }, [estado.fase]);
 
   /** Aplica a regra única do envio; o efeito ENVIAR dispara o POST. Devolve o efeito para quem chamou. */
   function despachar(p: Pedido) {
@@ -129,12 +190,14 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
 
   /** Troca o editor de alvo (C3), fecha (null) ou recarrega: recusado enquanto envia ou com resultado incerto. */
   function abrir(novo: Form | null) {
+    if (novo && recarregando) { setNota(MSG_AGUARDE_RECARGA); return false; }
     const fase = envio.current.fase;
     if (fase === 'LIVRE' || fase === 'AVISOS') {
       if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return false;
     }
     if (despachar({ tipo: 'TROCAR_ALVO', alvo: alvoDoForm(novo) }).tipo === 'RECUSAR') return false;
     sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
+    setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n));
     return true;
   }
 
@@ -150,7 +213,18 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     } catch { falhou = true; } finally { clearTimeout(prazo); }
     const d = falhou ? desfecho({ falhou: true }) : desfecho({ status, corpo });
     const ef = despachar({ tipo: 'RESPOSTA', seq: meuSeq, desfecho: d, resposta: d === 'DEFINITIVO' ? corpo as RespostaApi : null });
-    if (ef.tipo === 'SUCESSO') { sujo.current = false; setForm(null); setAviso(ef.mensagem); await carregar(); return; }
+    if (ef.tipo === 'SUCESSO') {
+      sujo.current = false; setForm(null); setAviso(ef.mensagem);
+      const d = (corpo as { data?: { segredo?: unknown; ofertaId?: unknown; vagaId?: unknown; prazo?: unknown } } | null)?.data;
+      if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string')
+        setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
+      else if (d && (d as { vencida?: unknown }).vencida === true) setAviso(MSG_CONVITE_VENCEU);
+      else if (d && (d as { repetido?: unknown }).repetido === true && typeof d.ofertaId === 'string' && (e.corpo.acao === 'criar_oferta' || e.corpo.acao === 'gerar_link'))
+        setAviso(e.corpo.acao === 'gerar_link' ? MSG_REPETIDO_LINK_TROCADO : MSG_REPETIDO_SEM_LINK);
+      setRecarregando(true);
+      try { await carregar(); } finally { setRecarregando(false); setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n)); }
+      return;
+    }
     if (ef.tipo === 'ERRO') { if (/Atualize a tela/.test(String(ef.resposta.erro))) setTelaAntiga(true); setErro(erroHumano(ef.resposta.erro)); }
   }
 
@@ -165,7 +239,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const { seq: meuSeq, chave } = inicio;
     let lidas: unknown = null;
     try { lidas = await buscarEquipe(); } catch { lidas = null; }
-    if (!leiturasConferidas(lidas, 2)) {
+    if (!leiturasConferidas(lidas, 3)) {
       if (despachar({ tipo: 'FALHA_CONFERENCIA', seq: meuSeq, chave }).tipo === 'INCERTO') {
         setNota('Não foi possível conferir agora (a equipe ou a lista de profissionais pode estar indisponível). Tente de novo em instantes ou recarregue a página.');
       }
@@ -184,6 +258,19 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const conferindo = estado.fase === 'CONFERINDO';
 
   const urlEquipe = `/api/admin/festas/${festaId}/equipe`;
+  const urlConvites = `/api/admin/festas/${festaId}/equipe/convites`;
+  /** Comando de um toque (reordenar, remover reserva, gerar link novo, convidar a próxima): mesma regra de envio. */
+  function comandoRapido(vagaId: string, corpo: Record<string, unknown>, sucesso: string) {
+    if (!dados) return;
+    if (envio.current.fase !== 'LIVRE') { despachar({ tipo: 'SALVAR', alvo: `convite:${vagaId}` }); return; }
+    if (form && sujo.current && !window.confirm('Descartar o que foi digitado neste formulário?')) return;
+    sujo.current = false; setForm(null);
+    despachar({ tipo: 'SALVAR', alvo: `convite:${vagaId}`, envio: { url: urlConvites, corpo: { versaoId: dados.versaoId, vagaId, ...corpo }, sucesso } });
+  }
+  /** Versão da lista de reservas que esta tela mostra (o servidor recusa se outra pessoa mudou a lista). */
+  const listaDaVaga = (vagaId: string) => convites?.vagas.find(x => x.vagaId === vagaId)?.lista ?? '';
+  /** Revisão da vaga que a tela de convites mostrou (r3: comandos da lista conferem também a revisão). */
+  const revisaoDaVaga = (vagaId: string, padrao: number) => convites?.vagas.find(x => x.vagaId === vagaId)?.revisao ?? padrao;
   function submeter(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault(); if (!dados || !form) return;
     const alvo = alvoDoForm(form);
@@ -212,6 +299,20 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       void enviar({ url: urlEquipe, corpo: { acao: 'confirmar_valor', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, valorCentavos: valor }, sucesso: 'Valor confirmado.' });
     } else if (form.tipo === 'revisar') {
       void enviar({ url: urlEquipe, corpo: { acao: 'revisar_turno', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, ...turno }, sucesso: 'Turno revisado.' });
+    } else if (form.tipo === 'reserva') {
+      void enviar({ url: urlConvites, corpo: { acao: 'adicionar_reserva', ...base, vagaId: form.vaga.id, revisao: revisaoDaVaga(form.vaga.id, form.vaga.revisao), lista: listaDaVaga(form.vaga.id), prestadorId: String(f.get('prestadorId')) }, sucesso: 'Reserva adicionada.' });
+    } else if (form.tipo === 'aprovar') {
+      const v = lerValorEmReais(f.get('valorReserva')), c = lerValorEmReais(f.get('compensacao'));
+      if (!v.ok) { setErro(v.erro); return; }
+      if (v.centavos === null) { setErro('Informe o valor da reserva.'); return; }
+      if (!c.ok) { setErro(c.erro); return; }
+      void enviar({ url: urlConvites, corpo: { acao: 'aprovar_reserva', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, lista: listaDaVaga(form.vaga.id), reservaId: form.reserva.id, valorCentavos: v.centavos, compensacaoCentavos: c.centavos ?? 0 },
+        sucesso: `Reserva de ${form.reserva.nome} aprovada.` });
+    } else if (form.tipo === 'oferta') {
+      void enviar({ url: urlConvites, corpo: { acao: 'criar_oferta', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, reservaId: form.reserva.id, aprovacao: form.reserva.aprovacao ?? '', prazoMinutos: Number(f.get('prazoMinutos')) },
+        sucesso: `Convite criado para ${form.reserva.nome}. Copie a mensagem ou abra no WhatsApp para enviar.` });
+    } else if (form.tipo === 'revogar') {
+      void enviar({ url: urlConvites, corpo: { acao: 'revogar_oferta', ...base, vagaId: form.vaga.id, ofertaId: form.ofertaId, motivo: String(f.get('motivo')) }, sucesso: 'Convite revogado: o link deixou de valer.' });
     } else {
       const p = form.prestador;
       const telefone = String(f.get('telefone') ?? '').trim();
@@ -242,6 +343,57 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     <label>Fim (antes do início = dia seguinte; igual ao início não vale)<input name="horaFim" type="time" required defaultValue={d.fim} /></label>
   </div>;
 
+  const blocoConvites = (v: Vaga) => {
+    const c = convites?.vagas.find(x => x.vagaId === v.id);
+    if (!c || !convites) return null;
+    const pode = operar && convites.convitesNoPlano && !v.encerrada;
+    const travado = recarregando || estado.fase !== 'LIVRE';
+    const link = linkNovo && c.convite && linkNovo.ofertaId === c.convite.id ? linkNovo : null;
+    const texto = link && c.convite ? mensagemPronta({ nome: c.convite.nome.split(' ')[0] ?? c.convite.nome, buffet: convites.buffet ?? '', funcao: v.funcao, inicio: v.inicio, fim: v.fim,
+      prazo: c.convite.prazo, link: linkDoConvite(window.location.origin, link.segredo) }) : '';
+    const ids = c.reservas.map(r => r.id);
+    const mover = (i: number, d: -1 | 1) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; comandoRapido(v.id, { acao: 'reordenar_reservas', revisao: c.revisao, lista: c.lista, ordem: o }, 'Ordem das reservas atualizada.'); };
+    return <section aria-label={`Convites de ${v.funcao}`} className={styles.row}>
+      <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.termosMudaramDepoisDoAceite ? (convites.convitesNoPlano ? ' · termos mudaram: convide de novo' : ' · termos mudaram depois do aceite') : ''}{c.convite ? ` · ${c.convite.nome}, até ${quando(c.convite.prazo)}` : ''}
+        {c.convite && dados.veValores && c.convite.valorCentavos != null ? ` · ${reais(c.convite.valorCentavos)}` : ''}{c.convite?.linkAbertoEm ? ' · link aberto' : ''}</p>
+      {c.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}
+      {operar && !convites.convitesNoPlano && c.convite && !v.encerrada && <div className={styles.actions}>
+        <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'revogar', vaga: v, ofertaId: c.convite!.id })} aria-label={`Revogar convite de ${c.convite.nome}`}>Revogar convite</button>
+      </div>}
+      {c.convite && link && <div className={styles.success}>
+        <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
+        <p style={{ overflowWrap: 'anywhere' }}>{texto}</p>
+        <div className={styles.actions}>
+          <button type="button" onClick={() => { const cb = typeof navigator !== 'undefined' ? navigator.clipboard : undefined; if (!cb?.writeText) { setNota(MSG_SEM_COPIAR); return; } void cb.writeText(texto).then(() => setCopiado(link.ofertaId), () => setNota(MSG_SEM_COPIAR)); }}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
+          <a className={`${styles.button} ${styles.primary}`} href={linkWhatsApp(c.convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
+        </div></div>}
+      {pode && c.convite && <div className={styles.actions}>
+        {!link && <button type="button" disabled={travado} onClick={() => comandoRapido(v.id, { acao: 'gerar_link', ofertaId: c.convite!.id }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')}>Gerar link novo</button>}
+        <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'revogar', vaga: v, ofertaId: c.convite!.id })}>Revogar convite</button>
+      </div>}
+      {pode && c.convite && !link && <p className={styles.muted}>Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
+      {pode && !c.convite && c.proxima && !v.titular && !v.revisar && <div className={styles.actions}>
+        <button type="button" className={styles.primary} disabled={travado} onClick={() => { const r = c.reservas.find(x => x.id === c.proxima!.reservaId); if (r) abrir({ tipo: 'oferta', vaga: v, reserva: r }); }}>Convidar {c.proxima.nome}</button>
+      </div>}
+      {(c.reservas.length > 0 || pode) && <details open={c.reservas.length > 0 && !v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
+        {c.reservas.map((r, i) => <div key={r.id} className={styles.row}>
+          <p><strong>{i + 1}. {r.nome}</strong>{r.ativo ? '' : ' · inativo'} · {ESTADO_DA_RESERVA(r)}
+            {dados.veValores && r.aprovada ? ` · ${reais(r.valorCentavos)} (${r.compensacaoCentavos ? `compensação ${textoCompensacao(r.compensacaoCentavos)}` : textoCompensacao(r.compensacaoCentavos)})` : ''}{r.jaConvidado ? ' · já convidada nesta vaga' : ''}</p>
+          {pode && <div className={styles.actions}>
+            <button type="button" aria-label={`Subir ${r.nome}`} disabled={travado || i === 0} onClick={() => mover(i, -1)}>↑</button>
+            <button type="button" aria-label={`Descer ${r.nome}`} disabled={travado || i === c.reservas.length - 1} onClick={() => mover(i, 1)}>↓</button>
+            {dados.veValores && <button type="button" aria-label={`${r.aprovada ? 'Aprovar de novo' : 'Aprovar'} ${r.nome}`} disabled={travado} onClick={() => abrir({ tipo: 'aprovar', vaga: v, reserva: r })}>{r.aprovada ? 'Aprovar de novo' : 'Aprovar'}</button>}
+            {r.aprovacaoVale && !c.convite && !v.titular && !v.revisar && <button type="button" aria-label={`Convidar ${r.nome}`} disabled={travado} onClick={() => abrir({ tipo: 'oferta', vaga: v, reserva: r })}>Convidar</button>}
+            <button type="button" aria-label={`Remover ${r.nome}`} disabled={travado || c.convite?.prestadorId === r.prestadorId} onClick={() => { if (window.confirm(`Remover ${r.nome} da lista de reservas?`)) comandoRapido(v.id, { acao: 'remover_reserva', revisao: c.revisao, lista: c.lista, reservaId: r.id }, 'Reserva removida.'); }}>Remover</button>
+          </div>}
+        </div>)}
+        {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })}>Adicionar reserva</button></div>}
+      </details>}
+      {c.historico.length > 0 && <details><summary>Convites desta vaga ({c.historico.length})</summary>
+        {c.historico.map(h => <p key={h.id}>{quando(h.criadoEm)} · {h.nome} · {ESTADO_CONVITE[h.estado] ?? h.estado}{h.motivoFim ? ` (${h.motivoFim})` : ''}{dados.veValores && h.valorCentavos != null ? ` · ${reais(h.valorCentavos)}` : ''}</p>)}</details>}
+    </section>;
+  };
+
   return <section aria-labelledby="equipe-titulo">
     <section className={styles.card}>
       <h2 id="equipe-titulo">Equipe da festa</h2>
@@ -253,6 +405,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.pendentes.aConfirmar !== undefined && <> · {dados.pendentes.aConfirmar} valor(es) a confirmar</>}</p>
       {dados.previsto.texto && <p><strong>Previsto da equipe:</strong> {dados.previsto.texto}</p>}
       <p className={styles.muted}>A equipe não cria contas a pagar nem muda a margem.</p>
+      {convites?.instalado && !convites.convitesNoPlano && <p className={styles.muted} role="note">Reservas e convites com link valem nos planos Profissional e Premium com a assinatura confirmada. Por enquanto, escale direto na vaga; o histórico de convites continua visível.</p>}
       {operar && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button>
         <button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
     </section>
@@ -262,15 +415,15 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
     {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
       <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
-      <div className={styles.actions}><button type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
+      <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
         <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
-    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>Confira antes de salvar:</strong></p>
-      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}</p>)}
+    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>{estado.novo ? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'}</strong></p>
+      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}{a.tipo === 'ACEITE_ENCERRA' && convites?.instalado && convites.convitesNoPlano ? ' Depois de salvar, convide de novo.' : ''}</p>)}
       <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
       <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}
     {nota && <p className={styles.warning} role="alert">{nota}</p>}
 
-    {form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; despachar({ tipo: 'EDITAR' }); }}><fieldset disabled={!formularioLiberado(estado)}>
+    {form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form ref={editorRef} key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; despachar({ tipo: 'EDITAR' }); }}><fieldset disabled={!formularioLiberado(estado)}>
       {form.tipo === 'vaga' && <><h3 id="equipe-form-titulo">{form.vaga ? `Alterar vaga ${form.vaga.funcao}` : 'Nova vaga'}</h3>
         <label>Função<input name="funcao" required maxLength={60} defaultValue={form.vaga?.funcao} placeholder="Ex.: Monitor, Garçom, Recepção" /></label>
         <label>Tarefas<textarea name="tarefas" maxLength={500} defaultValue={form.vaga?.tarefas} /></label>
@@ -292,6 +445,25 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <ul>{linhasDaMudanca(form.vaga.revisar).map(l => <li key={l}>{l}</li>)}</ul>
         <p>Turno atual: {turnoTexto(form.vaga.inicio, form.vaga.fim)}{form.vaga.revisar.depois.turnoInicio && form.vaga.revisar.depois.turnoFim ? `; sugestão ${turnoTexto(form.vaga.revisar.depois.turnoInicio, form.vaga.revisar.depois.turnoFim)}` : ''}</p>
         {camposTurno({ data: (form.vaga.revisar.depois.turnoInicio ?? form.vaga.inicio).slice(0, 10), ini: hora(form.vaga.revisar.depois.turnoInicio ?? form.vaga.inicio), fim: hora(form.vaga.revisar.depois.turnoFim ?? form.vaga.fim) })}</>}
+      {form.tipo === 'reserva' && <><h3 id="equipe-form-titulo">Adicionar reserva para {form.vaga.funcao}</h3>
+        <p className={styles.muted}>A reserva entra no fim da lista. Ela só recebe convite depois que a Gestão aprovar valor e compensação.</p>
+        <label>Profissional<select name="prestadorId" required defaultValue="">
+          <option value="" disabled>Escolha</option>
+          {ativos.filter(p => !(convites?.vagas.find(x => x.vagaId === form.vaga.id)?.reservas ?? []).some(r => r.prestadorId === p.id))
+            .map(p => <option key={p.id} value={p.id}>{p.nome}{p.funcoes.length ? ` (${p.funcoes.join(', ')})` : ''}</option>)}
+        </select></label></>}
+      {form.tipo === 'aprovar' && <><h3 id="equipe-form-titulo">Aprovar reserva de {form.reserva.nome}</h3>
+        <p>{form.vaga.funcao} · {turnoTexto(form.vaga.inicio, form.vaga.fim)}</p>
+        <p className={styles.muted}>A aprovação vale só para estes termos (função, tarefas, turno, local, valor e compensação). Se algum mudar, a reserva precisa de nova aprovação.</p>
+        <label>Valor (R$; ex.: 180,00)<input name="valorReserva" required inputMode="decimal" defaultValue={centavosParaCampo(form.reserva.valorCentavos ?? form.vaga.valorCentavos)} /></label>
+        <label>Compensação se o buffet dispensar depois do aceite (R$; vazio = sem compensação)<input name="compensacao" inputMode="decimal" defaultValue={centavosParaCampo(form.reserva.compensacaoCentavos)} /></label></>}
+      {form.tipo === 'oferta' && <><h3 id="equipe-form-titulo">Convidar {form.reserva.nome}</h3>
+        <p>{form.vaga.funcao} · {turnoTexto(form.vaga.inicio, form.vaga.fim)}{dados.veValores && form.reserva.valorCentavos != null ? ` · ${reais(form.reserva.valorCentavos)}` : ''}</p>
+        <p className={styles.muted}>O convite usa o valor e a compensação aprovados pela Gestão. O sistema não envia nada: depois de criar, copie a mensagem ou abra no WhatsApp.</p>
+        <label>Prazo para responder<select name="prazoMinutos" defaultValue="1440">{PRAZOS.map(x => <option key={x.m} value={x.m}>{x.t}</option>)}</select></label></>}
+      {form.tipo === 'revogar' && <><h3 id="equipe-form-titulo">Revogar convite de {form.vaga.funcao}</h3>
+        <p className={styles.muted}>O link deixa de valer na hora, inclusive numa tela que já esteja aberta.</p>
+        <label>Motivo<input name="motivo" required minLength={3} maxLength={300} /></label></>}
       {form.tipo === 'prestador' && <><h3 id="equipe-form-titulo">{form.prestador ? `Alterar profissional ${form.prestador.nome}` : 'Cadastrar profissional'}</h3>
         <label>Tipo<select name="tipo" defaultValue={form.prestador?.tipo ?? 'PESSOA'}><option value="PESSOA">Pessoa</option><option value="FORNECEDOR">Fornecedor</option></select></label>
         <label>Nome<input name="nome" required maxLength={120} defaultValue={form.prestador?.nome} /></label>
@@ -325,6 +497,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.veValores && v.titular && <button type="button" onClick={() => abrir({ tipo: 'valor', vaga: v })}>{v.titular.aConfirmar ? 'Confirmar valor' : 'Alterar valor'}</button>}
         <button type="button" onClick={() => abrir({ tipo: 'encerrar', vaga: v })}>Encerrar vaga</button>
       </div>}
+      {convites?.instalado && blocoConvites(v)}
       {v.historico.length > 0 && <details><summary>Histórico da vaga ({v.historico.length})</summary>
         {v.historico.map(h => <p key={h.designacaoId}>{h.nome}: {h.inicio.slice(0, 16).replace('T', ' ')}{h.fim ? ` até ${h.fim.slice(0, 16).replace('T', ' ')} (${h.motivoFim})` : ' (vigente)'}
           {dados.veValores && <> · {h.aConfirmar ? 'a confirmar' : reais(h.valorCentavos)}</>}</p>)}</details>}

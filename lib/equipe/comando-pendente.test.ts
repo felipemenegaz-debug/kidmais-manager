@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_AGUARDE, MSG_CONFERINDO, MSG_RESOLVA_AVISOS, MSG_RESOLVA_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido } from './comando-pendente.ts';
+import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_AGUARDE, MSG_CONFERINDO, MSG_CONFLITO_NOVO, MSG_RESOLVA_AVISOS, MSG_RESOLVA_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido } from './comando-pendente.ts';
 
 const URL = '/api/admin/festas/f1/equipe';
 const ids = () => { let c = 0, s = 0; return { chave: () => `chave-${++c}`, seq: () => ++s }; };
@@ -72,6 +72,20 @@ test('D1: com resultado incerto, Salvar repete o envio EFETIVO guardado (corpo c
     assert.equal(r.efeito.tipo, 'ENVIAR', p.tipo);
     assert.deepEqual((r.efeito as { efetivo: EnvioEfetivo }).efetivo, efetivo, `${p.tipo}: mesmo corpo e mesma chave`);
   }
+});
+
+test('r4 (P3 da Fable): avisos de novo depois de "Salvar mesmo assim" ficam marcados como novos; os primeiros não', () => {
+  const g = ids();
+  const aviso = { ok: false as const, codigo: 'AVISOS', avisos: [{ tipo: 'CONFLITO', mensagem: 'm' }] };
+  let e = decidir(LIVRE, { tipo: 'SALVAR', alvo: 'vaga:nova', envio: criar() }, g).estado;
+  e = decidir(e, { tipo: 'RESPOSTA', seq: 1, desfecho: 'DEFINITIVO', resposta: aviso }, g).estado;
+  assert.equal(e.fase, 'AVISOS');
+  assert.equal((e as { novo?: boolean }).novo, undefined, 'primeira vez: "Confira antes de salvar"');
+  e = decidir(e, { tipo: 'CONFIRMAR_AVISOS' }, g).estado;
+  e = decidir(e, { tipo: 'RESPOSTA', seq: 2, desfecho: 'DEFINITIVO', resposta: aviso }, g).estado;
+  assert.equal(e.fase, 'AVISOS');
+  assert.equal((e as { novo?: boolean }).novo, true, 'depois da confirmação: conflito novo');
+  assert.equal(MSG_CONFLITO_NOVO, 'Os conflitos de horário mudaram depois da sua confirmação. Confira de novo.');
 });
 
 test('D1/D3: com resultado incerto nenhum outro caminho envia nem troca a chave; só a recarga conferida libera', () => {

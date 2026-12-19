@@ -25,7 +25,8 @@
  */
 
 export type Desfecho = 'DEFINITIVO' | 'INCERTO';
-export type Aviso = { tipo: string; mensagem: string };
+/** conflitoVisto: só nos convites (M02-F2 r3); ao confirmar, a tela devolve exatamente os conflitos que mostrou. */
+export type Aviso = { tipo: string; mensagem: string; conflitoVisto?: string };
 export type EnvioTela = { url: string; corpo: Record<string, unknown>; sucesso: string };
 /** Envio como vai ao servidor: corpo exato (com confirmarAvisos quando for o caso) e chave de repetição. */
 export type EnvioEfetivo = EnvioTela & { chave: string };
@@ -33,7 +34,8 @@ export type EnvioEfetivo = EnvioTela & { chave: string };
 export type EstadoEnvio =
   | { fase: 'LIVRE' }
   | { fase: 'ENVIANDO'; alvo: string; seq: number; efetivo: EnvioEfetivo; original: EnvioTela }
-  | { fase: 'AVISOS'; alvo: string; original: EnvioTela; avisos: Aviso[] }
+  /** novo: o servidor pediu confirmação de novo depois de "Salvar mesmo assim" (apareceu outro conflito; r4, P3 da Fable). */
+  | { fase: 'AVISOS'; alvo: string; original: EnvioTela; avisos: Aviso[]; novo?: boolean }
   | { fase: 'INCERTO'; alvo: string; efetivo: EnvioEfetivo }
   | { fase: 'CONFERINDO'; alvo: string; efetivo: EnvioEfetivo; seq: number };
 
@@ -75,6 +77,7 @@ export const MSG_RESULTADO_INCERTO = 'Não foi possível confirmar se o comando 
 export const MSG_AGUARDE = 'Aguarde a resposta do envio anterior.';
 export const MSG_RESOLVA_INCERTO = 'O envio anterior ficou sem confirmação. Antes de outra ação, tente de novo ou confira o que foi salvo.';
 export const MSG_RESOLVA_AVISOS = 'Confira os avisos: salve mesmo assim ou clique em Voltar e ajustar para editar.';
+export const MSG_CONFLITO_NOVO = 'Os conflitos de horário mudaram depois da sua confirmação. Confira de novo.';
 export const MSG_CONFERINDO = 'Aguarde a conferência do que foi salvo terminar.';
 
 /** E1: a conferência só conta se vieram TODAS as leituras esperadas e cada uma é resposta da API com ok: true. */
@@ -111,7 +114,10 @@ export function decidir(e: EstadoEnvio, p: Pedido, ids: Ids): { estado: EstadoEn
     if (p.desfecho === 'INCERTO' || !p.resposta) return { estado: { fase: 'INCERTO', alvo: e.alvo, efetivo: e.efetivo }, efeito: { tipo: 'INCERTO' } };
     const r = p.resposta;
     if (r.ok) return { estado: LIVRE, efeito: { tipo: 'SUCESSO', mensagem: e.efetivo.sucesso } };
-    if (r.codigo === 'AVISOS') return { estado: { fase: 'AVISOS', alvo: e.alvo, original: e.original, avisos: r.avisos ?? [] }, efeito: { tipo: 'AVISOS', avisos: r.avisos ?? [] } };
+    if (r.codigo === 'AVISOS') {
+      const novo = e.efetivo.corpo.confirmarAvisos === true;
+      return { estado: { fase: 'AVISOS', alvo: e.alvo, original: e.original, avisos: r.avisos ?? [], ...(novo ? { novo } : {}) }, efeito: { tipo: 'AVISOS', avisos: r.avisos ?? [] } };
+    }
     return { estado: LIVRE, efeito: { tipo: 'ERRO', resposta: r } };
   }
 
@@ -137,7 +143,9 @@ export function decidir(e: EstadoEnvio, p: Pedido, ids: Ids): { estado: EstadoEn
       return recusa(MSG_RESOLVA_INCERTO);
     case 'AVISOS':
       if (p.tipo === 'CONFIRMAR_AVISOS') {
-        const corpo = { ...e.original.corpo, confirmarAvisos: true };
+        // Convites (r3): a confirmação leva os conflitos mostrados; se o servidor achar um novo, pede para conferir de novo.
+        const vistos = e.avisos.flatMap(a => a.conflitoVisto ? [a.conflitoVisto] : []);
+        const corpo = { ...e.original.corpo, confirmarAvisos: true, ...(vistos.length ? { conflitosVistos: vistos } : {}) };
         return enviar(e.alvo, e.original, { url: e.original.url, corpo, sucesso: 'Salvo com os avisos conferidos.', chave: ids.chave() });
       }
       if (p.tipo === 'VOLTAR_E_AJUSTAR' || p.tipo === 'EDITAR' || p.tipo === 'TROCAR_ALVO') return { estado: LIVRE, efeito: { tipo: 'NENHUM' } };

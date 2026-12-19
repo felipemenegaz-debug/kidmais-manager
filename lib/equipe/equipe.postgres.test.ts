@@ -484,6 +484,27 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const manifesto = JSON.parse(zip.get("MANIFESTO.json")!.toString("utf8")) as { entidadesAusentes: Array<{ tabela: string }> };
       return { zip, manifesto, csv: (a: string) => zip.get(`dados/${a}.csv`)?.toString("utf8") ?? null };
     }
+    /** Números do CSV do pacote (separador ponto e vírgula, RFC 4180): células numéricas inteiras e números dentro de células JSON (aspas dobradas do CSV tratadas). */
+    const valoresDoCsv = (csv: string) => {
+      const celulas: string[] = [];
+      let cel = "", aspas = false;
+      for (let i = 0; i < csv.length; i++) {
+        const ch = csv[i];
+        if (aspas) { if (ch === '"' && csv[i + 1] === '"') { cel += '"'; i++; } else if (ch === '"') aspas = false; else cel += ch; }
+        else if (ch === '"') aspas = true;
+        else if (ch === ";" || ch === "\n" || ch === "\r") { celulas.push(cel); cel = ""; }
+        else cel += ch;
+      }
+      celulas.push(cel);
+      const nums: number[] = [];
+      const andar = (v: unknown): void => { if (typeof v === "number") nums.push(v); else if (v && typeof v === "object") Object.values(v).forEach(andar); };
+      for (const c of celulas) {
+        const t = c.trim();
+        if (/^-?\d+$/.test(t)) nums.push(Number(t));
+        else if (/^[[{]/.test(t)) { try { andar(JSON.parse(t)); } catch { /* texto comum */ } }
+      }
+      return nums;
+    };
     const linhaCom = (csv: string, id: string) => csv.split(/\r?\n/).find((l) => l.includes(id)) ?? "";
     const SQL_DA_EQUIPE = /festa_vagas|festa_designacoes|festa_equipe_eventos|\bprestadores\b|kidmais167|to_regclass\('public\.(festa_vagas|festa_designacoes|festa_equipe_eventos|prestadores)/i;
     const comChave = async <T>(valor: string | undefined, f: () => Promise<T>) => {
@@ -743,7 +764,12 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
         const tudo = ARQ_EQUIPE.map((a) => { const c = pk.csv(a); assert.ok(c !== null, `${a}.csv`); return c!; }).join("\n");
         for (const id of meus) assert.ok(tudo.includes(id), `id próprio ${id} no pacote`);
         for (const id of [...deles, outro]) assert.ok(!tudo.includes(id), `id da outra empresa ${id} fora do pacote`);
-        assert.ok(!tudo.includes(eu === A ? "54321" : "12345"), "valor da outra empresa fora do pacote");
+        // r4: valor conferido célula a célula (colunas de valor e números dentro do JSON), não como trecho do pacote inteiro:
+        // um id ou hash aleatório com "54321" no meio não é vazamento (o teste falhava ao acaso por isso).
+        const [meu, deleV] = eu === A ? [12345, 54321] : [54321, 12345];
+        const valores = ARQ_EQUIPE.flatMap((a) => valoresDoCsv(pk.csv(a)!));
+        assert.ok(valores.includes(meu), "o valor próprio aparece como valor (o conferidor enxerga)");
+        assert.ok(!valores.includes(deleV), "valor da outra empresa fora do pacote");
       }
       await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
     });

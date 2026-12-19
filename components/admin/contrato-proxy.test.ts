@@ -320,6 +320,10 @@ test('proxy, equipe desligada: rotas da equipe reescritas para o caminho inexist
   });
   assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/admin/equipeX', {}), false, 'prefixo parecido não é a equipe');
   assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/admin/festas/x/equipe/extra', {}), true);
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/admin/festas/x/equipe/convites', {}), true, 'M02-F2: convites do painel');
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/acesso/equipe', {}), true, 'M02-F2: resposta pública do convite');
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/api/acesso/equipe', { EQUIPE_ENABLED: 'true' }), false);
+  assert.equal(caminhoEquipe.equipeDesligadaNoCaminho('/acesso/equipe', {}), false, 'a página pública segue genérica');
 });
 
 // QA r2 (P3-e): a reescrita do C9 sai pelos mesmos passos da rota inexistente (endereço, X-Robots-Tag de staging, moldura e

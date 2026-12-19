@@ -8,11 +8,15 @@ import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
 import { flagLigada, type Ambiente } from '../config/ler';
 import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service';
+import { revogarOfertasAbertas } from '../contratos/services/equipe-ofertas-invalidar';
 import {
   FUSO, MSG_TURNO_VAZIO, foraDoHorario, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, previsto, refDoSnapshot,
   textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, type Intervalo, type RefFesta, type RefVaga,
 } from './domain';
 import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
+import { diaEHora } from './convites-mensagem';
+import { tokenConflito } from './convites-dominio';
+import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 
 /**
  * Equipe da festa (M02-F1). Mesma ordem das Festas: sessão (travada quando escreve) → tenant comprovado (a empresa vem
@@ -32,7 +36,8 @@ export const MSG_TELA_ANTIGA_VAGA = 'Esta vaga foi alterada por outra operação
 export const MSG_TELA_ANTIGA_PRESTADOR = 'Este cadastro foi alterado por outra operação. Atualize a tela.';
 export const MSG_SO_GESTAO_VALOR = 'Somente a Gestão informa valores.';
 
-export type Aviso = { tipo: 'CONFLITO' | 'FORA_DO_HORARIO'; mensagem: string; festaId?: string; inicio?: string; fim?: string };
+/** conflitoVisto: só nos convites (M02-F2 r3), a designação em conflito que a tela mostra e devolve ao confirmar. */
+export type Aviso = { tipo: 'CONFLITO' | 'FORA_DO_HORARIO' | 'ACEITE_ENCERRA'; mensagem: string; festaId?: string; inicio?: string; fim?: string; conflitoVisto?: string };
 
 /** 409 com a lista de avisos: o sistema avisa e deixa decidir (o cliente reenvia com confirmarAvisos). */
 export class EquipeAvisos extends FestaError {
@@ -42,46 +47,51 @@ export class EquipeAvisos extends FestaError {
 
 export function equipeLigada(env: Ambiente = process.env) { return flagLigada('EQUIPE_ENABLED', env); }
 
-function hash(v: unknown) { return createHash('sha256').update(JSON.stringify(v)).digest('hex'); }
+/** Exportados para os convites (M02-F2, lib/equipe/convites.ts), que seguem a mesma ordem de travas e as mesmas conferências. */
+export function hash(v: unknown) { return createHash('sha256').update(JSON.stringify(v)).digest('hex'); }
 
-async function schemaInstalado(tx: DbExecutor) {
+export async function schemaInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 
-async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
+/**
+ * exigirSchema=false só na LEITURA dos convites (M02-F2 r7, P2 do Astra): ela valida sessão, empresa, capacidade e posse da
+ * festa e responde "não instalado" quando falta a 167 ou a 168. As leituras da F1 e todos os comandos seguem com 503.
+ */
+export async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean, exigirSchema = true) {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, lock);
   const tenant = await provarTenant(tx, s, ctx.empresaSolicitada);
-  exigir(await schemaInstalado(tx), 'A equipe da festa ainda não está disponível.', 503);
+  if (exigirSchema) exigir(await schemaInstalado(tx), 'A equipe da festa ainda não está disponível.', 503);
   return { s, tenant };
 }
 
-async function capacidades(tx: DbExecutor, t: TenantComprovado) {
+export async function capacidades(tx: DbExecutor, t: TenantComprovado) {
   return (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
     [t.membershipId, t.empresaComprovada])).rows.map(r => r.capacidade);
 }
-async function autorizar(tx: DbExecutor, t: TenantComprovado, cap: string) {
+export async function autorizar(tx: DbExecutor, t: TenantComprovado, cap: string) {
   exigir((await capacidades(tx, t)).includes(cap), `Capacidade necessária: ${cap}.`, 403);
 }
 
 type FestaLida = { id: string; contrato_id: string; invalidada_em: string | null };
-async function festaNoTenant(tx: DbExecutor, empresaId: string, id: string) {
+export async function festaNoTenant(tx: DbExecutor, empresaId: string, id: string) {
   return (await tx.query<FestaLida>('SELECT f.id,f.contrato_id,f.invalidada_em::text FROM festas f JOIN contratos co ON co.id=f.contrato_id JOIN fechamentos fe ON fe.id=co.fechamento_id WHERE f.id=$1 AND fe.empresa_id=$2::uuid',
     [id, empresaId])).rows[0];
 }
 
-type VagaLinha = {
+export type VagaLinha = {
   id: string; festa_id: string; funcao: string; tarefas: string | null; inicio: Date; fim: Date; valor_centavos: number | null; revisao: number;
   ref_versao_id: string; ref_data: string; ref_inicio: string | null; ref_fim: string | null; encerrada_em: string | null; encerrada_motivo: string | null;
   ref_estabelecimento_id: string | null; ref_salao_id: string | null;
 };
-const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
+export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
   v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
   v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id`;
-const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
+export const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
 
 /** Horário (snapshot da versão vigente) e unidade (estabelecimento e salão do fechamento) da festa, para a referência do turno (C7). */
-async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta> {
+export async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta> {
   const u = (await tx.query<{ estabelecimento_id: string | null; salao_id: string | null }>(
     'SELECT estabelecimento_id,salao_id FROM fechamentos WHERE id=$1::uuid', [c.fechamento_id])).rows[0];
   return { ...refDoSnapshot(c.snapshot), estabelecimentoId: u?.estabelecimento_id ?? null, salaoId: u?.salao_id ?? null };
@@ -94,7 +104,7 @@ type DesignacaoLinha = {
 const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_centavos::int AS valor_centavos,d.valor_a_confirmar,
   d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim`;
 
-const local = (d: Date) => localSaoPaulo(new Date(d));
+export const local = (d: Date) => localSaoPaulo(new Date(d));
 
 /** Turno real a partir da entrada local (America/Sao_Paulo), convertido pelo banco. */
 async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaFim: string): Promise<Intervalo> {
@@ -105,9 +115,9 @@ async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaF
 }
 
 /** Conflitos do profissional na MESMA empresa (qualquer unidade), em vagas abertas de festas não removidas e de contratação não cancelada. */
-async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
-  return (await tx.query<{ festa_id: string; inicio: Date; fim: Date; funcao: string }>(
-    `SELECT v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
+export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: Intervalo, excetoVagaId: string | null) {
+  return (await tx.query<{ designacao_id: string; festa_id: string; inicio: Date; fim: Date; funcao: string }>(
+    `SELECT d.id AS designacao_id,v.festa_id,v.inicio,v.fim,v.funcao FROM festa_designacoes d
        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
        JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
        JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
@@ -116,16 +126,17 @@ async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string,
       ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, turno.inicio, turno.fim])).rows;
 }
 
-async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null) {
+export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null,
+  comIds = false) {
   const avisos: Aviso[] = [];
   if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
-    avisos.push({ tipo: 'CONFLITO', festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
-      mensagem: `O profissional já está escalado como ${c.funcao} de ${local(c.inicio).replace('T', ' ')} a ${local(c.fim).replace('T', ' ')}.` });
+    avisos.push({ tipo: 'CONFLITO', ...(comIds ? { conflitoVisto: tokenConflito(c) } : {}), festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
+      mensagem: `O profissional já está escalado como ${c.funcao} de ${diaEHora(local(c.inicio))} a ${diaEHora(local(c.fim))}.` });
   }
   if (foraDoHorario(turno, janelaDaFesta(ref))) avisos.push({ tipo: 'FORA_DO_HORARIO', mensagem: mensagemForaDoHorario(ref) });
   return avisos;
 }
-function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
+export function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
 
 async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
   usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
@@ -147,7 +158,7 @@ async function repeticao(tx: DbExecutor, empresaId: string, chave: string, paylo
 }
 
 /** Nomes de estabelecimentos e salões da empresa (salão com ou sem unidade), para mostrar a transferência. Id de outra empresa não tem nome. */
-async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (string | null | undefined)[], vagas: VagaLinha[] = []) {
+export async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (string | null | undefined)[], vagas: VagaLinha[] = []) {
   const ids = [...new Set([...extras, ...vagas.flatMap(v => [v.ref_estabelecimento_id, v.ref_salao_id])].filter((x): x is string => !!x))];
   if (!ids.length) return new Map<string, string>();
   const r = (await tx.query<{ id: string; nome: string }>(`SELECT e.id,e.nome FROM estabelecimentos e WHERE e.empresa_id=$1::uuid AND e.id=ANY($2::uuid[])
@@ -155,7 +166,7 @@ async function nomesDasUnidades(tx: DbExecutor, empresaId: string, extras: (stri
   [empresaId, ids])).rows;
   return new Map(r.map(x => [x.id, x.nome]));
 }
-const nomeDe = (m: Map<string, string>, id: string | null | undefined) => (id ? m.get(id) ?? 'unidade sem nome' : null);
+export const nomeDe = (m: Map<string, string>, id: string | null | undefined) => (id ? m.get(id) ?? 'unidade sem nome' : null);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Leitura da equipe da festa
@@ -222,8 +233,9 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
       const d = designacoes.find(x => x.vaga_id === v.id && !x.fim_vigencia);
       return { encerrada: !!v.encerrada_em, titular: d ? { valorCentavos: d.valor_a_confirmar ? null : d.valor_centavos } : null };
     }));
+    // "em" sai em ISO (UTC, com Z): o texto do Postgres ("2026-12-18 22:08:01.123456+00") não é lido igual por todo navegador (r4, P2 da Fable).
     const eventos = (await tx.query<{ tipo: string; criado_em: string; usuario: string | null; vaga_id: string | null; dados: Record<string, unknown>; valores: Record<string, unknown> | null }>(
-      `SELECT e.tipo,e.criado_em::text,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
+      `SELECT e.tipo,to_char(e.criado_em AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS criado_em,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, em: e.criado_em, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     const abertas = saida.filter(v => !v.encerrada);
@@ -262,13 +274,43 @@ async function titularAberto(a: Ambito, vagaId: string) {
   return (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
     WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL FOR UPDATE OF d`, [a.tenant.empresaComprovada, vagaId])).rows[0] ?? null;
 }
+/**
+ * Titular com o cadastro do profissional travado ANTES de ler conflitos (r4, P1 do Astra): mesma ordem do aceite público e da
+ * escala direta (vaga → profissional → designação), mantida até o fim da transação. Assim, nenhum aceite ou escala desse
+ * profissional em outra festa grava no meio entre a leitura dos conflitos e a mudança do turno.
+ */
+async function titularComProfissionalTravado(a: Ambito, vagaId: string) {
+  const previo = (await a.tx.query<{ prestador_id: string }>('SELECT prestador_id FROM festa_designacoes WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND fim_vigencia IS NULL',
+    [a.tenant.empresaComprovada, vagaId])).rows[0];
+  if (previo) await a.tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [previo.prestador_id, a.tenant.empresaComprovada]);
+  const t = await titularAberto(a, vagaId);
+  // Com a vaga travada o titular não muda; se mudou, é outra operação no meio: tela antiga, nada gravado.
+  exigir((t?.prestador_id ?? null) === (previo?.prestador_id ?? null), MSG_TELA_ANTIGA_VAGA);
+  return t;
+}
+// r5 (Fable): o sistema não avisa a pessoa; o texto diz isso sem prometer aviso. r6 (Fable): sem "convide de novo" aqui; a F1 não
+// conhece o plano (fiacao.test.ts) e, fora do plano, não há como convidar. A tela acrescenta a frase quando os convites estão no plano.
+const avisoAceiteEncerra = (nome: string): Aviso => ({ tipo: 'ACEITE_ENCERRA',
+  mensagem: `${nome} aceitou o convite com os termos atuais. Ao salvar, o aceite deixa de valer e a vaga fica descoberta. `
+    + `O sistema não avisa ${nome.trim().split(/\s+/)[0] ?? nome}. Fale com essa pessoa.` });
 function revisaoPendente(v: VagaLinha, ref: RefFesta) { return mudancas(refDaVaga(v), ref).length > 0; }
-const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';
+export const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';
 async function subirRevisao(a: Ambito, vagaId: string) {
   await a.tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [vagaId, a.tenant.empresaComprovada]);
 }
 function exigirRefComData(ref: RefFesta): asserts ref is RefFesta & { data: string } { exigir(ref.data, 'A festa não tem data no contrato.'); }
 const turnoJson = (t: Intervalo) => ({ inicio: local(t.inicio), fim: local(t.fim) });
+
+/**
+ * Ações da F1 que mudam os termos ou o titular da vaga: a oferta aberta (M02-F2) deixa de valer, com este motivo.
+ * editar_vaga só revoga quando algum valor efetivo muda (r7, P2 do Astra): salvar os mesmos dados não mexe na vaga nem no convite.
+ */
+const REVOGA_OFERTA: Partial<Record<ComandoEquipe['acao'], string>> = {
+  editar_vaga: 'A vaga foi alterada (função, tarefas, turno ou valor).',
+  designar: 'O titular foi escolhido direto na vaga.',
+  revisar_turno: 'O turno foi revisado depois da remarcação.',
+  encerrar_vaga: 'A vaga foi encerrada.',
+};
 
 async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unknown>> {
   const { tx, s, tenant, gestao, festaId, c, ref, chave, payloadHash } = a;
@@ -291,22 +333,37 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     return resultado;
   }
   const v = await vagaTravada(a, i.vagaId, i.revisao);
+  // M02-F2: mudança da vaga por fora do convite revoga a oferta aberta na mesma transação (se a ação falhar, nada muda).
+  const revoga = REVOGA_OFERTA[i.acao];
+  if (revoga && i.acao !== 'editar_vaga') await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga, usuarioId: s.usuario_id });
   const pendente = revisaoPendente(v, ref);
   const turnoAtual = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
   if (i.acao === 'editar_vaga') {
     exigir(!pendente, MSG_REVISAR);
     const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
-    const t = await titularAberto(a, v.id);
-    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, t?.prestador_id ?? null, v.id);
-    decidirAvisos(avisos, i.confirmarAvisos);
     const mudaValor = gestao && i.valorCentavos !== undefined;
-    await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
+    // r7 (P2 do Astra): os valores efetivos comparados com a vaga travada. Sem diferença em função, tarefas, turno e valor, nada
+    // da vaga é regravado: a revisão fica a mesma (é a que o convite aberto guarda) e o convite segue valendo pelo link já
+    // enviado. Com qualquer diferença (inclusive só o valor ou só as tarefas), o convite aberto é revogado, como antes, e na
+    // mesma ordem de travas (vaga → oferta → profissional).
+    const mudou = i.funcao !== v.funcao || i.tarefas !== (v.tarefas ?? '') || turno.inicio.getTime() !== turnoAtual.inicio.getTime()
+      || turno.fim.getTime() !== turnoAtual.fim.getTime() || (mudaValor && (i.valorCentavos ?? null) !== v.valor_centavos);
+    if (mudou) await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga!, usuarioId: s.usuario_id });
+    const t = await titularComProfissionalTravado(a, v.id);
+    // Titular vindo de aceite e termos novos (função, tarefas ou turno): a escala dele termina ao salvar (r4, P1 do Astra).
+    const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
+    const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: i.funcao, tarefas: i.tarefas, inicio: turno.inicio, fim: turno.fim,
+      ref_estabelecimento_id: v.ref_estabelecimento_id, ref_salao_id: v.ref_salao_id });
+    const avisos = [...(encerra ? [avisoAceiteEncerra(t!.nome)] : []), ...await avisosDoTurno(tx, empresaId, turno, ref, encerra ? null : t?.prestador_id ?? null, v.id)];
+    decidirAvisos(avisos, i.confirmarAvisos);
+    if (mudou) await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
       revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2`,
     [v.id, empresaId, i.funcao, i.tarefas, turno.inicio, turno.fim, mudaValor, mudaValor ? i.valorCentavos : null]);
+    if (encerra) await encerrarAceite(tx, { empresaId, vagaId: v.id, designacaoId: t!.id, aceite: aceite!, usuarioId: s.usuario_id, origem: 'VAGA_ATUALIZADA' });
     const resultado = { vagaId: v.id };
-    await evento(tx, { ...base, vagaId: v.id, tipo: 'VAGA_ATUALIZADA', dados: {
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'VAGA_ATUALIZADA', dados: {
       antes: { funcao: v.funcao, tarefas: v.tarefas ?? '', turno: turnoJson(turnoAtual) }, depois: { funcao: i.funcao, tarefas: i.tarefas, turno: turnoJson(turno) },
-      avisos: avisos.map(x => x.tipo), resultado,
+      avisos: avisos.map(x => x.tipo), ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     }, valores: mudaValor ? { vagaAntes: v.valor_centavos, vagaDepois: i.valorCentavos ?? null } : null });
     return resultado;
   }
@@ -360,23 +417,30 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
   if (i.acao === 'revisar_turno') {
     exigirRefComData(ref);
     const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
-    const t = await titularAberto(a, v.id);
-    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, t?.prestador_id ?? null, v.id);
+    const t = await titularComProfissionalTravado(a, v.id);
+    // Turno, unidade ou salão novos para um titular vindo de aceite: a escala dele termina ao salvar (r4, P1 do Astra).
+    const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
+    const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: v.funcao, tarefas: v.tarefas, inicio: turno.inicio, fim: turno.fim,
+      ref_estabelecimento_id: ref.estabelecimentoId ?? null, ref_salao_id: ref.salaoId ?? null });
+    const avisos = [...(encerra ? [avisoAceiteEncerra(t!.nome)] : []), ...await avisosDoTurno(tx, empresaId, turno, ref, encerra ? null : t?.prestador_id ?? null, v.id)];
     decidirAvisos(avisos, i.confirmarAvisos);
     await tx.query(`UPDATE festa_vagas SET inicio=$3,fim=$4,ref_versao_id=$5,ref_data=$6::date,ref_inicio=$7::time,ref_fim=$8::time,
         ref_estabelecimento_id=$9,ref_salao_id=$10,revisao=revisao+1,atualizado_em=clock_timestamp()
       WHERE id=$1 AND empresa_id=$2`, [v.id, empresaId, turno.inicio, turno.fim, c.versao_id, ref.data, ref.inicio, ref.fim, ref.estabelecimentoId ?? null, ref.salaoId ?? null]);
+    if (encerra) await encerrarAceite(tx, { empresaId, vagaId: v.id, designacaoId: t!.id, aceite: aceite!, usuarioId: s.usuario_id, origem: 'TURNO_REVISADO' });
     const resultado = { vagaId: v.id };
-    await evento(tx, { ...base, vagaId: v.id, tipo: 'TURNO_REVISADO', dados: {
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: encerra ? t!.prestador_id : null, tipo: 'TURNO_REVISADO', dados: {
       antes: { festa: refDaVaga(v), turno: turnoJson(turnoAtual) }, mudou: mudancas(refDaVaga(v), ref),
-      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo), resultado,
+      depois: { festa: ref, turno: turnoJson(turno) }, avisos: avisos.map(x => x.tipo),
+      ...(encerra ? { titularEncerrado: { prestadorId: t!.prestador_id, nome: t!.nome }, motivo: MOTIVO_TERMOS_MUDARAM } : {}), resultado,
     } });
     return resultado;
   }
   // encerrar_vaga
   const atual = await titularAberto(a, v.id);
   if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
-  await tx.query('UPDATE festa_vagas SET encerrada_em=clock_timestamp(),encerrada_motivo=$3,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [v.id, empresaId, i.motivo]);
+  await tx.query(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vagas x SET encerrada_em=agora.t,encerrada_motivo=$3,revisao=x.revisao+1,atualizado_em=agora.t
+    FROM agora WHERE x.id=$1 AND x.empresa_id=$2`, [v.id, empresaId, i.motivo]);
   const resultado = { vagaId: v.id };
   await evento(tx, { ...base, vagaId: v.id, prestadorId: atual?.prestador_id ?? null, tipo: 'VAGA_ENCERRADA', dados: { motivo: i.motivo, titular: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, resultado },
     valores: atual ? { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } : null });
@@ -457,6 +521,9 @@ export async function comandarPrestador(raw: unknown, ctx: Contexto) {
       await revalidarTenant(tx, tenant);
       return resultado;
     }
+    // Inativação (varredura r4): os convites abertos dele são revogados (vagas travadas antes do cadastro, na ordem do aceite).
+    // Sem a 168 não faz nada. Designações nunca mudam aqui (regra da F1). Se a revisão não conferir, a transação desfaz tudo.
+    const revogados = !i.ativo ? await revogarOfertasDoPrestador(tx, { empresaId, prestadorId: i.id, usuarioId: s.usuario_id }) : 0;
     const antes = (await tx.query<PrestadorLinha>(`SELECT ${COLUNAS_PRESTADOR} FROM prestadores p WHERE p.id=$1::uuid AND p.empresa_id=$2::uuid FOR UPDATE`, [i.id, empresaId])).rows[0];
     exigir(antes, 'Profissional não encontrado.', 404);
     exigir(antes.revisao === i.revisao, MSG_TELA_ANTIGA_PRESTADOR);
@@ -467,7 +534,8 @@ export async function comandarPrestador(raw: unknown, ctx: Contexto) {
       WHERE id=$1 AND empresa_id=$2 RETURNING revisao`, [antes.id, empresaId, i.tipo, i.nome, i.telefone, i.funcoes, i.ativo, mudaValor, mudaValor ? i.valorPadraoCentavos : null])).rows[0];
     const resultado = { prestadorId: antes.id, revisao: p.revisao };
     await evento(tx, { ...base, prestadorId: antes.id, tipo: 'PRESTADOR_ATUALIZADO', dados: {
-      antes: { nome: antes.nome, tipo: antes.tipo, funcoes: antes.funcoes, ativo: antes.ativo }, depois: { nome: i.nome, tipo: i.tipo, funcoes: i.funcoes, ativo: i.ativo }, resultado,
+      antes: { nome: antes.nome, tipo: antes.tipo, funcoes: antes.funcoes, ativo: antes.ativo }, depois: { nome: i.nome, tipo: i.tipo, funcoes: i.funcoes, ativo: i.ativo },
+      ...(revogados ? { convitesRevogados: revogados } : {}), resultado,
     }, valores: mudaValor ? { padraoAntes: antes.valor_padrao_centavos, padraoNovo: i.valorPadraoCentavos ?? null } : null });
     await revalidarTenant(tx, tenant);
     return resultado;
