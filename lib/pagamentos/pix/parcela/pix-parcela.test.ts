@@ -418,7 +418,7 @@ test("achado 5: lista sem fim claro é INCERTO (sem hasMore, página vazia com m
   await assert.rejects(paginado({ "/pix/addressKeys": () => ({ data: [] }) }).p.temChavePixAtiva(), classe("INCERTO"));
   await assert.rejects(paginado({ "/wallets": () => ({ hasMore: true, data: [] }) }).p.conta(), classe("INCERTO"));
   const clienteNaSegunda = paginado({ "/customers": (u) => Number(u.searchParams.get("offset")) === 0
-    ? { hasMore: true, data: [{ id: "cus_velho", deleted: true }] } : { hasMore: false, data: [{ id: "cus_vivo", deleted: false }] } });
+    ? { hasMore: true, data: [{ id: "cus_velho", deleted: true, cpfCnpj: "52998224725" }] } : { hasMore: false, data: [{ id: "cus_vivo", deleted: false, cpfCnpj: "529.982.247-25" }] } });
   assert.equal(await clienteNaSegunda.p.garantirCliente({ nome: "Maria", cpfCnpj: "52998224725" }), "cus_vivo", "cliente vivo na página 2 é reaproveitado");
 });
 
@@ -534,9 +534,9 @@ test("r7 Astra achado 9: o ciclo embutido liga sempre (sem portão da chave de c
 
 /** BR Code dinâmico no formato do Asaas (URL no 26/25), com o CRC calculado; `semCrc` permite montar os casos ruins. */
 const tlv = (id: string, valor: string) => id + String(valor.length).padStart(2, "0") + valor;
-function brCode(campos: { valor?: string | null; antesDo63?: string; gui?: string; moeda?: string } = {}) {
-  const conta = tlv("00", campos.gui ?? "br.gov.bcb.pix") + tlv("25", "qr.asaas.example/pix/abc123");
-  const semCrc = "000201" + "010212" + tlv("26", conta) + "52040000" + tlv("53", campos.moeda ?? "986")
+function brCode(campos: { valor?: string | null; antesDo63?: string; gui?: string; moeda?: string; conta?: string; ponto?: string | null } = {}) {
+  const conta = campos.conta ?? tlv("00", campos.gui ?? "br.gov.bcb.pix") + tlv("25", "qr.asaas.example/pix/abc123");
+  const semCrc = "000201" + (campos.ponto === null ? "" : tlv("01", campos.ponto ?? "12")) + tlv("26", conta) + "52040000" + tlv("53", campos.moeda ?? "986")
     + (campos.valor === null ? "" : tlv("54", campos.valor ?? "100.00")) + "5802BR" + tlv("59", "BUFFET TESTE") + tlv("60", "SAO PAULO")
     + tlv("62", tlv("05", "***")) + (campos.antesDo63 ?? "") + "6304";
   return semCrc + crc16(semCrc);
@@ -547,7 +547,30 @@ test("r15 P2: BR Code do provedor conferido pela estrutura TLV, campos obrigató
   assert.equal(brCodeValido(brCode({ valor: null }), 10000), true, "sem o campo 54 (o valor não é exigido)");
   assert.equal(brCodeValido(brCode({ valor: "100" }), 10000), true);
   assert.equal(brCodeValido(brCode({ gui: "BR.GOV.BCB.PIX" }), 10000), true, "GUI sem diferença de caixa");
-  assert.equal(brCodeValido(montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 }), 10000), true, "estático com a chave (26/01)");
+  assert.equal(brCodeValido(brCode({ ponto: null }), 10000), true, "sem o campo 01");
+  assert.equal(brCodeValido(brCode({ conta: tlv("00", "br.gov.bcb.pix") + tlv("25", "pix.banco-x.com.br:8443/qr/v2/cobv/9f8E-7d_6.c~5%20") }), 10000), true, "porta, hífen e caracteres sem reserva");
+  // r16 P2: o QR da cobrança tem de ser DINÂMICO. Um estático pela chave (26/01) pagaria sem liquidar a cobrança acompanhada.
+  const estatico = montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 });
+  assert.match(estatico, /^000201/, "montarBrCodeEstatico segue montando o QR estático do buffet");
+  assert.equal(brCodeValido(estatico, 10000), false, "estático com a chave (26/01), valor e CRC certos");
+  const conta = (sub: string) => brCode({ conta: tlv("00", "br.gov.bcb.pix") + sub });
+  const dinamicos: Array<[string, string]> = [
+    ["26 só com a chave", conta(tlv("01", "pix@buffet.example"))],
+    ["26 com a chave e a URL", conta(tlv("01", "pix@buffet.example") + tlv("25", "qr.asaas.example/pix/abc123"))],
+    ["26 sem a URL", conta(tlv("02", "descricao"))],
+    ["URL com esquema", conta(tlv("25", "https://qr.asaas.example/pix/abc123"))],
+    ["URL sem caminho", conta(tlv("25", "qr.asaas.example"))],
+    ["URL só com a barra", conta(tlv("25", "qr.asaas.example/"))],
+    ["host de um rótulo", conta(tlv("25", "localhost/pix/abc123"))],
+    ["host com hífen na ponta", conta(tlv("25", "qr-.asaas.example/pix/abc"))],
+    ["URL com espaço", conta(tlv("25", "qr.asaas.example/pix abc"))],
+    ["URL com consulta", conta(tlv("25", "qr.asaas.example/pix?x=1"))],
+    ["URL com arroba", conta(tlv("25", "user@qr.asaas.example/pix"))],
+    ["URL longa demais (78)", conta(tlv("25", "qr.asaas.example/" + "a".repeat(61)))],
+    ["01 = 11 (estático)", brCode({ ponto: "11" })],
+  ];
+  for (const [rotulo, payload] of dinamicos) assert.equal(brCodeValido(payload, 10000), false, rotulo);
+  assert.equal(brCodeValido(conta(tlv("25", "qr.asaas.example/" + "a".repeat(60))), 10000), true, "URL de 77 (limite)");
   const valido = brCode();
   const ruins: Array<[string, string]> = [
     ["vinte letras A", "A".repeat(20)],
@@ -592,10 +615,81 @@ test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no 
   assert.match((await p.qrCode(c.id, 10000)).copiaECola, /^000201/, "o QR do simulador é um BR Code válido");
   await assert.rejects(p.qrCode(c.id, 10001), classe("INCERTO"), "campo 54 diferente do valor emitido");
   const corpos = [`{"payload":"${"A".repeat(20)}","expirationDate":"2027-02-02 23:59:59"}`,
-    `{"payload":"${brCode().slice(0, -4)}0000","expirationDate":"2027-02-02 23:59:59"}`];
+    `{"payload":"${brCode().slice(0, -4)}0000","expirationDate":"2027-02-02 23:59:59"}`,
+    // r16 P2: estático pela chave, com o valor emitido e CRC certo.
+    JSON.stringify({ payload: montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 }), expirationDate: "2027-02-02 23:59:59" })];
   for (const corpo of corpos) {
     const fetchRuim: FetchPix = async (url, init) => (String(url).endsWith("/pixQrCode") ? new Response(corpo, { status: 200 }) : sim.fetch(url, init));
     const ruim = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: fetchRuim, env: ENV });
     await assert.rejects(ruim.qrCode(c.id, 10000), classe("INCERTO"));
   }
+});
+
+/** Asaas falso só de clientes: lista pelo documento, consulta individual e criação, com as respostas escolhidas pelo caso. */
+function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; criado?: unknown }) {
+  const chamadas: string[] = [];
+  const fetch: FetchPix = async (url, init) => {
+    const u = new URL(url);
+    const caminho = u.pathname.replace(/^\/v3/, "");
+    const metodo = String(init?.method ?? "GET");
+    chamadas.push(`${metodo} ${caminho}`);
+    const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
+    if (metodo === "GET" && caminho === "/customers") return json({ hasMore: false, totalCount: r.lista.length, data: r.lista });
+    const m = caminho.match(/^\/customers\/(.+)$/);
+    if (metodo === "GET" && m) return m[1] in (r.individual ?? {}) ? json(r.individual![m[1]]) : json({}, 404);
+    if (metodo === "POST" && caminho === "/customers") return json(r.criado ?? { id: "cus_novo", cpfCnpj: "52998224725" });
+    return json({}, 404);
+  };
+  return { chamadas, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
+}
+
+test("r16 P2: cliente só é reutilizado (ou aceito da criação) com o CPF/CNPJ do contratante", async () => {
+  const doc = "52998224725";
+  const garantir = (c: ReturnType<typeof clientes>) => c.p.garantirCliente({ nome: "Maria", cpfCnpj: "529.982.247-25" });
+  // Caso normal: o documento devolvido (com ou sem máscara) é o do contratante.
+  const normal = clientes({ lista: [{ id: "cus_certo", deleted: false, cpfCnpj: "529.982.247-25" }] });
+  assert.equal(await garantir(normal), "cus_certo");
+  assert.deepEqual(normal.chamadas, ["GET /customers"], "sem consulta individual nem POST");
+  // Id válido com documento divergente: ignorado; sem outro, cria o cliente com o documento certo.
+  const divergente = clientes({ lista: [{ id: "cus_outro", deleted: false, cpfCnpj: "11144477735" }] });
+  assert.equal(await garantir(divergente), "cus_novo");
+  assert.deepEqual(divergente.chamadas, ["GET /customers", "POST /customers"], "o cliente de outro CPF nunca é usado");
+  const divergenteDepoisCerto = clientes({ lista: [{ id: "cus_outro", deleted: false, cpfCnpj: "11144477735" }, { id: "cus_certo", deleted: false, cpfCnpj: doc }] });
+  assert.equal(await garantir(divergenteDepoisCerto), "cus_certo", "o certo depois do divergente");
+  // Item sem documento: confirmado pela consulta individual.
+  const confirmado = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: false, cpfCnpj: doc } } });
+  assert.equal(await garantir(confirmado), "cus_sem");
+  assert.deepEqual(confirmado.chamadas, ["GET /customers", "GET /customers/cus_sem"]);
+  const individualOutro = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: false, cpfCnpj: "11144477735" } } });
+  assert.equal(await garantir(individualOutro), "cus_novo", "a consulta mostra outro CPF: ignorado");
+  // Sem documento e a consulta não esclarece (sem documento, 404 ou outro id): INCERTO, sem POST.
+  for (const [rotulo, individual] of [
+    ["consulta sem documento", { cus_sem: { id: "cus_sem", deleted: false } }],
+    ["consulta 404", {}],
+    ["consulta com outro id e o documento certo", { cus_sem: { id: "cus_x", deleted: false, cpfCnpj: doc } }],
+  ] as const) {
+    const c = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual });
+    if (rotulo === "consulta com outro id e o documento certo") {
+      assert.equal(await garantir(c), "cus_novo", rotulo);
+      continue;
+    }
+    await assert.rejects(garantir(c), classe("INCERTO"), rotulo);
+    assert.equal(c.chamadas.some((x) => x.startsWith("POST")), false, `${rotulo}: nenhum POST`);
+  }
+  // Muitos sem documento: INCERTO sem consultar um a um nem criar.
+  const muitos = clientes({ lista: Array.from({ length: 6 }, (_, i) => ({ id: `cus_${i}`, deleted: false })) });
+  await assert.rejects(garantir(muitos), classe("INCERTO"));
+  assert.deepEqual(muitos.chamadas, ["GET /customers"]);
+  // Cliente devolvido pela criação: documento divergente = INCERTO; sem documento, confirmado pela consulta.
+  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo", cpfCnpj: "11144477735" } })), classe("INCERTO"), "criação com outro CPF");
+  const criadoSem = clientes({ lista: [], criado: { id: "cus_novo" }, individual: { cus_novo: { id: "cus_novo", deleted: false, cpfCnpj: doc } } });
+  assert.equal(await garantir(criadoSem), "cus_novo");
+  assert.deepEqual(criadoSem.chamadas, ["GET /customers", "POST /customers", "GET /customers/cus_novo"]);
+  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo" } })), classe("INCERTO"), "criação sem documento e sem confirmação");
+  // O simulador devolve o documento como o Asaas: o cliente criado é reaproveitado sem consulta individual.
+  const { sim, p } = local();
+  const primeiro = await p.garantirCliente({ nome: "Maria", cpfCnpj: doc });
+  const antes = sim.chamadas.length;
+  assert.equal(await p.garantirCliente({ nome: "Maria", cpfCnpj: doc }), primeiro);
+  assert.deepEqual(sim.chamadas.slice(antes).map((x) => x.metodo + " " + x.caminho.split("?")[0]), ["GET /customers"]);
 });

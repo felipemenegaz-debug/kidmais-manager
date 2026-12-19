@@ -11,6 +11,7 @@ import {
     mascararChavePix, montarBrCodeEstatico, normalizarChavePix, qrSvg, textoBrCode, TIPOS_CHAVE_PIX, txidDaParcela, type TipoChavePix,
 } from './brcode.ts';
 import { bloqueioPixDaParcela } from './parcela/bloqueio.ts';
+import { cadeiaDaParcela } from './parcela/elegibilidade.ts';
 
 /** Linha aberta na lista da parcela (166): a família vê só este aviso, sem nenhum QR. */
 export const MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR = 'Recebemos seu Pix. O buffet está confirmando.';
@@ -233,7 +234,12 @@ export async function pixDaParcelaDoContrato(tx: DbExecutor, empresaId: string, 
     const parcelaId = lida.data.toLowerCase();
     if (!await pixInstalado(tx)) return { ok: false, motivo: 'PIX_INDISPONIVEL' };
     // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis), sob a trava do pagamento.
-    const bloqueio = await bloqueioPixDaParcela(tx, empresaId, parcelaId);
+    // r16 P1 (G4): o bloqueio só é lido para parcela do contrato da sessão. Parcela de outro contrato (do mesmo buffet ou
+    // não) ou inexistente vale LIVRE aqui, então segue o mesmo caminho e recebe a mesma resposta, sem revelar se há
+    // cobrança ou linha aberta nela. Cobrança e linha só existem para pagamento_parcelas (FK), que é o que a cadeia acha.
+    const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
+    const doContrato = !!cadeia && cadeia.contrato_id.toLowerCase() === contratoId.toLowerCase();
+    const bloqueio = doContrato ? await bloqueioPixDaParcela(tx, empresaId, parcelaId) : 'LIVRE';
     // r15 P3: LIVRE (inclusive sem a 166) segue a ordem da base: sem a chave estática, PIX_NAO_CONFIGURADO antes de procurar a
     // parcela. Com bloqueio, o pertencimento ao contrato vem antes do aviso, que chega à família mesmo sem a chave estática
     // (o buffet pode receber só pela cobrança).

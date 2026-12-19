@@ -89,13 +89,19 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     if (metodo === 'GET' && caminho === '/wallets') return pagina(u, [{ object: 'wallet', id: c.wallet }]);
     if (metodo === 'GET' && caminho === '/pix/addressKeys') return pagina(u, Array.from({ length: c.chavesPix }, (_, i) => ({ id: `k${i}`, status: 'ACTIVE' })));
     if (metodo === 'GET' && caminho === '/customers') {
-      const id = c.clientes.get(u.searchParams.get('cpfCnpj') ?? '');
-      return pagina(u, id ? [{ id, deleted: false }] : []);
+      // Como o Asaas: cada cliente volta com o próprio cpfCnpj (o adaptador confere antes de reutilizar).
+      const doc = u.searchParams.get('cpfCnpj') ?? '';
+      const id = c.clientes.get(doc);
+      return pagina(u, id ? [{ id, deleted: false, cpfCnpj: doc }] : []);
+    }
+    if (metodo === 'GET' && (m = caminho.match(/^\/customers\/([^/]+)$/))) {
+      const doc = [...c.clientes].find(([, id]) => id === m![1])?.[0];
+      return doc === undefined ? json(404, {}) : json(200, { id: m[1], deleted: false, cpfCnpj: doc });
     }
     if (metodo === 'POST' && caminho === '/customers') {
       const id = 'cus_' + hash(credencial + String(corpo.cpfCnpj)).slice(0, 16);
       c.clientes.set(String(corpo.cpfCnpj), id);
-      return json(200, { id });
+      return json(200, { id, cpfCnpj: String(corpo.cpfCnpj) });
     }
     if (metodo === 'POST' && caminho === '/payments') {
       const criar = () => {

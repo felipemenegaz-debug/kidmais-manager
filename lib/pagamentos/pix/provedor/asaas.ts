@@ -274,6 +274,8 @@ function lista(bruto: unknown): unknown[] {
 /** Tamanho de página pedido ao provedor (o máximo do Asaas) e teto de páginas por lista. */
 export const PAGINA_PIX = 100;
 export const PAGINAS_MAX_PIX = 20;
+/** r16 P2: no máximo tantos clientes sem documento na busca são confirmados um a um; acima disso = INCERTO. */
+export const CONFERENCIAS_CLIENTE_MAX = 5;
 /**
  * Teto da busca pela referência: uma referência tem 1 cobrança (2 ou 3 com duplicação), nunca centenas. Duas páginas
  * cabem com folga no prazo do item (2 x 15 s no pior tempo esgotado, contra 60 s); passou disso = LISTA_LONGA.
@@ -378,11 +380,41 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
     async garantirCliente({ nome, cpfCnpj }) {
       const doc = cpfCnpj.replace(/\D/g, '');
       if (!/^(\d{11}|\d{14})$/.test(doc) || !nome.trim()) throw new ProvedorPixError('NAO_ENVIADO');
-      const vivo = (c: unknown) => Boolean(c) && (c as { deleted?: unknown }).deleted !== true;
-      const achados = (await listaInteira(`/customers?cpfCnpj=${doc}`, vivo)).filter(vivo);
-      if (achados[0]) return texto((achados[0] as { id?: unknown }).id, ID_PROVEDOR);
+      // r16 P2: só serve o cliente cujo CPF/CNPJ devolvido (só dígitos) é o do contratante. Documento diferente = ignorado;
+      // sem documento = confirmado pela consulta individual. Nada confirmado e item sem documento que a consulta não
+      // esclarece = INCERTO, antes de qualquer POST (nem cliente às cegas nem cobrança em nome de outro pagador).
+      const vivo = (c: unknown) => Boolean(c) && typeof c === 'object' && (c as { deleted?: unknown }).deleted !== true;
+      const docDe = (c: unknown) => {
+        const bruto = (c as { cpfCnpj?: unknown }).cpfCnpj;
+        return typeof bruto === 'string' && bruto.trim() ? bruto.replace(/\D/g, '') : null;
+      };
+      const confere = (c: unknown) => vivo(c) && docDe(c) === doc;
+      const achados = (await listaInteira(`/customers?cpfCnpj=${doc}`, confere)).filter(vivo);
+      const certo = achados.find(confere);
+      if (certo) return texto((certo as { id?: unknown }).id, ID_PROVEDOR);
+      const semDocumento = achados.filter((c) => docDe(c) === null);
+      if (semDocumento.length > CONFERENCIAS_CLIENTE_MAX) throw new ProvedorPixError('INCERTO');
+      const confirmado = async (cid: string) => {
+        let item: unknown;
+        try {
+          item = await chamar('GET', `/customers/${id(cid)}`);
+        } catch {
+          throw new ProvedorPixError('INCERTO');
+        }
+        if (!vivo(item) || texto((item as { id?: unknown }).id, ID_PROVEDOR) !== cid) return false;
+        const d = docDe(item);
+        if (d === null) throw new ProvedorPixError('INCERTO');
+        return d === doc;
+      };
+      for (const c of semDocumento) {
+        const cid = texto((c as { id?: unknown }).id, ID_PROVEDOR);
+        if (await confirmado(cid)) return cid;
+      }
       const criado = await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true });
-      return texto((criado as { id?: unknown }).id, ID_PROVEDOR);
+      const novo = texto((criado as { id?: unknown }).id, ID_PROVEDOR);
+      const docCriado = docDe(criado);
+      if (docCriado === null ? !await confirmado(novo) : docCriado !== doc) throw new ProvedorPixError('INCERTO');
+      return novo;
     },
     async criarCobranca({ cliente, valorCentavos, vencimento, descricao, referencia }) {
       if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0 || !DATA.test(vencimento)) throw new ProvedorPixError('NAO_ENVIADO');

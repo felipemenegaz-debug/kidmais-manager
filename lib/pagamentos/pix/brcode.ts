@@ -124,10 +124,19 @@ function lerTlv(texto: string): Map<string, string> | null {
 const VALOR_BRCODE = /^(0|[1-9]\d{0,9})(?:\.(\d{1,2}))?$/;
 
 /**
- * BR Code Pix devolvido pelo provedor (r15 P2), conferido ANTES de gravar ou entregar: estrutura TLV do EMV inteira (sem
- * sobra nem campo truncado), 00 = "01" primeiro, 26 com o GUI br.gov.bcb.pix e a chave (01) ou a URL (25), 52 com 4
- * dígitos, 53 = 986, 58 = BR, 59 (até 25) e 60 (até 15), e 63 por último com 4 hex iguais ao CRC16 de tudo antes dele
- * (inclusive "6304"). O valor (54) não é exigido; se vier, tem de ser o emitido (`valorCentavos`).
+ * Localização do Pix dinâmico (26/25): host e caminho, SEM esquema (o pagador acrescenta https://), só caracteres de URL
+ * sem reserva (letras, dígitos, "-", ".", "_", "~", "/", "%"), host com pelo menos dois rótulos válidos, porta opcional,
+ * caminho não vazio e até 77 caracteres (o que cabe no campo 26 de 99 junto com o GUI).
+ */
+const LOCALIZACAO_PIX = /^(?=.{5,77}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::\d{1,5})?\/[A-Za-z0-9\-._~/%]+$/;
+
+/**
+ * BR Code da COBRANÇA devolvido pelo provedor (r15 P2, r16 P2), conferido ANTES de gravar ou entregar: estrutura TLV do EMV
+ * inteira (sem sobra nem campo truncado), 00 = "01" primeiro, 01 (se vier) = "12", 26 no formato DINÂMICO (GUI
+ * br.gov.bcb.pix e a localização em 25, sem chave em 01: um Pix estático pela chave pagaria sem liquidar a cobrança), 52
+ * com 4 dígitos, 53 = 986, 58 = BR, 59 (até 25) e 60 (até 15), e 63 por último com 4 hex iguais ao CRC16 de tudo antes
+ * dele (inclusive "6304"). O valor (54) não é exigido; se vier, tem de ser o emitido (`valorCentavos`). Não serve para o
+ * QR estático do buffet (montarBrCodeEstatico), que não passa por aqui.
  */
 export function brCodeValido(payload: string, valorCentavos: number): boolean {
     if (!/^[\x20-\x7e]+$/.test(payload)) return false;
@@ -139,7 +148,8 @@ export function brCodeValido(payload: string, valorCentavos: number): boolean {
     if (ids[ids.length - 1] !== '63' || !crc || !/^[0-9A-Fa-f]{4}$/.test(crc)) return false;
     if (crc16(payload.slice(0, -4)) !== crc.toUpperCase()) return false;
     const conta = lerTlv(campos.get('26') ?? '');
-    if (!conta || conta.get('00')?.toLowerCase() !== 'br.gov.bcb.pix' || !(conta.has('01') || conta.has('25'))) return false;
+    if (campos.has('01') && campos.get('01') !== '12') return false;
+    if (!conta || conta.get('00')?.toLowerCase() !== 'br.gov.bcb.pix' || conta.has('01') || !LOCALIZACAO_PIX.test(conta.get('25') ?? '')) return false;
     if (!/^\d{4}$/.test(campos.get('52') ?? '') || campos.get('53') !== '986' || campos.get('58') !== 'BR') return false;
     const nome = campos.get('59'), cidade = campos.get('60');
     if (!nome || nome.length > 25 || !cidade || cidade.length > 15) return false;

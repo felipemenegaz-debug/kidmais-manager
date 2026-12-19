@@ -53,6 +53,7 @@ const { pixDaParcelaDoContrato } = carregar<Recebimento>("lib/pagamentos/pix/rec
 const { confirmarRecebimentoPix, jaConferi } = carregar<Confirmacao>("lib/pagamentos/pix/parcela/confirmacao.ts");
 const { baixarRecebimentoNoTenant } = carregar<Baixa>("lib/financeiro/baixa.ts");
 const { hojeBrasilia } = carregar<Banco>("lib/pagamentos/pix/parcela/banco.ts");
+const { montarBrCodeEstatico } = carregar<typeof import("../brcode.ts")>("lib/pagamentos/pix/brcode.ts");
 
 type Sim = ReturnType<typeof criarSimuladorAsaas>;
 type Deps = Parameters<typeof emitirPixDaParcela>[0];
@@ -379,20 +380,26 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
 
     // --- r15 P2: BR Code inválido na emissão (HTTP 200, validade futura, payload "AAAA..."): a cobrança fica ATIVA ligada pelo
     // id, sem QR gravado nem entregue; o pedido seguinte não repete o POST; a leitura busca o QR de novo pelo id (GET) e só grava
-    // quando o provedor devolve um BR Code válido.
+    // quando o provedor devolve um BR Code válido. r16 P2: a emissão recebe um Pix ESTÁTICO pela chave, com o valor emitido e
+    // CRC certo (pagaria sem liquidar a cobrança): também não é entregue nem gravado.
     {
       let qrRuim = true;
+      let ruins = 0;
+      const estatico = montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 });
       const fetchQr: typeof sim.fetch = async (url, init) => {
         const r = await sim.fetch(url, init);
         if (!qrRuim || !String(url).endsWith("/pixQrCode")) return r;
-        return new Response(JSON.stringify({ payload: "A".repeat(20), expirationDate: `${somarDias(FUTURO, 1)} 23:59:59` }), { status: 200 });
+        const payload = ruins++ === 0 ? estatico : "A".repeat(20);
+        return new Response(JSON.stringify({ payload, expirationDate: `${somarDias(FUTURO, 1)} 23:59:59` }), { status: 200 });
       };
       const cq = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
       const postsAntes = postsDeCobranca(sim);
       const qrAntes = () => sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho.endsWith("/pixQrCode")).length;
       const gets0 = qrAntes();
       const r1 = await emitirPixDaParcela(deps({ fetch: fetchQr }), A.id, cq.parcelas[0]);
-      assert.equal(r1.ok, false, "QR inválido nunca é entregue");
+      assert.equal(ruins, 1, "a emissão recebeu o QR estático");
+      assert.equal(r1.ok, false, "QR inválido (estático) nunca é entregue");
+      assert.equal(JSON.stringify(r1).includes(estatico), false, "o código estático não aparece na resposta");
       assert.equal((r1 as { motivo?: string }).motivo, "PIX_EM_ANDAMENTO");
       const [q1] = await cobrancas(db, cq.parcelas[0]);
       assert.deepEqual([q1.estado, Boolean(q1.id_externo), q1.copia_e_cola], ["ATIVA", true, null], "ligada pelo id, sem QR gravado");
@@ -443,13 +450,41 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
     assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, c1.contrato, c1.parcelas[0], HOJE),
       { ok: false, motivo: "PIX_RECEBIDO_A_CONFIRMAR", mensagem: "Recebemos seu Pix. O buffet está confirmando." });
     // r15 P3: com bloqueio, o pertencimento ao contrato vem antes do aviso; sem a chave estática o aviso ainda chega à família.
+    // r16 P1 (G4): a sessão de outro contrato do mesmo buffet não distingue parcela alheia bloqueada (linha aberta ou
+    // cobrança ATIVA), alheia livre, de outra empresa e inexistente: mesma resposta (motivo, e portanto status), com e sem
+    // a chave estática. Nenhuma trava é tomada no pagamento alheio.
     await db.query("SAVEPOINT semChave");
     const outroContrato = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
-    assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, outroContrato.contrato, c1.parcelas[0], HOJE), { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" }, "bloqueada, de outro contrato");
+    const livreAlheio = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+    const ativaAlheia = (await db.query<{ parcela_id: string }>(
+      `SELECT parcela_id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado = 'ATIVA' AND parcela_id <> $2::uuid LIMIT 1`,
+      [A.id, c1.parcelas[0]])).rows[0]?.parcela_id;
+    assert.ok(ativaAlheia, "há uma parcela alheia só com cobrança ATIVA (a do QR recuperado)");
+    assert.equal(await bloqueioPixDaParcela(executor(db), A.id, ativaAlheia!), "PIX_EM_ANDAMENTO");
+    const alheias: [string, string | undefined][] = [
+      ["alheia com linha aberta", c1.parcelas[0]],
+      ["alheia com cobrança ATIVA", ativaAlheia],
+      ["alheia livre", livreAlheio.parcelas[0]],
+      ["de outra empresa", cB.parcelas[0]],
+      ["inexistente", randomUUID()],
+    ];
+    const respostas = async () => {
+      const r: Record<string, unknown> = {};
+      for (const [rotulo, id] of alheias) {
+        if (id) r[rotulo] = await pixDaParcelaDoContrato(executor(db), A.id, outroContrato.contrato, id, HOJE);
+      }
+      return r;
+    };
+    const igual = (r: Record<string, unknown>, esperado: unknown, quando: string) => {
+      for (const [rotulo, v] of Object.entries(r)) assert.deepEqual(v, esperado, `${quando}: ${rotulo}`);
+    };
+    const comChave = await respostas();
+    assert.equal(Object.keys(comChave).length, 5);
+    igual(comChave, { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" }, "com a chave estática");
     await db.query(`DELETE FROM empresa_pix_recebimento WHERE empresa_id = $1::uuid`, [A.id]);
     assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, c1.contrato, c1.parcelas[0], HOJE),
       { ok: false, motivo: "PIX_RECEBIDO_A_CONFIRMAR", mensagem: "Recebemos seu Pix. O buffet está confirmando." }, "sem a chave estática o aviso segue");
-    assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, outroContrato.contrato, c1.parcelas[0], HOJE), { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" }, "sem a chave, bloqueada de outro contrato");
+    igual(await respostas(), { ok: false, motivo: "PIX_NAO_CONFIGURADO" }, "sem a chave estática");
     await db.query("ROLLBACK TO SAVEPOINT semChave");
     assert.equal(sim.chamadas.some((x) => x.metodo === "DELETE"), false, "nenhum DELETE no provedor");
   } finally {
