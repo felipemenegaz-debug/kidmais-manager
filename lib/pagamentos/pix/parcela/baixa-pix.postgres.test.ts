@@ -1869,6 +1869,43 @@ test("r22 P1 (r23, G3): 206 em /refunds, envelope de outro recurso na busca ou e
   }
 });
 
+test("sandbox 19/12/2026: /refunds sem devolução com data null (corpo literal do Asaas) deixa o clique gravar; data null sem totalCount recusa sem gravar", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-sandbox-data-nula";
+    const { E } = await R.empresa(cred);
+    const JSON_CT = { "content-type": "application/json" };
+    let servidos = 0;
+    const refundsCom = (corpo: string) => (async (url: string, init: RequestInit) => {
+      const u = new URL(url);
+      if (String(init.method ?? "GET") === "GET" && u.pathname.endsWith("/refunds")) {
+        await R.sim.fetch(url, init);
+        servidos += 1;
+        return new Response(corpo, { status: 200, headers: JSON_CT });
+      }
+      return R.sim.fetch(url, init);
+    }) as Deps["fetch"];
+    // Variação (totalCount ausente): a releitura do clique não prova zero devoluções = recusa sem gravar.
+    const v = await R.pronta(E, cred);
+    const recusa = await R.clicar(E, v.linha, R.deps({ fetch: refundsCom('{"object":"list","hasMore":false,"limit":100,"offset":0,"data":null}') }));
+    assert.deepEqual(recusa, { ok: false, motivo: "OBSERVACAO_DIFERENTE" });
+    assert.deepEqual(await recebimentos(R.db, v.c.pagamento), [], "variação: nada gravado");
+    assert.ok(servidos > 0, "a variação chegou ao adaptador");
+    // Formato real: grava um recebimento CONFIRMADO e a parcela fica PAGA.
+    servidos = 0;
+    const p = await R.pronta(E, cred);
+    const r = ok(await R.clicar(E, p.linha, R.deps({ fetch: refundsCom('{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}') })));
+    assert.ok(servidos > 0, "o corpo literal chegou ao adaptador");
+    const recs = await recebimentos(R.db, p.c.pagamento);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].id, r.recebimentoId);
+    assert.equal(recs[0].status, "CONFIRMADO");
+    assert.equal(await statusParcela(R.db, p.c.parcelas[0]), "PAGA");
+  } finally {
+    await R.fechar();
+  }
+});
+
 test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginadas; outra empresa não vê; linha fechada sai; linhaId e revisão servem às duas resoluções", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {

@@ -361,6 +361,29 @@ export function criarReguaDePaginas(opcoes: { exigeTotal?: boolean } = {}) {
 }
 
 /**
+ * Devoluções de uma cobrança SEM devolução: o Asaas devolve a página com `data: null` em vez de lista vazia (formato
+ * visto no sandbox em 19/12/2026: {"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}).
+ * Vale SÓ aqui, nunca em `lista()` (as outras listas vieram com data lista, inclusive vazia). data null só prova ZERO
+ * quando a própria resposta prova o zero por todos os outros campos: object presente e exatamente "list", hasMore ===
+ * false, totalCount presente e exatamente 0, offset e limit presentes e iguais aos pedidos. Qualquer outra combinação
+ * (campo ausente, de outro tipo ou valor) = INCERTO; o clique nunca chega a PRONTO por ela.
+ */
+export function devolucoesComDataNula(bruto: unknown, limitPedido: number): 0 {
+  const r = bruto as { object?: unknown; hasMore?: unknown; offset?: unknown; limit?: unknown; totalCount?: unknown; data?: unknown } | null;
+  if (r === null || typeof r !== 'object' || r.data !== null) throw new ProvedorPixError('INCERTO');
+  const inteiro = (v: unknown): number | null => {
+    if (v === undefined) return null;
+    try { return inteiroDoProvedor(v); } catch { return null; }
+  };
+  if (r.object !== 'list') throw new ProvedorPixError('INCERTO');
+  if (r.hasMore !== false) throw new ProvedorPixError('INCERTO');
+  if (inteiro(r.totalCount) !== 0) throw new ProvedorPixError('INCERTO');
+  if (inteiro(r.offset) !== 0) throw new ProvedorPixError('INCERTO');
+  if (inteiro(r.limit) !== limitPedido) throw new ProvedorPixError('INCERTO');
+  return 0;
+}
+
+/**
  * r18 P2: CPF ou CNPJ só é LEGÍVEL quando o texto INTEIRO casa um destes formatos; nada é removido antes de conferir
  * (máscara, espaço, pontuação parcial ou mista = não legível).
  */
@@ -639,6 +662,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       // coerente). Página de outro offset, limit divergente ou total incoerente nunca vira zero: INCERTO (o clique não dá
       // PRONTO). Contagem positiva segue tolerante: qualquer devolução vista é evidência que só segura.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
+      if ((r as { data?: unknown }).data === null) return devolucoesComDataNula(r, PAGINA_PIX);
       const n = lista(r).length;
       const totalBruto = (r as { totalCount?: unknown }).totalCount;
       let total: number | null = null;

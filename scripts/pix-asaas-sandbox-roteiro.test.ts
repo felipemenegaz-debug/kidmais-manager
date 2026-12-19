@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { criarSimuladorAsaas } from '../lib/pagamentos/pix/provedor/falso.ts';
 import type { FetchPix } from '../lib/pagamentos/pix/provedor/asaas.ts';
-import { classeDocumento, executarRoteiro, gerarCpfFicticio, LIMITE_CHAMADAS, type Item } from './pix-asaas-sandbox-roteiro.ts';
+import type { CobrancaProvedor } from '../lib/pagamentos/pix/provedor/contrato.ts';
+import { classeDocumento, compararClienteEFatura, ehIdDe, executarRoteiro, gerarCpfFicticio, LIMITE_CHAMADAS, semId, type Item } from './pix-asaas-sandbox-roteiro.ts';
 
 const CHAVE = '$aact_hmlg_000000000000chave-de-teste-do-roteiro';
 const AGORA = () => new Date('2027-01-10T15:00:00Z');
@@ -179,6 +180,85 @@ test('--cobranca: busca que lê a cobrança diferente do GET = item 12 DIVERGE e
   assert.equal(itemN(paga.relatorio?.itens, 6).resultado, 'DIVERGE');
   const d = paga.relatorio?.decisao;
   assert.notEqual(d && 'acao' in d ? d.acao : null, 'PRONTO');
+});
+
+test('id no formato real do sandbox (pay_0_9h6u2kjx9zikq9, com sublinhado): itens 3, 5, 6, 8 e 12 comparam de verdade e o id nunca é cortado', async () => {
+  const REAL = 'pay_0_9h6u2kjx9zikq9';
+  const REAL_CUS = 'cus_000010469024';
+  const m = montar();
+  const ids = { pay: '', cus: '' };
+  // Troca os ids do simulador pelos do formato real: na ida (URL) volta ao do simulador; na volta (corpo) vira o real.
+  // O QR leva o id do simulador dentro do BR Code (com CRC) e fica como está.
+  const fetch: FetchPix = async (url, init) => {
+    const ida = ids.pay ? url.split(REAL).join(ids.pay) : url;
+    const r = await m.fetch(ids.cus ? ida.split(REAL_CUS).join(ids.cus) : ida, init);
+    if (new URL(ida).pathname.endsWith('/pixQrCode')) return r;
+    let texto = await r.text();
+    texto = texto.replace(/pay_[0-9a-f]{20}/g, (s) => { ids.pay ||= s; return s === ids.pay ? REAL : s; });
+    texto = texto.replace(/cus_[0-9a-f]{16}/g, (s) => { ids.cus ||= s; return s === ids.cus ? REAL_CUS : s; });
+    return new Response(texto, { status: r.status, headers: { 'content-type': 'application/json' } });
+  };
+  const criou = await rodar(['--confirmo-sandbox'], fetch);
+  assert.equal(criou.relatorio?.criado?.cobranca, REAL);
+  const veredito = Object.fromEntries((criou.relatorio?.itens ?? []).map((i) => [i.n, i]));
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) assert.equal(veredito[n].resultado, 'CONFERE', `item ${n}: ${veredito[n].visto}`);
+  assert.match(veredito[3].visto, /GET \/payments\/\{id\}=payment/);
+  assert.match(veredito[8].visto, /GET \/payments\/\{id\}: booleano/);
+  assert.equal(/\{id\}_|_9h6u2kjx9zikq9/.test(veredito[3].visto + veredito[8].visto), false, 'id nunca cortado no meio');
+  const busca = criou.relatorio?.observacoes.find((o) => o.metodo === 'GET' && o.caminho.startsWith('/payments?'));
+  assert.deepEqual((busca?.formato.itens as Array<{ id: unknown }>).map((i) => i.id), [REAL], 'o item da busca guarda o id inteiro, não tipo:string');
+  assert.match(veredito[6].visto, /customer: igual \(cus_\.\.\.\)/);
+  assert.equal(veredito[6].visto.includes(REAL_CUS), false, 'customer sem o valor');
+  m.sim.pagar(CHAVE, ids.pay);
+  const paga = await rodar(['--cobranca', REAL], fetch);
+  assert.equal(paga.codigo, 0, 'o argumento no formato real é aceito');
+  const i12 = itemN(paga.relatorio?.itens, 12);
+  assert.equal(i12.resultado, 'CONFERE', i12.visto);
+  assert.match(i12.visto, /customer: igual/);
+  assert.equal(itemN(paga.relatorio?.itens, 6).resultado, 'CONFERE');
+});
+
+test('--cobranca com id que não existe (como pay_XXXX): itens 6 e 12 NÃO VISTO, nunca DIVERGE', async () => {
+  const m = montar();
+  const r = await rodar(['--cobranca', 'pay_XXXX'], m.fetch);
+  assert.equal(r.codigo, 0);
+  const i12 = itemN(r.relatorio?.itens, 12);
+  assert.equal(i12.resultado, 'NÃO VISTO');
+  assert.match(i12.visto, /NAO_ENCONTRADA/);
+  assert.equal(itemN(r.relatorio?.itens, 6).resultado, 'NÃO VISTO');
+});
+
+test('item 6: customer e invoiceNumber comparados de verdade (igual, diferente, presente só numa); sem as duas fontes = NÃO VISTO; nenhum valor impresso', () => {
+  const x = { modo: 'CRIACAO' as const };
+  const base = { id: 'pay_0_9h6u2kjx9zikq9', status: 'PENDING', billingType: 'PIX', valorCentavos: 500, liquidoCentavos: 401, referencia: null, vencimento: '2027-01-10', pagoEm: null } as unknown as CobrancaProvedor;
+  const c = (cliente?: string, fatura?: string) => ({ ...base, ...(cliente ? { cliente } : {}), ...(fatura ? { fatura } : {}) }) as CobrancaProvedor;
+  const casos: Array<[CobrancaProvedor | null, CobrancaProvedor | null, string, RegExp]> = [
+    [c('cus_000010469024', '12345678'), c('cus_000010469024', '12345678'), 'CONFERE', /customer: igual \(cus_\.\.\.\); invoiceNumber: igual \(99999999\)/],
+    [c(), c(), 'CONFERE', /customer: ausente nas duas; invoiceNumber: ausente nas duas/],
+    [c('cus_000010469024', '12345678'), c('cus_000010469025', '12345678'), 'DIVERGE', /customer: diferente/],
+    [c('cus_000010469024', '12345678'), c('cus_000010469024', '12345679'), 'DIVERGE', /invoiceNumber: diferente \(99999999 × 99999999\)/],
+    [c('cus_000010469024', '12345678'), c(undefined, '12345678'), 'DIVERGE', /customer: presente só no GET/],
+    [c('cus_000010469024'), c('cus_000010469024', '12345678'), 'DIVERGE', /invoiceNumber: presente só na busca/],
+    [c('cus_000010469024', '1'), null, 'NÃO VISTO', /não apareceu na busca|busca: não feita/],
+    [null, c('cus_000010469024', '1'), 'NÃO VISTO', /GET da cobrança/],
+  ];
+  for (const [g, b, esperado, visto] of casos) {
+    const r = compararClienteEFatura(x, g, b);
+    assert.equal(r.resultado, esperado, r.visto);
+    assert.match(r.visto, visto);
+    assert.equal(/cus_0000|1234567/.test(r.visto), false, 'nenhum valor impresso: ' + r.visto);
+  }
+  assert.equal(compararClienteEFatura({ modo: 'COBRANCA', get: 'NAO_ENCONTRADA' }, null, null).visto, 'GET da cobrança: NAO_ENCONTRADA');
+  assert.equal(compararClienteEFatura({ modo: 'CRIACAO', get: base, busca: 'INCERTO' }, base, null).visto, 'busca: INCERTO');
+});
+
+test('formato de id do roteiro = o do adaptador (ID_PROVEDOR com prefixo); semId troca o segmento inteiro', () => {
+  for (const ok of ['pay_0_9h6u2kjx9zikq9', 'pay_abc', 'pay_a-b_c', 'cus_000010469024']) assert.ok(ehIdDe(ok.slice(0, 3) as 'pay' | 'cus', ok), ok);
+  for (const ruim of ['pay_', 'pay_1;x', 'pay_1/2', 'cus_000010469024', 'pay_' + 'a'.repeat(97), 'xpay_1']) assert.equal(ehIdDe('pay', ruim), false, ruim);
+  assert.equal(semId('/payments/pay_0_9h6u2kjx9zikq9/refunds'), '/payments/{id}/refunds');
+  assert.equal(semId('/payments/pay_0_9h6u2kjx9zikq9'), '/payments/{id}');
+  assert.equal(semId('/customers/cus_000010469024'), '/customers/{id}');
+  assert.equal(semId('/payments'), '/payments');
 });
 
 test('sem chave Pix ativa: explica em uma linha e não cria nada', async () => {

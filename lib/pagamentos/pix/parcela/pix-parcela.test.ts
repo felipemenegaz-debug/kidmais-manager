@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { decidir } from "./decisao.ts";
 import { criarProvedorAsaas, criarReguaDePaginas, classificarClientePix, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
-import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
+import { ID_PROVEDOR, ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { brCodeValido, crc16, montarBrCodeEstatico } from "../brcode.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
 import { criarSimuladorAsaas, falsoPermitido } from "../provedor/falso.ts";
@@ -1189,6 +1189,107 @@ test("r22 P1 (r23, G3): régua exige object \"list\" no envelope quando presente
   assert.equal(await com(pag({})).devolucoes("pay_1"), 0);
 });
 
+/** /refunds de cobrança sem devolução, literal do sandbox do Asaas em 19/12/2026 (data null, não lista vazia). */
+const REFUNDS_SANDBOX = '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}';
+/** Variações do formato acima que nunca provam zero (cada uma muda um campo; corpos em texto para cobrir o literal). */
+const VARIACOES_DATA_NULA: Array<[string, string]> = [
+  ["object ausente", '{"hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["object null", '{"object":null,"hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["object customer", '{"object":"customer","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["object LIST", '{"object":"LIST","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["hasMore true", '{"object":"list","hasMore":true,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["hasMore ausente", '{"object":"list","totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["hasMore null", '{"object":"list","hasMore":null,"totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["hasMore texto", '{"object":"list","hasMore":"false","totalCount":0,"limit":100,"offset":0,"data":null}'],
+  ["totalCount ausente", '{"object":"list","hasMore":false,"limit":100,"offset":0,"data":null}'],
+  ["totalCount null", '{"object":"list","hasMore":false,"totalCount":null,"limit":100,"offset":0,"data":null}'],
+  ["totalCount 1", '{"object":"list","hasMore":false,"totalCount":1,"limit":100,"offset":0,"data":null}'],
+  ["totalCount texto", '{"object":"list","hasMore":false,"totalCount":"0","limit":100,"offset":0,"data":null}'],
+  ["totalCount 0.0", '{"object":"list","hasMore":false,"totalCount":0.0,"limit":100,"offset":0,"data":null}'],
+  ["totalCount -0", '{"object":"list","hasMore":false,"totalCount":-0,"limit":100,"offset":0,"data":null}'],
+  ["offset ausente", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"data":null}'],
+  ["offset 1", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":1,"data":null}'],
+  ["offset null", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":null,"data":null}'],
+  ["offset texto", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":"0","data":null}'],
+  ["limit ausente", '{"object":"list","hasMore":false,"totalCount":0,"offset":0,"data":null}'],
+  ["limit 10", '{"object":"list","hasMore":false,"totalCount":0,"limit":10,"offset":0,"data":null}'],
+  ["limit null", '{"object":"list","hasMore":false,"totalCount":0,"limit":null,"offset":0,"data":null}'],
+  ["limit 1e2", '{"object":"list","hasMore":false,"totalCount":0,"limit":1e2,"offset":0,"data":null}'],
+  ["data ausente", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0}'],
+  ["data objeto", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":{}}'],
+  ["data texto", '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":""}'],
+];
+
+test("sandbox 19/12/2026: /refunds com data null só é zero com object list, hasMore false, totalCount 0, offset e limit pedidos; o resto = INCERTO", async () => {
+  let corpo = REFUNDS_SANDBOX;
+  const caminhos: string[] = [];
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", env: ENV, fetch: async (url) => { caminhos.push(new URL(url).pathname + new URL(url).search); return resposta(200, corpo); } });
+  assert.equal(await p.devolucoes("pay_1"), 0, "formato real do sandbox");
+  assert.equal(caminhos[0], "/v3/payments/pay_1/refunds?offset=0&limit=100");
+  for (const [rotulo, variacao] of VARIACOES_DATA_NULA) {
+    corpo = variacao;
+    await assert.rejects(p.devolucoes("pay_1"), classe("INCERTO"), rotulo);
+  }
+  // A régua única continua valendo para data lista: vazia com os campos certos = 0; sem object = 0 (formato antigo dos testes).
+  corpo = '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":[]}';
+  assert.equal(await p.devolucoes("pay_1"), 0);
+  corpo = '{"hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":[]}';
+  assert.equal(await p.devolucoes("pay_1"), 0);
+  // As outras listas NÃO aceitam data null (lista() não foi afrouxada).
+  corpo = '{"object":"list","hasMore":false,"totalCount":0,"limit":100,"offset":0,"data":null}';
+  await assert.rejects(p.buscarPorReferencia("123e4567-e89b-42d3-a456-426614174000"), classe("INCERTO"), "busca com data null");
+  await assert.rejects(p.temChavePixAtiva(), classe("INCERTO"), "chaves com data null");
+  await assert.rejects(p.conta(), classe("INCERTO"), "carteiras com data null");
+});
+
+test("sandbox 19/12/2026: simulador devolve /refunds vazio como o Asaas (data null) e, com a opção, como lista vazia; os dois dão zero", async () => {
+  for (const devolucoesVaziasComoLista of [false, true]) {
+    const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10", devolucoesVaziasComoLista });
+    let bruto = "";
+    const fetch: FetchPix = async (url, init) => {
+      const r = await sim.fetch(url, init);
+      if (new URL(url).pathname.endsWith("/refunds")) bruto = await r.clone().text();
+      return r;
+    };
+    const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+    const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+    const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: "123e4567-e89b-42d3-a456-426614174009" });
+    assert.equal(await p.devolucoes(c.id), 0);
+    assert.equal(JSON.parse(bruto).data === null, !devolucoesVaziasComoLista);
+    sim.pagar("cred", c.id);
+    sim.estornar("cred", c.id, 10);
+    assert.equal(await p.devolucoes(c.id), 1, "com devolução volta a lista");
+  }
+});
+
+test("sandbox 19/12/2026: id de cobrança com sublinhado depois de pay_ (pay_0_9h6u2kjx9zikq9) passa por todos os caminhos do adaptador", async () => {
+  const REAL = "pay_0_9h6u2kjx9zikq9";
+  assert.ok(ID_PROVEDOR.test(REAL));
+  const REF = "123e4567-e89b-42d3-a456-426614174008";
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  const base = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: sim.fetch, env: ENV });
+  const cliente = await base.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+  const criada = await base.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
+  // Troca o id do simulador pelo do formato real, na ida (URL) e na volta (corpo).
+  const caminhos: string[] = [];
+  const fetch: FetchPix = async (url, init) => {
+    caminhos.push(new URL(url).pathname);
+    const r = await sim.fetch(url.split(REAL).join(criada.id), init);
+    // O QR leva o id do simulador dentro do BR Code (com CRC); só os corpos de cobrança e listas trocam o id.
+    const texto = url.endsWith("/pixQrCode") ? await r.text() : (await r.text()).split(criada.id).join(REAL);
+    return resposta(r.status, texto);
+  };
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  assert.equal((await p.consultar(REAL)).id, REAL);
+  assert.equal((await p.qrCode(REAL, 10000)).copiaECola.length > 0, true);
+  assert.equal(await p.devolucoes(REAL), 0);
+  assert.deepEqual((await p.buscarPorReferencia(REF)).map((c) => c.id), [REAL]);
+  sim.pagar("cred", criada.id);
+  sim.estornar("cred", criada.id, 10);
+  assert.equal(await p.devolucoes(REAL), 1);
+  assert.ok(caminhos.includes(`/v3/payments/${REAL}`) && caminhos.includes(`/v3/payments/${REAL}/pixQrCode`) && caminhos.includes(`/v3/payments/${REAL}/refunds`));
+});
+
 test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 em /refunds, envelope customer na busca e em /refunds) nunca dão PRONTO", async () => {
   const REF = "123e4567-e89b-42d3-a456-426614174002";
   const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
@@ -1222,7 +1323,10 @@ test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 
   const decisao = async () => decidir(observada(linha), await observar(p, linha), agora).acao;
   const casos: Array<{ rotulo: string; refunds: Troca; busca: Troca; pronto: boolean }> = [
     { rotulo: "controle: simulador", refunds: null, busca: null, pronto: true },
-    { rotulo: "controle: envelope sem object", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), busca: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), pronto: true },
+    // O simulador devolve /refunds sem devolução como o Asaas (data null, visto no sandbox em 19/12/2026); sem object, só a
+    // página com data lista continua aceita (data null exige object "list" presente).
+    { rotulo: "controle: envelope sem object (data lista vazia)", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: undefined, data: [] })), busca: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), pronto: true },
+    { rotulo: "data null em /refunds sem object", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), busca: null, pronto: false },
     { rotulo: "Astra r22 nº 1: 206 em /refunds com corpo vazio", refunds: () => resposta(206, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] })), busca: null, pronto: false },
     { rotulo: "206 em /refunds com o corpo do simulador", refunds: (o) => resposta(206, JSON.stringify(o)), busca: null, pronto: false },
     { rotulo: "Content-Range em /refunds", refunds: (o) => resposta(200, JSON.stringify(o), { ...JSON_CT, "content-range": "items 0-0/0" }), busca: null, pronto: false },
@@ -1238,6 +1342,10 @@ test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 
       refunds: () => resposta(200, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }),
         [["content-type", "application/json; charset=utf-8"], ["content-type", "text/plain"]]), busca: null, pronto: false },
     { rotulo: "controle r23: /refunds com charset entre aspas", refunds: (o) => resposta(200, JSON.stringify(o), { "content-type": "application/json; charset=\"utf-8\"" }), busca: null, pronto: true },
+    // /refunds sem devolução com data null (formato visto no sandbox em 19/12/2026): o literal exato do Asaas dá PRONTO;
+    // qualquer variação dos outros campos nunca dá PRONTO.
+    { rotulo: "data null: corpo literal do sandbox", refunds: () => resposta(200, REFUNDS_SANDBOX), busca: null, pronto: true },
+    ...VARIACOES_DATA_NULA.map(([rotulo, corpo]) => ({ rotulo: "data null: " + rotulo, refunds: () => resposta(200, corpo), busca: null, pronto: false })),
   ];
   for (const caso of casos) {
     refunds = caso.refunds;

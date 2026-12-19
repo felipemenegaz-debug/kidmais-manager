@@ -86,15 +86,23 @@ function forma(v: unknown, nivel = 0): unknown {
   return tipoDe(v);
 }
 
+/**
+ * Id de cliente ou cobrança no MESMO formato que o adaptador aceita (ID_PROVEDOR) com o prefixo do recurso. O sandbox de
+ * 19/12/2026 devolveu cobrança no formato pay_0_9h6u2kjx9zikq9 (sublinhado depois de pay_); cliente veio como cus_ e dígitos.
+ */
+export const ehIdDe = (prefixo: 'pay' | 'cus', v: unknown): v is string => typeof v === 'string' && ID_PROVEDOR.test(v) && v.startsWith(prefixo + '_') && v.length > prefixo.length + 1;
+/** Caminho com os ids de cobrança e cliente trocados por {id} (o segmento inteiro, no formato ID_PROVEDOR). */
+export const semId = (caminho: string) => caminho.replace(/\/(?:pay|cus)_[A-Za-z0-9_-]{0,96}(?=\/|$)/g, '/{id}');
+
 function resumoItem(x: unknown): Formato {
   if (x === null || typeof x !== 'object' || Array.isArray(x)) return { tipo: tipoDe(x) };
   const o = x as Record<string, unknown>;
   const f: Formato = {};
-  if ('id' in o) f.id = typeof o.id === 'string' && /^(cus|pay)_[A-Za-z0-9]{1,60}$/.test(o.id) ? o.id : 'tipo:' + tipoDe(o.id);
+  if ('id' in o) f.id = ehIdDe('pay', o.id) || ehIdDe('cus', o.id) ? o.id : 'tipo:' + tipoDe(o.id);
   for (const k of ['object', 'status', 'billingType']) if (k in o) f[k] = valorSeguro(o[k]);
   if ('deleted' in o) f.deleted = typeof o.deleted === 'boolean' ? o.deleted : 'tipo:' + tipoDe(o.deleted);
   for (const k of ['customer', 'invoiceNumber', 'value', 'netValue']) if (k in o) f[k + 'Tipo'] = tipoDe(o[k]);
-  if ('customer' in o) f.customerForma = typeof o.customer === 'string' ? (/^cus_[A-Za-z0-9]+$/.test(o.customer) ? 'cus_' : 'outro') : tipoDe(o.customer);
+  if ('customer' in o) f.customerForma = typeof o.customer === 'string' ? (ehIdDe('cus', o.customer) ? 'cus_' : 'outro') : tipoDe(o.customer);
   f.refunds = !('refunds' in o) ? 'ausente' : o.refunds === null ? 'null' : Array.isArray(o.refunds) ? `lista(${o.refunds.length})` : 'tipo:' + tipoDe(o.refunds);
   for (const k of ['dueDate', 'paymentDate', 'clientPaymentDate', 'confirmedDate', 'dateCreated']) if (k in o) f[k] = padrao(o[k]);
   if ('externalReference' in o)
@@ -308,7 +316,7 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
   const p3: string[] = [];
   const v3: string[] = [];
   for (const o of comCorpo) {
-    const base = o.caminho.split('?')[0].replace(/pay_[A-Za-z0-9]+/, '{id}');
+    const base = semId(o.caminho.split('?')[0]);
     if (Array.isArray(o.formato.itens)) {
       v3.push(`${base}=${String(o.formato.object ?? 'ausente')}`);
       if ('object' in o.formato && o.formato.object !== 'list') p3.push(`${base}: object ${String(o.formato.object)}`);
@@ -316,7 +324,7 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
     }
     const rec = recursoDe(o);
     if (rec && (ehGetCobranca(o) || (o.metodo === 'POST' && base === '/payments'))) {
-      v3.push(`${o.metodo} ${base.replace(/pay_[A-Za-z0-9]+/, '{id}')}=${String(rec.object ?? 'ausente')}`);
+      v3.push(`${o.metodo} ${base}=${String(rec.object ?? 'ausente')}`);
       if (rec.object !== 'payment') p3.push(`${base}: object ${String(rec.object ?? 'ausente')}`);
     }
   }
@@ -325,7 +333,7 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
   const p4: string[] = [];
   const v4: string[] = [];
   for (const o of comCorpo.filter((o) => Array.isArray(o.formato.itens))) {
-    const base = o.caminho.split('?')[0].replace(/pay_[A-Za-z0-9]+/, '{id}');
+    const base = semId(o.caminho.split('?')[0]);
     const f = o.formato;
     const pedido = (f.pedido ?? {}) as Record<string, string>;
     v4.push(`${base} hasMore=${tipoDe(f.hasMore)} totalCount=${tipoDe(f.totalCount)}`);
@@ -346,17 +354,8 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
   const g = typeof x.get === 'object' ? x.get : null;
   const b = Array.isArray(x.busca) && g ? x.busca.find((p) => p.id === g.id) ?? null : null;
   const rawGet = gets[0] ?? null;
-  const rawBusca = comCorpo.filter(ehBusca).flatMap(itensDe).find((i) => g && i.id === g.id) ?? null;
-  if (!rawGet || !rawBusca) {
-    const motivo = typeof x.get === 'string' ? `GET: ${x.get}` : typeof x.busca === 'string' ? `busca: ${x.busca}` : 'GET e busca da mesma cobrança não vistos';
-    r.push(item(6, 'customer e invoiceNumber GET × busca', rawGet || rawBusca ? 'DIVERGE' : 'NÃO VISTO', motivo));
-  } else {
-    const tiposCli = `customer ${String(rawGet.customerTipo)}/${String(rawBusca.customerTipo)}, invoiceNumber ${String(rawGet.invoiceNumberTipo ?? 'ausente')}/${String(rawBusca.invoiceNumberTipo ?? 'ausente')}`;
-    const textoOuNada = (t: unknown) => t === undefined || t === 'string' || t === 'null' || t === 'ausente';
-    const iguais = Boolean(g && b && g.cliente === b.cliente && g.fatura === b.fatura);
-    const okTipos = [rawGet.customerTipo, rawBusca.customerTipo, rawGet.invoiceNumberTipo, rawBusca.invoiceNumberTipo].every(textoOuNada);
-    r.push(item(6, 'customer e invoiceNumber GET × busca', iguais && okTipos ? 'CONFERE' : 'DIVERGE', `${tiposCli}; iguais nas duas fontes: ${iguais ? 'sim' : 'não'}`));
-  }
+  const comparacao = compararClienteEFatura(x, g, b);
+  r.push(item(6, 'customer e invoiceNumber GET × busca', comparacao.resultado, comparacao.visto));
 
   const docs = comCorpo.filter((o) => o.caminho.startsWith('/customers'))
     .flatMap((o) => [recursoDe(o), ...itensDe(o)]).filter((f): f is Formato => f !== null && 'cpfCnpj' in f).map((f) => String(f.cpfCnpj));
@@ -369,7 +368,7 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
 
   const del: string[] = [];
   for (const o of comCorpo) {
-    const base = o.caminho.split('?')[0].replace(/(pay|cus)_[A-Za-z0-9]+/, '{id}');
+    const base = semId(o.caminho.split('?')[0]);
     if (!base.startsWith('/customers') && !base.startsWith('/payments')) continue;
     if (base.endsWith('/refunds') || base.endsWith('/pixQrCode')) continue;
     for (const f of [recursoDe(o), ...itensDe(o)]) if (f) del.push(`${o.metodo} ${base}: ${'deleted' in f ? (typeof f.deleted === 'boolean' ? 'booleano' : String(f.deleted)) : 'ausente'}`);
@@ -419,10 +418,37 @@ export function avaliar(obs: readonly Observacao[], x: Extras): Item[] {
   return r;
 }
 
+/** Motivo de não ter dado para comparar GET × busca (sem valores): o que faltou de cada lado. */
+function semComparacao(x: Extras, g: CobrancaProvedor | null): string {
+  if (!g) return `GET da cobrança: ${typeof x.get === 'string' ? x.get : 'não feito'}`;
+  if (typeof x.busca === 'string') return `busca: ${x.busca}`;
+  return Array.isArray(x.busca) ? 'a cobrança do GET não apareceu na busca' : 'busca: não feita';
+}
+
+/**
+ * Compara de verdade customer e invoiceNumber entre o GET e o item da busca da MESMA cobrança, pelo que o adaptador leu
+ * (ausente e null contam como ausente). Nunca imprime os valores: customer só como "cus_" (formato do adaptador) ou
+ * "outro"; invoiceNumber só o padrão (dígitos trocados por 9). Sem as duas fontes = NÃO VISTO, nunca DIVERGE.
+ */
+export function compararClienteEFatura(x: Extras, g: CobrancaProvedor | null, b: CobrancaProvedor | null): { resultado: Resultado; visto: string; iguais: boolean | null } {
+  if (!g || !b) return { resultado: 'NÃO VISTO', visto: semComparacao(x, g), iguais: null };
+  const campo = (nome: string, a: string | undefined, c: string | undefined, forma: (v: string) => string) => {
+    if (a === undefined && c === undefined) return { ok: true, texto: `${nome}: ausente nas duas` };
+    if (a === undefined) return { ok: false, texto: `${nome}: presente só na busca (${forma(c!)})` };
+    if (c === undefined) return { ok: false, texto: `${nome}: presente só no GET (${forma(a)})` };
+    return a === c ? { ok: true, texto: `${nome}: igual (${forma(a)})` } : { ok: false, texto: `${nome}: diferente (${forma(a)} × ${forma(c)})` };
+  };
+  const cli = campo('customer', g.cliente, b.cliente, (v) => (ehIdDe('cus', v) ? 'cus_...' : 'outro formato'));
+  const fat = campo('invoiceNumber', g.fatura, b.fatura, (v) => padrao(v));
+  const iguais = cli.ok && fat.ok;
+  return { resultado: iguais ? 'CONFERE' : 'DIVERGE', visto: `${cli.texto}; ${fat.texto}`, iguais };
+}
+
 function avaliarPaga(x: Extras, g: CobrancaProvedor | null, b: CobrancaProvedor | null, rawGet: Formato | null): Item {
   const T = 'Cobrança paga e concordância GET × busca';
   if (x.modo !== 'COBRANCA') return item(12, T, 'NÃO VISTO', 'só no modo --cobranca, depois de confirmar o recebimento no painel do sandbox');
-  if (!g) return item(12, T, 'DIVERGE', `GET da cobrança: ${String(x.get ?? 'não feito')}`);
+  // Sem o GET não há o que comparar (id errado, cobrança de outra conta, falha de rede ou resposta recusada) = NÃO VISTO.
+  if (!g) return item(12, T, 'NÃO VISTO', semComparacao(x, g) + (x.get === 'NAO_ENCONTRADA' ? ' (confira o id e a conta da chave)' : ''));
   if (!['RECEIVED', 'CONFIRMED'].includes(g.status))
     return item(12, T, 'NÃO VISTO', `status ${g.status}, billingType ${g.billingType}: ainda não é um Pix recebido`);
   const p: string[] = [];
@@ -430,12 +456,18 @@ function avaliarPaga(x: Extras, g: CobrancaProvedor | null, b: CobrancaProvedor 
   if (rawGet && (rawGet.valueTipo !== 'number' || rawGet.netValueTipo !== 'number')) p.push(`value ${String(rawGet.valueTipo)} netValue ${String(rawGet.netValueTipo)}`);
   if (rawGet && rawGet.paymentDate !== '9999-99-99') p.push(`paymentDate ${String(rawGet.paymentDate ?? 'ausente')}`);
   if (rawGet && rawGet.clientPaymentDate !== '9999-99-99') p.push(`clientPaymentDate ${String(rawGet.clientPaymentDate ?? 'ausente')}`);
-  if (!b) p.push(`busca: ${Array.isArray(x.busca) ? 'cobrança não apareceu' : String(x.busca ?? 'não feita')}`);
-  else if (JSON.stringify(g) !== JSON.stringify(b)) p.push('GET e busca leram a cobrança diferente');
+  // Sem o item da busca: o que o GET sozinho mostra ainda pode divergir; fora isso, não deu para comparar = NÃO VISTO.
+  if (!b) {
+    const motivo = semComparacao(x, g);
+    return item(12, T, p.length ? 'DIVERGE' : 'NÃO VISTO', p.length ? juntar(p) + ' | ' + motivo : motivo);
+  }
+  const comparacao = compararClienteEFatura(x, g, b);
+  if (!comparacao.iguais) p.push(comparacao.visto);
+  else if (JSON.stringify(g) !== JSON.stringify(b)) p.push('GET e busca leram a cobrança diferente em outro campo');
   const d = x.decisao;
   const acao = d && 'acao' in d ? d.acao : `erro ${d && 'erro' in d ? d.erro : 'não rodada'}`;
   if (acao !== 'PRONTO') p.push(`decisão ${acao}${d && 'evidencias' in d && d.evidencias?.length ? ' (' + d.evidencias.join(', ') + ')' : ''}`);
-  const visto = `status ${g.status}, billingType ${g.billingType}, datas ${String(rawGet?.paymentDate)}/${String(rawGet?.clientPaymentDate)}, decisão ${acao}`;
+  const visto = `status ${g.status}, billingType ${g.billingType}, datas ${String(rawGet?.paymentDate)}/${String(rawGet?.clientPaymentDate)}, ${comparacao.visto}, decisão ${acao}`;
   return item(12, T, p.length ? 'DIVERGE' : 'CONFERE', p.length ? juntar(p) + ' | ' + visto : visto);
 }
 
@@ -454,7 +486,7 @@ export async function executarRoteiro(op: OpcoesRoteiro): Promise<{ codigo: numb
     else { escrever(USO); return { codigo: 2 }; }
   }
   if (confirmado && cobranca !== null) { escrever('--cobranca só lê; não use junto com --confirmo-sandbox.'); return { codigo: 2 }; }
-  if (cobranca !== null && (!ID_PROVEDOR.test(cobranca) || !cobranca.startsWith('pay_'))) { escrever('id de cobrança inválido (esperado pay_...).'); return { codigo: 2 }; }
+  if (cobranca !== null && !ehIdDe('pay', cobranca)) { escrever('id de cobrança inválido (esperado pay_..., como no campo "cobranca" do relatório da criação).'); return { codigo: 2 }; }
 
   const chave = op.env.ASAAS_SANDBOX_API_KEY ?? '';
   if (!chave) {

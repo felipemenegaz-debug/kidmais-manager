@@ -35,7 +35,8 @@ type Pagamento = {
 type Conta = { wallet: string; chavesPix: number; clientes: Map<string, string>; pagamentos: Map<string, Pagamento> };
 type Pendencia = 'PERDER_RESPOSTA' | 'TEMPO_ESGOTADO' | 'ERRO_5XX' | 'RECUSA_400' | 'BUSCA_VAZIA' | 'DUPLICAR';
 
-export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: number; validadeQrDias?: number } = {}) {
+export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: number; validadeQrDias?: number; devolucoesVaziasComoLista?: boolean } = {}) {
+  const devolucoesVaziasComoLista = opcoes.devolucoesVaziasComoLista === true;
   const contas = new Map<string, Conta>();
   const revogadas = new Set<string>();
   const pendencias: Array<{ tipo: Pendencia; metodo?: string; caminho?: RegExp }> = [];
@@ -132,7 +133,16 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
       const p = c.pagamentos.get(decodeURIComponent(m[1]));
       if (!p) return json(404, {});
       if (m[2] === '/pixQrCode' && metodo === 'GET') return json(200, { success: true, payload: payloadFalso(p.id, Math.round(p.value * 100)), expirationDate: `${somarDias(p.dueDate, validadeQrDias)} 23:59:59` });
-      if (m[2] === '/refunds' && metodo === 'GET') return pagina(u, p.refunds);
+      if (m[2] === '/refunds' && metodo === 'GET') {
+        // Como o Asaas (visto no sandbox em 19/12/2026): cobrança sem devolução volta com data null, não com lista vazia.
+        // `devolucoesVaziasComoLista` mantém a página vazia ([]) para cobrir os dois formatos.
+        if (p.refunds.length === 0 && !devolucoesVaziasComoLista) {
+          const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0) || 0);
+          const limit = Math.min(100, Math.max(1, Number(u.searchParams.get('limit') ?? 10) || 10));
+          return json(200, { object: 'list', hasMore: false, totalCount: 0, limit, offset, data: null });
+        }
+        return pagina(u, p.refunds);
+      }
       if (!m[2] && metodo === 'GET') return json(200, visivel(p));
     }
     return json(404, {});
