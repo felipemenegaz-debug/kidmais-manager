@@ -1141,6 +1141,7 @@
     "compensacao_centavos",
     "aprovada_em",
     "aprovada_por",
+    "aprovacao_id",
     "removida_em",
     "removida_por",
     "criado_por",

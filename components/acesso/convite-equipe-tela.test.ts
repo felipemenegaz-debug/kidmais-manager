@@ -85,3 +85,24 @@ test('título da aba sem travessão (Fable r1 P3)', () => {
   assert.match(layout, /title: 'Convite de trabalho · iA\.Fest'/);
   assert.doesNotMatch(layout, /\u2014/);
 });
+
+test('r3 (Fable P3): valor com centavos, rótulo (dt) menor que a resposta (dd) e a pergunta da recusa na própria linha', async () => {
+  const m = montar([{ ok: true, data: { ...ABERTA, valorCentavos: 18050, compensacaoCentavos: 5000 } }]);
+  m.render(); m.t.efeitos(); await tique();
+  await (botao(m.render(), 'Ver convite')!.props.onClick as () => Promise<void>)();
+  let a = m.render();
+  assert.match(texto(a), /R\$\s180,50/, 'valor com centavos');
+  assert.match(texto(a), /R\$\s50,00/, 'compensação com centavos');
+  const dts = elementos(a).filter(e => e.type === 'dt'), dds = elementos(a).filter(e => e.type === 'dd');
+  assert.ok(dts.length >= 5 && dts.length === dds.length);
+  for (const e of dts) assert.ok(Number((e.props.style as { opacity?: number })?.opacity) < 1, 'dt mais leve: ' + texto(e));
+  for (const e of dds) assert.equal((e.props.style as { fontWeight?: number })?.fontWeight, 600, 'dd em destaque: ' + texto(e));
+  (botao(a, 'Recusar')!.props.onClick as () => void)();
+  a = m.render();
+  const p = elementos(a).filter(e => e.type === 'p');
+  const pergunta = p.findIndex(e => texto(e) === 'Recusar este convite?');
+  assert.ok(pergunta >= 0, 'a pergunta é um parágrafo só dela');
+  const linhaBotoes = p[pergunta + 1];
+  assert.ok(elementos(linhaBotoes).some(e => e.type === 'button' && texto(e) === 'Sim, recusar'), 'botões no parágrafo seguinte');
+  assert.doesNotMatch(texto(linhaBotoes), /Recusar este convite\?/);
+});

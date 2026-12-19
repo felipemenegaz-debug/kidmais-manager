@@ -25,7 +25,8 @@
  */
 
 export type Desfecho = 'DEFINITIVO' | 'INCERTO';
-export type Aviso = { tipo: string; mensagem: string };
+/** conflitoVisto: só nos convites (M02-F2 r3); ao confirmar, a tela devolve exatamente os conflitos que mostrou. */
+export type Aviso = { tipo: string; mensagem: string; conflitoVisto?: string };
 export type EnvioTela = { url: string; corpo: Record<string, unknown>; sucesso: string };
 /** Envio como vai ao servidor: corpo exato (com confirmarAvisos quando for o caso) e chave de repetição. */
 export type EnvioEfetivo = EnvioTela & { chave: string };
@@ -137,7 +138,9 @@ export function decidir(e: EstadoEnvio, p: Pedido, ids: Ids): { estado: EstadoEn
       return recusa(MSG_RESOLVA_INCERTO);
     case 'AVISOS':
       if (p.tipo === 'CONFIRMAR_AVISOS') {
-        const corpo = { ...e.original.corpo, confirmarAvisos: true };
+        // Convites (r3): a confirmação leva os conflitos mostrados; se o servidor achar um novo, pede para conferir de novo.
+        const vistos = e.avisos.flatMap(a => a.conflitoVisto ? [a.conflitoVisto] : []);
+        const corpo = { ...e.original.corpo, confirmarAvisos: true, ...(vistos.length ? { conflitosVistos: vistos } : {}) };
         return enviar(e.alvo, e.original, { url: e.original.url, corpo, sucesso: 'Salvo com os avisos conferidos.', chave: ids.chave() });
       }
       if (p.tipo === 'VOLTAR_E_AJUSTAR' || p.tipo === 'EDITAR' || p.tipo === 'TROCAR_ALVO') return { estado: LIVRE, efeito: { tipo: 'NENHUM' } };

@@ -20,6 +20,9 @@ type Resposta = Aberta | { situacao: 'INDISPONIVEL' | 'NAO_CONFIRMADO'; mensagem
 
 const INDISPONIVEL = 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.';
 const URL_API = '/api/acesso/equipe';
+/** Rótulo discreto e valor em destaque (P3 da Fable, r3). */
+const DT = { fontSize: '0.85em', opacity: 0.75, marginTop: 10 } as const;
+const DD = { fontWeight: 600, margin: '2px 0 0' } as const;
 const dataHora = (l: string) => `${l.slice(8, 10)}/${l.slice(5, 7)}/${l.slice(0, 4)} às ${l.slice(11, 16)}`;
 
 /** Texto curto para a região viva (o resultado também aparece na tela). */
@@ -66,22 +69,25 @@ export default function ConviteEquipe() {
       <h3 id="convite-detalhes" ref={tituloRef} tabIndex={-1}>Detalhes do convite</h3>
       <p>Olá, {r.nome}! <b>{r.buffet}</b> convida você:</p>
       <dl>
-        <dt>Função</dt><dd>{r.funcao}</dd>
-        {r.tarefas && <><dt>Tarefas</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{r.tarefas}</dd></>}
-        <dt>Turno</dt><dd>{dataHora(r.inicio)} até {r.fim.slice(11, 16)}</dd>
-        {(r.local.estabelecimento || r.local.salao) && <><dt>Local</dt><dd>{[r.local.estabelecimento, r.local.salao].filter(Boolean).join(' · ')}</dd></>}
-        <dt>Valor</dt><dd>{textoValor(r.valorCentavos)}</dd>
-        <dt>Se o buffet dispensar você depois do aceite</dt><dd>{textoCompensacao(r.compensacaoCentavos)}</dd>
-        <dt>Responda até</dt><dd>{dataHora(r.prazo)}</dd>
+        <dt style={DT}>Função</dt><dd style={DD}>{r.funcao}</dd>
+        {r.tarefas && <><dt style={DT}>Tarefas</dt><dd style={{ ...DD, whiteSpace: 'pre-wrap' }}>{r.tarefas}</dd></>}
+        <dt style={DT}>Turno</dt><dd style={DD}>{dataHora(r.inicio)} até {r.fim.slice(11, 16)}</dd>
+        {(r.local.estabelecimento || r.local.salao) && <><dt style={DT}>Local</dt><dd style={DD}>{[r.local.estabelecimento, r.local.salao].filter(Boolean).join(' · ')}</dd></>}
+        <dt style={DT}>Valor</dt><dd style={DD}>{textoValor(r.valorCentavos)}</dd>
+        <dt style={DT}>Se o buffet dispensar você depois do aceite</dt><dd style={DD}>{textoCompensacao(r.compensacaoCentavos)}</dd>
+        <dt style={DT}>Responda até</dt><dd style={DD}>{dataHora(r.prazo)}</dd>
       </dl>
       {!confirmarRecusa ? <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <button type="button" disabled={ocupado} onClick={() => pedir('aceitar')}>{ocupado ? 'Enviando…' : 'Aceitar'}</button>
         <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(true)}>Recusar</button>
-      </p> : <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        <span>Recusar este convite?</span>
-        <button type="button" disabled={ocupado} onClick={() => pedir('recusar')}>Sim, recusar</button>
-        <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(false)}>Voltar</button>
-      </p>}
+      </p> : <>
+        {/* A pergunta fica na própria linha, acima dos botões, também em 360 px. */}
+        <p><strong>Recusar este convite?</strong></p>
+        <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <button type="button" disabled={ocupado} onClick={() => pedir('recusar')}>Sim, recusar</button>
+          <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(false)}>Voltar</button>
+        </p>
+      </>}
     </section>}
     {r?.situacao === 'ACEITA' && <p role="status">Pronto! Você aceitou o convite. O buffet já vê sua confirmação.</p>}
     {r?.situacao === 'RECUSADA' && <p role="status">Convite recusado. Obrigado por responder.</p>}

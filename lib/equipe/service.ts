@@ -33,7 +33,8 @@ export const MSG_TELA_ANTIGA_VAGA = 'Esta vaga foi alterada por outra operação
 export const MSG_TELA_ANTIGA_PRESTADOR = 'Este cadastro foi alterado por outra operação. Atualize a tela.';
 export const MSG_SO_GESTAO_VALOR = 'Somente a Gestão informa valores.';
 
-export type Aviso = { tipo: 'CONFLITO' | 'FORA_DO_HORARIO'; mensagem: string; festaId?: string; inicio?: string; fim?: string };
+/** conflitoVisto: só nos convites (M02-F2 r3), a designação em conflito que a tela mostra e devolve ao confirmar. */
+export type Aviso = { tipo: 'CONFLITO' | 'FORA_DO_HORARIO'; mensagem: string; festaId?: string; inicio?: string; fim?: string; conflitoVisto?: string };
 
 /** 409 com a lista de avisos: o sistema avisa e deixa decidir (o cliente reenvia com confirmarAvisos). */
 export class EquipeAvisos extends FestaError {
@@ -118,10 +119,11 @@ export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: 
       ORDER BY v.inicio`, [empresaId, prestadorId, excetoVagaId, turno.inicio, turno.fim])).rows;
 }
 
-export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null) {
+export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: Intervalo, ref: RefFesta, prestadorId: string | null, vagaId: string | null,
+  comIds = false) {
   const avisos: Aviso[] = [];
   if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
-    avisos.push({ tipo: 'CONFLITO', festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
+    avisos.push({ tipo: 'CONFLITO', ...(comIds ? { conflitoVisto: c.designacao_id } : {}), festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
       mensagem: `O profissional já está escalado como ${c.funcao} de ${local(c.inicio).replace('T', ' ')} a ${local(c.fim).replace('T', ' ')}.` });
   }
   if (foraDoHorario(turno, janelaDaFesta(ref))) avisos.push({ tipo: 'FORA_DO_HORARIO', mensagem: mensagemForaDoHorario(ref) });

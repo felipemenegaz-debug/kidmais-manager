@@ -984,9 +984,11 @@ test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar ta
 test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcação; tudo ou nada, sem alterar coluna, restrição ou linha existente', () => {
   const d = g.MIGRATIONS['168'];
   assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
-    'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()']);
-  // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas): exigem a posse dessas tabelas.
-  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos'], [], true]);
+    'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()',
+    'kidmais168_vaga_invalida_aprovacoes()', 'kidmais168_designacao_do_aceite()']);
+  // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas) e em festa_vagas e festa_designacoes (r3, aprovação
+  // desfeita quando os termos mudam e identidade da designação do aceite): exigem a posse dessas tabelas.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], [], true]);
   assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/);
   const {migration} = g.carregar(raiz, '168');
   // REFERENCES exigido = alvos das FKs da SQL que a própria 168 não cria (derivado da SQL, não copiado).
@@ -999,7 +1001,9 @@ test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcaçã
   assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
   // Gatilhos: dois no aceite (tabela nova) e os dois da remarcação, AFTER UPDATE de colunas específicas, em tabela existente.
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')),
-    ['festa_vaga_aceites', 'festa_vaga_aceites', 'contrato_fluxos', 'fechamentos']);
+    ['festa_vaga_aceites', 'festa_vaga_aceites', 'contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes']);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_vagas_invalida_aprovacoes AFTER UPDATE OF funcao, tarefas, inicio, fim, ref_estabelecimento_id, ref_salao_id ON public\.festa_vagas$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_designacoes_do_aceite BEFORE UPDATE OF empresa_id, vaga_id, prestador_id ON public\.festa_designacoes$/m);
   assert.match(migration, /^CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public\.contrato_fluxos$/m);
   assert.match(migration, /^CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public\.fechamentos$/m);
   assert.doesNotMatch(migration, /ALTER TABLE/);

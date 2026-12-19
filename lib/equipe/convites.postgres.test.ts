@@ -45,6 +45,7 @@ type Conv = {
   comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
   consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<Convites>;
   MSG_TERMOS_MUDARAM: string; MSG_JA_HA_CONVITE: string; MSG_LISTA_MUDOU: string; MOTIVO_NOVA_APROVACAO: string; MSG_NAO_APROVADA: string; MSG_CONVITES_INDISPONIVEIS: string; MSG_CONVITE_FECHADO: string;
+  MSG_APROVACAO_MUDOU: string; MSG_CONFLITOS_DEMAIS: string;
 };
 type Pub = { responderConvitePublico(raw: unknown): Promise<R & { situacao: string; termos?: string; valorCentavos?: number | null }>; INDISPONIVEL: R; VAGA_PREENCHIDA: R; CONVITE_ENCERRADO: R;
   NAO_CONFIRMADO: R; MOTIVO_REMARCADA: string };
@@ -53,6 +54,7 @@ type Eq = {
   comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
   comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }>;
   MSG_TELA_ANTIGA_VAGA: string; MSG_SO_GESTAO_VALOR: string;
+  conflitos(tx: unknown, empresaId: string, prestadorId: string, turno: { inicio: Date; fim: Date }, excetoVagaId: string | null): Promise<Array<{ designacao_id: string }>>;
 };
 type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
 type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string | null> };
@@ -198,12 +200,21 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
     // Atalhos pelos serviços reais.
     const eqCmd = (p: Festa, corpo: R, g: P = gA, c = c1) => naTela(c, () => eq.comandarEquipe(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...corpo }, g.ctx()));
     const DA_LISTA = new Set(["adicionar_reserva", "reordenar_reservas", "remover_reserva", "aprovar_reserva"]);
-    /** Comando como a tela manda: nos comandos da lista, a versão da lista (e no aprovar a revisão da vaga) lidas na hora, salvo se o teste passar outras. */
+    /**
+     * Comando como a tela manda: nos comandos da lista, a versão da lista e a revisão da vaga lidas na hora; no criar_oferta, o id
+     * da aprovação que a leitura mostra e, com confirmarAvisos, os conflitos que a tela mostraria. O teste pode passar outros.
+     */
     const cmd = async (p: Festa, corpo: R, g: P = gA, c = c1) => {
       const extra: R = {};
-      if (DA_LISTA.has(String(corpo.acao)) && !("lista" in corpo)) {
+      if (DA_LISTA.has(String(corpo.acao)) && !("lista" in corpo && "revisao" in corpo)) {
         const v = await naTela(c1, () => cv.consultarConvitesDaFesta(p.festaId, g.ctx())).then((l) => l.vagas.find((x) => x.vagaId === corpo.vagaId), () => undefined);
-        if (v) { extra.lista = v.lista; if (corpo.acao === "aprovar_reserva") extra.revisao = v.revisao; }
+        if (v) { extra.lista = v.lista; extra.revisao = v.revisao; }
+      }
+      if (corpo.acao === "criar_oferta" && typeof corpo.reservaId === "string") {
+        const r = await um("SELECT r.aprovacao_id::text AS a, r.prestador_id::text AS p, r.empresa_id::text AS e, v.inicio, v.fim FROM festa_vaga_reservas r JOIN festa_vagas v ON v.id = r.vaga_id WHERE r.id = $1::uuid", [corpo.reservaId]).catch(() => undefined);
+        if (r && !("aprovacao" in corpo)) extra.aprovacao = r.a ?? randomUUID();
+        if (r && corpo.confirmarAvisos && !("conflitosVistos" in corpo))
+          extra.conflitosVistos = (await eq.conflitos(executor(c3), r.e, r.p, { inicio: r.inicio, fim: r.fim }, String(corpo.vagaId))).map((x) => x.designacao_id).slice(0, 50);
       }
       return naTela(c, () => cv.comandarConvites(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...extra, ...corpo }, g.ctx()));
     };
@@ -228,6 +239,8 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       segredos.push(r.segredo);
       return r;
     }
+    /** Id opaco da aprovação que a leitura mostra (para as chamadas diretas ao serviço). */
+    const aprovacaoDe = async (reservaId: string) => (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id = $1::uuid", [reservaId])).a as string;
     const termosDe = async (segredo: string) => {
       const v = await publico({ acao: "ver", segredo });
       assert.equal(v.situacao, "ABERTA");
@@ -247,7 +260,7 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
         assert.equal((await lerEq(p)).vagas[0].titular?.prestadorId, ana, "F1 segue escalando");
         const l = await ler(p);
         assert.equal(l.instalado, false);
-        await assert.rejects(cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: ana, lista: "0".repeat(64) }), erro(503, new RegExp(cv.MSG_CONVITES_INDISPONIVEIS)));
+        await assert.rejects(cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: ana, lista: "0".repeat(64), revisao: 1 }), erro(503, new RegExp(cv.MSG_CONVITES_INDISPONIVEIS)));
         assert.deepEqual(await publico({ acao: "ver", segredo: randomBytes(32).toString("base64url") }), pub.INDISPONIVEL);
       });
       return;
@@ -300,12 +313,13 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       await assert.rejects(cmd(p, { acao: "criar_oferta", vagaId, revisao: v.revisao, reservaId, prazoMinutos: 60, valorCentavos: 18000, confirmarAvisos: true }, opA),
         erro(403, new RegExp(eq.MSG_SO_GESTAO_VALOR)), "operador mandando valor");
       await assert.rejects(cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 0 }, opA), erro(403, new RegExp(eq.MSG_SO_GESTAO_VALOR)));
-      // Outro turno: a aprovação deixa de valer.
+      // Outro turno: a aprovação deixa de existir no mesmo comando (r3, gatilho da 168) e a tela diz por quê.
       await eqCmd(p, { acao: "editar_vaga", vagaId, revisao: v.revisao, funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio: "16:00", horaFim: "20:00", confirmarAvisos: true });
       v = await vagaC(p, vagaId);
-      assert.equal(v.reservas[0].aprovada, true); assert.equal(v.reservas[0].aprovacaoVale, false);
+      assert.equal(v.reservas[0].aprovada, false); assert.equal(v.reservas[0].aprovacaoVale, false);
+      assert.equal((v.reservas[0] as R).aprovacaoInvalidada, true);
       await assert.rejects(cmd(p, { acao: "criar_oferta", vagaId, revisao: v.revisao, reservaId, prazoMinutos: 60, confirmarAvisos: true }),
-        erro(409, new RegExp(cv.MSG_TERMOS_MUDARAM.slice(0, 30))), "outro turno");
+        erro(409, new RegExp(cv.MSG_NAO_APROVADA)), "outro turno");
       // Reaprovado no turno novo, quem só opera cria a oferta da reserva aprovada.
       await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
       const o = await oferta(p, vagaId, reservaId, opA);
@@ -412,9 +426,9 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
         const i1 = await prestador("Ivo Duas Sintético"), i2 = await prestador("Iara Duas Sintética");
         const vagaId = await novaVaga(p);
         const ra = await reservaAprovada(p, vagaId, i1), rb = await reservaAprovada(p, vagaId, i2);
-        const rev = (await vagaC(p, vagaId)).revisao;
+        const rev = (await vagaC(p, vagaId)).revisao, apA = await aprovacaoDe(ra);
         const r = await corrida(primeira, /INSERT INTO festa_vaga_ofertas/,
-          () => cv.comandarConvites(p.festaId, { acao: "criar_oferta", chave: randomUUID(), versaoId: p.versao, vagaId, revisao: rev, reservaId: ra, prazoMinutos: 60, confirmarAvisos: true }, gA.ctx()),
+          () => cv.comandarConvites(p.festaId, { acao: "criar_oferta", chave: randomUUID(), versaoId: p.versao, vagaId, revisao: rev, reservaId: ra, aprovacao: apA, prazoMinutos: 60, confirmarAvisos: true }, gA.ctx()),
           (c) => cmd(p, { acao: "criar_oferta", vagaId, revisao: rev, reservaId: rb, prazoMinutos: 60, confirmarAvisos: true }, gA2, c));
         segredos.push(String(r.a.segredo));
         assert.deepEqual(r.b, { erro: `409:${eq.MSG_TELA_ANTIGA_VAGA}` });
@@ -615,8 +629,9 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const { reservaId: rb } = await cmd(pb, { acao: "adicionar_reserva", vagaId: vb, prestadorId: xb }, gB) as { reservaId: string };
       await cmd(pb, { acao: "aprovar_reserva", vagaId: vb, reservaId: rb, valorCentavos: 12345, compensacaoCentavos: 0 }, gB);
       const oa = await oferta(pa, va, ra);
+      const apB = await aprovacaoDe(rb);
       const revB = (await naTela(c1, () => cv.consultarConvitesDaFesta(pb.festaId, gB.ctx()))).vagas[0].revisao;
-      const ob = await naTela(c1, () => cv.comandarConvites(pb.festaId, { acao: "criar_oferta", chave: randomUUID(), versaoId: pb.versao, vagaId: vb, revisao: revB, reservaId: rb, prazoMinutos: 60, confirmarAvisos: true }, gB.ctx())) as { ofertaId: string; segredo: string };
+      const ob = await naTela(c1, () => cv.comandarConvites(pb.festaId, { acao: "criar_oferta", chave: randomUUID(), versaoId: pb.versao, vagaId: vb, revisao: revB, reservaId: rb, aprovacao: apB, prazoMinutos: 60, confirmarAvisos: true }, gB.ctx())) as { ofertaId: string; segredo: string };
       segredos.push(ob.segredo);
       // O link de A aceita só em A.
       assert.equal((await publico({ acao: "aceitar", segredo: oa.segredo, termos: await termosDe(oa.segredo) })).situacao, "ACEITA");
@@ -639,7 +654,7 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const q = await prestador("Quim Repete Sintético");
       const vagaId = await novaVaga(p);
       const reservaId = await reservaAprovada(p, vagaId, q);
-      const corpo = { acao: "criar_oferta", chave: randomUUID(), versaoId: p.versao, vagaId, revisao: (await vagaC(p, vagaId)).revisao, reservaId, prazoMinutos: 60, confirmarAvisos: true };
+      const corpo = { acao: "criar_oferta", chave: randomUUID(), versaoId: p.versao, vagaId, revisao: (await vagaC(p, vagaId)).revisao, reservaId, aprovacao: await aprovacaoDe(reservaId), prazoMinutos: 60, confirmarAvisos: true };
       const r1 = await naTela(c1, () => cv.comandarConvites(p.festaId, corpo, gA.ctx())) as R;
       const r2 = await naTela(c1, () => cv.comandarConvites(p.festaId, corpo, gA.ctx())) as R;
       segredos.push(String(r1.segredo));
@@ -685,16 +700,23 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const p = await festaFormal(A);
       const x = await prestador("Xavier Cadeia Sintético"), y = await prestador("Yara Cadeia Sintética"), z = await prestador("Zeca Cadeia Sintético");
       const v1 = await novaVaga(p), v2 = await novaVaga(p);
-      const o1 = await oferta(p, v1, await reservaAprovada(p, v1, x));
+      const rx = await reservaAprovada(p, v1, x);
+      const o1 = await oferta(p, v1, rx);
       const ry = await reservaAprovada(p, v2, y);
       const o2 = await oferta(p, v2, ry);
       const outroB = await prestador("Bruno Cadeia B Sintético", gB);
       await rejeita("UPDATE festa_vaga_ofertas SET prestador_id = $2::uuid WHERE id = $1::uuid", [o1.ofertaId, y], "23503");
       await rejeita("UPDATE festa_vaga_ofertas SET reserva_id = $2::uuid WHERE id = $1::uuid", [o1.ofertaId, ry], "23503");
+      await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, 'LINK_ABERTO', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v2, rx, o1.ofertaId, x], "23503");
+      await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, prestador_id, tipo, origem, dados)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'RESERVA_REMOVIDA', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v1, ry, y], "23503");
+      // r3: evento que cita oferta sem reserva e profissional (o nulo pularia a chave composta) é recusado pela cadeia.
       await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, oferta_id, tipo, origem, dados)
-        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'LINK_ABERTO', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v2, o1.ofertaId], "23503");
-      await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, tipo, origem, dados)
-        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'RESERVA_REMOVIDA', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v1, ry], "23503");
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'LINK_ABERTO', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v1, o1.ofertaId], "23514", /kidmais168_eventos_cadeia_check/);
+      // r3: oferta de Xavier com o profissional Yara (mesma vaga e reserva certa) também é recusada.
+      await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, 'LINK_ABERTO', 'SISTEMA', '{}'::jsonb)`, [A, p.festaId, v1, rx, o1.ofertaId, y], "23503");
       await rejeita(`INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, tipo, origem, dados)
         VALUES ($1::uuid, $2::uuid, $3::uuid, 'LINK_ABERTO', 'SISTEMA', '{}'::jsonb)`, [B, p.festaId, v1], "23503");
       await rejeita("UPDATE festa_vaga_ofertas SET prestador_id = $2::uuid WHERE id = $1::uuid", [o1.ofertaId, outroB], "23503");
@@ -784,6 +806,130 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.deepEqual(await publico({ acao: "aceitar", segredo: oD.segredo, termos: await termosDe(oD.segredo) }), pub.NAO_CONFIRMADO);
       assert.equal(await estado(oD.ofertaId), "ABERTA");
       assert.equal(await designacoes(vD), 0);
+    });
+
+    // ---------------------------------------------------------------- r3: o que a tela mostrou é o que vale
+    await t.test("r3: ida e volta do turno não revalida a aprovação; reordenar mantém aprovação e convite aberto", async () => {
+      const p = await festaFormal(A);
+      const ana = await prestador("Ana Ida Volta Sintética"), bia = await prestador("Bia Ida Volta Sintética");
+      const vagaId = await novaVaga(p);
+      const ra = await reservaAprovada(p, vagaId, ana), rb = await reservaAprovada(p, vagaId, bia);
+      const vista = await aprovacaoDe(ra);
+      const editar = async (ini: string, fim: string) => eqCmd(p, { acao: "editar_vaga", vagaId, revisao: (await vagaC(p, vagaId)).revisao, funcao: "Monitor", tarefas: "Recreação",
+        data: p.data, horaInicio: ini, horaFim: fim, confirmarAvisos: true });
+      await editar("16:00", "20:00"); await editar("15:00", "19:00");
+      const v = await vagaC(p, vagaId);
+      assert.deepEqual(v.reservas.map((r) => [r.aprovada, (r as R).aprovacaoInvalidada]), [[false, true], [false, true]], "aprovações desfeitas e não voltam");
+      await assert.rejects(cmd(p, { acao: "criar_oferta", vagaId, revisao: v.revisao, reservaId: ra, aprovacao: vista, prazoMinutos: 60, confirmarAvisos: true }),
+        erro(409, new RegExp(cv.MSG_NAO_APROVADA)), "convite com a aprovação de antes da ida e volta");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE reserva_id = $1::uuid AND tipo = 'APROVACAO_INVALIDADA'", [ra])).n), 1);
+      // Reaprovadas: reordenar não muda o id da aprovação nem fecha o convite aberto.
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId: ra, valorCentavos: 18000, compensacaoCentavos: 0 });
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId: rb, valorCentavos: 18000, compensacaoCentavos: 0 });
+      const antes = [await aprovacaoDe(ra), await aprovacaoDe(rb)];
+      const o = await oferta(p, vagaId, ra);
+      await cmd(p, { acao: "reordenar_reservas", vagaId, ordem: [rb, ra] });
+      assert.deepEqual([await aprovacaoDe(ra), await aprovacaoDe(rb)], antes, "reordenar mantém as aprovações");
+      assert.equal(await estado(o.ofertaId), "ABERTA", "reordenar mantém o convite aberto");
+    });
+
+    await t.test("r3: criar_oferta exige a aprovação que a tela mostrou; mesmos termos mantêm o id; quem só opera recebe o id sem valores", async () => {
+      const p = await festaFormal(A);
+      const cia = await prestador("Cia Aprovação Sintética");
+      const vagaId = await novaVaga(p);
+      const reservaId = await reservaAprovada(p, vagaId, cia, 18000, 0);
+      const doOperador = (await vagaC(p, vagaId, opA)).reservas[0] as Reserva & { aprovacao?: string };
+      assert.match(String(doOperador.aprovacao), /^[0-9a-f-]{36}$/, "id opaco na leitura do operador");
+      assert.ok(!JSON.stringify(await ler(p, opA)).includes("18000"), "sem valor para quem só opera");
+      // Gestão aprova de novo com os MESMOS termos: o id não muda e a tela do operador continua valendo.
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+      assert.equal(await aprovacaoDe(reservaId), doOperador.aprovacao);
+      // Gestão troca 180 por 220 depois da leitura do operador: o convite pedido com a aprovação antiga é recusado.
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 22000, compensacaoCentavos: 0 });
+      const rev = (await vagaC(p, vagaId)).revisao;
+      await assert.rejects(cmd(p, { acao: "criar_oferta", vagaId, revisao: rev, reservaId, aprovacao: doOperador.aprovacao, prazoMinutos: 60, confirmarAvisos: true }, opA),
+        erro(409, new RegExp(cv.MSG_APROVACAO_MUDOU)));
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [vagaId])).n), 0);
+      const o = await oferta(p, vagaId, reservaId, opA);
+      assert.equal((await um("SELECT valor_centavos::int AS v FROM festa_vaga_ofertas WHERE id = $1::uuid", [o.ofertaId])).v, 22000);
+    });
+
+    await t.test("r3: conflito novo entre a leitura e o convite pede confirmação de novo; mais de 50 conflitos recusa com mensagem clara", async () => {
+      const data = dataUnica();
+      const pA = await festaFormal(A, data), pB = await festaFormal(A, data), pE = await festaFormal(A, data);
+      const s = await prestador("Saulo Conflito Visto Sintético");
+      const vA = await novaVaga(pA);
+      await eqCmd(pA, { acao: "designar", vagaId: vA, revisao: 1, prestadorId: s, confirmarAvisos: true });
+      const dA = (await um("SELECT id::text AS id FROM festa_designacoes WHERE vaga_id = $1::uuid AND fim_vigencia IS NULL", [vA])).id as string;
+      const vB = await novaVaga(pB);
+      const rB = await reservaAprovada(pB, vB, s);
+      // A tela mostrou só o conflito de A; antes do toque, Saulo é escalado em E no mesmo horário.
+      const vE = await novaVaga(pE);
+      await eqCmd(pE, { acao: "designar", vagaId: vE, revisao: 1, prestadorId: s, confirmarAvisos: true });
+      const dE = (await um("SELECT id::text AS id FROM festa_designacoes WHERE vaga_id = $1::uuid AND fim_vigencia IS NULL", [vE])).id as string;
+      const rev = (await vagaC(pB, vB)).revisao;
+      await assert.rejects(cmd(pB, { acao: "criar_oferta", vagaId: vB, revisao: rev, reservaId: rB, prazoMinutos: 60, confirmarAvisos: true, conflitosVistos: [dA] }),
+        (e: unknown) => (e as { status?: number }).status === 409 && ((e as { avisos?: Array<{ conflitoVisto?: string }> }).avisos ?? []).map((a) => a.conflitoVisto).filter(Boolean).sort().join() === [dA, dE].sort().join(),
+        "conflito novo: confere de novo com os dois");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [vB])).n), 0);
+      const o = await cmd(pB, { acao: "criar_oferta", vagaId: vB, revisao: rev, reservaId: rB, prazoMinutos: 60, confirmarAvisos: true, conflitosVistos: [dE, dA] }) as { ofertaId: string; segredo: string };
+      segredos.push(o.segredo);
+      assert.deepEqual(((await um("SELECT conflitos_autorizados::text[] AS c FROM festa_vaga_ofertas WHERE id = $1::uuid", [o.ofertaId])).c as string[]).sort(), [dA, dE].sort());
+      // 51 escalas no mesmo horário: recusa clara (nunca um recorte silencioso dos 50 primeiros).
+      const pM = await festaFormal(A), pN = await festaFormal(A, pM.data);
+      const m = await prestador("Moacir Cinquenta e Um Sintético");
+      const molde = await novaVaga(pM);
+      await emTx(async () => {
+        const vagas = (await c3.query<{ id: string }>(`INSERT INTO festa_vagas (empresa_id, festa_id, funcao, inicio, fim, ref_versao_id, ref_data, criado_por)
+          SELECT empresa_id, festa_id, 'Monitor ' || g, inicio, fim, ref_versao_id, ref_data, criado_por FROM festa_vagas, generate_series(1, 51) g WHERE id = $1::uuid RETURNING id::text AS id`, [molde])).rows;
+        for (const v of vagas) await c3.query("INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, valor_centavos, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 1000, $4::uuid)", [A, v.id, m, gA.u]);
+      });
+      const vN = await novaVaga(pN);
+      const rN = await reservaAprovada(pN, vN, m);
+      await assert.rejects(cmd(pN, { acao: "criar_oferta", vagaId: vN, revisao: (await vagaC(pN, vN)).revisao, reservaId: rN, prazoMinutos: 60, confirmarAvisos: true }),
+        erro(409, new RegExp(cv.MSG_CONFLITOS_DEMAIS)));
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [vN])).n), 0);
+    });
+
+    await t.test("r3: adicionar, remover e reordenar com a revisão antiga da vaga recebem tela antiga", async () => {
+      const p = await festaFormal(A);
+      const d1 = await prestador("Dora Revisão Sintética"), d2 = await prestador("Duda Revisão Sintética"), d3 = await prestador("Dino Revisão Sintético");
+      const vagaId = await novaVaga(p);
+      const { reservaId: r1 } = await cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: d1 }) as { reservaId: string };
+      const { reservaId: r2 } = await cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: d2 }) as { reservaId: string };
+      const visto = await vagaC(p, vagaId);
+      // Outra tela muda a vaga (só as tarefas): a lista é a mesma, a revisão não.
+      await eqCmd(p, { acao: "editar_vaga", vagaId, revisao: visto.revisao, funcao: "Monitor", tarefas: "Recreação e lanche", data: p.data, horaInicio: "15:00", horaFim: "19:00", confirmarAvisos: true }, gA2);
+      assert.equal((await vagaC(p, vagaId)).lista, visto.lista, "a lista não mudou");
+      const antiga = { lista: visto.lista, revisao: visto.revisao };
+      await assert.rejects(cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: d3, ...antiga }), erro(409, new RegExp(eq.MSG_TELA_ANTIGA_VAGA)), "adicionar");
+      await assert.rejects(cmd(p, { acao: "remover_reserva", vagaId, reservaId: r1, ...antiga }), erro(409, new RegExp(eq.MSG_TELA_ANTIGA_VAGA)), "remover");
+      await assert.rejects(cmd(p, { acao: "reordenar_reservas", vagaId, ordem: [r2, r1], ...antiga }), erro(409, new RegExp(eq.MSG_TELA_ANTIGA_VAGA)), "reordenar");
+      assert.deepEqual((await vagaC(p, vagaId)).reservas.map((r) => r.id), [r1, r2], "nada mudou");
+    });
+
+    await t.test("r3: gerar link novo e revogar com o prazo vencendo no meio gravam VENCIDA com evento e não entregam segredo", async () => {
+      for (const acao of ["gerar_link", "revogar_oferta"] as const) {
+        const p = await festaFormal(A);
+        const pr = await prestador(`Prazo ${acao} Sintético`);
+        const vagaId = await novaVaga(p);
+        const o = await oferta(p, vagaId, await reservaAprovada(p, vagaId, pr));
+        const hashAntes = (await um("SELECT token_hash FROM festa_vaga_ofertas WHERE id = $1::uuid", [o.ofertaId])).token_hash as string;
+        await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() + interval '1500 milliseconds' WHERE id = $1::uuid", [o.ofertaId]);
+        barreira = { conexao: c1, trecho: /FOR UPDATE OF o/, chegou: adiado(), seguir: adiado() };
+        const bar = barreira;
+        const corpo = acao === "gerar_link" ? { acao, vagaId, ofertaId: o.ofertaId } : { acao, vagaId, ofertaId: o.ofertaId, motivo: "Revogado no prazo (sintético)" };
+        const pa = cmd(p, corpo);
+        await bar.chegou.p;
+        await new Promise((fim) => setTimeout(fim, 1700));
+        bar.seguir.liberar();
+        const r = await pa as R;
+        assert.equal(r.vencida, true, acao); assert.equal(r.segredo, undefined, `${acao}: nenhum segredo`);
+        const linha = await um("SELECT estado, motivo_fim, token_hash, emissoes::int AS n FROM festa_vaga_ofertas WHERE id = $1::uuid", [o.ofertaId]);
+        assert.deepEqual([linha.estado, linha.motivo_fim, linha.token_hash, linha.n], ["VENCIDA", "Prazo encerrado", hashAntes, 1], acao);
+        assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [o.ofertaId])).n), 1, acao);
+        assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo IN ('LINK_GERADO', 'OFERTA_REVOGADA')", [o.ofertaId])).n), 0, acao);
+      }
     });
 
     // ---------------------------------------------------------------- r2: repetição de aceite e recusa

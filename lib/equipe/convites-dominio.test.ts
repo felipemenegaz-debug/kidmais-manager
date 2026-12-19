@@ -6,6 +6,7 @@ import {
   PRAZO_MIN_MINUTOS, proximaReserva, segredoConfere, situacaoDaVaga, termosDaVaga, textoCompensacao, vencida, versaoDaLista,
 } from './convites-dominio.ts';
 import { spawnSync } from 'node:child_process';
+import { diaEHora, reaisComCentavos, textoValor } from './convites-mensagem.ts';
 import { comandoConviteSchema, respostaPublicaSchema } from './convites-schema.ts';
 
 const vaga = { funcao: 'Monitor', tarefas: 'Recreação', inicio: '2027-06-05T18:00:00Z', fim: '2027-06-05T22:00:00Z', ref_estabelecimento_id: null, ref_salao_id: null };
@@ -95,12 +96,19 @@ test('schemas: segredo só no formato certo; aceitar e recusar exigem os termos 
   assert.equal(respostaPublicaSchema.safeParse({ acao: 'aceitar', segredo, termos: 'a'.repeat(64) }).success, true);
   assert.equal(respostaPublicaSchema.safeParse({ acao: 'ver', segredo: segredo + 'x' }).success, false);
   assert.equal(respostaPublicaSchema.safeParse({ acao: 'ver', segredo, extra: 1 }).success, false);
-  const base = { chave: crypto.randomUUID(), versaoId: crypto.randomUUID(), vagaId: crypto.randomUUID(), reservaId: crypto.randomUUID(), revisao: 1 };
+  const base = { chave: crypto.randomUUID(), versaoId: crypto.randomUUID(), vagaId: crypto.randomUUID(), reservaId: crypto.randomUUID(), revisao: 1, aprovacao: crypto.randomUUID() };
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 59 }).success, false, 'menos de 1 hora');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 10080 }).success, true, '7 dias');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 10081 }).success, false, 'mais de 7 dias');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: PRAZO_MAX_MINUTOS + 1 }).success, false);
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60 }).success, true);
+  // r3: o convite leva o id da aprovação que a tela mostrou e no máximo 50 conflitos vistos.
+  const { aprovacao: _a, ...semAprovacao } = base;
+  void _a;
+  assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...semAprovacao, prazoMinutos: 60 }).success, false, 'sem a aprovação vista');
+  const ids = (n: number) => Array.from({ length: n }, () => crypto.randomUUID());
+  assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(50) }).success, true, '50 conflitos');
+  assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(51) }).success, false, '51 conflitos');
 });
 
 test('r2: a tela oferece só prazos que o servidor e a 168 aceitam', () => {
@@ -112,25 +120,27 @@ test('r2: a tela oferece só prazos que o servidor e a 168 aceitam', () => {
   assert.match(sql, /prazo - criado_em BETWEEN interval '1 hour' AND interval '7 days'/);
 });
 
-test('r2: comandos da lista de reservas exigem a versão da lista; aprovar exige também a revisão da vaga', () => {
+test('r2/r3: comandos da lista de reservas exigem a versão da lista e a revisão da vaga', () => {
   const ids = { chave: crypto.randomUUID(), versaoId: crypto.randomUUID(), vagaId: crypto.randomUUID() };
   const lista = 'b'.repeat(64);
   const casos = [
-    { acao: 'adicionar_reserva', prestadorId: crypto.randomUUID() },
-    { acao: 'reordenar_reservas', ordem: [crypto.randomUUID()] },
-    { acao: 'remover_reserva', reservaId: crypto.randomUUID() },
+    { acao: 'adicionar_reserva', prestadorId: crypto.randomUUID(), revisao: 2 },
+    { acao: 'reordenar_reservas', ordem: [crypto.randomUUID()], revisao: 2 },
+    { acao: 'remover_reserva', reservaId: crypto.randomUUID(), revisao: 2 },
     { acao: 'aprovar_reserva', reservaId: crypto.randomUUID(), revisao: 2, valorCentavos: 100, compensacaoCentavos: 0 },
   ];
   for (const c of casos) {
     assert.equal(comandoConviteSchema.safeParse({ ...ids, ...c }).success, false, c.acao + ' sem lista');
     assert.equal(comandoConviteSchema.safeParse({ ...ids, ...c, lista }).success, true, c.acao + ' com lista');
   }
-  const { revisao: _r, ...semRevisao } = casos[3] as { revisao: number };
-  void _r;
-  assert.equal(comandoConviteSchema.safeParse({ ...ids, ...semRevisao, lista }).success, false, 'aprovar sem revisão');
+  for (const c of casos) {
+    const { revisao: _r, ...semRevisao } = c as { revisao: number };
+    void _r;
+    assert.equal(comandoConviteSchema.safeParse({ ...ids, ...semRevisao, lista }).success, false, c.acao + ' sem revisão');
+  }
 });
 
-test('r2: versão da lista muda com ordem, aprovação, termos, valor, compensação, entrada e saída', () => {
+test('r2/r3: versão da lista muda com ordem, aprovação (inclusive o id), termos, valor, compensação, entrada e saída', () => {
   const a = { id: 'a', ordem: 1, aprovada_em: null, termos_hash: null, valor_centavos: null, compensacao_centavos: null };
   const b = { id: 'b', ordem: 2, aprovada_em: '2027-01-01 10:00:00+00', termos_hash: 'c'.repeat(64), valor_centavos: 100, compensacao_centavos: 0 };
   const v = versaoDaLista([a, b]);
@@ -140,6 +150,7 @@ test('r2: versão da lista muda com ordem, aprovação, termos, valor, compensa�
     [{ ...b, ordem: 1 }, { ...a, ordem: 2 }], [a], [a, b, { ...a, id: 'c', ordem: 3 }],
     [a, { ...b, aprovada_em: '2027-01-01 10:00:01+00' }], [a, { ...b, termos_hash: 'd'.repeat(64) }],
     [a, { ...b, valor_centavos: 101 }], [a, { ...b, compensacao_centavos: 1 }], [{ ...a, ordem: 7 }, b],
+    [a, { ...b, aprovacao_id: 'outra-aprovacao' }],
   ]) assert.notEqual(versaoDaLista(outra), v, JSON.stringify(outra));
 });
 
@@ -162,4 +173,14 @@ test('r2: a mensagem pronta lê o turno local da vaga (sem fuso) pelos próprios
     assert.match(r.stdout, /no dia 05\/06, das 15:00 às 19:30\./, TZ);
     assert.match(r.stdout, /responda até 04\/06 às 12:00/, TZ);
   }
+});
+
+test('r3: datas do painel em dd/mm às hh:mm (São Paulo) e valor da página pública com centavos', () => {
+  assert.equal(diaEHora(new Date('2027-06-04T15:05:00Z')), '04/06 às 12:05');
+  assert.equal(diaEHora('2027-12-31T23:30:00Z'), '31/12 às 20:30');
+  assert.match(reaisComCentavos(18000), /^R\$\s180,00$/);
+  assert.match(reaisComCentavos(18050), /^R\$\s180,50$/);
+  assert.match(textoValor(123456), /^R\$\s1\.234,56$/);
+  assert.equal(textoValor(null), 'a combinar com o buffet');
+  assert.match(textoCompensacao(5000), /^R\$\s50,00$/);
 });

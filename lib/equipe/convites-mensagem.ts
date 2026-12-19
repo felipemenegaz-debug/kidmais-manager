@@ -1,4 +1,4 @@
-import { localSaoPaulo, reais } from './domain.ts';
+import { localSaoPaulo } from './domain.ts';
 
 /** Convites da equipe (M02-F2): mensagem pronta e links. Sem dependência de servidor (a tela usa direto). */
 
@@ -33,7 +33,16 @@ export function linkWhatsApp(telefone: string | null, texto: string) {
 /** Link do convite: o segredo vai no fragmento. */
 export function linkDoConvite(origem: string, segredo: string) { return `${origem.replace(/\/+$/, '')}/acesso/equipe#t=${segredo}`; }
 
-export function textoValor(centavos: number | null) { return centavos === null ? 'a combinar com o buffet' : reais(centavos); }
+/** Data e hora no horário de São Paulo para a tela: "04/06 às 15:00" (P3 da r2: prazo e histórico do painel). */
+export function diaEHora(d: Date | string) { const x = dataHora(d); return x.data + ' às ' + x.hora; }
+
+/** Valor em reais sempre com centavos ("R$ 180,00"): é o valor do convite, sem arredondar na leitura (P3 da r2). */
+export function reaisComCentavos(centavos: number) {
+  const inteiro = Math.trunc(centavos / 100), resto = Math.abs(centavos % 100);
+  return 'R$ ' + inteiro.toLocaleString('pt-BR') + ',' + String(resto).padStart(2, '0');
+}
+
+export function textoValor(centavos: number | null) { return centavos === null ? 'a combinar com o buffet' : reaisComCentavos(centavos); }
 
 /** Compensação por dispensa: vazio ou zero = "sem compensação" (decisão 5 do maestro), nunca "R$ 0,00". */
-export function textoCompensacao(centavos: number | null | undefined) { return !centavos ? 'sem compensação' : reais(centavos); }
+export function textoCompensacao(centavos: number | null | undefined) { return !centavos ? 'sem compensação' : reaisComCentavos(centavos); }

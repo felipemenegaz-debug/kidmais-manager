@@ -89,6 +89,11 @@ test("168: postcheck recusa a 168 alterada; precheck recusa base sem a 167", { s
     [POS, "", "CREATE OR REPLACE FUNCTION public.kidmais168_aceite_imutavel() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS $f$ BEGIN RETURN NEW; END $f$", /funções divergentes/],
     [POS, "", "ALTER FUNCTION public.kidmais168_aceite_imutavel() SECURITY DEFINER", /funções divergentes/],
     [POS, "", "CREATE FUNCTION public.kidmais168_extra() RETURNS int LANGUAGE sql AS 'SELECT 1'", /funções divergentes/],
+    // r3: os gatilhos novos em tabelas existentes também entram no postcheck.
+    [POS, "", "DROP TRIGGER kidmais168_vagas_invalida_aprovacoes ON public.festa_vagas", /gatilhos divergentes/],
+    [POS, "", "DROP TRIGGER kidmais168_designacoes_do_aceite ON public.festa_designacoes", /gatilhos divergentes/],
+    [POS, "", "ALTER TABLE public.festa_equipe_convite_eventos DROP CONSTRAINT kidmais168_eventos_cadeia_check", /restrições de festa_equipe_convite_eventos divergentes/],
+    [POS, "", "ALTER TABLE public.festa_vaga_reservas DROP COLUMN aprovacao_id CASCADE", /colunas de festa_vaga_reservas divergentes/],
   ];
   for (const [check, preparo, mutacao, re] of casos) {
     await a.query("BEGIN");
@@ -151,8 +156,10 @@ test("168: relações pela cadeia real; uma oferta aberta por vaga, token único
     await nega(RES, [B, xb.festa, va, pb, 1, usuario], /kidmais168_reservas_vaga_fk/, "reserva de B na vaga de A");
     await nega(RES, [A, xb.festa, va, pa2, 2, usuario], /kidmais168_reservas_vaga_fk/, "vaga com festa de outra empresa");
     await nega("UPDATE festa_vaga_reservas SET termos_hash = $2 WHERE id = $1", [ra, "d".repeat(64)], /kidmais168_reservas_aprovacao_check/, "hash sem aprovação");
-    await a.query("UPDATE festa_vaga_reservas SET termos_hash = $2, aprovada_em = now(), aprovada_por = $3, valor_centavos = 18000, compensacao_centavos = 0 WHERE id = $1",
-      [ra, "d".repeat(64), usuario]);
+    await nega("UPDATE festa_vaga_reservas SET termos_hash = $2, aprovada_em = now(), aprovada_por = $3, valor_centavos = 18000, compensacao_centavos = 0 WHERE id = $1",
+      [ra, "d".repeat(64), usuario], /kidmais168_reservas_aprovacao_check/, "aprovação sem id (r3)");
+    const APROVA = "UPDATE festa_vaga_reservas SET termos_hash = $2, aprovada_em = now(), aprovada_por = $3, valor_centavos = 18000, compensacao_centavos = 0, aprovacao_id = gen_random_uuid() WHERE id = $1";
+    await a.query(APROVA, [ra, "d".repeat(64), usuario]);
 
     const OF = `INSERT INTO festa_vaga_ofertas (empresa_id, festa_id, vaga_id, reserva_id, prestador_id, vaga_revisao, termos, termos_hash, valor_centavos,
       compensacao_centavos, prazo, token_hash, criado_por) VALUES ($1, $2, $3, $4, $5, 1, '{}'::jsonb, $6, 18000, 0, clock_timestamp() + $7::interval, $8, $9) RETURNING id`;
@@ -177,12 +184,37 @@ test("168: relações pela cadeia real; uma oferta aberta por vaga, token único
     await nega("DELETE FROM festa_vaga_aceites WHERE id = $1", [ac], /aceite é imutável/, "aceite apagado");
     assert.equal((await a.query("SELECT origem FROM festa_vaga_aceites WHERE id = $1", [ac])).rows[0].origem, "POSSE_DO_LINK");
 
-    const EV = "INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, oferta_id, tipo, origem, usuario_id) VALUES ($1, $2, $3, $4, $5, $6, $7)";
-    await a.query(EV, [A, xa.festa, va, oa2, "OFERTA_ACEITA", "POSSE_DO_LINK", null]);
-    await a.query(EV, [A, xa.festa, va, oa2, "OFERTA_CRIADA", "PAINEL", usuario]);
-    await nega(EV, [A, xa.festa, va, oa2, "OFERTA_ACEITA", "POSSE_DO_LINK", usuario], /kidmais168_eventos_origem_check/, "posse do link com usuário");
-    await nega(EV, [A, xa.festa, va, oa2, "OFERTA_CRIADA", "PAINEL", null], /kidmais168_eventos_origem_check/, "painel sem usuário");
-    await nega(EV, [B, xb.festa, vb, oa2, "OFERTA_CRIADA", "PAINEL", usuario], /kidmais168_eventos_oferta_fk/, "evento de B com oferta de A");
+    const EV = "INSERT INTO festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, usuario_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+    await a.query(EV, [A, xa.festa, va, ra, oa2, pa, "OFERTA_ACEITA", "POSSE_DO_LINK", null]);
+    await a.query(EV, [A, xa.festa, va, ra, oa2, pa, "OFERTA_CRIADA", "PAINEL", usuario]);
+    await nega(EV, [A, xa.festa, va, ra, oa2, pa, "OFERTA_ACEITA", "POSSE_DO_LINK", usuario], /kidmais168_eventos_origem_check/, "posse do link com usuário");
+    await nega(EV, [A, xa.festa, va, ra, oa2, pa, "OFERTA_CRIADA", "PAINEL", null], /kidmais168_eventos_origem_check/, "painel sem usuário");
+    await nega(EV, [B, xb.festa, vb, ra, oa2, pb, "OFERTA_CRIADA", "PAINEL", usuario], /kidmais168_eventos_(oferta|reserva)_fk/, "evento de B com oferta de A");
+    // r3: evento coerente entre oferta, reserva e profissional (sem nulo que pule a chave composta).
+    const rb2 = await id(RES, [A, xa.festa, va, pa2, 2, usuario]);
+    await nega(EV, [A, xa.festa, va, rb2, oa2, pa2, "OFERTA_CRIADA", "PAINEL", usuario], /kidmais168_eventos_oferta_fk/, "oferta de Ana com reserva de Bia");
+    await nega(EV, [A, xa.festa, va, ra, oa2, pa2, "OFERTA_CRIADA", "PAINEL", usuario], /kidmais168_eventos_(oferta|reserva)_fk/, "oferta e reserva de Ana com profissional Bia");
+    await nega(EV, [A, xa.festa, va, null, oa2, null, "OFERTA_CRIADA", "PAINEL", usuario], /kidmais168_eventos_cadeia_check/, "oferta sem reserva e sem profissional");
+    await nega(EV, [A, xa.festa, va, ra, null, null, "RESERVA_ADICIONADA", "PAINEL", usuario], /kidmais168_eventos_cadeia_check/, "reserva sem profissional");
+    // r3: a designação citada pelo aceite não muda de identidade; encerrar a vigência continua permitido.
+    await nega("UPDATE festa_designacoes SET prestador_id = $2 WHERE id = $1", [des, pa2], /designação de um aceite não muda/, "designação do aceite trocou de profissional");
+    const vc = await id(VAGA, [A, xa.festa, xa.versao, usuario, "2027-04-01 20:00"]);
+    await nega("UPDATE festa_designacoes SET vaga_id = $2 WHERE id = $1", [des, vc], /designação de um aceite não muda|kidmais/, "designação do aceite trocou de vaga");
+    await a.query("SAVEPOINT fim");
+    await a.query("UPDATE festa_designacoes SET fim_vigencia = clock_timestamp(), motivo_fim = 'Encerrada no teste', encerrada_por = $2 WHERE id = $1", [des, usuario]);
+    await a.query("ROLLBACK TO SAVEPOINT fim");
+    // r3: mudar termos da vaga apaga a aprovação no mesmo comando e registra o evento; ida e volta não revalida.
+    const rc = await id(RES, [A, xa.festa, vc, pa, 1, usuario]);
+    await a.query(APROVA, [rc, "d".repeat(64), usuario]);
+    await a.query("UPDATE festa_vagas SET inicio = inicio + interval '1 hour', fim = fim + interval '1 hour' WHERE id = $1", [vc]);
+    await a.query("UPDATE festa_vagas SET inicio = inicio - interval '1 hour', fim = fim - interval '1 hour' WHERE id = $1", [vc]);
+    const r3 = (await a.query("SELECT aprovada_em, aprovacao_id, termos_hash FROM festa_vaga_reservas WHERE id = $1", [rc])).rows[0];
+    assert.deepEqual([r3.aprovada_em, r3.aprovacao_id, r3.termos_hash], [null, null, null], "aprovação apagada e não volta com o turno antigo");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_equipe_convite_eventos WHERE reserva_id = $1 AND tipo = 'APROVACAO_INVALIDADA' AND origem = 'SISTEMA'", [rc])).rows[0].n, 1);
+    // Mudança que não é de termo (ordem da lista) não mexe na aprovação.
+    await a.query(APROVA, [rc, "d".repeat(64), usuario]);
+    await a.query("UPDATE festa_vaga_reservas SET ordem = 5 WHERE id = $1", [rc]);
+    assert.ok((await a.query("SELECT aprovacao_id FROM festa_vaga_reservas WHERE id = $1", [rc])).rows[0].aprovacao_id, "reordenar mantém a aprovação");
     await assert.rejects(a.query(CONFIRMA + corpo(DOWN)), /há reservas ou convites gravados/, "down com dado");
   } finally { await a.query("ROLLBACK"); }
   assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_vaga_ofertas")).rows[0].n, 0);

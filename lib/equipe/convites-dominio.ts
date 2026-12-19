@@ -49,16 +49,17 @@ export function segredoConfere(segredo: string, hashGravado: string) {
 export const PRAZO_MIN_MINUTOS = 60;
 export const PRAZO_MAX_MINUTOS = 7 * 24 * 60;
 
-export type ReservaVersao = { id: string; ordem: number; aprovada_em: string | null; termos_hash: string | null; valor_centavos: number | null; compensacao_centavos: number | null };
+export type ReservaVersao = { id: string; ordem: number; aprovada_em: string | null; termos_hash: string | null; valor_centavos: number | null; compensacao_centavos: number | null;
+  aprovacao_id?: string | null };
 
 /**
  * Versão da lista de reservas ativas de uma vaga (r2, P1): o hash de id, ordem e aprovação (data, termos, valor e
- * compensação) de cada reserva ativa, na ordem da lista. A tela manda a versão que viu; com a vaga travada, versão
+ * compensação e id da aprovação, r3) de cada reserva ativa, na ordem da lista. A tela manda a versão que viu; com a vaga travada, versão
  * diferente = "a lista mudou" (reordenar, aprovar, adicionar ou remover sobre uma lista que outra pessoa já mudou).
  * Não muda a revisão da vaga: reordenar não derruba o convite aberto.
  */
 export function versaoDaLista(reservas: ReservaVersao[]) {
-  const linhas = reservas.map(r => [r.id, r.ordem, r.aprovada_em ?? '', r.termos_hash ?? '', r.valor_centavos ?? '', r.compensacao_centavos ?? ''].join('|'));
+  const linhas = reservas.map(r => [r.id, r.ordem, r.aprovada_em ?? '', r.termos_hash ?? '', r.valor_centavos ?? '', r.compensacao_centavos ?? '', r.aprovacao_id ?? ''].join('|'));
   return createHash('sha256').update(linhas.join('\n'), 'utf8').digest('hex');
 }
 

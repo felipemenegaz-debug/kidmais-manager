@@ -63,7 +63,7 @@ test('rótulos com o nome em Aprovar, Convidar e Remover; aviso ao lado de "Gera
   assert.match(texto(a), /sem compensação/, 'compensação zero aparece como "sem compensação"');
 });
 
-test('resultado incerto repetido sem segredo: explica que o convite já estava criado e como montar a mensagem (Fable r1 P2)', async () => {
+test('resultado incerto repetido sem segredo: no Gerar link novo explica que o link já tinha sido trocado (Fable r2 P3)', async () => {
   const m = montar(() => convites(true), [
     async () => { throw new Error('rede'); },
     ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', repetido: true }),
@@ -74,8 +74,26 @@ test('resultado incerto repetido sem segredo: explica que o convite já estava c
   a = await clicar(m, 'Tentar de novo');
   assert.equal(m.posts.length, 2);
   assert.equal(m.posts[1].corpo.chave, m.posts[0].corpo.chave, 'mesma chave na repetição');
-  assert.match(texto(a), /O convite já estava criado\. Toque em Gerar link novo para montar a mensagem\./);
+  assert.match(texto(a), /O link já tinha sido trocado\. Toque em Gerar link novo para montar a mensagem\./);
+  assert.doesNotMatch(texto(a), /já estava criado/);
   assert.doesNotMatch(texto(a), /Mensagem pronta/);
+  // Na criação o texto continua o do convite criado.
+  const fonte = (await import('node:fs')).readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
+  assert.match(fonte, /e\.corpo\.acao === 'gerar_link' \? MSG_REPETIDO_LINK_TROCADO : MSG_REPETIDO_SEM_LINK/);
+});
+
+test('r3: Gerar link novo com o prazo vencido no servidor avisa que nada foi gerado e não mostra mensagem', async () => {
+  const m = montar(() => convites(true), [ok({ vagaId: VAGA, ofertaId: OFERTA, vencida: true })]);
+  await pronto(m);
+  const a = await clicar(m, 'Gerar link novo');
+  assert.match(texto(a), /O convite venceu antes do comando: nenhum link novo foi gerado/);
+  assert.doesNotMatch(texto(a), /Mensagem pronta/);
+});
+
+test('r3: o prazo do convite aparece em dd/mm às hh:mm', async () => {
+  const m = montar(() => convites(true), []);
+  const a = await pronto(m);
+  assert.match(texto(a), /04\/06 às 12:00/);
 });
 
 test('link novo: copiar sem área de transferência mostra a nota; WhatsApp é botão', async () => {
@@ -100,7 +118,7 @@ test('link novo: copiar sem área de transferência mostra a nota; WhatsApp é b
   }
 });
 
-test('comandos da lista levam a versão vista; aprovar leva também a revisão da vaga', async () => {
+test('r3: comandos da lista levam a versão vista e a revisão da vaga; criar convite leva a aprovação vista', async () => {
   const g = globalThis as { window?: unknown };
   const antes = g.window;
   g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true };
@@ -110,11 +128,13 @@ test('comandos da lista levam a versão vista; aprovar leva também a revisão d
     await clicar(m, 'Remover Ana Souza');
     assert.equal(m.posts[0].corpo.acao, 'remover_reserva');
     assert.equal(m.posts[0].corpo.lista, LISTA);
+    assert.equal(m.posts[0].corpo.revisao, 3, 'remover leva a revisão da vaga');
   } finally { g.window = antes; }
   const fonte = (await import('node:fs')).readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
   assert.match(fonte, /acao: 'aprovar_reserva', \.\.\.base, vagaId: form\.vaga\.id, revisao: form\.vaga\.revisao, lista: listaDaVaga\(form\.vaga\.id\)/);
-  assert.match(fonte, /acao: 'adicionar_reserva', \.\.\.base, vagaId: form\.vaga\.id, lista: listaDaVaga\(form\.vaga\.id\)/);
-  assert.match(fonte, /acao: 'reordenar_reservas', lista: c\.lista/);
+  assert.match(fonte, /acao: 'adicionar_reserva', \.\.\.base, vagaId: form\.vaga\.id, revisao: revisaoDaVaga\(form\.vaga\.id, form\.vaga\.revisao\), lista: listaDaVaga\(form\.vaga\.id\)/);
+  assert.match(fonte, /acao: 'reordenar_reservas', revisao: c\.revisao, lista: c\.lista/);
+  assert.match(fonte, /acao: 'criar_oferta', \.\.\.base, vagaId: form\.vaga\.id, revisao: form\.vaga\.revisao, reservaId: form\.reserva\.id, aprovacao: form\.reserva\.aprovacao/);
 });
 
 test('Essencial com convite aberto: só o aviso do topo e o botão de revogar (sem gerar link nem convidar)', async () => {
