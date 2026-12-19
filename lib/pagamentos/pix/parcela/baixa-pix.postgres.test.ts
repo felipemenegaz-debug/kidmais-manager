@@ -53,7 +53,7 @@ const { pixDaParcelaDoContrato } = carregar<Recebimento>("lib/pagamentos/pix/rec
 const { confirmarRecebimentoPix, jaConferi } = carregar<Confirmacao>("lib/pagamentos/pix/parcela/confirmacao.ts");
 const { baixarRecebimentoNoTenant } = carregar<Baixa>("lib/financeiro/baixa.ts");
 const { hojeBrasilia } = carregar<Banco>("lib/pagamentos/pix/parcela/banco.ts");
-const { montarBrCodeEstatico } = carregar<typeof import("../brcode.ts")>("lib/pagamentos/pix/brcode.ts");
+const { montarBrCodeEstatico, crc16 } = carregar<typeof import("../brcode.ts")>("lib/pagamentos/pix/brcode.ts");
 
 type Sim = ReturnType<typeof criarSimuladorAsaas>;
 type Deps = Parameters<typeof emitirPixDaParcela>[0];
@@ -381,11 +381,17 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
     // --- r15 P2: BR Code inválido na emissão (HTTP 200, validade futura, payload "AAAA..."): a cobrança fica ATIVA ligada pelo
     // id, sem QR gravado nem entregue; o pedido seguinte não repete o POST; a leitura busca o QR de novo pelo id (GET) e só grava
     // quando o provedor devolve um BR Code válido. r16 P2: a emissão recebe um Pix ESTÁTICO pela chave, com o valor emitido e
-    // CRC certo (pagaria sem liquidar a cobrança): também não é entregue nem gravado.
-    {
+    // CRC certo (pagaria sem liquidar a cobrança): também não é entregue nem gravado. r17 P2: idem para o dinâmico com a
+    // localização em porta inválida (99999), CRC certo, que nenhum pagador consegue abrir.
+    const tlvQr = (id: string, v: string) => id + String(v.length).padStart(2, "0") + v;
+    const semCrc = tlvQr("00", "01") + tlvQr("01", "12") + tlvQr("26", tlvQr("00", "br.gov.bcb.pix") + tlvQr("25", "pix.example:99999/q"))
+      + tlvQr("52", "0000") + tlvQr("53", "986") + tlvQr("54", "100.00") + tlvQr("58", "BR") + tlvQr("59", "Buffet") + tlvQr("60", "Sao Paulo")
+      + tlvQr("62", tlvQr("05", "***")) + "6304";
+    const portaInvalida = semCrc + crc16(semCrc);
+    const estaticoQr = montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 });
+    for (const [rotulo, estatico] of [["estático", estaticoQr], ["porta 99999", portaInvalida]] as const) {
       let qrRuim = true;
       let ruins = 0;
-      const estatico = montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 });
       const fetchQr: typeof sim.fetch = async (url, init) => {
         const r = await sim.fetch(url, init);
         if (!qrRuim || !String(url).endsWith("/pixQrCode")) return r;
@@ -397,9 +403,9 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
       const qrAntes = () => sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho.endsWith("/pixQrCode")).length;
       const gets0 = qrAntes();
       const r1 = await emitirPixDaParcela(deps({ fetch: fetchQr }), A.id, cq.parcelas[0]);
-      assert.equal(ruins, 1, "a emissão recebeu o QR estático");
-      assert.equal(r1.ok, false, "QR inválido (estático) nunca é entregue");
-      assert.equal(JSON.stringify(r1).includes(estatico), false, "o código estático não aparece na resposta");
+      assert.equal(ruins, 1, `a emissão recebeu o QR ruim (${rotulo})`);
+      assert.equal(r1.ok, false, `QR inválido (${rotulo}) nunca é entregue`);
+      assert.equal(JSON.stringify(r1).includes(estatico), false, `o código ruim (${rotulo}) não aparece na resposta`);
       assert.equal((r1 as { motivo?: string }).motivo, "PIX_EM_ANDAMENTO");
       const [q1] = await cobrancas(db, cq.parcelas[0]);
       assert.deepEqual([q1.estado, Boolean(q1.id_externo), q1.copia_e_cola], ["ATIVA", true, null], "ligada pelo id, sem QR gravado");

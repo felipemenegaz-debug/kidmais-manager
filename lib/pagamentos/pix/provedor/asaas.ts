@@ -383,35 +383,49 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       // r16 P2: só serve o cliente cujo CPF/CNPJ devolvido (só dígitos) é o do contratante. Documento diferente = ignorado;
       // sem documento = confirmado pela consulta individual. Nada confirmado e item sem documento que a consulta não
       // esclarece = INCERTO, antes de qualquer POST (nem cliente às cegas nem cobrança em nome de outro pagador).
-      const vivo = (c: unknown) => Boolean(c) && typeof c === 'object' && (c as { deleted?: unknown }).deleted !== true;
-      const docDe = (c: unknown) => {
-        const bruto = (c as { cpfCnpj?: unknown }).cpfCnpj;
-        return typeof bruto === 'string' && bruto.trim() ? bruto.replace(/\D/g, '') : null;
+      // r17 P2: "não serve" (false) só quando está PROVADO: documento devolvido diferente, ou o próprio item marcado como
+      // apagado. Qualquer resposta que não esclareça (item que não é objeto, sem id válido, outro id, sem documento, erro ou
+      // 404 da consulta individual) = INCERTO antes de qualquer POST.
+      const objeto = (c: unknown): c is Record<string, unknown> => typeof c === 'object' && c !== null && !Array.isArray(c);
+      const apagado = (c: Record<string, unknown>) => c.deleted === true;
+      // Documento só conta como prova com 11 ou 14 dígitos; mascarado ("***"), parcial ou de outro tipo = não esclarece (null).
+      const docDe = (c: Record<string, unknown>) => {
+        const bruto = c.cpfCnpj;
+        const digitos = typeof bruto === 'string' ? bruto.replace(/\D/g, '') : '';
+        return /^(\d{11}|\d{14})$/.test(digitos) ? digitos : null;
       };
-      const confere = (c: unknown) => vivo(c) && docDe(c) === doc;
-      const achados = (await listaInteira(`/customers?cpfCnpj=${doc}`, confere)).filter(vivo);
-      const certo = achados.find(confere);
-      if (certo) return texto((certo as { id?: unknown }).id, ID_PROVEDOR);
+      const confere = (c: unknown) => objeto(c) && !apagado(c) && docDe(c) === doc;
+      const lidos = await listaInteira(`/customers?cpfCnpj=${doc}`, confere);
+      const certo = lidos.find(confere) as Record<string, unknown> | undefined;
+      if (certo) return texto(certo.id, ID_PROVEDOR);
+      // Sem cliente provado: item da lista que não é objeto não esclarece quem existe para o documento.
+      if (!lidos.every(objeto)) throw new ProvedorPixError('INCERTO');
+      const achados = (lidos as Record<string, unknown>[]).filter((c) => !apagado(c));
       const semDocumento = achados.filter((c) => docDe(c) === null);
       if (semDocumento.length > CONFERENCIAS_CLIENTE_MAX) throw new ProvedorPixError('INCERTO');
       const confirmado = async (cid: string) => {
         let item: unknown;
         try {
+          // 404 de um id que a lista (ou o POST) acabou de devolver não prova nada: INCERTO, como qualquer erro.
           item = await chamar('GET', `/customers/${id(cid)}`);
         } catch {
           throw new ProvedorPixError('INCERTO');
         }
-        if (!vivo(item) || texto((item as { id?: unknown }).id, ID_PROVEDOR) !== cid) return false;
+        if (!objeto(item) || item.id !== cid) throw new ProvedorPixError('INCERTO');
+        // Apagado é o próprio cliente (id conferido) dizendo que não pode ser usado: provado que não serve.
+        if (apagado(item)) return false;
         const d = docDe(item);
         if (d === null) throw new ProvedorPixError('INCERTO');
         return d === doc;
       };
       for (const c of semDocumento) {
-        const cid = texto((c as { id?: unknown }).id, ID_PROVEDOR);
+        const cid = texto(c.id, ID_PROVEDOR);
         if (await confirmado(cid)) return cid;
       }
       const criado = await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true });
-      const novo = texto((criado as { id?: unknown }).id, ID_PROVEDOR);
+      // O cliente criado só vale com o documento certo e vivo; sem documento, confirmado pela consulta (que precisa dizer sim).
+      if (!objeto(criado) || apagado(criado)) throw new ProvedorPixError('INCERTO');
+      const novo = texto(criado.id, ID_PROVEDOR);
       const docCriado = docDe(criado);
       if (docCriado === null ? !await confirmado(novo) : docCriado !== doc) throw new ProvedorPixError('INCERTO');
       return novo;

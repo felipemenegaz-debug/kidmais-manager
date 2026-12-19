@@ -571,6 +571,21 @@ test("r15 P2: BR Code do provedor conferido pela estrutura TLV, campos obrigató
   ];
   for (const [rotulo, payload] of dinamicos) assert.equal(brCodeValido(payload, 10000), false, rotulo);
   assert.equal(brCodeValido(conta(tlv("25", "qr.asaas.example/" + "a".repeat(60))), 10000), true, "URL de 77 (limite)");
+  // r17 P2: a localização tem de ser uma URL https válida que o construtor URL não reescreve.
+  const aceitas = ["pix.example:8443/q", "pix.example:1/q", "pix.example:65535/q", "pix.example:443/q", "PIX.Example/Q", "pix.example/a%2Fb",
+    "pix.example/a/", "pix.example/a..b", "pix.invalid/pay_abc123", "qr.asaas.example/qr/cobv/9f8e7d6c"];
+  for (const loc of aceitas) assert.equal(brCodeValido(conta(tlv("25", loc)), 10000), true, `aceita ${loc}`);
+  const recusadas: Array<[string, string]> = [
+    ["porta 99999", "pix.example:99999/q"], ["porta 0", "pix.example:0/q"], ["porta 65536", "pix.example:65536/q"],
+    ["porta com zero à esquerda (reescrita)", "pix.example:08443/q"], ["porta vazia", "pix.example:/q"],
+    ["% solto", "pix.example/a%zz"], ["% truncado", "pix.example/a%2"], ["// no caminho", "pix.example/a//b"], ["// logo após o host", "pix.example//q"],
+    ["segmento .", "pix.example/./b"], ["segmento ..", "pix.example/a/../b"], ["segmento .. codificado", "pix.example/a/%2e%2e/b"],
+    ["segmento . codificado misto", "pix.example/a/.%2E/b"], ["segmento .. no fim", "pix.example/a/.."],
+    ["IPv4", "10.0.0.1/q"], ["IPv4 curto (reescrito)", "1.2.3/q"], ["último rótulo hexadecimal", "pix.0x7f/q"],
+    ["IDN punycode", "xn--p1ai.example/q"], ["rótulo reservado ab--", "ab--cd.example/q"], ["ponto final no host", "pix.example./q"],
+    ["rótulo vazio", "pix..example/q"], ["rótulo de 64", "a".repeat(64) + ".example/q"], ["fragmento", "pix.example/q#x"],
+  ];
+  for (const [rotulo, loc] of recusadas) assert.equal(brCodeValido(conta(tlv("25", loc)), 10000), false, rotulo);
   const valido = brCode();
   const ruins: Array<[string, string]> = [
     ["vinte letras A", "A".repeat(20)],
@@ -617,7 +632,9 @@ test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no 
   const corpos = [`{"payload":"${"A".repeat(20)}","expirationDate":"2027-02-02 23:59:59"}`,
     `{"payload":"${brCode().slice(0, -4)}0000","expirationDate":"2027-02-02 23:59:59"}`,
     // r16 P2: estático pela chave, com o valor emitido e CRC certo.
-    JSON.stringify({ payload: montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 }), expirationDate: "2027-02-02 23:59:59" })];
+    JSON.stringify({ payload: montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 }), expirationDate: "2027-02-02 23:59:59" }),
+    // r17 P2: dinâmico com CRC certo e localização em porta inválida.
+    JSON.stringify({ payload: brCode({ conta: tlv("00", "br.gov.bcb.pix") + tlv("25", "pix.example:99999/q") }), expirationDate: "2027-02-02 23:59:59" })];
   for (const corpo of corpos) {
     const fetchRuim: FetchPix = async (url, init) => (String(url).endsWith("/pixQrCode") ? new Response(corpo, { status: 200 }) : sim.fetch(url, init));
     const ruim = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: fetchRuim, env: ENV });
@@ -636,7 +653,11 @@ function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; c
     const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
     if (metodo === "GET" && caminho === "/customers") return json({ hasMore: false, totalCount: r.lista.length, data: r.lista });
     const m = caminho.match(/^\/customers\/(.+)$/);
-    if (metodo === "GET" && m) return m[1] in (r.individual ?? {}) ? json(r.individual![m[1]]) : json({}, 404);
+    if (metodo === "GET" && m) {
+      if (!(m[1] in (r.individual ?? {}))) return json({}, 404);
+      const resposta = r.individual![m[1]] as { __status?: number };
+      return resposta && typeof resposta === "object" && resposta.__status ? json({}, resposta.__status) : json(resposta);
+    }
     if (metodo === "POST" && caminho === "/customers") return json(r.criado ?? { id: "cus_novo", cpfCnpj: "52998224725" });
     return json({}, 404);
   };
@@ -662,20 +683,51 @@ test("r16 P2: cliente só é reutilizado (ou aceito da criação) com o CPF/CNPJ
   assert.deepEqual(confirmado.chamadas, ["GET /customers", "GET /customers/cus_sem"]);
   const individualOutro = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: false, cpfCnpj: "11144477735" } } });
   assert.equal(await garantir(individualOutro), "cus_novo", "a consulta mostra outro CPF: ignorado");
-  // Sem documento e a consulta não esclarece (sem documento, 404 ou outro id): INCERTO, sem POST.
-  for (const [rotulo, individual] of [
+  // r17 P2: a consulta mostra o PRÓPRIO cliente apagado (id conferido): provado que não serve; cria o certo.
+  const individualApagado = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: true } } });
+  assert.equal(await garantir(individualApagado), "cus_novo", "o próprio cliente apagado: ignorado");
+  assert.deepEqual(individualApagado.chamadas, ["GET /customers", "GET /customers/cus_sem", "POST /customers"]);
+  // Sem documento e a consulta não esclarece: INCERTO, sem POST. r17 P2: outro id (com ou sem o documento certo), corpo sem
+  // id, corpo que não é objeto, 404 de um id que a lista acabou de devolver e erro do provedor também.
+  const naoEsclarece: Array<[string, Record<string, unknown>]> = [
     ["consulta sem documento", { cus_sem: { id: "cus_sem", deleted: false } }],
     ["consulta 404", {}],
+    ["consulta 500", { cus_sem: { __status: 500 } }],
     ["consulta com outro id e o documento certo", { cus_sem: { id: "cus_x", deleted: false, cpfCnpj: doc } }],
-  ] as const) {
+    ["consulta com outro id e outro documento", { cus_sem: { id: "cus_x", deleted: false, cpfCnpj: "11144477735" } }],
+    ["consulta com outro id apagado", { cus_sem: { id: "cus_x", deleted: true } }],
+    ["consulta sem id", { cus_sem: { deleted: false, cpfCnpj: "11144477735" } }],
+    ["consulta sem id e apagada", { cus_sem: { deleted: true } }],
+    ["consulta em lista", { cus_sem: [{ id: "cus_sem", deleted: false, cpfCnpj: "11144477735" }] }],
+    ["consulta texto", { cus_sem: "cus_sem" }],
+    ["consulta nula", { cus_sem: null }],
+  ];
+  for (const [rotulo, individual] of naoEsclarece) {
     const c = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual });
-    if (rotulo === "consulta com outro id e o documento certo") {
-      assert.equal(await garantir(c), "cus_novo", rotulo);
-      continue;
-    }
     await assert.rejects(garantir(c), classe("INCERTO"), rotulo);
     assert.equal(c.chamadas.some((x) => x.startsWith("POST")), false, `${rotulo}: nenhum POST`);
   }
+  // r17 P2: item da lista que não é objeto (sem cliente provado) = INCERTO, sem POST; com o certo na lista, o certo vale.
+  for (const lixo of [null, "cus_x", 42, ["cus_x"]]) {
+    const c = clientes({ lista: [lixo] });
+    await assert.rejects(garantir(c), classe("INCERTO"), `item ${JSON.stringify(lixo)}`);
+    assert.deepEqual(c.chamadas, ["GET /customers"]);
+  }
+  assert.equal(await garantir(clientes({ lista: [null, { id: "cus_certo", cpfCnpj: doc }] })), "cus_certo");
+  // Documento mascarado, parcial ou de outro tipo na lista não prova nada: vai para a consulta individual; se ela também não
+  // esclarece, INCERTO sem POST.
+  for (const cpfCnpj of ["***", "529.***.***-25", "5299822472", 52998224725]) {
+    const c = clientes({ lista: [{ id: "cus_m", deleted: false, cpfCnpj }], individual: { cus_m: { id: "cus_m", deleted: false, cpfCnpj } } });
+    await assert.rejects(garantir(c), classe("INCERTO"), `documento ${JSON.stringify(cpfCnpj)}`);
+    assert.deepEqual(c.chamadas, ["GET /customers", "GET /customers/cus_m"]);
+  }
+  const mascaradoConfirmado = clientes({ lista: [{ id: "cus_m", deleted: false, cpfCnpj: "***" }], individual: { cus_m: { id: "cus_m", deleted: false, cpfCnpj: doc } } });
+  assert.equal(await garantir(mascaradoConfirmado), "cus_m", "mascarado na lista, confirmado pela consulta");
+  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo", cpfCnpj: "***" } })), classe("INCERTO"), "criação com documento mascarado e sem confirmação");
+  // Lista com o certo sem id válido: INCERTO (nunca POST).
+  const certoSemId = clientes({ lista: [{ cpfCnpj: doc }] });
+  await assert.rejects(garantir(certoSemId), classe("INCERTO"));
+  assert.deepEqual(certoSemId.chamadas, ["GET /customers"]);
   // Muitos sem documento: INCERTO sem consultar um a um nem criar.
   const muitos = clientes({ lista: Array.from({ length: 6 }, (_, i) => ({ id: `cus_${i}`, deleted: false })) });
   await assert.rejects(garantir(muitos), classe("INCERTO"));
@@ -686,6 +738,20 @@ test("r16 P2: cliente só é reutilizado (ou aceito da criação) com o CPF/CNPJ
   assert.equal(await garantir(criadoSem), "cus_novo");
   assert.deepEqual(criadoSem.chamadas, ["GET /customers", "POST /customers", "GET /customers/cus_novo"]);
   await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo" } })), classe("INCERTO"), "criação sem documento e sem confirmação");
+  // r17 P2: a mesma régua para o cliente devolvido pelo POST (um POST só, nunca um segundo).
+  const criacoes: Array<[string, unknown, Record<string, unknown>]> = [
+    ["criado apagado", { id: "cus_novo", deleted: true, cpfCnpj: doc }, {}],
+    ["criado sem id", { cpfCnpj: doc }, {}],
+    ["criado em lista", [{ id: "cus_novo", cpfCnpj: doc }], {}],
+    ["criado sem documento, consulta com outro id", { id: "cus_novo" }, { cus_novo: { id: "cus_x", deleted: false, cpfCnpj: doc } }],
+    ["criado sem documento, consulta apagada", { id: "cus_novo" }, { cus_novo: { id: "cus_novo", deleted: true } }],
+    ["criado sem documento, consulta com outro CPF", { id: "cus_novo" }, { cus_novo: { id: "cus_novo", deleted: false, cpfCnpj: "11144477735" } }],
+  ];
+  for (const [rotulo, criado, individual] of criacoes) {
+    const c = clientes({ lista: [], criado, individual });
+    await assert.rejects(garantir(c), classe("INCERTO"), rotulo);
+    assert.equal(c.chamadas.filter((x) => x.startsWith("POST")).length, 1, `${rotulo}: um POST só`);
+  }
   // O simulador devolve o documento como o Asaas: o cliente criado é reaproveitado sem consulta individual.
   const { sim, p } = local();
   const primeiro = await p.garantirCliente({ nome: "Maria", cpfCnpj: doc });
