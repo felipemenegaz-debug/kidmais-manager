@@ -1,5 +1,5 @@
 import { atribuirContatoDoSite, empresaDoSiteKidmais, ID_CAMPANHA } from '../../../marketing/site-kidmais.ts';
-import { sqlVinculoTriagem } from '../../../marketing/auditoria-triagem.ts';
+import { sqlMotivoExclusaoTriagem, sqlVinculoTriagem } from '../../../marketing/auditoria-triagem.ts';
 import { createHash } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts.ts';
 import { concluirDeclaracao } from './registro-origem.ts';
@@ -165,15 +165,18 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
   if (!linha) return 'SEM_PENDENCIA';
   const c = linha.c;
   const limpar = () => tx.query("UPDATE whatsapp_atendimento_conversas SET oportunidade_pendente_em=NULL, contexto=contexto-'campanhaSitePendente'-'pedidoFestaMensagemId'-'pedidoOrigemMensagemId'-'origemDeclaradaEntradaId' WHERE id=$1", [c.id]);
+  const idEntrada = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v) ? v : null;
+  const ultimo = idEntrada(c.contexto?.pedidoFestaMensagemId);
+  let primeiro = idEntrada(c.contexto?.pedidoOrigemMensagemId) ?? ultimo;
+  let entrada = idEntrada(c.contexto?.origemDeclaradaEntradaId);
+  let campanha = c.contexto?.campanhaSitePendente;
   async function atribuir(contatoId: string, pedidoNovo: boolean) {
-    const campanha = c.contexto?.campanhaSitePendente, ultimo = c.contexto?.pedidoFestaMensagemId;
     // 162: primeiro a prova (anúncio assinado pela Meta ou protocolo do clique no site); a referência escrita na mensagem,
     // que pode ser copiada, só vale quando nenhuma chegada comprovada serve ao pedido. Falha da prova não cai na referência.
     // r2 (P1): falha da atribuição não desfaz o cartão nem adia a conversa. r3: o cartão segue sem campanha, nada é guardado.
-    const chegada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro: c.contexto?.pedidoOrigemMensagemId ?? ultimo, ultimo }, contatoId, pedidoNovo);
+    const chegada = await atribuirChegada(tx, { id: c.id, empresa: c.empresa_id, ambiente: c.ambiente }, { primeiro, ultimo }, contatoId, pedidoNovo);
     const falhou = chegada === 'FALHOU' || (chegada === 'SEM_CHEGADA' && typeof campanha === 'string' && !await atribuirSemDesfazer(tx, c.empresa_id, contatoId, campanha));
     if (falhou && sinal) sinal.atribuicaoFalhou = true;
-    const entrada = c.contexto?.origemDeclaradaEntradaId;
     if (pedidoNovo && chegada === 'SEM_CHEGADA' && !campanha && typeof entrada === 'string')
       await concluirDeclaracao(tx, c, entrada, contatoId);
   }
@@ -216,18 +219,38 @@ export async function capturarOportunidade(tx: DbExecutor, conversaId: string, e
      WHERE f.empresa_id=$1 AND f.status = ANY($3::text[]) AND cl.status <> 'MESCLADO' AND (cl.telefone = ANY($2::text[]) OR cl.whatsapp = ANY($2::text[])) LIMIT 1`,
     [c.empresa_id, variantes, FECHAMENTO_ABERTO])).rows.length > 0;
   if (negociacao) { await limpar(); return 'JA_ABERTO'; }
-  // Somente interesse comercial novo, depois de todas as guardas de contato e negociação.
-  // O reprocessamento de uma pendência anterior ao arquivo não desfaz a escolha da equipe.
-  const arquivo=(await tx.query<{id:string;status:string;recente:boolean}>(`SELECT k.id,k.status,
-    EXISTS(SELECT 1 FROM whatsapp_atendimento_mensagens m WHERE m.empresa_id=$1 AND m.ambiente=$2
-      AND m.conversa_id=$3 AND m.direcao='ENTRADA' AND m.id::text=$4 AND m.criada_em>k.atualizado_em) AS recente
+  // A prova vem da entrada que o worker qualificou, mesmo se a pendência tiver sido adiada.
+  const arquivo = (await tx.query<{ id: string; status: string }>(`SELECT k.id, k.status
     FROM marketing_contatos k JOIN whatsapp_atendimento_oportunidades o ON o.contato_id=k.id AND o.empresa_id=k.empresa_id
     WHERE k.empresa_id=$1 AND o.ambiente=$2 AND o.conversa_id=$3 AND o.anonimizado_em IS NULL
       AND k.fechamento_id IS NULL AND k.status IN ('ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO')
-    ORDER BY k.atualizado_em DESC,k.id LIMIT 1 FOR UPDATE OF k`,[c.empresa_id,c.ambiente,c.id,
-      typeof c.contexto?.pedidoFestaMensagemId==='string'?c.contexto.pedidoFestaMensagemId:null])).rows[0];
-  if(arquivo){
-    if(!arquivo.recente || ['SPAM','DUPLICADO'].includes(arquivo.status)){await limpar();return 'IGNORADO';}
+    ORDER BY k.atualizado_em DESC,k.id LIMIT 1 FOR UPDATE OF k`, [c.empresa_id, c.ambiente, c.id])).rows[0];
+  let novoAposDescarte = false;
+  if (arquivo) {
+    if (!ultimo) { await limpar(); return 'IGNORADO'; }
+    // Releia a auditoria após obter a trava do cartão, inclusive se a triagem acabou de confirmar.
+    const prova = (await tx.query<{ excluido: boolean; texto: string | null; primeira_recente: boolean; declaracao_recente: boolean }>(`SELECT
+      (${sqlMotivoExclusaoTriagem('k')}) IS NOT NULL AS excluido, m.texto,
+      EXISTS (SELECT 1 FROM whatsapp_atendimento_mensagens p WHERE p.id=$5::uuid AND p.empresa_id=m.empresa_id
+        AND p.ambiente=m.ambiente AND p.conversa_id=m.conversa_id AND p.direcao='ENTRADA' AND p.criada_em>k.atualizado_em) AS primeira_recente,
+      EXISTS (SELECT 1 FROM whatsapp_atendimento_mensagens d WHERE d.id=$6::uuid AND d.empresa_id=m.empresa_id
+        AND d.ambiente=m.ambiente AND d.conversa_id=m.conversa_id AND d.direcao='ENTRADA' AND d.criada_em>k.atualizado_em) AS declaracao_recente
+      FROM marketing_contatos k JOIN whatsapp_atendimento_mensagens m ON m.id=$4::uuid AND m.empresa_id=k.empresa_id
+      WHERE k.empresa_id=$1 AND k.id=$2 AND m.conversa_id=$3 AND m.ambiente=$7
+        AND m.direcao='ENTRADA' AND m.criada_em>k.atualizado_em`,
+    [c.empresa_id, arquivo.id, c.id, ultimo, primeiro, entrada, c.ambiente])).rows[0];
+    if (!prova) { await limpar(); return 'IGNORADO'; }
+    novoAposDescarte = prova.excluido;
+    if (novoAposDescarte) {
+      // A pendência pode misturar a primeira entrada do pedido descartado com uma entrada nova.
+      if (!prova.primeira_recente) {
+        primeiro = ultimo;
+        campanha = campanhaDaMensagemSite(c.empresa_id, prova.texto ?? '');
+      }
+      if (!prova.declaracao_recente) entrada = null;
+    }
+  }
+  if (arquivo && !novoAposDescarte) {
     await tx.query(`UPDATE marketing_contatos SET status='NOVO',atualizado_por=NULL,atualizado_em=clock_timestamp(),
       data_desejada=coalesce($3::date,data_desejada),convidados=coalesce($4::int,convidados)
       WHERE empresa_id=$1 AND id=$2 AND fechamento_id IS NULL`,[c.empresa_id,arquivo.id,data,convidados]);

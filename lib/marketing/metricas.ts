@@ -1,4 +1,5 @@
 import type { DbExecutor } from "../db/contracts.ts";
+import { sqlMotivoExclusaoTriagem } from "./auditoria-triagem.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
 import { sqlAtribuicaoOportunidadeVisivel, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade, tabelaAnonimizacaoExiste } from "./atribuicao.ts";
 import { ambienteDoDeploy } from "../oportunidades/ambiente.ts";
@@ -23,8 +24,8 @@ import { hojeSaoPaulo } from "./utm.ts";
  *
  * Período (datas em America/Sao_Paulo, inclusivas):
  *   cliques             eventos de clique no período (link de campanha e botão de WhatsApp contados separadamente);
- *   contatos            contatos recebidos no período, pela atribuição efetiva da oportunidade (a da negociação quando o
- *                       contato está vinculado a uma);
+ *   contatos            contatos válidos recebidos no período, pela atribuição efetiva da oportunidade (a da negociação
+ *                       quando há vínculo). Contatos brutos incluem também spam, duplicados, testes, fornecedores e enganos;
  *   negociações         fechamentos iniciados no período, pela origem da negociação;
  *   contratos           contratos com `assinado_em` no período, QUALQUER que seja o status atual (decisão de 03/12/2026: o
  *                       cancelamento posterior não tira o contrato do mês da assinatura). Contrato importado não tem data
@@ -37,7 +38,7 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                       legível é zero real. Sem contrato no período, 0 (não há receita a somar);
  *   receita recebida    recebimentos CONFIRMADOS no período (pela data civil do Financeiro, sqlDataRecebimento) − estornos CONFIRMADOS no período − devoluções CONCLUÍDAS no
  *                       período, de qualquer contrato, pela origem da negociação do contrato;
- *   conversão           dos contatos RECEBIDOS no período, quantos estão vinculados a negociação com contrato assinado
+ *   conversão           dos contatos válidos RECEBIDOS no período, quantos estão vinculados a negociação com contrato assinado
  *                       (com data de assinatura, mesmo que cancelado depois) ÷ contatos recebidos no período. Sem contato no período: indisponível (null), nunca 0%.
  */
 export type SituacaoReceita = "COMPLETA" | "PARCIAL" | "INDISPONIVEL";
@@ -69,6 +70,7 @@ export type LinhaPainel = {
   cliquesLink: number;
   cliquesWhatsapp: number;
   contatos: number;
+  contatosBrutos: number;
   contatosComContrato: number;
   negociacoes: number;
   contratos: number;
@@ -116,7 +118,7 @@ export const SQL_VALOR_CONTRATADO = `COALESCE(
  */
 export const SQL_CONTRATO_IMPORTADO = `EXISTS (SELECT 1 FROM contrato_importacoes ci WHERE ci.contrato_id = ct.id)`;
 
-type Agregado = { campanha_id: string | null; origem_codigo: string | null; n: string; extra?: string | null; valor?: string | null };
+type Agregado = { campanha_id: string | null; origem_codigo: string | null; n: string; extra?: string | null; valor?: string | null; bruto?: string };
 
 export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro: FiltroPeriodo): Promise<PainelMarketing> {
   // Rodada 6 (P2): todo fato (cliques, contatos, negociações, assinaturas, cancelamentos, recebimentos) vai até o fim
@@ -153,7 +155,8 @@ export async function painelMarketing(tx: DbExecutor, empresaId: string, filtro:
   const hoje = hojeSaoPaulo(agora);
   const ph = `$${pa.length + 1}`;
   const contatos = await tx.query<Agregado>(
-    `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS n,
+    `SELECT a.campanha_id::text, a.origem_codigo, count(*)::text AS bruto,
+            count(*) FILTER (WHERE (${sqlMotivoExclusaoTriagem("k")}) IS NULL)::text AS n,
             count(*) FILTER (WHERE EXISTS (SELECT 1 FROM contratos ct WHERE ct.fechamento_id = k.fechamento_id AND ct.assinado_em IS NOT NULL
               AND ct.assinado_em < ((${ph}::date + 1)::timestamp AT TIME ZONE 'America/Sao_Paulo')
               AND NOT ${SQL_CONTRATO_IMPORTADO}))::text AS extra
@@ -235,7 +238,7 @@ function chaveDe(campanhaId: string | null, origem: string | null) {
 
 function vazia(chave: string, campanhaId: string | null, origemCodigo: string | null): LinhaPainel {
   return {
-    chave, campanhaId, campanhaNome: null, origemCodigo, orcamentoCentavos: null, cliquesLink: 0, cliquesWhatsapp: 0, contatos: 0,
+    chave, campanhaId, campanhaNome: null, origemCodigo, orcamentoCentavos: null, cliquesLink: 0, cliquesWhatsapp: 0, contatos: 0, contatosBrutos: 0,
     contatosComContrato: 0, negociacoes: 0, contratos: 0, cancelamentos: 0, receitaContratadaCentavos: 0, contratosSemValor: 0, receitaContratadaSituacao: "COMPLETA",
     receitaRecebidaCentavos: 0, conversao: null,
   };
@@ -265,7 +268,12 @@ export function montarPainel(
     if (c.tipo === "CLIQUE_LINK_CAMPANHA") l.cliquesLink += Number(c.n);
     else l.cliquesWhatsapp += Number(c.n);
   }
-  for (const c of dados.contatos) { const l = linha(c.campanha_id, c.origem_codigo); l.contatos += Number(c.n); l.contatosComContrato += Number(c.extra ?? 0); }
+  for (const c of dados.contatos) {
+    const l = linha(c.campanha_id, c.origem_codigo);
+    l.contatos += Number(c.n);
+    l.contatosBrutos += Number(c.bruto ?? c.n);
+    l.contatosComContrato += Number(c.extra ?? 0);
+  }
   for (const c of dados.negociacoes) linha(c.campanha_id, c.origem_codigo).negociacoes += Number(c.n);
   for (const c of dados.contratos) {
     const l = linha(c.campanha_id, c.origem_codigo);
@@ -286,7 +294,7 @@ export function montarPainel(
   const total = vazia("total", null, null);
   for (const l of linhas.values()) {
     l.conversao = l.contatos > 0 ? l.contatosComContrato / l.contatos : null;
-    for (const campo of ["cliquesLink", "cliquesWhatsapp", "contatos", "contatosComContrato", "negociacoes", "contratos", "cancelamentos",
+    for (const campo of ["cliquesLink", "cliquesWhatsapp", "contatos", "contatosBrutos", "contatosComContrato", "negociacoes", "contratos", "cancelamentos",
       "contratosSemValor"] as const) total[campo] += l[campo];
     total.receitaRecebidaCentavos = (total.receitaRecebidaCentavos ?? 0) + (l.receitaRecebidaCentavos ?? 0);
     total.receitaContratadaCentavos = (total.receitaContratadaCentavos ?? 0) + (l.receitaContratadaCentavos ?? 0);

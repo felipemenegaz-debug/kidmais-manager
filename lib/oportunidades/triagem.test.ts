@@ -8,10 +8,11 @@ const empresa=randomUUID(),usuario=randomUUID(),id=randomUUID(),outro=randomUUID
 const ref={id,versao:'32',esperada:null};
 const pedido={acao:'triagem',operacao:'arquivar',contatos:[ref]};
 function cenario(status='NOVO',opcoes:{estadoEnvio?:string;antiga?:boolean;superada?:boolean;promessa?:string;privado?:boolean;acao?:string;ausente?:boolean;outro?:boolean;semSchema?:boolean;
+  telefoneJaAtivo?:boolean;
   original?:{estabelecimento_id?:string;telefone?:string;status?:string}}={}){
   const auditorias:unknown[]=[],gravados:unknown[]=[];
   const api=carregarModulo('lib/oportunidades/triagem.ts',{
-    'marketing/contatos':{chaveTravaTelefone:(e:string,t:string)=>e+'|'+t},
+    'marketing/contatos':{chaveTravaTelefone:(e:string,t:string)=>e+'|'+t, variantesTelefone:(t:string)=>[t,'55'+t]},
     'marketing/conversao':{exigirContatoEditavel:async()=>{if(opcoes.privado)throw Error('anonimizado');}},
     'oportunidades/fila-comercial':{FRASE_RETORNO_EQUIPE:'retorno',sqlDataPrometida:()=>'data',sinaisDoPainel:async(_tx:unknown,_e:string,_dia:string,_ids:string[],_agora:number,emEnvio:string[])=>[{id,promessa:opcoes.promessa??null,aguardar:!!emEnvio?.length&&!opcoes.superada}]},
     'oportunidades/service':{temRascunhoFollowup:async()=>true,acaoAberta:async()=>opcoes.acao?{id:opcoes.acao,versao:'98'}:undefined},
@@ -20,7 +21,14 @@ function cenario(status='NOVO',opcoes:{estadoEnvio?:string;antiga?:boolean;super
   const tx={query:async(sql:string,args:unknown[])=>{
     if(sql.includes('pg_constraint'))return {rows:[{ok:!opcoes.semSchema}]};
     if(sql.includes('pg_advisory_xact_lock')){assert.equal(args[0],empresa+'|61999990000');return {rows:[]};}
+    if (sql.includes("to_regclass('public.whatsapp_atendimento_oportunidades')")) return { rows: [{ok:true}] };
     assert.equal(args[0],empresa);
+    if (sql.includes('JOIN unnest')) {
+      assert.deepEqual(args.slice(1,3),[[id,id],['61999990000','5561999990000']]);
+      assert.match(sql,/restaurado.id<>k.id/);
+      assert.ok(sql.includes('w.ambiente IS DISTINCT FROM $4::text'));
+      return { rows: [{ok:opcoes.telefoneJaAtivo}] };
+    }
     if(sql.includes('SELECT DISTINCT telefone'))return {rows:[{telefone:'61999990000'}]};
     assert.match(sql,/empresa_id=\$1/);
     if(sql.includes('FOR UPDATE OF cv NOWAIT'))return {rows:opcoes.estadoEnvio?[{id:outro}]:[]};
@@ -119,7 +127,7 @@ test('duplicidade rejeita outra unidade, identidade diferente e original inativo
     assert.deepEqual(c.auditorias,[]);
   }
 });
-test('atender, spam e duplicidade só se aplicam a novas entradas e exigem um único contato',async()=>{
+test('spam só vale para novos e aceita lote. Atender e duplicar exigem um contato novo',async()=>{
   const c=cenario();
   assert.equal(c.api.destino('NOVO','atender'),'EM_ATENDIMENTO');
   assert.equal(c.api.destino('NOVO','spam'),'SPAM');
@@ -127,6 +135,44 @@ test('atender, spam e duplicidade só se aplicam a novas entradas e exigem um ú
   for(const operacao of ['atender','spam','duplicado'] as const){
     assert.throws(()=>c.api.destino('EM_ATENDIMENTO',operacao));
     const entrada={...pedido,operacao,contatos:[ref,{...ref,id:outro}],original:operacao==='duplicado'?randomUUID():undefined};
-    assert.equal(c.api.pedidoTriagem.safeParse(entrada).success,false);
+    assert.equal(c.api.pedidoTriagem.safeParse(entrada).success,operacao==='spam');
   }
+});
+
+test('spam em lote preserva o limite, as versões e a etapa NOVO de todos antes de gravar', async () => {
+  const contatos=[ref,{...ref,id:outro}];
+  const req={...pedido,operacao:'spam',contatos};
+  const validos=cenario('NOVO',{outro:true});
+  assert.equal(validos.api.pedidoTriagem.safeParse({...req,contatos:Array.from({length:25},()=>({...ref,id:randomUUID()}))}).success,true);
+  assert.equal(validos.api.pedidoTriagem.safeParse({...req,contatos:Array.from({length:26},()=>({...ref,id:randomUUID()}))}).success,false);
+  await validos.executar(req);
+  assert.deepEqual(validos.gravados,['SPAM','SPAM']);
+  for (const [c,entrada] of [
+    [cenario('NOVO',{outro:true,original:{status:'EM_ATENDIMENTO'}}),req],
+    [cenario('NOVO',{outro:true}),{...req,contatos:[ref,{...contatos[1],versao:'999'}]}],
+    [cenario('NOVO',{outro:true,estadoEnvio:'ENVIANDO'}),req],
+  ] as const) {
+    await assert.rejects(c.executar(entrada));
+    assert.deepEqual(c.gravados,[]);
+  }
+});
+
+test('Teste, Fornecedor e Engano são arquivos auditados e reversíveis; motivo não cabe em spam ou restauração', async () => {
+  for (const motivo of ['TESTE','FORNECEDOR','ENGANO']) {
+    const c=cenario('EM_ATENDIMENTO');
+    await c.executar({...pedido,motivo});
+    assert.deepEqual(c.gravados,['ARQUIVADO_ATENDIMENTO']);
+    assert.equal((c.auditorias[0] as {acao:string}).acao,'OPORTUNIDADE_TRIAGEM');
+    assert.deepEqual((c.auditorias[0] as {dadosDepois:unknown}).dadosDepois,
+      {status:'ARQUIVADO_ATENDIMENTO',empresaId:empresa,originalId:undefined,motivo});
+    for (const operacao of ['spam','restaurar']) assert.equal(c.api.pedidoTriagem.safeParse({...pedido,operacao,motivo}).success,false);
+  }
+});
+
+test('restaurar sinaliza outro ativo com o telefone e só altera status e auditoria do pedido selecionado',async()=>{
+  const c=cenario('ARQUIVADO_ATENDIMENTO',{telefoneJaAtivo:true});
+  const resultado=await c.executar({...pedido,operacao:'restaurar'});
+  assert.deepEqual(resultado,{alterados:[{...ref,versao:'33'}],telefoneJaAtivo:true});
+  assert.deepEqual(c.gravados,['EM_ATENDIMENTO']);
+  assert.equal(c.auditorias.length,1);
 });

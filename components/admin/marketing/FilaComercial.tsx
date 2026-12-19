@@ -1,5 +1,7 @@
 'use client';
 import OrigemPainel from './OrigemPainel';
+import PropostaPedido from './PropostaPedido';
+import { AvisoTriagem, RemoverContatos, useTriagemContatos } from './TriagemContatos';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ItemFila } from '@/lib/oportunidades/gestao-followup';
@@ -34,10 +36,13 @@ export function ResumoComercial() {
     <Link className={styles.cartao} key={fila} href={`/admin/marketing#${ancoras[fila]}`}><strong>{fila} · {dados.contagens[fila]}</strong>
       <small>{fila==='Follow-up'?`${dados.mensagens} aguardando resposta · ${dados.vencidos} vencidos · ${dados.paraHoje} para hoje`:'Aguardando cliente, com retomada devida'}</small></Link>)}</section>;
 }
-export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} = {}) {
+export default function FilaComercial({noCopiloto=false,recolhivel=false}:{noCopiloto?:boolean;recolhivel?:boolean} = {}) {
   const [aviso,setAviso] = useState('');
   const {dados,falha,carregando,recarregar} = useMarketing<Dados>(api);
   useAtualizarFila(recarregar);
+  const controle = useTriagemContatos(recarregar);
+  const [removerId, setRemoverId] = useState<string | null>(null);
+  const detalhes = useRef<HTMLDetailsElement>(null);
   // Âncora vinda do Dashboard (#follow-up, #propostas-a-retomar): a seção só existe quando os dados chegam; então rola até
   // ela e foca o título, uma vez por montagem (como o RelatorioFunil faz com #funil).
   const ancorada = useRef(false);
@@ -46,6 +51,7 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
     const alvo = Object.values(ancoras).find(a=>window.location.hash===`#${a}`);
     if (!alvo) return;
     ancorada.current = true;
+    if (detalhes.current) detalhes.current.open = true;
     const titulo = document.getElementById(alvo)?.querySelector('h3');
     titulo?.scrollIntoView({block:'start'});
     titulo?.focus();
@@ -76,20 +82,38 @@ export default function FilaComercial({noCopiloto=false}:{noCopiloto?:boolean} =
   },[carregando,dados,uid]);
   if (falha?.status === 403 || falha?.status === 402)
     return noCopiloto ? <p role="status">Acesso não liberado ao follow-up comercial.</p> : null;
-  return <section id={noCopiloto?undefined:'fila-comercial'} className={styles.cartao}>
-    <div className={styles.cabecalhoCartao}><h2 id={`${uid}fila`} tabIndex={-1}>Fila comercial</h2><button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button></div>
+  const conteudo = <>
+    <div className={styles.cabecalhoCartao}>
+      {!recolhivel && <h2 id={`${uid}fila`} tabIndex={-1}>Fila comercial</h2>}
+      <div className={styles.acoes}>
+        {recolhivel && <Link className={styles.fantasma} href="/admin/marketing/origens?visao=removidos">Ver removidos</Link>}
+        <button type="button" className={styles.secundario} onClick={recarregar} aria-label="Atualizar fila comercial">Atualizar</button>
+      </div>
+    </div>
+    {recolhivel && <AvisoTriagem controle={controle} noDialogo={!!removerId} />}
     {/* Região sempre montada e vazia durante a releitura que segue uma gravação: cada gravação troca o texto, e o leitor de
         tela anuncia de novo mesmo quando o aviso se repete (duas origens salvas em seguida). */}
     <p role="status" style={aviso && fase!=='lendo' ? undefined : {margin:0}}>{fase==='lendo' ? '' : aviso}</p>
     <EstadoCarga carregando={carregando} falha={falha} aoTentar={recarregar}/>
     {!falha && dados && filas.map(fila => <section key={fila} id={noCopiloto?undefined:ancoras[fila]}><h3 tabIndex={noCopiloto?undefined:-1}>{fila}</h3>
       {!dados.itens.some(i=>i.fila===fila) && <p>Nenhuma pendência.</p>}
-      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={avisar}
-        marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)} aoConflitoOrigem={()=>aoConflitoOrigem(i.id)}/>)}</section>)}</section>;
+      {dados.itens.filter(i=>i.fila===fila).map(i=><Cartao key={i.id + i.versao} item={i} dados={dados} atualizar={recarregar} confirmar={avisar}
+        compacto={recolhivel} aoRemover={recolhivel && dados.editar && i.tipo === 'CONTATO' ? () => { controle.limparErro(); setRemoverId(i.id); } : undefined}
+        triagemOcupada={carregando || controle.ocupado || !!removerId}
+        marcaOrigem={`${uid}:${i.id}`} aoSalvarOrigem={()=>aoSalvarOrigem(i.id)} aoConflitoOrigem={()=>aoConflitoOrigem(i.id)}/>)}</section>)}
+  </>;
+  return <section id={noCopiloto ? undefined : 'fila-comercial'} className={styles.cartao}>
+    {recolhivel ? <details className={styles.filaRecolhivel} ref={detalhes}>
+      <summary id={`${uid}fila`}>Fila comercial{dados ? ' (' + dados.itens.length + ')' : ''}</summary>
+      {conteudo}
+    </details> : conteudo}
+    {removerId && <RemoverContatos id={removerId} controle={controle} aoFechar={() => setRemoverId(null)} />}
+  </section>;
 }
 /** Cartão da fila (exportado para o teste do estado ocupado). */
-export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrigem,aoConflitoOrigem}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void;
+export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrigem,aoConflitoOrigem,compacto=false,aoRemover,triagemOcupada}:{item:ItemFila;dados:Dados;atualizar:()=>void;confirmar:(aviso:string)=>void;
   /** Marca do botão "Origem e campanha" deste cartão e o aviso de origem salva (anúncio e volta do foco ficam na fila). */
+  compacto?: boolean; aoRemover?: () => void; triagemOcupada?: boolean;
   marcaOrigem?:string;aoSalvarOrigem?:()=>void;aoConflitoOrigem?:()=>void}) {
   // Fable r9: o modelo é só sugestão (placeholder), não texto gravado. O campo começa com o rascunho salvo; enquanto o
   // texto não mudar, a gravação devolve o rascunho original (null mantém o cartão sem rascunho) e o histórico não
@@ -106,6 +130,7 @@ export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrige
   const podeGravar = elegivel(responsavel);
   const [data,setData] = useState('');
   const [ocupado,setOcupado] = useState(false);
+  const [editor, setEditor] = useState(false);
   const [origem,setOrigem] = useState(false);
   const [erro,setErro] = useState('');
   async function salvar(operacao:string) {
@@ -123,10 +148,17 @@ export function Cartao({item,dados,atualizar,confirmar,marcaOrigem,aoSalvarOrige
   return <article className={styles.card}><h4>{item.nome}</h4><p>{item.motivo}{item.data ? ` ${dataBr(item.data)}` : ''} · {item.responsavel ?? 'Sem responsável'}</p>
     <p>Campanha · {item.campanha ?? 'Sem atribuição'}</p>
     <Link href={item.tipo==='FECHAMENTO'?`/admin/fechamentos/${item.id}/revisao`:`/admin/oportunidades#${item.id}`}>Abrir oportunidade</Link>
-    {' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}
+    {compacto ? <div className={styles.acoes}>
+      {item.conversa && <Link href={`/admin/atendimento?conversa=${item.conversa}`}>Responder</Link>}
+      {!item.conversa && item.tipo === 'CONTATO' && <Link href={`/admin/marketing/origens?contato=${item.id}`}>Responder</Link>}
+      {aoRemover && <button type="button" className={styles.secundario} disabled={triagemOcupada || ocupado} onClick={aoRemover}>Remover</button>}
+      {dados.editar && item.tipo === 'CONTATO' && <PropostaPedido id={item.id} />}
+    </div> : <>{' · '}{item.conversa?<Link href={`/admin/atendimento?conversa=${item.conversa}`}>Abrir conversa</Link>:'Sem conversa vinculada'}</>}
     {dados.editar && <><button type="button" className={styles.secundario} data-origem-de={marcaOrigem} aria-expanded={origem} onClick={()=>setOrigem(!origem)}>Origem e campanha</button>
       {origem && <OrigemPainel alvoTipo={item.tipo} alvoId={item.id} aoSalvar={aoSalvarOrigem} aoConflito={aoConflitoOrigem}/>}</>}
-    {dados.editar && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
+    {dados.editar && compacto && <button type="button" className={styles.secundario} aria-expanded={editor} disabled={ocupado}
+      onClick={() => setEditor(!editor)}>Revisar retorno</button>}
+    {dados.editar && (!compacto || editor) && <fieldset className={styles.acoesFollowup} disabled={ocupado}><label className={styles.campo}>Responsável<select value={responsavel} onChange={e=>setResponsavel(e.target.value)}>
       {!podeGravar && <option value='' disabled>Escolha o responsável</option>}
       {dados.responsaveis.map(r=><option key={r.id} value={r.id}>{r.nome}</option>)}</select></label>
       <label className={styles.campo}>Rascunho de resposta<textarea maxLength={1000} value={texto} placeholder={modelo} onChange={e=>setTexto(e.target.value)}/></label>
