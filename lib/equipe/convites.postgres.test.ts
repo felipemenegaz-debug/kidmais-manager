@@ -1385,6 +1385,18 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const ace = await nova("Ana Relógio Sintética");
       await publico({ acao: "aceitar", segredo: ace.o.segredo, termos: await termosDe(ace.o.segredo) });
       await eqCmd(p, { acao: "editar_vaga", vagaId: ace.v, revisao: (await vagaEq(p, ace.v)).revisao, funcao: "Garçom", tarefas: "", data: p.data, horaInicio: "15:00", horaFim: "19:00", confirmarAvisos: true });
+      const vr = await novaVaga(p);
+      const { reservaId: rr } = await cmd(p, { acao: "adicionar_reserva", vagaId: vr, prestadorId: await prestador("Rosa Removida Sintética") }) as { reservaId: string };
+      await cmd(p, { acao: "remover_reserva", vagaId: vr, reservaId: rr });
+      // Reserva: aprovação (a última de cada uma) e remoção gravadas no instante do evento.
+      const reservas = await um(`SELECT count(*) FILTER (WHERE r.aprovada_em IS NOT NULL AND r.aprovada_em IS DISTINCT FROM (SELECT max(e.criado_em) FROM festa_equipe_convite_eventos e
+          WHERE e.reserva_id = r.id AND e.tipo = 'RESERVA_APROVADA')) AS aprovada,
+          count(*) FILTER (WHERE r.removida_em IS NOT NULL AND r.removida_em IS DISTINCT FROM (SELECT e.criado_em FROM festa_equipe_convite_eventos e
+          WHERE e.reserva_id = r.id AND e.tipo = 'RESERVA_REMOVIDA')) AS removida,
+          count(*) FILTER (WHERE r.aprovada_em IS NOT NULL) AS aprovadas, count(*) FILTER (WHERE r.removida_em IS NOT NULL) AS removidas
+        FROM festa_vaga_reservas r WHERE r.festa_id = $1::uuid`, [p.festaId]);
+      assert.deepEqual([reservas.aprovada, reservas.removida].map(Number), [0, 0], JSON.stringify(reservas));
+      assert.ok(Number(reservas.aprovadas) >= 3 && Number(reservas.removidas) === 1, JSON.stringify(reservas));
       const rem = await nova("Remo Relógio Sintético");
       await remarcar(p, dataUnica());
       assert.equal(await estado(rem.o.ofertaId), "REVOGADA");

@@ -162,9 +162,11 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     exigir(r, 'Reserva não encontrada.', 404);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, r.id])).rowCount;
     exigir(!aberta, 'Esta reserva tem convite aguardando resposta: revogue o convite antes de remover.');
-    await tx.query('UPDATE festa_vaga_reservas SET removida_em=clock_timestamp(),removida_por=$3 WHERE id=$1 AND empresa_id=$2', [r.id, empresaId, s.usuario_id]);
+    // Um só relógio (r5): a remoção gravada é o instante do evento.
+    const removida = (await tx.query<{ em: string }>('UPDATE festa_vaga_reservas SET removida_em=clock_timestamp(),removida_por=$3 WHERE id=$1 AND empresa_id=$2 RETURNING removida_em::text AS em',
+      [r.id, empresaId, s.usuario_id])).rows[0]?.em ?? null;
     const resultado = { vagaId: v.id, reservaId: r.id };
-    await eventoConvite(tx, { ...base, reservaId: r.id, prestadorId: r.prestador_id, tipo: 'RESERVA_REMOVIDA', dados: { nome: r.nome, resultado } });
+    await eventoConvite(tx, { ...base, reservaId: r.id, prestadorId: r.prestador_id, tipo: 'RESERVA_REMOVIDA', dados: { nome: r.nome, resultado }, criadoEm: removida });
     return { resultado };
   }
   if (i.acao === 'aprovar_reserva') {
@@ -195,13 +197,14 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     }
     // Id opaco da aprovação (r3): os mesmos termos mantêm o id (a tela de quem vai convidar continua valendo); termos novos
     // geram outro id, e a oferta pedida com o id antigo é recusada.
-    await tx.query(`UPDATE festa_vaga_reservas SET termos_hash=$3,valor_centavos=$4,compensacao_centavos=$5,aprovada_em=clock_timestamp(),aprovada_por=$6,
+    // Um só relógio (r5): a aprovação gravada é o instante do evento.
+    const aprovada = (await tx.query<{ em: string }>(`UPDATE festa_vaga_reservas SET termos_hash=$3,valor_centavos=$4,compensacao_centavos=$5,aprovada_em=clock_timestamp(),aprovada_por=$6,
         aprovacao_id=CASE WHEN aprovacao_id IS NOT NULL AND termos_hash=$3 THEN aprovacao_id ELSE gen_random_uuid() END
-      WHERE id=$1 AND empresa_id=$2`, [r.id, empresaId, termosHash, i.valorCentavos, i.compensacaoCentavos, s.usuario_id]);
+      WHERE id=$1 AND empresa_id=$2 RETURNING aprovada_em::text AS em`, [r.id, empresaId, termosHash, i.valorCentavos, i.compensacaoCentavos, s.usuario_id])).rows[0]?.em ?? null;
     const resultado = { vagaId: v.id, reservaId: r.id };
     await eventoConvite(tx, { ...base, reservaId: r.id, prestadorId: r.prestador_id, tipo: 'RESERVA_APROVADA', dados: {
       nome: r.nome, termos: { funcao: termos.funcao, tarefas: termos.tarefas, turno: { inicio: local(v.inicio), fim: local(v.fim) } }, resultado },
-    valores: { valor: i.valorCentavos, compensacao: i.compensacaoCentavos } });
+    valores: { valor: i.valorCentavos, compensacao: i.compensacaoCentavos }, criadoEm: aprovada });
     return { resultado };
   }
   if (i.acao === 'criar_oferta') {
