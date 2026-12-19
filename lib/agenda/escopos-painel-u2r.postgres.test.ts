@@ -72,7 +72,9 @@ function rota(c: Client, sessao: unknown, versao: "antigo" | "novo", qual: "agen
 }
 /**
  * Só as idas do trabalho da rota. Desde 18/12/2026 o GET novo prova a empresa na leitura sem travas, com menos idas que a
- * prova travada da rota antiga: os textos de cada prova saem de uma execução dela com trabalho vazio, na mesma versão.
+ * prova travada da rota antiga: as idas de cada prova saem de uma execução dela com trabalho vazio, na mesma versão.
+ * Desconta por QUANTIDADE: cada ida da prova tira uma só da rota (o número do SAVEPOINT da suíte não conta). Uma prova ou um
+ * SAVEPOINT repetido sobra como trabalho e aparece na comparação.
  */
 async function idasDoTrabalho(a: Client, usuario: string, empresa: string, sql: string[], prova: "travada" | "leitura") {
   const { c, sql: daProva } = clienteContado(a);
@@ -84,9 +86,18 @@ async function idasDoTrabalho(a: Client, usuario: string, empresa: string, sql: 
     const { executarNoTenantLeituraConferida } = carregarComBanco("lib/saas/provar-tenant.ts", c, () => sessao) as unknown as typeof import("../saas/provar-tenant.ts");
     await leituraDoTenantNaSuite(c, () => ({ executarNoTenantLeituraConferida })).withTenantLeitura(sessao, "", empresa, async () => undefined);
   }
-  const ehDaProva = (texto: string) => daProva.includes(texto) || /^(RELEASE )?SAVEPOINT /.test(texto);
-  assert.ok(sql.some((texto) => daProva.includes(texto)), `a rota usou a prova ${prova}`);
-  return sql.filter((texto) => !ehDaProva(texto));
+  return descontar(sql, daProva, `a rota usou a prova ${prova}`);
+}
+function descontar(sql: string[], daProva: string[], mensagem: string) {
+  const semNumero = (texto: string) => texto.replace(/\bmk_sp_\d+\b/, "mk_sp");
+  const faltam = daProva.map(semNumero);
+  const trabalho = sql.filter((texto) => {
+    const i = faltam.indexOf(semNumero(texto));
+    if (i >= 0) faltam.splice(i, 1);
+    return i < 0;
+  });
+  assert.deepEqual(faltam, [], mensagem);
+  return trabalho;
 }
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
   const a = await conectarDescartavel();
@@ -220,6 +231,22 @@ test("cópias fixas de 73959dc7 (blob conferido, LF)", () => {
     const t = Buffer.from(readFileSync(arquivo, "utf8").replace(/\r\n/g, "\n"), "utf8");
     assert.equal(createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${t.length}\0`), t])).digest("hex"), blob, arquivo);
   }
+});
+
+test("idas do trabalho: uma prova, um SAVEPOINT ou uma consulta repetida na rota aparece na contagem", async () => {
+  await comTransacao(async (a) => {
+    const [E1] = await empresasForaDoRegime(a);
+    for (const [versao, prova] of [["antigo", "travada"], ["novo", "leitura"]] as const) {
+      const { sql } = await getAgenda(a, E1, E1.usuario, versao);
+      const contar = async (idas: string[]) => (await idasDoTrabalho(a, E1.usuario, E1.empresa, idas, prova)).length;
+      const n = await contar(sql);
+      assert.ok(n > 0);
+      const vinculo = sql.find((texto) => /FROM memberships m\s+JOIN empresas/.test(texto))!;
+      assert.equal(await contar([...sql, vinculo]), n + 1, `${prova}: consulta da prova repetida`);
+      assert.equal(await contar([...sql, "SAVEPOINT mk_sp_9", "RELEASE SAVEPOINT mk_sp_9"]), n + 2, `${prova}: SAVEPOINT a mais`);
+      await assert.rejects(contar(sql.filter((texto) => texto !== vinculo)), /a rota usou a prova/, `${prova}: prova incompleta`);
+    }
+  });
 });
 
 test("critério 19: idas isoladas de escoposDaEmpresa (antigo × novo): 1 sem a 093, 2 sem a 062, 4 com elegível, 5 sem", async () => {

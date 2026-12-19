@@ -1,8 +1,7 @@
 import type { DbExecutor } from '../../../db/contracts.ts';
-import { db } from '../../../db/postgres.ts';
 import type { SessaoParaTenant } from '../../../saas/provar-tenant.ts';
 import { ambienteAtendimento } from '../configuracao.ts';
-import { acessoAtendimento, tem082, type AcessoAtendimento } from '../service.ts';
+import { tem082, type AcessoAtendimento } from '../service.ts';
 import { lerContexto } from './contexto.ts';
 import { NOME_MOTIVO, type MotivoPassagem, type Passagem, type TipoIntencao } from './tipos.ts';
 import { ambienteDoLink, linkDisponibilidadeDaEmpresa } from './link-disponibilidade.ts';
@@ -52,13 +51,16 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
   };
 }
 
-/** Para a tela: a 082 está aplicada (Wall-e, biblioteca completa) e o resumo da conversa aberta. */
-export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null, acesso: AcessoAtendimento = acessoAtendimento) {
-  const { empresa, ...estado } = await acesso(sessao, async (tx, empresa) => {
+/**
+ * Para a tela: a 082 está aplicada (Wall-e, biblioteca completa), o resumo da conversa aberta e o link público da empresa.
+ * O link é a ÚLTIMA leitura de propósito: linkDisponibilidadeDaEmpresa responde PAGINA_INDISPONIVEL quando o SQL falha, e
+ * a transação fica abortada; nada pode ser consultado depois dele. O `acesso` vem sempre de fora (a leitura do GET).
+ */
+export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null, acesso: AcessoAtendimento) {
+  return acesso(sessao, async (tx, empresa) => {
     const disponivel = await tem082(tx);
     const resumo = disponivel && conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null;
-    return { empresa, disponivel, conversaId, resumo };
+    const linkPublico = await linkDisponibilidadeDaEmpresa(empresa, ambienteDoLink(), () => tx);
+    return { disponivel, conversaId, resumo, linkPublico };
   });
-  const linkPublico = await linkDisponibilidadeDaEmpresa(empresa, ambienteDoLink(), db);
-  return { ...estado, linkPublico };
 }

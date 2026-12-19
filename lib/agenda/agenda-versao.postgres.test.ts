@@ -1060,11 +1060,13 @@ test("T-D1: protocolo crítico da troca de empresa concorrente — o POST espera
 });
 
 /**
- * Leitura sem travas (18/12/2026): com a troca ainda não confirmada, o GET não espera e responde pelo instantâneo em que a
- * sessão vale, só com a empresa dela. Confirmada a troca, a mesma sessão é recusada com o mesmo erro do protocolo acima.
- * Troca no meio da leitura e releitura pelo token: lib/autenticacao/leitura-do-tenant.postgres.test.ts.
+ * Leitura sem travas (18/12/2026): com a troca ainda não confirmada, a TRANSAÇÃO DE LEITURA do GET não espera e responde pelo
+ * instantâneo em que a sessão vale, só com a empresa dela. Confirmada a troca, a mesma sessão é recusada com o mesmo erro do
+ * protocolo acima. Limite: aqui a guarda é dublada. A guarda real, antes da transação, grava ultima_atividade_em na linha da
+ * sessão e por isso espera uma troca que já a travou. Com a guarda real, nos dois momentos, e a troca no meio da leitura:
+ * lib/autenticacao/leitura-do-tenant.postgres.test.ts.
  */
-test("T-D1 (leitura): o GET não espera a troca de empresa em curso e recusa a sessão assim que a troca é confirmada", async () => {
+test("T-D1 (leitura, guarda dublada): a transação do GET não espera a troca de empresa em curso e recusa a sessão assim que a troca é confirmada", async () => {
   const c = await cenario(a, 0);
   await agendaUmSalao(c);
   const versao = (await ler(c)).versaoAgenda;

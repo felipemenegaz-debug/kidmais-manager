@@ -3,7 +3,9 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { rotaPermitidaPorMetodo, rotaSemprePermitida } from "../assinatura/paywall.ts";
 import { arquivosDoServidor } from "./arquivos-do-servidor.ts";
+import { lerImports, repositorioDoDisco, resolver } from "./fronteiras-analise.ts";
 
 /**
  * Catraca das leituras do painel sem trava (18/12/2026). As funções abaixo provam a empresa SEM travar usuário, empresa e
@@ -12,7 +14,12 @@ import { arquivosDoServidor } from "./arquivos-do-servidor.ts";
  * Entrar na lista pede revisão de classe A: siga cada chamada da rota até o SQL. O banco recusa escrita e FOR UPDATE na
  * transação de leitura (25006, vira 500), mas NÃO recusa pg_advisory_lock.
  *
- * Limite: a catraca vê o nome importado no arquivo. Não segue valor guardado em objeto nem função recebida de fora.
+ * O handler de uma rota listada também não sai do arquivo dela: nenhum outro arquivo do servidor a importa ou reexporta, com
+ * qualquer nome (`export { GET as POST } from`, `export *`, import() e require com texto fixo). Senão um POST em outra rota
+ * leria sem trava sem citar nenhum dos nomes abaixo.
+ *
+ * Limite: a catraca vê o nome importado no arquivo e o módulo escrito como texto. Não segue valor guardado em objeto, função
+ * recebida de fora nem módulo com nome montado em tempo de execução.
  */
 const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly string[] }>> = {
   "app/api/admin/atendimento/route.ts": { metodos: ["GET"], usa: ["acessoAtendimentoLeitura", "withTenantLeitura"] },
@@ -87,6 +94,7 @@ function analisar(arquivo: string, texto: string): Analise {
         if (!metodo || !metodosDaSessao.has(metodo) || !rota.metodos.includes(metodo)) reprovar(no, `${no.text} usado fora de ${rota.metodos.join("/")} (${metodo ?? "auxiliar ou não exportado"})`);
       }
     }
+    if (ts.isStringLiteralLike(no) && NOMES.has(no.text) && ts.isElementAccessExpression(no.parent)) reprovar(no, `${no.text} usado como texto`);
     if (rota && ts.isIdentifier(no) && !ts.isImportSpecifier(no.parent)) {
       const metodo = metodoExportado(no);
       // O método de leitura não volta à prova travada, e nenhum outro método o reaproveita.
@@ -100,6 +108,16 @@ function analisar(arquivo: string, texto: string): Analise {
   return a;
 }
 
+/** Imports e reexportações, de qualquer forma e com qualquer nome, que chegam a uma rota da lista. */
+const repo = repositorioDoDisco(join(import.meta.dirname, "..", ".."));
+function reusosDeRota(arquivo: string, texto: string): string[] {
+  if (!texto.includes("route")) return [];
+  return lerImports(arquivo, texto).imports.flatMap(({ especificador, linha }) => {
+    const destino = resolver(especificador, arquivo, repo);
+    return destino.tipo === "arquivo" && ROTAS[destino.caminho] ? [`${arquivo}:${linha}: usa a rota ${destino.caminho}, que lê sem trava`] : [];
+  });
+}
+
 const raiz = join(import.meta.dirname, "..", "..");
 const ler = (arquivo: string) => readFileSync(join(raiz, arquivo), "utf8");
 
@@ -111,10 +129,11 @@ test("só as rotas listadas usam a leitura sem trava, e só em GET/HEAD", () => 
     const texto = ler(arquivo);
     if (!/\/harness-[^/]+\.ts$/.test(arquivo)) assert.ok(!texto.includes("marketing/harness-postgres") && !(arquivo.startsWith("lib/marketing/") && texto.includes("./harness-postgres")), `${arquivo} importa o apoio de teste`);
     const cita = [...NOMES].some((nome) => texto.includes(nome)) || texto.includes("leitura-do-tenant");
-    if (!cita && !ROTAS[arquivo]) return [];
+    const reusos = reusosDeRota(arquivo, texto);
+    if (!cita && !ROTAS[arquivo]) return reusos;
     const a = analisar(arquivo, texto);
     if (a.usos.size) usados.add(arquivo);
-    return a.problemas;
+    return [...reusos, ...a.problemas];
   });
   assert.deepEqual(problemas, []);
   assert.deepEqual([...usados].sort(), [...Object.keys(ROTAS), ...Object.keys(MOLDES)].sort(), "lista e código divergem");
@@ -125,6 +144,14 @@ test("cada rota listada usa a leitura em todos os métodos da lista", () => {
     const a = analisar(arquivo, ler(arquivo));
     assert.deepEqual([...a.metodos].sort(), [...metodos].sort(), arquivo);
     assert.deepEqual([...a.usos].sort(), [...usa].sort(), arquivo);
+  }
+});
+
+test("nenhuma rota listada é isenta do paywall: withTenantLeitura aplica a regra de uma leitura comum", () => {
+  for (const [arquivo, { metodos }] of Object.entries(ROTAS)) {
+    const caminho = arquivo.replace(/^app/, "").replace(/\/route\.ts$/, "");
+    assert.equal(rotaSemprePermitida(caminho), false, caminho);
+    for (const metodo of metodos) assert.equal(rotaPermitidaPorMetodo(metodo, caminho), false, `${metodo} ${caminho}`);
   }
 });
 
@@ -155,4 +182,23 @@ test("a catraca reprova os desvios", () => {
   ];
   assert.deepEqual(analisar(arquivo, importa + get).problemas, [], "controle: o uso correto passa");
   for (const [nome, caminho, codigo, esperado] of casos) assert.match(analisar(caminho, codigo).problemas.join("\n"), esperado, nome);
+});
+
+test("a catraca reprova o handler de uma rota listada reaproveitado em outro arquivo", () => {
+  const outra = "app/api/admin/clientes/route.ts";
+  const casos: Array<[string, string, string]> = [
+    ["reexporta o GET como POST", outra, 'export { GET as POST } from "../configuracoes/agenda/route";'],
+    ["reexporta com a extensão", outra, 'export { GET as POST } from "../configuracoes/agenda/route.ts";'],
+    ["reexporta tudo", outra, 'export * from "@/app/api/admin/marketing/resumo/route";'],
+    ["reexporta como objeto", outra, 'export * as leitura from "@/app/api/admin/marketing/visitas/route";'],
+    ["importa com outro nome", outra, 'import { GET as ler } from "@/app/api/admin/atendimento/route";\nexport const POST = ler;'],
+    ["importa tudo", outra, 'import * as agenda from "@/app/api/admin/configuracoes/agenda/route";\nexport const POST = agenda.GET;'],
+    ["import dinâmico", outra, 'export async function POST(r) { return (await import("@/app/api/admin/pre-reserva/sinais-aguardando/route")).GET(r); }'],
+    ["require", outra, 'export const POST = require("../marketing/followup/route").GET;'],
+    ["rota listada reaproveita outra", "app/api/admin/marketing/followup/route.ts", 'export { GET as POST } from "../resumo/route";'],
+    ["ponte em lib", "lib/agenda/ponte.ts", 'export { GET as leitura } from "../../app/api/admin/configuracoes/perfil-empresa/logo/route.ts";'],
+  ];
+  for (const [nome, caminho, codigo] of casos) assert.equal(reusosDeRota(caminho, codigo).length, 1, nome);
+  assert.deepEqual(reusosDeRota(outra, 'import { GET } from "../configuracoes/pacotes/route";\nimport { NextResponse } from "next/server";'), [], "controle: rota fora da lista");
+  assert.match(analisar(outra, 'import * as http from "@/lib/marketing/http";\nexport const POST = http["rotaMarketingLeitura"]("x", f);').problemas.join("\n"), /usado como texto/);
 });

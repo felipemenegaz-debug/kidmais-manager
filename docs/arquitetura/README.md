@@ -124,15 +124,25 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
   empresa (`empresa_ativa_id`), membership ATIVA de empresa ATIVA e o papel daquela membership. Um id de empresa vindo da
   página só escolhe entre as memberships do usuário e é recusado se diverge da empresa selecionada na sessão. A
   membership fica travada até o commit e é relida antes dele.
-- **Leitura sem trava.** GET/HEAD que não grava nem trava usa `withTenantLeitura`
-  ([lib/autenticacao/leitura-do-tenant.ts](../../lib/autenticacao/leitura-do-tenant.ts)): uma transação REPEATABLE READ
-  READ ONLY relê a sessão pelo token, recusa se ela mudou desde a guarda (usuário, sessão ou empresa ativa), prova a
+- **Leitura sem trava.** São dois caminhos. O de rota nova do painel, obrigatório para GET/HEAD que não grava nem trava, é
+  `withTenantLeitura` ([lib/autenticacao/leitura-do-tenant.ts](../../lib/autenticacao/leitura-do-tenant.ts)): uma
+  transação REPEATABLE READ READ ONLY relê a sessão pelo token, recusa se ela mudou desde a guarda (usuário, sessão ou empresa ativa), prova a
   empresa sem travar ninguém e lê tudo no mesmo instantâneo. O resultado é um `TenantLido`, que as funções que gravam não
   aceitam. O marketing usa `rotaMarketingLeitura` e o atendimento, `acessoAtendimentoLeitura`. Quem grava, ou precisa que
   papel e vínculo valham até o commit, segue em `withTenantTransaction`.
+  Sessão sem empresa escolhida: a situação comercial da empresa provada é conferida de novo na transação (402), porque os
+  vínculos podem ter mudado depois da guarda. A transação não espera trava, mas a guarda, antes dela, grava
+  `ultima_atividade_em` na linha da sessão: um GET espera uma troca de empresa já em curso na **mesma** sessão.
+  O caminho antigo (`withTransacaoLeitura` + `executarNoTenantLeitura`, com a sessão consultada na própria transação, sem
+  compará-la com a da guarda) continua em
+  [reservas-vencendo](../../app/api/admin/contratos/reservas-vencendo/route.ts),
+  [previa-revisao-concluida](../../app/api/admin/propostas-fechamento/[id]/previa-revisao-concluida/route.ts),
+  [fechamento-administrativo.service.ts](../../lib/fechamentos/services/fechamento-administrativo.service.ts),
+  [propostas/servico-admin.ts](../../lib/fechamentos/propostas/servico-admin.ts) e
+  [lembrete-painel.ts](../../lib/area-familia/lembrete-painel.ts); não ganha uso novo, e a catraca abaixo não o vê.
   O banco recusa escrita e `FOR UPDATE`/`FOR SHARE` nessa transação (25006, que vira 500), mas **não** recusa
-  `pg_advisory_lock`: antes de converter uma rota, siga cada chamada até o SQL. A lista fechada de rotas está em
-  [lib/arquitetura/leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts). Ficam travados de
+  `pg_advisory_lock`: antes de converter uma rota, siga cada chamada até o SQL. A lista fechada, só do caminho
+  novo, está em [lib/arquitetura/leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts). Ficam travados de
   propósito o painel geral (grava as categorias financeiras padrão) e o GET da disponibilidade (concessão da plataforma
   lida com `FOR SHARE`).
 - **A guarda é por rota.** O `proxy.ts` não autentica. Cada `app/**/route.ts` chama uma guarda registrada em
@@ -290,8 +300,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR) e
   [testes-orfaos.test.ts](../../lib/arquitetura/testes-orfaos.test.ts) (todo arquivo de teste é executado por algum
   comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
-  (erro cru no log, seção 9) e [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
-  (`console.*` no servidor). A IA tem ainda o seu
+  (erro cru no log, seção 9), [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
+  (`console.*` no servidor) e [leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts) (quem pode usar
+  `withTenantLeitura`, seção 4). A IA tem ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
 - Catraca do `console.*` no servidor (6b-2a, 12/12/2026): no mesmo alcance de `erros-no-log`
   ([arquivos-do-servidor.ts](../../lib/arquitetura/arquivos-do-servidor.ts): `lib`, `app/api`, todo `route.ts`, páginas e
@@ -440,7 +451,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   resposta e relança o MESMO erro; abre o contexto (`AsyncLocalStorage` único por processo, em `Symbol.for` no
   `globalThis`) com o id do cabeçalho só no formato exato (senão gera um) e mede o tempo: a partir de 1.000 ms
   (`LIMIAR_LENTA_MS`) imprime `[Kidmais requisição] lenta {req, rota, metodo, status, ms, empresa}`; requisição normal
-  não imprime. `withTenantTransaction` anota a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
+  não imprime. `withTenantTransaction` e `withTenantLeitura` anotam a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
   erro não tratado do `apiErrorResponse` e `onRequestError`) ganham `req`/`rota`/`empresa` quando há contexto ou id;
   sem eles, a linha é a mesma da 6a. No `onRequestError` a `rota` vem do modelo do contexto aberto; sem contexto, do
   `routePath` validado do Next; o marcador `<sem modelo>` só sem os dois. O logger (`lib/log/registro.ts`) tira

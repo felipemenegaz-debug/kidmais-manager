@@ -20,6 +20,10 @@ import { cenario, cod, dia, id, representante, type Cenario } from "../../script
  * `fora` atende db() e `b` é a outra pessoa, que trava ou muda dados. O controle é a MESMA rota com a transação travada de
  * antes (withTenantTransaction) no lugar de withTenantLeitura.
  *
+ * O que a leitura NÃO resolve: a guarda da rota, antes da transação, grava ultima_atividade_em na linha da sessão. Uma troca de
+ * empresa já em curso na MESMA sessão segura essa linha, e o GET espera por ela na guarda (provado em "troca de empresa com a
+ * guarda real"). Outras sessões da mesma pessoa e as outras pessoas da empresa não esperam.
+ *
  * Os dados de cada empresa levam a marca dela (MARCA-A, MARCA-B): nenhuma resposta de A pode conter a marca de B.
  */
 const ligado = process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
@@ -28,6 +32,9 @@ const ORIGEM = "http://localhost:3000";
 const INICIO_LEITURA = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const VINCULO_LIDO = /FROM memberships m\s+JOIN empresas/;
 const SESSAO_RELIDA = /FROM sessoes_administrativas s JOIN usuarios_administrativos u/;
+const ATIVIDADE_DA_GUARDA = /^UPDATE sessoes_administrativas SET ultima_atividade_em/;
+const LISTA_DO_ATENDIMENTO = /FROM whatsapp_atendimento_conversas c\s+LEFT JOIN usuarios_administrativos/;
+const LINK_PUBLICO = /^SELECT codigo FROM public\.empresas WHERE id/;
 const FESTA = dia(90);
 const hashToken = (valor: string) => createHash("sha256").update(valor).digest("hex");
 
@@ -61,6 +68,8 @@ const AMBIENTE: Record<string, string | undefined> = {
   KIDMAIS_DEPLOY_ENV: "staging", ADMIN_AUTH_ORIGIN: undefined, WHATSAPP_ATENDIMENTO_EMPRESA_ID: undefined,
   UMAMI_API_URL: BASE_CLOUD, UMAMI_API_KEY: "chave-sintetica", UMAMI_FUNIL_WEBSITE_ID: "11111111-1111-4111-8111-111111111111",
   UMAMI_PAINEL_MEDICAO_DESDE: "2026-01-01",
+  // Cada empresa com o próprio endereço público: o link do atendimento é lido do banco.
+  AGENDA_PUBLICA_EMPRESA_ID: undefined, COTACAO_PUBLICA_POR_EMPRESA: "true", SITE_URL: "https://site.exemplo.test",
 };
 
 /** Leitor do Umami sem rede: devolve a tag pedida, para o código da empresa aparecer na resposta. */
@@ -87,7 +96,8 @@ function carregarRotas(versao: Versao) {
   return { carregar, rotas: Object.fromEntries(ROTAS.map((rota) => [rota, carregar(`app/api/admin/${rota}/route.ts`) as Modulo])) };
 }
 
-type Ganchos = { antes?: (sql: string) => Promise<void>; depois?: (sql: string) => Promise<void> };
+/** `doPool`: depois de cada consulta de db() (a guarda da rota). */
+type Ganchos = { antes?: (sql: string) => Promise<void>; depois?: (sql: string) => Promise<void>; doPool?: (sql: string) => Promise<void> };
 type Lado = Cenario & { marca: string; conversa: string; codigo: string };
 
 async function comBancoExclusivo(corpo: (a: Client, b: Client, fora: Client) => Promise<void>) {
@@ -198,8 +208,16 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
       let ganchos: Ganchos = {};
       let enviados: string[] = [];
       let errosPg: string[] = [];
+      /** Consultas de db() depois de aberta a primeira transação: na leitura não pode haver nenhuma. */
+      let foraDaTransacao: string[] = [];
       g.__kidmaisPgPool = {
-        query: (sql: string, valores?: unknown[]) => fora.query(sql, valores),
+        async query(sql: string, valores?: unknown[]) {
+          if (enviados.length) foraDaTransacao.push(sql);
+          await ganchos.antes?.(sql);
+          const r = await fora.query(sql, valores);
+          await ganchos.doPool?.(sql);
+          return r;
+        },
         connect: async () => ({
           async query(sql: string, valores?: unknown[]) {
             await ganchos.antes?.(sql);
@@ -218,6 +236,7 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
         ganchos = opcoes;
         enviados = [];
         errosPg = [];
+        foraDaTransacao = [];
         const q = (opcoes.q ?? p.q).replace("UNIDADE", String(lado.unidade)).replace("EMPRESA", lado.empresa).replace("CONVERSA", lado.conversa);
         const metodo = p.metodo ?? "GET";
         const pedido = new NextRequest(`${ORIGEM}/api/admin/${p.rota}${q}`, { method: metodo, headers: { host: "localhost:3000", cookie: `kidmais_admin_dev=${opcoes.token ?? lado.token}` } });
@@ -237,6 +256,8 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
           assert.match(enviados.join("\n"), /FOR UPDATE/, `${p.nome}: o controle deixou de travar`);
           const agora = await chamar("leitura", p, lado);
           assert.deepEqual(errosPg, [], p.nome);
+          assert.deepEqual(foraDaTransacao, [], `${p.nome}: consulta fora do instantâneo`);
+          assert.equal(enviados.filter((sql) => sql.startsWith("BEGIN")).length, 1, `${p.nome}: uma transação só`);
           assert.deepEqual(agora, antes, p.nome);
           assert.equal(agora.status, ok(p), `${p.nome}: ${agora.texto.slice(0, 300)}`);
           if (p.marca !== false) assert.ok(marcasDe(lado).some((m) => agora.texto.includes(m)), `${p.nome}: sem dado de ${lado.marca}: ${agora.texto.slice(0, 300)}`);
@@ -253,6 +274,7 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
         assert.equal((await dados("sinais aguardando")).length, 1);
         assert.ok((await dados("follow-up")).itens.length >= 1);
         assert.ok((await dados("agenda, pendentes")).pendentes.length >= 1);
+        assert.deepEqual((await dados("atendimento")).wallE.linkPublico, { ok: true, link: `https://site.exemplo.test/b/${ladoA.codigo}/disponibilidade` });
       });
 
       const TRAVAR = ["SELECT 1 FROM usuarios_administrativos WHERE id = $1::uuid", "SELECT 1 FROM empresas WHERE id IN (SELECT empresa_id FROM memberships WHERE usuario_id = $1::uuid)",
@@ -410,12 +432,171 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
             } });
             assert.ok(trocou, p.nome);
             semDadosDe(ladoB, r.texto, p.nome);
-            // O atendimento abre uma segunda transação (Wall-e): ela relê a sessão, vê a troca e recusa o pedido inteiro, como antes.
-            if (p.rota === "atendimento") { assert.equal(r.status, 403, p.nome); assert.equal(JSON.parse(r.texto).codigo, "ATENDIMENTO_SEM_ACESSO"); }
-            else assert.deepEqual(r, esperado, `${p.nome}: leu o que foi confirmado depois do instantâneo`);
+            assert.deepEqual(r, esperado, `${p.nome}: leu o que foi confirmado depois do instantâneo`);
           } finally {
             await semGatilhos(b, [["UPDATE sessoes_administrativas SET empresa_ativa_id = $2::uuid WHERE token_hash = $1", [hashToken(ladoA.token), ladoA.empresa]],
               ["UPDATE estabelecimentos SET nome = $2 WHERE id = $1::uuid", [ladoA.unidade, "Unidade MARCA-A"]]]);
+          }
+        }
+      });
+
+      const REVOGAR = "UPDATE memberships SET status = 'REVOGADA', revogado_em = clock_timestamp() WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid";
+      const DEVOLVER = "UPDATE memberships SET status = 'ATIVA', revogado_em = NULL WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid";
+      const ASSINATURA = `INSERT INTO empresa_assinaturas (empresa_id, situacao, teste_inicio, teste_fim)
+        VALUES ($1::uuid, 'TESTE', clock_timestamp() + $2::interval - interval '10 days', clock_timestamp() + $2::interval)`;
+
+      await t.test("sessão sem escolha e vínculos mudados entre a guarda e a transação: a empresa que sobrou passa pelo paywall", async () => {
+        const token = await abrirSessao(fora, gestor, null);
+        const situacoes: Array<[string, string | null, number]> = [["sem cobrança", null, 200], ["em teste", "5 days", 200], ["somente leitura", "-1 day", 200], ["bloqueada", "-300 days", 402]];
+        for (const [nome, prazo, status] of situacoes) {
+          if (prazo) await semGatilhos(b, [[ASSINATURA, [ladoA.empresa, prazo]]]);
+          try {
+            for (const p of POR_ROTA) {
+              // Referência: só a empresa A desde o começo, conferida pela própria guarda.
+              await semGatilhos(b, [[REVOGAR, [gestor, ladoB.empresa]]]);
+              let referencia: Awaited<ReturnType<typeof chamar>>;
+              try { referencia = await chamar("leitura", p, ladoA, { token }); }
+              finally { await semGatilhos(b, [[DEVOLVER, [gestor, ladoB.empresa]]]); }
+              let mudou = false;
+              try {
+                const r = await chamar("leitura", p, ladoA, { token, antes: async (sql) => {
+                  if (mudou || !sql.startsWith("BEGIN")) return;
+                  mudou = true;
+                  await semGatilhos(b, [[REVOGAR, [gestor, ladoB.empresa]]]);
+                } });
+                assert.ok(mudou, `${p.nome}: a guarda recusou antes da transação`);
+                assert.deepEqual(r, referencia, `${nome}, ${p.nome}`);
+                assert.equal(r.status, status === 200 ? ok(p) : status, `${nome}, ${p.nome}: ${r.texto.slice(0, 300)}`);
+                if (status === 402 && !p.metodo) assert.equal(JSON.parse(r.texto).codigo, "ASSINATURA_NECESSARIA", p.nome);
+                if (status === 402) semDadosDe(ladoA, r.texto, p.nome);
+                semDadosDe(ladoB, r.texto, p.nome);
+                assert.deepEqual(foraDaTransacao, [], p.nome);
+              } finally { if (mudou) await semGatilhos(b, [[DEVOLVER, [gestor, ladoB.empresa]]]); }
+            }
+          } finally { if (prazo) await semGatilhos(b, [["DELETE FROM empresa_assinaturas WHERE empresa_id = $1::uuid", [ladoA.empresa]]]); }
+        }
+      });
+
+      await t.test("com empresa escolhida, a leitura não repete a consulta do paywall", async () => {
+        const conferencias = () => enviados.filter((sql) => /FROM empresa_assinaturas WHERE empresa_id/.test(sql)).length;
+        const agenda = PEDIDOS[0];
+        await chamar("leitura", agenda);
+        assert.equal(conferencias(), 0);
+        const token = await abrirSessao(fora, gestor, null);
+        await semGatilhos(b, [[REVOGAR, [gestor, ladoB.empresa]]]);
+        try { await chamar("leitura", agenda, ladoA, { token }); } finally { await semGatilhos(b, [[DEVOLVER, [gestor, ladoB.empresa]]]); }
+        assert.equal(conferencias(), 1, "controle: sem escolha, uma conferência");
+      });
+
+      await t.test("atendimento: a empresa da pessoa muda entre a lista e o Wall-e, e a resposta continua inteira da primeira", async () => {
+        const token = await abrirSessao(fora, gestor, null);
+        const p = PEDIDOS.find((x) => x.nome === "atendimento, conversa")!;
+        await semGatilhos(b, [[REVOGAR, [gestor, ladoB.empresa]], [ASSINATURA, [ladoB.empresa, "-300 days"]]]);
+        let mudou = false;
+        try {
+          const esperado = await chamar("leitura", p, ladoA, { token });
+          const r = await chamar("leitura", p, ladoA, { token, depois: async (sql) => {
+            if (mudou || !LISTA_DO_ATENDIMENTO.test(sql)) return;
+            mudou = true;
+            await semGatilhos(b, [[REVOGAR, [gestor, ladoA.empresa]], [DEVOLVER, [gestor, ladoB.empresa]]]);
+          } });
+          assert.ok(mudou);
+          assert.equal(esperado.status, 200);
+          assert.deepEqual(r, esperado);
+          semDadosDe(ladoB, r.texto, p.nome);
+          const { conversas, wallE } = JSON.parse(r.texto).data;
+          assert.equal(conversas[0].empresa_id, ladoA.empresa);
+          assert.ok(wallE.linkPublico.link.includes(ladoA.codigo), "lista e link da mesma empresa");
+        } finally {
+          await semGatilhos(b, [[DEVOLVER, [gestor, mudou ? ladoA.empresa : ladoB.empresa]], ["DELETE FROM empresa_assinaturas WHERE empresa_id = $1::uuid", [ladoB.empresa]]]);
+        }
+      });
+
+      await t.test("atendimento: erro de SQL ao montar o link público só deixa o link indisponível", async () => {
+        const p = PEDIDOS.find((x) => x.nome === "atendimento, conversa")!;
+        const esperado = JSON.parse((await chamar("leitura", p)).texto);
+        let falhou = false;
+        const controle = await chamar("travada", p, ladoA, { antes: async (sql) => { if (LINK_PUBLICO.test(sql)) throw new Error("falha sintética do link"); } });
+        // Na leitura o erro é do banco: a transação fica abortada de verdade.
+        const r = await chamar("leitura", p, ladoA, { antes: async (sql) => {
+          if (!LINK_PUBLICO.test(sql)) return;
+          falhou = true;
+          await assert.rejects(a.query("SELECT 1 / 0"));
+        } });
+        assert.ok(falhou);
+        assert.deepEqual(r, controle, "mesma resposta da versão travada");
+        assert.deepEqual(errosPg, ["25P02"], "o link é a última leitura: nada mais foi consultado na transação abortada");
+        assert.equal(r.status, 200);
+        esperado.data.wallE.linkPublico = { ok: false, motivo: "PAGINA_INDISPONIVEL" };
+        assert.deepEqual(JSON.parse(r.texto), esperado);
+        assert.equal((await chamar("leitura", p)).status, 200, "a conexão volta limpa");
+      });
+
+      await t.test("troca de empresa com a guarda real: a guarda espera a troca já em curso; a leitura não espera a que começa depois dela", async () => {
+        const { carregar } = modulos.leitura;
+        const { consultarSessao } = carregar("lib/autenticacao/service.ts") as typeof import("./service.ts");
+        const { provarTenant } = carregar("lib/saas/provar-tenant.ts") as typeof import("../saas/provar-tenant.ts");
+        const pid = async (c: Client) => Number((await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0].pid);
+        const [pidDaGuarda, pidDaTroca] = [await pid(fora), await pid(b)];
+        const sessaoA = hashToken(ladoA.token);
+        const voltar = () => semGatilhos(b, [["UPDATE sessoes_administrativas SET revogado_em = NULL WHERE token_hash = $1", [sessaoA]]]);
+        /** As três primeiras idas de selecionarEmpresaAtiva, com as funções reais: trava usuário e sessão, prova B e revoga a sessão. */
+        const comecarTroca = async () => {
+          await b.query("BEGIN");
+          const tx = { query: async (sql: string, valores: readonly unknown[] = []) => { const r = await b.query(sql, [...valores]); return { rows: r.rows, rowCount: r.rowCount }; } } as Parameters<typeof consultarSessao>[1] & object;
+          const atual = await consultarSessao(ladoA.token, tx, true);
+          await provarTenant(tx, { usuario_id: atual.usuario_id, papel: atual.papel }, ladoB.empresa);
+          await b.query("UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1", [atual.id]);
+        };
+        for (const p of POR_ROTA) {
+          // Momento 1: a troca já segurava a sessão quando o GET chegou. A espera é da guarda; a transação de leitura nem abriu.
+          for (const fim of ["COMMIT", "ROLLBACK"]) {
+            await comecarTroca();
+            let confirmada = false;
+            try {
+              const lendo = chamar("leitura", p);
+              let esperando = false;
+              for (let i = 0; i < 300 && !esperando; i++) {
+                esperando = (await a.query<{ ok: boolean }>("SELECT $2::int = ANY(pg_blocking_pids($1::int)) AS ok", [pidDaGuarda, pidDaTroca])).rows[0].ok;
+                if (!esperando) await new Promise((pronto) => setTimeout(pronto, 10));
+              }
+              const aberta = enviados.length;
+              await b.query(fim);
+              confirmada = fim === "COMMIT";
+              const r = await lendo;
+              assert.ok(esperando, `${p.nome}: a guarda não esperou`);
+              assert.equal(aberta, 0, `${p.nome}: a espera não é na transação de leitura`);
+              assert.equal(r.status, confirmada ? 403 : ok(p), `${p.nome}, ${fim}: ${r.texto.slice(0, 300)}`);
+              if (confirmada && !p.metodo) assert.equal(JSON.parse(r.texto).codigo, p.rota === "atendimento" ? "ATENDIMENTO_SEM_ACESSO" : "TENANT_NAO_COMPROVADO", p.nome);
+              semDadosDe(ladoB, r.texto, p.nome);
+            } finally { if (confirmada) await voltar(); else await b.query("ROLLBACK"); }
+          }
+          // Momento 2: a troca começa logo depois do UPDATE da guarda e fica em curso até a resposta.
+          const esperado = await chamar("leitura", p);
+          for (const versao of ["leitura", "travada"] as const) {
+            let comecou = false;
+            let confirmada = false;
+            await a.query("SET lock_timeout = '400ms'");
+            try {
+              const r = await chamar(versao, p, ladoA, { doPool: async (sql) => {
+                if (comecou || !ATIVIDADE_DA_GUARDA.test(sql)) return;
+                comecou = true;
+                await comecarTroca();
+              } });
+              assert.ok(comecou, p.nome);
+              if (versao === "travada") {
+                assert.ok(errosPg.includes("55P03"), `${p.nome}: controle sem espera (${errosPg})`);
+                continue;
+              }
+              assert.deepEqual(r, esperado, `${p.nome}: responde pela empresa da sessão, sem esperar`);
+              assert.deepEqual(errosPg, [], p.nome);
+              await b.query("COMMIT");
+              confirmada = true;
+              assert.equal((await chamar("leitura", p)).status, 401, `${p.nome}: confirmada a troca, a sessão não vale mais`);
+            } finally {
+              if (confirmada) await voltar(); else await b.query("ROLLBACK");
+              await a.query("RESET lock_timeout");
+            }
           }
         }
       });
