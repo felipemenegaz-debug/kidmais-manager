@@ -131,6 +131,14 @@ function carregarRota(sessao: Record<string, unknown>) {
       }
     },
   };
+  // O GET lê sem travas: prova e conferência da sessão reais, transação READ ONLY; a sessão da suíte vale como relida.
+  const leituraDoTenant = {
+    withTenantLeitura: (aceita: unknown, _token: string, empresa: string | null, work: unknown) => postgres.withTransaction(async (tx) => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      const { executarNoTenantLeituraConferida } = load(resolve(raiz, "lib/saas/provar-tenant.ts")) as { executarNoTenantLeituraConferida: (...a: unknown[]) => Promise<unknown> };
+      return executarNoTenantLeituraConferida(tx, aceita, aceita, empresa, work);
+    }),
+  };
   function load(file: string): Record<string, unknown> {
     const normal = resolve(file).replaceAll("\\", "/");
     const hit = cache.get(normal);
@@ -146,7 +154,8 @@ function carregarRota(sessao: Record<string, unknown>) {
       const alvo = caminhoTs(base.replace(/\.tsx?$/, ""));
       const chave = resolve(alvo).replaceAll("\\", "/");
       if (chave.endsWith("lib/db/postgres.ts")) return postgres;
-      if (chave.endsWith("lib/http/admin-crm-api.ts")) return { exigirApiAdminCrmDisponivel: async () => sessao };
+      if (chave.endsWith("lib/http/admin-crm-api.ts")) return { exigirApiAdminCrmDisponivel: async () => sessao, tokenAdmin: () => "" };
+      if (chave.endsWith("lib/autenticacao/leitura-do-tenant.ts")) return leituraDoTenant;
       return load(alvo);
     };
     new Function("require", "exports", code)(localRequire, exportsObj);

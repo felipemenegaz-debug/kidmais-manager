@@ -16,7 +16,8 @@ import { AJUSTE_INICIO_MAXIMO } from "@/lib/agenda/ajuste-inicio";
 import { traduzirErroSalao } from "@/lib/agenda/salao-apresentacao";
 import { versaoInformada } from "@/lib/agenda/versao-agenda";
 import { exigirGestaoNoTenant, withTenantTransaction } from "@/lib/saas/provar-tenant";
-import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
+import { withTenantLeitura } from "@/lib/autenticacao/leitura-do-tenant";
+import { exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { rota } from "@/lib/log/rota";
 
@@ -79,7 +80,7 @@ export const GET = rota("/api/admin/configuracoes/agenda", async function GET(re
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
     const parametros = request.nextUrl.searchParams;
-    const data = await withTenantTransaction(sessao, parametros.get("empresaId"), async (tx, tenant) => {
+    const data = await withTenantLeitura(sessao, tokenAdmin(request), parametros.get("empresaId"), async (tx, tenant) => {
       const empresaId = tenant.empresaComprovada;
       const gestao = tenant.papelAtual === "REPRESENTANTE_AUTORIZADO";
       if (!(await agendaConfiguravelInstalada(tx))) return { instalada: false, gestao, escopos: [], agenda: null };

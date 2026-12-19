@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { withTenantLeitura } from '@/lib/autenticacao/leitura-do-tenant';
+import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { isClienteServiceError } from '@/lib/clientes/services/errors';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
-import { listarAtendimento, controlarAtendimento, salvarConfiguracao } from '@/lib/whatsapp/atendimento/service';
+import { acessoAtendimentoLeitura, type AcessoAtendimento, listarAtendimento, controlarAtendimento, salvarConfiguracao } from '@/lib/whatsapp/atendimento/service';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { respostaDeErroAtendimento } from '@/lib/whatsapp/atendimento/erros';
 import { estadoIaAtendimento, portaTesteWallE } from '@/app/api/admin/inteligencia/whatsapp/modelo';
@@ -28,7 +29,14 @@ function erro(error: unknown) {
   return resposta(r.corpo, r.status);
 }
 export const GET = rota("/api/admin/atendimento", async function GET(request: NextRequest) {
-  try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400); return resposta({ ok: true, data: { ...await listarAtendimento(sessao, id ?? undefined), wallE: await estadoWallE(sessao, id), ia: estadoIaAtendimento() } }); } catch (e) { return erro(e); }
+  try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400);
+    // Só leitura, sem travar a empresa: UMA transação relê a sessão com este token, prova a empresa e lê a lista e o Wall-e.
+    const abrir = acessoAtendimentoLeitura((s, empresa, work, recusar) => withTenantLeitura(s, tokenAdmin(request), empresa, work, recusar));
+    const tela = await abrir(sessao, async (tx, empresa, papel) => {
+      const aqui: AcessoAtendimento = (_sessao, work) => work(tx, empresa, papel);
+      return { ...await listarAtendimento(sessao, id ?? undefined, aqui), wallE: await estadoWallE(sessao, id, aqui) };
+    });
+    return resposta({ ok: true, data: { ...tela, ia: estadoIaAtendimento() } }); } catch (e) { return erro(e); }
 });
 export const POST = rota("/api/admin/atendimento", async function POST(request: NextRequest) {
   try {

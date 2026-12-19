@@ -592,6 +592,8 @@ const ESTADO_POSTGRES = {
   "lib/fechamentos/desconto-revisao.postgres.test.ts": { descartavel: "122", tambem: ["154"] },
   // 01/12/2026: F2 prévia do fechamento administrativo prova o tenant sem trava (NOWAIT de outra conexão passa).
   "lib/fechamentos/previa-sem-trava.postgres.test.ts": { descartavel: "145" },
+  // 18/12/2026: leituras do painel sem trava: sete rotas reais, três conexões, banco exclusivo do modelo 165.
+  "lib/autenticacao/leitura-do-tenant.postgres.test.ts": { descartavel: "165" },
   // 02/12/2026: F1a retomar/cancelar a contratação sem versão utilizável (banco exclusivo do modelo 145, duas conexões).
   "lib/contratos/services/contrato-retomada.postgres.test.ts": { descartavel: "145" },
   // F3b (05/12/2026): assinar e liberar num só pedido (falha no meio, repetições, chave, capacidade, senha, revisão operacional).
