@@ -38,7 +38,7 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     const com168 = (await c.query("SELECT to_regclass('public.festa_vaga_ofertas') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da168 = ["festa_equipe_convite_eventos.dados", "festa_equipe_convite_eventos.origem", "festa_equipe_convite_eventos.payload_hash",
       "festa_equipe_convite_eventos.tipo", "festa_equipe_convite_eventos.valores", "festa_vaga_aceites.origem", "festa_vaga_aceites.termos",
-      "festa_vaga_aceites.termos_hash", "festa_vaga_ofertas.estado", "festa_vaga_ofertas.motivo_fim", "festa_vaga_ofertas.termos",
+      "festa_vaga_aceites.termos_hash", "festa_vaga_ofertas.conflitos_autorizados", "festa_vaga_ofertas.estado", "festa_vaga_ofertas.motivo_fim", "festa_vaga_ofertas.termos",
       "festa_vaga_ofertas.termos_hash", "festa_vaga_ofertas.token_hash", "festa_vaga_reservas.termos_hash"];
     const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com167 ? [] : da167), ...(com168 ? [] : da168)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
