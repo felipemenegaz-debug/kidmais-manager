@@ -12,6 +12,7 @@
  * Produção do Asaas só no deploy de production (KIDMAIS_DEPLOY_ENV=production) e com chave `$aact_prod_`; sandbox nunca nele.
  */
 import { ambienteDoDeploy } from '../../../oportunidades/ambiente.ts';
+import { brCodeValido } from '../brcode.ts';
 import { ID_PROVEDOR, ProvedorPixError, UUID_PIX, type AmbientePix, type AmbienteProvedor, type CobrancaProvedor, type ProvedorPix } from './contrato.ts';
 
 export const HOSTS_ASAAS = Object.freeze({
@@ -394,9 +395,12 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         throw new ProvedorPixError('INCERTO');
       return r;
     },
-    async qrCode(cobranca) {
+    async qrCode(cobranca, valorCentavos) {
       const r = (await chamar('GET', `/payments/${id(cobranca)}/pixQrCode`)) as { payload?: unknown; expirationDate?: unknown } | null;
       const copiaECola = texto(r?.payload, /^[\x20-\x7e]{20,1000}$/);
+      // r15 P2: BR Code fora do padrão (TLV, campos obrigatórios, CRC16) ou com outro valor = INCERTO. Quem chama não grava nem
+      // entrega o QR; a cobrança fica ligada pelo id e a leitura busca o QR de novo (GET), sem repetir o POST.
+      if (!brCodeValido(copiaECola, valorCentavos)) throw new ProvedorPixError('INCERTO');
       // Validade ausente = sem validade própria (vale o vencimento); presente e fora do formato = INCERTO.
       if (r?.expirationDate == null) return { copiaECola, expiraEm: null };
       return { copiaECola, expiraEm: validadeDoQr(r.expirationDate) };

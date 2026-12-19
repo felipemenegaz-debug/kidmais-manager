@@ -341,7 +341,7 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
       return feito ? 'CONFERIR' : null;
     }
     case 'BUSCAR_QR': {
-      const qr = await provedor.qrCode(c.id_externo!).catch(() => null);
+      const qr = await provedor.qrCode(c.id_externo!, Number(c.valor_centavos)).catch(() => null);
       if (!qr) return NAO_FEITA;
       await naMesma(deps, c, ids, (tx, atual) => tx.query(
         `UPDATE parcela_cobrancas_pix SET copia_e_cola = $2, expira_em = $3 WHERE id = $1::uuid AND copia_e_cola IS NULL`, [atual.id, qr.copiaECola, qr.expiraEm]));

@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
 import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
+import { brCodeValido, crc16, montarBrCodeEstatico } from "../brcode.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
 import { criarSimuladorAsaas, falsoPermitido } from "../provedor/falso.ts";
 import { extrairEventoPix } from "./evento.ts";
@@ -32,7 +33,7 @@ test("adaptador: cria a cobrança Pix com referência, sem multa/juros, e lê o 
   assert.deepEqual([c.valorCentavos, c.referencia, c.status, c.billingType], [12345, "ref-1", "PENDING", "PIX"]);
   const corpo = sim.pagamentos("cred").find((x) => x.id === c.id)!;
   assert.equal(corpo.value, 123.45);
-  const qr = await p.qrCode(c.id);
+  const qr = await p.qrCode(c.id, 12345);
   assert.match(qr.copiaECola, /^000201/);
   assert.equal((await p.buscarPorReferencia("ref-1")).length, 1);
   // C1: o adaptador não tem como excluir (nem alterar) a cobrança no provedor.
@@ -529,4 +530,72 @@ test("r7 Astra achado 9: o ciclo embutido liga sempre (sem portão da chave de c
   assert.ok(corpo.length > 0);
   assert.doesNotMatch(fonte, /chaveDeCifraConfigurada|ENCRYPTION_KEY/);
   assert.match(corpo, /^export function ligarCicloPixParcelas\([^)]*\) \{\n  if \(ligado\) return false;\n  ligado = true;/);
+});
+
+/** BR Code dinâmico no formato do Asaas (URL no 26/25), com o CRC calculado; `semCrc` permite montar os casos ruins. */
+const tlv = (id: string, valor: string) => id + String(valor.length).padStart(2, "0") + valor;
+function brCode(campos: { valor?: string | null; antesDo63?: string; gui?: string; moeda?: string } = {}) {
+  const conta = tlv("00", campos.gui ?? "br.gov.bcb.pix") + tlv("25", "qr.asaas.example/pix/abc123");
+  const semCrc = "000201" + "010212" + tlv("26", conta) + "52040000" + tlv("53", campos.moeda ?? "986")
+    + (campos.valor === null ? "" : tlv("54", campos.valor ?? "100.00")) + "5802BR" + tlv("59", "BUFFET TESTE") + tlv("60", "SAO PAULO")
+    + tlv("62", tlv("05", "***")) + (campos.antesDo63 ?? "") + "6304";
+  return semCrc + crc16(semCrc);
+}
+
+test("r15 P2: BR Code do provedor conferido pela estrutura TLV, campos obrigatórios e CRC16 antes de gravar ou entregar", () => {
+  assert.equal(brCodeValido(brCode(), 10000), true, "dinâmico válido");
+  assert.equal(brCodeValido(brCode({ valor: null }), 10000), true, "sem o campo 54 (o valor não é exigido)");
+  assert.equal(brCodeValido(brCode({ valor: "100" }), 10000), true);
+  assert.equal(brCodeValido(brCode({ gui: "BR.GOV.BCB.PIX" }), 10000), true, "GUI sem diferença de caixa");
+  assert.equal(brCodeValido(montarBrCodeEstatico({ chave: "pix@buffet.example", nomeRecebedor: "Buffet", cidadeRecebedor: "Sao Paulo", valorCentavos: 10000 }), 10000), true, "estático com a chave (26/01)");
+  const valido = brCode();
+  const ruins: Array<[string, string]> = [
+    ["vinte letras A", "A".repeat(20)],
+    ["CRC errado", valido.slice(0, -4) + (valido.slice(-4) === "0000" ? "0001" : "0000")],
+    ["último dígito do CRC trocado", valido.slice(0, -1) + (valido.slice(-1) === "F" ? "E" : "F")],
+    ["TLV truncado (último campo cortado)", valido.slice(0, -1)],
+    ["TLV truncado no meio", valido.slice(0, 30)],
+    ["campo 63 fora do fim", (() => { const s = "000201" + "6304ABCD" + valido.slice(6, -8) + "6304"; return s + crc16(s); })()],
+    ["63 antes de outro campo (CRC que também confere os 4 últimos)", (() => {
+      // Procura um CRC C que seja o CRC16 de tudo até "<id>04": assim o texto passa na conta do CRC pelos 4 últimos caracteres
+      // e só a regra "63 por último" o recusa.
+      const base = valido.slice(0, -8);
+      for (let id = 80; id <= 99; id += 1)
+        for (let c = 0; c < 0x10000; c += 1) {
+          const hex = c.toString(16).toUpperCase().padStart(4, "0");
+          if (crc16(base + "6304" + hex + id + "04") === hex) return base + "6304" + hex + id + "04" + "ABCD";
+        }
+      throw new Error("nenhum CRC encontrado para o caso");
+    })()],
+    ["sobra depois do 63", valido + "0"],
+    ["sem 00 no começo", valido.slice(6)],
+    ["00 diferente de 01", (() => { const s = "000202" + brCode().slice(6, -4); return s + crc16(s); })()],
+    ["moeda 840", brCode({ moeda: "840" })],
+    ["GUI de outro arranjo", brCode({ gui: "br.com.outro" })],
+    ["campo repetido", brCode({ antesDo63: "5802BR" })],
+    ["valor diferente do emitido", brCode({ valor: "100.01" })],
+    ["valor com 3 casas", brCode({ valor: "100.000" })],
+    ["valor com expoente", brCode({ valor: "1e2" })],
+  ];
+  for (const [rotulo, payload] of ruins) assert.equal(brCodeValido(payload, 10000), false, rotulo);
+  // Campo obrigatório ausente (52, 58, 59, 60, 26): cada um some e o CRC é refeito.
+  for (const campo of ["52040000", "5802BR", tlv("59", "BUFFET TESTE"), tlv("60", "SAO PAULO")]) {
+    const s = valido.slice(0, -4).replace(campo, "");
+    assert.equal(brCodeValido(s + crc16(s), 10000), false, `sem ${campo.slice(0, 2)}`);
+  }
+});
+
+test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no adaptador; o válido passa", async () => {
+  const { sim, p } = local();
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: "52998224725" });
+  const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-02-01", descricao: "Parcela 1", referencia: "ref-qr" });
+  assert.match((await p.qrCode(c.id, 10000)).copiaECola, /^000201/, "o QR do simulador é um BR Code válido");
+  await assert.rejects(p.qrCode(c.id, 10001), classe("INCERTO"), "campo 54 diferente do valor emitido");
+  const corpos = [`{"payload":"${"A".repeat(20)}","expirationDate":"2027-02-02 23:59:59"}`,
+    `{"payload":"${brCode().slice(0, -4)}0000","expirationDate":"2027-02-02 23:59:59"}`];
+  for (const corpo of corpos) {
+    const fetchRuim: FetchPix = async (url, init) => (String(url).endsWith("/pixQrCode") ? new Response(corpo, { status: 200 }) : sim.fetch(url, init));
+    const ruim = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: fetchRuim, env: ENV });
+    await assert.rejects(ruim.qrCode(c.id, 10000), classe("INCERTO"));
+  }
 });

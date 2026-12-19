@@ -234,14 +234,16 @@ export async function pixDaParcelaDoContrato(tx: DbExecutor, empresaId: string, 
     if (!await pixInstalado(tx)) return { ok: false, motivo: 'PIX_INDISPONIVEL' };
     // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis), sob a trava do pagamento.
     const bloqueio = await bloqueioPixDaParcela(tx, empresaId, parcelaId);
+    // r15 P3: LIVRE (inclusive sem a 166) segue a ordem da base: sem a chave estática, PIX_NAO_CONFIGURADO antes de procurar a
+    // parcela. Com bloqueio, o pertencimento ao contrato vem antes do aviso, que chega à família mesmo sem a chave estática
+    // (o buffet pode receber só pela cobrança).
+    const config = bloqueio === 'LIVRE' ? await linhaDaEmpresa(tx, empresaId) : null;
+    if (bloqueio === 'LIVRE' && !config) return { ok: false, motivo: 'PIX_NAO_CONFIGURADO' };
     const parcela = (await listarRecebiveisDoContrato(tx, empresaId, contratoId, hoje)).find((r) => r.id === parcelaId);
     if (!parcela) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
     if (semSaldo(parcela)) return { ok: false, motivo: 'PARCELA_SEM_SALDO' };
     if (bloqueio === 'PIX_RECEBIDO_A_CONFIRMAR') return { ok: false, motivo: 'PIX_RECEBIDO_A_CONFIRMAR', mensagem: MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR };
-    if (bloqueio !== 'LIVRE') return { ok: false, motivo: 'PIX_EM_ANDAMENTO' };
-    // Sem a chave estática, o aviso acima ainda chega à família (o buffet pode receber só pela cobrança).
-    const config = await linhaDaEmpresa(tx, empresaId);
-    if (!config) return { ok: false, motivo: 'PIX_NAO_CONFIGURADO' };
+    if (bloqueio !== 'LIVRE' || !config) return { ok: false, motivo: 'PIX_EM_ANDAMENTO' };
     const pix = await pixDoRecebivel(tx, empresaId, config, parcela);
     return {
         ok: true, copiaECola: pix.copiaECola, qrSvg: pix.qrSvg, valorCentavos: pix.valorCentavos,

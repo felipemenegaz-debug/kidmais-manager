@@ -105,6 +105,52 @@ export function crc16(texto: string) {
     return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+/** Campos TLV do EMV (id de 2 dígitos, tamanho de 2 dígitos, valor); truncado, tamanho zero ou id repetido = null. */
+function lerTlv(texto: string): Map<string, string> | null {
+    const campos = new Map<string, string>();
+    let i = 0;
+    while (i < texto.length) {
+        const cabecalho = texto.slice(i, i + 4);
+        if (!/^\d{4}$/.test(cabecalho)) return null;
+        const id = cabecalho.slice(0, 2), tamanho = Number(cabecalho.slice(2));
+        const valor = texto.slice(i + 4, i + 4 + tamanho);
+        if (tamanho === 0 || valor.length !== tamanho || campos.has(id)) return null;
+        campos.set(id, valor);
+        i += 4 + tamanho;
+    }
+    return campos;
+}
+
+const VALOR_BRCODE = /^(0|[1-9]\d{0,9})(?:\.(\d{1,2}))?$/;
+
+/**
+ * BR Code Pix devolvido pelo provedor (r15 P2), conferido ANTES de gravar ou entregar: estrutura TLV do EMV inteira (sem
+ * sobra nem campo truncado), 00 = "01" primeiro, 26 com o GUI br.gov.bcb.pix e a chave (01) ou a URL (25), 52 com 4
+ * dígitos, 53 = 986, 58 = BR, 59 (até 25) e 60 (até 15), e 63 por último com 4 hex iguais ao CRC16 de tudo antes dele
+ * (inclusive "6304"). O valor (54) não é exigido; se vier, tem de ser o emitido (`valorCentavos`).
+ */
+export function brCodeValido(payload: string, valorCentavos: number): boolean {
+    if (!/^[\x20-\x7e]+$/.test(payload)) return false;
+    const campos = lerTlv(payload);
+    if (!campos) return false;
+    const ids = [...campos.keys()];
+    if (ids[0] !== '00' || campos.get('00') !== '01') return false;
+    const crc = campos.get('63');
+    if (ids[ids.length - 1] !== '63' || !crc || !/^[0-9A-Fa-f]{4}$/.test(crc)) return false;
+    if (crc16(payload.slice(0, -4)) !== crc.toUpperCase()) return false;
+    const conta = lerTlv(campos.get('26') ?? '');
+    if (!conta || conta.get('00')?.toLowerCase() !== 'br.gov.bcb.pix' || !(conta.has('01') || conta.has('25'))) return false;
+    if (!/^\d{4}$/.test(campos.get('52') ?? '') || campos.get('53') !== '986' || campos.get('58') !== 'BR') return false;
+    const nome = campos.get('59'), cidade = campos.get('60');
+    if (!nome || nome.length > 25 || !cidade || cidade.length > 15) return false;
+    const valor = campos.get('54');
+    if (valor !== undefined) {
+        const m = VALOR_BRCODE.exec(valor);
+        if (!m || Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) !== valorCentavos) return false;
+    }
+    return true;
+}
+
 export type DadosBrCode = {
     chave: string;
     nomeRecebedor: string;

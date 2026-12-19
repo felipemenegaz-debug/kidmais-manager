@@ -309,6 +309,17 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
       assert.equal(await cicloPixParcelas(deps()), 0);
       assert.equal((await receberWebhookPix(pedidoWebhook("x".repeat(32), "t", {}), "x".repeat(32), webhookDeps)).status, 404);
       assert.equal(sim.chamadas.length, 0, "sem a 166 nenhuma chamada ao provedor");
+      // r15 P3: sem a 166 e sem a chave estática, como na base (09a33c60): PIX_NAO_CONFIGURADO antes de procurar a parcela,
+      // tanto para a parcela já paga quanto para a inexistente ou a de outro contrato.
+      const pago = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      await registrarRecebimentoPagamento({
+        pagamentoId: pago.pagamento, meioPagamento: "PIX", valorBruto: 100, recebidoEm: HOJE, chaveIdempotencia: randomUUID(),
+        metadataProvedor: { forma: "PIX" }, confirmarAgora: true, alocacoes: [{ parcelaId: pago.parcelas[0], valor: 100 }],
+      }, { token: A.token, usuarioId: A.gestor, origem: "teste", requestId: randomUUID(), executor: executor(db) });
+      assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, pago.contrato, pago.parcelas[0], HOJE), { ok: false, motivo: "PARCELA_SEM_SALDO" }, "com a chave, a parcela paga");
+      await db.query(`DELETE FROM empresa_pix_recebimento WHERE empresa_id = $1::uuid`, [A.id]);
+      for (const [contratoId, parcelaId, rotulo] of [[pago.contrato, pago.parcelas[0], "paga"], [c.contrato, randomUUID(), "inexistente"], [c.contrato, pago.parcelas[0], "de outro contrato"], [c.contrato, c.parcelas[0], "em aberto"]])
+        assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, contratoId, parcelaId, HOJE), { ok: false, motivo: "PIX_NAO_CONFIGURADO" }, `sem a chave, parcela ${rotulo}`);
       await db.query("ROLLBACK TO SAVEPOINT sem166");
     }
 
@@ -366,6 +377,42 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
     await assert.rejects(pixDaParcela(executor(db), { empresaComprovada: A.id, membershipId: randomUUID(), usuarioId: A.gestor, papelAtual: "REPRESENTANTE_AUTORIZADO" } as never, c1.parcelas[0], HOJE),
       (e: Error & { code?: string }) => e.code === "PIX_EM_ANDAMENTO");
 
+    // --- r15 P2: BR Code inválido na emissão (HTTP 200, validade futura, payload "AAAA..."): a cobrança fica ATIVA ligada pelo
+    // id, sem QR gravado nem entregue; o pedido seguinte não repete o POST; a leitura busca o QR de novo pelo id (GET) e só grava
+    // quando o provedor devolve um BR Code válido.
+    {
+      let qrRuim = true;
+      const fetchQr: typeof sim.fetch = async (url, init) => {
+        const r = await sim.fetch(url, init);
+        if (!qrRuim || !String(url).endsWith("/pixQrCode")) return r;
+        return new Response(JSON.stringify({ payload: "A".repeat(20), expirationDate: `${somarDias(FUTURO, 1)} 23:59:59` }), { status: 200 });
+      };
+      const cq = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+      const postsAntes = postsDeCobranca(sim);
+      const qrAntes = () => sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho.endsWith("/pixQrCode")).length;
+      const gets0 = qrAntes();
+      const r1 = await emitirPixDaParcela(deps({ fetch: fetchQr }), A.id, cq.parcelas[0]);
+      assert.equal(r1.ok, false, "QR inválido nunca é entregue");
+      assert.equal((r1 as { motivo?: string }).motivo, "PIX_EM_ANDAMENTO");
+      const [q1] = await cobrancas(db, cq.parcelas[0]);
+      assert.deepEqual([q1.estado, Boolean(q1.id_externo), q1.copia_e_cola], ["ATIVA", true, null], "ligada pelo id, sem QR gravado");
+      assert.equal(postsDeCobranca(sim), postsAntes + 1);
+      assert.equal(qrAntes(), gets0 + 1);
+      assert.deepEqual(await emitirPixDaParcela(deps({ fetch: fetchQr }), A.id, cq.parcelas[0]), { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: q1.id });
+      assert.equal(postsDeCobranca(sim), postsAntes + 1, "o pedido seguinte não repete o POST");
+      await conciliarCobranca(deps({ fetch: fetchQr }), A.id, q1.id);
+      assert.equal((await cobrancas(db, cq.parcelas[0]))[0].copia_e_cola, null, "a leitura com o QR ainda inválido não grava");
+      assert.ok(qrAntes() > gets0 + 1, "a leitura buscou o QR de novo pelo id");
+      qrRuim = false;
+      await conciliarCobranca(deps({ fetch: fetchQr }), A.id, q1.id);
+      const [q2] = await cobrancas(db, cq.parcelas[0]);
+      assert.equal(q2.estado, "ATIVA");
+      assert.match(q2.copia_e_cola ?? "", /^000201/, "QR válido gravado pela leitura");
+      const e3 = ok(await emitirPixDaParcela(deps(), A.id, cq.parcelas[0]));
+      assert.deepEqual([e3.reutilizada, e3.cobrancaId, e3.copiaECola], [true, q1.id, q2.copia_e_cola]);
+      assert.equal(postsDeCobranca(sim), postsAntes + 1, "nenhum POST além do primeiro");
+    }
+
     // --- duas empresas: B não emite, não concilia e não lê a parcela de A; RLS por empresa (papel sem superusuário).
     assert.deepEqual(await emitirPixDaParcela(deps(), B.id, c1.parcelas[0]), { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" });
     assert.equal(await conciliarCobranca(deps(), B.id, cob1.id), "SEM_ACAO");
@@ -395,6 +442,15 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
     assert.equal(await bloqueioPixDaParcela(executor(db), A.id, c1.parcelas[0]), "PIX_RECEBIDO_A_CONFIRMAR");
     assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, c1.contrato, c1.parcelas[0], HOJE),
       { ok: false, motivo: "PIX_RECEBIDO_A_CONFIRMAR", mensagem: "Recebemos seu Pix. O buffet está confirmando." });
+    // r15 P3: com bloqueio, o pertencimento ao contrato vem antes do aviso; sem a chave estática o aviso ainda chega à família.
+    await db.query("SAVEPOINT semChave");
+    const outroContrato = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
+    assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, outroContrato.contrato, c1.parcelas[0], HOJE), { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" }, "bloqueada, de outro contrato");
+    await db.query(`DELETE FROM empresa_pix_recebimento WHERE empresa_id = $1::uuid`, [A.id]);
+    assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, c1.contrato, c1.parcelas[0], HOJE),
+      { ok: false, motivo: "PIX_RECEBIDO_A_CONFIRMAR", mensagem: "Recebemos seu Pix. O buffet está confirmando." }, "sem a chave estática o aviso segue");
+    assert.deepEqual(await pixDaParcelaDoContrato(executor(db), A.id, outroContrato.contrato, c1.parcelas[0], HOJE), { ok: false, motivo: "PARCELA_NAO_ENCONTRADA" }, "sem a chave, bloqueada de outro contrato");
+    await db.query("ROLLBACK TO SAVEPOINT semChave");
     assert.equal(sim.chamadas.some((x) => x.metodo === "DELETE"), false, "nenhum DELETE no provedor");
   } finally {
     delete (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool;

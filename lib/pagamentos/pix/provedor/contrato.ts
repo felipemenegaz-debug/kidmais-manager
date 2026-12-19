@@ -31,7 +31,8 @@ export interface ProvedorPix {
   temChavePixAtiva(): Promise<boolean>;
   garantirCliente(dados: { nome: string; cpfCnpj: string }): Promise<string>;
   criarCobranca(dados: { cliente: string; valorCentavos: number; vencimento: string; descricao: string; referencia: string }): Promise<CobrancaProvedor>;
-  qrCode(id: string): Promise<QrCodeProvedor>;
+  /** QR da cobrança; `valorCentavos` é o emitido (o campo 54 do BR Code, se vier, tem de ser ele). BR Code inválido = INCERTO. */
+  qrCode(id: string, valorCentavos: number): Promise<QrCodeProvedor>;
   consultar(id: string): Promise<CobrancaProvedor>;
   /** Todos os pagamentos com a referência; parou no meio = ProvedorPixError com os já lidos em `parciais`. */
   buscarPorReferencia(referencia: string): Promise<CobrancaProvedor[]>;

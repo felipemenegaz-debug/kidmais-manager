@@ -120,9 +120,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
     if (pagavelComoPix(criada)) {
       try {
-        qr = await provedor.qrCode(criada.id);
+        qr = await provedor.qrCode(criada.id, preparada.valorCentavos);
       } catch {
-        qr = null; // a conciliação busca o QR depois; a cobrança já está ligada pelo id
+        // Falha ou BR Code inválido (r15 P2): nenhum QR gravado nem entregue; a conciliação busca o QR depois pelo id (GET),
+        // a cobrança já está ligada e o POST nunca se repete.
+        qr = null;
       }
     }
   } catch (e) {
