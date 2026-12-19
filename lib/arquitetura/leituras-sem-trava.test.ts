@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
 import ts from "typescript";
 import { rotaPermitidaPorMetodo, rotaSemprePermitida } from "../assinatura/paywall.ts";
 import { arquivosDoServidor } from "./arquivos-do-servidor.ts";
-import { lerImports, repositorioDoDisco, resolver } from "./fronteiras-analise.ts";
+import { ehCodigo, ehTeste, lerImports, porCodigo, repositorioDoDisco, resolver, type Repositorio } from "./fronteiras-analise.ts";
 
 /**
  * Catraca das leituras do painel sem trava (18/12/2026). As funções abaixo provam a empresa SEM travar usuário, empresa e
@@ -21,8 +22,15 @@ import { lerImports, repositorioDoDisco, resolver } from "./fronteiras-analise.t
  * Nos moldes, que definem a leitura, o nome também não vira valor: só a declaração da função e a chamada direta dentro da função
  * autorizada. Um apelido exportado (`export const abrir = rotaMarketingLeitura`) serviria a um POST em outro arquivo.
  *
+ * Alcance (r3, 19/12/2026): todo módulo de produção do repositório, e não só o "código de servidor" das catracas de log
+ * (arquivos-do-servidor.ts deixa de fora auxiliares de app/ e as extensões JS). Entra cada pasta da raiz, menos
+ * node_modules (em qualquer nível), as que começam com "." e as de FORA_DA_VARREDURA, mais os módulos soltos na raiz;
+ * dentro delas, pasta com "." entra (app/.well-known). Em todas as extensões de módulo (.ts .tsx .mts .cts .js .jsx .mjs
+ * .cjs), sem testes e .d.ts. Depois, por fecho, entra qualquer arquivo de código que um módulo varrido importe, de onde for
+ * (scripts/, teste, pasta com "." na raiz): o que um handler alcança é varrido.
+ *
  * Limite: a catraca vê o nome importado no arquivo e o módulo escrito como texto. Não segue função recebida de fora nem módulo
- * com nome montado em tempo de execução.
+ * com nome montado em tempo de execução. A resolução é a de fronteiras-analise.ts (`@/`, relativos, `x.<ext>`, `x/index`).
  */
 const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly string[] }>> = {
   "app/api/admin/atendimento/route.ts": { metodos: ["GET"], usa: ["acessoAtendimentoLeitura", "withTenantLeitura"] },
@@ -54,7 +62,7 @@ const TRAVADAS_DE_PROPOSITO = ["app/api/admin/dashboard/route.ts", "app/api/admi
 const APOIO_DE_TESTE = "lib/marketing/harness-postgres.ts";
 
 const NOMES = new Set(["withTenantLeitura", "rotaMarketingLeitura", "acessoAtendimentoLeitura", "executarNoTenantLeituraConferida", "exigirGestaoNaLeitura"]);
-const MODULO_DA_LEITURA = /autenticacao\/leitura-do-tenant(\.ts)?$/;
+const MODULO_DA_LEITURA = /(^|\/)leitura-do-tenant(\.[cm]?[jt]sx?)?$/;
 const TRAVADOS = /^(withTenantTransaction|executarNoTenant|provarTenant|rotaMarketing|rotaMarketingDepois|acessoAtendimento|consultarFinanceiro)$/;
 
 const metodosDaSessao = new Set(["GET", "HEAD"]);
@@ -136,8 +144,8 @@ function analisar(arquivo: string, texto: string): Analise {
 }
 
 /** Imports e reexportações, de qualquer forma e com qualquer nome, que chegam a uma rota da lista. */
-const repo = repositorioDoDisco(join(import.meta.dirname, "..", ".."));
-function reusosDeRota(arquivo: string, texto: string): string[] {
+const repoDoProjeto = repositorioDoDisco(join(import.meta.dirname, "..", ".."));
+function reusosDeRota(arquivo: string, texto: string, repo: Pick<Repositorio, "existe"> = repoDoProjeto): string[] {
   if (!texto.includes("route")) return [];
   return lerImports(arquivo, texto).imports.flatMap(({ especificador, linha }) => {
     const destino = resolver(especificador, arquivo, repo);
@@ -148,20 +156,64 @@ function reusosDeRota(arquivo: string, texto: string): string[] {
 const raiz = join(import.meta.dirname, "..", "..");
 const ler = (arquivo: string) => readFileSync(join(raiz, arquivo), "utf8");
 
-test("só as rotas listadas usam a leitura sem trava, e só em GET/HEAD", () => {
-  const arquivos = arquivosDoServidor(raiz).map((caminho) => relative(raiz, caminho).replaceAll("\\", "/")).filter((arquivo) => arquivo !== APOIO_DE_TESTE);
-  assert.ok(arquivos.length > 500, `só ${arquivos.length} arquivos; a varredura quebrou?`);
+/** Pastas da raiz que não são código de produção: só entram pelo fecho, se um módulo varrido importar delas. */
+const FORA_DA_VARREDURA = new Set(["docs", "scripts", "out", "dist", "build", "coverage", "test-results", "playwright-report"]);
+const ehModuloDeProducao = (caminho: string) => ehCodigo(caminho) && !ehTeste(caminho) && !/\.d\.[cm]?ts$/.test(caminho);
+
+/** Arquivos sob `pasta` (caminho do repositório), sem node_modules. Pasta com "." dentro dela entra (app/.well-known). */
+function listar(base: string, pasta: string): string[] {
+  return readdirSync(join(base, pasta), { withFileTypes: true }).flatMap((e) => {
+    const caminho = pasta ? `${pasta}/${e.name}` : e.name;
+    if (e.isDirectory()) return e.name === "node_modules" || (!pasta && (e.name.startsWith(".") || FORA_DA_VARREDURA.has(e.name))) ? [] : listar(base, caminho);
+    return e.isFile() && ehModuloDeProducao(e.name) ? [caminho] : [];
+  });
+}
+
+/** Módulos de produção sob `base` (caminhos do repositório, com `/`), mais o fecho do que eles importam. */
+function modulosDeProducao(base: string): string[] {
+  const repo = repositorioDoDisco(base);
+  const vistos = new Set(listar(base, ""));
+  const pendentes = [...vistos];
+  while (pendentes.length) {
+    const arquivo = pendentes.pop()!;
+    for (const { especificador } of lerImports(arquivo, repo.ler(arquivo) ?? "").imports) {
+      const destino = resolver(especificador, arquivo, repo);
+      if (destino.tipo !== "arquivo" || vistos.has(destino.caminho) || !ehCodigo(destino.caminho) || /\.d\.[cm]?ts$/.test(destino.caminho)) continue;
+      if (destino.caminho.split("/").includes("node_modules")) continue;
+      vistos.add(destino.caminho);
+      pendentes.push(destino.caminho);
+    }
+  }
+  return [...vistos].sort(porCodigo);
+}
+
+/** A varredura antiga (até a r3), para os casos negativos mostrarem o que ela deixava passar. */
+const doServidor = (base: string) => arquivosDoServidor(base).map((caminho) => relative(base, caminho).replaceAll("\\", "/"));
+
+/** A catraca inteira sobre os arquivos que `descobrir` acha em `base`. */
+function varrer(base: string, descobrir: (base: string) => string[] = modulosDeProducao) {
+  const repo = repositorioDoDisco(base);
+  const arquivos = descobrir(base).filter((arquivo) => arquivo !== APOIO_DE_TESTE);
   const usados = new Set<string>();
   const problemas = arquivos.flatMap((arquivo) => {
-    const texto = ler(arquivo);
+    const texto = readFileSync(join(base, arquivo), "utf8");
     if (!/\/harness-[^/]+\.ts$/.test(arquivo)) assert.ok(!texto.includes("marketing/harness-postgres") && !(arquivo.startsWith("lib/marketing/") && texto.includes("./harness-postgres")), `${arquivo} importa o apoio de teste`);
     const cita = [...NOMES].some((nome) => texto.includes(nome)) || texto.includes("leitura-do-tenant");
-    const reusos = reusosDeRota(arquivo, texto);
+    const reusos = reusosDeRota(arquivo, texto, repo);
     if (!cita && !ROTAS[arquivo]) return reusos;
     const a = analisar(arquivo, texto);
     if (a.usos.size) usados.add(arquivo);
     return [...reusos, ...a.problemas];
   });
+  return { arquivos, usados, problemas };
+}
+
+test("só as rotas listadas usam a leitura sem trava, e só em GET/HEAD", () => {
+  const { arquivos, usados, problemas } = varrer(raiz);
+  assert.ok(arquivos.length > 1500, `só ${arquivos.length} arquivos; a varredura quebrou?`);
+  const antiga = new Set(doServidor(raiz));
+  assert.deepEqual([...antiga].filter((arquivo) => arquivo !== APOIO_DE_TESTE && !arquivos.includes(arquivo)), [], "a varredura nova contém a antiga");
+  for (const pasta of ["app/", "lib/", "components/"]) assert.ok(arquivos.some((arquivo) => arquivo.startsWith(pasta) && !antiga.has(arquivo)), `${pasta} ganhou módulos`);
   assert.deepEqual(problemas, []);
   assert.deepEqual([...usados].sort(), [...Object.keys(ROTAS), ...Object.keys(MOLDES)].sort(), "lista e código divergem");
 });
@@ -260,4 +312,62 @@ test("a catraca reprova o handler de uma rota listada reaproveitado em outro arq
   for (const [nome, caminho, codigo] of casos) assert.equal(reusosDeRota(caminho, codigo).length, 1, nome);
   assert.deepEqual(reusosDeRota(outra, 'import { GET } from "../configuracoes/pacotes/route";\nimport { NextResponse } from "next/server";'), [], "controle: rota fora da lista");
   assert.match(analisar(outra, 'import * as http from "@/lib/marketing/http";\nexport const POST = http["rotaMarketingLeitura"]("x", f);').problemas.join("\n"), /usado como texto/);
+});
+
+test("a catraca acha pela descoberta de arquivos o auxiliar de app/ e a rota .js que a varredura antiga não via", () => {
+  const auxiliar = (ext: string) => `app/admin/marketing/leitura${ext}`;
+  const usaAuxiliar = (ext: string) => `import { abrir } from "@/app/admin/marketing/leitura${ext === ".ts" ? "" : ext}";\nexport const POST = (r) => abrir(r, g, o, w);\n`;
+  // Cada caso: arquivos do repositório temporário e o motivo esperado. O POST nunca cita um nome da leitura.
+  const casos: Array<[string, Record<string, string>, RegExp]> = [
+    ...[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"].map((ext): [string, Record<string, string>, RegExp] => [
+      `auxiliar ${auxiliar(ext)} com POST em outro arquivo`,
+      {
+        [auxiliar(ext)]: 'import { rotaMarketingLeitura } from "@/lib/marketing/http";\nexport const abrir = (r, g, o, w) => rotaMarketingLeitura(r, g, o, w);\n',
+        "app/api/admin/clientes/route.ts": usaAuxiliar(ext),
+      },
+      /app\/admin\/marketing\/leitura\.[a-z]+:2: rotaMarketingLeitura fora da lista/,
+    ]),
+    ["route.js que reexporta o GET de uma rota listada", { "app/api/admin/clientes/route.js": 'export { GET as POST } from "../marketing/resumo/route";\n' }, /route\.js:1: usa a rota app\/api\/admin\/marketing\/resumo\/route\.ts/],
+    ["route.mjs que importa uma rota listada", { "app/api/admin/clientes/route.mjs": 'import { GET } from "@/app/api/admin/marketing/visitas/route.ts";\nexport const POST = GET;\n' }, /route\.mjs:1: usa a rota app\/api\/admin\/marketing\/visitas\/route\.ts/],
+    ["módulo na raiz", { "leitura.ts": 'import { withTenantLeitura } from "./lib/autenticacao/leitura-do-tenant";\nexport const abrir = (s, t, w) => withTenantLeitura(s, t, null, w);\n', "app/api/admin/clientes/route.ts": 'import { abrir } from "@/leitura";\nexport const POST = (r) => abrir(s, t, w);\n' }, /^leitura\.ts:1: arquivo fora da lista importa a leitura sem trava/m],
+    ["pasta nova de código", { "server/leitura.ts": 'import { withTenantLeitura } from "@/lib/autenticacao/leitura-do-tenant.js";\nexport const abrir = (s, t, w) => withTenantLeitura(s, t, null, w);\n' }, /server\/leitura\.ts:1: arquivo fora da lista/],
+    ["scripts/ importado por um handler", { "scripts/leitura.cjs": 'const { rotaMarketingLeitura } = require("../lib/marketing/http");\nmodule.exports = { abrir: (r) => rotaMarketingLeitura(r) };\n', "app/api/admin/clientes/route.ts": 'import { abrir } from "@/scripts/leitura.cjs";\nexport const POST = (r) => abrir(r);\n' }, /scripts\/leitura\.cjs:1: rotaMarketingLeitura fora da lista/],
+  ];
+  // As rotas listadas e os moldes reais vão junto, para a resolução achar os destinos e a lista fechar.
+  const reais = [...Object.keys(ROTAS), ...Object.keys(MOLDES)];
+  for (const [nome, arquivos, esperado] of casos) {
+    const base = mkdtempSync(join(tmpdir(), "leituras-sem-trava-"));
+    try {
+      for (const [arquivo, texto] of [...reais.map((r): [string, string] => [r, ler(r)]), ...Object.entries(arquivos)]) {
+        mkdirSync(dirname(join(base, arquivo)), { recursive: true });
+        writeFileSync(join(base, arquivo), texto);
+      }
+      const antiga = varrer(base, doServidor);
+      assert.deepEqual(antiga.problemas, [], `${nome}: a varredura antiga não via`);
+      const nova = varrer(base);
+      assert.ok(Object.keys(arquivos).every((arquivo) => nova.arquivos.includes(arquivo)), `${nome}: a descoberta achou os arquivos`);
+      assert.match(nova.problemas.join("\n"), esperado, nome);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+  // Controle: só os arquivos reais, a varredura nova passa (a pasta temporária não suja o resultado).
+  const base = mkdtempSync(join(tmpdir(), "leituras-sem-trava-"));
+  try {
+    for (const r of reais) {
+      mkdirSync(dirname(join(base, r)), { recursive: true });
+      writeFileSync(join(base, r), ler(r));
+    }
+    assert.deepEqual(varrer(base).problemas, [], "controle");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("lerImports, resolver e reusosDeRota enxergam todas as extensões de módulo", () => {
+  for (const ext of [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]) {
+    const arquivo = `app/api/admin/clientes/route${ext}`;
+    assert.equal(reusosDeRota(arquivo, 'export { GET as POST } from "../marketing/resumo/route";').length, 1, arquivo);
+    assert.equal(reusosDeRota(arquivo, 'module.exports = require("../marketing/followup/route.js");').length, 1, `${arquivo} com require`);
+  }
 });
