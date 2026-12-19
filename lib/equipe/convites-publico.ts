@@ -5,7 +5,7 @@ import { localSaoPaulo, mudancas } from './domain';
 import { COLUNAS_VAGA, conflitos, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type VagaLinha } from './service';
 import { hashSegredo, hashTermos, termosDaVaga, tokenConflito } from './convites-dominio';
 import { respostaPublicaSchema } from './convites-schema';
-import { convitesInstalados, eventoConvite } from './convites';
+import { convitesInstalados, eventoConvite, vencerSePassou } from './convites';
 
 /**
  * Página pública do convite (M02-F2): quem tem o link vê, aceita ou recusa. Sem sessão: a única credencial é a posse do
@@ -223,7 +223,10 @@ export async function responderConvitePublico(raw: unknown) {
     const autorizados = new Set(o.conflitos_autorizados);
     const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(ok.v.inicio), fim: new Date(ok.v.fim) }, ok.v.id))
       .filter(c => !autorizados.has(tokenConflito(c)));
-    if (novos.length) return NAO_CONFIRMADO;
+    // r7 (P2 do Astra): o prazo pode ter vencido durante a espera pelo profissional ou pela leitura dos conflitos. Antes de
+    // responder "não confirmado" (que deixa o convite aberto), o relógio do banco é conferido de novo: vencido, a oferta vira
+    // VENCIDA com o evento na mesma transação e a resposta é a de convite encerrado, igual à que o painel já mostraria.
+    if (novos.length) return (await vencerSePassou(tx, o.empresa_id, o.vaga_id)) ? CONVITE_ENCERRADO : NAO_CONFIRMADO;
     const em = await transicao('ACEITA', null);
     if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
     // O instante da transição (o que valeu contra o prazo) é o do aceite imutável, do início da escala, da vaga e do evento

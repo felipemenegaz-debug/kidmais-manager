@@ -461,8 +461,9 @@ const ESTADO_POSTGRES = {
   // M02-F2 r6 (19/12): também no 168, para provar que a lista convive com as tabelas e os gatilhos dos convites.
   "lib/equipe/equipe-lista-festas.postgres.test.ts": { descartavel: "167", tambem: ["165", "168"] },
   // M02-F2 (18/12): a 168 nasce sobre a 167; os convites rodam com a 168 e, no 167 (sem a 168), só provam que a F1 segue de pé.
+  // M02-F2 r7 (19/12): também no 165 (sem a 167): a leitura dos convites responde "não instalado" em vez de 503.
   "lib/equipe/migration-168.postgres.test.ts": { descartavel: "167" },
-  "lib/equipe/convites.postgres.test.ts": { descartavel: "168", tambem: ["167"] },
+  "lib/equipe/convites.postgres.test.ts": { descartavel: "168", tambem: ["167", "165"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

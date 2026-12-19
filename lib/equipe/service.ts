@@ -54,11 +54,15 @@ export async function schemaInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 
-export async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean) {
+/**
+ * exigirSchema=false só na LEITURA dos convites (M02-F2 r7, P2 do Astra): ela valida sessão, empresa, capacidade e posse da
+ * festa e responde "não instalado" quando falta a 167 ou a 168. As leituras da F1 e todos os comandos seguem com 503.
+ */
+export async function abrir(tx: DbExecutor, ctx: Contexto, lock: boolean, exigirSchema = true) {
   await validarAmbienteFesta(tx);
   const s = await consultarSessao(ctx.token, tx, lock);
   const tenant = await provarTenant(tx, s, ctx.empresaSolicitada);
-  exigir(await schemaInstalado(tx), 'A equipe da festa ainda não está disponível.', 503);
+  if (exigirSchema) exigir(await schemaInstalado(tx), 'A equipe da festa ainda não está disponível.', 503);
   return { s, tenant };
 }
 
@@ -297,7 +301,10 @@ async function subirRevisao(a: Ambito, vagaId: string) {
 function exigirRefComData(ref: RefFesta): asserts ref is RefFesta & { data: string } { exigir(ref.data, 'A festa não tem data no contrato.'); }
 const turnoJson = (t: Intervalo) => ({ inicio: local(t.inicio), fim: local(t.fim) });
 
-/** Ações da F1 que mudam os termos ou o titular da vaga: a oferta aberta (M02-F2) deixa de valer, com este motivo. */
+/**
+ * Ações da F1 que mudam os termos ou o titular da vaga: a oferta aberta (M02-F2) deixa de valer, com este motivo.
+ * editar_vaga só revoga quando algum valor efetivo muda (r7, P2 do Astra): salvar os mesmos dados não mexe na vaga nem no convite.
+ */
 const REVOGA_OFERTA: Partial<Record<ComandoEquipe['acao'], string>> = {
   editar_vaga: 'A vaga foi alterada (função, tarefas, turno ou valor).',
   designar: 'O titular foi escolhido direto na vaga.',
@@ -328,12 +335,20 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
   const v = await vagaTravada(a, i.vagaId, i.revisao);
   // M02-F2: mudança da vaga por fora do convite revoga a oferta aberta na mesma transação (se a ação falhar, nada muda).
   const revoga = REVOGA_OFERTA[i.acao];
-  if (revoga) await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga, usuarioId: s.usuario_id });
+  if (revoga && i.acao !== 'editar_vaga') await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga, usuarioId: s.usuario_id });
   const pendente = revisaoPendente(v, ref);
   const turnoAtual = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
   if (i.acao === 'editar_vaga') {
     exigir(!pendente, MSG_REVISAR);
     const turno = await turnoReal(tx, i.data, i.horaInicio, i.horaFim);
+    const mudaValor = gestao && i.valorCentavos !== undefined;
+    // r7 (P2 do Astra): os valores efetivos comparados com a vaga travada. Sem diferença em função, tarefas, turno e valor, nada
+    // da vaga é regravado: a revisão fica a mesma (é a que o convite aberto guarda) e o convite segue valendo pelo link já
+    // enviado. Com qualquer diferença (inclusive só o valor ou só as tarefas), o convite aberto é revogado, como antes, e na
+    // mesma ordem de travas (vaga → oferta → profissional).
+    const mudou = i.funcao !== v.funcao || i.tarefas !== (v.tarefas ?? '') || turno.inicio.getTime() !== turnoAtual.inicio.getTime()
+      || turno.fim.getTime() !== turnoAtual.fim.getTime() || (mudaValor && (i.valorCentavos ?? null) !== v.valor_centavos);
+    if (mudou) await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga!, usuarioId: s.usuario_id });
     const t = await titularComProfissionalTravado(a, v.id);
     // Titular vindo de aceite e termos novos (função, tarefas ou turno): a escala dele termina ao salvar (r4, P1 do Astra).
     const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
@@ -341,8 +356,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
       ref_estabelecimento_id: v.ref_estabelecimento_id, ref_salao_id: v.ref_salao_id });
     const avisos = [...(encerra ? [avisoAceiteEncerra(t!.nome)] : []), ...await avisosDoTurno(tx, empresaId, turno, ref, encerra ? null : t?.prestador_id ?? null, v.id)];
     decidirAvisos(avisos, i.confirmarAvisos);
-    const mudaValor = gestao && i.valorCentavos !== undefined;
-    await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
+    if (mudou) await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
       revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2`,
     [v.id, empresaId, i.funcao, i.tarefas, turno.inicio, turno.fim, mudaValor, mudaValor ? i.valorCentavos : null]);
     if (encerra) await encerrarAceite(tx, { empresaId, vagaId: v.id, designacaoId: t!.id, aceite: aceite!, usuarioId: s.usuario_id, origem: 'VAGA_ATUALIZADA' });

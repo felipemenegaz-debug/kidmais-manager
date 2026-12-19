@@ -9,7 +9,7 @@ import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.ser
 import { localSaoPaulo, mudancas, veValores, type RefFesta } from './domain';
 import {
   abrir, autorizar, avisosDoTurno, capacidades, COLUNAS_VAGA, EquipeAvisos, festaNoTenant, hash, local, MSG_REVISAR, MSG_SO_GESTAO_VALOR,
-  MSG_TELA_ANTIGA_FESTA, MSG_TELA_ANTIGA_VAGA, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type Contexto, type VagaLinha,
+  MSG_TELA_ANTIGA_FESTA, MSG_TELA_ANTIGA_VAGA, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, schemaInstalado, type Contexto, type VagaLinha,
 } from './service';
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
@@ -359,7 +359,9 @@ function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; 
 /** Leitura das reservas e convites da festa: em qualquer plano (histórico visível), valores só para a Gestão. */
 export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
   return withTransaction(async tx => {
-    const { s, tenant } = await abrir(tx, ctx, false);
+    // r7 (P2 do Astra): a leitura não exige a 167 para abrir. Sessão, empresa, capacidade e posse da festa são conferidas do
+    // mesmo jeito; sem a 167 ou sem a 168 a resposta é "não instalado" (a tela esconde o bloco). Os comandos seguem com 503.
+    const { s, tenant } = await abrir(tx, ctx, false, false);
     const caps = await capacidades(tx, tenant);
     exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
@@ -371,7 +373,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     // por provarTenant (abrir). Em paralelo com a leitura da equipe, quem chega depois não acha nada e não grava evento.
     await reconciliarEquipe(tx, empresaId, s.usuario_id, { provocadaPor: 'LEITURA_DA_FESTA', festaId });
     const noPlano = await direitoComprovado(tx, empresaId, 'EQUIPE_CONVITES');
-    if (!(await convitesInstalados(tx))) { await revalidarTenant(tx, tenant); return { festaId, instalado: false, convitesNoPlano: noPlano, vagas: [], eventos: [] }; }
+    if (!(await schemaInstalado(tx)) || !(await convitesInstalados(tx))) { await revalidarTenant(tx, tenant); return { festaId, instalado: false, convitesNoPlano: noPlano, vagas: [], eventos: [] }; }
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);
     const agora = new Date((await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora);
