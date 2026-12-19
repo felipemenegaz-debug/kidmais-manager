@@ -157,7 +157,7 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.deepEqual(r.cobertura.motivos.map((m) => [m.codigo, m.quantidade]),
     [["CONVERSAS_WHATSAPP_SEM_CARTAO", 0], ["ANTERIOR_A_MEDICAO", 1], ["SEM_DATA_DE_ASSINATURA", 1], ["PROPOSTA_SO_INFERIDA", 0],
       ["PROPOSTA_HISTORICO_SEM_EVIDENCIA", null], ["PERDA_SEM_DATA", 0]]);
-  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-12.7");
+  assert.equal(r.versaoDefinicoes, "conversao-campanha/2026-12-18.1");
   assert.deepEqual([r.lacunas.semDataDeAssinatura.semValor], [1], "subtotal visível do item sem valor (rodada 1, P2-c)");
   assert.equal(r.safra.total.tipo, "TOTAL");
   assert.equal(r.movimento.total.tipo, "TOTAL");
@@ -167,6 +167,44 @@ test("resumo: pessoas únicas no total, contrato depois da referência fora, imp
   assert.equal(r.lidoEm, "2027-01-31T15:00:00.000Z");
   // Lacuna sem campanha: k4 é "anterior" (fora); k1/k2 têm campanha; k3 tem origem. Nada aqui.
   assert.deepEqual(r.lacunas.semCampanha, { quantidade: 0, itens: [] });
+});
+
+
+test('triagem preserva pedidos brutos, fontes e histórico sem contar descartes nas taxas ou propostas', () => {
+  const dados = base();
+  dados.oportunidades.push(
+    op('arquivo-valido', { arquivada: true }),
+    op('teste-ana', { clienteChave: 'ana', arquivada: true, excluidaPelaTriagem: true, propostaRegistradaEm: '2026-11-05' }),
+    op('fornecedor', { arquivada: true, excluidaPelaTriagem: true, campanhaId: 'exclusiva', propostaConversaEm: '2026-11-20' }),
+    op('engano-sem-origem', { arquivada: true, excluidaPelaTriagem: true, campanhaId: null, origemCodigo: null }),
+  );
+  dados.correcoes.push({
+    id: 'corrige-fornecedor', alvoTipo: 'CONTATO', alvoId: 'fornecedor', data: '2026-12-01', registradoEm: '2026-12-01T15:00:00Z',
+    motivo: null, autor: null, anonimizada: false,
+    anterior: { campanhaId: null, campanhaNome: null, origemCodigo: 'DESCONHECIDA' },
+    nova: { campanhaId: 'exclusiva', campanhaNome: 'Campanha exclusiva', origemCodigo: 'INSTAGRAM' },
+  });
+  const resumo = montarResumoConversao(dados, filtro());
+  assert.deepEqual(resumo.correcoesDepoisDoPeriodo.itens.map((i) => i.id), ['corrige-fornecedor']);
+  const { indicadores, taxas } = resumo.safra.total;
+  assert.deepEqual([indicadores.pedidosBrutos.quantidade, indicadores.pedidos.quantidade, indicadores.contatos.quantidade], [8, 5, 4]);
+  assert.equal(resumo.lacunas.semCampanha.quantidade, 0, 'o pedido removido não exige correção de origem');
+  assert.deepEqual([indicadores.arquivadas.quantidade, indicadores.perdidas.quantidade, indicadores.assinaram.quantidade], [1, 1, 1]);
+  assert.equal(taxas!.contatoContrato.denominador, 4);
+  assert.equal(resumo.movimento.total.indicadores.propostas.quantidade, 1);
+  assert.equal(resumo.movimento.total.indicadores.contratos.valorCentavos, 500000);
+  const linha = resumo.safra.linhas.find((l) => l.chave === 'campanha:exclusiva')!;
+  assert.equal(linha.taxas!.contatoContrato.semDados, true);
+  for (const [indicador, ids] of [['pedidosBrutos', ['fornecedor']], ['pedidos', []]] as const) {
+    const detalhe = montarDetalheConversao(dados, filtro(), { leitura: 'SAFRA', indicador, linha: linha.chave });
+    assert.equal(detalhe.quantidade, linha.indicadores[indicador].quantidade);
+    assert.deepEqual(detalhe.itens.map((i) => i.id), ids);
+  }
+  const restaurada = dados.oportunidades.find((o) => o.id === 'fornecedor')!;
+  restaurada.excluidaPelaTriagem = false;
+  restaurada.arquivada = false;
+  const depois = montarResumoConversao(dados, filtro());
+  assert.deepEqual([depois.safra.total.indicadores.pedidosBrutos.quantidade, depois.safra.total.indicadores.pedidos.quantidade], [8, 6]);
 });
 
 test("lacuna sem campanha: só oportunidades da leitura sem campanha e sem origem, com o alvo do editor", () => {

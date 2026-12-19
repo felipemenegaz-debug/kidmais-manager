@@ -4,6 +4,7 @@ import { SQL_MENSAGEM_PROPOSTA } from "../oportunidades/mensagem-proposta.ts";
 import { sqlSinalSemBaixaNoInstante, sqlSituacaoSinalNoInstante, SITUACOES_SINAL_PREVISTO } from "../financeiro/sinais-pre-reserva.ts";
 import { dataBrasiliaSql, sqlDataRecebimento } from "../financeiro/data-recebimento.ts";
 import { sqlAtribuicaoLigadaAAnonimizado, sqlAtribuicaoOportunidadeVisivelCom132, sqlCartaoAnonimizado, sqlCorteAmbienteCartao, sqlFiltroUnidadeOportunidade } from "./atribuicao.ts";
+import { sqlMotivoExclusaoTriagem } from "./auditoria-triagem.ts";
 import { MarketingError } from "./erros.ts";
 import { dataCivilValida, fimEfetivoDosFatos, SQL_CONTRATO_IMPORTADO, SQL_VALOR_CONTRATADO, validarPeriodo } from "./metricas.ts";
 import { ORIGEM_DESCONHECIDA } from "./origens.ts";
@@ -62,7 +63,7 @@ import { hojeSaoPaulo } from "./utm.ts";
  *                     { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } (nunca 0), no resumo e no detalhe.
  * Datas em America/Sao_Paulo, períodos inclusivos. Fatos depois de hoje não entram.
  */
-export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-12.7";
+export const VERSAO_DEFINICOES = "conversao-campanha/2026-12-18.1";
 export const UNIVERSO = "contatos registrados";
 
 export const SEM_PERMISSAO_FINANCEIRO = { indisponivel: "SEM_PERMISSAO_FINANCEIRO" } as const;
@@ -76,6 +77,7 @@ export const LINHA_TOTAL = "total";
 /** Notas do cabeçalho: o que a leitura corta e o que não corta (vão junto para a tela e o MCP). */
 export const NOTAS_DEFINICOES = [
   "Os números refletem o estado atual dos registros; reler um período passado mostra os fatos daquele período como estão registrados hoje (valor vigente do contrato, atribuição vigente, pessoa identificada hoje).",
+  "Pedidos brutos incluem tudo que foi registrado no período. Spam, duplicados e arquivos por teste, fornecedor ou engano ficam fora da base válida e das taxas.",
   "Contratos importados não têm data de assinatura confiável: ficam fora de todo período e aparecem como lacuna a partir do dia em que foram integrados.",
   "A cobertura é sempre parcial: propostas enviadas sem nenhum registro, mensagem ou etapa não são mensuráveis.",
 ] as const;
@@ -129,6 +131,7 @@ export type OportunidadeBase = {
   /** Data do primeiro marco (Contrato, Sinal, Fechada) ou contrato criado que sustenta a inferência; null sem inferência. */
   propostaInferidaEm: string | null;
   arquivada?: boolean;
+  excluidaPelaTriagem?: boolean;
   perdida: boolean; perdidaEm: string | null; perdaMotivo: string | null;
   /** Rodada 6 (P2): só o CARTÃO desta oportunidade anonimizado a pedido do titular — decide o nome, o aviso e o editor. */
   anonimizado: boolean;
@@ -259,6 +262,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
             -- A regra única de visibilidade (sqlAtribuicaoOportunidadeVisivelCom132, a mesma do painel legado): cartão
             -- anonimizado ou atribuição efetiva com origem em cartão anonimizado (herdada do cliente inclusive) ⇒ conta, sem campanha.
             coalesce(a.oculta, false) AS atribuicao_oculta,
+            (${sqlMotivoExclusaoTriagem("k")}) IS NOT NULL AS excluida_pela_triagem,
             (f.id IS NULL AND k.status IN ('ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO')) AS arquivada,
             CASE WHEN f.id IS NOT NULL THEN f.status IN ('CANCELADO','RECUSADO','EXPIRADO') ELSE k.status = 'DESCARTADO' END AS perdida,
             CASE WHEN f.id IS NOT NULL THEN ${dia("f.perdida_em")} ELSE ${dia("k.perdida_em")} END AS perdida_em,
@@ -277,11 +281,24 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
        LEFT JOIN LATERAL (SELECT min(oa.encerrada_em) AS registrada FROM oportunidades_acoes oa
           WHERE oa.empresa_id = $1::uuid AND oa.tipo = 'Enviar proposta' AND oa.resultado = 'FEITA'
             AND (oa.contato_id = k.id OR oa.fechamento_id = f.id)) pr ON true
-       LEFT JOIN LATERAL (SELECT min(criada_em) AS conversa FROM whatsapp_atendimento_mensagens
-          WHERE empresa_id = $1::uuid AND ambiente = $3::text
-            AND conversa_id IN (SELECT w.conversa_id FROM whatsapp_atendimento_oportunidades w
-                                 WHERE w.empresa_id = $1::uuid AND w.ambiente = $3::text AND w.contato_id = k.id)
-            AND ${SQL_MENSAGEM_PROPOSTA}) pc ON true
+       LEFT JOIN LATERAL (
+         SELECT min(m.criada_em) AS conversa
+         FROM whatsapp_atendimento_oportunidades w
+         -- Com mais de um pedido na conversa, cada saída pertence à janela de um único cartão.
+         CROSS JOIN LATERAL (
+           SELECT bool_or((outro.recebido_em, outro.id) < (k.recebido_em, k.id)) AS tem_anterior,
+                  min(outro.recebido_em) FILTER (WHERE (outro.recebido_em, outro.id) > (k.recebido_em, k.id)) AS proximo
+           FROM whatsapp_atendimento_oportunidades wo
+           JOIN marketing_contatos outro ON outro.id = wo.contato_id AND outro.empresa_id = w.empresa_id
+           WHERE wo.empresa_id = w.empresa_id AND wo.ambiente = w.ambiente AND wo.conversa_id = w.conversa_id
+             AND wo.contato_id <> w.contato_id
+         ) janela
+         JOIN whatsapp_atendimento_mensagens m ON m.empresa_id = w.empresa_id AND m.ambiente = w.ambiente AND m.conversa_id = w.conversa_id
+         WHERE w.empresa_id = $1::uuid AND w.ambiente = $3::text AND w.contato_id = k.id
+           AND (janela.tem_anterior IS NOT TRUE OR m.criada_em >= k.recebido_em)
+           AND (janela.proximo IS NULL OR m.criada_em < janela.proximo)
+           AND ${SQL_MENSAGEM_PROPOSTA}
+       ) pc ON true
       WHERE ${sqlFiltroUnidadeOportunidade("$2")}
       ORDER BY 1`, [empresa, filtro.unidadeId ?? null, ambiente]);
 
@@ -395,6 +412,7 @@ export async function carregarBaseConversao(tx: DbExecutor, filtro: FiltroConver
         campanhaId: oculto ? null : txt(r.campanha_id), campanhaNome: oculto ? null : txt(r.campanha_nome), origemCodigo: txt(r.origem_codigo),
         fonteAtribuicao: txt(r.fonte_atribuicao), atribuicaoAlvo: txt(r.atribuicao_alvo),
         propostaRegistradaEm: txt(r.proposta_registrada_em), propostaConversaEm: txt(r.proposta_conversa_em), propostaInferidaEm: txt(r.proposta_inferida_em),
+        excluidaPelaTriagem: r.excluida_pela_triagem === true,
         arquivada: r.arquivada === true, perdida: r.perdida === true, perdidaEm: txt(r.perdida_em), perdaMotivo: txt(r.perda_motivo), anonimizado: r.anonimizado === true, atribuicaoOculta: oculto,
         cadeia: { primeiraDoCliente: r.cad_primeira === true, clienteId: txt(r.cad_cliente) },
       };
@@ -534,15 +552,16 @@ export type ItemDetalhe = {
 
 type Def = { unidade: Unidade; valor: boolean; descricao: string };
 export const INDICADORES_SAFRA = {
-  pedidos: { unidade: "PEDIDO", valor: false, descricao: "Contatos registrados no período (pedidos, inclusive repetidos)." },
-  contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato registrado no período. Cada uma está em exatamente um estado: assinaram, em aberto, arquivadas ou perdidas." },
+  pedidos: { unidade: "PEDIDO", valor: false, descricao: "Pedidos válidos registrados no período, inclusive pedidos diferentes da mesma pessoa." },
+  pedidosBrutos: { unidade: "PEDIDO", valor: false, descricao: "Todos os pedidos registrados no período, inclusive os excluídos pela triagem." },
+  contatos: { unidade: "PESSOA", valor: false, descricao: "Pessoas com pelo menos um pedido válido registrado no período. Cada uma está em exatamente um estado: assinaram, em aberto, arquivadas ou perdidas." },
   proposta: { unidade: "PESSOA", valor: false, descricao: "Pessoas com proposta enviada até hoje (evidência disponível até ela)." },
   propostaRegistrada: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte REGISTRADA." },
   propostaIdentificadaNaConversa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: nível mais forte IDENTIFICADA_NA_CONVERSA." },
   propostaInferidaPelaEtapa: { unidade: "PESSOA", valor: false, descricao: "Proposta enviada: só INFERIDA_PELA_ETAPA (marco ou contrato registrado; sem data de envio)." },
   assinaram: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contrato assinado até hoje (estado que vence os outros); outrasEmAberto diz quantas outras oportunidades dela seguem abertas." },
   cancelaram: { unidade: "PESSOA", valor: false, descricao: "Das que assinaram, pessoas com contrato cancelado até hoje." },
-  arquivadas: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato arquivado, spam ou duplicidade, sem assinatura nem oportunidade ativa." },
+  arquivadas: { unidade: "PESSOA", valor: false, descricao: "Pessoas com contato arquivado válido, sem assinatura nem oportunidade ativa." },
   emAberto: { unidade: "PESSOA", valor: false, descricao: "Pessoas sem contrato assinado com ao menos uma oportunidade em aberto (quem assinou fica em assinaram, com outrasEmAberto)." },
   perdidas: { unidade: "PESSOA", valor: false, descricao: "Pessoas com todas as oportunidades perdidas, sem assinatura, oportunidade aberta ou contato arquivado." },
   contratos: { unidade: "CONTRATO", valor: true, descricao: "Contratos assinados da safra até hoje; valor contratado." },
@@ -580,6 +599,7 @@ type Contexto = {
   fim: string;
   /** Índice feito UMA vez por leitura e linha (`total` = todas): oportunidades elegíveis. */
   porLinha: Record<Leitura, Map<string, OportunidadeBase[]>>;
+  safraValidaPorLinha: Map<string, OportunidadeBase[]>;
   oportunidade: Map<string, OportunidadeBase>;
   /** Itens já calculados por leitura/indicador/linha: o resumo, a trilha e o cabeçalho reutilizam as mesmas listas. */
   itens: Map<string, ItemDetalhe[]>;
@@ -623,11 +643,12 @@ function contexto(base: BaseConversao, filtro: FiltroConversao): Contexto {
     const chave = linha.get(o.id)!.chave;
     // Safra: só quem teve contato no período. Movimento: só quem tem fato no período.
     if (noPeriodo(o.contatoEm, de, fim)) { pôr("SAFRA", chave, o); pôr("SAFRA", LINHA_TOTAL, o); }
-    if (temFatoNoPeriodo(o)) { pôr("MOVIMENTO", chave, o); pôr("MOVIMENTO", LINHA_TOTAL, o); }
+    if (!o.excluidaPelaTriagem && temFatoNoPeriodo(o)) { pôr("MOVIMENTO", chave, o); pôr("MOVIMENTO", LINHA_TOTAL, o); }
   }
   return {
-    base, filtro, pessoa: chavesDePessoa(base.oportunidades), linha, contratosDa, lancamentosDo, comMovimento, sinaisDa,
+    base, filtro, pessoa: chavesDePessoa(base.oportunidades.filter((o) => !o.excluidaPelaTriagem)), linha, contratosDa, lancamentosDo, comMovimento, sinaisDa,
     hoje: referencia, fim, porLinha, oportunidade, itens: new Map(),
+    safraValidaPorLinha: new Map([...porLinha.SAFRA].map(([chave, ops]) => [chave, ops.filter((o) => !o.excluidaPelaTriagem)])),
   };
 }
 
@@ -653,7 +674,7 @@ function estadoDa(ctx: Contexto, o: OportunidadeBase): EstadoOportunidade {
 
 function itensSafra(ctx: Contexto, ops: OportunidadeBase[], indicador: IndicadorSafra): ItemDetalhe[] {
   const ref = ctx.hoje;
-  if (indicador === "pedidos") {
+  if (indicador === "pedidos" || indicador === "pedidosBrutos") {
     return ops.map((o) => ({ tipo: "PEDIDO" as const, id: o.contatoId!, nome: o.nome, data: o.contatoEm, oportunidadeIds: [o.id] })).sort(porData);
   }
   const assinados = contratosAssinadosAte(ctx, ops);
@@ -745,7 +766,8 @@ function itensComContexto(ctx: Contexto, leitura: Leitura, indicador: string, li
   const chave = `${leitura}|${indicador}|${linha}`;
   const pronto = ctx.itens.get(chave);
   if (pronto) return pronto;
-  const ops = ctx.porLinha[leitura].get(linha) ?? [];
+  const porLinha = leitura === "SAFRA" && indicador !== "pedidosBrutos" ? ctx.safraValidaPorLinha : ctx.porLinha[leitura];
+  const ops = porLinha.get(linha) ?? [];
   const itens = leitura === "SAFRA" ? itensSafra(ctx, ops, indicador as IndicadorSafra) : itensMovimento(ctx, ops, indicador as IndicadorMovimento);
   ctx.itens.set(chave, itens);
   return itens;
@@ -841,7 +863,7 @@ function bloco(ctx: Contexto, leitura: Leitura, cods: string[]): BlocoLeitura {
 }
 
 function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto): Cabecalho {
-  const anteriores = new Set(base.oportunidades.filter((o) => ctx.linha.get(o.id)!.tipo === "ANTERIOR_A_MEDICAO").map((o) => o.id));
+  const anteriores = new Set(base.oportunidades.filter((o) => !o.excluidaPelaTriagem && ctx.linha.get(o.id)!.tipo === "ANTERIOR_A_MEDICAO").map((o) => o.id));
   const anterioresNoPeriodo = new Set([
     ...Object.keys(INDICADORES_SAFRA).flatMap((c) => itensComContexto(ctx, "SAFRA", c, "anterior")),
     ...Object.keys(INDICADORES_MOVIMENTO).flatMap((c) => itensComContexto(ctx, "MOVIMENTO", c, "anterior")),
@@ -867,7 +889,7 @@ function cabecalho(base: BaseConversao, filtro: FiltroConversao, ctx: Contexto):
   // ausência de inferências não prova cobertura completa. A cobertura de propostas é sempre parcial.
   motivos.push({ codigo: "PROPOSTA_HISTORICO_SEM_EVIDENCIA", quantidade: null,
     descricao: "Propostas enviadas sem registro, sem mensagem identificável e sem etapa que as sustente não são mensuráveis: a parcela histórica sem evidência não tem quantidade, e a cobertura é sempre parcial." });
-  const perdasSemData = (ctx.porLinha.SAFRA.get(LINHA_TOTAL) ?? []).filter((o) => o.perdida && o.perdidaEm === null).length;
+  const perdasSemData = (ctx.safraValidaPorLinha.get(LINHA_TOTAL) ?? []).filter((o) => o.perdida && o.perdidaEm === null).length;
   motivos.push({ codigo: "PERDA_SEM_DATA", quantidade: perdasSemData,
     descricao: "Oportunidades da safra perdidas sem data registrada (legado): contam como perdidas no estado atual, sem data da perda." });
   if (!base.medidoDesde) {
@@ -907,12 +929,13 @@ export function montarResumoConversao(base: BaseConversao, filtro: FiltroConvers
   const safra = bloco(ctx, "SAFRA", Object.keys(INDICADORES_SAFRA));
   const movimento = bloco(ctx, "MOVIMENTO", Object.keys(INDICADORES_MOVIMENTO));
   const lacuna = base.contratos.filter((c) => c.importado && ctx.oportunidade.has(c.oportunidadeId)).map((c) => itemContrato(c, null)).sort(porData);
-  // Oportunidades presentes: as dos itens já calculados do TOTAL (toda oportunidade de uma linha também está no total).
+  // A lacuna de atribuição pede correção apenas para as oportunidades da base válida.
   const presentes = new Set([safra, movimento].flatMap((b) => Object.keys(b.total.indicadores)
-    .flatMap((c) => itensComContexto(ctx, b.leitura, c, LINHA_TOTAL)).flatMap((i) => i.oportunidadeIds)));
-  // Correções posteriores ao período em qualquer nível ligado a uma oportunidade presente (lista, sem reconstrução).
+    .filter((c) => c !== "pedidosBrutos").flatMap((c) => itensComContexto(ctx, b.leitura, c, LINHA_TOTAL)).flatMap((i) => i.oportunidadeIds)));
+  // A trilha de atribuição inclui a base bruta, com a mesma proteção dos dados anonimizados.
   const porAlvo = new Map<string, OportunidadeBase[]>();
-  for (const id of presentes) {
+  const historico = new Set([...presentes, ...(ctx.porLinha.SAFRA.get(LINHA_TOTAL) ?? []).map((o) => o.id)]);
+  for (const id of historico) {
     const o = ctx.oportunidade.get(id)!;
     for (const a of niveisDaOportunidade(o)) { const l = porAlvo.get(a); if (l) l.push(o); else porAlvo.set(a, [o]); }
   }

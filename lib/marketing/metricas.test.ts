@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { sqlMotivoExclusaoTriagem } from './auditoria-triagem.ts';
 import { montarPainel, periodoPadrao, validarPeriodo } from './metricas.ts';
 import { percentual, reais, rotuloDominio, centavosDeTexto } from './apresentacao.ts';
 
@@ -10,7 +11,7 @@ const camp = '11111111-1111-4111-8111-111111111111';
 test('painel: clique, contato, negociação e contrato são contagens separadas; receita por campanha sem duplicar', () => {
   const p = montarPainel(periodo, {
     cliques: [{ campanha_id: camp, tipo: 'CLIQUE_LINK_CAMPANHA', n: '40' }, { campanha_id: null, tipo: 'CLIQUE_WHATSAPP', n: '7' }],
-    contatos: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '4', extra: '1' }, { campanha_id: null, origem_codigo: 'DESCONHECIDA', n: '3', extra: '0' }],
+    contatos: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '4', bruto: '8', extra: '1' }, { campanha_id: null, origem_codigo: 'DESCONHECIDA', n: '3', bruto: '3', extra: '0' }],
     negociacoes: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '2' }, { campanha_id: null, origem_codigo: null, n: '5' }],
     contratos: [{ campanha_id: camp, origem_codigo: 'INSTAGRAM', n: '1', valor: '450000' }],
     cancelados: [],
@@ -22,6 +23,7 @@ test('painel: clique, contato, negociação e contrato são contagens separadas;
   assert.equal(c.campanhaNome, 'Novembro Centro');
   assert.equal(c.cliquesLink, 40);
   assert.equal(c.contatos, 4);
+  assert.equal(c.contatosBrutos, 8);
   assert.equal(c.negociacoes, 2);
   assert.equal(c.contratos, 1);
   assert.equal(c.receitaContratadaCentavos, 450000);
@@ -32,6 +34,7 @@ test('painel: clique, contato, negociação e contrato são contagens separadas;
   assert.equal(p.total.receitaContratadaCentavos, 450000);
   assert.equal(p.total.cliquesWhatsapp, 7);
   assert.equal(p.total.contatos, 7);
+  assert.equal(p.total.contatosBrutos, 11);
   const desconhecida = p.linhas.find((l) => l.origemCodigo === 'DESCONHECIDA')!;
   assert.equal(desconhecida.conversao, 0, 'tem contatos: conversão calculada (0%)');
   const semRegistro = p.linhas.find((l) => l.origemCodigo === 'SEM_REGISTRO')!;
@@ -39,6 +42,15 @@ test('painel: clique, contato, negociação e contrato são contagens separadas;
   assert.equal(semRegistro.conversao, null, 'sem contato na linha: indisponível, não zero');
   assert.equal(p.linhas[0].campanhaId, camp, 'campanhas primeiro');
   assert.equal(p.negociacoesSemOrigem, 5);
+});
+
+
+test('SQL da triagem avalia o motivo do último evento do contato na própria empresa', () => {
+  const sql = sqlMotivoExclusaoTriagem('k');
+  assert.match(sql, /WHEN k\.fechamento_id IS NOT NULL THEN NULL/);
+  assert.match(sql, /WHEN k\.status IN \('SPAM', 'DUPLICADO'\) THEN k\.status/);
+  assert.match(sql, /WHEN k\.status IN \('ARQUIVADO', 'ARQUIVADO_ATENDIMENTO'\) THEN \([\s\S]*SELECT CASE WHEN au\.dados_depois->>'motivo' IN \('TESTE', 'FORNECEDOR', 'ENGANO'\)/);
+  assert.match(sql, /WHERE au\.entidade_tipo = 'MARKETING_CONTATO' AND au\.entidade_id = k\.id\s+AND au\.acao = 'OPORTUNIDADE_TRIAGEM' AND au\.dados_depois->>'empresaId' = k\.empresa_id::text\s+ORDER BY au\.criado_em DESC, au\.id DESC LIMIT 1/);
 });
 
 test('painel: negociações herdadas do cliente são informadas à parte (padrão 0 quando a consulta não informa)', () => {

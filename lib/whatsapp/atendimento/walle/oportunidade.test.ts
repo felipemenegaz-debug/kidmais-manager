@@ -123,7 +123,7 @@ test('r4: reuso do site/manual recortado; Origens corta por ambiente; travas do 
   const fonte = readFileSync('lib/marketing/contatos.ts', 'utf8');
   assert.equal(fonte.includes('cartaoWalleAberto'), false, 'sem reuso do cartão do Wall-e pelo site ou registro manual');
   // Rodada 5 da conversão por campanha: a lista recebe também a regra única pela origem (ocultaPelaOrigem, com o ambiente).
-  assert.ok(fonte.includes("com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente))"), 'lista por ambiente');
+  assert.match(fonte, /com132 \? sqlListaContatos\(CORTE_AMBIENTE_WALLE[^,]*, ANONIMIZADO_WALLE, ocultaPelaOrigem\(ambiente\), inacessivelPelaOrigem\(ambiente\)/, 'lista por ambiente');
   const op = readFileSync('lib/whatsapp/atendimento/walle/oportunidade.ts', 'utf8');
   const anon = op.slice(op.indexOf('export async function anonimizarOportunidadesDaConversa('));
   const trava = anon.indexOf('ORDER BY id FOR UPDATE');
@@ -156,11 +156,18 @@ test('r5: empresa (FOR KEY SHARE) antes da conversa na captura e no lote; down e
   const guarda = acao.indexOf('await exigirContatoEditavel(tx, acao.id);');
   assert.ok(guarda > 0 && guarda < acao.indexOf('if (acao.acao === "status")'),'guarda antes das ações de edição');
   const tela = readFileSync('components/admin/marketing/MarketingOrigens.tsx', 'utf8');
-  assert.ok(tela.includes("const editavel = podeEditar && !c?.anonimizado && !['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO'].includes(c?.status??'');"), 'anônimos e arquivados ficam fora das ações do detalhe');
-  assert.ok(tela.includes('podeEditar && !c.anonimizado && !c.fechamentoId'), 'Abrir negociação some no anonimizado');
+  assert.match(tela, /const editavel = podeEditar && !c\?\.anonimizado && !!c && !removido\(c\.status\);/, 'anônimos e removidos ficam fora da edição');
+  assert.match(tela, /\{editavel && !c\.fechamentoId \? <OrigemPainel/, 'a origem do anônimo fica só para leitura');
+  assert.match(tela, /\{editavel && !c\.fechamentoId && <div[\s\S]*?Vincular \{r\.nomeCompleto\}/, 'vínculo de cliente protegido pela mesma guarda');
+  const triagem = readFileSync('components/admin/marketing/TriagemContatos.tsx', 'utf8');
+  const corpoRemovido = /export function removido\(status: string\) \{\r?\n([\s\S]*?)\r?\n\}/.exec(triagem)?.[1];
+  assert.ok(corpoRemovido);
+  const removido = new Function('status', corpoRemovido) as (status: string) => boolean;
+  for (const status of ['ARQUIVADO', 'ARQUIVADO_ATENDIMENTO', 'SPAM', 'DUPLICADO']) assert.equal(removido(status), true, status);
+  for (const status of ['NOVO', 'EM_ATENDIMENTO']) assert.equal(removido(status), false, status);
 });
 
-test('r6: anonimizado recusado em Oportunidades e na conversão; empresa antes do telefone no site; registros só da Gestão; escopo na releitura; lote com varredura; histórico pela empresa; sem Chamar', () => {
+test('r6: anonimizado recusado em Oportunidades e na conversão; empresa antes do telefone no site; registros só da Gestão; escopo na releitura; lote com varredura; histórico pela empresa; sem Responder nem proposta no anonimizado', () => {
   const conv = readFileSync('lib/marketing/conversao.ts', 'utf8');
   assert.ok(conv.includes('throw new MarketingError("MARKETING_CONTATO_ANONIMIZADO", "Este contato foi anonimizado a pedido do titular e não pode ser alterado.", 409);'));
   const vinc = conv.slice(conv.indexOf('export async function vincularContatoNegociacao('));
@@ -190,7 +197,13 @@ test('r6: anonimizado recusado em Oportunidades e na conversão; empresa antes d
   assert.ok(op.includes("if (r !== 'SEM_PENDENCIA') { saida.capturas++; tentadas++; }"), 'SEM_PENDENCIA não gasta o limite');
   assert.ok(op.includes("eventos_historico_cliente h JOIN clientes cl ON cl.id=h.cliente_id AND cl.empresa_id=k.empresa_id"), 'exclusão: histórico pela empresa');
   const tela = readFileSync('components/admin/marketing/MarketingOrigens.tsx', 'utf8');
-  assert.ok(tela.includes('const chamar=c.anonimizado ? null : linkChamar(c.telefone,c.nome);'), 'sem Chamar no anonimizado');
+  assert.match(tela, /<h3>Negociação<\/h3>\s*<AcoesPedido\s+contato=\{c\}\s+podeEditar=\{editavel\}\s*\/>/, 'as ações do detalhe recebem a guarda de edição');
+  const acoes = tela.slice(tela.indexOf('export function AcoesPedido('));
+  assert.match(acoes, /const ativo = !c\.anonimizado && !removido\(c\.status\);/);
+  assert.match(acoes, /const responder = ativo && \(linkChamar[\s\S]*\{responder && <a[^>]*\bhref=\{responder\}[^>]*>Responder<\/a>/);
+  assert.match(acoes, /\{podeEditar && contatoEmAberto\(c\) && <PropostaPedido contato=\{c\} \/>\}/);
+  const triagem = readFileSync('components/admin/marketing/TriagemContatos.tsx', 'utf8');
+  assert.match(triagem, /export function contatoEmAberto\(c: ContatoLista\) \{\s*return !c\.anonimizado && !c\.fechamentoId && \(c\.status === 'NOVO' \|\| c\.status === 'EM_ATENDIMENTO'\);/);
 });
 
 test('r7: guarda de ambiente nas escritas, atribuições cortadas no anonimizado, cursor do lote e adiamento no escopo', () => {
@@ -250,6 +263,66 @@ test('worker marca no MESMO UPDATE da memória (r2: atômico) e captura ao fim d
   const privacidade = readFileSync('lib/whatsapp/atendimento/privacidade.ts', 'utf8');
   const anon = privacidade.indexOf("alvo.motivo === 'PEDIDO_DO_TITULAR' ? await anonimizarOportunidadesDaConversa(tx, alvo.empresa, alvo.ambiente, conversa.id, conversa.contato)");
   assert.ok(anon > 0 && anon < privacidade.indexOf("await tx.query('DELETE FROM whatsapp_atendimento_conversas WHERE id=$1'"));
+});
+
+test('triagem vale para o pedido do Wall-e e só uma entrada posterior pode abrir outro cartão', async () => {
+  const [empresa, conversa, antigo, novo, entradaNova, entradaAntiga] = Array.from({ length: 6 }, (_, i) =>
+    '99999999-0000-4000-8000-00000000000' + i);
+  const ambiente = 'staging';
+  const telefone = '5511987654321';
+  for (const motivo of [null, 'TESTE', 'FORNECEDOR', 'ENGANO', 'SPAM', 'DUPLICADO']) {
+    for (const fresca of [false, true]) {
+      const status = motivo === 'SPAM' || motivo === 'DUPLICADO' ? motivo : 'ARQUIVADO_ATENDIMENTO';
+      const ultimo = fresca ? entradaNova : entradaAntiga;
+      const escritas: string[] = [];
+      const tx = { async query(sql: string, params: readonly unknown[] = []) {
+        if (sql.includes('to_regclass')) return { rows: [{ ok: true }] };
+        if (sql.includes('to_jsonb(c) AS c')) return { rows: [{ c: {
+          id: conversa, empresa_id: empresa, ambiente, contato: telefone, nome_perfil: '🎈🎂',
+          oportunidade_pendente_em: '2026-12-18T15:00:00Z', interesse: null,
+          contexto: { pedidoFestaMensagemId: ultimo, pedidoOrigemMensagemId: entradaAntiga, origemDeclaradaEntradaId: entradaAntiga },
+        } }] };
+        if (sql.includes('ORDER BY k.atualizado_em DESC')) {
+          assert.deepEqual(params, [empresa, ambiente, conversa]);
+          return { rows: [{ id: antigo, status }] };
+        }
+        if (sql.includes('AS primeira_recente')) {
+          assert.deepEqual(params, [empresa, antigo, conversa, ultimo, entradaAntiga, entradaAntiga, ambiente]);
+          assert.match(sql, /m\.empresa_id=k\.empresa_id[\s\S]*m\.conversa_id=\$3 AND m\.ambiente=\$7[\s\S]*m\.direcao='ENTRADA' AND m\.criada_em>k\.atualizado_em/);
+          return { rows: fresca ? [{ excluido: motivo !== null, primeira_recente: false, declaracao_recente: false, texto: 'Pedido sintético' }] : [] };
+        }
+        if (sql.includes('FROM whatsapp_atendimento_origens o')) {
+          assert.equal(params[3], motivo ? entradaNova : entradaAntiga, 'o novo cartão usa a prova deste pedido');
+          assert.equal(params[6], entradaNova);
+          return { rows: [] };
+        }
+        if (sql.startsWith('INSERT INTO marketing_contatos')) {
+          escritas.push('novo cartão');
+          assert.equal(params[3], telefone);
+          return { rows: [{ id: novo }] };
+        }
+        if (sql.startsWith('INSERT INTO whatsapp_atendimento_oportunidades')) {
+          escritas.push('novo vínculo');
+          assert.deepEqual(params, [novo, empresa, ambiente, conversa]);
+        }
+        if (sql.startsWith('UPDATE marketing_contatos')) {
+          escritas.push('reativa arquivo');
+          assert.equal(params[1], antigo);
+        }
+        if (sql.startsWith('INSERT INTO auditoria')) {
+          escritas.push('auditoria da reativação');
+          assert.deepEqual(JSON.parse(String(params[2])), { status: 'NOVO', empresaId: empresa, motivo: 'NOVO_PEDIDO_WHATSAPP' });
+        }
+        if (sql.startsWith('SELECT * FROM whatsapp_atendimento_mensagens')) assert.equal(motivo, null, 'declaração antiga só pode servir ao arquivo comum');
+        if (sql.startsWith('UPDATE whatsapp_atendimento_conversas')) escritas.push('limpa pendência');
+        return { rows: [] };
+      } };
+      assert.equal(await capturarOportunidade(tx as never, conversa, { empresaId: empresa, ambiente }),
+        !fresca ? 'IGNORADO' : motivo ? 'CRIADO' : 'ATUALIZADO');
+      const esperadas = !fresca ? [] : motivo ? ['novo cartão', 'novo vínculo'] : ['reativa arquivo', 'auditoria da reativação'];
+      assert.deepEqual(escritas, [...esperadas, 'limpa pendência'], String(motivo));
+    }
+  }
 });
 
 function comEmpresaDoSite(valor: string | undefined, corpo: () => void | Promise<void>) {

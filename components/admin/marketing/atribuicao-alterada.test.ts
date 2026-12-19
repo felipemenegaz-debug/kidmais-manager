@@ -28,7 +28,7 @@ function paginaDeMarketing() {
     recarregar: () => recargas.push(String(url).replace(/\?.*$/, '') + (String(url).includes('?resumo') ? '?resumo' : '')) });
   const comum = { useMarketing, EstadoCarga: () => null, CabecalhoMarketing: () => null, enviarMarketing: async () => ({}) };
   const dubles = { react, comum, 'marketing.module.css': {}, 'oportunidades.module.css': {}, 'next/link': 'a', OrigemPainel: () => null };
-  const fila = carregarModulo('components/admin/marketing/FilaComercial.tsx', dubles);
+  const fila = carregarModulo('components/admin/marketing/FilaComercial.tsx', { ...dubles, PropostaPedido: () => null });
   const conversao = carregarModulo('components/admin/marketing/ConversaoCampanha.tsx', dubles);
   const visao = carregarModulo('components/admin/marketing/MarketingVisao.tsx', { ...dubles, FilaComercial: () => null, ConversaoCampanha: () => null,
     RelatorioFunil: () => null, AtribuicaoExplicada: { AtribuicaoExplicada: () => null } });

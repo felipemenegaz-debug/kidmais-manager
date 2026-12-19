@@ -159,6 +159,7 @@ test('alteração e reprogramação consolidadas não reabrem cobrança cancelad
   const service = carregar('lib/pagamentos/services/alteracao-financeira.service.ts', {
     'node:crypto': {}, '../../db/postgres': {}, '../../autenticacao/service': {}, '../../contratos/services/snapshot-core': {},
     '../repositories/alteracao-financeira.repository': {}, './cronograma.service': {}, './transacao': {},
+    './confirmacao-venda-gatilho': { verificarVendaDoGatilho: () => assert.fail('simulação recusada jamais verifica a venda') },
     '../../agenda/trava-configuracao': travaConfiguracao,
     './alteracao-financeira-core': { recusarFinanceiro: (code: string, message: string) => { throw new PagamentoServiceError(code as 'PAGAMENTO_CANCELADO', message, 409); } },
   });

@@ -32,8 +32,8 @@ function jsonDaLinha(linha: string): Record<string, unknown> {
   return JSON.parse(linha.slice(linha.indexOf("{")));
 }
 
-/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`; 6b-2d: `falha` e `quantidade`). */
-const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado", "falha", "quantidade"];
+/** Chaves do catálogo para testar cada validador e a remoção de campos de outros eventos. */
+const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado", "falha", "quantidade", "gatilho"];
 /** 6c-1: eventos do `[db]`, os únicos fora da 6b-1 com `ms` (inteiro, sem null). */
 const EVENTOS_DB = ["[db] consulta lenta", "[db] espera por conexão"];
 
@@ -46,6 +46,7 @@ function valido(chave: string, motivos?: readonly string[]): unknown {
     case "metodo": return "GET";
     case "codigo": return "CODIGO_VALIDO";
     case "motivo": return motivos?.[0];
+    case "gatilho": return "ASSINATURA_OTP";
     case "via": return "transacao";
     case "tipo": return "SELECT";
     case "consulta": return "0123456789ab";
@@ -72,6 +73,7 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
     // Motivo: texto curto em minúsculas ou (6b-2c) código do domínio em maiúsculas, no formato CODIGO.
     for (const m of e.motivos ?? []) assert.ok(/^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/.test(m) || CODIGO.test(m), `${par}: motivo ${m}`);
     assert.equal(new Set(e.motivos ?? []).size, (e.motivos ?? []).length, `${par}: motivo repetido`);
+    if (e.aceitaSqlstate) assert.equal(par, "[Venda] falha da verificação automática sem auditoria");
     // metodo e ms só nos eventos que já existiam na 6b-1 (linha lenta e funis de lib/http/erros-do-servidor.ts).
     // 6c-1: `ms` também nos dois eventos do `[db]` (sem `metodo` e sem aceitaNulo).
     if (EVENTOS_DB.includes(par)) assert.ok(!e.chaves.includes("metodo") && e.aceitaNulo === undefined, par);
@@ -148,7 +150,7 @@ for (const e of EVENTOS) {
     const ruins: Record<string, unknown> = {
       status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
       via: "cliente", tipo: "select", consulta: "SELECT * FROM clientes", resultado: "falhou",
-      falha: SENTINELA, quantidade: "3",
+      falha: SENTINELA, quantidade: "3", gatilho: "OUTRO_GATILHO",
     };
     for (const c of e.chaves) {
       if (c === "erro") {
@@ -189,6 +191,27 @@ test("motivo: só a enumeração do evento (recusas da disponibilidade)", () => 
   for (const ruim of ["Fila cheia", "fila cheia ", "outro", 1, null, ["fila cheia"]]) {
     assert.equal(jsonDaLinha(linhaDeLog("[Kidmais Disponibilidade API]", "recusa", { motivo: ruim })).motivo, OMITIDO, String(ruim));
   }
+});
+
+test("aviso de venda mantém apenas o gatilho previsto e o motivo em código", (t) => {
+  const prefixo = "[Venda]", evento = "falha da verificação automática sem auditoria";
+  const { chamadas, consoles } = analisar("lib/pagamentos/services/confirmacao-venda-gatilho.ts");
+  assert.equal(consoles, 0);
+  assert.deepEqual(chamadas.map(({ args }) => [literal(args[0]), literal(args[1]), args[3] ? literal(args[3]) : "aviso"]), [[prefixo, evento, "aviso"]]);
+  const gatilhos = ["ASSINATURA_OTP", "ASSINATURA_PAPEL_CLIENTE", "ALTERACAO_FINANCEIRA", "CRONOGRAMA_REPROGRAMADO"];
+  const motivos = ["ERRO_INTERNO", "TRAVA_CONFIGURACAO_AUSENTE", "SQLSTATE_23514", "SQLSTATE_40P01", "SQLSTATE_KD114"];
+  for (const gatilho of gatilhos) for (const motivo of motivos) {
+    const linha = linhaDeLog(prefixo, evento, { gatilho, motivo, mensagem: SENTINELA, erro: new Error(SENTINELA), fechamentoId: ID });
+    assert.deepEqual(jsonDaLinha(linha), { gatilho, motivo });
+  }
+  for (const motivo of ["CODIGO_NAO_DECLARADO", "SQLSTATE_12345678901", "SQLSTATE_4P01", "SQLSTATE_40p01", "SQLSTATE_40P01 ", "SQLSTATE_40P01\n", SENTINELA, new Error(SENTINELA)]) {
+    assert.deepEqual(jsonDaLinha(linhaDeLog(prefixo, evento, { gatilho: SENTINELA, motivo })), { gatilho: OMITIDO, motivo: OMITIDO });
+  }
+  assert.equal(jsonDaLinha(linhaDeLog("[cobrança]", "intenção de criação não atualizada - continua aberta", { motivo: "SQLSTATE_23514" })).motivo, OMITIDO);
+  const avisos: unknown[][] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => { avisos.push(args); });
+  registrar(prefixo, evento, { gatilho: "ASSINATURA_OTP", motivo: "SQLSTATE_23514" });
+  assert.deepEqual(avisos, [['[Venda] falha da verificação automática sem auditoria {"gatilho":"ASSINATURA_OTP","motivo":"SQLSTATE_23514"}']]);
 });
 
 test("registrar com nível erro usa console.error com a linha inteira (um argumento só)", (t) => {
@@ -511,7 +534,7 @@ test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa
 
 test("exceção de lib/log/rota.ts pela AST: linha deslocada passa; argumento trocado, outro nome, sombra local ou outro arquivo reprovam", () => {
   const ROTA = "lib/log/rota.ts";
-  const original = readFileSync(ROTA, "utf8");
+  const original = readFileSync(ROTA, "utf8").replaceAll("\r\n", "\n");
   const regra = (arquivo: string, texto: string) => violacoesDaRegra(analisarFonte(arquivo, texto));
   assert.deepEqual(regra(ROTA, original), []);
   // Linhas deslocadas (comentários acima e quebras dentro da chamada): continua aceita.
@@ -726,6 +749,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   for (const [, p, e] of LOTE_6B2E1) pilotoOuAntes.add(`${p} ${e}`);
   // 6b-2e-2: idem, conferidos pelo lote da leitura de documentos, da resposta sem texto e do lead público (abaixo).
   for (const [, p, e] of LOTE_6B2E2) pilotoOuAntes.add(`${p} ${e}`);
+  // Confirmação de venda: o teste do aviso confere sua chamada real e seu nível.
+  pilotoOuAntes.add("[Venda] falha da verificação automática sem auditoria");
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;

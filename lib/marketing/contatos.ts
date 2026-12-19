@@ -1,4 +1,4 @@
-import { sqlVinculoTriagem } from './auditoria-triagem.ts';
+import { sqlMotivoExclusaoTriagem, sqlVinculoTriagem } from './auditoria-triagem.ts';
 import { exigirContatoEditavel, vincularContatoNegociacao } from './conversao.ts';
 import { z } from "zod";
 import type { DbExecutor } from "../db/contracts.ts";
@@ -18,12 +18,18 @@ import { perdaSchema } from '../oportunidades/modelo.ts';
 import { gravarPerda } from '../oportunidades/perda.ts';
 import { herdarAcoesDoContato } from '../oportunidades/conversao.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
+import type { MOTIVOS_ARQUIVO } from '../oportunidades/triagem.ts';
 import { ambienteDoDeploy } from '../oportunidades/ambiente.ts';
 import { chegadasDoContato, type ChegadaDoContato } from '../whatsapp/atendimento/origem-chegada.ts';
 
 export const ORIGEM_SITE = "SITE_PUBLICO";
 export const STATUS_CONTATO = ["NOVO", "EM_ATENDIMENTO", "CONVERTIDO", "DESCARTADO", "ARQUIVADO", "ARQUIVADO_ATENDIMENTO", "SPAM", "DUPLICADO"] as const;
 export type StatusContato = (typeof STATUS_CONTATO)[number];
+export const STATUS_REMOVIDOS = ['ARQUIVADO', 'ARQUIVADO_ATENDIMENTO', 'SPAM', 'DUPLICADO'] as const;
+const SQL_STATUS_REMOVIDOS = STATUS_REMOVIDOS.map(status => "'" + status + "'").join(',');
+type MotivoArquivo = (typeof MOTIVOS_ARQUIVO)[number];
+export type ReferenciaTriagemContato = { id: string; versao: string; esperada: string | null; versaoAcao?: string; promessa?: string };
+export type EstadoTriagemContato = { referencia: ReferenciaTriagemContato; retorno: string | null };
 
 const telefone = z.string().trim().transform((v) => v.replace(/\D/g, "")).pipe(z.string().regex(/^[0-9]{10,15}$/, "Informe o telefone com DDD."));
 const email = z.string().trim().toLowerCase().max(254).email("E-mail inválido.");
@@ -169,6 +175,9 @@ export type ContatoLista = {
   campanhaNome: string | null; unidadeId: string | null;
   /** r5 (P2): cartão do Wall-e anonimizado a pedido do titular (132): só leitura na tela e no servidor. */
   anonimizado: boolean;
+  motivoArquivo?: MotivoArquivo;
+  triagem?: EstadoTriagemContato;
+  versaoTriagem?: string;
 };
 
 /** r3 (P1): cartão do Wall-e de OUTRO ambiente (staging x production na mesma base) não aparece na lista nem no detalhe. */
@@ -178,10 +187,12 @@ const ANONIMIZADO_WALLE = 'EXISTS (SELECT 1 FROM whatsapp_atendimento_oportunida
 const ocultaPelaOrigem = (ambiente: string | null, com132 = true) => `(a.id IS NOT NULL AND ${sqlAtribuicaoOculta('a.id', ambiente, 'TODOS', com132)})`;
 /** Foco r2 (P1): só os motivos (b) outro ambiente e (c) procedência não comprovada, que a revisão de privacidade não abre. */
 const inacessivelPelaOrigem = (ambiente: string | null, com132 = true) => `(a.id IS NOT NULL AND ${sqlAtribuicaoInacessivel('a.id', ambiente, com132)})`;
-const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false', inacessivel = 'false') => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
+const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false', inacessivel = 'false', removidos = false, comVersao = false) => `SELECT k.id::text, k.nome, k.telefone, k.email, k.canal_atendimento, k.status, k.recebido_em::text, k.data_desejada::text, k.convidados,
             k.cliente_id::text, c.nome_completo AS cliente_nome, k.vinculo_cliente, k.fechamento_id::text, a.origem_codigo, a.metodo,
             a.campanha_id::text, cp.nome AS campanha_nome, k.estabelecimento_id::text, ${anonimizado} AS anonimizado,
             ${oculta} AS atribuicao_oculta, ${inacessivel} AS atribuicao_inacessivel
+            ${comVersao ? ', k.xmin::text AS versao_triagem' : ''}
+            ${removidos ? ', (' + sqlMotivoExclusaoTriagem('k') + ') AS motivo_triagem' : ''}
        FROM marketing_contatos k
        LEFT JOIN clientes c ON c.id = k.cliente_id AND c.empresa_id = k.empresa_id
        LEFT JOIN marketing_atribuicoes a ON a.empresa_id = k.empresa_id AND a.alvo_tipo = 'CONTATO' AND a.alvo_id = k.id AND a.vigente
@@ -196,11 +207,12 @@ const sqlListaContatos = (corte: string, anonimizado = 'false', oculta = 'false'
         AND ${sqlFiltroUnidadeOportunidade('$5')}
         AND ($6::uuid IS NULL OR (a.campanha_id = $6::uuid AND NOT ${anonimizado} AND NOT ${oculta}))
         AND ($8::uuid IS NULL OR k.id = $8::uuid)${corte}
-      ORDER BY k.recebido_em DESC, k.id
+      ORDER BY ${removidos ? 'k.atualizado_em' : 'k.recebido_em'} DESC, k.id
       LIMIT $7`;
 export async function listarContatos(
   tx: DbExecutor, empresaId: string,
   filtros: { id?: string | null; de?: string | null; ate?: string | null; status?: StatusContato | null; unidadeId?: string | null; campanhaId?: string | null; limite?: number;
+    visao?: 'ativos' | 'removidos'; originalDe?: string; comVersao?: boolean;
     /** Só o detalhe da Gestão em revisão (sessão no servidor); a rota da lista nunca passa. */ revisarPrivacidade?: boolean },
   ambiente: string | null = ambienteDoDeploy(),
 ): Promise<ContatoLista[]> {
@@ -208,17 +220,27 @@ export async function listarContatos(
   // Marta — festa do Rui"): sai da lista e do detalhe com o id (que levaria ao nome), e o filtro por campanha não devolve
   // o anonimizado. Só a Gestão em revisão (detalhe) recebe os dois.
   const com132 = !!(await tx.query<{ ok: boolean }>("SELECT to_regclass('public.whatsapp_atendimento_oportunidades') IS NOT NULL AS ok")).rows[0]?.ok;
+  const removidos = filtros.visao === 'removidos';
+  const corteVisao = filtros.visao ? ` AND k.status ${removidos ? 'IN' : 'NOT IN'} (${SQL_STATUS_REMOVIDOS})` : '';
+  const parametroOrigem = com132 ? '$10' : '$9';
+  const corteOriginal = filtros.originalDe ? ` AND k.id <> ${parametroOrigem}::uuid
+    AND k.fechamento_id IS NULL AND k.status IN ('NOVO','EM_ATENDIMENTO')
+    ${com132 ? ` AND NOT ${ANONIMIZADO_WALLE}` : ''}
+    AND EXISTS (SELECT 1 FROM marketing_contatos alvo
+      WHERE alvo.id=${parametroOrigem}::uuid AND alvo.empresa_id=k.empresa_id
+        AND alvo.estabelecimento_id IS NOT DISTINCT FROM k.estabelecimento_id
+        AND ((NULLIF(alvo.telefone,'')=k.telefone) OR (NULLIF(alvo.email,'')=k.email)))` : '';
   const r = await tx.query<{
     id: string; nome: string; telefone: string | null; email: string | null; canal_atendimento: CanalAtendimento; status: StatusContato; recebido_em: string;
     data_desejada: string | null; convidados: number | null; cliente_id: string | null; cliente_nome: string | null; vinculo_cliente: string;
     fechamento_id: string | null; origem_codigo: string | null; metodo: string | null; campanha_id: string | null; campanha_nome: string | null;
-    estabelecimento_id: string | null; anonimizado: boolean; atribuicao_oculta: boolean; atribuicao_inacessivel: boolean;
+    estabelecimento_id: string | null; versao_triagem?: string; motivo_triagem?: MotivoArquivo | 'SPAM' | 'DUPLICADO' | null; anonimizado: boolean; atribuicao_oculta: boolean; atribuicao_inacessivel: boolean;
   }>(
     // Focal r3 (P1): sem a 132, a cadeia sem origem comprovada (c) continua cortada; só os cartões (a, b) não existem.
-    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente))
-      : sqlListaContatos('', 'false', ocultaPelaOrigem(ambiente, false), inacessivelPelaOrigem(ambiente, false)),
+    com132 ? sqlListaContatos(CORTE_AMBIENTE_WALLE + corteVisao + corteOriginal, ANONIMIZADO_WALLE, ocultaPelaOrigem(ambiente), inacessivelPelaOrigem(ambiente), removidos, filtros.comVersao)
+      : sqlListaContatos(corteVisao + corteOriginal, 'false', ocultaPelaOrigem(ambiente, false), inacessivelPelaOrigem(ambiente, false), removidos, filtros.comVersao),
     [empresaId, filtros.de ?? null, filtros.ate ?? null, filtros.status ?? null, filtros.unidadeId ?? null, filtros.campanhaId ?? null,
-      Math.min(Math.max(filtros.limite ?? 200, 1), 500), filtros.id ?? null, ...(com132 ? [ambiente] : [])],
+      Math.min(Math.max(filtros.limite ?? 200, 1), 500), filtros.id ?? null, ...(com132 ? [ambiente] : []), ...(filtros.originalDe ? [filtros.originalDe] : [])],
   );
   return r.rows.map((l) => {
     // Foco r2 (P1): a revisão abre só o motivo (a); origem de outro ambiente ou não comprovada fica cortada para todos.
@@ -229,7 +251,41 @@ export async function listarContatos(
       fechamentoId: l.fechamento_id, origemCodigo: l.origem_codigo, metodo: l.metodo,
       campanhaId: cortarCampanha ? null : l.campanha_id, campanhaNome: cortarCampanha ? null : l.campanha_nome,
       unidadeId: l.estabelecimento_id, anonimizado: l.anonimizado === true,
+      ...(l.versao_triagem ? { versaoTriagem: l.versao_triagem } : {}),
+      ...(l.motivo_triagem && l.motivo_triagem !== 'SPAM' && l.motivo_triagem !== 'DUPLICADO' && l.anonimizado !== true ? { motivoArquivo: l.motivo_triagem } : {}),
     };
+  });
+}
+
+/** Dados de confirmação da triagem 159, somente para contatos já visíveis e usuários que podem editar. */
+export async function carregarTriagemContatos(tx: DbExecutor, empresa: string, contatos: ContatoLista[],
+  lerSinais: (ids: string[]) => Promise<{id: string; promessa: string | null; retorno: string | null}[]>,
+): Promise<ContatoLista[]> {
+  const elegiveis = contatos.filter(c => !c.anonimizado && !c.fechamentoId &&
+    ['NOVO', 'EM_ATENDIMENTO', ...STATUS_REMOVIDOS].includes(c.status));
+  const { rows } = elegiveis.length ? await tx.query<{id: string; status: StatusContato; versao: string; esperada: string | null; versao_acao: string | null; data: string | null}>(
+    `SELECT k.id::text, k.status, k.xmin::text AS versao, p.id::text AS esperada, p.xmin::text AS versao_acao, p.data::text
+     FROM marketing_contatos k
+     LEFT JOIN oportunidades_acoes p ON p.empresa_id=k.empresa_id AND p.contato_id=k.id AND p.encerrada_em IS NULL
+     WHERE k.empresa_id=$1::uuid AND k.id=ANY($2::uuid[]) AND k.fechamento_id IS NULL`,
+    [empresa, elegiveis.map(c => c.id)],
+  ) : { rows: [] };
+  const ativos = rows.filter(c => c.status === 'NOVO' || c.status === 'EM_ATENDIMENTO').map(c => c.id);
+  const sinais = ativos.length ? await lerSinais(ativos) : [];
+  const porId = new Map(rows.map(c => [c.id, c]));
+  const retornos = new Map(sinais.map(s => [s.id, s]));
+  return contatos.map(({versaoTriagem, ...c}) => {
+    const linha = porId.get(c.id);
+    if (!linha || linha.versao !== versaoTriagem || linha.status !== c.status) return c;
+    const sinal = retornos.get(c.id);
+    return { ...c, triagem: {
+      referencia: {
+        id: c.id, versao: linha.versao, esperada: linha.esperada,
+        ...(linha.versao_acao ? { versaoAcao: linha.versao_acao } : {}),
+        ...(sinal?.promessa ? { promessa: sinal.promessa } : {}),
+      },
+      retorno: sinal?.retorno ?? linha.data,
+    } };
   });
 }
 
