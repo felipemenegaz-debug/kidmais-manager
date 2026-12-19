@@ -15,6 +15,7 @@ import {
 } from './domain';
 import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
 import { diaEHora } from './convites-mensagem';
+import { tokenConflito } from './convites-dominio';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 
 /**
@@ -125,7 +126,7 @@ export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: In
   comIds = false) {
   const avisos: Aviso[] = [];
   if (prestadorId) for (const c of await conflitos(tx, empresaId, prestadorId, turno, vagaId)) {
-    avisos.push({ tipo: 'CONFLITO', ...(comIds ? { conflitoVisto: c.designacao_id } : {}), festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
+    avisos.push({ tipo: 'CONFLITO', ...(comIds ? { conflitoVisto: tokenConflito(c) } : {}), festaId: c.festa_id, inicio: local(c.inicio), fim: local(c.fim),
       mensagem: `O profissional já está escalado como ${c.funcao} de ${diaEHora(local(c.inicio))} a ${diaEHora(local(c.fim))}.` });
   }
   if (foraDoHorario(turno, janelaDaFesta(ref))) avisos.push({ tipo: 'FORA_DO_HORARIO', mensagem: mensagemForaDoHorario(ref) });
@@ -283,8 +284,10 @@ async function titularComProfissionalTravado(a: Ambito, vagaId: string) {
   exigir((t?.prestador_id ?? null) === (previo?.prestador_id ?? null), MSG_TELA_ANTIGA_VAGA);
   return t;
 }
+// r5 (Fable): o sistema não avisa a pessoa; o texto diz isso sem prometer aviso.
 const avisoAceiteEncerra = (nome: string): Aviso => ({ tipo: 'ACEITE_ENCERRA',
-  mensagem: `${nome} aceitou o convite com os termos atuais. Ao salvar, o aceite deixa de valer e a vaga fica descoberta: convide de novo.` });
+  mensagem: `${nome} aceitou o convite com os termos atuais. Ao salvar, o aceite deixa de valer e a vaga fica descoberta: convide de novo. `
+    + `O sistema não avisa ${nome.trim().split(/\s+/)[0] ?? nome}. Fale com essa pessoa.` });
 function revisaoPendente(v: VagaLinha, ref: RefFesta) { return mudancas(refDaVaga(v), ref).length > 0; }
 export const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';
 async function subirRevisao(a: Ambito, vagaId: string) {
@@ -421,7 +424,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
   // encerrar_vaga
   const atual = await titularAberto(a, v.id);
   if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
-  await tx.query('UPDATE festa_vagas SET encerrada_em=clock_timestamp(),encerrada_motivo=$3,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [v.id, empresaId, i.motivo]);
+  await tx.query(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vagas x SET encerrada_em=agora.t,encerrada_motivo=$3,revisao=x.revisao+1,atualizado_em=agora.t
+    FROM agora WHERE x.id=$1 AND x.empresa_id=$2`, [v.id, empresaId, i.motivo]);
   const resultado = { vagaId: v.id };
   await evento(tx, { ...base, vagaId: v.id, prestadorId: atual?.prestador_id ?? null, tipo: 'VAGA_ENCERRADA', dados: { motivo: i.motivo, titular: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, resultado },
     valores: atual ? { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } : null });

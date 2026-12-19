@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   FORMATO_SEGREDO, hashSegredo, hashTermos, linkDoConvite, linkWhatsApp, mensagemPronta, novoSegredo, ordemValida, PRAZO_MAX_MINUTOS,
-  PRAZO_MIN_MINUTOS, proximaReserva, segredoConfere, situacaoDaVaga, termosDaVaga, textoCompensacao, vencida, versaoDaLista,
+  PRAZO_MIN_MINUTOS, proximaReserva, segredoConfere, situacaoDaVaga, termosDaVaga, textoCompensacao, TOKEN_CONFLITO_RE, tokenConflito, vencida, versaoDaLista,
 } from './convites-dominio.ts';
 import { spawnSync } from 'node:child_process';
 import { diaEHora, reaisComCentavos, textoValor } from './convites-mensagem.ts';
@@ -106,7 +106,10 @@ test('schemas: segredo só no formato certo; aceitar e recusar exigem os termos 
   const { aprovacao: _a, ...semAprovacao } = base;
   void _a;
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...semAprovacao, prazoMinutos: 60 }).success, false, 'sem a aprovação vista');
-  const ids = (n: number) => Array.from({ length: n }, () => crypto.randomUUID());
+  // r5: cada conflito visto é a designação E o intervalo dela (token id|início|fim); só o id não serve mais.
+  const ids = (n: number) => Array.from({ length: n }, (_, k) => tokenConflito({ designacao_id: crypto.randomUUID(), inicio: new Date(Date.UTC(2027, 0, 1, 15)), fim: new Date(Date.UTC(2027, 0, 1, 19, k)) }));
+  assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: [crypto.randomUUID()] }).success, false, 'só o id da designação');
+  assert.match(ids(1)[0], TOKEN_CONFLITO_RE);
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(50) }).success, true, '50 conflitos');
   assert.equal(comandoConviteSchema.safeParse({ acao: 'criar_oferta', ...base, prazoMinutos: 60, conflitosVistos: ids(51) }).success, false, '51 conflitos');
 });

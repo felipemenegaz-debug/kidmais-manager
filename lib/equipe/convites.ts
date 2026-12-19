@@ -52,24 +52,27 @@ type EventoConvite = {
   empresaId: string; festaId: string; vagaId: string; reservaId?: string | null; ofertaId?: string | null; prestadorId?: string | null; tipo: string;
   origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SISTEMA'; usuarioId: string | null; chave?: string | null; payloadHash?: string | null;
   dados: Record<string, unknown>; valores?: Record<string, unknown> | null;
+  /** Instante da transição que o evento registra (texto do banco, sem perder os microssegundos); sem ele, a hora da gravação. */
+  criadoEm?: string | null;
 };
 
 /** Evento do histórico dos convites. `dados` nunca leva valor nem segredo; valores só em `valores` (lidos só pela Gestão). */
 export async function eventoConvite(tx: DbExecutor, e: EventoConvite) {
-  await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,chave_idempotencia,payload_hash,dados,valores)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb)`,
+  await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,chave_idempotencia,payload_hash,dados,valores,criado_em)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,COALESCE($14::timestamptz,clock_timestamp()))`,
   [e.empresaId, e.festaId, e.vagaId, e.reservaId ?? null, e.ofertaId ?? null, e.prestadorId ?? null, e.tipo, e.origem, e.usuarioId, e.chave ?? null,
-    e.payloadHash ?? null, JSON.stringify(e.dados), e.valores ? JSON.stringify(e.valores) : null]);
+    e.payloadHash ?? null, JSON.stringify(e.dados), e.valores ? JSON.stringify(e.valores) : null, e.criadoEm ?? null]);
 }
 
-/** Oferta ABERTA com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. */
+/** Oferta ABERTA com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. Um só relógio (r5). */
 export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: string) {
-  const r = (await tx.query<{ id: string; festa_id: string; reserva_id: string; prestador_id: string }>(
-    `UPDATE festa_vaga_ofertas SET estado='VENCIDA',encerrada_em=clock_timestamp(),motivo_fim='Prazo encerrado'
-      WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND estado='ABERTA' AND clock_timestamp()>=prazo RETURNING id,festa_id,reserva_id,prestador_id`,
+  const r = (await tx.query<{ id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=$2::uuid AND x.estado='ABERTA' AND agora.t>=x.prazo
+      RETURNING x.id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`,
     [empresaId, vagaId])).rows;
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
-    tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' } });
+    tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
   return r.length;
 }
 
@@ -181,11 +184,14 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     const abertas = (await tx.query<{ id: string; termos_hash: string }>(`SELECT id,termos_hash FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid
       AND estado='ABERTA' FOR UPDATE`, [empresaId, r.id])).rows;
     for (const o of abertas) if (o.termos_hash !== termosHash) {
-      const fim = (await tx.query<{ estado: string; motivo_fim: string }>(`UPDATE festa_vaga_ofertas SET estado=CASE WHEN clock_timestamp()>=prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
-          encerrada_em=clock_timestamp(),motivo_fim=CASE WHEN clock_timestamp()>=prazo THEN 'Prazo encerrado' ELSE $3 END
-        WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA' RETURNING estado,motivo_fim`, [o.id, empresaId, MOTIVO_NOVA_APROVACAO])).rows[0];
+      const fim = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+        UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+          encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
+      [o.id, empresaId, MOTIVO_NOVA_APROVACAO])).rows[0];
       if (fim) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
-        tipo: fim.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: fim.motivo_fim } });
+        tipo: fim.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: fim.motivo_fim },
+        criadoEm: fim.em });
     }
     // Id opaco da aprovação (r3): os mesmos termos mantêm o id (a tela de quem vai convidar continua valendo); termos novos
     // geram outro id, e a oferta pedida com o id antigo é recusada.
@@ -224,23 +230,24 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     const atuais = avisos.flatMap(x => x.conflitoVisto ? [x.conflitoVisto] : []);
     // Mais de 50 escalas no horário: recusa clara (a oferta guarda até 50; nunca um recorte silencioso).
     if (atuais.length > LIMITE_CONFLITOS) throw new FestaError(MSG_CONFLITOS_DEMAIS, 409);
-    // A confirmação vale para os conflitos que a tela mostrou (r3): apareceu um conflito novo depois, a pessoa confere de novo.
+    // A confirmação vale para os conflitos que a tela mostrou (r3), cada um pela designação E pelo intervalo visto (r5, P2 do
+    // Astra): apareceu um conflito novo, ou a escala vista mudou de horário depois, a pessoa confere de novo.
     const vistos = new Set(i.conflitosVistos);
-    if (avisos.length && (!i.confirmarAvisos || atuais.some(id => !vistos.has(id)))) throw new EquipeAvisos(avisos);
-    // Conflitos confirmados ficam gravados na oferta: no aceite só um conflito NOVO segura (r2, decisão 2).
+    if (avisos.length && (!i.confirmarAvisos || atuais.some(t => !vistos.has(t)))) throw new EquipeAvisos(avisos);
+    // Conflitos confirmados (designação e intervalo) ficam gravados na oferta: no aceite só um conflito NOVO segura (r2, decisão 2).
     const autorizados = atuais;
     const revisao = (await tx.query<{ revisao: number }>('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 RETURNING revisao',
       [v.id, empresaId])).rows[0].revisao;
     const { segredo, hash: tokenHash } = novoSegredo();
     // Um só relógio para criação, emissão e prazo (a restrição de prazo da 168 compara com criado_em).
-    const o = (await tx.query<{ id: string; prazo: Date }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+    const o = (await tx.query<{ id: string; prazo: Date; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
       INSERT INTO festa_vaga_ofertas(empresa_id,festa_id,vaga_id,reserva_id,prestador_id,vaga_revisao,termos,termos_hash,
         valor_centavos,compensacao_centavos,prazo,token_hash,criado_por,criado_em,link_emitido_em,conflitos_autorizados)
-      SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,agora.t+make_interval(mins=>$11::int),$12,$13,agora.t,agora.t,$14::uuid[] FROM agora RETURNING id,prazo`,
+      SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,agora.t+make_interval(mins=>$11::int),$12,$13,agora.t,agora.t,$14::text[] FROM agora RETURNING id,prazo,criado_em::text AS em`,
     [empresaId, festaId, v.id, r.id, r.prestador_id, revisao, JSON.stringify(termos), termosHash, valor, compensacao, i.prazoMinutos, tokenHash, s.usuario_id, autorizados])).rows[0];
     const resultado = { vagaId: v.id, ofertaId: o.id, prazo: new Date(o.prazo).toISOString(), revisao };
     await eventoConvite(tx, { ...base, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id, tipo: 'OFERTA_CRIADA', dados: {
-      nome: r.nome, prazo: localSaoPaulo(new Date(o.prazo)), avisos: avisos.map(x => x.tipo), resultado }, valores: { valor, compensacao } });
+      nome: r.nome, prazo: localSaoPaulo(new Date(o.prazo)), avisos: avisos.map(x => x.tipo), resultado }, valores: { valor, compensacao }, criadoEm: o.em });
     return { resultado, segredo };
   }
   // gerar_link e revogar_oferta: a oferta desta vaga, travada. O vencimento é decidido pela hora do banco DENTRO do UPDATE
@@ -254,28 +261,33 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
     // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.
-    const trocou = (await tx.query(`UPDATE festa_vaga_ofertas SET token_hash=$3,emissoes=emissoes+1,link_emitido_em=clock_timestamp(),link_aberto_em=NULL
-      WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA' AND clock_timestamp()<prazo`, [o.id, empresaId, tokenHash])).rowCount;
+    // Um só relógio (r5): a emissão gravada é o instante em que o prazo foi conferido.
+    const trocou = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+      UPDATE festa_vaga_ofertas x SET token_hash=$3,emissoes=x.emissoes+1,link_emitido_em=agora.t,link_aberto_em=NULL
+      FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' AND agora.t<x.prazo RETURNING x.link_emitido_em::text AS em`,
+    [o.id, empresaId, tokenHash])).rows[0]?.em;
     if (!trocou) {
-      await tx.query(`UPDATE festa_vaga_ofertas SET estado='VENCIDA',encerrada_em=clock_timestamp(),motivo_fim='Prazo encerrado' WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA'`,
-        [o.id, empresaId]);
+      const em = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+        UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.encerrada_em::text AS em`, [o.id, empresaId])).rows[0]?.em ?? null;
       const resultado = { vagaId: v.id, ofertaId: o.id, vencida: true };
-      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_VENCIDA', dados: { nome: o.nome, motivo: 'Prazo encerrado', resultado } });
+      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_VENCIDA', dados: { nome: o.nome, motivo: 'Prazo encerrado', resultado }, criadoEm: em });
       return { resultado };
     }
     const resultado = { vagaId: v.id, ofertaId: o.id, prazo: new Date(o.prazo).toISOString() };
-    await eventoConvite(tx, { ...base, ...daOferta, tipo: 'LINK_GERADO', dados: { nome: o.nome, emissao: o.emissoes + 1, resultado } });
+    await eventoConvite(tx, { ...base, ...daOferta, tipo: 'LINK_GERADO', dados: { nome: o.nome, emissao: o.emissoes + 1, resultado }, criadoEm: trocou });
     return { resultado, segredo };
   }
   // Um só relógio para estado, data e motivo.
-  const fim = (await tx.query<{ estado: string; motivo_fim: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+  const fim = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
     UPDATE festa_vaga_ofertas o SET estado=CASE WHEN agora.t>=o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
       encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=o.prazo THEN 'Prazo encerrado' ELSE $3 END
-    FROM agora WHERE o.id=$1 AND o.empresa_id=$2 AND o.estado='ABERTA' RETURNING o.estado,o.motivo_fim`, [o.id, empresaId, i.motivo])).rows[0];
+    FROM agora WHERE o.id=$1 AND o.empresa_id=$2 AND o.estado='ABERTA' RETURNING o.estado,o.motivo_fim,o.encerrada_em::text AS em`, [o.id, empresaId, i.motivo])).rows[0];
   exigir(fim, MSG_CONVITE_FECHADO);
   const vencidaAgora = fim.estado === 'VENCIDA';
   const resultado = vencidaAgora ? { vagaId: v.id, ofertaId: o.id, vencida: true } : { vagaId: v.id, ofertaId: o.id };
-  await eventoConvite(tx, { ...base, ...daOferta, tipo: vencidaAgora ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: fim.motivo_fim, resultado } });
+  await eventoConvite(tx, { ...base, ...daOferta, tipo: vencidaAgora ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: fim.motivo_fim, resultado },
+    criadoEm: fim.em });
   return { resultado };
 }
 

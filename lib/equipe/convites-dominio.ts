@@ -101,3 +101,12 @@ export function ordemValida(atuais: string[], nova: string[]) {
 
 // Mensagem pronta e links (sem node:crypto, usados também na tela): lib/equipe/convites-mensagem.ts.
 export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoValor, type DadosMensagem } from './convites-mensagem.ts';
+
+/**
+ * Conflito como a tela viu (M02-F2 r5, P2 do Astra): a designação E o intervalo dela. A confirmação ao convidar e o aceite
+ * comparam este texto: a mesma escala em outro horário é outro conflito. Instantes em ISO UTC (precisão de milissegundo,
+ * a mesma do turno gravado pela F1, que só aceita minutos).
+ */
+export const tokenConflito = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
+  `${c.designacao_id}|${new Date(c.inicio).toISOString()}|${new Date(c.fim).toISOString()}`;
+export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

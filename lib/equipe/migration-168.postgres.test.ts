@@ -65,6 +65,35 @@ test("168: ciclo completo e recusas sem efeito; nenhuma linha antiga muda", { sk
   assert.deepEqual(await catalogo(), da168, "up de novo reproduz a 168");
 });
 
+test("168 (r5): travas reais nas tabelas existentes durante a aplicação, como o roteiro de production descreve", { skip: !opt(), timeout: 300_000 }, async () => {
+  await a.query(CONFIRMA + DOWN);
+  const pidA = Number((await a.query("SELECT pg_backend_pid() AS p")).rows[0].p);
+  let travas: Record<string, string[]> = {};
+  try {
+    await a.query("BEGIN");
+    await a.query(corpo(UP));
+    // Antes do COMMIT: as travas de relação que a transação da 168 segura nas tabelas que já existiam (as da 167 e anteriores).
+    const r = await b.query<{ t: string; m: string }>(`SELECT c.relname AS t, l.mode AS m FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+      WHERE l.pid = $1 AND l.granted AND c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace
+        AND c.relname NOT IN ('festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos') ORDER BY 1, 2`, [pidA]);
+    for (const x of r.rows) (travas[x.t] ??= []).push(x.m);
+  } finally {
+    await a.query("ROLLBACK");
+  }
+  const forte = (t: string) => (travas[t] ?? []).filter((m) => m !== "AccessShareLock" && m !== "RowShareLock" && m !== "RowExclusiveLock");
+  // ADD CONSTRAINT UNIQUE (índice criado na hora, sem CONCURRENTLY): ACCESS EXCLUSIVE em festa_designacoes até o COMMIT.
+  assert.ok(forte("festa_designacoes").includes("AccessExclusiveLock"), JSON.stringify(travas));
+  // CREATE TRIGGER e as FKs para tabelas existentes: SHARE ROW EXCLUSIVE.
+  for (const t of ["contrato_fluxos", "fechamentos", "festa_vagas", "prestadores", "usuarios_administrativos"])
+    assert.ok(forte(t).includes("ShareRowExclusiveLock"), `${t}: ${JSON.stringify(travas[t])}`);
+  // Nenhuma outra tabela existente recebe trava que barre escrita; ACCESS EXCLUSIVE só em festa_designacoes.
+  const fortes = Object.keys(travas).filter((t) => forte(t).length).sort();
+  assert.deepEqual(fortes, ["contrato_fluxos", "fechamentos", "festa_designacoes", "festa_vagas", "prestadores", "usuarios_administrativos"], JSON.stringify(travas));
+  assert.deepEqual(Object.keys(travas).filter((t) => forte(t).includes("AccessExclusiveLock")), ["festa_designacoes"]);
+  travas = {};
+  await a.query(PRE); await a.query(UP); await a.query(POS);
+});
+
 test("168: postcheck recusa a 168 alterada; precheck recusa base sem a 167", { skip: !opt(), timeout: 300_000 }, async () => {
   const casos: Array<[string, string, string, RegExp]> = [
     [PRE, CONFIRMA + corpo(DOWN), "ALTER TABLE public.festa_designacoes RENAME TO festa_designacoes_x", /168 requer a 167/],

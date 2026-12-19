@@ -30,12 +30,12 @@ BEGIN
                 || COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'), ',' ORDER BY a.attnum), 'UTF8')), 'hex')
         FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
        WHERE a.attrelid = 'public.festa_vaga_ofertas'::regclass AND a.attnum > 0 AND NOT a.attisdropped)
-     IS DISTINCT FROM 'e80ed0d470f64443013c40ab7cd0aaeec9c39813add2521f4db0d978c00b3cf9' THEN
+     IS DISTINCT FROM 'b8f08c3d47834470d5e4913e91abcf860056c4f5db4ce33129c29c2162583b6c' THEN
     RAISE EXCEPTION '168: colunas de festa_vaga_ofertas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vaga_ofertas'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'a53554bf049689811828eeba496e15efcbcb2c197793ca0523d8ff74e1ef3467' THEN
+     IS DISTINCT FROM '01536f5947ad54187b2eeeceea317c29a9ec638294da418f005cfb69877f32e1' THEN
     RAISE EXCEPTION '168: restrições de festa_vaga_ofertas divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
@@ -92,7 +92,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(p.oid::regprocedure::text || '|' || md5(pg_get_functiondef(p.oid)), E'\n' ORDER BY p.oid::regprocedure::text), 'UTF8')), 'hex')
         FROM pg_proc p WHERE p.proname LIKE 'kidmais168\_%')
-     IS DISTINCT FROM '7d8858692ad1e4334ab93ac36f4894f9a844f239cfda429fb936dad0915734b0' THEN
+     IS DISTINCT FROM '372dccd957319d2f17ab68c36907526acee424e923d0cdefe9263d0a3e142d34' THEN
     RAISE EXCEPTION '168: funções divergentes';
   END IF;
 END $$;

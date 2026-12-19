@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FORMATO_SEGREDO, PRAZO_MAX_MINUTOS, PRAZO_MIN_MINUTOS } from './convites-dominio.ts';
+import { FORMATO_SEGREDO, PRAZO_MAX_MINUTOS, PRAZO_MIN_MINUTOS, TOKEN_CONFLITO_RE } from './convites-dominio.ts';
 
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
 const centavos = z.number().int().min(0).max(99999999);
@@ -22,7 +22,8 @@ export const comandoConviteSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('criar_oferta'), ...base, revisao, reservaId: uuid, aprovacao: uuid,
     prazoMinutos: z.number().int().min(PRAZO_MIN_MINUTOS).max(PRAZO_MAX_MINUTOS),
     valorCentavos: centavos.optional(), compensacaoCentavos: centavos.optional(), confirmarAvisos: z.boolean().default(false),
-    conflitosVistos: z.array(uuid).max(50).default([]) }).strict(),
+    // r5: cada conflito visto é a designação e o intervalo (tokenConflito), não só o id.
+    conflitosVistos: z.array(z.string().regex(TOKEN_CONFLITO_RE)).max(50).default([]) }).strict(),
   z.object({ acao: z.literal('gerar_link'), ...base, ofertaId: uuid }).strict(),
   z.object({ acao: z.literal('revogar_oferta'), ...base, ofertaId: uuid, motivo: z.string().trim().min(3).max(300) }).strict(),
 ]);

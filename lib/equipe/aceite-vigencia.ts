@@ -15,7 +15,8 @@ import { hashTermos, termosDaVaga, type VagaTermos } from './convites-dominio';
  * Ordem de travas igual ao aceite público e à escala da F1: vaga → oferta → profissional → designação.
  */
 
-export const MOTIVO_TERMOS_MUDARAM = 'Os termos da vaga mudaram depois do aceite: convide de novo.';
+/** Só o fato (r5, Fable): "convide de novo" fica na Situação e no "O que fazer agora", conforme o plano. */
+export const MOTIVO_TERMOS_MUDARAM = 'Os termos da vaga mudaram depois do aceite.';
 export const MOTIVO_PRESTADOR_INATIVADO = 'O profissional foi inativado.';
 
 async function aceitesInstalados(tx: DbExecutor) {
@@ -46,12 +47,15 @@ export function termosDoAceiteMudam(a: AceiteDoTitular, vagaNova: VagaTermos) {
  * Chamar com a vaga, o profissional e a designação já travados, depois de gravar os termos novos da vaga.
  */
 export async function encerrarAceite(tx: DbExecutor, e: { empresaId: string; vagaId: string; designacaoId: string; aceite: AceiteDoTitular; usuarioId: string; origem: string }) {
-  await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2 AND fim_vigencia IS NULL',
-    [e.designacaoId, e.empresaId, MOTIVO_TERMOS_MUDARAM, e.usuarioId]);
-  await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados)
-    VALUES($1,$2,$3,$4,$5,$6,'ACEITE_ENCERRADO','PAINEL',$7,$8::jsonb)`,
-  [e.empresaId, e.aceite.festa_id, e.vagaId, e.aceite.reserva_id, e.aceite.oferta_id, e.aceite.prestador_id, e.usuarioId,
-    JSON.stringify({ motivo: MOTIVO_TERMOS_MUDARAM, designacaoId: e.designacaoId, aceiteId: e.aceite.aceite_id, provocadoPor: e.origem })]);
+  // Um só relógio e uma só instrução (r5, P3 do Astra): fim da vigência, motivo e evento com o mesmo instante; sem designação
+  // vigente, nada é gravado (nem o evento).
+  await tx.query(`WITH agora AS (SELECT clock_timestamp() AS t), fim AS (
+      UPDATE festa_designacoes d SET fim_vigencia=agora.t,motivo_fim=$3,encerrada_por=$4 FROM agora
+        WHERE d.id=$1 AND d.empresa_id=$2 AND d.fim_vigencia IS NULL RETURNING d.fim_vigencia,d.motivo_fim)
+    INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados,criado_em)
+      SELECT $2,$5,$6,$7,$8,$9,'ACEITE_ENCERRADO','PAINEL',$4,jsonb_build_object('motivo',fim.motivo_fim)||$10::jsonb,fim.fim_vigencia FROM fim`,
+  [e.designacaoId, e.empresaId, MOTIVO_TERMOS_MUDARAM, e.usuarioId, e.aceite.festa_id, e.vagaId, e.aceite.reserva_id, e.aceite.oferta_id, e.aceite.prestador_id,
+    JSON.stringify({ designacaoId: e.designacaoId, aceiteId: e.aceite.aceite_id, provocadoPor: e.origem })]);
 }
 
 /** Versão curta para a F1: encerra se o titular veio de aceite e os termos mudaram. Devolve se encerrou. */
@@ -73,16 +77,18 @@ export async function revogarOfertasDoPrestador(tx: DbExecutor, e: { empresaId: 
     [e.empresaId, e.prestadorId])).rows.map(r => r.vaga_id);
   if (!vagas.length) return 0;
   await tx.query('SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE', [e.empresaId, vagas]);
-  const linhas = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; estado: string }>(
-    `UPDATE festa_vaga_ofertas SET estado=CASE WHEN clock_timestamp()>=prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
-        encerrada_em=clock_timestamp(),motivo_fim=CASE WHEN clock_timestamp()>=prazo THEN 'Prazo encerrado' ELSE $4 END
-      WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND vaga_id=ANY($3::uuid[]) AND estado='ABERTA'
-      RETURNING id,festa_id,vaga_id,reserva_id,estado`, [e.empresaId, e.prestadorId, vagas, MOTIVO_PRESTADOR_INATIVADO])).rows;
+  // Um só relógio (r5, P3 do Astra): estado, encerramento, motivo e evento com o mesmo instante; o motivo do evento é o gravado.
+  const linhas = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; estado: string; motivo_fim: string; em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t)
+     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $4 END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.prestador_id=$2::uuid AND x.vaga_id=ANY($3::uuid[]) AND x.estado='ABERTA'
+      RETURNING x.id,x.festa_id,x.vaga_id,x.reserva_id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [e.empresaId, e.prestadorId, vagas, MOTIVO_PRESTADOR_INATIVADO])).rows;
   for (const o of linhas) {
-    await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados)
-      VALUES($1,$2,$3,$4,$5,$6,$7,'PAINEL',$8,$9::jsonb)`,
+    await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados,criado_em)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'PAINEL',$8,$9::jsonb,$10::timestamptz)`,
     [e.empresaId, o.festa_id, o.vaga_id, o.reserva_id, o.id, e.prestadorId, o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', e.usuarioId,
-      JSON.stringify({ motivo: o.estado === 'VENCIDA' ? 'Prazo encerrado' : MOTIVO_PRESTADOR_INATIVADO })]);
+      JSON.stringify({ motivo: o.motivo_fim }), o.em]);
   }
   return linhas.length;
 }

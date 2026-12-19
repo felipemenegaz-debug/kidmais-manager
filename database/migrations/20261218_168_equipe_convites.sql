@@ -19,6 +19,8 @@
 -- enquanto houver o aceite, outro gatilho (r3) recusa mudar empresa, vaga ou profissional dessa designação (encerrar a
 -- vigência continua permitido). Os eventos repetem a cadeia inteira: evento com oferta leva a reserva e o profissional dela.
 -- Conflitos de agenda confirmados pelo buffet ao convidar ficam na oferta (conflitos_autorizados); conflito novo trava o aceite.
+-- Cada conflito confirmado é a designação E o intervalo que o buffet viu (r5, P2 do Astra), em texto "id|início|fim" (ISO UTC):
+-- a mesma escala em outro horário é outro conflito.
 -- 5. Remarcação (r2, decisão 7 do maestro): gatilhos AFTER UPDATE em contrato_fluxos (versão vigente com outra data ou outro
 --    horário no snapshot) e em fechamentos (outro estabelecimento ou salão) encerram de vez as ofertas ABERTA das festas do
 --    contrato, na MESMA transação da remarcação, com evento OFERTA_REVOGADA (ou OFERTA_VENCIDA). A oferta não volta se a festa
@@ -104,7 +106,7 @@ CREATE TABLE public.festa_vaga_ofertas (
   termos_hash text NOT NULL,
   valor_centavos bigint,
   compensacao_centavos bigint,
-  conflitos_autorizados uuid[] NOT NULL DEFAULT '{}'::uuid[],
+  conflitos_autorizados text[] NOT NULL DEFAULT '{}'::text[],
   prazo timestamptz NOT NULL,
   token_hash text NOT NULL,
   emissoes integer NOT NULL DEFAULT 1,
@@ -132,7 +134,8 @@ CREATE TABLE public.festa_vaga_ofertas (
   CONSTRAINT kidmais168_ofertas_valor_check CHECK (valor_centavos BETWEEN 0 AND 99999999),
   CONSTRAINT kidmais168_ofertas_compensacao_check CHECK (compensacao_centavos BETWEEN 0 AND 99999999),
   CONSTRAINT kidmais168_ofertas_prazo_check CHECK (prazo - criado_em BETWEEN interval '1 hour' AND interval '7 days'),
-  CONSTRAINT kidmais168_ofertas_conflitos_check CHECK (cardinality(conflitos_autorizados) <= 50 AND array_position(conflitos_autorizados, NULL) IS NULL),
+  CONSTRAINT kidmais168_ofertas_conflitos_check CHECK (cardinality(conflitos_autorizados) <= 50 AND array_position(conflitos_autorizados, NULL) IS NULL
+    AND octet_length(array_to_string(conflitos_autorizados, ',')) <= 50 * 87),
   CONSTRAINT kidmais168_ofertas_emissoes_check CHECK (emissoes BETWEEN 1 AND 1000 AND vaga_revisao >= 1)
 );
 CREATE UNIQUE INDEX kidmais168_ofertas_aberta_uk ON public.festa_vaga_ofertas (vaga_id) WHERE estado = 'ABERTA';
@@ -258,14 +261,16 @@ BEGIN
   END IF;
   PERFORM 1 FROM public.festa_vagas v WHERE v.festa_id = ANY (festas_ids)
     AND EXISTS (SELECT 1 FROM public.festa_vaga_ofertas o WHERE o.vaga_id = v.id AND o.estado = 'ABERTA') ORDER BY v.id FOR UPDATE OF v;
-  WITH fim AS (
-    UPDATE public.festa_vaga_ofertas o SET estado = CASE WHEN clock_timestamp() >= o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
-        encerrada_em = clock_timestamp(), motivo_fim = CASE WHEN clock_timestamp() >= o.prazo THEN 'Prazo encerrado' ELSE motivo END
-      WHERE o.festa_id = ANY (festas_ids) AND o.estado = 'ABERTA'
-      RETURNING o.empresa_id, o.festa_id, o.vaga_id, o.reserva_id, o.id, o.prestador_id, o.estado, o.motivo_fim)
-  INSERT INTO public.festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados)
+  -- Um só relógio (r5, P3 do Astra): estado, encerramento, motivo e evento com o mesmo instante.
+  WITH agora AS (SELECT clock_timestamp() AS t), fim AS (
+    UPDATE public.festa_vaga_ofertas o SET estado = CASE WHEN agora.t >= o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em = agora.t, motivo_fim = CASE WHEN agora.t >= o.prazo THEN 'Prazo encerrado' ELSE motivo END
+      FROM agora WHERE o.festa_id = ANY (festas_ids) AND o.estado = 'ABERTA'
+      RETURNING o.empresa_id, o.festa_id, o.vaga_id, o.reserva_id, o.id, o.prestador_id, o.estado, o.motivo_fim, o.encerrada_em)
+  INSERT INTO public.festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados, criado_em)
     SELECT fim.empresa_id, fim.festa_id, fim.vaga_id, fim.reserva_id, fim.id, fim.prestador_id,
-           CASE fim.estado WHEN 'VENCIDA' THEN 'OFERTA_VENCIDA' ELSE 'OFERTA_REVOGADA' END, 'SISTEMA', jsonb_build_object('motivo', fim.motivo_fim)
+           CASE fim.estado WHEN 'VENCIDA' THEN 'OFERTA_VENCIDA' ELSE 'OFERTA_REVOGADA' END, 'SISTEMA', jsonb_build_object('motivo', fim.motivo_fim),
+           fim.encerrada_em
       FROM fim;
   RETURN NULL;
 END $f$;

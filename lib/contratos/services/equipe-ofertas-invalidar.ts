@@ -22,16 +22,18 @@ export type Revogacao = { empresaId: string; vagaIds: string[]; motivo: string; 
  */
 export async function revogarOfertasAbertas(tx: DbExecutor, r: Revogacao) {
   if (!r.vagaIds.length || !(await convitesInstalados(tx))) return 0;
-  const linhas = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; estado: string }>(
-    `UPDATE festa_vaga_ofertas SET estado=CASE WHEN clock_timestamp()>=prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
-        encerrada_em=clock_timestamp(),motivo_fim=CASE WHEN clock_timestamp()>=prazo THEN 'Prazo encerrado' ELSE left($3,300) END
-      WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND estado='ABERTA'
-      RETURNING id,festa_id,vaga_id,reserva_id,prestador_id,estado`, [r.empresaId, r.vagaIds, r.motivo])).rows;
+  // Um só relógio (M02-F2 r5): estado, encerramento, motivo e evento com o mesmo instante; o motivo do evento é o gravado.
+  const linhas = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; estado: string; motivo_fim: string; em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t)
+     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE left($3,300) END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=ANY($2::uuid[]) AND x.estado='ABERTA'
+      RETURNING x.id,x.festa_id,x.vaga_id,x.reserva_id,x.prestador_id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [r.empresaId, r.vagaIds, r.motivo])).rows;
   for (const o of linhas) {
-    await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
+    await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados,criado_em)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::timestamptz)`,
     [r.empresaId, o.festa_id, o.vaga_id, o.reserva_id, o.id, o.prestador_id, o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA',
-      r.usuarioId ? 'PAINEL' : 'SISTEMA', r.usuarioId, JSON.stringify({ motivo: o.estado === 'VENCIDA' ? 'Prazo encerrado' : r.motivo.slice(0, 300) })]);
+      r.usuarioId ? 'PAINEL' : 'SISTEMA', r.usuarioId, JSON.stringify({ motivo: o.motivo_fim }), o.em]);
   }
   return linhas.length;
 }
