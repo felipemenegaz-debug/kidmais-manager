@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { criarProvedorAsaas, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
+import { criarProvedorAsaas, classificarClientePix, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
 import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { brCodeValido, crc16, montarBrCodeEstatico } from "../brcode.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
@@ -645,11 +645,13 @@ test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no 
 /** Asaas falso só de clientes: lista pelo documento, consulta individual e criação, com as respostas escolhidas pelo caso. */
 function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; criado?: unknown }) {
   const chamadas: string[] = [];
+  const corpos: Array<Record<string, unknown>> = [];
   const fetch: FetchPix = async (url, init) => {
     const u = new URL(url);
     const caminho = u.pathname.replace(/^\/v3/, "");
     const metodo = String(init?.method ?? "GET");
     chamadas.push(`${metodo} ${caminho}`);
+    if (metodo === "POST") corpos.push(JSON.parse(String(init?.body ?? "{}")));
     const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
     if (metodo === "GET" && caminho === "/customers") return json({ hasMore: false, totalCount: r.lista.length, data: r.lista });
     const m = caminho.match(/^\/customers\/(.+)$/);
@@ -658,104 +660,173 @@ function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; c
       const resposta = r.individual![m[1]] as { __status?: number };
       return resposta && typeof resposta === "object" && resposta.__status ? json({}, resposta.__status) : json(resposta);
     }
-    if (metodo === "POST" && caminho === "/customers") return json(r.criado ?? { id: "cus_novo", cpfCnpj: "52998224725" });
+    if (metodo === "POST" && caminho === "/customers") return json("criado" in r ? r.criado : { id: "cus_novo", cpfCnpj: corpos.at(-1)?.cpfCnpj });
     return json({}, 404);
   };
-  return { chamadas, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
+  return { chamadas, corpos, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
 }
 
-test("r16 P2: cliente só é reutilizado (ou aceito da criação) com o CPF/CNPJ do contratante", async () => {
-  const doc = "52998224725";
-  const garantir = (c: ReturnType<typeof clientes>) => c.p.garantirCliente({ nome: "Maria", cpfCnpj: "529.982.247-25" });
-  // Caso normal: o documento devolvido (com ou sem máscara) é o do contratante.
-  const normal = clientes({ lista: [{ id: "cus_certo", deleted: false, cpfCnpj: "529.982.247-25" }] });
-  assert.equal(await garantir(normal), "cus_certo");
-  assert.deepEqual(normal.chamadas, ["GET /customers"], "sem consulta individual nem POST");
-  // Id válido com documento divergente: ignorado; sem outro, cria o cliente com o documento certo.
-  const divergente = clientes({ lista: [{ id: "cus_outro", deleted: false, cpfCnpj: "11144477735" }] });
-  assert.equal(await garantir(divergente), "cus_novo");
-  assert.deepEqual(divergente.chamadas, ["GET /customers", "POST /customers"], "o cliente de outro CPF nunca é usado");
-  const divergenteDepoisCerto = clientes({ lista: [{ id: "cus_outro", deleted: false, cpfCnpj: "11144477735" }, { id: "cus_certo", deleted: false, cpfCnpj: doc }] });
-  assert.equal(await garantir(divergenteDepoisCerto), "cus_certo", "o certo depois do divergente");
-  // Item sem documento: confirmado pela consulta individual.
-  const confirmado = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: false, cpfCnpj: doc } } });
-  assert.equal(await garantir(confirmado), "cus_sem");
-  assert.deepEqual(confirmado.chamadas, ["GET /customers", "GET /customers/cus_sem"]);
-  const individualOutro = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: false, cpfCnpj: "11144477735" } } });
-  assert.equal(await garantir(individualOutro), "cus_novo", "a consulta mostra outro CPF: ignorado");
-  // r17 P2: a consulta mostra o PRÓPRIO cliente apagado (id conferido): provado que não serve; cria o certo.
-  const individualApagado = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual: { cus_sem: { id: "cus_sem", deleted: true } } });
-  assert.equal(await garantir(individualApagado), "cus_novo", "o próprio cliente apagado: ignorado");
-  assert.deepEqual(individualApagado.chamadas, ["GET /customers", "GET /customers/cus_sem", "POST /customers"]);
-  // Sem documento e a consulta não esclarece: INCERTO, sem POST. r17 P2: outro id (com ou sem o documento certo), corpo sem
-  // id, corpo que não é objeto, 404 de um id que a lista acabou de devolver e erro do provedor também.
-  const naoEsclarece: Array<[string, Record<string, unknown>]> = [
-    ["consulta sem documento", { cus_sem: { id: "cus_sem", deleted: false } }],
-    ["consulta 404", {}],
-    ["consulta 500", { cus_sem: { __status: 500 } }],
-    ["consulta com outro id e o documento certo", { cus_sem: { id: "cus_x", deleted: false, cpfCnpj: doc } }],
-    ["consulta com outro id e outro documento", { cus_sem: { id: "cus_x", deleted: false, cpfCnpj: "11144477735" } }],
-    ["consulta com outro id apagado", { cus_sem: { id: "cus_x", deleted: true } }],
-    ["consulta sem id", { cus_sem: { deleted: false, cpfCnpj: "11144477735" } }],
-    ["consulta sem id e apagada", { cus_sem: { deleted: true } }],
-    ["consulta em lista", { cus_sem: [{ id: "cus_sem", deleted: false, cpfCnpj: "11144477735" }] }],
-    ["consulta texto", { cus_sem: "cus_sem" }],
-    ["consulta nula", { cus_sem: null }],
-  ];
-  for (const [rotulo, individual] of naoEsclarece) {
-    const c = clientes({ lista: [{ id: "cus_sem", deleted: false }], individual });
-    await assert.rejects(garantir(c), classe("INCERTO"), rotulo);
-    assert.equal(c.chamadas.some((x) => x.startsWith("POST")), false, `${rotulo}: nenhum POST`);
+/**
+ * r18 P2 (r19): um único classificador para item da lista, GET individual e POST. Tabela classe × origem.
+ * Contratante CPF 529.982.247-25 (doc 52998224725), salvo quando o caso diz outro.
+ */
+type CasoCliente = { rotulo: string; contratante?: string; lista: unknown[]; individual?: Record<string, unknown>; criado?: unknown; espera: string; chamadas: string[] };
+const DOC = "52998224725";
+const L = "GET /customers";
+const G = (cid: string) => `GET /customers/${cid}`;
+const P = "POST /customers";
+const vivo = (id: unknown, cpfCnpj?: unknown) => (cpfCnpj === undefined ? { id, deleted: false } : { id, deleted: false, cpfCnpj });
+/** Textos de cpfCnpj NÃO legíveis para o doc 52998224725 (nada é removido antes de conferir o formato inteiro). */
+const ILEGIVEIS: unknown[] = ["***", "***52998224725", "529.***.***-25", " 52998224725", "52998224725 ", "529.982.24725", "529982247-25",
+  "5299822472", "529 982 247 25", "", 52998224725, true, {}, ["52998224725"]];
+/** Itens malformados: não objeto, id fora do padrão (número, vazio, espaço) ou deleted de outro tipo ("true", 1, null). */
+const MALFORMADOS: Array<[string, unknown]> = [
+  ["nulo", null], ["texto", "cus_x"], ["número", 42], ["lista", [vivo("cus_x", DOC)]],
+  ["sem id", { deleted: false, cpfCnpj: DOC }], ["id numérico", { id: 42, deleted: false, cpfCnpj: DOC }],
+  ["id vazio", { id: "", cpfCnpj: DOC }], ["id com espaço", { id: "cus x", cpfCnpj: DOC }],
+  ["deleted 'true' texto", { id: "cus_x", deleted: "true", cpfCnpj: DOC }], ["deleted 1", { id: "cus_x", deleted: 1, cpfCnpj: DOC }],
+  ["deleted nulo", { id: "cus_x", deleted: null, cpfCnpj: DOC }], ["apagado sem id", { deleted: true }],
+  ["apagado com id numérico", { id: 7, deleted: true }],
+];
+
+function casosCliente(): CasoCliente[] {
+  const casos: CasoCliente[] = [];
+  // ---- origem LISTA ----
+  casos.push(
+    { rotulo: "lista CERTO só dígitos", lista: [vivo("cus_certo", DOC)], espera: "cus_certo", chamadas: [L] },
+    { rotulo: "lista CERTO CPF formatado", lista: [vivo("cus_certo", "529.982.247-25")], espera: "cus_certo", chamadas: [L] },
+    { rotulo: "lista CERTO sem campo deleted", lista: [{ id: "cus_certo", cpfCnpj: DOC }], espera: "cus_certo", chamadas: [L] },
+    { rotulo: "lista CERTO CNPJ formatado", contratante: "11.222.333/0001-81", lista: [vivo("cus_pj", "11.222.333/0001-81")], espera: "cus_pj", chamadas: [L] },
+    { rotulo: "lista CERTO CNPJ só dígitos", contratante: "11222333000181", lista: [vivo("cus_pj", "11222333000181")], espera: "cus_pj", chamadas: [L] },
+    { rotulo: "lista OUTRO → POST", lista: [vivo("cus_outro", "11144477735")], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista OUTRO formatado → POST", lista: [vivo("cus_outro", "111.444.777-35")], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista APAGADO com id → POST", lista: [{ id: "cus_ap", deleted: true, cpfCnpj: DOC }], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista APAGADO com id e sem documento → POST", lista: [{ id: "cus_ap", deleted: true }], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista OUTRO e APAGADO com id → POST", lista: [vivo("cus_outro", "11144477735"), { id: "cus_ap", deleted: true }], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista vazia com fim claro → POST", lista: [], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "lista OUTRO antes do CERTO", lista: [vivo("cus_outro", "11144477735"), vivo("cus_certo", DOC)], espera: "cus_certo", chamadas: [L] },
+    { rotulo: "lista dois CERTO: o primeiro", lista: [vivo("cus_a", DOC), vivo("cus_b", "529.982.247-25")], espera: "cus_a", chamadas: [L] },
+    { rotulo: "lista CERTO repetido com o mesmo id: o mesmo", lista: [vivo("cus_a", DOC), vivo("cus_a", "529.982.247-25")], espera: "cus_a", chamadas: [L] },
+    { rotulo: "lista contraditória: o id do CERTO também APAGADO", lista: [{ id: "cus_a", deleted: true }, vivo("cus_a", DOC)], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "lista contraditória: o id do CERTO também OUTRO", lista: [vivo("cus_a", DOC), vivo("cus_a", "11144477735")], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "lista contraditória: o id do CERTO também SEM_DOCUMENTO", lista: [vivo("cus_a", DOC), vivo("cus_a", "***")], espera: "INCERTO", chamadas: [L] },
+    // Astra r18 (b): lista só com {deleted:true} (apagado sem id) = INCERTO sem POST.
+    { rotulo: "Astra r18: lista só com {deleted:true}", lista: [{ deleted: true }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "lista OUTRO e apagado sem id", lista: [vivo("cus_outro", "11144477735"), { deleted: true }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "lista CNPJ com pontuação parcial (não legível) e consulta igual", contratante: "11222333000181",
+      lista: [vivo("cus_pj", "11222333/0001-81")], individual: { cus_pj: vivo("cus_pj", "11222333/0001-81") }, espera: "INCERTO", chamadas: [L, G("cus_pj")] },
+    { rotulo: "lista CNPJ com pontuação parcial, consulta legível", contratante: "11222333000181",
+      lista: [vivo("cus_pj", "11.222.333/000181")], individual: { cus_pj: vivo("cus_pj", "11.222.333/0001-81") }, espera: "cus_pj", chamadas: [L, G("cus_pj")] },
+    // Astra r18 (a): "***12345678901" para o CPF 12345678901 não é legível: consulta individual; mascarado de novo = INCERTO sem POST.
+    { rotulo: "Astra r18: ***12345678901 continua mascarado", contratante: "12345678901",
+      lista: [vivo("cus_m", "***12345678901")], individual: { cus_m: vivo("cus_m", "***12345678901") }, espera: "INCERTO", chamadas: [L, G("cus_m")] },
+    { rotulo: "Astra r18: ***12345678901 confirmado pela consulta", contratante: "12345678901",
+      lista: [vivo("cus_m", "***12345678901")], individual: { cus_m: vivo("cus_m", "12345678901") }, espera: "cus_m", chamadas: [L, G("cus_m")] },
+    { rotulo: "lista SEM_DOCUMENTO 6 (acima do teto)", lista: Array.from({ length: 6 }, (_, i) => vivo(`cus_${i}`)), espera: "INCERTO", chamadas: [L] },
+    { rotulo: "lista SEM_DOCUMENTO 2, os dois provados OUTRO → POST", lista: [vivo("cus_a"), vivo("cus_b", "***")],
+      individual: { cus_a: vivo("cus_a", "11144477735"), cus_b: { id: "cus_b", deleted: true } }, espera: "cus_novo", chamadas: [L, G("cus_a"), G("cus_b"), P] },
+    { rotulo: "lista SEM_DOCUMENTO 2, o segundo não esclarece", lista: [vivo("cus_a"), vivo("cus_b")],
+      individual: { cus_a: vivo("cus_a", "11144477735"), cus_b: vivo("cus_b") }, espera: "INCERTO", chamadas: [L, G("cus_a"), G("cus_b")] },
+  );
+  for (const cpfCnpj of [undefined, null, ...ILEGIVEIS]) {
+    casos.push({ rotulo: `lista SEM_DOCUMENTO ${JSON.stringify(cpfCnpj)}, consulta igual`, lista: [{ id: "cus_m", deleted: false, cpfCnpj }],
+      individual: { cus_m: { id: "cus_m", deleted: false, cpfCnpj } }, espera: "INCERTO", chamadas: [L, G("cus_m")] });
+    casos.push({ rotulo: `lista SEM_DOCUMENTO ${JSON.stringify(cpfCnpj)}, consulta CERTO`, lista: [{ id: "cus_m", deleted: false, cpfCnpj }],
+      individual: { cus_m: vivo("cus_m", DOC) }, espera: "cus_m", chamadas: [L, G("cus_m")] });
   }
-  // r17 P2: item da lista que não é objeto (sem cliente provado) = INCERTO, sem POST; com o certo na lista, o certo vale.
-  for (const lixo of [null, "cus_x", 42, ["cus_x"]]) {
-    const c = clientes({ lista: [lixo] });
-    await assert.rejects(garantir(c), classe("INCERTO"), `item ${JSON.stringify(lixo)}`);
-    assert.deepEqual(c.chamadas, ["GET /customers"]);
+  for (const [nome, item] of MALFORMADOS) {
+    casos.push({ rotulo: `lista MALFORMADO ${nome} sozinho`, lista: [item], espera: "INCERTO", chamadas: [L] });
+    casos.push({ rotulo: `lista MALFORMADO ${nome} ao lado de OUTRO`, lista: [vivo("cus_outro", "11144477735"), item], espera: "INCERTO", chamadas: [L] });
+    // Decisão r19: um CERTO vivo e bem formado basta (reutilizar não cria nada); o malformado ao lado não desmente o item.
+    casos.push({ rotulo: `lista MALFORMADO ${nome} ao lado de CERTO`, lista: [item, vivo("cus_certo", DOC)], espera: "cus_certo", chamadas: [L] });
   }
-  assert.equal(await garantir(clientes({ lista: [null, { id: "cus_certo", cpfCnpj: doc }] })), "cus_certo");
-  // Documento mascarado, parcial ou de outro tipo na lista não prova nada: vai para a consulta individual; se ela também não
-  // esclarece, INCERTO sem POST.
-  for (const cpfCnpj of ["***", "529.***.***-25", "5299822472", 52998224725]) {
-    const c = clientes({ lista: [{ id: "cus_m", deleted: false, cpfCnpj }], individual: { cus_m: { id: "cus_m", deleted: false, cpfCnpj } } });
-    await assert.rejects(garantir(c), classe("INCERTO"), `documento ${JSON.stringify(cpfCnpj)}`);
-    assert.deepEqual(c.chamadas, ["GET /customers", "GET /customers/cus_m"]);
+  // ---- origem GET individual (a lista traz um SEM_DOCUMENTO cus_sem) ----
+  const consulta = (rotulo: string, resposta: unknown, espera: string, depois: string[] = []) =>
+    casos.push({ rotulo: `GET ${rotulo}`, lista: [vivo("cus_sem")], individual: resposta === "404" ? {} : { cus_sem: resposta }, espera, chamadas: [L, G("cus_sem"), ...depois] });
+  consulta("CERTO só dígitos", vivo("cus_sem", DOC), "cus_sem");
+  consulta("CERTO formatado sem deleted", { id: "cus_sem", cpfCnpj: "529.982.247-25" }, "cus_sem");
+  consulta("OUTRO → POST", vivo("cus_sem", "11144477735"), "cus_novo", [P]);
+  consulta("APAGADO mesmo id → POST", { id: "cus_sem", deleted: true }, "cus_novo", [P]);
+  consulta("APAGADO mesmo id com o documento certo → POST", { id: "cus_sem", deleted: true, cpfCnpj: DOC }, "cus_novo", [P]);
+  consulta("SEM_DOCUMENTO ausente", vivo("cus_sem"), "INCERTO");
+  consulta("SEM_DOCUMENTO nulo", vivo("cus_sem", null), "INCERTO");
+  consulta("SEM_DOCUMENTO ***52998224725", vivo("cus_sem", "***52998224725"), "INCERTO");
+  consulta("SEM_DOCUMENTO numérico", vivo("cus_sem", 52998224725), "INCERTO");
+  consulta("outro id com o documento certo", vivo("cus_x", DOC), "INCERTO");
+  consulta("outro id apagado", { id: "cus_x", deleted: true }, "INCERTO");
+  consulta("404", "404", "INCERTO");
+  consulta("500", { __status: 500 }, "INCERTO");
+  for (const [nome, item] of MALFORMADOS) consulta(`MALFORMADO ${nome}`, item, "INCERTO");
+  // ---- origem POST (lista vazia; um POST só, nunca um segundo) ----
+  const criacao = (rotulo: string, criado: unknown, espera: string, individual: Record<string, unknown> = {}, depois: string[] = []) =>
+    casos.push({ rotulo: `POST ${rotulo}`, lista: [], criado, individual, espera, chamadas: [L, P, ...depois] });
+  criacao("CERTO só dígitos", { id: "cus_novo", cpfCnpj: DOC }, "cus_novo");
+  criacao("CERTO formatado", { id: "cus_novo", deleted: false, cpfCnpj: "529.982.247-25" }, "cus_novo");
+  criacao("SEM_DOCUMENTO, consulta CERTO", { id: "cus_novo" }, "cus_novo", { cus_novo: vivo("cus_novo", DOC) }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO ***52998224725, consulta CERTO", { id: "cus_novo", cpfCnpj: "***52998224725" }, "cus_novo", { cus_novo: vivo("cus_novo", DOC) }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta OUTRO", { id: "cus_novo" }, "INCERTO", { cus_novo: vivo("cus_novo", "11144477735") }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta APAGADO", { id: "cus_novo" }, "INCERTO", { cus_novo: { id: "cus_novo", deleted: true } }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta SEM_DOCUMENTO", { id: "cus_novo", cpfCnpj: "***" }, "INCERTO", { cus_novo: vivo("cus_novo", "***") }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta outro id", { id: "cus_novo" }, "INCERTO", { cus_novo: vivo("cus_x", DOC) }, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta 404", { id: "cus_novo" }, "INCERTO", {}, [G("cus_novo")]);
+  criacao("SEM_DOCUMENTO, consulta deleted 'true'", { id: "cus_novo" }, "INCERTO", { cus_novo: { id: "cus_novo", deleted: "true", cpfCnpj: DOC } }, [G("cus_novo")]);
+  criacao("OUTRO", { id: "cus_novo", cpfCnpj: "11144477735" }, "INCERTO");
+  criacao("APAGADO", { id: "cus_novo", deleted: true, cpfCnpj: DOC }, "INCERTO");
+  for (const [nome, item] of MALFORMADOS) criacao(`MALFORMADO ${nome}`, item, "INCERTO");
+  return casos;
+}
+
+test("r18 P2 (r19): cliente pelo classificador único — classe × origem (lista, GET, POST); INCERTO nunca chega a POST /customers nem /payments", async () => {
+  const casos = casosCliente();
+  assert.ok(casos.length > 100, `tabela cobre as classes nas três origens (${casos.length})`);
+  for (const caso of casos) {
+    const c = clientes(caso);
+    const contratante = caso.contratante ?? "529.982.247-25";
+    const docEsperado = contratante.replace(/\D/g, "");
+    // A emissão (emissao.ts) chama garantirCliente e só com o id devolvido chama criarCobranca: a mesma ordem aqui.
+    const emitir = async () => {
+      const cliente = await c.p.garantirCliente({ nome: "Maria", cpfCnpj: contratante });
+      await c.p.criarCobranca({ cliente, valorCentavos: 1000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: "123e4567-e89b-42d3-a456-426614174000" });
+      return cliente;
+    };
+    if (caso.espera === "INCERTO") {
+      await assert.rejects(emitir(), classe("INCERTO"), caso.rotulo);
+      assert.equal(c.chamadas.includes("POST /payments"), false, `${caso.rotulo}: nenhum POST /payments`);
+      // POST /customers só aparece na origem POST (o único, já feito); nas outras origens, nenhum.
+      const postsEsperados = caso.chamadas.filter((x) => x === P).length;
+      assert.equal(c.chamadas.filter((x) => x === P).length, postsEsperados, `${caso.rotulo}: POST /customers`);
+      assert.ok(postsEsperados <= 1);
+    } else {
+      // Sucesso: o POST /customers (quando há) leva o documento do contratante normalizado.
+      const cliente = await c.p.garantirCliente({ nome: "Maria", cpfCnpj: contratante });
+      assert.equal(cliente, caso.espera, caso.rotulo);
+      if (c.chamadas.includes(P)) assert.equal(c.corpos.at(-1)?.cpfCnpj, docEsperado, `${caso.rotulo}: documento enviado`);
+    }
+    assert.deepEqual(c.chamadas.filter((x) => x !== "POST /payments"), caso.chamadas, `${caso.rotulo}: chamadas`);
   }
-  const mascaradoConfirmado = clientes({ lista: [{ id: "cus_m", deleted: false, cpfCnpj: "***" }], individual: { cus_m: { id: "cus_m", deleted: false, cpfCnpj: doc } } });
-  assert.equal(await garantir(mascaradoConfirmado), "cus_m", "mascarado na lista, confirmado pela consulta");
-  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo", cpfCnpj: "***" } })), classe("INCERTO"), "criação com documento mascarado e sem confirmação");
-  // Lista com o certo sem id válido: INCERTO (nunca POST).
-  const certoSemId = clientes({ lista: [{ cpfCnpj: doc }] });
-  await assert.rejects(garantir(certoSemId), classe("INCERTO"));
-  assert.deepEqual(certoSemId.chamadas, ["GET /customers"]);
-  // Muitos sem documento: INCERTO sem consultar um a um nem criar.
-  const muitos = clientes({ lista: Array.from({ length: 6 }, (_, i) => ({ id: `cus_${i}`, deleted: false })) });
-  await assert.rejects(garantir(muitos), classe("INCERTO"));
-  assert.deepEqual(muitos.chamadas, ["GET /customers"]);
-  // Cliente devolvido pela criação: documento divergente = INCERTO; sem documento, confirmado pela consulta.
-  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo", cpfCnpj: "11144477735" } })), classe("INCERTO"), "criação com outro CPF");
-  const criadoSem = clientes({ lista: [], criado: { id: "cus_novo" }, individual: { cus_novo: { id: "cus_novo", deleted: false, cpfCnpj: doc } } });
-  assert.equal(await garantir(criadoSem), "cus_novo");
-  assert.deepEqual(criadoSem.chamadas, ["GET /customers", "POST /customers", "GET /customers/cus_novo"]);
-  await assert.rejects(garantir(clientes({ lista: [], criado: { id: "cus_novo" } })), classe("INCERTO"), "criação sem documento e sem confirmação");
-  // r17 P2: a mesma régua para o cliente devolvido pelo POST (um POST só, nunca um segundo).
-  const criacoes: Array<[string, unknown, Record<string, unknown>]> = [
-    ["criado apagado", { id: "cus_novo", deleted: true, cpfCnpj: doc }, {}],
-    ["criado sem id", { cpfCnpj: doc }, {}],
-    ["criado em lista", [{ id: "cus_novo", cpfCnpj: doc }], {}],
-    ["criado sem documento, consulta com outro id", { id: "cus_novo" }, { cus_novo: { id: "cus_x", deleted: false, cpfCnpj: doc } }],
-    ["criado sem documento, consulta apagada", { id: "cus_novo" }, { cus_novo: { id: "cus_novo", deleted: true } }],
-    ["criado sem documento, consulta com outro CPF", { id: "cus_novo" }, { cus_novo: { id: "cus_novo", deleted: false, cpfCnpj: "11144477735" } }],
-  ];
-  for (const [rotulo, criado, individual] of criacoes) {
-    const c = clientes({ lista: [], criado, individual });
-    await assert.rejects(garantir(c), classe("INCERTO"), rotulo);
-    assert.equal(c.chamadas.filter((x) => x.startsWith("POST")).length, 1, `${rotulo}: um POST só`);
-  }
-  // O simulador devolve o documento como o Asaas: o cliente criado é reaproveitado sem consulta individual.
+});
+
+test("r18 P2 (r19): classificarClientePix — nada é removido antes de conferir o formato inteiro", () => {
+  const k = (item: unknown, doc = DOC) => classificarClientePix(item, doc).classe;
+  assert.equal(k({ id: "c", cpfCnpj: "***12345678901" }, "12345678901"), "SEM_DOCUMENTO");
+  assert.equal(k({ id: "c", cpfCnpj: "12345678901" }, "12345678901"), "CERTO");
+  assert.equal(k({ id: "c", cpfCnpj: "529.982.247-25" }), "CERTO");
+  assert.equal(k({ id: "c", cpfCnpj: "11.222.333/0001-81" }, "11222333000181"), "CERTO");
+  assert.equal(k({ id: "c", cpfCnpj: "11222333/0001-81" }, "11222333000181"), "SEM_DOCUMENTO");
+  assert.equal(k({ id: "c", cpfCnpj: "112.223.330/001-81" }, "11222333000181"), "SEM_DOCUMENTO", "pontuação de CPF em 14 dígitos");
+  assert.equal(k({ id: "c", cpfCnpj: "11144477735" }), "OUTRO");
+  assert.equal(k({ id: "c", deleted: true }), "APAGADO");
+  assert.equal(k({ deleted: true }), "MALFORMADO");
+  assert.equal(k({ id: "c", deleted: "true", cpfCnpj: DOC }), "MALFORMADO");
+  assert.equal(k({ id: 1, cpfCnpj: DOC }), "MALFORMADO");
+  assert.equal(k({ id: "c", cpfCnpj: 52998224725 }), "SEM_DOCUMENTO");
+  for (const t of ILEGIVEIS) assert.equal(k({ id: "c", cpfCnpj: t }), "SEM_DOCUMENTO", JSON.stringify(t));
+});
+
+test("r16 P2: o simulador devolve o documento como o Asaas: o cliente criado é reaproveitado sem consulta individual", async () => {
   const { sim, p } = local();
-  const primeiro = await p.garantirCliente({ nome: "Maria", cpfCnpj: doc });
+  const primeiro = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
   const antes = sim.chamadas.length;
-  assert.equal(await p.garantirCliente({ nome: "Maria", cpfCnpj: doc }), primeiro);
+  assert.equal(await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC }), primeiro);
   assert.deepEqual(sim.chamadas.slice(antes).map((x) => x.metodo + " " + x.caminho.split("?")[0]), ["GET /customers"]);
 });
