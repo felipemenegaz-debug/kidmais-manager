@@ -27,10 +27,11 @@ import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
 import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
+import { empresaPodeEmitir } from './autorizacao.ts';
 
 export type ResultadoEmissao =
   | { ok: true; reutilizada: boolean; cobrancaId: string; copiaECola: string; qrSvg: string; valorCentavos: number; vencimento: string; parcela: { numero: number } }
-  | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
+  | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'EMISSAO_SUSPENSA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
       | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU'; cobrancaId?: string };
 
 type LinhaCobranca = { id: string; estado: string; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string; expira_em: string | null };
@@ -59,6 +60,8 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (!await pixProvedorInstalado(tx)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_INDISPONIVEL' } };
     const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
     if (!cadeia) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' } };
+    // r25 G1: cobrança nova em nome do buffet só com a assinatura em acesso COMPLETO (autorizacao.ts); nada reservado.
+    if (!await empresaPodeEmitir(tx, empresaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'EMISSAO_SUSPENSA' } };
     await travarPagamentoParaPix(tx, empresaId, cadeia.pagamento_id);
     await escopoPix(tx, empresaId);
     // Conexão travada FOR SHARE até o COMMIT da reserva (ordem: pagamento → conexão → cobrança). Desconectar espera a
@@ -108,6 +111,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
   let falha: 'FALHOU' | 'INCERTA' | null = null;
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | null = null;
+  // r25 P2: ligado IMEDIATAMENTE antes do POST /payments. Desligado, nenhuma cobrança pode existir no provedor: qualquer
+  // falha (conferência que caiu, transação, POST /customers sem resposta conclusiva) é FALHOU e a reserva libera a parcela.
+  // Ligado, a regra de sempre: só NAO_ENVIADO e RECUSADO são FALHOU; o resto é INCERTA (nunca repete o POST).
+  let postIniciado = false;
+  let falhaLocal = false;
   try {
     // r20 P2 / r21 P2: transação CURTA, nunca aberta durante a rede: a conexão ainda ATIVA e a reserva ainda CRIANDO, desta
     // conexão. Roda antes de qualquer chamada externa, imediatamente antes do POST /customers (gancho `antesDeCriar`, só
@@ -145,6 +153,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     // A busca do cliente leva tempo de rede: confere de novo imediatamente antes do POST /payments.
     const agora = await conferir();
     if (!agora.conexao) { parada = agora.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
+    postIniciado = true;
     criada = await provedor.criarCobranca({ cliente, valorCentavos: preparada.valorCentavos, vencimento: preparada.vencimento, descricao: `Parcela ${preparada.numero}`, referencia: preparada.cobrancaId });
     // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
     if (pagavelComoPix(criada)) {
@@ -158,7 +167,9 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     }
   } catch (e) {
     const code = e instanceof ProvedorPixError ? e.code : 'INCERTO';
-    falha = code === 'NAO_ENVIADO' || code === 'RECUSADO' ? 'FALHOU' : 'INCERTA';
+    falha = !postIniciado || code === 'NAO_ENVIADO' || code === 'RECUSADO' ? 'FALHOU' : 'INCERTA';
+    // Falha nossa antes do envio (não do provedor): a família vê indisponível, não recusa do provedor.
+    if (!postIniciado && !(e instanceof ProvedorPixError)) falhaLocal = true;
     deps.log?.('pix_parcela_emissao_falhou', { cobrancaId: preparada.cobrancaId, classe: code });
   }
 
@@ -183,7 +194,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (colide) falha = 'INCERTA';
     if (falha) {
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
-      return { ok: false, motivo: falha === 'FALHOU' ? 'PROVEDOR_RECUSOU' : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
+      return { ok: false, motivo: falha === 'FALHOU' ? (falhaLocal ? 'PIX_INDISPONIVEL' : 'PROVEDOR_RECUSOU') : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
     if (!pagavelComoPix(criada!)) {
       // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta, nenhum QR sai e a

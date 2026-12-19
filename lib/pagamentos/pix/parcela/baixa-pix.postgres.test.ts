@@ -54,6 +54,8 @@ const { confirmarRecebimentoPix, jaConferi, linhasAbertasPix } = carregar<Confir
 const { baixarRecebimentoNoTenant } = carregar<Baixa>("lib/financeiro/baixa.ts");
 const { hojeBrasilia } = carregar<Banco>("lib/pagamentos/pix/parcela/banco.ts");
 const { montarBrCodeEstatico, crc16 } = carregar<typeof import("../brcode.ts")>("lib/pagamentos/pix/brcode.ts");
+const { dadosDoCredito } = carregar<typeof import("./decisao.ts")>("lib/pagamentos/pix/parcela/decisao.ts");
+const { sqlDataRecebimento } = carregar<typeof import("../../../financeiro/data-recebimento.ts")>("lib/financeiro/data-recebimento.ts");
 
 type Sim = ReturnType<typeof criarSimuladorAsaas>;
 type Deps = Parameters<typeof emitirPixDaParcela>[0];
@@ -160,7 +162,7 @@ function proximoHorario() {
   return { inicio: hora(inicio), fim: hora(inicio + 15) };
 }
 
-type Empresa = { id: string; gestor: string; token: string; sessao: { usuario_id: string; papel: "REPRESENTANTE_AUTORIZADO"; autenticado_em: string; empresa_ativa_id: string } };
+type Empresa = { id: string; gestor: string; token: string; sessao: { id: string; usuario_id: string; papel: "REPRESENTANTE_AUTORIZADO"; autenticado_em: string; empresa_ativa_id: string } };
 async function novaEmpresa(db: Client): Promise<Empresa> {
   const id = await umId(db, `INSERT INTO empresas (codigo, nome, status) VALUES ($1, $1, 'PROVISIONAMENTO') RETURNING id`, [codigo()]);
   await db.query(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [id]);
@@ -169,9 +171,10 @@ async function novaEmpresa(db: Client): Promise<Empresa> {
   await db.query(`UPDATE memberships SET status = 'ATIVA' WHERE id = $1::uuid`, [membership]);
   await db.query(`INSERT INTO empresa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, 'CONTRATO_ASSINAR_EMPRESA', $3::uuid, 'Fixture Pix')`, [id, membership, gestor]);
   const token = randomBytes(32).toString("base64url");
-  await db.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em)
-    VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [gestor, hashToken(token), hashToken(randomBytes(32).toString("base64url"))]);
-  return { id, gestor, token, sessao: { usuario_id: gestor, papel: "REPRESENTANTE_AUTORIZADO", autenticado_em: new Date().toISOString(), empresa_ativa_id: id } };
+  // r25 G4: a sessão real (id e empresa ativa gravados), como consultarSessao a devolve às rotas.
+  const sessaoId = await umId(db, `INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em, empresa_ativa_id)
+    VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours', $4::uuid) RETURNING id`, [gestor, hashToken(token), hashToken(randomBytes(32).toString("base64url")), id]);
+  return { id, gestor, token, sessao: { id: sessaoId, usuario_id: gestor, papel: "REPRESENTANTE_AUTORIZADO", autenticado_em: new Date().toISOString(), empresa_ativa_id: id } };
 }
 
 type Contrato = { contrato: string; versao: string; pagamento: string; plano: string; parcelas: string[]; fechamento: string; cliente: string };
@@ -2180,6 +2183,253 @@ test("r10 nº 6 e vizinho d: os CHECKs das tabelas novas recusam combinação pa
     } finally {
       await db.query("ROLLBACK");
     }
+  } finally {
+    await R.fechar();
+  }
+});
+
+// ------------------------------------------------------------------ r25
+
+/**
+ * Situação comercial pela linha de assinatura (067): sem linha = COMPLETO; teste vencido há 100 dias = BLOQUEADO; há 10 =
+ * SOMENTE_LEITURA; vigente = COMPLETO. A guarda da 068 só deixa o fim do teste AVANÇAR (e o início é imutável), então
+ * cada empresa só anda BLOQUEADO → SOMENTE_LEITURA → COMPLETO, ou de sem linha para qualquer um.
+ */
+async function nivelComercial(db: Client, empresa: string, nivel: "COMPLETO" | "SOMENTE_LEITURA" | "BLOQUEADO") {
+  const fim = nivel === "COMPLETO" ? "-25 days" : nivel === "SOMENTE_LEITURA" ? "10 days" : "100 days";
+  await db.query(`INSERT INTO empresa_assinaturas (empresa_id, situacao, teste_inicio, teste_fim)
+    VALUES ($1::uuid, 'TESTE', clock_timestamp() - interval '130 days', clock_timestamp() - $2::interval)
+    ON CONFLICT (empresa_id) DO UPDATE SET teste_fim = EXCLUDED.teste_fim`, [empresa, fim]);
+}
+/** Outra sessão vigente da mesma pessoa na mesma empresa (token próprio). */
+async function novaSessao(db: Client, E: Empresa): Promise<Empresa> {
+  const token = randomBytes(32).toString("base64url");
+  const id = await umId(db, `INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em, empresa_ativa_id)
+    VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours', $4::uuid) RETURNING id`,
+  [E.gestor, hashToken(token), hashToken(randomBytes(32).toString("base64url")), E.id]);
+  return { ...E, token, sessao: { ...E.sessao, id, autenticado_em: new Date().toISOString() } };
+}
+
+test("r25 G1: SOMENTE_LEITURA não confirma nem fecha linha (zero chamada ao provedor, nada alterado), lê a lista; BLOQUEADO nem lê; emissão e conexão só com COMPLETO", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r25-g1";
+    const { E } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    const parcela = p.c.parcelas[0];
+    const pedido = { linhaId: p.linha.id, revisao: p.linha.revisao };
+    const estado = async (parc: string, pagamento: string) => ({
+      linha: await linhaAberta(R.db, parc), cobrancas: await cobrancas(R.db, parc), recebimentos: await recebimentos(R.db, pagamento), parcela: await statusParcela(R.db, parc),
+    });
+    const antes = await estado(parcela, p.c.pagamento);
+    const SEM = { ok: false, motivo: "ASSINATURA_NECESSARIA" };
+    const c3 = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const suspensa = async () => {
+      const posts = postsDeCobranca(R.sim);
+      assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c3.parcelas[0]), { ok: false, motivo: "EMISSAO_SUSPENSA" });
+      assert.equal(postsDeCobranca(R.sim), posts, "nenhum POST");
+      assert.deepEqual(await cobrancas(R.db, c3.parcelas[0]), [], "nada reservado");
+    };
+
+    // a) BLOQUEADO: nem a lista; nada confirma nem emite.
+    await nivelComercial(R.db, E.id, "BLOQUEADO");
+    const chamadas = R.sim.chamadas.length;
+    assert.deepEqual(await linhasAbertasPix(R.deps(), sessaoDe(E)), SEM);
+    assert.deepEqual(await R.clicar(E, p.linha), SEM);
+    await suspensa();
+
+    // b) SOMENTE_LEITURA com sessão válida e linha PRONTO: recusa antes da consulta externa; nada muda.
+    await nivelComercial(R.db, E.id, "SOMENTE_LEITURA");
+    assert.deepEqual(await R.clicar(E, p.linha), SEM);
+    assert.deepEqual(await jaConferi(R.deps(), sessaoDe(E), pedido), SEM);
+    assert.equal(R.sim.chamadas.length, chamadas, "nenhuma chamada ao provedor");
+    assert.deepEqual(await estado(parcela, p.c.pagamento), antes, "linha, cobrança, recebimentos e parcela intactos");
+    // A lista é leitura do financeiro: SOMENTE_LEITURA lê.
+    assert.deepEqual(ok(await linhasAbertasPix(R.deps(), sessaoDe(E))).linhas.map((l) => l.linhaId), [p.linha.id]);
+    await suspensa();
+
+    // c) Mudança para SOMENTE_LEITURA DURANTE a consulta externa do clique (outra empresa, sem linha de assinatura =
+    // COMPLETO): a transação que grava recusa; nada gravado.
+    const credB = "cred-r25-g1-b";
+    const { E: B } = await R.empresa(credB);
+    const pb = await R.pronta(B, credB);
+    const antesB = await estado(pb.c.parcelas[0], pb.c.pagamento);
+    let mudou = false;
+    R.durante({ metodo: "GET", caminho: "/payments", h: async () => { await nivelComercial(R.db2, B.id, "SOMENTE_LEITURA"); mudou = true; } });
+    assert.deepEqual(await R.clicar(B, pb.linha), SEM);
+    assert.equal(mudou, true, "a situação mudou durante a consulta externa");
+    assert.deepEqual(await estado(pb.c.parcelas[0], pb.c.pagamento), antesB, "nada gravado na transação que recusou");
+
+    // d) A empresa A volta a COMPLETO: o mesmo clique grava (a assinatura era a única barreira), com a data civil (r25 P2).
+    await nivelComercial(R.db, E.id, "COMPLETO");
+    const r = ok(await R.clicar(E, p.linha));
+    const gravado = (await R.db.query<{ em: string; financeiro: string }>(
+      `SELECT to_char(rec.recebido_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') AS em, ${sqlDataRecebimento("rec", "ver")}::text AS financeiro
+         FROM pagamento_recebimentos rec JOIN pagamentos pag ON pag.id = rec.pagamento_id JOIN contrato_versoes ver ON ver.id = pag.contrato_versao_id
+        WHERE rec.id = $1::uuid`, [r.recebimentoId])).rows[0];
+    assert.deepEqual(gravado, { em: `${HOJE}T00:00:00`, financeiro: HOJE }, "convenção da baixa manual, lida pelo Financeiro no dia do Pix");
+
+    // e) Conexão (empresa B, em SOMENTE_LEITURA): desconectar segue permitido (segurança); conectar recusa sem detalhe.
+    await desconectarProvedorPix(R.deps(), sessaoDe(B), B.id, { requestId: randomUUID() });
+    const conexoes = async () => (await R.db.query<{ n: string }>(`SELECT count(*)::text AS n FROM empresa_pix_provedor WHERE empresa_id = $1::uuid`, [B.id])).rows[0].n;
+    const n = await conexoes();
+    const chamadasConectar = R.sim.chamadas.length;
+    await assert.rejects(conectarProvedorPix(R.deps(), sessaoDe(B), B.id, { credencial: credB, provedor: "FALSO" }, { requestId: randomUUID() }),
+      (e: { code?: string; httpStatus?: number; message?: string }) => e.code === "ASSINATURA_NECESSARIA" && e.httpStatus === 402 && !/SOMENTE_LEITURA|TESTE|nivel/i.test(String(e.message)));
+    assert.equal(await conexoes(), n, "nenhuma conexão nova");
+    assert.equal(R.sim.chamadas.length, chamadasConectar, "recusa antes de validar a chave no provedor");
+    await nivelComercial(R.db, B.id, "COMPLETO");
+    await conectarProvedorPix(R.deps(), sessaoDe(B), B.id, { credencial: credB, provedor: "FALSO" }, { requestId: randomUUID() });
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r25 G4: sessão sem id, com id inválido ou revogada (membership ativa) recusa as cinco ações, inclusive o retorno idempotente; a vigente passa", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r25-g4";
+    const { E } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    const pedido = { linhaId: p.linha.id, revisao: p.linha.revisao };
+    const naoComprova = /não comprova/;
+    const todas = (s: never, F: Empresa) => [
+      () => confirmarRecebimentoPix(R.deps(), s, pedido, { token: F.token, requestId: randomUUID() }),
+      () => jaConferi(R.deps(), s, pedido),
+      () => linhasAbertasPix(R.deps(), s),
+      () => desconectarProvedorPix(R.deps(), s, E.id, { requestId: randomUUID() }),
+      () => conectarProvedorPix(R.deps(), s, E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() }),
+    ];
+    const chamadas = R.sim.chamadas.length;
+    for (const sessao of [{ ...E.sessao, id: undefined }, { ...E.sessao, id: "nao-e-uuid" }, { ...E.sessao, empresa_ativa_id: undefined }])
+      for (const [i, acao] of todas(sessao as never, E).entries()) await assert.rejects(acao(), naoComprova, `ação ${i}`);
+    assert.equal(R.sim.chamadas.length, chamadas, "nenhuma chamada ao provedor");
+    assert.equal((await linhaAberta(R.db, p.c.parcelas[0]))!.tipo, "PRONTO");
+
+    // Vigente passa; depois de revogada (membership segue ativa) nada passa, nem o clique repetido já gravado.
+    const r = ok(await R.clicar(E, p.linha));
+    await R.db.query(`UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid`, [E.sessao.id]);
+    const ativa = (await R.db.query<{ status: string }>(`SELECT status FROM memberships WHERE usuario_id = $1::uuid AND empresa_id = $2::uuid`, [E.gestor, E.id])).rows[0];
+    assert.equal(ativa.status, "ATIVA");
+    const depoisDoClique = R.sim.chamadas.length;
+    for (const [i, acao] of todas(sessaoDe(E), E).entries()) await assert.rejects(acao(), naoComprova, `revogada, ação ${i}`);
+    assert.equal(R.sim.chamadas.length, depoisDoClique, "revogada: nenhuma chamada ao provedor");
+    // Outra sessão vigente: o idempotente devolve o mesmo recebimento e a lista lê.
+    const E2 = await novaSessao(R.db, E);
+    assert.deepEqual(await R.clicar(E2, p.linha), { ok: true, recebimentoId: r.recebimentoId, reutilizado: true });
+    ok(await linhasAbertasPix(R.deps(), sessaoDe(E2)));
+    assert.equal((await recebimentos(R.db, p.c.pagamento)).length, 1);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r25 P2 emissão: falha antes do POST /payments (conferência que cai) é FALHOU e libera nova emissão; falha depois do envio continua INCERTA", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r25-emissao";
+    const { E } = await R.empresa(cred);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: somarDias(FUTURO, 30) }]);
+    // A transação seguinte ao POST /customers é a conferência imediatamente antes do POST /payments: cai uma vez.
+    let caiu = false;
+    const base = transacaoReal(R.db);
+    const transacao: Deps["transacao"] = async (t) => {
+      if (!caiu && R.sim.chamadas.some((x) => x.metodo === "POST" && x.caminho === "/customers")) { caiu = true; throw new Error("conexão com o banco caiu"); }
+      return base(t);
+    };
+    const r1 = await emitirPixDaParcela(R.deps({ transacao }), E.id, c.parcelas[0]);
+    assert.equal(caiu, true);
+    assert.deepEqual(r1, { ok: false, motivo: "PIX_INDISPONIVEL", cobrancaId: (await cobrancas(R.db, c.parcelas[0]))[0].id });
+    assert.equal(postsDeCobranca(R.sim), 0, "nenhum POST /payments");
+    assert.deepEqual((await cobrancas(R.db, c.parcelas[0])).map((x) => x.estado), ["FALHOU"]);
+    // Nova emissão em seguida: sai normalmente.
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    assert.equal(postsDeCobranca(R.sim), 1);
+    assert.deepEqual((await cobrancas(R.db, c.parcelas[0])).map((x) => x.estado), ["FALHOU", "ATIVA"]);
+
+    // Depois do envio (tempo esgotado no POST /payments): INCERTA, nunca repete o POST.
+    R.sim.proxima("TEMPO_ESGOTADO", { metodo: "POST", caminho: /\/payments$/ });
+    const r2 = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[1]);
+    assert.equal(r2.ok, false);
+    assert.equal((r2 as { motivo: string }).motivo, "PIX_EM_ANDAMENTO");
+    assert.equal(postsDeCobranca(R.sim), 2);
+    assert.deepEqual((await cobrancas(R.db, c.parcelas[1])).map((x) => x.estado), ["INCERTA"]);
+    assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[1]), { ok: false, motivo: "PIX_EM_ANDAMENTO", cobrancaId: (await cobrancas(R.db, c.parcelas[1]))[0].id });
+    assert.equal(postsDeCobranca(R.sim), 2, "a INCERTA não reenvia");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r25 P2 data efetiva: a data gravada é lida pelo Financeiro (sqlDataRecebimento) no dia do Pix, em qualquer hora do clique", { skip: !opt(), timeout: 120_000 }, async () => {
+  const db = await conectarDescartavel({ travar: false }) as unknown as Client;
+  try {
+    const lerFinanceiro = async (instante: string) => (await db.query<{ d: string }>(
+      `SELECT ${sqlDataRecebimento("rec", "ver")}::text AS d
+         FROM (SELECT $1::timestamptz AS recebido_em, 'PIX'::text AS meio_pagamento, '{"forma":"PIX"}'::jsonb AS metadata_provedor, 'x'::text AS chave_idempotencia) rec
+        CROSS JOIN (SELECT gen_random_uuid() AS contrato_id) ver`, [instante])).rows[0].d;
+    const casos: Array<[string, string]> = [
+      ["2026-12-31", "2027-01-01T00:00:00.000Z"], ["2026-12-31", "2027-01-01T02:59:00.000Z"], ["2026-12-31", "2027-01-01T03:01:00.000Z"],
+      ["2026-11-30", "2026-12-01T00:00:00.000Z"], ["2026-11-30", "2026-12-01T02:59:00.000Z"], ["2026-11-30", "2026-12-01T03:01:00.000Z"],
+      ["2026-12-15", "2026-12-15T15:00:00.000Z"], ["2026-12-15", "2026-12-20T15:00:00.000Z"],
+    ];
+    for (const [pagoEm, clique] of casos) {
+      const d = dadosDoCredito({ id: "pay_x", status: "RECEIVED", billingType: "PIX", valorCentavos: 10_000, liquidoCentavos: 9_850, referencia: randomUUID(), vencimento: pagoEm,
+        pagoEm, pagoClienteEm: pagoEm, pagoProvedorEm: pagoEm, excluida: false }, new Date(clique));
+      assert.ok(d, `${pagoEm} às ${clique}`);
+      assert.equal(await lerFinanceiro(d.recebidoEm), pagoEm, `${pagoEm} confirmado às ${clique}`);
+    }
+    // O defeito do r25: o instante do clique às 21h de 31/12 é meia-noite UTC e o Financeiro o lia em janeiro.
+    assert.equal(await lerFinanceiro("2027-01-01T00:00:00.000Z"), "2027-01-01");
+  } finally {
+    await encerrarDescartavel(db as never, false);
+  }
+});
+
+test("r25 P2 ciclo: orçamento começa antes da seleção; lote limitado; drenadas vão ao fim do rodízio; a ativa no fim é atendida em ciclos limitados", { skip: !opt(), timeout: 600_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E: ativa } = await R.empresa("cred-r25-ciclo-ativa");
+    await R.emitida(ativa);
+    for (let i = 0; i < 6; i += 1) await R.empresa(`cred-r25-ciclo-${i}`);
+    // A ativa no fim da ordem do rodízio: a rodada mais recente de todas (as outras são mais antigas ou nunca rodaram).
+    const marco = (await R.db.query<{ m: string }>(`INSERT INTO pix_conciliacao_rodadas (empresa_id, concluida_em) VALUES ($1::uuid, clock_timestamp())
+      ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = EXCLUDED.concluida_em, dono = NULL, reservada_ate = NULL RETURNING concluida_em::text AS m`, [ativa.id])).rows[0].m;
+    assert.equal((await R.db.query<{ n: string }>(`SELECT count(*)::text AS n FROM pix_conciliacao_rodadas WHERE concluida_em > $1::timestamptz`, [marco])).rows[0].n, "0");
+    let checagens = 0;
+    const base = transacaoReal(R.db);
+    const contar: Deps["transacao"] = (t) => base((tx) => t({
+      query: (sql: string, v?: readonly unknown[]) => { if (sql.includes("UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id")) checagens += 1; return tx.query(sql, v); },
+    } as never));
+    const LOTE = 3;
+    const total = Number((await R.db.query<{ n: string }>(`SELECT count(DISTINCT empresa_id)::text AS n FROM pix_provedor_rotas`)).rows[0].n);
+    assert.ok(total > LOTE + 3, "mais empresas que o lote");
+    const naFila = async () => (await R.db.query<{ f: boolean }>(`SELECT concluida_em = $2::timestamptz AS f FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid`, [ativa.id, marco])).rows[0].f;
+    const porCiclo: number[] = [];
+    const frente = async () => JSON.stringify((await R.db.query(`SELECT r.empresa_id = $1::uuid AS ativa, c.dono IS NOT NULL AS reservada, c.reservada_ate > clock_timestamp() AS viva,
+        c.concluida_em IS NULL AS nunca FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r LEFT JOIN pix_conciliacao_rodadas c USING (empresa_id)
+       ORDER BY coalesce(c.reservada_ate > clock_timestamp(), false), c.concluida_em NULLS FIRST LIMIT 6`, [ativa.id])).rows);
+    while (await naFila()) {
+      if (porCiclo.length >= Math.ceil(total / LOTE) + 1)
+        assert.fail(`a ativa no fim espera no máximo ceil(${total}/${LOTE}) ciclos (${porCiclo.join(",")}); frente: ${await frente()}`);
+      const antes = checagens;
+      await cicloPixParcelas(R.deps({ transacao: contar }), 10 * 60_000, 45_000, LOTE);
+      porCiclo.push(checagens - antes);
+    }
+    assert.ok(porCiclo.every((n) => n <= LOTE), `cada ciclo confere no máximo o lote (${porCiclo.join(",")})`);
+    assert.ok(checagens <= total + LOTE, `drenadas não são conferidas a cada ciclo (${checagens} conferências para ${total} empresas)`);
+    // Toda empresa visitada saiu da frente: concluida_em marcada.
+    const semVez = (await R.db.query<{ n: string }>(`SELECT count(*)::text AS n FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r
+      LEFT JOIN pix_conciliacao_rodadas c USING (empresa_id) WHERE c.concluida_em IS NULL`)).rows[0].n;
+    assert.equal(semVez, "0");
+
+    // O orçamento cobre a seleção: seleção que gasta o prazo inteiro deixa conferir só a primeira empresa.
+    let relogio = 0;
+    let primeira = true;
+    const lenta: Deps["transacao"] = async (t) => { const r = await contar(t); if (primeira) { primeira = false; relogio += 1_000_000; } return r; };
+    const antes = checagens;
+    await cicloPixParcelas(R.deps({ transacao: lenta, relogioMs: () => relogio }), 1_000, 45_000, LOTE);
+    assert.equal(checagens - antes, 1, "só a primeira empresa depois de uma seleção que esgotou o orçamento");
   } finally {
     await R.fechar();
   }

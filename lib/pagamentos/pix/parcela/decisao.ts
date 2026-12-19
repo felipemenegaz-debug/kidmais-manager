@@ -143,16 +143,21 @@ export function evidenciasDe(c: CobrancaObservada, o: Observacao) {
 }
 
 /**
- * Tarifa e data efetiva só de dados conclusivos do provedor (nada de tarifa zero nem "agora" inventados). Data de hoje
- * = o instante da conciliação; dia anterior = meio-dia de Brasília.
+ * Tarifa e data efetiva só de dados conclusivos do provedor (nada de tarifa zero nem "agora" inventados).
+ * r25 P2: a data efetiva é a DATA CIVIL do Asaas (pagoEm = clientPaymentDate, ou paymentDate na falta dela; confirmedDate
+ * não entra: é a confirmação do cartão, não o dia em que o Pix entrou), gravada com a MESMA convenção da baixa manual
+ * (financeiro/baixa.ts: "data do recebimento" à meia-noite UTC), que a leitura do Financeiro (dataCivilSql) devolve como a
+ * própria data. A hora do clique nunca muda o dia: antes, um Pix de 31/12 confirmado às 21h de Brasília virava
+ * 01/01T00:00Z e o Financeiro o lia em janeiro. `agora` só limita: data depois de hoje (Brasília) não é conclusiva.
  */
 export function dadosDoCredito(p: CobrancaProvedor, agora: Date): DadosCredito | null {
   const hoje = hojeBrasilia(agora);
   if (p.liquidoCentavos == null || !Number.isSafeInteger(p.liquidoCentavos) || p.liquidoCentavos <= 0 || p.liquidoCentavos > p.valorCentavos) return null;
   if (!p.pagoEm || !/^\d{4}-\d{2}-\d{2}$/.test(p.pagoEm) || p.pagoEm > hoje) return null;
-  const meioDia = new Date(`${p.pagoEm}T12:00:00-03:00`);
-  if (Number.isNaN(meioDia.getTime()) || meioDia.toISOString().slice(0, 10) !== p.pagoEm) return null;
-  return { taxaCentavos: p.valorCentavos - p.liquidoCentavos, recebidoEm: p.pagoEm === hoje ? agora.toISOString() : meioDia.toISOString() };
+  const recebidoEm = `${p.pagoEm}T00:00:00.000Z`;
+  const dia = new Date(recebidoEm);
+  if (Number.isNaN(dia.getTime()) || dia.toISOString() !== recebidoEm) return null;
+  return { taxaCentavos: p.valorCentavos - p.liquidoCentavos, recebidoEm };
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, decidir, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -153,7 +153,7 @@ test('166 C1: estado desconhecido é CONFERIR; CRIANDO recente espera; crédito 
   }
   const hoje = { ...m.p!, pagoEm: '2026-12-17' };
   const d = decidir(m.c, { ...m.o, principal: hoje, busca: [hoje] }, AGORA);
-  assert.ok(d.acao === 'PRONTO' && d.dados.recebidoEm === AGORA.toISOString());
+  assert.ok(d.acao === 'PRONTO' && d.dados.recebidoEm === '2026-12-17T00:00:00.000Z', 'r25: a data civil do Asaas, nunca a hora da conferência');
   const pendente = montar({ ...exata, status: 'PENDING' });
   assert.equal(decidir({ ...pendente.c, temQr: false }, pendente.o, AGORA).acao, 'BUSCAR_QR');
   assert.deepEqual(decidir(pendente.c, pendente.o, AGORA), { acao: 'NADA' });
@@ -273,4 +273,33 @@ test('r9 nº 6: id com outra referência na busca não vira vínculo; só compar
   assert.equal(buscaDaCobranca(NOSSA, ligados, 'LISTA_LONGA', []).busca, 'LISTA_LONGA');
   // idsDaCobranca: avisado com outra referência também fica fora.
   assert.deepEqual(idsDaCobranca(NOSSA, { principal: null, busca: [], avisados: [{ id: 'pay_B', r: bAlheia }, { id: 'pay_C', r: nossa[1] }], devolucao: new Map() }), ['pay_C']);
+});
+
+test('r25 P2: data efetiva = data civil do Asaas na convenção da baixa manual; a hora do clique nunca muda o dia', () => {
+  const credito = (pagoEm: string): CobrancaProvedor => ({
+    id: 'pay_P', status: 'RECEIVED', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: VALOR - 99, referencia: NOSSA, vencimento: pagoEm,
+    pagoEm, pagoClienteEm: pagoEm, pagoProvedorEm: pagoEm, excluida: false,
+  });
+  // Brasília = UTC-3 (sem horário de verão): 21h00, 23h59 e 00h01 de Brasília em UTC.
+  const casos: Array<[string, string, string]> = [
+    ['2026-12-31', '2027-01-01T00:00:00.000Z', 'virada do ano, clique às 21h00 de 31/12'],
+    ['2026-12-31', '2027-01-01T02:59:00.000Z', 'virada do ano, clique às 23h59 de 31/12'],
+    ['2026-12-31', '2027-01-01T03:01:00.000Z', 'virada do ano, clique às 00h01 de 01/01'],
+    ['2026-11-30', '2026-12-01T00:00:00.000Z', 'virada do mês, clique às 21h00 de 30/11'],
+    ['2026-11-30', '2026-12-01T02:59:00.000Z', 'virada do mês, clique às 23h59 de 30/11'],
+    ['2026-11-30', '2026-12-01T03:01:00.000Z', 'virada do mês, clique às 00h01 de 01/12'],
+    ['2026-12-15', '2026-12-15T15:00:00.000Z', 'meio do mês, no mesmo dia'],
+    ['2026-12-15', '2026-12-20T15:00:00.000Z', 'meio do mês, dias depois'],
+  ];
+  for (const [pagoEm, clique, rotulo] of casos) {
+    const d = dadosDoCredito(credito(pagoEm), new Date(clique));
+    assert.deepEqual(d, { taxaCentavos: 99, recebidoEm: `${pagoEm}T00:00:00.000Z` }, rotulo);
+    // A leitura do Financeiro (dataCivilSql): meia-noite UTC exata = a própria data (conferida no banco na suíte PG).
+    assert.equal(d!.recebidoEm.slice(0, 10), pagoEm, rotulo);
+  }
+  // Data depois de hoje em Brasília não é conclusiva: às 21h de 31/12 (já 01/01 em UTC), 01/01 ainda é amanhã.
+  assert.equal(dadosDoCredito(credito('2027-01-01'), new Date('2027-01-01T00:00:00.000Z')), null);
+  assert.equal(dadosDoCredito(credito('2027-01-01'), new Date('2027-01-01T02:59:00.000Z')), null);
+  assert.ok(dadosDoCredito(credito('2027-01-01'), new Date('2027-01-01T03:00:00.000Z')));
+  for (const invalida of ['2026-02-29', '2026-13-01', '2026-12-32']) assert.equal(dadosDoCredito(credito(invalida), new Date('2027-06-01T12:00:00Z')), null, invalida);
 });

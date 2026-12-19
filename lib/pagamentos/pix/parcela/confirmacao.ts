@@ -19,10 +19,16 @@
  * resoluções acima. Só leitura.
  *
  * Quem pode: quem já registra recebimento manual (a mesma prova de tenant da rota de contas a receber, sem papel extra).
+ * r25 (autorizacao.ts): as três exigem a sessão administrativa identificada (id + empresa ativa lidos do banco; revogada
+ * ou vencida recusa já na primeira transação, antes até do retorno idempotente) e passam pela MESMA guarda comercial da
+ * baixa manual: confirmar e "Já conferi" são escrita (POST: só COMPLETO; SOMENTE_LEITURA e BLOQUEADO recusam com
+ * ASSINATURA_NECESSARIA, nada gravado e nenhuma chamada ao provedor), conferida no início da primeira transação e de novo
+ * no início da transação que grava; a lista é leitura do financeiro (GET: SOMENTE_LEITURA lê, BLOQUEADO recusa).
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { auditarRecebimento } from '../../../financeiro/servico.ts';
-import { executarNoTenant, type SessaoParaTenant, type TenantComprovado } from '../../../saas/provar-tenant.ts';
+import { executarNoTenant, type TenantComprovado } from '../../../saas/provar-tenant.ts';
+import { acessoComercialPermite, exigirSessaoIdentificada, type SessaoPix } from './autorizacao.ts';
 import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { centavosParaDinheiro } from '../../services/financeiro-core';
 import type { ProvedorPix } from '../provedor/contrato.ts';
@@ -39,7 +45,9 @@ export type ContextoClique = { token: string; requestId?: string | null; ip?: st
 /** Recusas sem gravação de dinheiro. As de "diferença" também descem a linha a CONFERIR. */
 export type MotivoRecusa =
   | 'INDISPONIVEL' | 'NAO_ENCONTRADA' | 'JA_RESOLVIDA' | 'REVISAO_MUDOU' | 'NAO_PRONTO' | 'NAO_CONFERIR' | 'OBSERVACAO_DIFERENTE'
-  | 'COBRANCA_MUDOU' | 'AVISO_NOVO' | 'AVISO_PENDENTE' | 'OUTRA_LINHA_ABERTA' | 'PARCELA_MUDOU' | 'SALDO_MUDOU' | 'CREDITO_JA_REGISTRADO';
+  | 'COBRANCA_MUDOU' | 'AVISO_NOVO' | 'AVISO_PENDENTE' | 'OUTRA_LINHA_ABERTA' | 'PARCELA_MUDOU' | 'SALDO_MUDOU' | 'CREDITO_JA_REGISTRADO'
+  /** r25 G1: a situação da assinatura não permite a ação (o detalhe fica na tela de Assinatura, não aqui). */
+  | 'ASSINATURA_NECESSARIA';
 export type ResultadoResolucao = { ok: true; recebimentoId: string | null; reutilizado: boolean } | { ok: false; motivo: MotivoRecusa };
 
 type Linha = {
@@ -99,17 +107,24 @@ async function descer(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoRecusa,
   log?.('pix_parcela_confirmacao_recusada', { motivo });
 }
 
-const naTransacao = <T>(deps: DepsPix, sessao: SessaoParaTenant, trabalho: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>) =>
-  deps.transacao((tx) => executarNoTenant(tx, sessao, null, trabalho));
+/** Toda transação das três: sessão identificada (antes de abrir) e a prova de tenant, que relê a sessão no banco. */
+const naTransacao = <T>(deps: DepsPix, sessao: SessaoPix, trabalho: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>) => {
+  exigirSessaoIdentificada(sessao);
+  return deps.transacao((tx) => executarNoTenant(tx, sessao, null, trabalho));
+};
+const SEM_ASSINATURA = { ok: false, motivo: 'ASSINATURA_NECESSARIA' } as const;
 
 /** O registro devolveu um recebimento que já existia (G2): a transação inteira é desfeita. */
 class RecebimentoJaExistia extends Error {}
 
 /** Clique "Confirmar recebimento" numa linha PRONTO. */
-export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoLinha, ctx: ContextoClique): Promise<ResultadoResolucao> {
+export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoPix, pedido: PedidoLinha, ctx: ContextoClique): Promise<ResultadoResolucao> {
+  exigirSessaoIdentificada(sessao);
   if (!pedidoValido(pedido)) return { ok: false, motivo: 'NAO_ENCONTRADA' };
   // 1. Leitura (sem trava): a linha, a cobrança, os ids conhecidos e a credencial da conta.
   const lido = await naTransacao(deps, sessao, async (tx, tenant) => {
+    // r25 G1: escrita, antes de qualquer leitura (inclusive do retorno idempotente) e da consulta ao provedor.
+    if (!await acessoComercialPermite(tx, tenant, 'POST')) return { fim: SEM_ASSINATURA as ResultadoResolucao };
     if (!await pixProvedorInstalado(tx)) return { fim: { ok: false, motivo: 'INDISPONIVEL' } as ResultadoResolucao };
     const l = await lerLinha(tx, tenant.empresaComprovada, pedido.linhaId);
     if (!l) return { fim: { ok: false, motivo: 'NAO_ENCONTRADA' } as ResultadoResolucao };
@@ -142,6 +157,8 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
   try {
     return await naTransacao(deps, sessao, async (tx, tenant): Promise<ResultadoResolucao> => {
       const empresa = tenant.empresaComprovada;
+      // r25 G1: de novo, primeiro na transação que grava: a situação pode ter mudado durante a consulta ao provedor.
+      if (!await acessoComercialPermite(tx, tenant, 'POST')) return SEM_ASSINATURA;
       const travado = await travarLinha(tx, tenant, l.id, true);
       if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
       const { c: atual, l: linha } = travado;
@@ -237,7 +254,7 @@ export type LinhaAbertaPix = {
 };
 export type ResultadoLinhasAbertas =
   | { ok: true; linhas: LinhaAbertaPix[]; proximo: string | null }
-  | { ok: false; motivo: 'INDISPONIVEL' | 'PEDIDO_INVALIDO' };
+  | { ok: false; motivo: 'INDISPONIVEL' | 'PEDIDO_INVALIDO' | 'ASSINATURA_NECESSARIA' };
 
 const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const cursorDe = (criado: string, id: string) => Buffer.from(`${criado}|${id}`, 'utf8').toString('base64url');
@@ -264,12 +281,15 @@ function instanteReal(iso: string): boolean {
  * LINHAS_PIX_MAX; o cursor `depois` é opaco (a última linha da página anterior) e validado; inválido = PEDIDO_INVALIDO.
  * Linha que muda de tipo ou revisão não troca de lugar (a abertura não muda); linha resolvida sai da lista.
  */
-export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoLinhasAbertas = {}): Promise<ResultadoLinhasAbertas> {
+export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido: PedidoLinhasAbertas = {}): Promise<ResultadoLinhasAbertas> {
+  exigirSessaoIdentificada(sessao);
   const limite = pedido.limite ?? LINHAS_PIX_PADRAO;
   if (!Number.isSafeInteger(limite) || limite < 1 || limite > LINHAS_PIX_MAX) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
   const depois = pedido.depois == null ? null : lerCursor(pedido.depois);
   if (pedido.depois != null && !depois) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
   return naTransacao(deps, sessao, async (tx, tenant): Promise<ResultadoLinhasAbertas> => {
+    // r25 G1: leitura do financeiro (como o GET das contas a receber): SOMENTE_LEITURA lê; BLOQUEADO recusa.
+    if (!await acessoComercialPermite(tx, tenant, 'GET')) return SEM_ASSINATURA;
     if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
     const empresa = tenant.empresaComprovada;
     await escopoPix(tx, empresa);
@@ -318,9 +338,12 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoParaTenant, 
  * "Já conferi" numa linha CONFERIR aberta, na revisão enviada: resolve como VISTO (pessoa e data) e aposenta do nosso lado
  * a cobrança DESSA linha se ainda está em leitura, no mesmo commit. Funciona com a conta desconectada. Nunca grava dinheiro.
  */
-export async function jaConferi(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoLinha): Promise<ResultadoResolucao> {
+export async function jaConferi(deps: DepsPix, sessao: SessaoPix, pedido: PedidoLinha): Promise<ResultadoResolucao> {
+  exigirSessaoIdentificada(sessao);
   if (!pedidoValido(pedido)) return { ok: false, motivo: 'NAO_ENCONTRADA' };
-  return naTransacao(deps, sessao, async (tx, tenant) => {
+  return naTransacao(deps, sessao, async (tx, tenant): Promise<ResultadoResolucao> => {
+    // r25 G1: escrita (resolve a linha e aposenta a cobrança): só COMPLETO, antes do retorno idempotente.
+    if (!await acessoComercialPermite(tx, tenant, 'POST')) return SEM_ASSINATURA;
     if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
     const travado = await travarLinha(tx, tenant, pedido.linhaId, false);
     if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };

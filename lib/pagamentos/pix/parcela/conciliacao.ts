@@ -608,38 +608,59 @@ export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string
   }
 }
 
+/** r25 P2: empresas lidas por ciclo, no máximo (o rodízio persistente leva o resto aos ciclos seguintes). */
+export const LOTE_CICLO = 25;
+
 /**
  * Ciclo das empresas com rota (rotas nunca são apagadas) que têm trabalho: cobrança lida pela rotina (CRIANDO, INCERTA,
  * ATIVA), aviso PENDENTE ou credencial de conexão desconectada ainda por apagar. Cobrança terminal não traz a empresa ao
- * ciclo. A conferência é feita empresa a empresa com o escopo declarado (as tabelas têm RLS forçada). Sem a 166: nada.
- * Rodízio persistente: começa pela empresa cuja última rodada terminou há mais tempo; empresa já em rodada é pulada.
+ * ciclo. Sem a 166: nada.
+ *
+ * r25 P2 (trabalho limitado): o orçamento do ciclo começa ANTES da seleção e vale para ela e para as rodadas. A seleção lê
+ * só um LOTE das empresas com rota, na ordem do rodízio persistente (pix_conciliacao_rodadas.concluida_em, a mais antiga
+ * primeiro; sem linha = nunca rodou, primeiro; empresa com rodada viva de outro processo vai para depois, porque é o dono
+ * dela que a marca ao terminar e ela não pode ocupar a frente a cada ciclo). Cada empresa do lote é conferida com o escopo dela (RLS forçada: uma
+ * consulta única sobre todas as empresas não passaria pela política de cada uma sem mudar a 166) numa consulta curta pelos
+ * índices da 166; a que tem trabalho roda na hora; a que não tem vai para o FIM do rodízio (concluida_em = agora, sem
+ * tocar na reserva de outra rodada viva), então uma empresa drenada custa uma consulta por volta completa, não uma por
+ * ciclo, e a empresa ativa no fim da ordem recebe a vez em no máximo ceil(empresas / LOTE_CICLO) ciclos. Esgotado o
+ * orçamento, as empresas do lote ainda não vistas ficam onde estão (vêm primeiro no próximo ciclo).
+ * Devolve quantas empresas com trabalho foram encontradas neste ciclo.
  */
-export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODADA_MS, orcamentoMs = ORCAMENTO_EMPRESA_MS) {
-  const empresas = await deps.transacao(async (tx) => {
+export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODADA_MS, orcamentoMs = ORCAMENTO_EMPRESA_MS, lote = LOTE_CICLO) {
+  const prazo = prazoDe(deps, prazoTotalMs);
+  const candidatas = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return [] as string[];
-    const todas = (await tx.query<{ empresa_id: string }>(
+    return (await tx.query<{ empresa_id: string }>(
       `SELECT r.empresa_id::text FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r
          LEFT JOIN pix_conciliacao_rodadas c ON c.empresa_id = r.empresa_id
-        ORDER BY c.concluida_em NULLS FIRST, r.empresa_id`)).rows.map((r) => r.empresa_id);
-    const comTrabalho: string[] = [];
-    for (const empresa of todas) {
-      await escopoPix(tx, empresa);
-      if ((await tx.query(
-        `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
-         UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
-         UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
-         LIMIT 1`, [empresa])).rows.length) comTrabalho.push(empresa);
-    }
-    return comTrabalho;
+        ORDER BY coalesce(c.reservada_ate > clock_timestamp(), false), c.concluida_em NULLS FIRST, r.empresa_id LIMIT $1`, [lote])).rows.map((r) => r.empresa_id);
   });
-  const prazo = prazoDe(deps, prazoTotalMs);
-  for (const [i, empresa] of empresas.entries()) {
+  let comTrabalho = 0;
+  for (const [i, empresa] of candidatas.entries()) {
     if (i > 0 && prazo.esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
     try {
+      const tem = await deps.transacao(async (tx) => {
+        await escopoPix(tx, empresa);
+        const achou = (await tx.query(
+          `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
+           UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
+           UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
+           LIMIT 1`, [empresa])).rows.length > 0;
+        // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada).
+        if (!achou) await tx.query(
+          `INSERT INTO pix_conciliacao_rodadas (empresa_id, concluida_em) VALUES ($1::uuid, clock_timestamp())
+           ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = clock_timestamp()
+            WHERE pix_conciliacao_rodadas.dono IS NULL OR pix_conciliacao_rodadas.reservada_ate < clock_timestamp()`, [empresa]);
+        return achou;
+      });
+      if (!tem) continue;
+      comTrabalho += 1;
+      // A rodada marca concluida_em ao terminar (também no erro); OCUPADA: o dono marca.
       await conciliarEmpresaReservada(deps, empresa, 50, orcamentoMs);
     } catch (e) {
       deps.log?.('pix_parcela_ciclo_erro', { codigo: String((e as { code?: unknown })?.code ?? 'erro') });
     }
   }
-  return empresas.length;
+  return comTrabalho;
 }
