@@ -20,6 +20,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { request } from 'node:http';
 
 const exigir = createRequire(import.meta.url);
 const { Client } = exigir('pg');
@@ -38,11 +39,17 @@ const conferir = async (nome, f) => {
   try { const det = await f(); resultados.push({ nome, ok: true, ...(det ? { det } : {}) }); }
   catch (e) { resultados.push({ nome, ok: false, erro: String(e.message).slice(0, 300) }); }
 };
-const pedir = async (metodo, caminho, extra = {}) => {
-  const r = await fetch(BASE + caminho, { method: metodo, redirect: 'manual', ...extra, headers: { ...cabecalhos, ...(extra.headers || {}) } });
-  const corpo = Buffer.from(await r.arrayBuffer());
-  return { status: r.status, tipo: r.headers.get('content-type') || '', cache: r.headers.get('cache-control') || '', corpo };
-};
+// node:http e não fetch: o fetch do Node descarta o cabeçalho Host, e o proxy local manda o Host público.
+const pedir = (metodo, caminho, extra = {}) => new Promise((ok, falha) => {
+  const u = new URL(BASE + caminho);
+  const q = request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: metodo, headers: { ...cabecalhos, ...(extra.headers || {}) } }, (r) => {
+    const partes = []; r.on('data', (c) => partes.push(c));
+    r.on('end', () => ok({ status: r.statusCode, tipo: String(r.headers['content-type'] || ''), cache: String(r.headers['cache-control'] || ''), corpo: Buffer.concat(partes) }));
+  });
+  q.on('error', falha);
+  if (extra.body) q.write(extra.body);
+  q.end();
+});
 
 const banco = new Client({ connectionString: BANCO });
 await banco.connect();
