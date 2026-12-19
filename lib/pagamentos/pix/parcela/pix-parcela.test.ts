@@ -18,6 +18,8 @@ import { criarRodadaUnica } from "./rodada.ts";
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const classe = (c: string) => (e: unknown) => e instanceof ProvedorPixError && e.code === c;
 const ENV = { NODE_ENV: "test" };
+/** r23: o transporte só aceita Content-Type JSON; respostas montadas à mão nos testes declaram o tipo como o Asaas. */
+const JSON_CT = { "content-type": "application/json" } as const;
 /** r14 P1: a cobrança só chega ao lerCobranca pelo corpo em texto (lerJsonPix); o objeto do teste vira esse texto antes. */
 const lerCobranca = (o: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify(o)));
 const BASE_TEXTO = (value: string, netValue = "98.5") => `{"id":"pay_1","status":"RECEIVED","billingType":"PIX","value":${value},"netValue":${netValue},` +
@@ -63,7 +65,7 @@ test("adaptador: classes de erro decidem se a criação é repetível", async ()
     const r = await sim.fetch(url, init);
     if (init.method !== "POST" || !url.endsWith("/payments")) return r;
     const j = await r.json() as Record<string, unknown>;
-    return new Response(JSON.stringify({ ...j, externalReference: "outra" }), { status: 200 });
+    return new Response(JSON.stringify({ ...j, externalReference: "outra" }), { status: 200, headers: JSON_CT });
   };
   const p2 = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: eco, env: ENV });
   await assert.rejects(p2.criarCobranca({ cliente, valorCentavos: 100, vencimento: "2027-02-01", descricao: "x", referencia: "minha" }), classe("INCERTO"));
@@ -72,7 +74,7 @@ test("adaptador: classes de erro decidem se a criação é repetível", async ()
 test("adaptador: redirect proibido, sem cache, chave no cabeçalho e ambiente casado com o deploy", async () => {
   const vistos: RequestInit[] = [];
   const urls: string[] = [];
-  const fetch: FetchPix = async (url, init) => { urls.push(url); vistos.push(init); return new Response(JSON.stringify({ hasMore: false, data: [{ id: "w1" }] }), { status: 200 }); };
+  const fetch: FetchPix = async (url, init) => { urls.push(url); vistos.push(init); return new Response(JSON.stringify({ hasMore: false, data: [{ id: "w1" }] }), { status: 200, headers: JSON_CT }); };
   const p = criarProvedorAsaas({ ambiente: "SANDBOX", credencial: "$aact_hmlg_abc", fetch, env: ENV });
   assert.equal(await p.conta(), "w1");
   assert.equal(vistos[0].redirect, "error");
@@ -307,11 +309,11 @@ test("adaptador: fetch que ignora o sinal e nunca responde também estoura o pra
 
 test("adaptador: corpo acima do teto (declarado ou em fluxo) é INCERTO", async () => {
   const grande = "x".repeat(600 * 1024);
-  const declarado: FetchPix = async () => new Response(JSON.stringify({ id: grande }), { status: 200, headers: { "content-length": String(grande.length + 10) } });
+  const declarado: FetchPix = async () => new Response(JSON.stringify({ id: grande }), { status: 200, headers: { ...JSON_CT, "content-length": String(grande.length + 10) } });
   await assert.rejects(criarProvedorAsaas({ ambiente: "LOCAL", credencial: "c", fetch: declarado, env: ENV }).consultar("pay_1"), classe("INCERTO"));
   const fluxo: FetchPix = async () => new Response(new ReadableStream({
     pull(ctrl) { ctrl.enqueue(new TextEncoder().encode("x".repeat(64 * 1024))); },
-  }), { status: 200 });
+  }), { status: 200, headers: JSON_CT });
   const r = await terminaEm(criarProvedorAsaas({ ambiente: "LOCAL", credencial: "c", fetch: fluxo, env: ENV }).consultar("pay_1"), 5000);
   assert.ok(classe("INCERTO")(r), "fluxo sem fim para no teto");
 });
@@ -356,7 +358,7 @@ function paginado(rotas: Record<string, (u: URL) => unknown>) {
     const u = new URL(url);
     chamadas.push(u.pathname.replace(/^\/v3/, "") + u.search);
     const r = rotas[u.pathname.replace(/^\/v3/, "")];
-    return r ? new Response(JSON.stringify(r(u)), { status: 200 }) : new Response("{}", { status: 404 });
+    return r ? new Response(JSON.stringify(r(u)), { status: 200, headers: JSON_CT }) : new Response("{}", { status: 404 });
   };
   return { chamadas, p: criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV }) };
 }
@@ -638,7 +640,7 @@ test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no 
     // r17 P2: dinâmico com CRC certo e localização em porta inválida.
     JSON.stringify({ payload: brCode({ conta: tlv("00", "br.gov.bcb.pix") + tlv("25", "pix.example:99999/q") }), expirationDate: "2027-02-02 23:59:59" })];
   for (const corpo of corpos) {
-    const fetchRuim: FetchPix = async (url, init) => (String(url).endsWith("/pixQrCode") ? new Response(corpo, { status: 200 }) : sim.fetch(url, init));
+    const fetchRuim: FetchPix = async (url, init) => (String(url).endsWith("/pixQrCode") ? new Response(corpo, { status: 200, headers: JSON_CT }) : sim.fetch(url, init));
     const ruim = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: fetchRuim, env: ENV });
     await assert.rejects(ruim.qrCode(c.id, 10000), classe("INCERTO"));
   }
@@ -655,7 +657,7 @@ function clientes(r: { lista: unknown[]; paginas?: unknown[]; individual?: Recor
     const metodo = String(init?.method ?? "GET");
     chamadas.push(`${metodo} ${caminho}`);
     if (metodo === "POST") corpos.push(JSON.parse(String(init?.body ?? "{}")));
-    const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
+    const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: JSON_CT });
     if (metodo === "GET" && caminho === "/customers") {
       // `paginas`: corpos crus, um por página pedida, na ordem (r20: a régua de página).
       if (r.paginas) return pagina < r.paginas.length ? json(r.paginas[pagina++]) : json({}, 404);
@@ -894,7 +896,7 @@ test("r19 (r20): busca pela referência (G3) e devoluções usam a mesma régua 
   const REF = "123e4567-e89b-42d3-a456-426614174000";
   const cobranca = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: REF, dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
   const com = (corpo: unknown) => {
-    const fetch: FetchPix = async () => new Response(JSON.stringify(corpo), { status: 200 });
+    const fetch: FetchPix = async () => new Response(JSON.stringify(corpo), { status: 200, headers: JSON_CT });
     return criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
   };
   // Busca pela referência: caminho bom e divergências.
@@ -924,7 +926,7 @@ test("r19 P1 (r20, G3): no nível da decisão do clique, a página de devoluçõ
   const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
   let devolucoesFalsas: unknown = null;
   const fetch: FetchPix = async (url, init) =>
-    devolucoesFalsas !== null && new URL(url).pathname.endsWith("/refunds") ? new Response(JSON.stringify(devolucoesFalsas), { status: 200 }) : sim.fetch(url, init);
+    devolucoesFalsas !== null && new URL(url).pathname.endsWith("/refunds") ? new Response(JSON.stringify(devolucoesFalsas), { status: 200, headers: JSON_CT }) : sim.fetch(url, init);
   const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
   const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
   const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
@@ -972,7 +974,7 @@ test("r20 P1 (r21, G3): devolução mostrada pela própria cobrança (GET pelo i
     if (!doGet && !daBusca) return resposta;
     const j = await resposta.json() as Record<string, unknown> & { data?: Record<string, unknown>[] };
     const corpo = doGet ? { ...j, refunds: noGet } : { ...j, data: (j.data ?? []).map((x) => ({ ...x, refunds: naBusca })) };
-    return new Response(JSON.stringify(corpo), { status: resposta.status });
+    return new Response(JSON.stringify(corpo), { status: resposta.status, headers: JSON_CT });
   };
   const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
   const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
@@ -1041,7 +1043,7 @@ test("r21 P1 (r22, G3): GET, item da busca ou os dois declarando outro recurso (
     if (!doGet && !daBusca) return resposta;
     const j = await resposta.json() as Record<string, unknown> & { data?: Record<string, unknown>[] };
     const corpo = doGet ? aplicar(j, noGet!) : { ...j, data: (j.data ?? []).map((x) => aplicar(x, naBusca!)) };
-    return new Response(JSON.stringify(corpo), { status: resposta.status });
+    return new Response(JSON.stringify(corpo), { status: resposta.status, headers: JSON_CT });
   };
   const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
   const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
@@ -1071,7 +1073,9 @@ test("r21 P1 (r22, G3): GET, item da busca ou os dois declarando outro recurso (
     { rotulo: "object \"Payment\" (caixa) no GET", get: { object: "Payment" }, busca: null, espera: "INCONCLUSIVO" },
     { rotulo: "customer diferente no GET", get: { customer: "cus_outro" }, busca: null, espera: "CONFERIR" },
     { rotulo: "customer ausente só na busca", get: null, busca: { customer: undefined }, espera: "CONFERIR" },
-    { rotulo: "customer ilegível nas duas (igual): concordam", get: { customer: 7 }, busca: { customer: 7 }, espera: "PRONTO" },
+    // r23 (releitura do PRONTO): presente e fora do formato nunca sustenta concordância; antes os dois marcadores "batiam".
+    { rotulo: "customer ilegível nas duas (igual): não prova", get: { customer: 7 }, busca: { customer: 7 }, espera: "INCONCLUSIVO" },
+    { rotulo: "invoiceNumber ilegível nas duas: não prova", get: { invoiceNumber: "a b" }, busca: { invoiceNumber: "a b" }, espera: "INCONCLUSIVO" },
     { rotulo: "invoiceNumber só no GET", get: { invoiceNumber: "000123" }, busca: null, espera: "CONFERIR" },
     { rotulo: "invoiceNumber diferente", get: { invoiceNumber: "000123" }, busca: { invoiceNumber: "000124" }, espera: "CONFERIR" },
     { rotulo: "invoiceNumber igual nas duas", get: { invoiceNumber: "000123" }, busca: { invoiceNumber: "000123" }, espera: "PRONTO" },
@@ -1082,6 +1086,159 @@ test("r21 P1 (r22, G3): GET, item da busca ou os dois declarando outro recurso (
     const d = decidir(observada(linha), await observar(p, linha), agora);
     assert.equal(d.acao, caso.espera, caso.rotulo);
     if (d.acao === "CONFERIR") assert.ok(d.evidencias.includes(`${c.id}:DIVERGENTE`), `${caso.rotulo}: divergente`);
+  }
+});
+
+// ================================================================== r22 (rodada r23): envelope estrito
+/** Resposta montada: status, cabeçalhos e corpo em texto; `redirecionada` marca a resposta como seguida de redirecionamento. */
+function resposta(status: number, corpo: string | null, cabecalhos: Record<string, string> = { ...JSON_CT }, redirecionada = false) {
+  const r = new Response(corpo, { status, headers: cabecalhos });
+  if (redirecionada) Object.defineProperty(r, "redirected", { value: true });
+  return r;
+}
+
+test("r22 P1 (r23, G3): transporte estrito — só 200 com JSON objeto é prova, em GET (INCERTO) e em POST (INCERTO, nunca NAO_ENVIADO)", async () => {
+  let proxima: () => Response = () => resposta(404, null);
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: async () => proxima(), env: ENV });
+  const pagamento = JSON.stringify(cobrancaCrua("pay_1"));
+  const criada = JSON.stringify({ id: "pay_2", status: "PENDING", billingType: "PIX", value: 1, externalReference: "minha", dueDate: "2027-02-01", deleted: false });
+  const criar = () => p.criarCobranca({ cliente: "cus_1", valorCentavos: 100, vencimento: "2027-02-01", descricao: "x", referencia: "minha" });
+  // Controles: 200 com JSON (com ou sem charset) passa nos dois métodos.
+  for (const tipo of ["application/json", "application/json; charset=utf-8", "Application/JSON;charset=UTF-8"]) {
+    proxima = () => resposta(200, pagamento, { "content-type": tipo });
+    assert.equal((await p.consultar("pay_1")).id, "pay_1", tipo);
+    proxima = () => resposta(200, criada, { "content-type": tipo });
+    assert.equal((await criar()).id, "pay_2", tipo);
+  }
+  const ruins: Array<[string, () => Response, () => Response]> = [
+    ["206 com corpo bom", () => resposta(206, pagamento), () => resposta(206, criada)],
+    ["200 com Content-Range", () => resposta(200, pagamento, { ...JSON_CT, "content-range": "bytes 0-10/100" }), () => resposta(200, criada, { ...JSON_CT, "content-range": "items 0-0/1" })],
+    ["204 sem corpo", () => resposta(204, null), () => resposta(204, null)],
+    ["201", () => resposta(201, pagamento), () => resposta(201, criada)],
+    ["202", () => resposta(202, pagamento), () => resposta(202, criada)],
+    ["203", () => resposta(203, pagamento), () => resposta(203, criada)],
+    ["Content-Type text/plain", () => resposta(200, pagamento, { "content-type": "text/plain" }), () => resposta(200, criada, { "content-type": "text/plain" })],
+    ["Content-Type ausente", () => resposta(200, pagamento, {}), () => resposta(200, criada, {})],
+    ["Content-Type parecido", () => resposta(200, pagamento, { "content-type": "application/jsonx" }), () => resposta(200, criada, { "content-type": "application/json-seq" })],
+    ["redirecionada", () => resposta(200, pagamento, JSON_CT, true), () => resposta(200, criada, JSON_CT, true)],
+    ["corpo lista", () => resposta(200, "[" + pagamento + "]"), () => resposta(200, "[" + criada + "]")],
+    ["corpo null", () => resposta(200, "null"), () => resposta(200, "null")],
+    ["corpo número", () => resposta(200, "1"), () => resposta(200, "1")],
+    ["corpo texto", () => resposta(200, "\"ok\""), () => resposta(200, "\"ok\"")],
+    ["corpo vazio", () => resposta(200, ""), () => resposta(200, "")],
+  ];
+  for (const [rotulo, noGet, noPost] of ruins) {
+    proxima = noGet;
+    await assert.rejects(p.consultar("pay_1"), classe("INCERTO"), "GET " + rotulo);
+    proxima = noPost;
+    await assert.rejects(criar(), classe("INCERTO"), "POST " + rotulo);
+  }
+  // POST /customers com 201: INCERTO (pode ter criado), nunca um segundo POST nem NAO_ENVIADO.
+  let posts = 0;
+  const q = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", env: ENV, fetch: async (_url, init) => {
+    if (String(init.method) === "POST") { posts += 1; return resposta(201, JSON.stringify({ id: "cus_9", cpfCnpj: DOC })); }
+    return resposta(200, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }));
+  } });
+  await assert.rejects(q.garantirCliente({ nome: "Maria", cpfCnpj: DOC }), classe("INCERTO"));
+  assert.equal(posts, 1);
+  // Listas: 206 ou Content-Range na página nunca provam fim nem zero.
+  proxima = () => resposta(206, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }));
+  await assert.rejects(p.devolucoes("pay_1"), classe("INCERTO"), "206 em /refunds");
+  await assert.rejects(p.buscarPorReferencia("123e4567-e89b-42d3-a456-426614174000"), classe("INCERTO"), "206 na busca");
+  proxima = () => resposta(200, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }), { ...JSON_CT, "content-range": "items 0-0/0" });
+  await assert.rejects(p.devolucoes("pay_1"), classe("INCERTO"), "Content-Range em /refunds");
+  // Erros de status seguem como antes (404 = NAO_ENCONTRADA; 4xx = RECUSADO; 5xx = INCERTO).
+  proxima = () => resposta(404, "{}");
+  await assert.rejects(p.consultar("pay_1"), classe("NAO_ENCONTRADA"));
+  proxima = () => resposta(400, "{}");
+  await assert.rejects(criar(), classe("RECUSADO"));
+  proxima = () => resposta(503, "{}");
+  await assert.rejects(criar(), classe("INCERTO"));
+});
+
+test("r22 P1 (r23, G3): régua exige object \"list\" no envelope quando presente — clientes, busca pela referência e /refunds", async () => {
+  const lido = (o: unknown) => lerJsonPix(JSON.stringify(o));
+  const pag = (extra: Record<string, unknown>) => ({ hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [], ...extra });
+  assert.equal(criarReguaDePaginas().pagina(lido(pag({ object: "list" })), 0, 100).fim, true, "list");
+  assert.equal(criarReguaDePaginas().pagina(lido(pag({})), 0, 100).fim, true, "ausente aceito");
+  const RUINS = ["customer", "payment", "List", "", 1, null, true, {}, []];
+  for (const v of RUINS) assert.throws(() => criarReguaDePaginas().pagina(lido(pag({ object: v })), 0, 100), classe("INCERTO"), JSON.stringify(v));
+  const REF = "123e4567-e89b-42d3-a456-426614174000";
+  const item = cobrancaCrua("pay_1", { status: "RECEIVED", value: 100, netValue: 98.5, paymentDate: "2027-01-02" });
+  const com = (corpo: unknown) => criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", env: ENV, fetch: async () => resposta(200, JSON.stringify(corpo)) });
+  for (const v of RUINS) {
+    // Busca: o item já visto fica como evidência (parciais), mas a busca não conclui.
+    await assert.rejects(com(pag({ object: v, totalCount: 1, data: [item] })).buscarPorReferencia(REF),
+      (e: unknown) => classe("INCERTO")(e) && (e as ProvedorPixError).parciais.length === 1, "busca " + JSON.stringify(v));
+    await assert.rejects(com(pag({ object: v })).buscarPorReferencia(REF), classe("INCERTO"), "busca vazia " + JSON.stringify(v));
+    // /refunds: zero nunca com o envelope errado; contagem positiva segue segurando.
+    await assert.rejects(com(pag({ object: v })).devolucoes("pay_1"), classe("INCERTO"), "refunds " + JSON.stringify(v));
+    assert.equal(await com(pag({ object: v, totalCount: 1, data: [{ id: "r1" }] })).devolucoes("pay_1"), 1, "refunds positivo " + JSON.stringify(v));
+    // Clientes: envelope errado = INCERTO antes de qualquer POST.
+    let posts = 0;
+    const q = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", env: ENV, fetch: async (_u, init) => {
+      if (String(init.method) === "POST") posts += 1;
+      return resposta(200, JSON.stringify(pag({ object: v })));
+    } });
+    await assert.rejects(q.garantirCliente({ nome: "Maria", cpfCnpj: DOC }), classe("INCERTO"), "clientes " + JSON.stringify(v));
+    assert.equal(posts, 0, "clientes " + JSON.stringify(v) + ": nenhum POST");
+  }
+  // Controles: "list" e ausente.
+  assert.equal((await com(pag({ object: "list", totalCount: 1, data: [item] })).buscarPorReferencia(REF)).length, 1);
+  assert.equal(await com(pag({ object: "list" })).devolucoes("pay_1"), 0);
+  assert.equal(await com(pag({})).devolucoes("pay_1"), 0);
+});
+
+test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 em /refunds, envelope customer na busca e em /refunds) nunca dão PRONTO", async () => {
+  const REF = "123e4567-e89b-42d3-a456-426614174002";
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  // Troca a resposta de /refunds ou da busca pela referência (null = a do simulador).
+  type Troca = ((original: Record<string, unknown>) => Response) | null;
+  let refunds: Troca = null;
+  let busca: Troca = null;
+  const fetch: FetchPix = async (url, init) => {
+    const r = await sim.fetch(url, init);
+    const u = new URL(url);
+    if (String(init?.method ?? "GET") !== "GET") return r;
+    const troca = u.pathname.endsWith("/refunds") ? refunds : /\/payments$/.test(u.pathname) && u.searchParams.has("externalReference") ? busca : null;
+    return troca ? troca(await r.json() as Record<string, unknown>) : r;
+  };
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+  const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
+  sim.pagar("cred", c.id);
+  const linha = { id: REF, empresa_id: "e", conexao_id: "x", pagamento_id: "pg", parcela_id: "pa", valor_centavos: "10000", vencimento: "2027-01-10",
+    id_externo: c.id, copia_e_cola: "qr", estado: "ATIVA", motivo_cancelamento: null, recebimento_id: null, criado_em: "2027-01-01T00:00:00.000Z",
+    parcela_vencimento: "2027-01-10", expira_em: null, acordada_em: null, sem_conclusao_desde: null, avisos_ligados: "0" };
+  const agora = new Date("2027-01-11T12:00:00Z");
+  const { default: ts } = await import("typescript");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const exigir = createRequire(import.meta.url);
+  const extensoes = exigir.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, f: string) => void>;
+  extensoes[".ts"] = (m, f) => m._compile(ts.transpileModule(readFileSync(f, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: f,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, cam: string) => `require(${JSON.stringify(resolve(root, cam))})`), f);
+  const { observada, observar } = exigir(resolve(root, "lib/pagamentos/pix/parcela/conciliacao.ts")) as typeof import("./conciliacao.ts");
+  const decisao = async () => decidir(observada(linha), await observar(p, linha), agora).acao;
+  const casos: Array<{ rotulo: string; refunds: Troca; busca: Troca; pronto: boolean }> = [
+    { rotulo: "controle: simulador", refunds: null, busca: null, pronto: true },
+    { rotulo: "controle: envelope sem object", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), busca: (o) => resposta(200, JSON.stringify({ ...o, object: undefined })), pronto: true },
+    { rotulo: "Astra r22 nº 1: 206 em /refunds com corpo vazio", refunds: () => resposta(206, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] })), busca: null, pronto: false },
+    { rotulo: "206 em /refunds com o corpo do simulador", refunds: (o) => resposta(206, JSON.stringify(o)), busca: null, pronto: false },
+    { rotulo: "Content-Range em /refunds", refunds: (o) => resposta(200, JSON.stringify(o), { ...JSON_CT, "content-range": "items 0-0/0" }), busca: null, pronto: false },
+    { rotulo: "/refunds sem Content-Type JSON", refunds: (o) => resposta(200, JSON.stringify(o), { "content-type": "text/html" }), busca: null, pronto: false },
+    { rotulo: "Astra r22 nº 2: busca com envelope customer e o pagamento em data", refunds: null, busca: (o) => resposta(200, JSON.stringify({ ...o, object: "customer" })), pronto: false },
+    { rotulo: "busca com envelope null", refunds: null, busca: (o) => resposta(200, JSON.stringify({ ...o, object: null })), pronto: false },
+    { rotulo: "busca 206", refunds: null, busca: (o) => resposta(206, JSON.stringify(o)), pronto: false },
+    { rotulo: "Astra r22 nº 3: /refunds com envelope customer e data vazio", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: "customer" })), busca: null, pronto: false },
+    { rotulo: "/refunds com envelope número", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: 7 })), busca: null, pronto: false },
+  ];
+  for (const caso of casos) {
+    refunds = caso.refunds;
+    busca = caso.busca;
+    const acao = await decisao();
+    if (caso.pronto) assert.equal(acao, "PRONTO", caso.rotulo);
+    else assert.notEqual(acao, "PRONTO", caso.rotulo);
   }
 });
 
@@ -1100,7 +1257,11 @@ test("r21 P1 (r22): lerCobranca exige object \"payment\" quando presente na noss
   assert.equal(r.cliente, "cus_1");
   assert.equal(r.fatura, "000123");
   assert.equal("cliente" in ler({ customer: null }), false);
-  assert.equal(ler({ customer: 5 }).cliente, "#ilegivel");
+  // r23: presente e fora do formato, na nossa, = INCERTO (nunca um marcador que "concorda" com outro ilegível); alheia, omitido.
+  for (const extra of [{ customer: 5 }, { customer: "cus 1" }, { invoiceNumber: 123 }, { invoiceNumber: "" }, { customer: {} }]) {
+    assert.throws(() => ler(extra), (e: unknown) => e instanceof ProvedorPixError && e.code === "INCERTO", JSON.stringify(extra));
+  }
+  assert.equal("cliente" in ler({ customer: 5, externalReference: "Pedido 42" }), false);
 });
 
 test("r21 P2 (r22): garantirCliente chama antesDeCriar só no caminho que cria; false ou erro = nenhum POST /customers, NAO_ENVIADO", async () => {

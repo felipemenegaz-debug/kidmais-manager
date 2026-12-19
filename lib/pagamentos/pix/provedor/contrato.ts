@@ -30,7 +30,7 @@ export type CobrancaProvedor = {
   /**
    * r21 P1 (G3): identificadores do recurso que a resposta traz além do id, só para a comparação entre fontes (assinatura):
    * `cliente` = campo `customer` (a quem a cobrança pertence) e `fatura` = `invoiceNumber` (número da cobrança na conta).
-   * Ausente ou null = campo omitido aqui; fora do formato = REFERENCIA_ILEGIVEL. Duas fontes com o mesmo id e valores
+   * Ausente ou null = campo omitido aqui; fora do formato = INCERTO na nossa e omitido na alheia (r23). Duas fontes com o mesmo id e valores
    * diferentes (inclusive um ausente e outro presente) são divergentes: nunca concordância, nunca PRONTO.
    */
   cliente?: string;

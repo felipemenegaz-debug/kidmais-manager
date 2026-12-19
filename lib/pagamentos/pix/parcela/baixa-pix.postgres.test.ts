@@ -50,7 +50,7 @@ const { conectarProvedorPix, desconectarProvedorPix } = carregar<Conexao>("lib/p
 const { bloqueioPixDaParcela } = carregar<Bloqueio>("lib/pagamentos/pix/parcela/bloqueio.ts");
 const { criarSimuladorAsaas } = carregar<Falso>("lib/pagamentos/pix/provedor/falso.ts");
 const { pixDaParcelaDoContrato } = carregar<Recebimento>("lib/pagamentos/pix/recebimento.ts");
-const { confirmarRecebimentoPix, jaConferi } = carregar<Confirmacao>("lib/pagamentos/pix/parcela/confirmacao.ts");
+const { confirmarRecebimentoPix, jaConferi, linhasAbertasPix } = carregar<Confirmacao>("lib/pagamentos/pix/parcela/confirmacao.ts");
 const { baixarRecebimentoNoTenant } = carregar<Baixa>("lib/financeiro/baixa.ts");
 const { hojeBrasilia } = carregar<Banco>("lib/pagamentos/pix/parcela/banco.ts");
 const { montarBrCodeEstatico, crc16 } = carregar<typeof import("../brcode.ts")>("lib/pagamentos/pix/brcode.ts");
@@ -396,7 +396,7 @@ test("166 C1: sem a 166 tudo como hoje; conexão, isolamento, aviso; a leitura s
         const r = await sim.fetch(url, init);
         if (!qrRuim || !String(url).endsWith("/pixQrCode")) return r;
         const payload = ruins++ === 0 ? estatico : "A".repeat(20);
-        return new Response(JSON.stringify({ payload, expirationDate: `${somarDias(FUTURO, 1)} 23:59:59` }), { status: 200 });
+        return new Response(JSON.stringify({ payload, expirationDate: `${somarDias(FUTURO, 1)} 23:59:59` }), { status: 200, headers: { "content-type": "application/json" } });
       };
       const cq = await contrato(db, A, [{ valor: 100, vencimento: FUTURO }]);
       const postsAntes = postsDeCobranca(sim);
@@ -1293,7 +1293,7 @@ test("r9 nº 6: busca que devolve id com outra referência fica inconclusiva; a 
       const a = corpo.data.find((x) => x.id === e.externo)!;
       corpo.data.push({ ...a, id: "pay_alheia_r10", externalReference: randomUUID() });
       corpo.totalCount += 1;
-      return new Response(JSON.stringify(corpo), { status: 200 });
+      return new Response(JSON.stringify(corpo), { status: 200, headers: { "content-type": "application/json" } });
     }) as Deps["fetch"];
     assert.equal(await conciliarCobranca(R.deps({ fetch: comAlheia }), E.id, e.cob.id), "AGUARDANDO", "busca inconclusiva");
     assert.equal(await linhaAberta(R.db, e.c.parcelas[0]), null, "a alheia não abre linha nem vira evidência");
@@ -1828,6 +1828,140 @@ test("r21 P1 (G3): GET ou item da busca declarando outro recurso (object) ou out
     // Controle: o mesmo caminho sem mudança grava (o simulador já manda object "payment").
     const p = await R.pronta(E, cred);
     assert.equal((await R.clicar(E, p.linha, R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, "GET", "object", "payment") }))).ok, true);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r22 P1 (r23, G3): 206 em /refunds, envelope de outro recurso na busca ou em /refunds: o clique recusa sem gravar recebimento", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r23-envelope";
+    const { E } = await R.empresa(cred);
+    /** Troca a resposta de /refunds ou da busca pela referência (GET) pela que o caso monta a partir da do simulador. */
+    const trocar = (alvo: "REFUNDS" | "BUSCA", montar: (o: Record<string, unknown>) => Response) => (async (url: string, init: RequestInit) => {
+      const r = await R.sim.fetch(url, init);
+      const u = new URL(url);
+      const eh = String(init.method ?? "GET") === "GET"
+        && (alvo === "REFUNDS" ? u.pathname.endsWith("/refunds") : u.pathname.endsWith("/payments") && u.searchParams.has("externalReference"));
+      return eh ? montar(await r.json() as Record<string, unknown>) : r;
+    }) as Deps["fetch"];
+    const JSON_CT = { "content-type": "application/json" };
+    const casos: Array<[string, "REFUNDS" | "BUSCA", (o: Record<string, unknown>) => Response]> = [
+      ["206 em /refunds com corpo vazio", "REFUNDS", () => new Response(JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }), { status: 206, headers: JSON_CT })],
+      ["busca com envelope customer e o pagamento em data", "BUSCA", (o) => new Response(JSON.stringify({ ...o, object: "customer" }), { status: 200, headers: JSON_CT })],
+      ["/refunds com envelope customer e data vazio", "REFUNDS", (o) => new Response(JSON.stringify({ ...o, object: "customer" }), { status: 200, headers: JSON_CT })],
+      ["/refunds sem Content-Type JSON", "REFUNDS", (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "text/plain" } })],
+    ];
+    for (const [rotulo, alvo, montar] of casos) {
+      const p = await R.pronta(E, cred);
+      const r = await R.clicar(E, p.linha, R.deps({ fetch: trocar(alvo, montar) }));
+      assert.deepEqual(r, { ok: false, motivo: "OBSERVACAO_DIFERENTE" }, rotulo);
+      assert.deepEqual(await recebimentos(R.db, p.c.pagamento), [], rotulo + ": nada gravado");
+      assert.notEqual((await linhaAberta(R.db, p.c.parcelas[0]))?.tipo, "PRONTO", rotulo);
+      assert.equal((await cobrancas(R.db, p.c.parcelas[0]))[0].estado, "ATIVA", rotulo + ": a cobrança segue sem recebimento");
+    }
+    // Controle: o mesmo caminho com o envelope "list" (o do simulador) grava.
+    const p = await R.pronta(E, cred);
+    assert.equal((await R.clicar(E, p.linha, R.deps({ fetch: trocar("REFUNDS", (o) => new Response(JSON.stringify(o), { status: 200, headers: JSON_CT })) }))).ok, true);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginadas; outra empresa não vê; linha fechada sai; linhaId e revisão servem às duas resoluções", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const credA = "cred-r23-lista-a";
+    const credB = "cred-r23-lista-b";
+    const { E: A } = await R.empresa(credA);
+    const { E: B } = await R.empresa(credB);
+    const prontas = [await R.pronta(A, credA), await R.pronta(A, credA), await R.pronta(A, credA)];
+    // Uma linha CONFERIR em A (sem sugestão) e uma PRONTO em B.
+    const conf = await R.emitida(A);
+    await R.gravarLinha(conf.cob, A, conf.c.parcelas[0], { tipo: "CONFERIR", evidencias: ["SEM_CONCLUSAO:teste"] });
+    const deB = await R.pronta(B, credB);
+    const estado = async () => (await R.db.query<{ n: string }>(`SELECT md5(string_agg(id::text || estado || tipo || revisao::text, ',' ORDER BY id)) AS n FROM pix_a_conferir`)).rows[0].n;
+    const antes = await estado();
+
+    // Paginação: 2 + 2, ordem estável (abertura, id), sem repetir nem pular.
+    const p1 = ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { limite: 2 }));
+    assert.equal(p1.linhas.length, 2);
+    assert.ok(p1.proximo);
+    const p2 = ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { limite: 2, depois: p1.proximo }));
+    assert.equal(p2.linhas.length, 2);
+    assert.equal(p2.proximo, null);
+    const todas = [...p1.linhas, ...p2.linhas];
+    assert.equal(new Set(todas.map((l) => l.linhaId)).size, 4);
+    assert.deepEqual(todas.map((l) => l.abertaEm), [...todas.map((l) => l.abertaEm)].sort());
+    assert.deepEqual(ok(await linhasAbertasPix(R.deps(), sessaoDe(A))).linhas, todas, "página padrão = as mesmas, na mesma ordem");
+    // Campos: parcela, contrato, cobrança, valor e a sugestão gravada (PRONTO); CONFERIR sem sugestão.
+    const pr = todas.find((l) => l.parcelaId === prontas[0].c.parcelas[0])!;
+    assert.equal(pr.tipo, "PRONTO");
+    assert.equal(pr.contratoId, prontas[0].c.contrato);
+    assert.equal(pr.pagamentoId, prontas[0].c.pagamento);
+    assert.equal(pr.cobrancaId, prontas[0].cob.id);
+    assert.deepEqual([pr.numeroParcela, pr.valorCentavos, pr.vencimento, pr.parcelaVencimento], [1, 10000, FUTURO, FUTURO]);
+    assert.deepEqual(pr.sugestao && [pr.sugestao.pagamentoProvedorId, pr.sugestao.valorCentavos, pr.sugestao.taxaCentavos], [prontas[0].externo, 10000, 150]);
+    assert.equal(pr.revisao, prontas[0].linha.revisao);
+    const cf = todas.find((l) => l.parcelaId === conf.c.parcelas[0])!;
+    assert.deepEqual([cf.tipo, cf.sugestao, cf.evidencias], ["CONFERIR", null, ["SEM_CONCLUSAO:teste"]]);
+    // Nada de documento, credencial ou token no que volta.
+    const texto = JSON.stringify(todas);
+    for (const segredo of [credA, credB, A.token, B.token, CPF]) assert.equal(texto.includes(segredo), false, "segredo na lista");
+    // Só leitura: nenhuma linha mudou (estado, tipo, revisão) e nenhum recebimento.
+    assert.equal(await estado(), antes, "a leitura não muda nada");
+    for (const p of prontas) assert.deepEqual(await recebimentos(R.db, p.c.pagamento), []);
+
+    // B vê só a sua; a sessão de B declarando A não se prova; cursor de A não abre nada de A para B.
+    const doB = ok(await linhasAbertasPix(R.deps(), sessaoDe(B)));
+    assert.deepEqual(doB.linhas.map((l) => l.cobrancaId), [deB.cob.id]);
+    // O cursor é só posição (abertura, id): com o de A, B continua vendo apenas as próprias linhas.
+    for (const l of ok(await linhasAbertasPix(R.deps(), sessaoDe(B), { limite: 100, depois: p1.proximo })).linhas) assert.equal(l.cobrancaId, deB.cob.id);
+    await assert.rejects(linhasAbertasPix(R.deps(), { ...B.sessao, empresa_ativa_id: A.id } as never), /não comprova/);
+    // RLS no papel sem BYPASSRLS: a mesma leitura de B, com a consulta da lista rodando como esse papel (a prova de tenant
+    // roda antes, como dono), também não vê A; transação desfeita.
+    const comPapel: Deps["transacao"] = async (trabalho) => {
+      await R.db.query("BEGIN");
+      try {
+        await R.db.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kidmais166_teste_rls') THEN CREATE ROLE kidmais166_teste_rls NOLOGIN; END IF; END $$`);
+        await R.db.query("GRANT SELECT ON pix_a_conferir, parcela_cobrancas_pix, pagamentos, contrato_versoes TO kidmais166_teste_rls");
+        const base = executor(R.db);
+        let trocou = false;
+        const comTroca = { ...base, query: async (sql: string, params?: unknown[]) => {
+          if (!trocou && sql.includes("FROM pix_a_conferir l")) {
+            trocou = true;
+            await R.db.query("SET LOCAL ROLE kidmais166_teste_rls");
+            const papel = (await R.db.query<{ b: boolean; s: boolean }>("SELECT rolbypassrls AS b, rolsuper AS s FROM pg_roles WHERE rolname = current_user")).rows[0];
+            assert.deepEqual(papel, { b: false, s: false });
+            try {
+              return await base.query(sql, params as never);
+            } finally {
+              await R.db.query("RESET ROLE");
+            }
+          }
+          return base.query(sql, params as never);
+        } } as DbExecutor;
+        const r = await trabalho(comTroca);
+        assert.equal(trocou, true, "a consulta da lista rodou com o papel restrito");
+        return r;
+      } finally {
+        await R.db.query("ROLLBACK");
+      }
+    };
+    assert.deepEqual(ok(await linhasAbertasPix(R.deps({ transacao: comPapel }), sessaoDe(B))).linhas.map((l) => l.cobrancaId), [deB.cob.id]);
+    assert.equal(ok(await linhasAbertasPix(R.deps({ transacao: comPapel }), sessaoDe(A))).linhas.length, 4);
+    // Pedido inválido.
+    for (const pedido of [{ limite: 0 }, { limite: 101 }, { limite: 1.5 }, { limite: Number.NaN }, { depois: "lixo!" }, { depois: Buffer.from("2026-01-01|x").toString("base64url") }]) {
+      assert.deepEqual(await linhasAbertasPix(R.deps(), sessaoDe(A), pedido), { ok: false, motivo: "PEDIDO_INVALIDO" }, JSON.stringify(pedido));
+    }
+
+    // O linhaId e a revisão devolvidos servem às duas resoluções; a linha fechada sai da lista.
+    const r = ok(await confirmarRecebimentoPix(R.deps(), sessaoDe(A), { linhaId: pr.linhaId, revisao: pr.revisao }, { token: A.token, requestId: randomUUID() }));
+    assert.ok(r.recebimentoId);
+    ok(await jaConferi(R.deps(), sessaoDe(A), { linhaId: cf.linhaId, revisao: cf.revisao }));
+    const depois = ok(await linhasAbertasPix(R.deps(), sessaoDe(A)));
+    assert.deepEqual(depois.linhas.map((l) => l.linhaId).sort(), todas.filter((l) => l !== pr && l !== cf).map((l) => l.linhaId).sort());
   } finally {
     await R.fechar();
   }

@@ -259,8 +259,10 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
   // (já é descartada pela referência). AUSENTE continua aceito (testes antigos e respostas sem o campo).
   campo(() => { if (p.object !== undefined && p.object !== 'payment') throw new ProvedorPixError('INCERTO'); }, undefined);
   // r21 P1 (G3): os outros identificadores do recurso (customer e invoiceNumber) vão para a comparação entre fontes.
-  const cliente = identificadorDoRecurso(p.customer);
-  const fatura = identificadorDoRecurso(p.invoiceNumber);
+  // r23 (releitura do PRONTO): presente e fora do formato, na nossa, = INCERTO (antes virava um marcador igual nas duas
+  // fontes, e dois valores ilegíveis "concordavam"). Alheia: neutro (null). Ausente ou null = campo omitido, aceito.
+  const cliente = campo(() => identificadorDoRecurso(p.customer), null);
+  const fatura = campo(() => identificadorDoRecurso(p.invoiceNumber), null);
   return {
     id,
     status: campo(() => texto(p.status, /^[A-Z_]{1,60}$/), 'ILEGIVEL'),
@@ -281,10 +283,10 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
   };
 }
 
-/** r21 P1: identificador do recurso como texto opaco para comparar fontes; ausente/null = null; fora do formato = marcador. */
+/** r21 P1: identificador do recurso como texto opaco para comparar fontes; ausente/null = null; fora do formato = INCERTO (r23). */
 function identificadorDoRecurso(valor: unknown): string | null {
   if (valor == null) return null;
-  return typeof valor === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(valor) ? valor : REFERENCIA_ILEGIVEL;
+  return texto(valor, /^[A-Za-z0-9_.:-]{1,100}$/);
 }
 
 function lista(bruto: unknown): unknown[] {
@@ -316,7 +318,12 @@ export function criarReguaDePaginas(opcoes: { exigeTotal?: boolean } = {}) {
     /** Confere a página pedida com (offset, limit); devolve os itens e se a lista acabou. */
     pagina(bruto: unknown, offsetPedido: number, limitPedido: number): { itens: unknown[]; fim: boolean } {
       const d = lista(bruto);
-      const r = bruto as { hasMore?: unknown; offset?: unknown; limit?: unknown; totalCount?: unknown };
+      const r = bruto as { object?: unknown; hasMore?: unknown; offset?: unknown; limit?: unknown; totalCount?: unknown };
+      // r22 P1 (r23, G3): o discriminador do ENVELOPE, quando presente (inclusive null), tem de ser exatamente "list"; outro
+      // valor ou tipo descreve outro recurso e a página não prova fim, nem zero, nem ausência = INCERTO. Ausente continua
+      // aceito (testes antigos montam a página sem ele; o Asaas e o simulador sempre o mandam). A evidência positiva já
+      // entregue antes da régua (aoLer da busca, contagem positiva das devoluções) continua segurando.
+      if (r.object !== undefined && r.object !== 'list') throw new ProvedorPixError('INCERTO');
       if (typeof r.hasMore !== 'boolean') throw new ProvedorPixError('INCERTO');
       if (offsetPedido !== acumulado) throw new ProvedorPixError('INCERTO');
       if (r.offset !== undefined && inteiroDoProvedor(r.offset) !== offsetPedido) throw new ProvedorPixError('INCERTO');
@@ -416,8 +423,28 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         if (resposta.status >= 400 && resposta.status < 500 && resposta.status !== 408 && resposta.status !== 429) throw new ProvedorPixError('RECUSADO');
         throw new ProvedorPixError('INCERTO');
       }
+      // r22 P1 (r23, G3) — ENVELOPE ESTRITO DO TRANSPORTE, o ponto único por onde passa TODA chamada ao provedor. Sucesso é
+      // só a resposta exata esperada; o resto nunca é prova:
+      // - status exatamente 200, em GET e em POST. O Asaas documenta 200 na criação (POST /customers e POST /payments) e o
+      //   simulador devolve 200; nenhum código depende de 201. Qualquer outro 2xx (201, 202, 203, 204, 206...) não é prova;
+      // - sem Content-Range (resposta parcial de um recurso nunca é o recurso inteiro);
+      // - redirecionamento seguido (`redirected`) não é a resposta pedida (o fetch já usa redirect: 'error');
+      // - Content-Type application/json (parâmetros como charset aceitos);
+      // - corpo inteiro (lerCorpo, mesmo prazo e mesmo teto) em JSON estrito (lerJsonPix) e OBJETO (nem lista, nem null, nem
+      //   texto ou número soltos).
+      // Classe: sempre INCERTO. Num GET = inconclusivo. Num POST = "enviado sem resposta conclusiva" (a mesma classe do 5xx
+      // e do tempo esgotado): o POST pode ter criado algo, nunca vira NAO_ENVIADO.
+      const tipo = resposta.headers.get('content-type');
+      if (resposta.status !== 200 || resposta.redirected || resposta.headers.has('content-range')
+        || !tipo || !/^application\/json\s*(;|$)/i.test(tipo.trim())) {
+        void resposta.body?.cancel().catch(() => undefined);
+        throw new ProvedorPixError('INCERTO');
+      }
       // Nunca JSON.parse (r14 P1): números ficam como o literal e chave repetida é INCERTO (lerJsonPix).
-      return lerJsonPix(await lerCorpo(resposta, abortado));
+      const corpoLido = lerJsonPix(await lerCorpo(resposta, abortado));
+      if (corpoLido === null || typeof corpoLido !== 'object' || Array.isArray(corpoLido) || corpoLido instanceof LiteralNumerico)
+        throw new ProvedorPixError('INCERTO');
+      return corpoLido;
     } finally {
       clearTimeout(timer);
       controle.abort();

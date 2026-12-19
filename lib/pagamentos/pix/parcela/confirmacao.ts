@@ -15,6 +15,9 @@
  * jaConferi (linha CONFERIR → VISTO): a equipe conferiu no provedor. Resolve a linha e aposenta do nosso lado a cobrança
  * DESSA linha se ainda estava em leitura (CRIANDO, INCERTA, ATIVA), no mesmo commit. Nunca grava dinheiro.
  *
+ * linhasAbertasPix (r23): leitura paginada das linhas abertas da empresa, com o que a equipe precisa para as duas
+ * resoluções acima. Só leitura.
+ *
  * Quem pode: quem já registra recebimento manual (a mesma prova de tenant da rota de contas a receber, sem papel extra).
  */
 import type { DbExecutor } from '../../../db/contracts';
@@ -214,6 +217,90 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoParaT
     }
     throw erro;
   }
+}
+
+/** Tamanho padrão e teto fixo da página da lista aberta (r23). */
+export const LINHAS_PIX_PADRAO = 50;
+export const LINHAS_PIX_MAX = 100;
+export type PedidoLinhasAbertas = { limite?: number; depois?: string | null };
+export type LinhaAbertaPix = {
+  /** linhaId + revisao = o PedidoLinha que confirmarRecebimentoPix e jaConferi recebem. */
+  linhaId: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; abertaEm: string;
+  /** A parcela e o contrato a que a linha se refere (como na tela do contrato). */
+  parcelaId: string; numeroParcela: number; parcelaVencimento: string; pagamentoId: string; contratoId: string | null;
+  /** A cobrança Pix nossa da linha: valor e vencimento enviados ao provedor. */
+  cobrancaId: string; valorCentavos: number; vencimento: string;
+  /** Resumo já gravado na linha (só identificadores do provedor, situação e valores; sem documento, credencial nem token). */
+  evidencias: string[]; evidenciasTotal: number;
+  /** O crédito sugerido (só em PRONTO): id do pagamento no provedor, valor, tarifa e data. */
+  sugestao: { pagamentoProvedorId: string; valorCentavos: number; taxaCentavos: number; pagoEm: string } | null;
+};
+export type ResultadoLinhasAbertas =
+  | { ok: true; linhas: LinhaAbertaPix[]; proximo: string | null }
+  | { ok: false; motivo: 'INDISPONIVEL' | 'PEDIDO_INVALIDO' };
+
+const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const cursorDe = (criado: string, id: string) => Buffer.from(`${criado}|${id}`, 'utf8').toString('base64url');
+function lerCursor(cursor: string): { criado: string; id: string } | null {
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) return null;
+  const m = CURSOR.exec(Buffer.from(cursor, 'base64url').toString('utf8'));
+  return m ? { criado: m[1], id: m[2] } : null;
+}
+
+/**
+ * r22 P2 (r23): leitura das linhas ABERTAS da lista pix_a_conferir da empresa, para a equipe agir (a tela fica na C2).
+ * Só leitura: não cria, não confirma, não muda estado (G1 intacta); desenho reduzido D-RD-1: PRONTO tem "Confirmar
+ * recebimento", CONFERIR só "Já conferi" (registrar dinheiro de caso fora do normal segue no financeiro).
+ * Quem pode: a mesma prova de tenant do clique e do "Já conferi" (executarNoTenant pela sessão; empresa nunca vem do
+ * pedido). Escopo da 166 (escopoPix) e filtro explícito por empresa. Ordem estável (abertura, id); a página tem no máximo
+ * LINHAS_PIX_MAX; o cursor `depois` é opaco (a última linha da página anterior) e validado; inválido = PEDIDO_INVALIDO.
+ * Linha que muda de tipo ou revisão não troca de lugar (a abertura não muda); linha resolvida sai da lista.
+ */
+export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoParaTenant, pedido: PedidoLinhasAbertas = {}): Promise<ResultadoLinhasAbertas> {
+  const limite = pedido.limite ?? LINHAS_PIX_PADRAO;
+  if (!Number.isSafeInteger(limite) || limite < 1 || limite > LINHAS_PIX_MAX) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
+  const depois = pedido.depois == null ? null : lerCursor(pedido.depois);
+  if (pedido.depois != null && !depois) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
+  return naTransacao(deps, sessao, async (tx, tenant): Promise<ResultadoLinhasAbertas> => {
+    if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
+    const empresa = tenant.empresaComprovada;
+    await escopoPix(tx, empresa);
+    const linhas = (await tx.query<{
+      id: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; criado: string; parcela_id: string; numero_parcela: number; parcela_vencimento: string;
+      pagamento_id: string; contrato_id: string | null; cobranca_id: string; valor_centavos: string; vencimento: string; evidencias: string[];
+      evidencias_total: number; sugestao_pagamento_id: string | null; sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null;
+      sugestao_pago_em: string | null;
+    }>(
+      `SELECT l.id::text, l.revisao, l.tipo, to_char(l.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS criado,
+              l.parcela_id::text, c.numero_parcela, c.parcela_vencimento::text, c.pagamento_id::text, v.contrato_id::text,
+              c.id::text AS cobranca_id, c.valor_centavos::text, c.vencimento::text, l.evidencias, l.evidencias_total,
+              l.sugestao_pagamento_id, l.sugestao_valor_centavos::text, l.sugestao_taxa_centavos::text, l.sugestao_pago_em::text
+         FROM pix_a_conferir l
+         JOIN parcela_cobrancas_pix c ON c.id = l.cobranca_id AND c.empresa_id = l.empresa_id
+         LEFT JOIN pagamentos p ON p.id = c.pagamento_id
+         LEFT JOIN contrato_versoes v ON v.id = p.contrato_versao_id
+        WHERE l.empresa_id = $1::uuid AND l.estado = 'ABERTO'
+          AND ($2::timestamptz IS NULL OR (l.criado_em, l.id) > ($2::timestamptz, $3::uuid))
+        ORDER BY l.criado_em, l.id
+        LIMIT $4`,
+      [empresa, depois?.criado ?? null, depois?.id ?? null, limite + 1])).rows;
+    const pagina = linhas.slice(0, limite);
+    const ultima = pagina[pagina.length - 1];
+    return {
+      ok: true,
+      linhas: pagina.map((l) => ({
+        linhaId: l.id, revisao: l.revisao, tipo: l.tipo, abertaEm: l.criado,
+        parcelaId: l.parcela_id, numeroParcela: Number(l.numero_parcela), parcelaVencimento: l.parcela_vencimento, pagamentoId: l.pagamento_id,
+        contratoId: l.contrato_id, cobrancaId: l.cobranca_id, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
+        evidencias: [...l.evidencias], evidenciasTotal: l.evidencias_total,
+        sugestao: l.sugestao_pagamento_id === null ? null : {
+          pagamentoProvedorId: l.sugestao_pagamento_id, valorCentavos: Number(l.sugestao_valor_centavos),
+          taxaCentavos: Number(l.sugestao_taxa_centavos), pagoEm: l.sugestao_pago_em!,
+        },
+      })),
+      proximo: linhas.length > limite && ultima ? cursorDe(ultima.criado, ultima.id) : null,
+    };
+  });
 }
 
 /**
