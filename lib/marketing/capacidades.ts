@@ -1,5 +1,5 @@
 import type { DbExecutor } from "../db/contracts.ts";
-import type { TenantComprovado } from "../saas/provar-tenant.ts";
+import type { TenantComprovado, TenantLido } from "../saas/provar-tenant.ts";
 import { MarketingError } from "./erros.ts";
 
 /**
@@ -37,7 +37,7 @@ export function eGestao(tenant: Pick<TenantComprovado, "papelAtual">) {
 }
 
 /** Capacidades efetivas da membership comprovada (Gestão: todas). */
-export async function capacidadesDoTenant(tx: DbExecutor, tenant: TenantComprovado): Promise<CapacidadeMarketing[]> {
+export async function capacidadesDoTenant(tx: DbExecutor, tenant: TenantComprovado | TenantLido): Promise<CapacidadeMarketing[]> {
   if (eGestao(tenant)) return [...CAPACIDADES_MARKETING];
   const r = await tx.query<{ capacidade: string }>(
     `SELECT capacidade FROM marketing_membership_capacidades
@@ -50,7 +50,7 @@ export async function capacidadesDoTenant(tx: DbExecutor, tenant: TenantComprova
   return concedidas;
 }
 
-export async function exigirCapacidadeMarketing(tx: DbExecutor, tenant: TenantComprovado, capacidade: CapacidadeMarketing) {
+export async function exigirCapacidadeMarketing(tx: DbExecutor, tenant: TenantComprovado | TenantLido, capacidade: CapacidadeMarketing) {
   const efetivas = await capacidadesDoTenant(tx, tenant);
   if (!efetivas.includes(capacidade)) {
     throw new MarketingError("MARKETING_SEM_PERMISSAO", "Seu acesso nesta empresa não inclui esta ação de Marketing. Peça à Gestão.", 403, { capacidade });

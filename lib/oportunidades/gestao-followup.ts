@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { atualizarMcpSchema, atualizarSchema, LIMITE_RASCUNHO, type Alvo } from './modelo.ts';
 import { registrarEventoHistorico } from '../clientes/repositories/historico.repository.ts';
 import type { DbExecutor } from '../db/contracts.ts';
-import type { TenantComprovado } from '../saas/provar-tenant.ts';
+import type { TenantComprovado, TenantLido } from '../saas/provar-tenant.ts';
 import { travarConfiguracaoAgenda } from '../agenda/trava-configuracao.ts';
 import { hojeSaoPaulo } from '../marketing/utm.ts';
 import { conflito, MarketingError } from '../marketing/erros.ts';
@@ -15,7 +15,7 @@ import { acaoAberta, clienteDoAlvo, concluirAcao, executarOportunidade, exigirRe
  * A versão é o hash do item inteiro, e `responsavelId` é o responsável efetivo da ação aberta (fila-comercial.ts): uma
  * troca só da ação pelo MCP muda a versão, e o painel aberto antes recebe o conflito ao salvar (Astra r8).
  */
-export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Alvo, pagina?:Pagina) {
+export async function lerFila(tx: DbExecutor, tenant: TenantComprovado | TenantLido, alvo?:Alvo, pagina?:Pagina) {
   if (!(await temRascunhoFollowup(tx))) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
   const hoje = hojeSaoPaulo();
   const { itens, total } = await filaComercial(tx, tenant.empresaComprovada, hoje, Date.now(), alvo, pagina);
@@ -25,7 +25,7 @@ export async function lerFila(tx: DbExecutor, tenant: TenantComprovado, alvo?:Al
 export type ItemFila = Awaited<ReturnType<typeof lerFila>>['itens'][number];
 
 /** Os contadores do Dashboard, contados no banco sobre a mesma classificação da fila (sem carregar os cartões). */
-export async function resumoFila(tx: DbExecutor, tenant: TenantComprovado) {
+export async function resumoFila(tx: DbExecutor, tenant: TenantComprovado | TenantLido) {
   if (!(await temRascunhoFollowup(tx))) throw new MarketingError('FOLLOWUP_INDISPONIVEL','A fila comercial aguarda a atualização do banco.',503);
   return resumoFilaComercial(tx, tenant.empresaComprovada, hojeSaoPaulo(), Date.now());
 }

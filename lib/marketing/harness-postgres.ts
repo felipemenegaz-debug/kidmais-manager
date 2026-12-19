@@ -97,13 +97,29 @@ export function pedido(url: string, corpo?: unknown, metodo = corpo === undefine
     async text() { return texto; }, async json() { return JSON.parse(texto); } };
 }
 
+/**
+ * withTenantLeitura das rotas de leitura na conexão da suíte: a prova e a conferência da sessão são as reais, com a sessão
+ * da suíte valendo como relida (não há cookie nem linha de sessão aqui), e o SAVEPOINT fica READ ONLY, para uma gravação
+ * escondida continuar dando 25006. A releitura pelo token: lib/autenticacao/leitura-do-tenant.postgres.test.ts.
+ */
+export function leituraDoTenantNaSuite(c: Client, provar: () => Pick<typeof import("../saas/provar-tenant.ts"), "executarNoTenantLeituraConferida">) {
+  const transacao = porSavepoint(c);
+  const withTenantLeitura: typeof import("../autenticacao/leitura-do-tenant.ts").withTenantLeitura = (sessao, _token, empresa, work) => transacao(async (tx) => {
+    await c.query("SET TRANSACTION READ ONLY");
+    return provar().executarNoTenantLeituraConferida(tx, sessao, sessao, empresa, work);
+  });
+  return { withTenantLeitura };
+}
+
 /** Carrega um módulo real (rota ou serviço) com o banco dublado pela conexão da suíte e a guarda administrativa dublada. */
 export function carregarComBanco(arquivo: string, c: Client, sessaoAtual: () => unknown, extras: Record<string, unknown> = {}, cache = new Map()) {
-  return carregarModulo(arquivo, {
+  const dubles: Record<string, unknown> = {
     "db/postgres": { db: () => executor(c), withTransaction: porSavepoint(c) },
-    "http/admin-crm-api": { exigirApiAdminCrmDisponivel: async () => sessaoAtual() },
+    "http/admin-crm-api": { exigirApiAdminCrmDisponivel: async () => sessaoAtual(), tokenAdmin: () => "" },
+    "autenticacao/leitura-do-tenant": leituraDoTenantNaSuite(c, () => carregarModulo("lib/saas/provar-tenant.ts", dubles, cache) as unknown as typeof import("../saas/provar-tenant.ts")),
     ...extras,
-  }, cache);
+  };
+  return carregarModulo(arquivo, dubles, cache);
 }
 
 export type Resposta = { status: number; headers: Headers; json(): Promise<{ ok: boolean; data?: Record<string, unknown> & unknown; erro?: string; codigo?: string }>; text(): Promise<string> };

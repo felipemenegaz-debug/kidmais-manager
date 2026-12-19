@@ -76,6 +76,10 @@ export const GUARDAS: readonly Guarda[] = [
     motivo: "Marketing em duas fases: chama a guarda recebida (índice 1), tenant, plano e capacidade.",
   },
   {
+    nome: "rotaMarketingLeitura", modulo: "lib/marketing/http", tipo: "SESSAO_ADMIN", liga: [], argumentoGuarda: 1,
+    motivo: "Marketing só leitura (GET/HEAD): chama a guarda recebida (índice 1); tenant sem travas, plano e capacidade.",
+  },
+  {
     nome: "rotaSatisfacaoAdmin", modulo: "lib/satisfacao/admin-http", tipo: "SESSAO_ADMIN", liga: [], argumentoGuarda: 1,
     motivo: "Pesquisa de satisfação (admin): chama a guarda recebida (índice 1), tenant e plano.",
   },

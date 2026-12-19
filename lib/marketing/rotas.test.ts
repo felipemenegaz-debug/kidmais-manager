@@ -21,7 +21,7 @@ test('cobertura: toda API administrativa de Marketing passa pela guarda; plano e
     assert.ok(!/empresaId\s*:\s*(corpo|input|acao)\./.test(f), `${r}: empresa nunca vem do corpo`);
     if (basicas.includes(r)) { assert.match(f, /plano: false/, r); continue; }
     assert.ok(!/plano: false/.test(f), `${r}: Marketing exige o plano`);
-    assert.ok(/rotaMarketing(Depois)?\(/.test(f) || /exigirRecursoPlano\(tx, tenant\.empresaComprovada, "MARKETING"\)/.test(f), `${r}: plano MARKETING`);
+    assert.ok(/rotaMarketing(Depois|Leitura)?\(/.test(f) || /exigirRecursoPlano\(tx, tenant\.empresaComprovada, "MARKETING"\)/.test(f), `${r}: plano MARKETING`);
     assert.ok(/MARKETING_(VISUALIZAR|CAMPANHAS_EDITAR|SITE_EDITAR|SITE_PUBLICAR|DOMINIO_CONFIGURAR|AUTOMACOES_GERIR)|exigirGestaoNoTenant/.test(f), `${r}: capacidade ou Gestão`);
   }
   // Contato captado (dado do Marketing) não fica aberto pela rota básica de origem.
@@ -29,7 +29,8 @@ test('cobertura: toda API administrativa de Marketing passa pela guarda; plano e
 });
 
 type Resposta = { status: number; json(): Promise<{ ok: boolean; codigo?: string; data?: unknown }> };
-type ModHttp = { rotaMarketing(request: unknown, guarda: unknown, opcoes: unknown, work: (ctx: { tenant: { empresaComprovada: string } }) => Promise<unknown>): Promise<Resposta> };
+type Molde = (request: unknown, guarda: unknown, opcoes: unknown, work: (ctx: { tenant: { empresaComprovada: string } }) => Promise<unknown>) => Promise<Resposta>;
+type ModHttp = { rotaMarketing: Molde; rotaMarketingLeitura: Molde };
 
 function carregarHttp(cenario: { papel: string; concessoes?: string[]; plano?: boolean; erroSql?: { code: string; message: string } }) {
   const tenant = { empresaComprovada: EMPRESA_A, membershipId: 'm-1', usuarioId: 'u-1', papelAtual: cenario.papel };
@@ -41,11 +42,31 @@ function carregarHttp(cenario: { papel: string; concessoes?: string[]; plano?: b
   return carregarModulo('lib/marketing/http.ts', {
     'db/postgres': { db: () => tx, withTransaction: async (w: (t: unknown) => unknown) => w(tx) },
     'saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, w: (t: unknown, te: unknown) => unknown) => w(tx, tenant) },
+    'http/admin-crm-api': { tokenAdmin: () => 'token-sintetico' },
+    'autenticacao/leitura-do-tenant': { withTenantLeitura: async (s: { id: string }, token: string, e: unknown, w: (t: unknown, te: unknown) => unknown) => {
+      assert.deepEqual([s.id, token, e], ['s', 'token-sintetico', null]);
+      return w(tx, tenant);
+    } },
     'assinatura/recursos-plano': { exigirRecursoPlano: async () => { if (cenario.plano === false) throw Object.assign(new Error('Fora do plano'), { name: 'ClienteServiceError', code: 'RECURSO_FORA_DO_PLANO', httpStatus: 403, details: {} }); } },
     'clientes/services': { isClienteServiceError: (e: { name?: string }) => e?.name === 'ClienteServiceError' },
   }) as unknown as ModHttp;
 }
 const guarda = async () => ({ id: 's', usuario_id: 'u-1', empresa_ativa_id: EMPRESA_A });
+
+test('molde de leitura: mesmo status, código e ordem (plano antes da capacidade) do molde travado', async () => {
+  for (const cenario of [
+    { papel: 'ADMINISTRATIVO' }, { papel: 'ADMINISTRATIVO', plano: false }, { papel: 'ADMINISTRATIVO', concessoes: ['MARKETING_VISUALIZAR'] },
+    { papel: 'REPRESENTANTE_AUTORIZADO' }, { papel: 'REPRESENTANTE_AUTORIZADO', plano: false },
+  ]) {
+    const m = carregarHttp(cenario);
+    const [travada, leitura] = await Promise.all([m.rotaMarketing, m.rotaMarketingLeitura].map(async (molde) => {
+      const r = await molde({}, guarda, { capacidade: 'MARKETING_VISUALIZAR' }, async ({ tenant }) => tenant.empresaComprovada);
+      return { status: r.status, corpo: await r.json() };
+    }));
+    assert.deepEqual(leitura, travada, JSON.stringify(cenario));
+    assert.equal(leitura.status, cenario.plano === false || (cenario.papel === 'ADMINISTRATIVO' && !cenario.concessoes) ? 403 : 200);
+  }
+});
 
 test('permissões: Equipe sem concessão recebe 403; concessão de visualizar libera leitura e não libera edição; Gestão tem tudo', async () => {
   const semConcessao = await carregarHttp({ papel: 'ADMINISTRATIVO' }).rotaMarketing({}, guarda, { capacidade: 'MARKETING_VISUALIZAR' }, async () => 'dados');
