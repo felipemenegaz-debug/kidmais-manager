@@ -53,14 +53,16 @@ export async function resumoDaConversa(tx: DbExecutor, empresa: string, ambiente
 
 /**
  * Para a tela: a 082 está aplicada (Wall-e, biblioteca completa), o resumo da conversa aberta e o link público da empresa.
- * O link é a ÚLTIMA leitura de propósito: linkDisponibilidadeDaEmpresa responde PAGINA_INDISPONIVEL quando o SQL falha, e
- * a transação fica abortada; nada pode ser consultado depois dele. O `acesso` vem sempre de fora (a leitura do GET).
+ * O link tem um SAVEPOINT só dele: linkDisponibilidadeDaEmpresa responde PAGINA_INDISPONIVEL quando o SQL falha, e essa falha
+ * não pode derrubar a tela. A volta ao ponto vale nos dois casos: aqui só se lê, nada se perde. O `acesso` vem sempre de fora (a leitura do GET).
  */
 export async function estadoWallE(sessao: SessaoParaTenant, conversaId: string | null, acesso: AcessoAtendimento) {
   return acesso(sessao, async (tx, empresa) => {
     const disponivel = await tem082(tx);
     const resumo = disponivel && conversaId ? await resumoDaConversa(tx, empresa, ambienteAtendimento(), conversaId) : null;
+    await tx.query('SAVEPOINT link_publico');
     const linkPublico = await linkDisponibilidadeDaEmpresa(empresa, ambienteDoLink(), () => tx);
+    await tx.query('ROLLBACK TO SAVEPOINT link_publico');
     return { disponivel, conversaId, resumo, linkPublico };
   });
 }

@@ -222,6 +222,9 @@ export async function executarNoTenantLeitura<T>(
  * ou outra empresa ativa, ou sessão que deixou de valer (`null`), é a mesma recusa da versão travada
  * (TENANT_NAO_COMPROVADO). Sem a 063 nenhuma das duas tem `empresa_ativa_id` e a comparação da empresa não muda nada.
  * Quem abre a transação e relê a sessão é withTenantLeitura (lib/autenticacao/leitura-do-tenant.ts).
+ *
+ * Depois do `work`, uma consulta mínima: se ele engoliu um erro de SQL, a transação está abortada e o COMMIT viraria ROLLBACK
+ * em silêncio, com resposta parcial. A consulta sobe 25P02, como a primeira de revalidarTenant na versão travada.
  */
 export async function executarNoTenantLeituraConferida<T>(
   tx: DbExecutor,
@@ -232,10 +235,12 @@ export async function executarNoTenantLeituraConferida<T>(
 ): Promise<T> {
   if (!relida || relida.id !== aceita.id || relida.usuario_id !== aceita.usuario_id
     || relida.empresa_ativa_id !== aceita.empresa_ativa_id) recusar();
-  return executarNoTenantLeitura(tx, relida, empresaSolicitada, (leitura, tenant) => {
+  return executarNoTenantLeitura(tx, relida, empresaSolicitada, async (leitura, tenant) => {
     // Como em executarNoTenant: a empresa comprovada entra no contexto do log da requisição.
     anotarEmpresa(tenant.empresaComprovada);
-    return work(leitura, tenant);
+    const resultado = await work(leitura, tenant);
+    await leitura.query("SELECT 1 AS transacao_valida");
+    return resultado;
   });
 }
 

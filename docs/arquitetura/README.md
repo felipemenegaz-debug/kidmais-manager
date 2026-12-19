@@ -131,7 +131,10 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
   aceitam. O marketing usa `rotaMarketingLeitura` e o atendimento, `acessoAtendimentoLeitura`. Quem grava, ou precisa que
   papel e vínculo valham até o commit, segue em `withTenantTransaction`.
   Sessão sem empresa escolhida: a situação comercial da empresa provada é conferida de novo na transação (402), porque os
-  vínculos podem ter mudado depois da guarda. A transação não espera trava, mas a guarda, antes dela, grava
+  vínculos podem ter mudado depois da guarda. Erro de SQL engolido pelo trabalho derruba a leitura (500), em vez de devolver
+  resposta parcial: no fim, uma consulta mínima acha a transação abortada (25P02). Só o link público do atendimento pode
+  falhar sozinho, num `SAVEPOINT`. A recusa do atendimento é classificada no mesmo instantâneo da prova, pelo parâmetro
+  `recusar`. A transação não espera trava, mas a guarda, antes dela, grava
   `ultima_atividade_em` na linha da sessão: um GET espera uma troca de empresa já em curso na **mesma** sessão.
   O caminho antigo (`withTransacaoLeitura` + `executarNoTenantLeitura`, com a sessão consultada na própria transação, sem
   compará-la com a da guarda) continua em

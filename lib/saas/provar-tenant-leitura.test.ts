@@ -129,6 +129,67 @@ for (const [nome, aceita, relida, b, esperado] of conferidas) {
   });
 }
 
+/* ---- withTenantLeitura: a situação comercial conferida de novo é a da empresa COMPROVADA ---- */
+/** A situação comercial vem do módulo real; só a empresa A tem assinatura, vencida há muito tempo (nível BLOQUEADO). */
+async function lerComPaywall(relida: object, memberships: Mb[], pedida: string | null, sessaoEmpresa?: string) {
+  const tx = banco({ memberships, sessaoEmpresa });
+  const consultarBase = tx.query.bind(tx);
+  const comerciais: unknown[] = [];
+  tx.query = (sql: string, params: unknown[] = []) => {
+    if (/clock_timestamp\(\) AT TIME ZONE 'UTC'/.test(sql)) return Promise.resolve({ rows: [{ agora: "2026-12-19T12:00:00.000Z" }], rowCount: 1 });
+    if (/to_regclass/.test(sql)) return Promise.resolve({ rows: [{ ok: true, instalado: true }], rowCount: 1 });
+    if (/FROM empresa_assinaturas WHERE empresa_id/.test(sql)) {
+      comerciais.push(params[0]);
+      return Promise.resolve({ rows: params[0] !== A ? [] : [{ situacao: "TESTE", ciclo: null, teste_inicio: "2025-01-01T00:00:00.000Z", teste_fim: "2025-01-15T00:00:00.000Z", periodo_atual_fim: null, em_atraso_desde: null, encerrada_em: null, versao: 1 }], rowCount: 0 });
+    }
+    return consultarBase(sql, params);
+  };
+  const { withTenantLeitura } = carregarModulo("lib/autenticacao/leitura-do-tenant.ts", {
+    "lib/db/postgres": { withTransacaoLeitura: (work: (t: unknown) => unknown) => work(tx), withTransaction: () => { throw new Error("sem banco"); } },
+    "lib/comercial/pacotes-admin": { PacoteAdminError },
+    "lib/autenticacao/service": { consultarSessao: async () => relida },
+  }) as { withTenantLeitura: (aceita: unknown, token: string, e: string | null, w: (tx: unknown, t: { empresaComprovada: string }) => Promise<string>) => Promise<string> };
+  let trabalhou = false;
+  try {
+    const lido = await withTenantLeitura({ ...relida }, "token", pedida, async (_tx, t) => { trabalhou = true; return `ok ${t.empresaComprovada}`; });
+    return { lido, trabalhou, comerciais };
+  } catch (e) { const x = e as PacoteAdminError; return { lido: `ERRO ${x.code} ${x.httpStatus}`, trabalhou, comerciais }; }
+}
+const BLOQUEADA = "ERRO ASSINATURA_NECESSARIA 402";
+const comPaywall: Array<[string, object, Mb[], string | null, string | undefined, string, unknown[]]> = [
+  // Com duas empresas e sem o campo da 063, só a empresa comprovada diz de quem é a situação comercial: pela sessão não se sabe.
+  ["sem a 063, duas empresas, a bloqueada pedida", SEM_063, DUAS, A, undefined, BLOQUEADA, [A]],
+  ["sem a 063, duas empresas, a liberada pedida", SEM_063, DUAS, B, undefined, `ok ${B}`, [B]],
+  ["sem escolha, só a bloqueada", { ...SEM_063, empresa_ativa_id: null }, DUAS.slice(0, 1), null, undefined, BLOQUEADA, [A]],
+  ["com escolha, a guarda já conferiu: não repete", ACEITA, DUAS, null, A, `ok ${A}`, []],
+];
+for (const [nome, relida, memberships, pedida, sessaoEmpresa, esperado, empresasConferidas] of comPaywall) {
+  test(`situação comercial na leitura: ${nome}`, async () => {
+    const r = await lerComPaywall(relida, memberships, pedida, sessaoEmpresa);
+    assert.deepEqual(r, { lido: esperado, trabalhou: esperado !== BLOQUEADA, comerciais: empresasConferidas });
+  });
+}
+
+test("leitura conferida: erro de SQL engolido pelo trabalho derruba a leitura; recusa de domínio sem erro de SQL não", async () => {
+  const abortada = Object.assign(new Error("current transaction is aborted"), { code: "25P02" });
+  const ler = async (falha: "SQL" | "dominio") => {
+    const tx = banco({ sessaoEmpresa: A });
+    const consultarBase = tx.query.bind(tx);
+    let falhou = false;
+    tx.query = async (sql: string, params?: unknown[]) => {
+      if (falhou) throw abortada;
+      if (sql === "SELECT quebra") { falhou = true; throw new Error("erro do banco"); }
+      return consultarBase(sql, params);
+    };
+    return m.executarNoTenantLeituraConferida(tx, ACEITA, ACEITA, null, async () => {
+      await (falha === "SQL" ? tx.query("SELECT quebra") : Promise.reject(new Error("sem configuração"))).catch(() => undefined);
+      return "parcial";
+    });
+  };
+  await assert.rejects(ler("SQL"), abortada);
+  assert.equal(await ler("dominio"), "parcial");
+});
+
 test("leitura conferida anota a empresa comprovada no contexto do log, antes do trabalho; recusa não anota", async () => {
   const contexto = () => ({ req: "r", rota: "/api/admin/x", metodo: "GET" }) as { req: string; rota: string; metodo: string; empresa?: string };
   const aceito = contexto();

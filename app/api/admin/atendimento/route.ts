@@ -31,7 +31,7 @@ function erro(error: unknown) {
 export const GET = rota("/api/admin/atendimento", async function GET(request: NextRequest) {
   try { const sessao = await exigirApiAdminCrmDisponivel(request); const id = request.nextUrl.searchParams.get('conversaId'); if (id && !z.uuid().safeParse(id).success) return resposta({ ok: false, erro: 'Conversa inválida.' }, 400);
     // Só leitura, sem travar a empresa: UMA transação relê a sessão com este token, prova a empresa e lê a lista e o Wall-e.
-    const abrir = acessoAtendimentoLeitura((s, empresa, work) => withTenantLeitura(s, tokenAdmin(request), empresa, work));
+    const abrir = acessoAtendimentoLeitura((s, empresa, work, recusar) => withTenantLeitura(s, tokenAdmin(request), empresa, work, recusar));
     const tela = await abrir(sessao, async (tx, empresa, papel) => {
       const aqui: AcessoAtendimento = (_sessao, work) => work(tx, empresa, papel);
       return { ...await listarAtendimento(sessao, id ?? undefined, aqui), wallE: await estadoWallE(sessao, id, aqui) };

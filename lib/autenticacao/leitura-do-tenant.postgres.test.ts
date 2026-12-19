@@ -90,31 +90,38 @@ function carregarRotas(versao: Versao) {
     dubles["autenticacao/leitura-do-tenant"] = leitura;
     const { withTenantTransaction } = carregarModulo("lib/saas/provar-tenant.ts", dubles, cache) as typeof import("../saas/provar-tenant.ts");
     type Args = Parameters<typeof withTenantTransaction>;
-    leitura.withTenantLeitura = (sessao: Args[0], _token: string, empresa: Args[1], work: Args[2]) => withTenantTransaction(sessao, empresa, work);
+    // A recusa, na travada, é classificada depois do ROLLBACK, por db().
+    leitura.withTenantLeitura = async (sessao: Args[0], _token: string, empresa: Args[1], work: Args[2], recusar?: (leitor: typeof postgres.db, erro: unknown) => Promise<never>) => {
+      try { return await withTenantTransaction(sessao, empresa, work); }
+      catch (erro) { if (recusar) return recusar(postgres.db, erro); throw erro; }
+    };
   }
   const carregar = (arquivo: string) => carregarModulo(arquivo, dubles, cache);
   return { carregar, rotas: Object.fromEntries(ROTAS.map((rota) => [rota, carregar(`app/api/admin/${rota}/route.ts`) as Modulo])) };
 }
 
-/** `doPool`: depois de cada consulta de db() (a guarda da rota). */
-type Ganchos = { antes?: (sql: string) => Promise<void>; depois?: (sql: string) => Promise<void>; doPool?: (sql: string) => Promise<void> };
+/** `doPool`: depois de cada consulta de db() (a guarda da rota). `trocar`: comando a enviar no lugar da consulta, em db() ou na transação. */
+type Ganchos = { trocar?: (sql: string) => string | null; antes?: (sql: string) => Promise<void>; depois?: (sql: string) => Promise<void>; doPool?: (sql: string) => Promise<void> };
 type Lado = Cenario & { marca: string; conversa: string; codigo: string };
 
 async function comBancoExclusivo(corpo: (a: Client, b: Client, fora: Client) => Promise<void>) {
   const admin = await conectarDescartavel();
   const nome = `kidmais_019_${process.pid}${Date.now() % 100_000}`;
   const abertas: Client[] = [];
+  let criado = false;
   try {
     assert.equal((await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [MODELO])).rowCount, 1, "modelo 165 ausente no cluster");
     await admin.query("SET statement_timeout = 0");
     await admin.query(`CREATE DATABASE ${nome} TEMPLATE ${MODELO}`);
+    criado = true;
     for (let i = 0; i < 3; i++) abertas.push(await conectarDescartavel({ database: nome, travar: false }));
     await corpo(abertas[0], abertas[1], abertas[2]);
   } finally {
-    for (const conexao of abertas) await encerrarDescartavel(conexao, false).catch(() => undefined);
-    await admin.query("SET statement_timeout = 0");
-    await admin.query(`DROP DATABASE IF EXISTS ${nome} WITH (FORCE)`);
-    await encerrarDescartavel(admin);
+    try {
+      for (const conexao of abertas) await encerrarDescartavel(conexao, false).catch(() => undefined);
+      // Só apaga o que esta execução criou: um CREATE recusado pode ser de um banco de mesmo nome que já existia.
+      if (criado) await admin.query(`DROP DATABASE IF EXISTS ${nome} WITH (FORCE)`);
+    } finally { await encerrarDescartavel(admin); }
   }
 }
 
@@ -214,7 +221,8 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
         async query(sql: string, valores?: unknown[]) {
           if (enviados.length) foraDaTransacao.push(sql);
           await ganchos.antes?.(sql);
-          const r = await fora.query(sql, valores);
+          const trocada = ganchos.trocar?.(sql);
+          const r = trocada ? await fora.query(trocada) : await fora.query(sql, valores);
           await ganchos.doPool?.(sql);
           return r;
         },
@@ -223,7 +231,8 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
             await ganchos.antes?.(sql);
             enviados.push(sql);
             try {
-              const r = await a.query(sql, valores);
+              const trocada = ganchos.trocar?.(sql);
+              const r = trocada ? await a.query(trocada) : await a.query(sql, valores);
               await ganchos.depois?.(sql);
               return r;
             } catch (erro) { errosPg.push(String((erro as { code?: string }).code)); throw erro; }
@@ -390,6 +399,7 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
           for (const p of POR_ROTA) {
             const travada = await chamar("travada", p, ladoA, { token });
             const leitura = await chamar("leitura", p, ladoA, { token });
+            assert.deepEqual(foraDaTransacao, [], `${p.nome}: a recusa foi classificada fora do instantâneo`);
             assert.deepEqual(leitura, travada, p.nome);
             if (p.rota !== "atendimento") assert.equal(leitura.status, 403, p.nome);
             if (!p.metodo) assert.equal(JSON.parse(leitura.texto).codigo, p.rota === "atendimento" ? "ATENDIMENTO_EMPRESA_NAO_SELECIONADA" : "TENANT_NAO_COMPROVADO", p.nome);
@@ -512,20 +522,109 @@ test("leituras do painel sem trava, pelas rotas reais", { skip: !ligado, timeout
         }
       });
 
+      await t.test("atendimento: vínculo encerrado entre a prova e a classificação da recusa, o pedido de escolha continua", async () => {
+        const token = await abrirSessao(fora, gestor, null);
+        const p = PEDIDOS.find((x) => x.nome === "atendimento")!;
+        const esperado = await chamar("leitura", p, ladoA, { token });
+        let mudou = false;
+        try {
+          const r = await chamar("leitura", p, ladoA, { token, depois: async (sql) => {
+            if (mudou || !VINCULO_LIDO.test(sql)) return;
+            mudou = true;
+            await semGatilhos(b, [[REVOGAR, [gestor, ladoB.empresa]]]);
+          } });
+          assert.ok(mudou);
+          assert.equal(JSON.parse(r.texto).codigo, "ATENDIMENTO_EMPRESA_NAO_SELECIONADA");
+          assert.deepEqual(r, esperado);
+          assert.deepEqual(foraDaTransacao, [], "prova e classificação no mesmo instantâneo");
+          assert.deepEqual(errosPg, []);
+          assert.ok(!enviados.some((sql) => LISTA_DO_ATENDIMENTO.test(sql)), "a recusa não executa a leitura");
+        } finally { if (mudou) await semGatilhos(b, [[DEVOLVER, [gestor, ladoB.empresa]]]); }
+      });
+
+      /** Troca a k-ésima consulta de texto `alvo`, contada depois da leitura do vínculo, por um erro de verdade do banco. */
+      const falharEm = (codigo: string, alvo: (sql: string) => boolean, k = 1) => {
+        const falha = { aconteceu: false, trocar: (sql: string): string | null => {
+          if (sql.startsWith("BEGIN")) { dentro = true; return null; }
+          if (!provado) { provado = dentro && VINCULO_LIDO.test(sql); return null; }
+          if (!alvo(sql) || ++vistas !== k) return null;
+          falha.aconteceu = true;
+          return `DO $$ BEGIN RAISE EXCEPTION 'falha sintética' USING ERRCODE = '${codigo}'; END $$`;
+        } };
+        let [dentro, provado, vistas] = [false, false, 0];
+        return falha;
+      };
+      /** O código de referência do erro interno é sorteado a cada resposta. */
+      const semReferencia = (r: Awaited<ReturnType<typeof chamar>>) => {
+        const referencia = /"referencia":"([0-9A-F]{8})"/.exec(r.texto)?.[1];
+        return { ...r, texto: referencia ? r.texto.replaceAll(referencia, "REFERENCIA") : r.texto };
+      };
+      const comFalha = async (versao: Versao, p: Pedido, codigo: string, alvo: (sql: string) => boolean, k = 1) => {
+        const falha = falharEm(codigo, alvo, k);
+        const r = semReferencia(await chamar(versao, p, ladoA, falha));
+        assert.ok(falha.aconteceu, `${p.nome}, ${versao}: a falha não aconteceu`);
+        return r;
+      };
+      const RESUMO_DA_UNIDADE: Pedido = { nome: "marketing, resumo da unidade", rota: "marketing/resumo", q: "?unidadeId=UNIDADE" };
+      const CONTROLE_DA_TRANSACAO = /^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|SELECT 1 AS transacao_valida)/;
+
+      await t.test("erro de SQL em cada consulta do trabalho: mesma resposta da versão travada", async () => {
+        const engolidas = new Set<string>();
+        for (const p of [...PEDIDOS, RESUMO_DA_UNIDADE]) {
+          assert.equal((await chamar("leitura", p)).status, ok(p), p.nome);
+          const depois = enviados.slice(enviados.findIndex((sql) => VINCULO_LIDO.test(sql)) + 1);
+          const trabalho = depois.filter((sql) => !CONTROLE_DA_TRANSACAO.test(sql));
+          const ponto = depois.indexOf("SAVEPOINT link_publico");
+          const doLink = ponto < 0 ? trabalho.length : ponto;
+          assert.equal(ponto >= 0, p.rota === "atendimento", p.nome);
+          assert.ok(trabalho.length, p.nome);
+          for (const [i, sql] of trabalho.entries()) for (const codigo of ["42501", "42P01"]) {
+            const k = trabalho.slice(0, i + 1).filter((x) => x === sql).length;
+            const antes = await comFalha("travada", p, codigo, (x) => x === sql, k);
+            const agora = await comFalha("leitura", p, codigo, (x) => x === sql, k);
+            const nome = `${p.nome}, ${codigo} em ${sql.slice(0, 160)}`;
+            assert.deepEqual(agora, antes, nome);
+            assert.equal(errosPg[0], codigo, nome);
+            if (errosPg.length > 1) engolidas.add(p.rota);
+            // Só o link público pode falhar sem derrubar a resposta.
+            if (i >= doLink) assert.deepEqual([agora.status, errosPg], [200, [codigo]], nome);
+            else assert.ok(agora.status >= 500, `${nome}: ${agora.status} ${agora.texto.slice(0, 200)}`);
+          }
+        }
+        assert.ok(engolidas.has("marketing/resumo"), "controle: a sugestão de datas captura o erro e a transação fica abortada");
+      });
+
+      await t.test("marketing, resumo: erro de SQL na sugestão de datas dá 500; agenda sem configuração continua 200 parcial", async () => {
+        const p = PEDIDOS.find((x) => x.nome === "marketing, resumo")!;
+        const combinados = (sql: string) => /FROM bloqueios_agenda/.test(sql);
+        for (const versao of ["travada", "leitura"] as const) {
+          const r = await comFalha(versao, p, "42501", combinados);
+          assert.equal(r.status, 500, versao);
+          assert.equal(JSON.parse(r.texto).codigo, "ERRO_INTERNO", versao);
+          assert.deepEqual(errosPg, ["42501", "25P02"], `${versao}: o erro foi engolido, e a consulta seguinte achou a transação abortada`);
+        }
+        const ativas = (await fora.query<{ id: string }>("SELECT id::text FROM configuracao_agenda WHERE ativo")).rows.map((l) => l.id);
+        await semGatilhos(b, [["UPDATE configuracao_agenda SET ativo = false WHERE id = ANY($1::uuid[])", [ativas]]]);
+        try {
+          const antes = await chamar("travada", p);
+          const agora = await chamar("leitura", p);
+          assert.deepEqual(agora, antes);
+          assert.equal(agora.status, 200);
+          const corpo = JSON.parse(agora.texto);
+          assert.equal((corpo.data ?? corpo).sugestoes.disponivel, false);
+          assert.deepEqual(errosPg, []);
+        } finally { await semGatilhos(b, [["UPDATE configuracao_agenda SET ativo = true WHERE id = ANY($1::uuid[])", [ativas]]]); }
+      });
+
       await t.test("atendimento: erro de SQL ao montar o link público só deixa o link indisponível", async () => {
         const p = PEDIDOS.find((x) => x.nome === "atendimento, conversa")!;
         const esperado = JSON.parse((await chamar("leitura", p)).texto);
-        let falhou = false;
-        const controle = await chamar("travada", p, ladoA, { antes: async (sql) => { if (LINK_PUBLICO.test(sql)) throw new Error("falha sintética do link"); } });
-        // Na leitura o erro é do banco: a transação fica abortada de verdade.
-        const r = await chamar("leitura", p, ladoA, { antes: async (sql) => {
-          if (!LINK_PUBLICO.test(sql)) return;
-          falhou = true;
-          await assert.rejects(a.query("SELECT 1 / 0"));
-        } });
-        assert.ok(falhou);
+        const controle = await comFalha("travada", p, "42501", (sql) => LINK_PUBLICO.test(sql));
+        const r = await comFalha("leitura", p, "42501", (sql) => LINK_PUBLICO.test(sql));
         assert.deepEqual(r, controle, "mesma resposta da versão travada");
-        assert.deepEqual(errosPg, ["25P02"], "o link é a última leitura: nada mais foi consultado na transação abortada");
+        assert.deepEqual(errosPg, ["42501"], "a falha do link não aborta a transação");
+        const doLink = enviados.findIndex((sql) => LINK_PUBLICO.test(sql));
+        assert.deepEqual(enviados.slice(doLink + 1), ["ROLLBACK TO SAVEPOINT link_publico", "SELECT 1 AS transacao_valida", "COMMIT"]);
         assert.equal(r.status, 200);
         esperado.data.wallE.linkPublico = { ok: false, motivo: "PAGINA_INDISPONIVEL" };
         assert.deepEqual(JSON.parse(r.texto), esperado);

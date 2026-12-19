@@ -519,8 +519,15 @@ const EMPRESAS_ATIVAS_DO_USUARIO = `SELECT count(*) AS n FROM memberships m JOIN
   WHERE m.usuario_id = $1::uuid AND m.status = 'ATIVA' AND e.status = 'ATIVA'`;
 /** O que o atendimento usa da prova: vale para a travada e para a de leitura. */
 type TenantDaTela = Pick<TenantComprovado, 'empresaComprovada' | 'papelAtual'>;
-type AbrirNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>) => Promise<T>;
-async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>, abrir: AbrirNoTenant = withTenantTransaction) {
+/** Classifica o erro da prova e sempre lança. `leitor`: onde contar os vínculos, só chamado na recusa do tenant. */
+type Recusar = (leitor: () => DbExecutor, erro: unknown) => Promise<never>;
+type AbrirNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>, recusar: Recusar) => Promise<T>;
+/** Travada: a recusa é classificada depois do ROLLBACK, numa consulta própria. */
+const abrirTravada: AbrirNoTenant = async (sessao, empresa, work, recusar) => {
+  try { return await withTenantTransaction(sessao, empresa, work); }
+  catch (erro) { return recusar(db, erro); }
+};
+async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: DbExecutor, tenant: TenantDaTela) => Promise<T>, abrir: AbrirNoTenant = abrirTravada) {
   // E-ME1 (§2.2/§6.9; F3 da revisão): em QUALQUER modo a tela abre na empresa ATIVA da sessão (a mesma prova de tenant do
   // painel e da privacidade). Ler o próprio histórico nunca depende do modo; agir passa por exigirOperacao/exigirEscrita.
   // Só a sessão sem o campo da 063 (anterior ao seletor de empresa) continua presa à piloto no modo PILOTO, como antes.
@@ -528,25 +535,22 @@ async function naEmpresaDoAtendimento<T>(sessao: SessaoParaTenant, work: (tx: Db
   const tem063 = Object.prototype.hasOwnProperty.call(sessao, 'empresa_ativa_id') && ativa !== undefined;
   const piloto = !tem063 && chaveMultiempresa() !== 'MULTI' ? empresaPiloto() : null;
   const situacao = tem063 && (ativa === null || ativa === '') ? 'SEM_ESCOLHA' : 'SESSAO';
-  try {
-    return await abrir(sessao, piloto, async (tx, tenant) => {
-      if (situacao === 'SEM_ESCOLHA') {
-        const ativas = Number((await tx.query<{ n: string }>(EMPRESAS_ATIVAS_DO_USUARIO, [sessao.usuario_id])).rows[0]?.n ?? 0);
-        if (ativas !== 1) throw new Error('ATENDIMENTO_EMPRESA_NAO_SELECIONADA');
-      }
-      return work(tx, tenant);
-    });
-  }
-  catch (erro) {
+  return abrir(sessao, piloto, async (tx, tenant) => {
+    if (situacao === 'SEM_ESCOLHA') {
+      const ativas = Number((await tx.query<{ n: string }>(EMPRESAS_ATIVAS_DO_USUARIO, [sessao.usuario_id])).rows[0]?.n ?? 0);
+      if (ativas !== 1) throw new Error('ATENDIMENTO_EMPRESA_NAO_SELECIONADA');
+    }
+    return work(tx, tenant);
+  }, async (leitor, erro) => {
     if ((erro as { code?: unknown })?.code !== 'TENANT_NAO_COMPROVADO') throw erro;
     // Com a 063 e sem escolha explícita, o provarTenant do painel já recusa quem tem mais de uma empresa ativa: isso é
     // seleção pendente (a tela orienta a escolher), não falta de acesso. Só a contagem de vínculos é lida.
     if (situacao === 'SEM_ESCOLHA') {
-      const ativas = Number((await db().query<{ n: string }>(EMPRESAS_ATIVAS_DO_USUARIO, [sessao.usuario_id])).rows[0]?.n ?? 0);
+      const ativas = Number((await leitor().query<{ n: string }>(EMPRESAS_ATIVAS_DO_USUARIO, [sessao.usuario_id])).rows[0]?.n ?? 0);
       if (ativas > 1) throw new Error('ATENDIMENTO_EMPRESA_NAO_SELECIONADA');
     }
     throw new Error('ATENDIMENTO_SEM_ACESSO');
-  }
+  });
 }
 /**
  * Ações que ligam, respondem ou enfileiram (§3): a piloto como antes; outra empresa só no MULTI com C2 e C4 (F4: ligar
@@ -580,8 +584,11 @@ function comPapelDoAtendimento<T>(work: TrabalhoDoAtendimento<T>) {
 export async function acessoAtendimento<T>(sessao: SessaoParaTenant, work: TrabalhoDoAtendimento<T>) {
   return naEmpresaDoAtendimento(sessao, comPapelDoAtendimento(work));
 }
-/** Abre a leitura sem travas (withTenantLeitura com o token da requisição). O tipo não aceita a transação travada. */
-export type AbrirLeituraNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantLido) => Promise<T>) => Promise<T>;
+/**
+ * Abre a leitura sem travas (withTenantLeitura com o token da requisição). O tipo não aceita a transação travada. A recusa é
+ * classificada na mesma transação: prova e contagem de vínculos veem o mesmo instantâneo.
+ */
+export type AbrirLeituraNoTenant = <T>(sessao: SessaoParaTenant, empresa: string | null, work: (tx: DbExecutor, tenant: TenantLido) => Promise<T>, recusar: Recusar) => Promise<T>;
 /**
  * O mesmo acesso, com as mesmas recusas, na transação de leitura sem travas: SÓ para o GET da tela (listarAtendimento e
  * estadoWallE). Quem grava ou enfileira segue em acessoAtendimento. A leitura chega pronta da rota: este módulo não

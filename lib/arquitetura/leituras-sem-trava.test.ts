@@ -18,8 +18,11 @@ import { lerImports, repositorioDoDisco, resolver } from "./fronteiras-analise.t
  * qualquer nome (`export { GET as POST } from`, `export *`, import() e require com texto fixo). Senão um POST em outra rota
  * leria sem trava sem citar nenhum dos nomes abaixo.
  *
- * Limite: a catraca vê o nome importado no arquivo e o módulo escrito como texto. Não segue valor guardado em objeto, função
- * recebida de fora nem módulo com nome montado em tempo de execução.
+ * Nos moldes, que definem a leitura, o nome também não vira valor: só a declaração da função e a chamada direta dentro da função
+ * autorizada. Um apelido exportado (`export const abrir = rotaMarketingLeitura`) serviria a um POST em outro arquivo.
+ *
+ * Limite: a catraca vê o nome importado no arquivo e o módulo escrito como texto. Não segue função recebida de fora nem módulo
+ * com nome montado em tempo de execução.
  */
 const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly string[] }>> = {
   "app/api/admin/atendimento/route.ts": { metodos: ["GET"], usa: ["acessoAtendimentoLeitura", "withTenantLeitura"] },
@@ -30,12 +33,15 @@ const ROTAS: Readonly<Record<string, { metodos: readonly string[]; usa: readonly
   "app/api/admin/marketing/visitas/route.ts": { metodos: ["GET", "HEAD"], usa: ["rotaMarketingLeitura"] },
   "app/api/admin/pre-reserva/sinais-aguardando/route.ts": { metodos: ["GET"], usa: ["exigirGestaoNaLeitura", "withTenantLeitura"] },
 };
-/** Quem define ou monta a leitura, com os nomes que pode citar. */
-const MOLDES: Readonly<Record<string, readonly string[]>> = {
-  "lib/saas/provar-tenant.ts": ["executarNoTenantLeituraConferida", "exigirGestaoNaLeitura"],
-  "lib/autenticacao/leitura-do-tenant.ts": ["executarNoTenantLeituraConferida", "withTenantLeitura"],
-  "lib/marketing/http.ts": ["rotaMarketingLeitura", "withTenantLeitura"],
-  "lib/whatsapp/atendimento/service.ts": ["acessoAtendimentoLeitura"],
+/**
+ * Quem define ou monta a leitura. `declara`: funções da leitura exportadas pelo arquivo. `chama`: nome importado e a única função
+ * do arquivo que o chama.
+ */
+const MOLDES: Readonly<Record<string, { declara: readonly string[]; chama?: Readonly<Record<string, string>> }>> = {
+  "lib/saas/provar-tenant.ts": { declara: ["executarNoTenantLeituraConferida", "exigirGestaoNaLeitura"] },
+  "lib/autenticacao/leitura-do-tenant.ts": { declara: ["withTenantLeitura"], chama: { executarNoTenantLeituraConferida: "withTenantLeitura" } },
+  "lib/marketing/http.ts": { declara: ["rotaMarketingLeitura"], chama: { withTenantLeitura: "rotaMarketingLeitura" } },
+  "lib/whatsapp/atendimento/service.ts": { declara: ["acessoAtendimentoLeitura"] },
 };
 /**
  * Ficam na transação travada de propósito, porque na de leitura seriam erro 500 (25006):
@@ -67,12 +73,31 @@ function metodoExportado(no: ts.Node): string | null {
   return ts.isVariableStatement(atual) && atual.declarationList.declarations.length === 1 ? declaracao : null;
 }
 
+/** Declaração de função no topo do arquivo que contém o nó (ou é ele), ou undefined. */
+function funcaoDoTopo(no: ts.Node): ts.FunctionDeclaration | undefined {
+  let atual = no;
+  while (atual.parent && !ts.isSourceFile(atual.parent)) atual = atual.parent;
+  return ts.isFunctionDeclaration(atual) ? atual : undefined;
+}
+
+/** Num molde, fora do import: só `export function NOME` (sem default) e a chamada direta na função autorizada. */
+function usoAutorizadoNoMolde(no: ts.Identifier, { declara, chama = {} }: (typeof MOLDES)[string]): boolean {
+  const funcao = funcaoDoTopo(no);
+  if (!funcao) return false;
+  if (funcao === no.parent && funcao.name === no) {
+    const modificadores = (ts.getModifiers(funcao) ?? []).map((m) => m.kind);
+    return declara.includes(no.text) && modificadores.includes(ts.SyntaxKind.ExportKeyword) && !modificadores.includes(ts.SyntaxKind.DefaultKeyword);
+  }
+  return ts.isCallExpression(no.parent) && no.parent.expression === no && Object.hasOwn(chama, no.text) && funcao.name?.text === chama[no.text];
+}
+
 type Analise = { usos: Set<string>; metodos: Set<string>; problemas: string[] };
 function analisar(arquivo: string, texto: string): Analise {
   const fonte = ts.createSourceFile(arquivo, texto, ts.ScriptTarget.Latest, true);
   const a: Analise = { usos: new Set(), metodos: new Set(), problemas: [] };
   const rota = ROTAS[arquivo];
-  const permitidos = new Set(rota ? rota.usa : MOLDES[arquivo] ?? []);
+  const molde = MOLDES[arquivo];
+  const permitidos = new Set(rota ? rota.usa : molde ? [...molde.declara, ...Object.keys(molde.chama ?? {})] : []);
   const reprovar = (no: ts.Node, motivo: string) => a.problemas.push(`${arquivo}:${fonte.getLineAndCharacterOfPosition(no.getStart()).line + 1}: ${motivo}`);
   const visitar = (no: ts.Node): void => {
     // Módulo da leitura: só import nomeado (nem `import *`, nem import() ou require, nem reexportação).
@@ -88,7 +113,9 @@ function analisar(arquivo: string, texto: string): Analise {
       if (ts.isImportSpecifier(no.parent)) {
         if (no.parent.propertyName) reprovar(no, `${no.text} importado com outro nome`);
       } else if (ts.isExportSpecifier(no.parent)) reprovar(no, `${no.text} reexportado`);
-      else if (rota) {
+      else if (molde) {
+        if (!usoAutorizadoNoMolde(no, molde)) reprovar(no, `${no.text} usado fora da declaração e da chamada autorizada do molde`);
+      } else if (rota) {
         const metodo = metodoExportado(no);
         if (metodo) a.metodos.add(metodo);
         if (!metodo || !metodosDaSessao.has(metodo) || !rota.metodos.includes(metodo)) reprovar(no, `${no.text} usado fora de ${rota.metodos.join("/")} (${metodo ?? "auxiliar ou não exportado"})`);
@@ -182,6 +209,38 @@ test("a catraca reprova os desvios", () => {
   ];
   assert.deepEqual(analisar(arquivo, importa + get).problemas, [], "controle: o uso correto passa");
   for (const [nome, caminho, codigo, esperado] of casos) assert.match(analisar(caminho, codigo).problemas.join("\n"), esperado, nome);
+});
+
+test("a catraca reprova o molde que entrega a leitura com outro nome, para um POST em outro arquivo", () => {
+  const molde = "lib/marketing/http.ts";
+  const servico = "lib/whatsapp/atendimento/service.ts";
+  const post = "app/api/admin/clientes/route.ts";
+  const fora = /fora da declaração e da chamada autorizada/;
+  // Nenhum destes POST cita um nome da leitura: quem tem de reprovar é o molde.
+  const usaApelido = 'import { apelido } from "@/lib/marketing/http";\nexport const POST = (r) => apelido(r, g, o, w);';
+  const casos: Array<[string, string, string, string, RegExp]> = [
+    ["inicializador de variável", molde, "export const apelido = rotaMarketingLeitura;", usaApelido, fora],
+    ["inicializador sem export", molde, "const apelido = rotaMarketingLeitura;\nexport { apelido };", usaApelido, fora],
+    ["apelido do que o molde importa", molde, "export const apelido = withTenantLeitura;", usaApelido, fora],
+    ["atribuição", molde, "export let apelido;\napelido = rotaMarketingLeitura;", usaApelido, fora],
+    ["propriedade de objeto", molde, "export const leituras = { abrir: rotaMarketingLeitura };", 'import { leituras } from "@/lib/marketing/http";\nexport const POST = (r) => leituras.abrir(r, g, o, w);', fora],
+    ["propriedade abreviada e lida como texto", molde, "export const leituras = { rotaMarketingLeitura };", 'import { leituras } from "@/lib/marketing/http";\nexport const POST = (r) => Object.values(leituras)[0](r, g, o, w);', fora],
+    ["export default", molde, "export default rotaMarketingLeitura;", 'import abrir from "@/lib/marketing/http";\nexport const POST = (r) => abrir(r, g, o, w);', fora],
+    ["reexportação", molde, "export { rotaMarketingLeitura as apelido };", usaApelido, /reexportado/],
+    ["função nova no molde", molde, "export function apelido(r, g, o, w) { return rotaMarketingLeitura(r, g, o, w); }", usaApelido, fora],
+    ["função nova que abre a transação", molde, "export function apelido(s, t, w) { return withTenantLeitura(s, t, null, w); }", usaApelido, fora],
+    ["chamada guardada numa constante", molde, "export const apelido = (r, g, o, w) => rotaMarketingLeitura(r, g, o, w);", usaApelido, fora],
+    ["bind", molde, "export const apelido = rotaMarketingLeitura.bind(null);", usaApelido, fora],
+    ["apelido do atendimento", servico, "export const apelido = acessoAtendimentoLeitura;", 'import { apelido } from "@/lib/whatsapp/atendimento/service";\nexport const POST = (r) => apelido(abrir)(s, w);', fora],
+  ];
+  const reprovas = (arquivo: string, texto: string) => [...reusosDeRota(arquivo, texto), ...analisar(arquivo, texto).problemas];
+  for (const [nome, arquivo, acrescimo, codigoDoPost, esperado] of casos) {
+    const original = ler(arquivo);
+    assert.deepEqual(reprovas(arquivo, original), [], `${arquivo}: controle, o molde real passa`);
+    assert.deepEqual(reprovas(post, codigoDoPost), [], `${nome}: o POST sozinho não é visto`);
+    assert.match(reprovas(arquivo, `${original}\n${acrescimo}`).join("\n"), esperado, nome);
+  }
+  assert.match(analisar(molde, "export default async function rotaMarketingLeitura() {}").problemas.join("\n"), fora, "declaração como default");
 });
 
 test("a catraca reprova o handler de uma rota listada reaproveitado em outro arquivo", () => {
