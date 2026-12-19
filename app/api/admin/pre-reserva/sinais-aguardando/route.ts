@@ -1,7 +1,8 @@
 import type { NextRequest } from 'next/server';
-import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
+import { withTenantLeitura } from '@/lib/autenticacao/leitura-do-tenant';
+import { exigirApiAdminCrmDisponivel, tokenAdmin } from '@/lib/http/admin-crm-api';
 import { apiErrorResponse, jsonNoStore } from '@/lib/http/api-response';
-import { exigirGestaoNoTenant, withTenantTransaction } from '@/lib/saas/provar-tenant';
+import { exigirGestaoNaLeitura } from '@/lib/saas/provar-tenant';
 import { listarSinaisAguardando } from '@/lib/pre-reserva/comprovante-avisos';
 import { rota } from "@/lib/log/rota";
 
@@ -13,8 +14,8 @@ export const dynamic = 'force-dynamic';
 export const GET = rota("/api/admin/pre-reserva/sinais-aguardando", async function GET(request: NextRequest) {
   try {
     const sessao = await exigirApiAdminCrmDisponivel(request);
-    const data = await withTenantTransaction(sessao, null, async (tx, tenant) => {
-      exigirGestaoNoTenant(tenant, 'Apenas a Gestão confere o sinal.');
+    const data = await withTenantLeitura(sessao, tokenAdmin(request), null, async (tx, tenant) => {
+      exigirGestaoNaLeitura(tenant, 'Apenas a Gestão confere o sinal.');
       return listarSinaisAguardando(tx, tenant.empresaComprovada);
     });
     return jsonNoStore({ ok: true, data });

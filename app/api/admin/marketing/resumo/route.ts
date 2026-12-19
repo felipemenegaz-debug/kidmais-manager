@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { exigirApiAdminCrmDisponivel } from "@/lib/http/admin-crm-api";
 import { MarketingError } from "@/lib/marketing/erros";
-import { parametroData, parametroUuid, rotaMarketing } from "@/lib/marketing/http";
+import { parametroData, parametroUuid, rotaMarketingLeitura } from "@/lib/marketing/http";
 import { exigirUnidadeDaEmpresa, listarCampanhas } from "@/lib/marketing/campanhas";
 import { painelMarketing, painelSemValores, periodoPadrao, validarPeriodo } from "@/lib/marketing/metricas";
 import { podeLerFinanceiro } from "@/lib/financeiro/leitura";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 /** Visão geral: números do período com definições, origens e sugestão de datas vagas (somente leitura da agenda). */
 export const GET = rota("/api/admin/marketing/resumo", async function GET(request: NextRequest) {
-  return rotaMarketing(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
+  return rotaMarketingLeitura(request, exigirApiAdminCrmDisponivel, { capacidade: "MARKETING_VISUALIZAR" }, async ({ tx, tenant, capacidades }) => {
     const hoje = hojeSaoPaulo();
     const padrao = periodoPadrao(hoje);
     const de = parametroData(request.nextUrl.searchParams.get("de")) ?? padrao.de;
