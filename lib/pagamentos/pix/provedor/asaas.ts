@@ -59,11 +59,23 @@ function quandoAbortar(sinal: AbortSignal) {
 }
 
 /**
+ * r23 P1 (G3): Content-Type aceito = o valor INTEIRO é UM tipo de mídia application/json (RFC 9110 §8.3.1) seguido de zero
+ * ou mais parâmetros `; nome=valor`, com nome token e valor token ou entre aspas (quoted-string, só ASCII visível, espaço e
+ * tab, com escape \x). Nada mais: vírgula fora de aspas (o Headers junta cabeçalhos repetidos com ", "), parâmetro sem
+ * valor, `;` sobrando, outro tipo depois ou caractere fora da gramática = INCERTO. O Headers já tira espaço das pontas.
+ */
+const CONTENT_TYPE_JSON = /^application\/json(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~0-9A-Za-z-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[\t \x21\x23-\x5B\x5D-\x7E]|\\[\t \x21-\x7E])*"))*$/i;
+
+/**
  * Lê o corpo inteiro dentro do MESMO prazo da chamada e com teto de tamanho: um provedor que manda os cabeçalhos e
  * trava o corpo (ou manda corpo sem fim) não segura a conciliação.
  */
 async function lerCorpo(resposta: Response, abortado: Promise<never>): Promise<string> {
-  const declarado = Number(resposta.headers.get('content-length'));
+  // r23: Content-Length, se presente, é um único número decimal (dois cabeçalhos combinados "10, 10" ou lixo = INCERTO).
+  // O teto real continua sendo a contagem do que chega abaixo; este é só o corte antecipado.
+  const cabecalho = resposta.headers.get('content-length');
+  if (cabecalho !== null && !/^\d{1,15}$/.test(cabecalho)) throw new ProvedorPixError('INCERTO');
+  const declarado = cabecalho === null ? Number.NaN : Number(cabecalho);
   if (Number.isFinite(declarado) && declarado > LIMITE_RESPOSTA_PIX) throw new ProvedorPixError('INCERTO');
   if (!resposta.body) return '';
   const leitor = resposta.body.getReader();
@@ -429,14 +441,16 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       //   simulador devolve 200; nenhum código depende de 201. Qualquer outro 2xx (201, 202, 203, 204, 206...) não é prova;
       // - sem Content-Range (resposta parcial de um recurso nunca é o recurso inteiro);
       // - redirecionamento seguido (`redirected`) não é a resposta pedida (o fetch já usa redirect: 'error');
-      // - Content-Type application/json (parâmetros como charset aceitos);
+      // - Content-Type: o valor INTEIRO é um único tipo de mídia application/json com zero ou mais parâmetros válidos
+      //   (r23 P1, CONTENT_TYPE_JSON); dois cabeçalhos combinados pelo Headers ("a, b"), vírgula fora de aspas ou
+      //   parâmetro malformado = INCERTO;
       // - corpo inteiro (lerCorpo, mesmo prazo e mesmo teto) em JSON estrito (lerJsonPix) e OBJETO (nem lista, nem null, nem
       //   texto ou número soltos).
       // Classe: sempre INCERTO. Num GET = inconclusivo. Num POST = "enviado sem resposta conclusiva" (a mesma classe do 5xx
       // e do tempo esgotado): o POST pode ter criado algo, nunca vira NAO_ENVIADO.
       const tipo = resposta.headers.get('content-type');
       if (resposta.status !== 200 || resposta.redirected || resposta.headers.has('content-range')
-        || !tipo || !/^application\/json\s*(;|$)/i.test(tipo.trim())) {
+        || tipo === null || !CONTENT_TYPE_JSON.test(tipo)) {
         void resposta.body?.cancel().catch(() => undefined);
         throw new ProvedorPixError('INCERTO');
       }

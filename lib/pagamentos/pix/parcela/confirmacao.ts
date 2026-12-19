@@ -244,7 +244,15 @@ const cursorDe = (criado: string, id: string) => Buffer.from(`${criado}|${id}`, 
 function lerCursor(cursor: string): { criado: string; id: string } | null {
   if (!/^[A-Za-z0-9_-]{1,200}$/.test(cursor)) return null;
   const m = CURSOR.exec(Buffer.from(cursor, 'base64url').toString('utf8'));
-  return m ? { criado: m[1], id: m[2] } : null;
+  return m && instanteReal(m[1]) ? { criado: m[1], id: m[2] } : null;
+}
+/** r23 P2: o instante do cursor existe no calendário (ano ≥ 1, mês 1–12, dia real do mês com bissexto, 00:00:00–23:59:59). */
+function instanteReal(iso: string): boolean {
+  const [ano, mes, dia, hora, minuto, segundo] = [iso.slice(0, 4), iso.slice(5, 7), iso.slice(8, 10), iso.slice(11, 13), iso.slice(14, 16), iso.slice(17, 19)].map(Number);
+  if (ano < 1 || mes < 1 || mes > 12 || dia < 1 || hora > 23 || minuto > 59 || segundo > 59) return false;
+  const bissexto = ano % 4 === 0 && (ano % 100 !== 0 || ano % 400 === 0);
+  const dias = [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1];
+  return dia <= dias;
 }
 
 /**
@@ -293,7 +301,10 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoParaTenant, 
         parcelaId: l.parcela_id, numeroParcela: Number(l.numero_parcela), parcelaVencimento: l.parcela_vencimento, pagamentoId: l.pagamento_id,
         contratoId: l.contrato_id, cobrancaId: l.cobranca_id, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
         evidencias: [...l.evidencias], evidenciasTotal: l.evidencias_total,
-        sugestao: l.sugestao_pagamento_id === null ? null : {
+        // r23 P2: a sugestão só vale na linha PRONTO de agora e completa. Linha que desceu para CONFERIR guarda os campos
+        // da sugestão antiga (registrarLinha não os apaga, de propósito); a lista nunca os devolve.
+        sugestao: l.tipo !== 'PRONTO' || l.sugestao_pagamento_id === null || l.sugestao_valor_centavos === null
+          || l.sugestao_taxa_centavos === null || l.sugestao_pago_em === null ? null : {
           pagamentoProvedorId: l.sugestao_pagamento_id, valorCentavos: Number(l.sugestao_valor_centavos),
           taxaCentavos: Number(l.sugestao_taxa_centavos), pagoEm: l.sugestao_pago_em!,
         },

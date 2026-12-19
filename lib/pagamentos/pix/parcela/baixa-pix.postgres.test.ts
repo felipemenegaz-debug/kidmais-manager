@@ -1955,6 +1955,20 @@ test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginada
     for (const pedido of [{ limite: 0 }, { limite: 101 }, { limite: 1.5 }, { limite: Number.NaN }, { depois: "lixo!" }, { depois: Buffer.from("2026-01-01|x").toString("base64url") }]) {
       assert.deepEqual(await linhasAbertasPix(R.deps(), sessaoDe(A), pedido), { ok: false, motivo: "PEDIDO_INVALIDO" }, JSON.stringify(pedido));
     }
+    // r23 P2: instante impossível no cursor = PEDIDO_INVALIDO antes de abrir transação (a transação aqui falha se aberta).
+    const cursor = (instante: string) => Buffer.from(instante + "|" + randomUUID(), "utf8").toString("base64url");
+    const semTransacao = R.deps({ transacao: async () => { throw new Error("não devia abrir transação"); } });
+    for (const instante of ["2026-02-30T12:00:00.000000Z", "2026-13-01T12:00:00.000000Z", "2026-01-01T24:00:00.000000Z", "2026-01-01T12:60:00.000000Z",
+      "2026-01-01T12:00:60.000000Z", "2027-02-29T12:00:00.000000Z", "2026-04-31T00:00:00.000000Z", "0000-01-01T00:00:00.000000Z", "2026-00-10T00:00:00.000000Z",
+      "2026-01-00T00:00:00.000000Z", "2026-01-01T12:00:00.000Z"]) {
+      assert.deepEqual(await linhasAbertasPix(semTransacao, sessaoDe(A), { depois: cursor(instante) }), { ok: false, motivo: "PEDIDO_INVALIDO" }, instante);
+    }
+    // Instantes reais passam (29/02 de ano bissexto, último microssegundo do dia): depois deles não há linha aberta de A.
+    for (const instante of ["2028-02-29T12:00:00.000000Z", "2099-12-31T23:59:59.999999Z"]) {
+      assert.deepEqual(ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { depois: cursor(instante) })).linhas, [], instante);
+    }
+    // E o cursor antigo (antes de tudo) devolve as 4, mostrando que o instante é usado com os microssegundos.
+    assert.equal(ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { depois: cursor("2000-02-29T00:00:00.000000Z") })).linhas.length, 4);
 
     // O linhaId e a revisão devolvidos servem às duas resoluções; a linha fechada sai da lista.
     const r = ok(await confirmarRecebimentoPix(R.deps(), sessaoDe(A), { linhaId: pr.linhaId, revisao: pr.revisao }, { token: A.token, requestId: randomUUID() }));
@@ -1962,6 +1976,33 @@ test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginada
     ok(await jaConferi(R.deps(), sessaoDe(A), { linhaId: cf.linhaId, revisao: cf.revisao }));
     const depois = ok(await linhasAbertasPix(R.deps(), sessaoDe(A)));
     assert.deepEqual(depois.linhas.map((l) => l.linhaId).sort(), todas.filter((l) => l !== pr && l !== cf).map((l) => l.linhaId).sort());
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r23 P2: linha que desceu de PRONTO para CONFERIR (leitura divergente) aparece na lista sem a sugestão antiga", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r23-desceu";
+    const { E } = await R.empresa(cred);
+    const p = await R.pronta(E, cred);
+    const antes = ok(await linhasAbertasPix(R.deps(), sessaoDe(E))).linhas.find((l) => l.linhaId === p.linha.id)!;
+    assert.equal(antes.tipo, "PRONTO");
+    assert.ok(antes.sugestao, "PRONTO traz a sugestão");
+    // O clique com uma fonte divergente recusa e a linha desce para CONFERIR, guardando no banco os campos da sugestão antiga.
+    assert.deepEqual(await R.clicar(E, p.linha, R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, "BUSCA", "value", 100.000001) })),
+      { ok: false, motivo: "OBSERVACAO_DIFERENTE" });
+    const banco = (await R.db.query<{ tipo: string; sug: string | null }>(`SELECT tipo, sugestao_pagamento_id AS sug FROM pix_a_conferir WHERE id = $1::uuid`, [p.linha.id])).rows[0];
+    assert.equal(banco.tipo, "CONFERIR");
+    assert.equal(banco.sug, p.externo, "o cenário do Astra: o banco conserva a sugestão antiga");
+    const desceu = ok(await linhasAbertasPix(R.deps(), sessaoDe(E))).linhas.find((l) => l.linhaId === p.linha.id)!;
+    assert.equal(desceu.tipo, "CONFERIR");
+    assert.equal(desceu.sugestao, null, "a lista nunca devolve a sugestão de uma linha que não é PRONTO");
+    assert.ok(desceu.revisao > antes.revisao);
+    // A linha segue utilizável para "Já conferi" com a revisão devolvida.
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: desceu.linhaId, revisao: desceu.revisao }));
+    assert.deepEqual(await recebimentos(R.db, p.c.pagamento), []);
   } finally {
     await R.fechar();
   }

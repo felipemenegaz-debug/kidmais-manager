@@ -1091,7 +1091,7 @@ test("r21 P1 (r22, G3): GET, item da busca ou os dois declarando outro recurso (
 
 // ================================================================== r22 (rodada r23): envelope estrito
 /** Resposta montada: status, cabeçalhos e corpo em texto; `redirecionada` marca a resposta como seguida de redirecionamento. */
-function resposta(status: number, corpo: string | null, cabecalhos: Record<string, string> = { ...JSON_CT }, redirecionada = false) {
+function resposta(status: number, corpo: string | null, cabecalhos: Record<string, string> | Array<[string, string]> = { ...JSON_CT }, redirecionada = false) {
   const r = new Response(corpo, { status, headers: cabecalhos });
   if (redirecionada) Object.defineProperty(r, "redirected", { value: true });
   return r;
@@ -1232,6 +1232,12 @@ test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 
     { rotulo: "busca 206", refunds: null, busca: (o) => resposta(206, JSON.stringify(o)), pronto: false },
     { rotulo: "Astra r22 nº 3: /refunds com envelope customer e data vazio", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: "customer" })), busca: null, pronto: false },
     { rotulo: "/refunds com envelope número", refunds: (o) => resposta(200, JSON.stringify({ ...o, object: 7 })), busca: null, pronto: false },
+    // r23 P1 (Astra): só /refunds com dois Content-Type (o Headers os junta em "application/json; charset=utf-8, text/plain")
+    // e a lista vazia.
+    { rotulo: "Astra r23: /refunds com Content-Type combinado e lista vazia",
+      refunds: () => resposta(200, JSON.stringify({ object: "list", hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }),
+        [["content-type", "application/json; charset=utf-8"], ["content-type", "text/plain"]]), busca: null, pronto: false },
+    { rotulo: "controle r23: /refunds com charset entre aspas", refunds: (o) => resposta(200, JSON.stringify(o), { "content-type": "application/json; charset=\"utf-8\"" }), busca: null, pronto: true },
   ];
   for (const caso of casos) {
     refunds = caso.refunds;
@@ -1240,6 +1246,43 @@ test("r22 P1 (r23, G3): no nível da decisão do clique, os casos do Astra (206 
     if (caso.pronto) assert.equal(acao, "PRONTO", caso.rotulo);
     else assert.notEqual(acao, "PRONTO", caso.rotulo);
   }
+});
+
+test("r23 P1 (G3): Content-Type é UM tipo application/json com parâmetros válidos; cabeçalho combinado, vírgula ou parâmetro malformado = INCERTO; Content-Length repetido também", async () => {
+  let proxima: () => Response = () => resposta(404, null);
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: async () => proxima(), env: ENV });
+  const pagamento = JSON.stringify(cobrancaCrua("pay_1"));
+  const bons = ["application/json", "application/json; charset=utf-8", "application/json;charset=\"utf-8\"", "APPLICATION/JSON ; charset=UTF-8",
+    "application/json; charset=utf-8; q=1", "application/json; x=\"a, b\"", "application/json; x=\"a\\\"b\""];
+  for (const tipo of bons) {
+    proxima = () => resposta(200, pagamento, { "content-type": tipo });
+    assert.equal((await p.consultar("pay_1")).id, "pay_1", tipo);
+  }
+  const ruins: Array<[string, Record<string, string> | Array<[string, string]>]> = [
+    ["combinado do Astra", [["content-type", "application/json; charset=utf-8"], ["content-type", "text/plain"]]],
+    ["dois application/json", [["content-type", "application/json"], ["content-type", "application/json"]]],
+    ["vírgula", { "content-type": "application/json, text/plain" }],
+    ["vírgula depois do parâmetro", { "content-type": "application/json; charset=utf-8, text/plain" }],
+    ["parâmetro sem valor", { "content-type": "application/json; charset" }],
+    ["parâmetro com valor vazio", { "content-type": "application/json; charset=" }],
+    ["ponto e vírgula sobrando", { "content-type": "application/json;" }],
+    ["espaço no valor", { "content-type": "application/json; charset=utf 8" }],
+    ["aspas sem fechar", { "content-type": "application/json; charset=\"utf-8" }],
+    ["espaço antes do =", { "content-type": "application/json; charset =utf-8" }],
+    ["outro texto depois", { "content-type": "application/json text/plain" }],
+    ["subtipo com sufixo", { "content-type": "application/json+x" }],
+    ["Content-Length combinado", { ...JSON_CT, "content-length": String(Buffer.byteLength(pagamento)) + ", " + String(Buffer.byteLength(pagamento)) }],
+    ["Content-Length não numérico", { ...JSON_CT, "content-length": "abc" }],
+  ];
+  for (const [rotulo, cab] of ruins) {
+    proxima = () => resposta(200, pagamento, cab);
+    await assert.rejects(p.consultar("pay_1"), (e: unknown) => (e as { code?: string }).code === "INCERTO", rotulo);
+  }
+  // O combinado vale também num POST (INCERTO, nunca NAO_ENVIADO).
+  proxima = () => resposta(200, JSON.stringify({ id: "pay_2", status: "PENDING", billingType: "PIX", value: 1, externalReference: "minha", dueDate: "2027-02-01", deleted: false }),
+    [["content-type", "application/json"], ["content-type", "text/plain"]]);
+  await assert.rejects(p.criarCobranca({ cliente: "cus_1", valorCentavos: 100, vencimento: "2027-02-01", descricao: "x", referencia: "minha" }),
+    (e: unknown) => (e as { code?: string }).code === "INCERTO");
 });
 
 test("r21 P1 (r22): lerCobranca exige object \"payment\" quando presente na nossa; alheia segue neutra; customer e invoiceNumber lidos", () => {
