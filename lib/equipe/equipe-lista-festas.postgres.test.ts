@@ -206,7 +206,7 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
     await t.test("contagem: vagas vigentes, titular vigente (troca conta uma vez, sem valor conta), vaga e designação encerradas fora", async () => {
       const l = await listar(gA, JANELA);
       const f1 = da(l, p1.festaId);
-      assert.deepEqual([f1.vagas, f1.preenchidas, f1.faltam, f1.situacao, f1.rotulo, f1.cobertura, f1.aRever], [3, 2, 1, "FALTAM", "Faltam 1", "2 de 3 preenchidas", false]);
+      assert.deepEqual([f1.vagas, f1.preenchidas, f1.faltam, f1.situacao, f1.rotulo, f1.cobertura, f1.aRever], [3, 2, 1, "FALTAM", "Falta 1 pessoa", "2 de 3 preenchidas", false]);
       assert.deepEqual([f1.data, f1.horaInicio, f1.nome], ["2028-03-05", "14:00", "Lia Sintética — 6 anos"]);
       assert.deepEqual([da(l, p2.festaId).situacao, da(l, p2.festaId).vagas], ["SEM_EQUIPE", 0]);
       assert.deepEqual([da(l, p8.festaId).situacao, da(l, p8.festaId).aRever, da(l, p8.festaId).pendente], ["COMPLETA", false, false]);
@@ -258,6 +258,68 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
       assert.equal(await status(listar(gA, { de: "2028-02-30" })), "400:Período inválido. Confira as datas.");
       assert.equal(await status(listar(gA, { de: "2028-03-10", ate: "2028-03-01" })), "400:Período inválido. Confira as datas.");
       assert.match(await status(naTela(() => lis.consultarFestasDaEquipe({ token: "token-inexistente", requestId: randomUUID(), userAgent: null, empresaSolicitada: null }, JANELA))), /Autenticação administrativa necessária/);
+    });
+
+    // r7 do Astra (P2): o teto de 300 vale para as festas que passam no filtro. Cópias em massa da cadeia de uma festa
+    // sintética (fechamento → contrato → versão → fluxo → festa → vagas → designações), gravadas com
+    // session_replication_role = replica como o resto das fixtures formais, em maio e junho de 2028 (fora das janelas acima).
+    async function clonar(tabela: string, id: string, mudar: R): Promise<string> {
+      const novo = randomUUID();
+      const linha = (await c3.query(`SELECT to_jsonb(t) AS j FROM ${tabela} t WHERE id = $1::uuid`, [id])).rows[0].j as R;
+      await c3.query(`INSERT INTO ${tabela} SELECT * FROM jsonb_populate_record(NULL::${tabela}, $1::jsonb)`, [JSON.stringify({ ...linha, ...mudar, id: novo })]);
+      return novo;
+    }
+    async function copias(modelo: { f: string; contrato: string; versao: string; festaId: string }, n: number) {
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const vagas = (await c3.query<{ id: string }>("SELECT id::text AS id FROM festa_vagas WHERE festa_id = $1::uuid AND encerrada_em IS NULL", [modelo.festaId])).rows;
+        for (let i = 0; i < n; i++) {
+          const f = await clonar("fechamentos", modelo.f, {});
+          const contrato = await clonar("contratos", modelo.contrato, { fechamento_id: f });
+          const versao = await clonar("contrato_versoes", modelo.versao, { contrato_id: contrato });
+          await c3.query("INSERT INTO contrato_fluxos (contrato_id, versao_vigente_id) VALUES ($1::uuid, $2::uuid)", [contrato, versao]);
+          const festa = await clonar("festas", modelo.festaId, { contrato_id: contrato, versao_contratual_criacao_id: versao, chave_criacao: randomUUID() });
+          for (const v of vagas) {
+            const vaga = await clonar("festa_vagas", v.id, { festa_id: festa, ref_versao_id: versao });
+            const d = (await c3.query<{ id: string }>("SELECT id::text AS id FROM festa_designacoes WHERE vaga_id = $1::uuid AND fim_vigencia IS NULL", [v.id])).rows[0];
+            if (d) await clonar("festa_designacoes", d.id, { vaga_id: vaga });
+          }
+        }
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+    }
+
+    await t.test("teto depois do filtro: 300 completas seguidas de uma pendente devolvem a pendente; 301 pendentes devolvem 300", async () => {
+      const MAIO = { de: "2028-05-10", ate: "2028-05-10" };
+      const completa = await festaFormal(A, MAIO.de, "15:00", "19:00");
+      const vc = await vagaNova(completa, "Monitor");
+      await cmd(completa.festaId, { acao: "designar", versaoId: completa.versao, vagaId: vc, revisao: 1, prestadorId: ana.prestadorId, confirmarAvisos: true });
+      await copias(completa, 299);
+      const pendente = await festaFormal(A, MAIO.de, "20:00", "23:00");          // mesmo dia, depois das 300 completas: sem equipe
+      const todas = await listar(gA, MAIO);
+      assert.equal(todas.festas.length, 300, "controle: sem filtro, o teto corta");
+      assert.equal(todas.limitada, true);
+      assert.equal(todas.festas.every((f) => f.situacao === "COMPLETA"), true, "controle: as 300 primeiras são completas");
+      assert.equal(ids(todas).includes(pendente.festaId), false, "controle: sem filtro a pendente fica depois do teto");
+      const so = await listar(gA, { ...MAIO, soIncompletas: true });
+      assert.deepEqual([ids(so), so.limitada], [[pendente.festaId], false], "a única pendente aparece e a lista não está limitada");
+
+      const JUNHO = { de: "2028-06-10", ate: "2028-06-10" };
+      const semEquipe = await festaFormal(A, JUNHO.de, "15:00", "19:00");
+      await copias(semEquipe, 300);
+      const pendentes = await listar(gA, { ...JUNHO, soIncompletas: true });
+      assert.deepEqual([pendentes.festas.length, pendentes.limitada], [300, true], "301 pendentes: 300 e limitada");
+      assert.equal(pendentes.festas.every((f) => f.situacao === "SEM_EQUIPE"), true);
+
+      // A pendente depois do primeiro lote (302ª do período): a leitura segue para o lote seguinte.
+      const DIA = { de: "2028-05-11", ate: "2028-05-11" };
+      const outra = await festaFormal(A, DIA.de, "15:00", "19:00");
+      const vo = await vagaNova(outra, "Monitor");
+      await cmd(outra.festaId, { acao: "designar", versaoId: outra.versao, vagaId: vo, revisao: 1, prestadorId: ana.prestadorId, confirmarAvisos: true });
+      await copias(outra, 300);
+      const depois = await festaFormal(A, DIA.de, "20:00", "23:00");
+      const segundo = await listar(gA, { ...DIA, soIncompletas: true });
+      assert.deepEqual([ids(segundo), segundo.limitada], [[depois.festaId], false], "301 completas e depois a pendente");
     });
   } finally {
     delete global.__kidmaisPgPool;

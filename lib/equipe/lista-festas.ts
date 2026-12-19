@@ -50,7 +50,8 @@ export type SituacaoEquipe = {
 export function situacaoDaEquipe(vagas: number, preenchidas: number, aRever: boolean): SituacaoEquipe {
   const faltam = Math.max(0, vagas - preenchidas);
   const situacao: CodigoSituacao = vagas === 0 ? 'SEM_EQUIPE' : faltam > 0 ? 'FALTAM' : 'COMPLETA';
-  const rotulo = situacao === 'SEM_EQUIPE' ? 'Sem equipe' : situacao === 'FALTAM' ? `Faltam ${faltam}` : 'Completa';
+  // Rótulos que não se confundem com nome de pacote (há pacote chamado "Completa"): "Equipe completa", "Falta 1 pessoa".
+  const rotulo = situacao === 'SEM_EQUIPE' ? 'Sem equipe' : situacao === 'FALTAM' ? (faltam === 1 ? 'Falta 1 pessoa' : `Faltam ${faltam} pessoas`) : 'Equipe completa';
   const revisar = vagas > 0 && aRever;
   return {
     situacao, rotulo, vagas, preenchidas, faltam, aRever: revisar,

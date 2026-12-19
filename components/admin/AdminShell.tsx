@@ -306,6 +306,7 @@ function iconeDaRota(href: string): AdminIconName {
     if (href.includes('tabelas-preco') || href.includes('configuracoes/descontos')) return 'prices';
     if (href.includes('configuracoes/documentos')) return 'pdf';
     if (href.includes('fechamentos/negociados')) return 'contract';
+    if (href === '/admin/equipes') return 'team';
     if (href.includes('pacotes')) return 'packages';
     if (href.includes('catalogo')) return 'buffet';
     if (href.includes('clientes') || href.includes('acessos')) return 'users';

@@ -1,11 +1,11 @@
-import { withTransaction } from '../db/postgres';
+import { withTransacaoLeitura } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
 import { consultarSessao } from '../autenticacao/service';
-import { provarTenant, revalidarTenant } from '../saas/provar-tenant';
+import { provarTenantParaLeitura } from '../saas/provar-tenant';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
 import { localSaoPaulo } from './domain';
-import { agruparFestas, MSG_PERIODO_INVALIDO, periodoDaLista, type Linha } from './lista-festas';
+import { agruparFestas, MSG_PERIODO_INVALIDO, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
 export type { FestaDaLista } from './lista-festas';
 import type { Contexto } from './service';
 
@@ -14,7 +14,9 @@ import type { Contexto } from './service';
  *
  * Mesma ordem da leitura da tela da festa (F1, lib/equipe/service.ts): ambiente das Festas → sessão → tenant
  * comprovado (a empresa vem sempre do vínculo autenticado) → tabelas da 167 presentes (senão o mesmo 503 da F1) →
- * FESTA_CONSULTAR → leitura → revalidarTenant.
+ * FESTA_CONSULTAR → leitura. Tudo numa transação de leitura (withTransacaoLeitura, REPEATABLE READ READ ONLY) com a
+ * prova de tenant sem trava (provarTenantParaLeitura): sessão, vínculo, capacidade e lista no mesmo instantâneo, sem
+ * serializar duas aberturas da página da mesma empresa (r7 do Astra, P3).
  *
  * Diferenças deliberadas em relação à tela da festa:
  * - Não chama a retomada nem grava evento: a lista exclui ANTES da agregação as festas removidas e as de contratação
@@ -27,7 +29,11 @@ import type { Contexto } from './service';
 
 /** Mesmo texto da F1 (lib/equipe/service.ts, abrir) para chave ligada sem a migration 167. */
 export const MSG_EQUIPE_INDISPONIVEL = 'A equipe da festa ainda não está disponível.';
-/** Teto de festas por resposta (o período já tem teto de 180 dias); `limitada` avisa quando ele é atingido. */
+/**
+ * Teto de festas por resposta (o período já tem teto de 180 dias); `limitada` avisa quando ele é atingido. O teto vale
+ * para as festas que passam no filtro: com "só incompletas", a leitura percorre o período em lotes, na mesma ordem
+ * estável, até a 301ª pendente ou o fim do período (r7 do Astra, P2: 300 completas não escondem a pendente).
+ */
 export const LIMITE_FESTAS = 300;
 
 export type FiltroLista = { de?: string | null; ate?: string | null; soIncompletas?: boolean };
@@ -36,7 +42,8 @@ async function schemaInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 
-// $1 empresa comprovada, $2 início e $3 fim do período (datas locais), $4 teto de festas (+1 para saber se passou).
+// $1 empresa comprovada, $2 início e $3 fim do período (datas locais), $4 festas por lote e $5 festas já lidas (ordem estável:
+// data, início e id; o instantâneo único da transação de leitura mantém os lotes coerentes).
 export const SQL_LISTA_FESTAS = `WITH periodo AS (
   SELECT f.id AS festa_id, fe.estabelecimento_id, fe.salao_id,
     left(v.snapshot#>>'{evento,data}', 10) AS evento_data,
@@ -59,7 +66,7 @@ export const SQL_LISTA_FESTAS = `WITH periodo AS (
   WHERE f.invalidada_em IS NULL
     AND left(v.snapshot#>>'{evento,data}', 10) BETWEEN $2::text AND $3::text
   ORDER BY evento_data, horario_inicio NULLS LAST, f.id
-  LIMIT $4
+  LIMIT $4 OFFSET $5
 )
 SELECT p.*, va.id AS vaga_id, va.ref_data::text AS ref_data, to_char(va.ref_inicio, 'HH24:MI') AS ref_inicio, to_char(va.ref_fim, 'HH24:MI') AS ref_fim,
   va.ref_estabelecimento_id, va.ref_salao_id,
@@ -77,21 +84,25 @@ function lerPeriodo(filtro: FiltroLista) {
 }
 
 export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista = {}) {
-  return withTransaction(async tx => {
+  return withTransacaoLeitura(async tx => {
     await validarAmbienteFesta(tx);
     const s = await consultarSessao(ctx.token, tx, false);
-    const tenant = await provarTenant(tx, s, ctx.empresaSolicitada);
+    const tenant = await provarTenantParaLeitura(tx, s, ctx.empresaSolicitada);
     exigir(await schemaInstalado(tx), MSG_EQUIPE_INDISPONIVEL, 503);
     const caps = (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
       [tenant.membershipId, tenant.empresaComprovada])).rows.map(r => r.capacidade);
     exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
     const periodo = lerPeriodo(filtro);
-    const linhas = (await tx.query<Linha>(SQL_LISTA_FESTAS, [tenant.empresaComprovada, periodo.de, periodo.ate, LIMITE_FESTAS + 1])).rows;
-    let festas = agruparFestas(linhas);
+    // O teto vale para as festas que passam no filtro: lê lotes de LIMITE_FESTAS + 1 festas até achar a 301ª que passa
+    // ou acabar o período. Sem filtro, o primeiro lote já decide (como antes).
+    const lote = LIMITE_FESTAS + 1;
+    const festas: FestaDaLista[] = [];
+    for (let lidas = 0; ; lidas += lote) {
+      const doLote = agruparFestas((await tx.query<Linha>(SQL_LISTA_FESTAS, [tenant.empresaComprovada, periodo.de, periodo.ate, lote, lidas])).rows);
+      festas.push(...(filtro.soIncompletas ? doLote.filter(f => f.pendente) : doLote));
+      if (festas.length > LIMITE_FESTAS || doLote.length < lote) break;
+    }
     const limitada = festas.length > LIMITE_FESTAS;
-    festas = festas.slice(0, LIMITE_FESTAS);
-    if (filtro.soIncompletas) festas = festas.filter(f => f.pendente);
-    await revalidarTenant(tx, tenant);
-    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas };
+    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas: festas.slice(0, LIMITE_FESTAS) };
   });
 }

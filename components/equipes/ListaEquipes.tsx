@@ -18,7 +18,11 @@ type Festa = {
   situacao: 'SEM_EQUIPE' | 'FALTAM' | 'COMPLETA'; rotulo: string; cobertura: string | null; aRever: boolean;
 };
 type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
-type Lido = { chave: string; dados: Resposta | null; mensagem: string };
+/** `podeTentar`: falso nos erros que repetir o pedido não resolve (400 de período e 403 de permissão). */
+type Lido = { chave: string; dados: Resposta | null; mensagem: string; podeTentar: boolean };
+
+const MSG_SEM_ACESSO = 'Você não tem acesso para ver as equipes. Peça ajuda à Gestão.';
+const MSG_CORRIGIR_DATAS = 'Período inválido. Corrija as datas De e Até para ver as festas.';
 
 const diaBr = (d: string) => d.split('-').reverse().join('/');
 function quando(f: Festa) {
@@ -28,19 +32,25 @@ function quando(f: Festa) {
   return `${semana} ${diaBr(f.data)} · ${horario}`;
 }
 const onde = (f: Festa) => [f.estabelecimento, f.salao].filter(Boolean).join(' · ') || 'Unidade não informada';
-const oque = (f: Festa) => [f.pacote || 'Pacote não informado', f.convidados === null ? 'convidados não informados' : `${f.convidados} convidados`].join(' · ');
+const oque = (f: Festa) => [f.pacote ? `Pacote ${f.pacote}` : 'Pacote não informado', f.convidados === null ? 'convidados não informados' : `${f.convidados} convidados`].join(' · ');
 
 async function ler(chave: string): Promise<Omit<Lido, 'chave'>> {
   try {
     const r = await adminFetch(`/api/admin/equipe/festas${chave ? `?${chave}` : ''}`, { cache: 'no-store' });
     const corpo = await r.json().catch(() => null);
     if (!r.ok || !corpo?.ok || !Array.isArray(corpo?.data?.festas)) {
-      const erro = corpo?.erro;
-      return { dados: null, mensagem: typeof erro === 'string' && erro ? (r.status === 403 ? erroHumano(erro) : erro) : 'Não foi possível carregar as festas.' };
+      const erro = typeof corpo?.erro === 'string' ? corpo.erro : '';
+      // 400 (período) e 403 (permissão): tentar de novo não resolve; o aviso diz o que fazer.
+      if (r.status === 400) return { dados: null, mensagem: MSG_CORRIGIR_DATAS, podeTentar: false };
+      if (r.status === 403) {
+        const humano = erroHumano(erro || 'FESTA_');
+        return { dados: null, mensagem: /fazer esta alteração/.test(humano) ? MSG_SEM_ACESSO : humano, podeTentar: false };
+      }
+      return { dados: null, mensagem: erro || 'Não foi possível carregar as festas.', podeTentar: true };
     }
-    return { dados: corpo.data as Resposta, mensagem: '' };
+    return { dados: corpo.data as Resposta, mensagem: '', podeTentar: false };
   } catch {
-    return { dados: null, mensagem: 'Não foi possível carregar as festas. Confira a conexão.' };
+    return { dados: null, mensagem: 'Não foi possível carregar as festas. Confira a conexão.', podeTentar: true };
   }
 }
 
@@ -50,6 +60,8 @@ export default function ListaEquipes() {
   const [soIncompletas, setSoIncompletas] = useState(false);
   const [tentativa, setTentativa] = useState(0);
   const [lido, setLido] = useState<Lido | null>(null);
+  // Período que a lista está usando (o último que o servidor devolveu): preenche De e Até enquanto a pessoa não escolhe.
+  const [usado, setUsado] = useState<{ de: string; ate: string } | null>(null);
 
   const q = new URLSearchParams();
   if (de) q.set('de', de);
@@ -60,23 +72,30 @@ export default function ListaEquipes() {
 
   useEffect(() => {
     let ativo = true;
-    void ler(chave).then((r) => { if (ativo) setLido({ chave: pedido, ...r }); });
+    void ler(chave).then((r) => {
+      if (!ativo) return;
+      setLido({ chave: pedido, ...r });
+      if (r.dados) setUsado({ de: r.dados.periodo.de, ate: r.dados.periodo.ate });
+    });
     return () => { ativo = false; };
   }, [chave, pedido]);
 
   const atual = lido?.chave === pedido ? lido : null;
   const dados = atual?.dados ?? null;
+  // Mudar uma das datas fixa a outra na data que está na tela, para o pedido usar exatamente o que a pessoa vê.
+  const mudarDe = (v: string) => { setDe(v); if (v && !ate && usado) setAte(usado.ate); };
+  const mudarAte = (v: string) => { setAte(v); if (v && !de && usado) setDe(usado.de); };
 
   return <main className={base.page} data-pagina-equipes="">
     <h1>Equipes</h1>
-    <p>Próximas festas e como está a equipe de cada uma. Toque numa festa para ver ou montar a equipe.</p>
+    <p>Próximas festas e como está a equipe de cada uma. Abra uma festa para ver ou montar a equipe.</p>
     <section className={base.card} aria-label="Filtros">
       <div className={styles.filtros}>
         <label>De
-          <input type="date" value={de} onChange={(e) => setDe(e.target.value)} />
+          <input type="date" value={de || usado?.de || ''} onChange={(e) => mudarDe(e.target.value)} />
         </label>
         <label>Até
-          <input type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
+          <input type="date" value={ate || usado?.ate || ''} onChange={(e) => mudarAte(e.target.value)} />
         </label>
         <label className={styles.marcar}>
           <input type="checkbox" checked={soIncompletas} onChange={(e) => setSoIncompletas(e.target.checked)} />
@@ -91,7 +110,7 @@ export default function ListaEquipes() {
     {!atual && <p role="status">Carregando as festas…</p>}
     {atual && !dados && <div className={base.warning} role="alert">
       <p>{atual.mensagem}</p>
-      <button type="button" className={styles.tentar} onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button>
+      {atual.podeTentar && <button type="button" className={styles.tentar} onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button>}
     </div>}
     {dados && dados.festas.length === 0 && <p>{soIncompletas ? 'Nenhuma festa incompleta ou a rever neste período.' : 'Nenhuma festa neste período.'}</p>}
     {dados && dados.festas.length > 0 && <ul className={styles.lista} data-lista-equipes="">
@@ -104,7 +123,7 @@ export default function ListaEquipes() {
             <span className={styles.detalhe}>{oque(f)}</span>
           </span>
           <span className={styles.situacao}>
-            <span className={[styles.selo, f.situacao === 'COMPLETA' ? styles.completa : f.situacao === 'FALTAM' ? styles.alerta : ''].join(' ')}>{f.rotulo}</span>
+            <span className={[styles.selo, f.situacao === 'COMPLETA' ? styles.completa : styles.alerta].join(' ')}>{f.rotulo}</span>
             {f.aRever && <span className={[styles.selo, styles.alerta].join(' ')}>A rever</span>}
             {f.cobertura && <span className={styles.cobertura}>{f.cobertura}</span>}
           </span>
