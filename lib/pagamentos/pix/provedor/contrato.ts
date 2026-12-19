@@ -21,6 +21,12 @@ export type CobrancaProvedor = {
   pagoClienteEm: string | null;
   pagoProvedorEm: string | null;
   excluida: boolean;
+  /**
+   * r20 P1 (G3): o campo `refunds` da própria cobrança (GET pelo id e cada item da busca pela referência). Ausente = nada
+   * visto (refunds ausente, null ou lista vazia). 'SIM' = lista não vazia: devolução vista, só segura (nunca PRONTO).
+   * 'ILEGIVEL' = presente fora do formato (não é lista nem null): na dúvida não confirma.
+   */
+  devolucoesVistas?: 'SIM' | 'ILEGIVEL';
 };
 export type QrCodeProvedor = { copiaECola: string; expiraEm: Date | null };
 

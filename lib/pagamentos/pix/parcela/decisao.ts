@@ -124,6 +124,7 @@ export function completa(o: Observacao) {
 export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined) {
   if (emAberto(p.status)) return `${p.id}:SEM_PAGAMENTO`;
   return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}` : ''}`
+    + `${p.devolucoesVistas === 'SIM' ? ':DEVOLUCAO_NA_COBRANCA' : ''}${p.devolucoesVistas === 'ILEGIVEL' ? ':DEVOLUCAO_ILEGIVEL' : ''}`
     + `${p.billingType !== 'PIX' ? ':NAO_PIX' : ''}${p.referencia !== referencia ? ':OUTRA_REFERENCIA' : ''}`;
 }
 
@@ -181,8 +182,10 @@ export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decis
   const ausenteNormal = c.estado === 'ATIVA';
   if (o.busca === 'LISTA_LONGA' || o.avisadosDemais || pagamentos.length > 1 || (o.principal === 'AUSENTE' && !ausenteNormal)
       || divergentes(o).length > 0 || principalContradito(c, o) || avisadosAusentes(o).length > 0
-      || versoesDe(o).some((p) => comDevolucao(o, p.id) || !cabeNoNormal(c, p))) return conferir;
-  if (!inteira) return { acao: 'INCONCLUSIVO' };
+      || versoesDe(o).some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !cabeNoNormal(c, p))) return conferir;
+  // r20 P1 (G3): `refunds` da cobrança fora do formato em QUALQUER versão lida = na dúvida não confirma (inconclusivo; a
+  // rotina conta como sem conclusão e o clique recusa). Lista não vazia já foi a CONFERIR acima, mesmo com /refunds zero.
+  if (!inteira || versoesDe(o).some((p) => p.devolucoesVistas === 'ILEGIVEL')) return { acao: 'INCONCLUSIVO' };
   const p = pagamentos[0] as CobrancaProvedor | undefined;
   switch (c.estado) {
     case 'CRIANDO': case 'INCERTA':

@@ -248,6 +248,11 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     try { return ler(); } catch (e) { if (alheia) return neutro; throw e; }
   };
   const data = (v: unknown) => (v == null ? null : dataDoProvedor(v));
+  // r20 P1 (G3): a devolução que a própria cobrança mostra nunca é descartada. Só a PRESENÇA conta (o conteúdo dos itens
+  // não é validado: qualquer item = devolução vista, evidência que só segura). Ausente, null ou [] = nada visto; qualquer
+  // outro tipo = ILEGIVEL (impede PRONTO, como inconclusivo). Nunca lança: a leitura da cobrança segue a mesma de antes.
+  const devolucoes = p.refunds == null || (Array.isArray(p.refunds) && p.refunds.length === 0) ? null
+    : Array.isArray(p.refunds) ? 'SIM' as const : 'ILEGIVEL' as const;
   return {
     id,
     status: campo(() => texto(p.status, /^[A-Z_]{1,60}$/), 'ILEGIVEL'),
@@ -262,6 +267,7 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     pagoProvedorEm: campo(() => data(p.paymentDate), null),
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
+    ...(devolucoes ? { devolucoesVistas: devolucoes } : {}),
   };
 }
 

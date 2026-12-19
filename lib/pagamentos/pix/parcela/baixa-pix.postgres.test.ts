@@ -1112,6 +1112,84 @@ test("desenho reduzido, ponto 2: só ATIVA, CRIANDO e INCERTA são lidas; a apos
   }
 });
 
+test("r20 P2 (r21): desconexão depois do COMMIT da reserva — confirmada antes da leitura da conexão: nenhuma chamada; durante a busca do cliente: nenhum POST /payments", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const desconectar = async (E: Parameters<typeof sessaoDe>[0]) => { await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() }); };
+    const doProvedor = (desde: number) => R.sim.chamadas.slice(desde).filter((x) => x.caminho.startsWith("/customers") || x.caminho.startsWith("/payments"));
+
+    // Ordem 1: a reserva confirma (1ª transação), a Gestão desconecta, e só então a emissão lê a conexão (2ª transação).
+    {
+      const { E } = await R.empresa("cred-r21-antes");
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      const real = R.deps().transacao;
+      let n = 0;
+      const transacao = (async (fn: Parameters<typeof real>[0]) => {
+        n += 1;
+        if (n === 2) await desconectar(E);
+        return real(fn);
+      }) as typeof real;
+      const desde = R.sim.chamadas.length;
+      const r = await emitirPixDaParcela(R.deps({ transacao }), E.id, c.parcelas[0]);
+      assert.equal(r.ok, false);
+      assert.equal(!r.ok && r.motivo, "PIX_NAO_CONECTADO");
+      assert.deepEqual(doProvedor(desde), [], "nenhuma chamada ao provedor (nem /customers nem /payments)");
+      const [cob] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(cob.estado, "CANCELADA", "a desconexão aposentou a reserva; nada fica preso em CRIANDO");
+      assert.equal(cob.id_externo, null);
+    }
+
+    // Ordem 2: a Gestão desconecta enquanto a emissão busca o cliente: nenhum POST /payments.
+    {
+      const { E } = await R.empresa("cred-r21-durante");
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      let desconectou = false;
+      const fetch = (async (url: string, init: RequestInit) => {
+        if (!desconectou && new URL(url).pathname.endsWith("/customers")) { desconectou = true; await desconectar(E); }
+        return R.sim.fetch(url, init);
+      }) as typeof R.sim.fetch;
+      const desde = R.sim.chamadas.length;
+      const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
+      assert.ok(desconectou, "a desconexão aconteceu durante a busca do cliente");
+      assert.equal(!r.ok && r.motivo, "PIX_NAO_CONECTADO");
+      assert.equal(doProvedor(desde).filter((x) => x.metodo === "POST" && x.caminho === "/payments").length, 0, "nenhum POST /payments");
+      const [cob] = await cobrancas(R.db, c.parcelas[0]);
+      assert.equal(cob.estado, "CANCELADA");
+      assert.equal(cob.id_externo, null);
+    }
+
+    // Reserva que saiu de CRIANDO (conexão ainda ATIVA) antes do POST: nenhum POST, motivo "em andamento", estado intocado.
+    {
+      const { E } = await R.empresa("cred-r21-reserva");
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      let mexeu = false;
+      const fetch = (async (url: string, init: RequestInit) => {
+        if (!mexeu && new URL(url).pathname.endsWith("/customers")) {
+          mexeu = true;
+          await R.db.query(`UPDATE parcela_cobrancas_pix SET estado = 'INCERTA' WHERE parcela_id = $1::uuid AND estado = 'CRIANDO'`, [c.parcelas[0]]);
+        }
+        return R.sim.fetch(url, init);
+      }) as typeof R.sim.fetch;
+      const desde = R.sim.chamadas.length;
+      const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
+      assert.ok(mexeu);
+      assert.equal(!r.ok && r.motivo, "PIX_EM_ANDAMENTO");
+      assert.equal(doProvedor(desde).filter((x) => x.metodo === "POST" && x.caminho === "/payments").length, 0);
+      assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "INCERTA");
+    }
+
+    // Caminho bom continua: emite e entrega o QR.
+    {
+      const { E } = await R.empresa("cred-r21-bom");
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+      assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "ATIVA");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
 test("r9 nº 4: id novo com a nossa referência fica ligado na MESMA transação da evidência; queda antes de fechar o item não o perde", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {

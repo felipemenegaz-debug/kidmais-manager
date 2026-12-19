@@ -7,7 +7,8 @@
  *      saldo ou vencimento diferente ou QR vencido, é aposentada SÓ do nosso lado (nenhum DELETE; aviso sobre ela abre CONFERIR) e uma nova
  *      CRIANDO é reservada na mesma transação (o id dela é a externalReference). Duas chamadas simultâneas: o índice
  *      parcial e a trava do pagamento deixam uma só.
- *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje).
+ *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje). Antes do
+ *      cliente e de novo antes do POST, uma transação curta confere conexão ATIVA e reserva CRIANDO (r20 P2).
  *   3. Transação: ATIVA com o QR, entregue só sem linha aberta na parcela e com o QR ainda válido (vencido = EXPIRADA); ou
  *      aposentada com linha CONFERIR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta
  *      conclusiva: NUNCA repete o POST; a leitura procura pela referência); ou FALHOU (não enviado ou recusa definitiva
@@ -105,10 +106,27 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
   let criada: CobrancaProvedor | null = null;
   let qr: QrCodeProvedor | null = null;
   let falha: 'FALHOU' | 'INCERTA' | null = null;
+  // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
+  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | null = null;
   try {
-    const conexao = await deps.transacao((tx) => conexaoPorId(tx, empresaId, preparada.conexaoId));
-    if (!conexao) throw new ProvedorPixError('NAO_ENVIADO');
-    const provedor = provedorDaConexao(conexao, deps);
+    // r20 P2: transação CURTA antes de cada operação externa que cria algo (cliente e POST /payments), nunca aberta durante
+    // a rede: a conexão ainda ATIVA e a reserva ainda CRIANDO, desta conexão. Desconectar depois do COMMIT da reserva
+    // aposenta a CRIANDO (a credencial só some na drenagem): sem esta conferência a emissão seguiria com a conta
+    // desconectada. JANELA QUE SOBRA (aceita): desconexão entre a última conferência e o POST /payments; fechá-la pediria
+    // trava distribuída durante a chamada externa. Ela já é tratada: a etapa final não entrega QR de cobrança que saiu de
+    // CRIANDO (grava só o id) e a conciliação segue a cobrança pela referência.
+    const conferir = () => deps.transacao(async (tx) => {
+      const c = await conexaoPorId(tx, empresaId, preparada.conexaoId);
+      if (!c || c.estado !== 'ATIVA') return { parada: 'PIX_NAO_CONECTADO' as const };
+      const reserva = (await tx.query<{ estado: string }>(
+        `SELECT estado FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid AND conexao_id = $3::uuid`,
+        [preparada.cobrancaId, empresaId, preparada.conexaoId])).rows[0];
+      if (reserva?.estado !== 'CRIANDO') return { parada: 'PIX_EM_ANDAMENTO' as const };
+      return { conexao: c };
+    });
+    const antes = await conferir();
+    if (!antes.conexao) { parada = antes.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
+    const provedor = provedorDaConexao(antes.conexao, deps);
     let cliente: string;
     try {
       cliente = await provedor.garantirCliente({ nome: preparada.nome, cpfCnpj: preparada.documento });
@@ -116,6 +134,9 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       // Antes do POST da cobrança: nenhuma cobrança pode existir no provedor.
       throw new ProvedorPixError('NAO_ENVIADO');
     }
+    // A busca do cliente leva tempo de rede: confere de novo imediatamente antes do POST /payments.
+    const agora = await conferir();
+    if (!agora.conexao) { parada = agora.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
     criada = await provedor.criarCobranca({ cliente, valorCentavos: preparada.valorCentavos, vencimento: preparada.vencimento, descricao: `Parcela ${preparada.numero}`, referencia: preparada.cobrancaId });
     // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
     if (pagavelComoPix(criada)) {
@@ -137,6 +158,12 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     await travarPagamentoParaPix(tx, empresaId, preparada.pagamentoId);
     await escopoPix(tx, empresaId);
     const atual = (await tx.query<LinhaCobranca>(`SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [preparada.cobrancaId, empresaId])).rows[0];
+    if (parada) {
+      // r20 P2: nada foi enviado. Reserva ainda CRIANDO (só por defesa: a desconexão a aposenta na mesma transação) vira
+      // FALHOU e nunca fica presa; a família recebe o motivo da parada.
+      if (atual?.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'FALHOU' WHERE id = $1::uuid`, [atual.id]);
+      return { ok: false, motivo: parada, cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
+    }
     // Id devolvido já gravado em outra cobrança da mesma conexão (r13 vizinho b): nunca grava (a restrição única desfaria a
     // transação); a reserva fica INCERTA e a conciliação a leva à equipe (CONFERIR, "Já conferi" a libera).
     const colide = Boolean(atual && criada) && await idDeOutraCobranca(tx, { id: atual.id, empresa_id: empresaId, conexao_id: atual.conexao_id }, criada!.id);

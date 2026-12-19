@@ -956,6 +956,84 @@ test("r19 P1 (r20, G3): no nível da decisão do clique, a página de devoluçõ
   }
 });
 
+test("r20 P1 (r21, G3): devolução mostrada pela própria cobrança (GET pelo id ou item da busca) nunca deixa o clique dar PRONTO", async () => {
+  const REF = "123e4567-e89b-42d3-a456-426614174000";
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  // refunds a pôr no GET pelo id e em cada item da busca pela referência (undefined = não mexe na resposta do simulador).
+  let noGet: unknown = undefined;
+  let naBusca: unknown = undefined;
+  const fetch: FetchPix = async (url, init) => {
+    const resposta = await sim.fetch(url, init);
+    const u = new URL(url);
+    const metodo = String(init?.method ?? "GET");
+    if (metodo !== "GET" || u.pathname.endsWith("/refunds")) return resposta;
+    const doGet = /\/payments\/[^/]+$/.test(u.pathname) && noGet !== undefined;
+    const daBusca = /\/payments$/.test(u.pathname) && u.searchParams.has("externalReference") && naBusca !== undefined;
+    if (!doGet && !daBusca) return resposta;
+    const j = await resposta.json() as Record<string, unknown> & { data?: Record<string, unknown>[] };
+    const corpo = doGet ? { ...j, refunds: noGet } : { ...j, data: (j.data ?? []).map((x) => ({ ...x, refunds: naBusca })) };
+    return new Response(JSON.stringify(corpo), { status: resposta.status });
+  };
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+  const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
+  sim.pagar("cred", c.id);
+  const linha = { id: REF, empresa_id: "e", conexao_id: "x", pagamento_id: "pg", parcela_id: "pa", valor_centavos: "10000", vencimento: "2027-01-10",
+    id_externo: c.id, copia_e_cola: "qr", estado: "ATIVA", motivo_cancelamento: null, recebimento_id: null, criado_em: "2027-01-01T00:00:00.000Z",
+    parcela_vencimento: "2027-01-10", expira_em: null, acordada_em: null, sem_conclusao_desde: null, avisos_ligados: "0" };
+  const agora = new Date("2027-01-11T12:00:00Z");
+  const { default: ts } = await import("typescript");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const exigir = createRequire(import.meta.url);
+  const extensoes = exigir.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, f: string) => void>;
+  extensoes[".ts"] = (m, f) => m._compile(ts.transpileModule(readFileSync(f, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: f,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, cam: string) => `require(${JSON.stringify(resolve(root, cam))})`), f);
+  const { observada, observar } = exigir(resolve(root, "lib/pagamentos/pix/parcela/conciliacao.ts")) as typeof import("./conciliacao.ts");
+  const decisao = async () => decidir(observada(linha), await observar(p, linha), agora);
+  const DEV = [{ id: "ref_1", status: "DONE", value: 10 }];
+  const casos: Array<{ rotulo: string; get: unknown; busca: unknown; espera: string }> = [
+    { rotulo: "controle: sem refunds", get: undefined, busca: undefined, espera: "PRONTO" },
+    { rotulo: "refunds null nas duas", get: null, busca: null, espera: "PRONTO" },
+    { rotulo: "refunds [] nas duas", get: [], busca: [], espera: "PRONTO" },
+    { rotulo: "Astra r20 nº 1: devolução só no GET, busca com []", get: DEV, busca: [], espera: "CONFERIR" },
+    { rotulo: "devolução só no GET, busca sem o campo", get: DEV, busca: undefined, espera: "CONFERIR" },
+    { rotulo: "devolução só no item da busca", get: [], busca: DEV, espera: "CONFERIR" },
+    { rotulo: "devolução nas duas", get: DEV, busca: DEV, espera: "CONFERIR" },
+    { rotulo: "item de devolução ilegível ainda conta como vista", get: ["?"], busca: [], espera: "CONFERIR" },
+    { rotulo: "refunds malformado no GET (objeto)", get: {}, busca: [], espera: "INCONCLUSIVO" },
+    { rotulo: "refunds malformado na busca (texto)", get: [], busca: "DONE", espera: "INCONCLUSIVO" },
+    { rotulo: "refunds malformado no GET (número)", get: 1, busca: undefined, espera: "INCONCLUSIVO" },
+    { rotulo: "malformado numa e devolução na outra: CONFERIR", get: false, busca: DEV, espera: "CONFERIR" },
+  ];
+  for (const caso of casos) {
+    noGet = caso.get;
+    naBusca = caso.busca;
+    const d = await decisao();
+    assert.equal(d.acao, caso.espera, caso.rotulo);
+    if (d.acao === "CONFERIR") assert.ok(d.evidencias.some((e) => e.endsWith(":DEVOLUCAO_NA_COBRANCA") || e.includes(":DEVOLUCAO_NA_COBRANCA:")), `${caso.rotulo}: evidência`);
+  }
+  // Só em /refunds (já coberto pela r9; confirmado aqui): devolução parcial mantém RECEIVED e leva a CONFERIR.
+  noGet = undefined; naBusca = undefined;
+  sim.estornar("cred", c.id, 10);
+  const d = await decisao();
+  assert.equal(d.acao, "CONFERIR", "só em /refunds");
+  assert.ok(d.acao === "CONFERIR" && d.evidencias.some((e) => e.includes(":DEVOLUCAO_1")));
+});
+
+test("r20 P1 (r21): lerCobranca preserva refunds como evidência e nunca lança por ele", () => {
+  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: "123e4567-e89b-42d3-a456-426614174000",
+    dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
+  const ler = (refunds?: unknown) => lerCobrancaLida(lerJsonPix(JSON.stringify(refunds === undefined ? base : { ...base, refunds })));
+  assert.equal("devolucoesVistas" in ler(), false);
+  assert.equal("devolucoesVistas" in ler(null), false);
+  assert.equal("devolucoesVistas" in ler([]), false);
+  assert.equal(ler([{ id: "r" }]).devolucoesVistas, "SIM");
+  for (const v of [{}, "x", 0, true]) assert.equal(ler(v).devolucoesVistas, "ILEGIVEL", JSON.stringify(v));
+  // Cobrança alheia também carrega a marca (só segura; nunca vira baixa).
+  assert.equal(lerCobrancaLida(lerJsonPix(JSON.stringify({ id: "pay_2", externalReference: "Pedido 42", refunds: [1] }))).devolucoesVistas, "SIM");
+});
+
 test("r18 P2 (r19): classificarClientePix — nada é removido antes de conferir o formato inteiro", () => {
   const k = (item: unknown, doc = DOC) => classificarClientePix(item, doc).classe;
   assert.equal(k({ id: "c", cpfCnpj: "***12345678901" }, "12345678901"), "SEM_DOCUMENTO");
