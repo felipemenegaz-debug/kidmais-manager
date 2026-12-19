@@ -365,7 +365,8 @@ const approvedFiles = [
   // 167: equipe da festa (M02-F1), LOCAL 17/12/2026, vault "Plano equipe e fornecedores 20261217". Só tabelas novas.
   // Só pelo registro, com autorização de Felipe.
   '20261217_167_equipe_festa.sql',
-  // 168: reservas e convites da equipe (M02-F2), LOCAL 18/12/2026, mesmo plano. Só tabelas novas. Só pelo registro, com
+  // 168: reservas e convites da equipe (M02-F2), LOCAL 18/12/2026, mesmo plano. Tabelas novas e, em tabelas existentes,
+  // quatro gatilhos e uma chave única (escopo e travas em scripts/migration-generico-production.cjs). Só pelo registro, com
   // autorização de Felipe.
   '20261218_168_equipe_convites.sql',
 ];

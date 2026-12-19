@@ -91,7 +91,8 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 165 (ordem fixa das junções na formalização) segue a 163 por ordem de aplicação e é independente da 161, da 162 e da 164. As
 // definições da 061 e da 124 são verificadas pelo precheck. Sem portão: o módulo Festa confere o corpo (prosrc), que não muda.
 // A 167 (equipe da festa) segue a 165 por ordem de aplicação; só cria tabelas novas. A 166 é de outra frente (Pix das festas):
-// quem juntar as duas ajusta esta linha. A 168 (reservas e convites da equipe) segue a 167, da qual depende; só cria tabelas novas.
+// quem juntar as duas ajusta esta linha. A 168 (reservas e convites da equipe) segue a 167, da qual depende. NÃO é só tabela nova: quatro
+// gatilhos e uma chave única em tabelas existentes; o escopo real e as travas estão no gerador (scripts/migration-generico-production.cjs).
 const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de

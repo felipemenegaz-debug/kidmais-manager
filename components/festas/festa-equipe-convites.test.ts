@@ -183,8 +183,20 @@ test('r4 (P2 da Fable): datas do histórico em dd/mm às hh:mm de São Paulo com
   }
 });
 
-test('r4 (P3 da Fable): avisos que voltam depois de "Salvar mesmo assim" dizem que apareceu outro conflito', async () => {
+test('r4 (P3 da Fable): avisos que voltam depois de "Salvar mesmo assim" dizem que os conflitos mudaram (r6: vale também para a mesma escala em outro horário)', async () => {
   const fonte = (await import('node:fs')).readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
   assert.match(fonte, /\{estado\.novo \? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'\}/);
-  assert.equal(comando.MSG_CONFLITO_NOVO, 'Apareceu outro conflito de horário depois da sua confirmação. Confira de novo.');
+  assert.equal(comando.MSG_CONFLITO_NOVO, 'Os conflitos de horário mudaram depois da sua confirmação. Confira de novo.');
+});
+
+test('r6 (P3 da Fable): o aviso do aceite que encerra só diz "convide de novo" quando os convites estão no plano', async () => {
+  const fs = await import('node:fs');
+  // O servidor (F1, que não conhece o plano) não promete convite; a tela acrescenta a frase só com os convites no plano.
+  const servico = fs.readFileSync('lib/equipe/service.ts', 'utf8');
+  const aviso = servico.slice(servico.indexOf('const avisoAceiteEncerra'), servico.indexOf('function revisaoPendente'));
+  assert.match(aviso, /o aceite deixa de valer e a vaga fica descoberta\. `/);
+  assert.doesNotMatch(aviso, /mensagem:[^;]*convide de novo/);
+  assert.match(aviso, /O sistema não avisa/);
+  const tela = fs.readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
+  assert.match(tela, /\{a\.mensagem\}\{a\.tipo === 'ACEITE_ENCERRA' && convites\?\.instalado && convites\.convitesNoPlano \? ' Depois de salvar, convide de novo\.' : ''\}/);
 });

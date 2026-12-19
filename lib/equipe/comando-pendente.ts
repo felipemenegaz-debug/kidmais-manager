@@ -77,7 +77,7 @@ export const MSG_RESULTADO_INCERTO = 'Não foi possível confirmar se o comando 
 export const MSG_AGUARDE = 'Aguarde a resposta do envio anterior.';
 export const MSG_RESOLVA_INCERTO = 'O envio anterior ficou sem confirmação. Antes de outra ação, tente de novo ou confira o que foi salvo.';
 export const MSG_RESOLVA_AVISOS = 'Confira os avisos: salve mesmo assim ou clique em Voltar e ajustar para editar.';
-export const MSG_CONFLITO_NOVO = 'Apareceu outro conflito de horário depois da sua confirmação. Confira de novo.';
+export const MSG_CONFLITO_NOVO = 'Os conflitos de horário mudaram depois da sua confirmação. Confira de novo.';
 export const MSG_CONFERINDO = 'Aguarde a conferência do que foi salvo terminar.';
 
 /** E1: a conferência só conta se vieram TODAS as leituras esperadas e cada uma é resposta da API com ok: true. */

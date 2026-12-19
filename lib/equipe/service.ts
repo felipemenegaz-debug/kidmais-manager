@@ -284,9 +284,10 @@ async function titularComProfissionalTravado(a: Ambito, vagaId: string) {
   exigir((t?.prestador_id ?? null) === (previo?.prestador_id ?? null), MSG_TELA_ANTIGA_VAGA);
   return t;
 }
-// r5 (Fable): o sistema não avisa a pessoa; o texto diz isso sem prometer aviso.
+// r5 (Fable): o sistema não avisa a pessoa; o texto diz isso sem prometer aviso. r6 (Fable): sem "convide de novo" aqui; a F1 não
+// conhece o plano (fiacao.test.ts) e, fora do plano, não há como convidar. A tela acrescenta a frase quando os convites estão no plano.
 const avisoAceiteEncerra = (nome: string): Aviso => ({ tipo: 'ACEITE_ENCERRA',
-  mensagem: `${nome} aceitou o convite com os termos atuais. Ao salvar, o aceite deixa de valer e a vaga fica descoberta: convide de novo. `
+  mensagem: `${nome} aceitou o convite com os termos atuais. Ao salvar, o aceite deixa de valer e a vaga fica descoberta. `
     + `O sistema não avisa ${nome.trim().split(/\s+/)[0] ?? nome}. Fale com essa pessoa.` });
 function revisaoPendente(v: VagaLinha, ref: RefFesta) { return mudancas(refDaVaga(v), ref).length > 0; }
 export const MSG_REVISAR = 'A festa foi remarcada ou mudou de unidade: revise o turno desta vaga antes.';

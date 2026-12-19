@@ -418,7 +418,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
         <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
     {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>{estado.novo ? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'}</strong></p>
-      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}</p>)}
+      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}{a.tipo === 'ACEITE_ENCERRA' && convites?.instalado && convites.convitesNoPlano ? ' Depois de salvar, convide de novo.' : ''}</p>)}
       <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
       <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}
     {nota && <p className={styles.warning} role="alert">{nota}</p>}

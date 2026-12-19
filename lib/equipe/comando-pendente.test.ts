@@ -85,7 +85,7 @@ test('r4 (P3 da Fable): avisos de novo depois de "Salvar mesmo assim" ficam marc
   e = decidir(e, { tipo: 'RESPOSTA', seq: 2, desfecho: 'DEFINITIVO', resposta: aviso }, g).estado;
   assert.equal(e.fase, 'AVISOS');
   assert.equal((e as { novo?: boolean }).novo, true, 'depois da confirmação: conflito novo');
-  assert.equal(MSG_CONFLITO_NOVO, 'Apareceu outro conflito de horário depois da sua confirmação. Confira de novo.');
+  assert.equal(MSG_CONFLITO_NOVO, 'Os conflitos de horário mudaram depois da sua confirmação. Confira de novo.');
 });
 
 test('D1/D3: com resultado incerto nenhum outro caminho envia nem troca a chave; só a recarga conferida libera', () => {
