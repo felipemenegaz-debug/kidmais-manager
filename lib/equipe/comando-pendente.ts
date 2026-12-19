@@ -34,7 +34,8 @@ export type EnvioEfetivo = EnvioTela & { chave: string };
 export type EstadoEnvio =
   | { fase: 'LIVRE' }
   | { fase: 'ENVIANDO'; alvo: string; seq: number; efetivo: EnvioEfetivo; original: EnvioTela }
-  | { fase: 'AVISOS'; alvo: string; original: EnvioTela; avisos: Aviso[] }
+  /** novo: o servidor pediu confirmação de novo depois de "Salvar mesmo assim" (apareceu outro conflito; r4, P3 da Fable). */
+  | { fase: 'AVISOS'; alvo: string; original: EnvioTela; avisos: Aviso[]; novo?: boolean }
   | { fase: 'INCERTO'; alvo: string; efetivo: EnvioEfetivo }
   | { fase: 'CONFERINDO'; alvo: string; efetivo: EnvioEfetivo; seq: number };
 
@@ -76,6 +77,7 @@ export const MSG_RESULTADO_INCERTO = 'Não foi possível confirmar se o comando 
 export const MSG_AGUARDE = 'Aguarde a resposta do envio anterior.';
 export const MSG_RESOLVA_INCERTO = 'O envio anterior ficou sem confirmação. Antes de outra ação, tente de novo ou confira o que foi salvo.';
 export const MSG_RESOLVA_AVISOS = 'Confira os avisos: salve mesmo assim ou clique em Voltar e ajustar para editar.';
+export const MSG_CONFLITO_NOVO = 'Apareceu outro conflito de horário depois da sua confirmação. Confira de novo.';
 export const MSG_CONFERINDO = 'Aguarde a conferência do que foi salvo terminar.';
 
 /** E1: a conferência só conta se vieram TODAS as leituras esperadas e cada uma é resposta da API com ok: true. */
@@ -112,7 +114,10 @@ export function decidir(e: EstadoEnvio, p: Pedido, ids: Ids): { estado: EstadoEn
     if (p.desfecho === 'INCERTO' || !p.resposta) return { estado: { fase: 'INCERTO', alvo: e.alvo, efetivo: e.efetivo }, efeito: { tipo: 'INCERTO' } };
     const r = p.resposta;
     if (r.ok) return { estado: LIVRE, efeito: { tipo: 'SUCESSO', mensagem: e.efetivo.sucesso } };
-    if (r.codigo === 'AVISOS') return { estado: { fase: 'AVISOS', alvo: e.alvo, original: e.original, avisos: r.avisos ?? [] }, efeito: { tipo: 'AVISOS', avisos: r.avisos ?? [] } };
+    if (r.codigo === 'AVISOS') {
+      const novo = e.efetivo.corpo.confirmarAvisos === true;
+      return { estado: { fase: 'AVISOS', alvo: e.alvo, original: e.original, avisos: r.avisos ?? [], ...(novo ? { novo } : {}) }, efeito: { tipo: 'AVISOS', avisos: r.avisos ?? [] } };
+    }
     return { estado: LIVRE, efeito: { tipo: 'ERRO', resposta: r } };
   }
 

@@ -32,11 +32,11 @@ function convites(comConvite: boolean, noPlano = true) {
 }
 
 type Post = { url: string; corpo: Record<string, unknown> };
-function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>) {
+function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>, eq: unknown = equipe) {
   const posts: Post[] = [];
   const adminFetch = async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === 'POST') { posts.push({ url, corpo: JSON.parse(init.body!) }); return respostasPost.shift()!(); }
-    const data = url.endsWith('/equipe') ? equipe : url.includes('prestadores') ? { prestadores: [] } : c();
+    const data = url.endsWith('/equipe') ? eq : url.includes('prestadores') ? { prestadores: [] } : c();
     return { status: 200, json: async () => ({ ok: true, data }) };
   };
   const t = carregarComponente('components/festas/FestaEquipe.tsx', {
@@ -143,4 +143,38 @@ test('Essencial com convite aberto: só o aviso do topo e o botão de revogar (s
   assert.ok(botao(a, 'Revogar convite de Ana Souza'));
   assert.equal(botao(a, 'Gerar link novo'), undefined);
   assert.equal(botao(a, 'Convidar Ana Souza'), undefined);
+});
+
+test('r4 (P2 da Fable): datas do histórico em dd/mm às hh:mm de São Paulo com texto do Postgres, ISO e local; inválida aparece como veio (fuso da máquina ≠ São Paulo)', async () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'Asia/Tokyo';
+  try {
+    assert.notEqual(new Date('2027-06-01T18:30:00Z').getHours(), 15, 'o fuso do teste não é o de São Paulo');
+    const historico = [
+      { id: 'h1', nome: 'Ana Souza', estado: 'ACEITE_ENCERRADO', criadoEm: '2027-06-01 18:30:00.123456+00', motivoFim: 'Os termos da vaga mudaram depois do aceite: convide de novo.' },
+      { id: 'h2', nome: 'Bia Lima', estado: 'RECUSADA', criadoEm: '2027-06-02T16:45', motivoFim: null },
+      { id: 'h3', nome: 'Caio Reis', estado: 'VENCIDA', criadoEm: '2027-06-03T12:05:00.000Z', motivoFim: null },
+      { id: 'h4', nome: 'Davi Melo', estado: 'REVOGADA', criadoEm: 'data-estragada', motivoFim: null },
+    ];
+    const c = convites(false);
+    Object.assign(c.vagas[0], { historico, termosMudaramDepoisDoAceite: true });
+    const eq = { ...equipe, eventos: [{ tipo: 'VAGA_CRIADA', em: '2027-06-01T13:00:00.000Z', usuario: 'Gestão', vagaId: VAGA, prestadorId: null, dados: {}, valores: null }] };
+    const a = await pronto(montar(() => c, [], eq));
+    const t = texto(a);
+    assert.match(t, /01\/06 às 15:30 · Ana Souza · aceito, deixou de valer \(Os termos da vaga mudaram depois do aceite: convide de novo\.\)/);
+    assert.match(t, /02\/06 às 16:45 · Bia Lima/);
+    assert.match(t, /03\/06 às 09:05 · Caio Reis/);
+    assert.match(t, /data-estragada · Davi Melo/);
+    assert.match(t, /01\/06 às 10:00/, 'evento da equipe (ISO do servidor) no horário de São Paulo');
+    assert.match(t, /termos mudaram: convide de novo/);
+    assert.doesNotMatch(t, /Invalid Date|NaN/);
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  }
+});
+
+test('r4 (P3 da Fable): avisos que voltam depois de "Salvar mesmo assim" dizem que apareceu outro conflito', async () => {
+  const fonte = (await import('node:fs')).readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
+  assert.match(fonte, /\{estado\.novo \? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'\}/);
+  assert.equal(comando.MSG_CONFLITO_NOVO, 'Apareceu outro conflito de horário depois da sua confirmação. Confira de novo.');
 });

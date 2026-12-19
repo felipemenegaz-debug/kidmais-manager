@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
-import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
+import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_CONFLITO_NOVO, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import styles from './festa.module.css';
@@ -50,6 +50,7 @@ type ReservaConvite = { id: string; prestadorId: string; nome: string; telefone:
   /** Id opaco da aprovação (sem valores): volta no criar_oferta. */ aprovacao?: string | null; aprovacaoInvalidada?: boolean };
 type VagaConvites = {
   vagaId: string; revisao: number; lista: string; funcao: string; inicio: string; fim: string; encerrada: boolean; revisarTurno: boolean;
+  /** r4: o aceite deixou de valer porque os termos da vaga mudaram (a vaga está descoberta). */ termosMudaramDepoisDoAceite?: boolean;
   situacao: 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA'; oQueFazer: string | null;
   reservas: ReservaConvite[]; proxima: { reservaId: string; nome: string | null } | null;
   convite: null | { id: string; prestadorId: string; nome: string; telefone: string | null; prazo: string; emissoes: number; linkAbertoEm: string | null; valorCentavos?: number | null; compensacaoCentavos?: number | null };
@@ -93,9 +94,10 @@ const nomesEvento: Record<string, string> = {
   EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida',
 };
 const ESTADO_DA_RESERVA = (r: ReservaConvite) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : 'aguardando aprovação da Gestão');
-const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
-/** Data e hora no fuso do buffet: dd/mm às hh:mm (P3 da Fable, r3). */
-const quando = (iso: string) => diaEHora(new Date(iso));
+const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', ACEITE_ENCERRADO: 'aceito, deixou de valer', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
+/** Data e hora no fuso do buffet: dd/mm às hh:mm (P3 da Fable, r3). Sem new Date no texto: diaEHora lê ISO, texto do banco e
+ * hora local sem fuso (já em São Paulo); data inválida aparece como veio, sem derrubar a tela (r4, P2 da Fable). */
+const quando = (t: string) => diaEHora(t);
 /** Linha do histórico (D4): a reconciliação automática não tem autor; mostra o que a provocou, quem estava na tela e a hora do fato. */
 function linhaDoEvento(e: Equipe['eventos'][number]) {
   const d = e.dados;
@@ -349,7 +351,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const ids = c.reservas.map(r => r.id);
     const mover = (i: number, d: -1 | 1) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; comandoRapido(v.id, { acao: 'reordenar_reservas', revisao: c.revisao, lista: c.lista, ordem: o }, 'Ordem das reservas atualizada.'); };
     return <section aria-label={`Convites de ${v.funcao}`} className={styles.row}>
-      <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.convite ? ` · ${c.convite.nome}, até ${quando(c.convite.prazo)}` : ''}
+      <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.termosMudaramDepoisDoAceite ? ' · termos mudaram: convide de novo' : ''}{c.convite ? ` · ${c.convite.nome}, até ${quando(c.convite.prazo)}` : ''}
         {c.convite && dados.veValores && c.convite.valorCentavos != null ? ` · ${reais(c.convite.valorCentavos)}` : ''}{c.convite?.linkAbertoEm ? ' · link aberto' : ''}</p>
       {c.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}
       {operar && !convites.convitesNoPlano && c.convite && !v.encerrada && <div className={styles.actions}>
@@ -412,7 +414,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
       <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
         <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
-    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>Confira antes de salvar:</strong></p>
+    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>{estado.novo ? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'}</strong></p>
       {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}</p>)}
       <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
       <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}

@@ -7,18 +7,34 @@ export type DadosMensagem = { nome: string; buffet: string; funcao: string; inic
 /** Texto local sem fuso ("2027-06-04T15:00", como vem a vaga da tela) já está no horário de São Paulo: lido pelos próprios caracteres. */
 const LOCAL_SEM_FUSO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 
-function dataHora(d: Date | string) {
-  // Sem isto, new Date("…T15:00") seria lido no fuso do navegador e o convite sairia com a hora errada fora de Brasília (r2, P2).
-  const l = typeof d === 'string' && LOCAL_SEM_FUSO.test(d) ? d : localSaoPaulo(new Date(d));
-  return { data: `${l.slice(8, 10)}/${l.slice(5, 7)}`, hora: l.slice(11, 16) };
+/** Texto do Postgres (timestamptz::text, "2026-12-18 22:08:01.123456+00"): espaço no lugar do T e fuso sem minutos (r4, P2 da Fable). */
+const TEXTO_DO_BANCO = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)([+-]\d{2})(?::?(\d{2}))?$/;
+
+/** Instante de um texto com fuso (ISO ou texto do banco); null quando não é uma data válida. */
+function instante(d: Date | string): Date | null {
+  let x: Date | string = d;
+  if (typeof d === 'string') {
+    const m = TEXTO_DO_BANCO.exec(d.trim());
+    if (m) x = m[1] + 'T' + m[2] + m[3] + ':' + (m[4] ?? '00');
+  }
+  const t = x instanceof Date ? x : new Date(x);
+  return Number.isNaN(t.getTime()) ? null : t;
 }
+
+function dataHora(d: Date | string): { data: string; hora: string } | null {
+  // Sem isto, new Date("…T15:00") seria lido no fuso do navegador e o convite sairia com a hora errada fora de Brasília (r2, P2).
+  const l = typeof d === 'string' && LOCAL_SEM_FUSO.test(d) ? d : (() => { const t = instante(d); return t ? localSaoPaulo(t) : null; })();
+  return l ? { data: `${l.slice(8, 10)}/${l.slice(5, 7)}`, hora: l.slice(11, 16) } : null;
+}
+/** Data inválida não derruba a tela: aparece o texto como veio (r4). */
+const dataHoraOuTexto = (d: Date | string) => dataHora(d) ?? { data: String(d), hora: '' };
 
 /**
  * Mensagem pronta para copiar ou abrir no WhatsApp (wa.me). Sem valor: o valor aparece só depois que a pessoa abre o
  * convite. O sistema NÃO envia nada; repetir a mensagem não cria oferta nem muda o prazo.
  */
 export function mensagemPronta(m: DadosMensagem) {
-  const ini = dataHora(m.inicio), fim = dataHora(m.fim), prazo = dataHora(m.prazo);
+  const ini = dataHoraOuTexto(m.inicio), fim = dataHoraOuTexto(m.fim), prazo = dataHoraOuTexto(m.prazo);
   return `Olá, ${m.nome}! ${m.buffet} convida você para trabalhar como ${m.funcao} no dia ${ini.data}, das ${ini.hora} às ${fim.hora}. `
     + `Veja os detalhes e responda até ${prazo.data} às ${prazo.hora}: ${m.link}`;
 }
@@ -34,7 +50,7 @@ export function linkWhatsApp(telefone: string | null, texto: string) {
 export function linkDoConvite(origem: string, segredo: string) { return `${origem.replace(/\/+$/, '')}/acesso/equipe#t=${segredo}`; }
 
 /** Data e hora no horário de São Paulo para a tela: "04/06 às 15:00" (P3 da r2: prazo e histórico do painel). */
-export function diaEHora(d: Date | string) { const x = dataHora(d); return x.data + ' às ' + x.hora; }
+export function diaEHora(d: Date | string) { const x = dataHora(d); return x ? x.data + ' às ' + x.hora : String(d); }
 
 /** Valor em reais sempre com centavos ("R$ 180,00"): é o valor do convite, sem arredondar na leitura (P3 da r2). */
 export function reaisComCentavos(centavos: number) {
