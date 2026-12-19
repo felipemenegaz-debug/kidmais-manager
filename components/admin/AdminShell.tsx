@@ -13,7 +13,7 @@ import { itemAtivo, itensNavegacao, VISITAS_MARKETING, type MenuSatisfacaoNavega
 import { lembrarCsrf, sairDaSessao } from './sair';
 import { PermissoesAdminContext } from './PermissoesAdmin';
 
-type LeituraSessaoShell = { ok?: boolean; data: { usuarioId?: string | null; csrf: string; sessaoId: string; nome: string | null; contexto?: unknown; comercial?: unknown; cadastroAberto?: boolean; recursos?: { financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: unknown; fechamentoNegociado?: boolean } } };
+type LeituraSessaoShell = { ok?: boolean; data: { usuarioId?: string | null; csrf: string; sessaoId: string; nome: string | null; contexto?: unknown; comercial?: unknown; cadastroAberto?: boolean; recursos?: { financeiroCompleto?: boolean; marketing?: boolean; pedidosNovos?:number; atendimentoAguardando?: number; satisfacao?: unknown; fechamentoNegociado?: boolean; equipe?: boolean } } };
 type ContextoSessaoCliente = { empresas: { id: string; nome: string; papel: string }[]; empresaAtual: { id: string; nome: string } | null; gestaoNaEmpresa: boolean; plataforma: boolean; desenvolvedor: boolean; selecaoNecessaria: boolean };
 import { BotaoPerguntarKidmais, PerguntarKidmaisProvider } from './inteligencia/PerguntarKidmais';
 import LogoEmpresa, { LogoEmpresaContext, MarcaEmpresa, useLogoEmpresa } from './LogoEmpresa';
@@ -106,7 +106,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setComercial((b.data.comercial as ComercialCliente | null | undefined) ?? null);
                 setCadastroAberto(b.data.cadastroAberto === true);
                 setEmpresaComVisitas((confirmada) => b.data.recursos?.marketing === true && confirmada === c?.empresaAtual?.id ? confirmada : null);
-                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao), fechamentoNegociado: b.data.recursos?.fechamentoNegociado === true });
+                setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao), fechamentoNegociado: b.data.recursos?.fechamentoNegociado === true, equipe: b.data.recursos?.equipe === true });
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
             }
         }).catch(() => { if (!sessaoObsoletaDesde(marca)) { encerrarBuscasDaAba(); router.replace(loginDestaPagina()); } }); };

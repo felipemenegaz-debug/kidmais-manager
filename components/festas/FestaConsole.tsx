@@ -28,6 +28,8 @@ const dia=(v:unknown)=>v?new Date(String(v).slice(0,10)+'T12:00:00Z').toLocaleDa
 export default function FestaConsole({festaId,convitesEnabled=false,equipeEnabled=false}:{festaId?:string;convitesEnabled?:boolean;equipeEnabled?:boolean}){
  const router=useRouter();const [data,setData]=useState<Data|null>(null),[erro,setErro]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[central,setCentral]=useState('Hoje'),[filtro,setFiltro]=useState('Todas'),[aba,setAba]=useState('Visão geral');
  useEffect(()=>{if(new URLSearchParams(window.location.search).get('visao')==='proximas')setCentral('Próximas');},[]);
+ // Página Equipes (M02-F1b): ?aba=equipe abre a festa direto na aba Equipe (só com a chave ligada).
+ useEffect(()=>{if(festaId&&equipeEnabled&&new URLSearchParams(window.location.search).get('aba')==='equipe')setAba('Equipe');},[festaId,equipeEnabled]);
 
  const [mode,setMode]=useState(''),[draft,setDraft]=useState<Record<string,unknown>>({}),[before,setBefore]=useState<Row|null>(null),[conflito,setConflito]=useState(false),[atualizado,setAtualizado]=useState(false),[agora,setAgora]=useState<Date|null>(null);
  const [editorAba,setEditorAba]=useState('Visão geral'),[abaDestino,setAbaDestino]=useState('');const initialDraft=useRef('');
