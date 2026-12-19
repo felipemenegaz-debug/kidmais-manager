@@ -1021,6 +1021,109 @@ test("r20 P1 (r21, G3): devolução mostrada pela própria cobrança (GET pelo i
   assert.ok(d.acao === "CONFERIR" && d.evidencias.some((e) => e.includes(":DEVOLUCAO_1")));
 });
 
+test("r21 P1 (r22, G3): GET, item da busca ou os dois declarando outro recurso (object) ou outro customer/invoiceNumber nunca deixam o clique dar PRONTO", async () => {
+  const REF = "123e4567-e89b-42d3-a456-426614174001";
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  // Muda o corpo do GET pelo id e/ou do item da busca pela referência: { chave: valor } (undefined = apaga a chave).
+  let noGet: Record<string, unknown> | null = null;
+  let naBusca: Record<string, unknown> | null = null;
+  const aplicar = (x: Record<string, unknown>, m: Record<string, unknown>) => {
+    const r = { ...x };
+    for (const [k, v] of Object.entries(m)) { if (v === undefined) delete r[k]; else r[k] = v; }
+    return r;
+  };
+  const fetch: FetchPix = async (url, init) => {
+    const resposta = await sim.fetch(url, init);
+    const u = new URL(url);
+    if (String(init?.method ?? "GET") !== "GET" || u.pathname.endsWith("/refunds")) return resposta;
+    const doGet = /\/payments\/[^/]+$/.test(u.pathname) && noGet;
+    const daBusca = /\/payments$/.test(u.pathname) && u.searchParams.has("externalReference") && naBusca;
+    if (!doGet && !daBusca) return resposta;
+    const j = await resposta.json() as Record<string, unknown> & { data?: Record<string, unknown>[] };
+    const corpo = doGet ? aplicar(j, noGet!) : { ...j, data: (j.data ?? []).map((x) => aplicar(x, naBusca!)) };
+    return new Response(JSON.stringify(corpo), { status: resposta.status });
+  };
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+  const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
+  sim.pagar("cred", c.id);
+  const linha = { id: REF, empresa_id: "e", conexao_id: "x", pagamento_id: "pg", parcela_id: "pa", valor_centavos: "10000", vencimento: "2027-01-10",
+    id_externo: c.id, copia_e_cola: "qr", estado: "ATIVA", motivo_cancelamento: null, recebimento_id: null, criado_em: "2027-01-01T00:00:00.000Z",
+    parcela_vencimento: "2027-01-10", expira_em: null, acordada_em: null, sem_conclusao_desde: null, avisos_ligados: "0" };
+  const agora = new Date("2027-01-11T12:00:00Z");
+  const { default: ts } = await import("typescript");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const exigir = createRequire(import.meta.url);
+  const extensoes = exigir.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, f: string) => void>;
+  extensoes[".ts"] = (m, f) => m._compile(ts.transpileModule(readFileSync(f, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: f,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, cam: string) => `require(${JSON.stringify(resolve(root, cam))})`), f);
+  const { observada, observar } = exigir(resolve(root, "lib/pagamentos/pix/parcela/conciliacao.ts")) as typeof import("./conciliacao.ts");
+  const casos: Array<{ rotulo: string; get: Record<string, unknown> | null; busca: Record<string, unknown> | null; espera: string }> = [
+    { rotulo: "controle: object \"payment\" nas duas (o simulador)", get: null, busca: null, espera: "PRONTO" },
+    { rotulo: "controle: object ausente nas duas", get: { object: undefined }, busca: { object: undefined }, espera: "PRONTO" },
+    { rotulo: "controle: ausente numa, \"payment\" na outra", get: { object: undefined }, busca: null, espera: "PRONTO" },
+    { rotulo: "Astra r21 nº 1: GET customer, busca payment", get: { object: "customer" }, busca: null, espera: "INCONCLUSIVO" },
+    { rotulo: "GET payment, busca customer", get: null, busca: { object: "customer" }, espera: "INCONCLUSIVO" },
+    { rotulo: "os dois customer", get: { object: "customer" }, busca: { object: "customer" }, espera: "INCONCLUSIVO" },
+    { rotulo: "object número no GET", get: { object: 1 }, busca: null, espera: "INCONCLUSIVO" },
+    { rotulo: "object null na busca", get: null, busca: { object: null }, espera: "INCONCLUSIVO" },
+    { rotulo: "object \"Payment\" (caixa) no GET", get: { object: "Payment" }, busca: null, espera: "INCONCLUSIVO" },
+    { rotulo: "customer diferente no GET", get: { customer: "cus_outro" }, busca: null, espera: "CONFERIR" },
+    { rotulo: "customer ausente só na busca", get: null, busca: { customer: undefined }, espera: "CONFERIR" },
+    { rotulo: "customer ilegível nas duas (igual): concordam", get: { customer: 7 }, busca: { customer: 7 }, espera: "PRONTO" },
+    { rotulo: "invoiceNumber só no GET", get: { invoiceNumber: "000123" }, busca: null, espera: "CONFERIR" },
+    { rotulo: "invoiceNumber diferente", get: { invoiceNumber: "000123" }, busca: { invoiceNumber: "000124" }, espera: "CONFERIR" },
+    { rotulo: "invoiceNumber igual nas duas", get: { invoiceNumber: "000123" }, busca: { invoiceNumber: "000123" }, espera: "PRONTO" },
+  ];
+  for (const caso of casos) {
+    noGet = caso.get;
+    naBusca = caso.busca;
+    const d = decidir(observada(linha), await observar(p, linha), agora);
+    assert.equal(d.acao, caso.espera, caso.rotulo);
+    if (d.acao === "CONFERIR") assert.ok(d.evidencias.includes(`${c.id}:DIVERGENTE`), `${caso.rotulo}: divergente`);
+  }
+});
+
+test("r21 P1 (r22): lerCobranca exige object \"payment\" quando presente na nossa; alheia segue neutra; customer e invoiceNumber lidos", () => {
+  const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: "123e4567-e89b-42d3-a456-426614174000",
+    dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
+  const ler = (extra: Record<string, unknown>) => lerCobrancaLida(lerJsonPix(JSON.stringify({ ...base, ...extra })));
+  assert.equal(ler({}).id, "pay_1");
+  assert.equal(ler({ object: "payment" }).id, "pay_1");
+  for (const v of ["customer", "Payment", "", 1, null, true, {}]) {
+    assert.throws(() => ler({ object: v }), (e: unknown) => e instanceof ProvedorPixError && e.code === "INCERTO", JSON.stringify(v));
+  }
+  // Alheia (referência que não é UUID): neutra, como os outros campos.
+  assert.equal(ler({ object: "customer", externalReference: "Pedido 42" }).id, "pay_1");
+  const r = ler({ customer: "cus_1", invoiceNumber: "000123" });
+  assert.equal(r.cliente, "cus_1");
+  assert.equal(r.fatura, "000123");
+  assert.equal("cliente" in ler({ customer: null }), false);
+  assert.equal(ler({ customer: 5 }).cliente, "#ilegivel");
+});
+
+test("r21 P2 (r22): garantirCliente chama antesDeCriar só no caminho que cria; false ou erro = nenhum POST /customers, NAO_ENVIADO", async () => {
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch: sim.fetch, env: ENV });
+  const posts = () => sim.chamadas.filter((x) => x.metodo === "POST" && x.caminho === "/customers").length;
+  for (const gancho of [async () => false, async () => { throw new Error("banco"); }, async () => "sim" as unknown as boolean]) {
+    await assert.rejects(p.garantirCliente({ nome: "Maria", cpfCnpj: DOC, antesDeCriar: gancho }), (e: unknown) => e instanceof ProvedorPixError && e.code === "NAO_ENVIADO");
+    assert.equal(posts(), 0);
+  }
+  let chamado = 0;
+  const id = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC, antesDeCriar: async () => { chamado += 1; return true; } });
+  assert.equal(chamado, 1);
+  assert.equal(posts(), 1);
+  // Cliente já existe: reutiliza sem chamar o gancho (nada a criar).
+  assert.equal(await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC, antesDeCriar: async () => { chamado += 1; return false; } }), id);
+  assert.equal(chamado, 1);
+  assert.equal(posts(), 1);
+  // r21 P3: o histórico do simulador nunca guarda o documento pesquisado.
+  assert.ok(sim.chamadas.every((x) => !x.caminho.includes(DOC)));
+  assert.ok(sim.chamadas.some((x) => x.metodo === "GET" && x.caminho.startsWith("/customers?cpfCnpj=***&offset=0&limit=")));
+});
+
 test("r20 P1 (r21): lerCobranca preserva refunds como evidência e nunca lança por ele", () => {
   const base = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: "123e4567-e89b-42d3-a456-426614174000",
     dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };

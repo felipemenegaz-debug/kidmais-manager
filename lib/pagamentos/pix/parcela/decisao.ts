@@ -94,8 +94,11 @@ export function pagamentosDe(o: Observacao): CobrancaProvedor[] {
 }
 
 const assinatura = (p: CobrancaProvedor) => JSON.stringify([p.id, p.status, p.billingType, p.valorCentavos, p.liquidoCentavos, p.referencia,
-  p.vencimento, p.pagoEm, p.pagoClienteEm, p.pagoProvedorEm, p.excluida]);
-/** Ids vistos diferentes por duas fontes (ou duas vezes na mesma): status, exclusão, forma, referência, valor ou datas. */
+  p.vencimento, p.pagoEm, p.pagoClienteEm, p.pagoProvedorEm, p.excluida, p.cliente ?? null, p.fatura ?? null]);
+/**
+ * Ids vistos diferentes por duas fontes (ou duas vezes na mesma): status, exclusão, forma, referência, valor, datas ou os
+ * identificadores do recurso (r21 P1: customer e invoiceNumber; um ausente e outro presente também diverge).
+ */
 export function divergentes(o: Observacao): string[] {
   const porId = new Map<string, string>();
   const r = new Set<string>();

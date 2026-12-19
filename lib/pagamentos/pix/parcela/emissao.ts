@@ -109,12 +109,14 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | null = null;
   try {
-    // r20 P2: transação CURTA antes de cada operação externa que cria algo (cliente e POST /payments), nunca aberta durante
-    // a rede: a conexão ainda ATIVA e a reserva ainda CRIANDO, desta conexão. Desconectar depois do COMMIT da reserva
+    // r20 P2 / r21 P2: transação CURTA, nunca aberta durante a rede: a conexão ainda ATIVA e a reserva ainda CRIANDO, desta
+    // conexão. Roda antes de qualquer chamada externa, imediatamente antes do POST /customers (gancho `antesDeCriar`, só
+    // quando o cliente vai ser criado) e imediatamente antes do POST /payments. Desconectar depois do COMMIT da reserva
     // aposenta a CRIANDO (a credencial só some na drenagem): sem esta conferência a emissão seguiria com a conta
-    // desconectada. JANELA QUE SOBRA (aceita): desconexão entre a última conferência e o POST /payments; fechá-la pediria
-    // trava distribuída durante a chamada externa. Ela já é tratada: a etapa final não entrega QR de cobrança que saiu de
-    // CRIANDO (grava só o id) e a conciliação segue a cobrança pela referência.
+    // desconectada. JANELAS QUE SOBRAM (aceitas): desconexão entre uma conferência e o POST que vem logo depois
+    // (/customers ou /payments); fechá-las pediria trava distribuída durante a chamada externa. Elas já são tratadas: um
+    // cliente criado nessa janela não cria cobrança (a conferência seguinte para), a etapa final não entrega QR de cobrança
+    // que saiu de CRIANDO (grava só o id) e a conciliação segue a cobrança pela referência.
     const conferir = () => deps.transacao(async (tx) => {
       const c = await conexaoPorId(tx, empresaId, preparada.conexaoId);
       if (!c || c.estado !== 'ATIVA') return { parada: 'PIX_NAO_CONECTADO' as const };
@@ -128,8 +130,14 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     if (!antes.conexao) { parada = antes.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
     const provedor = provedorDaConexao(antes.conexao, deps);
     let cliente: string;
+    // r21 P2: a mesma conferência imediatamente antes do POST /customers; a parada é guardada para a etapa final.
+    const antesDeCriar = async () => {
+      const r = await conferir();
+      if (!r.conexao) { parada = r.parada ?? 'PIX_NAO_CONECTADO'; return false; }
+      return true;
+    };
     try {
-      cliente = await provedor.garantirCliente({ nome: preparada.nome, cpfCnpj: preparada.documento });
+      cliente = await provedor.garantirCliente({ nome: preparada.nome, cpfCnpj: preparada.documento, antesDeCriar });
     } catch {
       // Antes do POST da cobrança: nenhuma cobrança pode existir no provedor.
       throw new ProvedorPixError('NAO_ENVIADO');

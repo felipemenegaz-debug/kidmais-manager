@@ -83,7 +83,8 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     if (!credencial || revogadas.has(credencial)) return json(401, {});
     const metodo = String(init.method ?? 'GET');
     const caminho = u.pathname.replace(/^\/v3/, '');
-    chamadas.push({ metodo, caminho: caminho + u.search });
+    // r21 P3 (LGPD no simulador): o histórico nunca guarda o documento pesquisado; método, caminho e paginação bastam.
+    chamadas.push({ metodo, caminho: caminho + u.search.replace(/([?&]cpfCnpj=)[^&]*/g, '$1***') });
     if (tirar('TEMPO_ESGOTADO', metodo, caminho)) throw new DOMException('aborted', 'AbortError');
     if (tirar('ERRO_5XX', metodo, caminho)) return json(503, {});
     if (tirar('RECUSA_400', metodo, caminho)) return json(400, { errors: [{ code: 'invalid' }] });

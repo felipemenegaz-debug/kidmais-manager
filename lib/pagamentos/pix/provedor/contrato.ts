@@ -27,6 +27,14 @@ export type CobrancaProvedor = {
    * 'ILEGIVEL' = presente fora do formato (não é lista nem null): na dúvida não confirma.
    */
   devolucoesVistas?: 'SIM' | 'ILEGIVEL';
+  /**
+   * r21 P1 (G3): identificadores do recurso que a resposta traz além do id, só para a comparação entre fontes (assinatura):
+   * `cliente` = campo `customer` (a quem a cobrança pertence) e `fatura` = `invoiceNumber` (número da cobrança na conta).
+   * Ausente ou null = campo omitido aqui; fora do formato = REFERENCIA_ILEGIVEL. Duas fontes com o mesmo id e valores
+   * diferentes (inclusive um ausente e outro presente) são divergentes: nunca concordância, nunca PRONTO.
+   */
+  cliente?: string;
+  fatura?: string;
 };
 export type QrCodeProvedor = { copiaECola: string; expiraEm: Date | null };
 
@@ -35,7 +43,12 @@ export interface ProvedorPix {
   conta(): Promise<string>;
   /** Há chave Pix ativa na conta. */
   temChavePixAtiva(): Promise<boolean>;
-  garantirCliente(dados: { nome: string; cpfCnpj: string }): Promise<string>;
+  /**
+   * r21 P2: `antesDeCriar` (opcional) é chamado só no caminho que vai criar o cliente, imediatamente antes do POST
+   * /customers. Devolver false = parar: nenhum POST sai e garantirCliente lança NAO_ENVIADO. O adaptador não conhece o banco;
+   * quem chama passa a conferência curta (conexão ATIVA, reserva CRIANDO) sem transação aberta durante a rede.
+   */
+  garantirCliente(dados: { nome: string; cpfCnpj: string; antesDeCriar?: () => Promise<boolean> }): Promise<string>;
   criarCobranca(dados: { cliente: string; valorCentavos: number; vencimento: string; descricao: string; referencia: string }): Promise<CobrancaProvedor>;
   /** QR da cobrança; `valorCentavos` é o emitido (o campo 54 do BR Code, se vier, tem de ser ele). BR Code inválido = INCERTO. */
   qrCode(id: string, valorCentavos: number): Promise<QrCodeProvedor>;

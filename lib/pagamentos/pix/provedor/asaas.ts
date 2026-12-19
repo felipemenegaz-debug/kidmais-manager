@@ -253,6 +253,14 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
   // outro tipo = ILEGIVEL (impede PRONTO, como inconclusivo). Nunca lança: a leitura da cobrança segue a mesma de antes.
   const devolucoes = p.refunds == null || (Array.isArray(p.refunds) && p.refunds.length === 0) ? null
     : Array.isArray(p.refunds) ? 'SIM' as const : 'ILEGIVEL' as const;
+  // r21 P1 (G3): o discriminador `object`, quando PRESENTE (inclusive null), tem de ser exatamente o texto "payment"; outro
+  // valor ou tipo = a resposta descreve outro recurso. Na nossa (referência UUID) = INCERTO, como todo campo estrito: o GET
+  // pelo id e cada avisado falham, e a busca pela referência fica INCERTA; a decisão nunca chega a PRONTO. Alheia: neutro
+  // (já é descartada pela referência). AUSENTE continua aceito (testes antigos e respostas sem o campo).
+  campo(() => { if (p.object !== undefined && p.object !== 'payment') throw new ProvedorPixError('INCERTO'); }, undefined);
+  // r21 P1 (G3): os outros identificadores do recurso (customer e invoiceNumber) vão para a comparação entre fontes.
+  const cliente = identificadorDoRecurso(p.customer);
+  const fatura = identificadorDoRecurso(p.invoiceNumber);
   return {
     id,
     status: campo(() => texto(p.status, /^[A-Z_]{1,60}$/), 'ILEGIVEL'),
@@ -268,7 +276,15 @@ export function lerCobranca(bruto: unknown): CobrancaProvedor {
     // Só o booleano do contrato; "true", 1 ou ausente na nossa = INCERTO. Alheia: neutro "não excluída" (segue pagável).
     excluida: campo(() => { if (typeof p.deleted !== 'boolean') throw new ProvedorPixError('INCERTO'); return p.deleted; }, false),
     ...(devolucoes ? { devolucoesVistas: devolucoes } : {}),
+    ...(cliente !== null ? { cliente } : {}),
+    ...(fatura !== null ? { fatura } : {}),
   };
+}
+
+/** r21 P1: identificador do recurso como texto opaco para comparar fontes; ausente/null = null; fora do formato = marcador. */
+function identificadorDoRecurso(valor: unknown): string | null {
+  if (valor == null) return null;
+  return typeof valor === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(valor) ? valor : REFERENCIA_ILEGIVEL;
 }
 
 function lista(bruto: unknown): unknown[] {
@@ -451,7 +467,7 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       const ativa = (k: unknown) => (k as { status?: unknown } | null)?.status === 'ACTIVE';
       return (await listaInteira('/pix/addressKeys?status=ACTIVE', ativa)).some(ativa);
     },
-    async garantirCliente({ nome, cpfCnpj }) {
+    async garantirCliente({ nome, cpfCnpj, antesDeCriar }) {
       const doc = cpfCnpj.replace(/\D/g, '');
       if (!/^(\d{11}|\d{14})$/.test(doc) || !nome.trim()) throw new ProvedorPixError('NAO_ENVIADO');
       // r18 P2: um único classificador (classificarClientePix) para item da lista, GET individual e POST de criação.
@@ -508,6 +524,13 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         return true;
       };
       for (const cid of semDocumento) if (await consultar(cid)) return cid;
+      // r21 P2: só o caminho que vai CRIAR passa pelo gancho, imediatamente antes do POST. Parar (false) ou falhar = nenhum
+      // POST /customers sai (nome e documento ficam aqui) e a criação é NAO_ENVIADO.
+      if (antesDeCriar) {
+        let seguir = false;
+        try { seguir = (await antesDeCriar()) === true; } catch { seguir = false; }
+        if (!seguir) throw new ProvedorPixError('NAO_ENVIADO');
+      }
       const criado = observar('POST', classe(await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true })));
       // O id devolvido pelo POST passa pela mesma memória: visto antes como OUTRO/APAGADO/malformado = INCERTO.
       if (criado.classe === 'CERTO' && aceitavel(criado.id)) return criado.id;

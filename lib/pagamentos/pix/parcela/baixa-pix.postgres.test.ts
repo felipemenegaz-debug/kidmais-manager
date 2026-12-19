@@ -1152,7 +1152,11 @@ test("r20 P2 (r21): desconexão depois do COMMIT da reserva — confirmada antes
       const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
       assert.ok(desconectou, "a desconexão aconteceu durante a busca do cliente");
       assert.equal(!r.ok && r.motivo, "PIX_NAO_CONECTADO");
-      assert.equal(doProvedor(desde).filter((x) => x.metodo === "POST" && x.caminho === "/payments").length, 0, "nenhum POST /payments");
+      // r21 P2: a conta nova não tem cliente (a busca volta com lista vazia, o caminho que CRIARIA o cliente): nenhum POST.
+      const feitas = doProvedor(desde);
+      assert.ok(feitas.some((x) => x.metodo === "GET" && x.caminho.startsWith("/customers?cpfCnpj=***&")), "a busca do cliente aconteceu, sem o documento no histórico");
+      assert.equal(feitas.filter((x) => x.metodo === "POST" && x.caminho === "/customers").length, 0, "nenhum POST /customers");
+      assert.equal(feitas.filter((x) => x.metodo === "POST" && x.caminho === "/payments").length, 0, "nenhum POST /payments");
       const [cob] = await cobrancas(R.db, c.parcelas[0]);
       assert.equal(cob.estado, "CANCELADA");
       assert.equal(cob.id_externo, null);
@@ -1174,8 +1178,28 @@ test("r20 P2 (r21): desconexão depois do COMMIT da reserva — confirmada antes
       const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
       assert.ok(mexeu);
       assert.equal(!r.ok && r.motivo, "PIX_EM_ANDAMENTO");
+      assert.equal(doProvedor(desde).filter((x) => x.metodo === "POST" && x.caminho === "/customers").length, 0);
       assert.equal(doProvedor(desde).filter((x) => x.metodo === "POST" && x.caminho === "/payments").length, 0);
       assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "INCERTA");
+    }
+
+    // r21 P2: cliente JÁ existente (reutilizado, sem POST /customers e sem o gancho): a desconexão durante a busca do
+    // cliente ainda é pega pela conferência imediatamente antes do POST /payments.
+    {
+      const { E } = await R.empresa("cred-r21-reutiliza");
+      const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }]);
+      ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+      let desconectou = false;
+      const fetch = (async (url: string, init: RequestInit) => {
+        if (!desconectou && new URL(url).pathname.endsWith("/customers")) { desconectou = true; await desconectar(E); }
+        return R.sim.fetch(url, init);
+      }) as typeof R.sim.fetch;
+      const desde = R.sim.chamadas.length;
+      const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[1]);
+      assert.ok(desconectou);
+      assert.equal(!r.ok && r.motivo, "PIX_NAO_CONECTADO");
+      const feitas = doProvedor(desde);
+      assert.equal(feitas.filter((x) => x.metodo === "POST").length, 0, "nem POST /customers nem POST /payments");
     }
 
     // Caminho bom continua: emite e entrega o QR.
@@ -1730,7 +1754,8 @@ test("G4: empresa, ator e permissão vêm da sessão provada; outra empresa não
 
 // ================================================================== r13 (rodada r14)
 /** Fetch que troca um campo numérico da cobrança `externo` só numa fonte: o GET direto ou a busca pela referência. */
-function umaFonteCom(real: Sim["fetch"], externo: string, fonte: "GET" | "BUSCA", campo: "value" | "netValue" | "paymentDate" | "clientPaymentDate",
+function umaFonteCom(real: Sim["fetch"], externo: string, fonte: "GET" | "BUSCA",
+  campo: "value" | "netValue" | "paymentDate" | "clientPaymentDate" | "object" | "customer" | "invoiceNumber",
   valor: number | string | null | { literal: string }) {
   // r14 P1: { literal } entra no corpo como TEXTO (nunca JSON.stringify de Number, que já teria arredondado).
   const MARCA = "__literal_r14__";
@@ -1779,6 +1804,30 @@ test("r13 P1 (G3): fração de centavo em só uma fonte (bruto ou líquido, no G
     R.sim.pagar(cred, e.externo, { liquido: 98.5 });
     assert.notEqual(await conciliarCobranca(R.deps({ fetch: umaFonteCom(R.sim.fetch, e.externo, "BUSCA", "value", 100.000001) }), E.id, e.cob.id), "PRONTO");
     assert.notEqual((await linhaAberta(R.db, e.c.parcelas[0]))?.tipo, "PRONTO");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r21 P1 (G3): GET ou item da busca declarando outro recurso (object) ou outro customer/invoiceNumber: o clique recusa sem gravar", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-r21-object";
+    const { E } = await R.empresa(cred);
+    const casos = [["GET", "object", "customer"], ["BUSCA", "object", "customer"], ["GET", "object", 1],
+      ["GET", "customer", "cus_outro"], ["BUSCA", "invoiceNumber", "000123"]] as const;
+    for (const [fonte, campo, valor] of casos) {
+      const p = await R.pronta(E, cred);
+      const d = R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, fonte, campo, valor) });
+      const r = await R.clicar(E, p.linha, d);
+      assert.equal(r.ok, false, fonte + " " + campo);
+      assert.deepEqual(r, { ok: false, motivo: "OBSERVACAO_DIFERENTE" }, fonte + " " + campo);
+      assert.deepEqual(await recebimentos(R.db, p.c.pagamento), [], fonte + " " + campo + ": nada gravado");
+      assert.notEqual((await linhaAberta(R.db, p.c.parcelas[0]))?.tipo, "PRONTO", fonte + " " + campo);
+    }
+    // Controle: o mesmo caminho sem mudança grava (o simulador já manda object "payment").
+    const p = await R.pronta(E, cred);
+    assert.equal((await R.clicar(E, p.linha, R.deps({ fetch: umaFonteCom(R.sim.fetch, p.externo, "GET", "object", "payment") }))).ok, true);
   } finally {
     await R.fechar();
   }
