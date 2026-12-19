@@ -4,7 +4,9 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { criarProvedorAsaas, classificarClientePix, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
+import { createRequire } from "node:module";
+import { decidir } from "./decisao.ts";
+import { criarProvedorAsaas, criarReguaDePaginas, classificarClientePix, ambientePermitido, ambienteDaChave, lerCobranca as lerCobrancaLida, lerJsonPix, LiteralNumerico, validadeDoQr, type FetchPix } from "../provedor/asaas.ts";
 import { ProvedorPixError, UUID_PIX } from "../provedor/contrato.ts";
 import { brCodeValido, crc16, montarBrCodeEstatico } from "../brcode.ts";
 import { cifrarCredencialPix, decifrarCredencialPix, chaveDeCifraConfigurada } from "../provedor/credencial.ts";
@@ -70,7 +72,7 @@ test("adaptador: classes de erro decidem se a criação é repetível", async ()
 test("adaptador: redirect proibido, sem cache, chave no cabeçalho e ambiente casado com o deploy", async () => {
   const vistos: RequestInit[] = [];
   const urls: string[] = [];
-  const fetch: FetchPix = async (url, init) => { urls.push(url); vistos.push(init); return new Response(JSON.stringify({ data: [{ id: "w1" }] }), { status: 200 }); };
+  const fetch: FetchPix = async (url, init) => { urls.push(url); vistos.push(init); return new Response(JSON.stringify({ hasMore: false, data: [{ id: "w1" }] }), { status: 200 }); };
   const p = criarProvedorAsaas({ ambiente: "SANDBOX", credencial: "$aact_hmlg_abc", fetch, env: ENV });
   assert.equal(await p.conta(), "w1");
   assert.equal(vistos[0].redirect, "error");
@@ -643,7 +645,8 @@ test("r15 P2: QR do provedor fora do padrão (ou com outro valor) é INCERTO no 
 });
 
 /** Asaas falso só de clientes: lista pelo documento, consulta individual e criação, com as respostas escolhidas pelo caso. */
-function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; criado?: unknown }) {
+function clientes(r: { lista: unknown[]; paginas?: unknown[]; individual?: Record<string, unknown>; criado?: unknown }) {
+  let pagina = 0;
   const chamadas: string[] = [];
   const corpos: Array<Record<string, unknown>> = [];
   const fetch: FetchPix = async (url, init) => {
@@ -653,7 +656,11 @@ function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; c
     chamadas.push(`${metodo} ${caminho}`);
     if (metodo === "POST") corpos.push(JSON.parse(String(init?.body ?? "{}")));
     const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status });
-    if (metodo === "GET" && caminho === "/customers") return json({ hasMore: false, totalCount: r.lista.length, data: r.lista });
+    if (metodo === "GET" && caminho === "/customers") {
+      // `paginas`: corpos crus, um por página pedida, na ordem (r20: a régua de página).
+      if (r.paginas) return pagina < r.paginas.length ? json(r.paginas[pagina++]) : json({}, 404);
+      return json({ hasMore: false, totalCount: r.lista.length, data: r.lista });
+    }
     const m = caminho.match(/^\/customers\/(.+)$/);
     if (metodo === "GET" && m) {
       if (!(m[1] in (r.individual ?? {}))) return json({}, 404);
@@ -670,7 +677,7 @@ function clientes(r: { lista: unknown[]; individual?: Record<string, unknown>; c
  * r18 P2 (r19): um único classificador para item da lista, GET individual e POST. Tabela classe × origem.
  * Contratante CPF 529.982.247-25 (doc 52998224725), salvo quando o caso diz outro.
  */
-type CasoCliente = { rotulo: string; contratante?: string; lista: unknown[]; individual?: Record<string, unknown>; criado?: unknown; espera: string; chamadas: string[] };
+type CasoCliente = { rotulo: string; contratante?: string; lista: unknown[]; paginas?: unknown[]; individual?: Record<string, unknown>; criado?: unknown; espera: string; chamadas: string[] };
 const DOC = "52998224725";
 const L = "GET /customers";
 const G = (cid: string) => `GET /customers/${cid}`;
@@ -779,7 +786,12 @@ function casosCliente(): CasoCliente[] {
 test("r18 P2 (r19): cliente pelo classificador único — classe × origem (lista, GET, POST); INCERTO nunca chega a POST /customers nem /payments", async () => {
   const casos = casosCliente();
   assert.ok(casos.length > 100, `tabela cobre as classes nas três origens (${casos.length})`);
-  for (const caso of casos) {
+  for (const caso of casos) await conferirCasoCliente(caso);
+});
+
+/** Roda um caso de cliente na ordem da emissão; em INCERTO confere zero POST /payments e nenhum POST /customers indevido. */
+async function conferirCasoCliente(caso: CasoCliente) {
+  {
     const c = clientes(caso);
     const contratante = caso.contratante ?? "529.982.247-25";
     const docEsperado = contratante.replace(/\D/g, "");
@@ -803,6 +815,144 @@ test("r18 P2 (r19): cliente pelo classificador único — classe × origem (list
       if (c.chamadas.includes(P)) assert.equal(c.corpos.at(-1)?.cpfCnpj, docEsperado, `${caso.rotulo}: documento enviado`);
     }
     assert.deepEqual(c.chamadas.filter((x) => x !== "POST /payments"), caso.chamadas, `${caso.rotulo}: chamadas`);
+  }
+}
+
+/** Página crua da lista de clientes (r20); `extra` sobrescreve offset/limit/totalCount/hasMore. */
+const pg = (data: unknown[], extra: Record<string, unknown> = {}) => ({ hasMore: false, data, ...extra });
+const OUTRO_X = vivo("cus_x", "11144477735");
+
+function casosR20(): CasoCliente[] {
+  return [
+    // ---- os 5 achados do Astra r19, como descritos ----
+    { rotulo: "Astra r19 nº 2: CERTO e o mesmo id com CPF diferente e deleted 'false'", lista: [vivo("cus_x", DOC), { id: "cus_x", deleted: "false", cpfCnpj: "11144477735" }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "Astra r19 nº 3a: cus_x OUTRO e cus_x SEM_DOCUMENTO, GET CERTO", lista: [OUTRO_X, vivo("cus_x")], individual: { cus_x: vivo("cus_x", DOC) }, espera: "INCERTO", chamadas: [L] },
+    { rotulo: "Astra r19 nº 3b: cus_x OUTRO e o POST devolve cus_x CERTO", lista: [OUTRO_X], criado: vivo("cus_x", DOC), espera: "INCERTO", chamadas: [L, P] },
+    { rotulo: "Astra r19 nº 4a: 1 de totalCount 3, página final vazia sem totalCount", lista: [],
+      paginas: [pg([OUTRO_X], { hasMore: true, totalCount: 3 }), pg([])], espera: "INCERTO", chamadas: [L, L] },
+    { rotulo: "Astra r19 nº 4b: offset 0 respondido com offset 100 e lista vazia", lista: [],
+      paginas: [{ offset: 100, limit: 100, data: [], hasMore: false }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "Astra r19 nº 5: o mesmo id OUTRO nas duas páginas (totalCount 2)", lista: [],
+      paginas: [pg([OUTRO_X], { hasMore: true, totalCount: 2 }), pg([OUTRO_X], { totalCount: 2 })], espera: "INCERTO", chamadas: [L, L] },
+    // ---- variações da régua de página ----
+    { rotulo: "offset divergente na página 2", lista: [], paginas: [pg([OUTRO_X], { hasMore: true, offset: 0, limit: 100 }), pg([vivo("cus_y", "11144477735")], { offset: 5, limit: 100 })], espera: "INCERTO", chamadas: [L, L] },
+    { rotulo: "limit divergente", lista: [], paginas: [pg([OUTRO_X], { offset: 0, limit: 10 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "offset em texto", lista: [], paginas: [pg([], { offset: "0" })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "offset decimal", lista: [], paginas: [pg([], { offset: 0.5 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "totalCount mudando (3 → 2)", lista: [], paginas: [pg([OUTRO_X], { hasMore: true, totalCount: 3 }), pg([vivo("cus_y", "11144477735")], { totalCount: 2 })], espera: "INCERTO", chamadas: [L, L] },
+    { rotulo: "totalCount negativo", lista: [], paginas: [pg([], { totalCount: -1 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "acumulado passa do totalCount", lista: [], paginas: [pg([OUTRO_X, vivo("cus_y", "11144477735")], { hasMore: true, totalCount: 1 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "hasMore=false com acumulado menor que totalCount", lista: [], paginas: [pg([OUTRO_X], { totalCount: 2 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "hasMore=true com página vazia", lista: [], paginas: [pg([], { hasMore: true })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "hasMore=true com total já alcançado", lista: [], paginas: [pg([OUTRO_X], { hasMore: true, totalCount: 1 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "hasMore em texto", lista: [], paginas: [pg([], { hasMore: "false" })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "hasMore ausente", lista: [], paginas: [{ data: [] }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "página maior que o limit (101 itens)", lista: [], paginas: [pg(Array.from({ length: 101 }, (_, i) => vivo(`cus_${i}`, "11144477735")))], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "página com CERTO e offset divergente: não reutiliza", lista: [], paginas: [pg([vivo("cus_certo", DOC)], { offset: 100 })], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "página com CERTO e limit divergente: não reutiliza", lista: [], paginas: [pg([vivo("cus_certo", DOC)], { limit: 10 })], espera: "INCERTO", chamadas: [L] },
+    // ---- id repetido ----
+    { rotulo: "id repetido na mesma página (OUTRO e APAGADO)", lista: [OUTRO_X, { id: "cus_x", deleted: true }], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "id repetido na mesma página (OUTRO duas vezes)", lista: [OUTRO_X, OUTRO_X], espera: "INCERTO", chamadas: [L] },
+    { rotulo: "id repetido na mesma página (SEM_DOCUMENTO duas vezes)", lista: [vivo("cus_x"), vivo("cus_x")], individual: { cus_x: vivo("cus_x", DOC) }, espera: "INCERTO", chamadas: [L] },
+    { rotulo: "id OUTRO e o mesmo id malformado (deleted 'false'), sem CERTO", lista: [OUTRO_X, { id: "cus_x", deleted: "false" }], espera: "INCERTO", chamadas: [L] },
+    // ---- memória com GET e POST ----
+    { rotulo: "GET de SEM_DOCUMENTO dá OUTRO; o POST devolve esse mesmo id CERTO", lista: [vivo("cus_x")], individual: { cus_x: OUTRO_X }, criado: vivo("cus_x", DOC), espera: "INCERTO", chamadas: [L, G("cus_x"), P] },
+    { rotulo: "lista APAGADO cus_x; o POST devolve cus_x CERTO", lista: [{ id: "cus_x", deleted: true }], criado: vivo("cus_x", DOC), espera: "INCERTO", chamadas: [L, P] },
+    { rotulo: "lista OUTRO cus_x; o POST devolve cus_x sem documento e o GET diz CERTO", lista: [OUTRO_X], criado: vivo("cus_x"), individual: { cus_x: vivo("cus_x", DOC) }, espera: "INCERTO", chamadas: [L, P, G("cus_x")] },
+    { rotulo: "lista OUTRO cus_x; o POST devolve outro id CERTO", lista: [OUTRO_X], criado: vivo("cus_novo", DOC), espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "malformado de OUTRO id ao lado do CERTO: reutiliza", lista: [{ id: "cus_y", deleted: "false", cpfCnpj: "11144477735" }, vivo("cus_x", DOC)], espera: "cus_x", chamadas: [L] },
+    { rotulo: "CERTO repetido (mesmo id, mesmo documento): reutiliza", lista: [vivo("cus_x", DOC), vivo("cus_x", "529.982.247-25")], espera: "cus_x", chamadas: [L] },
+    // ---- caminho bom com a régua ----
+    { rotulo: "duas páginas coerentes com offset, limit e totalCount: POST", lista: [],
+      paginas: [pg([OUTRO_X], { hasMore: true, offset: 0, limit: 100, totalCount: 2 }), pg([vivo("cus_y", "11144477735")], { offset: 1, limit: 100, totalCount: 2 })], espera: "cus_novo", chamadas: [L, L, P] },
+    { rotulo: "página sem offset, limit e totalCount, hasMore=false: POST", lista: [], paginas: [{ hasMore: false, data: [OUTRO_X] }], espera: "cus_novo", chamadas: [L, P] },
+    { rotulo: "CERTO na página 2 coerente", lista: [],
+      paginas: [pg([OUTRO_X], { hasMore: true, offset: 0, limit: 100, totalCount: 2 }), pg([vivo("cus_certo", DOC)], { offset: 1, limit: 100, totalCount: 2 })], espera: "cus_certo", chamadas: [L, L] },
+  ];
+}
+
+test("r19 (r20): régua única de página e memória por tentativa na busca de cliente — os 5 achados do Astra e variações", async () => {
+  for (const caso of casosR20()) await conferirCasoCliente(caso);
+});
+
+test("r19 (r20): a régua de página direto — offset/limit pedidos, total coerente, fim só com o acumulado batendo", () => {
+  const lido = (o: unknown) => lerJsonPix(JSON.stringify(o));
+  const regua = criarReguaDePaginas();
+  assert.deepEqual(regua.pagina(lido({ hasMore: true, offset: 0, limit: 2, totalCount: 3, data: [1, 2] }), 0, 2).fim, false);
+  assert.equal(regua.offset, 2);
+  assert.deepEqual(regua.pagina(lido({ hasMore: false, data: [3] }), 2, 2).fim, true, "total da página 1 vale na final que o omite");
+  const r2 = criarReguaDePaginas();
+  r2.pagina(lido({ hasMore: true, totalCount: 3, data: [1] }), 0, 2);
+  assert.throws(() => r2.pagina(lido({ hasMore: false, data: [] }), 1, 2), classe("INCERTO"), "Astra nº 4a");
+  assert.throws(() => criarReguaDePaginas().pagina(lido({ hasMore: false, data: [] }), 5, 2), classe("INCERTO"), "offset pedido fora da sequência");
+  assert.throws(() => criarReguaDePaginas().pagina(lido({ hasMore: false, data: [1, 2, 3] }), 0, 2), classe("INCERTO"), "página maior que o limit");
+  assert.throws(() => criarReguaDePaginas({ exigeTotal: true }).pagina(lido({ hasMore: false, data: [] }), 0, 2), classe("INCERTO"), "exigeTotal");
+  assert.equal(criarReguaDePaginas().pagina(lido({ hasMore: false, data: [] }), 0, 2).fim, true, "lista vazia com fim claro");
+});
+
+test("r19 (r20): busca pela referência (G3) e devoluções usam a mesma régua — offset ou limit divergente nunca prova", async () => {
+  const REF = "123e4567-e89b-42d3-a456-426614174000";
+  const cobranca = { id: "pay_1", status: "RECEIVED", billingType: "PIX", value: 100, netValue: 98.5, externalReference: REF, dueDate: "2027-01-01", paymentDate: "2027-01-02", deleted: false };
+  const com = (corpo: unknown) => {
+    const fetch: FetchPix = async () => new Response(JSON.stringify(corpo), { status: 200 });
+    return criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  };
+  // Busca pela referência: caminho bom e divergências.
+  assert.equal((await com({ hasMore: false, totalCount: 1, offset: 0, limit: 100, data: [cobranca] }).buscarPorReferencia(REF)).length, 1);
+  assert.deepEqual(await com({ hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }).buscarPorReferencia(REF), [], "zero só com a página provada");
+  for (const [rotulo, corpo] of [
+    ["offset divergente vazio", { hasMore: false, totalCount: 0, offset: 100, limit: 100, data: [] }],
+    ["offset divergente com item", { hasMore: false, totalCount: 1, offset: 100, limit: 100, data: [cobranca] }],
+    ["limit divergente", { hasMore: false, totalCount: 0, offset: 0, limit: 10, data: [] }],
+    ["sem totalCount (exigido)", { hasMore: false, offset: 0, limit: 100, data: [] }],
+  ] as Array<[string, unknown]>) await assert.rejects(com(corpo).buscarPorReferencia(REF), classe("INCERTO"), rotulo);
+  // Devoluções: zero só com a página provada; contagem positiva segue tolerante.
+  assert.equal(await com({ hasMore: false, totalCount: 0, offset: 0, limit: 100, data: [] }).devolucoes("pay_1"), 0);
+  assert.equal(await com({ hasMore: false, data: [] }).devolucoes("pay_1"), 0, "sem offset/limit/total: hasMore=false decide");
+  for (const [rotulo, corpo] of [
+    ["Astra r19 nº 1", { offset: 100, limit: 100, data: [], hasMore: false }],
+    ["limit divergente", { offset: 0, limit: 10, data: [], hasMore: false }],
+    ["offset em texto", { offset: "0", data: [], hasMore: false }],
+    ["hasMore em texto", { data: [], hasMore: "false" }],
+    ["hasMore=true vazio", { data: [], hasMore: true }],
+  ] as Array<[string, unknown]>) await assert.rejects(com(corpo).devolucoes("pay_1"), classe("INCERTO"), rotulo);
+  assert.equal(await com({ offset: 100, limit: 100, data: [{ id: "r1" }], hasMore: false }).devolucoes("pay_1"), 1, "devolução vista conta, mesmo com página divergente");
+});
+
+test("r19 P1 (r20, G3): no nível da decisão do clique, a página de devoluções divergente nunca dá PRONTO", async () => {
+  const REF = "123e4567-e89b-42d3-a456-426614174000";
+  const sim = criarSimuladorAsaas({ hoje: () => "2027-01-10" });
+  let devolucoesFalsas: unknown = null;
+  const fetch: FetchPix = async (url, init) =>
+    devolucoesFalsas !== null && new URL(url).pathname.endsWith("/refunds") ? new Response(JSON.stringify(devolucoesFalsas), { status: 200 }) : sim.fetch(url, init);
+  const p = criarProvedorAsaas({ ambiente: "LOCAL", credencial: "cred", fetch, env: ENV });
+  const cliente = await p.garantirCliente({ nome: "Maria", cpfCnpj: DOC });
+  const c = await p.criarCobranca({ cliente, valorCentavos: 10000, vencimento: "2027-01-10", descricao: "Parcela 1", referencia: REF });
+  sim.pagar("cred", c.id);
+  const linha = { id: REF, empresa_id: "e", conexao_id: "x", pagamento_id: "pg", parcela_id: "pa", valor_centavos: "10000", vencimento: "2027-01-10",
+    id_externo: c.id, copia_e_cola: "qr", estado: "ATIVA", motivo_cancelamento: null, recebimento_id: null, criado_em: "2027-01-01T00:00:00.000Z",
+    parcela_vencimento: "2027-01-10", expira_em: null, acordada_em: null, sem_conclusao_desde: null, avisos_ligados: "0" };
+  const agora = new Date("2027-01-11T12:00:00Z");
+  // conciliacao.ts usa imports sem extensão (estilo Next): carregado transpilado em CommonJS, como na suíte Postgres.
+  const { default: ts } = await import("typescript");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  const exigir = createRequire(import.meta.url);
+  const extensoes = exigir.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, f: string) => void>;
+  extensoes[".ts"] = (m, f) => m._compile(ts.transpileModule(readFileSync(f, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: f,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, c: string) => `require(${JSON.stringify(resolve(root, c))})`), f);
+  const { observada, observar } = exigir(resolve(root, "lib/pagamentos/pix/parcela/conciliacao.ts")) as typeof import("./conciliacao.ts");
+  const decisao = async () => decidir(observada(linha), await observar(p, linha), agora).acao;
+  assert.equal(await decisao(), "PRONTO", "controle: sem divergência, as duas leituras iguais e zero devolução provada dão PRONTO");
+  for (const corpo of [
+    { offset: 100, limit: 100, data: [], hasMore: false },
+    { offset: 0, limit: 10, data: [], hasMore: false },
+    { offset: 0, limit: 100, data: [], hasMore: false, totalCount: 1 },
+    { data: [], hasMore: true },
+    { data: [] },
+  ]) {
+    devolucoesFalsas = corpo;
+    assert.notEqual(await decisao(), "PRONTO", JSON.stringify(corpo));
   }
 });
 

@@ -62,11 +62,15 @@ export function criarSimuladorAsaas(opcoes: { hoje?: () => string; paginaMax?: n
     return true;
   };
   const visivel = (p: Pagamento) => ({ object: 'payment', ...p, refunds: undefined });
-  /** Página da lista como o Asaas: offset/limit (máx. 100, ou paginaMax), hasMore e totalCount. */
+  /**
+   * Página da lista como o Asaas: devolve o offset e o limit pedidos (limit até 100), hasMore e totalCount. `paginaMax`
+   * entrega menos itens que o limit (provedor que devolve página curta), sem mudar o limit ecoado (r19: a régua do adaptador
+   * exige offset e limit iguais aos pedidos quando presentes).
+   */
   const pagina = (u: URL, itens: unknown[]) => {
     const offset = Math.max(0, Number(u.searchParams.get('offset') ?? 0) || 0);
-    const limit = Math.min(100, opcoes.paginaMax ?? 100, Math.max(1, Number(u.searchParams.get('limit') ?? 10) || 10));
-    const data = itens.slice(offset, offset + limit);
+    const limit = Math.min(100, Math.max(1, Number(u.searchParams.get('limit') ?? 10) || 10));
+    const data = itens.slice(offset, offset + Math.min(limit, opcoes.paginaMax ?? 100));
     return json(200, { object: 'list', hasMore: offset + data.length < itens.length, totalCount: itens.length, limit, offset, data });
   };
   const somarDias = (data: string, dias: number) => new Date(Date.parse(data + 'T12:00:00Z') + dias * 86_400_000).toISOString().slice(0, 10);

@@ -272,6 +272,54 @@ function lista(bruto: unknown): unknown[] {
 }
 
 /**
+ * r19 (P1 G3 e P2): RÉGUA ÚNICA de página, usada por toda leitura paginada do adaptador (listaInteira e devoluções).
+ * Uma régua por leitura; cada página só é prova quando:
+ * - data é lista e hasMore é booleano;
+ * - offset, se presente, é inteiro (pelo literal) IGUAL ao pedido; limit, se presente, inteiro IGUAL ao pedido;
+ * - a página não passa do limit pedido;
+ * - totalCount, se presente, é inteiro não negativo, o mesmo em todas as páginas, e o acumulado nunca passa dele;
+ * - hasMore=false só encerra se o acumulado bate com o último totalCount conhecido (de QUALQUER página, inclusive quando a
+ *   página final o omite); hasMore=true com página vazia, ou com total já alcançado, é inconclusivo.
+ * Qualquer divergência = INCERTO.
+ * Ausentes em todas as páginas (decisão r20): offset e limit ausentes não provam nem desmentem; sem eles vale o hasMore e o
+ * totalCount (é o formato que testes antigos montam; o Asaas e o simulador sempre os devolvem). totalCount ausente em todas
+ * as páginas é aceito, salvo com `exigeTotal` (busca pela referência, G3), onde ausente numa página = INCERTO.
+ */
+export function criarReguaDePaginas(opcoes: { exigeTotal?: boolean } = {}) {
+  let acumulado = 0;
+  let total: number | undefined;
+  return {
+    /** Offset a pedir na próxima página: o que já foi lido. */
+    get offset() { return acumulado; },
+    /** Confere a página pedida com (offset, limit); devolve os itens e se a lista acabou. */
+    pagina(bruto: unknown, offsetPedido: number, limitPedido: number): { itens: unknown[]; fim: boolean } {
+      const d = lista(bruto);
+      const r = bruto as { hasMore?: unknown; offset?: unknown; limit?: unknown; totalCount?: unknown };
+      if (typeof r.hasMore !== 'boolean') throw new ProvedorPixError('INCERTO');
+      if (offsetPedido !== acumulado) throw new ProvedorPixError('INCERTO');
+      if (r.offset !== undefined && inteiroDoProvedor(r.offset) !== offsetPedido) throw new ProvedorPixError('INCERTO');
+      if (r.limit !== undefined && inteiroDoProvedor(r.limit) !== limitPedido) throw new ProvedorPixError('INCERTO');
+      if (d.length > limitPedido) throw new ProvedorPixError('INCERTO');
+      if (r.totalCount === undefined) {
+        if (opcoes.exigeTotal) throw new ProvedorPixError('INCERTO');
+      } else {
+        const t = inteiroDoProvedor(r.totalCount);
+        if (total !== undefined && t !== total) throw new ProvedorPixError('INCERTO');
+        total = t;
+      }
+      acumulado += d.length;
+      if (total !== undefined && acumulado > total) throw new ProvedorPixError('INCERTO');
+      if (!r.hasMore) {
+        if (total !== undefined && acumulado !== total) throw new ProvedorPixError('INCERTO');
+        return { itens: d, fim: true };
+      }
+      if (d.length === 0 || (total !== undefined && total <= acumulado)) throw new ProvedorPixError('INCERTO');
+      return { itens: d, fim: false };
+    },
+  };
+}
+
+/**
  * r18 P2: CPF ou CNPJ só é LEGÍVEL quando o texto INTEIRO casa um destes formatos; nada é removido antes de conferir
  * (máscara, espaço, pontuação parcial ou mista = não legível).
  */
@@ -284,13 +332,15 @@ const DOCUMENTO_LEGIVEL = /^(?:\d{11}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d
  * - APAGADO: bem formado com deleted === true;
  * - CERTO / OUTRO: bem formado, vivo, documento legível igual / diferente;
  * - SEM_DOCUMENTO: bem formado, vivo, cpfCnpj ausente, nulo, de outro tipo ou texto não legível.
+ * r19 P2: o MALFORMADO por `deleted` de outro tipo guarda o id legível (`id`), para a memória da tentativa confrontar o
+ * mesmo id visto noutra parte; sem id legível, `id` é null.
  */
 export type ClasseClientePix = 'MALFORMADO' | 'APAGADO' | 'CERTO' | 'OUTRO' | 'SEM_DOCUMENTO';
-export function classificarClientePix(item: unknown, doc: string): { classe: 'MALFORMADO' } | { classe: Exclude<ClasseClientePix, 'MALFORMADO'>; id: string } {
-  if (typeof item !== 'object' || item === null || Array.isArray(item)) return { classe: 'MALFORMADO' };
+export function classificarClientePix(item: unknown, doc: string): { classe: 'MALFORMADO'; id: string | null } | { classe: Exclude<ClasseClientePix, 'MALFORMADO'>; id: string } {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) return { classe: 'MALFORMADO', id: null };
   const c = item as Record<string, unknown>;
-  if (typeof c.id !== 'string' || !ID_PROVEDOR.test(c.id)) return { classe: 'MALFORMADO' };
-  if (c.deleted !== undefined && typeof c.deleted !== 'boolean') return { classe: 'MALFORMADO' };
+  if (typeof c.id !== 'string' || !ID_PROVEDOR.test(c.id)) return { classe: 'MALFORMADO', id: null };
+  if (c.deleted !== undefined && typeof c.deleted !== 'boolean') return { classe: 'MALFORMADO', id: c.id };
   if (c.deleted === true) return { classe: 'APAGADO', id: c.id };
   const bruto = c.cpfCnpj;
   if (typeof bruto !== 'string' || !DOCUMENTO_LEGIVEL.test(bruto)) return { classe: 'SEM_DOCUMENTO', id: c.id };
@@ -367,29 +417,21 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
   async function listaInteira(caminho: string, achou?: (item: unknown) => boolean, paginas = PAGINAS_MAX_PIX, teto: 'INCERTO' | 'LISTA_LONGA' = 'INCERTO',
     aoLer?: (pagina: unknown[]) => void, exigeTotal = false): Promise<unknown[]> {
     const itens: unknown[] = [];
-    let totalVisto: number | undefined;
+    const regua = criarReguaDePaginas({ exigeTotal });
     const sep = caminho.includes('?') ? '&' : '?';
     // O offset anda pelo que veio (o provedor pode devolver menos que o pedido).
     for (let pagina = 0; pagina < paginas; pagina += 1) {
-      const r = await chamar('GET', `${caminho}${sep}offset=${itens.length}&limit=${PAGINA_PIX}`);
-      const d = lista(r);
-      if (d.length > PAGINA_PIX) throw new ProvedorPixError('INCERTO');
+      const offset = regua.offset;
+      const r = await chamar('GET', `${caminho}${sep}offset=${offset}&limit=${PAGINA_PIX}`);
+      // Evidência (busca pela referência): os itens de uma página que cabe no limit são entregues antes da régua, para que
+      // uma página divergente nunca apague cobrança já vista (evidência positiva só segura; nunca prova ausência).
+      const bruto = lista(r);
+      if (bruto.length <= PAGINA_PIX) aoLer?.(bruto);
+      const { itens: d, fim } = regua.pagina(r, offset, PAGINA_PIX);
       itens.push(...d);
-      aoLer?.(d);
+      // Parada antecipada só depois de a página passar pela régua.
       if (achou && d.some(achou)) return itens;
-      const mais = (r as { hasMore?: unknown }).hasMore;
-      const totalBruto = (r as { totalCount?: unknown }).totalCount;
-      if (totalBruto === undefined) {
-        if (exigeTotal) throw new ProvedorPixError('INCERTO');
-      } else {
-        const total = inteiroDoProvedor(totalBruto);
-        if (totalVisto !== undefined && total !== totalVisto) throw new ProvedorPixError('INCERTO');
-        totalVisto = total;
-        if ((mais === false && total !== itens.length) || (mais === true && total <= itens.length))
-          throw new ProvedorPixError('INCERTO');
-      }
-      if (mais === false) return itens;
-      if (mais !== true || d.length === 0) throw new ProvedorPixError('INCERTO');
+      if (fim) return itens;
     }
     throw new ProvedorPixError(teto);
   }
@@ -414,22 +456,38 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       //   (SEM_DOCUMENTO, malformado, outro id, erro, 404) = INCERTO.
       // - POST só quando todo item da lista está provado OUTRO ou APAGADO (com id válido) ou a lista terminou vazia com fim
       //   claro. A resposta do POST: CERTO vale; SEM_DOCUMENTO só com GET que dê CERTO; o resto = INCERTO, nunca 2º POST.
-      // A parada antecipada da lista só acontece numa página com CERTO, que já decide; nada é filtrado antes da classe.
+      // A parada antecipada da lista só acontece numa página com CERTO (já passada pela régua), que já decide.
+      // r19 P2 — MEMÓRIA DA TENTATIVA: cada observação de um id legível (lista, GET individual, POST; inclusive o malformado
+      // por `deleted` de outro tipo) entra em `vistos`. Um id só é reutilizado ou aceito se TODAS as observações dele forem
+      // CERTO, ou SEM_DOCUMENTO com um GET individual que deu CERTO. Documento diferente, apagado ou malformado para o mesmo
+      // id = INCERTO. Malformado de OUTRO id ao lado de um CERTO não impede reutilizar (decisão r19).
       const classe = (item: unknown) => classificarClientePix(item, doc);
-      const lidos = (await listaInteira(`/customers?cpfCnpj=${doc}`, (item) => classe(item).classe === 'CERTO')).map(classe);
+      const vistos = new Map<string, string[]>();
+      const observar = (origem: 'LISTA' | 'GET' | 'POST', k: ReturnType<typeof classe>) => {
+        if (k.id !== null) vistos.set(k.id, [...(vistos.get(k.id) ?? []), `${origem}:${k.classe}`]);
+        return k;
+      };
+      const aceitavel = (cid: string) => {
+        const obs = vistos.get(cid) ?? [];
+        const classes = obs.map((o) => o.slice(o.indexOf(':') + 1));
+        return classes.includes('CERTO') && classes.every((c) => c === 'CERTO' || c === 'SEM_DOCUMENTO')
+          && (!classes.includes('SEM_DOCUMENTO') || obs.includes('GET:CERTO'));
+      };
+      const lidos = (await listaInteira(`/customers?cpfCnpj=${doc}`, (item) => classe(item).classe === 'CERTO')).map((item) => observar('LISTA', classe(item)));
       const certo = lidos.find((k) => k.classe === 'CERTO');
-      if (certo && certo.classe !== 'MALFORMADO') {
-        // O mesmo id em outra classe (apagado, outro documento, sem documento) na mesma leitura = a lista se contradiz: INCERTO.
-        if (lidos.some((k) => k.classe !== 'MALFORMADO' && k.id === certo.id && k.classe !== 'CERTO')) throw new ProvedorPixError('INCERTO');
+      if (certo && certo.id !== null) {
+        if (!aceitavel(certo.id)) throw new ProvedorPixError('INCERTO');
         return certo.id;
       }
+      // Sem CERTO: qualquer malformado, ou o mesmo id em mais de um item (a lista andou ou se repete: um cadastro pode ter
+      // ficado de fora), = INCERTO antes de qualquer POST.
       const semDocumento: string[] = [];
       for (const k of lidos) {
-        if (k.classe === 'MALFORMADO') throw new ProvedorPixError('INCERTO');
+        if (k.classe === 'MALFORMADO' || (vistos.get(k.id)?.length ?? 0) > 1) throw new ProvedorPixError('INCERTO');
         if (k.classe === 'SEM_DOCUMENTO') semDocumento.push(k.id);
       }
       if (semDocumento.length > CONFERENCIAS_CLIENTE_MAX) throw new ProvedorPixError('INCERTO');
-      /** GET individual: CERTO = serve; OUTRO/APAGADO do mesmo id = provado que não serve; qualquer outra coisa = INCERTO. */
+      /** GET individual: CERTO aceitável = serve; OUTRO/APAGADO do mesmo id = provado que não serve; o resto = INCERTO. */
       const consultar = async (cid: string): Promise<boolean> => {
         let item: unknown;
         try {
@@ -437,13 +495,16 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
         } catch {
           throw new ProvedorPixError('INCERTO');
         }
-        const k = classe(item);
+        const k = observar('GET', classe(item));
         if (k.classe === 'MALFORMADO' || k.id !== cid || k.classe === 'SEM_DOCUMENTO') throw new ProvedorPixError('INCERTO');
-        return k.classe === 'CERTO';
+        if (k.classe !== 'CERTO') return false;
+        if (!aceitavel(cid)) throw new ProvedorPixError('INCERTO');
+        return true;
       };
       for (const cid of semDocumento) if (await consultar(cid)) return cid;
-      const criado = classe(await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true }));
-      if (criado.classe === 'CERTO') return criado.id;
+      const criado = observar('POST', classe(await chamar('POST', '/customers', { name: nome.trim().slice(0, 100), cpfCnpj: doc, notificationDisabled: true })));
+      // O id devolvido pelo POST passa pela mesma memória: visto antes como OUTRO/APAGADO/malformado = INCERTO.
+      if (criado.classe === 'CERTO' && aceitavel(criado.id)) return criado.id;
       if (criado.classe === 'SEM_DOCUMENTO' && await consultar(criado.id)) return criado.id;
       throw new ProvedorPixError('INCERTO');
     },
@@ -504,6 +565,9 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       // (r8 nº 4: página vazia dizendo que há mais, ou total positivo sem itens, nunca vira zero). Limite: sem totalCount,
       // devolução além da 1ª página só aparece por aviso. totalCount inválido com itens na página: há devolução, não é falha
       // (r9 nº 7); inválido sem itens nunca vira zero.
+      // r19 P1 (G3): ZERO só com a página provada pela régua única (offset e limit pedidos, hasMore=false, totalCount
+      // coerente). Página de outro offset, limit divergente ou total incoerente nunca vira zero: INCERTO (o clique não dá
+      // PRONTO). Contagem positiva segue tolerante: qualquer devolução vista é evidência que só segura.
       const r = await chamar('GET', `/payments/${id(cobranca)}/refunds?offset=0&limit=${PAGINA_PIX}`);
       const n = lista(r).length;
       const totalBruto = (r as { totalCount?: unknown }).totalCount;
@@ -515,7 +579,8 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       }
       const maior = Math.max(total ?? 0, n);
       if (maior > 0) return maior;
-      if ((r as { hasMore?: unknown }).hasMore === false) return 0;
+      const { fim } = criarReguaDePaginas().pagina(r, 0, PAGINA_PIX);
+      if (fim) return 0;
       throw new ProvedorPixError('INCERTO');
     },
   };
