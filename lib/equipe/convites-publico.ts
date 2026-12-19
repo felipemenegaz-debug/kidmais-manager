@@ -15,7 +15,8 @@ import { convitesInstalados, eventoConvite } from './convites';
  * - Segredo inexistente (errado ou de link reemitido) responde sempre a mesma coisa genérica: INDISPONIVEL.
  * - Segredo válido de convite que já não vale (r2, decisão 3 do maestro): mensagem simples e específica, sem dado de
  *   terceiros: "Esta vaga já foi preenchida." (a vaga tem titular) ou "Este convite não está mais disponível.".
- * - "ver" trava a oferta antes de conferir: os detalhes só saem se o convite vale com a oferta travada (r2, P1).
+ * - "ver" segue a mesma ordem de travas do aceite (… → vaga → oferta) e só mostra os detalhes se o convite vale com a oferta
+ *   travada (r2, P1).
  * - Aceitar e recusar seguem a ordem de travas do painel (fechamento → contrato → fluxo → vaga → oferta → profissional),
  *   reconferem tudo com a vaga travada e mudam a oferta por UPDATE condicional (ABERTA, mesmo segredo, antes do prazo pela
  *   hora do servidor): prazo que vence entre a leitura e a transição não aceita (r2, P1). A designação nasce na mesma
@@ -26,13 +27,19 @@ import { convitesInstalados, eventoConvite } from './convites';
  * - Repetição: recusar de novo devolve RECUSADA; aceitar de novo devolve ACEITA só enquanto a designação daquele aceite
  *   está vigente (r2, decisão 6).
  * - O segredo nunca é gravado, registrado em log nem devolvido; erro nunca leva o segredo.
- * - Plano: responder ao convite já criado não confere plano (decisão 1 do maestro: o link segue valendo no Essencial).
- * - Empresa (r5, P1 do Astra): a primeira trava de ver, aceitar e recusar é a da empresa, FOR SHARE, com o status lido com a
- *   trava e mantida até o COMMIT; a suspensão (UPDATE do status) espera ou já valeu. Empresa não ATIVA: nada sai, nada grava.
+ * - Plano: responder ao convite já criado não confere plano (decisão 1 do maestro: o link segue valendo no Essencial e para
+ *   empresa que deixou de ter o direito comprovado; criar e reemitir é que exigem o direito, em convites.ts).
+ * - Empresa (r5, P1 do Astra): ver, aceitar e recusar travam a empresa (FOR SHARE, logo depois do criador da oferta) antes de
+ *   qualquer outra trava, com o status lido com a trava e mantida até o COMMIT; a suspensão (UPDATE do status) espera ou já valeu. Empresa não ATIVA: nada sai, nada grava.
  * - Ordem completa (r5, P2 do Astra), a mesma do painel e da suspensão: criador da oferta (FOR KEY SHARE, o modo da FK
  *   criada_por da designação) → empresa (FOR SHARE) → configuração da agenda → fechamento → contrato → fluxo → vaga →
  *   oferta → profissional. O criador vem antes de tudo porque o painel dele trava o usuário (FOR UPDATE) antes da empresa.
- * - Um só relógio por transição (r5, P3): estado, encerramento, motivo e evento com o mesmo instante.
+ * - Um só relógio por transição (r5, P3): estado, encerramento, motivo e evento com o mesmo instante. Vale também (r6, P2 do
+ *   Astra) para o "ver" (o instante que autoriza mostrar os detalhes é o gravado na primeira abertura; o UPDATE confere o prazo
+ *   com ele) e para o aceite (aceito_em do aceite imutável, início da escala, revisão da vaga e evento com o instante da transição).
+ * - Primeira operação depois da pausa da chave (r6, P2 do Astra): a festa pode ter sido cancelada ou removida com
+ *   EQUIPE_ENABLED desligada, e a escala só é encerrada pela retomada da F1 (leitura do painel ou exportação). Aqui nada depende
+ *   dela: "aceito" e "vaga preenchida" só saem com escala vigente em vaga aberta de festa válida com contratação não cancelada.
  */
 
 export const INDISPONIVEL = { situacao: 'INDISPONIVEL' as const, mensagem: 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.' };
@@ -89,23 +96,34 @@ async function conferir(tx: DbExecutor, o: OfertaPublica, buffet: string): Promi
   return { ok: true, v, buffet, pessoa: p.nome };
 }
 
+/** Escala que vale de verdade: designação vigente em vaga aberta de festa não removida com contratação não cancelada (r6). */
+const ESCALA_VALE = `JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
+    JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
+    JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
+    JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=d.empresa_id`;
+
 async function temTitular(tx: DbExecutor, o: OfertaPublica) {
-  return !!(await tx.query('SELECT 1 FROM festa_designacoes WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND fim_vigencia IS NULL', [o.empresa_id, o.vaga_id])).rowCount;
+  return !!(await tx.query(`SELECT 1 FROM festa_designacoes d ${ESCALA_VALE}
+    WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL`, [o.empresa_id, o.vaga_id])).rowCount;
 }
 
 async function ofertaDoSegredo(tx: DbExecutor, tokenHash: string, travar: boolean) {
   return (await tx.query<OfertaPublica>(`SELECT ${COLUNAS} FROM festa_vaga_ofertas o WHERE o.token_hash=$1${travar ? ' FOR UPDATE' : ''}`, [tokenHash])).rows[0] ?? null;
 }
 
-/** Designação criada por este aceite ainda vigente (aceite repetido só confirma enquanto ela vale). */
-async function aceiteVigente(tx: DbExecutor, ofertaId: string) {
-  return (await tx.query<{ vigente: boolean }>(`SELECT d.fim_vigencia IS NULL AS vigente FROM festa_vaga_aceites a JOIN festa_designacoes d ON d.id=a.designacao_id
-    WHERE a.oferta_id=$1::uuid`, [ofertaId])).rows[0]?.vigente === true;
+/**
+ * A escala criada por este aceite ainda vale (aceite repetido e "ver" só confirmam enquanto ela vale). Não basta o fim da
+ * vigência em branco (r6, P2 do Astra): festa cancelada ou removida com a chave desligada ainda não passou pela retomada.
+ */
+async function aceiteVigente(tx: DbExecutor, o: OfertaPublica) {
+  return !!(await tx.query(`SELECT 1 FROM festa_vaga_aceites a
+    JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id AND d.vaga_id=a.vaga_id AND d.fim_vigencia IS NULL ${ESCALA_VALE}
+    WHERE a.oferta_id=$1::uuid AND a.empresa_id=$2::uuid AND a.vaga_id=$3::uuid`, [o.id, o.empresa_id, o.vaga_id])).rowCount;
 }
 
 /** Resposta para o segredo válido de um convite que já não está aberto (ou não vale mais). */
 async function fechado(tx: DbExecutor, o: OfertaPublica, acao: 'ver' | 'aceitar' | 'recusar', termos?: string) {
-  if (o.estado === 'ACEITA' && acao !== 'recusar' && (acao === 'ver' || o.termos_hash === termos) && await aceiteVigente(tx, o.id)) return { situacao: 'ACEITA' as const };
+  if (o.estado === 'ACEITA' && acao !== 'recusar' && (acao === 'ver' || o.termos_hash === termos) && await aceiteVigente(tx, o)) return { situacao: 'ACEITA' as const };
   if (o.estado === 'RECUSADA' && acao !== 'aceitar') return { situacao: 'RECUSADA' as const };
   return (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
 }
@@ -115,7 +133,7 @@ async function encerrar(tx: DbExecutor, o: OfertaPublica, motivo: string) {
   const r = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
       encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $2 END
-    FROM agora WHERE x.id=$1 AND x.estado='ABERTA' RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [o.id, motivo])).rows[0];
+    FROM agora WHERE x.id=$1 AND x.empresa_id=$3::uuid AND x.estado='ABERTA' RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [o.id, motivo, o.empresa_id])).rows[0];
   if (r) await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: r.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: r.motivo_fim }, criadoEm: r.em });
 }
@@ -144,13 +162,19 @@ export async function responderConvitePublico(raw: unknown) {
       const ok = await conferir(tx, pre, buffet);
       const o = await ofertaDoSegredo(tx, tokenHash, true);
       if (!mesmaOferta(o, pre)) return INDISPONIVEL;
-      if (o.estado !== 'ABERTA' || o.vencida) return fechado(tx, o, 'ver');
+      if (o.estado !== 'ABERTA') return fechado(tx, o, 'ver');
+      // Um só instante do banco (r6, P2 do Astra), lido com a oferta já travada: é ele que autoriza mostrar os detalhes e é ele
+      // que fica gravado na primeira abertura. Prazo que vence entre a trava e a gravação = convite vencido, nada sai e nada grava.
+      const agora = (await tx.query<{ t: string; no_prazo: boolean }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+        SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
+      [o.id, tokenHash])).rows[0];
+      if (!agora?.no_prazo) return fechado(tx, o, 'ver');
       if (!ok.ok) return (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
-      // Abertura registrada uma vez por emissão do link (a ação é explícita: botão na página).
-      // Um só relógio (r5): o instante gravado na oferta é o do evento.
-      const marcou = (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=clock_timestamp()
-        WHERE id=$1 AND token_hash=$2 AND estado='ABERTA' AND (link_aberto_em IS NULL OR link_aberto_em<link_emitido_em) RETURNING link_aberto_em::text AS em`,
-      [o.id, tokenHash])).rows[0]?.em;
+      // Abertura registrada uma vez por emissão do link (a ação é explícita: botão na página); releitura da mesma emissão não
+      // grava de novo. O UPDATE confere o prazo com o mesmo instante, que também vai para o evento.
+      const marcou = (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
+        WHERE id=$1 AND token_hash=$2 AND estado='ABERTA' AND $3::timestamptz<prazo AND (link_aberto_em IS NULL OR link_aberto_em<link_emitido_em)
+        RETURNING link_aberto_em::text AS em`, [o.id, tokenHash, agora.t])).rows[0]?.em;
       if (marcou) await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id,
         prestadorId: o.prestador_id, tipo: 'LINK_ABERTO', origem: 'POSSE_DO_LINK', usuarioId: null, dados: {}, criadoEm: marcou });
       const unidades = await nomesDasUnidades(tx, o.empresa_id, [ok.v.ref_estabelecimento_id, ok.v.ref_salao_id]);
@@ -202,12 +226,14 @@ export async function responderConvitePublico(raw: unknown) {
     if (novos.length) return NAO_CONFIRMADO;
     const em = await transicao('ACEITA', null);
     if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
-    const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por)
-      VALUES($1,$2,$3,$4,false,$5) RETURNING id`, [o.empresa_id, o.vaga_id, o.prestador_id, o.valor_centavos, o.criado_por])).rows[0];
-    await tx.query(`INSERT INTO festa_vaga_aceites(empresa_id,festa_id,vaga_id,oferta_id,prestador_id,designacao_id,termos,termos_hash,valor_centavos,compensacao_centavos,origem)
-      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,'POSSE_DO_LINK')`,
-    [o.empresa_id, o.festa_id, o.vaga_id, o.id, o.prestador_id, d.id, JSON.stringify(o.termos), o.termos_hash, o.valor_centavos, o.compensacao_centavos]);
-    await tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2', [o.vaga_id, o.empresa_id]);
+    // O instante da transição (o que valeu contra o prazo) é o do aceite imutável, do início da escala, da vaga e do evento
+    // (r6, P2 do Astra): nada do aceite fica com hora posterior ao prazo quando a transição foi tempestiva.
+    const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
+      VALUES($1,$2,$3,$4,false,$5,$6::timestamptz) RETURNING id`, [o.empresa_id, o.vaga_id, o.prestador_id, o.valor_centavos, o.criado_por, em])).rows[0];
+    await tx.query(`INSERT INTO festa_vaga_aceites(empresa_id,festa_id,vaga_id,oferta_id,prestador_id,designacao_id,termos,termos_hash,valor_centavos,compensacao_centavos,origem,aceito_em)
+      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,'POSSE_DO_LINK',$11::timestamptz)`,
+    [o.empresa_id, o.festa_id, o.vaga_id, o.id, o.prestador_id, d.id, JSON.stringify(o.termos), o.termos_hash, o.valor_centavos, o.compensacao_centavos, em]);
+    await tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=$3::timestamptz WHERE id=$1 AND empresa_id=$2', [o.vaga_id, o.empresa_id, em]);
     await eventoConvite(tx, { ...ev, tipo: 'OFERTA_ACEITA', dados: { designacaoId: d.id }, valores: { valor: o.valor_centavos, compensacao: o.compensacao_centavos }, criadoEm: em });
     return { situacao: 'ACEITA' as const };
   });

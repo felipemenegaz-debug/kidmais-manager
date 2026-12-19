@@ -458,7 +458,8 @@ const ESTADO_POSTGRES = {
   // M02-F1 QA r2 (18/12): retomada em concorrência real (leitura × exportação × comando × cancelamento); só existe com a 167.
   "lib/equipe/equipe-retomada.postgres.test.ts": { descartavel: "167" },
   // M02-F1b (19/12): página Equipes, lista das próximas festas pelo serviço real; no 165 (sem a 167) só o 503 da F1.
-  "lib/equipe/equipe-lista-festas.postgres.test.ts": { descartavel: "167", tambem: ["165"] },
+  // M02-F2 r6 (19/12): também no 168, para provar que a lista convive com as tabelas e os gatilhos dos convites.
+  "lib/equipe/equipe-lista-festas.postgres.test.ts": { descartavel: "167", tambem: ["165", "168"] },
   // M02-F2 (18/12): a 168 nasce sobre a 167; os convites rodam com a 168 e, no 167 (sem a 168), só provam que a F1 segue de pé.
   "lib/equipe/migration-168.postgres.test.ts": { descartavel: "167" },
   "lib/equipe/convites.postgres.test.ts": { descartavel: "168", tambem: ["167"] },

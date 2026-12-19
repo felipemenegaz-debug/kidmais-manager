@@ -4,7 +4,8 @@ import type { SessaoAdmin } from '../autenticacao/service';
 import { revalidarTenant, type TenantComprovado } from '../saas/provar-tenant';
 import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
-import { exigirRecursoPlano, recursoIncluido } from '../assinatura/recursos-plano';
+import { direitoComprovado, exigirDireitoComprovado } from '../assinatura/recursos-plano';
+import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.service';
 import { localSaoPaulo, mudancas, veValores, type RefFesta } from './domain';
 import {
   abrir, autorizar, avisosDoTurno, capacidades, COLUNAS_VAGA, EquipeAvisos, festaNoTenant, hash, local, MSG_REVISAR, MSG_SO_GESTAO_VALOR,
@@ -27,6 +28,12 @@ import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
  *   só volta na resposta de quem criou ou reemitiu (nunca gravado, nunca no evento, nunca na repetição).
  * - Nada aqui cria conta a pagar nem envia mensagem: a mensagem pronta é montada na tela e quem envia é a pessoa.
  * - A leitura não confere plano para mostrar o histórico (fica visível depois de mudar de plano); devolve convitesNoPlano.
+ * - Plano (r6, P2 do Astra): o direito precisa estar COMPROVADO (direitoComprovado em lib/assinatura/recursos-plano.ts):
+ *   isenção, empresa de origem, contrato confirmado Profissional ou Premium, ou teste grátis em curso. Empresa sem contrato
+ *   confirmado e sem nenhuma dessas situações não cria reserva nem convite; lê o histórico e revoga o convite aberto.
+ * - Primeira operação depois da pausa da chave (r6, P2 do Astra): a leitura faz a retomada da F1 limitada a esta festa
+ *   (reconciliarEquipe) antes de montar a resposta, como a leitura da equipe. As duas leituras do painel se enfileiram na
+ *   trava da empresa (provarTenant) e a segunda não acha mais nada aberto: um evento só.
  */
 
 export const MSG_TERMOS_MUDARAM = 'Os termos desta vaga mudaram desde a aprovação da reserva (função, tarefas, turno, local, valor ou compensação). Peça uma nova aprovação da Gestão.';
@@ -304,7 +311,8 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     // D-EF-2: reservas e convites só no Profissional e no Premium, conferido aqui (o Essencial segue com a F1). Revogar o
     // convite que ficou aberto depois de mudar para o Essencial continua permitido (decisão 1 do maestro, r2).
-    if (i.acao !== 'revogar_oferta') await exigirRecursoPlano(tx, empresaId, 'EQUIPE_CONVITES');
+    // r6 (P2 do Astra): direito comprovado; "sem contrato confirmado" não concede mais.
+    if (i.acao !== 'revogar_oferta') await exigirDireitoComprovado(tx, empresaId, 'EQUIPE_CONVITES');
     const pre = await festaNoTenant(tx, empresaId, festaId);
     exigir(pre, 'Festa não encontrada.', 404);
     const c = await contratoDaFesta(tx, pre.contrato_id, true);
@@ -351,13 +359,18 @@ function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; 
 /** Leitura das reservas e convites da festa: em qualquer plano (histórico visível), valores só para a Gestão. */
 export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
   return withTransaction(async tx => {
-    const { tenant } = await abrir(tx, ctx, false);
+    const { s, tenant } = await abrir(tx, ctx, false);
     const caps = await capacidades(tx, tenant);
     exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const f = await festaNoTenant(tx, empresaId, festaId);
     exigir(f, 'Festa não encontrada.', 404);
-    const noPlano = await recursoIncluido(tx, empresaId, 'EQUIPE_CONVITES');
+    // Retomada (r6, P2 do Astra): festa removida ou contratação cancelada com a chave desligada. O que ficou aberto NESTA festa
+    // (vaga, escala e convite) é encerrado antes de ler, pela mesma função da leitura da equipe; sem isso, esta leitura como
+    // primeira operação mostraria AGUARDANDO ou ACEITA de festa cancelada. Pré-condição cumprida: usuário e empresa travados
+    // por provarTenant (abrir). Em paralelo com a leitura da equipe, quem chega depois não acha nada e não grava evento.
+    await reconciliarEquipe(tx, empresaId, s.usuario_id, { provocadaPor: 'LEITURA_DA_FESTA', festaId });
+    const noPlano = await direitoComprovado(tx, empresaId, 'EQUIPE_CONVITES');
     if (!(await convitesInstalados(tx))) { await revalidarTenant(tx, tenant); return { festaId, instalado: false, convitesNoPlano: noPlano, vagas: [], eventos: [] }; }
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);

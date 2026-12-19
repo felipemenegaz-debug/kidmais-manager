@@ -113,3 +113,49 @@ test('cobertura: todo caminho de contas a pagar, fluxo e relatórios passa pela 
     const fora = rotas('app').filter((arquivo) => servicos.test(fonte(arquivo)) && !conhecidas.has(arquivo) && arquivo !== 'app/api/admin/inteligencia/operacoes/composicao.ts');
     assert.deepEqual(fora, []);
 });
+test('M02-F2 r6 (P2 do Astra): direito COMPROVADO aos convites da equipe: sem informação não concede', async () => {
+    type Comprovado = {
+        direitoComprovado(tx: DbExecutor, id: string, recurso: 'EQUIPE_CONVITES'): Promise<boolean>;
+        exigirDireitoComprovado(tx: DbExecutor, id: string, recurso: 'EQUIPE_CONVITES'): Promise<void>;
+        recursoIncluido(tx: DbExecutor, id: string, recurso: 'EQUIPE_CONVITES'): Promise<boolean>;
+    };
+    const caso = (c: { instalado?: boolean; isenta?: boolean; origem?: boolean; plano?: string | null; teste?: boolean | null }) => {
+        const dubles = { schemaPlanosInstalado: async () => c.instalado ?? true, empresaIsenta: async () => c.isenta ?? false };
+        const mod = carregarModulo('lib/assinatura/recursos-plano.ts', { 'assinatura/ofertas': dubles }) as Comprovado;
+        const tx = executorFalso([
+            [/codigo='kidmais'/, () => [{ origem: c.origem ?? false }]],
+            [/SELECT c.plano/, () => c.plano ? [{ plano: c.plano }] : []],
+            [/situacao='TESTE' AND teste_fim > clock_timestamp\(\)/, () => c.teste === null || c.teste === undefined ? [] : [{ teste: c.teste }]],
+        ]);
+        return { mod, tx: tx as unknown as DbExecutor & typeof tx };
+    };
+    const tabela: Array<[string, Parameters<typeof caso>[0], boolean]> = [
+        ['schema comercial ausente', { instalado: false, plano: 'PREMIUM' }, false],
+        ['isenta', { isenta: true, plano: 'ESSENCIAL' }, true],
+        ['empresa de origem (kidmais sem assinatura)', { origem: true }, true],
+        ['contrato Essencial', { plano: 'ESSENCIAL', teste: true }, false],
+        ['contrato Profissional', { plano: 'PROFISSIONAL' }, true],
+        ['contrato Premium', { plano: 'PREMIUM' }, true],
+        ['teste em curso', { teste: true }, true],
+        ['teste vencido ou assinatura sem contrato', { teste: false }, false],
+        ['nenhuma informação', {}, false],
+    ];
+    for (const [nome, c, esperado] of tabela) {
+        const { mod, tx } = caso(c);
+        assert.equal(await mod.direitoComprovado(tx, empresa, 'EQUIPE_CONVITES'), esperado, nome);
+        assert.ok(tx.executados.every(q => q.params[0] === empresa), `${nome}: sempre a empresa comprovada`);
+        if (esperado) await mod.exigirDireitoComprovado(tx, empresa, 'EQUIPE_CONVITES');
+        else await assert.rejects(mod.exigirDireitoComprovado(tx, empresa, 'EQUIPE_CONVITES'), (e: { code: string; httpStatus: number; message: string }) =>
+            e.code === 'RECURSO_FORA_DO_PLANO' && e.httpStatus === 403 && /Profissional e Premium/.test(e.message) && /continuam guardados/.test(e.message), nome);
+    }
+    // A diferença para a regra geral: sem contrato confirmado, recursoIncluido concede e direitoComprovado não.
+    const sem = caso({});
+    assert.equal(await sem.mod.recursoIncluido(sem.tx, empresa, 'EQUIPE_CONVITES'), true);
+    assert.equal(await sem.mod.direitoComprovado(sem.tx, empresa, 'EQUIPE_CONVITES'), false);
+    // Plano desconhecido falha fechado (503), nunca concede.
+    const ouro = caso({ plano: 'OURO' });
+    await assert.rejects(ouro.mod.direitoComprovado(ouro.tx, empresa, 'EQUIPE_CONVITES'), { code: 'PLANOS_NAO_DISPONIVEIS' });
+    // A exceção de origem exige o código kidmais E nenhuma linha de assinatura, na mesma consulta.
+    const fonte = readFileSync('lib/assinatura/recursos-plano.ts', 'utf8');
+    assert.match(fonte, /e\.codigo='kidmais'\s+AND NOT EXISTS \(SELECT 1 FROM empresa_assinaturas a WHERE a\.empresa_id=e\.id\)/);
+});
