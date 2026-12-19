@@ -27,7 +27,8 @@ import { ehCodigo, ehTeste, lerImports, porCodigo, repositorioDoDisco, resolver,
  * node_modules (em qualquer nível), as que começam com "." e as de FORA_DA_VARREDURA, mais os módulos soltos na raiz;
  * dentro delas, pasta com "." entra (app/.well-known). Em todas as extensões de módulo (.ts .tsx .mts .cts .js .jsx .mjs
  * .cjs), sem testes e .d.ts. Depois, por fecho, entra qualquer arquivo de código que um módulo varrido importe, de onde for
- * (scripts/, teste, pasta com "." na raiz): o que um handler alcança é varrido.
+ * (scripts/, teste, pasta com "." na raiz): o que um handler alcança é varrido. Se o import acha `x.d.ts` ao lado de `x.js`,
+ * vale o `x.js`, que é o que roda.
  *
  * Limite: a catraca vê o nome importado no arquivo e o módulo escrito como texto. Não segue função recebida de fora nem módulo
  * com nome montado em tempo de execução. A resolução é a de fronteiras-analise.ts (`@/`, relativos, `x.<ext>`, `x/index`).
@@ -143,12 +144,17 @@ function analisar(arquivo: string, texto: string): Analise {
   return a;
 }
 
+const ehDeclaracao = (caminho: string) => /\.d\.[cm]?ts$/.test(caminho);
+/** O arquivo que roda: como `resolver`, mas sem parar na declaração (`x.d.ts`) que esconderia o `x.js` de mesmo nome. */
+const resolverExecutavel = (especificador: string, importador: string, repo: Pick<Repositorio, "existe">) =>
+  resolver(especificador, importador, { existe: (caminho) => !ehDeclaracao(caminho) && repo.existe(caminho) });
+
 /** Imports e reexportações, de qualquer forma e com qualquer nome, que chegam a uma rota da lista. */
 const repoDoProjeto = repositorioDoDisco(join(import.meta.dirname, "..", ".."));
 function reusosDeRota(arquivo: string, texto: string, repo: Pick<Repositorio, "existe"> = repoDoProjeto): string[] {
   if (!texto.includes("route")) return [];
   return lerImports(arquivo, texto).imports.flatMap(({ especificador, linha }) => {
-    const destino = resolver(especificador, arquivo, repo);
+    const destino = resolverExecutavel(especificador, arquivo, repo);
     return destino.tipo === "arquivo" && ROTAS[destino.caminho] ? [`${arquivo}:${linha}: usa a rota ${destino.caminho}, que lê sem trava`] : [];
   });
 }
@@ -158,7 +164,7 @@ const ler = (arquivo: string) => readFileSync(join(raiz, arquivo), "utf8");
 
 /** Pastas da raiz que não são código de produção: só entram pelo fecho, se um módulo varrido importar delas. */
 const FORA_DA_VARREDURA = new Set(["docs", "scripts", "out", "dist", "build", "coverage", "test-results", "playwright-report"]);
-const ehModuloDeProducao = (caminho: string) => ehCodigo(caminho) && !ehTeste(caminho) && !/\.d\.[cm]?ts$/.test(caminho);
+const ehModuloDeProducao = (caminho: string) => ehCodigo(caminho) && !ehTeste(caminho) && !ehDeclaracao(caminho);
 
 /** Arquivos sob `pasta` (caminho do repositório), sem node_modules. Pasta com "." dentro dela entra (app/.well-known). */
 function listar(base: string, pasta: string): string[] {
@@ -177,8 +183,8 @@ function modulosDeProducao(base: string): string[] {
   while (pendentes.length) {
     const arquivo = pendentes.pop()!;
     for (const { especificador } of lerImports(arquivo, repo.ler(arquivo) ?? "").imports) {
-      const destino = resolver(especificador, arquivo, repo);
-      if (destino.tipo !== "arquivo" || vistos.has(destino.caminho) || !ehCodigo(destino.caminho) || /\.d\.[cm]?ts$/.test(destino.caminho)) continue;
+      const destino = resolverExecutavel(especificador, arquivo, repo);
+      if (destino.tipo !== "arquivo" || vistos.has(destino.caminho) || !ehCodigo(destino.caminho)) continue;
       if (destino.caminho.split("/").includes("node_modules")) continue;
       vistos.add(destino.caminho);
       pendentes.push(destino.caminho);
@@ -332,6 +338,15 @@ test("a catraca acha pela descoberta de arquivos o auxiliar de app/ e a rota .js
     ["módulo na raiz", { "leitura.ts": 'import { withTenantLeitura } from "./lib/autenticacao/leitura-do-tenant";\nexport const abrir = (s, t, w) => withTenantLeitura(s, t, null, w);\n', "app/api/admin/clientes/route.ts": 'import { abrir } from "@/leitura";\nexport const POST = (r) => abrir(s, t, w);\n' }, /^leitura\.ts:1: arquivo fora da lista importa a leitura sem trava/m],
     ["pasta nova de código", { "server/leitura.ts": 'import { withTenantLeitura } from "@/lib/autenticacao/leitura-do-tenant.js";\nexport const abrir = (s, t, w) => withTenantLeitura(s, t, null, w);\n' }, /server\/leitura\.ts:1: arquivo fora da lista/],
     ["scripts/ importado por um handler", { "scripts/leitura.cjs": 'const { rotaMarketingLeitura } = require("../lib/marketing/http");\nmodule.exports = { abrir: (r) => rotaMarketingLeitura(r) };\n', "app/api/admin/clientes/route.ts": 'import { abrir } from "@/scripts/leitura.cjs";\nexport const POST = (r) => abrir(r);\n' }, /scripts\/leitura\.cjs:1: rotaMarketingLeitura fora da lista/],
+    ...[["scripts/consulta", "consulta"], ["scripts/consulta/index", "pasta com index"]].map(([modulo, forma]): [string, Record<string, string>, RegExp] => [
+      `.js de scripts/ com .d.ts de mesmo nome (${forma})`,
+      {
+        [`${modulo}.js`]: 'import { rotaMarketingLeitura } from "@/lib/marketing/http";\nexport const abrir = (r) => rotaMarketingLeitura(r);\n',
+        [`${modulo}.d.ts`]: "export declare const abrir: (r: Request) => Promise<Response>;\n",
+        "app/api/admin/clientes/route.ts": 'import { abrir } from "@/scripts/consulta";\nexport const POST = (r) => abrir(r);\n',
+      },
+      /scripts\/consulta(\/index)?\.js:1: rotaMarketingLeitura fora da lista/,
+    ]),
   ];
   // As rotas listadas e os moldes reais vão junto, para a resolução achar os destinos e a lista fechar.
   const reais = [...Object.keys(ROTAS), ...Object.keys(MOLDES)];
@@ -345,7 +360,7 @@ test("a catraca acha pela descoberta de arquivos o auxiliar de app/ e a rota .js
       const antiga = varrer(base, doServidor);
       assert.deepEqual(antiga.problemas, [], `${nome}: a varredura antiga não via`);
       const nova = varrer(base);
-      assert.ok(Object.keys(arquivos).every((arquivo) => nova.arquivos.includes(arquivo)), `${nome}: a descoberta achou os arquivos`);
+      assert.ok(Object.keys(arquivos).every((arquivo) => ehDeclaracao(arquivo) || nova.arquivos.includes(arquivo)), `${nome}: a descoberta achou os arquivos`);
       assert.match(nova.problemas.join("\n"), esperado, nome);
     } finally {
       rmSync(base, { recursive: true, force: true });
