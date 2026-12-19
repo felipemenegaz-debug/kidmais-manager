@@ -405,7 +405,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.pendentes.aConfirmar !== undefined && <> · {dados.pendentes.aConfirmar} valor(es) a confirmar</>}</p>
       {dados.previsto.texto && <p><strong>Previsto da equipe:</strong> {dados.previsto.texto}</p>}
       <p className={styles.muted}>A equipe não cria contas a pagar nem muda a margem.</p>
-      {convites?.instalado && !convites.convitesNoPlano && <p className={styles.muted} role="note">Reservas e convites com link estão nos planos Profissional e Premium. No seu plano, escale direto na vaga; o histórico de convites continua visível.</p>}
+      {convites?.instalado && !convites.convitesNoPlano && <p className={styles.muted} role="note">Reservas e convites com link valem nos planos Profissional e Premium com a assinatura confirmada. Por enquanto, escale direto na vaga; o histórico de convites continua visível.</p>}
       {operar && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button>
         <button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
     </section>

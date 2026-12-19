@@ -146,7 +146,7 @@ test('M02-F2 r6 (P2 do Astra): direito COMPROVADO aos convites da equipe: sem in
         assert.ok(tx.executados.every(q => q.params[0] === empresa), `${nome}: sempre a empresa comprovada`);
         if (esperado) await mod.exigirDireitoComprovado(tx, empresa, 'EQUIPE_CONVITES');
         else await assert.rejects(mod.exigirDireitoComprovado(tx, empresa, 'EQUIPE_CONVITES'), (e: { code: string; httpStatus: number; message: string }) =>
-            e.code === 'RECURSO_FORA_DO_PLANO' && e.httpStatus === 403 && /Profissional e Premium/.test(e.message) && /continuam guardados/.test(e.message), nome);
+            e.code === 'RECURSO_FORA_DO_PLANO' && e.httpStatus === 403 && /Profissional e Premium com a assinatura confirmada/.test(e.message) && !/No seu plano/.test(e.message) && /continuam guardados/.test(e.message), nome);
     }
     // A diferença para a regra geral: sem contrato confirmado, recursoIncluido concede e direitoComprovado não.
     const sem = caso({});

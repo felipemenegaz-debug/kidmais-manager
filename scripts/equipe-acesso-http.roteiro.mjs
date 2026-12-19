@@ -84,7 +84,7 @@ try {
     for (const m of ['GET', 'HEAD']) {
       const r = await pedir(m, '/api/acesso/equipe');
       assert.equal(r.status, 405, m);
-      if (m === 'HEAD') assert.equal(r.corpo.length, 0);
+      assert.equal(r.corpo.length, 0, m + ' sem corpo');
       for (const p of proibidos) assert.ok(!r.corpo.toString('utf8').includes(p), m + ' não traz: ' + p);
       det[m] = { status: r.status, bytes: r.corpo.length };
     }

@@ -139,7 +139,9 @@ test('r3: comandos da lista levam a versão vista e a revisão da vaga; criar co
 
 test('Essencial com convite aberto: só o aviso do topo e o botão de revogar (sem gerar link nem convidar)', async () => {
   const a = await pronto(montar(() => convites(true, false), []));
-  assert.match(texto(a), /Reservas e convites com link estão nos planos Profissional e Premium/);
+  // r7 (P3 da Fable): texto neutro, serve também para quem escolheu Profissional ou Premium e ainda não tem a assinatura confirmada.
+  assert.match(texto(a), /Reservas e convites com link valem nos planos Profissional e Premium com a assinatura confirmada\. Por enquanto, escale direto na vaga; o histórico de convites continua visível\./);
+  assert.doesNotMatch(texto(a), /No seu plano/);
   assert.ok(botao(a, 'Revogar convite de Ana Souza'));
   assert.equal(botao(a, 'Gerar link novo'), undefined);
   assert.equal(botao(a, 'Convidar Ana Souza'), undefined);

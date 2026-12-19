@@ -44,7 +44,7 @@ const RECUSA: Record<RecursoPlano, string> = {
     ORCAMENTO_ONLINE: 'O orçamento online não faz parte do plano contratado.',
     MARKETING: 'Marketing (campanhas, site e automações) não faz parte do plano contratado.',
     ATENDIMENTO_WHATSAPP: 'O Atendimento WhatsApp não faz parte do plano contratado.',
-    EQUIPE_CONVITES: 'Reservas e convites com link para a equipe fazem parte dos planos Profissional e Premium. No seu plano, continue escalando a equipe direto em cada vaga.',
+    EQUIPE_CONVITES: 'Reservas e convites com link para a equipe valem nos planos Profissional e Premium com a assinatura confirmada. Por enquanto, continue escalando a equipe direto em cada vaga.',
 };
 
 export function planoIncluiRecurso(plano: PlanoComercialId, recurso: RecursoPlano) {
