@@ -457,6 +457,8 @@ const ESTADO_POSTGRES = {
   "lib/equipe/equipe-fluxos-reais.postgres.test.ts": { descartavel: "167", tambem: ["165"] },
   // M02-F1 QA r2 (18/12): retomada em concorrência real (leitura × exportação × comando × cancelamento); só existe com a 167.
   "lib/equipe/equipe-retomada.postgres.test.ts": { descartavel: "167" },
+  // M02-F1b (19/12): página Equipes, lista das próximas festas pelo serviço real; no 165 (sem a 167) só o 503 da F1.
+  "lib/equipe/equipe-lista-festas.postgres.test.ts": { descartavel: "167", tambem: ["165"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

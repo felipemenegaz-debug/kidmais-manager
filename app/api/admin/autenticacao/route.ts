@@ -20,6 +20,7 @@ import { seloAguardandoEquipe, PAPEIS_AVISO } from '@/lib/whatsapp/atendimento/a
 import { ambienteAtendimento } from '@/lib/whatsapp/atendimento/configuracao';
 import { PacoteAdminError } from '@/lib/comercial/pacotes-admin';
 import { fechamentoNegociadoLigado } from '@/lib/fechamentos/propostas/http';
+import { flagLigada } from '@/lib/config/ler';
 import { registrarFalhaDeServico } from '@/lib/http/erros-do-servidor';
 import { rota } from "@/lib/log/rota";
 export const runtime = 'nodejs';
@@ -74,6 +75,8 @@ export const GET = rota("/api/admin/autenticacao", async function GET(request: N
                     satisfacao: await menuSatisfacao(db(), contexto.empresaAtual.id, session.usuario_id),
                     // Fechamento negociado (etapa 3): só o booleano da chave; nada do ambiente vai ao navegador.
                     fechamentoNegociado: fechamentoNegociadoLigado(),
+                    // Menu Equipes (M02-F1b): só o estado da chave; a página e a API conferem de novo.
+                    equipe: flagLigada('EQUIPE_ENABLED'),
                 }
                 : null;
             return response({ ok: true, data: { sessaoId: session.id, usuarioId: session.usuario_id, nome: session.nome, papel: session.papel, csrf, contexto, comercial, recursos, cadastroAberto: situacaoCadastro().ativo } });
