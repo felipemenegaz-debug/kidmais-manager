@@ -11,6 +11,7 @@ import {
   MSG_TELA_ANTIGA_FESTA, MSG_TELA_ANTIGA_VAGA, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type Contexto, type VagaLinha,
 } from './service';
 import { diaEHora } from './convites-mensagem';
+import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
 import { hashTermos, novoSegredo, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta, type SituacaoVaga } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
@@ -216,7 +217,9 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     exigir(!aberta, MSG_JA_HA_CONVITE);
     const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
     // Profissional travado (a escala da F1 e o aceite travam o mesmo cadastro): os conflitos lidos agora não mudam até o fim.
-    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [r.prestador_id, empresaId]);
+    // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
+    const cadastro = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [r.prestador_id, empresaId])).rows[0];
+    exigir(cadastro?.ativo === true, 'Profissional inativo: reative o cadastro antes de convidar.');
     const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id, true);
     const atuais = avisos.flatMap(x => x.conflitoVisto ? [x.conflitoVisto] : []);
     // Mais de 50 escalas no horário: recusa clara (a oferta guarda até 50; nunca um recorte silencioso).
@@ -316,11 +319,13 @@ const PROXIMO: Record<SituacaoVaga, string> = {
 };
 
 /** O que fazer agora em cada vaga (texto curto para a tela). */
-function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
+function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; reconvidar?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
   if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
   // Fora do plano, só o aviso do topo da equipe (P3 da r1): nada repetido em cada vaga.
   if (!e.noPlano) return null;
   if (e.pendente) return 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.';
+  // r4 (P1 do Astra): o aceite deixou de valer com a mudança dos termos.
+  if (e.reconvidar) return `Os termos mudaram depois do aceite: convide de novo. ${e.proxima ? `Próxima reserva: ${e.proxima}.` : 'Aprove de novo uma reserva com os termos atuais.'}`;
   if (sit === 'AGUARDANDO') return `Aguardando resposta até ${e.prazo}. Se precisar, gere o link de novo ou revogue o convite.`;
   if (e.proxima) return `${PROXIMO[sit]} Próxima reserva: ${e.proxima}. Crie o convite com um toque.`;
   if (e.aprovadas) return `${PROXIMO[sit]} Não há outra reserva aprovada para estes termos: aprove ou adicione outra.`;
@@ -351,6 +356,10 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) ORDER BY o.criado_em,o.id`, [empresaId, ids])).rows : [];
     const titulares = ids.length ? (await tx.query<{ vaga_id: string; id: string; por_aceite: boolean }>(`SELECT d.vaga_id,d.id,EXISTS(SELECT 1 FROM festa_vaga_aceites a WHERE a.designacao_id=d.id) AS por_aceite
       FROM festa_designacoes d WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NULL`, [empresaId, ids])).rows : [];
+    // Aceites cuja escala já terminou (termos mudaram, titular removido, trocado ou vaga encerrada), com o motivo (r4, P1 do Astra).
+    const aceitesEncerrados = new Map(ids.length ? (await tx.query<{ oferta_id: string; motivo_fim: string | null }>(`SELECT a.oferta_id,d.motivo_fim FROM festa_vaga_aceites a
+      JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id WHERE a.empresa_id=$1::uuid AND a.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NOT NULL`,
+    [empresaId, ids])).rows.map(x => [x.oferta_id, x.motivo_fim] as const) : []);
     const unidades = await nomesDasUnidades(tx, empresaId, [], vagas);
     // Reservas cuja última aprovação foi apagada pela mudança de termos da vaga (gatilho da 168, r3).
     const invalidadas = new Set(reservas.length ? (await tx.query<{ reserva_id: string; tipo: string }>(`SELECT DISTINCT ON (reserva_id) reserva_id,tipo FROM festa_equipe_convite_eventos
@@ -365,7 +374,10 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const sit = situacaoDaVaga({ encerrada, titular: !!t, titularPorAceite: !!t?.por_aceite, ultima: ultima ? { estado: ultima.estado, prazo: ultima.prazo } : null }, agora);
       const daLista = reservas.filter(r => r.vaga_id === v.id);
       const rs = daLista.map(r => ({ r, valem: termosValem(v, r) }));
-      const ofertados = new Set(daVaga.map(o => o.prestador_id));
+      // Aceite que deixou de valer porque os termos mudaram: a mesma pessoa pode ser convidada de novo (não conta como "já ofertada").
+      const termosMudaram = (o: OfertaLinha) => o.estado === 'ACEITA' && aceitesEncerrados.get(o.id) === MOTIVO_TERMOS_MUDARAM;
+      const ofertados = new Set(daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id));
+      const reconvidar = !t && !encerrada && !!ultima && termosMudaram(ultima);
       const prox = (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
         ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), ofertados) : null;
       const proxNome = prox ? rs.find(x => x.r.id === prox.id)!.r.nome : null;
@@ -374,7 +386,8 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       return {
         vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
-        oQueFazer: oQueFazer(sit, { noPlano, pendente, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
+        termosMudaramDepoisDoAceite: reconvidar,
+        oQueFazer: oQueFazer(sit, { noPlano, pendente, reconvidar, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
           prazo: aberta ? diaEHora(new Date(aberta.prazo)) : null }),
         reservas: rs.map(({ r, valem }) => ({
           id: r.id, prestadorId: r.prestador_id, nome: r.nome, telefone: r.telefone, ordem: r.ordem, ativo: r.ativo,
@@ -390,8 +403,10 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
           ...valores({ valorCentavos: aberta.valor_centavos, compensacaoCentavos: aberta.compensacao_centavos }),
         } : null,
         historico: daVaga.map(o => ({
-          id: o.id, nome: o.nome, estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado, criadoEm: localDoBanco(o.criado_em)!,
-          prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.motivo_fim,
+          id: o.id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
+          // Aceito cuja escala terminou: "aceito, deixou de valer" com o motivo do fim (o aceite e os termos aceitos continuam guardados).
+          estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? 'ACEITE_ENCERRADO' : o.estado,
+          prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? aceitesEncerrados.get(o.id) ?? null : o.motivo_fim,
           ...valores({ valorCentavos: o.valor_centavos, compensacaoCentavos: o.compensacao_centavos }),
         })),
       };

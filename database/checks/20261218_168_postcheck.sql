@@ -1,6 +1,6 @@
 -- Somente leitura. Confere o que a 168 deixa: colunas, restrições e índices das quatro tabelas novas (cada conjunto pelo sha256
 -- da lista ordenada das definições), os gatilhos (os das tabelas novas e os kidmais168_* em contrato_fluxos, fechamentos, festa_vagas e festa_designacoes, definição e estado) e as funções
--- kidmais168_* (assinatura e md5 da definição). As tabelas da 167 seguem conferidas pelo postcheck da 167.
+-- kidmais168_* (assinatura e md5 da definição) e a chave única kidmais168_designacoes_aceite_uk em festa_designacoes (r4). As tabelas da 167 seguem conferidas pelo postcheck da 167.
 DO $$
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
@@ -52,13 +52,19 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_vaga_aceites'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'da4f74a678d8ee2dcbd1b008239ee3e143c8ae6c0ab9b8ba71a3ec7ee51752fd' THEN
+     IS DISTINCT FROM '5ab8fc7c75ac001361ba2cc6d7e1ce070705b7fe625d08b81a9f8f35adbcd7ce' THEN
     RAISE EXCEPTION '168: restrições de festa_vaga_aceites divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.festa_vaga_aceites'::regclass)
      IS DISTINCT FROM 'fc1ac82b27834f35cbab8bd0472f819a58875d08539ab080262ea2813db113ba' THEN
     RAISE EXCEPTION '168: índices de festa_vaga_aceites divergentes';
+  END IF;
+  -- r4: a chave única que a 168 cria em festa_designacoes (alvo da FK composta do aceite), definição e índice.
+  IF (SELECT string_agg(c.conname || '|' || pg_get_constraintdef(c.oid) || '|' || c.convalidated || '|' || pg_get_indexdef(c.conindid), E'\n' ORDER BY c.conname)
+        FROM pg_constraint c WHERE c.conrelid = 'public.festa_designacoes'::regclass AND c.conname LIKE 'kidmais168\_%')
+     IS DISTINCT FROM 'kidmais168_designacoes_aceite_uk|UNIQUE (empresa_id, vaga_id, prestador_id, id)|true|CREATE UNIQUE INDEX kidmais168_designacoes_aceite_uk ON public.festa_designacoes USING btree (empresa_id, vaga_id, prestador_id, id)' THEN
+    RAISE EXCEPTION '168: chave única de festa_designacoes divergente';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
                 || COALESCE(pg_get_expr(d.adbin, d.adrelid), '-'), ',' ORDER BY a.attnum), 'UTF8')), 'hex')
@@ -69,7 +75,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_equipe_convite_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '06b55f194eeae60f40f9f0748403640447fc59d995724bb8bc2827fde6d97102' THEN
+     IS DISTINCT FROM 'ef7ecf8ad7d07e9c0f7d9c7a7b21cad07ea5fa37484e0844f5e863a4d4da91e7' THEN
     RAISE EXCEPTION '168: restrições de festa_equipe_convite_eventos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')

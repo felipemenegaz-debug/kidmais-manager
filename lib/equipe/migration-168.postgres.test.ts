@@ -94,6 +94,11 @@ test("168: postcheck recusa a 168 alterada; precheck recusa base sem a 167", { s
     [POS, "", "DROP TRIGGER kidmais168_designacoes_do_aceite ON public.festa_designacoes", /gatilhos divergentes/],
     [POS, "", "ALTER TABLE public.festa_equipe_convite_eventos DROP CONSTRAINT kidmais168_eventos_cadeia_check", /restrições de festa_equipe_convite_eventos divergentes/],
     [POS, "", "ALTER TABLE public.festa_vaga_reservas DROP COLUMN aprovacao_id CASCADE", /colunas de festa_vaga_reservas divergentes/],
+    // r4: a chave única em festa_designacoes e a FK composta do aceite entram no postcheck.
+    [POS, "", "ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_extra_uk UNIQUE (id, empresa_id)", /chave única de festa_designacoes divergente/],
+    [POS, "", "ALTER TABLE public.festa_vaga_aceites DROP CONSTRAINT kidmais168_aceites_designacao_fk", /restrições de festa_vaga_aceites divergentes/],
+    [PRE, CONFIRMA + corpo(DOWN), "ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id)", /168 já presente/],
+    [UP, CONFIRMA + corpo(DOWN), "ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id)", /168 já aplicada/],
   ];
   for (const [check, preparo, mutacao, re] of casos) {
     await a.query("BEGIN");
@@ -219,3 +224,4 @@ test("168: relações pela cadeia real; uma oferta aberta por vaga, token único
   } finally { await a.query("ROLLBACK"); }
   assert.equal((await a.query("SELECT count(*)::int AS n FROM festa_vaga_ofertas")).rows[0].n, 0);
 });
+

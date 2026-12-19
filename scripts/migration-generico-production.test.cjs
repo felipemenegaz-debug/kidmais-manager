@@ -985,7 +985,7 @@ test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcaçã
   const d = g.MIGRATIONS['168'];
   assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
     'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()',
-    'kidmais168_vaga_invalida_aprovacoes()', 'kidmais168_designacao_do_aceite()']);
+    'kidmais168_vaga_invalida_aprovacoes()', 'kidmais168_designacao_do_aceite()', 'kidmais168_designacoes_aceite_uk']);
   // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas) e em festa_vagas e festa_designacoes (r3, aprovação
   // desfeita quando os termos mudam e identidade da designação do aceite): exigem a posse dessas tabelas.
   assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], [], true]);
@@ -997,7 +997,9 @@ test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcaçã
   assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
   assert.deepEqual([...d.privilegios.referenciadas].sort(), ['festa_designacoes', 'festa_vagas', 'prestadores', 'usuarios_administrativos']);
   // Fora dos blocos DO e dos corpos das funções de gatilho (que só rodam depois, na remarcação), nenhuma escrita.
-  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?END \$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  // r4: a única ALTER TABLE é a chave única em festa_designacoes (alvo da FK composta do aceite), conferida abaixo.
+  const UNICA = 'ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id);';
+  assert.doesNotMatch(migration.replace(UNICA, '').replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?END \$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
   assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
   // Gatilhos: dois no aceite (tabela nova) e os dois da remarcação, AFTER UPDATE de colunas específicas, em tabela existente.
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')),
@@ -1006,5 +1008,6 @@ test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcaçã
   assert.match(migration, /^CREATE TRIGGER kidmais168_designacoes_do_aceite BEFORE UPDATE OF empresa_id, vaga_id, prestador_id ON public\.festa_designacoes$/m);
   assert.match(migration, /^CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public\.contrato_fluxos$/m);
   assert.match(migration, /^CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public\.fechamentos$/m);
-  assert.doesNotMatch(migration, /ALTER TABLE/);
+  assert.deepEqual(migration.match(/^ALTER TABLE.*$/gm), [UNICA]);
+  assert.match(migration, /CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY \(empresa_id, vaga_id, prestador_id, designacao_id\)\s+REFERENCES public\.festa_designacoes\(empresa_id, vaga_id, prestador_id, id\)/);
 });

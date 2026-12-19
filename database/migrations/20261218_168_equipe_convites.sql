@@ -24,8 +24,12 @@
 --    contrato, na MESMA transação da remarcação, com evento OFERTA_REVOGADA (ou OFERTA_VENCIDA). A oferta não volta se a festa
 --    voltar ao horário original.
 -- 6. Gatilhos em tabelas da 167 (r3): festa_vagas (termo mudou → aprovações da vaga apagadas, com evento) e festa_designacoes
---    (identidade da designação de um aceite não muda). Estes quatro gatilhos são os únicos objetos em tabela existente:
---    nenhuma coluna, restrição ou índice delas muda, e nenhuma linha muda na aplicação. Nenhuma conta a pagar é criada ou alterada.
+--    (identidade da designação de um aceite não muda).
+-- 7. Chave única em festa_designacoes (r4, P2 do Astra): (empresa_id, vaga_id, prestador_id, id), referenciada pela FK
+--    composta do aceite, para o banco recusar a designação de outra empresa, vaga ou profissional mesmo com duas conexões.
+--    Objetos em tabela existente: os quatro gatilhos e esta chave única (com o índice dela, criado na aplicação; o id já é
+--    único, então a chave não recusa nenhuma linha existente). Nenhuma coluna muda e nenhuma linha muda na aplicação.
+--    Nenhuma conta a pagar é criada ou alterada. Fim de vigência continua permitido (a FK não olha fim_vigencia).
 -- Exige a 167. Antecessora no registro: 167. O código roda com e sem esta migration: a presença é conferida no catálogo.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -41,10 +45,14 @@ DO $$ BEGIN
      OR to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()') IS NOT NULL OR to_regprocedure('public.kidmais168_vaga_invalida_aprovacoes()') IS NOT NULL
      OR to_regprocedure('public.kidmais168_designacao_do_aceite()') IS NOT NULL OR to_regclass('public.festa_vaga_reservas') IS NOT NULL
      OR to_regclass('public.festa_vaga_ofertas') IS NOT NULL OR to_regclass('public.festa_vaga_aceites') IS NOT NULL
-     OR to_regclass('public.festa_equipe_convite_eventos') IS NOT NULL THEN
+     OR to_regclass('public.festa_equipe_convite_eventos') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais168_designacoes_aceite_uk' AND conrelid = 'public.festa_designacoes'::regclass) THEN
     RAISE EXCEPTION '168 já aplicada.';
   END IF;
 END $$;
+
+-- 0. Chave única da designação para a FK composta do aceite (r4). O id já é a chave primária: nenhuma linha é recusada.
+ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id);
 
 -- 1. Reservas em ordem.
 CREATE TABLE public.festa_vaga_reservas (
@@ -150,7 +158,9 @@ CREATE TABLE public.festa_vaga_aceites (
   CONSTRAINT kidmais168_aceites_oferta_fk FOREIGN KEY (empresa_id, oferta_id, vaga_id, festa_id, prestador_id)
     REFERENCES public.festa_vaga_ofertas(empresa_id, id, vaga_id, festa_id, prestador_id),
   CONSTRAINT kidmais168_aceites_prestador_fk FOREIGN KEY (empresa_id, prestador_id) REFERENCES public.prestadores(empresa_id, id),
-  CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY (designacao_id) REFERENCES public.festa_designacoes(id),
+  -- r4 (P2 do Astra): FK composta, a designação é da mesma empresa, vaga e profissional do aceite (vale com duas conexões).
+  CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY (empresa_id, vaga_id, prestador_id, designacao_id)
+    REFERENCES public.festa_designacoes(empresa_id, vaga_id, prestador_id, id),
   CONSTRAINT kidmais168_aceites_oferta_uk UNIQUE (oferta_id),
   CONSTRAINT kidmais168_aceites_designacao_uk UNIQUE (designacao_id),
   CONSTRAINT kidmais168_aceites_origem_check CHECK (origem = 'POSSE_DO_LINK'),
@@ -189,7 +199,8 @@ CREATE TABLE public.festa_equipe_convite_eventos (
   -- profissional, e então a cadeia inteira (oferta, reserva e profissional da mesma vaga) é conferida.
   CONSTRAINT kidmais168_eventos_cadeia_check CHECK ((reserva_id IS NULL OR prestador_id IS NOT NULL) AND (oferta_id IS NULL OR reserva_id IS NOT NULL)),
   CONSTRAINT kidmais168_eventos_tipo_check CHECK (tipo IN ('RESERVA_ADICIONADA', 'RESERVA_REORDENADA', 'RESERVA_REMOVIDA', 'RESERVA_APROVADA', 'APROVACAO_INVALIDADA',
-    'OFERTA_CRIADA', 'LINK_GERADO', 'LINK_ABERTO', 'OFERTA_ACEITA', 'OFERTA_RECUSADA', 'OFERTA_VENCIDA', 'OFERTA_REVOGADA')),
+    'OFERTA_CRIADA', 'LINK_GERADO', 'LINK_ABERTO', 'OFERTA_ACEITA', 'OFERTA_RECUSADA', 'OFERTA_VENCIDA', 'OFERTA_REVOGADA',
+    'ACEITE_ENCERRADO')),
   CONSTRAINT kidmais168_eventos_origem_check CHECK (origem IN ('PAINEL', 'POSSE_DO_LINK', 'SISTEMA') AND (origem <> 'PAINEL' OR usuario_id IS NOT NULL)
     AND (origem <> 'POSSE_DO_LINK' OR usuario_id IS NULL)),
   CONSTRAINT kidmais168_eventos_chave_check CHECK ((chave_idempotencia IS NULL) = (payload_hash IS NULL)),

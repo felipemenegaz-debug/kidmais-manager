@@ -559,15 +559,16 @@ const MIGRATIONS = Object.freeze({
     // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
     // Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
-  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos), gatilhos que impedem alterar ou apagar aceite e conferem a designação dele (tabelas novas), dois gatilhos AFTER UPDATE em contrato_fluxos e fechamentos que encerram as ofertas abertas quando a festa é remarcada ou muda de unidade ou salão, um gatilho AFTER UPDATE em festa_vagas que desfaz a aprovação das reservas quando os termos da vaga mudam e um BEFORE UPDATE em festa_designacoes que impede trocar empresa, vaga ou profissional da designação citada por um aceite; nenhuma coluna, restrição ou índice de tabela existente muda; exige a 167; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
+  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos), gatilhos que impedem alterar ou apagar aceite e conferem a designação dele (tabelas novas), dois gatilhos AFTER UPDATE em contrato_fluxos e fechamentos que encerram as ofertas abertas quando a festa é remarcada ou muda de unidade ou salão, um gatilho AFTER UPDATE em festa_vagas que desfaz a aprovação das reservas quando os termos da vaga mudam e um BEFORE UPDATE em festa_designacoes que impede trocar empresa, vaga ou profissional da designação citada por um aceite, e uma chave única (empresa_id, vaga_id, prestador_id, id) em festa_designacoes, alvo da FK composta do aceite (r4; o id já é único, nenhuma linha é recusada); nenhuma coluna de tabela existente muda; exige a 167; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
     arquivos: [['precheck', 'database/checks/20261218_168_precheck.sql', '92975d159ef5f08e8a0d027f3b91fc179b32930bcfb98584eefdfc1aa4f706d6'],
-      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'd798d477aa64725e9e542d4571d84fc30b066c4b6f9820ca845bc36532abc2f2'],
-      ['postcheck', 'database/checks/20261218_168_postcheck.sql', 'ea8de9f4bc77e7ebcec92bd374c03e9898ed74744e28178356ddc3aa06fa534b']],
+      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'c08184c755e4d7f202aa185d1f9beb200aecbe1ba2a8161215ceec0ca7c6c957'],
+      ['postcheck', 'database/checks/20261218_168_postcheck.sql', '08c554a9cb72f758047e43b1b30cb25f229883be1fcaebd852e115c6d0e9f9f0']],
     criados: [tabela('festa_vaga_reservas'), tabela('festa_vaga_ofertas'), tabela('festa_vaga_aceites'), tabela('festa_equipe_convite_eventos'),
       funcao('kidmais168_aceite_imutavel()'), funcao('kidmais168_aceite_conferir()'), funcao('kidmais168_remarcacao_encerra_ofertas()'),
-      funcao('kidmais168_vaga_invalida_aprovacoes()'), funcao('kidmais168_designacao_do_aceite()')],
+      funcao('kidmais168_vaga_invalida_aprovacoes()'), funcao('kidmais168_designacao_do_aceite()'),
+      restricaoNaTabela('festa_designacoes', 'kidmais168_designacoes_aceite_uk')],
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos que já existem (167 e usuários); as demais FKs
-    // apontam para tabelas criadas pela própria 168. CREATE TRIGGER em contrato_fluxos, fechamentos, festa_vagas e festa_designacoes exige a posse delas
+    // apontam para tabelas criadas pela própria 168. CREATE TRIGGER em contrato_fluxos, fechamentos, festa_vagas e festa_designacoes e o ADD CONSTRAINT UNIQUE em festa_designacoes (r4) exigem a posse delas
     // (alteradas); os gatilhos (SECURITY INVOKER) leem contrato_versoes, festas e contratos com o papel de quem remarca, em
     // tempo de execução. Nenhuma linha muda na aplicação. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),

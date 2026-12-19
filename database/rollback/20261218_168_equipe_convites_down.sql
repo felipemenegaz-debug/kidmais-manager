@@ -1,6 +1,6 @@
 -- Volta da 168 para a 167. Somente sem nenhum dado de reservas ou convites (reserva, oferta, aceite ou evento): as quatro
 -- tabelas saem (com os gatilhos delas), os gatilhos kidmais168_* saem de contrato_fluxos, fechamentos, festa_vagas e festa_designacoes
--- (posse dessas tabelas) e depois as funções. Com dados da 168, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior
+-- (posse dessas tabelas), a chave única kidmais168_designacoes_aceite_uk sai de festa_designacoes (r4) e depois as funções. Com dados da 168, a volta é restauração (PITR) ou desligar EQUIPE_ENABLED (o código anterior
 -- não lê as tabelas). As tabelas da 167 não são tocadas.
 -- Privilégios de quem roda: além da posse das tabelas e da função, SELECT em operacao_migration_tentativas (129), que esta
 -- volta lê para recusar quando a 168 tem tentativa ativa no registro (P3 da F1, registrado também para a 167).
@@ -49,6 +49,8 @@ DROP TRIGGER kidmais168_vagas_invalida_aprovacoes ON public.festa_vagas;
 DROP TRIGGER kidmais168_designacoes_do_aceite ON public.festa_designacoes;
 DROP TABLE public.festa_equipe_convite_eventos;
 DROP TABLE public.festa_vaga_aceites;
+-- A chave única da designação (r4) sai depois da FK do aceite que a referencia.
+ALTER TABLE public.festa_designacoes DROP CONSTRAINT kidmais168_designacoes_aceite_uk;
 DROP TABLE public.festa_vaga_ofertas;
 DROP TABLE public.festa_vaga_reservas;
 DROP FUNCTION public.kidmais168_designacao_do_aceite();

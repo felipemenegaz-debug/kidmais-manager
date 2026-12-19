@@ -1061,6 +1061,188 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.equal((await ler(p, gE)).vagas.every((v) => v.oQueFazer === null), true, "no Essencial só o aviso do topo");
     });
 
+    // ---------------------------------------------------------------- r4: aceite × F1, travas e FK composta
+    const vagaEq = async (p: Festa, vagaId: string) => (await lerEq(p)).vagas.find((v) => v.id === vagaId)!;
+    const aceitarPorLink = async (p: Festa, vagaId: string, nome: string) => {
+      const pr = await prestador(nome);
+      const o = await oferta(p, vagaId, await reservaAprovada(p, vagaId, pr));
+      assert.equal((await publico({ acao: "aceitar", segredo: o.segredo, termos: await termosDe(o.segredo) })).situacao, "ACEITA");
+      return { pr, o };
+    };
+    const linhaAceite = async (ofertaId: string) => JSON.stringify((await um("SELECT to_jsonb(a) AS j FROM festa_vaga_aceites a WHERE oferta_id = $1::uuid", [ofertaId])).j);
+    const designacaoDe = async (vagaId: string, prestadorId: string) =>
+      um("SELECT id::text AS id, fim_vigencia, motivo_fim FROM festa_designacoes WHERE vaga_id = $1::uuid AND prestador_id = $2::uuid ORDER BY inicio_vigencia DESC LIMIT 1", [vagaId, prestadorId]);
+    const MOTIVO_TERMOS = (exigirCjs(resolve(raiz, "lib/equipe/aceite-vigencia.ts")) as { MOTIVO_TERMOS_MUDARAM: string }).MOTIVO_TERMOS_MUDARAM;
+
+    await t.test("r4: mudar função, tarefas ou turno de vaga com titular vindo de aceite encerra a escala (motivo e eventos); aceite intacto; link e painel deixam de dizer ACEITA", async () => {
+      const p = await festaFormal(A);
+      const vagaId = await novaVaga(p);
+      const { pr, o } = await aceitarPorLink(p, vagaId, "Amanda Termos Sintética");
+      const antes = await linhaAceite(o.ofertaId);
+      const editar = (extra: R) => eqCmd(p, { acao: "editar_vaga", vagaId, funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio: "15:00", horaFim: "19:00", ...extra });
+      // Só o valor da vaga (Gestão): os termos do aceite não mudam, a escala continua.
+      await editar({ revisao: (await vagaEq(p, vagaId)).revisao, valorCentavos: 25000 });
+      assert.equal((await designacaoDe(vagaId, pr)).fim_vigencia, null, "valor da vaga não encerra o aceite");
+      assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), { situacao: "ACEITA" });
+      // Turno novo sem confirmar: aviso de que o aceite deixa de valer, nada gravado.
+      await assert.rejects(editar({ revisao: (await vagaEq(p, vagaId)).revisao, horaFim: "20:00" }), (e: unknown) =>
+        JSON.stringify((e as { avisos?: unknown }).avisos ?? "").includes("ACEITE_ENCERRA"));
+      assert.equal((await designacaoDe(vagaId, pr)).fim_vigencia, null);
+      // Confirmado: a escala termina na mesma transação, com motivo; o aceite (linha) não muda.
+      await editar({ revisao: (await vagaEq(p, vagaId)).revisao, horaFim: "20:00", confirmarAvisos: true });
+      const d = await designacaoDe(vagaId, pr);
+      assert.ok(d.fim_vigencia, "escala encerrada");
+      assert.equal(d.motivo_fim, MOTIVO_TERMOS);
+      assert.equal(await linhaAceite(o.ofertaId), antes, "aceite imutável");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'ACEITE_ENCERRADO' AND origem = 'PAINEL'", [o.ofertaId])).n), 1);
+      const f1 = await um("SELECT dados FROM festa_equipe_eventos WHERE vaga_id = $1::uuid AND tipo = 'VAGA_ATUALIZADA' ORDER BY criado_em DESC LIMIT 1", [vagaId]);
+      assert.equal((f1.dados as R & { titularEncerrado: { prestadorId: string } }).titularEncerrado.prestadorId, pr);
+      assert.equal((f1.dados as R).motivo, MOTIVO_TERMOS);
+      assert.equal((await vagaEq(p, vagaId)).titular, null, "vaga descoberta");
+      assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), pub.CONVITE_ENCERRADO, "o link não diz mais ACEITA");
+      const g = await vagaC(p, vagaId);
+      assert.notEqual(g.situacao, "ACEITA");
+      assert.equal((g as unknown as R).termosMudaramDepoisDoAceite, true);
+      assert.match(String(g.oQueFazer), /termos mudaram depois do aceite: convide de novo/);
+      const h = g.historico.find((x) => x.id === o.ofertaId || x.ofertaId === o.ofertaId) ?? g.historico[0];
+      assert.equal(h.estado, "ACEITE_ENCERRADO");
+      assert.equal(h.motivoFim, MOTIVO_TERMOS);
+    });
+
+    await t.test("r4: revisar o turno depois da remarcação encerra o aceite; titular escolhido direto segue a regra da F1", async () => {
+      const p = await festaFormal(A);
+      const vagaId = await novaVaga(p);
+      const { pr, o } = await aceitarPorLink(p, vagaId, "Bruna Revisar Sintética");
+      const nova = dataUnica();
+      await remarcar(p, nova);
+      assert.equal((await designacaoDe(vagaId, pr)).fim_vigencia, null, "a remarcação sozinha não encerra a escala");
+      await eqCmd(p, { acao: "revisar_turno", vagaId, revisao: (await vagaEq(p, vagaId)).revisao, data: nova, horaInicio: "15:00", horaFim: "19:00", confirmarAvisos: true });
+      const d = await designacaoDe(vagaId, pr);
+      assert.ok(d.fim_vigencia);
+      assert.equal(d.motivo_fim, MOTIVO_TERMOS);
+      assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), pub.CONVITE_ENCERRADO);
+      const f1 = await um("SELECT dados FROM festa_equipe_eventos WHERE vaga_id = $1::uuid AND tipo = 'TURNO_REVISADO' ORDER BY criado_em DESC LIMIT 1", [vagaId]);
+      assert.equal((f1.dados as R).motivo, MOTIVO_TERMOS);
+      // Titular direto (sem aceite): mudar o turno mantém a escala (regra da F1, inalterada).
+      const p2 = await festaFormal(A);
+      const v2 = await novaVaga(p2);
+      const manual = await prestador("Carla Direta Sintética");
+      await eqCmd(p2, { acao: "designar", vagaId: v2, revisao: 1, prestadorId: manual, confirmarAvisos: true });
+      await eqCmd(p2, { acao: "editar_vaga", vagaId: v2, revisao: (await vagaEq(p2, v2)).revisao, funcao: "Garçom", tarefas: "", data: p2.data, horaInicio: "16:00", horaFim: "20:00", confirmarAvisos: true });
+      assert.equal((await designacaoDe(v2, manual)).fim_vigencia, null, "titular direto continua");
+      assert.equal((await vagaEq(p2, v2)).titular?.prestadorId, manual);
+    });
+
+    await t.test("r4: editar_vaga e revisar_turno travam o cadastro do titular antes de ler conflitos; o aceite rival espera e o conflito aparece", async () => {
+      for (const acao of ["editar_vaga", "revisar_turno"] as const) {
+        // Ordem 1: o comando da F1 chega aos conflitos com o cadastro do titular já travado (NOWAIT de fora recusa).
+        const data = dataUnica();
+        const p = await festaFormal(A, data);
+        const vagaId = await novaVaga(p);
+        const titular = await prestador(`Dora Trava ${acao} Sintética`);
+        await eqCmd(p, { acao: "designar", vagaId, revisao: 1, prestadorId: titular, confirmarAvisos: true });
+        if (acao === "revisar_turno") await remarcar(p, data, { ini: "15:30", fim: "19:30" });
+        const corpo = { acao, vagaId, revisao: (await vagaEq(p, vagaId)).revisao, data, horaInicio: "15:00", horaFim: "20:00", confirmarAvisos: true,
+          ...(acao === "editar_vaga" ? { funcao: "Monitor", tarefas: "Recreação" } : {}) };
+        barreira = { conexao: c1, trecho: /FROM festa_designacoes d\s+JOIN festa_vagas v ON v\.empresa_id=d\.empresa_id AND v\.id=d\.vaga_id AND v\.encerrada_em IS NULL/, chegou: adiado(), seguir: adiado() };
+        const bar = barreira;
+        const pc = eqCmd(p, corpo);
+        const sem = pc.then(() => { throw new Error("terminou sem ler conflitos"); });
+        sem.catch(() => undefined);
+        await Promise.race([bar.chegou.p, sem]).finally(() => { if (barreira === bar) barreira = null; });
+        await c3.query("BEGIN");
+        await assert.rejects(c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE NOWAIT", [titular]), (e: unknown) => (e as { code?: string }).code === "55P03",
+          `${acao}: cadastro do titular travado antes dos conflitos`);
+        await c3.query("ROLLBACK");
+        bar.seguir.liberar();
+        await pc;
+
+        // Ordem 2: aceite do mesmo profissional em outra festa no horário, parado antes de gravar; o comando espera e vê o conflito.
+        const q = await festaFormal(A, data);
+        const vq = await novaVaga(q);
+        const oq = await oferta(q, vq, await reservaAprovada(q, vq, titular));
+        const tq = await termosDe(oq.segredo);
+        const p2 = await festaFormal(A, data);
+        const v2 = await novaVaga(p2, gA, { horaInicio: "08:00", horaFim: "10:00" });
+        await eqCmd(p2, { acao: "designar", vagaId: v2, revisao: 1, prestadorId: titular, confirmarAvisos: true });
+        if (acao === "revisar_turno") await remarcar(p2, data, { ini: "08:30", fim: "10:30" });
+        const corpo2 = { acao, vagaId: v2, revisao: (await vagaEq(p2, v2)).revisao, data, horaInicio: "14:00", horaFim: "18:00",
+          ...(acao === "editar_vaga" ? { funcao: "Monitor", tarefas: "Recreação" } : {}) };
+        const r = await corrida(c2, /INSERT INTO festa_vaga_aceites/, () => pub.responderConvitePublico({ acao: "aceitar", segredo: oq.segredo, termos: tq }),
+          (c) => eqCmd(p2, corpo2, gA, c));
+        assert.equal((r.a as R).situacao, "ACEITA");
+        assert.match(String((r.b as { erro?: string }).erro), /^409:/, `${acao}: o conflito gravado pelo aceite aparece para o comando`);
+        // P3 da Fable (r4): a data do conflito em dd/mm às hh:mm (horário de São Paulo).
+        const dm = `${data.slice(8, 10)}/${data.slice(5, 7)}`;
+        await assert.rejects(eqCmd(p2, corpo2), (e: unknown) => ((e as { avisos?: Array<{ tipo: string; mensagem: string }> }).avisos ?? [])
+          .some((x) => x.tipo === "CONFLITO" && x.mensagem.includes(`de ${dm} às 15:00 a ${dm} às 19:00`)));
+      }
+    });
+
+    await t.test("r4: criar_oferta exige o cadastro ativo lido com trava; inativação em paralelo que grava antes = nenhum convite; inativar revoga o convite aberto", async () => {
+      const p = await festaFormal(A);
+      const vagaId = await novaVaga(p);
+      const ina = await prestador("Elisa Inativa Sintética");
+      const reservaId = await reservaAprovada(p, vagaId, ina);
+      const revisao = (await vagaC(p, vagaId)).revisao;
+      const eventosAntes = Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid", [vagaId])).n);
+      const [pid1, pid2] = [await pid(c1), await pid(c2)];
+      await c2.query("BEGIN");
+      await c2.query("UPDATE prestadores SET ativo = false, revisao = revisao + 1 WHERE id = $1::uuid", [ina]);
+      const pc = cmd(p, { acao: "criar_oferta", vagaId, revisao, reservaId, prazoMinutos: 60, confirmarAvisos: true });
+      pc.catch(() => undefined);
+      await esperarBloqueio(c3, pid1, pid2);
+      await c2.query("COMMIT");
+      await assert.rejects(pc, erro(409, /Profissional inativo/));
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [vagaId])).n), 0, "nenhuma oferta");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid", [vagaId])).n), eventosAntes, "nenhum evento");
+      // Inativar pelo serviço com convite aberto: o convite é revogado na mesma transação, com evento e motivo.
+      const p2 = await festaFormal(A);
+      const v2 = await novaVaga(p2);
+      const fe = await prestador("Fábio Inativado Sintético");
+      const o = await oferta(p2, v2, await reservaAprovada(p2, v2, fe));
+      const rev = Number((await um("SELECT revisao FROM prestadores WHERE id = $1::uuid", [fe])).revisao);
+      await naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: fe, revisao: rev, tipo: "PESSOA", nome: "Fábio Inativado Sintético", funcoes: [], ativo: false }, gA.ctx()));
+      assert.equal(await estado(o.ofertaId), "REVOGADA");
+      assert.equal((await um("SELECT motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [o.ofertaId])).motivo_fim, "O profissional foi inativado.");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_REVOGADA'", [o.ofertaId])).n), 1);
+      assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), pub.CONVITE_ENCERRADO);
+    });
+
+    await t.test("r4: FK composta do aceite com duas conexões: designação trocada em outra transação faz o aceite esperar e ser recusado; fim da vigência continua permitido", async () => {
+      const p = await festaFormal(A);
+      const vagaId = await novaVaga(p);
+      const x = await prestador("Gil Composta Sintético"), y = await prestador("Hana Composta Sintética");
+      const rx = await reservaAprovada(p, vagaId, x);
+      const o = await oferta(p, vagaId, rx);
+      const des = (await um(`INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, valor_centavos, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 18000, $4::uuid) RETURNING id::text AS id`,
+        [A, vagaId, x, gA.u])).id as string;
+      const ACE = `INSERT INTO festa_vaga_aceites (empresa_id, festa_id, vaga_id, oferta_id, prestador_id, designacao_id, termos, termos_hash, valor_centavos, compensacao_centavos)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, '{}'::jsonb, $7, 18000, 5000)`;
+      const args = [A, p.festaId, vagaId, o.ofertaId, x, des, "e".repeat(64)];
+      try {
+        const [pid1, pid2] = [await pid(c1), await pid(c2)];
+        await c2.query("BEGIN");
+        await c2.query("UPDATE festa_designacoes SET prestador_id = $2::uuid WHERE id = $1::uuid", [des, y]);
+        await c1.query("BEGIN");
+        const ins = c1.query(ACE, args);
+        ins.catch(() => undefined);
+        // Sem a FK composta (só o id), a troca de profissional não trava a chave e o aceite gravaria na hora, incoerente.
+        await esperarBloqueio(c3, pid1, pid2);
+        await c2.query("COMMIT");
+        await assert.rejects(ins, (e: unknown) => (e as { constraint?: string }).constraint === "kidmais168_aceites_designacao_fk");
+        await c1.query("ROLLBACK");
+      } finally {
+        await c2.query("ROLLBACK").catch(() => undefined);
+        await c1.query("ROLLBACK").catch(() => undefined);
+      }
+      // Coerente de novo: o aceite grava e encerrar a vigência da designação dele continua permitido.
+      await c3.query("UPDATE festa_designacoes SET prestador_id = $2::uuid WHERE id = $1::uuid", [des, x]);
+      await c3.query(ACE, args);
+      await c3.query("UPDATE festa_designacoes SET fim_vigencia = clock_timestamp(), motivo_fim = 'Encerrada no teste r4', encerrada_por = $2::uuid WHERE id = $1::uuid", [des, gA.u]);
+      assert.ok((await um("SELECT fim_vigencia FROM festa_designacoes WHERE id = $1::uuid", [des])).fim_vigencia);
+    });
+
     // ---------------------------------------------------------------- Segredo: nunca em log nem no banco
     await t.test("segredo do link nunca aparece em log nem em linha do banco (só o hash)", async () => {
       assert.ok(segredos.length >= 10, `segredos exercitados: ${segredos.length}`);
