@@ -151,23 +151,33 @@ test('r4 (P2 da Fable): datas do histórico em dd/mm às hh:mm de São Paulo com
   try {
     assert.notEqual(new Date('2027-06-01T18:30:00Z').getHours(), 15, 'o fuso do teste não é o de São Paulo');
     const historico = [
-      { id: 'h1', nome: 'Ana Souza', estado: 'ACEITE_ENCERRADO', criadoEm: '2027-06-01 18:30:00.123456+00', motivoFim: 'Os termos da vaga mudaram depois do aceite: convide de novo.' },
+      { id: 'h1', nome: 'Ana Souza', estado: 'ACEITE_ENCERRADO', criadoEm: '2027-06-01 18:30:00.123456+00', motivoFim: 'Os termos da vaga mudaram depois do aceite.' },
       { id: 'h2', nome: 'Bia Lima', estado: 'RECUSADA', criadoEm: '2027-06-02T16:45', motivoFim: null },
       { id: 'h3', nome: 'Caio Reis', estado: 'VENCIDA', criadoEm: '2027-06-03T12:05:00.000Z', motivoFim: null },
       { id: 'h4', nome: 'Davi Melo', estado: 'REVOGADA', criadoEm: 'data-estragada', motivoFim: null },
     ];
     const c = convites(false);
     Object.assign(c.vagas[0], { historico, termosMudaramDepoisDoAceite: true });
-    const eq = { ...equipe, eventos: [{ tipo: 'VAGA_CRIADA', em: '2027-06-01T13:00:00.000Z', usuario: 'Gestão', vagaId: VAGA, prestadorId: null, dados: {}, valores: null }] };
+    const eq = { ...equipe, eventos: [{ tipo: 'VAGA_CRIADA', em: '2027-06-01T13:00:00.000Z', usuario: 'Gestão', vagaId: VAGA, prestadorId: null, dados: {}, valores: null },
+      { tipo: 'VAGA_ATUALIZADA', em: '2027-06-01T18:30:00.000Z', usuario: 'Gestão', vagaId: VAGA, prestadorId: null,
+        dados: { titularEncerrado: { prestadorId: 'p1', nome: 'Ana Souza' }, motivo: 'Os termos da vaga mudaram depois do aceite.' }, valores: null }] };
     const a = await pronto(montar(() => c, [], eq));
     const t = texto(a);
-    assert.match(t, /01\/06 às 15:30 · Ana Souza · aceito, deixou de valer \(Os termos da vaga mudaram depois do aceite: convide de novo\.\)/);
+    assert.match(t, /01\/06 às 15:30 · Ana Souza · aceito, deixou de valer \(Os termos da vaga mudaram depois do aceite\.\)/);
+    // r5 (P3 da Fable): o histórico da equipe diz de quem era o aceite que deixou de valer.
+    assert.match(t, /Gestão · aceite de Ana deixou de valer · motivo: Os termos da vaga mudaram depois do aceite\./);
     assert.match(t, /02\/06 às 16:45 · Bia Lima/);
     assert.match(t, /03\/06 às 09:05 · Caio Reis/);
     assert.match(t, /data-estragada · Davi Melo/);
     assert.match(t, /01\/06 às 10:00/, 'evento da equipe (ISO do servidor) no horário de São Paulo');
     assert.match(t, /termos mudaram: convide de novo/);
     assert.doesNotMatch(t, /Invalid Date|NaN/);
+    // r5 (P3 da Fable): fora do plano não há como convidar de novo; a situação só diz o que aconteceu.
+    const fora = convites(false, false);
+    Object.assign(fora.vagas[0], { historico, termosMudaramDepoisDoAceite: true });
+    const tf = texto(await pronto(montar(() => fora, [], eq)));
+    assert.match(tf, /termos mudaram depois do aceite/);
+    assert.doesNotMatch(tf, /convide de novo/);
   } finally {
     if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
   }

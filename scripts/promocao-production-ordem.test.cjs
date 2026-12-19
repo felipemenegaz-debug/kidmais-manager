@@ -356,10 +356,20 @@ test('167 exige o registro depois da 165, sem portão e sem trava de tabela exis
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('167')));
 });
 
-test('168 exige o registro depois da 167, sem portão e sem trava de tabela existente', () => {
+test('168 exige o registro depois da 167, sem portão, com o escopo real nas tabelas existentes (r5)', () => {
   const p = o.ORDEM.at(-1);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['168', 'PELO_REGISTRO', null, o.REGISTRO, ['168']]);
   assert.match(p.escopo, /no registro, a 167/); assert.match(p.escopo, /nenhuma linha muda/);
+  // r5 (P2 do Astra): o roteiro diz o que a 168 faz em tabelas que já existem, com as travas que ela segura.
+  assert.doesNotMatch(p.escopo, /só cria tabelas novas|sem mudar tabela existente/);
+  assert.match(p.escopo, /quatro gatilhos/);
+  for (const t of ['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes']) assert.ok(p.escopo.includes(t), t);
+  assert.match(p.escopo, /kidmais168_designacoes_aceite_uk/);
+  assert.match(p.escopo, /ACCESS EXCLUSIVE em festa_designacoes/);
+  assert.match(p.escopo, /SHARE ROW EXCLUSIVE em contrato_fluxos, fechamentos e festa_vagas/);
+  assert.match(p.escopo, /sem CONCURRENTLY/);
+  const generico = require('./migration-generico-production.cjs');
+  assert.match(generico.MIGRATIONS['168'].escopo, /ACCESS EXCLUSIVE \(ADD CONSTRAINT UNIQUE com o índice criado na hora, sem CONCURRENTLY/);
   assert.match(p.escopo, /EQUIPE_ENABLED/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-168-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('168')));

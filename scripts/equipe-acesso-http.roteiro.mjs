@@ -108,6 +108,8 @@ try {
     const r = await pedir('POST', '/api/acesso/equipe', { headers: { 'content-type': 'application/json', origin: ORIGEM, 'sec-fetch-site': 'same-origin' },
       body: JSON.stringify({ acao: 'ver', segredo }) });
     assert.equal(r.status, 200);
+    // r5 (P3 do Astra): a resposta com os detalhes do convite nunca fica em cache.
+    assert.match(r.cache, /(^|,\s*)no-store(\s*,|$)/, 'POST ver com Cache-Control: no-store');
     const j = JSON.parse(r.corpo.toString('utf8'));
     assert.equal(j.data?.situacao, 'ABERTA');
     assert.ok(!r.corpo.toString('utf8').includes(segredo), 'a resposta não devolve o segredo');

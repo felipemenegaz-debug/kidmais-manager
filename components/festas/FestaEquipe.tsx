@@ -107,6 +107,9 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
     // fatoEm é ISO em UTC (gravado pela retomada); mostrado na hora local de quem vê.
     if (typeof d.fatoEm === 'string' && !Number.isNaN(Date.parse(d.fatoEm))) partes.push(`fato em ${new Date(d.fatoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`);
   } else if (e.usuario) partes.push(e.usuario);
+  // P3 da Fable (r4): a mudança que encerrou a escala vinda de aceite diz de quem era o aceite.
+  const encerrado = d.titularEncerrado as { nome?: unknown } | undefined;
+  if (encerrado && typeof encerrado.nome === 'string' && encerrado.nome.trim()) partes.push(`aceite de ${encerrado.nome.trim().split(/\s+/)[0]} deixou de valer`);
   if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
   return partes.join(' · ');
 }
@@ -351,7 +354,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const ids = c.reservas.map(r => r.id);
     const mover = (i: number, d: -1 | 1) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; comandoRapido(v.id, { acao: 'reordenar_reservas', revisao: c.revisao, lista: c.lista, ordem: o }, 'Ordem das reservas atualizada.'); };
     return <section aria-label={`Convites de ${v.funcao}`} className={styles.row}>
-      <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.termosMudaramDepoisDoAceite ? ' · termos mudaram: convide de novo' : ''}{c.convite ? ` · ${c.convite.nome}, até ${quando(c.convite.prazo)}` : ''}
+      <p><strong>Situação:</strong> {SITUACAO[c.situacao]}{c.termosMudaramDepoisDoAceite ? (convites.convitesNoPlano ? ' · termos mudaram: convide de novo' : ' · termos mudaram depois do aceite') : ''}{c.convite ? ` · ${c.convite.nome}, até ${quando(c.convite.prazo)}` : ''}
         {c.convite && dados.veValores && c.convite.valorCentavos != null ? ` · ${reais(c.convite.valorCentavos)}` : ''}{c.convite?.linkAbertoEm ? ' · link aberto' : ''}</p>
       {c.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}
       {operar && !convites.convitesNoPlano && c.convite && !v.encerrada && <div className={styles.actions}>
