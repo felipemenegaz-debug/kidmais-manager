@@ -1,10 +1,12 @@
-import type { DbExecutor } from '../db/contracts.ts';
+import type { DbExecutor } from './contracts.ts';
 
 /**
- * Catálogo da 169 (M02-F1c.1): a MESMA verificação para o serviço da regra (regra.service.ts) e para a exclusão de pacote
- * (pacotes-admin.ts). Uma consulta: quantas das quatro tabelas existem e se a proteção contra faixas sobrepostas
- * (EXCLUDE kidmais169_faixas_sem_sobreposicao em equipe_regra_faixas) está lá. r3 (P3 do Astra): a exclusão não pode
- * achar "completo" um catálogo que o serviço acha indisponível.
+ * Catálogo da 169 (M02-F1c.1), em lib/db como as outras sondagens de catálogo (comercial e equipe já dependem de db; uma
+ * dependência direta comercial -> equipe fecharia um ciclo, regra 7 de lib/arquitetura): a MESMA verificação
+ * para o serviço da regra (equipe/regra.service.ts) e para a exclusão de pacote (comercial/pacotes-admin.ts).
+ * Uma consulta: quantas das quatro tabelas existem e se a proteção contra faixas sobrepostas (EXCLUDE
+ * kidmais169_faixas_sem_sobreposicao em equipe_regra_faixas) está lá. r3 (P3 do Astra): a exclusão não pode achar
+ * "completo" um catálogo que o serviço acha indisponível.
  */
 export type CatalogoRegra = { tabelas: number; protecao: boolean };
 

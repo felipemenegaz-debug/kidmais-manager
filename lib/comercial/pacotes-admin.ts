@@ -8,7 +8,7 @@ import { catalogoBuffetPorEmpresa } from "./catalogo-buffet-estrutura.ts";
 import { duracaoAceita } from "../disponibilidade/services/horario.utils.ts";
 import { pacoteSemSalaoNaAgendaPorSalao } from "../agenda/salao-do-pacote.ts";
 import { AVISO_SALAO_DO_PACOTE_ORIGEM } from "../agenda/saloes-liberacao.ts";
-import { catalogoAusente, catalogoCompleto, catalogoRegra } from "../equipe/regra-catalogo.ts";
+import { catalogoAusente, catalogoCompleto, catalogoRegra } from "../db/catalogo-regra-equipe.ts";
 
 export class PacoteAdminError extends Error {
   readonly code: string;

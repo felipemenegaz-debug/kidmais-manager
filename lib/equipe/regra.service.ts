@@ -8,7 +8,7 @@ import { veValores } from './domain';
 import { MSG_EQUIPE_INDISPONIVEL } from './lista-festas.service';
 import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
-import { catalogoCompleto, catalogoRegra } from './regra-catalogo';
+import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 
 /**
  * Regra de equipe por pacote (M02-F1c.1). Mesma ordem da equipe da festa: sessão (travada quando grava) → tenant comprovado
@@ -29,7 +29,7 @@ export const MSG_FAIXAS_SOBREPOSTAS = 'As faixas de convidados se sobrepõem. Ca
 
 /**
  * Catálogo da 169: as quatro tabelas e a proteção contra faixas sobrepostas. Uma consulta, antes de tocar as tabelas.
- * r3 (P3 do Astra): a mesma verificação da exclusão de pacote (regra-catalogo.ts).
+ * r3 (P3 do Astra): a mesma verificação da exclusão de pacote (lib/db/catalogo-regra-equipe.ts).
  */
 export async function regraInstalada(tx: DbExecutor) {
   return catalogoCompleto(await catalogoRegra(tx));
