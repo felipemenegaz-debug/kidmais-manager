@@ -211,6 +211,8 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
     if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
     // 151 (propostas) ausente neste banco falso: a guarda de proposta não se aplica.
     if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
+    // 169 (regra de equipe) presente: a regra do pacote sai junto, antes do pacote, sempre filtrada pela empresa.
+    if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ ok: true } as Row], rowCount: 1 };
     if (text.startsWith("DELETE")) { apagados.push(text); return { rows: [], rowCount: 1 }; }
     if (text.startsWith("INSERT INTO auditoria")) return { rows: [], rowCount: 1 };
     throw new Error(text);
@@ -218,6 +220,11 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
   await excluirPacoteArquivadoAdmin(livre, linha(false).id, ctx);
   assert.equal(apagados.some((sql) => sql.includes("DELETE FROM pacotes")), true);
   assert.equal(apagados.some((sql) => sql.includes("DELETE FROM fechamentos")), false);
+  const ordem = ["DELETE FROM equipe_regra_faixa_funcoes", "DELETE FROM equipe_regra_faixas", "DELETE FROM equipe_regra_funcoes", "DELETE FROM equipe_regras", "DELETE FROM pacotes"]
+    .map((alvo) => apagados.findIndex((sql) => sql.startsWith(alvo)));
+  assert.deepEqual([...ordem].sort((a, b) => a - b), ordem, "regra de equipe sai antes do pacote, das filhas para a mãe");
+  assert.equal(ordem.every((i) => i >= 0), true);
+  assert.equal(apagados.filter((sql) => sql.includes("equipe_regra")).every((sql) => /empresa_id = \$2::uuid/.test(sql)), true, "sempre pela empresa");
 
   const protegido: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
     if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27" } as Row], rowCount: 1 };

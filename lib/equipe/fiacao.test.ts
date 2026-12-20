@@ -11,7 +11,7 @@ import { flagLigada } from "../config/ler.ts";
  */
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const fonte = (p: string) => readFileSync(resolve(raiz, p), "utf8");
-const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts"];
+const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts", "app/api/admin/equipe/regras/route.ts"];
 const PUBLICA = "app/api/acesso/equipe/route.ts";
 
 test("EQUIPE_ENABLED: desligada sem a variável; só \"true\" liga", () => {
@@ -56,7 +56,7 @@ test("tela: a aba Equipe só existe com a flag ligada", () => {
 });
 
 test("escopo: equipe não importa plano, financeiro, contas a pagar, pagamentos nem IA, e não escreve nessas tabelas", () => {
-  for (const arquivo of ["lib/equipe/service.ts", "lib/contratos/services/equipe-cancelamento.service.ts", "lib/equipe/domain.ts", "lib/equipe/schema.ts", "lib/equipe/http.ts", ...ROTAS]) {
+  for (const arquivo of ["lib/equipe/service.ts", "lib/contratos/services/equipe-cancelamento.service.ts", "lib/equipe/domain.ts", "lib/equipe/schema.ts", "lib/equipe/http.ts", "lib/equipe/regra.service.ts", "lib/equipe/regra-calculo.ts", "lib/equipe/regra-schema.ts", "components/equipes/RegraEquipe.tsx", ...ROTAS]) {
     const s = fonte(arquivo);
     const imports = [...s.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]);
     for (const i of imports) assert.doesNotMatch(i, /assinatura|recursos-plano|financeiro|pagamentos|contas|\/ai\/|\/ia\/|openai|anthropic/i, `${arquivo} importa ${i}`);

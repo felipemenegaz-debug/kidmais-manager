@@ -619,7 +619,16 @@ const TABELAS_DO_PROPRIO_PACOTE = new Set([
   "regras_desconto_pacote",
   "precos_pacote",
   "tabela_preco_escopos",
+  // 169 (M02-F1c.1): a regra de equipe é configuração do próprio pacote (revisão concreta) e sai junto com ele. É a
+  // única FK composta para pacotes, (empresa_id, pacote_id) → pacotes(empresa_id, id); as filhas são apagadas abaixo.
+  "equipe_regras",
 ]);
+
+/** 169 instalada (regra de equipe por pacote). Sem ela, a exclusão segue como antes. */
+async function regraEquipeInstalada(tx: DbExecutor) {
+  const r = await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.equipe_regras') IS NOT NULL AS ok`);
+  return r.rows[0]?.ok === true;
+}
 
 function identificadorSql(nome: string) {
   if (!/^[a-z_][a-z0-9_]*$/.test(nome)) recusar("EM_USO", "Não foi possível conferir todos os vínculos deste pacote. Ele não foi apagado.", 409);
@@ -885,7 +894,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
         AND fk.confrelid = 'public.pacotes'::regclass
         AND n.nspname = 'public'`,
   );
-  if (vinculos.rows.some((vinculo) => vinculo.composto)) {
+  if (vinculos.rows.some((vinculo) => vinculo.composto && !TABELAS_DO_PROPRIO_PACOTE.has(vinculo.tabela))) {
     recusar("EM_USO", "Este pacote tem um vínculo que esta exclusão não consegue conferir. Ele não foi apagado.", 409);
   }
   for (const vinculo of vinculos.rows) {
@@ -955,6 +964,12 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   await tx.query(`DELETE FROM pacote_adicionais WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
+  if (await regraEquipeInstalada(tx)) {
+    await tx.query(`DELETE FROM equipe_regra_faixa_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
+    await tx.query(`DELETE FROM equipe_regra_faixas WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
+    await tx.query(`DELETE FROM equipe_regra_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
+    await tx.query(`DELETE FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid`, [id, ctx.empresaId]);
+  }
   const apagado = await tx.query(
     `DELETE FROM pacotes
       WHERE id = $1::uuid AND empresa_id = $2::uuid AND arquivado_em IS NOT NULL`,
