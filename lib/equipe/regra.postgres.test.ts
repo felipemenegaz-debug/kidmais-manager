@@ -239,10 +239,9 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
       await c2.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [A]);
       capturado = [];
       const prazo = (ms: number) => new Promise((_r, rej) => setTimeout(() => rej(new Error("a leitura ficou esperando a trava do tenant")), ms));
-      const [lidas, lida] = await Promise.race([
-        Promise.all([naTela(c1, () => sv.consultarRegras(gA.ctx())), naTela(c1, () => sv.consultarRegra(pA, gA.ctx()))]),
-        prazo(5000),
-      ]) as [Awaited<ReturnType<Servico["consultarRegras"]>>, Awaited<ReturnType<Servico["consultarRegra"]>>];
+      // Uma de cada vez (a mesma conexão não roda duas transações ao mesmo tempo), cada uma com prazo.
+      const lidas = await Promise.race([naTela(c1, () => sv.consultarRegras(gA.ctx())), prazo(5000)]) as Awaited<ReturnType<Servico["consultarRegras"]>>;
+      const lida = await Promise.race([naTela(c1, () => sv.consultarRegra(pA, gA.ctx())), prazo(5000)]) as Awaited<ReturnType<Servico["consultarRegra"]>>;
       const sqlLeitura = capturado; capturado = null;
       assert.equal(lidas.disponivel, true); assert.equal(lida.regra!.revisao, revAntes);
       assert.deepEqual(sqlLeitura.filter((s) => /FOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)|pg_advisory/i.test(s)), [], "nenhuma trava nas leituras");
