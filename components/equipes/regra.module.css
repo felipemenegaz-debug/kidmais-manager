@@ -1,0 +1,22 @@
+/* Regra de equipe por pacote (M02-F1c.1). Base de components/festas/festa.module.css (page, card, warning, success, actions). */
+.pagina{min-width:0;overflow-wrap:anywhere}
+.pagina label{min-width:0}
+.nota{color:var(--secondary-text);font-size:14px}
+.alerta{color:#FF7A3D;font-weight:600}
+.funcoes,.faixas,.vagas{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.funcao{display:grid;grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto;gap:8px 12px;align-items:end;padding:14px 16px;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--input-bg)}
+.funcao label,.faixa label,.exemplo label{margin:0}
+.faixa{display:grid;gap:12px;padding:14px 16px;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--input-bg)}
+.limites{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}
+.limites label{flex:0 1 120px}
+.convidados{padding-bottom:12px;color:var(--secondary-text)}
+.quantidades{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px 12px}
+.exemplo{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 12px;margin-bottom:12px}
+.vagas li{display:flex;flex-wrap:wrap;gap:4px 16px;padding:10px 14px;border-left:3px solid var(--emerald-accent, #2dd4bf);background:var(--input-bg);border-radius:8px}
+.remover{justify-self:start}
+@media(max-width:600px){
+  .funcao{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .funcao .nome{grid-column:1 / -1}
+  .quantidades{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .exemplo{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
