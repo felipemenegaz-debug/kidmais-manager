@@ -20,6 +20,7 @@
 --                            Só CRIANDO, INCERTA e ATIVA são lidas; aposentada (CANCELADA/EXPIRADA) e PAGA, só por aviso.
 --   pix_provedor_eventos   — avisos do webhook, idempotentes por (empresa, conexão, provedor, evento); só identificadores.
 --   pix_conciliacao_rodadas — reserva da rodada de conciliação por empresa; sem dado pessoal e sem RLS (ordem das empresas).
+--                            Linha criada com a primeira conexão da empresa: é a fila do ciclo (índice por concluida_em).
 --   pix_a_conferir         — lista da equipe: PRONTO (crédito exato, pronto para confirmar com um clique) ou CONFERIR. Uma
 --                            aberta por cobrança; PRONTO só desce a CONFERIR; resolvida (CONFIRMADO, de PRONTO, ou VISTO,
 --                            de CONFERIR, com quem e quando) não muda mais.
@@ -261,6 +262,8 @@ CREATE TABLE pix_conciliacao_rodadas (
   CONSTRAINT kidmais166_rodada_reserva CHECK ((dono IS NULL) = (reservada_ate IS NULL))
 );
 REVOKE ALL ON pix_conciliacao_rodadas FROM PUBLIC;
+-- Fila do ciclo (uma linha por empresa, criada com a conexão): o ciclo lê só um lote, nesta ordem, sem passar pelas rotas.
+CREATE INDEX kidmais166_rodadas_fila ON pix_conciliacao_rodadas (concluida_em NULLS FIRST, empresa_id);
 
 -- Empresa dona da parcela pela cadeia completa (nunca pelo pedido).
 CREATE FUNCTION kidmais166_empresa_da_cadeia(parcela uuid, plano uuid, pagamento uuid) RETURNS uuid LANGUAGE sql STABLE
@@ -332,10 +335,12 @@ BEGIN
 END $f$;
 CREATE TRIGGER kidmais166_conexao_imutavel BEFORE INSERT OR UPDATE OR DELETE ON empresa_pix_provedor
   FOR EACH ROW EXECUTE FUNCTION kidmais166_conexao_imutavel();
--- A rota nasce DEPOIS da linha (a FK da rota aponta para a conexão).
+-- A rota nasce DEPOIS da linha (a FK da rota aponta para a conexão). A empresa entra na fila do ciclo na mesma hora (uma
+-- linha por empresa; reconectar não duplica nem mexe na posição).
 CREATE FUNCTION kidmais166_conexao_rota() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
 BEGIN
   INSERT INTO pix_provedor_rotas (codigo_hash, empresa_id, conexao_id) VALUES (NEW.webhook_codigo_hash, NEW.empresa_id, NEW.id);
+  INSERT INTO pix_conciliacao_rodadas (empresa_id) VALUES (NEW.empresa_id) ON CONFLICT (empresa_id) DO NOTHING;
   RETURN NULL;
 END $f$;
 CREATE TRIGGER kidmais166_conexao_rota AFTER INSERT ON empresa_pix_provedor FOR EACH ROW EXECUTE FUNCTION kidmais166_conexao_rota();

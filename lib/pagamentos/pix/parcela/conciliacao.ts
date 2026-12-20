@@ -612,14 +612,26 @@ export async function conciliarEmpresaReservada(deps: DepsPix, empresaId: string
 export const LOTE_CICLO = 25;
 
 /**
+ * r26 P2: a seleção do ciclo lê SÓ a fila pix_conciliacao_rodadas (uma linha por empresa, criada pelo gatilho da conexão
+ * da 166; reconexões não acrescentam linha) pelo índice kidmais166_rodadas_fila, na ordem do rodízio (nunca rodou
+ * primeiro, depois a rodada concluída há mais tempo), e para no LIMIT: o histórico de rotas não é lido. Empresa com
+ * rodada viva de outro processo fica de fora (o dono dela marca concluida_em ao terminar); reserva vencida volta à fila
+ * na posição dela. Exportada para o teste conferir o plano.
+ */
+// Colunas qualificadas no ORDER BY: sem o "c." o nome empresa_id seria o da saída (texto) e a ordem não seguiria o índice.
+export const SELECAO_DO_CICLO = `SELECT c.empresa_id::text AS empresa_id FROM pix_conciliacao_rodadas c
+  WHERE c.dono IS NULL OR c.reservada_ate <= clock_timestamp()
+  ORDER BY c.concluida_em NULLS FIRST, c.empresa_id LIMIT $1`;
+
+/**
  * Ciclo das empresas com rota (rotas nunca são apagadas) que têm trabalho: cobrança lida pela rotina (CRIANDO, INCERTA,
  * ATIVA), aviso PENDENTE ou credencial de conexão desconectada ainda por apagar. Cobrança terminal não traz a empresa ao
  * ciclo. Sem a 166: nada.
  *
  * r25 P2 (trabalho limitado): o orçamento do ciclo começa ANTES da seleção e vale para ela e para as rodadas. A seleção lê
- * só um LOTE das empresas com rota, na ordem do rodízio persistente (pix_conciliacao_rodadas.concluida_em, a mais antiga
- * primeiro; sem linha = nunca rodou, primeiro; empresa com rodada viva de outro processo vai para depois, porque é o dono
- * dela que a marca ao terminar e ela não pode ocupar a frente a cada ciclo). Cada empresa do lote é conferida com o escopo dela (RLS forçada: uma
+ * só um LOTE da fila das empresas conectadas (SELECAO_DO_CICLO, r26: pelo índice da fila, sem ler as rotas), na ordem do
+ * rodízio persistente (concluida_em, nunca rodou primeiro; empresa com rodada viva de outro processo fica de fora, porque é
+ * o dono dela que a marca ao terminar e ela não pode ocupar a frente a cada ciclo). Cada empresa do lote é conferida com o escopo dela (RLS forçada: uma
  * consulta única sobre todas as empresas não passaria pela política de cada uma sem mudar a 166) numa consulta curta pelos
  * índices da 166; a que tem trabalho roda na hora; a que não tem vai para o FIM do rodízio (concluida_em = agora, sem
  * tocar na reserva de outra rodada viva), então uma empresa drenada custa uma consulta por volta completa, não uma por
@@ -631,10 +643,7 @@ export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODAD
   const prazo = prazoDe(deps, prazoTotalMs);
   const candidatas = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return [] as string[];
-    return (await tx.query<{ empresa_id: string }>(
-      `SELECT r.empresa_id::text FROM (SELECT DISTINCT empresa_id FROM pix_provedor_rotas) r
-         LEFT JOIN pix_conciliacao_rodadas c ON c.empresa_id = r.empresa_id
-        ORDER BY coalesce(c.reservada_ate > clock_timestamp(), false), c.concluida_em NULLS FIRST, r.empresa_id LIMIT $1`, [lote])).rows.map((r) => r.empresa_id);
+    return (await tx.query<{ empresa_id: string }>(SELECAO_DO_CICLO, [lote])).rows.map((r) => r.empresa_id);
   });
   let comTrabalho = 0;
   for (const [i, empresa] of candidatas.entries()) {

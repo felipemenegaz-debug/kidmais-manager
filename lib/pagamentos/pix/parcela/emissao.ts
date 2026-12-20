@@ -8,8 +8,10 @@
  *      CRIANDO é reservada na mesma transação (o id dela é a externalReference). Duas chamadas simultâneas: o índice
  *      parcial e a trava do pagamento deixam uma só.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje). Antes do
- *      cliente e de novo antes do POST, uma transação curta confere conexão ATIVA e reserva CRIANDO (r20 P2).
- *   3. Transação: ATIVA com o QR, entregue só sem linha aberta na parcela e com o QR ainda válido (vencido = EXPIRADA); ou
+ *      cliente e de novo antes do POST, uma transação curta confere situação comercial (r26), conexão ATIVA e reserva
+ *      CRIANDO (r20 P2).
+ *   3. Transação: ATIVA com o QR, entregue só sem linha aberta na parcela, com o QR ainda válido (vencido = EXPIRADA) e com
+ *      a empresa ainda podendo emitir (suspensa = fica ATIVA, QR não sai); ou
  *      aposentada com linha CONFERIR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta
  *      conclusiva: NUNCA repete o POST; a leitura procura pela referência); ou FALHOU (não enviado ou recusa definitiva
  *      4xx). Cobrança que saiu de CRIANDO durante o POST só ganha o id (nenhum QR sai).
@@ -110,7 +112,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
   let qr: QrCodeProvedor | null = null;
   let falha: 'FALHOU' | 'INCERTA' | null = null;
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
-  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | null = null;
+  // r26 P2: ou a situação comercial deixou de permitir emitir (EMISSAO_SUSPENSA) antes do POST /payments.
+  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | 'EMISSAO_SUSPENSA' | null = null;
+  // r26 P3: exceção LOCAL dentro do gancho antesDeCriar (banco, por exemplo). O adaptador a converte em NAO_ENVIADO; a
+  // origem é guardada aqui e relançada, para a família ver PIX_INDISPONIVEL e não recusa do provedor.
+  let erroDoGancho: { erro: unknown } | null = null;
   // r25 P2: ligado IMEDIATAMENTE antes do POST /payments. Desligado, nenhuma cobrança pode existir no provedor: qualquer
   // falha (conferência que caiu, transação, POST /customers sem resposta conclusiva) é FALHOU e a reserva libera a parcela.
   // Ligado, a regra de sempre: só NAO_ENVIADO e RECUSADO são FALHOU; o resto é INCERTA (nunca repete o POST).
@@ -125,7 +131,10 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     // (/customers ou /payments); fechá-las pediria trava distribuída durante a chamada externa. Elas já são tratadas: um
     // cliente criado nessa janela não cria cobrança (a conferência seguinte para), a etapa final não entrega QR de cobrança
     // que saiu de CRIANDO (grava só o id) e a conciliação segue a cobrança pela referência.
+    // r26 P2: as três conferências também refazem a situação comercial (a mesma empresaPodeEmitir da reserva): suspensão
+    // durante a rede (busca do cliente, por exemplo) para ANTES do POST /payments; a reserva vira FALHOU (libera a parcela).
     const conferir = () => deps.transacao(async (tx) => {
+      if (!await empresaPodeEmitir(tx, empresaId)) return { parada: 'EMISSAO_SUSPENSA' as const };
       const c = await conexaoPorId(tx, empresaId, preparada.conexaoId);
       if (!c || c.estado !== 'ATIVA') return { parada: 'PIX_NAO_CONECTADO' as const };
       const reserva = (await tx.query<{ estado: string }>(
@@ -140,14 +149,18 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     let cliente: string;
     // r21 P2: a mesma conferência imediatamente antes do POST /customers; a parada é guardada para a etapa final.
     const antesDeCriar = async () => {
-      const r = await conferir();
+      let r: Awaited<ReturnType<typeof conferir>>;
+      try { r = await conferir(); } catch (e) { erroDoGancho = { erro: e }; throw e; }
       if (!r.conexao) { parada = r.parada ?? 'PIX_NAO_CONECTADO'; return false; }
       return true;
     };
     try {
       cliente = await provedor.garantirCliente({ nome: preparada.nome, cpfCnpj: preparada.documento, antesDeCriar });
     } catch {
-      // Antes do POST da cobrança: nenhuma cobrança pode existir no provedor.
+      // Antes do POST da cobrança: nenhuma cobrança pode existir no provedor. Falha local do gancho: a exceção original
+      // (falha nossa, não do provedor).
+      const doGancho = erroDoGancho as { erro: unknown } | null;
+      if (doGancho) throw doGancho.erro;
       throw new ProvedorPixError('NAO_ENVIADO');
     }
     // A busca do cliente leva tempo de rede: confere de novo imediatamente antes do POST /payments.
@@ -216,6 +229,11 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     }
     // Linha aberta na parcela (aviso que chegou durante o POST): nenhum QR sai.
     if (await linhaAberta(tx, empresaId, parcelaId)) return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
+    // r26 P2: suspensão DEPOIS do POST /payments: a cobrança existe no provedor e fica ATIVA aqui, com id e QR gravados
+    // (a conciliação a segue pela referência; D-CF-1: nada é cancelado lá), mas o QR não é entregue. É a mesma regra da
+    // cobrança ATIVA já existente: a checagem da reserva recusa EMISSAO_SUSPENSA antes do reuso, então nenhum QR sai com a
+    // empresa suspensa; voltando a COMPLETO, a próxima emissão reaproveita esta cobrança se saldo, vencimento e QR valem.
+    if (!await empresaPodeEmitir(tx, empresaId)) return { ok: false, motivo: 'EMISSAO_SUSPENSA', cobrancaId: atual.id } as ResultadoEmissao;
     if (linha.copia_e_cola) return pronta(linha, false);
     return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
   });

@@ -1,6 +1,6 @@
 -- Somente leitura. Confere o que a 166 deixa: sete tabelas, RLS habilitada e forçada nas cinco com dado da empresa, políticas,
 -- índice de uma cobrança aberta por parcela (sem CANCELANDO), lista PRONTO/CONFERIR com revisão e resolução (uma aberta por cobrança),
--- vistos imutáveis, fila pela última consulta e das acordadas, drenagem (só cobranças em leitura e avisos pendentes, rota
+-- vistos imutáveis, fila pela última consulta e das acordadas, fila do ciclo (índice e linha criada com a conexão), drenagem (só cobranças em leitura e avisos pendentes, rota
 -- preservada), pagamento_eventos sem mudança (nenhum ator SISTEMA novo), gatilhos habilitados e funções presentes.
 -- Desenho reduzido: resoluções só CONFIRMADO e VISTO; contador de avisos na sugestão; sem leitura de aposentadas e pagas.
 DO $$
@@ -74,12 +74,16 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pix_provedor_eventos'::regclass AND attname = 'tentativas' AND NOT attisdropped)
      OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
      OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL OR to_regclass('public.kidmais166_eventos_referencia') IS NULL
+     OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_rodadas_fila') AND indisvalid)
+          IS DISTINCT FROM 'CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id)'
+     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_rota()')
+          AND prosrc LIKE '%INSERT INTO pix_conciliacao_rodadas (empresa_id) VALUES (NEW.empresa_id) ON CONFLICT (empresa_id) DO NOTHING%')
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_imutavel()')
           AND prosrc LIKE '%pix_provedor_eventos%PENDENTE%' AND prosrc LIKE '%c.estado IN (''CRIANDO'', ''INCERTA'', ''ATIVA'')%'
           AND prosrc NOT LIKE '%acordada_em%' AND prosrc NOT LIKE '%pix_a_conferir%' AND prosrc NOT LIKE '%encerrada%'
           AND prosrc NOT LIKE '%DELETE FROM pix_provedor_rotas%') THEN
-    RAISE EXCEPTION '166 postcheck: fila da conciliação (última consulta, acordadas, referência do aviso ou drenagem com a rota preservada) ausente';
+    RAISE EXCEPTION '166 postcheck: fila da conciliação (última consulta, acordadas, referência do aviso, fila do ciclo ou drenagem com a rota preservada) ausente';
   END IF;
   -- O ator do recebimento é sempre a pessoa do clique: pagamento_eventos fica como a 015 deixou.
   IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pagamento_eventos'::regclass AND pg_get_constraintdef(oid) LIKE '%cobrancaPixId%')

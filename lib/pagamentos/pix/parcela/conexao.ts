@@ -22,14 +22,12 @@ import type { DbExecutor } from '../../../db/contracts';
 import type { SessaoAdmin } from '../../../autenticacao/service';
 import { registrarAuditoria } from '../../../clientes/repositories/auditoria.repository';
 import { PacoteAdminError } from '../../../comercial/pacotes-admin.ts';
-import { exigirReautenticacaoPerfil } from '../../../perfil/reautenticacao.ts';
-import { executarNoTenant } from '../../../saas/provar-tenant';
 import { ambienteDaChave, ambientePermitido, criarProvedorAsaas } from '../provedor/asaas.ts';
 import { ProvedorPixError, type AmbienteProvedor, type ProvedorCodigo, type ProvedorPix } from '../provedor/contrato.ts';
 import { cifrarCredencialPix, decifrarCredencialPix } from '../provedor/credencial.ts';
 import { falsoPermitido, simuladorLocal } from '../provedor/falso.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { acessoComercialPermite, exigirSessaoIdentificada } from './autorizacao.ts';
+import { acessoComercialPermite, exigirReautenticacaoNaTransacao, exigirSessaoIdentificada, noTenantComSessaoVigente } from './autorizacao.ts';
 
 /** Texto curto da recusa comercial (o detalhe da situação fica na tela de Assinatura). */
 const SEM_ASSINATURA = 'A situação da assinatura não permite conectar a conta de recebimento Pix.';
@@ -89,11 +87,11 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
   entrada: { credencial: string; provedor?: ProvedorCodigo }, ctx: Contexto) {
   const credencial = String(entrada.credencial ?? '').trim();
   const provedor: ProvedorCodigo = entrada.provedor === 'FALSO' ? 'FALSO' : 'ASAAS';
-  // r25 G4: sessão identificada (a prova de tenant relê a sessão no banco em cada transação).
+  // r25 G4: sessão identificada; r26 P1: cada transação relê a sessão vigente (mesmo predicado de consultarSessao).
   exigirSessaoIdentificada(sessao);
-  const exigir = async (tx: DbExecutor) => executarNoTenant(tx, sessao, empresaSolicitada, async (t, tenant) => {
+  const exigir = async (tx: DbExecutor) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant) => {
     if (tenant.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa conecta a conta de recebimento Pix.', 403);
-    exigirReautenticacaoPerfil(sessao);
+    await exigirReautenticacaoNaTransacao(t, sessao);
     // r25 G1: conectar é escrita (cria a conexão e passa a emitir cobranças): só COMPLETO, antes da rede.
     if (!await acessoComercialPermite(t, tenant, 'POST')) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
     if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
@@ -125,9 +123,13 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
   const codigo = randomBytes(24).toString('base64url');
   const token = randomBytes(32).toString('base64url');
 
-  const conexaoId = await deps.transacao((tx) => executarNoTenant(tx, sessao, empresaId, async (t, revalidado) => {
+  // Transação final: TODAS as checagens de quem age de novo (a consulta ao provedor leva tempo): sessão vigente, Gestão,
+  // reautenticação recente (r26 P2: a janela de 5 minutos pode vencer durante a rede) e situação comercial.
+  const conexaoId = await deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaId, async (t, revalidado) => {
     if (revalidado.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa conecta a conta de recebimento Pix.', 403);
+    await exigirReautenticacaoNaTransacao(t, sessao);
     if (!await acessoComercialPermite(t, revalidado, 'POST')) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
+    if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
     await escopoPix(t, empresaId);
     if (await conexaoAtiva(t, empresaId)) erro('PIX_JA_CONECTADO', 'Já existe uma conta conectada. Desconecte antes de conectar outra.', 409);
     const versao = Number((await t.query<{ v: number }>('SELECT coalesce(max(versao), 0) + 1 AS v FROM empresa_pix_provedor WHERE empresa_id = $1::uuid', [empresaId])).rows[0].v);
@@ -153,9 +155,9 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
  */
 export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined, ctx: Contexto) {
   exigirSessaoIdentificada(sessao);
-  return deps.transacao((tx) => executarNoTenant(tx, sessao, empresaSolicitada, async (t, tenant) => {
+  return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant) => {
     if (tenant.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa desconecta a conta de recebimento Pix.', 403);
-    exigirReautenticacaoPerfil(sessao);
+    await exigirReautenticacaoNaTransacao(t, sessao);
     if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
     const empresaId = tenant.empresaComprovada;
     await escopoPix(t, empresaId);

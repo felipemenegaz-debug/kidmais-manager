@@ -46,6 +46,13 @@ test("166: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_00
   await a.query(PRE); await a.query(UP); await a.query(POS);
   const da166 = await catalogo();
   assert.ok(da166.politicas.length === da165.politicas.length + 5, "cinco políticas novas (com pix_cobranca_vistos)");
+  // r26 P2: a fila do ciclo (índice) e a linha criada com a conexão; o postcheck recusa sem um ou outro.
+  assert.ok(da166.indices.includes("CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id)"));
+  await recusa("BEGIN; DROP INDEX public.kidmais166_rodadas_fila; " + POS, /166 postcheck: fila da conciliação/, "postcheck sem o índice da fila");
+  await recusa(`BEGIN; CREATE OR REPLACE FUNCTION public.kidmais166_conexao_rota() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
+    BEGIN INSERT INTO pix_provedor_rotas (codigo_hash, empresa_id, conexao_id) VALUES (NEW.webhook_codigo_hash, NEW.empresa_id, NEW.id); RETURN NULL; END $f$; ` + POS,
+  /166 postcheck/, "postcheck com a rota sem a linha da fila");
+  assert.deepEqual(await catalogo(), da166, "as recusas do postcheck não deixam efeito");
   await recusa(PRE, /166 precheck: tabela do Pix por provedor já existe/, "precheck repetido");
   await recusa(UP, /166: tabela do Pix por provedor já existe/, "up repetido");
   await recusa(DOWN, /confirme com SET kidmais.rollback_166/, "down sem confirmação");

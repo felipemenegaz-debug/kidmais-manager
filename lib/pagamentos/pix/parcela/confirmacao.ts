@@ -27,8 +27,8 @@
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { auditarRecebimento } from '../../../financeiro/servico.ts';
-import { executarNoTenant, type TenantComprovado } from '../../../saas/provar-tenant.ts';
-import { acessoComercialPermite, exigirSessaoIdentificada, type SessaoPix } from './autorizacao.ts';
+import type { TenantComprovado } from '../../../saas/provar-tenant.ts';
+import { acessoComercialPermite, exigirSessaoIdentificada, noTenantComSessaoVigente, type SessaoPix } from './autorizacao.ts';
 import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { centavosParaDinheiro } from '../../services/financeiro-core';
 import type { ProvedorPix } from '../provedor/contrato.ts';
@@ -107,10 +107,13 @@ async function descer(tx: DbExecutor, c: LinhaCobrancaPix, motivo: MotivoRecusa,
   log?.('pix_parcela_confirmacao_recusada', { motivo });
 }
 
-/** Toda transação das três: sessão identificada (antes de abrir) e a prova de tenant, que relê a sessão no banco. */
+/**
+ * Toda transação das três: sessão identificada (antes de abrir), a prova de tenant e, antes de qualquer leitura (inclusive
+ * do retorno idempotente), a sessão vigente pelo mesmo predicado de consultarSessao (r26 P1).
+ */
 const naTransacao = <T>(deps: DepsPix, sessao: SessaoPix, trabalho: (tx: DbExecutor, tenant: TenantComprovado) => Promise<T>) => {
   exigirSessaoIdentificada(sessao);
-  return deps.transacao((tx) => executarNoTenant(tx, sessao, null, trabalho));
+  return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, null, trabalho));
 };
 const SEM_ASSINATURA = { ok: false, motivo: 'ASSINATURA_NECESSARIA' } as const;
 
