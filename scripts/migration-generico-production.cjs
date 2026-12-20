@@ -572,6 +572,17 @@ const MIGRATIONS = Object.freeze({
     // (alteradas); os gatilhos (SECURITY INVOKER) leem contrato_versoes, festas e contratos com o papel de quem remarca, em
     // tempo de execução. Nenhuma linha muda na aplicação. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),
+  '169': congelar({escopo: 'regra de equipe por pacote (M02-F1c.1): quatro tabelas novas vazias (equipe_regras, equipe_regra_faixas, equipe_regra_funcoes e equipe_regra_faixa_funcoes), com faixas de convidados sem sobreposição garantidas por EXCLUDE (int4range inclusivo) e por isso a extensão btree_gist (CREATE EXTENSION IF NOT EXISTS; o precheck confere que está disponível e, se ainda não instalada, que quem aplica tem CREATE no banco; o rollback não a remove), e a chave única de apoio (empresa_id, id) em pacotes, alvo da FK composta da regra (o id já é a chave primária, nenhuma linha é recusada); nenhuma coluna de tabela existente muda; trava pacotes em ACCESS EXCLUSIVE (ADD CONSTRAINT UNIQUE com o índice criado na hora, sem CONCURRENTLY: o registro aplica o corpo numa transação só e pacotes é pequena) até o COMMIT; sem funções e sem gatilhos; exige a 167; nenhuma linha muda; o código roda com e sem a 169 e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261219_169_precheck.sql', '06cec4ff771aec1560115fc4282d696d4567be4569615ae1b5ad53195296de5a'],
+      ['migration', 'database/migrations/20261219_169_equipe_regras.sql', '62624b9b89fa656cee210e18fd088099ad2fdfc7538e589765d5694efe553dcd'],
+      ['postcheck', 'database/checks/20261219_169_postcheck.sql', 'd6330788fb3462fedede35e153a1f45bac4861b100e1a5188720463ab890041d']],
+    criados: [tabela('equipe_regras'), tabela('equipe_regra_faixas'), tabela('equipe_regra_funcoes'), tabela('equipe_regra_faixa_funcoes'),
+      restricaoNaTabela('pacotes', 'kidmais169_pacotes_empresa_id_uk')],
+    // CREATE TABLE no schema; REFERENCES nos alvos que já existem (empresas, usuários e pacotes, este pela FK composta); as
+    // demais FKs apontam para tabelas criadas pela própria 169. O ADD CONSTRAINT UNIQUE em pacotes exige a posse dela
+    // (alteradas). CREATE EXTENSION btree_gist (confiável) pede CREATE no banco só se ainda não instalada: conferido no precheck.
+    // Nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['pacotes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pacotes']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -756,7 +767,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167 e a 168 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168 e a 169 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1022,7 +1033,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

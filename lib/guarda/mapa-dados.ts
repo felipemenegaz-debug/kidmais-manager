@@ -153,6 +153,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_vaga_ofertas: { HISTORICO: "termos motivo_fim conflitos_autorizados", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
   festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
+  // 169 (regra de equipe por pacote): chave e rótulo da função são configuração do buffet, sem dado de pessoa.
+  equipe_regra_funcoes: { EMPRESA: "chave rotulo" },
   festa_pessoas: { CONTRATO: "documento_hash email nome whatsapp", SEM_DADO_PESSOAL: "papel" },
   festa_solicitacoes: { CONTRATO: "conteudo_solicitado descricao motivo_cancelamento", SEM_DADO_PESSOAL: "tipo" },
   festa_tarefas: { CONTRATO: "descricao titulo", SEM_DADO_PESSOAL: "categoria estado prioridade" },
