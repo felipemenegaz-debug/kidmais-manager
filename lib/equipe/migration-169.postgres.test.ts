@@ -192,8 +192,22 @@ test("169: isolamento por empresa, faixas inclusivas sem sobreposição (também
     try {
       await a.query(FAIXA, [A, rA, 1, 50]);
       await b.query("SET LOCAL lock_timeout = '20s'");
+      // r2, P3-6 do Astra: prova a espera pelo banco (pg_blocking_pids numa terceira conexão), não por tempo.
+      // Os pids são lidos antes: depois do INSERT, a conexão b fica presa até a primeira terminar.
+      const pidA = Number((await a.query("SELECT pg_backend_pid() AS p")).rows[0].p);
+      const pidB = Number((await b.query("SELECT pg_backend_pid() AS p")).rows[0].p);
+      const obs = await conectarDescartavel({ travar: false });
       const segunda = b.query(FAIXA, [A, rA, 40, 60]);
-      await new Promise((r) => setTimeout(r, 300));
+      segunda.catch(() => undefined);
+      try {
+        let bloqueado = false;
+        for (let i = 0; i < 500 && !bloqueado; i++) {
+          await obs.query("SELECT pg_stat_clear_snapshot()");
+          bloqueado = (await obs.query("SELECT $2::int = ANY (pg_blocking_pids($1::int)) AS b", [pidB, pidA])).rows[0].b === true;
+          if (!bloqueado) await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.ok(bloqueado, "a segunda gravação espera a primeira (EXCLUDE)");
+      } finally { await encerrarDescartavel(obs); }
       await a.query("COMMIT");
       await assert.rejects(segunda, (e) => String((e as { constraint?: string }).constraint) === "kidmais169_faixas_sem_sobreposicao", "sobreposição concorrente recusada");
     } finally { await a.query("ROLLBACK").catch(() => undefined); await b.query("ROLLBACK"); }

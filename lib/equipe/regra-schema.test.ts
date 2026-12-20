@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LIMITES_REGRA, RegraInvalida, salvarRegraSchema, validarRegra, type SalvarRegra } from './regra-schema.ts';
+import { calcularEquipe, normalizarChave } from './regra-calculo.ts';
+import { FOLGA_MAX_SOMADA, LIMITE_NOME_FUNCAO, LIMITES_REGRA, RegraInvalida, regraParaCalculo, salvarRegraSchema, validarRegra, type SalvarRegra } from './regra-schema.ts';
 
 // M02-F1c.1: conferências do envio da regra de equipe, com a mensagem que o buffet vê. O banco repete a proteção contra
 // sobreposição (EXCLUDE da 169); aqui a recusa sai antes, com texto humano.
@@ -48,4 +49,27 @@ test('o formato do envio é estrito: campo a mais, folga e quantidades fora dos 
   assert.equal(salvarRegraSchema.safeParse({ ...base, faixas: [{ de: -1, ate: 2, quantidades: [] }] }).success, false);
   assert.equal(salvarRegraSchema.safeParse({ ...base, revisao: -1 }).success, false);
   assert.equal(salvarRegraSchema.safeParse({ ...base, pacoteId: 'nao-e-uuid' }).success, false);
+});
+
+test('r2 (P2-1 do Astra): folga somada que nunca cabe numa vaga recusa ao salvar; a que só estoura com festa longa passa', () => {
+  assert.equal(FOLGA_MAX_SOMADA, 1438, '24 h − 1 min de festa − 1 min para a vaga durar menos de 24 h');
+  recusa(() => validarRegra(envio([], [{ rotulo: 'Limpeza', minutosAntes: 720, minutosDepois: 719 }])),
+    /"Limpeza" tem 720 min antes e 719 min depois: somadas, as folgas passam de 1438 min/);
+  recusa(() => validarRegra(envio([], [{ rotulo: 'Limpeza', minutosAntes: 720, minutosDepois: 720 }])), /passam de 1438 min/);
+  const r = validarRegra(envio([faixa(1, 10, 1)], [{ rotulo: 'Limpeza', minutosAntes: 719, minutosDepois: 719 }]));
+  // Com 1438 min somados, a festa de 1 min ainda cabe (23 h 59 min); festas maiores viram ajuste na prévia, não recusa.
+  const curta = calcularEquipe({ pacoteId: 'p', convidados: 5, data: '2026-12-19', horaInicio: '10:00', horaFim: '10:01', regra: regraParaCalculo('p', r) });
+  assert.ok(curta.ok && curta.vagas.length === 1 && curta.ajustes.length === 0);
+  const longa = calcularEquipe({ pacoteId: 'p', convidados: 5, data: '2026-12-19', horaInicio: '10:00', horaFim: '10:02', regra: regraParaCalculo('p', r) });
+  assert.ok(longa.ok && longa.vagas.length === 0 && longa.ajustes.length === 1 && longa.ajustes[0].quantidade === 1);
+});
+
+test('r2 (P3-4 do Astra): nome com caractere nulo ou chave longa demais depois de normalizar é erro do campo', () => {
+  recusa(() => validarRegra(envio([], [{ rotulo: 'Moni\u0000tor', minutosAntes: 60, minutosDepois: 60 }])), /caractere inválido/);
+  const turco = '\u0130'.repeat(31);
+  assert.equal(turco.length, 31, 'passa no limite de 60 do formato');
+  assert.equal([...normalizarChave(turco)].length, 62, 'mas a chave em minúsculas tem 62 caracteres (CHECK da 169: até 60)');
+  recusa(() => validarRegra(envio([], [{ rotulo: turco, minutosAntes: 60, minutosDepois: 60 }])), new RegExp(`até ${LIMITE_NOME_FUNCAO} letras`));
+  assert.equal(validarRegra(envio([], [{ rotulo: '\u0130'.repeat(30), minutosAntes: 60, minutosDepois: 60 }])).funcoes.length, 1, '60 caracteres cabem');
+  assert.equal(validarRegra(envio([], [{ rotulo: 'á'.repeat(60), minutosAntes: 60, minutosDepois: 60 }])).funcoes[0].chave, 'á'.repeat(60), 'acento não sai da chave');
 });

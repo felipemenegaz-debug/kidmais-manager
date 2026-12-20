@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TURNO_MAX_MINUTOS } from './domain.ts';
 import { normalizarChave, type Regra } from './regra-calculo.ts';
 
 /**
@@ -54,6 +55,15 @@ export type RegraValidada = {
 
 export class RegraInvalida extends Error {}
 
+/** CHECK kidmais169_funcoes_textos_check: char_length(chave) BETWEEN 1 AND 60 (em caracteres, não em unidades UTF-16). */
+export const LIMITE_NOME_FUNCAO = 60;
+/**
+ * r2 (P2-1 do Astra): folga somada que NUNCA cabe numa vaga. A vaga precisa durar menos de 24 h para o comando da F1
+ * (24 h exatas viram horas iguais, turno vazio; mais que isso o CHECK da 167 recusa) e a festa dura ao menos 1 min, então
+ * antes + depois + 1 < 24 h. Folga que só estoura com festa longa é aviso da prévia, não recusa.
+ */
+export const FOLGA_MAX_SOMADA = TURNO_MAX_MINUTOS - 2;
+
 /** Conferências do envio, com mensagem para o buffet. Faixas devolvidas em ordem; quantidade zero é omitida. */
 export function validarRegra(i: SalvarRegra): RegraValidada {
   const funcoes = i.funcoes.map((f, ordem) => ({
@@ -62,6 +72,15 @@ export function validarRegra(i: SalvarRegra): RegraValidada {
   }));
   const vistas = new Set<string>();
   for (const f of funcoes) {
+    // r2 (P3-4 do Astra): o banco recusaria com 500/409 (texto com caractere nulo; char_length da chave > 60 depois de
+    // virar minúscula, ex.: "İ" vira dois caracteres). Aqui sai antes, como erro do campo.
+    if (f.rotulo.includes('\u0000')) throw new RegraInvalida(`O nome de uma função tem um caractere inválido. Digite o nome de novo.`);
+    if ([...f.chave].length > LIMITE_NOME_FUNCAO) {
+      throw new RegraInvalida(`O nome da função "${f.rotulo}" fica longo demais: use até ${LIMITE_NOME_FUNCAO} letras.`);
+    }
+    if (f.minutosAntes + f.minutosDepois > FOLGA_MAX_SOMADA) {
+      throw new RegraInvalida(`A função "${f.rotulo}" tem ${f.minutosAntes} min antes e ${f.minutosDepois} min depois: somadas, as folgas passam de ${FOLGA_MAX_SOMADA} min e nenhuma festa caberia em um turno de menos de 24 horas. Diminua a folga.`);
+    }
     if (vistas.has(f.chave)) throw new RegraInvalida(`A função "${f.rotulo}" aparece duas vezes. Use um nome para cada função.`);
     vistas.add(f.chave);
   }

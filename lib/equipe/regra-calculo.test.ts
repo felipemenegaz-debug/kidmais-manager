@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calcularEquipe, faixaDe, normalizarChave, type EntradaCalculo, type Regra } from "./regra-calculo.ts";
+import { readFileSync } from "node:fs";
+import { entradaDoTurno, intervaloLocal, TURNO_MAX_MINUTOS } from "./domain.ts";
+import { calcularEquipe, descreverTurno, faixaDe, normalizarChave, type EntradaCalculo, type Regra } from "./regra-calculo.ts";
 
 const regra: Regra = {
   pacoteId: "p1",
@@ -27,7 +29,7 @@ test("motivos distintos quando não há sugestão, na ordem pacote → regra →
   assert.equal(m({ convidados: 0 }), "FORA_DAS_FAIXAS", "nulo não é zero e zero não cai em 1–50");
   assert.equal(m({ data: null }), "HORARIO_NAO_INFORMADO");
   assert.equal(m({ horaFim: null }), "HORARIO_NAO_INFORMADO");
-  assert.equal(m({ horaFim: "14:00" }), "HORARIO_NAO_INFORMADO");
+  assert.equal(m({ horaFim: "14:00" }), "HORARIO_SEM_DURACAO", "r2 (P3-2 do QA): início igual ao fim tem motivo próprio");
   assert.equal(m({ data: "2026-02-30" }), "HORARIO_NAO_INFORMADO");
 });
 
@@ -70,4 +72,75 @@ test("virada do dia: festa 22:00–02:00 e folga que cruza a meia-noite", () => 
 
 test("chave normalizada", () => {
   assert.equal(normalizarChave("  Garçom   de   Salão "), "garçom de salão");
+});
+
+// r2 (P2-1 do Astra): a sugestão só oferece turnos que o comando de vaga da F1 grava (turnoLocal + CHECK da 167). O que
+// passa de 24 h, dá horas iguais ou não se reconstrói vira ajuste de folga, com a quantidade preservada.
+const longa = (antes: number, depois: number): Regra => ({
+  pacoteId: "p1",
+  funcoes: [
+    { chave: "monitor", rotulo: "Monitor", minutosAntes: 60, minutosDepois: 60, valorCentavos: null },
+    { chave: "limpeza", rotulo: "Limpeza", minutosAntes: antes, minutosDepois: depois, valorCentavos: null },
+  ],
+  faixas: [{ de: 1, ate: 100, quantidades: [{ chave: "limpeza", quantidade: 4 }, { chave: "monitor", quantidade: 2 }] }],
+});
+
+test("turno válido atravessando a meia-noite sai como vaga, com a entrada que a F1 grava", () => {
+  const r = calcularEquipe({ ...base, horaInicio: "22:00", horaFim: "02:00", convidados: 10 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.ajustes, []);
+  const m = r.vagas.find((v) => v.chave === "monitor")!;
+  assert.deepEqual(m.entrada, { data: "2026-12-19", horaInicio: "21:00", horaFim: "03:00" });
+  const volta = intervaloLocal(m.entrada.data, m.entrada.horaInicio, m.entrada.horaFim);
+  assert.equal(volta.inicio.toISOString(), m.inicio);
+  assert.equal(volta.fim.toISOString(), m.fim);
+});
+
+test("exatamente 24 h depois da folga: ajuste de folga, não vaga; a quantidade é preservada", () => {
+  const r = calcularEquipe({ ...base, regra: longa(360, 360), horaInicio: "08:00", horaFim: "20:00", convidados: 10 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.vagas.map((v) => v.chave), ["monitor"], "a outra função segue normal");
+  assert.equal(r.ajustes.length, 1);
+  const a = r.ajustes[0];
+  assert.deepEqual([a.chave, a.quantidade, a.motivo, a.inicioLocal, a.fimLocal], ["limpeza", 4, "TURNO_LONGO", "2026-12-19T02:00", "2026-12-20T02:00"]);
+  assert.match(a.mensagem, /^Limpeza: com 360 min antes e 360 min depois, o turno iria das 02:00 de 19\/12 às 02:00 de 20\/12 \(24 horas\)\. Uma vaga precisa durar menos de 24 horas/);
+  assert.throws(() => intervaloLocal("2026-12-19", "02:00", "02:00"), /diferente do início/, "horas iguais: o turnoLocal do comando da F1 recusa (turno vazio)");
+});
+
+test("mais de 24 h depois da folga: ajuste de folga com a duração", () => {
+  const r = calcularEquipe({ ...base, regra: longa(420, 420), horaInicio: "08:00", horaFim: "20:00", convidados: 10 });
+  assert.ok(r.ok);
+  assert.equal(r.vagas.some((v) => v.chave === "limpeza"), false);
+  assert.deepEqual(r.ajustes.map((a) => [a.chave, a.quantidade, a.motivo]), [["limpeza", 4, "TURNO_LONGO"]]);
+  assert.match(r.ajustes[0].mensagem, /\(26 horas\)/);
+  const quase = calcularEquipe({ ...base, regra: longa(359, 360), horaInicio: "08:00", horaFim: "20:00", convidados: 10 });
+  assert.ok(quase.ok && quase.ajustes.length === 0 && quase.vagas.find((v) => v.chave === "limpeza")!.entrada.horaInicio === "02:01", "23 h 59 min cabe");
+});
+
+test("início na véspera: a entrada usa a data local do início e a prévia avisa", () => {
+  const r = calcularEquipe({ ...base, horaInicio: "00:30", horaFim: "03:00", convidados: 10 });
+  assert.ok(r.ok);
+  const m = r.vagas.find((v) => v.chave === "monitor")!;
+  assert.deepEqual(m.entrada, { data: "2026-12-18", horaInicio: "23:30", horaFim: "04:00" });
+  assert.equal(descreverTurno(m.inicioLocal, m.fimLocal, "2026-12-19"), "23:30 (começa na véspera, 18/12) às 04:00");
+  assert.equal(descreverTurno("2026-12-19T21:00", "2026-12-20T03:00", "2026-12-19"), "21:00 às 03:00 (termina 20/12)");
+  assert.equal(descreverTurno("2026-12-19T13:00", "2026-12-19T19:00", "2026-12-19"), "13:00 às 19:00");
+});
+
+test("turno de menos de 24 h que o comando não reconstrói (mudança de horário de verão de 2018) vira ajuste", () => {
+  // 04/11/2018: São Paulo passou de UTC−3 para UTC−2. 10:00 do dia 3 até 10:00 do dia 4 são 23 h reais com horas iguais.
+  const r = calcularEquipe({ ...base, regra: longa(120, 660), data: "2018-11-03", horaInicio: "12:00", horaFim: "22:00", convidados: 10 });
+  assert.ok(r.ok);
+  assert.deepEqual(r.ajustes.map((a) => [a.chave, a.motivo, a.inicioLocal, a.fimLocal]), [["limpeza", "TURNO_NAO_REPRESENTAVEL", "2018-11-03T10:00", "2018-11-04T10:00"]]);
+  assert.match(r.ajustes[0].mensagem, /não consegue registrar/);
+});
+
+test("TURNO_MAX_MINUTOS é o limite do CHECK da 167", () => {
+  const sql = readFileSync("database/migrations/20261217_167_equipe_festa.sql", "utf8");
+  const m = /fim\s*-\s*inicio\s*<=\s*interval\s*'(\d+)\s*hours'/i.exec(sql);
+  assert.ok(m, "CHECK de duração da vaga na 167");
+  assert.equal(Number(m[1]) * 60, TURNO_MAX_MINUTOS);
+  assert.equal(entradaDoTurno({ inicio: new Date("2026-12-19T05:00:00Z"), fim: new Date("2026-12-20T05:00:00Z") }), null);
+  assert.deepEqual(entradaDoTurno({ inicio: new Date("2026-12-19T05:00:00Z"), fim: new Date("2026-12-20T04:59:00Z") }), { data: "2026-12-19", horaInicio: "02:00", horaFim: "01:59" });
+  assert.equal(entradaDoTurno({ inicio: new Date("2026-12-19T05:00:00Z"), fim: new Date("2026-12-19T05:00:00Z") }), null);
 });

@@ -102,3 +102,29 @@ test("M02-F2: link público só por POST, segredo fora da URL, sem cache, sem Re
   for (const arquivo of ["lib/equipe/convites.ts", "lib/equipe/convites-mensagem.ts", "components/festas/FestaEquipe.tsx"])
     assert.doesNotMatch(fonte(arquivo), /enviarMensagem|enviarWhatsApp|gupshup|graph\.facebook/i, `${arquivo} envia mensagem`);
 });
+
+test("M02-F1c.1 r2: leituras da regra sem trava de tenant; gravação com trava; lista de pacotes sem teto (P3-7 e P2-2 do Astra)", () => {
+  const s = fonte("lib/equipe/regra.service.ts");
+  const trecho = (nome: string) => {
+    const i = s.indexOf(`export async function ${nome}(`);
+    assert.ok(i >= 0, nome);
+    const j = s.indexOf("\nexport ", i + 10);
+    return s.slice(i, j < 0 ? undefined : j);
+  };
+  for (const leitura of ["consultarRegras", "consultarRegra"]) {
+    const corpo = trecho(leitura);
+    assert.match(corpo, /withTransacaoLeitura\(/, `${leitura} na transação de leitura`);
+    assert.match(corpo, /abrirLeitura\(tx, ctx\)/, `${leitura} pela abertura sem trava`);
+    assert.doesNotMatch(corpo, /withTransaction\(|revalidarTenant|\babrir\(/, `${leitura} não trava o tenant`);
+  }
+  const abrirLeitura = s.slice(s.indexOf("async function abrirLeitura("), s.indexOf("export async function consultarRegras("));
+  assert.match(abrirLeitura, /consultarSessao\(ctx\.token, tx, false\)/);
+  assert.match(abrirLeitura, /provarTenantParaLeitura\(/);
+  assert.doesNotMatch(abrirLeitura, /FOR UPDATE|revalidarTenant/);
+  const salvar = trecho("salvarRegra");
+  assert.match(salvar, /withTransaction\(/);
+  assert.match(salvar, /revalidarTenant\(/);
+  const pacotes = s.slice(s.indexOf("async function pacotesDaEmpresa("));
+  assert.doesNotMatch(pacotes.slice(0, pacotes.indexOf("\n}\n")), /\bLIMIT\b/i, "sem teto na lista de pacotes");
+  assert.match(pacotes, /ORDER BY p\.ativo DESC, p\.ordem_exibicao, p\.nome, p\.id/, "ordem estável até o id");
+});

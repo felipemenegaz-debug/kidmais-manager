@@ -1,10 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { dialogo } from '@/components/JanelaConfirmacao';
+import { deveConfirmarSaida } from '@/components/admin/modelo-contrato/protegerSaida';
 import { adminFetch } from '@/lib/http/admin-fetch';
+import { localSaoPaulo } from '@/lib/equipe/domain';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
-import { calcularEquipe } from '@/lib/equipe/regra-calculo';
+import { calcularEquipe, descreverTurno } from '@/lib/equipe/regra-calculo';
 import { LIMITES_REGRA, RegraInvalida, regraParaCalculo, salvarRegraSchema, validarRegra } from '@/lib/equipe/regra-schema';
 import base from '@/components/festas/festa.module.css';
 import styles from './regra.module.css';
@@ -28,6 +32,12 @@ let seq = 0;
 const novoId = () => `n${++seq}`;
 const MSG_INDISPONIVEL = 'A regra de equipe ainda não está disponível neste ambiente.';
 const MSG_SEM_ACESSO = 'Você não tem acesso para ver a regra de equipe. Peça ajuda à Gestão.';
+export const MSG_SEM_ACESSO_GRAVAR = 'Só a Gestão altera a regra de equipe. Peça ajuda à Gestão.';
+export const MSG_SEM_CONEXAO = 'Não foi possível falar com o servidor. Confira a conexão e tente de novo.';
+export const MSG_CONVIDADOS_INTEIRO = 'Informe o número de convidados como número inteiro.';
+export const TITULO_DESCARTAR = 'Descartar alterações?';
+export const MSG_DESCARTAR_PACOTE = 'A regra deste pacote tem alterações que não foram salvas. Trocar de pacote descarta o que foi digitado.';
+export const MSG_DESCARTAR_SAIDA = 'A regra deste pacote tem alterações que não foram salvas. Sair desta página descarta o que foi digitado.';
 
 async function pedir<T>(url: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; status: number; erro: string }> {
   try {
@@ -35,14 +45,15 @@ async function pedir<T>(url: string, init?: RequestInit): Promise<{ ok: true; da
     const corpo = await r.json().catch(() => null);
     if (!r.ok || !corpo?.ok) {
       const leitura = !init?.method;
-      // Leitura: 403 e 503 em linguagem do buffet (a mensagem do servidor fala de capacidade e de migration).
-      if (leitura && r.status === 403) return { ok: false, status: 403, erro: MSG_SEM_ACESSO };
+      // 403 e 503 em linguagem do buffet (a mensagem do servidor fala de capacidade e de migration), na leitura e na gravação.
+      if (r.status === 403) return { ok: false, status: 403, erro: leitura ? MSG_SEM_ACESSO : MSG_SEM_ACESSO_GRAVAR };
       if (r.status === 503) return { ok: false, status: 503, erro: MSG_INDISPONIVEL };
       return { ok: false, status: r.status, erro: typeof corpo?.erro === 'string' ? corpo.erro : 'Não foi possível carregar a regra de equipe.' };
     }
     return { ok: true, data: corpo.data as T };
-  } catch (e) {
-    return { ok: false, status: 0, erro: e instanceof Error && e.message ? e.message : 'Não foi possível falar com o servidor. Confira a conexão.' };
+  } catch {
+    // Sem rede o navegador lança "Failed to fetch" (em inglês): a tela mostra sempre a frase do buffet (r2, P3-1 do QA).
+    return { ok: false, status: 0, erro: MSG_SEM_CONEXAO };
   }
 }
 
@@ -58,7 +69,8 @@ function paraForm(regra: RegraLida | null): Form {
   };
 }
 
-const numero = (t: string) => (t.trim() === '' ? NaN : Number(t));
+/** Só dígitos (r2, P3-3 do QA): "1e1", "0x10", "+5", "1.5" e vazio não são número de campo. */
+const numero = (t: string) => (/^\d+$/.test(t.trim()) ? Number(t.trim()) : NaN);
 
 /** Monta o envio e confere com as mesmas regras do servidor. Devolve o envio ou a primeira mensagem para o buffet. */
 function montar(pacoteId: string, f: Form, veValores: boolean) {
@@ -98,20 +110,23 @@ function montar(pacoteId: string, f: Form, veValores: boolean) {
   catch (e) { if (e instanceof RegraInvalida) return { erro: e.message }; throw e; }
 }
 
-const hojeLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-const horaDe = (local: string) => local.slice(11, 16);
-const diaDe = (local: string) => local.slice(0, 10).split('-').reverse().slice(0, 2).join('/');
+/** Hoje em São Paulo, não no fuso do navegador (r2, P3-4 do Fable): o cálculo é sempre em America/Sao_Paulo. */
+const hojeLocal = () => localSaoPaulo(new Date()).slice(0, 10);
+const nomeDaFaixa = (fx: FaixaForm) => `Faixa de ${fx.de.trim() || '?'} a ${fx.ate.trim() || '?'} convidados`;
 const reais = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 export default function RegraEquipe() {
   const [tentativa, setTentativa] = useState(0);
   const [lista, setLista] = useState<{ chave: number; dados: Lista | null; erro: string } | null>(null);
   const [pacoteId, setPacoteId] = useState('');
-  const [detalhe, setDetalhe] = useState<{ chave: string; dados: Detalhe | null; erro: string } | null>(null);
+  const [detalhe, setDetalhe] = useState<{ chave: string; pacoteId: string; dados: Detalhe | null; erro: string } | null>(null);
   const [form, setForm] = useState<Form | null>(null);
+  /** Formulário como veio do servidor (serializado): diferente do atual = alteração não salva (r2, P2 do Fable). */
+  const [formLido, setFormLido] = useState<string | null>(null);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string; recarregar?: boolean } | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [exemplo, setExemplo] = useState({ convidados: '40', data: hojeLocal(), inicio: '14:00', fim: '18:00' });
+  const router = useRouter();
 
   useEffect(() => {
     let ativo = true;
@@ -129,25 +144,62 @@ export default function RegraEquipe() {
     let ativo = true;
     void pedir<Detalhe>(`/api/admin/equipe/regras?pacoteId=${encodeURIComponent(pacoteId)}`).then((r) => {
       if (!ativo) return;
-      setDetalhe({ chave: chaveDetalhe, dados: r.ok ? r.data : null, erro: r.ok ? '' : r.erro });
-      setForm(r.ok ? paraForm(r.data.regra) : null);
+      const lido = r.ok ? paraForm(r.data.regra) : null;
+      setDetalhe({ chave: chaveDetalhe, pacoteId, dados: r.ok ? r.data : null, erro: r.ok ? '' : r.erro });
+      setForm(lido);
+      setFormLido(lido ? JSON.stringify(lido) : null);
     });
     return () => { ativo = false; };
   }, [pacoteId, chaveDetalhe]);
 
-  const dadosLista = lista?.chave === tentativa ? lista.dados : null;
-  const atualDetalhe = detalhe?.chave === chaveDetalhe ? detalhe : null;
+  // Recarregar depois de salvar (r2, P3-2 do Fable): os dados anteriores ficam na tela até a resposta chegar; "Carregando"
+  // só na primeira leitura, depois de um erro ou ao trocar de pacote.
+  const dadosLista = lista ? lista.dados : null;
+  const carregandoLista = !lista || (lista.chave !== tentativa && !lista.dados);
+  const atualDetalhe = detalhe && detalhe.pacoteId === pacoteId && (detalhe.chave === chaveDetalhe || detalhe.dados) ? detalhe : null;
+  const atualizando = !!atualDetalhe && atualDetalhe.chave !== chaveDetalhe;
   const podeEditar = !!atualDetalhe?.dados?.podeEditar;
   const veValores = !!atualDetalhe?.dados?.veValores;
   const pacote = dadosLista?.pacotes.find((p) => p.id === pacoteId) ?? null;
+  const alterado = !!atualDetalhe?.dados && !!form && formLido !== null && JSON.stringify(form) !== formLido;
 
   const montado = useMemo(() => (form && pacoteId ? montar(pacoteId, form, veValores) : null), [form, pacoteId, veValores]);
   const previa = useMemo(() => {
     if (!montado || !('regra' in montado) || !montado.regra) return null;
-    const convidados = exemplo.convidados.trim() === '' ? null : Number(exemplo.convidados);
-    return calcularEquipe({ pacoteId, convidados: Number.isFinite(convidados) ? convidados : null, data: exemplo.data || null,
+    const t = exemplo.convidados.trim();
+    // Convidados com vírgula, ponto ou sinal (r2, P3-3 do Fable): pede número inteiro, em vez de "não informado".
+    if (t !== '' && !/^\d+$/.test(t)) return { ok: false as const, mensagem: MSG_CONVIDADOS_INTEIRO };
+    return calcularEquipe({ pacoteId, convidados: t === '' ? null : Number(t), data: exemplo.data || null,
       horaInicio: exemplo.inicio || null, horaFim: exemplo.fim || null, regra: form!.faixas.length || form!.funcoes.length ? regraParaCalculo(pacoteId, montado.regra) : null });
   }, [montado, exemplo, pacoteId, form]);
+
+  // Alteração não salva (r2, P2 do Fable): qualquer link interno da página (inclusive "Voltar às equipes" e o menu)
+  // pergunta antes de sair, como no Modelo de contrato; fechar ou recarregar a aba usa o aviso do navegador.
+  useEffect(() => {
+    if (!alterado) return;
+    const aoClicar = (ev: MouseEvent) => {
+      const a = (ev.target as Element | null)?.closest?.('a');
+      const destino = deveConfirmarSaida({
+        defaultPrevented: ev.defaultPrevented, button: ev.button, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, shiftKey: ev.shiftKey, altKey: ev.altKey,
+        ancora: a ? { href: a.getAttribute('href') ?? '', target: a.getAttribute('target') ?? '', download: a.hasAttribute('download'), semProtecao: a.closest('[data-sem-protecao]') != null } : null,
+      }, true, window.location);
+      if (!destino) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      void dialogo.confirmar(TITULO_DESCARTAR, MSG_DESCARTAR_SAIDA, undefined, a as HTMLElement | null).then((sair) => { if (sair) router.push(destino); });
+    };
+    const aoSair = (ev: BeforeUnloadEvent) => { ev.preventDefault(); ev.returnValue = ''; };
+    document.addEventListener('click', aoClicar, true);
+    window.addEventListener('beforeunload', aoSair);
+    return () => { document.removeEventListener('click', aoClicar, true); window.removeEventListener('beforeunload', aoSair); };
+  }, [alterado, router]);
+
+  async function trocarPacote(novo: string, gatilho: HTMLElement | null) {
+    if (novo === pacoteId) return;
+    if (alterado && !(await dialogo.confirmar(TITULO_DESCARTAR, MSG_DESCARTAR_PACOTE, undefined, gatilho))) return;
+    setAviso(null);
+    setPacoteId(novo);
+  }
 
   const mudar = (f: (atual: Form) => Form) => { setAviso(null); setForm((atual) => (atual ? f(atual) : atual)); };
   const mudarFuncao = (id: string, campo: keyof FuncaoForm, valor: string) => mudar((a) => ({ ...a, funcoes: a.funcoes.map((fn) => (fn.id === id ? { ...fn, [campo]: valor } : fn)) }));
@@ -169,14 +221,14 @@ export default function RegraEquipe() {
     <h1>Regra de equipe</h1>
     <p>Para cada pacote, quantas pessoas de cada função a festa precisa, conforme o número de convidados. A regra só sugere: nada é criado sozinho na festa.</p>
 
-    {!lista || lista.chave !== tentativa ? <p role="status">Carregando os pacotes…</p>
-      : !dadosLista ? <div className={base.warning} role="alert"><p>{lista.erro}</p><button type="button" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button></div>
+    {carregandoLista ? <p role="status">Carregando os pacotes…</p>
+      : !dadosLista ? <div className={base.warning} role="alert"><p>{lista!.erro}</p><button type="button" onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button></div>
       : !dadosLista.disponivel ? <div className={base.warning} role="status"><p>{MSG_INDISPONIVEL}</p></div>
       : dadosLista.pacotes.length === 0 ? <p>Nenhum pacote vigente. Cadastre os pacotes em Configurações para definir a equipe de cada um.</p>
       : <>
         <section className={base.card} aria-label="Pacote">
           <label>Pacote
-            <select value={pacoteId} onChange={(e) => { setAviso(null); setPacoteId(e.target.value); }}>
+            <select value={pacoteId} onChange={(e) => void trocarPacote(e.target.value, e.currentTarget)}>
               {dadosLista.pacotes.map((p) => <option key={p.id} value={p.id}>{p.nome}{p.ativo ? '' : ' (inativo)'}{p.temRegra ? '' : ' — sem regra'}</option>)}
             </select>
           </label>
@@ -218,7 +270,9 @@ export default function RegraEquipe() {
               <p className={styles.nota}>Cada faixa inclui o início e o fim (1 a 50 vale para 1 e para 50). Faixas não podem se sobrepor; um número fora de todas as faixas fica sem sugestão.</p>
               {form.faixas.length === 0 && <p>Nenhuma faixa ainda.</p>}
               <ul className={styles.faixas}>
-                {form.faixas.map((fx) => <li key={fx.id} className={styles.faixa} data-faixa="">
+                {form.faixas.map((fx) => <li key={fx.id} className={styles.faixa} data-faixa=""><fieldset className={styles.grupoFaixa}>
+                  {/* Grupo com nome por faixa (r2, P3-1 do Fable): o leitor de tela anuncia "Faixa de X a Y convidados". */}
+                  <legend className={styles.legenda}>{nomeDaFaixa(fx)}</legend>
                   <div className={styles.limites}>
                     <label>De
                       <input inputMode="numeric" value={fx.de} disabled={!podeEditar} onChange={(e) => mudarFaixa(fx.id, 'de', e.target.value)} />
@@ -234,9 +288,9 @@ export default function RegraEquipe() {
                         <input inputMode="numeric" value={fx.qtd[fn.id] ?? ''} disabled={!podeEditar} placeholder="0" onChange={(e) => mudarQtd(fx.id, fn.id, e.target.value)} />
                       </label>)}
                     </div>}
-                  {podeEditar && <button type="button" className={styles.remover}
+                  {podeEditar && <button type="button" className={styles.remover} aria-label={`Remover a ${nomeDaFaixa(fx).toLowerCase()}`}
                     onClick={() => mudar((a) => ({ ...a, faixas: a.faixas.filter((x) => x.id !== fx.id) }))}>Remover faixa</button>}
-                </li>)}
+                </fieldset></li>)}
               </ul>
               {podeEditar && form.faixas.length < LIMITES_REGRA.faixas && <button type="button" onClick={() => mudar((a) => {
                 const ultimo = a.faixas.reduce((m, x) => Math.max(m, Number.isFinite(numero(x.ate)) ? numero(x.ate) : 0), 0);
@@ -265,16 +319,23 @@ export default function RegraEquipe() {
                 {montado && 'erro' in montado && montado.erro ? <p className={styles.alerta}>{montado.erro}</p>
                   : !previa ? null
                   : !previa.ok ? <p className={styles.alerta}>{previa.mensagem}</p>
-                  : previa.vagas.length === 0 ? <p>Faixa de {previa.faixa.de} a {previa.faixa.ate} convidados: nenhuma vaga nesta faixa.</p>
+                  : previa.vagas.length === 0 && previa.ajustes.length === 0 ? <p>Faixa de {previa.faixa.de} a {previa.faixa.ate} convidados: nenhuma vaga nesta faixa.</p>
                   : <>
                     <p>Faixa de {previa.faixa.de} a {previa.faixa.ate} convidados:</p>
-                    <ul className={styles.vagas}>
+                    {previa.vagas.length > 0 && <ul className={styles.vagas}>
                       {previa.vagas.map((v) => <li key={v.chave}>
                         <strong>{v.quantidade} × {v.rotulo}</strong>
-                        <span>{horaDe(v.inicioLocal)} às {horaDe(v.fimLocal)}{v.fimLocal.slice(0, 10) !== v.inicioLocal.slice(0, 10) ? ` (termina ${diaDe(v.fimLocal)})` : ''}</span>
+                        <span>{descreverTurno(v.inicioLocal, v.fimLocal, exemplo.data)}</span>
                         {veValores && v.valorCentavos !== null && <span>{reais(v.valorCentavos)} por pessoa</span>}
                       </li>)}
-                    </ul>
+                    </ul>}
+                    {/* Turnos que a equipe da festa não registra (r2, P2-1 do Astra): não viram vaga; a função pede ajuste de folga. */}
+                    {previa.ajustes.length > 0 && <ul className={styles.ajustes} data-ajustes="">
+                      {previa.ajustes.map((a) => <li key={a.chave}>
+                        <strong>{a.quantidade} × {a.rotulo}: ajuste a folga</strong>
+                        <span>{a.mensagem}</span>
+                      </li>)}
+                    </ul>}
                   </>}
               </div>
             </section>
@@ -284,7 +345,7 @@ export default function RegraEquipe() {
               {aviso.recarregar && <button type="button" onClick={() => { setAviso(null); setTentativa((n) => n + 1); }}>Recarregar a regra</button>}
             </div>}
             {podeEditar && <div className={base.actions}>
-              <button type="button" className={base.primary} disabled={salvando} onClick={() => void salvar()}>{salvando ? 'Salvando…' : 'Salvar regra'}</button>
+              <button type="button" className={base.primary} disabled={salvando || atualizando} onClick={() => void salvar()}>{salvando ? 'Salvando…' : atualizando ? 'Atualizando…' : 'Salvar regra'}</button>
             </div>}
           </>}
       </>}

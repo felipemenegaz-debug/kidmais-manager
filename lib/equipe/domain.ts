@@ -76,6 +76,27 @@ export function intervaloLocal(data: string, horaInicio: string, horaFim: string
   return { inicio: instanteSaoPaulo(t.inicio), fim: instanteSaoPaulo(t.fim) };
 }
 
+/** Duração máxima de uma vaga, a mesma do CHECK kidmais167_vagas_turno_check da 167 (fim - inicio <= interval '24 hours'). */
+export const TURNO_MAX_MINUTOS = 24 * 60;
+
+export type EntradaTurno = { data: string; horaInicio: string; horaFim: string };
+
+/**
+ * Turno real → a entrada que o comando de vaga da F1 recebe (data local do início e as duas horas), ou null quando o comando
+ * não consegue representá-lo: duração fora de (0, 24 h] do CHECK da 167, horas iguais (turno vazio, C10: exatamente 24 h
+ * cai aqui) ou instantes que a reconstrução por intervaloLocal (o mesmo turnoLocal do comando) não devolve exatamente
+ * (mais de 24 h, mudança de fuso). M02-F1c.1 r2 (P2-1 do Astra): a sugestão só oferece turnos que a F1 grava.
+ */
+export function entradaDoTurno(t: Intervalo): EntradaTurno | null {
+  const duracao = t.fim.getTime() - t.inicio.getTime();
+  if (!(duracao > 0) || duracao > TURNO_MAX_MINUTOS * 60000) return null;
+  const ini = localSaoPaulo(t.inicio), fim = localSaoPaulo(t.fim);
+  const e = { data: ini.slice(0, 10), horaInicio: ini.slice(11, 16), horaFim: fim.slice(11, 16) };
+  if (turnoVazio(e.horaInicio, e.horaFim)) return null;
+  const r = intervaloLocal(e.data, e.horaInicio, e.horaFim);
+  return r.inicio.getTime() === t.inicio.getTime() && r.fim.getTime() === t.fim.getTime() ? e : null;
+}
+
 /**
  * Horário da festa no snapshot da versão vigente: data obrigatória; horários opcionais ("HH:MM" ou "HH:MM:SS").
  * Unidade (C7): estabelecimento e salão do fechamento da festa, lidos pelo serviço; ausentes = não informados.

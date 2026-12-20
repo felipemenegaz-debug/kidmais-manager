@@ -10,7 +10,7 @@ import ts from "typescript";
 import type { Client } from "pg";
 import { hashToken } from "../autenticacao/senha.ts";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
-import { cod, comercial, empresa, executor, porTransacao, SENHA_FALSA, vincular } from "../marketing/harness-postgres.ts";
+import { cliente, cod, comercial, empresa, executor, fechamento, porTransacao, SENHA_FALSA, vincular } from "../marketing/harness-postgres.ts";
 
 /**
  * M02-F1c.1 — regra de equipe por pacote pelo serviço real, no PostgreSQL DESCARTÁVEL:
@@ -218,6 +218,92 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
     // Isolamento no banco: a regra de B guarda a empresa B, as de A a empresa A.
     assert.deepEqual((await c3.query("SELECT pacote_id::text AS p, empresa_id::text AS e FROM equipe_regras WHERE empresa_id = ANY($1::uuid[]) ORDER BY empresa_id = $2::uuid DESC", [[A, B], A])).rows,
       [{ p: pA, e: A }, { p: pB, e: B }]);
+
+    // r2, P3-3 do Astra: identificador malformado é 404 (igual a inexistente), sem erro de tipo do banco.
+    for (const ruim of ["-".repeat(36), "nao-e-uuid", `${pA}x`, "g".repeat(8) + pA.slice(8)]) {
+      await assert.rejects(naTela(c1, () => sv.consultarRegra(ruim, gA.ctx())), erro(404, new RegExp(sv.MSG_PACOTE_NAO_ENCONTRADO)), ruim);
+    }
+
+    // r2, P3-4 do Astra: rótulo com caractere nulo ou com chave longa depois de normalizar é 400 de campo, nada muda.
+    const revAntes = (await naTela(c1, () => sv.consultarRegra(pA, gA.ctx()))).regra!.revisao;
+    await assert.rejects(naTela(c1, () => sv.salvarRegra(envio(pA, revAntes, { funcoes: [{ rotulo: "Moni\u0000tor", minutosAntes: 0, minutosDepois: 0 }] }), gA.ctx())), erro(400, /caractere inválido/));
+    await assert.rejects(naTela(c1, () => sv.salvarRegra(envio(pA, revAntes, { funcoes: [{ rotulo: "\u0130".repeat(31), minutosAntes: 0, minutosDepois: 0 }] }), gA.ctx())), erro(400, /longo demais/));
+    // r2, P2-1 do Astra: folga que nunca cabe num turno de menos de 24 h recusa no salvamento.
+    await assert.rejects(naTela(c1, () => sv.salvarRegra(envio(pA, revAntes, { funcoes: [{ rotulo: "Limpeza", minutosAntes: 720, minutosDepois: 719 }], faixas: [] }), gA.ctx())), erro(400, /passam de 1438 min/));
+    assert.equal((await naTela(c1, () => sv.consultarRegra(pA, gA.ctx()))).regra!.revisao, revAntes, "recusas não mudam a revisão");
+
+    // r2, P3-7 do Astra: as leituras não travam o tenant. Outra conexão segura a linha da empresa A (a trava que a
+    // gravação toma); as duas leituras concluem mesmo assim, sem nenhum FOR UPDATE no caminho.
+    await c2.query("BEGIN");
+    try {
+      await c2.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [A]);
+      capturado = [];
+      const prazo = (ms: number) => new Promise((_r, rej) => setTimeout(() => rej(new Error("a leitura ficou esperando a trava do tenant")), ms));
+      const [lidas, lida] = await Promise.race([
+        Promise.all([naTela(c1, () => sv.consultarRegras(gA.ctx())), naTela(c1, () => sv.consultarRegra(pA, gA.ctx()))]),
+        prazo(5000),
+      ]) as [Awaited<ReturnType<Servico["consultarRegras"]>>, Awaited<ReturnType<Servico["consultarRegra"]>>];
+      const sqlLeitura = capturado; capturado = null;
+      assert.equal(lidas.disponivel, true); assert.equal(lida.regra!.revisao, revAntes);
+      assert.deepEqual(sqlLeitura.filter((s) => /FOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)|pg_advisory/i.test(s)), [], "nenhuma trava nas leituras");
+      assert.ok(sqlLeitura.some((s) => /READ ONLY/i.test(s)), "leitura em transação somente leitura");
+    } finally { capturado = null; await c2.query("ROLLBACK"); }
+    // A gravação continua travando: com a empresa segura por outra conexão, ela espera.
+    await c2.query("BEGIN");
+    try {
+      await c2.query("SELECT id FROM empresas WHERE id = $1::uuid FOR UPDATE", [A]);
+      const grava = naTela(c1, () => sv.salvarRegra(envio(pA, revAntes), gA.ctx()));
+      await esperarBloqueio(c3, pid1, pid2);
+      await c2.query("ROLLBACK");
+      assert.equal((await grava).revisao, revAntes + 1);
+    } catch (e) { await c2.query("ROLLBACK").catch(() => {}); throw e; }
+
+    // r2, P2-2 do Astra: sem teto de 200 pacotes. Empresa com 201 pacotes vigentes: o 201º aparece por último (ordem
+    // estável por ordem de exibição, nome e id), abre e grava como qualquer outro.
+    const { C } = await emTx(async () => {
+      const C = await empresa(c3, "Buffet Regra C sintético 201 pacotes");
+      await c3.query(`INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente)
+        SELECT $1::uuid, 'P' || g, 'Pacote ' || lpad(g::text, 3, '0'), g, true, true FROM generate_series(1, 201) g`, [C]);
+      return { C };
+    });
+    const gC = await pessoa(C, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão C");
+    const listaC = await naTela(c1, () => sv.consultarRegras(gC.ctx()));
+    assert.equal(listaC.pacotes.length, 201, "o 201º pacote vigente aparece");
+    const nomes = (await c3.query<{ id: string; nome: string }>("SELECT id::text AS id, nome FROM pacotes WHERE empresa_id = $1::uuid ORDER BY ordem_exibicao, nome, id", [C])).rows;
+    assert.deepEqual(listaC.pacotes.map((p) => p.id), nomes.map((p) => p.id), "ordem estável");
+    const p201 = nomes[200].id;
+    assert.equal(nomes[200].nome, "Pacote 201");
+    assert.equal((await naTela(c1, () => sv.consultarRegra(p201, gC.ctx()))).regra, null);
+    assert.equal((await naTela(c1, () => sv.salvarRegra(envio(p201, 0), gC.ctx()))).revisao, 1);
+    const listaC2 = await naTela(c1, () => sv.consultarRegras(gC.ctx()));
+    assert.deepEqual(listaC2.pacotes.at(-1), { ...listaC2.pacotes.at(-1)!, id: p201, temRegra: true, revisao: 1, faixas: 2 });
+
+    // Prova inversa da exclusão (r2): pacote arquivado mas contratado (fechamento usa o pacote) com regra populada.
+    // A exclusão recusa com 409 e preserva o pacote, o cabeçalho da regra e as filhas.
+    const D = await emTx(async () => {
+      const D = await empresa(c3, "Buffet Regra D sintético contratado");
+      const base = await comercial(c3, D);
+      const cli = await cliente(c3, D, "Família sintética D", null);
+      // A entrada da agenda exige a trava compartilhada da configuração (KD114), como nas rotas reais.
+      await c3.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [D]);
+      await fechamento(c3, D, base, cli, { data: "2027-03-10", status: "CONTRATO_ASSINADO" });
+      return { id: D, pacote: base.pacote };
+    });
+    const gD = await pessoa(D.id, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão D");
+    await naTela(c1, () => sv.salvarRegra(envio(D.pacote, 0), gD.ctx()));
+    const contar = async () => (await c3.query(`SELECT
+        (SELECT count(*) FROM pacotes WHERE id = $1::uuid)::int AS pacote,
+        (SELECT count(*) FROM equipe_regras WHERE pacote_id = $1::uuid)::int AS regra,
+        (SELECT count(*) FROM equipe_regra_funcoes WHERE empresa_id = $2::uuid)::int AS funcoes,
+        (SELECT count(*) FROM equipe_regra_faixas WHERE empresa_id = $2::uuid)::int AS faixas,
+        (SELECT count(*) FROM equipe_regra_faixa_funcoes WHERE empresa_id = $2::uuid)::int AS quantidades`, [D.pacote, D.id])).rows[0];
+    const antesD = await contar();
+    assert.deepEqual(antesD, { pacote: 1, regra: 1, funcoes: 2, faixas: 2, quantidades: 4 });
+    const pacotesSv = exigirCjs(resolve(raiz, "lib/comercial/pacotes-admin.ts")) as Pacotes;
+    await c3.query("UPDATE pacotes SET arquivado_em = now(), ativo = false WHERE id = $1::uuid", [D.pacote]);
+    await assert.rejects(emTx(() => pacotesSv.excluirPacoteArquivadoAdmin(executor(c3), D.pacote, { empresaId: D.id, usuarioId: gD.u, requestId: randomUUID(), motivo: "Teste regra contratado" })),
+      (e) => (e as { httpStatus?: number; code?: string }).httpStatus === 409 && (e as { code?: string }).code === "EM_USO" && /já foi usado em uma festa ou contrato/.test((e as Error).message));
+    assert.deepEqual(await contar(), antesD, "nada apagado");
 
     // Exclusão de pacote arquivado com regra: a regra sai junto (é configuração do próprio pacote), nada de outra empresa muda.
     const pacotes = exigirCjs(resolve(raiz, "lib/comercial/pacotes-admin.ts")) as Pacotes;

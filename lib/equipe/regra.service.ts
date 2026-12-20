@@ -1,9 +1,12 @@
-import { withTransaction } from '../db/postgres';
+import { withTransacaoLeitura, withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
-import { revalidarTenant } from '../saas/provar-tenant';
+import { consultarSessao } from '../autenticacao/service';
+import { provarTenantParaLeitura, revalidarTenant } from '../saas/provar-tenant';
+import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
 import { veValores } from './domain';
-import { abrir, capacidades, type Contexto } from './service';
+import { MSG_EQUIPE_INDISPONIVEL } from './lista-festas.service';
+import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
 
 /**
@@ -43,11 +46,16 @@ async function pacotesDaEmpresa(tx: DbExecutor, empresaId: string) {
     FROM pacotes p
     LEFT JOIN equipe_regras r ON r.empresa_id = p.empresa_id AND r.pacote_id = p.id
     WHERE p.empresa_id = $1::uuid AND p.vigente AND p.arquivado_em IS NULL
-    ORDER BY p.ativo DESC, p.ordem_exibicao, p.nome, p.id LIMIT 200`, [empresaId])).rows;
+    ORDER BY p.ativo DESC, p.ordem_exibicao, p.nome, p.id`, [empresaId])).rows;
+  // r2 (P2-2 do Astra): sem teto. Todo pacote vigente da empresa precisa aparecer para ganhar regra; o volume é o do
+  // catálogo de um buffet (dezenas), e a ordem termina no id para ser estável.
 }
 
+/** UUID canônico (8-4-4-4-12). Outro texto responde como pacote inexistente, sem chegar ao ::uuid (r2, P3-3 do Astra). */
+const UUID_CANONICO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function pacoteNoTenant(tx: DbExecutor, empresaId: string, pacoteId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(pacoteId)) return undefined;
+  if (!UUID_CANONICO.test(pacoteId)) return undefined;
   return (await tx.query<{ id: string; nome: string; ativo: boolean }>(
     'SELECT id::text AS id, nome, ativo FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid', [pacoteId, empresaId])).rows[0];
 }
@@ -82,32 +90,40 @@ async function lerRegra(tx: DbExecutor, empresaId: string, pacoteId: string, ges
   };
 }
 
+/**
+ * Abertura das LEITURAS (r2, P3-7 do Astra): mesma ordem da página Equipes da F1b (lista-festas.service.ts) — ambiente →
+ * sessão sem trava → prova de tenant sem trava → 503 sem a 167 → FESTA_CONSULTAR —, tudo dentro de withTransacaoLeitura
+ * (REPEATABLE READ READ ONLY). Abrir a regra não serializa com outra tela da mesma empresa nem espera trava de empresa.
+ */
+async function abrirLeitura(tx: DbExecutor, ctx: Contexto) {
+  await validarAmbienteFesta(tx);
+  const s = await consultarSessao(ctx.token, tx, false);
+  const tenant = await provarTenantParaLeitura(tx, s, ctx.empresaSolicitada);
+  exigir(await schemaInstalado(tx), MSG_EQUIPE_INDISPONIVEL, 503);
+  const caps = (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
+    [tenant.membershipId, tenant.empresaComprovada])).rows.map((r) => r.capacidade);
+  exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
+  return { tenant, gestao: veValores(tenant.papelAtual) };
+}
+
 /** Lista dos pacotes vigentes da empresa com a situação da regra. Sem a 169: { disponivel: false } e nada mais. */
 export async function consultarRegras(ctx: Contexto) {
-  return withTransaction(async (tx) => {
-    const { tenant } = await abrir(tx, ctx, false);
-    const caps = await capacidades(tx, tenant);
-    exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-    const gestao = veValores(tenant.papelAtual);
-    if (!(await regraInstalada(tx))) { await revalidarTenant(tx, tenant); return { disponivel: false as const, podeEditar: false, veValores: gestao, pacotes: [] }; }
+  return withTransacaoLeitura(async (tx) => {
+    const { tenant, gestao } = await abrirLeitura(tx, ctx);
+    if (!(await regraInstalada(tx))) return { disponivel: false as const, podeEditar: false, veValores: gestao, pacotes: [] };
     const pacotes = await pacotesDaEmpresa(tx, tenant.empresaComprovada);
-    await revalidarTenant(tx, tenant);
     return { disponivel: true as const, podeEditar: gestao, veValores: gestao, pacotes };
   });
 }
 
 /** Regra de um pacote da empresa (null quando o pacote ainda não tem regra). */
 export async function consultarRegra(pacoteId: string, ctx: Contexto) {
-  return withTransaction(async (tx) => {
-    const { tenant } = await abrir(tx, ctx, false);
-    const caps = await capacidades(tx, tenant);
-    exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-    const gestao = veValores(tenant.papelAtual);
-    if (!(await regraInstalada(tx))) { await revalidarTenant(tx, tenant); return { disponivel: false as const, podeEditar: false, veValores: gestao, pacote: null, regra: null }; }
+  return withTransacaoLeitura(async (tx) => {
+    const { tenant, gestao } = await abrirLeitura(tx, ctx);
+    if (!(await regraInstalada(tx))) return { disponivel: false as const, podeEditar: false, veValores: gestao, pacote: null, regra: null };
     const pacote = await pacoteNoTenant(tx, tenant.empresaComprovada, pacoteId);
     exigir(pacote, MSG_PACOTE_NAO_ENCONTRADO, 404);
     const regra = await lerRegra(tx, tenant.empresaComprovada, pacote.id, gestao);
-    await revalidarTenant(tx, tenant);
     return { disponivel: true as const, podeEditar: gestao, veValores: gestao, pacote, regra };
   });
 }

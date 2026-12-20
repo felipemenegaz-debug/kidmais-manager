@@ -14,6 +14,12 @@
 .exemplo{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 12px;margin-bottom:12px}
 .vagas li{display:flex;flex-wrap:wrap;gap:4px 16px;padding:10px 14px;border-left:3px solid var(--emerald-accent, #2dd4bf);background:var(--input-bg);border-radius:8px}
 .remover{justify-self:start}
+/* r2: grupo por faixa (fieldset + legenda) e funções que pedem ajuste de folga (laranja = alerta). */
+.grupoFaixa{border:0;margin:0;padding:0;min-width:0;display:grid;gap:12px}
+.legenda{padding:0;font-weight:600}
+.ajustes{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.ajustes li{display:grid;gap:4px;padding:10px 14px;border-left:3px solid #FF7A3D;background:var(--input-bg);border-radius:8px}
+.ajustes strong{color:#FF7A3D}
 @media(max-width:600px){
   .funcao{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .funcao .nome{grid-column:1 / -1}

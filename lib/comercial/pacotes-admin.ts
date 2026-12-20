@@ -619,15 +619,32 @@ const TABELAS_DO_PROPRIO_PACOTE = new Set([
   "regras_desconto_pacote",
   "precos_pacote",
   "tabela_preco_escopos",
-  // 169 (M02-F1c.1): a regra de equipe é configuração do próprio pacote (revisão concreta) e sai junto com ele. É a
-  // única FK composta para pacotes, (empresa_id, pacote_id) → pacotes(empresa_id, id); as filhas são apagadas abaixo.
-  "equipe_regras",
 ]);
 
-/** 169 instalada (regra de equipe por pacote). Sem ela, a exclusão segue como antes. */
-async function regraEquipeInstalada(tx: DbExecutor) {
-  const r = await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.equipe_regras') IS NOT NULL AS ok`);
-  return r.rows[0]?.ok === true;
+/**
+ * 169 (M02-F1c.1): a regra de equipe é configuração do próprio pacote (revisão concreta) e sai junto com ele. A exceção
+ * à recusa de FK composta vale SÓ para esta FK conhecida, pelo nome (r2, P3-5 do Astra): outra FK composta em
+ * equipe_regras, ou em qualquer tabela, continua bloqueando a exclusão.
+ */
+const FK_REGRA_EQUIPE = { tabela: "equipe_regras", nome: "kidmais169_regras_pacote_fk" } as const;
+type VinculoPacote = { tabela: string; coluna: string; composto: boolean; nome: string };
+const ehFkRegraEquipe = (v: VinculoPacote) => v.tabela === FK_REGRA_EQUIPE.tabela && v.nome === FK_REGRA_EQUIPE.nome;
+
+/**
+ * Sentinela do catálogo da 169 antes de qualquer DELETE (r2, P3-5 do Astra): ausente (nenhuma das quatro tabelas nem a
+ * FK) → exclusão como antes; completa (as quatro e a FK conhecida) → a regra sai junto; qualquer outro estado → 409 sem
+ * apagar nada.
+ */
+async function estadoRegraEquipe(tx: DbExecutor, vinculos: VinculoPacote[]): Promise<"AUSENTE" | "COMPLETA"> {
+  const r = await tx.query<{ presentes: number }>(`SELECT ((to_regclass('public.equipe_regras') IS NOT NULL)::int
+      + (to_regclass('public.equipe_regra_faixas') IS NOT NULL)::int
+      + (to_regclass('public.equipe_regra_funcoes') IS NOT NULL)::int
+      + (to_regclass('public.equipe_regra_faixa_funcoes') IS NOT NULL)::int) AS presentes`);
+  const presentes = Number(r.rows[0]?.presentes ?? -1);
+  const fk = vinculos.some(ehFkRegraEquipe);
+  if (presentes === 0 && !fk) return "AUSENTE";
+  if (presentes === 4 && fk) return "COMPLETA";
+  recusar("EM_USO", "A regra de equipe deste banco está incompleta. O pacote não foi apagado.", 409);
 }
 
 function identificadorSql(nome: string) {
@@ -884,8 +901,8 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   const atual = await buscar(tx, ctx.empresaId, id, true);
   if (!atual) recusar("NAO_ENCONTRADO", "Pacote não encontrado nesta empresa.", 404);
   if (!atual.arquivadoEm) recusar("NAO_ARQUIVADO", "Arquive o pacote antes de excluir.", 409);
-  const vinculos = await tx.query<{ tabela: string; coluna: string; composto: boolean }>(
-    `SELECT c.relname AS tabela, a.attname AS coluna, cardinality(fk.conkey) <> 1 AS composto
+  const vinculos = await tx.query<VinculoPacote>(
+    `SELECT c.relname AS tabela, a.attname AS coluna, cardinality(fk.conkey) <> 1 AS composto, fk.conname AS nome
        FROM pg_constraint fk
        JOIN pg_class c ON c.oid = fk.conrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -894,11 +911,11 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
         AND fk.confrelid = 'public.pacotes'::regclass
         AND n.nspname = 'public'`,
   );
-  if (vinculos.rows.some((vinculo) => vinculo.composto && !TABELAS_DO_PROPRIO_PACOTE.has(vinculo.tabela))) {
+  if (vinculos.rows.some((vinculo) => vinculo.composto && !ehFkRegraEquipe(vinculo))) {
     recusar("EM_USO", "Este pacote tem um vínculo que esta exclusão não consegue conferir. Ele não foi apagado.", 409);
   }
   for (const vinculo of vinculos.rows) {
-    if (TABELAS_DO_PROPRIO_PACOTE.has(vinculo.tabela)) continue;
+    if (TABELAS_DO_PROPRIO_PACOTE.has(vinculo.tabela) || ehFkRegraEquipe(vinculo)) continue;
     const tabela = identificadorSql(vinculo.tabela);
     const coluna = identificadorSql(vinculo.coluna);
     const contagem = await tx.query<{ n: number }>(
@@ -949,6 +966,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   if (escopoPublicado.rows[0]) {
     recusar("EM_USO", "Este pacote já entrou numa tabela de preços protegida. Ele não pode ser apagado.", 409);
   }
+  const regraEquipe = await estadoRegraEquipe(tx, vinculos.rows);
   await registrarMutacao(tx, ctx, "PACOTE_EXCLUIDO", id, atual, null, ctx.motivo ?? "PACOTE_EXCLUIDO");
   await tx.query(
     `DELETE FROM tabela_preco_escopo_faixas f
@@ -964,7 +982,7 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   await tx.query(`DELETE FROM pacote_adicionais WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
-  if (await regraEquipeInstalada(tx)) {
+  if (regraEquipe === "COMPLETA") {
     await tx.query(`DELETE FROM equipe_regra_faixa_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_faixas WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
