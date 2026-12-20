@@ -202,3 +202,96 @@ test('r6 (P3 da Fable): o aviso do aceite que encerra só diz "convide de novo" 
   const tela = fs.readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
   assert.match(tela, /\{a\.mensagem\}\{a\.tipo === 'ACEITE_ENCERRA' && convites\?\.instalado && convites\.convitesNoPlano \? ' Depois de salvar, convide de novo\.' : ''\}/);
 });
+
+/** Usabilidade (20/12, teste de Felipe em staging): "Adicionar reserva" à vista com a lista vazia; o formulário aberto vem para a vista com foco. */
+const dentroDeDetails = (a: unknown, alvo: Elemento) => elementos(a).filter(e => e.type === 'details').some(d => elementos(d).includes(alvo));
+function semReservas() { const c = convites(false); Object.assign(c.vagas[0], { reservas: [], oQueFazer: 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.' }); return c; }
+
+test('usabilidade: com zero reservas "Adicionar reserva" fica à vista (fora de details), sem "Reservas em ordem (0)"; um botão só por vaga', async () => {
+  let a = await pronto(montar(semReservas, []));
+  let bs = elementos(a).filter(e => e.type === 'button' && texto(e) === 'Adicionar reserva');
+  assert.equal(bs.length, 1);
+  assert.equal(bs[0].props['aria-label'], 'Adicionar reserva para Monitor');
+  assert.equal(dentroDeDetails(a, bs[0]), false, 'o botão não pode ficar dentro de um bloco recolhido');
+  assert.doesNotMatch(texto(a), /Reservas em ordem \(0\)/);
+  assert.match(texto(a), /O que fazer agora: Vaga descoberta\. Toque em Adicionar reserva/);
+  // Com reservas: a lista aparece, e o botão continua um só e fora dela.
+  a = await pronto(montar(() => convites(false), []));
+  bs = elementos(a).filter(e => e.type === 'button' && texto(e) === 'Adicionar reserva');
+  assert.equal(bs.length, 1);
+  assert.equal(dentroDeDetails(a, bs[0]), false);
+  assert.match(texto(a), /Reservas em ordem \(1\)/);
+  // Fora do plano ou sem poder operar: sem botão.
+  assert.equal(botao(await pronto(montar(() => convites(false, false), [])), 'Adicionar reserva'), undefined);
+});
+
+type Falso = { rolou: unknown[]; focos: Array<unknown>; seletores: string[] };
+function editorFalso(altura: number, comCampo = true) {
+  const visto: Falso = { rolou: [], focos: [], seletores: [] };
+  const no = (nome: string) => ({ focus: (o: unknown) => { visto.focos.push([nome, o]); } });
+  const ed = { getBoundingClientRect: () => ({ height: altura }), scrollIntoView: (o: unknown) => { visto.rolou.push(o); },
+    querySelector: (sel: string) => { visto.seletores.push(sel); return sel.startsWith('input') ? (comCampo ? no('campo') : null) : no('botao'); } };
+  return { ed, visto };
+}
+
+test('usabilidade: abrir "Aprovar" rola o formulário para a vista e foca o primeiro campo; trocar de alvo repete; mesmo alvo não repete', async () => {
+  const g = globalThis as { window?: unknown };
+  const antes = g.window;
+  let reduz = false;
+  g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true, innerHeight: 800, matchMedia: (q: string) => ({ matches: reduz && q === '(prefers-reduced-motion: reduce)' }) };
+  try {
+    const m = montar(() => convites(false), []);
+    await pronto(m);
+    const abrir = async (rotulo: string, altura: number, comCampo = true) => {
+      const a = await clicar(m, rotulo);
+      const f = elementos(a).find(e => e.type === 'form' && e.props.ref) as Elemento; assert.ok(f, 'formulário aberto');
+      const { ed, visto } = editorFalso(altura, comCampo);
+      (f.props.ref as { current: unknown }).current = ed; m.t.efeitos();
+      return { a, visto };
+    };
+    let r = await abrir('Aprovar de novo Ana Souza', 400);
+    assert.match(texto(r.a), /Aprovar reserva de Ana Souza/);
+    assert.deepEqual(r.visto.rolou, [{ block: 'center', behavior: 'smooth' }]);
+    assert.deepEqual(r.visto.focos, [['campo', { preventScroll: true }]]);
+    assert.match(r.visto.seletores[0], /^input:not\(\[type=hidden\]\):not\(:disabled\),select:not\(:disabled\),textarea:not\(:disabled\)$/);
+    // Novo render com o mesmo alvo (por exemplo, ao digitar): não rola nem tira o foco de onde está.
+    m.render(); m.t.efeitos();
+    assert.equal(r.visto.rolou.length, 1); assert.equal(r.visto.focos.length, 1);
+    // Outro alvo, menos movimento pedido, formulário mais alto que a janela e sem campo livre: começa pelo topo, sem animação, foco no botão.
+    reduz = true;
+    r = await abrir('Adicionar reserva', 900, false);
+    assert.match(texto(r.a), /Adicionar reserva para Monitor/);
+    assert.deepEqual(r.visto.rolou, [{ block: 'start', behavior: 'auto' }]);
+    assert.deepEqual(r.visto.focos, [['botao', { preventScroll: true }]]);
+    assert.equal(r.visto.seletores[1], 'button:not(:disabled)');
+  } finally { g.window = antes; }
+});
+
+test('usabilidade: ao cancelar, o foco volta ao botão que abriu o formulário (se ainda existe e o foco ficou sem dono)', async () => {
+  const g = globalThis as { window?: unknown; document?: unknown };
+  const antesW = g.window, antesD = g.document;
+  let focos = 0;
+  const abridor = { isConnected: true, focus: () => { focos++; } };
+  const corpo = {};
+  const doc = { body: corpo, activeElement: abridor as unknown };
+  g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true, innerHeight: 800 }; g.document = doc;
+  try {
+    const m = montar(() => convites(false), []);
+    await pronto(m);
+    await clicar(m, 'Aprovar de novo Ana Souza'); m.t.efeitos();
+    assert.equal(focos, 0);
+    doc.activeElement = corpo; // o formulário some e o foco cai no corpo da página
+    await clicar(m, 'Cancelar'); m.t.efeitos();
+    assert.equal(focos, 1, 'foco devolvido ao botão que abriu');
+    m.render(); m.t.efeitos();
+    assert.equal(focos, 1, 'uma vez só');
+    // Se a pessoa já levou o foco para outro lugar, a tela não o toma de volta.
+    doc.activeElement = abridor; await clicar(m, 'Aprovar de novo Ana Souza'); m.t.efeitos();
+    doc.activeElement = { outro: true }; await clicar(m, 'Cancelar'); m.t.efeitos();
+    assert.equal(focos, 1);
+    // Botão que saiu da tela: nada a focar.
+    doc.activeElement = abridor; await clicar(m, 'Aprovar de novo Ana Souza'); m.t.efeitos();
+    abridor.isConnected = false; doc.activeElement = corpo; await clicar(m, 'Cancelar'); m.t.efeitos();
+    assert.equal(focos, 1);
+  } finally { g.window = antesW; g.document = antesD; }
+});

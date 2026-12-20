@@ -113,6 +113,16 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
   if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
   return partes.join(' · ');
 }
+const CAMPO_EDITAVEL = 'input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)';
+/** Usabilidade (20/12): o formulário aberto vem para a vista (sem animação para quem pede menos movimento) e o foco vai ao primeiro campo; sem campo livre, ao primeiro botão. */
+export function mostrarEditor(ed: HTMLElement | null) {
+  if (!ed) return;
+  const w = typeof window === 'undefined' ? null : window;
+  const calmo = !!w?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const alto = !!w && ed.getBoundingClientRect().height > w.innerHeight;
+  ed.scrollIntoView({ block: alto ? 'start' : 'center', behavior: calmo ? 'auto' : 'smooth' });
+  (ed.querySelector<HTMLElement>(CAMPO_EDITAVEL) ?? ed.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+}
 const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}`
   : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
 
@@ -178,6 +188,19 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (estado.fase === 'LIVRE' && antes === 'AVISOS') editorRef.current?.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea')?.focus();
   }, [estado.fase]);
 
+  // Usabilidade (20/12): abrir ou trocar de formulário rola o editor para a vista e foca o primeiro campo. Ao fechar (cancelar ou
+  // salvar, depois da recarga), o foco volta ao botão que abriu, se ele ainda existir e o foco tiver ficado sem dono.
+  const alvoAberto = alvoDoForm(form);
+  const abridor = useRef<HTMLElement | null>(null);
+  const alvoMostrado = useRef('');
+  useEffect(() => {
+    const antes = alvoMostrado.current; alvoMostrado.current = alvoAberto;
+    if (alvoAberto) { if (alvoAberto !== antes) mostrarEditor(editorRef.current); return; }
+    if (recarregando) return;
+    const b = abridor.current; abridor.current = null;
+    if (b?.isConnected && (!document.activeElement || document.activeElement === document.body)) b.focus();
+  }, [alvoAberto, recarregando]);
+
   /** Aplica a regra única do envio; o efeito ENVIAR dispara o POST. Devolve o efeito para quem chamou. */
   function despachar(p: Pedido) {
     const r = decidir(envio.current, p, { chave: () => crypto.randomUUID(), seq: () => ++seq.current });
@@ -196,6 +219,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return false;
     }
     if (despachar({ tipo: 'TROCAR_ALVO', alvo: alvoDoForm(novo) }).tipo === 'RECUSAR') return false;
+    if (novo && typeof document !== 'undefined') abridor.current = document.activeElement as HTMLElement | null;
     sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
     setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n));
     return true;
@@ -375,7 +399,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {pode && !c.convite && c.proxima && !v.titular && !v.revisar && <div className={styles.actions}>
         <button type="button" className={styles.primary} disabled={travado} onClick={() => { const r = c.reservas.find(x => x.id === c.proxima!.reservaId); if (r) abrir({ tipo: 'oferta', vaga: v, reserva: r }); }}>Convidar {c.proxima.nome}</button>
       </div>}
-      {(c.reservas.length > 0 || pode) && <details open={c.reservas.length > 0 && !v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
+      {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })} aria-label={`Adicionar reserva para ${v.funcao}`}>Adicionar reserva</button></div>}
+      {c.reservas.length > 0 && <details open={!v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
         {c.reservas.map((r, i) => <div key={r.id} className={styles.row}>
           <p><strong>{i + 1}. {r.nome}</strong>{r.ativo ? '' : ' · inativo'} · {ESTADO_DA_RESERVA(r)}
             {dados.veValores && r.aprovada ? ` · ${reais(r.valorCentavos)} (${r.compensacaoCentavos ? `compensação ${textoCompensacao(r.compensacaoCentavos)}` : textoCompensacao(r.compensacaoCentavos)})` : ''}{r.jaConvidado ? ' · já convidada nesta vaga' : ''}</p>
@@ -387,7 +412,6 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
             <button type="button" aria-label={`Remover ${r.nome}`} disabled={travado || c.convite?.prestadorId === r.prestadorId} onClick={() => { if (window.confirm(`Remover ${r.nome} da lista de reservas?`)) comandoRapido(v.id, { acao: 'remover_reserva', revisao: c.revisao, lista: c.lista, reservaId: r.id }, 'Reserva removida.'); }}>Remover</button>
           </div>}
         </div>)}
-        {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })}>Adicionar reserva</button></div>}
       </details>}
       {c.historico.length > 0 && <details><summary>Convites desta vaga ({c.historico.length})</summary>
         {c.historico.map(h => <p key={h.id}>{quando(h.criadoEm)} · {h.nome} · {ESTADO_CONVITE[h.estado] ?? h.estado}{h.motivoFim ? ` (${h.motivoFim})` : ''}{dados.veValores && h.valorCentavos != null ? ` · ${reais(h.valorCentavos)}` : ''}</p>)}</details>}

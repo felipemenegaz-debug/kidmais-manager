@@ -402,6 +402,18 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
     });
 
     // ---------------------------------------------------------------- Termos: 180 aprovado não vira 220 nem outro turno
+    await t.test("usabilidade (20/12): O que fazer agora fala com quem lê: Gestão aprova, operador pede à Gestão, lista vazia cita o botão", async () => {
+      const p = await festaFormal(A);
+      const lia = await prestador("Lia Texto Sintética");
+      const vagaId = await novaVaga(p);
+      for (const g of [gA, opA]) assert.equal((await vagaC(p, vagaId, g)).oQueFazer, "Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.");
+      const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: lia }) as { reservaId: string };
+      assert.equal((await vagaC(p, vagaId)).oQueFazer, "Vaga descoberta. Aprove uma reserva com valor e compensação para poder convidar.");
+      assert.equal((await vagaC(p, vagaId, opA)).oQueFazer, "Vaga descoberta. Peça à Gestão para aprovar uma reserva com valor e compensação.");
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+      for (const g of [gA, opA]) assert.equal((await vagaC(p, vagaId, g)).oQueFazer, "Vaga descoberta. Próxima reserva: Lia Texto Sintética. Crie o convite com um toque.");
+    });
+
     await t.test("reserva aprovada a R$ 180 não recebe oferta de R$ 220 nem de outro turno; não Gestão não manda valor nem aprova", async () => {
       const p = await festaFormal(A);
       const bia = await prestador("Bia Termos Sintética");

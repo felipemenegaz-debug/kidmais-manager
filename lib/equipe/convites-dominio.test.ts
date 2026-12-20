@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  FORMATO_SEGREDO, hashSegredo, hashTermos, linkDoConvite, linkWhatsApp, mensagemPronta, novoSegredo, ordemValida, PRAZO_MAX_MINUTOS,
+  FORMATO_SEGREDO, hashSegredo, hashTermos, linkDoConvite, linkWhatsApp, mensagemPronta, novoSegredo, oQueFazer, ordemValida, PRAZO_MAX_MINUTOS,
   PRAZO_MIN_MINUTOS, proximaReserva, segredoConfere, situacaoDaVaga, termosDaVaga, textoCompensacao, TOKEN_CONFLITO_RE, tokenConflito, vencida, versaoDaLista,
 } from './convites-dominio.ts';
 import { spawnSync } from 'node:child_process';
@@ -186,4 +186,25 @@ test('r3: datas do painel em dd/mm às hh:mm (São Paulo) e valor da página pú
   assert.match(textoValor(123456), /^R\$\s1\.234,56$/);
   assert.equal(textoValor(null), 'a combinar com o buffet');
   assert.match(textoCompensacao(5000), /^R\$\s50,00$/);
+});
+
+test('usabilidade (20/12): "O que fazer agora" fala com quem lê (Gestão aprova; operador pede à Gestão; lista vazia cita o botão)', () => {
+  const base = { noPlano: true, pendente: false, proxima: null, aprovadas: 0, reservas: 1, prazo: null };
+  const gestao = { ...base, gestao: true, opera: true }, operador = { ...base, gestao: false, opera: true };
+  assert.equal(oQueFazer('DESCOBERTA', gestao), 'Vaga descoberta. Aprove uma reserva com valor e compensação para poder convidar.');
+  assert.equal(oQueFazer('DESCOBERTA', operador), 'Vaga descoberta. Peça à Gestão para aprovar uma reserva com valor e compensação.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0, opera: false }), 'Vaga descoberta. A lista de reservas está vazia.');
+  assert.equal(oQueFazer('RECUSADA', { ...gestao, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: aprove ou adicione outra.');
+  assert.equal(oQueFazer('RECUSADA', { ...operador, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: peça à Gestão para aprovar outra ou adicione outra.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Aprove de novo uma reserva com os termos atuais.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Peça à Gestão para aprovar de novo uma reserva com os termos atuais.');
+  // Nenhuma frase manda a Gestão pedir à Gestão.
+  for (const sit of ['AGUARDANDO', 'RECUSADA', 'VENCIDA', 'DESCOBERTA'] as const) for (const reservas of [0, 1]) for (const aprovadas of [0, 1]) for (const reconvidar of [false, true]) for (const pendente of [false, true])
+    assert.doesNotMatch(String(oQueFazer(sit, { ...gestao, reservas, aprovadas, reconvidar, pendente, prazo: '05/06 às 12:00' })), /Gestão/, sit);
+  // O que não depende de quem lê continua igual.
+  assert.equal(oQueFazer('VENCIDA', { ...operador, proxima: 'Eva' }), 'Convite venceu sem resposta. Próxima reserva: Eva. Crie o convite com um toque.');
+  assert.equal(oQueFazer('COBERTA', gestao), null);
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, noPlano: false }), null);
 });

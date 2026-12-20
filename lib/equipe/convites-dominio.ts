@@ -110,3 +110,24 @@ export { linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao, textoVal
 export const tokenConflito = (c: { designacao_id: string; inicio: Date | string; fim: Date | string }) =>
   `${c.designacao_id}|${new Date(c.inicio).toISOString()}|${new Date(c.fim).toISOString()}`;
 export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+const PROXIMO: Record<SituacaoVaga, string> = {
+  ENCERRADA: '', ACEITA: 'Convite aceito: vaga coberta.', COBERTA: 'Vaga coberta.', AGUARDANDO: 'Aguardando resposta.',
+  RECUSADA: 'Convite recusado.', VENCIDA: 'Convite venceu sem resposta.', DESCOBERTA: 'Vaga descoberta.',
+};
+
+/** O que fazer agora em cada vaga (texto curto para a tela). */
+/** Usabilidade (20/12): a frase fala com quem lê. A Gestão aprova; quem opera sem ver valores pede à Gestão; quem só consulta não recebe ordem de tocar em botão. */
+export function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; gestao: boolean; opera: boolean; pendente: boolean; reconvidar?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
+  if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
+  // Fora do plano, só o aviso do topo da equipe (P3 da r1): nada repetido em cada vaga.
+  if (!e.noPlano) return null;
+  if (e.pendente) return 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.';
+  // r4 (P1 do Astra): o aceite deixou de valer com a mudança dos termos.
+  if (e.reconvidar) return `Os termos mudaram depois do aceite: convide de novo. ${e.proxima ? `Próxima reserva: ${e.proxima}.` : e.gestao ? 'Aprove de novo uma reserva com os termos atuais.' : 'Peça à Gestão para aprovar de novo uma reserva com os termos atuais.'}`;
+  if (sit === 'AGUARDANDO') return `Aguardando resposta até ${e.prazo}. Se precisar, gere o link de novo ou revogue o convite.`;
+  if (e.proxima) return `${PROXIMO[sit]} Próxima reserva: ${e.proxima}. Crie o convite com um toque.`;
+  if (e.aprovadas) return `${PROXIMO[sit]} Não há outra reserva aprovada para estes termos: ${e.gestao ? 'aprove ou adicione outra' : 'peça à Gestão para aprovar outra ou adicione outra'}.`;
+  if (e.reservas) return `${PROXIMO[sit]} ${e.gestao ? 'Aprove uma reserva com valor e compensação para poder convidar.' : 'Peça à Gestão para aprovar uma reserva com valor e compensação.'}`;
+  return `${PROXIMO[sit]} ${e.opera ? 'Toque em Adicionar reserva para montar a lista, em ordem.' : 'A lista de reservas está vazia.'}`;
+}
