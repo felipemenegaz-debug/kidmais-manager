@@ -360,9 +360,9 @@ test('usabilidade (item 2): com o editor aberto, erro e avisos de conflito são 
     await pronto(m);
     await clicar(m, 'Aprovar de novo Ana Souza');
     // Valor inválido: erro de validação, sem POST.
-    let a = await salvar(m);
+    const a = await salvar(m);
     assert.equal(m.posts.length, 0);
-    let ed = editorDe(a); assert.ok(ed);
+    const ed = editorDe(a); assert.ok(ed);
     const alerta = elementos(ed).find(e => e.props.role === 'alert'); assert.ok(alerta, 'o erro fica dentro do cartão do editor');
     assert.equal(elementos(a).filter(e => e.props.role === 'alert').length, 1, 'um erro só na tela');
     const filhos = (ed.props.children as unknown[]).flat().filter(Boolean) as Elemento[];
