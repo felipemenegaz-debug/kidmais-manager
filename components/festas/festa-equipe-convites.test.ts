@@ -229,7 +229,9 @@ type Falso = { rolou: unknown[]; focos: Array<unknown>; seletores: string[] };
 function editorFalso(altura: number, comCampo = true) {
   const visto: Falso = { rolou: [], focos: [], seletores: [] };
   const no = (nome: string) => ({ focus: (o: unknown) => { visto.focos.push([nome, o]); } });
-  const ed = { getBoundingClientRect: () => ({ height: altura }), scrollIntoView: (o: unknown) => { visto.rolou.push(o); },
+  // A rolagem tem de ser na section do editor (scroll-margin-top); rolar o form é o erro que o teste pega.
+  const secao = { getBoundingClientRect: () => ({ height: altura }), scrollIntoView: (o: unknown) => { visto.rolou.push(o); } };
+  const ed = { getBoundingClientRect: () => ({ height: altura }), scrollIntoView: () => { visto.rolou.push('rolou o form'); }, closest: (sel: string) => (sel === 'section' ? secao : null),
     querySelector: (sel: string) => { visto.seletores.push(sel); return sel.startsWith('input') ? (comCampo ? no('campo') : null) : no('botao'); } };
   return { ed, visto };
 }
@@ -294,4 +296,201 @@ test('usabilidade: ao cancelar, o foco volta ao botão que abriu o formulário (
     abridor.isConnected = false; doc.activeElement = corpo; await clicar(m, 'Cancelar'); m.t.efeitos();
     assert.equal(focos, 1);
   } finally { g.window = antesW; g.document = antesD; }
+});
+
+/** Usabilidade, P3 da Fable (20/12): nada do que responde a um clique nasce fora da vista. */
+type Janela = { location: { origin: string }; confirm: () => boolean; innerHeight: number; matchMedia?: (q: string) => { matches: boolean } };
+async function comJanela(fn: () => Promise<void>, campos: Record<string, string> = {}) {
+  const g = globalThis as { window?: unknown; FormData?: unknown };
+  const antesW = g.window, antesF = g.FormData;
+  g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true, innerHeight: 800 } satisfies Janela;
+  g.FormData = class { has(n: string) { return n in campos; } get(n: string) { return n in campos ? campos[n] : null; } };
+  try { await fn(); } finally { g.window = antesW; g.FormData = antesF; }
+}
+function blocoFalso(altura = 200) {
+  const rolou: unknown[] = [], focos: unknown[] = [], seletores: string[] = [];
+  const el = { getBoundingClientRect: () => ({ height: altura }), scrollIntoView: (o: unknown) => { rolou.push(o); },
+    querySelector: (sel: string) => { seletores.push(sel); return { focus: (o: unknown) => { focos.push(o); } }; } };
+  return { el, rolou, focos, seletores };
+}
+const comRef = (a: unknown, tipo: string, re: RegExp) => elementos(a).find(e => e.type === tipo && e.props.ref && re.test(texto(e))) as Elemento | undefined;
+async function salvar(m: ReturnType<typeof montar>) {
+  const f = elementos(m.render()).find(e => e.type === 'form' && e.props.ref) as Elemento; assert.ok(f, 'formulário aberto');
+  (f.props.onSubmit as (ev: unknown) => void)({ preventDefault: () => undefined, currentTarget: {} });
+  for (let i = 0; i < 8; i++) await tique();
+  return m.render();
+}
+const editorDe = (a: unknown) => elementos(a).find(e => e.type === 'section' && /editor/.test(String(e.props.className)));
+
+test('usabilidade (item 1): criar o convite ou gerar link novo traz a "Mensagem pronta" para a vista com foco em Copiar, uma vez por link', async () => {
+  await comJanela(async () => {
+    // Convidar: o convite só existe depois da recarga; o bloco nasce no cartão da vaga.
+    let criado = false;
+    const m = montar(() => convites(criado), [async () => { criado = true; return ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', segredo: 'S'.repeat(43) })(); }]);
+    await pronto(m);
+    await clicar(m, 'Convidar Ana Souza');
+    let a = await salvar(m);
+    assert.equal(m.posts[0].corpo.acao, 'criar_oferta');
+    const bloco = comRef(a, 'div', /^Mensagem pronta/); assert.ok(bloco, 'bloco da mensagem com ref');
+    const b = blocoFalso();
+    (bloco.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.deepEqual(b.rolou, [{ block: 'center', behavior: 'smooth' }]);
+    assert.deepEqual(b.seletores, ['button:not(:disabled)']);
+    assert.deepEqual(b.focos, [{ preventScroll: true }]);
+    assert.equal(texto(elementos(bloco).find(e => e.type === 'button')), 'Copiar mensagem', 'o primeiro botão do bloco é Copiar');
+    m.render(); m.t.efeitos(); a = await clicar(m, 'Copiar mensagem'); m.t.efeitos();
+    assert.equal(b.rolou.length, 1, 'não repete a cada render');
+  });
+  await comJanela(async () => {
+    const m = montar(() => convites(true), [ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', segredo: 'T'.repeat(43) })]);
+    await pronto(m);
+    const a = await clicar(m, 'Gerar link novo');
+    const bloco = comRef(a, 'div', /^Mensagem pronta/); assert.ok(bloco);
+    const b = blocoFalso();
+    (bloco.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.equal(b.rolou.length, 1, 'Gerar link novo também rola');
+    assert.equal(b.focos.length, 1);
+  });
+});
+
+test('usabilidade (item 2): com o editor aberto, erro e avisos de conflito são desenhados dentro do cartão do editor e vêm para a vista; sem editor, continuam no topo', async () => {
+  await comJanela(async () => {
+    const avisos = [{ tipo: 'CONFLITO', mensagem: 'Ana já está em outra festa neste horário.' }];
+    const m = montar(() => convites(false), [async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'AVISOS', erro: 'AVISOS', avisos }) })]);
+    await pronto(m);
+    await clicar(m, 'Aprovar de novo Ana Souza');
+    // Valor inválido: erro de validação, sem POST.
+    let a = await salvar(m);
+    assert.equal(m.posts.length, 0);
+    let ed = editorDe(a); assert.ok(ed);
+    const alerta = elementos(ed).find(e => e.props.role === 'alert'); assert.ok(alerta, 'o erro fica dentro do cartão do editor');
+    assert.equal(elementos(a).filter(e => e.props.role === 'alert').length, 1, 'um erro só na tela');
+    const filhos = (ed.props.children as unknown[]).flat().filter(Boolean) as Elemento[];
+    assert.equal(filhos[0].type, 'form'); assert.ok(elementos(filhos[1]).includes(alerta), 'logo abaixo do formulário (perto do Salvar)');
+    const caixa = filhos[1]; assert.ok(caixa.props.ref);
+    const b = blocoFalso();
+    (caixa.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.deepEqual(b.rolou, [{ block: 'nearest', behavior: 'smooth' }]);
+    assert.equal(b.focos.length, 0, 'não tira o foco de onde está');
+  }, { valorReserva: 'abc', compensacao: '' });
+  await comJanela(async () => {
+    const avisos = [{ tipo: 'CONFLITO', mensagem: 'Ana já está em outra festa neste horário.' }];
+    const m = montar(() => convites(false), [async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'AVISOS', erro: 'AVISOS', avisos }) })]);
+    await pronto(m);
+    await clicar(m, 'Aprovar de novo Ana Souza');
+    const a = await salvar(m);
+    assert.equal(m.posts.length, 1);
+    const ed = editorDe(a); assert.ok(ed);
+    const dlg = elementos(ed).find(e => e.props.role === 'alertdialog'); assert.ok(dlg, 'os avisos ficam dentro do cartão do editor');
+    assert.match(texto(dlg), /Ana já está em outra festa/);
+    const caixa = elementos(ed).find(e => e.type === 'div' && e.props.ref && elementos(e).includes(dlg))!;
+    const b = blocoFalso();
+    (caixa.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.equal(b.rolou.length, 1, 'os avisos vêm para a vista');
+  }, { valorReserva: '180,00', compensacao: '' });
+  // Sem editor aberto (comando rápido recusado): o erro continua no topo, fora de qualquer cartão de vaga, e também vem para a vista.
+  await comJanela(async () => {
+    const m = montar(() => convites(false), [async () => ({ status: 409, json: async () => ({ ok: false, erro: 'A lista mudou. Atualize a tela.' }) })]);
+    await pronto(m);
+    const a = await clicar(m, 'Remover Ana Souza');
+    assert.equal(editorDe(a), undefined);
+    const alerta = elementos(a).find(e => e.props.role === 'alert'); assert.ok(alerta);
+    assert.equal(elementos(a).filter(e => e.type === 'article').some(x => elementos(x).includes(alerta)), false);
+    const raiz = a as Elemento; const filhos = (raiz.props.children as unknown[]).flat().filter(Boolean) as Elemento[];
+    const caixa = filhos.find(e => elementos(e).includes(alerta))!;
+    assert.ok(filhos.indexOf(caixa) < filhos.findIndex(e => e.type === 'article'), 'acima das vagas, como antes');
+    const b = blocoFalso();
+    (caixa.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.equal(b.rolou.length, 1);
+  });
+});
+
+test('usabilidade (itens 3 e 4): clicar de novo no mesmo botão com o formulário já aberto rola e foca de novo; a rolagem é na section do editor', async () => {
+  await comJanela(async () => {
+    const m = montar(() => convites(false), []);
+    await pronto(m);
+    const a = await clicar(m, 'Adicionar reserva');
+    const f = elementos(a).find(e => e.type === 'form' && e.props.ref) as Elemento;
+    const { ed, visto } = editorFalso(400);
+    (f.props.ref as { current: unknown }).current = ed; m.t.efeitos();
+    assert.deepEqual(visto.rolou, [{ block: 'center', behavior: 'smooth' }], 'rolou a section, não o form');
+    assert.equal(visto.focos.length, 1);
+    await clicar(m, 'Adicionar reserva'); m.t.efeitos();
+    assert.deepEqual(visto.rolou, [{ block: 'center', behavior: 'smooth' }, { block: 'center', behavior: 'smooth' }], 'segundo clique no mesmo botão rola de novo');
+    assert.equal(visto.focos.length, 2, 'e foca de novo');
+    m.render(); m.t.efeitos();
+    assert.equal(visto.rolou.length, 2, 'render sem clique não rola');
+  });
+  // O segundo clique não pode trocar o botão que abriu pelo campo que recebeu o foco: ao fechar, o foco volta ao botão.
+  const g = globalThis as { document?: unknown };
+  const antesD = g.document;
+  let voltas = 0;
+  const botaoQueAbriu = { isConnected: true, focus: () => { voltas++; } };
+  const corpo = {};
+  const doc = { body: corpo, activeElement: botaoQueAbriu as unknown };
+  g.document = doc;
+  try {
+    await comJanela(async () => {
+      const m = montar(() => convites(false), []);
+      await pronto(m);
+      const a = await clicar(m, 'Adicionar reserva');
+      const f = elementos(a).find(e => e.type === 'form' && e.props.ref) as Elemento;
+      const campo = { isConnected: false, focus: () => { doc.activeElement = campo; } };
+      (f.props.ref as { current: unknown }).current = { closest: () => null, getBoundingClientRect: () => ({ height: 300 }), scrollIntoView: () => undefined, querySelector: () => campo };
+      m.t.efeitos();
+      doc.activeElement = botaoQueAbriu; // a pessoa clica de novo no mesmo botão
+      await clicar(m, 'Adicionar reserva'); m.t.efeitos();
+      assert.equal(doc.activeElement, campo, 'o foco foi para o campo');
+      doc.activeElement = corpo; await clicar(m, 'Cancelar'); m.t.efeitos();
+      assert.equal(voltas, 1, 'foco devolvido ao botão que abriu, não ao campo que sumiu');
+    });
+  } finally { g.document = antesD; }
+});
+
+test('usabilidade (item 5): o aviso verde de um comando da vaga nasce no cartão dela e vem para a vista; comando sem vaga continua no topo', async () => {
+  await comJanela(async () => {
+    const m = montar(() => convites(false), [ok({ vagaId: VAGA, reservaId: RES })]);
+    await pronto(m);
+    const a = await clicar(m, 'Remover Ana Souza');
+    const avisos = elementos(a).filter(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Reserva removida.');
+    assert.equal(avisos.length, 1, 'um aviso só');
+    const cartao = elementos(a).find(e => e.type === 'article' && e.props['aria-label'] === 'Vaga Monitor')!;
+    assert.ok(elementos(cartao).includes(avisos[0]), 'dentro do cartão da vaga, perto de onde a pessoa clicou');
+    assert.ok(avisos[0].props.ref);
+    const b = blocoFalso();
+    (avisos[0].props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.deepEqual(b.rolou, [{ block: 'nearest', behavior: 'smooth' }]);
+    assert.equal(b.focos.length, 0);
+    m.render(); m.t.efeitos();
+    assert.equal(b.rolou.length, 1, 'uma vez por aviso');
+  });
+  await comJanela(async () => {
+    const m = montar(() => convites(false), [ok({ vagaId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' })]);
+    await pronto(m);
+    await clicar(m, 'Nova vaga');
+    const a = await salvar(m);
+    assert.equal(m.posts[0].corpo.acao, 'criar_vaga');
+    const aviso = elementos(a).find(e => e.type === 'p' && e.props.role === 'status' && texto(e) === 'Vaga criada.'); assert.ok(aviso);
+    assert.equal(elementos(a).filter(e => e.type === 'article').some(x => elementos(x).includes(aviso)), false, 'sem vaga: aviso no topo');
+    const b = blocoFalso();
+    (aviso.props.ref as { current: unknown }).current = b.el; m.t.efeitos();
+    assert.equal(b.rolou.length, 1);
+  }, { funcao: 'Garçom', tarefas: '', data: '2027-06-05', horaInicio: '15:00', horaFim: '19:00', valor: '' });
+});
+
+test('usabilidade (item 6): a Gestão lê "aguardando sua aprovação" e "depois que você aprovar"; o operador continua lendo "da Gestão"', async () => {
+  await comJanela(async () => {
+    const pendente = () => { const c = convites(false); Object.assign(c.vagas[0].reservas[0], { aprovada: false, aprovacaoVale: false, jaConvidado: false }); return c; };
+    let m = montar(pendente, []);
+    await pronto(m);
+    let a = await clicar(m, 'Adicionar reserva');
+    assert.match(texto(a), /Ana Souza · aguardando sua aprovação/);
+    assert.match(texto(a), /Ela só recebe convite depois que você aprovar valor e compensação\./);
+    assert.doesNotMatch(texto(a), /aprovação da Gestão|a Gestão aprovar/);
+    m = montar(pendente, [], { ...equipe, veValores: false });
+    await pronto(m);
+    a = await clicar(m, 'Adicionar reserva');
+    assert.match(texto(a), /Ana Souza · aguardando aprovação da Gestão/);
+    assert.match(texto(a), /Ela só recebe convite depois que a Gestão aprovar valor e compensação\./);
+  });
 });
