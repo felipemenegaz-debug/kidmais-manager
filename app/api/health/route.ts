@@ -1,7 +1,7 @@
 import { db, databaseHealthCheck } from "@/lib/db/postgres";
 import { validarAmbienteFesta } from "@/lib/festas/ambiente";
 import { validarConfiguracaoOtpAmbiente } from "@/lib/identidade/delivery";
-import { conferenciaRecente } from "@/lib/saude/conferencia-recente";
+import { ambienteFestaRecente } from "@/lib/saude/ambiente-festa-recente";
 import {
   avaliarProntidao,
   linhasDiagnosticoStaging,
@@ -14,14 +14,12 @@ export const dynamic = "force-dynamic";
 
 const headers = { "Cache-Control": "no-store" };
 
-// Uma por processo: o sucesso da conferência da Festa vale 5 minutos; SELECT 1 e OTP são conferidos a cada chamada.
-const validarFesta = conferenciaRecente(() => validarAmbienteFesta(db()));
-
 export const GET = rota("/api/health", async function GET() {
   const resultado = await avaliarProntidao({
     verificarDatabase: databaseHealthCheck,
     validarOtp: validarConfiguracaoOtpAmbiente,
-    validarFesta,
+    // O sucesso da conferência da Festa vale 5 minutos por processo; SELECT 1 e OTP são conferidos a cada chamada.
+    validarFesta: () => ambienteFestaRecente(() => validarAmbienteFesta(db())),
   });
 
   if (!resultado.disponivel || !resultado.otp) {

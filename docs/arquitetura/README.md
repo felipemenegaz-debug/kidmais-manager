@@ -112,7 +112,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [admin](../../lib/admin) | Navegação do painel administrativo. |
 | | [enderecos](../../lib/enderecos) | Troca de host do iA.Fest (usada pelo `proxy.ts`). |
 | | [endereco](../../lib/endereco) | Consulta de CEP externa. |
-| | [saude](../../lib/saude) | Estado dos componentes para `/api/health`; o sucesso da conferência da Festa vale 5 minutos por processo, e banco e OTP são conferidos a cada chamada. |
+| | [saude](../../lib/saude) | Estado dos componentes para `/api/health`; o sucesso da conferência da Festa vale 5 minutos por processo (dividido com as leituras da tela Convites), e banco e OTP são conferidos a cada chamada. |
 | | [config](../../lib/config) | Registro das flags de ambiente (só dados). |
 | | [arquitetura](../../lib/arquitetura) | Os testes de arquitetura, seus registros e suas linhas de base. |
 | | [promocao](../../lib/promocao) | Só um teste com Postgres da promoção para production; sem código de produto. |
@@ -265,7 +265,10 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **O health não prova mudança de estrutura na hora**: `/api/health` guarda por 5 minutos, em cada processo, o sucesso
   da conferência da Festa ([lib/saude/conferencia-recente.ts](../../lib/saude/conferencia-recente.ts)). Depois de uma
   migration, o 200 só prova a estrutura após 5 minutos ou num processo novo; a prova é a conferência do aplicador e o
-  registro de migrations.
+  registro de migrations. O mesmo sucesso ([lib/saude/ambiente-festa-recente.ts](../../lib/saude/ambiente-festa-recente.ts))
+  serve ao `GET` de `/api/admin/convites/miniatura` e de `/api/admin/convites/biblioteca`, que podem levar até 5 minutos
+  para recusar uma estrutura alterada. O `POST` da biblioteca, a geração, o editor, a Festa, a Equipe e os contratos
+  conferem a cada operação.
 - Não há schema consolidado: o estado do banco é a soma das migrations.
 - **Consulta lenta (6c-1, 15/12/2026)**: só medição, sem cancelar nada, para escolher depois o `statement_timeout`
   (6c-2). Cada `query` do executor de `lib/db/postgres.ts` é medida: `via: "pool"` em `db()` (inclui a espera por
