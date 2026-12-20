@@ -41,6 +41,7 @@ type Servico = {
   consultarRegras(ctx: Ctx): Promise<{ disponivel: boolean; podeEditar: boolean; veValores: boolean; pacotes: Array<{ id: string; temRegra: boolean; revisao: number; faixas: number }> }>;
   consultarRegra(pacoteId: string, ctx: Ctx): Promise<{ disponivel: boolean; podeEditar: boolean; veValores: boolean; regra: RegraLida | null }>;
   salvarRegra(raw: unknown, ctx: Ctx): Promise<{ pacoteId: string; revisao: number }>;
+  regraInstalada(tx: unknown): Promise<boolean>;
   MSG_REGRA_ALTERADA: string; MSG_SO_GESTAO_REGRA: string; MSG_PACOTE_NAO_ENCONTRADO: string; MSG_REGRA_INDISPONIVEL: string;
 };
 type Pacotes = { excluirPacoteArquivadoAdmin(tx: unknown, id: string, ctx: { empresaId: string; usuarioId: string; requestId: string; motivo?: string }): Promise<R> };
@@ -307,6 +308,27 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
     // Exclusão de pacote arquivado com regra: a regra sai junto (é configuração do próprio pacote), nada de outra empresa muda.
     const pacotes = exigirCjs(resolve(raiz, "lib/comercial/pacotes-admin.ts")) as Pacotes;
     await c3.query("UPDATE pacotes SET arquivado_em = now(), ativo = false WHERE id = $1::uuid", [pA]);
+    // r3 (P3 do Astra): 169 divergente — as quatro tabelas e a FK do pacote presentes, sem o EXCLUDE
+    // kidmais169_faixas_sem_sobreposicao. O serviço da regra diz indisponível e a exclusão, pela MESMA verificação,
+    // responde 409 antes da auditoria e de qualquer DELETE. Tudo numa transação desfeita no fim.
+    await c3.query("BEGIN");
+    try {
+      await c3.query("DELETE FROM precos_pacote WHERE pacote_id = $1::uuid", [pA]);
+      await c3.query("ALTER TABLE equipe_regra_faixas DROP CONSTRAINT kidmais169_faixas_sem_sobreposicao");
+      const sqlsExclusao: string[] = [];
+      const rastreado = { query: (sql: string, v?: unknown[]) => { sqlsExclusao.push(sql); return executor(c3).query(sql, v); } };
+      assert.equal((await rastreado.query("SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'kidmais169_regras_pacote_fk'")).rows[0].n, 1, "a FK do pacote continua");
+      assert.equal(await sv.regraInstalada(executor(c3)), false, "o serviço da regra vê a 169 incompleta");
+      const auditoriaAntes = (await c3.query("SELECT count(*)::int AS n FROM auditoria")).rows[0].n;
+      sqlsExclusao.length = 0;
+      await assert.rejects(pacotes.excluirPacoteArquivadoAdmin(rastreado, pA, { empresaId: A, usuarioId: gA.u, requestId: randomUUID(), motivo: "Teste 169 sem EXCLUDE" }),
+        (e) => (e as { httpStatus?: number }).httpStatus === 409 && (e as { code?: string }).code === "EM_USO" && /regra de equipe deste banco está incompleta/.test((e as Error).message));
+      assert.deepEqual(sqlsExclusao.filter((s) => /^\s*(DELETE|INSERT|UPDATE)\b/i.test(s)), [], "nem auditoria nem DELETE");
+      assert.ok(sqlsExclusao.some((s) => /kidmais169_faixas_sem_sobreposicao/.test(s)), "a exclusão conferiu a proteção");
+      assert.equal((await c3.query("SELECT count(*)::int AS n FROM auditoria")).rows[0].n, auditoriaAntes);
+      assert.equal((await c3.query("SELECT count(*)::int AS n FROM equipe_regras WHERE pacote_id = $1::uuid", [pA])).rows[0].n, 1, "a regra fica");
+      assert.equal((await c3.query("SELECT count(*)::int AS n FROM pacotes WHERE id = $1::uuid", [pA])).rows[0].n, 1, "o pacote fica");
+    } finally { await c3.query("ROLLBACK"); }
     await emTx(async () => {
       await c3.query("DELETE FROM precos_pacote WHERE pacote_id = $1::uuid", [pA]);
       await pacotes.excluirPacoteArquivadoAdmin(executor(c3), pA, { empresaId: A, usuarioId: gA.u, requestId: randomUUID(), motivo: "Teste regra" });
@@ -319,4 +341,46 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
     delete global.__kidmaisPgPool;
     for (const c of [c1, c2, c3]) await encerrarDescartavel(c);
   }
+});
+
+type Calculo = { calcularEquipe(e: unknown): { ok: true; vagas: Array<{ inicio: string; fim: string; entrada: { data: string; horaInicio: string; horaFim: string } }>; ajustes: unknown[] } | { ok: false } };
+type Dominio = { instanteSaoPaulo(local: string): Date; intervaloLocal(data: string, hi: string, hf: string): { inicio: Date; fim: Date } };
+type Comando = { turnoReal(tx: unknown, data: string, hi: string, hf: string): Promise<{ inicio: Date; fim: Date }> };
+type Casos = { CASOS_FUSO: Array<{ nome: string; data: string; horaInicio: string; horaFim: string; inicio: string; fim: string }> };
+
+test("M02-F1c.1 r3 (P2 do Astra): a prévia converte horário repetido e inexistente igual ao comando de vaga da F1 (AT TIME ZONE)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const c = await conectarDescartavel({ travar: false });
+  try {
+    const calc = exigirCjs(resolve(raiz, "lib/equipe/regra-calculo.ts")) as Calculo;
+    const dom = exigirCjs(resolve(raiz, "lib/equipe/domain.ts")) as Dominio;
+    const f1 = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Comando;
+    const { CASOS_FUSO } = exigirCjs(resolve(raiz, "lib/equipe/fuso-casos.fixture.ts")) as Casos;
+    const tx = executor(c);
+    const iso = (t: { inicio: Date; fim: Date }) => [new Date(t.inicio).toISOString(), new Date(t.fim).toISOString()];
+    const semFolga = { pacoteId: "p1", funcoes: [{ chave: "monitor", rotulo: "Monitor", minutosAntes: 0, minutosDepois: 0, valorCentavos: null }],
+      faixas: [{ de: 1, ate: 100, quantidades: [{ chave: "monitor", quantidade: 1 }] }] };
+    for (const caso of CASOS_FUSO) {
+      // Expressão SQL da F1 (turnoReal: timestamp AT TIME ZONE 'America/Sao_Paulo') para o horário da festa.
+      const festaF1 = iso(await f1.turnoReal(tx, caso.data, caso.horaInicio, caso.horaFim));
+      assert.deepEqual(festaF1, [caso.inicio, caso.fim], `${caso.nome}: o banco dá os instantes do caso`);
+      assert.deepEqual(iso(dom.intervaloLocal(caso.data, caso.horaInicio, caso.horaFim)), festaF1, `${caso.nome}: festa da prévia = F1`);
+      const r = calc.calcularEquipe({ pacoteId: "p1", convidados: 10, data: caso.data, horaInicio: caso.horaInicio, horaFim: caso.horaFim, regra: semFolga });
+      assert.ok(r.ok && r.ajustes.length === 0 && r.vagas.length === 1, caso.nome);
+      const v = r.vagas[0];
+      assert.deepEqual([v.inicio, v.fim], festaF1, `${caso.nome}: os dois instantes da vaga da prévia = F1`);
+      // A entrada que a prévia entregaria ao comando, convertida pelo banco, dá os mesmos dois instantes.
+      assert.deepEqual(iso(await f1.turnoReal(tx, v.entrada.data, v.entrada.horaInicio, v.entrada.horaFim)), [v.inicio, v.fim], `${caso.nome}: entrada pelo comando`);
+    }
+    // Varredura: de 15 em 15 minutos, dois dias em volta de cada mudança de horário de verão de 2008 a 2019, o conversor
+    // puro e o AT TIME ZONE do banco dão o mesmo instante (inclusive nos horários repetidos e inexistentes).
+    const mudancas = ["2008-10-19", "2009-02-15", "2014-10-19", "2015-02-22", "2017-10-15", "2018-02-18", "2018-11-04", "2019-02-17"];
+    const linhas = (await c.query<{ local: string; instante: Date }>(`SELECT to_char(l, 'YYYY-MM-DD"T"HH24:MI:SS') AS local, (l AT TIME ZONE 'America/Sao_Paulo') AS instante
+        FROM unnest($1::date[]) d, generate_series(d::timestamp - interval '1 day', d::timestamp + interval '1 day', interval '15 minutes') l`, [mudancas])).rows;
+    assert.equal(linhas.length, mudancas.length * 193);
+    const divergentes = linhas.filter((l) => dom.instanteSaoPaulo(l.local).getTime() !== new Date(l.instante).getTime()).map((l) => l.local);
+    assert.deepEqual(divergentes, [], "conversor puro igual ao banco em todos os horários");
+    // A varredura passa pelos dois tipos de horário especial (senão ela não provaria nada).
+    const locais = new Set(linhas.map((l) => l.local));
+    assert.ok(locais.has("2019-02-16T23:30:00") && locais.has("2018-11-04T00:30:00"));
+  } finally { await encerrarDescartavel(c); }
 });

@@ -115,7 +115,7 @@ test('trocar de pacote com alteração não salva pergunta; recusar mantém o di
     t.respostasDialogo.push(false);
     (t.select().props.onChange as (ev: unknown) => void)({ target: { value: P2 }, currentTarget: null });
     await t.ciclo();
-    assert.deepEqual(t.confirmacoes.at(-1), { titulo: 'Descartar alterações?', mensagem: 'A regra deste pacote tem alterações que não foram salvas. Trocar de pacote descarta o que foi digitado.' });
+    assert.deepEqual(t.confirmacoes.at(-1), { titulo: 'Descartar alterações', mensagem: 'A regra deste pacote tem alterações que não foram salvas. Trocar de pacote descarta o que foi digitado.' });
     assert.equal(t.select().props.value, P1, 'recusou: continua no pacote');
     assert.ok(t.inputDe('Monitor de salão'), 'recusou: o digitado continua');
     assert.equal(t.pedidos.filter((p) => p.url.includes(P2)).length, antes, 'recusou: o outro pacote nem é lido');
@@ -180,6 +180,52 @@ test('salvar não troca a página por "Carregando" e o formulário deixa de esta
   } finally { t.fim(); }
 });
 
+test('r3 (P3 do Fable): logo depois de salvar nada conta como alterado e os campos ficam travados até a regra voltar', async () => {
+  const t = montarTela();
+  try {
+    await t.ciclo();
+    t.digitar(t.inputDe('60'), '90');
+    await t.ciclo();
+    assert.ok(t.jan.beforeunload, 'alterado antes de salvar');
+    t.segurar(true);
+    await (t.botao('Salvar regra')!.props.onClick as () => Promise<void>)();
+    await t.ciclo();
+    assert.ok(t.botao('Atualizando…'), 'a releitura ainda não chegou');
+    // Nada a perder: sair pelo link não pergunta e fechar a aba não avisa.
+    assert.equal(t.jan.beforeunload, undefined, 'sem aviso ao fechar durante a releitura');
+    assert.equal(t.doc.click, undefined, 'links não são interceptados durante a releitura');
+    const n = t.confirmacoes.length;
+    t.respostasDialogo.push(false);
+    (t.select().props.onChange as (ev: unknown) => void)({ target: { value: P2 }, currentTarget: null });
+    await t.ciclo();
+    assert.equal(t.confirmacoes.length, n, 'trocar de pacote não pergunta');
+    (t.select().props.onChange as (ev: unknown) => void)({ target: { value: P1 }, currentTarget: null });
+    await t.ciclo();
+    // Campos da regra travados durante "Atualizando…" (o que fosse digitado seria trocado pela releitura); a prévia segue livre.
+    const t2 = montarTela();
+    try {
+      await t2.ciclo();
+      t2.digitar(t2.inputDe('60'), '90');
+      await t2.ciclo();
+      t2.segurar(true);
+      await (t2.botao('Salvar regra')!.props.onClick as () => Promise<void>)();
+      await t2.ciclo();
+      assert.ok(t2.botao('Atualizando…'));
+      const daRegra = t2.todos().filter((e) => e.type === 'input' && e.props.type !== 'date' && e.props.type !== 'time' && e.props.placeholder !== 'Não informado');
+      assert.ok(daRegra.length >= 5, 'função, folgas, valor, faixa e quantidade');
+      assert.deepEqual(daRegra.filter((e) => e.props.disabled !== true).map((e) => e.props.value), [], 'todos os campos da regra travados');
+      for (const rotulo of ['Adicionar função', 'Adicionar faixa', 'Remover a função Monitor', 'Remover a faixa de 1 a 50 convidados']) {
+        assert.equal(t2.botao(rotulo)?.props.disabled, true, `${rotulo} travado`);
+      }
+      assert.notEqual(t2.todos().find((e) => e.type === 'input' && e.props.placeholder === 'Não informado')?.props.disabled, true, 'a prévia continua editável');
+      t2.segurar(false); t2.soltar();
+      await t2.ciclo();
+      assert.ok(t2.botao('Salvar regra'));
+      assert.equal(t2.inputDe('60')?.props.disabled, false, 'releitura chegou (o servidor falso devolve 60): campos liberados');
+    } finally { t2.fim(); }
+  } finally { t.fim(); }
+});
+
 test('mensagens do buffet: sem rede, 403 ao gravar, campos só com dígitos, convidados inteiros', async () => {
   const semRede = montarTela({ lista: () => ({ falha: new TypeError('Failed to fetch') }) });
   try {
@@ -240,6 +286,9 @@ test('faixas com nome acessível, prévia com véspera e ajuste de folga, data d
   try {
     await v.ciclo();
     v.digitar(v.todos().find((e) => e.type === 'input' && e.props.type === 'date'), '2026-12-19');
+    // r3: um ciclo entre os campos (cada onChange parte do exemplo renderizado); sem ele a data voltava a ser hoje e o
+    // teste só passava no dia 19/12.
+    await v.ciclo();
     v.digitar(v.todos().find((e) => e.type === 'input' && e.props.type === 'time' && e.props.value === '14:00'), '00:30');
     await v.ciclo();
     v.digitar(v.todos().find((e) => e.type === 'input' && e.props.type === 'time' && e.props.value === '18:00'), '03:00');

@@ -8,6 +8,7 @@ import { veValores } from './domain';
 import { MSG_EQUIPE_INDISPONIVEL } from './lista-festas.service';
 import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
+import { catalogoCompleto, catalogoRegra } from './regra-catalogo';
 
 /**
  * Regra de equipe por pacote (M02-F1c.1). Mesma ordem da equipe da festa: sessão (travada quando grava) → tenant comprovado
@@ -26,15 +27,12 @@ export const MSG_SO_GESTAO_REGRA = 'Somente a Gestão altera a regra de equipe.'
 export const MSG_PACOTE_NAO_ENCONTRADO = 'Pacote não encontrado.';
 export const MSG_FAIXAS_SOBREPOSTAS = 'As faixas de convidados se sobrepõem. Cada número de convidados cabe em uma faixa só.';
 
-/** Catálogo da 169: as quatro tabelas e a proteção contra faixas sobrepostas. Uma consulta, antes de tocar as tabelas. */
+/**
+ * Catálogo da 169: as quatro tabelas e a proteção contra faixas sobrepostas. Uma consulta, antes de tocar as tabelas.
+ * r3 (P3 do Astra): a mesma verificação da exclusão de pacote (regra-catalogo.ts).
+ */
 export async function regraInstalada(tx: DbExecutor) {
-  const r = await tx.query<{ ok: boolean }>(`SELECT (to_regclass('public.equipe_regras') IS NOT NULL
-      AND to_regclass('public.equipe_regra_faixas') IS NOT NULL
-      AND to_regclass('public.equipe_regra_funcoes') IS NOT NULL
-      AND to_regclass('public.equipe_regra_faixa_funcoes') IS NOT NULL
-      AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'kidmais169_faixas_sem_sobreposicao' AND contype = 'x'
-                   AND conrelid = to_regclass('public.equipe_regra_faixas'))) AS ok`);
-  return r.rows[0]?.ok === true;
+  return catalogoCompleto(await catalogoRegra(tx));
 }
 
 export type PacoteDaRegra = { id: string; nome: string; codigo: string | null; ativo: boolean; temRegra: boolean; revisao: number; faixas: number };

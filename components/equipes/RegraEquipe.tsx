@@ -35,7 +35,11 @@ const MSG_SEM_ACESSO = 'Você não tem acesso para ver a regra de equipe. Peça 
 export const MSG_SEM_ACESSO_GRAVAR = 'Só a Gestão altera a regra de equipe. Peça ajuda à Gestão.';
 export const MSG_SEM_CONEXAO = 'Não foi possível falar com o servidor. Confira a conexão e tente de novo.';
 export const MSG_CONVIDADOS_INTEIRO = 'Informe o número de convidados como número inteiro.';
-export const TITULO_DESCARTAR = 'Descartar alterações?';
+/**
+ * O título da janela do painel é também o rótulo do botão de confirmar (dialogo.confirmar em JanelaConfirmacao.ts):
+ * por isso é uma ação, sem interrogação (r3, P3 do Fable).
+ */
+export const TITULO_DESCARTAR = 'Descartar alterações';
 export const MSG_DESCARTAR_PACOTE = 'A regra deste pacote tem alterações que não foram salvas. Trocar de pacote descarta o que foi digitado.';
 export const MSG_DESCARTAR_SAIDA = 'A regra deste pacote tem alterações que não foram salvas. Sair desta página descarta o que foi digitado.';
 
@@ -160,6 +164,9 @@ export default function RegraEquipe() {
   const atualizando = !!atualDetalhe && atualDetalhe.chave !== chaveDetalhe;
   const podeEditar = !!atualDetalhe?.dados?.podeEditar;
   const veValores = !!atualDetalhe?.dados?.veValores;
+  // Enquanto salva e enquanto a regra é relida depois de salvar, os campos da regra ficam travados: o que fosse digitado
+  // nesse intervalo seria trocado pela releitura (r3, P3 do Fable).
+  const editavel = podeEditar && !salvando && !atualizando;
   const pacote = dadosLista?.pacotes.find((p) => p.id === pacoteId) ?? null;
   const alterado = !!atualDetalhe?.dados && !!form && formLido !== null && JSON.stringify(form) !== formLido;
 
@@ -208,11 +215,14 @@ export default function RegraEquipe() {
 
   async function salvar() {
     if (!montado || !('envio' in montado) || !montado.envio) { setAviso({ tipo: 'erro', texto: montado && 'erro' in montado && montado.erro ? montado.erro : 'Confira os campos.' }); return; }
+    const enviado = form;
     setSalvando(true); setAviso(null);
     const r = await pedir<{ revisao: number }>('/api/admin/equipe/regras', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(montado.envio) });
     setSalvando(false);
     if (!r.ok) { setAviso({ tipo: 'erro', texto: r.status === 503 ? MSG_INDISPONIVEL : r.erro, recarregar: r.status === 409 }); return; }
     setAviso({ tipo: 'ok', texto: 'Regra salva.' });
+    // O que foi salvo passa a ser o lido (r3, P3 do Fable): até a releitura chegar, sair ou trocar de pacote não pergunta.
+    if (enviado) setFormLido(JSON.stringify(enviado));
     setTentativa((n) => n + 1);
   }
 
@@ -246,22 +256,22 @@ export default function RegraEquipe() {
               <ul className={styles.funcoes}>
                 {form.funcoes.map((fn, i) => <li key={fn.id} className={styles.funcao} data-funcao="">
                   <label className={styles.nome}>Função
-                    <input value={fn.rotulo} maxLength={60} disabled={!podeEditar} placeholder="Ex.: Monitor" onChange={(e) => mudarFuncao(fn.id, 'rotulo', e.target.value)} />
+                    <input value={fn.rotulo} maxLength={60} disabled={!editavel} placeholder="Ex.: Monitor" onChange={(e) => mudarFuncao(fn.id, 'rotulo', e.target.value)} />
                   </label>
                   <label>Antes (min)
-                    <input inputMode="numeric" value={fn.antes} disabled={!podeEditar} onChange={(e) => mudarFuncao(fn.id, 'antes', e.target.value)} />
+                    <input inputMode="numeric" value={fn.antes} disabled={!editavel} onChange={(e) => mudarFuncao(fn.id, 'antes', e.target.value)} />
                   </label>
                   <label>Depois (min)
-                    <input inputMode="numeric" value={fn.depois} disabled={!podeEditar} onChange={(e) => mudarFuncao(fn.id, 'depois', e.target.value)} />
+                    <input inputMode="numeric" value={fn.depois} disabled={!editavel} onChange={(e) => mudarFuncao(fn.id, 'depois', e.target.value)} />
                   </label>
                   {veValores && <label>Valor (R$)
-                    <input inputMode="decimal" value={fn.valor} disabled={!podeEditar} placeholder="Opcional" onChange={(e) => mudarFuncao(fn.id, 'valor', e.target.value)} />
+                    <input inputMode="decimal" value={fn.valor} disabled={!editavel} placeholder="Opcional" onChange={(e) => mudarFuncao(fn.id, 'valor', e.target.value)} />
                   </label>}
-                  {podeEditar && <button type="button" className={styles.remover} aria-label={`Remover a função ${fn.rotulo || i + 1}`}
+                  {podeEditar && <button type="button" className={styles.remover} disabled={!editavel} aria-label={`Remover a função ${fn.rotulo || i + 1}`}
                     onClick={() => mudar((a) => ({ ...a, funcoes: a.funcoes.filter((x) => x.id !== fn.id) }))}>Remover</button>}
                 </li>)}
               </ul>
-              {podeEditar && form.funcoes.length < LIMITES_REGRA.funcoes && <button type="button"
+              {podeEditar && form.funcoes.length < LIMITES_REGRA.funcoes && <button type="button" disabled={!editavel}
                 onClick={() => mudar((a) => ({ ...a, funcoes: [...a.funcoes, { id: novoId(), rotulo: '', antes: '60', depois: '60', valor: '' }] }))}>Adicionar função</button>}
             </section>
 
@@ -275,24 +285,24 @@ export default function RegraEquipe() {
                   <legend className={styles.legenda}>{nomeDaFaixa(fx)}</legend>
                   <div className={styles.limites}>
                     <label>De
-                      <input inputMode="numeric" value={fx.de} disabled={!podeEditar} onChange={(e) => mudarFaixa(fx.id, 'de', e.target.value)} />
+                      <input inputMode="numeric" value={fx.de} disabled={!editavel} onChange={(e) => mudarFaixa(fx.id, 'de', e.target.value)} />
                     </label>
                     <label>Até
-                      <input inputMode="numeric" value={fx.ate} disabled={!podeEditar} onChange={(e) => mudarFaixa(fx.id, 'ate', e.target.value)} />
+                      <input inputMode="numeric" value={fx.ate} disabled={!editavel} onChange={(e) => mudarFaixa(fx.id, 'ate', e.target.value)} />
                     </label>
                     <span className={styles.convidados}>convidados</span>
                   </div>
                   {form.funcoes.length === 0 ? <p className={styles.nota}>Adicione funções para dizer quantas pessoas esta faixa pede.</p>
                     : <div className={styles.quantidades}>
                       {form.funcoes.map((fn) => <label key={fn.id}>{fn.rotulo || 'Função sem nome'}
-                        <input inputMode="numeric" value={fx.qtd[fn.id] ?? ''} disabled={!podeEditar} placeholder="0" onChange={(e) => mudarQtd(fx.id, fn.id, e.target.value)} />
+                        <input inputMode="numeric" value={fx.qtd[fn.id] ?? ''} disabled={!editavel} placeholder="0" onChange={(e) => mudarQtd(fx.id, fn.id, e.target.value)} />
                       </label>)}
                     </div>}
-                  {podeEditar && <button type="button" className={styles.remover} aria-label={`Remover a ${nomeDaFaixa(fx).toLowerCase()}`}
+                  {podeEditar && <button type="button" className={styles.remover} disabled={!editavel} aria-label={`Remover a ${nomeDaFaixa(fx).toLowerCase()}`}
                     onClick={() => mudar((a) => ({ ...a, faixas: a.faixas.filter((x) => x.id !== fx.id) }))}>Remover faixa</button>}
                 </fieldset></li>)}
               </ul>
-              {podeEditar && form.faixas.length < LIMITES_REGRA.faixas && <button type="button" onClick={() => mudar((a) => {
+              {podeEditar && form.faixas.length < LIMITES_REGRA.faixas && <button type="button" disabled={!editavel} onClick={() => mudar((a) => {
                 const ultimo = a.faixas.reduce((m, x) => Math.max(m, Number.isFinite(numero(x.ate)) ? numero(x.ate) : 0), 0);
                 return { ...a, faixas: [...a.faixas, { id: novoId(), de: String(a.faixas.length ? ultimo + 1 : 1), ate: '', qtd: {} }] };
               })}>Adicionar faixa</button>}

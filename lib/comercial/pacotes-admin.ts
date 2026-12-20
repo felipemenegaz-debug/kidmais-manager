@@ -8,6 +8,7 @@ import { catalogoBuffetPorEmpresa } from "./catalogo-buffet-estrutura.ts";
 import { duracaoAceita } from "../disponibilidade/services/horario.utils.ts";
 import { pacoteSemSalaoNaAgendaPorSalao } from "../agenda/salao-do-pacote.ts";
 import { AVISO_SALAO_DO_PACOTE_ORIGEM } from "../agenda/saloes-liberacao.ts";
+import { catalogoAusente, catalogoCompleto, catalogoRegra } from "../equipe/regra-catalogo.ts";
 
 export class PacoteAdminError extends Error {
   readonly code: string;
@@ -631,19 +632,16 @@ type VinculoPacote = { tabela: string; coluna: string; composto: boolean; nome: 
 const ehFkRegraEquipe = (v: VinculoPacote) => v.tabela === FK_REGRA_EQUIPE.tabela && v.nome === FK_REGRA_EQUIPE.nome;
 
 /**
- * Sentinela do catálogo da 169 antes de qualquer DELETE (r2, P3-5 do Astra): ausente (nenhuma das quatro tabelas nem a
- * FK) → exclusão como antes; completa (as quatro e a FK conhecida) → a regra sai junto; qualquer outro estado → 409 sem
- * apagar nada.
+ * Sentinela do catálogo da 169 antes da auditoria e de qualquer DELETE (r2, P3-5 do Astra): ausente (nenhuma das quatro
+ * tabelas, nem a proteção contra faixas sobrepostas, nem a FK) → exclusão como antes; completa (as quatro tabelas e a
+ * proteção, pela MESMA verificação do serviço da regra, e a FK composta conhecida) → a regra sai junto; qualquer outro
+ * estado → 409 sem apagar nada. r3 (P3 do Astra): sem o EXCLUDE kidmais169_faixas_sem_sobreposicao não é completa.
  */
 async function estadoRegraEquipe(tx: DbExecutor, vinculos: VinculoPacote[]): Promise<"AUSENTE" | "COMPLETA"> {
-  const r = await tx.query<{ presentes: number }>(`SELECT ((to_regclass('public.equipe_regras') IS NOT NULL)::int
-      + (to_regclass('public.equipe_regra_faixas') IS NOT NULL)::int
-      + (to_regclass('public.equipe_regra_funcoes') IS NOT NULL)::int
-      + (to_regclass('public.equipe_regra_faixa_funcoes') IS NOT NULL)::int) AS presentes`);
-  const presentes = Number(r.rows[0]?.presentes ?? -1);
+  const catalogo = await catalogoRegra(tx);
   const fk = vinculos.some(ehFkRegraEquipe);
-  if (presentes === 0 && !fk) return "AUSENTE";
-  if (presentes === 4 && fk) return "COMPLETA";
+  if (catalogoAusente(catalogo) && !fk) return "AUSENTE";
+  if (catalogoCompleto(catalogo) && fk) return "COMPLETA";
   recusar("EM_USO", "A regra de equipe deste banco está incompleta. O pacote não foi apagado.", 409);
 }
 

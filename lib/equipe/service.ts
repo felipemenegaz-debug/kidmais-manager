@@ -106,8 +106,8 @@ const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_
 
 export const local = (d: Date) => localSaoPaulo(new Date(d));
 
-/** Turno real a partir da entrada local (America/Sao_Paulo), convertido pelo banco. */
-async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaFim: string): Promise<Intervalo> {
+/** Turno real a partir da entrada local (America/Sao_Paulo), convertido pelo banco. Exportado só para a prova da prévia (F1c.1 r3). */
+export async function turnoReal(tx: DbExecutor, data: string, horaInicio: string, horaFim: string): Promise<Intervalo> {
   exigir(!turnoVazio(horaInicio, horaFim), MSG_TURNO_VAZIO, 400);
   const t = turnoLocal(data, horaInicio, horaFim);
   const r = (await tx.query<{ inicio: Date; fim: Date }>(`SELECT ($1::timestamp AT TIME ZONE '${FUSO}') AS inicio,($2::timestamp AT TIME ZONE '${FUSO}') AS fim`, [t.inicio, t.fim])).rows[0];

@@ -208,13 +208,13 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
   const apagados: string[] = [];
   const livre: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
     if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27", vigente: false, ativo: false } as Row], rowCount: 1 };
+    // 169 (regra de equipe) completa (a consulta do catálogo também cita pg_constraint, por isso vem antes): a regra do pacote sai junto, antes do pacote, sempre filtrada pela empresa.
+    if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ tabelas: 4, protecao: true } as Row], rowCount: 1 };
     if (text.includes("pg_constraint")) return { rows: [{ tabela: "fechamentos", coluna: "pacote_id", composto: false, nome: "fechamentos_pacote_id_fkey" } as Row, { tabela: "pacote_adicionais", coluna: "pacote_id", composto: false, nome: "pacote_adicionais_pacote_id_fkey" } as Row, FK_169 as Row], rowCount: 3 };
     if (text.includes("count(*)")) return { rows: [{ n: 0 } as Row], rowCount: 1 };
     if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
     // 151 (propostas) ausente neste banco falso: a guarda de proposta não se aplica.
     if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
-    // 169 (regra de equipe) completa: a regra do pacote sai junto, antes do pacote, sempre filtrada pela empresa.
-    if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ presentes: 4 } as Row], rowCount: 1 };
     if (text.startsWith("DELETE")) { apagados.push(text); return { rows: [], rowCount: 1 }; }
     if (text.startsWith("INSERT INTO auditoria")) return { rows: [], rowCount: 1 };
     throw new Error(text);
@@ -243,15 +243,15 @@ test("pacote arquivado sem uso é apagado e um preço publicado bloqueia a exclu
 
 // r2 (P3-5 do Astra): sentinela do catálogo da 169 antes de qualquer DELETE e exceção de FK composta só para a FK
 // conhecida (kidmais169_regras_pacote_fk).
-function bancoDaExclusao(vinculos: object[], presentes: number) {
+function bancoDaExclusao(vinculos: object[], presentes: number, protecao = presentes === 4) {
   const escritas: string[] = [];
   const tx: DbExecutor = { async query<Row extends object>(text: string): Promise<DbQueryResult<Row>> {
     if (text.includes("AS utilizado")) return { rows: [{ ...linha(false), arquivado_em: "2026-09-27", vigente: false, ativo: false } as Row], rowCount: 1 };
+    if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ tabelas: presentes, protecao } as Row], rowCount: 1 };
     if (text.includes("pg_constraint")) return { rows: vinculos as Row[], rowCount: vinculos.length };
     if (text.includes("count(*)")) return { rows: [{ n: 0 } as Row], rowCount: 1 };
     if (text.includes("publicada_em IS NOT NULL")) return { rows: [], rowCount: 0 };
     if (text.includes("to_regclass('public.proposta_fechamento_versoes')")) return { rows: [{ ok: false } as Row], rowCount: 1 };
-    if (text.includes("to_regclass('public.equipe_regras')")) return { rows: [{ presentes } as Row], rowCount: 1 };
     if (text.startsWith("DELETE") || text.startsWith("INSERT INTO auditoria")) { escritas.push(text); return { rows: [], rowCount: 1 }; }
     throw new Error(text);
   } };
@@ -263,13 +263,15 @@ test("exclusão de pacote: catálogo da 169 ausente segue como antes; divergente
   await excluirPacoteArquivadoAdmin(ausente.tx, linha(false).id, ctx);
   assert.equal(ausente.escritas.some((sql) => sql.includes("DELETE FROM pacotes")), true);
   assert.equal(ausente.escritas.some((sql) => sql.includes("equipe_regra")), false, "sem a 169, nenhuma tabela da regra é tocada");
-  for (const [vinculos, presentes, caso] of [
-    [[FK_169], 3, "três das quatro tabelas"],
-    [[FK_169], 0, "a FK sem as tabelas"],
-    [[], 4, "as quatro tabelas sem a FK conhecida"],
-    [[], 1, "uma tabela solta"],
+  for (const [vinculos, presentes, protecao, caso] of [
+    [[FK_169], 3, false, "três das quatro tabelas"],
+    [[FK_169], 0, false, "a FK sem as tabelas"],
+    [[], 4, true, "as quatro tabelas sem a FK conhecida"],
+    [[], 1, false, "uma tabela solta"],
+    // r3 (P3 do Astra): as quatro tabelas e a FK, mas sem o EXCLUDE kidmais169_faixas_sem_sobreposicao.
+    [[FK_169], 4, false, "as quatro tabelas e a FK sem a proteção contra sobreposição"],
   ] as const) {
-    const b = bancoDaExclusao([...vinculos], presentes);
+    const b = bancoDaExclusao([...vinculos], presentes, protecao);
     await assert.rejects(() => excluirPacoteArquivadoAdmin(b.tx, linha(false).id, ctx),
       (e: unknown) => e instanceof PacoteAdminError && e.code === "EM_USO" && /regra de equipe deste banco está incompleta/.test(e.message), caso);
     assert.deepEqual(b.escritas, [], `${caso}: nada apagado nem auditado`);

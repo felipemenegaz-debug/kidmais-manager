@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { entradaDoTurno, intervaloLocal, TURNO_MAX_MINUTOS } from "./domain.ts";
 import { calcularEquipe, descreverTurno, faixaDe, normalizarChave, type EntradaCalculo, type Regra } from "./regra-calculo.ts";
+import { CASOS_FUSO } from "./fuso-casos.fixture.ts";
 
 const regra: Regra = {
   pacoteId: "p1",
@@ -133,6 +134,34 @@ test("turno de menos de 24 h que o comando não reconstrói (mudança de horári
   assert.ok(r.ok);
   assert.deepEqual(r.ajustes.map((a) => [a.chave, a.motivo, a.inicioLocal, a.fimLocal]), [["limpeza", "TURNO_NAO_REPRESENTAVEL", "2018-11-03T10:00", "2018-11-04T10:00"]]);
   assert.match(r.ajustes[0].mensagem, /não consegue registrar/);
+});
+
+test("r3 (P2 do Astra): horário repetido ou inexistente segue o AT TIME ZONE do PostgreSQL, na festa e na vaga", () => {
+  const semFolga: Regra = { pacoteId: "p1", funcoes: [{ chave: "monitor", rotulo: "Monitor", minutosAntes: 0, minutosDepois: 0, valorCentavos: null }],
+    faixas: [{ de: 1, ate: 100, quantidades: [{ chave: "monitor", quantidade: 1 }] }] };
+  for (const c of CASOS_FUSO) {
+    const festa = intervaloLocal(c.data, c.horaInicio, c.horaFim);
+    assert.deepEqual([festa.inicio.toISOString(), festa.fim.toISOString()], [c.inicio, c.fim], `${c.nome}: festa`);
+    const r = calcularEquipe({ ...base, regra: semFolga, data: c.data, horaInicio: c.horaInicio, horaFim: c.horaFim, convidados: 10 });
+    assert.ok(r.ok, c.nome);
+    assert.deepEqual(r.ajustes, [], `${c.nome}: sem pedido de ajuste`);
+    const v = r.vagas[0];
+    assert.deepEqual([v.inicio, v.fim], [c.inicio, c.fim], `${c.nome}: vaga`);
+    // A entrada que a prévia oferece ao comando da F1 volta aos mesmos instantes.
+    const volta = intervaloLocal(v.entrada.data, v.entrada.horaInicio, v.entrada.horaFim);
+    assert.deepEqual([volta.inicio.toISOString(), volta.fim.toISOString()], [c.inicio, c.fim], `${c.nome}: entrada`);
+  }
+  // O caso do Astra: 1 h 30 de turno (não 2 h 30), começando às 23:30 de São Paulo no fuso -03.
+  const astra = calcularEquipe({ ...base, regra: semFolga, data: "2019-02-16", horaInicio: "23:30", horaFim: "01:00", convidados: 10 });
+  assert.ok(astra.ok);
+  assert.deepEqual(astra.vagas[0].entrada, { data: "2019-02-16", horaInicio: "23:30", horaFim: "01:00" });
+  assert.equal(new Date(astra.vagas[0].fim).getTime() - new Date(astra.vagas[0].inicio).getTime(), 90 * 60_000);
+  // A primeira ocorrência de 23:30 (-02) o comando da F1 não grava: com 60 min de folga antes, o turno começaria nela.
+  const primeira = calcularEquipe({ ...base, regra: { ...semFolga, funcoes: [{ ...semFolga.funcoes[0], minutosAntes: 60 }] },
+    data: "2019-02-16", horaInicio: "23:30", horaFim: "01:00", convidados: 10 });
+  assert.ok(primeira.ok);
+  assert.deepEqual(primeira.vagas, []);
+  assert.deepEqual(primeira.ajustes.map((a) => [a.motivo, a.inicioLocal]), [["TURNO_NAO_REPRESENTAVEL", "2019-02-16T23:30"]]);
 });
 
 test("TURNO_MAX_MINUTOS é o limite do CHECK da 167", () => {
