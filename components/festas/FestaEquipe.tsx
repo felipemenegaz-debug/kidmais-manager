@@ -93,7 +93,7 @@ const nomesEvento: Record<string, string> = {
   TITULAR_REMOVIDO: 'Titular removido', VALOR_CONFIRMADO: 'Valor confirmado pela Gestão', TURNO_REVISADO: 'Turno revisado', EQUIPE_ENCERRADA_CANCELAMENTO: 'Equipe encerrada pelo cancelamento',
   EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida',
 };
-const ESTADO_DA_RESERVA = (r: ReservaConvite) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : 'aguardando aprovação da Gestão');
+const ESTADO_DA_RESERVA = (r: ReservaConvite, gestao: boolean) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : gestao ? 'aguardando sua aprovação' : 'aguardando aprovação da Gestão');
 const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', ACEITE_ENCERRADO: 'aceito, deixou de valer', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
 /** Data e hora no fuso do buffet: dd/mm às hh:mm (P3 da Fable, r3). Sem new Date no texto: diaEHora lê ISO, texto do banco e
  * hora local sem fuso (já em São Paulo); data inválida aparece como veio, sem derrubar a tela (r4, P2 da Fable). */
@@ -112,6 +112,29 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
   if (encerrado && typeof encerrado.nome === 'string' && encerrado.nome.trim()) partes.push(`aceite de ${encerrado.nome.trim().split(/\s+/)[0]} deixou de valer`);
   if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
   return partes.join(' · ');
+}
+const CAMPO_EDITAVEL = 'input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)';
+/** Usabilidade (20/12): o formulário aberto vem para a vista (sem animação para quem pede menos movimento) e o foco vai ao primeiro campo; sem campo livre, ao primeiro botão. */
+const semAnimacao = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function rolarAte(el: Element) {
+  const alto = typeof window !== 'undefined' && el.getBoundingClientRect().height > window.innerHeight;
+  el.scrollIntoView({ block: alto ? 'start' : 'center', behavior: semAnimacao() ? 'auto' : 'smooth' });
+}
+/** A rolagem é na section do editor (é ela que tem scroll-margin-top), não no form. */
+export function mostrarEditor(ed: HTMLElement | null) {
+  if (!ed) return;
+  rolarAte(ed.closest('section') ?? ed);
+  (ed.querySelector<HTMLElement>(CAMPO_EDITAVEL) ?? ed.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+}
+/** Link novo (convite criado ou "Gerar link novo"): a mensagem pronta nasce no cartão da vaga; vem para a vista com foco em Copiar. */
+export function mostrarMensagem(bloco: HTMLElement | null) {
+  if (!bloco) return;
+  rolarAte(bloco);
+  bloco.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+/** Aviso ou erro que acabou de aparecer: só rola se ele estiver fora da vista, e o mínimo necessário. */
+export function trazerParaVista(el: HTMLElement | null) {
+  el?.scrollIntoView({ block: 'nearest', behavior: semAnimacao() ? 'auto' : 'smooth' });
 }
 const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}`
   : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
@@ -136,6 +159,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [busca, setBusca] = useState('');
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
+  /** Vaga do comando que deu certo: o aviso verde aparece no cartão dela, perto de onde a pessoa clicou. */
+  const [avisoVaga, setAvisoVaga] = useState('');
   const [telaAntiga, setTelaAntiga] = useState(false);
   const [form, setForm] = useState<Form | null>(null);
   /** Estado do envio: o ref decide na hora (duplo clique não passa); o state só desenha. */
@@ -150,6 +175,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [recarregando, setRecarregando] = useState(false);
   const editorRef = useRef<HTMLFormElement | null>(null);
   const tentarRef = useRef<HTMLButtonElement | null>(null);
+  const alertasRef = useRef<HTMLDivElement | null>(null);
+  const avisoRef = useRef<HTMLParagraphElement | null>(null);
+  const mensagemRef = useRef<HTMLDivElement | null>(null);
+  const linkMostrado = useRef('');
   const faseAnterior = useRef<EstadoEnvio['fase']>('LIVRE');
 
   const buscarEquipe = useCallback(() => Promise.all([
@@ -178,6 +207,31 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (estado.fase === 'LIVRE' && antes === 'AVISOS') editorRef.current?.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea')?.focus();
   }, [estado.fase]);
 
+  // Usabilidade (20/12): abrir ou trocar de formulário rola o editor para a vista e foca o primeiro campo. Ao fechar (cancelar ou
+  // salvar, depois da recarga), o foco volta ao botão que abriu, se ele ainda existir e o foco tiver ficado sem dono.
+  const alvoAberto = alvoDoForm(form);
+  const abridor = useRef<HTMLElement | null>(null);
+  const alvoMostrado = useRef('');
+  useEffect(() => {
+    const antes = alvoMostrado.current; alvoMostrado.current = alvoAberto;
+    if (alvoAberto) { if (alvoAberto !== antes) mostrarEditor(editorRef.current); return; }
+    if (recarregando) return;
+    const b = abridor.current; abridor.current = null;
+    if (b?.isConnected && (!document.activeElement || document.activeElement === document.body)) b.focus();
+  }, [alvoAberto, recarregando]);
+
+  // Usabilidade (20/12, P3 da Fable): nada do que responde a um clique pode nascer fora da vista.
+  // Erro, avisos de conflito e resultado incerto (desenhados dentro do cartão do editor quando ele está aberto); a nota, só com o editor aberto.
+  const temAlerta = !!erro || estado.fase === 'AVISOS' || estado.fase === 'INCERTO' || (!!nota && !!alvoAberto);
+  useEffect(() => { if (temAlerta) trazerParaVista(alertasRef.current); }, [temAlerta, erro, nota, estado.fase]);
+  // Aviso verde: depois da recarga, quando a tela já assentou (e depois de o foco voltar ao botão que abriu o formulário).
+  useEffect(() => { if (aviso && !recarregando) trazerParaVista(avisoRef.current); }, [aviso, recarregando]);
+  // Mensagem pronta: uma vez por link novo, quando o bloco já existe no cartão da vaga.
+  useEffect(() => {
+    if (!linkNovo || recarregando || linkMostrado.current === linkNovo.segredo || !mensagemRef.current) return;
+    linkMostrado.current = linkNovo.segredo; mostrarMensagem(mensagemRef.current);
+  }, [linkNovo, convites, recarregando]);
+
   /** Aplica a regra única do envio; o efeito ENVIAR dispara o POST. Devolve o efeito para quem chamou. */
   function despachar(p: Pedido) {
     const r = decidir(envio.current, p, { chave: () => crypto.randomUUID(), seq: () => ++seq.current });
@@ -196,6 +250,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       if (form && sujo.current && alvoDoForm(novo) !== alvoDoForm(form) && !window.confirm('Descartar o que foi digitado neste formulário?')) return false;
     }
     if (despachar({ tipo: 'TROCAR_ALVO', alvo: alvoDoForm(novo) }).tipo === 'RECUSAR') return false;
+    if (novo && typeof document !== 'undefined') abridor.current = document.activeElement as HTMLElement | null;
+    // Mesmo botão com o formulário do mesmo alvo já aberto: o efeito não roda (o alvo não mudou); rola e foca de novo aqui
+    // (depois de guardar o botão que abriu: o foco vai sair dele).
+    if (novo && form && alvoDoForm(novo) === alvoDoForm(form)) mostrarEditor(editorRef.current);
     sujo.current = false; setErro(''); setTelaAntiga(false); setForm(novo);
     setNota(n => (n === MSG_AGUARDE_RECARGA ? '' : n));
     return true;
@@ -214,7 +272,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const d = falhou ? desfecho({ falhou: true }) : desfecho({ status, corpo });
     const ef = despachar({ tipo: 'RESPOSTA', seq: meuSeq, desfecho: d, resposta: d === 'DEFINITIVO' ? corpo as RespostaApi : null });
     if (ef.tipo === 'SUCESSO') {
-      sujo.current = false; setForm(null); setAviso(ef.mensagem);
+      sujo.current = false; setForm(null); setAviso(ef.mensagem); setAvisoVaga(typeof e.corpo.vagaId === 'string' ? e.corpo.vagaId : '');
       const d = (corpo as { data?: { segredo?: unknown; ofertaId?: unknown; vagaId?: unknown; prazo?: unknown } } | null)?.data;
       if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string')
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
@@ -251,7 +309,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     sujo.current = false; setForm(null); setErro('');
     // A lista de profissionais mostra só os ativos e os 200 primeiros (service.ts): orientar a busca antes de cadastrar de novo.
     const prestador = fim.efetivo.url === '/api/admin/equipe/prestadores';
-    setAviso(prestador
+    setAvisoVaga(''); setAviso(prestador
       ? 'Equipe recarregada. A lista de profissionais mostra só os ativos e os 200 primeiros: antes de concluir que o cadastro não foi salvo, busque pelo nome em Profissionais (a busca inclui inativos).'
       : 'Equipe recarregada: confira na lista se o comando foi salvo antes de fazer de novo.');
   }
@@ -360,7 +418,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {operar && !convites.convitesNoPlano && c.convite && !v.encerrada && <div className={styles.actions}>
         <button type="button" disabled={travado} onClick={() => abrir({ tipo: 'revogar', vaga: v, ofertaId: c.convite!.id })} aria-label={`Revogar convite de ${c.convite.nome}`}>Revogar convite</button>
       </div>}
-      {c.convite && link && <div className={styles.success}>
+      {c.convite && link && <div className={styles.success} ref={mensagemRef}>
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
         <p style={{ overflowWrap: 'anywhere' }}>{texto}</p>
         <div className={styles.actions}>
@@ -375,9 +433,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {pode && !c.convite && c.proxima && !v.titular && !v.revisar && <div className={styles.actions}>
         <button type="button" className={styles.primary} disabled={travado} onClick={() => { const r = c.reservas.find(x => x.id === c.proxima!.reservaId); if (r) abrir({ tipo: 'oferta', vaga: v, reserva: r }); }}>Convidar {c.proxima.nome}</button>
       </div>}
-      {(c.reservas.length > 0 || pode) && <details open={c.reservas.length > 0 && !v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
+      {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })} aria-label={`Adicionar reserva para ${v.funcao}`}>Adicionar reserva</button></div>}
+      {c.reservas.length > 0 && <details open={!v.titular}><summary>Reservas em ordem ({c.reservas.length})</summary>
         {c.reservas.map((r, i) => <div key={r.id} className={styles.row}>
-          <p><strong>{i + 1}. {r.nome}</strong>{r.ativo ? '' : ' · inativo'} · {ESTADO_DA_RESERVA(r)}
+          <p><strong>{i + 1}. {r.nome}</strong>{r.ativo ? '' : ' · inativo'} · {ESTADO_DA_RESERVA(r, dados.veValores)}
             {dados.veValores && r.aprovada ? ` · ${reais(r.valorCentavos)} (${r.compensacaoCentavos ? `compensação ${textoCompensacao(r.compensacaoCentavos)}` : textoCompensacao(r.compensacaoCentavos)})` : ''}{r.jaConvidado ? ' · já convidada nesta vaga' : ''}</p>
           {pode && <div className={styles.actions}>
             <button type="button" aria-label={`Subir ${r.nome}`} disabled={travado || i === 0} onClick={() => mover(i, -1)}>↑</button>
@@ -387,12 +446,28 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
             <button type="button" aria-label={`Remover ${r.nome}`} disabled={travado || c.convite?.prestadorId === r.prestadorId} onClick={() => { if (window.confirm(`Remover ${r.nome} da lista de reservas?`)) comandoRapido(v.id, { acao: 'remover_reserva', revisao: c.revisao, lista: c.lista, reservaId: r.id }, 'Reserva removida.'); }}>Remover</button>
           </div>}
         </div>)}
-        {pode && <div className={styles.actions}><button type="button" disabled={travado} onClick={() => abrir({ tipo: 'reserva', vaga: v })}>Adicionar reserva</button></div>}
       </details>}
       {c.historico.length > 0 && <details><summary>Convites desta vaga ({c.historico.length})</summary>
         {c.historico.map(h => <p key={h.id}>{quando(h.criadoEm)} · {h.nome} · {ESTADO_CONVITE[h.estado] ?? h.estado}{h.motivoFim ? ` (${h.motivoFim})` : ''}{dados.veValores && h.valorCentavos != null ? ` · ${reais(h.valorCentavos)}` : ''}</p>)}</details>}
     </section>;
   };
+
+  const avisoNoCartao = !!avisoVaga && dados.vagas.some(v => v.id === avisoVaga);
+  /** Erro, envio, resultado incerto, avisos e nota: no topo sem editor; com o editor aberto, dentro do cartão dele, logo abaixo de Salvar. */
+  const alertas = <div ref={alertasRef} className={styles.aVista}>
+    {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
+      {telaAntiga && <button type="button" onClick={() => { sujo.current = false; if (abrir(null)) void carregar(); }}>Recarregar a equipe</button>}</div>}
+    {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
+    {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
+      <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
+      <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
+        <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
+    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>{estado.novo ? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'}</strong></p>
+      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}{a.tipo === 'ACEITE_ENCERRA' && convites?.instalado && convites.convitesNoPlano ? ' Depois de salvar, convide de novo.' : ''}</p>)}
+      <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
+      <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}
+    {nota && <p className={styles.warning} role="alert">{nota}</p>}
+  </div>;
 
   return <section aria-labelledby="equipe-titulo">
     <section className={styles.card}>
@@ -409,19 +484,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {operar && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button>
         <button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
     </section>
-    {aviso && <p className={styles.success} role="status">{aviso}</p>}
-    {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
-      {telaAntiga && <button type="button" onClick={() => { sujo.current = false; if (abrir(null)) void carregar(); }}>Recarregar a equipe</button>}</div>}
-    {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
-    {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
-      <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
-      <div className={styles.actions}><button ref={tentarRef} type="button" disabled={conferindo} onClick={() => despachar({ tipo: 'TENTAR_DE_NOVO' })}>Tentar de novo</button>
-        <button type="button" disabled={conferindo} onClick={() => void conferir()}>{conferindo ? 'Conferindo…' : 'Conferir o que foi salvo'}</button></div></div>}
-    {estado.fase === 'AVISOS' && <div className={styles.warning} role="alertdialog" aria-label="Avisos antes de salvar"><p><strong>{estado.novo ? MSG_CONFLITO_NOVO : 'Confira antes de salvar:'}</strong></p>
-      {estado.avisos.map((a, i) => <p key={i}>{a.mensagem}{a.tipo === 'ACEITE_ENCERRA' && convites?.instalado && convites.convitesNoPlano ? ' Depois de salvar, convide de novo.' : ''}</p>)}
-      <p className={styles.muted}>O formulário fica travado enquanto estes avisos estão abertos. Para mudar algum campo, clique em Voltar e ajustar.</p>
-      <div className={styles.actions}><button type="button" onClick={() => despachar({ tipo: 'CONFIRMAR_AVISOS' })}>Salvar mesmo assim</button><button type="button" onClick={() => despachar({ tipo: 'VOLTAR_E_AJUSTAR' })}>Voltar e ajustar</button></div></div>}
-    {nota && <p className={styles.warning} role="alert">{nota}</p>}
+    {aviso && !avisoNoCartao && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
+    {!form && alertas}
 
     {form && <section className={[styles.card, styles.editor].join(' ')} aria-labelledby="equipe-form-titulo"><form ref={editorRef} key={alvoDoForm(form)} onSubmit={submeter} onInput={() => { sujo.current = true; despachar({ tipo: 'EDITAR' }); }}><fieldset disabled={!formularioLiberado(estado)}>
       {form.tipo === 'vaga' && <><h3 id="equipe-form-titulo">{form.vaga ? `Alterar vaga ${form.vaga.funcao}` : 'Nova vaga'}</h3>
@@ -446,7 +510,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <p>Turno atual: {turnoTexto(form.vaga.inicio, form.vaga.fim)}{form.vaga.revisar.depois.turnoInicio && form.vaga.revisar.depois.turnoFim ? `; sugestão ${turnoTexto(form.vaga.revisar.depois.turnoInicio, form.vaga.revisar.depois.turnoFim)}` : ''}</p>
         {camposTurno({ data: (form.vaga.revisar.depois.turnoInicio ?? form.vaga.inicio).slice(0, 10), ini: hora(form.vaga.revisar.depois.turnoInicio ?? form.vaga.inicio), fim: hora(form.vaga.revisar.depois.turnoFim ?? form.vaga.fim) })}</>}
       {form.tipo === 'reserva' && <><h3 id="equipe-form-titulo">Adicionar reserva para {form.vaga.funcao}</h3>
-        <p className={styles.muted}>A reserva entra no fim da lista. Ela só recebe convite depois que a Gestão aprovar valor e compensação.</p>
+        <p className={styles.muted}>A reserva entra no fim da lista. Ela só recebe convite depois que {dados.veValores ? 'você aprovar' : 'a Gestão aprovar'} valor e compensação.</p>
         <label>Profissional<select name="prestadorId" required defaultValue="">
           <option value="" disabled>Escolha</option>
           {ativos.filter(p => !(convites?.vagas.find(x => x.vagaId === form.vaga.id)?.reservas ?? []).some(r => r.prestadorId === p.id))
@@ -475,7 +539,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       </fieldset>
       {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica; conferindo, fica desabilitado e a regra também recusa (E2). */}
       <div className={styles.actions}><button className={styles.primary} type="submit" disabled={conferindo}>Salvar</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
-    </form></section>}
+    </form>{alertas}</section>}
 
     {!dados.vagas.length && <section className={styles.card}><p>Nenhuma vaga criada para esta festa.</p></section>}
     {dados.vagas.map(v => <article className={styles.card} key={v.id} aria-label={`Vaga ${v.funcao}`}>
@@ -497,6 +561,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {dados.veValores && v.titular && <button type="button" onClick={() => abrir({ tipo: 'valor', vaga: v })}>{v.titular.aConfirmar ? 'Confirmar valor' : 'Alterar valor'}</button>}
         <button type="button" onClick={() => abrir({ tipo: 'encerrar', vaga: v })}>Encerrar vaga</button>
       </div>}
+      {aviso && avisoVaga === v.id && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
       {convites?.instalado && blocoConvites(v)}
       {v.historico.length > 0 && <details><summary>Histórico da vaga ({v.historico.length})</summary>
         {v.historico.map(h => <p key={h.designacaoId}>{h.nome}: {h.inicio.slice(0, 16).replace('T', ' ')}{h.fim ? ` até ${h.fim.slice(0, 16).replace('T', ' ')} (${h.motivoFim})` : ' (vigente)'}

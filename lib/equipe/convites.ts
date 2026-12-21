@@ -13,7 +13,7 @@ import {
 } from './service';
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
-import { hashTermos, novoSegredo, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta, type SituacaoVaga } from './convites-dominio';
+import { hashTermos, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
 /**
@@ -336,26 +336,6 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
   });
 }
 
-const PROXIMO: Record<SituacaoVaga, string> = {
-  ENCERRADA: '', ACEITA: 'Convite aceito: vaga coberta.', COBERTA: 'Vaga coberta.', AGUARDANDO: 'Aguardando resposta.',
-  RECUSADA: 'Convite recusado.', VENCIDA: 'Convite venceu sem resposta.', DESCOBERTA: 'Vaga descoberta.',
-};
-
-/** O que fazer agora em cada vaga (texto curto para a tela). */
-function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; pendente: boolean; reconvidar?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
-  if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
-  // Fora do plano, só o aviso do topo da equipe (P3 da r1): nada repetido em cada vaga.
-  if (!e.noPlano) return null;
-  if (e.pendente) return 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.';
-  // r4 (P1 do Astra): o aceite deixou de valer com a mudança dos termos.
-  if (e.reconvidar) return `Os termos mudaram depois do aceite: convide de novo. ${e.proxima ? `Próxima reserva: ${e.proxima}.` : 'Aprove de novo uma reserva com os termos atuais.'}`;
-  if (sit === 'AGUARDANDO') return `Aguardando resposta até ${e.prazo}. Se precisar, gere o link de novo ou revogue o convite.`;
-  if (e.proxima) return `${PROXIMO[sit]} Próxima reserva: ${e.proxima}. Crie o convite com um toque.`;
-  if (e.aprovadas) return `${PROXIMO[sit]} Não há outra reserva aprovada para estes termos: aprove ou adicione outra.`;
-  if (e.reservas) return `${PROXIMO[sit]} Peça à Gestão para aprovar uma reserva com valor e compensação.`;
-  return `${PROXIMO[sit]} Adicione profissionais à lista de reservas, em ordem.`;
-}
-
 /** Leitura das reservas e convites da festa: em qualquer plano (histórico visível), valores só para a Gestão. */
 export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
   return withTransaction(async tx => {
@@ -396,6 +376,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       WHERE empresa_id=$1::uuid AND reserva_id=ANY($2::uuid[]) AND tipo IN ('RESERVA_APROVADA','APROVACAO_INVALIDADA') ORDER BY reserva_id,criado_em DESC,id`,
     [empresaId, reservas.map(r => r.id)])).rows.filter(x => x.tipo === 'APROVACAO_INVALIDADA').map(x => x.reserva_id) : []);
     const valores = <T extends object>(x: T) => (gestao ? x : {});
+    const opera = caps.includes('FESTA_OPERAR') && c.status !== 'CANCELADO' && !f.invalidada_em;
     const saida = vagas.map(v => {
       const daVaga = ofertas.filter(o => o.vaga_id === v.id);
       const ultima = daVaga.at(-1) ?? null;
@@ -417,7 +398,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
         termosMudaramDepoisDoAceite: reconvidar,
-        oQueFazer: oQueFazer(sit, { noPlano, pendente, reconvidar, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
+        oQueFazer: oQueFazer(sit, { noPlano, gestao, opera, pendente, reconvidar, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
           prazo: aberta ? diaEHora(new Date(aberta.prazo)) : null }),
         reservas: rs.map(({ r, valem }) => ({
           id: r.id, prestadorId: r.prestador_id, nome: r.nome, telefone: r.telefone, ordem: r.ordem, ativo: r.ativo,
@@ -446,7 +427,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, origem: e.origem, em: localDoBanco(e.criado_em)!, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     await revalidarTenant(tx, tenant);
-    return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: caps.includes('FESTA_OPERAR') && c.status !== 'CANCELADO' && !f.invalidada_em,
+    return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: opera,
       buffet, vagas: saida, eventos };
   });
 }
