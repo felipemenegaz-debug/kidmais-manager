@@ -39,8 +39,18 @@ export const MENSAGENS_EMISSAO_FAMILIA: Record<MotivoEmissao, readonly [string, 
   PARCELA_SEM_SALDO: ['Esta parcela já está paga.', 409],
   PIX_EM_ANDAMENTO: ['Esta parcela tem um pagamento Pix em andamento. Aguarde a confirmação.', 409],
   PIX_EM_CONFERENCIA: ['Recebemos seu Pix. O buffet está confirmando.', 409],
+  ACESSO_ENCERRADO: ['Sua sessão terminou. Entre de novo.', 401],
   CONTRATANTE_SEM_DOCUMENTO: ['O buffet precisa completar seu cadastro para gerar o Pix. Fale com o buffet.', 409],
 };
+
+/** Motivo fixo do log para as recusas 503 (lista fechada em MOTIVOS_AREA_FAMILIA_INDISPONIVEL); null = não é 503. */
+export function motivoIndisponivelDaEmissao(motivo: MotivoEmissao) {
+  switch (motivo) {
+    case 'EMISSAO_DESLIGADA': case 'EMISSAO_SUSPENSA': case 'PIX_INDISPONIVEL': case 'PIX_NAO_CONECTADO': case 'PROVEDOR_RECUSOU':
+      return motivo;
+    default: return null;
+  }
+}
 
 /**
  * Leitura da tela (sem travas): parcelas com Pix recebido aguardando a confirmação do buffet (linha ABERTA). Só mostra

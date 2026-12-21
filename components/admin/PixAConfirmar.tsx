@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { reaisDe } from '@/lib/financeiro/calculos';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
@@ -14,13 +14,69 @@ export type LinhaPix = {
   valorCentavos: number; vencimento: string; evidencias: string[];
   sugestao: { valorCentavos: number; taxaCentavos: number; pagoEm: string } | null;
 };
+type Acao = 'confirmar' | 'ja-conferi';
+type Leitura = { linhas: LinhaPix[]; mais: boolean };
 
 const ROTA = '/api/admin/financeiro/pix-a-confirmar';
+const PAGINAS = 10;
 const dia = (data: string) => dataApresentacao(data.slice(0, 10));
 const diaCurto = (data: string) => dia(data).slice(0, 5);
 
 function identificacao(l: LinhaPix) {
   return [l.festa, l.dataEvento ? dia(l.dataEvento) : null, `Parcela ${l.numeroParcela} de ${l.totalParcelas}`].filter(Boolean).join(' · ');
+}
+
+/** Lê todas as páginas (até PAGINAS), para o selo da tabela valer em todas as parcelas. null = falha de leitura. */
+async function buscarLinhas(): Promise<Leitura | null> {
+  try {
+    const linhas = new Map<string, LinhaPix>();
+    let depois: string | null = null;
+    for (let pagina = 0; pagina < PAGINAS; pagina += 1) {
+      const resposta = await adminFetch(`${ROTA}?limite=100${depois ? `&depois=${encodeURIComponent(depois)}` : ''}`);
+      const corpo: { ok?: boolean; data?: { linhas: LinhaPix[]; proximo: string | null } } = await resposta.json();
+      if (!corpo.ok || !corpo.data) return null;
+      for (const l of corpo.data.linhas) linhas.set(l.linhaId, l);
+      depois = corpo.data.proximo;
+      if (!depois) break;
+    }
+    return { linhas: [...linhas.values()], mais: Boolean(depois) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Diálogo modal: foco inicial no primeiro botão, Tab preso dentro, Escape fecha e o foco volta ao botão de origem. Sem
+ * isso, o teclado alcançaria um "Já conferi" (que grava na hora) atrás do véu.
+ */
+function DialogoPix({ papel, titulo, ocupado = false, aoFechar, aoEnviar, children }: {
+  papel: 'dialog' | 'alertdialog'; titulo: string; ocupado?: boolean; aoFechar: () => void; aoEnviar: () => void; children: ReactNode;
+}) {
+  const caixa = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const origem = document.activeElement;
+    caixa.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    return () => { if (origem instanceof HTMLElement && origem.isConnected) origem.focus(); };
+  }, []);
+  useEffect(() => {
+    const tecla = (evento: KeyboardEvent) => {
+      if (evento.key === 'Escape' && !ocupado) { aoFechar(); return; }
+      if (evento.key !== 'Tab' || !caixa.current) return;
+      const botoes = [...caixa.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      const atual = botoes.findIndex((b) => b === document.activeElement);
+      evento.preventDefault();
+      if (botoes.length) botoes[(atual + (evento.shiftKey ? -1 : 1) + botoes.length) % botoes.length]?.focus();
+    };
+    document.addEventListener('keydown', tecla);
+    return () => document.removeEventListener('keydown', tecla);
+  }, [aoFechar, ocupado]);
+  return <div className={styles.dialogo}>
+    <form ref={caixa} role={papel} aria-modal="true" aria-labelledby="pix-dialogo-titulo" aria-busy={ocupado}
+      onSubmit={(evento) => { evento.preventDefault(); if (!ocupado) aoEnviar(); }}>
+      <h2 id="pix-dialogo-titulo">{titulo}</h2>
+      {children}
+    </form>
+  </div>;
 }
 
 /**
@@ -29,16 +85,6 @@ function identificacao(l: LinhaPix) {
  * o Asaas de novo no clique: se algo mudou, nada é registrado e a linha desce para "Precisa conferir".
  * `selecionada` (parcelaId) vem do botão "Confirmar" da tabela; `aoLinhas` devolve as parcelas com linha aberta (selo).
  */
-async function buscarLinhas(): Promise<LinhaPix[] | null> {
-  try {
-    const resposta = await adminFetch(ROTA);
-    const corpo = await resposta.json();
-    return corpo.ok ? corpo.data.linhas : [];
-  } catch {
-    return null;
-  }
-}
-
 export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: {
   selecionada: string | null;
   aoSelecionar: (parcelaId: string | null) => void;
@@ -46,14 +92,19 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
   aoLinhas: (linhas: LinhaPix[]) => void;
 }) {
   const [linhas, setLinhas] = useState<LinhaPix[]>([]);
-  const [ocupado, setOcupado] = useState(false);
-  const [recusa, setRecusa] = useState('');
+  const [mais, setMais] = useState(false);
+  const [falha, setFalha] = useState(false);
+  const [emCurso, setEmCurso] = useState<Acao | null>(null);
+  const [recusa, setRecusa] = useState<{ titulo: string; texto: string } | null>(null);
   const [aviso, setAviso] = useState('');
+  const ocupado = emCurso !== null;
 
-  const aplicar = useCallback((novas: LinhaPix[] | null) => {
-    // null = falha de leitura: sem a faixa, a tabela continua funcionando como antes.
-    if (!novas) return;
+  const aplicar = useCallback((leitura: Leitura | null) => {
+    // Falha de leitura: some a faixa e o selo da tabela (não fica botão que não abre nada) e a tela avisa.
+    const novas = leitura?.linhas ?? [];
+    setFalha(!leitura);
     setLinhas(novas);
+    setMais(Boolean(leitura?.mais));
     aoLinhas(novas);
   }, [aoLinhas]);
   const ler = useCallback(async () => aplicar(await buscarLinhas()), [aplicar]);
@@ -65,28 +116,35 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
   }, [aplicar]);
 
   const alvo = selecionada ? linhas.find((l) => l.parcelaId === selecionada && l.tipo === 'PRONTO' && l.sugestao) ?? null : null;
+  const fechar = useCallback(() => aoSelecionar(null), [aoSelecionar]);
+  const fecharRecusa = useCallback(() => setRecusa(null), []);
 
-  async function resolver(l: LinhaPix, acao: 'confirmar' | 'ja-conferi') {
-    setOcupado(true); setAviso('');
+  async function resolver(l: LinhaPix, acao: Acao) {
+    if (emCurso) return;
+    const titulo = acao === 'confirmar' ? 'Não foi possível confirmar agora' : 'Não foi possível tirar o aviso agora';
+    setEmCurso(acao); setAviso('');
     try {
       const resposta = await adminFetch(ROTA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao, linhaId: l.linhaId, revisao: l.revisao }) });
       const json = await resposta.json();
-      aoSelecionar(null);
-      if (!json.ok) setRecusa(json.erro ?? 'O Asaas mostrou uma informação diferente da que estava na lista. Nada foi registrado.');
+      if (acao === 'confirmar') aoSelecionar(null);
+      if (!json.ok) setRecusa({ titulo, texto: json.erro ?? 'Atualize a página e confira antes de repetir.' });
       else setAviso(acao === 'confirmar' ? 'Recebimento confirmado. A parcela já aparece como paga.' : 'Aviso retirado da lista.');
       await ler();
       if (json.ok && acao === 'confirmar') await aoMudar();
     } catch {
-      aoSelecionar(null);
-      setRecusa('Não foi possível falar com o servidor. Atualize a página e confira antes de repetir.');
+      if (acao === 'confirmar') aoSelecionar(null);
+      setRecusa({ titulo, texto: 'Não foi possível falar com o servidor. Atualize a página e confira antes de repetir.' });
     } finally {
-      setOcupado(false);
+      setEmCurso(null);
     }
   }
 
   return <>
+    {falha && <p className={styles.erro} role="alert">Não foi possível carregar os Pix a confirmar. <button className={styles.acao} type="button" onClick={() => void ler()}>Tentar novamente</button></p>}
+    {/* Fora da faixa: continua visível quando o último Pix da lista é confirmado. */}
+    {aviso && <p className={styles.sucesso} role="status">{aviso}</p>}
     {linhas.length > 0 && <section className={styles.pixFaixa} aria-labelledby="pix-a-confirmar-titulo">
-      <h2 id="pix-a-confirmar-titulo">Pix a confirmar ({linhas.length})</h2>
+      <h2 id="pix-a-confirmar-titulo">Pix a confirmar ({linhas.length}{mais ? '+' : ''})</h2>
       <p className={styles.vazio}>O Asaas avisou que estes Pix entraram. Confira e confirme para dar baixa na parcela.</p>
       <ul className={styles.pixLista}>{linhas.map((l) => <li key={l.linhaId} data-tipo={l.tipo}>
         <div className={styles.pixQuem}>
@@ -98,38 +156,32 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
         <div className={styles.pixValor}>
           {l.tipo === 'PRONTO' && l.sugestao
             ? <><strong>{reaisDe(l.sugestao.valorCentavos)}</strong><span>Pago em {diaCurto(l.sugestao.pagoEm)} · tarifa {reaisDe(l.sugestao.taxaCentavos)} · líquido {reaisDe(l.sugestao.valorCentavos - l.sugestao.taxaCentavos)}</span></>
-            : <><strong>{reaisDe(l.valorCentavos)}</strong><span>Cobrança de {diaCurto(l.vencimento)}</span></>}
+            : <><strong>{reaisDe(l.valorCentavos)}</strong><span>Vencimento {diaCurto(l.vencimento)}</span></>}
         </div>
         {l.tipo === 'PRONTO' && l.sugestao
           ? <button className={styles.acao} type="button" disabled={ocupado} onClick={() => aoSelecionar(l.parcelaId)}>Confirmar recebimento</button>
           : <button className={styles.acao} type="button" disabled={ocupado} onClick={() => void resolver(l, 'ja-conferi')}>Já conferi</button>}
       </li>)}</ul>
+      {mais && <p className={styles.vazio}>Há mais Pix além destes. Os próximos aparecem conforme você resolve os da lista.</p>}
       {linhas.some((l) => l.tipo === 'CONFERIR') && <p className={styles.vazio}>&quot;Já conferi&quot; só tira o aviso da lista. Se o dinheiro realmente entrou, registre o recebimento na parcela, como hoje.</p>}
-      {aviso && <p className={styles.sucesso} role="status">{aviso}</p>}
     </section>}
-    {alvo && alvo.sugestao && <div className={styles.dialogo}>
-      <form aria-label="Confirmar este Pix?" aria-busy={ocupado} onSubmit={(evento) => { evento.preventDefault(); if (!ocupado) void resolver(alvo, 'confirmar'); }}>
-        <h2>Confirmar este Pix?</h2>
-        <p>{alvo.cliente} · {alvo.festa} · Parcela {alvo.numeroParcela} de {alvo.totalParcelas}</p>
-        <dl className={styles.pixResumo}>
-          <div><dt>Valor pago</dt><dd>{reaisDe(alvo.sugestao.valorCentavos)}</dd></div>
-          <div><dt>Data do pagamento</dt><dd>{dia(alvo.sugestao.pagoEm)}</dd></div>
-          <div><dt>Tarifa do Asaas</dt><dd>{reaisDe(alvo.sugestao.taxaCentavos)}</dd></div>
-          <div><dt>Entra na sua conta</dt><dd>{reaisDe(alvo.sugestao.valorCentavos - alvo.sugestao.taxaCentavos)}</dd></div>
-        </dl>
-        <p className={styles.vazio}>O iA.Fest consulta o Asaas de novo neste momento. Se algo mudou (devolução, valor), ele não dá baixa e avisa.</p>
-        <div className={styles.acoes}>
-          <button className={styles.voltar} type="button" onClick={() => aoSelecionar(null)} disabled={ocupado}>Voltar</button>
-          <AdminPrimaryButton type="submit" disabled={ocupado}>{ocupado ? 'Confirmando…' : 'Confirmar'}</AdminPrimaryButton>
-        </div>
-      </form>
-    </div>}
-    {recusa && <div className={styles.dialogo}>
-      <form aria-label="Não foi possível confirmar agora" onSubmit={(evento) => { evento.preventDefault(); setRecusa(''); }}>
-        <h2>Não foi possível confirmar agora</h2>
-        <p>{recusa}</p>
-        <div className={styles.acoes}><AdminPrimaryButton type="submit">Entendi</AdminPrimaryButton></div>
-      </form>
-    </div>}
+    {alvo && alvo.sugestao && <DialogoPix papel="dialog" titulo="Confirmar este Pix?" ocupado={ocupado} aoFechar={fechar} aoEnviar={() => void resolver(alvo, 'confirmar')}>
+      <p>{alvo.cliente} · {alvo.festa} · Parcela {alvo.numeroParcela} de {alvo.totalParcelas}</p>
+      <dl className={styles.pixResumo}>
+        <div><dt>Valor pago</dt><dd>{reaisDe(alvo.sugestao.valorCentavos)}</dd></div>
+        <div><dt>Data do pagamento</dt><dd>{dia(alvo.sugestao.pagoEm)}</dd></div>
+        <div><dt>Tarifa do Asaas</dt><dd>{reaisDe(alvo.sugestao.taxaCentavos)}</dd></div>
+        <div><dt>Entra na sua conta</dt><dd>{reaisDe(alvo.sugestao.valorCentavos - alvo.sugestao.taxaCentavos)}</dd></div>
+      </dl>
+      <p className={styles.vazio}>O iA.Fest consulta o Asaas de novo neste momento. Se algo mudou (devolução, valor), ele não dá baixa e avisa.</p>
+      <div className={styles.acoes}>
+        <button className={styles.voltar} type="button" onClick={fechar} disabled={ocupado}>Voltar</button>
+        <AdminPrimaryButton type="submit" disabled={ocupado}>{emCurso === 'confirmar' ? 'Confirmando…' : 'Confirmar'}</AdminPrimaryButton>
+      </div>
+    </DialogoPix>}
+    {recusa && <DialogoPix papel="alertdialog" titulo={recusa.titulo} aoFechar={fecharRecusa} aoEnviar={fecharRecusa}>
+      <p>{recusa.texto}</p>
+      <div className={styles.acoes}><AdminPrimaryButton type="submit">Entendi</AdminPrimaryButton></div>
+    </DialogoPix>}
   </>;
 }

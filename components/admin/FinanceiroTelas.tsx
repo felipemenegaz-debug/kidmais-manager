@@ -94,9 +94,10 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [alvo, setAlvo] = useState<Recebivel | Conta | null>(null);
   const [aviso, setAviso] = useState('');
 
-  async function carregar() {
+  /** silencioso: atualiza os números sem trocar a tela por "Carregando…" (a faixa do Pix fica montada, com o aviso). */
+  async function carregar({ silencioso = false } = {}) {
     if (amostra) return;
-    setCarregando(true);
+    if (!silencioso) setCarregando(true);
     setErro('');
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
@@ -250,23 +251,28 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     {tela === 'receber' && <>
       <header className={styles.topo}><div><h1>Contas a receber</h1><p>Parcelas de contrato e entradas avulsas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('entrada')}>+ Nova entrada</AdminPrimaryButton></header>
       <Kpis itens={[['Total a receber', resumo?.aReceberCentavos], ['Vencido', resumo?.emAtrasoReceberCentavos], ['Recebido no mês', resumo?.recebidoMesCentavos]]} />
-      {!amostra && <PixAConfirmar selecionada={pixSelecionado} aoSelecionar={setPixSelecionado} aoMudar={carregar} aoLinhas={aoLinhasPix} />}
+      {!amostra && <PixAConfirmar selecionada={pixSelecionado} aoSelecionar={setPixSelecionado} aoMudar={() => carregar({ silencioso: true })} aoLinhas={aoLinhasPix} />}
       <Filtros opcoes={['Todos', 'A receber', 'Vencidos', 'Pagos']} valor={filtro} aoMudar={setFiltro} />
       <input className={styles.busca} aria-label="Buscar cliente ou festa" placeholder="Buscar cliente ou festa" value={busca} onChange={(evento) => setBusca(evento.target.value)} />
       {listaReceber.length === 0 && <p className={styles.vazio}>{filtro === 'Vencidos' ? 'Tudo em dia. Nenhum recebimento vencido.' : 'Nenhum recebimento neste filtro.'}</p>}
-      <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => ({
+      <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => {
+        // C2: Pix pronto para confirmar. A linha só oferece "Confirmar" (o mesmo diálogo da faixa): sem QR novo nem
+        // registro à mão de um Pix que já entrou. Linha "Precisa conferir" segue como sempre.
+        const confirmarPix = pixAConfirmar.get(item.id) === 'PRONTO' ? () => setPixSelecionado(item.id) : undefined;
+        return {
         id: item.id,
-        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), pixAConfirmar.has(item.id) ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
+        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), confirmarPix ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
         status: item.status,
-        acao: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
+        clique: confirmarPix,
+        acao: confirmarPix ? undefined
+          : item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
           // P2 fase B: baixa parcial ou total de entrada avulsa, só com a flag de liquidação ligada.
           : item.origem === 'ENTRADA_MANUAL' && operacoes.liquidacao && item.saldoCentavos > 0 && !['Cancelado', 'Pago'].includes(item.status) ? () => abrirDialogo('liquidar', item)
           : undefined,
         // 066: Pix copia e cola / QR com a chave da própria empresa, no valor do saldo.
-        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) ? () => setPixParcela(item.id) : undefined,
-        // C2: Pix pronto para confirmar abre o mesmo diálogo de um passo da faixa.
-        extra: pixAConfirmar.get(item.id) === 'PRONTO' ? { rotulo: 'Confirmar', aoClicar: () => setPixSelecionado(item.id) } : undefined,
-      }))} />
+        pix: !confirmarPix && item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) ? () => setPixParcela(item.id) : undefined,
+        extra: confirmarPix ? { rotulo: 'Confirmar', descricao: `Confirmar Pix de ${item.cliente}, vencimento ${dataApresentacao(item.vencimento)}`, aoClicar: confirmarPix } : undefined,
+      }; })} />
     </>}
     {tela === 'pagar' && <>
       <header className={styles.topo}><div><h1>Contas a pagar</h1><p>Saídas previstas e pagas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('nova')}>+ Nova conta</AdminPrimaryButton></header>
@@ -405,13 +411,13 @@ function Filtros({ opcoes, valor, aoMudar }: { opcoes: string[]; valor: string; 
 function Lista({ titulo, vazio, itens }: { titulo: string; vazio: string; itens: Array<{ id: string; titulo: string; detalhe: string; valor: number }> }) {
   return <section className={styles.cartao}><h2>{titulo}</h2>{itens.length === 0 && <p className={styles.vazio}>{vazio}</p>}{itens.map((item) => <div className={styles.linha} key={item.id}><div><p>{item.titulo}</p><small>{item.detalhe}</small></div><strong>{reaisDe(item.valor)}</strong></div>)}</section>;
 }
-type AcaoExtra = { rotulo: string; aoClicar: () => void };
-function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: string; celulas: ReactNode[]; status: string; acao?: () => void; pix?: () => void; extra?: AcaoExtra }> }) {
+type AcaoExtra = { rotulo: string; descricao?: string; aoClicar: () => void };
+function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: string; celulas: ReactNode[]; status: string; clique?: () => void; acao?: () => void; pix?: () => void; extra?: AcaoExtra }> }) {
   return <>
     <div className={styles.painel}>
       <table className={styles.tabela}>
         <thead><tr>{colunas.filter(Boolean).map((coluna) => <th key={coluna}>{coluna}</th>)}<th><span className={styles.srOnly}>Ações</span></th></tr></thead>
-        <tbody>{linhas.map((linha) => <tr key={linha.id} onClick={linha.acao}>{linha.celulas.map((celula, indice) => <td key={indice} className={indice === linha.celulas.length - 1 && ["Vencido", "Pago", "Reembolsado", "A receber", "Parcialmente pago", "Parcialmente paga", "A pagar", "Cancelado"].includes(linha.status) ? classe(linha.status) : undefined}>{celula}</td>)}<td>{linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={(evento) => { evento.stopPropagation(); linha.pix?.(); }}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" aria-label="Registrar" onClick={(evento) => { evento.stopPropagation(); linha.acao?.(); }}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" onClick={(evento) => { evento.stopPropagation(); linha.extra?.aoClicar(); }}>{linha.extra.rotulo}</button> : null}</td></tr>)}</tbody>
+        <tbody>{linhas.map((linha) => <tr key={linha.id} onClick={linha.clique ?? linha.acao}>{linha.celulas.map((celula, indice) => <td key={indice} className={indice === linha.celulas.length - 1 && ["Vencido", "Pago", "Reembolsado", "A receber", "Parcialmente pago", "Parcialmente paga", "A pagar", "Cancelado"].includes(linha.status) ? classe(linha.status) : undefined}>{celula}</td>)}<td>{linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={(evento) => { evento.stopPropagation(); linha.pix?.(); }}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" aria-label="Registrar" onClick={(evento) => { evento.stopPropagation(); linha.acao?.(); }}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" aria-label={linha.extra.descricao} onClick={(evento) => { evento.stopPropagation(); linha.extra?.aoClicar(); }}>{linha.extra.rotulo}</button> : null}</td></tr>)}</tbody>
       </table>
     </div>
     <div className={styles.cards}>{linhas.map((linha) => <article className={styles.card} key={linha.id}>
@@ -422,7 +428,7 @@ function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: st
       {(linha.pix || linha.acao || linha.extra) && <div className={styles.acoesCard}>
         {linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={linha.pix}>Pix</button> : null}
         {linha.acao ? <button className={styles.acao} type="button" onClick={linha.acao}>Registrar</button> : null}
-        {linha.extra ? <button className={styles.acao} type="button" onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}
+        {linha.extra ? <button className={styles.acao} type="button" aria-label={linha.extra.descricao} onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}
       </div>}
     </article>)}</div>
   </>;

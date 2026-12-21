@@ -293,27 +293,49 @@ type PixDaParcela = Pix & { parcelaId: string };
 
 function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; visita: AcoesDaVisita }) {
   const { pagamentos } = dados;
+  const marca = useMarcaPublica();
   const [aberto, setAberto] = useState<string | null>(null);
   const [pix, setPix] = useState<PixDaParcela | null>(null);
   const pedidoAtual = useRef(0);
+  const emCurso = useRef<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [recebido, setRecebido] = useState<string | null>(null);
+  // Modo de cada parcela segundo a última resposta do servidor (o buffet pode conectar ou desconectar com a página aberta).
+  const [modos, setModos] = useState<Record<string, ParcelaFamilia["pixModo"]>>({});
   const [copiado, setCopiado] = useState(false);
   async function verPix(parcelaId: string, numero: number, modo: ParcelaFamilia["pixModo"]) {
     // Cada clique invalida o anterior: resposta que chega depois de outro clique é descartada, e o Pix guardado fica
     // preso à parcela pedida (e confere o número devolvido), para nunca aparecer o QR de uma parcela sob outra.
+    // Clique repetido na mesma parcela enquanto o Pix é montado não faz outro pedido.
+    if (emCurso.current === parcelaId) return;
+    emCurso.current = parcelaId;
     const pedido = ++pedidoAtual.current;
-    setAberto(parcelaId); setPix(null); setErro(null); setCopiado(false);
+    setAberto(parcelaId); setPix(null); setErro(null); setRecebido(null); setCopiado(false);
     // C2: com a conta do Asaas conectada, o Pix sai pela cobrança da parcela (POST). Se o buffet conectou depois de a
     // página abrir, o GET responde PIX_PELA_COBRANCA e a tela pede a cobrança.
     const pedirCobranca = () => fetch(`${base}/api/pix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcela: parcelaId }), credentials: "same-origin", cache: "no-store" }).catch(() => null);
     let r = modo === "ASAAS" ? await pedirCobranca() : await fetch(`${base}/api/pix?parcela=${encodeURIComponent(parcelaId)}`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
     let json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
     if (modo !== "ASAAS" && json?.codigo === "PIX_PELA_COBRANCA" && pedido === pedidoAtual.current) {
+      setModos((m) => ({ ...m, [parcelaId]: "ASAAS" }));
       r = await pedirCobranca();
       json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
     }
+    // Cobrança ainda sendo criada por outro pedido (outra aba, por exemplo): espera um pouco e tenta mais uma vez.
+    if (json?.codigo === "PIX_EM_ANDAMENTO" && pedido === pedidoAtual.current) {
+      await new Promise((pronto) => setTimeout(pronto, 2500));
+      if (pedido === pedidoAtual.current) {
+        r = await pedirCobranca();
+        json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
+      }
+    }
     if (pedido !== pedidoAtual.current) return;
+    emCurso.current = null;
+    // Já pagou e a página não recarregou: é boa notícia, não erro.
+    if (json?.codigo === "PIX_RECEBIDO_A_CONFIRMAR") { setRecebido(parcelaId); setAberto(null); return; }
     if (!r?.ok || !json?.ok || !json.copiaECola || json.parcela?.numero !== numero) { setErro(json?.erro ?? "Não foi possível montar o Pix."); return; }
+    const modoDaResposta = json.modo ?? "CHAVE";
+    setModos((m) => ({ ...m, [parcelaId]: modoDaResposta }));
     setPix({ ...(json as Pix), parcelaId });
   }
   async function copiar() {
@@ -329,21 +351,24 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
       </dl>
       {pagamentos.parcelas.length === 0 ? <p className={styles.texto}>Nenhuma parcela cadastrada.</p> : null}
       <ul className={styles.parcelas}>
-        {pagamentos.parcelas.map((p) => (
+        {pagamentos.parcelas.map((p) => {
+          const emConfirmacao = p.emConfirmacao || recebido === p.id;
+          const modo = modos[p.id] ?? p.pixModo;
+          return (
           <li key={p.id} className={styles.parcela}>
             <div className={styles.parcelaLinha}>
               <span>Parcela {p.numero} · {dataCurta(p.vencimento)}</span>
-              {p.emConfirmacao
-                ? <span className={`${styles.estado} ${styles.estadoAberto}`}>Em confirmação</span>
+              {emConfirmacao
+                ? <span className={`${styles.estado} ${styles.estadoConfirmacao}`}>Em confirmação</span>
                 : <span className={`${styles.estado} ${CLASSE_ESTADO[p.estado]}`}>{ROTULO_ESTADO[p.estado]}</span>}
             </div>
             <div className={styles.parcelaLinha}>
               <strong>{reais(p.estado === "PAGA" ? p.valorCentavos : p.saldoCentavos)}</strong>
-              {p.pix && !p.emConfirmacao ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero, p.pixModo)}>Pagar com Pix</button> : null}
+              {p.pix && !emConfirmacao ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero, modo)}>Pagar com Pix</button> : null}
             </div>
-            {p.emConfirmacao ? <p className={styles.ok}>Recebemos seu Pix. O buffet está confirmando. Você não precisa fazer mais nada.</p> : null}
+            {emConfirmacao ? <p className={styles.ok} role="status">Recebemos seu Pix. O buffet está confirmando. Você não precisa fazer mais nada.</p> : null}
             {/* C2: com a cobrança do Asaas o aviso é automático; o "Já paguei" some. */}
-            {dados.acoes.disponivel && p.pix && p.pixModo !== "ASAAS" && !p.emConfirmacao ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
+            {dados.acoes.disponivel && p.pix && modo !== "ASAAS" && !emConfirmacao ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
             {aberto === p.id ? (
               <div className={styles.pix}>
                 {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
@@ -354,7 +379,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
                     <div className={styles.qr} role="img" aria-label="QR Code do Pix" dangerouslySetInnerHTML={{ __html: pix.qrSvg }} />
                     {pix.recebedor
                       ? <p className={styles.texto}>{reais(pix.valorCentavos)} para {pix.recebedor.nome} (chave {pix.recebedor.chaveMascarada}).</p>
-                      : <p className={styles.texto}>{reais(pix.valorCentavos)}</p>}
+                      : <p className={styles.texto}>{reais(pix.valorCentavos)} para {marca.nome}.</p>}
                     <button type="button" className={styles.botao} onClick={copiar}>{copiado ? "Copiado!" : "Copiar Pix copia e cola"}</button>
                     <p className={styles.ajuda}>{pix.recebedor
                       ? "Depois de pagar, avise o buffet. A baixa da parcela é feita pela equipe."
@@ -364,7 +389,8 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
               </div>
             ) : null}
           </li>
-        ))}
+          );
+        })}
       </ul>
     </div>
   );

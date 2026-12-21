@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { motivoParaConferir } from '../../../../components/admin/pix-a-confirmar-texto.ts';
 import { carregarModulo } from '../../../acessos/teste-carregador.ts';
+import { MOTIVOS_AREA_FAMILIA_INDISPONIVEL } from '../../../log/eventos.ts';
 import { MENSAGENS_RECUSA } from './mensagens.ts';
 import type * as Familia from './familia.ts';
 
@@ -12,9 +13,10 @@ import type * as Familia from './familia.ts';
  */
 const ler = (f: string) => readFileSync(f, 'utf8');
 
-const { MENSAGENS_EMISSAO_FAMILIA } = carregarModulo('lib/pagamentos/pix/parcela/familia.ts', {
+const FAMILIA = carregarModulo('lib/pagamentos/pix/parcela/familia.ts', {
   'pagamentos/pix/parcela/banco': {}, 'pagamentos/pix/parcela/conexao': {}, 'pagamentos/pix/parcela/elegibilidade': {},
 }) as unknown as typeof Familia;
+const { MENSAGENS_EMISSAO_FAMILIA } = FAMILIA;
 
 test('estado da conexão: nunca lê nem devolve a credencial cifrada', () => {
   const conexao = ler('lib/pagamentos/pix/parcela/conexao.ts');
@@ -47,13 +49,13 @@ test('mensagens de recusa: cobrem todos os motivos e as de diferença pedem nova
     'COBRANCA_MUDOU', 'AVISO_NOVO', 'AVISO_PENDENTE', 'OUTRA_LINHA_ABERTA', 'PARCELA_MUDOU', 'SALDO_MUDOU', 'CREDITO_JA_REGISTRADO', 'ASSINATURA_NECESSARIA'];
   assert.deepEqual(Object.keys(MENSAGENS_RECUSA).sort(), [...motivos].sort());
   for (const m of ['COBRANCA_MUDOU', 'SALDO_MUDOU', 'PARCELA_MUDOU', 'AVISO_NOVO', 'OBSERVACAO_DIFERENTE'] as const)
-    assert.match(MENSAGENS_RECUSA[m], /^Não foi possível confirmar agora/);
+    assert.match(MENSAGENS_RECUSA[m], /O aviso passou para "Precisa conferir" e nada foi registrado\.$/);
   for (const texto of Object.values(MENSAGENS_RECUSA)) assert.doesNotMatch(texto, /[A-Z]{3,}_[A-Z]/, 'sem código cru');
 });
 
 test('mensagens da família: todo motivo de emissão tem texto e status; nada técnico para o cliente', () => {
   const motivos = ['EMISSAO_DESLIGADA', 'EMISSAO_SUSPENSA', 'PIX_INDISPONIVEL', 'PIX_NAO_CONECTADO', 'PARCELA_NAO_ENCONTRADA', 'PARCELA_SEM_SALDO',
-    'PIX_EM_ANDAMENTO', 'PIX_EM_CONFERENCIA', 'CONTRATANTE_SEM_DOCUMENTO', 'PROVEDOR_RECUSOU'];
+    'PIX_EM_ANDAMENTO', 'PIX_EM_CONFERENCIA', 'CONTRATANTE_SEM_DOCUMENTO', 'PROVEDOR_RECUSOU', 'ACESSO_ENCERRADO'];
   assert.deepEqual(Object.keys(MENSAGENS_EMISSAO_FAMILIA).sort(), [...motivos].sort());
   for (const [texto, status] of Object.values(MENSAGENS_EMISSAO_FAMILIA)) {
     assert.ok(status >= 400 && status < 600);
@@ -82,10 +84,14 @@ test('família, modo ASAAS: o GET não monta o QR estático e o POST não devolv
 test('tela da família: modo ASAAS pede a cobrança, sem chave; "Já paguei" some; em confirmação avisa e esconde o botão', () => {
   const tela = ler('components/area-familia/AreaFamilia.tsx');
   assert.match(tela, /modo === "ASAAS" \? await pedirCobranca\(\)/);
-  assert.match(tela, /p\.pixModo !== "ASAAS" && !p\.emConfirmacao \? <JaPaguei/);
+  assert.match(tela, /modo !== "ASAAS" && !emConfirmacao \? <JaPaguei/);
   assert.match(tela, /Pague pelo QR ou pelo copia e cola\. Assim que o Pix cair, o buffet é avisado automaticamente\./);
   assert.match(tela, /Recebemos seu Pix\. O buffet está confirmando\. Você não precisa fazer mais nada\./);
-  assert.match(tela, /p\.pix && !p\.emConfirmacao \? <button/);
+  assert.match(tela, /p\.pix && !emConfirmacao \? <button/);
+  // Revisão da Fable (r1): clique repetido não faz outro pedido; "já recebido" não é erro; recebedor sem chave é o buffet.
+  assert.match(tela, /if \(emCurso\.current === parcelaId\) return;/);
+  assert.match(tela, /codigo === "PIX_RECEBIDO_A_CONFIRMAR"\) \{ setRecebido/);
+  assert.match(tela, /\{reais\(pix\.valorCentavos\)\} para \{marca\.nome\}\./);
   // A chave só aparece quando a resposta traz recebedor (modo CHAVE).
   assert.match(tela, /pix\.recebedor\s*\n?\s*\? <p className=\{styles\.texto\}>\{reais\(pix\.valorCentavos\)\} para \{pix\.recebedor\.nome\} \(chave/);
 });
@@ -107,7 +113,14 @@ test('tela do Financeiro: faixa só com linhas, confirmação de um passo e selo
   assert.match(faixa, /Confirmar este Pix\?/);
   assert.match(faixa, /Já conferi/);
   assert.match(faixa, /Não foi possível confirmar agora/);
+  // Diálogos modais de verdade e aviso de sucesso fora da faixa (que some com o último Pix).
+  assert.match(faixa, /role=\{papel\} aria-modal="true"/);
+  assert.match(faixa, /evento\.key === 'Escape'/);
+  assert.ok(faixa.indexOf('{aviso && ') < faixa.indexOf('{linhas.length > 0 && '));
   const telas = ler('components/admin/FinanceiroTelas.tsx');
+  assert.match(telas, /aoMudar=\{\(\) => carregar\(\{ silencioso: true \}\)\}/);
+  assert.match(telas, /acao: confirmarPix \? undefined/);
+  assert.match(telas, /pix: !confirmarPix && /);
   assert.match(telas, /!amostra && <PixAConfirmar /);
   assert.match(telas, /Pix a confirmar<\/span>/);
 });
@@ -123,4 +136,85 @@ test('motivo para conferir: frase humana, nunca o código cru; sempre pede para 
   // Devolução vence as outras evidências da mesma linha.
   assert.match(motivoParaConferir(['LEITURA_CONTRADIZ:x', 'pay_1:RECEIVED:1:DEVOLUCAO_2']), /^O Asaas mostra uma devolução/);
   for (const e of [['pay_1:RECEIVED:1:DEVOLUCAO_2'], ['AVISO:x'], ['pay_9:DIVERGENTE']]) assert.doesNotMatch(motivoParaConferir(e), /pay_|_[A-Z]/);
+});
+
+/** Executa o POST da família com a emissão respondendo `motivo`; devolve a resposta e os motivos registrados. */
+async function postDaFamilia(motivo: string) {
+  const registrados: string[] = [];
+  const acessos: boolean[] = [];
+  let sessaoViva = true;
+  const responderArea = (corpo: unknown, status = 200) => Response.json(corpo, { status });
+  const sessao = { sessaoId: 's1', empresaId: 'e1' };
+  const { POST } = carregarModulo('app/b/[empresa]/minha-festa/api/pix/route.ts', {
+    'area-familia/acesso': { lerSessao: async () => (sessaoViva ? sessao : null) },
+    'area-familia/http': {
+      areaFamiliaLigada: () => true, origemPublicaValida: () => true, pepperIdentidade: () => 'p', limitarAcaoDaSessao: async () => null,
+      lerCorpoJson: async () => ({ parcela: '00000000-0000-4000-8000-000000000001' }), responderArea,
+      indisponivelArea: (m: string, corpo: unknown, status = 503) => { registrados.push(m); return responderArea(corpo, status); },
+    },
+    'area-familia/varias-festas': { raizDaSessao: async () => 's1' },
+    'area-familia/leitura': { contratoDaSessao: async () => ({ contratoId: 'c1' }) },
+    'area-familia/tokens': { CODIGO_EMPRESA_AREA: /./, nomeCookieArea: () => 'c' },
+    'db/postgres': { db: () => ({}), withTransaction: async (f: (tx: unknown) => unknown) => f({}) },
+    'log/registro': { registrar: () => { throw new Error('não deveria cair no catch'); } },
+    'log/rota': { rota: (_: string, f: unknown) => f },
+    'financeiro/calculos': {}, 'pagamentos/pix/recebimento': {}, 'pagamentos/pix/parcela/conexao': {}, 'pagamentos/pix/parcela/log': {},
+    'pagamentos/pix/parcela/banco': { depsPadrao: () => ({}) }, 'pagamentos/pix/parcela/elegibilidade': {},
+    'pagamentos/pix/parcela/familia': { ...FAMILIA, prepararPixDaFamilia: async () => ({ modo: 'ASAAS', parcelaId: 'p1' }) },
+    'pagamentos/pix/parcela/emissao': {
+      emitirPixDaParcela: async (_d: unknown, _e: string, _p: string, acesso: (tx: unknown) => Promise<boolean>) => {
+        acessos.push(await acesso({}));
+        sessaoViva = false;
+        acessos.push(await acesso({}));
+        return { ok: false, motivo };
+      },
+    },
+  }) as unknown as { POST: (r: unknown, c: unknown) => Promise<Response> };
+  const r = await POST({ cookies: { get: () => ({ value: 't' }) } }, { params: Promise.resolve({ empresa: 'buffet' }) });
+  return { status: r.status, corpo: await r.json() as { codigo: string }, registrados, acessos };
+}
+
+test('família, handler real: 503 registra um motivo fixo, 409 não registra; a emissão recebe a releitura do acesso', async () => {
+  const suspensa = await postDaFamilia('EMISSAO_SUSPENSA');
+  assert.deepEqual([suspensa.status, suspensa.registrados], [503, ['EMISSAO_SUSPENSA']]);
+  assert.deepEqual(suspensa.acessos, [true, false], 'sessão encerrada durante a emissão é vista');
+  const andamento = await postDaFamilia('PIX_EM_ANDAMENTO');
+  assert.deepEqual([andamento.status, andamento.registrados], [409, []]);
+  const encerrada = await postDaFamilia('ACESSO_ENCERRADO');
+  assert.deepEqual([encerrada.status, encerrada.corpo.codigo, encerrada.registrados], [401, 'SESSAO_ENCERRADA', []]);
+  // Toda recusa 503 tem motivo na lista fechada do log; nenhuma outra tem.
+  for (const [motivo, [, status]] of Object.entries(MENSAGENS_EMISSAO_FAMILIA)) {
+    const m = FAMILIA.motivoIndisponivelDaEmissao(motivo as never);
+    assert.equal(m !== null, status === 503, motivo);
+    if (m) assert.ok((MOTIVOS_AREA_FAMILIA_INDISPONIVEL as readonly string[]).includes(m), m);
+  }
+});
+
+test('rota do provedor, handler real: simulador só por configuração do servidor local; desconectar leva a versão vista', async () => {
+  const chamadas: unknown[][] = [];
+  const rodar = async (env: Record<string, string>, corpo: unknown) => {
+    const { POST } = carregarModulo('app/api/admin/configuracoes/pix/provedor/route.ts', {
+      'http/api-response': { jsonNoStore: (c: unknown) => Response.json(c), apiErrorResponse: (e: { status?: number }) => Response.json({}, { status: e.status ?? 500 }) },
+      'http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}) }, 'acessos/http': { contextoDaRequisicao: () => ({}) },
+      'comercial/pacotes-admin': { PacoteAdminError: class extends Error { status: number; constructor(_c: string, m: string, s: number) { super(m); this.status = s; } } },
+      'pagamentos/pix/parcela/banco': { depsPadrao: () => ({ env }) }, 'pagamentos/pix/parcela/log': {}, 'log/rota': { rota: (_: string, f: unknown) => f },
+      'pagamentos/pix/parcela/conexao': {
+        conectarProvedorPix: async (...a: unknown[]) => { chamadas.push(['conectar', a[3]]); return { ambiente: 'LOCAL', codigoWebhook: 'nao-pode-sair', tokenWebhook: 'nao-pode-sair' }; },
+        desconectarProvedorPix: async (...a: unknown[]) => { chamadas.push(['desconectar', a[4]]); return { cobrancasParaCancelar: 0 }; },
+      },
+    }) as unknown as { POST: (r: unknown) => Promise<Response> };
+    const r = await POST({ json: async () => corpo, nextUrl: new URL('https://x.test/') });
+    return { status: r.status, texto: await r.text() };
+  };
+  const conectar = { acao: 'conectar', credencial: 'credencial-sintetica' };
+  const local = await rodar({ NODE_ENV: 'production', PIX_PROVEDOR_FALSO_PERMITIDO: 'on' }, conectar);
+  assert.doesNotMatch(local.texto, /nao-pode-sair/);
+  await rodar({ NODE_ENV: 'development' }, conectar);
+  await rodar({ NODE_ENV: 'production', PIX_PROVEDOR_FALSO_PERMITIDO: 'on', RENDER: 'true' }, conectar);
+  assert.deepEqual(chamadas.map(([, e]) => (e as { provedor: string }).provedor), ['FALSO', 'ASAAS', 'ASAAS'], 'sem configuração ou num deploy: Asaas');
+  assert.equal((await rodar({}, { ...conectar, provedor: 'FALSO' })).status, 400, 'o pedido não escolhe o provedor');
+  assert.equal((await rodar({}, { acao: 'desconectar' })).status, 400, 'sem a versão vista na tela, recusa');
+  assert.equal(chamadas.length, 3);
+  await rodar({}, { acao: 'desconectar', versao: 2 });
+  assert.deepEqual(chamadas[3], ['desconectar', 2]);
 });

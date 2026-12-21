@@ -133,7 +133,8 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
     if (!await acessoComercialPermite(t, revalidado, 'POST')) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
     if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
     await escopoPix(t, empresaId);
-    if (await conexaoAtiva(t, empresaId)) erro('PIX_JA_CONECTADO', 'Já existe uma conta conectada. Desconecte antes de conectar outra.', 409);
+    // Também COM_ERRO: ela segura a vaga única da empresa (kidmais166_provedor_uma_ativa) até ser desconectada.
+    if ((await t.query(`SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA' LIMIT 1`, [empresaId])).rows.length) erro('PIX_JA_CONECTADO', 'Já existe uma conta conectada. Desconecte antes de conectar outra.', 409);
     const versao = Number((await t.query<{ v: number }>('SELECT coalesce(max(versao), 0) + 1 AS v FROM empresa_pix_provedor WHERE empresa_id = $1::uuid', [empresaId])).rows[0].v);
     const id = (await t.query<{ id: string }>(
       `INSERT INTO empresa_pix_provedor (empresa_id, versao, provedor, ambiente, conta_id, credencial_cifrada, credencial_iv, credencial_tag, chave_versao,
@@ -156,31 +157,37 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
 
 export type EstadoConexaoPix =
   | { ok: true; instalado: false; podeGerir: boolean }
-  | { ok: true; instalado: true; podeGerir: boolean; conexao: null | {
-      provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null } }
+  | { ok: true; instalado: true; podeGerir: boolean; podeConectar: boolean; emissaoLigada: boolean; conexao: null | {
+      versao: number; comErro: boolean; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null } }
   | { ok: false; motivo: 'ASSINATURA_NECESSARIA' };
 
 /**
  * C2: estado da conexão para a tela do Perfil. Lê SÓ colunas sem segredo (nunca COLUNAS_CONEXAO, credencial ou hash do
  * webhook). Qualquer vínculo ativo lê (como a chave Pix estática); a contagem da lista só vai para quem lê o Financeiro;
- * podeGerir = Gestão (conectar e desconectar). Mesmas checagens de sessão das ações (identificada e vigente).
+ * podeGerir = Gestão (desconectar); podeConectar = Gestão com acesso COMPLETO. Mesmas checagens de sessão das ações
+ * (identificada e vigente). Em BLOQUEADO só a Gestão lê, e só o mínimo para desconectar (sem nome nem contagem).
+ * Conexão COM_ERRO também aparece (ela segura a vaga da empresa e precisa do desconectar). `versao` volta no pedido de
+ * desconexão. emissaoLigada: a família já paga pela cobrança do Asaas? (PIX_PARCELA_PROVEDOR_ENABLED)
  */
 export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined): Promise<EstadoConexaoPix> {
   exigirSessaoIdentificada(sessao);
   return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant): Promise<EstadoConexaoPix> => {
-    if (!await acessoComercialPermite(t, tenant, 'GET')) return { ok: false, motivo: 'ASSINATURA_NECESSARIA' };
     const podeGerir = tenant.papelAtual === GESTAO;
+    const podeLer = await acessoComercialPermite(t, tenant, 'GET');
+    if (!podeLer && !podeGerir) return { ok: false, motivo: 'ASSINATURA_NECESSARIA' };
     if (!await pixProvedorInstalado(t)) return { ok: true, instalado: false, podeGerir };
     const empresaId = tenant.empresaComprovada;
     await escopoPix(t, empresaId);
-    const linha = (await t.query<{ provedor: ProvedorCodigo; ambiente: AmbienteProvedor; criado: string; por: string | null }>(
-      `SELECT c.provedor, c.ambiente, to_char(c.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS criado, u.nome AS por
+    const base = { ok: true, instalado: true, podeGerir, podeConectar: podeGerir && await acessoComercialPermite(t, tenant, 'POST'), emissaoLigada: flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', deps.env) } as const;
+    const linha = (await t.query<{ versao: number; estado: string; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; criado: string; por: string | null }>(
+      `SELECT c.versao, c.estado, c.provedor, c.ambiente, to_char(c.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS criado, u.nome AS por
          FROM empresa_pix_provedor c LEFT JOIN usuarios_administrativos u ON u.id = c.criado_por
-        WHERE c.empresa_id = $1::uuid AND c.estado = 'ATIVA'`, [empresaId])).rows[0];
-    if (!linha) return { ok: true, instalado: true, podeGerir, conexao: null };
-    const pixAConfirmar = podeLerFinanceiro(tenant) ? Number((await t.query<{ n: number }>(
+        WHERE c.empresa_id = $1::uuid AND c.estado <> 'DESCONECTADA'`, [empresaId])).rows[0];
+    if (!linha) return { ...base, conexao: null };
+    const pixAConfirmar = podeLer && podeLerFinanceiro(tenant) ? Number((await t.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO'`, [empresaId])).rows[0].n) : null;
-    return { ok: true, instalado: true, podeGerir, conexao: { provedor: linha.provedor, ambiente: linha.ambiente, conectadaEm: linha.criado, conectadaPor: linha.por, pixAConfirmar } };
+    return { ...base, conexao: { versao: Number(linha.versao), comErro: linha.estado === 'COM_ERRO', provedor: linha.provedor, ambiente: linha.ambiente, conectadaEm: linha.criado,
+      conectadaPor: podeLer ? linha.por : null, pixAConfirmar } };
   }));
 }
 
@@ -200,8 +207,9 @@ export async function modoPixDaEmpresa(tx: DbExecutor, empresaId: string, env: R
  * Desconecta: encerra a emissão e aposenta (só do nosso lado) as cobranças abertas. A credencial fica até a drenagem.
  * r25: sessão identificada como nas demais; SEM guarda comercial, de propósito: desligar a integração é segurança (como
  * desconectar o MCP, permitido pela guarda em qualquer situação). Não grava dinheiro e só reduz o que o sistema faz.
+ * C2: `versaoEsperada` é a conexão que a pessoa viu na tela; se outra a substituiu, nada muda (409).
  */
-export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined, ctx: Contexto) {
+export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined, ctx: Contexto, versaoEsperada?: number) {
   exigirSessaoIdentificada(sessao);
   return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant) => {
     if (tenant.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa desconecta a conta de recebimento Pix.', 403);
@@ -209,10 +217,11 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
     if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
     const empresaId = tenant.empresaComprovada;
     await escopoPix(t, empresaId);
-    const conexao = (await t.query<{ id: string }>(`SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA' FOR UPDATE`, [empresaId])).rows[0];
+    const conexao = (await t.query<{ id: string; versao: number; estado: string }>(`SELECT id::text, versao, estado FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA' FOR UPDATE`, [empresaId])).rows[0];
     // r27: a última checagem de quem age (sessão vigente e reautenticação pelo relógio do banco) depois da trava da conexão.
     await quemAgeAindaPode(t, sessao, tenant, null, true);
     if (!conexao) erro('PIX_NAO_CONECTADO', 'Nenhuma conta de recebimento Pix conectada.', 404);
+    if (versaoEsperada !== undefined && Number(conexao.versao) !== versaoEsperada) erro('PIX_CONEXAO_MUDOU', 'A conta conectada mudou depois que você abriu esta tela. Nada foi desconectado. Confira e tente de novo.', 409);
     await t.query(
       `UPDATE empresa_pix_provedor SET estado = 'DESCONECTADA', desconectado_por = $2::uuid, desconectado_em = clock_timestamp() WHERE id = $1::uuid`,
       [conexao.id, sessao.usuario_id]);
@@ -221,7 +230,7 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
         WHERE conexao_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`, [conexao.id])).rowCount ?? 0;
     await registrarAuditoria({
       atorTipo: 'USUARIO', usuarioId: sessao.usuario_id, acao: 'PIX_PROVEDOR_DESCONECTADO', entidadeTipo: 'EMPRESA_PIX_PROVEDOR', entidadeId: conexao.id,
-      dadosAntes: { estado: 'ATIVA' }, dadosDepois: { estado: 'DESCONECTADA', cobrancasParaCancelar: marcadas },
+      dadosAntes: { estado: conexao.estado }, dadosDepois: { estado: 'DESCONECTADA', cobrancasParaCancelar: marcadas },
       origem: 'ADMIN_PIX', requestId: ctx.requestId, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
     }, t);
     return { conexaoId: conexao.id, cobrancasParaCancelar: marcadas };

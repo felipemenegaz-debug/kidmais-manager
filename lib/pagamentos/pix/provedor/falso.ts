@@ -19,6 +19,11 @@ export function falsoPermitido(env: AmbientePix = process.env) {
   return deploy === null && !env.RENDER?.trim() && !env.RENDER_SERVICE_ID?.trim() && (!producao || env.PIX_PROVEDOR_FALSO_PERMITIDO === 'on');
 }
 
+/** O servidor LOCAL escolheu o simulador para o conectar da tela: configuração explícita e nunca num deploy. */
+export function simuladorEscolhido(env: AmbientePix = process.env) {
+  return env.PIX_PROVEDOR_FALSO_PERMITIDO === 'on' && falsoPermitido(env);
+}
+
 function payloadFalso(id: string, centavos: number) {
   const campo = (tag: string, valor: string) => tag + String(valor.length).padStart(2, '0') + valor;
   const conta = campo('00', 'br.gov.bcb.pix') + campo('25', 'pix.invalid/' + id);

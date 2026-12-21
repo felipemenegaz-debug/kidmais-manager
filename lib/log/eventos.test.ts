@@ -788,7 +788,8 @@ test("lote 6b-2c: chamadas passam só valores das chaves declaradas (motivo de t
   assert.ok(devolucao.includes("registrar('[assinatura]', 'não gravado no pedido - fica para conferência manual', { erro: error }, 'erro');"));
   assert.ok(!/registrar\([^)]*oQue/.test(devolucao) && !devolucao.includes("oQue"));
   // As enumerações são exatamente os literais dos tipos de hoje.
-  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente"]);
+  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente",
+    "EMISSAO_DESLIGADA", "EMISSAO_SUSPENSA", "PIX_INDISPONIVEL", "PIX_NAO_CONECTADO", "PROVEDOR_RECUSOU"]);
   assert.deepEqual([...MOTIVOS_INTENCAO_COBRANCA], ["CRIACAO_RECUSADA", "CRIACAO_SEM_RESPOSTA"]);
   assert.deepEqual([...MOTIVOS_ENCERRAR_PENDENCIAS], ["COMPENSADA", "SUBSTITUIDA_POR_PENDENCIA"]);
   assert.equal(MOTIVOS_PENDENCIA_COBRANCA.length, 8);

@@ -15,7 +15,7 @@ import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
 import { depsPadrao } from "@/lib/pagamentos/pix/parcela/banco";
 import { modoPixDaEmpresa } from "@/lib/pagamentos/pix/parcela/conexao";
 import { emitirPixDaParcela } from "@/lib/pagamentos/pix/parcela/emissao";
-import { MENSAGENS_EMISSAO_FAMILIA, prepararPixDaFamilia } from "@/lib/pagamentos/pix/parcela/familia";
+import { MENSAGENS_EMISSAO_FAMILIA, motivoIndisponivelDaEmissao, prepararPixDaFamilia } from "@/lib/pagamentos/pix/parcela/familia";
 import { registrarEventoPixParcela } from "@/lib/pagamentos/pix/parcela/log";
 import { rota } from "@/lib/log/rota";
 
@@ -104,7 +104,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/pix", async function POST
       if (!alvo) return { modo: "ASAAS" as const, motivo: "PARCELA_NAO_ENCONTRADA" as const };
       const p = await prepararPixDaFamilia(tx, atual.empresaId, alvo.contratoId, dados.data.parcela);
       if (p.modo === "CHAVE") return { modo: "CHAVE" as const, r: await pixDaParcelaDoContrato(tx, atual.empresaId, alvo.contratoId, dados.data.parcela, hojeBrasilia()) };
-      return { ...p, empresaId: atual.empresaId };
+      return { ...p, empresaId: atual.empresaId, contratoId: alvo.contratoId };
     });
     if (!preparo) return SESSAO_ENCERRADA();
     if (preparo.modo === "CHAVE") {
@@ -122,10 +122,18 @@ export const POST = rota("/b/[empresa]/minha-festa/api/pix", async function POST
       const [erro, status] = MENSAGENS.PARCELA_NAO_ENCONTRADA;
       return responderArea({ ok: false, erro, codigo: "PARCELA_NAO_ENCONTRADA" }, status);
     }
-    const e = await emitirPixDaParcela(depsPadrao({ log: registrarEventoPixParcela }), preparo.empresaId, preparo.parcelaId);
+    // A emissão espera travas e a rede: o acesso (mesma sessão, mesmo contrato) é relido dentro das transações dela.
+    const acesso = async (tx: Parameters<typeof lerSessao>[0]) => {
+      const agora = await lerSessao(tx, empresa, token, { marcarUso: false });
+      return agora?.sessaoId === sessao.sessaoId && (await contratoDaSessao(tx, agora))?.contratoId === preparo.contratoId;
+    };
+    const e = await emitirPixDaParcela(depsPadrao({ log: registrarEventoPixParcela }), preparo.empresaId, preparo.parcelaId, acesso);
     if (!e.ok) {
+      if (e.motivo === "ACESSO_ENCERRADO") return SESSAO_ENCERRADA();
       const [erro, status] = MENSAGENS_EMISSAO_FAMILIA[e.motivo];
       const codigo = e.motivo === "PIX_EM_CONFERENCIA" ? "PIX_RECEBIDO_A_CONFIRMAR" : e.motivo;
+      const indisponivel = motivoIndisponivelDaEmissao(e.motivo);
+      if (indisponivel) return indisponivelArea(indisponivel, { ok: false, erro, codigo }, status);
       return responderArea({ ok: false, erro, codigo }, status);
     }
     // Sem recebedor nem chave: a família paga pelo QR ou pelo copia e cola da cobrança.

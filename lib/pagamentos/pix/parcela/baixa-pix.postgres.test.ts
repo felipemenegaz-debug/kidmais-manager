@@ -2990,7 +2990,7 @@ test("166 C2: estado da conexão sem credencial e por empresa; lista com nomes; 
     const B = await novaEmpresa(R.db);
     await R.db.query("COMMIT");
     const estadoB = await estadoConexaoPix(R.deps(), sessaoDe(B), B.id);
-    assert.deepEqual(estadoB, { ok: true, instalado: true, podeGerir: true, conexao: null });
+    assert.deepEqual(estadoB, { ok: true, instalado: true, podeGerir: true, podeConectar: true, emissaoLigada: true, conexao: null });
     // Pedir a empresa A com a sessão da B não lê a A (o tenant vem só da sessão).
     await assert.rejects(estadoConexaoPix(R.deps(), sessaoDe(B), E.id));
 
@@ -3008,7 +3008,10 @@ test("166 C2: estado da conexão sem credencial e por empresa; lista com nomes; 
     const [linha] = (lista as Extract<typeof lista, { ok: true }>).linhas;
     assert.deepEqual([linha.parcelaId, linha.cliente, linha.festa, linha.dataEvento, linha.numeroParcela, linha.totalParcelas],
       [p.c.parcelas[0], "Maria Silva", "Festa Completa", EVENTO, 1, 1]);
-    assert.doesNotMatch(JSON.stringify(linha), new RegExp(CPF), "sem documento");
+    const cpfDaLinha = (await R.db.query<{ cpf: string }>(
+      `SELECT cl.cpf FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id JOIN clientes cl ON cl.id = f.cliente_id WHERE c.id = $1::uuid`, [p.c.contrato])).rows[0].cpf;
+    assert.match(cpfDaLinha, /^\d{11}$/);
+    assert.equal(JSON.stringify(linha).includes(cpfDaLinha), false, "sem o documento do cliente desta linha");
     assert.deepEqual((await linhasAbertasPix(R.deps(), sessaoDe(B), {}) as { linhas: unknown[] }).linhas, [], "a B não vê a linha da A");
 
     // Família: modo ASAAS só com a chave ligada e a conexão ATIVA; parcela em confirmação; outra parcela/contrato = não encontrada.
@@ -3032,6 +3035,98 @@ test("166 C2: estado da conexão sem credencial e por empresa; lista com nomes; 
     await emTransacao(R.db, async () => assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE"));
     const depois = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
     assert.equal(depois.ok && depois.instalado && depois.conexao, null);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r1: desconectar em qualquer situação comercial, só a conta vista na tela; COM_ERRO aparece e segura a vaga", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-r1");
+    const ctx = () => ({ requestId: randomUUID() });
+    const estado = async () => {
+      const e = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
+      assert.ok(e.ok && e.instalado);
+      return e;
+    };
+    const viva = async () => (await R.db.query<{ versao: number; estado: string }>(
+      `SELECT versao, estado FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA'`, [E.id])).rows;
+    const vista = (await estado()).conexao!.versao;
+
+    // Outra pessoa troca a conta depois que esta tela abriu: o pedido antigo não derruba a nova.
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), vista);
+    await conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-b", provedor: "FALSO" }, ctx());
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    await assert.rejects(desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), vista), (e: { code?: string }) => e.code === "PIX_CONEXAO_MUDOU");
+    assert.deepEqual((await viva()).map((x) => x.estado), ["ATIVA"]);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "ATIVA", "a cobrança da conta nova não foi aposentada");
+
+    // COM_ERRO: a tela mostra, a família volta à chave e outra conta só entra depois de desconectar.
+    await R.db.query(`UPDATE empresa_pix_provedor SET estado = 'COM_ERRO' WHERE empresa_id = $1::uuid AND estado = 'ATIVA'`, [E.id]);
+    assert.equal((await estado()).conexao?.comErro, true);
+    await emTransacao(R.db, async () => assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE"));
+    await assert.rejects(conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-c", provedor: "FALSO" }, ctx()),
+      (e: { code?: string }) => e.code === "PIX_JA_CONECTADO");
+
+    // Bloqueio e leitura: a Gestão ainda vê o mínimo e desconecta; conectar continua recusado.
+    await nivelComercial(R.db, E.id, "BLOQUEADO");
+    const bloqueada = await estado();
+    assert.deepEqual([bloqueada.podeGerir, bloqueada.podeConectar, bloqueada.conexao?.conectadaPor, bloqueada.conexao?.pixAConfirmar], [true, false, null, null]);
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), bloqueada.conexao!.versao);
+    assert.deepEqual(await viva(), []);
+    await assert.rejects(conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-d", provedor: "FALSO" }, ctx()),
+      (e: { code?: string }) => e.code === "ASSINATURA_NECESSARIA");
+    await nivelComercial(R.db, E.id, "SOMENTE_LEITURA");
+    assert.deepEqual([(await estado()).podeGerir, (await estado()).podeConectar], [true, false]);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r1: acesso da família encerrado durante a emissão: na espera da trava, antes do POST e depois dele", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-acesso");
+    // Uma sessão gravada no banco faz o papel da sessão da família: a releitura do acesso é uma consulta de verdade.
+    let F = E;
+    const abrir = async () => { F = await novaSessao(R.db, E); };
+    const encerrar = async (db: Client) => { await db.query("UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid", [F.sessao.id]); };
+    const acesso = async (tx: DbExecutor) => (await tx.query("SELECT 1 FROM sessoes_administrativas WHERE id = $1::uuid AND revogado_em IS NULL", [F.sessao.id])).rows.length > 0;
+
+    // 1. Encerrada enquanto a emissão espera a trava do pagamento: nada reservado, nada enviado.
+    await abrir();
+    const c1 = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    await R.db2.query("BEGIN");
+    await R.db2.query("SELECT 1 FROM pagamentos WHERE id = $1::uuid FOR UPDATE", [c1.pagamento]);
+    const emissao = emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    await R.esperarTrava(R.db2, R.pid1);
+    await encerrar(R.db2);
+    await R.db2.query("COMMIT");
+    assert.deepEqual(await emissao, { ok: false, motivo: "ACESSO_ENCERRADO" });
+    assert.deepEqual(await cobrancas(R.db, c1.parcelas[0]), []);
+    assert.equal(postsDeCobranca(R.sim), 0);
+
+    // 2. Encerrada na busca do cliente, antes do POST da cobrança: a reserva libera a parcela.
+    await abrir();
+    R.durante({ metodo: "GET", caminho: "/customers", h: async () => encerrar(R.db2) });
+    const antes = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!antes.ok && antes.motivo, "ACESSO_ENCERRADO");
+    assert.deepEqual((await cobrancas(R.db, c1.parcelas[0])).map((x) => x.estado), ["FALHOU"]);
+    assert.equal(postsDeCobranca(R.sim), 0);
+
+    // 3. Encerrada durante o POST: a cobrança existe e fica ATIVA, mas o QR não sai; quem tem acesso a reaproveita.
+    await abrir();
+    R.durante({ metodo: "POST", caminho: "/payments", h: async () => encerrar(R.db2) });
+    const depois = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!depois.ok && depois.motivo, "ACESSO_ENCERRADO");
+    assert.equal(postsDeCobranca(R.sim), 1);
+    const semAcesso = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!semAcesso.ok && semAcesso.motivo, "ACESSO_ENCERRADO", "nem a cobrança pronta é devolvida");
+    await abrir();
+    assert.equal(ok(await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso)).reutilizada, true);
+    assert.equal(postsDeCobranca(R.sim), 1);
   } finally {
     await R.fechar();
   }

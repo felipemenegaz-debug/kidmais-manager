@@ -104,6 +104,12 @@ export const MOTIVOS_AREA_FAMILIA_INDISPONIVEL = [
   "envio de código indisponível",
   "ações da família indisponíveis - migration 125 ausente",
   "troca de festa indisponível - migration 156 ausente",
+  // C2: recusas 503 da emissão da cobrança Pix pela família.
+  "EMISSAO_DESLIGADA",
+  "EMISSAO_SUSPENSA",
+  "PIX_INDISPONIVEL",
+  "PIX_NAO_CONECTADO",
+  "PROVEDOR_RECUSOU",
 ] as const;
 
 // 6b-2c: enumerações tiradas dos tipos de hoje (uniões de literais no TypeScript), sem acrescentar nem tirar valor.

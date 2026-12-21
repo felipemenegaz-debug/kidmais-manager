@@ -253,4 +253,5 @@
 .asaasDados div { display:flex; justify-content:space-between; gap:16px; padding:10px 14px; border:1px solid var(--input-border); border-radius:12px; font-size:14px; }
 .asaasDados dt { color:var(--secondary-text); }
 .asaasDados dd { margin:0; text-align:right; }
+.asaasPerigo { composes: secundario; border-color:rgba(248,113,113,.45); background:transparent; color:#fca5a5; }
 .asaasDados a { color:var(--lilac-accent); }

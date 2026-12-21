@@ -5,11 +5,13 @@ import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import { AdminIcon } from './AdminIcon';
 import styles from './perfil-empresa.module.css';
 
-type Conexao = { provedor: string; ambiente: string; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null };
-type Estado = { instalado: false; podeGerir: boolean } | { instalado: true; podeGerir: boolean; conexao: Conexao | null };
+type Conexao = { versao: number; comErro: boolean; provedor: string; ambiente: string; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null };
+type Estado = { instalado: false; podeGerir: boolean } | { instalado: true; podeGerir: boolean; podeConectar: boolean; emissaoLigada: boolean; conexao: Conexao | null };
 type Etapa = 'editar' | 'confirmar';
 
 const ROTA = '/api/admin/configuracoes/pix/provedor';
+const EMISSAO_DESLIGADA = 'A cobrança pelo Asaas ainda não está ligada neste ambiente: por enquanto, as famílias continuam vendo o Pix da chave cadastrada acima.';
+const AO_DESCONECTAR = 'Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada acima.';
 
 async function buscar(): Promise<{ estado: Estado } | { erro: string }> {
   try {
@@ -27,10 +29,11 @@ const rotuloAmbiente = (a: string) => (a === 'PRODUCAO' ? 'produção' : a === '
 /**
  * C2: "Baixa automática pelo Asaas" no Perfil da empresa (mockup aprovado em 21/12/2026). Estados: A (não conectado: três
  * passos e o campo da chave de API), B (senha, o mesmo passo da chave Pix) e C (conectado). A chave de API só vive no
- * campo até o envio: some do estado no fim de cada tentativa e nunca volta do servidor. Só a Gestão vê os botões.
+ * campo até o envio: some do estado depois de enviada e nunca volta do servidor. Só a Gestão vê os botões.
+ * `soDesconectar`: na tela Assinatura, porque com o acesso suspenso o Perfil fica fechado.
  * Na C2 o aviso de pagamento não é cadastrado no Asaas; a tela diz que a conferência é automática a cada 2 minutos.
  */
-export function PerfilBaixaAsaas() {
+export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: boolean }) {
   const [estado, setEstado] = useState<Estado | null>(null);
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
@@ -39,6 +42,10 @@ export function PerfilBaixaAsaas() {
   const [acao, setAcao] = useState<'conectar' | 'desconectar'>('conectar');
   const [credencial, setCredencial] = useState('');
   const [senha, setSenha] = useState('');
+  // A conta que estava na tela quando a pessoa pediu para desconectar (o servidor recusa se já for outra).
+  const [versao, setVersao] = useState<number | null>(null);
+
+  const conexao = estado?.instalado ? estado.conexao : null;
 
   const aplicar = useCallback((r: { estado: Estado } | { erro: string }) => {
     if ('erro' in r) { setErro(r.erro); return; }
@@ -52,7 +59,7 @@ export function PerfilBaixaAsaas() {
   }, [aplicar]);
 
   function pedirSenha(proxima: 'conectar' | 'desconectar') {
-    setErro(''); setSucesso(''); setSenha(''); setAcao(proxima); setEtapa('confirmar');
+    setErro(''); setSucesso(''); setSenha(''); setAcao(proxima); setVersao(conexao?.versao ?? null); setEtapa('confirmar');
   }
 
   function voltar() {
@@ -61,40 +68,58 @@ export function PerfilBaixaAsaas() {
 
   async function confirmar() {
     setOcupado(true); setErro(''); setSucesso('');
+    let enviou = false;
     try {
       const auth = await reautenticarSessao(senha);
-      if (!auth.ok) { setErro(auth.senhaIncorreta ? 'Senha incorreta. Nada foi alterado.' : auth.erro); setEtapa('editar'); return; }
-      const corpo = acao === 'conectar' ? { acao: 'conectar', credencial: credencial.trim() } : { acao: 'desconectar' };
+      if (!auth.ok) { setErro(auth.senhaIncorreta ? 'Senha incorreta. Nada foi alterado.' : auth.erro); return; }
+      const corpo = acao === 'conectar' ? { acao: 'conectar', credencial: credencial.trim() } : { acao: 'desconectar', versao };
+      enviou = true;
       const resposta = await adminFetch(ROTA, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
       const json = await resposta.json();
-      if (!json.ok) { setErro(json.erro ?? 'Não foi possível concluir. Nada foi alterado.'); setEtapa('editar'); return; }
+      if (!json.ok) {
+        setErro(json.erro ?? 'Não foi possível concluir. Nada foi alterado.'); setEtapa('editar');
+        // A conta mudou por baixo (outra pessoa conectou ou desconectou): mostra a situação de agora.
+        if (resposta.status === 409 || resposta.status === 404) { const agora = await buscar(); if ('estado' in agora) setEstado(agora.estado); }
+        return;
+      }
       setSucesso(acao === 'conectar'
-        ? 'Conta do Asaas conectada. Os próximos Pix das parcelas já saem pela sua conta.'
+        ? estado?.instalado && estado.emissaoLigada
+          ? 'Conta do Asaas conectada. Os próximos Pix das parcelas já saem pela sua conta.'
+          : `Conta do Asaas conectada. ${EMISSAO_DESLIGADA}`
         : 'Conta do Asaas desconectada. As famílias voltam a ver o Pix da chave cadastrada acima.');
       setEtapa('editar');
-      aplicar(await buscar());
+      const novo = await buscar();
+      if ('estado' in novo) setEstado(novo.estado);
+      // Mudou no servidor, mas a tela não conseguiu reler: não mostra a situação antiga.
+      else { setEstado(null); setErro('Atualize a página para ver a situação da conta.'); }
     } catch {
+      setEtapa('editar');
       setErro('Não foi possível confirmar a operação. Atualize a página e confira antes de repetir.');
     } finally {
-      // A chave de API nunca fica guardada na tela depois da tentativa (deu certo ou não).
-      setCredencial('');
+      // Enviada, a chave some da tela; senha errada não envia nada.
+      if (enviou) setCredencial('');
       setSenha('');
       setOcupado(false);
     }
   }
 
-  const conexao = estado?.instalado ? estado.conexao : null;
   const podeGerir = Boolean(estado?.instalado && estado.podeGerir);
+  const podeConectar = Boolean(estado?.instalado && estado.podeConectar);
+  // Fora do Perfil: só para a Gestão sem acesso COMPLETO e com conta conectada (ou o resultado de ter desconectado).
+  if (soDesconectar && !sucesso && !(podeGerir && !podeConectar && conexao)) return null;
 
   return <section className={styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
     <h2 className={styles.titulo} id="baixa-asaas-titulo">
       <AdminIcon name="contact" size={12} />Baixa automática pelo Asaas
-      {estado?.instalado && <span className={styles.asaasSelo} data-conectado={conexao ? 'true' : 'false'}>{conexao ? '● Conectado' : 'Não conectado'}</span>}
+      {estado?.instalado && <span className={styles.asaasSelo} data-conectado={conexao && !conexao.comErro ? 'true' : 'false'}>{!conexao ? 'Não conectado' : conexao.comErro ? 'Com erro' : '● Conectado'}</span>}
     </h2>
+    {!estado && erro && !sucesso && <div className={styles.pixAcoes}>
+      <button type="button" className={styles.secundario} onClick={() => { setErro(''); void buscar().then(aplicar); }}>Tentar novamente</button>
+    </div>}
     {!estado && !erro && <p className={styles.pixResumo} role="status">Carregando.</p>}
     {estado && !estado.instalado && <p className={styles.pixResumo}>A baixa automática pelo Asaas ainda não está disponível neste ambiente.</p>}
 
-    {estado?.instalado && !conexao && etapa === 'editar' && <>
+    {estado?.instalado && !conexao && !soDesconectar && etapa === 'editar' && <>
       <p className={styles.pixResumo}>
         Com a sua conta do Asaas conectada, o iA.Fest reconhece sozinho o Pix de cada parcela e deixa o recebimento pronto para você
         confirmar com um clique. O dinheiro cai direto na sua conta do Asaas.
@@ -105,7 +130,8 @@ export function PerfilBaixaAsaas() {
         <li><strong>Gere a chave de API e cole abaixo</strong><span>No Asaas: Minha conta → Integrações → Gerar chave de API.</span></li>
       </ol>
       {!podeGerir && <p className={styles.pixResumo}>Somente a Gestão desta empresa conecta a conta do Asaas.</p>}
-      {podeGerir && <>
+      {podeGerir && !podeConectar && <p className={styles.pixResumo}>A situação da assinatura não permite conectar a conta agora.</p>}
+      {podeConectar && <>
         <div className={styles.grade}>
           <label className={styles.campo}><span className={styles.rotulo}>Chave de API do Asaas</span>
             <input aria-label="Chave de API do Asaas" type="password" name="asaas-chave-api" placeholder="Cole aqui a chave que começa com $aact_"
@@ -121,21 +147,20 @@ export function PerfilBaixaAsaas() {
     </>}
 
     {estado?.instalado && conexao && etapa === 'editar' && <>
-      <p className={styles.pixResumo}>O iA.Fest está acompanhando os Pix das parcelas na sua conta do Asaas.</p>
+      <p className={styles.pixResumo}>{conexao.comErro
+        ? 'A conexão com o Asaas está com erro e não emite cobranças. Desconecte e conecte de novo com uma chave de API válida.'
+        : estado.emissaoLigada ? 'O iA.Fest está acompanhando os Pix das parcelas na sua conta do Asaas.' : EMISSAO_DESLIGADA}</p>
       <dl className={styles.asaasDados}>
         <div><dt>Conta Asaas</dt><dd>{rotuloAmbiente(conexao.ambiente)}</dd></div>
         <div><dt>Conectada em</dt><dd>{dataCurta(conexao.conectadaEm)}{conexao.conectadaPor ? <> por {conexao.conectadaPor}</> : null}</dd></div>
-        <div><dt>Conferência automática</dt><dd>a cada 2 minutos</dd></div>
+        {!conexao.comErro && <div><dt>Conferência automática</dt><dd>a cada 2 minutos</dd></div>}
         {conexao.pixAConfirmar != null && <div><dt>Pix aguardando confirmação</dt><dd>{conexao.pixAConfirmar} · <Link href="/admin/financeiro/contas-receber">ver no Financeiro</Link></dd></div>}
       </dl>
       {podeGerir && <>
         <div className={styles.pixAcoes}>
-          <button type="button" className={styles.secundario} disabled={ocupado} onClick={() => pedirSenha('desconectar')}>Desconectar conta</button>
+          <button type="button" className={styles.asaasPerigo} disabled={ocupado} onClick={() => pedirSenha('desconectar')}>Desconectar conta</button>
         </div>
-        <p className={styles.pixResumo}>
-          Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é
-          cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada acima.
-        </p>
+        <p className={styles.pixResumo}>{AO_DESCONECTAR}</p>
       </>}
     </>}
 
@@ -143,11 +168,11 @@ export function PerfilBaixaAsaas() {
       <p className={styles.pixResumo}>
         {acao === 'conectar'
           ? <>Confirme sua senha para <strong>conectar</strong> a conta do Asaas.</>
-          : <>Confirme sua senha para <strong>desconectar</strong> a conta do Asaas.</>}
+          : <>Confirme sua senha para <strong>desconectar</strong> a conta do Asaas. {AO_DESCONECTAR}</>}
       </p>
       <div className={styles.grade}>
         <label className={styles.campo}><span className={styles.rotulo}>Sua senha</span>
-          <input aria-label="Sua senha" type="password" name="senha-confirmacao-asaas" autoComplete="current-password" value={senha} disabled={ocupado}
+          <input aria-label="Sua senha" type="password" name="senha-confirmacao-asaas" autoFocus autoComplete="current-password" value={senha} disabled={ocupado}
             onChange={(e) => setSenha(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (senha) void confirmar(); } }} />
         </label>
       </div>
