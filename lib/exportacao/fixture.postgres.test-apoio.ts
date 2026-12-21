@@ -56,6 +56,12 @@ export const RETRATO_157 = "lib/exportacao/colunas-esperadas-157.json";
 export const RETRATO_162 = "lib/exportacao/colunas-esperadas-162.json";
 /** 164 (contrato com assinaturas): o da 162 com contrato_documentos.documento_origem_id. */
 export const RETRATO_164 = "lib/exportacao/colunas-esperadas-164.json";
+/** 167 (equipe da festa): o da 164 com prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos. */
+export const RETRATO_167 = "lib/exportacao/colunas-esperadas-167.json";
+/** 168 (convites da equipe): o da 167 com festa_vaga_reservas, festa_vaga_ofertas (sem token_hash), festa_vaga_aceites e festa_equipe_convite_eventos. */
+export const RETRATO_168 = "lib/exportacao/colunas-esperadas-168.json";
+/** 169 (regra de equipe por pacote): o da 168 com equipe_regras, equipe_regra_faixas, equipe_regra_funcoes e equipe_regra_faixa_funcoes. */
+export const RETRATO_169 = "lib/exportacao/colunas-esperadas-169.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151, 152 e 153; reconhecido pela tabela das reservas SEM

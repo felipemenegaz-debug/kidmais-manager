@@ -16,16 +16,37 @@ export function fixture(root, env, smokeId) {
     version: { id: 'version', contratoId: id, numeroVersao: 1, status: 'ATIVA', snapshot, snapshotHash: '', documentoPdfHash: null },
     edition: { estado: 'AGUARDANDO_CLIENTE', documento_revisado_id: 'doc', revisao: 1, dados_fonte: {} },
     flow: { versao_em_preparacao_id: 'version', versao_vigente_id: null }, closing: { id: 'closing', status: 'AGUARDANDO_CONTRATO' } };
-  let failAudit = false;
+  let failAudit = false, failSaleRead = false;
+  const savepoints = [];
+  let constraintsImmediate = false, transactionAborted = false;
   // Trava da configuração da agenda: vale só dentro da transação (pg_advisory_xact_lock_shared), fora do estado persistido.
   let agendaConfigLocked = false;
   const tx = { query: async (sql, values = []) => {
     const q = sql.replace(/\s+/g, ' ').trim(); let rows = [];
-    if (q.startsWith('SELECT * FROM contrato_fluxos') || q.startsWith('SELECT versao_vigente_id FROM contrato_fluxos')) rows = [{ ...state.flow }];
+    const savepoint = /^(SAVEPOINT|ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT) (contrato_com_assinaturas|kidmais_venda_gatilho(?:_diferidas|_auditoria)?)$/.exec(q);
+    assert(!transactionAborted || savepoint?.[1] === 'ROLLBACK TO SAVEPOINT', 'failed SQL requires rollback to a savepoint');
+    if (savepoint) {
+      const [, command, name] = savepoint;
+      if (command === 'SAVEPOINT') {
+        savepoints.push({ name, state: structuredClone(state), agendaConfigLocked, constraintsImmediate });
+      } else {
+        const index = savepoints.findLastIndex(s => s.name === name);
+        assert(index >= 0, 'unknown savepoint: ' + name);
+        const restore = command === 'ROLLBACK TO SAVEPOINT';
+        if (restore) {
+          Object.assign(state, structuredClone(savepoints[index].state));
+          ({ agendaConfigLocked, constraintsImmediate } = savepoints[index]);
+          transactionAborted = false;
+        }
+        savepoints.splice(index + Number(restore));
+      }
+    } else if (q === 'SET CONSTRAINTS ALL IMMEDIATE') {
+      assert.equal(savepoints.at(-1)?.name, 'kidmais_venda_gatilho_diferidas');
+      constraintsImmediate = true;
+    } else if (q.startsWith('SELECT * FROM contrato_fluxos') || q.startsWith('SELECT versao_vigente_id FROM contrato_fluxos')) rows = [{ ...state.flow }];
     else if (q === "SELECT to_regclass('public.pre_reserva_recebimentos') IS NOT NULL AS instalada") rows = [{ instalada: false }];
     // F4a: tabela 146 ausente (caminho de hoje); o aceite não lê nem grava reserva.
     else if (q === "SELECT to_regclass('public.contrato_reservas_horario') IS NOT NULL AS instalada") rows = [{ instalada: false }];
-    else if (q === 'SAVEPOINT contrato_com_assinaturas' || q === 'RELEASE SAVEPOINT contrato_com_assinaturas') rows = [];
     // 164 ausente (schema do smoke): o aceite segue sem gravar o contrato com a página das assinaturas.
     else if (q.startsWith("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.contrato_documentos')")) rows = [{ ok: false }];
     else if (q.startsWith('SELECT status FROM contratos')) rows = [{ status: state.contract.status }];
@@ -45,7 +66,24 @@ export function fixture(root, env, smokeId) {
     else if (q.startsWith('SELECT 1 FROM empresas WHERE id = $1::uuid FOR KEY SHARE') || q.startsWith("SELECT set_config('kidmais.agenda_config_empresa'")) rows = [];
     // Guarda da trava (exigirTravaConfiguracao): só passa se a trava compartilhada já foi tomada nesta transação.
     else if (q.startsWith("WITH alvo AS (SELECT coalesce($1::text, nullif(current_setting('kidmais.agenda_config_empresa'")) rows = [{ empresa: 'empresa', ok: agendaConfigLocked }];
-    else if (q.startsWith("SELECT to_regprocedure('public.kidmais094_conflito_ocupacao")) rows = [{ ok: false }];
+    else if (q.startsWith('SELECT f.status FROM fechamentos f JOIN pacotes pacote') && q.endsWith('FOR UPDATE OF f')) {
+      assert.deepEqual(values, [state.closing.id, 'empresa']);
+      assert.equal(savepoints.at(-1)?.name, 'kidmais_venda_gatilho');
+      rows = [{ status: state.closing.status }];
+    } else if (q === "SELECT to_regclass('public.contrato_assinaturas_papel') IS NOT NULL AS ok") rows = [{ ok: false }];
+    else if (q.startsWith('SELECT f.id::text,f.status,') && q.includes('AS bilateral,p.pagamentos,p.reserva')) {
+      assert.deepEqual(values, ['empresa', [state.closing.id]]);
+      assert.equal(savepoints.at(-1)?.name, 'kidmais_venda_gatilho');
+      if (failSaleRead) {
+        transactionAborted = true;
+        throw Object.assign(new Error('synthetic private detail of sale verification'), { code: '23514' });
+      }
+      state.calls.push('sale-link-read');
+      rows = [{ id: state.closing.id, status: state.closing.status, data_passada: false, importada: false, cancelado: false,
+        contrato_id: state.contract.id, contrato_status: state.contract.status, vigente_id: state.flow.versao_vigente_id,
+        versao_assinada: state.version.status === 'ASSINADA', evento_confere: true, snapshot: state.version.snapshot,
+        snapshot_hash: state.version.snapshotHash, bilateral: state.signatures.length === 2, pagamentos: [], reserva: null }];
+    } else if (q.startsWith("SELECT to_regprocedure('public.kidmais094_conflito_ocupacao")) rows = [{ ok: false }];
     // Leitor do caminho (D-LIB-4): fechamento da versão e escopo; sem a 094 o escopo não é "por salão" e nada mais é lido.
     else if (q.startsWith('SELECT c.fechamento_id::text AS f FROM contrato_versoes v JOIN contratos c')) rows = [{ f: 'fechamento' }];
     else if (q.startsWith('SELECT empresa_id::text AS empresa, estabelecimento_id::text AS unidade FROM fechamentos')) rows = [{ empresa: 'empresa', unidade: null }];
@@ -64,7 +102,15 @@ export function fixture(root, env, smokeId) {
   const replacements = new Map();
   const set = (file, value) => replacements.set(resolve(root, file), value);
   const saveAudit = async input => { if (failAudit && input.acao === auditAction) throw new Error('synthetic audit failure'); state.audits.push(structuredClone(input)); };
-  set('lib/db/postgres.ts', { db: () => tx, withTransaction: async work => { agendaConfigLocked = false; return work(tx); } });
+  set('lib/db/postgres.ts', { db: () => tx, withTransaction: async work => {
+    agendaConfigLocked = false;
+    const result = await work(tx);
+    assert.equal(savepoints.length, 0, 'domain left a savepoint open');
+    assert.equal(constraintsImmediate, false, 'domain changed the outer transaction constraint mode');
+    assert.equal(transactionAborted, false, 'domain left the outer transaction aborted');
+    return result;
+  } });
+  set('lib/clientes/repositories/auditoria.repository.ts', { registrarAuditoria: saveAudit });
   set('lib/clientes/repositories/index.ts', {
     buscarClienteCanonicoPorCpfParaIdentidade: async cpf => cpf === customer.cpf ? customer : null,
     buscarClienteCanonicoPorId: async cid => cid === customer.id ? customer : null,
@@ -116,5 +162,5 @@ export function fixture(root, env, smokeId) {
     edicao_estado: state.edition.estado, pdf_hash: 'a'.repeat(64), versoes: 1, assinaturas: state.signatures,
     festas: state.parties.map(p => ({ id: p.id, origem: p.origem, invalidada: p.invalidada_em })),
     ocupacoes: state.parties.length, eventos: state.events.length, smoke_audits: state.audits.filter(a => a.acao === auditAction).map(a => a.dadosDepois) });
-  return { state, domain, read, failAudit: () => { failAudit = true; } };
+  return { state, domain, read, failAudit: () => { failAudit = true; }, failSaleRead: () => { failSaleRead = true; } };
 }

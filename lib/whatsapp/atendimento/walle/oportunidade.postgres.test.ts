@@ -2,16 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { conectarDescartavel } from "../../../comercial/postgres-descartavel.ts";
-import { carregarComponente } from "../../../../components/admin/teste-componente.ts";
 import * as atribuicao from "../../../marketing/atribuicao.ts";
 import { carregarComBanco, comercial, executor, fechamento, pedido } from "../../../marketing/harness-postgres.ts";
 import { travarConfiguracaoAgenda } from "../../../agenda/trava-configuracao.ts";
-import * as modeloOportunidades from "../../../oportunidades/modelo.ts";
 import { carregarAtendimento, cod, observarTransacoes, withTransaction } from "../harness-postgres.ts";
 import type { ConteudoSaida } from "../transporte.ts";
 import type { PortaWallE } from "../worker.ts";
 import { NOME_ANONIMIZADO, RESUMO_ANONIMIZADO, TELEFONE_ANONIMIZADO, anonimizarOportunidadesDaConversa, capturarOportunidade, capturarOportunidadesPendentes, reiniciarCursorOportunidades } from "./oportunidade.ts";
-import * as ambienteOportunidades from "../../../oportunidades/ambiente.ts";
 import type { Entendimento, ResultadoWallE, TipoIntencao } from "./tipos.ts";
 
 /**
@@ -527,9 +524,8 @@ test("Wall-e 1a: pedido de festa vira cartão no funil, sem duplicar, isolado, r
     assert.deepEqual((await q<{ origem: string }>("SELECT DISTINCT origem FROM marketing_saidas_contato")).rows.map((r) => r.origem), ["ATENDIMENTO_WHATSAPP"], "F9: saídas só da guarda do atendimento (127)");
 
     // F13 — funil e tela de atendimento (antes das exclusões).
-    const consultas = carregarComponente("lib/oportunidades/consultas.ts", {
-      "../marketing/atribuicao.ts": atribuicao, "./modelo.ts": modeloOportunidades, "./service.ts": { exigirSchema: async () => undefined }, "./ambiente.ts": ambienteOportunidades,
-    }).modulo as typeof import("../../../oportunidades/consultas.ts");
+    // Usa o mesmo carregador dos serviços e rotas abaixo, com as consultas e os fragmentos SQL reais.
+    const consultas = carregarComBanco("lib/oportunidades/consultas.ts", c, () => null) as unknown as typeof import("../../../oportunidades/consultas.ts");
     const funil = await withTransaction((tx) => consultas.listarOportunidades(tx, A.empresa, null, "staging"));
     // r2 — funil por ambiente: o cartão do Wall-e de production não aparece em staging, e vice-versa; sem ambiente, nenhum.
     const nomes = (l: { nome: string; origemWalle?: boolean }[]) => l.filter((o) => o.origemWalle).map((o) => o.nome);

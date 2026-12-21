@@ -5,8 +5,8 @@ import test from "node:test";
 import ts from "typescript";
 import {
   CATEGORIAS_FALHA_DE_LEITURA, CODIGO, EVENTOS, FALHA, MOTIVOS_AREA_FAMILIA_INDISPONIVEL, MOTIVOS_CAPACIDADE_MCP, MOTIVOS_MCP_INDISPONIVEL, MOTIVOS_EMAIL_NAO_ENVIADO, MOTIVOS_ENCERRAR_PENDENCIAS, MOTIVOS_FALHA_ENTREGA_NAO_APLICADA,
-  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
-  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
+  MOTIVOS_ENTRADA_CANCELADA, MOTIVOS_INTENCAO_COBRANCA, MOTIVOS_MODO_REGRAS, MOTIVOS_PENDENCIA_COBRANCA, MOTIVOS_RECUSA_DISPONIBILIDADE, MOTIVOS_RESPOSTA_SEM_TEXTO, MOTIVOS_RESULTADO_REMOCAO, MOTIVOS_STATUS_NAO_APLICADO, MOTIVOS_TRAVA_COBRANCA, OMITIDO,
+  PREFIXOS_DECLARADOS, QUANTIDADE_MAXIMA, RESULTADOS_DA_CONSULTA, ROTULOS_LEITURA_DOCUMENTO, TAMANHO_MAXIMO_FALHA, TIPOS_DE_CONSULTA, VIAS_DA_CONSULTA, declaracaoDoEvento,
 } from "./eventos.ts";
 import { linhaDeLog, registrar } from "./registro.ts";
 import { motivoSeguro } from "../whatsapp/atendimento/motivo-falha.ts";
@@ -21,6 +21,7 @@ import { categoriaDaFalhaDeLeitura } from "../integracoes/oauth/conexoes.ts";
  * das 37 linhas da Área da família e de assinatura/cobrança/créditos, e a regra estendida a todo arquivo do servidor.
  * 6b-2d (17/12/2026): lote das 21 linhas do atendimento no WhatsApp, com as chaves `falha` e `quantidade`.
  * 6b-2e-1 (17/12/2026): lote das 6 linhas do canal MCP e do OAuth, com `motivo` por enumeração.
+ * 6b-2e-2 (18/12/2026): lote das 6 linhas da leitura de documentos pela IA, da resposta sem texto e do lead público.
  */
 
 const ID = "0b5f2a4e-6c1d-4e8f-9a2b-3c4d5e6f7a8b";
@@ -31,8 +32,8 @@ function jsonDaLinha(linha: string): Record<string, unknown> {
   return JSON.parse(linha.slice(linha.indexOf("{")));
 }
 
-/** Todas as chaves conhecidas (6c-1: `via`, `tipo`, `consulta` e `resultado` do `[db]`; 6b-2d: `falha` e `quantidade`). */
-const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado", "falha", "quantidade"];
+/** Chaves do catálogo para testar cada validador e a remoção de campos de outros eventos. */
+const TODAS_AS_CHAVES: readonly string[] = ["erro", "status", "codigo", "motivo", "metodo", "ms", "via", "tipo", "consulta", "resultado", "falha", "quantidade", "gatilho"];
 /** 6c-1: eventos do `[db]`, os únicos fora da 6b-1 com `ms` (inteiro, sem null). */
 const EVENTOS_DB = ["[db] consulta lenta", "[db] espera por conexão"];
 
@@ -45,6 +46,7 @@ function valido(chave: string, motivos?: readonly string[]): unknown {
     case "metodo": return "GET";
     case "codigo": return "CODIGO_VALIDO";
     case "motivo": return motivos?.[0];
+    case "gatilho": return "ASSINATURA_OTP";
     case "via": return "transacao";
     case "tipo": return "SELECT";
     case "consulta": return "0123456789ab";
@@ -71,6 +73,7 @@ test("tabela: bem formada (par único, chaves conhecidas sem repetição, motivo
     // Motivo: texto curto em minúsculas ou (6b-2c) código do domínio em maiúsculas, no formato CODIGO.
     for (const m of e.motivos ?? []) assert.ok(/^[a-zà-ÿ][a-zà-ÿ0-9 _-]{0,59}$/.test(m) || CODIGO.test(m), `${par}: motivo ${m}`);
     assert.equal(new Set(e.motivos ?? []).size, (e.motivos ?? []).length, `${par}: motivo repetido`);
+    if (e.aceitaSqlstate) assert.equal(par, "[Venda] falha da verificação automática sem auditoria");
     // metodo e ms só nos eventos que já existiam na 6b-1 (linha lenta e funis de lib/http/erros-do-servidor.ts).
     // 6c-1: `ms` também nos dois eventos do `[db]` (sem `metodo` e sem aceitaNulo).
     if (EVENTOS_DB.includes(par)) assert.ok(!e.chaves.includes("metodo") && e.aceitaNulo === undefined, par);
@@ -147,7 +150,7 @@ for (const e of EVENTOS) {
     const ruins: Record<string, unknown> = {
       status: "503", ms: 1.5, metodo: "PROPFIND", codigo: "codigo minúsculo", motivo: "fila cheia (503 DISPONIBILIDADE_OCUPADA)",
       via: "cliente", tipo: "select", consulta: "SELECT * FROM clientes", resultado: "falhou",
-      falha: SENTINELA, quantidade: "3",
+      falha: SENTINELA, quantidade: "3", gatilho: "OUTRO_GATILHO",
     };
     for (const c of e.chaves) {
       if (c === "erro") {
@@ -188,6 +191,27 @@ test("motivo: só a enumeração do evento (recusas da disponibilidade)", () => 
   for (const ruim of ["Fila cheia", "fila cheia ", "outro", 1, null, ["fila cheia"]]) {
     assert.equal(jsonDaLinha(linhaDeLog("[Kidmais Disponibilidade API]", "recusa", { motivo: ruim })).motivo, OMITIDO, String(ruim));
   }
+});
+
+test("aviso de venda mantém apenas o gatilho previsto e o motivo em código", (t) => {
+  const prefixo = "[Venda]", evento = "falha da verificação automática sem auditoria";
+  const { chamadas, consoles } = analisar("lib/pagamentos/services/confirmacao-venda-gatilho.ts");
+  assert.equal(consoles, 0);
+  assert.deepEqual(chamadas.map(({ args }) => [literal(args[0]), literal(args[1]), args[3] ? literal(args[3]) : "aviso"]), [[prefixo, evento, "aviso"]]);
+  const gatilhos = ["ASSINATURA_OTP", "ASSINATURA_PAPEL_CLIENTE", "ALTERACAO_FINANCEIRA", "CRONOGRAMA_REPROGRAMADO"];
+  const motivos = ["ERRO_INTERNO", "TRAVA_CONFIGURACAO_AUSENTE", "SQLSTATE_23514", "SQLSTATE_40P01", "SQLSTATE_KD114"];
+  for (const gatilho of gatilhos) for (const motivo of motivos) {
+    const linha = linhaDeLog(prefixo, evento, { gatilho, motivo, mensagem: SENTINELA, erro: new Error(SENTINELA), fechamentoId: ID });
+    assert.deepEqual(jsonDaLinha(linha), { gatilho, motivo });
+  }
+  for (const motivo of ["CODIGO_NAO_DECLARADO", "SQLSTATE_12345678901", "SQLSTATE_4P01", "SQLSTATE_40p01", "SQLSTATE_40P01 ", "SQLSTATE_40P01\n", SENTINELA, new Error(SENTINELA)]) {
+    assert.deepEqual(jsonDaLinha(linhaDeLog(prefixo, evento, { gatilho: SENTINELA, motivo })), { gatilho: OMITIDO, motivo: OMITIDO });
+  }
+  assert.equal(jsonDaLinha(linhaDeLog("[cobrança]", "intenção de criação não atualizada - continua aberta", { motivo: "SQLSTATE_23514" })).motivo, OMITIDO);
+  const avisos: unknown[][] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => { avisos.push(args); });
+  registrar(prefixo, evento, { gatilho: "ASSINATURA_OTP", motivo: "SQLSTATE_23514" });
+  assert.deepEqual(avisos, [['[Venda] falha da verificação automática sem auditoria {"gatilho":"ASSINATURA_OTP","motivo":"SQLSTATE_23514"}']]);
 });
 
 test("registrar com nível erro usa console.error com a linha inteira (um argumento só)", (t) => {
@@ -510,7 +534,7 @@ test("servidor inteiro (6b-2c): toda chamada registrar(prefixo, evento, ...) usa
 
 test("exceção de lib/log/rota.ts pela AST: linha deslocada passa; argumento trocado, outro nome, sombra local ou outro arquivo reprovam", () => {
   const ROTA = "lib/log/rota.ts";
-  const original = readFileSync(ROTA, "utf8");
+  const original = readFileSync(ROTA, "utf8").replaceAll("\r\n", "\n");
   const regra = (arquivo: string, texto: string) => violacoesDaRegra(analisarFonte(arquivo, texto));
   assert.deepEqual(regra(ROTA, original), []);
   // Linhas deslocadas (comentários acima e quebras dentro da chamada): continua aceita.
@@ -725,6 +749,10 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   for (const [, p, e] of LOTE_6B2D) pilotoOuAntes.add(`${p} ${e}`);
   // 6b-2e-1: idem, conferidos pelo lote do MCP e do OAuth (abaixo).
   for (const [, p, e] of LOTE_6B2E1) pilotoOuAntes.add(`${p} ${e}`);
+  // 6b-2e-2: idem, conferidos pelo lote da leitura de documentos, da resposta sem texto e do lead público (abaixo).
+  for (const [, p, e] of LOTE_6B2E2) pilotoOuAntes.add(`${p} ${e}`);
+  // Confirmação de venda: o teste do aviso confere sua chamada real e seu nível.
+  pilotoOuAntes.add("[Venda] falha da verificação automática sem auditoria");
   for (const d of EVENTOS) {
     const par = `${d.prefixo} ${d.evento}`;
     if (d.aceitaNulo || pilotoOuAntes.has(par)) continue;
@@ -1038,6 +1066,65 @@ const LOTE_6B2E1: ReadonlyArray<readonly [string, string, string, "erro" | "avis
   ["lib/integracoes/oauth/identidade-sessao.ts", PREFIXO_MCP, "identidade indisponível", "aviso"],
 ];
 
+/**
+ * Forma de um nó da AST (r2 do Astra, P3): tipo do nó e filhos, com o texto dos literais e dos nomes, sem posição, espaço,
+ * quebra de linha, comentário nem estilo de aspas. Trocar um nome, um literal, um tipo ou a ordem muda a forma.
+ */
+function forma(no: ts.Node): unknown {
+  if (ts.isStringLiteralLike(no)) return ["texto", no.text];
+  if (ts.isIdentifier(no) || ts.isPrivateIdentifier(no) || ts.isNumericLiteral(no)) return [ts.SyntaxKind[no.kind], no.text];
+  const filhos: unknown[] = [];
+  ts.forEachChild(no, (f) => { filhos.push(forma(f)); });
+  // `typeof import(...)`: o typeof é um sinalizador do nó, não um filho.
+  return [ts.SyntaxKind[no.kind], ...(ts.isImportTypeNode(no) ? [no.isTypeOf] : []), ...filhos];
+}
+/** A 1ª instrução de um trecho de código esperado, conferida pelo tipo de nó. */
+function declaracaoEsperada<T extends ts.Node>(codigo: string, eh: (n: ts.Node) => n is T): T {
+  const st = ts.createSourceFile("esperado.ts", codigo, ts.ScriptTarget.Latest, true).statements[0];
+  assert.ok(st && eh(st), `trecho esperado mal formado: ${codigo}`);
+  return st;
+}
+const expressaoEsperada = (codigo: string) => declaracaoEsperada(`${codigo};`, ts.isExpressionStatement).expression;
+/** Assinatura de uma função (modificadores, nome, parâmetros e tipo de retorno), sem o corpo. */
+const assinatura = (f: ts.FunctionDeclaration) => [(f.modifiers ?? []).map(forma), f.name && forma(f.name), (f.typeParameters ?? []).map(forma), f.parameters.map(forma), f.type && forma(f.type)];
+/** Chamadas diretas de `registrar(...)` dentro de um nó. */
+function chamadasDeRegistrar(raiz: ts.Node): ts.CallExpression[] {
+  const achadas: ts.CallExpression[] = [];
+  const visitar = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "registrar") achadas.push(n); ts.forEachChild(n, visitar); };
+  visitar(raiz);
+  return achadas;
+}
+/**
+ * Capacidades que a auditoria do follow-up recebe, pelos símbolos: o argumento de `deps.registrar(evento)` → a `const` do
+ * evento → a propriedade `capacidade` do objeto → a `const` que a fornece → os literais de cada ramo (repetidos contam).
+ * Atribuir `.capacidade` depois da criação reprova.
+ */
+function capacidadesDaAuditoriaDoFollowup(): string[] {
+  const arquivo = "lib/integracoes/mcp/followup.ts";
+  const { fonte, checker } = fonteComSimbolos(arquivo, fonteDe(arquivo));
+  const nos: ts.Node[] = [];
+  const visitar = (n: ts.Node) => { nos.push(n); ts.forEachChild(n, visitar); };
+  visitar(fonte);
+  const inicialDaConst = (id: ts.Expression, onde: string): ts.Expression => {
+    assert.ok(ts.isIdentifier(id), `${onde}: esperado um identificador, veio ${id.getText()}`);
+    const decl = checker.getSymbolAtLocation(id)?.valueDeclaration;
+    assert.ok(decl && ts.isVariableDeclaration(decl) && decl.initializer, `${onde}: ${id.text} sem declaração com valor`);
+    assert.ok(ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0, `${onde}: ${id.text} não é const`);
+    return decl.initializer;
+  };
+  const auditorias = nos.filter((n): n is ts.CallExpression => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "registrar" && n.expression.expression.getText() === "deps");
+  assert.equal(auditorias.length, 1, "uma chamada de auditoria no follow-up");
+  assert.equal(auditorias[0].arguments.length, 1);
+  const evento = inicialDaConst(auditorias[0].arguments[0], "evento da auditoria");
+  assert.ok(ts.isObjectLiteralExpression(evento), "o evento é um objeto literal");
+  const props = evento.properties.filter((p) => p.name?.getText() === "capacidade");
+  assert.ok(props.length === 1 && ts.isPropertyAssignment(props[0]), "uma propriedade capacidade com valor");
+  const reatribuida = nos.some((n) => ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(n.left) && n.left.name.text === "capacidade");
+  assert.equal(reatribuida, false, "capacidade não é reatribuída depois");
+  const valor = (props[0] as ts.PropertyAssignment).initializer;
+  return literaisDaExpressao(ts.isIdentifier(valor) ? inicialDaConst(valor, "capacidade") : valor, "capacidade do follow-up", () => false);
+}
+
 test("lote 6b-2e-1: as 6 linhas usam registrar com prefixo, evento e nível esperados; nenhum console de log sobrou", () => {
   assert.equal(LOTE_6B2E1.length, 6);
   const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
@@ -1070,9 +1157,14 @@ test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, �
   assert.equal(declaracaoDoEvento(PREFIXO_MCP, "identidade indisponível")?.motivos, CATEGORIAS_FALHA_DE_LEITURA);
 
   // 503: indisponivel recebe a união; os primeiros argumentos das chamadas são exatamente os 5 códigos, cada um uma vez.
-  const servidor = fonteDe(SERVIDOR_MCP);
-  assert.ok(servidor.includes("function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {"));
-  assert.ok(servidor.includes('registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro");'));
+  // Pela AST (r2 do Astra, P3): assinatura e chamadas comparadas nó a nó; quebra de linha, aspas e espaços não contam.
+  const indisponivel = nosDe(SERVIDOR_MCP).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "indisponivel");
+  assert.ok(indisponivel, "indisponivel existe");
+  assert.deepEqual(assinatura(indisponivel), assinatura(declaracaoEsperada("function indisponivel(motivo: (typeof MOTIVOS_MCP_INDISPONIVEL)[number], erro?: unknown, headers: Record<string, string> = {}) {}", ts.isFunctionDeclaration)));
+  assert.deepEqual(chamadasDeRegistrar(indisponivel).map(forma), [
+    'registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo }, "erro")',
+    'registrar("[Kidmais MCP]", "canal indisponível - 503", { motivo, erro }, "erro")',
+  ].map((c) => forma(expressaoEsperada(c))));
   const chamadasDoIndisponivel = nosDe(SERVIDOR_MCP).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "indisponivel" ? literaisDaExpressao(n.arguments[0], "motivo do 503", () => false) : []);
   assert.deepEqual([...chamadasDoIndisponivel].sort(), [...MOTIVOS_MCP_INDISPONIVEL].sort());
   assert.deepEqual([...MOTIVOS_MCP_INDISPONIVEL], ["CANAL_DESLIGADO", "LEITURAS_NO_TETO", "SCHEMA_AUSENTE", "VERIFICACAO_FALHOU", "VERIFICACAO_INDISPONIVEL"]);
@@ -1085,18 +1177,25 @@ test("lote 6b-2e-1: chaves de cada evento; motivos iguais aos códigos do 503, �
   const membros = capacidade.type.types;
   const literaisDoTipo = membros.flatMap((m) => ts.isLiteralTypeNode(m) && ts.isStringLiteral(m.literal) ? [m.literal.text] : []);
   assert.deepEqual([...literaisDoTipo].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
-  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map((m) => m.getText().replace(/\s+/g, "")), ["NomeFerramentaMcp", "typeofimport('./conversao.ts').FERRAMENTAS_CONVERSAO[number]"]);
-  const nomesDoFollowup = nosDe("lib/integracoes/mcp/followup.ts").flatMap((n) => ts.isStringLiteral(n) && /^iafest_/.test(n.text) ? [n.text] : []);
-  assert.deepEqual([...new Set(nomesDoFollowup)].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
+  const tipoEsperado = declaracaoEsperada("type T = NomeFerramentaMcp | typeof import('./conversao.ts').FERRAMENTAS_CONVERSAO[number];", ts.isTypeAliasDeclaration).type;
+  assert.ok(ts.isUnionTypeNode(tipoEsperado));
+  assert.deepEqual(membros.filter((m) => !ts.isLiteralTypeNode(m)).map(forma), tipoEsperado.types.map(forma));
+  // Follow-up (r2 do Astra, P3): a capacidade que chega à auditoria (`deps.registrar(evento)`) vem dos ramos da expressão
+  // que a fornece; cada ramo conta (sem juntar repetidos), então os dois ramos com o mesmo nome reprovam.
+  assert.deepEqual([...capacidadesDaAuditoriaDoFollowup()].sort(), ["iafest_atualizar_followup", "iafest_listar_followup"]);
   assert.deepEqual([...MOTIVOS_CAPACIDADE_MCP], [...FERRAMENTAS_MCP, "iafest_atualizar_followup", "iafest_listar_followup", ...FERRAMENTAS_CONVERSAO]);
-  assert.ok(fonteDe("app/api/mcp/dependencias.ts").includes('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'));
+  assert.equal(MOTIVOS_CAPACIDADE_MCP.length, 13, "as 13 capacidades");
+  const auditoria = nosDe("app/api/mcp/dependencias.ts").filter((n): n is ts.CallExpression => ts.isCallExpression(n) && n.expression.getText() === "registrar" && literal(n.arguments[1]) === "auditoria não gravada");
+  assert.deepEqual(auditoria.map(forma), [forma(expressaoEsperada('registrar("[Kidmais MCP]", "auditoria não gravada", { motivo: evento.capacidade, codigo: evento.codigo }, "erro")'))]);
 
   // OAuth: o tipo de retorno de categoriaDaFalhaDeLeitura sai da constante; os literais devolvidos são as 6 categorias.
-  const conexoes = fonteDe(CONEXOES_OAUTH);
-  assert.ok(conexoes.includes("export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];"));
-  assert.ok(conexoes.includes("export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {"));
-  const funcao = nosDe(CONEXOES_OAUTH).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "categoriaDaFalhaDeLeitura");
+  const nosConexoes = nosDe(CONEXOES_OAUTH);
+  const aliasCategoria = nosConexoes.find((n): n is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(n) && n.name.text === "CategoriaDaFalhaDeLeitura");
+  assert.ok(aliasCategoria, "CategoriaDaFalhaDeLeitura existe");
+  assert.deepEqual(forma(aliasCategoria), forma(declaracaoEsperada("export type CategoriaDaFalhaDeLeitura = (typeof CATEGORIAS_FALHA_DE_LEITURA)[number];", ts.isTypeAliasDeclaration)));
+  const funcao = nosConexoes.find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "categoriaDaFalhaDeLeitura");
   assert.ok(funcao);
+  assert.deepEqual(assinatura(funcao), assinatura(declaracaoEsperada("export function categoriaDaFalhaDeLeitura(e: unknown): CategoriaDaFalhaDeLeitura {}", ts.isFunctionDeclaration)));
   const devolvidos: string[] = [];
   const visitar = (n: ts.Node) => { if (ts.isReturnStatement(n)) devolvidos.push(...literaisDaExpressao(n.expression, "categoria", () => false)); ts.forEachChild(n, visitar); };
   visitar(funcao);
@@ -1144,4 +1243,132 @@ test("lote 6b-2e-1: cada código do 503, cada ferramenta e cada categoria passa 
   assert.ok(comErro.startsWith('[Kidmais MCP] canal indisponível - 503 {"motivo":"VERIFICACAO_FALHOU","erro":{'), comErro);
   assert.equal((jsonDaLinha(comErro).erro as Record<string, unknown>).codigo, "57P01");
   assert.ok(!comErro.includes("maria") && !comErro.includes("12345678901") && !comErro.includes("Falha ao gravar"), comErro);
+});
+
+// ----- 6b-2e-2: leitura de documentos pela IA, resposta sem texto e lead do pedido público (6 linhas) -----
+
+const PREFIXO_IA = "[Kidmais IA]";
+const VALIDAR_LEITURA = "lib/inteligencia/documentos/validar-leitura.ts";
+/** As 6 linhas: arquivo, prefixo, evento e nível (o `console.warn` de antes), em ordem de aparição no arquivo. */
+const LOTE_6B2E2: ReadonlyArray<readonly [string, string, string, "erro" | "aviso"]> = [
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura aparada ao limite", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  [VALIDAR_LEITURA, PREFIXO_IA, "leitura fora do formato", "aviso"],
+  ["lib/inteligencia/modelos/openai-compativel.ts", PREFIXO_IA, "resposta sem texto", "aviso"],
+  ["lib/marketing/meta/lead-publico.ts", "[meta]", "lead do pedido público não registrado", "aviso"],
+];
+/** Chaves passadas em cada chamada do lote, pela AST (nome das propriedades do objeto literal do 3º argumento). */
+const chavesDaChamada = (c: Chamada) => {
+  const campos = c.args[2];
+  assert.ok(campos && ts.isObjectLiteralExpression(campos), `${c.arquivo}:${c.linha}: campos em objeto literal`);
+  return campos.properties.map((p) => {
+    assert.ok((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name), `${c.arquivo}:${c.linha}: propriedade simples`);
+    return p.name.text;
+  });
+};
+
+test("lote 6b-2e-2: as 6 linhas usam registrar com prefixo, evento, nível e chaves esperados; nenhum console sobrou", () => {
+  assert.equal(LOTE_6B2E2.length, 6);
+  const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
+  for (const [a, p, e, n] of LOTE_6B2E2) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
+  assert.equal(porArquivo.size, 3);
+  const chaves: string[][] = [];
+  for (const [arquivo, esperado] of porArquivo) {
+    const { chamadas, consoles } = analisar(arquivo);
+    assert.equal(consoles, 0, `${arquivo}: console.* sobrou`);
+    assert.deepEqual(chamadas.map((c) => [literal(c.args[0]), literal(c.args[1]), literal(c.args[3])]), esperado, arquivo);
+    for (const c of chamadas) {
+      const declaradas = declaracaoDoEvento(literal(c.args[0]), literal(c.args[1]))?.chaves ?? [];
+      const passadas = chavesDaChamada(c);
+      for (const k of passadas) assert.ok(declaradas.includes(k as never), `${arquivo}:${c.linha}: chave ${k} fora da declaração`);
+      chaves.push(passadas);
+    }
+  }
+  // Uma chave, um valor: json e aparar levam o tamanho do texto; schema leva o 1º problema e o total de problemas.
+  assert.deepEqual(chaves, [
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "falha", "quantidade"],
+    ["motivo", "codigo", "falha", "quantidade"],
+    ["motivo", "codigo", "quantidade"],
+    ["motivo", "quantidade"],
+    [],
+  ]);
+  // As etapas em `codigo`, pela AST, na ordem do arquivo.
+  const etapas = analisar(VALIDAR_LEITURA).chamadas.flatMap((c) => {
+    const codigo = (c.args[2] as ts.ObjectLiteralExpression).properties.find((p) => p.name && ts.isIdentifier(p.name) && p.name.text === "codigo");
+    return codigo && ts.isPropertyAssignment(codigo) ? [literal(codigo.initializer)] : [];
+  });
+  assert.deepEqual(etapas, ["JSON", "SCHEMA", "APARAR"]);
+  // Todo par [Kidmais IA] novo e o [meta] da tabela são usados pelas linhas do lote.
+  const usados = new Set(LOTE_6B2E2.map(([, p, e]) => `${p} ${e}`));
+  for (const par of ["[Kidmais IA] leitura fora do formato", "[Kidmais IA] leitura aparada ao limite", "[Kidmais IA] resposta sem texto", "[meta] lead do pedido público não registrado"]) {
+    assert.ok(usados.has(par), par);
+    assert.ok(EVENTOS.some((d) => `${d.prefixo} ${d.evento}` === par), `${par} declarado`);
+  }
+});
+
+test("lote 6b-2e-2: chaves de cada evento; o tipo de `rotulo` sai da constante e os chamadores passam só os 2 rótulos", () => {
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.chaves, ["motivo", "codigo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.chaves, ["motivo", "falha", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.chaves, ["motivo", "quantidade"]);
+  assert.deepEqual(declaracaoDoEvento("[meta]", "lead do pedido público não registrado")?.chaves, []);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura fora do formato")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "leitura aparada ao limite")?.motivos, ROTULOS_LEITURA_DOCUMENTO);
+  assert.equal(declaracaoDoEvento(PREFIXO_IA, "resposta sem texto")?.motivos, MOTIVOS_RESPOSTA_SEM_TEXTO);
+  assert.deepEqual([...ROTULOS_LEITURA_DOCUMENTO], ["modelo de contrato", "tabela de preços"]);
+  assert.deepEqual([...MOTIVOS_RESPOSTA_SEM_TEXTO], ["stop", "length", "content_filter", "tool_calls", "function_call"]);
+  assert.ok(PREFIXOS_DECLARADOS.has("[meta]"));
+
+  // Pela AST: o parâmetro `rotulo` de validarLeitura é `(typeof ROTULOS_LEITURA_DOCUMENTO)[number]`, sem lista duplicada.
+  const funcao = nosDe(VALIDAR_LEITURA).find((n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && n.name?.text === "validarLeitura");
+  const rotulo = funcao?.parameters.find((p) => p.name.getText() === "rotulo");
+  assert.ok(rotulo?.type && ts.isIndexedAccessTypeNode(rotulo.type), "rotulo deixou de ser (typeof ...)[number]");
+  const objeto = ts.isParenthesizedTypeNode(rotulo.type.objectType) ? rotulo.type.objectType.type : rotulo.type.objectType;
+  assert.ok(ts.isTypeQueryNode(objeto) && objeto.exprName.getText() === "ROTULOS_LEITURA_DOCUMENTO");
+  assert.equal(rotulo.type.indexType.kind, ts.SyntaxKind.NumberKeyword);
+  assert.ok(!nosDe(VALIDAR_LEITURA).some((n) => ts.isStringLiteral(n) && (ROTULOS_LEITURA_DOCUMENTO as readonly string[]).includes(n.text)), "a lista dos rótulos não se repete no arquivo");
+  // Os chamadores passam literais, e juntos cobrem exatamente a enumeração.
+  const passados = ["lib/inteligencia/documentos/modelo-contrato.ts", "lib/inteligencia/documentos/tabela-precos.ts"].flatMap((a) =>
+    nosDe(a).flatMap((n) => ts.isCallExpression(n) && n.expression.getText() === "validarLeitura" ? literaisDaExpressao(n.arguments[2], `${a}: rótulo`, () => false) : []));
+  assert.deepEqual([...passados].sort(), [...ROTULOS_LEITURA_DOCUMENTO].sort());
+});
+
+test("lote 6b-2e-2: rótulo, etapa, falha e quantidade passam inteiros; fora da enumeração ou acima de 9999 vira [omitido]", () => {
+  for (const motivo of ROTULOS_LEITURA_DOCUMENTO) {
+    for (const codigo of ["JSON", "SCHEMA", "APARAR"]) {
+      assert.equal(linhaDeLog(PREFIXO_IA, "leitura fora do formato", { motivo, codigo, quantidade: 13 }), `[Kidmais IA] leitura fora do formato {"motivo":"${motivo}","codigo":"${codigo}","quantidade":13}`);
+    }
+    assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo, falha: "TOO_BIG:PACOTES:SELO", quantidade: 2 }),
+      `[Kidmais IA] leitura aparada ao limite {"motivo":"${motivo}","falha":"TOO_BIG:PACOTES:SELO","quantidade":2}`);
+  }
+  for (const motivo of MOTIVOS_RESPOSTA_SEM_TEXTO) {
+    assert.equal(linhaDeLog(PREFIXO_IA, "resposta sem texto", { motivo, quantidade: 160 }), `[Kidmais IA] resposta sem texto {"motivo":"${motivo}","quantidade":160}`);
+  }
+  assert.equal(linhaDeLog("[meta]", "lead do pedido público não registrado", { erro: new Error(SENTINELA), motivo: "x" }), "[meta] lead do pedido público não registrado {}");
+  const fora: Array<[string, Record<string, unknown>, string]> = [
+    // O rótulo antigo no texto, outros rótulos e texto livre viram [omitido].
+    ["leitura fora do formato", { motivo: "Tabela de preços" }, "motivo"],
+    ["leitura fora do formato", { motivo: "pacotes" }, "motivo"],
+    ["leitura fora do formato", { motivo: SENTINELA }, "motivo"],
+    ["leitura aparada ao limite", { motivo: "SEGREDO" }, "motivo"],
+    ["resposta sem texto", { motivo: "STOP" }, "motivo"],
+    ["resposta sem texto", { motivo: "texto livre do provedor" }, "motivo"],
+    ["resposta sem texto", { motivo: null }, "motivo"],
+    ["resposta sem texto", { motivo: undefined }, "motivo"],
+    ["resposta sem texto", { motivo: "length", quantidade: 10_000 }, "quantidade"],
+    ["resposta sem texto", { motivo: "length", quantidade: null }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", quantidade: 25_000 }, "quantidade"],
+    ["leitura fora do formato", { motivo: "tabela de preços", codigo: "json" }, "codigo"],
+    ["leitura fora do formato", { motivo: "tabela de preços", falha: "pacotes.0.cobranca" }, "falha"],
+    ["leitura aparada ao limite", { motivo: "tabela de preços", falha: "TOO_BIG:CONTATO12345678" }, "falha"],
+  ];
+  for (const [evento, campos, chave] of fora) {
+    const linha = linhaDeLog(PREFIXO_IA, evento, campos);
+    assert.equal(jsonDaLinha(linha)[chave], OMITIDO, `${evento} ${JSON.stringify(campos)}`);
+    assert.ok(!linha.includes("maria") && !linha.includes("12345678") && !linha.includes("SEGREDO") && !linha.includes("livre"), linha);
+  }
+  // Chave não declarada (os caminhos, os problemas e o tamanho de antes) é descartada.
+  assert.equal(linhaDeLog(PREFIXO_IA, "leitura aparada ao limite", { motivo: "modelo de contrato", caminhos: ["conteudo.clausulas.0.texto"], problemas: [{ codigo: "too_big" }], tamanho: 10 }),
+    '[Kidmais IA] leitura aparada ao limite {"motivo":"modelo de contrato"}');
 });

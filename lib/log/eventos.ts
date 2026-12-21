@@ -9,7 +9,9 @@ import { ehMetodoHttp } from "./contexto.ts";
  * - `status`: inteiro; null só nos eventos com `aceitaNulo` (os três da 6b-1), nos demais null vira `[omitido]`;
  * - `codigo`: texto no formato estrito CODIGO (`^[A-Z][A-Z0-9_]{0,59}$`, sem 8 dígitos seguidos);
  * - `motivo`: um dos literais da enumeração `motivos` declarada no próprio evento (6b-2c: também códigos em maiúsculas,
- *   quando o tipo de origem já é uma união de códigos, como `'COMPENSADA' | 'SUBSTITUIDA_POR_PENDENCIA'`);
+ *   quando o tipo de origem já é uma união de códigos, como `'COMPENSADA' | 'SUBSTITUIDA_POR_PENDENCIA'`).
+ *   O aviso `[Venda]` também aceita `SQLSTATE_` seguido de cinco caracteres alfanuméricos maiúsculos;
+ * - `gatilho`: somente os quatro códigos que iniciam a verificação automática de venda;
  * - `metodo` e `ms`: só nos eventos que já existiam na 6b-1 (`[Kidmais requisição] lenta` e os funis de
  *   lib/http/erros-do-servidor.ts), que continuam com as quatro chaves de antes (`metodo`, `status`, `ms`, `erro`) e
  *   aceitam null em `metodo`, `status` e `ms` (`aceitaNulo`), como na 6b-1. 6c-1: `ms` também nos dois eventos `[db]`
@@ -22,6 +24,9 @@ import { ehMetodoHttp } from "./contexto.ts";
  *   `:` (inclusive SQLSTATE puro) ou `ERRO_<NomeDoErro>`, sem 8 dígitos seguidos; e `quantidade`, inteiro de 0 a 9999.
  * - 6b-2e-1 (`[Kidmais MCP]`): nenhuma chave nova; `motivo` por enumeração (códigos do 503 do canal, nomes das ferramentas
  *   na auditoria e categorias da falha de leitura do OAuth), `codigo`, `status` e `erro` pelos validadores de sempre.
+ * - 6b-2e-2 (`[Kidmais IA]` e `[meta]`): nenhuma chave nova; `motivo` por enumeração (rótulo da leitura de documento e
+ *   `finish_reason` da resposta sem texto), `codigo` (etapa), `falha` (1º problema ou 1º caminho aparado, em código) e
+ *   `quantidade` pelos validadores de sempre.
  *
  * Um evento pode declarar zero chaves (6b-2c: linha sem valor variável, como `[creditos] resultado do estorno não
  * gravado`): sai só com o contexto, como o evento fora da tabela, mas o par fica declarado (a regra dos testes exige).
@@ -44,7 +49,7 @@ import { ehMetodoHttp } from "./contexto.ts";
 
 export const OMITIDO = "[omitido]";
 
-export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms" | "via" | "tipo" | "consulta" | "resultado" | "falha" | "quantidade";
+export type ChaveDoEvento = "erro" | "status" | "codigo" | "motivo" | "metodo" | "ms" | "via" | "tipo" | "consulta" | "resultado" | "falha" | "quantidade" | "gatilho";
 
 /** 6c-1: enumerações fechadas das chaves do `[db]` (as mesmas uniões de lib/db/observador-de-consulta.ts). */
 export const VIAS_DA_CONSULTA = ["pool", "transacao"] as const;
@@ -61,6 +66,8 @@ export type DeclaracaoDeEvento = Readonly<{
   chaves: readonly ChaveDoEvento[];
   /** Enumeração fechada de `motivo` (obrigatória se, e só se, `motivo` está em `chaves`). */
   motivos?: readonly string[];
+  /** Permite um SQLSTATE no campo `motivo`, além dos literais declarados. */
+  aceitaSqlstate?: true;
   /** Só nos eventos da 6b-1: `metodo`, `status` e `ms` aceitam null (ex.: status null de rota que lançou). */
   aceitaNulo?: true;
 }>;
@@ -185,9 +192,24 @@ export const CATEGORIAS_FALHA_DE_LEITURA = [
   "OUTRA",
 ] as const;
 
+// 6b-2e-2: leitura de documentos pela IA, resposta sem texto do provedor e lead do pedido público.
+/**
+ * `motivo` da leitura de documento: os rótulos de validarLeitura (lib/inteligencia/documentos/validar-leitura.ts, que
+ * deriva daqui o tipo do parâmetro `rotulo`), passados por documentos/modelo-contrato.ts e documentos/tabela-precos.ts.
+ */
+export const ROTULOS_LEITURA_DOCUMENTO = ["modelo de contrato", "tabela de preços"] as const;
+/**
+ * `motivo` da resposta sem texto (lib/inteligencia/modelos/openai-compativel.ts): os valores de `finish_reason` do Chat
+ * Completions. Outro valor, ou ausente, vira `[omitido]`.
+ */
+export const MOTIVOS_RESPOSTA_SEM_TEXTO = ["stop", "length", "content_filter", "tool_calls", "function_call"] as const;
+
 const SO_ERRO: readonly ChaveDoEvento[] = ["erro"];
 /** 6b-2c: linha sem valor variável; sai só com o contexto, mas o par fica declarado. */
 const SEM_CHAVES: readonly ChaveDoEvento[] = [];
+const GATILHOS_VERIFICACAO_VENDA = ["ASSINATURA_OTP", "ASSINATURA_PAPEL_CLIENTE", "ALTERACAO_FINANCEIRA", "CRONOGRAMA_REPROGRAMADO"] as const;
+const SQLSTATE = /^SQLSTATE_[0-9A-Z]{5}$/;
+
 const SO_FALHA: readonly ChaveDoEvento[] = ["falha"];
 const CHAVES_6B1: readonly ChaveDoEvento[] = ["metodo", "status", "ms", "erro"];
 
@@ -365,6 +387,27 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais MCP]", evento: "falhas registradas indisponíveis", chaves: ["motivo"], motivos: CATEGORIAS_FALHA_DE_LEITURA },
   { prefixo: "[Kidmais MCP]", evento: "identidade indisponível", chaves: ["motivo"], motivos: CATEGORIAS_FALHA_DE_LEITURA },
 
+  // 6b-2e-2: leitura de documentos pela IA (4 linhas em lib/inteligencia/documentos/validar-leitura.ts; o rótulo saiu do
+  // texto do evento e entrou como `motivo`), resposta sem texto (lib/inteligencia/modelos/openai-compativel.ts) e lead do
+  // pedido público (padrão do `log` de lib/marketing/meta/lead-publico.ts, sem chaves; o evento começa em minúscula).
+  {
+    prefixo: "[Kidmais IA]",
+    evento: "leitura fora do formato",
+    chaves: ["motivo", "codigo", "falha", "quantidade"],
+    motivos: ROTULOS_LEITURA_DOCUMENTO,
+  },
+  { prefixo: "[Kidmais IA]", evento: "leitura aparada ao limite", chaves: ["motivo", "falha", "quantidade"], motivos: ROTULOS_LEITURA_DOCUMENTO },
+  { prefixo: "[Kidmais IA]", evento: "resposta sem texto", chaves: ["motivo", "quantidade"], motivos: MOTIVOS_RESPOSTA_SEM_TEXTO },
+  { prefixo: "[meta]", evento: "lead do pedido público não registrado", chaves: SEM_CHAVES },
+
+  {
+    prefixo: "[Venda]",
+    evento: "falha da verificação automática sem auditoria",
+    chaves: ["gatilho", "motivo"],
+    motivos: ["ERRO_INTERNO", "TRAVA_CONFIGURACAO_AUSENTE"],
+    aceitaSqlstate: true,
+  },
+
   // 6c-1: consulta lenta do web (lib/log/consulta-lenta.ts, pelo observador de lib/db/observador-de-consulta.ts).
   { prefixo: "[db]", evento: "consulta lenta", chaves: ["ms", "via", "tipo", "consulta", "resultado"] },
   { prefixo: "[db]", evento: "espera por conexão", chaves: ["ms", "via"] },
@@ -401,7 +444,10 @@ export function validarChave(chave: ChaveDoEvento, valor: unknown, declaracao: D
     case "codigo":
       return typeof valor === "string" && CODIGO.test(valor) && !/\d{8}/.test(valor) ? valor : OMITIDO;
     case "motivo":
-      return typeof valor === "string" && (declaracao.motivos ?? []).includes(valor) ? valor : OMITIDO;
+      return pertence(declaracao.motivos ?? [], valor) ||
+        (declaracao.aceitaSqlstate === true && typeof valor === "string" && SQLSTATE.test(valor)) ? valor : OMITIDO;
+    case "gatilho":
+      return pertence(GATILHOS_VERIFICACAO_VENDA, valor) ? valor : OMITIDO;
     case "via":
       return pertence(VIAS_DA_CONSULTA, valor) ? valor : OMITIDO;
     case "tipo":

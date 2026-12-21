@@ -16,7 +16,7 @@ const url = 'http://localhost/api/admin/configuracoes/perfil-empresa/logo';
 
 // Executa a rota real, com auth/contexto e transação em memória. Nenhum SQL ou rede.
 function rota(opcoes: { authStatus?: number; semConcessao?: boolean; logo?: string } = {}) {
-    let permissoes = 0, imagens = 0;
+    let permissoes = 0, imagens = 0, leituras = 0;
     const code = ts.transpileModule(readFileSync(new URL('./route.ts', import.meta.url), 'utf8'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
@@ -26,6 +26,12 @@ function rota(opcoes: { authStatus?: number; semConcessao?: boolean; logo?: stri
         if (id === '@/lib/http/admin-crm-api') return { exigirApiAdminCrmDisponivel: async () => {
             if (opcoes.authStatus) throw new ClienteServiceError('AUTENTICACAO_ADMINISTRATIVA', 'Sessão ou origem inválida.', opcoes.authStatus);
             return { usuario_id: 'usuario-sintetico' };
+        }, tokenAdmin: () => 'token-sintetico' };
+        // O GET lê sem travas, com a sessão da guarda e o token da requisição; o POST segue na transação travada.
+        if (id === '@/lib/autenticacao/leitura-do-tenant') return { withTenantLeitura: async (s: { usuario_id: string }, token: string, e: unknown, fn: (tx: object, tenant: object) => Promise<unknown>) => {
+            assert.deepEqual([s.usuario_id, token, e], ['usuario-sintetico', 'token-sintetico', null]);
+            leituras++;
+            return fn({}, { empresaComprovada: 'empresa-sintetica' });
         } };
         if (id === '@/lib/saas/provar-tenant') return { withTenantTransaction: async (_s: unknown, _e: unknown, fn: (tx: object, tenant: object) => Promise<unknown>) => fn({}, { empresaComprovada: 'empresa-sintetica' }) };
         if (id === '@/lib/perfil/tenant') return { perfilDoTenant: async () => 'perfil-sintetico' };
@@ -42,7 +48,7 @@ function rota(opcoes: { authStatus?: number; semConcessao?: boolean; logo?: stri
         if (id === '@/lib/http/erros-do-servidor') return errosDoServidor;
         if (id === '@/lib/log/rota') return rotaObservada; throw new Error(`Dependência não interceptada: ${id}`);
     }, exports);
-    return { exports, contadores: () => ({ permissoes, imagens }) };
+    return { exports, contadores: () => ({ permissoes, imagens }), leituras: () => leituras };
 }
 
 async function upload(bytes: Uint8Array, tipo = 'image/png') {
@@ -75,6 +81,7 @@ test('GET retorna só a logo vigente, sem cache; POST prepara PNG sem gravar', a
     assert.equal(post.status, 200);
     assert.equal((await post.json()).data.logoDataUrl, logo);
     assert.deepEqual(r.contadores(), { permissoes: 2, imagens: 1 });
+    assert.equal(r.leituras(), 1, 'só o GET usa a leitura sem travas');
 });
 
 test('upload rejeita conteúdo falso, SVG, multipart inválido e tamanho excessivo', async () => {

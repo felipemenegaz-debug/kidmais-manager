@@ -93,7 +93,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '166']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -145,7 +145,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '166']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -414,7 +414,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '166']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -968,4 +968,81 @@ test('166: sete tabelas e onze funções, sem tocar em pagamento_eventos; tudo o
   assert.equal(d.criados.length, 18);
   assert.ok(!d.privilegios.alteradas.includes('pagamento_eventos'));
   assert.match(d.escopo, /nenhuma linha muda/);
+});
+
+test('167: quatro tabelas novas da equipe da festa; tudo ou nada, sem alterar tabela existente nem linha', () => {
+  const d = g.MIGRATIONS['167'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['prestadores', 'festa_vagas', 'festa_designacoes', 'festa_equipe_eventos',
+    'kidmais167_vaga_conferir()', 'kidmais167_evento_conferir()']);
+  assert.deepEqual([d.privilegios.alteradas, d.privilegios.funcoes, d.privilegios.criaNoSchema], [[], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/);
+  const {migration} = g.carregar(raiz, '167');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 167 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['contrato_versoes', 'empresas', 'festas', 'usuarios_administrativos']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais167_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
+  // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vagas', 'festa_equipe_eventos']);
+});
+
+test('168: quatro tabelas novas dos convites da equipe e gatilhos da remarcação; tudo ou nada, sem alterar coluna, restrição ou linha existente', () => {
+  const d = g.MIGRATIONS['168'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_reservas', 'festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos',
+    'kidmais168_aceite_imutavel()', 'kidmais168_aceite_conferir()', 'kidmais168_remarcacao_encerra_ofertas()',
+    'kidmais168_vaga_invalida_aprovacoes()', 'kidmais168_designacao_do_aceite()', 'kidmais168_designacoes_aceite_uk']);
+  // Gatilhos em contrato_fluxos e fechamentos (r2, remarcação encerra ofertas) e em festa_vagas e festa_designacoes (r3, aprovação
+  // desfeita quando os termos mudam e identidade da designação do aceite): exigem a posse dessas tabelas.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/);
+  const {migration} = g.carregar(raiz, '168');
+  // REFERENCES exigido = alvos das FKs da SQL que a própria 168 não cria (derivado da SQL, não copiado).
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['festa_designacoes', 'festa_vagas', 'prestadores', 'usuarios_administrativos']);
+  // Fora dos blocos DO e dos corpos das funções de gatilho (que só rodam depois, na remarcação), nenhuma escrita.
+  // r4: a única ALTER TABLE é a chave única em festa_designacoes (alvo da FK composta do aceite), conferida abaixo.
+  const UNICA = 'ALTER TABLE public.festa_designacoes ADD CONSTRAINT kidmais168_designacoes_aceite_uk UNIQUE (empresa_id, vaga_id, prestador_id, id);';
+  assert.doesNotMatch(migration.replace(UNICA, '').replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?END \$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  // Gatilhos: dois no aceite (tabela nova) e os dois da remarcação, AFTER UPDATE de colunas específicas, em tabela existente.
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')),
+    ['festa_vaga_aceites', 'festa_vaga_aceites', 'contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes']);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_vagas_invalida_aprovacoes AFTER UPDATE OF funcao, tarefas, inicio, fim, ref_estabelecimento_id, ref_salao_id ON public\.festa_vagas$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_designacoes_do_aceite BEFORE UPDATE OF empresa_id, vaga_id, prestador_id ON public\.festa_designacoes$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public\.contrato_fluxos$/m);
+  assert.match(migration, /^CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public\.fechamentos$/m);
+  assert.deepEqual(migration.match(/^ALTER TABLE.*$/gm), [UNICA]);
+  assert.match(migration, /CONSTRAINT kidmais168_aceites_designacao_fk FOREIGN KEY \(empresa_id, vaga_id, prestador_id, designacao_id\)\s+REFERENCES public\.festa_designacoes\(empresa_id, vaga_id, prestador_id, id\)/);
+});
+
+test('169: quatro tabelas novas da regra de equipe, btree_gist e a chave única de apoio em pacotes; sem gatilho, função ou linha mudada', () => {
+  const d = g.MIGRATIONS['169'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['equipe_regras', 'equipe_regra_faixas', 'equipe_regra_funcoes', 'equipe_regra_faixa_funcoes',
+    'kidmais169_pacotes_empresa_id_uk']);
+  // O ADD CONSTRAINT UNIQUE em pacotes exige a posse dela; nada substituído; CREATE TABLE no schema.
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.criaNoSchema], [['pacotes'], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /btree_gist/);
+  const {migration, precheck} = g.carregar(raiz, '169');
+  const criadas = new Set([...migration.matchAll(/^CREATE TABLE public\.(\w+)/gm)].map(m => m[1]));
+  const alvos = [...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))].filter(x => !criadas.has(x));
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), alvos.sort());
+  assert.deepEqual([...d.privilegios.referenciadas].sort(), ['empresas', 'pacotes', 'usuarios_administrativos']);
+  // Fora dos blocos DO, só a ALTER única de pacotes e a extensão; nenhuma escrita, nenhum DROP, nenhum gatilho ou função.
+  const UNICA = 'ALTER TABLE public.pacotes ADD CONSTRAINT kidmais169_pacotes_empresa_id_uk UNIQUE (empresa_id, id);';
+  assert.deepEqual(migration.match(/^ALTER TABLE.*$/gm), [UNICA]);
+  assert.deepEqual(migration.match(/^CREATE EXTENSION.*$/gm), ['CREATE EXTENSION IF NOT EXISTS btree_gist;']);
+  assert.doesNotMatch(migration.replace(UNICA, '').replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE|LOCK)\b/im);
+  assert.equal(migration.match(/^CREATE TABLE/gm).length, 4);
+  assert.doesNotMatch(migration, /^\s*CREATE (?:OR REPLACE )?(?:FUNCTION|TRIGGER|CONSTRAINT TRIGGER)\b/im);
+  // Faixas sem sobreposição pelo banco (inclusivas) e FK composta da regra para a revisão concreta do pacote.
+  assert.match(migration, /CONSTRAINT kidmais169_faixas_sem_sobreposicao EXCLUDE USING gist \(regra_id WITH =, int4range\(de, ate, '\[\]'\) WITH &&\)/);
+  assert.match(migration, /CONSTRAINT kidmais169_regras_pacote_fk FOREIGN KEY \(empresa_id, pacote_id\) REFERENCES public\.pacotes\(empresa_id, id\)/);
+  // O precheck confere a extensão antes (disponível e, se não instalada, criável por quem aplica).
+  assert.match(precheck, /pg_available_extensions WHERE name = 'btree_gist'/);
+  assert.match(precheck, /has_database_privilege\(current_user, current_database\(\), 'CREATE'\)/);
 });

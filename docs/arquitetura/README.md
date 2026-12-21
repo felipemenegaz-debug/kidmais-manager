@@ -104,7 +104,7 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [exportacao](../../lib/exportacao) | Exportação dos dados da empresa em ZIP. |
 | Plataforma | [db](../../lib/db) | Pool do PostgreSQL, transações e transação com prazo; medição da consulta lenta (6c-1). |
 | | [http](../../lib/http) | Guarda administrativa, respostas, origem do cliente, limites públicos. |
-| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2e-1); linhas `[db]` da consulta lenta (6c-1). |
+| | [log](../../lib/log) | Logger por lista de permissão, contexto da requisição e invólucro `rota()` das rotas (6b-1); tabela de eventos (6b-2b a 6b-2e-2); linhas `[db]` da consulta lenta (6c-1). |
 | | [imagens](../../lib/imagens) | Normalização de imagem para WebP. |
 | | [ui](../../lib/ui) | Erros de formulário. |
 | | [integracoes](../../lib/integracoes) | Gupshup, Meta, servidor MCP e OAuth do canal MCP. |
@@ -112,9 +112,9 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
 | | [admin](../../lib/admin) | Navegação do painel administrativo. |
 | | [enderecos](../../lib/enderecos) | Troca de host do iA.Fest (usada pelo `proxy.ts`). |
 | | [endereco](../../lib/endereco) | Consulta de CEP externa. |
-| | [saude](../../lib/saude) | Estado dos componentes para `/api/health`; o sucesso da conferência da Festa vale 5 minutos por processo, e banco e OTP são conferidos a cada chamada. |
+| | [saude](../../lib/saude) | Estado dos componentes para `/api/health`; o sucesso da conferência da Festa vale 5 minutos por processo (dividido com as leituras da tela Convites), e banco e OTP são conferidos a cada chamada. |
 | | [config](../../lib/config) | Registro das flags de ambiente (só dados). |
-| | [arquitetura](../../lib/arquitetura) | Os três testes de arquitetura e suas linhas de base. |
+| | [arquitetura](../../lib/arquitetura) | Os testes de arquitetura, seus registros e suas linhas de base. |
 | | [promocao](../../lib/promocao) | Só um teste com Postgres da promoção para production; sem código de produto. |
 
 ## 4. Isolamento entre empresas e acesso
@@ -124,6 +124,30 @@ Os módulos são os da lista `modulos` em `fronteiras-linha-de-base.json` (a con
   empresa (`empresa_ativa_id`), membership ATIVA de empresa ATIVA e o papel daquela membership. Um id de empresa vindo da
   página só escolhe entre as memberships do usuário e é recusado se diverge da empresa selecionada na sessão. A
   membership fica travada até o commit e é relida antes dele.
+- **Leitura sem trava.** São dois caminhos. O de rota nova do painel, obrigatório para GET/HEAD que não grava nem trava, é
+  `withTenantLeitura` ([lib/autenticacao/leitura-do-tenant.ts](../../lib/autenticacao/leitura-do-tenant.ts)): uma
+  transação REPEATABLE READ READ ONLY relê a sessão pelo token, recusa se ela mudou desde a guarda (usuário, sessão ou empresa ativa), prova a
+  empresa sem travar ninguém e lê tudo no mesmo instantâneo. O resultado é um `TenantLido`, que as funções que gravam não
+  aceitam. O marketing usa `rotaMarketingLeitura` e o atendimento, `acessoAtendimentoLeitura`. Quem grava, ou precisa que
+  papel e vínculo valham até o commit, segue em `withTenantTransaction`.
+  Sessão sem empresa escolhida: a situação comercial da empresa provada é conferida de novo na transação (402), porque os
+  vínculos podem ter mudado depois da guarda. Erro de SQL engolido pelo trabalho derruba a leitura (500), em vez de devolver
+  resposta parcial: no fim, uma consulta mínima acha a transação abortada (25P02). Só o link público do atendimento pode
+  falhar sozinho, num `SAVEPOINT`. A recusa do atendimento é classificada no mesmo instantâneo da prova, pelo parâmetro
+  `recusar`. A transação não espera trava, mas a guarda, antes dela, grava
+  `ultima_atividade_em` na linha da sessão: um GET espera uma troca de empresa já em curso na **mesma** sessão.
+  O caminho antigo (`withTransacaoLeitura` + `executarNoTenantLeitura`, com a sessão consultada na própria transação, sem
+  compará-la com a da guarda) continua em
+  [reservas-vencendo](../../app/api/admin/contratos/reservas-vencendo/route.ts),
+  [previa-revisao-concluida](../../app/api/admin/propostas-fechamento/[id]/previa-revisao-concluida/route.ts),
+  [fechamento-administrativo.service.ts](../../lib/fechamentos/services/fechamento-administrativo.service.ts),
+  [propostas/servico-admin.ts](../../lib/fechamentos/propostas/servico-admin.ts) e
+  [lembrete-painel.ts](../../lib/area-familia/lembrete-painel.ts); não ganha uso novo, e a catraca abaixo não o vê.
+  O banco recusa escrita e `FOR UPDATE`/`FOR SHARE` nessa transação (25006, que vira 500), mas **não** recusa
+  `pg_advisory_lock`: antes de converter uma rota, siga cada chamada até o SQL. A lista fechada, só do caminho
+  novo, está em [lib/arquitetura/leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts). Ficam travados de
+  propósito o painel geral (grava as categorias financeiras padrão) e o GET da disponibilidade (concessão da plataforma
+  lida com `FOR SHARE`).
 - **A guarda é por rota.** O `proxy.ts` não autentica. Cada `app/**/route.ts` chama uma guarda registrada em
   [lib/arquitetura/guarda-rotas-registro.ts](../../lib/arquitetura/guarda-rotas-registro.ts). A padrão do painel é
   `exigirApiAdminCrmDisponivel` ([lib/http/admin-crm-api.ts](../../lib/http/admin-crm-api.ts)): sessão, empresa da
@@ -241,7 +265,10 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
 - **O health não prova mudança de estrutura na hora**: `/api/health` guarda por 5 minutos, em cada processo, o sucesso
   da conferência da Festa ([lib/saude/conferencia-recente.ts](../../lib/saude/conferencia-recente.ts)). Depois de uma
   migration, o 200 só prova a estrutura após 5 minutos ou num processo novo; a prova é a conferência do aplicador e o
-  registro de migrations.
+  registro de migrations. O mesmo sucesso ([lib/saude/ambiente-festa-recente.ts](../../lib/saude/ambiente-festa-recente.ts))
+  serve ao `GET` de `/api/admin/convites/miniatura` e de `/api/admin/convites/biblioteca`, que podem levar até 5 minutos
+  para recusar uma estrutura alterada. O `POST` da biblioteca, a geração, o editor, a Festa, a Equipe e os contratos
+  conferem a cada operação.
 - Não há schema consolidado: o estado do banco é a soma das migrations.
 - **Consulta lenta (6c-1, 15/12/2026)**: só medição, sem cancelar nada, para escolher depois o `statement_timeout`
   (6c-2). Cada `query` do executor de `lib/db/postgres.ts` é medida: `via: "pool"` em `db()` (inclui a espera por
@@ -279,8 +306,9 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR) e
   [testes-orfaos.test.ts](../../lib/arquitetura/testes-orfaos.test.ts) (todo arquivo de teste é executado por algum
   comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
-  (erro cru no log, seção 9) e [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
-  (`console.*` no servidor). A IA tem ainda o seu
+  (erro cru no log, seção 9), [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
+  (`console.*` no servidor) e [leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts) (quem pode usar
+  `withTenantLeitura`, seção 4). A IA tem ainda o seu
   [lib/inteligencia/arquitetura.test.ts](../../lib/inteligencia/arquitetura.test.ts).
 - Catraca do `console.*` no servidor (6b-2a, 12/12/2026): no mesmo alcance de `erros-no-log`
   ([arquivos-do-servidor.ts](../../lib/arquitetura/arquivos-do-servidor.ts): `lib`, `app/api`, todo `route.ts`, páginas e
@@ -295,7 +323,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
   113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
-  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base; depois da 6b-2e-1: 75 em 47.
+  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base; depois da 6b-2e-1: 75 em 47; depois da 6b-2e-2: 69 em 44.
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
@@ -429,7 +457,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   resposta e relança o MESMO erro; abre o contexto (`AsyncLocalStorage` único por processo, em `Symbol.for` no
   `globalThis`) com o id do cabeçalho só no formato exato (senão gera um) e mede o tempo: a partir de 1.000 ms
   (`LIMIAR_LENTA_MS`) imprime `[Kidmais requisição] lenta {req, rota, metodo, status, ms, empresa}`; requisição normal
-  não imprime. `withTenantTransaction` anota a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
+  não imprime. `withTenantTransaction` e `withTenantLeitura` anotam a empresa comprovada no contexto. Os três funis da 6a (falha de serviço,
   erro não tratado do `apiErrorResponse` e `onRequestError`) ganham `req`/`rota`/`empresa` quando há contexto ou id;
   sem eles, a linha é a mesma da 6a. No `onRequestError` a `rota` vem do modelo do contexto aberto; sem contexto, do
   `routePath` validado do Next; o marcador `<sem modelo>` só sem os dois. O logger (`lib/log/registro.ts`) tira
@@ -520,6 +548,29 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   em 47; o total do inventário (94, com as exceções) passou abaixo de 100, e o piso de sanidade do teste caiu para 50. Os 3
   `console.warn` que sobram em `servidor.ts` são de `semAvisoDeRespostaJson`, que filtra um aviso exato do SDK. Fora:
   o agregado `[Kidmais MCP OAuth] recusas anônimas` de `oauth/rotas.ts`, as linhas da IA, webhooks e Meta.
+  **6b-2e-2 (18/12/2026), leitura de documentos pela IA, resposta sem texto e lead público**: mais 6 linhas
+  `console.warn` passaram a `registrar()`, no nível `aviso`: 4 de `lib/inteligencia/documentos/validar-leitura.ts` e 1 de
+  `lib/inteligencia/modelos/openai-compativel.ts`, no prefixo `[Kidmais IA]`, e o padrão do parâmetro `log` de
+  `lib/marketing/meta/lead-publico.ts`, no prefixo `[meta]` (quem injeta `log` continua recebendo o texto de antes).
+  Nenhuma chave nova. Eventos: `leitura fora do formato` (`motivo`, `codigo`, `falha` e `quantidade`), com `codigo` da
+  etapa (`JSON`, `SCHEMA` ou `APARAR`); `leitura aparada ao limite` (`motivo`, `falha` e `quantidade`); `resposta sem
+  texto` (`motivo` e `quantidade`); e `lead do pedido público não registrado` (sem chaves). O `motivo` da leitura é o
+  rótulo do documento, de `ROTULOS_LEITURA_DOCUMENTO` (`modelo de contrato` e `tabela de preços`), de onde
+  `validarLeitura` deriva o tipo do parâmetro `rotulo`. O da resposta sem texto é o `finish_reason` do provedor, de
+  `MOTIVOS_RESPOSTA_SEM_TEXTO` (`stop`, `length`, `content_filter`, `tool_calls` e `function_call`); outro valor ou
+  ausente vira `[omitido]`, e `quantidade` leva os tokens de saída. Nas etapas `JSON` e `APARAR`, `quantidade` é o tamanho
+  do texto. Na etapa `SCHEMA`, `quantidade` passa a ser o total de problemas do zod e o tamanho do texto sai da linha;
+  `falha` leva o 1º problema. Na linha aparada, `falha` leva o 1º caminho aparado e `quantidade` o total de caminhos. A
+  conversão do caminho (`falhaDoCaminho`, exportada e testada) junta o código do zod e as partes do caminho com `:`, em
+  maiúsculas, tira os índices numéricos, troca outro caractere por `_` (uma chave literal com ponto, como `a.b`, fica uma
+  parte só, `A_B`) e corta na última parte inteira que cabe em 120 caracteres (ex.: `TOO_BIG:PACOTES:SELO`,
+  `INVALID_VALUE:PACOTES:COBRANCA`). O que ainda não passar no formato `FALHA` sai `[omitido]` pelo validador: mais de 120
+  caracteres sem `:` para cortar, ou 8 dígitos seguidos. `quantidade` acima de 9999 (tamanho do texto ou tokens de saída)
+  sai `[omitido]`, limite aceito nesta fatia. `[meta]` entrou na lista de prefixos declarados nesta fatia; é o prefixo que
+  a linha antiga já usava, sem renomear. Os caminhos e os problemas por extenso saíram
+  da linha. Novas dependências declaradas na catraca de fronteiras: `inteligencia -> log` e `marketing -> log`; a lista
+  de imports permitidos de `lib/inteligencia` (`arquitetura.test.ts`) ganhou `registrar`, `ROTULOS_LEITURA_DOCUMENTO` e
+  `TAMANHO_MAXIMO_FALHA`. Catraca do `console.*`: de 75 acessos em 47 arquivos para 69 em 44.
 - **Sem schema consolidado** do banco (seção 7).
 - **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
   como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.

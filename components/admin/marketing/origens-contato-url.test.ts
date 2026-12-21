@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { carregarComponente, cssFalso, elementos, texto, tique } from '../teste-componente.ts';
+import { carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from '../teste-componente.ts';
 import * as acoesUi from '../../../lib/marketing/acoes-ui.ts';
 import * as origemAnuncio from '../../../lib/marketing/origem-anuncio.ts';
 import { TELEFONE_ANONIMIZADO } from '../../../lib/whatsapp/atendimento/walle/oportunidade.ts';
@@ -25,6 +25,10 @@ function carregar(urls: string[], respostaDetalhe: unknown = null) {
     '@/lib/marketing/apresentacao': { clientesDaBusca: () => [], dataBr: () => '', dataHoraBr: (v: string) => v, ROTULO_STATUS_CONTATO: {} },
     '../AdminPrimaryButton': { AdminPrimaryButton: () => null }, './AtribuicaoExplicada': { AtribuicaoExplicada: () => null },
     './comum': { CabecalhoMarketing: () => null, EstadoCarga: () => null, enviarMarketing: async () => ({}), novaChave: () => 'k', useMarketing },
+    './TriagemContatos': moduloReal('components/admin/marketing/TriagemContatos.tsx', {
+      '@/lib/marketing/apresentacao': {}, './comum': {}, './atribuicao-alterada': {}, './marketing.module.css': cssFalso,
+    }),
+    './PropostaPedido': { default: function PropostaPedido() { return null; } },
     './marketing.module.css': cssFalso, './OrigemPainel': { default: OrigemPainelFalso },
   }) };
 }
@@ -32,7 +36,7 @@ function carregar(urls: string[], respostaDetalhe: unknown = null) {
 async function montar(search: string) {
   const urls: string[] = [];
   const { h } = carregar(urls);
-  globalThis.window = { setTimeout, clearTimeout, location: { search } } as never;
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: { search } }) as never;
   globalThis.document = { addEventListener: () => undefined, removeEventListener: () => undefined } as never;
   h.render(); h.efeitos(); await new Promise((r) => setTimeout(r, 5)); await tique();
   const arvore = h.render(); h.efeitos();
@@ -81,16 +85,17 @@ test('r5 (P2): cartão anonimizado é só leitura e mostra os registros da equip
   const acoes = elementos(arvore).find((e) => e.type === h.modulo.AcoesPedido);
   assert.ok(acoes);
   const acoesArvore = carregar([]).h.render('AcoesPedido', acoes.props);
-  assert.doesNotMatch(texto(acoesArvore), /Abrir negociação/);
+  assert.equal(elementos(acoesArvore).some(e => (e.type as {name?: string})?.name === 'PropostaPedido'), false);
   // Controle: o mesmo cartão sem anonimização oferece os controles (o teste acima não passa por acaso).
   const editavel = carregar([], { contato: { ...contato, anonimizado: false, registrosParaRevisar: [] }, origens: [] }).h
     .render('DetalheDialogo', { id: K, podeEditar: true, aoFechar: () => undefined });
   assert.match(texto(editavel), /Buscar/);
   assert.equal(elementos(editavel).some((e) => e.props['data-registro-revisar']), false);
-  assert.match(texto(carregar([]).h.render('AcoesPedido', { contato: { ...contato, anonimizado: false }, podeEditar: true })), /Abrir negociação/);
+  const permitido = carregar([]).h.render('AcoesPedido', { contato: { ...contato, anonimizado: false }, podeEditar: true });
+  assert.ok(elementos(permitido).some(e => (e.type as {name?: string})?.name === 'PropostaPedido'));
 });
 
-test('r6 (P3-1): cartão anonimizado nunca oferece "Chamar" (linkChamar real, telefone neutro de verdade)', () => {
+test('r6 (P3-1): cartão anonimizado nunca oferece "Responder" (linkChamar real, telefone neutro de verdade)', () => {
   const base = {
     id: K, nome: 'Contato anonimizado', canal: 'WHATSAPP', recebidoEm: '2026-11-23T10:00:00Z', status: 'NOVO', clienteId: null, clienteNome: null,
     email: null, dataDesejada: null, convidados: null, fechamentoId: null, vinculoCliente: 'SEM_CLIENTE', anonimizado: true,
@@ -104,7 +109,7 @@ test('r6 (P3-1): cartão anonimizado nunca oferece "Chamar" (linkChamar real, te
   assert.deepEqual(chamar({ ...base, telefone: TELEFONE_ANONIMIZADO }, false), []);
   // A tela também esconde pelo `anonimizado`, independente do número (proteção própria, não só do formato).
   assert.deepEqual(chamar({ ...base, telefone: '5561999990000' }), []);
-  // Controle: o mesmo cartão sem anonimização e com número real oferece "Chamar".
+  // Controle: o mesmo cartão sem anonimização e com número real oferece "Responder".
   const controle = chamar({ ...base, anonimizado: false, nome: 'Ana', telefone: '5561999990000' });
   assert.equal(controle.length, 1);
   assert.match(String(controle[0].props.href), /^https:\/\/wa\.me\/5561999990000\?text=/);
@@ -127,10 +132,12 @@ test('detalhe do contato: painel de origem (alvo CONTATO) só para quem edita, s
   const leitura = (arvore: unknown) => elementos(arvore).some((e) => e.type === 'h3' && texto(e) === 'Origem');
 
   const comCliente={...contato,clienteId:K};
-  assert.match(texto(detalhe(comCliente,true)),/O pedido mais recente será vinculado/);
-  assert.doesNotMatch(texto(detalhe(comCliente,false)),/Abrir negociação|O pedido mais recente será vinculado/);
-  for(const status of ['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO']){
-    assert.doesNotMatch(texto(detalhe({...comCliente,status},true)),/Abrir negociação|O pedido mais recente será vinculado/);
+  const propostaLiberada = (arvore: unknown) =>
+    elementos(arvore).some(e => (e.type as {name?: string})?.name === 'AcoesPedido' && e.props.podeEditar);
+  assert.equal(propostaLiberada(detalhe(comCliente,true)), true);
+  assert.equal(propostaLiberada(detalhe(comCliente,false)), false);
+  for (const status of ['ARQUIVADO','ARQUIVADO_ATENDIMENTO','SPAM','DUPLICADO']) {
+    assert.equal(propostaLiberada(detalhe({ ...comCliente,status },true)), false);
   }
   const editavel = detalhe(contato, true);
   assert.deepEqual(painel(editavel).map((e) => [e.props.alvoTipo, e.props.alvoId]), [['CONTATO', K]]);

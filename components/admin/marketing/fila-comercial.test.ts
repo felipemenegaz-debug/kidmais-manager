@@ -9,7 +9,7 @@ for(const editar of [false,true]) test('Fila comercial mostra pendência e contr
     itens:[{id:'k',nome:'Contato de teste',tipo:'CONTATO',fila:'Follow-up',motivo:'Retorno vencido',data:'2026-12-04',versao:'v1',
       rascunho:'Confirmar a visita?',campanha:'Dezembro',responsavel:'Equipe',conversa:'cv'}]};
   const modulo=carregarModulo('components/admin/marketing/FilaComercial.tsx',{
-    'marketing.module.css':{},OrigemPainel:()=>null, 'next/link':'a',
+    'marketing.module.css':{},OrigemPainel:()=>null, 'next/link':'a', PropostaPedido:()=>null,
     comum:{EstadoCarga:()=>null,useMarketing:(url:string)=>({dados:url.includes('?resumo')?{contagens:{'Follow-up':1,'Propostas a retomar':0},mensagens:0,vencidos:1,paraHoje:0}:dados})}
   });
   const html=renderToStaticMarkup(createElement(modulo.default as ComponentType));
@@ -30,7 +30,7 @@ test('salvar a revisão sem mudar nada libera o mesmo cartão: depois da releitu
   (globalThis as {window?: unknown}).window = janela;
   try {
     const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
-      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
@@ -61,7 +61,7 @@ test('responsável antigo que perdeu o acesso: o cartão pede a escolha e só gr
   (globalThis as {window?: unknown}).window = new EventTarget();
   try {
     const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
-      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
@@ -96,7 +96,7 @@ test('Astra r10: cartão sem responsável pede a escolha, mesmo com quem usa o p
   (globalThis as {window?: unknown}).window = new EventTarget();
   try {
     const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
-      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
@@ -131,7 +131,7 @@ test('Fable r9: o modelo é só placeholder; sem edição o cartão devolve o ra
   (globalThis as {window?: unknown}).window = new EventTarget();
   try {
     const deps = {
-      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: () => null}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async (_u: string, corpo: Record<string, unknown>) => { enviados.push(corpo); return {}; }},
@@ -184,7 +184,7 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     const leitura = {dados: {editar: true, usuarioId: 'u', responsaveis: [{id: 'u', nome: 'Equipe'}], hoje: '2026-12-02', itens: [item]}, falha: null, carregando: false, recarregar: () => undefined};
     const OrigemPainel = () => null;
     const h = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
-      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
       './comum': {EstadoCarga: () => null, useMarketing: () => leitura, enviarMarketing: async () => ({})},
@@ -199,7 +199,7 @@ test('origem salva pelo cartão da fila: anúncio "Origem salva." e, depois da r
     assert.deepEqual(focados, [], 'sem origem salva, nada muda de foco');
     // O cartão liga o botão e o painel de origem ao que a fila passou.
     const h2 = carregarComponente('components/admin/marketing/FilaComercial.tsx', {
-      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './marketing.module.css': {default: {}},
+      './OrigemPainel': {default: OrigemPainel}, 'next/link': {default: 'a'}, './PropostaPedido': {default: () => null}, './TriagemContatos': {useTriagemContatos: () => ({})}, './marketing.module.css': {default: {}},
       './atribuicao-alterada': {useRecarregarComAtribuicao: () => undefined},
       '@/lib/marketing/apresentacao': {dataBr: (iso: string) => iso},
       './comum': {EstadoCarga: () => null, useMarketing: () => ({}), enviarMarketing: async () => ({})},

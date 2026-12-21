@@ -41,11 +41,33 @@ const aliases: Partial<Record<CodigoDeclarado, string[]>> = {
   INDICACAO: ['por indicacao'], PASSAGEM_FRENTE: ['passou em frente'], OUTRO: ['outra', 'outros'],
 };
 
+const nomeDaOpcao = (c: CodigoDeclarado, v: string) => v === normal(ROTULOS[c]) || !!aliases[c]?.includes(v);
+// Letra no formato do menu: "C)", "(C)", "C -", "C —", "C:", "letra C", seguida ou não de um nome.
+const LETRA = /^(?:(?:letra|opcao)\s+)?\(?([a-z])(\)|\s*[:–—-]|\s+|$)\s*(.*)$/;
+// "E indicação": letra seguida do nome de alguma opção. Nunca é um detalhe livre de Outro.
+const letraComNome = (v: string) => { const m = LETRA.exec(v); return !!m?.[3] && codigos.some(c => nomeDaOpcao(c, m[3])); };
+
 export function interpretarEscolha(menu: MenuOrigem, texto: string): Escolha | null {
   const valor = normal(texto);
   if (!valor || texto.length > 140 || comandoDireto(texto) || pausaPedidaNaRecepcao(texto) || dadoSensivel(texto)) return null;
   if (/^(pular|prefiro nao informar|nao lembro|nao sei)$/.test(valor)) return 'pular';
-  const prefixo = /^outr[oa]\s*[:–-]\s*/i;
+  // A letra pode vir como no menu: "C)", "(C)", "C -", "letra C", "C) Indicação" ou "C Indicação". Se vier com um nome, ele
+  // precisa ser o da mesma opção; letra e nome de opções diferentes são ambíguos e nada é gravado. Só com espaço, sem
+  // pontuação, a letra vale apenas se o resto for o nome da opção ("a festa" segue como conversa).
+  const marcada = LETRA.exec(valor);
+  if (marcada) {
+    const [, l, separador, resto] = marcada;
+    // Depois do pedido para especificar Outro, "E indicação" é uma letra com nome, não um detalhe livre.
+    if (menu.outro) { if (letraComNome(valor)) return null; }
+    else {
+      const daLetra = menu.opcoes[l.charCodeAt(0) - 97];
+      if (daLetra && (!/^\s+$/.test(separador) || nomeDaOpcao(daLetra, resto))) {
+        if (resto && !nomeDaOpcao(daLetra, resto)) return null;
+        return daLetra === 'OUTRO' ? 'especificar' : { codigo: daLetra };
+      }
+    }
+  }
+  const prefixo = /^outr[oa]\s*[:–—-]\s*/i;
   const nome = valor.replace(prefixo, '');
   const codigo = menu.opcoes.find((c, i) => (!menu.outro && valor === letra(i).toLowerCase())
     || nome === normal(ROTULOS[c]) || aliases[c]?.includes(nome));
@@ -55,7 +77,7 @@ export function interpretarEscolha(menu: MenuOrigem, texto: string): Escolha | n
   const detalhe = texto.trim().replace(prefixo, '').replace(/[.!]+$/, '').trim().normalize('NFC');
   // Lista positiva. Frases sobre a festa, reclamações ou nomes de pessoas continuam no atendimento.
   // Não copiar texto arbitrário da família para o histórico imutável de atribuições.
-  if (!/^[\p{L}][\p{L} ’'-]{1,79}$/u.test(detalhe) || comandoDireto(detalhe) || pausaPedidaNaRecepcao(detalhe)) return null;
+  if (!/^[\p{L}][\p{L} ’'-]{1,79}$/u.test(detalhe) || letraComNome(normal(detalhe)) || comandoDireto(detalhe) || pausaPedidaNaRecepcao(detalhe)) return null;
   const palavras = normal(detalhe).split(/ +/);
   if (!palavras.some(p => meios.has(p)) || !palavras.every(p => meios.has(p) || complementos.has(p))) return null;
   return { codigo: 'OUTRO', detalhe };

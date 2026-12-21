@@ -90,6 +90,10 @@ const PERMITIDOS_IA: Readonly<Record<string, readonly string[]>> = {
   "lib/financeiro/leitura": ["PAPEIS_LEITURA_FINANCEIRA"],
   // Leitor único das flags (fatia 3b-2): flagLigada interpreta pela ficha de lib/config/flags.ts, sem regra de negócio.
   "lib/config/ler": ["flagLigada"],
+  // Observabilidade 6b-2e-2: o logger por tabela de eventos (infraestrutura sem domínio, sem SQL) nas linhas da leitura de
+  // documentos e da resposta sem texto; de lib/log/eventos.ts, só o rótulo fechado da leitura e o teto da `falha`.
+  "lib/log/registro": ["registrar"],
+  "lib/log/eventos": ["ROTULOS_LEITURA_DOCUMENTO", "TAMANHO_MAXIMO_FALHA"],
 };
 
 /** Composition roots: além da IA, ligam guard, tenant, pool e os serviços de domínio reais às portas. */

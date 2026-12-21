@@ -1,5 +1,6 @@
 import type { DetalheErroProvedor, IdProvedor, TierModelo } from "../contratos.ts";
 import type { Ambiente } from "../flags.ts";
+import { registrar } from "../../log/registro.ts";
 import { ErroModelo, type AdaptadorProvedor, type Buscador, type PedidoModelo, type RespostaBruta } from "./tipos.ts";
 
 /**
@@ -229,7 +230,8 @@ export function criarAdaptadorOpenAICompativel(perfil: Perfil, env: Ambiente, bu
       if (typeof texto !== "string" || texto.length === 0) {
         // Sem dado do pedido: só o motivo de parada e os tokens (ex.: "length" = o teto de saída acabou no raciocínio).
         const motivo = (dados.choices?.[0] as { finish_reason?: unknown } | undefined)?.finish_reason;
-        console.warn("[Kidmais IA] resposta sem texto", JSON.stringify({ motivo: typeof motivo === "string" ? motivo.slice(0, 40) : null, tokensSaida: medida.tokensSaida }));
+        // 6b-2e-2: `motivo` só da enumeração MOTIVOS_RESPOSTA_SEM_TEXTO (lib/log/eventos.ts); outro valor ou ausente vira [omitido].
+        registrar("[Kidmais IA]", "resposta sem texto", { motivo, quantidade: medida.tokensSaida }, "aviso");
         throw new ErroModelo("RESPOSTA_INVALIDA", false, { uso: medida });
       }
       return { texto, ...medida };

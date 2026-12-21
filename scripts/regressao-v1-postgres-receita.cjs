@@ -195,7 +195,13 @@ const MODELOS = {
   "164": { banco: "kidmais_v1_modelo_164", ate: "164", sem: ["098"] },
   // Ordem fixa das junções na formalização (165, LOCAL 16/12/2026): o inventário inteiro até a 165 (a suíte parte da 163 e da 164).
   "165": { banco: "kidmais_v1_modelo_165", ate: "165", sem: ["098"] },
-  // Baixa automática do Pix das parcelas (166): inventário até a 166.
+  // Equipe da festa (167, LOCAL 17/12/2026): o inventário inteiro até a 167 (a suíte da migration parte da 165).
+  "167": { banco: "kidmais_v1_modelo_167", ate: "167", sem: ["098"] },
+  // Convites da equipe (168, LOCAL 18/12/2026): o inventário inteiro até a 168 (a suíte da migration parte da 167).
+  "168": { banco: "kidmais_v1_modelo_168", ate: "168", sem: ["098"] },
+  // Regra de equipe por pacote (169, LOCAL 19/12/2026): o inventário inteiro até a 169 (a suíte da migration parte da 168).
+  "169": { banco: "kidmais_v1_modelo_169", ate: "169", sem: ["098"] },
+  // Baixa automática do Pix das parcelas (166): o inventário inteiro até a 166, que chegou depois da 169 (ordem de chegada).
   "166": { banco: "kidmais_v1_modelo_166", ate: "166", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations

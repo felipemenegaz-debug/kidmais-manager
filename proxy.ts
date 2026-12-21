@@ -3,6 +3,7 @@ import { classificarHost, criarContagem, grupoDaRota, type ResultadoProxy } from
 import { decidirEndereco } from "./lib/enderecos/roteamento";
 import { rotear } from "./lib/marketing/dominios/hosts";
 import { pareceListaDeContratos, urlSemBuscaAntiga } from "./components/admin/contrato-url";
+import { DESTINO_INEXISTENTE, equipeDesligadaNoCaminho } from "./lib/equipe/caminho-desligado";
 import { CABECALHO_MOLDURA, MOLDURA_CONFERIDA, POLITICA_FECHADA, caminhoEmbutido, codigoDoCaminhoEmbutido, politicaDaMoldura, politicaDaSaida, type SaidaDoProxy } from "./lib/pagina-embutida/moldura";
 
 const PAGINA_NEUTRA = '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Endereço em ajuste</title></head><body style="font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#090D1B;color:#F4F4F8;padding:24px;text-align:center"><p>Estamos ajustando o endereço. Tente de novo em alguns minutos.</p></body></html>';
@@ -105,7 +106,16 @@ export async function proxy(request: NextRequest) {
     // Só aqui a página /e/ chega a ser montada: o aviso vai junto com a política já posta na resposta.
     const politica = await politicaPara("passar");
     if (embutida && politica) cabecalhos.set(CABECALHO_MOLDURA, MOLDURA_CONFERIDA);
-    const passar = NextResponse.next({ request: { headers: cabecalhos } });
+    // Equipe com a chave desligada (C9): no lugar de entregar, reescrita para um caminho privado; o Next responde a mesma
+    // 404 de rota inexistente. Fica AQUI, na saída em que uma rota inexistente seria entregue, para sair pelos mesmos
+    // passos (endereço, X-Robots-Tag de staging, moldura e contagem) e com os mesmos cabeçalhos dela; num domínio
+    // personalizado a rota inexistente e a desligada já caem juntas na reescrita do domínio, logo abaixo.
+    // Limite conhecido (N3 do QA r3): fora do domínio personalizado, a resposta da desligada leva x-middleware-rewrite com
+    // o destino privado (o roteador do Next 16 copia esse cabeçalho para a resposta, resolve-routes.js), e a inexistente
+    // não. Não há forma documentada de suprimi-lo numa reescrita do proxy; ver lib/equipe/caminho-desligado.ts.
+    const passar = equipeDesligadaNoCaminho(request.nextUrl.pathname, process.env)
+      ? NextResponse.rewrite(new URL(DESTINO_INEXISTENTE, request.url), { request: { headers: cabecalhos } })
+      : NextResponse.next({ request: { headers: cabecalhos } });
     return comContagem(comMoldura(comIndexacao(passar), politica), request, host, "passar");
   }
   // Reescrita interna (mesma origem do servidor). Atenção local: com `next dev --hostname 127.0.0.1` o Next troca

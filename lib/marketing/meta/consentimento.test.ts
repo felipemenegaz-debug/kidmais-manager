@@ -45,6 +45,23 @@ test('Lead público sem consentimento nem abre transação', async () => {
   assert.equal(lead, null);
 });
 
+test('observabilidade 6b-2e-2: falha do Lead sai pelo logger (evento sem chaves), sem detalhe do erro; log injetado segue igual', async () => {
+  const falhar = async () => { throw new Error('conexão caiu: cliente@exemplo.test 12345678901'); };
+  const avisos: string[] = [];
+  const aviso = console.warn;
+  console.warn = (...partes: unknown[]) => { avisos.push(partes.map(String).join(' ')); };
+  try {
+    assert.equal(await registrarLeadPublico(falhar, EMPRESA, PEDIDO, 2, {}, 'https://iafest.com.br'), null);
+  } finally {
+    console.warn = aviso;
+  }
+  assert.deepEqual(avisos, ['[meta] lead do pedido público não registrado {}']);
+  // Quem injeta `log` continua recebendo a mesma mensagem de antes, uma vez, e o retorno não muda.
+  const injetado: string[] = [];
+  assert.equal(await registrarLeadPublico(falhar, EMPRESA, PEDIDO, 2, {}, 'https://iafest.com.br', undefined, (m) => injetado.push(m)), null);
+  assert.deepEqual(injetado, ['[meta] Lead do pedido público não registrado.']);
+});
+
 test('URL do Lead usa a origem configurada e o código da empresa comprovada', async () => {
   assert.equal(urlDoPedidoPublico('https://iafest.com.br/x?email=x#a', 'outro-buffet'), 'https://iafest.com.br/b/outro-buffet/fechamento');
   assert.equal(urlDoPedidoPublico('https://iafest.com.br', '../outra-empresa'), null);

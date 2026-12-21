@@ -188,3 +188,18 @@ test('Fechamentos negociados: no grupo Operação logo depois da Agenda, para Eq
     }
     assert.equal(operacao(true).includes(href), false);
 });
+
+test('Equipes (M02-F1b): no grupo Operação logo depois de Festas, só com a chave EQUIPE_ENABLED ligada', () => {
+    const operacao = (p: Parameters<typeof itensNavegacao>[0]) => itensNavegacao(p).filter((item) => item.grupo === 'Operação').map((item) => item.href);
+    const href = '/admin/equipes';
+    for (const gestaoEmpresa of [false, true]) {
+        const ligada = operacao({ gestaoEmpresa, plataforma: false, equipe: true });
+        assert.equal(ligada.indexOf(href), ligada.indexOf('/admin/festas') + 1);
+        assert.equal(itensNavegacao({ gestaoEmpresa, plataforma: false, equipe: true }).find((item) => item.href === href)?.rotulo, 'Equipes');
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false, equipe: false }).includes(href), false);
+        assert.equal(operacao({ gestaoEmpresa, plataforma: false }).includes(href), false, 'ausente = oculto');
+        const ambas = operacao({ gestaoEmpresa, plataforma: false, equipe: true, fechamentoNegociado: true });
+        assert.equal(ambas.indexOf('/admin/fechamentos/negociados'), ambas.indexOf('/admin/disponibilidade') + 1, 'não desloca os Fechamentos negociados');
+    }
+    assert.equal(operacao(true).includes(href), false);
+});

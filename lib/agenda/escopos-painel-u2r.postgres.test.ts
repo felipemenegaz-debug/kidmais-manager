@@ -6,7 +6,7 @@ import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel, semTransacaoExplicita } from "../comercial/postgres-descartavel.ts";
 import { cenario, representante } from "../../scripts/integracao-importados-test-support.ts";
 import { idSalaoFixture } from "../../scripts/guarda-salao-fixture-test-support.ts";
-import { carregarComBanco, executor, pedido } from "../marketing/harness-postgres.ts";
+import { carregarComBanco, executor, leituraDoTenantNaSuite, pedido } from "../marketing/harness-postgres.ts";
 import type { DbExecutor } from "../db/contracts.ts";
 
 /**
@@ -69,6 +69,35 @@ function rota(c: Client, sessao: unknown, versao: "antigo" | "novo", qual: "agen
   const arquivo = qual === "pacotes" ? "app/api/admin/configuracoes/pacotes/route.ts"
     : versao === "antigo" ? ROTA_ANTERIOR : "app/api/admin/configuracoes/agenda/route.ts";
   return carregarComBanco(arquivo, c, () => sessao, extras, cache) as unknown as Rota;
+}
+/**
+ * Só as idas do trabalho da rota. Desde 18/12/2026 o GET novo prova a empresa na leitura sem travas, com menos idas que a
+ * prova travada da rota antiga: as idas de cada prova saem de uma execução dela com trabalho vazio, na mesma versão.
+ * Desconta por QUANTIDADE: cada ida da prova tira uma só da rota (o número do SAVEPOINT da suíte não conta). Uma prova ou um
+ * SAVEPOINT repetido sobra como trabalho e aparece na comparação.
+ */
+async function idasDoTrabalho(a: Client, usuario: string, empresa: string, sql: string[], prova: "travada" | "leitura") {
+  const { c, sql: daProva } = clienteContado(a);
+  const sessao = sessaoDe(usuario);
+  if (prova === "travada") {
+    const { withTenantTransaction } = carregarComBanco("lib/saas/provar-tenant.ts", c, () => sessao) as unknown as typeof import("../saas/provar-tenant.ts");
+    await withTenantTransaction(sessao, empresa, async () => undefined);
+  } else {
+    const { executarNoTenantLeituraConferida } = carregarComBanco("lib/saas/provar-tenant.ts", c, () => sessao) as unknown as typeof import("../saas/provar-tenant.ts");
+    await leituraDoTenantNaSuite(c, () => ({ executarNoTenantLeituraConferida })).withTenantLeitura(sessao, "", empresa, async () => undefined);
+  }
+  return descontar(sql, daProva, `a rota usou a prova ${prova}`);
+}
+function descontar(sql: string[], daProva: string[], mensagem: string) {
+  const semNumero = (texto: string) => texto.replace(/\bmk_sp_\d+\b/, "mk_sp");
+  const faltam = daProva.map(semNumero);
+  const trabalho = sql.filter((texto) => {
+    const i = faltam.indexOf(semNumero(texto));
+    if (i >= 0) faltam.splice(i, 1);
+    return i < 0;
+  });
+  assert.deepEqual(faltam, [], mensagem);
+  return trabalho;
 }
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
   const a = await conectarDescartavel();
@@ -170,8 +199,11 @@ async function compararForaDoRegime(a: Client, empresas: Empresa[], estrangeira:
       const gv = await getAgenda(a, e, e.usuario, "antigo", consulta), gn = await getAgenda(a, e, e.usuario, "novo", consulta);
       assert.equal(gv.status, 200, `GET antigo ${JSON.stringify(consulta)}`);
       assert.deepEqual([gn.status, gn.corpo], [gv.status, gv.corpo], `GET ${JSON.stringify(consulta)}: resposta`);
-      assert.equal(gn.sql.length, gv.sql.length, `GET ${JSON.stringify(consulta)}: idas`);
-      anotar(gv.sql, gn.sql);
+      const iv = await idasDoTrabalho(a, e.usuario, e.empresa, gv.sql, "travada"), idasNovas = await idasDoTrabalho(a, e.usuario, e.empresa, gn.sql, "leitura");
+      assert.ok(iv.length > 0);
+      assert.equal(idasNovas.length, iv.length, `GET ${JSON.stringify(consulta)}: idas`);
+      assert.ok(gn.sql.length <= gv.sql.length && !gn.sql.some((texto) => /FOR (UPDATE|SHARE)/.test(texto)), "nenhuma ida a mais e nenhuma trava na leitura");
+      anotar(iv, idasNovas);
     }
     // POST salvar com unidade malformada e versão lida válida: a resposta e as idas da rota antiga; também com outro campo
     // inválido, com sessão sem vínculo com a empresa pedida e com empresa inexistente.
@@ -199,6 +231,22 @@ test("cópias fixas de 73959dc7 (blob conferido, LF)", () => {
     const t = Buffer.from(readFileSync(arquivo, "utf8").replace(/\r\n/g, "\n"), "utf8");
     assert.equal(createHash("sha1").update(Buffer.concat([Buffer.from(`blob ${t.length}\0`), t])).digest("hex"), blob, arquivo);
   }
+});
+
+test("idas do trabalho: uma prova, um SAVEPOINT ou uma consulta repetida na rota aparece na contagem", async () => {
+  await comTransacao(async (a) => {
+    const [E1] = await empresasForaDoRegime(a);
+    for (const [versao, prova] of [["antigo", "travada"], ["novo", "leitura"]] as const) {
+      const { sql } = await getAgenda(a, E1, E1.usuario, versao);
+      const contar = async (idas: string[]) => (await idasDoTrabalho(a, E1.usuario, E1.empresa, idas, prova)).length;
+      const n = await contar(sql);
+      assert.ok(n > 0);
+      const vinculo = sql.find((texto) => /FROM memberships m\s+JOIN empresas/.test(texto))!;
+      assert.equal(await contar([...sql, vinculo]), n + 1, `${prova}: consulta da prova repetida`);
+      assert.equal(await contar([...sql, "SAVEPOINT mk_sp_9", "RELEASE SAVEPOINT mk_sp_9"]), n + 2, `${prova}: SAVEPOINT a mais`);
+      await assert.rejects(contar(sql.filter((texto) => texto !== vinculo)), /a rota usou a prova/, `${prova}: prova incompleta`);
+    }
+  });
 });
 
 test("critério 19: idas isoladas de escoposDaEmpresa (antigo × novo): 1 sem a 093, 2 sem a 062, 4 com elegível, 5 sem", async () => {

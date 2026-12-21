@@ -3,6 +3,8 @@ import { referenciaParaCaminho } from '../../contratos/services/salao-contrato';
 import { escolherSalao } from "../../agenda/salao-festa.ts";
 import type { DbExecutor } from "../../db/contracts";
 import { hashSnapshotContrato } from '../../contratos/services/snapshot-core';
+import { avaliarVenda, classificarFinanceiroVenda, parcelaDeConfirmacaoRecebida, type EstadoVenda } from './confirmacao-venda-core';
+import { lerFatosDaVenda, lerVinculosVenda } from './confirmacao-venda-leitura';
 import { creditoDoContrato } from '../../pre-reserva/destinacao.ts';
 import { db, withTransaction } from "../../db/postgres";
 import { posicaoDoPagamento, possuiCronograma, validarCapacidadeConsolidada, eventoMovimento, validarEstornoComDevolucoes, consolidarCronogramaDoEstorno } from './movimentos-consolidados';
@@ -74,10 +76,11 @@ import {
   statusParcelaPorLiquido,
   validarPlanoPagamento,
 } from "./financeiro-core";
+import { AlteracaoFinanceiraError } from './alteracao-financeira-core';
 import { PagamentoServiceError } from "./errors";
 import { exigirExecutorDoTenant, naTransacao } from "./transacao";
-import { pagamentoPertenceAoTenant } from "../../contratos/services/contrato-tenant";
-import type { TenantComprovado } from "../../saas/provar-tenant";
+import { fechamentoPertenceAoTenant, pagamentoPertenceAoTenant } from "../../contratos/services/contrato-tenant";
+import { exigirGestaoNoTenant, type TenantComprovado } from "../../saas/provar-tenant";
 import { sugerirParcelamentoPix } from './sugestao-pix';
 import { validarCondicaoContratual } from './condicao-contratual';
 import { fluxoInicialDoPagamento } from './pagamento-historico';
@@ -584,66 +587,144 @@ async function recalcularEstados(
   return atualizarStatusPagamento(pagamento.id, statusPagamento, tx);
 }
 
-async function tentarConfirmarReserva(
-  pagamento: PagamentoRecord,
-  recebimento: RecebimentoRecord,
+type AuditoriaVenda = Pick<PagamentoServiceContext, 'origem' | 'usuarioId' | 'requestId' | 'ip' | 'userAgent'>;
+export type ConferenciaVendaInput = { fechamentoId: string; confirmarDataPassada?: true; auditoria?: AuditoriaVenda };
+
+/** Executa na transação de escrita do chamador, com a empresa provada ou derivada de uma origem oficial. */
+export async function verificarEConcluirVenda(
   tx: DbExecutor,
-  context: PagamentoServiceContext,
-) {
-  const atual = await buscarPagamentoPorId(pagamento.id, tx, { forUpdate: true });
-  if (!atual || atual.reservaStatus !== "PENDENTE") return atual ?? pagamento;
+  alvo: { empresaId: string; fechamentoId: string },
+  opcoes: { configuracaoJaTravada?: boolean; requestId?: string | null; auditoria?: AuditoriaVenda } = {},
+): Promise<EstadoVenda> {
+  return verificarVendaNaTransacao(tx, alvo, { configuracaoJaTravada: opcoes.configuracaoJaTravada,
+    auditoria: { origem: 'VERIFICACAO_VENDA', requestId: opcoes.requestId, ...opcoes.auditoria, usuarioId: null } });
+}
 
-  const plano = await buscarPlanoAtivo(atual.id, tx);
-  if (!plano) return atual;
-  const parcelas = await listarParcelasPlano(plano.id, tx);
-  const parcelaReserva = parcelas.find((item) => item.confirmaReserva);
-  if (await possuiCronograma(tx, atual.id)) {
-    const p = await posicaoDoPagamento(tx, atual.id);
-    if (!p.futuro.some(i => BigInt(i.valorCentavos) === 0n && p.parcelas.some(pp => pp.id === i.parcelaId && pp.confirma_reserva))) return atual;
-  } else if (!parcelaReserva || parcelaReserva.status !== "PAGA") return atual;
-
-  const { fechamento } = await contextoDoPagamento(atual, tx);
-  if (fechamento.status === "CONFIRMADO") {
-    return marcarReservaPagamento(atual.id, "CONFIRMADA", tx);
+/** Entrada de Gestão. Somente esta entrada pode autorizar confirmação comercial para uma data passada. */
+export async function conferirVendaExistente(
+  tx: DbExecutor,
+  tenant: TenantComprovado,
+  input: ConferenciaVendaInput,
+): Promise<EstadoVenda> {
+  exigirGestaoNoTenant(tenant, 'Somente a Gestão pode conferir e concluir uma venda.');
+  const alvo = { empresaId: tenant.empresaComprovada, fechamentoId: input.fechamentoId };
+  if (!await fechamentoPertenceAoTenant(tx, alvo.empresaId, alvo.fechamentoId)) {
+    throw new PagamentoServiceError('FECHAMENTO_NAO_ENCONTRADO', 'Fechamento não encontrado.', 404);
   }
-  if (fechamento.status !== "AGUARDANDO_PAGAMENTO") return atual;
+  return verificarVendaNaTransacao(tx, alvo, {
+    confirmarDataPassada: input.confirmarDataPassada === true,
+    auditoria: { origem: 'CONFERENCIA_VENDA', ...input.auditoria, usuarioId: tenant.usuarioId },
+  });
+}
 
+async function verificarVendaNaTransacao(
+  tx: DbExecutor,
+  alvo: { empresaId: string; fechamentoId: string },
+  opcoes: {
+    configuracaoJaTravada?: boolean;
+    auditoria: AuditoriaVenda;
+    confirmarDataPassada?: boolean;
+    pagamentoDaBaixa?: string;
+  },
+): Promise<EstadoVenda> {
+  const { empresaId, fechamentoId } = alvo;
+  if (opcoes.configuracaoJaTravada) await exigirTravaConfiguracao(tx, empresaId);
+  else await travarConfiguracaoAgenda(tx, empresaId, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+
+  const dono = (await tx.query<{ status: string }>(`SELECT f.status FROM fechamentos f
+    JOIN pacotes pacote ON pacote.id=f.pacote_id AND pacote.empresa_id=f.empresa_id
+    WHERE f.id=$1::uuid AND f.empresa_id=$2::uuid FOR UPDATE OF f`, [fechamentoId, empresaId])).rows[0];
+  if (!dono) return 'NAO_ELEGIVEL';
+  if (dono.status === 'CONFIRMADO') {
+    // Na baixa oficial, preserva o alinhamento da reserva de um fechamento que já estava confirmado.
+    if (opcoes.pagamentoDaBaixa) {
+      const atual = await buscarPagamentoPorId(opcoes.pagamentoDaBaixa, tx, { forUpdate: true });
+      let sinalRecebido = false;
+      if (atual?.reservaStatus === 'PENDENTE') {
+        try {
+          sinalRecebido = !!parcelaDeConfirmacaoRecebida(await posicaoDoPagamento(tx, atual.id));
+        } catch (erro) {
+          if (!(erro instanceof AlteracaoFinanceiraError)) throw erro;
+        }
+      }
+      if (atual && sinalRecebido) {
+        await marcarReservaPagamento(atual.id, 'CONFIRMADA', tx);
+        const context = opcoes.auditoria;
+        await registrarAuditoria({
+          atorTipo: context.usuarioId ? 'USUARIO' : 'SISTEMA', usuarioId: context.usuarioId ?? null,
+          origem: context.origem, acao: 'RESERVA_SINCRONIZADA_PAGAMENTO', entidadeTipo: 'PAGAMENTO', entidadeId: atual.id,
+          dadosDepois: { fechamentoId }, requestId: context.requestId ?? null, ip: context.ip ?? null, userAgent: context.userAgent ?? null,
+        }, tx);
+      }
+    }
+    return 'CONFIRMADA';
+  }
+  if (!['CONTRATO_ASSINADO', 'AGUARDANDO_PAGAMENTO'].includes(dono.status)) return 'NAO_ELEGIVEL';
+
+  const [vinculo] = await lerVinculosVenda(tx, empresaId, [fechamentoId]);
+  if (!vinculo) return 'NAO_ELEGIVEL';
+  const confirmarDataPassada = opcoes.confirmarDataPassada === true;
+  if (vinculo.pagamentos.length !== 1 || vinculo.reserva !== 'PENDENTE' || vinculo.importada || (vinculo.data_passada && !confirmarDataPassada)
+    || !vinculo.bilateral || !vinculo.versao_assinada || !vinculo.evento_confere || vinculo.cancelado) {
+    return avaliarVenda(await lerFatosDaVenda(tx, vinculo, false));
+  }
+
+  await revisaoAbertaDoFechamento(fechamentoId, tx, true);
+  const pagamento = await buscarPagamentoPorId(vinculo.pagamentos[0], tx, { forUpdate: true });
+  if (!pagamento) return 'NAO_ELEGIVEL';
+  const fatos = await lerFatosDaVenda(tx, vinculo, true);
+  const estado = avaliarVenda(fatos, confirmarDataPassada);
+  if (estado !== 'A_CONFERIR' || !fatos.posicao) return estado;
+
+  const parcelaId = parcelaDeConfirmacaoRecebida(fatos.posicao);
+  const recebimentoId = (await tx.query<{ id: string }>(`SELECT r.id::text FROM pagamento_recebimentos r
+    JOIN pagamento_recebimento_alocacoes a ON a.recebimento_id=r.id
+    WHERE r.pagamento_id=$1::uuid AND a.parcela_id=$2::uuid AND r.status='CONFIRMADO' AND r.confirmado_em IS NOT NULL
+    ORDER BY r.confirmado_em DESC, r.id DESC LIMIT 1`, [pagamento.id, parcelaId])).rows[0]?.id;
+  if (!recebimentoId) return 'AGUARDANDO_SINAL';
+  const { fechamento } = await contextoDoPagamento(pagamento, tx);
+  return tentarConfirmarReserva(pagamento, recebimentoId, fechamento, vinculo.vigente_id, empresaId, tx,
+    opcoes.auditoria, confirmarDataPassada && classificarFinanceiroVenda(fatos.posicao) === 'QUITADO');
+}
+
+async function tentarConfirmarReserva(
+  atual: PagamentoRecord,
+  recebimentoId: string,
+  fechamento: Awaited<ReturnType<typeof contextoDoPagamento>>['fechamento'],
+  vigente: string | null,
+  empresaId: string,
+  tx: DbExecutor,
+  context: AuditoriaVenda,
+  permitirPassadaQuitada: boolean,
+): Promise<EstadoVenda> {
   const revisaoAberta=await revisaoAbertaDoFechamento(fechamento.id,tx);
   if(revisaoAberta)await bloquearDatasRevisao(tx,revisaoAberta);
   await adquirirLockConfirmacaoAgenda(fechamento.dataEvento, tx);
-  // 094: com capacidade por salão, o sistema escolhe o salão livre antes da conferência (decisão de Felipe).
-  // S-E: se a versão vigente fixa o salão (V3), ele é exigido, sem substituto; versão que não bate com a festa ou salão
-  // indisponível = CONFLITO com o recebimento preservado (como qualquer conflito de agenda).
-  // D-LIB-4 (entrada 6): referência = a vigente. Sem contrato: escolha automática (B2). Vigente sem salão, ou contrato
-  // ainda sem vigente: curinga (a festa fica como está, sem escolha). Estado documental que não serve = conflito.
-  const vigente = (await tx.query<{ v: string | null }>("SELECT cf.versao_vigente_id::text AS v FROM contratos c JOIN contrato_fluxos cf ON cf.contrato_id = c.id WHERE c.fechamento_id = $1::uuid", [fechamento.id])).rows[0]?.v ?? null;
+  const passada = (await tx.query<{ passada: boolean }>("SELECT $1::date < (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date AS passada", [fechamento.dataEvento])).rows[0]?.passada;
+  if (passada && !permitirPassadaQuitada) return 'REVISAO_HUMANA';
+  // O documento vigente é a referência para o salão. A agenda é verificada antes de gravar a escolha.
   const referencia = await referenciaParaCaminho(tx, { fechamentoId: fechamento.id, versaoId: vigente }, "CONFIRMACAO_PAGAMENTO");
-  const marcaPagamento = { caminho: "CONFIRMACAO_PAGAMENTO" as const, origem: "PAGAMENTO" as const };
-  const escolhaSalao = referencia.recusa || referencia.desatualizada
-    ? { exigido: true, salao: null }
-    : await escolherSalao(tx, fechamento.id, referencia.estado?.contrato === "SEM_CONTRATO"
-      ? { ...marcaPagamento, automatico: true }
-      : { ...marcaPagamento, exigido: referencia.salaoId });
-  const conflitoSalao = escolhaSalao.exigido && !escolhaSalao.salao;
-  const conflito = await verificarConflitoAgendaParaConfirmacao(
-    {
-      fechamentoId: fechamento.id,
-      data: fechamento.dataEvento,
-      horarioInicio: fechamento.horarioInicio,
-      horarioFim: fechamento.horarioFim,
-    },
-    tx,
-  );
+  const conflito = await verificarConflitoAgendaParaConfirmacao({
+    fechamentoId: fechamento.id,
+    data: fechamento.dataEvento,
+    horarioInicio: fechamento.horarioInicio,
+    horarioFim: fechamento.horarioFim,
+    ...(referencia.salaoId ? { salaoDoAceite: referencia.salaoId } : {}),
+  }, tx);
+  const escolhaSalao = referencia.recusa || referencia.desatualizada || conflito.bloqueioAgenda || conflito.fechamentoConfirmado
+    ? null
+    : await escolherSalao(tx, fechamento.id, { caminho: "CONFIRMACAO_PAGAMENTO", origem: "PAGAMENTO", exigido: referencia.salaoId });
+  const conflitoSalao = !escolhaSalao || (escolhaSalao.exigido && !escolhaSalao.salao);
 
   if (conflito.bloqueioAgenda || conflito.fechamentoConfirmado || conflitoSalao) {
-    const conflitoPagamento = await marcarReservaPagamento(atual.id, "CONFLITO", tx);
+    await marcarReservaPagamento(atual.id, "CONFLITO", tx);
     if (fechamento.clienteId) {
       await registrarEventoHistorico({
         clienteId: fechamento.clienteId, tipoEvento: "PAGAMENTO_RECEBIDO_CONFLITO_AGENDA",
         origem: context.origem, entidadeTipo: "PAGAMENTO", entidadeId: atual.id,
         usuarioId: context.usuarioId ?? null, critico: true,
         detalhe: "Recebimento preservado; reserva não confirmada por conflito de agenda.",
-        metadata: { recebimentoId: recebimento.id, fechamentoId: fechamento.id, ...conflito },
+        metadata: { recebimentoId, fechamentoId: fechamento.id, ...conflito },
       }, tx);
     }
     await registrarAuditoria(
@@ -655,7 +736,7 @@ async function tentarConfirmarReserva(
         entidadeTipo: "PAGAMENTO",
         entidadeId: atual.id,
         dadosDepois: {
-          recebimentoId: recebimento.id,
+          recebimentoId,
           fechamentoId: fechamento.id,
           bloqueioAgenda: conflito.bloqueioAgenda,
           fechamentoConfirmado: conflito.fechamentoConfirmado,
@@ -667,13 +748,24 @@ async function tentarConfirmarReserva(
       },
       tx,
     );
-    return conflitoPagamento;
+    return 'CONFLITO_AGENDA';
   }
 
+  if (fechamento.status === 'CONTRATO_ASSINADO' && !await marcarFechamentoAguardandoPagamento(fechamento.id, tx)) return 'NAO_ELEGIVEL';
   const fechamentoConfirmado = await marcarFechamentoConfirmado(fechamento.id, tx);
-  if (!fechamentoConfirmado) return atual;
+  if (!fechamentoConfirmado) throw new Error('Fechamento elegível mudou durante a confirmação.');
   if(revisaoAberta)await revalidarAgendaRevisao(tx,revisaoAberta,{...context,usuarioId:context.usuarioId??null},{naoFalharPorConflito:true});
-  const confirmado = await marcarReservaPagamento(atual.id, "CONFIRMADA", tx);
+  await marcarReservaPagamento(atual.id, "CONFIRMADA", tx);
+  if ((await tx.query<{ ok: boolean }>("SELECT to_regclass('public.oportunidades_acoes') IS NOT NULL AS ok")).rows[0]?.ok) {
+    await tx.query("UPDATE oportunidades_acoes SET resultado='CONVERTIDA',encerrada_em=clock_timestamp() WHERE empresa_id=$1::uuid AND fechamento_id=$2::uuid AND encerrada_em IS NULL", [empresaId, fechamento.id]);
+  }
+  await registrarAuditoria({
+    clienteId: fechamento.clienteId, atorTipo: context.usuarioId ? 'USUARIO' : 'SISTEMA',
+    usuarioId: context.usuarioId ?? null, origem: context.origem,
+    acao: 'RESERVA_CONFIRMADA_PAGAMENTO', entidadeTipo: 'PAGAMENTO', entidadeId: atual.id,
+    dadosDepois: { fechamentoId: fechamento.id, recebimentoId, confirmacaoDeDataPassada: passada === true },
+    requestId: context.requestId ?? null, ip: context.ip ?? null, userAgent: context.userAgent ?? null,
+  }, tx);
 
   if (fechamento.clienteId) {
     await registrarEventoHistorico(
@@ -685,13 +777,13 @@ async function tentarConfirmarReserva(
         entidadeId: atual.id,
         usuarioId: context.usuarioId ?? null,
         detalhe: "Reserva confirmada após quitação da parcela de confirmação.",
-        metadata: { recebimentoId: recebimento.id, fechamentoId: fechamento.id },
+        metadata: { recebimentoId, fechamentoId: fechamento.id },
         critico: true,
       },
       tx,
     );
   }
-  return confirmado;
+  return 'CONFIRMADA';
 }
 
 async function confirmarRecebimentoInterno(
@@ -748,7 +840,12 @@ async function confirmarRecebimentoInterno(
 
   const confirmado = await marcarRecebimentoStatus(recebimento.id, "CONFIRMADO", tx);
   const pagamentoAtualizado = await recalcularEstados(pagamento, tx);
-  await tentarConfirmarReserva(pagamentoAtualizado, confirmado, tx, context);
+  const empresaId = await empresaDoPagamento(tx, pagamento.id);
+  if (empresaId) {
+    const { fechamento } = await contextoDoPagamento(pagamentoAtualizado, tx);
+    await verificarVendaNaTransacao(tx, { empresaId, fechamentoId: fechamento.id },
+      { configuracaoJaTravada: true, pagamentoDaBaixa: pagamento.id, auditoria: context });
+  }
   await eventoMovimento(tx, posicao, context, 'RECEBIMENTO_CONFIRMADO', confirmado.id);
 
   const { fechamento } = await contextoDoPagamento(pagamentoAtualizado, tx);
