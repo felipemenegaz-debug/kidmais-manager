@@ -60,6 +60,8 @@
 .page .maisOpcoes>summary{min-height:44px;padding:12px 0;font-weight:600}
 .maisOpcoes .actions{margin:8px 0 12px}
 .quebra{overflow-wrap:anywhere}
+/* Rodada 2 (P3-10): as setas de ordem das reservas ficam lado a lado, também a 360 px. */
+.setas{display:flex;gap:8px}.page .setas>button{flex:1 1 0;min-width:48px;padding:12px 8px;text-align:center}
 /* A ação de destaque do cartão e o Salvar do formulário: a regra geral dos botões desta página (.page button:not(.cta)) vence .primary; esta, mais específica, pinta. */
 .page button.destaque:not(.cta),.page a.button.destaque{background:var(--admin-primary,#174f68);border-color:transparent;color:#fff}
 .card .card.editor{margin:16px 0;padding:18px}

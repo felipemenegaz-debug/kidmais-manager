@@ -195,7 +195,8 @@ test('usabilidade (20/12) e tela A (21/12): "O que fazer agora" fala com quem l�
   assert.equal(oQueFazer('DESCOBERTA', gestao), 'Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.');
   assert.equal(oQueFazer('DESCOBERTA', operador), 'Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.');
   // Ninguém na lista.
-  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), 'Toque em Chamar pelo WhatsApp.');
+  // Rodada 2: para a Gestão a frase só repetiria o botão de destaque; a linha não aparece.
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), null);
   assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.');
   assert.equal(oQueFazer('DESCOBERTA', { ...consulta, reservas: 0 }), 'Ninguém foi chamado ainda.');
   // Todas as aprovadas já foram convidadas.
@@ -206,7 +207,9 @@ test('usabilidade (20/12) e tela A (21/12): "O que fazer agora" fala com quem l�
   assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Peça à Gestão para aprovar de novo o valor de uma reserva.');
   assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true, proxima: 'Eva' }), 'Os termos mudaram depois do aceite: convide de novo. Próxima reserva: Eva. Toque em Chamar pelo WhatsApp.');
   // Convite aguardando: o prazo continua na frase, para quem opera e para quem só consulta.
-  assert.equal(oQueFazer('AGUARDANDO', { ...gestao, prazo: '05/06 às 12:00' }), 'Mande a mensagem pelo WhatsApp e aguarde a resposta até 05/06 às 12:00. Em Mais opções você gera o link de novo ou revoga o convite.');
+  assert.equal(oQueFazer('AGUARDANDO', { ...gestao, prazo: '05/06 às 12:00' }), 'Aguardando resposta até 05/06 às 12:00. Se a mensagem ainda não foi enviada, mande pelo WhatsApp. Para revogar o convite, abra Mais opções.');
+  // Rodada 2 (P2-1 da Fable): a frase vale com e sem o link à mão; não aponta Gerar link novo para Mais opções.
+  assert.doesNotMatch(String(oQueFazer('AGUARDANDO', { ...operador, prazo: '05/06 às 12:00' })), /[Gg]er[ae] o link|Gerar link|Mande a mensagem pelo WhatsApp e aguarde/);
   assert.equal(oQueFazer('AGUARDANDO', { ...consulta, prazo: '05/06 às 12:00' }), 'Aguardando resposta até 05/06 às 12:00.');
   // Nenhuma frase manda a Gestão pedir à Gestão, nem cita botão que saiu do destaque.
   for (const sit of ['AGUARDANDO', 'RECUSADA', 'VENCIDA', 'DESCOBERTA'] as const) for (const reservas of [0, 1]) for (const aprovadas of [0, 1]) for (const reconvidar of [false, true]) for (const pendente of [false, true]) for (const proxima of [null, 'Eva']) {

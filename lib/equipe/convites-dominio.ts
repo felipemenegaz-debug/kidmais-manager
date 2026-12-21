@@ -118,6 +118,8 @@ export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * indica a pessoa e pede a aprovação à Gestão; quem só consulta não recebe ordem de tocar em botão. O prazo do convite e a
  * pendência de aprovação continuam ditos. A frase não repete a situação ("Vaga descoberta", "Convite recusado"): o cartão já a
  * mostra na linha de cima.
+ * Rodada 2 (P2-1 da Fable): com convite aguardando, a frase vale com e sem o link à mão (não manda enviar uma mensagem que
+ * pode não estar na tela nem aponta "Gerar link novo" para Mais opções, onde ele não está quando é o destaque).
  */
 export function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; gestao: boolean; opera: boolean; pendente: boolean; reconvidar?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
   if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
@@ -127,10 +129,11 @@ export function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; gestao: bool
   const chamar = 'Toque em Chamar pelo WhatsApp.';
   // r4 (P1 do Astra): o aceite deixou de valer com a mudança dos termos.
   if (e.reconvidar) return `Os termos mudaram depois do aceite: convide de novo. ${e.proxima ? `Próxima reserva: ${e.proxima}.${e.opera ? ' ' + chamar : ''}` : !e.opera ? 'Nenhuma reserva está aprovada para os termos atuais.' : e.gestao ? `${chamar} Você confirma o valor de novo.` : 'Peça à Gestão para aprovar de novo o valor de uma reserva.'}`;
-  if (sit === 'AGUARDANDO') return e.opera ? `Mande a mensagem pelo WhatsApp e aguarde a resposta até ${e.prazo}. Em Mais opções você gera o link de novo ou revoga o convite.` : `Aguardando resposta até ${e.prazo}.`;
+  if (sit === 'AGUARDANDO') return `Aguardando resposta até ${e.prazo}.${e.opera ? ' Se a mensagem ainda não foi enviada, mande pelo WhatsApp. Para revogar o convite, abra Mais opções.' : ''}`;
   if (e.proxima) return `Próxima reserva: ${e.proxima}.${e.opera ? ' ' + chamar : ''}`;
   if (e.aprovadas) return `Não há outra reserva aprovada para estes termos${!e.opera ? '' : e.gestao ? ': toque em Chamar pelo WhatsApp para chamar outra pessoa' : ': peça à Gestão para aprovar o valor de outra reserva'}.`;
   if (e.reservas) return `${!e.opera ? 'Há reserva aguardando a aprovação do valor.' : e.gestao ? 'Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.' : 'Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.'}`;
   if (!e.opera) return `Ninguém foi chamado ainda.`;
-  return `${e.gestao ? chamar : 'Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.'}`;
+  // Rodada 2: para a Gestão a frase só repetiria o botão de destaque do cartão; sem informação nova, a linha não aparece.
+  return e.gestao ? null : 'Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.';
 }

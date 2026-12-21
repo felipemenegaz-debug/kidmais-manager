@@ -29,7 +29,9 @@ export type PassoDaChamada =
 
 export const MSG_GESTAO_APROVA = 'A Gestão precisa aprovar o valor antes do convite.';
 export const MSG_CHAMADA_MUDOU = 'A equipe mudou enquanto o convite era criado. Confira a vaga e toque em Chamar pelo WhatsApp de novo.';
-export const MSG_CHAMADA_SEM_RECARGA = 'Não foi possível recarregar a equipe para continuar. Confira a vaga e toque em Chamar pelo WhatsApp de novo: o que já foi salvo não se repete.';
+/** Rodada 2 (P3-1): a tela que não recarregou está antiga e o próximo salvar seria recusado; a saída verdadeira é recarregar antes. */
+export const MSG_CHAMADA_SEM_RECARGA = 'Não foi possível recarregar a equipe para continuar. O que já foi salvo não se repete. Toque em Recarregar a equipe e, depois, em Chamar pelo WhatsApp de novo.';
+export const MSG_SEM_RECARGA = 'Não foi possível recarregar a equipe agora. Tente de novo em instantes.';
 export const ACOES_DA_CHAMADA: readonly AcaoDaChamada[] = ['adicionar_reserva', 'aprovar_reserva', 'criar_oferta'];
 
 /** A aprovação que existe serve para este pedido? Para a Gestão, só se o valor e a compensação forem os informados. */
@@ -82,8 +84,13 @@ export function resumoDaEquipe(vagas: ReadonlyArray<{ id: string; encerrada: boo
   return { total: abertas.length, confirmados, aguardando, semNinguem: abertas.length - confirmados - aguardando };
 }
 
-/** Contadores curtos do resumo: "2 de 3 confirmados", "1 aguardando resposta", "0 sem ninguém". */
-export function textosDoResumo(r: ResumoDaEquipe) {
+/**
+ * Contadores curtos do resumo: "2 de 3 confirmados", "1 aguardando resposta", "0 sem ninguém".
+ * Rodada 2 (P3-6): sem convites nesta festa (fora do plano ou sem a 168), `aguardando` é null e a etiqueta não aparece; só
+ * volta se houver convite antigo ainda aguardando, para a conta fechar.
+ */
+export function textosDoResumo(r: ResumoDaEquipe, comConvites = true): { confirmados: string; aguardando: string | null; semNinguem: string } {
+  if (!comConvites && r.aguardando === 0) return { ...textosDoResumo(r), aguardando: null };
   return {
     confirmados: `${r.confirmados} de ${r.total} ${r.confirmados === 1 ? 'confirmado' : 'confirmados'}`,
     aguardando: `${r.aguardando} aguardando resposta`,

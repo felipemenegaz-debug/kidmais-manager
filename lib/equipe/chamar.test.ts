@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { aprovacaoServe, MSG_CHAMADA_MUDOU, MSG_GESTAO_APROVA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, textosDoResumo, type PedidoChamada, type ReservaDaChamada, type VagaDaChamada } from './chamar.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
-import { mensagemDeAviso } from './convites-mensagem.ts';
+import { mensagemDeAviso, nomeNaSaudacao, numeroWhatsApp } from './convites-mensagem.ts';
 
 /** Tela A (21/12/2026): regra pura de "Chamar pelo WhatsApp" (qual comando existente vem a seguir), resumo do topo e aviso sem link. */
 const VAGA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', P = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', R = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', AP = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -92,6 +92,10 @@ test('resumo do topo: confirmado = tem titular; aguardando = convite aberto sem 
   assert.equal(textosDoResumo({ total: 3, confirmados: 1, aguardando: 0, semNinguem: 2 }).confirmados, '1 de 3 confirmado');
   assert.equal(textosDoResumo({ total: 3, confirmados: 0, aguardando: 0, semNinguem: 3 }).confirmados, '0 de 3 confirmados');
   assert.deepEqual(resumoDaEquipe(vagas, null), { total: 4, confirmados: 2, aguardando: 0, semNinguem: 2 }, 'sem convites instalados');
+  // Rodada 2 (P3-6): sem convites nesta festa a etiqueta "aguardando resposta" não aparece; com convite antigo aguardando, aparece (a conta fecha).
+  assert.equal(textosDoResumo(resumoDaEquipe(vagas, null), false).aguardando, null);
+  assert.equal(textosDoResumo(r, false).aguardando, '1 aguardando resposta');
+  assert.equal(textosDoResumo({ total: 1, confirmados: 0, aguardando: 0, semNinguem: 1 }).aguardando, '0 aguardando resposta');
   assert.deepEqual(resumoDaEquipe([], []), { total: 0, confirmados: 0, aguardando: 0, semNinguem: 0 });
   assert.deepEqual(pendenciasDoResumo({ aRevisar: 0, conflitos: 0, aConfirmar: 0 }), []);
   assert.deepEqual(pendenciasDoResumo({ aRevisar: 0, conflitos: 0 }), [], 'quem não vê valores não recebe a contagem');
@@ -101,10 +105,19 @@ test('resumo do topo: confirmado = tem titular; aguardando = convite aberto sem 
 
 test('aviso de quem foi escalado direto: texto simples, sem link, sem prazo e sem aceite, com as datas no formato das mensagens de convite', () => {
   const t = mensagemDeAviso({ nome: 'Claudio', buffet: 'Buffet Alegria', funcao: 'Monitor', inicio: '2026-12-21T16:30', fim: '2026-12-21T21:30' });
-  assert.equal(t, 'Olá, Claudio! Você está na equipe do Buffet Alegria como Monitor no dia 21/12, das 16:30 às 21:30.');
+  assert.equal(t, 'Olá, Claudio! Buffet Alegria confirma você como Monitor no dia 21/12, das 16:30 às 21:30.');
+  assert.doesNotMatch(t, / d[oa] Buffet/, 'sem artigo antes do nome do buffet');
   assert.doesNotMatch(t, /http|acesso|responda|aceit|#t=/i);
   // Instante com fuso vira horário de São Paulo, como na mensagem do convite.
   assert.match(mensagemDeAviso({ nome: 'Ana', buffet: 'B', funcao: 'Garçom', inicio: '2027-06-05T18:00:00.000Z', fim: '2027-06-05T22:00:00.000Z' }), /no dia 05\/06, das 15:00 às 19:00\.$/);
   // Sem o nome do buffet (convites não instalados): frase neutra.
-  assert.equal(mensagemDeAviso({ nome: 'Ana', buffet: '', funcao: 'Garçom', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00' }), 'Olá, Ana! Você está na nossa equipe como Garçom no dia 05/06, das 15:00 às 19:00.');
+  assert.equal(mensagemDeAviso({ nome: 'Ana', buffet: '', funcao: 'Garçom', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00' }), 'Olá, Ana! Confirmamos você como Garçom no dia 05/06, das 15:00 às 19:00.');
+  // Rodada 2 (P3-7): pessoa é chamada pelo primeiro nome; fornecedor ou empresa, pelo nome inteiro. Sem saber o tipo, primeiro nome.
+  assert.equal(nomeNaSaudacao('  Ana  Souza Lima ', 'PESSOA'), 'Ana');
+  assert.equal(nomeNaSaudacao('Som e Luz Ltda', 'FORNECEDOR'), 'Som e Luz Ltda');
+  assert.equal(nomeNaSaudacao(' Som  e Luz ', 'EMPRESA'), 'Som e Luz');
+  assert.equal(nomeNaSaudacao('Ana Souza'), 'Ana'); assert.equal(nomeNaSaudacao('Ana Souza', null), 'Ana');
+  // Rodada 2 (P3-8): telefone que serve para o wa.me.
+  assert.equal(numeroWhatsApp('(61) 99999-0000'), '5561999990000'); assert.equal(numeroWhatsApp('5561999990000'), '5561999990000');
+  for (const ruim of [null, undefined, '', '123', 'sem telefone']) assert.equal(numeroWhatsApp(ruim), '');
 });
