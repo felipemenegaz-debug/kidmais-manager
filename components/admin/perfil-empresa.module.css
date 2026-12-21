@@ -256,3 +256,6 @@
 .asaasDados dd { margin:0; text-align:right; }
 .asaasPerigo { composes: secundario; border-color:rgba(248,113,113,.45); background:transparent; color:#fca5a5; }
 .asaasDados a { color:var(--lilac-accent); }
+/* Fora do Perfil (tela Assinatura): mesmo recuo e largura dos outros cartões dela. */
+.asaasAvulso { max-width:720px; margin:0 32px 32px; }
+@media (max-width:767px) { .asaasAvulso { margin:0 16px 24px; } }

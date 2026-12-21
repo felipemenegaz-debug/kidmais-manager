@@ -10,8 +10,8 @@ type Estado = { instalado: false; podeGerir: boolean } | { instalado: true; pode
 type Etapa = 'editar' | 'confirmar';
 
 const ROTA = '/api/admin/configuracoes/pix/provedor';
-const EMISSAO_DESLIGADA = 'A cobrança pelo Asaas ainda não está ligada neste ambiente: por enquanto, as famílias continuam vendo o Pix da chave cadastrada acima.';
-const AO_DESCONECTAR = 'Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada acima.';
+const EMISSAO_DESLIGADA = 'A cobrança pelo Asaas ainda não está ligada neste ambiente: por enquanto, as famílias continuam vendo o Pix da chave cadastrada no Perfil da empresa.';
+const AO_DESCONECTAR = 'Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada no Perfil da empresa.';
 
 async function buscar(): Promise<{ estado: Estado } | { erro: string; falha?: boolean }> {
   try {
@@ -89,7 +89,7 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
         ? estado?.instalado && estado.emissaoLigada
           ? 'Conta do Asaas conectada. Os próximos Pix das parcelas já saem pela sua conta.'
           : `Conta do Asaas conectada. ${EMISSAO_DESLIGADA}`
-        : 'Conta do Asaas desconectada. As famílias voltam a ver o Pix da chave cadastrada acima.');
+        : 'Conta do Asaas desconectada. As famílias voltam a ver o Pix da chave cadastrada no Perfil da empresa.');
       setEtapa('editar');
       const novo = await buscar();
       if ('estado' in novo) setEstado(novo.estado);
@@ -111,7 +111,7 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
   // Fora do Perfil: só para a Gestão sem acesso COMPLETO e com conta conectada (ou o resultado de ter desconectado).
   if (soDesconectar && !sucesso && !(erro && (estado || falhaLeitura)) && !(podeGerir && !podeConectar && conexao)) return null;
 
-  return <section className={styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
+  return <section className={soDesconectar ? `${styles.card} ${styles.asaasAvulso}` : styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
     <h2 className={styles.titulo} id="baixa-asaas-titulo">
       <AdminIcon name="contact" size={12} />Baixa automática pelo Asaas
       {estado?.instalado && <span className={styles.asaasSelo} data-conectado={conexao?.comErro ? 'erro' : conexao ? 'true' : 'false'}>{!conexao ? 'Não conectado' : conexao.comErro ? 'Com erro' : '● Conectado'}</span>}
