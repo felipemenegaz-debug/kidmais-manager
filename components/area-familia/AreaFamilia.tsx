@@ -368,7 +368,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
             </div>
             {emConfirmacao ? <p className={styles.ok} role="status">Recebemos seu Pix. O buffet está confirmando. Você não precisa fazer mais nada.</p> : null}
             {/* C2: com a cobrança do Asaas o aviso é automático; o "Já paguei" some. */}
-            {dados.acoes.disponivel && p.pix && modo !== "ASAAS" && !emConfirmacao ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
+            {dados.acoes.disponivel && p.pix && modo !== "ASAAS" && !p.cobrancaAberta && !emConfirmacao ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
             {aberto === p.id ? (
               <div className={styles.pix}>
                 {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}

@@ -31,6 +31,20 @@ export async function bloqueioPixDaParcela(tx: DbExecutor, empresaId: string, pa
   return r.linha ? 'PIX_RECEBIDO_A_CONFIRMAR' : r.cobranca ? 'PIX_EM_ANDAMENTO' : 'LIVRE';
 }
 
+/**
+ * C2: estado da lista "Pix a confirmar" por parcela, para as contas a receber (todas as linhas abertas da empresa, sem
+ * paginação). PRONTO só com a sugestão completa, como em linhasAbertasPix; o resto é CONFERIR. Só leitura.
+ */
+export async function pixAConfirmarPorParcela(tx: DbExecutor, empresaId: string): Promise<Map<string, 'PRONTO' | 'CONFERIR'>> {
+  if (!await pixProvedorInstalado(tx)) return new Map();
+  await escopoPix(tx, empresaId);
+  const r = await tx.query<{ parcela_id: string; pronto: boolean }>(
+    `SELECT parcela_id::text, bool_or(tipo = 'PRONTO' AND sugestao_pagamento_id IS NOT NULL AND sugestao_valor_centavos IS NOT NULL
+              AND sugestao_taxa_centavos IS NOT NULL AND sugestao_pago_em IS NOT NULL) AS pronto
+       FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO' GROUP BY parcela_id`, [empresaId]);
+  return new Map(r.rows.map((l) => [l.parcela_id, l.pronto ? 'PRONTO' : 'CONFERIR'] as const));
+}
+
 /** Compatível com as chamadas antigas: qualquer bloqueio. */
 export async function parcelaComPixEmAndamento(tx: DbExecutor, empresaId: string, parcelaId: string) {
   return (await bloqueioPixDaParcela(tx, empresaId, parcelaId)) !== 'LIVRE';

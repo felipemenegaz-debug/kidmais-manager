@@ -88,7 +88,8 @@ function DialogoPix({ papel, titulo, ocupado = false, aoFechar, aoEnviar, childr
 export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: {
   selecionada: string | null;
   aoSelecionar: (parcelaId: string | null) => void;
-  aoMudar: () => Promise<void> | void;
+  /** Relê as contas a receber; false = a leitura falhou (a tela já avisa). */
+  aoMudar: () => Promise<boolean>;
   aoLinhas: (linhas: LinhaPix[]) => void;
 }) {
   const [linhas, setLinhas] = useState<LinhaPix[]>([]);
@@ -128,11 +129,14 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
       const json = await resposta.json();
       if (acao === 'confirmar') aoSelecionar(null);
       if (!json.ok) setRecusa({ titulo, texto: json.erro ?? 'Atualize a página e confira antes de repetir.' });
-      else setAviso(acao === 'confirmar' ? 'Recebimento confirmado. A parcela já aparece como paga.' : 'Aviso retirado da lista.');
+      else setAviso(acao === 'confirmar' ? 'Recebimento confirmado.' : 'Aviso retirado da lista.');
+      // A tabela primeiro: quando a linha sai da faixa, a parcela já está com o saldo novo (ou com as ações travadas).
+      const atualizou = await aoMudar();
+      if (json.ok && acao === 'confirmar' && atualizou) setAviso('Recebimento confirmado. A parcela já aparece como paga.');
       await ler();
-      if (json.ok && acao === 'confirmar') await aoMudar();
     } catch {
       if (acao === 'confirmar') aoSelecionar(null);
+      void aoMudar();
       setRecusa({ titulo, texto: 'Não foi possível falar com o servidor. Atualize a página e confira antes de repetir.' });
     } finally {
       setEmCurso(null);

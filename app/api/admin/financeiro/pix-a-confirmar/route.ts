@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 const pedido = z.object({
   acao: z.enum(["confirmar", "ja-conferi"]),
   linhaId: z.string().uuid(),
-  revisao: z.number().int().min(0).max(2_147_483_647),
+  revisao: z.number().int().min(1).max(2_147_483_647),
 }).strict();
 
 

@@ -19,6 +19,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../../../db/contracts';
+import { travarConfiguracaoAgenda } from '../../../agenda/trava-configuracao';
 import type { SessaoAdmin } from '../../../autenticacao/service';
 import { registrarAuditoria } from '../../../clientes/repositories/auditoria.repository';
 import { PacoteAdminError } from '../../../comercial/pacotes-admin.ts';
@@ -194,10 +195,13 @@ export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empre
 /**
  * C2: a área da família emite pela conta do buffet? Só com a 166 instalada, a chave de emissão ligada e uma conexão ATIVA.
  * Lê só a existência da conexão (nenhuma coluna de credencial). Sem isso, o Pix da chave estática segue como hoje.
+ * travar: para quem vai entregar um QR. Espera o conectar em curso (FOR UPDATE na empresa) e segura a decisão até o fim da
+ * transação; mesma ordem do bloqueio (empresa, configuração compartilhada, pagamento).
  */
-export async function modoPixDaEmpresa(tx: DbExecutor, empresaId: string, env: Record<string, string | undefined> = process.env): Promise<'ASAAS' | 'CHAVE'> {
+export async function modoPixDaEmpresa(tx: DbExecutor, empresaId: string, env: Record<string, string | undefined> = process.env, travar = false): Promise<'ASAAS' | 'CHAVE'> {
   if (!flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', env)) return 'CHAVE';
   if (!await pixProvedorInstalado(tx)) return 'CHAVE';
+  if (travar) await travarConfiguracaoAgenda(tx, empresaId, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
   await escopoPix(tx, empresaId);
   const ativa = (await tx.query(`SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA' LIMIT 1`, [empresaId])).rows.length > 0;
   return ativa ? 'ASAAS' : 'CHAVE';

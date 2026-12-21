@@ -84,6 +84,7 @@ function carregarRota() {
       apiErrorResponse: () => new Response(JSON.stringify({ ok: false }), { status: 400 }),
       jsonNoStore: (corpo: unknown) => new Response(JSON.stringify(corpo)),
     },
+    '@/lib/pagamentos/pix/parcela/bloqueio': { pixAConfirmarPorParcela: async () => new Map() },
     '@/lib/http/admin-crm-api': { contextoCrmDaRequest: () => ({}), exigirApiAdminCrmDisponivel: async () => ({ usuario_id: 'u1' }), tokenAdmin: () => 't' },
     '@/lib/saas/provar-tenant': { withTenantTransaction: async (_s: unknown, _e: unknown, work: (tx: unknown, t: unknown) => Promise<unknown>) => work({}, TENANT) },
   });
@@ -161,6 +162,7 @@ function carregarCadeiaReal() {
     '@/lib/financeiro/escritor-p2': { operacoesP2: () => ({ liquidacao: false, reversao: false, abertura: false }) },
     '@/lib/financeiro/servico': servico,
     '@/lib/http/api-response': apiResponse,
+    '@/lib/pagamentos/pix/parcela/bloqueio': { pixAConfirmarPorParcela: async () => new Map() },
     '@/lib/http/admin-crm-api': { ...sessao, contextoCrmDaRequest: () => ({}), tokenAdmin: () => 't' },
     '@/lib/saas/provar-tenant': tenant,
   });

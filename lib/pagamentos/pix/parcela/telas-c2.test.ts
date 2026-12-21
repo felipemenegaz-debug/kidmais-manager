@@ -84,7 +84,7 @@ test('família, modo ASAAS: o GET não monta o QR estático e o POST não devolv
 test('tela da família: modo ASAAS pede a cobrança, sem chave; "Já paguei" some; em confirmação avisa e esconde o botão', () => {
   const tela = ler('components/area-familia/AreaFamilia.tsx');
   assert.match(tela, /modo === "ASAAS" \? await pedirCobranca\(\)/);
-  assert.match(tela, /modo !== "ASAAS" && !emConfirmacao \? <JaPaguei/);
+  assert.match(tela, /modo !== "ASAAS" && !p\.cobrancaAberta && !emConfirmacao \? <JaPaguei/);
   assert.match(tela, /Pague pelo QR ou pelo copia e cola\. Assim que o Pix cair, o buffet é avisado automaticamente\./);
   assert.match(tela, /Recebemos seu Pix\. O buffet está confirmando\. Você não precisa fazer mais nada\./);
   assert.match(tela, /p\.pix && !emConfirmacao \? <button/);
@@ -119,10 +119,31 @@ test('tela do Financeiro: faixa só com linhas, confirmação de um passo e selo
   assert.ok(faixa.indexOf('{aviso && ') < faixa.indexOf('{linhas.length > 0 && '));
   const telas = ler('components/admin/FinanceiroTelas.tsx');
   assert.match(telas, /aoMudar=\{\(\) => carregar\(\{ silencioso: true \}\)\}/);
-  assert.match(telas, /acao: confirmarPix \? undefined/);
-  assert.match(telas, /includes\(item\.status\) && !confirmarPix \? \(\) => setPixParcela/);
+  assert.match(telas, /acao: travada \? undefined/);
+  assert.match(telas, /includes\(item\.status\) && !travada \? \(\) => setPixParcela/);
+  // Revisão do Astra (r3): estado junto da parcela; faixa incompleta ou releitura que falhou nunca liberam a baixa manual.
+  assert.match(telas, /\(naFaixa \?\? item\.pixAConfirmar\) === 'PRONTO'/);
+  assert.match(telas, /const travada = pixPronto \|\| desatualizado !== null;/);
+  assert.match(telas, /desatualizado === 'falhou' && <p/);
+  assert.ok(faixa.indexOf('const atualizou = await aoMudar()') < faixa.indexOf('await ler();'));
   assert.match(telas, /!amostra && <PixAConfirmar /);
   assert.match(telas, /Pix a confirmar<\/span>/);
+});
+
+test('rota Pix a confirmar, handler real: revisão zero é pedido inválido (400), sem chamar o serviço', async () => {
+  const chamadas: unknown[] = [];
+  const { POST } = carregarModulo('app/api/admin/financeiro/pix-a-confirmar/route.ts', {
+    'http/api-response': { jsonNoStore: (c: unknown) => Response.json(c), apiErrorResponse: (e: { status?: number }) => Response.json({}, { status: e.status ?? 500 }) },
+    'http/admin-crm-api': { exigirApiAdminCrmDisponivel: async () => ({}), tokenAdmin: () => 't' }, 'acessos/http': { contextoDaRequisicao: () => ({}) },
+    'comercial/pacotes-admin': { PacoteAdminError: class extends Error { status: number; constructor(_c: string, m: string, s: number) { super(m); this.status = s; } } },
+    'pagamentos/pix/parcela/banco': { depsPadrao: () => ({}) }, 'pagamentos/pix/parcela/log': {}, 'pagamentos/pix/parcela/mensagens': { MENSAGENS_RECUSA },
+    'log/rota': { rota: (_: string, f: unknown) => f },
+    'pagamentos/pix/parcela/confirmacao': { jaConferi: async (...a: unknown[]) => { chamadas.push(a[2]); return { ok: true, reutilizado: false }; } },
+  }) as unknown as { POST: (r: unknown) => Promise<Response> };
+  const pedir = async (revisao: number) => (await POST({ json: async () => ({ acao: 'ja-conferi', linhaId: '00000000-0000-4000-8000-000000000001', revisao }) })).status;
+  assert.equal(await pedir(0), 400);
+  assert.equal(chamadas.length, 0);
+  assert.equal(await pedir(1), 200);
 });
 
 test('motivo para conferir: frase humana, nunca o código cru; sempre pede para ver no Asaas', () => {

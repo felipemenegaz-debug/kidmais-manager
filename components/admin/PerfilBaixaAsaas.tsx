@@ -13,13 +13,13 @@ const ROTA = '/api/admin/configuracoes/pix/provedor';
 const EMISSAO_DESLIGADA = 'A cobrança pelo Asaas ainda não está ligada neste ambiente: por enquanto, as famílias continuam vendo o Pix da chave cadastrada acima.';
 const AO_DESCONECTAR = 'Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada acima.';
 
-async function buscar(): Promise<{ estado: Estado } | { erro: string }> {
+async function buscar(): Promise<{ estado: Estado } | { erro: string; falha?: boolean }> {
   try {
     const resposta = await adminFetch(ROTA);
     const corpo = await resposta.json();
-    return corpo.ok ? { estado: corpo.data as Estado } : { erro: corpo.erro ?? 'Não foi possível carregar a conexão com o Asaas.' };
+    return corpo.ok ? { estado: corpo.data as Estado } : { erro: corpo.erro ?? 'Não foi possível carregar a conexão com o Asaas.', falha: resposta.status >= 500 };
   } catch {
-    return { erro: 'Não foi possível carregar a conexão com o Asaas. Verifique a conexão.' };
+    return { erro: 'Não foi possível carregar a conexão com o Asaas. Verifique a conexão.', falha: true };
   }
 }
 
@@ -47,7 +47,10 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
 
   const conexao = estado?.instalado ? estado.conexao : null;
 
-  const aplicar = useCallback((r: { estado: Estado } | { erro: string }) => {
+  // A leitura falhou (rede ou servidor), diferente de uma recusa ou de "sem conta": na Assinatura, a tela oferece tentar de novo.
+  const [falhaLeitura, setFalhaLeitura] = useState(false);
+  const aplicar = useCallback((r: { estado: Estado } | { erro: string; falha?: boolean }) => {
+    setFalhaLeitura('erro' in r && Boolean(r.falha));
     if ('erro' in r) { setErro(r.erro); return; }
     setEstado(r.estado);
   }, []);
@@ -106,7 +109,7 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
   const podeGerir = Boolean(estado?.instalado && estado.podeGerir);
   const podeConectar = Boolean(estado?.instalado && estado.podeConectar);
   // Fora do Perfil: só para a Gestão sem acesso COMPLETO e com conta conectada (ou o resultado de ter desconectado).
-  if (soDesconectar && !sucesso && !(estado && erro) && !(podeGerir && !podeConectar && conexao)) return null;
+  if (soDesconectar && !sucesso && !(erro && (estado || falhaLeitura)) && !(podeGerir && !podeConectar && conexao)) return null;
 
   return <section className={styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
     <h2 className={styles.titulo} id="baixa-asaas-titulo">

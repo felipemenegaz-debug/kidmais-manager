@@ -17,7 +17,7 @@ export type PreparoPixFamilia =
   | { modo: 'ASAAS'; motivo: 'PARCELA_NAO_ENCONTRADA' };
 
 export async function prepararPixDaFamilia(tx: DbExecutor, empresaId: string, contratoId: string, parcelaRaw: string, env: Record<string, string | undefined> = process.env): Promise<PreparoPixFamilia> {
-  if (await modoPixDaEmpresa(tx, empresaId, env) !== 'ASAAS') return { modo: 'CHAVE' };
+  if (await modoPixDaEmpresa(tx, empresaId, env, true) !== 'ASAAS') return { modo: 'CHAVE' };
   if (!UUID.test(parcelaRaw)) return { modo: 'ASAAS', motivo: 'PARCELA_NAO_ENCONTRADA' };
   const parcelaId = parcelaRaw.toLowerCase();
   const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
@@ -50,6 +50,16 @@ export function motivoIndisponivelDaEmissao(motivo: MotivoEmissao) {
       return motivo;
     default: return null;
   }
+}
+
+/** Leitura da tela (sem travas): parcelas com cobrança do Asaas ainda pagável, mesmo com a emissão desligada depois. */
+export async function parcelasComCobrancaAberta(tx: DbExecutor, empresaId: string, parcelaIds: string[]): Promise<Set<string>> {
+  if (!parcelaIds.length || !await pixProvedorInstalado(tx)) return new Set();
+  await escopoPix(tx, empresaId);
+  const r = await tx.query<{ parcela_id: string }>(
+    `SELECT DISTINCT parcela_id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = ANY($2::uuid[]) AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`,
+    [empresaId, parcelaIds]);
+  return new Set(r.rows.map((l) => l.parcela_id));
 }
 
 /**

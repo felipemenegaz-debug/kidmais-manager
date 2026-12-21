@@ -16,7 +16,7 @@ import type { SessaoArea } from "./acesso.ts";
 import { lerAcoesDaFamilia, SEM_ACOES, type AcoesDaFamilia } from "./acoes.ts";
 import type { AlvoPassado } from "./festas-passadas.ts";
 import { modoPixDaEmpresa } from "../pagamentos/pix/parcela/conexao.ts";
-import { parcelasEmConfirmacao } from "../pagamentos/pix/parcela/familia.ts";
+import { parcelasComCobrancaAberta, parcelasEmConfirmacao } from "../pagamentos/pix/parcela/familia.ts";
 
 /**
  * F2 da área da família (sem migration): leitura do que a família vê, sempre a partir da SESSÃO (lerSessao), nunca de
@@ -40,6 +40,8 @@ export type ParcelaFamilia = {
   pixModo: "ASAAS" | "CHAVE";
   /** C2: Pix recebido aguardando a confirmação do buffet (linha aberta na lista Pix a confirmar). */
   emConfirmacao: boolean;
+  /** C2: cobrança do Asaas em aberto nesta parcela. O aviso manual "Já paguei" não aparece, seja qual for o modo de agora. */
+  cobrancaAberta: boolean;
 };
 
 export type DocumentoFamilia =
@@ -128,7 +130,7 @@ export function resumoDosPagamentos(recebiveis: Recebivel[], hoje: string): Minh
       id: r.id, numero: r.parcela, vencimento: r.vencimento, valorCentavos: r.valorCentavos,
       pagoCentavos: r.recebidoCentavos, saldoCentavos: Math.max(0, r.saldoCentavos), estado,
       pix: estado !== "PAGA" && estado !== "CANCELADA" && r.saldoCentavos > 0,
-      pixModo: "CHAVE", emConfirmacao: false,
+      pixModo: "CHAVE", emConfirmacao: false, cobrancaAberta: false,
     };
   });
   const validas = parcelas.filter((p) => p.estado !== "CANCELADA");
@@ -195,7 +197,9 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
     const modo = await modoPixDaEmpresa(tx, sessao.empresaId);
     const abertas = pagamentos.parcelas.filter((p) => p.pix).map((p) => p.id);
     const emConfirmacao = await parcelasEmConfirmacao(tx, sessao.empresaId, abertas);
+    const comCobranca = await parcelasComCobrancaAberta(tx, sessao.empresaId, abertas);
     for (const p of pagamentos.parcelas) {
+      p.cobrancaAberta = comCobranca.has(p.id);
       p.pixModo = modo;
       p.emConfirmacao = emConfirmacao.has(p.id);
     }

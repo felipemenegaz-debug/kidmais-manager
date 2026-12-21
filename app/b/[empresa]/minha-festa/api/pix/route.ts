@@ -59,8 +59,9 @@ export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(r
       if (!atual || atual.sessaoId !== sessao.sessaoId) return null;
       const alvo = await contratoDaSessao(tx, atual);
       if (!alvo) return { ok: false as const, motivo: "PARCELA_NAO_ENCONTRADA" as const };
+      // O modo é decidido sob a trava da empresa: um conectar em curso termina antes de o QR estático ser montado.
       // C2 (D-TL-1): com a conta do Asaas conectada, o QR estático com a chave não é montado; a tela pede a cobrança (POST).
-      if (await modoPixDaEmpresa(tx, atual.empresaId) === "ASAAS") return { ok: false as const, motivo: "PIX_PELA_COBRANCA" as const };
+      if (await modoPixDaEmpresa(tx, atual.empresaId, undefined, true) === "ASAAS") return { ok: false as const, motivo: "PIX_PELA_COBRANCA" as const };
       return pixDaParcelaDoContrato(tx, atual.empresaId, alvo.contratoId, dados.data.parcela, hojeBrasilia());
     });
     if (!r) return responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);

@@ -47,7 +47,8 @@ const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPix
 const { registrarRecebimentoPagamento } = carregar<Servico>("lib/pagamentos/services/pagamento.service.ts");
 const { receberWebhookPix } = carregar<Webhook>("lib/pagamentos/pix/parcela/webhook.ts");
 const { conectarProvedorPix, desconectarProvedorPix, estadoConexaoPix, modoPixDaEmpresa } = carregar<Conexao>("lib/pagamentos/pix/parcela/conexao.ts");
-const { prepararPixDaFamilia, parcelasEmConfirmacao } = carregar<typeof import("./familia.ts")>("lib/pagamentos/pix/parcela/familia.ts");
+const { pixAConfirmarPorParcela } = carregar<typeof import("./bloqueio.ts")>("lib/pagamentos/pix/parcela/bloqueio.ts");
+const { prepararPixDaFamilia, parcelasComCobrancaAberta, parcelasEmConfirmacao } = carregar<typeof import("./familia.ts")>("lib/pagamentos/pix/parcela/familia.ts");
 const { bloqueioPixDaParcela } = carregar<Bloqueio>("lib/pagamentos/pix/parcela/bloqueio.ts");
 const { criarSimuladorAsaas } = carregar<Falso>("lib/pagamentos/pix/provedor/falso.ts");
 const { pixDaParcelaDoContrato } = carregar<Recebimento>("lib/pagamentos/pix/recebimento.ts");
@@ -3127,6 +3128,49 @@ test("166 C2 r1: acesso da família encerrado durante a emissão: na espera da t
     await abrir();
     assert.equal(ok(await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso)).reutilizada, true);
     assert.equal(postsDeCobranca(R.sim), 1);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r3: QR estático espera o conectar em curso; cobrança aberta vale com a emissão desligada; estado do Pix por parcela", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-r3");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    // O conectar em curso, na forma que importa: a empresa em FOR UPDATE e a conexão ATIVA ainda não confirmada.
+    await R.db.query("UPDATE empresa_pix_provedor SET estado = 'COM_ERRO' WHERE empresa_id = $1::uuid", [E.id]);
+    await R.db2.query("BEGIN");
+    await R.db2.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [E.id]);
+    await R.db2.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await R.db2.query("UPDATE empresa_pix_provedor SET estado = 'ATIVA' WHERE empresa_id = $1::uuid", [E.id]);
+    await R.db.query("BEGIN");
+    assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE", "sem a trava, leria o modo antigo");
+    const preparo = prepararPixDaFamilia(executor(R.db), E.id, c.contrato, c.parcelas[0], ENV);
+    await R.esperarTrava(R.db2, R.pid1);
+    await R.db2.query("COMMIT");
+    assert.deepEqual(await preparo, { modo: "ASAAS", parcelaId: c.parcelas[0] }, "com a trava, vê a conexão confirmada");
+    await R.db.query("COMMIT");
+
+    // Cobrança emitida: segue aberta para a tela mesmo com a chave de emissão desligada (modo CHAVE).
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    const p = await R.pronta(E, "cred-c2-r3");
+    await emTransacao(R.db, async () => {
+      const tx = executor(R.db);
+      assert.equal(await modoPixDaEmpresa(tx, E.id, { ...ENV, PIX_PARCELA_PROVEDOR_ENABLED: "off" }), "CHAVE");
+      assert.deepEqual([...await parcelasComCobrancaAberta(tx, E.id, [c.parcelas[0]])], [c.parcelas[0]]);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, E.id)], [[p.c.parcelas[0], "PRONTO"]]);
+    });
+    await R.db.query("UPDATE pix_a_conferir SET tipo = 'CONFERIR', revisao = revisao + 1 WHERE empresa_id = $1::uuid AND estado = 'ABERTO'", [E.id]);
+    await R.db.query("BEGIN");
+    const B = await novaEmpresa(R.db);
+    await R.db.query("COMMIT");
+    await emTransacao(R.db, async () => {
+      const tx = executor(R.db);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, E.id)], [[p.c.parcelas[0], "CONFERIR"]]);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, B.id)], [], "a B não vê a linha da A");
+      assert.deepEqual([...await parcelasComCobrancaAberta(tx, B.id, [c.parcelas[0]])], []);
+    });
   } finally {
     await R.fechar();
   }

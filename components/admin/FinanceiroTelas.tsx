@@ -11,7 +11,7 @@ import { PixParcela } from './PixParcela';
 import { PixAConfirmar, type LinhaPix } from './PixAConfirmar';
 
 type Resumo = { recebidoMesCentavos: number; aReceberCentavos: number; aPagarCentavos: number; aPagar30DiasCentavos: number; emAtrasoReceberCentavos: number; emAtrasoPagarCentavos: number; movimentoPeriodoCentavos: number | null; pagoMesCentavos: number; versao?: number };
-type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number };
+type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number; pixAConfirmar?: 'PRONTO' | 'CONFERIR' | null };
 type Conta = { id: string; descricao: string; favorecido: string | null; categoria: string; categoriaId: string; vencimento: string; valorCentavos: number; saldoCentavos: number; pagoCentavos: number; status: string; forma: string | null };
 type Categoria = { id: string; nome: string };
 /** P2 fase B: cada operação só aparece com a flag ligada no servidor (que também barra). */
@@ -81,6 +81,8 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [pixParcela, setPixParcela] = useState<string | null>(null);
   // C2: parcelas com Pix a confirmar (selo e botão Confirmar na tabela) e a que abriu o diálogo de confirmação.
   const [pixAConfirmar, setPixAConfirmar] = useState<Map<string, LinhaPix['tipo']>>(() => new Map());
+  // Releitura depois de resolver um Pix: até ela terminar (ou se falhar), a tabela não oferece baixa com saldo antigo.
+  const [desatualizado, setDesatualizado] = useState<'lendo' | 'falhou' | null>(null);
   const [pixSelecionado, setPixSelecionado] = useState<string | null>(null);
   const aoLinhasPix = useCallback((linhas: LinhaPix[]) => setPixAConfirmar(new Map(linhas.map((l) => [l.parcelaId, l.sugestao ? l.tipo : 'CONFERIR'] as const))), []);
   const [pagoMes, setPagoMes] = useState(0);
@@ -95,9 +97,10 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [aviso, setAviso] = useState('');
 
   /** silencioso: atualiza os números sem trocar a tela por "Carregando…" (a faixa do Pix fica montada, com o aviso). */
-  async function carregar({ silencioso = false } = {}) {
-    if (amostra) return;
-    if (!silencioso) setCarregando(true);
+  async function carregar({ silencioso = false } = {}): Promise<boolean> {
+    if (amostra) return true;
+    if (silencioso) setDesatualizado('lendo');
+    else setCarregando(true);
     if (!silencioso) setErro('');
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
@@ -110,16 +113,19 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     };
     try {
       const corpo = await (await adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() })).json();
-      if (!corpo.ok) { if (!silencioso) setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return; }
+      if (!corpo.ok) { if (silencioso) setDesatualizado('falhou'); else setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return false; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
       if (tela === 'receber') { setRecebiveis(data.recebiveis); setResumo(data.resumo); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'pagar') { setContas(data.contas); setCategorias(data.categorias); setPagoMes(data.pagoMesCentavos ?? 0); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'fluxo') setFluxo(data);
       if (tela === 'relatorios') setRelatorio(data);
+      setDesatualizado(null);
+      return true;
     } catch {
-      // Em silêncio (depois de uma baixa que deu certo), a falha mantém os números anteriores em vez da tela de erro.
-      if (!silencioso) setErro('Não foi possível carregar o financeiro.');
+      // Em silêncio (depois de uma baixa que deu certo), a falha avisa e trava as ações em vez de virar tela de erro.
+      if (silencioso) setDesatualizado('falhou'); else setErro('Não foi possível carregar o financeiro.');
+      return false;
     } finally {
       setCarregando(false);
     }
@@ -253,25 +259,31 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       <header className={styles.topo}><div><h1>Contas a receber</h1><p>Parcelas de contrato e entradas avulsas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('entrada')}>+ Nova entrada</AdminPrimaryButton></header>
       <Kpis itens={[['Total a receber', resumo?.aReceberCentavos], ['Vencido', resumo?.emAtrasoReceberCentavos], ['Recebido no mês', resumo?.recebidoMesCentavos]]} />
       {!amostra && <PixAConfirmar selecionada={pixSelecionado} aoSelecionar={setPixSelecionado} aoMudar={() => carregar({ silencioso: true })} aoLinhas={aoLinhasPix} />}
+      {desatualizado === 'falhou' && <p className={styles.erro} role="alert">Os valores abaixo podem estar desatualizados. Atualize antes de registrar outro recebimento. <button className={styles.acao} type="button" onClick={() => void carregar({ silencioso: true })}>Atualizar valores</button></p>}
       <Filtros opcoes={['Todos', 'A receber', 'Vencidos', 'Pagos']} valor={filtro} aoMudar={setFiltro} />
       <input className={styles.busca} aria-label="Buscar cliente ou festa" placeholder="Buscar cliente ou festa" value={busca} onChange={(evento) => setBusca(evento.target.value)} />
       {listaReceber.length === 0 && <p className={styles.vazio}>{filtro === 'Vencidos' ? 'Tudo em dia. Nenhum recebimento vencido.' : 'Nenhum recebimento neste filtro.'}</p>}
       <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => {
         // C2: Pix pronto para confirmar. A linha só oferece "Confirmar" (o mesmo diálogo da faixa): sem QR novo nem
         // registro à mão de um Pix que já entrou. Linha "Precisa conferir" segue como sempre.
-        const confirmarPix = pixAConfirmar.get(item.id) === 'PRONTO' ? () => setPixSelecionado(item.id) : undefined;
+        // O estado vem junto da parcela; a faixa, quando já leu a linha, tem o mais novo. Pix pronto que a faixa ainda não
+        // trouxe (carregando, falha ou além das páginas lidas): só o selo, nunca "Registrar".
+        const naFaixa = pixAConfirmar.get(item.id);
+        const pixPronto = (naFaixa ?? item.pixAConfirmar) === 'PRONTO';
+        const confirmarPix = naFaixa === 'PRONTO' && !desatualizado ? () => setPixSelecionado(item.id) : undefined;
+        const travada = pixPronto || desatualizado !== null;
         return {
         id: item.id,
-        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), confirmarPix ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
+        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), pixPronto ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
         status: item.status,
         clique: confirmarPix,
-        acao: confirmarPix ? undefined
+        acao: travada ? undefined
           : item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
           // P2 fase B: baixa parcial ou total de entrada avulsa, só com a flag de liquidação ligada.
           : item.origem === 'ENTRADA_MANUAL' && operacoes.liquidacao && item.saldoCentavos > 0 && !['Cancelado', 'Pago'].includes(item.status) ? () => abrirDialogo('liquidar', item)
           : undefined,
         // 066: Pix copia e cola / QR com a chave da própria empresa, no valor do saldo.
-        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) && !confirmarPix ? () => setPixParcela(item.id) : undefined,
+        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) && !travada ? () => setPixParcela(item.id) : undefined,
         extra: confirmarPix ? { rotulo: 'Confirmar', descricao: `Confirmar Pix de ${item.cliente}, vencimento ${dataApresentacao(item.vencimento)}`, aoClicar: confirmarPix } : undefined,
       }; })} />
     </>}
@@ -293,7 +305,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       <Kpis itens={[['Saldo inicial', fluxo.saldoInicialCentavos], ['Entradas', fluxo.entradasCentavos], ['Saídas', fluxo.saidasCentavos], ['Saldo final', fluxo.saldoFinalCentavos]]} />
       <AvisoSaldo fluxo={fluxo} />
       <AvisoTaxas semTaxa={fluxo.recebimentosSemTaxa} />
-      {!amostra && <PainelAbertura aoMudar={carregar} />}
+      {!amostra && <PainelAbertura aoMudar={async () => { await carregar(); }} />}
       {fluxo.saldoFinalCentavos != null && <section className={styles.cartao}><h2>Saldo ao longo do período</h2><Grafico linhas={fluxo.linhas} /></section>}
       {fluxo.linhas.length === 0 && <p className={styles.vazio}>Nenhuma movimentação neste período.</p>}
       <Tabela colunas={['Data', 'Descrição', 'Entrada', 'Saída', 'Saldo', '']} linhas={fluxo.linhas.map((item, indice) => ({ id: String(indice), celulas: [dataApresentacao(item.data), `${item.descricao} (${item.tipo})`, item.entrada ? reaisDe(item.entrada) : '—', item.saida ? reaisDe(item.saida) : '—', item.saldo == null ? '—' : reaisDe(item.saldo)], status: item.tipo }))} />
