@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
+import type { Regra } from './regra-calculo.ts';
 import { agruparFestas, DIAS_MAXIMO, MSG_PERIODO_INVALIDO, periodoDaLista, situacaoDaEquipe, type Linha } from './lista-festas.ts';
 
 /** Página Equipes (M02-F1b): regras puras da lista e fiação lida pela fonte (rota, página, menu, aba Equipe). */
@@ -42,6 +43,7 @@ const base: Linha = {
   aniversariante_nome: 'Lia', aniversariante_idade: null, aniversariante_nascimento: null, nascimento_crm: '2020-03-01',
   estabelecimento_id: 'e1', salao_id: 's1', estabelecimento: 'Unidade Centro', salao: 'Salão Azul',
   vaga_id: null, ref_data: null, ref_inicio: null, ref_fim: null, ref_estabelecimento_id: null, ref_salao_id: null, tem_titular: null,
+  pacote_id: null, funcao: null,
 };
 const vaga = (id: string, titular: boolean, mudar: Partial<Linha> = {}): Linha => ({ ...base, vaga_id: id, ref_data: '2027-01-10', ref_inicio: '14:00', ref_fim: '18:00', ref_estabelecimento_id: 'e1', ref_salao_id: 's1', tem_titular: titular, ...mudar });
 
@@ -170,6 +172,52 @@ test('chave desligada (r7 do Astra; mutante M6 do QA): o GET responde 404 sem co
   }
 });
 
+test('M02-F1c.2: sugestão pela regra do pacote antes do filtro; festa completa que a regra pede mais vira pendente', () => {
+  const P = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+  const regra: Regra = { pacoteId: P, funcoes: [{ chave: 'monitor', rotulo: 'Monitor', minutosAntes: 0, minutosDepois: 0, valorCentavos: null }],
+    faixas: [{ de: 1, ate: 60, quantidades: [{ chave: 'monitor', quantidade: 3 }] }] };
+  const regras = new Map([[P, regra]]);
+  const comPacote = (l: Linha): Linha => ({ ...l, pacote_id: P.toUpperCase() });
+  const completa = agruparFestas([vaga('v1', true, { funcao: 'Monitor' }), vaga('v2', true, { funcao: ' monitor ' })].map(comPacote), regras)[0];
+  assert.equal(completa.situacao, 'COMPLETA'); assert.deepEqual(completa.sugestao, { sugeridas: 3, faltam: 1, ajustar: 0 }); assert.equal(completa.pendente, true);
+  const cheia = agruparFestas([1, 2, 3].map((n) => comPacote(vaga('v' + n, true, { funcao: 'Monitor' }))), regras)[0];
+  assert.deepEqual(cheia.sugestao, { sugeridas: 3, faltam: 0, ajustar: 0 }); assert.equal(cheia.pendente, false);
+  const sem = agruparFestas([comPacote(base)], regras)[0];
+  assert.equal(sem.situacao, 'SEM_EQUIPE'); assert.deepEqual(sem.sugestao, { sugeridas: 3, faltam: 3, ajustar: 0 });
+  assert.equal(agruparFestas([comPacote(base)], null)[0].sugestao, null, 'sem a 169: como na F1b');
+  assert.equal(agruparFestas([base], regras)[0].sugestao, null, 'pacote não identificado (snapshot antigo)');
+  assert.equal(agruparFestas([{ ...comPacote(base), convidados: '61' }], regras)[0].sugestao, null, 'fora das faixas');
+  assert.equal(agruparFestas([{ ...comPacote(base), convidados: null }], regras)[0].sugestao, null, 'convidados não informados');
+});
+
+test('r2 (P2-4 do Astra): função que pede ajuste de folga entra nas sugeridas e nas pendências ("ajustar folga")', () => {
+  const P = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+  const regra: Regra = { pacoteId: P, funcoes: [{ chave: 'monitor', rotulo: 'Monitor', minutosAntes: 0, minutosDepois: 0, valorCentavos: null },
+    { chave: 'vigia', rotulo: 'Vigia', minutosAntes: 720, minutosDepois: 720, valorCentavos: null }],
+  faixas: [{ de: 1, ate: 60, quantidades: [{ chave: 'monitor', quantidade: 1 }, { chave: 'vigia', quantidade: 2 }] }] };
+  const regras = new Map([[P, regra]]);
+  const semVagas = agruparFestas([{ ...base, pacote_id: P }], regras)[0];
+  assert.deepEqual(semVagas.sugestao, { sugeridas: 3, faltam: 1, ajustar: 2 }, 'três pessoas, não uma');
+  const monitorCompleto = agruparFestas([{ ...vaga('v1', true, { funcao: 'Monitor' }), pacote_id: P }], regras)[0];
+  assert.equal(monitorCompleto.situacao, 'COMPLETA');
+  assert.deepEqual(monitorCompleto.sugestao, { sugeridas: 3, faltam: 0, ajustar: 2 });
+  assert.equal(monitorCompleto.pendente, true, 'os dois vigias continuam faltando: a festa fica nas pendências');
+});
+
+test('r2 (P3-4 do Astra): convidados como valor JSON, lidos por inteiroConvidados como no detalhe', () => {
+  const P = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+  const regra: Regra = { pacoteId: P, funcoes: [{ chave: 'monitor', rotulo: 'Monitor', minutosAntes: 0, minutosDepois: 0, valorCentavos: null }],
+    faixas: [{ de: 1, ate: 60, quantidades: [{ chave: 'monitor', quantidade: 1 }] }] };
+  const regras = new Map([[P, regra]]);
+  const com = (c: unknown) => agruparFestas([{ ...base, pacote_id: P, convidados: c }], regras)[0];
+  // jsonb 40.0 chega do driver como o número 40 (JSON.parse); o detalhe recebe o mesmo número.
+  assert.equal(com(JSON.parse('40.0')).convidados, 40); assert.deepEqual(com(JSON.parse('40.0')).sugestao, { sugeridas: 1, faltam: 1, ajustar: 0 });
+  assert.equal(com('40.0').convidados, null, 'texto "40.0" não é inteiro (igual ao detalhe)'); assert.equal(com('40.0').sugestao, null);
+  assert.equal(com('40').convidados, 40); assert.equal(com(40.5).convidados, null);
+  const svc = fonte('lib/equipe/lista-festas.service.ts');
+  assert.match(svc, /v\.snapshot#>'\{evento,convidados\}' AS convidados/, 'tipo JSON preservado na consulta');
+});
+
 test('chave desligada (mutante M5 do QA): a página Equipes chama notFound antes de montar a lista', async () => {
   const montou: string[] = [];
   const pagina = carregarModulo(resolve(raiz, 'app/admin/equipes/page.tsx'), {
@@ -189,4 +237,22 @@ test('chave desligada (mutante M5 do QA): a página Equipes chama notFound antes
   } finally {
     if (antes === undefined) delete process.env.EQUIPE_ENABLED; else process.env.EQUIPE_ENABLED = antes;
   }
+});
+
+test('r2 (P2-4 do Astra): a linha da lista diz o que falta criar e, à parte, o que depende de ajustar a folga da regra', async () => {
+  const { carregarComponente, cssFalso } = await import('../../components/admin/teste-componente.ts');
+  const t = carregarComponente('components/equipes/ListaEquipes.tsx', {
+    'next/link': { __esModule: true, default: () => null }, '@/lib/http/admin-fetch': { adminFetch: async () => null },
+    '@/lib/festas/ux': { erroHumano: () => '' }, '@/components/festas/festa.module.css': cssFalso, './equipes.module.css': cssFalso,
+  });
+  const texto = t.modulo.textoSugestao as (f: object) => string | null, selo = t.modulo.seloSugestao as (f: object) => string | null;
+  const f = (situacao: string, sugestao: object | null) => ({ situacao, sugestao });
+  assert.equal(texto(f('INCOMPLETA', { sugeridas: 3, faltam: 1, ajustar: 2 })), 'A regra pede mais 1 vaga · 2 vagas dependem de ajustar a folga na regra');
+  assert.equal(selo(f('INCOMPLETA', { sugeridas: 3, faltam: 1, ajustar: 2 })), 'Sugestão a aplicar');
+  assert.equal(texto(f('COMPLETA', { sugeridas: 3, faltam: 0, ajustar: 1 })), '1 vaga depende de ajustar a folga na regra');
+  assert.equal(selo(f('COMPLETA', { sugeridas: 3, faltam: 0, ajustar: 1 })), 'Ajustar a folga da regra');
+  assert.equal(texto(f('SEM_EQUIPE', { sugeridas: 2, faltam: 0, ajustar: 2 })), 'Equipe sugerida: 2 pessoas · 2 vagas dependem de ajustar a folga na regra');
+  assert.equal(texto(f('SEM_EQUIPE', { sugeridas: 2, faltam: 2, ajustar: 0 })), 'Equipe sugerida: 2 pessoas');
+  assert.equal(texto(f('COMPLETA', { sugeridas: 2, faltam: 0, ajustar: 0 })), null);
+  assert.equal(selo(f('COMPLETA', null)), null);
 });

@@ -11,12 +11,37 @@ import styles from './equipes.module.css';
  * Página Equipes (M02-F1b): próximas festas da empresa e a situação da equipe de cada uma (GET /api/admin/equipe/festas).
  * Só leitura, nada de dinheiro. A linha inteira abre a festa direto na aba Equipe (/admin/festas/<id>?aba=equipe), que
  * continua sendo a tela onde a equipe é montada. A resposta fica presa aos filtros que a pediram.
+ * M02-F1c.2: com a regra de equipe do pacote, cada festa traz a equipe sugerida (só quantidades). Faltando vaga pela regra,
+ * aparece o selo "Sugestão a aplicar" (também nas festas completas) e ela entra no filtro de pendências; o servidor
+ * calcula isso antes do filtro e do teto de 300.
  */
 type Festa = {
   festaId: string; data: string | null; horaInicio: string | null; horaFim: string | null; estabelecimento: string | null; salao: string | null;
   pacote: string | null; convidados: number | null; nome: string;
   situacao: 'SEM_EQUIPE' | 'FALTAM' | 'COMPLETA'; rotulo: string; cobertura: string | null; aRever: boolean;
+  /** Equipe sugerida pela regra do pacote: null sem regra aplicável (ou banco sem a regra). */
+  /** r2 (P2-4 do Astra): sugeridas = o que a regra pede; faltam = o que dá para criar; ajustar = o que depende de ajustar a folga. */
+  sugestao?: { sugeridas: number; faltam: number; ajustar?: number } | null;
 };
+/**
+ * Texto curto da sugestão na linha: "Sem equipe" diz quantas pessoas a regra sugere; nas outras, quantas vagas faltam. r2 (P2-4 do
+ * Astra): o que não dá para criar sem ajustar a folga da regra aparece à parte, e a festa continua nas pendências por isso.
+ */
+export function textoSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
+  const s = f.sugestao;
+  const ajustar = s?.ajustar ?? 0;
+  if (!s || (!s.faltam && !ajustar)) return null;
+  const partes: string[] = [];
+  if (f.situacao === 'SEM_EQUIPE') partes.push(`Equipe sugerida: ${s.sugeridas} ${s.sugeridas === 1 ? 'pessoa' : 'pessoas'}`);
+  else if (s.faltam) partes.push(s.faltam === 1 ? 'A regra pede mais 1 vaga' : `A regra pede mais ${s.faltam} vagas`);
+  if (ajustar) partes.push(ajustar === 1 ? '1 vaga depende de ajustar a folga na regra' : `${ajustar} vagas dependem de ajustar a folga na regra`);
+  return partes.join(' · ');
+}
+/** Selo da linha: há vagas para criar (sugestão a aplicar) ou só o que depende de ajustar a folga da regra. */
+export function seloSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
+  if (!textoSugestao(f)) return null;
+  return f.sugestao?.faltam ? 'Sugestão a aplicar' : 'Ajustar a folga da regra';
+}
 type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
 /** `podeTentar`: falso nos erros que repetir o pedido não resolve (400 de período e 403 de permissão). */
 type Lido = { chave: string; dados: Resposta | null; mensagem: string; podeTentar: boolean };
@@ -100,7 +125,7 @@ export default function ListaEquipes() {
         </label>
         <label className={styles.marcar}>
           <input type="checkbox" checked={soIncompletas} onChange={(e) => setSoIncompletas(e.target.checked)} />
-          Só incompletas ou a rever
+          Só incompletas, a rever ou com sugestão a aplicar
         </label>
       </div>
       {dados && <p className={styles.periodo} role="status">
@@ -113,7 +138,7 @@ export default function ListaEquipes() {
       <p>{atual.mensagem}</p>
       {atual.podeTentar && <button type="button" className={styles.tentar} onClick={() => setTentativa((n) => n + 1)}>Tentar de novo</button>}
     </div>}
-    {dados && dados.festas.length === 0 && <p>{soIncompletas ? 'Nenhuma festa incompleta ou a rever neste período.' : 'Nenhuma festa neste período.'}</p>}
+    {dados && dados.festas.length === 0 && <p>{soIncompletas ? 'Nenhuma festa incompleta, a rever ou com sugestão a aplicar neste período.' : 'Nenhuma festa neste período.'}</p>}
     {dados && dados.festas.length > 0 && <ul className={styles.lista} data-lista-equipes="">
       {dados.festas.map((f) => <li key={f.festaId} className={styles.item}>
         <Link className={styles.linha} href={`/admin/festas/${f.festaId}?aba=equipe`} data-situacao={f.situacao} data-a-rever={f.aRever ? '' : undefined}>
@@ -126,6 +151,8 @@ export default function ListaEquipes() {
           <span className={styles.situacao}>
             <span className={[styles.selo, f.situacao === 'COMPLETA' ? styles.completa : styles.alerta].join(' ')}>{f.rotulo}</span>
             {f.aRever && <span className={[styles.selo, styles.alerta].join(' ')}>A rever</span>}
+            {seloSugestao(f) && <span className={[styles.selo, styles.sugestao].join(' ')} data-sugestao="">{seloSugestao(f)}</span>}
+            {textoSugestao(f) && <span className={styles.cobertura}>{textoSugestao(f)}</span>}
             {f.cobertura && <span className={styles.cobertura}>{f.cobertura}</span>}
           </span>
         </Link>

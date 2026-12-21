@@ -155,6 +155,15 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
   // 169 (regra de equipe por pacote): chave e rótulo da função são configuração do buffet, sem dado de pessoa.
   equipe_regra_funcoes: { EMPRESA: "chave rotulo" },
+  // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
+  // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
+  // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).
+  empresa_pix_provedor: { EMPRESA: "conta_id credencial_cifrada credencial_iv credencial_tag", SEM_DADO_PESSOAL: "ambiente estado provedor webhook_codigo_hash webhook_externo_id webhook_token_hash" },
+  pix_provedor_rotas: { SEM_DADO_PESSOAL: "codigo_hash" },
+  parcela_cobrancas_pix: { EMPRESA: "copia_e_cola", SEM_DADO_PESSOAL: "estado id_externo motivo_cancelamento" },
+  pix_provedor_eventos: { SEM_DADO_PESSOAL: "estado evento_id pagamento_externo_id provedor tipo" },
+  pix_a_conferir: { SEM_DADO_PESSOAL: "estado evidencias resolucao sugestao_pagamento_id tipo" },
+  pix_cobranca_vistos: { SEM_DADO_PESSOAL: "tipo valor" },
   festa_pessoas: { CONTRATO: "documento_hash email nome whatsapp", SEM_DADO_PESSOAL: "papel" },
   festa_solicitacoes: { CONTRATO: "conteudo_solicitado descricao motivo_cancelamento", SEM_DADO_PESSOAL: "tipo" },
   festa_tarefas: { CONTRATO: "descricao titulo", SEM_DADO_PESSOAL: "categoria estado prioridade" },

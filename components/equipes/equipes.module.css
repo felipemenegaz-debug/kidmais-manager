@@ -14,6 +14,8 @@
 .selo{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid var(--input-border);background:var(--input-bg);color:var(--main-text, inherit);white-space:nowrap}
 .completa{border-color:var(--emerald-accent);color:var(--emerald-accent)}
 .alerta{border-color:#FF7A3D;color:#FF7A3D}
+/* M02-F1c.2: sugestão da regra (violeta, não é alerta: nada está errado, falta só criar as vagas). */
+.sugestao{border-color:var(--lilac-accent);color:var(--lilac-accent)}
 .cobertura{font-size:13px;color:var(--secondary-text)}
 .tentar{margin-top:8px}
 @media(max-width:600px){

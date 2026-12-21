@@ -36,12 +36,13 @@ function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: n
   const posts: Post[] = [];
   const adminFetch = async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === 'POST') { posts.push({ url, corpo: JSON.parse(init.body!) }); return respostasPost.shift()!(); }
-    const data = url.endsWith('/equipe') ? eq : url.includes('prestadores') ? { prestadores: [] } : c();
+    const data = url.endsWith('/equipe') ? (typeof eq === 'function' ? (eq as () => unknown)() : eq) : url.includes('prestadores') ? { prestadores: [] } : c();
     return { status: 200, json: async () => ({ ok: true, data }) };
   };
   const t = carregarComponente('components/festas/FestaEquipe.tsx', {
     '@/lib/http/admin-fetch': { adminFetch }, '@/lib/festas/ux': ux, '@/lib/equipe/dinheiro': dinheiro, '@/lib/equipe/comando-pendente': comando,
     '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, './festa.module.css': cssFalso,
+    'next/link': { default: (p: { children?: unknown }) => p.children },
   });
   return { t, posts, render: () => t.render('default', { festaId: 'f1' }) };
 }
@@ -492,5 +493,157 @@ test('usabilidade (item 6): a Gestão lê "aguardando sua aprovação" e "depois
     a = await clicar(m, 'Adicionar reserva');
     assert.match(texto(a), /Ana Souza · aguardando aprovação da Gestão/);
     assert.match(texto(a), /Ela só recebe convite depois que a Gestão aprovar valor e compensação\./);
+  });
+});
+
+/** M02-F1c.2: equipe sugerida na festa (bloco, criar as que faltam com seleção, 409 de tela antiga, quem só consulta). */
+const funcaoSug = (chave: string, rotulo: string, exigidas: number, abertas: number, extra: object = {}) => ({ chave, rotulo, exigidas, abertas,
+  faltam: Math.max(0, exigidas - abertas), sobram: Math.max(0, abertas - exigidas), titularesFaltando: exigidas, inicioLocal: '2027-06-05T14:00', fimLocal: '2027-06-05T20:00',
+  foraDoHorario: true, ajuste: null, ...extra });
+function comSugestao(extra: object = {}, sug: object = {}) {
+  const funcoes = [funcaoSug('monitor', 'Monitor', 2, 1), funcaoSug('garçom', 'Garçom', 1, 0),
+    funcaoSug('recreador', 'Recreador', 1, 0, { faltam: 0, ajuste: { motivo: 'TURNO_LONGO', mensagem: 'O turno passa de 16 horas: ajuste a folga na regra.' } })];
+  return { ...equipe, ...extra, sugestao: { ok: true, aplicavel: true, regraRevisao: 4, convidados: 40, faixa: { de: 1, ate: 50 }, funcoes, faltam: 2, sobram: 0, titularesFaltando: 4, ajustes: 1, ...sug } };
+}
+const MSG_MUDOU_TELA = 'A equipe sugerida mudou desde que a tela foi aberta (outra pessoa criou vagas ou mudou a regra). Atualize a tela.';
+
+test('equipe sugerida: bloco com a diferença por função, motivo do ajuste e link da regra; criar manda a prévia e a seleção, sem centavos', async () => {
+  await comJanela(async () => {
+    const m = montar(() => convites(false), [ok({ vagaIds: ['x'], criadas: 1 })], comSugestao());
+    let a = await pronto(m);
+    const t = texto(a);
+    assert.match(t, /Equipe sugerida/);
+    assert.match(t, /para 40 convidados \(faixa de 1 a 50\)/);
+    assert.match(t, /Monitor: a regra pede 2, a festa tem 1 vaga aberta · falta 1 vaga/);
+    assert.match(t, /Garçom: a regra pede 1, a festa tem 0 vagas abertas · falta 1 vaga/);
+    assert.match(t, /Recreador: .*não dá para criar.*O turno passa de 16 horas/);
+    // r2 (P3-1 da Fable): a folga da regra tem texto neutro; "passa do horário" fica para o aviso do comando.
+    assert.match(t, /Monitor: .*turno 14:00 às 20:00 \(com a folga da regra\)/);
+    assert.doesNotMatch(t, /passa do horário da festa/);
+    assert.match(t, /Ver ou mudar a regra de equipe por pacote/);
+    // r2 (P3-4 da Fable): o aviso de ajuste usa a classe da folha de estilo, sem estilo embutido.
+    const aviso = elementos(a).find(e => e.type === 'span' && /passa de 16 horas/.test(texto(e)));
+    assert.ok(aviso && String(aviso.props.className).includes('sugestaoAjuste') && aviso.props.style === undefined, 'aviso sem style embutido');
+    a = await clicar(m, 'Criar as vagas que faltam');
+    const campos = elementos(a).filter(e => e.type === 'input' && String(e.props.name).startsWith('criar:'));
+    assert.deepEqual(campos.map(e => [e.props.name, e.props.max, e.props.defaultValue]), [['criar:monitor', 1, 1], ['criar:garçom', 1, 1]], 'função com ajuste não vira campo');
+    a = await salvar(m);
+    assert.equal(m.posts.length, 1);
+    const c = m.posts[0].corpo;
+    assert.equal(c.acao, 'aplicar_sugestao');
+    assert.equal(c.regraRevisao, 4);
+    assert.deepEqual(c.previa, [{ chave: 'monitor', faltam: 1 }, { chave: 'garçom', faltam: 1 }], 'a prévia é só das funções criáveis (como previaDe no servidor)');
+    assert.deepEqual(c.selecao, [{ chave: 'monitor', quantidade: 1 }, { chave: 'garçom', quantidade: 0 }]);
+    assert.equal(typeof c.chave, 'string');
+    assert.doesNotMatch(JSON.stringify(c), /entavos/);
+    assert.match(texto(a), /1 vaga criada pela equipe sugerida, sem valor/);
+  }, { 'criar:monitor': '1', 'criar:garçom': '0' });
+});
+
+test('equipe sugerida: escolher zero ou mais do que falta não envia nada', async () => {
+  for (const campos of [{ 'criar:monitor': '0', 'criar:garçom': '0' }, { 'criar:monitor': '2', 'criar:garçom': '0' }, { 'criar:monitor': '1.5', 'criar:garçom': '0' }]) {
+    await comJanela(async () => {
+      const m = montar(() => convites(false), [], comSugestao());
+      await pronto(m);
+      await clicar(m, 'Criar as vagas que faltam');
+      const a = await salvar(m);
+      assert.equal(m.posts.length, 0, JSON.stringify(campos));
+      assert.match(texto(a), /Escolha ao menos uma vaga para criar\.|no máximo o que falta/);
+    }, campos);
+  }
+});
+
+test('equipe sugerida: 409 de tela antiga mostra "Recarregar a equipe"; recarregar reabre o formulário com o que falta agora', async () => {
+  await comJanela(async () => {
+    let atual: object = comSugestao();
+    // A leitura da equipe devolve o estado do momento: a outra aba já criou tudo quando esta recarrega.
+    const m = montar(() => convites(false), [async () => ({ status: 409, json: async () => ({ ok: false, erro: MSG_MUDOU_TELA }) })], () => atual);
+    await pronto(m);
+    await clicar(m, 'Criar as vagas que faltam');
+    let a = await salvar(m);
+    assert.match(texto(a), /A equipe sugerida mudou desde que a tela foi aberta/);
+    assert.ok(botao(a, 'Recarregar a equipe'), 'botão de recarregar');
+    atual = comSugestao({}, { faltam: 0, funcoes: [funcaoSug('monitor', 'Monitor', 2, 2), funcaoSug('garçom', 'Garçom', 1, 1)], ajustes: 0 });
+    a = await clicar(m, 'Recarregar a equipe');
+    for (let i = 0; i < 6; i++) await tique();
+    m.t.efeitos(); a = m.render();
+    assert.ok(elementos(a).some(e => e.type === 'h3' && texto(e) === 'Criar as vagas que faltam'), 'o formulário reabre');
+    assert.match(texto(a), /Não falta mais nenhuma vaga pela regra\./);
+    assert.match(texto(a), /As vagas abertas já cobrem o que a regra pede\./);
+    assert.equal(m.posts.length, 1, 'nada é reenviado sozinho');
+  }, { 'criar:monitor': '1', 'criar:garçom': '1' });
+});
+
+test('equipe sugerida: quem só consulta vê sem botão; sem a 170 avisa que criar não está disponível; motivo sem sugestão; sem a 169 não há bloco', async () => {
+  await comJanela(async () => {
+    let m = montar(() => convites(false), [], comSugestao({ podeOperar: false, veValores: false }, { aplicavel: false }));
+    let a = await pronto(m);
+    assert.match(texto(a), /Só quem opera a festa cria as vagas que faltam\./);
+    // r2 (P3-3 da Fable): quem não é Gestão não muda a regra; o link só diz "Ver".
+    assert.match(texto(a), /Ver a regra de equipe por pacote/);
+    assert.doesNotMatch(texto(a), /Ver ou mudar a regra/);
+    assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);
+    m = montar(() => convites(false), [], comSugestao({}, { aplicavel: false }));
+    a = await pronto(m);
+    assert.match(texto(a), /Criar as vagas sugeridas ainda não está disponível/);
+    assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);
+    m = montar(() => convites(false), [], { ...equipe, sugestao: { ok: false, aplicavel: false, regraRevisao: null, convidados: null, motivo: 'PACOTE_NAO_IDENTIFICADO', mensagem: 'O contrato desta festa não identifica o pacote: não há equipe sugerida.' } });
+    a = await pronto(m);
+    assert.match(texto(a), /não identifica o pacote/);
+    assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);
+    m = montar(() => convites(false), [], { ...equipe, sugestao: null });
+    a = await pronto(m);
+    assert.doesNotMatch(texto(a), /Equipe sugerida/);
+  });
+});
+
+test('equipe sugerida: um aviso de horário para o lote; "Salvar mesmo assim" reenvia com nova chave e o aviso verde diz quantas o servidor criou', async () => {
+  await comJanela(async () => {
+    const aviso = { tipo: 'FORA_DO_HORARIO', mensagem: 'O turno passa do horário da festa (15:00–19:00). Monitor: 14:00–20:00; Garçom: 14:00–20:00.' };
+    const m = montar(() => convites(false), [async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'AVISOS', erro: 'Confira os avisos.', avisos: [aviso] }) }), ok({ vagaIds: ['x', 'y'], criadas: 2 })], comSugestao());
+    await pronto(m);
+    await clicar(m, 'Criar as vagas que faltam');
+    let a = await salvar(m);
+    assert.match(texto(a), /Monitor: 14:00–20:00; Garçom: 14:00–20:00/);
+    a = await clicar(m, 'Salvar mesmo assim');
+    for (let i = 0; i < 6; i++) await tique();
+    a = m.render();
+    assert.equal(m.posts.length, 2);
+    assert.equal(m.posts[0].corpo.confirmarAvisos, undefined);
+    assert.equal(m.posts[1].corpo.confirmarAvisos, true);
+    assert.notEqual(m.posts[0].corpo.chave, m.posts[1].corpo.chave);
+    assert.deepEqual(m.posts[1].corpo.selecao, m.posts[0].corpo.selecao);
+    assert.match(texto(a), /2 vagas criadas pela equipe sugerida, com os avisos conferidos, sem valor/);
+  }, { 'criar:monitor': '1', 'criar:garçom': '1' });
+});
+
+test('r2 (P2-2 do Astra): função só nas vagas da festa aparece como sobra, sem turno, fora da prévia e da seleção', async () => {
+  await comJanela(async () => {
+    const funcoes = [funcaoSug('monitor', 'Monitor', 2, 1),
+      funcaoSug('cozinha', 'Cozinha', 0, 2, { soNaFesta: true, inicioLocal: '', fimLocal: '', foraDoHorario: false, titularesFaltando: 0 })];
+    const m = montar(() => convites(false), [ok({ vagaIds: ['x'], criadas: 1 })], comSugestao({}, { funcoes, faltam: 1, sobram: 2, ajustes: 0 }));
+    let a = await pronto(m);
+    const t = texto(a);
+    assert.match(t, /Cozinha: a regra não pede, a festa tem 2 vagas abertas · 2 vagas a mais que a regra/);
+    assert.doesNotMatch(t, /Cozinha[^·]*·[^·]*· turno/);
+    assert.match(t, /Há vagas a mais do que a regra pede/);
+    a = await clicar(m, 'Criar as vagas que faltam');
+    const campos = elementos(a).filter(e => e.type === 'input' && String(e.props.name).startsWith('criar:'));
+    assert.deepEqual(campos.map(e => e.props.name), ['criar:monitor']);
+    await salvar(m);
+    assert.deepEqual(m.posts[0].corpo.previa, [{ chave: 'monitor', faltam: 1 }]);
+    assert.deepEqual(m.posts[0].corpo.selecao, [{ chave: 'monitor', quantidade: 1 }]);
+  }, { 'criar:monitor': '1' });
+});
+
+test('r2 (P3-2 da Fable): o histórico resume o lote pelo rótulo gravado no recibo', async () => {
+  await comJanela(async () => {
+    const recibo = { regraRevisao: 4, faixa: { de: 1, ate: 50 }, convidados: 40, avisos: [],
+      funcoes: [{ funcao: 'Monitor Bilíngue', faltavam: 2, pedidas: 2 }, { funcao: 'Garçom', faltavam: 1, pedidas: 0 }], resultado: { vagaIds: ['a', 'b'], criadas: 2 } };
+    const eq = { ...equipe, eventos: [{ tipo: 'SUGESTAO_APLICADA', em: '2027-06-01T13:00:00.000Z', usuario: 'Gestão', vagaId: null, prestadorId: null, dados: recibo, valores: null }] };
+    const m = montar(() => convites(false), [], eq);
+    const a = await pronto(m);
+    assert.match(texto(a), /Monitor Bilíngue 2/);
+    assert.doesNotMatch(texto(a), /Garçom 0|monitor bil/);
   });
 });

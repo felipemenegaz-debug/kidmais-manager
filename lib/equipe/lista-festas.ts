@@ -1,5 +1,7 @@
 import { nomeComIdade } from '../festas/buffet.ts';
 import { dataValida, precisaRevisar, refDoSnapshot, type RefFesta, type RefVaga } from './domain.ts';
+import type { Regra } from './regra-calculo.ts';
+import { inteiroConvidados, sugestaoDaFesta, UUID_CANONICO } from './sugestao.ts';
 
 /**
  * Página Equipes (M02-F1b) — regras puras da lista das próximas festas, sem banco.
@@ -61,7 +63,7 @@ export function situacaoDaEquipe(vagas: number, preenchidas: number, aRever: boo
 }
 
 /** Vaga aberta como a consulta em lote a devolve (sem valores). */
-export type VagaDaLista = { ref: RefVaga; temTitular: boolean };
+export type VagaDaLista = { ref: RefVaga; temTitular: boolean; funcao: string };
 
 /** Situação de uma festa a partir das vagas abertas e da referência vigente (snapshot + fechamento). */
 export function situacaoDaFesta(vagasAbertas: VagaDaLista[], refFesta: RefFesta): SituacaoEquipe {
@@ -79,20 +81,37 @@ export function refDaLinha(l: { evento_data: string | null; horario_inicio: stri
 export type FestaDaLista = {
   festaId: string; data: string | null; horaInicio: string | null; horaFim: string | null;
   estabelecimento: string | null; salao: string | null; pacote: string | null; convidados: number | null; nome: string;
-} & SituacaoEquipe;
+} & SituacaoEquipe & {
+  /**
+   * M02-F1c.2, equipe sugerida pela regra do pacote (a MESMA comparação do detalhe e da confirmação). null quando a regra
+   * não está instalada (sem a 169) ou a festa não tem sugestão (sem regra, pacote não identificado, convidados ou horário
+   * faltando, fora das faixas). sugeridas: pessoas que a regra pede (todas as funções, inclusive as que pedem ajuste de folga);
+   * faltam: vagas que dá para criar; ajustar (r2, P2-4 do Astra): vagas que faltam nas funções que pedem ajuste de folga (o lote
+   * não as cria). Com faltam > 0 ou ajustar > 0 a festa entra nas pendências ("Sugestão a aplicar"), ANTES do filtro.
+   */
+  sugestao: { sugeridas: number; faltam: number; ajustar: number } | null;
+};
 
 export type Linha = {
-  festa_id: string; evento_data: string | null; horario_inicio: string | null; horario_fim: string | null; pacote: string | null; convidados: string | null;
+  festa_id: string; evento_data: string | null; horario_inicio: string | null; horario_fim: string | null; pacote: string | null; pacote_id: string | null;
+  /** r2 (P3-4 do Astra): valor JSON do snapshot com o tipo preservado (#>), lido por inteiroConvidados como no detalhe. */
+  convidados: unknown;
   aniversariante_nome: string | null; aniversariante_idade: string | null; aniversariante_nascimento: string | null; nascimento_crm: string | null;
   estabelecimento_id: string | null; salao_id: string | null; estabelecimento: string | null; salao: string | null;
   vaga_id: string | null; ref_data: string | null; ref_inicio: string | null; ref_fim: string | null; ref_estabelecimento_id: string | null; ref_salao_id: string | null;
-  tem_titular: boolean | null;
+  tem_titular: boolean | null; funcao: string | null;
 };
 
 const inteiro = (t: string | null) => (t !== null && /^\d{1,6}$/.test(t.trim()) ? Number(t.trim()) : null);
 
-/** Agrupa as linhas (uma por vaga aberta, ou uma só para festa sem vaga) mantendo a ordem do banco. */
-export function agruparFestas(linhas: Linha[]): FestaDaLista[] {
+/** Id canônico do pacote da versão vigente (o mesmo critério de entradaDoSnapshot); outro texto = não identificado. */
+export const pacoteDaLinha = (l: { pacote_id: string | null }) => (l.pacote_id && UUID_CANONICO.test(l.pacote_id) ? l.pacote_id.toLowerCase() : null);
+
+/**
+ * Agrupa as linhas (uma por vaga aberta, ou uma só para festa sem vaga) mantendo a ordem do banco. `regras` (pacote → regra
+ * da empresa) só quando a 169 está instalada; sem ela (null), nenhuma festa tem sugestão e a lista fica como na F1b.
+ */
+export function agruparFestas(linhas: Linha[], regras: Map<string, Regra> | null = null): FestaDaLista[] {
   const grupos = new Map<string, { l: Linha; vagas: VagaDaLista[] }>();
   for (const l of linhas) {
     const g = grupos.get(l.festa_id) ?? { l, vagas: [] };
@@ -100,17 +119,23 @@ export function agruparFestas(linhas: Linha[]): FestaDaLista[] {
     // Toda vaga aberta conta (ref_data é NOT NULL na 167; vazio, se vier, só marca "a rever").
     if (l.vaga_id) {
       const ref: RefVaga = { data: l.ref_data ?? '', inicio: l.ref_inicio, fim: l.ref_fim, estabelecimentoId: l.ref_estabelecimento_id, salaoId: l.ref_salao_id };
-      g.vagas.push({ ref, temTitular: l.tem_titular === true });
+      g.vagas.push({ ref, temTitular: l.tem_titular === true, funcao: l.funcao ?? '' });
     }
   }
   return [...grupos.values()].map(({ l, vagas }) => {
     const ref = refDaLinha(l);
     const nome = nomeComIdade({ aniversariante: { nome: l.aniversariante_nome ?? undefined, idadeNoEvento: inteiro(l.aniversariante_idade), dataNascimento: l.aniversariante_nascimento },
       evento: { data: l.evento_data ?? undefined } }, l.nascimento_crm);
+    const situacao = situacaoDaFesta(vagas, ref);
+    const pacoteId = pacoteDaLinha(l);
+    const convidados = inteiroConvidados(l.convidados);
+    const s = regras ? sugestaoDaFesta({ pacoteId, convidados, data: ref.data, horaInicio: ref.inicio, horaFim: ref.fim },
+      pacoteId ? regras.get(pacoteId) ?? null : null, vagas) : null;
+    const sugestao = s?.ok ? { sugeridas: s.funcoes.reduce((n, f) => n + f.exigidas, 0), faltam: s.faltam, ajustar: s.faltamAjuste } : null;
     return {
       festaId: l.festa_id, data: ref.data ?? l.evento_data, horaInicio: ref.inicio, horaFim: ref.fim,
-      estabelecimento: l.estabelecimento, salao: l.salao, pacote: l.pacote, convidados: inteiro(l.convidados), nome,
-      ...situacaoDaFesta(vagas, ref),
+      estabelecimento: l.estabelecimento, salao: l.salao, pacote: l.pacote, convidados, nome,
+      ...situacao, pendente: situacao.pendente || (sugestao ? sugestao.faltam + sugestao.ajustar > 0 : false), sugestao,
     };
   });
 }

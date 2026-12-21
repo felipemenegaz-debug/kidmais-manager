@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
@@ -38,9 +39,19 @@ type Vaga = {
   titular: Titular | null;
   historico: { designacaoId: string; nome: string; inicio: string; fim: string | null; motivoFim: string | null; valorCentavos?: number | null; aConfirmar?: boolean }[];
 };
+/** Equipe sugerida (M02-F1c.2): diferença por função entre a regra do pacote e as vagas abertas. Nunca traz valores. */
+type FuncaoSugerida = { chave: string; rotulo: string; exigidas: number; abertas: number; faltam: number; sobram: number; titularesFaltando: number;
+  inicioLocal: string; fimLocal: string; foraDoHorario: boolean; ajuste: null | { motivo: string; mensagem: string };
+  /** r2 (P2-2 do Astra): função só das vagas da festa, fora da regra; exige zero e só avisa a sobra. */
+  soNaFesta?: boolean };
+type Sugestao = { aplicavel: boolean; regraRevisao: number | null; convidados: number | null } & (
+  | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number; faltamAjuste?: number }
+  | { ok: false; motivo: string; mensagem: string });
 type Equipe = {
   festaId: string; versaoId: string; horarioFesta: { data: string | null; inicio: string | null; fim: string | null }; horarioInformado: boolean; cancelada: boolean; removida: boolean;
   podeOperar: boolean; veValores: boolean; vagas: Vaga[];
+  /** null: a regra de equipe (169) ainda não existe neste banco; a tela fica como antes. */
+  sugestao?: Sugestao | null;
   pendentes: { descobertas: number; aRevisar: number; conflitos: number; aConfirmar?: number };
   previsto: { texto?: string; vagasDescobertas: number };
   eventos: { tipo: string; em: string; usuario: string | null; vagaId: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }[];
@@ -76,7 +87,8 @@ type Form =
   | { tipo: 'reserva'; vaga: Vaga }
   | { tipo: 'aprovar'; vaga: Vaga; reserva: ReservaConvite }
   | { tipo: 'oferta'; vaga: Vaga; reserva: ReservaConvite }
-  | { tipo: 'revogar'; vaga: Vaga; ofertaId: string };
+  | { tipo: 'revogar'; vaga: Vaga; ofertaId: string }
+  | { tipo: 'sugestao' };
 
 const PRAZO_MS = 20000;
 export const MSG_REPETIDO_SEM_LINK = 'O convite já estava criado. Toque em Gerar link novo para montar a mensagem.';
@@ -91,8 +103,37 @@ const reais = (c: number | null | undefined) => (c === null || c === undefined ?
 const nomesEvento: Record<string, string> = {
   VAGA_CRIADA: 'Vaga criada', APROVACAO_INVALIDADA: 'Aprovação desfeita: os termos da vaga mudaram', VAGA_ATUALIZADA: 'Vaga alterada', VAGA_ENCERRADA: 'Vaga encerrada', TITULAR_DESIGNADO: 'Titular escalado', TITULAR_TROCADO: 'Titular trocado',
   TITULAR_REMOVIDO: 'Titular removido', VALOR_CONFIRMADO: 'Valor confirmado pela Gestão', TURNO_REVISADO: 'Turno revisado', EQUIPE_ENCERRADA_CANCELAMENTO: 'Equipe encerrada pelo cancelamento',
-  EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida',
+  EQUIPE_ENCERRADA_FESTA_REMOVIDA: 'Equipe encerrada: festa removida', SUGESTAO_APLICADA: 'Vagas da equipe sugerida criadas',
 };
+/** "Monitor: faltam 2" / "sobra 1" / "completo", na língua do buffet. */
+export function diferencaDaFuncao(f: Pick<FuncaoSugerida, 'faltam' | 'sobram'>) {
+  if (f.faltam) return f.faltam === 1 ? 'falta 1 vaga' : `faltam ${f.faltam} vagas`;
+  if (f.sobram) return f.sobram === 1 ? '1 vaga a mais que a regra' : `${f.sobram} vagas a mais que a regra`;
+  return 'como a regra pede';
+}
+const horaLocal = (local: string) => local.slice(11, 16);
+const turnoSugerido = (f: FuncaoSugerida, data: string | null) => {
+  const dia = (l: string) => l.slice(0, 10).split('-').reverse().slice(0, 2).join('/');
+  const ini = `${horaLocal(f.inicioLocal)}${data && f.inicioLocal.slice(0, 10) !== data ? ` (${dia(f.inicioLocal)})` : ''}`;
+  const fim = `${horaLocal(f.fimLocal)}${data && f.fimLocal.slice(0, 10) !== data ? ` (${dia(f.fimLocal)})` : ''}`;
+  return `${ini} às ${fim}`;
+};
+/** Aviso verde depois de criar as vagas da equipe sugerida (com o número que o servidor devolveu). */
+export function mensagemDoLote(criadas: number, comAvisos: boolean) {
+  if (criadas <= 0) return 'Nenhuma vaga nova: a equipe sugerida já estava aplicada.';
+  const n = criadas === 1 ? '1 vaga criada' : `${criadas} vagas criadas`;
+  return `${n} pela equipe sugerida${comAvisos ? ', com os avisos conferidos' : ''}, sem valor: escale e confirme o valor como numa vaga nova.`;
+}
+/**
+ * Resumo do recibo do lote no histórico: o que a confirmação pediu por função, pelo RÓTULO gravado no recibo (r2, P3-2 da Fable;
+ * o recibo r2 guarda cada função uma vez com o rótulo, o que faltava e o que foi pedido).
+ */
+export function resumoDoLote(d: Record<string, unknown>) {
+  const funcoes = Array.isArray(d.funcoes) ? d.funcoes as Array<{ funcao?: unknown; pedidas?: unknown }> : [];
+  const pedidas = funcoes.filter(p => typeof p.funcao === 'string' && typeof p.pedidas === 'number' && p.pedidas > 0) as Array<{ funcao: string; pedidas: number }>;
+  if (!pedidas.length) return 'nenhuma vaga criada';
+  return pedidas.map(p => `${p.funcao} ${p.pedidas}`).join(', ');
+}
 const ESTADO_DA_RESERVA = (r: ReservaConvite, gestao: boolean) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : gestao ? 'aguardando sua aprovação' : 'aguardando aprovação da Gestão');
 const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', ACEITE_ENCERRADO: 'aceito, deixou de valer', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
 /** Data e hora no fuso do buffet: dd/mm às hh:mm (P3 da Fable, r3). Sem new Date no texto: diaEHora lê ISO, texto do banco e
@@ -107,6 +148,7 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
     // fatoEm é ISO em UTC (gravado pela retomada); mostrado na hora local de quem vê.
     if (typeof d.fatoEm === 'string' && !Number.isNaN(Date.parse(d.fatoEm))) partes.push(`fato em ${new Date(d.fatoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`);
   } else if (e.usuario) partes.push(e.usuario);
+  if (e.tipo === 'SUGESTAO_APLICADA') partes.push(resumoDoLote(d));
   // P3 da Fable (r4): a mudança que encerrou a escala vinda de aceite diz de quem era o aceite.
   const encerrado = d.titularEncerrado as { nome?: unknown } | undefined;
   if (encerrado && typeof encerrado.nome === 'string' && encerrado.nome.trim()) partes.push(`aceite de ${encerrado.nome.trim().split(/\s+/)[0]} deixou de valer`);
@@ -137,7 +179,7 @@ export function trazerParaVista(el: HTMLElement | null) {
   el?.scrollIntoView({ block: 'nearest', behavior: semAnimacao() ? 'auto' : 'smooth' });
 }
 const alvoDoForm = (f: Form | null) => (!f ? '' : f.tipo === 'prestador' ? `prestador:${f.prestador?.id ?? 'novo'}` : f.tipo === 'vaga' ? `vaga:${f.vaga?.id ?? 'nova'}`
-  : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
+  : f.tipo === 'sugestao' ? 'sugestao' : f.tipo === 'aprovar' || f.tipo === 'oferta' ? `${f.tipo}:${f.vaga.id}:${f.reserva.id}` : `${f.tipo}:${f.vaga.id}`);
 
 /** O que mudou na festa desde que o turno foi definido (C7): data, início, fim, unidade e salão, cada um com antes e depois. */
 function linhasDaMudanca(r: NonNullable<Vaga['revisar']>) {
@@ -277,6 +319,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       if (d && typeof d.segredo === 'string' && typeof d.ofertaId === 'string' && typeof d.vagaId === 'string')
         setLinkNovo({ vagaId: d.vagaId, ofertaId: d.ofertaId, segredo: d.segredo, prazo: String(d.prazo ?? '') });
       else if (d && (d as { vencida?: unknown }).vencida === true) setAviso(MSG_CONVITE_VENCEU);
+      // Equipe sugerida: o texto vem do que o servidor criou (na repetição, o resultado original), também depois de confirmar os avisos.
+      else if (e.corpo.acao === 'aplicar_sugestao' && d && typeof (d as { criadas?: unknown }).criadas === 'number')
+        setAviso(mensagemDoLote((d as { criadas: number }).criadas, e.corpo.confirmarAvisos === true));
       else if (d && (d as { repetido?: unknown }).repetido === true && typeof d.ofertaId === 'string' && (e.corpo.acao === 'criar_oferta' || e.corpo.acao === 'gerar_link'))
         setAviso(e.corpo.acao === 'gerar_link' ? MSG_REPETIDO_LINK_TROCADO : MSG_REPETIDO_SEM_LINK);
       setRecarregando(true);
@@ -314,6 +359,20 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       : 'Equipe recarregada: confira na lista se o comando foi salvo antes de fazer de novo.');
   }
   const conferindo = estado.fase === 'CONFERINDO';
+
+  /**
+   * "Recarregar a equipe" depois de um 409 de tela antiga. Na equipe sugerida (M02-F1c.2), a pessoa continua onde estava:
+   * a equipe recarrega e o formulário de criar abre de novo, remontado, com a diferença e as quantidades novas (ou dizendo
+   * que não falta mais nada). Nada do que foi escolhido antes é reenviado sozinho.
+   */
+  async function recarregarTela() {
+    const naSugestao = form?.tipo === 'sugestao';
+    sujo.current = false;
+    if (!abrir(null)) return;
+    setRecarregando(true);
+    try { await carregar(); } finally { setRecarregando(false); }
+    if (naSugestao) abrir({ tipo: 'sugestao' });
+  }
 
   const urlEquipe = `/api/admin/festas/${festaId}/equipe`;
   const urlConvites = `/api/admin/festas/${festaId}/equipe/convites`;
@@ -369,6 +428,18 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     } else if (form.tipo === 'oferta') {
       void enviar({ url: urlConvites, corpo: { acao: 'criar_oferta', ...base, vagaId: form.vaga.id, revisao: form.vaga.revisao, reservaId: form.reserva.id, aprovacao: form.reserva.aprovacao ?? '', prazoMinutos: Number(f.get('prazoMinutos')) },
         sucesso: `Convite criado para ${form.reserva.nome}. Copie a mensagem ou abra no WhatsApp para enviar.` });
+    } else if (form.tipo === 'sugestao') {
+      // M02-F1c.2: a prévia é o que a tela mostrou faltando por função; a seleção, quantas criar de cada (até o que falta).
+      // Nada de valor: as vagas nascem sem valor e a Gestão confirma depois, como numa vaga nova sem valor.
+      const s = dados.sugestao;
+      if (!s || !s.ok || !s.aplicavel || s.regraRevisao === null) { setTelaAntiga(true); setErro('A equipe sugerida mudou desde que a tela foi aberta. Atualize a tela.'); return; }
+      const criaveis = s.funcoes.filter(x => !x.ajuste && !x.soNaFesta);
+      const selecao = criaveis.map(x => ({ chave: x.chave, quantidade: x.faltam ? Number(f.get(`criar:${x.chave}`) ?? 0) : 0 }));
+      if (selecao.some((x, i) => !Number.isInteger(x.quantidade) || x.quantidade < 0 || x.quantidade > criaveis[i].faltam)) { setErro('Escolha quantas vagas criar, no máximo o que falta em cada função.'); return; }
+      const total = selecao.reduce((t, x) => t + x.quantidade, 0);
+      if (!total) { setErro('Escolha ao menos uma vaga para criar.'); return; }
+      void enviar({ url: urlEquipe, corpo: { acao: 'aplicar_sugestao', ...base, regraRevisao: s.regraRevisao, previa: criaveis.map(x => ({ chave: x.chave, faltam: x.faltam })), selecao },
+        sucesso: mensagemDoLote(total, false) });
     } else if (form.tipo === 'revogar') {
       void enviar({ url: urlConvites, corpo: { acao: 'revogar_oferta', ...base, vagaId: form.vaga.id, ofertaId: form.ofertaId, motivo: String(f.get('motivo')) }, sucesso: 'Convite revogado: o link deixou de valer.' });
     } else {
@@ -452,11 +523,45 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     </section>;
   };
 
+  /**
+   * Equipe sugerida (M02-F1c.2): o que a regra do pacote pede para os convidados da festa, função a função, comparado com
+   * as vagas abertas. Sobra só avisa (nada é encerrado sozinho). Função que pede ajuste de folga aparece com o motivo e
+   * nunca é criada. Sem a regra no banco (null), o bloco não aparece.
+   */
+  const sug = dados.sugestao ?? null;
+  const podeCriarSugestao = !!sug && sug.ok && sug.aplicavel && sug.faltam > 0 && operar;
+  const blocoSugestao = sug && <section className={styles.card} aria-labelledby="equipe-sugerida-titulo" data-equipe-sugerida="">
+    <h3 id="equipe-sugerida-titulo">Equipe sugerida</h3>
+    {!sug.ok ? <p data-motivo={sug.motivo}>{sug.mensagem}</p> : <>
+      <p>Pela regra do pacote, para {sug.convidados} convidados (faixa de {sug.faixa.de} a {sug.faixa.ate}):</p>
+      <ul className={styles.sugestaoLista}>
+        {sug.funcoes.map(f => <li key={f.chave} data-funcao={f.chave}>
+          {f.soNaFesta
+            ? <><strong>{f.rotulo}</strong>: a regra não pede, a festa tem {f.abertas} {f.abertas === 1 ? 'vaga aberta' : 'vagas abertas'} · {diferencaDaFuncao(f)}</>
+            : <><strong>{f.rotulo}</strong>: a regra pede {f.exigidas}, a festa tem {f.abertas} {f.abertas === 1 ? 'vaga aberta' : 'vagas abertas'} · {f.ajuste ? 'não dá para criar' : diferencaDaFuncao(f)}</>}
+          {/* r2 (P3-1 da Fable): a folga da regra sai do horário da festa quase sempre; o texto é neutro. O que a vaga não aceita
+              vem como ajuste, com o motivo, e não é criado. */}
+          {!f.ajuste && !f.soNaFesta && <> · turno {turnoSugerido(f, dados.horarioFesta.data)}{f.foraDoHorario ? ' (com a folga da regra)' : ''}</>}
+          {f.titularesFaltando > 0 && <> · {f.titularesFaltando === 1 ? '1 vaga sem titular' : `${f.titularesFaltando} vagas sem titular`}</>}
+          {f.ajuste && <span className={`${styles.warning} ${styles.sugestaoAjuste}`}>{f.ajuste.mensagem}</span>}
+        </li>)}
+      </ul>
+      {sug.faltam === 0 && sug.ajustes === 0 && <p role="status">As vagas abertas já cobrem o que a regra pede.</p>}
+      {sug.sobram > 0 && <p className={styles.muted}>Há vagas a mais do que a regra pede. Nada é encerrado sozinho: encerre na vaga, se quiser.</p>}
+      {sug.faltam > 0 && !sug.aplicavel && (operar
+        ? <p className={styles.muted}>Criar as vagas sugeridas ainda não está disponível. Crie em Nova vaga, se precisar.</p>
+        : <p className={styles.muted}>Só quem opera a festa cria as vagas que faltam.</p>)}
+      {podeCriarSugestao && <div className={styles.actions}><button type="button" className={styles.primary} disabled={recarregando}
+        onClick={() => abrir({ tipo: 'sugestao' })}>Criar as vagas que faltam</button></div>}
+    </>}
+    <p className={styles.muted}><Link href="/admin/equipes/regra">{/* r2 (P3-3 da Fable): só a Gestão muda a regra (podeEditar da regra = Gestão); quem só consulta vê a regra. */}{dados.veValores ? 'Ver ou mudar a regra de equipe por pacote' : 'Ver a regra de equipe por pacote'}</Link></p>
+  </section>;
+
   const avisoNoCartao = !!avisoVaga && dados.vagas.some(v => v.id === avisoVaga);
   /** Erro, envio, resultado incerto, avisos e nota: no topo sem editor; com o editor aberto, dentro do cartão dele, logo abaixo de Salvar. */
   const alertas = <div ref={alertasRef} className={styles.aVista}>
     {erro && <div className={styles.warning} role="alert"><p>{erro}</p>
-      {telaAntiga && <button type="button" onClick={() => { sujo.current = false; if (abrir(null)) void carregar(); }}>Recarregar a equipe</button>}</div>}
+      {telaAntiga && <button type="button" onClick={() => void recarregarTela()}>Recarregar a equipe</button>}</div>}
     {estado.fase === 'ENVIANDO' && <p role="status" className={styles.muted}>Enviando… aguarde a resposta.</p>}
     {(estado.fase === 'INCERTO' || estado.fase === 'CONFERINDO') && <div className={styles.warning} role="alert" aria-label="Envio sem confirmação"><p>{MSG_RESULTADO_INCERTO}</p>
       <p className={styles.muted}>O formulário fica travado até você escolher uma das opções abaixo.</p>
@@ -484,6 +589,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {operar && <div className={styles.actions}><button type="button" onClick={() => abrir({ tipo: 'vaga' })}>Nova vaga</button>
         <button type="button" onClick={() => abrir({ tipo: 'prestador' })}>Cadastrar profissional</button></div>}
     </section>
+    {blocoSugestao}
     {aviso && !avisoNoCartao && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
     {!form && alertas}
 
@@ -525,6 +631,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <p>{form.vaga.funcao} · {turnoTexto(form.vaga.inicio, form.vaga.fim)}{dados.veValores && form.reserva.valorCentavos != null ? ` · ${reais(form.reserva.valorCentavos)}` : ''}</p>
         <p className={styles.muted}>O convite usa o valor e a compensação aprovados pela Gestão. O sistema não envia nada: depois de criar, copie a mensagem ou abra no WhatsApp.</p>
         <label>Prazo para responder<select name="prazoMinutos" defaultValue="1440">{PRAZOS.map(x => <option key={x.m} value={x.m}>{x.t}</option>)}</select></label></>}
+      {form.tipo === 'sugestao' && <><h3 id="equipe-form-titulo">Criar as vagas que faltam</h3>
+        {sug && sug.ok && sug.faltam > 0 ? <>
+          <p className={styles.muted}>Escolha quantas vagas criar em cada função (no máximo o que falta). As vagas nascem sem titular e sem valor, com o turno da regra; nada mais na festa muda.</p>
+          {sug.funcoes.filter(f => !f.ajuste && !f.soNaFesta && f.faltam > 0).map(f => <label key={f.chave}>{f.rotulo} · turno {turnoSugerido(f, dados.horarioFesta.data)} (faltam {f.faltam})
+            <input name={`criar:${f.chave}`} type="number" inputMode="numeric" min={0} max={f.faltam} step={1} required defaultValue={f.faltam} /></label>)}
+          {sug.funcoes.some(f => f.ajuste) && <p className={styles.muted}>Funções que pedem ajuste na regra não entram: corrija a folga na regra de equipe.</p>}
+        </> : <p role="status">Não falta mais nenhuma vaga pela regra. Cancele para fechar.</p>}</>}
       {form.tipo === 'revogar' && <><h3 id="equipe-form-titulo">Revogar convite de {form.vaga.funcao}</h3>
         <p className={styles.muted}>O link deixa de valer na hora, inclusive numa tela que já esteja aberta.</p>
         <label>Motivo<input name="motivo" required minLength={3} maxLength={300} /></label></>}
@@ -538,7 +651,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <label><input name="ativo" type="checkbox" defaultChecked={form.prestador?.ativo ?? true} />Ativo</label></>}
       </fieldset>
       {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica; conferindo, fica desabilitado e a regra também recusa (E2). */}
-      <div className={styles.actions}><button className={styles.primary} type="submit" disabled={conferindo}>Salvar</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
+      <div className={styles.actions}><button className={styles.primary} type="submit" disabled={conferindo}>{form.tipo === 'sugestao' ? 'Criar as vagas' : 'Salvar'}</button><button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
     </form>{alertas}</section>}
 
     {!dados.vagas.length && <section className={styles.card}><p>Nenhuma vaga criada para esta festa.</p></section>}

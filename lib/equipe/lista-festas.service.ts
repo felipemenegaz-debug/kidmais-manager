@@ -5,7 +5,9 @@ import { provarTenantParaLeitura } from '../saas/provar-tenant';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
 import { localSaoPaulo } from './domain';
-import { agruparFestas, MSG_PERIODO_INVALIDO, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
+import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
+import type { Regra } from './regra-calculo';
+import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 export type { FestaDaLista } from './lista-festas';
 import type { Contexto } from './service';
 
@@ -50,7 +52,8 @@ export const SQL_LISTA_FESTAS = `WITH periodo AS (
     v.snapshot#>>'{evento,horarioInicio}' AS horario_inicio,
     v.snapshot#>>'{evento,horarioFim}' AS horario_fim,
     v.snapshot#>>'{evento,pacote,nome}' AS pacote,
-    v.snapshot#>>'{evento,convidados}' AS convidados,
+    v.snapshot#>>'{evento,pacote,id}' AS pacote_id,
+    v.snapshot#>'{evento,convidados}' AS convidados,
     v.snapshot#>>'{aniversariante,nome}' AS aniversariante_nome,
     v.snapshot#>>'{aniversariante,idadeNoEvento}' AS aniversariante_idade,
     v.snapshot#>>'{aniversariante,dataNascimento}' AS aniversariante_nascimento,
@@ -68,7 +71,7 @@ export const SQL_LISTA_FESTAS = `WITH periodo AS (
   ORDER BY evento_data, horario_inicio NULLS LAST, f.id
   LIMIT $4 OFFSET $5
 )
-SELECT p.*, va.id AS vaga_id, va.ref_data::text AS ref_data, to_char(va.ref_inicio, 'HH24:MI') AS ref_inicio, to_char(va.ref_fim, 'HH24:MI') AS ref_fim,
+SELECT p.*, va.id AS vaga_id, va.funcao, va.ref_data::text AS ref_data, to_char(va.ref_inicio, 'HH24:MI') AS ref_inicio, to_char(va.ref_fim, 'HH24:MI') AS ref_fim,
   va.ref_estabelecimento_id, va.ref_salao_id,
   CASE WHEN va.id IS NULL THEN NULL ELSE EXISTS (
     SELECT 1 FROM festa_designacoes d WHERE d.empresa_id = $1::uuid AND d.vaga_id = va.id AND d.fim_vigencia IS NULL
@@ -97,8 +100,20 @@ export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista
     // ou acabar o período. Sem filtro, o primeiro lote já decide (como antes).
     const lote = LIMITE_FESTAS + 1;
     const festas: FestaDaLista[] = [];
+    // M02-F1c.2: equipe sugerida calculada ANTES do filtro (festa completa com regra pedindo mais entra nas pendências).
+    // Catálogo da 169 e da 170 (r2, P2-3 do Astra) conferido uma vez antes de qualquer SQL nas tabelas da regra; sem as duas,
+    // a lista fica como na F1b (sem selo e fora do filtro por sugestão).
+    // Regras lidas em lote por pacote (quatro consultas, sem juntar com as vagas) e guardadas entre os lotes.
+    const regras: Map<string, Regra> | null = await sugestaoInstalada(tx) ? new Map() : null;
+    const lidos = new Set<string>();
     for (let lidas = 0; ; lidas += lote) {
-      const doLote = agruparFestas((await tx.query<Linha>(SQL_LISTA_FESTAS, [tenant.empresaComprovada, periodo.de, periodo.ate, lote, lidas])).rows);
+      const linhas = (await tx.query<Linha>(SQL_LISTA_FESTAS, [tenant.empresaComprovada, periodo.de, periodo.ate, lote, lidas])).rows;
+      if (regras) {
+        const novos = [...new Set(linhas.map(pacoteDaLinha).filter((x): x is string => !!x && !lidos.has(x)))];
+        if (novos.length) for (const [id, r] of await regrasDosPacotes(tx, tenant.empresaComprovada, novos)) regras.set(id, r);
+        for (const id of novos) lidos.add(id);
+      }
+      const doLote = agruparFestas(linhas, regras);
       festas.push(...(filtro.soIncompletas ? doLote.filter(f => f.pendente) : doLote));
       if (festas.length > LIMITE_FESTAS || doLote.length < lote) break;
     }

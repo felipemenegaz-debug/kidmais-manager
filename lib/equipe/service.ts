@@ -17,6 +17,11 @@ import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './sche
 import { diaEHora } from './convites-mensagem';
 import { tokenConflito } from './convites-dominio';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
+import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
+import {
+  conferirSelecao, entradaDoSnapshot, mesmaPrevia, reciboDoLote, MSG_SELECAO_INVALIDA, MSG_SUGESTAO_INDISPONIVEL, MSG_SUGESTAO_MUDOU, previaDe, sugestaoDaFesta,
+  type VagaAberta,
+} from './sugestao';
 
 /**
  * Equipe da festa (M02-F1). Mesma ordem das Festas: sessão (travada quando escreve) → tenant comprovado (a empresa vem
@@ -239,10 +244,12 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, em: e.criado_em, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     const abertas = saida.filter(v => !v.encerrada);
+    const podeOperar = caps.includes('FESTA_OPERAR') && !cancelada && !removida;
+    const sugestao = await sugestaoDaLeitura(tx, empresaId, c.snapshot, abertas.map(v => ({ funcao: v.funcao, temTitular: !!v.titular })), podeOperar);
     await revalidarTenant(tx, tenant);
     return {
       festaId, versaoId: c.versao_id, horarioFesta: { data: ref.data, inicio: ref.inicio, fim: ref.fim }, horarioInformado: janela !== null, cancelada, removida,
-      podeOperar: caps.includes('FESTA_OPERAR') && !cancelada && !removida, veValores: gestao,
+      podeOperar, veValores: gestao, sugestao,
       vagas: saida,
       pendentes: {
         descobertas: abertas.filter(v => !v.titular).length,
@@ -254,6 +261,20 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
       eventos,
     };
   });
+}
+
+/**
+ * Equipe sugerida no detalhe (M02-F1c.2). Só leitura: nenhum INSERT/UPDATE e nada além da retomada que a F1 já fazia.
+ * Sem a 169 E a 170 (r2, P2-3 do Astra: uma conferência de catálogo, antes de qualquer SQL nas tabelas da regra), devolve null e
+ * a tela fica como hoje. "aplicavel" exige quem pode operar a festa e uma sugestão calculada.
+ * Nunca há valor: a regra é lida sem os valores padrão.
+ */
+async function sugestaoDaLeitura(tx: DbExecutor, empresaId: string, snapshot: unknown, abertas: VagaAberta[], podeOperar: boolean) {
+  if (!await sugestaoInstalada(tx)) return null;
+  const entrada = entradaDoSnapshot(snapshot);
+  const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId])).get(entrada.pacoteId) ?? null : null;
+  const s = sugestaoDaFesta(entrada, regra, abertas);
+  return { aplicavel: podeOperar && s.ok, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -312,6 +333,79 @@ const REVOGA_OFERTA: Partial<Record<ComandoEquipe['acao'], string>> = {
   encerrar_vaga: 'A vaga foi encerrada.',
 };
 
+/**
+ * Rotina interna da criação de vaga (a mesma da criar_vaga e do lote da sugestão): INSERT com a referência da festa (versão,
+ * data, horários e unidade) e o evento VAGA_CRIADA. O turno já vem conferido (turnoReal) e os avisos já decididos. No lote,
+ * cada vaga tem o seu evento SEM a chave do lote (UNIQUE empresa_id+chave_idempotencia): a chave fica só no recibo.
+ */
+async function inserirVaga(a: Ambito, v: { funcao: string; tarefas: string; turno: Intervalo; valor: number | null; avisos: Aviso[];
+  chave: string | null; payloadHash: string | null; origem?: 'SUGESTAO' }) {
+  const { tx, s, tenant, festaId, c, ref } = a;
+  const empresaId = tenant.empresaComprovada;
+  exigirRefComData(ref);
+  const r = (await tx.query<{ id: string }>(`INSERT INTO festa_vagas(empresa_id,festa_id,funcao,tarefas,inicio,fim,valor_centavos,ref_versao_id,ref_data,ref_inicio,ref_fim,
+      ref_estabelecimento_id,ref_salao_id,criado_por)
+    VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9::date,$10::time,$11::time,$12,$13,$14) RETURNING id`,
+  [empresaId, festaId, v.funcao, v.tarefas, v.turno.inicio, v.turno.fim, v.valor, c.versao_id, ref.data, ref.inicio, ref.fim,
+    ref.estabelecimentoId ?? null, ref.salaoId ?? null, s.usuario_id])).rows[0];
+  const resultado = { vagaId: r.id };
+  await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave: v.chave, payloadHash: v.payloadHash, vagaId: r.id, tipo: 'VAGA_CRIADA',
+    dados: { funcao: v.funcao, turno: turnoJson(v.turno), avisos: v.avisos.map(x => x.tipo), ...(v.origem ? { origem: v.origem } : {}), resultado },
+    valores: v.valor !== null ? { vaga: v.valor } : null });
+  return r.id;
+}
+
+/**
+ * aplicar_sugestao (M02-F1c.2). Chega aqui depois de: sessão travada → empresa → FESTA_OPERAR → catálogo 169+170 →
+ * fechamento → contrato → fluxo (FOR UPDATE) → repetição (advisory da chave; o replay devolve o resultado gravado mesmo que a
+ * regra tenha mudado depois) → versão do contrato → festa removida ou cancelada. Aqui: regra do pacote FOR SHARE (a gravação
+ * da regra trava a mesma linha FOR UPDATE) → vagas abertas relidas sob a trava do fluxo, a mesma que a criação manual segura
+ * → déficit recalculado pela MESMA função da tela → prévia igual à vista (senão 409, nada criado) → seleção até o déficit →
+ * aviso de horário uma vez para o lote → vagas (valor nulo para todos) → um recibo SUGESTAO_APLICADA (também com zero vagas).
+ * Nunca edita turno, encerra vaga, muda termos, promove reserva nem autoriza conflito: só cria vagas novas.
+ */
+async function aplicarSugestao(a: Ambito, i: Extract<ComandoEquipe, { acao: 'aplicar_sugestao' }>) {
+  const { tx, s, tenant, festaId, c, ref, chave, payloadHash } = a;
+  const empresaId = tenant.empresaComprovada;
+  const entrada = entradaDoSnapshot(c.snapshot);
+  const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId], true)).get(entrada.pacoteId) ?? null : null;
+  exigir(regra && regra.revisao === i.regraRevisao, MSG_SUGESTAO_MUDOU);
+  const abertas = (await tx.query<VagaAberta>(`SELECT v.funcao,EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL) AS "temTitular"
+    FROM festa_vagas v WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid AND v.encerrada_em IS NULL`, [empresaId, festaId])).rows;
+  const sug = sugestaoDaFesta(entrada, regra, abertas);
+  exigir(sug.ok && mesmaPrevia(i.previa, previaDe(sug)), MSG_SUGESTAO_MUDOU);
+  const sel = conferirSelecao(sug, i.selecao);
+  exigir(sel, MSG_SELECAO_INVALIDA, 400);
+  exigirRefComData(ref);
+  const turnos = [];
+  for (const it of sel.itens) {
+    const e = it.funcao.entrada!;
+    turnos.push({ ...it, turno: await turnoReal(tx, e.data, e.horaInicio, e.horaFim) });
+  }
+  // Um aviso só para o lote: as funções cujo turno (com a folga da regra) passa do horário da festa, com os horários.
+  const janela = janelaDaFesta(ref);
+  const fora = turnos.filter(t => foraDoHorario(t.turno, janela));
+  const avisos: Aviso[] = fora.length ? [{ tipo: 'FORA_DO_HORARIO', mensagem: `${mensagemForaDoHorario(ref)} ${fora.map(t =>
+    `${t.funcao.rotulo}: ${local(t.turno.inicio).slice(11)}–${local(t.turno.fim).slice(11)}`).join('; ')}.` }] : [];
+  decidirAvisos(avisos, i.confirmarAvisos);
+  const vagaIds: string[] = [];
+  for (const t of turnos) {
+    for (let n = 0; n < t.quantidade; n++) {
+      vagaIds.push(await inserirVaga(a, { funcao: t.funcao.rotulo, tarefas: '', turno: t.turno, valor: null,
+        avisos: fora.includes(t) ? avisos : [], chave: null, payloadHash: null, origem: 'SUGESTAO' }));
+    }
+  }
+  const resultado = { vagaIds, criadas: vagaIds.length };
+  // r2 (P2-1 do Astra): cada função uma vez, com o que faltava e o que foi pedido, dimensionado para caber no CHECK da 167.
+  const pedidasPorChave = new Map(turnos.map(t => [t.funcao.chave, t.quantidade]));
+  await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave, payloadHash, tipo: 'SUGESTAO_APLICADA', dados: reciboDoLote({
+    regraRevisao: regra.revisao, faixa: sug.faixa, convidados: entrada.convidados,
+    funcoes: sug.funcoes.filter(f => !f.ajuste && !f.soNaFesta && f.faltam > 0).map(f => ({ rotulo: f.rotulo, faltavam: f.faltam, pedidas: pedidasPorChave.get(f.chave) ?? 0 })),
+    avisos: avisos.map(x => x.tipo), vagaIds,
+  }) });
+  return resultado;
+}
+
 async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unknown>> {
   const { tx, s, tenant, gestao, festaId, c, ref, chave, payloadHash } = a;
   const empresaId = tenant.empresaComprovada;
@@ -322,16 +416,10 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const avisos = await avisosDoTurno(tx, empresaId, turno, ref, null, null);
     decidirAvisos(avisos, i.confirmarAvisos);
     const valor = gestao ? (i.valorCentavos ?? null) : null;
-    const v = (await tx.query<{ id: string }>(`INSERT INTO festa_vagas(empresa_id,festa_id,funcao,tarefas,inicio,fim,valor_centavos,ref_versao_id,ref_data,ref_inicio,ref_fim,
-        ref_estabelecimento_id,ref_salao_id,criado_por)
-      VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9::date,$10::time,$11::time,$12,$13,$14) RETURNING id`,
-    [empresaId, festaId, i.funcao, i.tarefas, turno.inicio, turno.fim, valor, c.versao_id, ref.data, ref.inicio, ref.fim,
-      ref.estabelecimentoId ?? null, ref.salaoId ?? null, s.usuario_id])).rows[0];
-    const resultado = { vagaId: v.id };
-    await evento(tx, { ...base, vagaId: v.id, tipo: 'VAGA_CRIADA', dados: { funcao: i.funcao, turno: turnoJson(turno), avisos: avisos.map(x => x.tipo), resultado },
-      valores: valor !== null ? { vaga: valor } : null });
-    return resultado;
+    const vagaId = await inserirVaga(a, { funcao: i.funcao, tarefas: i.tarefas, turno, valor, avisos, chave, payloadHash });
+    return { vagaId };
   }
+  if (i.acao === 'aplicar_sugestao') return aplicarSugestao(a, i);
   const v = await vagaTravada(a, i.vagaId, i.revisao);
   // M02-F2: mudança da vaga por fora do convite revoga a oferta aberta na mesma transação (se a ação falhar, nada muda).
   const revoga = REVOGA_OFERTA[i.acao];
@@ -452,6 +540,9 @@ export async function comandarEquipe(festaId: string, raw: unknown, ctx: Context
   return withTransaction(async tx => {
     const { s, tenant } = await abrir(tx, ctx, true);
     await autorizar(tx, tenant, 'FESTA_OPERAR');
+    // M02-F1c.2: o lote da sugestão só existe com a regra (169) e o recibo (170); conferido no catálogo antes de qualquer trava
+    // de linha e antes de qualquer SQL nas tabelas da regra. Sem eles nada foi gravado por esse comando, então não há replay.
+    if (i.acao === 'aplicar_sugestao') exigir(await sugestaoInstalada(tx), MSG_SUGESTAO_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const pre = await festaNoTenant(tx, empresaId, festaId);
     exigir(pre, 'Festa não encontrada.', 404);
