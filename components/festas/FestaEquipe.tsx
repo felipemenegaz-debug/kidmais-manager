@@ -773,7 +773,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {/* Rodada 2 (P3-8): sem telefone no cadastro o WhatsApp abriria sem contato; o botão fica apagado, a tela diz por quê e o destaque passa para Copiar. */}
         {numeroWhatsApp(telefone) ? <a className={destaqueLink} href={linkWhatsApp(telefone, textoAviso)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
           aria-label={`Avisar pelo WhatsApp: ${v.titular.nome}`}>Avisar pelo WhatsApp</a>
-          : <><button type="button" disabled aria-label={`Avisar pelo WhatsApp: ${v.titular.nome} ${MSG_SEM_TELEFONE}`}>Avisar pelo WhatsApp</button><span className={styles.muted}>{MSG_SEM_TELEFONE}</span></>}
+          : <><button type="button" disabled aria-label={`Avisar pelo WhatsApp: ${v.titular.nome} ${MSG_SEM_TELEFONE}`}>Avisar pelo WhatsApp</button><span className={[styles.muted, styles.semTelefone].join(' ')}>{MSG_SEM_TELEFONE}</span></>}
         <button type="button" className={numeroWhatsApp(telefone) ? undefined : destaque} aria-label={`Copiar mensagem de aviso para ${v.titular.nome}`} onClick={() => copiar(textoAviso, `aviso:${v.id}`)}>{copiado === `aviso:${v.id}` ? 'Copiada' : 'Copiar mensagem'}</button>
         {dados.veValores && v.titular.aConfirmar && <button type="button" onClick={valor} aria-label={`Confirmar valor de ${v.titular.nome}`}>Confirmar valor</button>}
       </>
