@@ -75,7 +75,11 @@ BEGIN
      OR to_regclass('public.kidmais166_eventos_conexao_pendentes') IS NULL
      OR to_regclass('public.kidmais166_cobranca_acordadas') IS NULL OR to_regclass('public.kidmais166_eventos_referencia') IS NULL
      OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_rodadas_fila') AND indisvalid)
-          IS DISTINCT FROM 'CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id)'
+          IS DISTINCT FROM 'CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id) WHERE (dono IS NULL)'
+     OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_rodadas_reservadas') AND indisvalid)
+          IS DISTINCT FROM 'CREATE INDEX kidmais166_rodadas_reservadas ON public.pix_conciliacao_rodadas USING btree (reservada_ate) WHERE (dono IS NOT NULL)'
+     OR (SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid = to_regclass('public.kidmais166_provedor_drenando') AND indisvalid)
+          IS DISTINCT FROM 'CREATE INDEX kidmais166_provedor_drenando ON public.empresa_pix_provedor USING btree (empresa_id) WHERE (((estado)::text = ''DESCONECTADA''::text) AND (credencial_cifrada IS NOT NULL))'
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('public.kidmais166_conexao_rota()')
           AND prosrc LIKE '%INSERT INTO pix_conciliacao_rodadas (empresa_id) VALUES (NEW.empresa_id) ON CONFLICT (empresa_id) DO NOTHING%')
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.pix_provedor_eventos'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESGOTADO%')

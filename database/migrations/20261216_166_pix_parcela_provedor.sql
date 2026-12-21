@@ -100,6 +100,8 @@ CREATE TABLE empresa_pix_provedor (
   CONSTRAINT kidmais166_provedor_empresa_id_uk UNIQUE (empresa_id, id)
 );
 CREATE UNIQUE INDEX kidmais166_provedor_uma_ativa ON empresa_pix_provedor (empresa_id) WHERE estado <> 'DESCONECTADA';
+-- Desconectadas com credencial ainda por apagar (checagem de trabalho do ciclo): as versões já drenadas ficam fora.
+CREATE INDEX kidmais166_provedor_drenando ON empresa_pix_provedor (empresa_id) WHERE estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL;
 
 -- Rota do webhook: só hash do código, empresa e conexão. Mantida pelos gatilhos da conexão (nasce com ela; some quando a
 -- credencial é apagada, depois da drenagem).
@@ -263,7 +265,9 @@ CREATE TABLE pix_conciliacao_rodadas (
 );
 REVOKE ALL ON pix_conciliacao_rodadas FROM PUBLIC;
 -- Fila do ciclo (uma linha por empresa, criada com a conexão): o ciclo lê só um lote, nesta ordem, sem passar pelas rotas.
-CREATE INDEX kidmais166_rodadas_fila ON pix_conciliacao_rodadas (concluida_em NULLS FIRST, empresa_id);
+-- Só as livres (sem rodada viva) ficam na ordem do rodízio; as reservadas, pelo prazo, para achar só as vencidas.
+CREATE INDEX kidmais166_rodadas_fila ON pix_conciliacao_rodadas (concluida_em NULLS FIRST, empresa_id) WHERE dono IS NULL;
+CREATE INDEX kidmais166_rodadas_reservadas ON pix_conciliacao_rodadas (reservada_ate) WHERE dono IS NOT NULL;
 
 -- Empresa dona da parcela pela cadeia completa (nunca pelo pedido).
 CREATE FUNCTION kidmais166_empresa_da_cadeia(parcela uuid, plano uuid, pagamento uuid) RETURNS uuid LANGUAGE sql STABLE

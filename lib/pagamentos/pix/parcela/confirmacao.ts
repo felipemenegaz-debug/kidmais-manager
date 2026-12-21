@@ -24,11 +24,12 @@
  * baixa manual: confirmar e "Já conferi" são escrita (POST: só COMPLETO; SOMENTE_LEITURA e BLOQUEADO recusam com
  * ASSINATURA_NECESSARIA, nada gravado e nenhuma chamada ao provedor), conferida no início da primeira transação e de novo
  * no início da transação que grava; a lista é leitura do financeiro (GET: SOMENTE_LEITURA lê, BLOQUEADO recusa).
+ * r27: na transação que grava, a última checagem (sessão vigente + comercial, quemAgeAindaPode) vem DEPOIS das travas.
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { auditarRecebimento } from '../../../financeiro/servico.ts';
 import type { TenantComprovado } from '../../../saas/provar-tenant.ts';
-import { acessoComercialPermite, exigirSessaoIdentificada, noTenantComSessaoVigente, type SessaoPix } from './autorizacao.ts';
+import { acessoComercialPermite, exigirSessaoIdentificada, noTenantComSessaoVigente, quemAgeAindaPode, type SessaoPix } from './autorizacao.ts';
 import { registrarRecebimentoPagamento, travarPagamentoParaPix } from '../../services/pagamento.service';
 import { centavosParaDinheiro } from '../../services/financeiro-core';
 import type { ProvedorPix } from '../provedor/contrato.ts';
@@ -163,6 +164,10 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoPix, 
       // r25 G1: de novo, primeiro na transação que grava: a situação pode ter mudado durante a consulta ao provedor.
       if (!await acessoComercialPermite(tx, tenant, 'POST')) return SEM_ASSINATURA;
       const travado = await travarLinha(tx, tenant, l.id, true);
+      // r27 P1 (G1): a ÚLTIMA checagem de quem age vem DEPOIS de todas as travas (pagamento → conta → cobrança → linha) e
+      // antes de qualquer gravação ou retorno: o teste comercial ou a inatividade podem vencer durante a espera. Depois
+      // daqui nenhuma trava nova espera (registrarRecebimentoPagamento retoma a do pagamento, já nossa).
+      if (!await quemAgeAindaPode(tx, sessao, tenant, 'POST')) return SEM_ASSINATURA;
       if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
       const { c: atual, l: linha } = travado;
       // Os ids que o clique viu (só os da referência da cobrança) ficam ligados em QUALQUER desfecho.
@@ -349,6 +354,8 @@ export async function jaConferi(deps: DepsPix, sessao: SessaoPix, pedido: Pedido
     if (!await acessoComercialPermite(tx, tenant, 'POST')) return SEM_ASSINATURA;
     if (!await pixProvedorInstalado(tx)) return { ok: false, motivo: 'INDISPONIVEL' };
     const travado = await travarLinha(tx, tenant, pedido.linhaId, false);
+    // r27: a última checagem de quem age, depois das travas e antes do retorno idempotente ou da gravação.
+    if (!await quemAgeAindaPode(tx, sessao, tenant, 'POST')) return SEM_ASSINATURA;
     if (!travado) return { ok: false, motivo: 'NAO_ENCONTRADA' };
     const { c, l } = travado;
     if (l.estado === 'RESOLVIDO') return jaResolvida(l, 'VISTO');

@@ -43,7 +43,7 @@ type Banco = typeof import("./banco.ts");
 type Servico = typeof import("../../services/pagamento.service.ts");
 type Confirmacao = typeof import("./confirmacao.ts");
 const { emitirPixDaParcela } = carregar<Emissao>("lib/pagamentos/pix/parcela/emissao.ts");
-const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPixParcelas, registrarLinha, contradizSugestao, SELECAO_DO_CICLO } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
+const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPixParcelas, registrarLinha, contradizSugestao, SELECAO_DO_CICLO, CHECAGEM_DE_TRABALHO } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
 const { registrarRecebimentoPagamento } = carregar<Servico>("lib/pagamentos/services/pagamento.service.ts");
 const { receberWebhookPix } = carregar<Webhook>("lib/pagamentos/pix/parcela/webhook.ts");
 const { conectarProvedorPix, desconectarProvedorPix } = carregar<Conexao>("lib/pagamentos/pix/parcela/conexao.ts");
@@ -2650,18 +2650,14 @@ test("r26 P2 ciclo: a fila nasce com a conexão (reconexões não duplicam); a s
     for (let i = 0; i < 5; i += 1) await R.empresa(`cred-r26-ciclo-${i}`);
     const LOTE = 3;
 
-    // Plano real (ANALYZE): Limit sobre Index Scan do índice da fila, que entrega só o lote; as rotas não aparecem. Sequência,
-    // bitmap e ordenação desligadas para o planejador não trocar o índice por varredura em tabela pequena.
+    // Plano real (ANALYZE): r27, as duas buscas pelos índices parciais (livres e reservas vencidas), cada uma entregando no
+    // máximo o lote, sem linha descartada por filtro; as rotas não aparecem. Sequência e bitmap desligados para o
+    // planejador não trocar os índices por varredura em tabela pequena.
     await R.db.query("BEGIN");
     try {
-      for (const s of ["enable_seqscan", "enable_bitmapscan", "enable_sort"]) await R.db.query(`SET LOCAL ${s} = off`);
-      type No = { "Node Type": string; "Index Name"?: string; "Actual Rows"?: number; Plans?: No[] };
-      const plano = (await R.db.query<{ "QUERY PLAN": Array<{ Plan: No }> }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${SELECAO_DO_CICLO.replace("$1", String(LOTE))}`)).rows[0]["QUERY PLAN"][0].Plan;
-      assert.equal(plano["Node Type"], "Limit", JSON.stringify(plano));
-      const filho = plano.Plans![0];
-      assert.deepEqual([filho["Node Type"], filho["Index Name"]], ["Index Scan", "kidmais166_rodadas_fila"], JSON.stringify(plano));
-      assert.ok(filho["Actual Rows"]! <= LOTE, `o índice entrega só o lote (${filho["Actual Rows"]})`);
-      assert.equal(JSON.stringify(plano).includes("pix_provedor_rotas"), false, "as rotas não são lidas");
+      for (const s of ["enable_seqscan", "enable_bitmapscan"]) await R.db.query(`SET LOCAL ${s} = off`);
+      const plano = await planoReal(R.db, SELECAO_DO_CICLO.replaceAll("$1", String(LOTE)));
+      conferirSelecao(plano, LOTE);
     } finally {
       await R.db.query("ROLLBACK");
     }
@@ -2691,6 +2687,291 @@ test("r26 P2 ciclo: a fila nasce com a conexão (reconexões não duplicam); a s
       await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, LOTE);
       ciclos += 1;
     }
+  } finally {
+    await R.fechar();
+  }
+});
+
+// ------------------------------------------------------------------ r27
+
+type NoPlano = { "Node Type": string; "Index Name"?: string; "Relation Name"?: string; "Actual Rows"?: number; "Actual Loops"?: number;
+  "Rows Removed by Filter"?: number; "Rows Removed by Index Recheck"?: number; Plans?: NoPlano[] };
+/** Plano executado de verdade (EXPLAIN ANALYZE, JSON). */
+async function planoReal(db: Client, sql: string): Promise<NoPlano> {
+  return (await db.query<{ "QUERY PLAN": Array<{ Plan: NoPlano }> }>(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`)).rows[0]["QUERY PLAN"][0].Plan;
+}
+function nosDo(plano: NoPlano): NoPlano[] {
+  return [plano, ...(plano.Plans ?? []).flatMap(nosDo)];
+}
+/** Nenhum nó descarta linha lida (filtro ou recheck) e nenhuma tabela é varrida inteira. */
+function semLinhaDescartada(plano: NoPlano) {
+  for (const no of nosDo(plano)) {
+    assert.notEqual(no["Node Type"], "Seq Scan", JSON.stringify(plano));
+    assert.equal(no["Rows Removed by Filter"] ?? 0, 0, `linhas descartadas por filtro em ${no["Node Type"]} ${no["Index Name"] ?? ""}: ${JSON.stringify(plano)}`);
+    assert.equal(no["Rows Removed by Index Recheck"] ?? 0, 0, JSON.stringify(plano));
+  }
+}
+/**
+ * r27 P2 (seleção do ciclo): só os dois índices parciais da fila (livres na ordem do rodízio; reservadas pelo prazo, para
+ * achar só as vencidas), cada um entregando no máximo o lote, sem descartar linha; as rotas não são lidas.
+ */
+function conferirSelecao(plano: NoPlano, lote: number) {
+  const indices = nosDo(plano).filter((no) => no["Node Type"].startsWith("Index"));
+  assert.ok(indices.some((no) => no["Index Name"] === "kidmais166_rodadas_fila"), `busca das livres pelo índice da fila: ${JSON.stringify(plano)}`);
+  for (const no of indices) {
+    assert.ok(["kidmais166_rodadas_fila", "kidmais166_rodadas_reservadas"].includes(no["Index Name"]!), `índice inesperado ${no["Index Name"]}: ${JSON.stringify(plano)}`);
+    assert.ok((no["Actual Rows"] ?? 0) * (no["Actual Loops"] ?? 1) <= lote, `o índice ${no["Index Name"]} entrega só o lote (${no["Actual Rows"]})`);
+  }
+  semLinhaDescartada(plano);
+  assert.equal(JSON.stringify(plano).includes("pix_provedor_rotas"), false, "as rotas não são lidas");
+}
+
+/**
+ * r27: empresa no fim do teste (SOMENTE_LEITURA) mantida em COMPLETO por uma cortesia. Revogar a cortesia (outra pessoa,
+ * sem tocar em empresa, usuário, membership, pagamento, cobrança, conexão ou linha, que os serviços travam) derruba o acesso
+ * a COMPLETO no meio de uma espera por trava, sem criar outra espera.
+ */
+async function comCortesia(db: Client, E: Empresa) {
+  const admin = await usuario(db);
+  const id = await umId(db, `INSERT INTO empresa_excecoes_comerciais (empresa_id, tipo, valida_ate, motivo, criado_por)
+    VALUES ($1::uuid, 'CORTESIA', clock_timestamp() + interval '1 day', 'Cortesia do teste r27', $2::uuid) RETURNING id`, [E.id, admin]);
+  await nivelComercial(db, E.id, "SOMENTE_LEITURA");
+  return (c: Client) => c.query(`UPDATE empresa_excecoes_comerciais SET revogada_em = clock_timestamp(), revogada_por = $2::uuid,
+    motivo_revogacao = 'Revogada no teste r27' WHERE id = $1::uuid`, [id, admin]);
+}
+const fotoLinha = async (db: Client, id: string) => (await db.query<{ estado: string; revisao: number; resolvido_por: string | null; resolucao: string | null }>(
+  `SELECT estado, revisao, resolvido_por::text, resolucao FROM pix_a_conferir WHERE id = $1::uuid`, [id])).rows[0];
+const fotoCobranca = async (db: Client, id: string) => JSON.stringify((await db.query<{ j: unknown }>(
+  `SELECT to_jsonb(c) - 'atualizado_em' AS j FROM parcela_cobrancas_pix c WHERE id = $1::uuid`, [id])).rows[0].j);
+
+test("r27 P1 (G1): o acesso comercial que cai enquanto o clique ou o 'Já conferi' espera a trava recusa depois das travas; nenhum recebimento, linha aberta na mesma revisão", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    // a) Clique: a outra conexão segura a linha da lista (a última trava do clique); a leitura e a observação não a pedem,
+    //    então o clique para nela já com pagamento, conta e cobrança travados (e depois da prova de tenant e da checagem do
+    //    início); a cortesia é revogada e a trava solta. Só a checagem depois das travas vê.
+    const cred = "cred-r27-p1";
+    const { E } = await R.empresa(cred);
+    const revogar = await comCortesia(R.db, E);
+    const p = await R.pronta(E, cred);
+    const antes = await fotoLinha(R.db, p.linha.id);
+    const cobAntes = await fotoCobranca(R.db, p.cob.id);
+    await R.db2.query("BEGIN");
+    let clique: Promise<unknown>;
+    try {
+      await R.db2.query(`SELECT 1 FROM pix_a_conferir WHERE id = $1::uuid FOR UPDATE`, [p.linha.id]);
+      clique = R.clicar(E, p.linha);
+      await R.esperarTrava(R.db2, R.pid1);
+      const travadas = (await R.db2.query<{ r: string }>(`SELECT DISTINCT c.relname AS r FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+        WHERE l.pid = $1 AND l.granted AND l.mode = 'RowShareLock'`, [R.pid1])).rows.map((x) => x.r);
+      for (const t of ["pagamentos", "parcela_cobrancas_pix", "pix_a_conferir"]) assert.ok(travadas.includes(t), `o clique já pediu ${t} FOR UPDATE: ${travadas}`);
+      await revogar(R.db2);
+      await R.db2.query("COMMIT");
+    } catch (e) {
+      await R.db2.query("ROLLBACK");
+      throw e;
+    }
+    assert.deepEqual(await clique, { ok: false, motivo: "ASSINATURA_NECESSARIA" });
+    assert.equal((await recebimentos(R.db, p.c.pagamento)).length, 0, "nenhum recebimento");
+    assert.deepEqual(await fotoLinha(R.db, p.linha.id), antes, "linha aberta, mesma revisão, sem resolução");
+    assert.equal(antes.estado, "ABERTO");
+    assert.equal(await fotoCobranca(R.db, p.cob.id), cobAntes, "cobrança como estava");
+
+    // b) "Já conferi" numa CONFERIR: a outra conexão segura a própria linha; o acesso cai durante a espera.
+    const credB = "cred-r27-p1-visto";
+    const { E: B } = await R.empresa(credB);
+    const revogarB = await comCortesia(R.db, B);
+    const e2 = await R.emitida(B);
+    await R.gravarLinha(e2.cob, B, e2.c.parcelas[0], { tipo: "CONFERIR", evidencias: ["TESTE:r27"] });
+    const l = (await linhaAberta(R.db, e2.c.parcelas[0]))!;
+    const antesB = await fotoLinha(R.db, l.id);
+    const cobB = await fotoCobranca(R.db, e2.cob.id);
+    await R.db2.query("BEGIN");
+    let visto: Promise<unknown>;
+    try {
+      await R.db2.query(`SELECT 1 FROM pix_a_conferir WHERE id = $1::uuid FOR UPDATE`, [l.id]);
+      visto = jaConferi(R.deps(), sessaoDe(B), { linhaId: l.id, revisao: l.revisao });
+      await R.esperarTrava(R.db2, R.pid1);
+      await revogarB(R.db2);
+      await R.db2.query("COMMIT");
+    } catch (e) {
+      await R.db2.query("ROLLBACK");
+      throw e;
+    }
+    assert.deepEqual(await visto, { ok: false, motivo: "ASSINATURA_NECESSARIA" });
+    assert.deepEqual(await fotoLinha(R.db, l.id), antesB, "linha aberta, mesma revisão, sem resolvido_por");
+    assert.equal(await fotoCobranca(R.db, e2.cob.id), cobB, "cobrança no estado anterior");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r27 P2 emissão (reuso): o acesso que cai enquanto a emissão espera a trava da cobrança ATIVA recusa EMISSAO_SUSPENSA; a cobrança fica, nenhum QR, nenhum POST", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-r27-reuso");
+    const revogar = await comCortesia(R.db, E);
+    const e = await R.emitida(E);
+    const cobAntes = await fotoCobranca(R.db, e.cob.id);
+    const posts = postsDeCobranca(R.sim);
+    const chamadas = R.sim.chamadas.length;
+    await R.db2.query("BEGIN");
+    let emissao: Promise<unknown>;
+    try {
+      await R.db2.query(`SELECT 1 FROM parcela_cobrancas_pix WHERE id = $1::uuid FOR UPDATE`, [e.cob.id]);
+      emissao = emitirPixDaParcela(R.deps(), E.id, e.c.parcelas[0]);
+      await R.esperarTrava(R.db2, R.pid1);
+      await revogar(R.db2);
+      await R.db2.query("COMMIT");
+    } catch (x) {
+      await R.db2.query("ROLLBACK");
+      throw x;
+    }
+    assert.deepEqual(await emissao, { ok: false, motivo: "EMISSAO_SUSPENSA" }, "nenhum QR com a empresa suspensa");
+    assert.equal(await fotoCobranca(R.db, e.cob.id), cobAntes, "a cobrança ATIVA fica como estava (id, QR, estado)");
+    assert.equal((await cobrancas(R.db, e.c.parcelas[0])).length, 1, "nenhuma reserva nova");
+    assert.equal(postsDeCobranca(R.sim), posts, "nenhum POST /payments");
+    assert.equal(R.sim.chamadas.length, chamadas, "nenhuma chamada ao provedor");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r27 P2 emissão (virada do dia): o dia de Brasília que vira durante a busca do cliente com o vencimento reservado já passado não envia o vencimento passado; a reserva vira FALHOU e a emissão é refeita com o dia vigente", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-r27-dia");
+    // Parcela vencida: o vencimento enviado é o dia de Brasília da reserva (o vencimento da parcela já passou).
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: somarDias(HOJE, -5) }]);
+    const ONTEM = somarDias(HOJE, -1);
+    const antes = Date.parse(`${ONTEM}T23:59:50-03:00`);
+    let virou = false;
+    const agora = () => new Date(virou ? antes + 60_000 : antes);
+    assert.equal(hojeBrasilia(agora()), ONTEM);
+    const vencimentos: string[] = [];
+    const fetch = (async (url: string, init: RequestInit) => {
+      const metodo = String(init.method ?? "GET");
+      const caminho = new URL(String(url)).pathname;
+      if (!virou && metodo === "GET" && caminho.endsWith("/customers")) virou = true;
+      if (metodo === "POST" && caminho.endsWith("/payments")) vencimentos.push(String((JSON.parse(String(init.body)) as { dueDate: unknown }).dueDate));
+      return R.sim.fetch(url, init);
+    }) as Sim["fetch"];
+    const eventos: string[] = [];
+    const resultado = await emitirPixDaParcela(R.deps({ fetch, agora, log: (evento: string) => { eventos.push(evento); } }), E.id, c.parcelas[0]);
+    assert.equal(virou, true, "o dia virou durante a busca do cliente");
+    assert.equal(hojeBrasilia(agora()), HOJE);
+    assert.deepEqual(vencimentos, [HOJE], "um POST /payments, com o vencimento do dia vigente; nunca o de ontem");
+    const r = ok(resultado);
+    assert.equal(r.vencimento, HOJE);
+    const lista = await cobrancas(R.db, c.parcelas[0]);
+    assert.deepEqual(lista.map((x) => [x.estado, x.vencimento]), [["FALHOU", ONTEM], ["ATIVA", HOJE]], "a reserva de ontem não foi enviada e libera a parcela");
+    assert.equal(lista[0].id_externo, null);
+    assert.equal(r.cobrancaId, lista[1].id);
+    assert.ok(eventos.includes("pix_parcela_emissao_dia_virou"), "a refeita fica no log");
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r27 P2 ciclo: muitas reservas vivas à frente não são percorridas pela seleção; versões drenadas não são percorridas pela checagem de trabalho (índices parciais, sem linha descartada)", { skip: !opt(), timeout: 600_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    // a) Seleção: 300 rodadas vivas de outros processos, todas "nunca rodou" (a frente do rodízio), e algumas livres.
+    for (let i = 0; i < 3; i += 1) await R.empresa(`cred-r27-ciclo-${i}`);
+    const LOTE = 3;
+    await R.db.query("BEGIN");
+    try {
+      await R.db.query(`WITH e AS (
+          INSERT INTO empresas (codigo, nome, status) SELECT 'r27v' || g || substr(md5(random()::text), 1, 6), 'r27 viva ' || g, 'PROVISIONAMENTO'
+            FROM generate_series(1, 300) g RETURNING id)
+        INSERT INTO pix_conciliacao_rodadas (empresa_id, dono, reservada_ate, concluida_em)
+          SELECT id, gen_random_uuid(), clock_timestamp() + interval '1 hour', NULL FROM e`);
+      await R.db.query("ANALYZE pix_conciliacao_rodadas");
+      const vivas = Number((await R.db.query<{ n: string }>(`SELECT count(*)::text AS n FROM pix_conciliacao_rodadas WHERE dono IS NOT NULL AND reservada_ate > clock_timestamp()`)).rows[0].n);
+      assert.ok(vivas >= 300, "reservas vivas à frente");
+      for (const s of ["enable_seqscan", "enable_bitmapscan"]) await R.db.query(`SET LOCAL ${s} = off`);
+      conferirSelecao(await planoReal(R.db, SELECAO_DO_CICLO.replaceAll("$1", String(LOTE))), LOTE);
+      const escolhidas = (await R.db.query<{ empresa_id: string }>(SELECAO_DO_CICLO, [LOTE])).rows.map((x) => x.empresa_id);
+      assert.equal(escolhidas.length, LOTE);
+      const vivasEscolhidas = (await R.db.query(`SELECT 1 FROM pix_conciliacao_rodadas WHERE empresa_id = ANY($1::uuid[]) AND dono IS NOT NULL`, [escolhidas])).rowCount;
+      assert.equal(vivasEscolhidas, 0, "nenhuma rodada viva selecionada");
+    } finally {
+      await R.db.query("ROLLBACK");
+    }
+
+    // b) Checagem de trabalho: 20 reconexões deixam 20 versões DESCONECTADAS; com as credenciais apagadas (drenadas), a
+    //    checagem acha só pelo índice das que ainda têm credencial, sem ler as drenadas.
+    const cred = "cred-r27-drenadas";
+    const { E } = await R.empresa(cred);
+    for (let i = 0; i < 20; i += 1) {
+      await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() });
+      await conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+    }
+    await R.db.query("BEGIN");
+    try {
+      await R.db.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+      const pendentes = await R.db.query(`UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
+          credencial_apagada_em = clock_timestamp() WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL`, [E.id]);
+      assert.equal(pendentes.rowCount, 20, "20 versões drenadas");
+      await R.db.query("ANALYZE empresa_pix_provedor");
+      for (const s of ["enable_seqscan", "enable_bitmapscan"]) await R.db.query(`SET LOCAL ${s} = off`);
+      const sql = CHECAGEM_DE_TRABALHO.replaceAll("$1::uuid", `'${E.id}'::uuid`);
+      const plano = await planoReal(R.db, sql);
+      const doProvedor = nosDo(plano).filter((no) => no["Relation Name"] === "empresa_pix_provedor");
+      assert.deepEqual(doProvedor.map((no) => no["Index Name"]), ["kidmais166_provedor_drenando"], JSON.stringify(plano));
+      semLinhaDescartada(plano);
+      assert.equal((await R.db.query(CHECAGEM_DE_TRABALHO, [E.id])).rowCount, 0, "drenada e sem cobrança: nada a fazer");
+    } finally {
+      await R.db.query("ROLLBACK");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r27 P3: sessão inativa tentando 'Já conferi' numa CONFERIR ainda ABERTA recusa; linha aberta, mesma revisão, sem resolvido_por, cobrança como estava", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-r27-p3");
+    const e = await R.emitida(E);
+    await R.gravarLinha(e.cob, E, e.c.parcelas[0], { tipo: "CONFERIR", evidencias: ["TESTE:r27-p3"] });
+    const l = (await linhaAberta(R.db, e.c.parcelas[0]))!;
+    const antes = await fotoLinha(R.db, l.id);
+    const cob = await fotoCobranca(R.db, e.cob.id);
+    await R.db.query(`UPDATE sessoes_administrativas SET criado_em = clock_timestamp() - interval '2 hours', ultima_atividade_em = clock_timestamp() - interval '31 minutes'
+      WHERE id = $1::uuid`, [E.sessao.id]);
+    await assert.rejects(jaConferi(R.deps(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }), SEM_AUTENTICACAO);
+    assert.deepEqual(await fotoLinha(R.db, l.id), { ...antes, estado: "ABERTO", resolvido_por: null, resolucao: null });
+    assert.equal(await fotoCobranca(R.db, e.cob.id), cob, "cobrança no estado anterior (não aposentada)");
+    // A mesma linha, com outra sessão vigente: o "Já conferi" passa (a recusa era só da sessão).
+    const E2 = await novaSessao(R.db, E);
+    ok(await jaConferi(R.deps(), sessaoDe(E2), { linhaId: l.id, revisao: l.revisao }));
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("r27 varredura: desconectar com a reautenticação vencendo enquanto espera a trava da conexão recusa depois da trava; a conexão segue ATIVA", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E, conexao } = await R.empresa("cred-r27-desconectar");
+    await R.db.query(`UPDATE usuarios_administrativos SET senha_alterada_em = clock_timestamp() - interval '1 day' WHERE id = $1::uuid`, [E.gestor]);
+    await R.db.query(`UPDATE sessoes_administrativas SET criado_em = clock_timestamp() - interval '1 hour', autenticado_em = clock_timestamp() WHERE id = $1::uuid`, [E.sessao.id]);
+    const id = (conexao as { id?: string }).id ?? (await R.db.query<{ id: string }>(`SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA'`, [E.id])).rows[0].id;
+    await R.db2.query("BEGIN");
+    let desconexao: Promise<unknown>;
+    try {
+      await R.db2.query(`SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid FOR UPDATE`, [id]);
+      desconexao = desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() });
+      await R.esperarTrava(R.db2, R.pid1);
+      await R.db2.query(`UPDATE sessoes_administrativas SET autenticado_em = clock_timestamp() - interval '6 minutes' WHERE id = $1::uuid`, [E.sessao.id]);
+      await R.db2.query("COMMIT");
+    } catch (x) {
+      await R.db2.query("ROLLBACK");
+      throw x;
+    }
+    await assert.rejects(desconexao, (e: { code?: string }) => e.code === "PERFIL_REAUTENTICACAO");
+    assert.equal((await R.db.query(`SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND estado = 'ATIVA' AND credencial_cifrada IS NOT NULL`, [id])).rowCount, 1, "a conexão segue");
   } finally {
     await R.fechar();
   }

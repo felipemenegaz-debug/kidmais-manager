@@ -27,7 +27,7 @@ import { ProvedorPixError, type AmbienteProvedor, type ProvedorCodigo, type Prov
 import { cifrarCredencialPix, decifrarCredencialPix } from '../provedor/credencial.ts';
 import { falsoPermitido, simuladorLocal } from '../provedor/falso.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
-import { acessoComercialPermite, exigirReautenticacaoNaTransacao, exigirSessaoIdentificada, noTenantComSessaoVigente } from './autorizacao.ts';
+import { acessoComercialPermite, exigirReautenticacaoNaTransacao, exigirSessaoIdentificada, noTenantComSessaoVigente, quemAgeAindaPode } from './autorizacao.ts';
 
 /** Texto curto da recusa comercial (o detalhe da situação fica na tela de Assinatura). */
 const SEM_ASSINATURA = 'A situação da assinatura não permite conectar a conta de recebimento Pix.';
@@ -143,6 +143,10 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
       dadosAntes: null, dadosDepois: { empresaId, provedor, ambiente, versao },
       origem: 'ADMIN_PIX', requestId: ctx.requestId, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
     }, t);
+    // r27: a última checagem de quem age vem depois do INSERT, antes do COMMIT, e desfaz tudo se recusar. Defesa em
+    // profundidade: outra transação que insira conexão desta empresa toma FOR KEY SHARE em empresas (FK), o que conflita
+    // com o FOR UPDATE do tenant; por isso a espera acontece antes das checagens acima, não no INSERT.
+    if (!await quemAgeAindaPode(t, sessao, revalidado, 'POST', true)) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
     return id;
   }));
   return { conexaoId, codigoWebhook: codigo, tokenWebhook: token, ambiente };
@@ -162,6 +166,8 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
     const empresaId = tenant.empresaComprovada;
     await escopoPix(t, empresaId);
     const conexao = (await t.query<{ id: string }>(`SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA' FOR UPDATE`, [empresaId])).rows[0];
+    // r27: a última checagem de quem age (sessão vigente e reautenticação pelo relógio do banco) depois da trava da conexão.
+    await quemAgeAindaPode(t, sessao, tenant, null, true);
     if (!conexao) erro('PIX_NAO_CONECTADO', 'Nenhuma conta de recebimento Pix conectada.', 404);
     await t.query(
       `UPDATE empresa_pix_provedor SET estado = 'DESCONECTADA', desconectado_por = $2::uuid, desconectado_em = clock_timestamp() WHERE id = $1::uuid`,

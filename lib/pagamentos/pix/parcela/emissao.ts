@@ -6,10 +6,11 @@
  *      aberta na lista da parcela = nenhum QR. Cobrança ATIVA do mesmo saldo, vencimento e QR válido é reaproveitada; com
  *      saldo ou vencimento diferente ou QR vencido, é aposentada SÓ do nosso lado (nenhum DELETE; aviso sobre ela abre CONFERIR) e uma nova
  *      CRIANDO é reservada na mesma transação (o id dela é a externalReference). Duas chamadas simultâneas: o índice
- *      parcial e a trava do pagamento deixam uma só.
+ *      parcial e a trava do pagamento deixam uma só. r27: a situação comercial e o dia de Brasília são lidos DEPOIS da
+ *      última trava (a cobrança aberta FOR UPDATE), antes de reaproveitar ou reservar.
  *   2. Rede: cliente (só nome e CPF/CNPJ) e POST da cobrança ("Parcela N", sem multa nem juros; vencida = hoje). Antes do
  *      cliente e de novo antes do POST, uma transação curta confere situação comercial (r26), conexão ATIVA e reserva
- *      CRIANDO (r20 P2).
+ *      CRIANDO (r20 P2), e (r27) o vencimento reservado ainda não passou; passou = refaz a emissão uma vez (DIA_VIROU).
  *   3. Transação: ATIVA com o QR, entregue só sem linha aberta na parcela, com o QR ainda válido (vencido = EXPIRADA) e com
  *      a empresa ainda podendo emitir (suspensa = fica ATIVA, QR não sai); ou
  *      aposentada com linha CONFERIR (o POST voltou sem poder ser paga como Pix); ou INCERTA (enviado sem resposta
@@ -53,16 +54,32 @@ type Preparada = { tipo: 'pronta'; resultado: ResultadoEmissao } | {
   nome: string; documento: string;
 };
 
+/**
+ * r27 P2 (virada do dia): o vencimento da reserva sai do dia de Brasília calculado SOB as travas (relógio de deps), e as
+ * conferências da rede recusam (DIA_VIROU) se ele já passou antes do POST /payments: a reserva não enviada vira FALHOU
+ * (libera a parcela) e a emissão é refeita UMA vez, do zero, com o dia vigente (nova reserva, mesmas checagens). Nenhum
+ * vencimento passado chega ao provedor. Se o dia virar de novo na segunda tentativa (só com um relógio defeituoso), a
+ * recusa é limpa: PIX_INDISPONIVEL com a reserva FALHOU, e a próxima emissão começa na hora.
+ */
 export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parcelaId: string): Promise<ResultadoEmissao> {
   if (!flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', deps.env)) return { ok: false, motivo: 'EMISSAO_DESLIGADA' };
   if (!UUID_PIX.test(parcelaId)) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
-  const hoje = hojeBrasilia(deps.agora());
+  const primeira = await emitirUmaVez(deps, empresaId, parcelaId);
+  if (primeira !== DIA_VIROU) return primeira;
+  deps.log?.('pix_parcela_emissao_dia_virou', { refeita: true });
+  const segunda = await emitirUmaVez(deps, empresaId, parcelaId);
+  return segunda === DIA_VIROU ? { ok: false, motivo: 'PIX_INDISPONIVEL' } : segunda;
+}
 
+const DIA_VIROU = Symbol('DIA_VIROU');
+
+async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string): Promise<ResultadoEmissao | typeof DIA_VIROU> {
   const preparada = await deps.transacao<Preparada>(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_INDISPONIVEL' } };
     const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
     if (!cadeia) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' } };
     // r25 G1: cobrança nova em nome do buffet só com a assinatura em acesso COMPLETO (autorizacao.ts); nada reservado.
+    // Checagem cedo (falha rápida); a que vale é a de depois das travas, abaixo.
     if (!await empresaPodeEmitir(tx, empresaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'EMISSAO_SUSPENSA' } };
     await travarPagamentoParaPix(tx, empresaId, cadeia.pagamento_id);
     await escopoPix(tx, empresaId);
@@ -70,12 +87,18 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     // CRIANDO ser gravada e a aposenta; se desconectou antes, a releitura depois da espera não acha ATIVA.
     const conexao = await conexaoAtiva(tx, empresaId, true);
     if (!conexao) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_NAO_CONECTADO' } };
-    const titulo = await tituloElegivel(tx, empresaId, cadeia, hoje);
-    if (!titulo) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_SEM_SALDO' } };
-    if (await linhaAberta(tx, empresaId, parcelaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_CONFERENCIA' } };
+    // A última trava da reserva: a cobrança aberta da parcela (FOR UPDATE). Tudo o que depende do relógio vem depois dela.
     const aberta = (await tx.query<LinhaCobranca>(
       `SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND parcela_id = $2::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA') FOR UPDATE`,
       [empresaId, parcelaId])).rows[0];
+    // r27 P2: a ÚLTIMA checagem comercial, DEPOIS de todas as travas e antes de reaproveitar (devolver o QR) ou reservar:
+    // o teste pode vencer durante a espera. Suspensa: nada gravado, a cobrança ATIVA fica como está (D-CF-1).
+    if (!await empresaPodeEmitir(tx, empresaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'EMISSAO_SUSPENSA' } };
+    // r27 P2: o dia de Brasília lido sob as travas (relógio de deps), não antes da espera.
+    const hoje = hojeBrasilia(deps.agora());
+    const titulo = await tituloElegivel(tx, empresaId, cadeia, hoje);
+    if (!titulo) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PARCELA_SEM_SALDO' } };
+    if (await linhaAberta(tx, empresaId, parcelaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_CONFERENCIA' } };
     if (aberta) {
       if (aberta.estado !== 'ATIVA') return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: aberta.id } };
       const mesmoVencimento = aberta.parcela_vencimento === titulo.vencimento;
@@ -113,7 +136,8 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
   let falha: 'FALHOU' | 'INCERTA' | null = null;
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   // r26 P2: ou a situação comercial deixou de permitir emitir (EMISSAO_SUSPENSA) antes do POST /payments.
-  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | 'EMISSAO_SUSPENSA' | null = null;
+  // r27 P2: ou o dia de Brasília virou e o vencimento reservado já passou (DIA_VIROU, interno: a emissão é refeita).
+  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | 'EMISSAO_SUSPENSA' | 'DIA_VIROU' | null = null;
   // r26 P3: exceção LOCAL dentro do gancho antesDeCriar (banco, por exemplo). O adaptador a converte em NAO_ENVIADO; a
   // origem é guardada aqui e relançada, para a família ver PIX_INDISPONIVEL e não recusa do provedor.
   let erroDoGancho: { erro: unknown } | null = null;
@@ -141,6 +165,8 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
         `SELECT estado FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid AND conexao_id = $3::uuid`,
         [preparada.cobrancaId, empresaId, preparada.conexaoId])).rows[0];
       if (reserva?.estado !== 'CRIANDO') return { parada: 'PIX_EM_ANDAMENTO' as const };
+      // r27 P2: vencimento reservado anterior ao dia de Brasília de agora (virou durante a rede): não envia.
+      if (preparada.vencimento < hojeBrasilia(deps.agora())) return { parada: 'DIA_VIROU' as const };
       return { conexao: c };
     });
     const antes = await conferir();
@@ -186,7 +212,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
     deps.log?.('pix_parcela_emissao_falhou', { cobrancaId: preparada.cobrancaId, classe: code });
   }
 
-  return deps.transacao(async (tx) => {
+  return deps.transacao(async (tx): Promise<ResultadoEmissao | typeof DIA_VIROU> => {
     await travarPagamentoParaPix(tx, empresaId, preparada.pagamentoId);
     await escopoPix(tx, empresaId);
     const atual = (await tx.query<LinhaCobranca>(`SELECT ${COLUNAS} FROM parcela_cobrancas_pix WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`, [preparada.cobrancaId, empresaId])).rows[0];
@@ -194,6 +220,7 @@ export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parce
       // r20 P2: nada foi enviado. Reserva ainda CRIANDO (só por defesa: a desconexão a aposenta na mesma transação) vira
       // FALHOU e nunca fica presa; a família recebe o motivo da parada.
       if (atual?.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'FALHOU' WHERE id = $1::uuid`, [atual.id]);
+      if (parada === 'DIA_VIROU') return DIA_VIROU;
       return { ok: false, motivo: parada, cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
     }
     // Id devolvido já gravado em outra cobrança da mesma conexão (r13 vizinho b): nunca grava (a restrição única desfaria a

@@ -47,8 +47,15 @@ test("166: ciclo completo e recusas sem efeito", { skip: !opt(), timeout: 300_00
   const da166 = await catalogo();
   assert.ok(da166.politicas.length === da165.politicas.length + 5, "cinco políticas novas (com pix_cobranca_vistos)");
   // r26 P2: a fila do ciclo (índice) e a linha criada com a conexão; o postcheck recusa sem um ou outro.
-  assert.ok(da166.indices.includes("CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id)"));
+  // r27 P2: a fila só das livres, as reservadas pelo prazo e as conexões ainda drenando (índices parciais).
+  assert.ok(da166.indices.includes("CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas USING btree (concluida_em NULLS FIRST, empresa_id) WHERE (dono IS NULL)"));
+  assert.ok(da166.indices.includes("CREATE INDEX kidmais166_rodadas_reservadas ON public.pix_conciliacao_rodadas USING btree (reservada_ate) WHERE (dono IS NOT NULL)"));
+  assert.ok(da166.indices.includes("CREATE INDEX kidmais166_provedor_drenando ON public.empresa_pix_provedor USING btree (empresa_id) WHERE (((estado)::text = 'DESCONECTADA'::text) AND (credencial_cifrada IS NOT NULL))"));
   await recusa("BEGIN; DROP INDEX public.kidmais166_rodadas_fila; " + POS, /166 postcheck: fila da conciliação/, "postcheck sem o índice da fila");
+  await recusa("BEGIN; DROP INDEX public.kidmais166_rodadas_fila; CREATE INDEX kidmais166_rodadas_fila ON public.pix_conciliacao_rodadas (concluida_em NULLS FIRST, empresa_id); " + POS,
+    /166 postcheck: fila da conciliação/, "postcheck com a fila sem o filtro das livres");
+  await recusa("BEGIN; DROP INDEX public.kidmais166_rodadas_reservadas; " + POS, /166 postcheck: fila da conciliação/, "postcheck sem o índice das reservadas");
+  await recusa("BEGIN; DROP INDEX public.kidmais166_provedor_drenando; " + POS, /166 postcheck: fila da conciliação/, "postcheck sem o índice das conexões drenando");
   await recusa(`BEGIN; CREATE OR REPLACE FUNCTION public.kidmais166_conexao_rota() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_catalog AS $f$
     BEGIN INSERT INTO pix_provedor_rotas (codigo_hash, empresa_id, conexao_id) VALUES (NEW.webhook_codigo_hash, NEW.empresa_id, NEW.id); RETURN NULL; END $f$; ` + POS,
   /166 postcheck/, "postcheck com a rota sem a linha da fila");

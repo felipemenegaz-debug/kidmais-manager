@@ -16,6 +16,9 @@
  *    baixa manual de contas a receber passa), com o método da ação. Escrita = POST: só COMPLETO. Leitura = GET:
  *    COMPLETO ou SOMENTE_LEITURA; BLOQUEADO recusa. Chamada DENTRO da transação do tenant (empresa já comprovada), no
  *    início de cada transação que decide, então a mudança de situação durante a rede é vista na transação que grava.
+ *
+ * 3. r27: a última checagem (quemAgeAindaPode) vem DEPOIS da última espera por trava e antes do efeito, porque o teste
+ *    comercial, a inatividade e a reautenticação vencem pelo relógio enquanto a transação espera.
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { permiteEscrita } from '../../../assinatura/acesso.ts';
@@ -76,6 +79,22 @@ export function noTenantComSessaoVigente<T>(tx: DbExecutor, sessao: SessaoPix, e
     await exigirSessaoVigente(t, sessao);
     return trabalho(t, tenant);
   });
+}
+
+/**
+ * r27: a ÚLTIMA checagem de quem age, chamada DEPOIS da última espera por trava da transação e imediatamente antes do
+ * efeito (gravação ou entrega): sessão vigente (com a reautenticação recente quando a ação a exige, pelo relógio do banco)
+ * e situação comercial (metodo null = ação sem guarda comercial, como desconectar). As checagens do início da transação
+ * continuam para falhar cedo; esta é a que vale, porque o teste comercial, a inatividade e a reautenticação vencem pelo
+ * relógio enquanto a transação espera uma trava. Papel e membership não precisam ser relidos: a prova de tenant os trava
+ * FOR UPDATE (provarTenant) até o COMMIT e executarNoTenant ainda os revalida antes de devolver.
+ * Sessão recusada lança (desfaz tudo); comercial recusado devolve false (quem chama decide o retorno, sem gravar).
+ */
+export async function quemAgeAindaPode(tx: DbExecutor, sessao: SessaoPix, tenant: TenantComprovado, metodo: 'GET' | 'POST' | null,
+  reautenticar = false) {
+  if (reautenticar) await exigirReautenticacaoNaTransacao(tx, sessao);
+  else await exigirSessaoVigente(tx, sessao);
+  return metodo === null || acessoComercialPermite(tx, tenant, metodo);
 }
 
 /**

@@ -618,10 +618,30 @@ export const LOTE_CICLO = 25;
  * rodada viva de outro processo fica de fora (o dono dela marca concluida_em ao terminar); reserva vencida volta à fila
  * na posição dela. Exportada para o teste conferir o plano.
  */
+// r27 P2: duas buscas limitadas, cada uma pelo seu índice parcial, sem percorrer as reservas vivas: (1) as livres
+// (dono NULL) na ordem do rodízio, pelo kidmais166_rodadas_fila; (2) as reservas já vencidas, pelo
+// kidmais166_rodadas_reservadas (reservada_ate <= o instante do comando; statement_timestamp, STABLE, pode ser condição
+// do índice, ao contrário de clock_timestamp). Cada uma para no LIMIT; a união (no máximo 2 × lote) volta à ordem do
+// rodízio e é cortada no lote. Reserva viva não é lida por nenhuma das duas.
 // Colunas qualificadas no ORDER BY: sem o "c." o nome empresa_id seria o da saída (texto) e a ordem não seguiria o índice.
-export const SELECAO_DO_CICLO = `SELECT c.empresa_id::text AS empresa_id FROM pix_conciliacao_rodadas c
-  WHERE c.dono IS NULL OR c.reservada_ate <= clock_timestamp()
-  ORDER BY c.concluida_em NULLS FIRST, c.empresa_id LIMIT $1`;
+export const SELECAO_DO_CICLO = `SELECT f.empresa_id::text AS empresa_id FROM (
+    (SELECT c.empresa_id, c.concluida_em FROM pix_conciliacao_rodadas c WHERE c.dono IS NULL
+      ORDER BY c.concluida_em NULLS FIRST, c.empresa_id LIMIT $1)
+    UNION ALL
+    (SELECT c.empresa_id, c.concluida_em FROM pix_conciliacao_rodadas c WHERE c.dono IS NOT NULL AND c.reservada_ate <= statement_timestamp()
+      ORDER BY c.reservada_ate LIMIT $1)
+  ) f
+  ORDER BY f.concluida_em NULLS FIRST, f.empresa_id LIMIT $1`;
+
+/**
+ * A empresa tem trabalho? Cada parte pelo seu índice parcial da 166: cobranças em leitura (kidmais166_cobranca_abertas),
+ * avisos pendentes (kidmais166_eventos_pendentes) e, r27 P2, conexões desconectadas com credencial ainda por apagar
+ * (kidmais166_provedor_drenando): as versões já drenadas de muitas reconexões não são lidas. Exportada para o teste do plano.
+ */
+export const CHECAGEM_DE_TRABALHO = `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
+           UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
+           UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
+           LIMIT 1`;
 
 /**
  * Ciclo das empresas com rota (rotas nunca são apagadas) que têm trabalho: cobrança lida pela rotina (CRIANDO, INCERTA,
@@ -651,11 +671,7 @@ export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODAD
     try {
       const tem = await deps.transacao(async (tx) => {
         await escopoPix(tx, empresa);
-        const achou = (await tx.query(
-          `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
-           UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
-           UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
-           LIMIT 1`, [empresa])).rows.length > 0;
+        const achou = (await tx.query(CHECAGEM_DE_TRABALHO, [empresa])).rows.length > 0;
         // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada).
         if (!achou) await tx.query(
           `INSERT INTO pix_conciliacao_rodadas (empresa_id, concluida_em) VALUES ($1::uuid, clock_timestamp())
