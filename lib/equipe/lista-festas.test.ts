@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
+import type { Regra } from './regra-calculo.ts';
 import { agruparFestas, DIAS_MAXIMO, MSG_PERIODO_INVALIDO, periodoDaLista, situacaoDaEquipe, type Linha } from './lista-festas.ts';
 
 /** Página Equipes (M02-F1b): regras puras da lista e fiação lida pela fonte (rota, página, menu, aba Equipe). */
@@ -42,6 +43,7 @@ const base: Linha = {
   aniversariante_nome: 'Lia', aniversariante_idade: null, aniversariante_nascimento: null, nascimento_crm: '2020-03-01',
   estabelecimento_id: 'e1', salao_id: 's1', estabelecimento: 'Unidade Centro', salao: 'Salão Azul',
   vaga_id: null, ref_data: null, ref_inicio: null, ref_fim: null, ref_estabelecimento_id: null, ref_salao_id: null, tem_titular: null,
+  pacote_id: null, funcao: null,
 };
 const vaga = (id: string, titular: boolean, mudar: Partial<Linha> = {}): Linha => ({ ...base, vaga_id: id, ref_data: '2027-01-10', ref_inicio: '14:00', ref_fim: '18:00', ref_estabelecimento_id: 'e1', ref_salao_id: 's1', tem_titular: titular, ...mudar });
 
@@ -168,6 +170,24 @@ test('chave desligada (r7 do Astra; mutante M6 do QA): o GET responde 404 sem co
   } finally {
     if (antes === undefined) delete process.env.EQUIPE_ENABLED; else process.env.EQUIPE_ENABLED = antes;
   }
+});
+
+test('M02-F1c.2: sugestão pela regra do pacote antes do filtro; festa completa que a regra pede mais vira pendente', () => {
+  const P = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+  const regra: Regra = { pacoteId: P, funcoes: [{ chave: 'monitor', rotulo: 'Monitor', minutosAntes: 0, minutosDepois: 0, valorCentavos: null }],
+    faixas: [{ de: 1, ate: 60, quantidades: [{ chave: 'monitor', quantidade: 3 }] }] };
+  const regras = new Map([[P, regra]]);
+  const comPacote = (l: Linha): Linha => ({ ...l, pacote_id: P.toUpperCase() });
+  const completa = agruparFestas([vaga('v1', true, { funcao: 'Monitor' }), vaga('v2', true, { funcao: ' monitor ' })].map(comPacote), regras)[0];
+  assert.equal(completa.situacao, 'COMPLETA'); assert.deepEqual(completa.sugestao, { sugeridas: 3, faltam: 1 }); assert.equal(completa.pendente, true);
+  const cheia = agruparFestas([1, 2, 3].map((n) => comPacote(vaga('v' + n, true, { funcao: 'Monitor' }))), regras)[0];
+  assert.deepEqual(cheia.sugestao, { sugeridas: 3, faltam: 0 }); assert.equal(cheia.pendente, false);
+  const sem = agruparFestas([comPacote(base)], regras)[0];
+  assert.equal(sem.situacao, 'SEM_EQUIPE'); assert.deepEqual(sem.sugestao, { sugeridas: 3, faltam: 3 });
+  assert.equal(agruparFestas([comPacote(base)], null)[0].sugestao, null, 'sem a 169: como na F1b');
+  assert.equal(agruparFestas([base], regras)[0].sugestao, null, 'pacote não identificado (snapshot antigo)');
+  assert.equal(agruparFestas([{ ...comPacote(base), convidados: '61' }], regras)[0].sugestao, null, 'fora das faixas');
+  assert.equal(agruparFestas([{ ...comPacote(base), convidados: null }], regras)[0].sugestao, null, 'convidados não informados');
 });
 
 test('chave desligada (mutante M5 do QA): a página Equipes chama notFound antes de montar a lista', async () => {

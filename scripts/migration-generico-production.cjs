@@ -72,6 +72,15 @@ const DEF_RASCUNHO_148 = '(length(rascunho_followup) <= 1000)';
 const checkEmVigor = (t, c, expr) => [c, `EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.${t}') AND c.conname = '${c}' AND c.contype = 'c' ` +
   `AND coalesce((to_jsonb(c) ->> 'conenforced')::boolean, true) AND pg_get_expr(c.conbin, c.conrelid) = '${expr}')`];
 const escopoComOportunidades = t => checkEmVigor(t, `${t}_escopos_check`, DEF_ESCOPOS_148);
+/**
+ * Sentinela da 170: o CHECK kidmais167_eventos_tipo_check com a definição EXATA (CHECK e validado). O nome existe desde a 167; a 170 o
+ * troca com o mesmo nome acrescentando SUGESTAO_APLICADA. criados = a lista da 170; origem = a lista exata da 167 (sem nada criado, a
+ * origem fora do formato vira parcial).
+ */
+const TIPOS_EVENTOS_167 = ['PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO', 'TITULAR_TROCADO',
+  'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'];
+const defTiposEventos = tipos => `CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))`;
+const tiposEventosEquipe = (rotulo, tipos) => [rotulo, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   proibidos: Object.freeze(o.proibidos ?? []), origem: Object.freeze(o.origem ?? []),
@@ -583,6 +592,14 @@ const MIGRATIONS = Object.freeze({
     // (alteradas). CREATE EXTENSION btree_gist (confiável) pede CREATE no banco só se ainda não instalada: conferido no precheck.
     // Nenhuma linha muda na aplicação. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['pacotes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pacotes']}}),
+  '170': congelar({escopo: 'recibo da equipe sugerida (M02-F1c.2): troca, com o MESMO nome, o CHECK kidmais167_eventos_tipo_check de festa_equipe_eventos pela lista da 167 mais SUGESTAO_APLICADA (mais largo: toda linha existente continua válida; a validação percorre a tabela, pequena, sob ACCESS EXCLUSIVE até o COMMIT); nenhuma coluna, tabela, índice, função ou gatilho muda; nenhuma linha muda; exige a 167 e a 169; o código roda com e sem a 170 (sem ela o botão de criar as vagas sugeridas fica indisponível) e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261221_170_precheck.sql', '75d48feebed887f8d0b5b713e2da99273c0e8bd2ba25c3cb2401babdc10d576e'],
+      ['migration', 'database/migrations/20261221_170_equipe_sugestao_aplicada.sql', 'b934456327d93b8fd9764f5c573380006e60b785edff9d4a920e5e2de685a834'],
+      ['postcheck', 'database/checks/20261221_170_postcheck.sql', '3d4e28a060faf16ccdb723af677865d291ed8a0a89e3667a99a86e7e845fa7d7']],
+    criados: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 170)', [...TIPOS_EVENTOS_167, 'SUGESTAO_APLICADA'])],
+    origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167)],
+    // ALTER TABLE (troca do CHECK) em festa_equipe_eventos pede a posse dela; nada é criado no schema. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -767,7 +784,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168 e a 169 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168, a 169 e a 170 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1033,7 +1050,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '170']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

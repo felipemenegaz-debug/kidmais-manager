@@ -32,7 +32,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '170']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -94,8 +94,10 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // quem juntar as duas ajusta esta linha. A 168 (reservas e convites da equipe) segue a 167, da qual depende. NÃO é só tabela nova: quatro
 // gatilhos e uma chave única em tabelas existentes; o escopo real e as travas estão no gerador (scripts/migration-generico-production.cjs).
 // A 169 (regra de equipe por pacote) segue a 168 por ordem de aplicação e exige a 167; tabelas novas, a extensão btree_gist e a chave
-// única de apoio (empresa_id, id) em pacotes (escopo e travas no gerador).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168'});
+// única de apoio (empresa_id, id) em pacotes (escopo e travas no gerador). A 170 (recibo da equipe sugerida) segue a 169, da qual
+// depende: só troca, com o mesmo nome, o CHECK de tipos de festa_equipe_eventos (escopo e travas no gerador). Se a 166 (Pix, outra
+// frente) entrar antes com antecessora 169, quem juntar as duas ajusta a antecessora da 170 aqui.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '170': '169'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa

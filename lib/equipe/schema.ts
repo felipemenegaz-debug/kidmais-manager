@@ -51,5 +51,11 @@ export const comandoEquipeSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('confirmar_valor'), ...daVaga, valorCentavos: centavos }).strict(),
   z.object({ acao: z.literal('revisar_turno'), ...daVaga, ...turno }).strict(),
   z.object({ acao: z.literal('encerrar_vaga'), ...daVaga, motivo }).strict(),
+  // M02-F1c.2: cria em lote as vagas que faltam pela regra do pacote. A tela devolve a revisão da regra e a prévia que viu
+  // (função → quantas faltavam) e escolhe quantas criar de cada função (zero ou menos que o déficit valem). Nunca valor.
+  z.object({ acao: z.literal('aplicar_sugestao'), ...base, regraRevisao: z.number().int().min(1),
+    previa: z.array(z.object({ chave: texto(1, 60), faltam: z.number().int().min(0).max(99) }).strict()).max(20),
+    selecao: z.array(z.object({ chave: texto(1, 60), quantidade: z.number().int().min(0).max(99) }).strict()).max(20),
+    confirmarAvisos: z.boolean().default(false) }).strict(),
 ]);
 export type ComandoEquipe = z.infer<typeof comandoEquipeSchema>;

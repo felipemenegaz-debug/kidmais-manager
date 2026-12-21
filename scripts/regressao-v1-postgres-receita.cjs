@@ -201,6 +201,8 @@ const MODELOS = {
   "168": { banco: "kidmais_v1_modelo_168", ate: "168", sem: ["098"] },
   // Regra de equipe por pacote (169, LOCAL 19/12/2026): o inventário inteiro até a 169 (a suíte da migration parte da 168).
   "169": { banco: "kidmais_v1_modelo_169", ate: "169", sem: ["098"] },
+  // Recibo da equipe sugerida (170, LOCAL 21/12/2026): o inventário inteiro até a 170 (a suíte da migration parte da 169).
+  "170": { banco: "kidmais_v1_modelo_170", ate: "170", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
