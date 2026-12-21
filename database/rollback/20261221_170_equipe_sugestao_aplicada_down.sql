@@ -22,16 +22,20 @@ BEGIN
      OR NOT pg_try_advisory_xact_lock(hashtext('kidmais-migration'), hashtext('production:170')) THEN
     RAISE EXCEPTION '170 rollback: o registro de migrations está usando a 170 agora';
   END IF;
-  IF to_regclass('public.festa_equipe_eventos') IS NULL
-     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.festa_equipe_eventos'::regclass AND conname = 'kidmais167_eventos_tipo_check'
-                     AND pg_get_constraintdef(oid) LIKE '%SUGESTAO_APLICADA%') THEN
+  IF to_regclass('public.festa_equipe_eventos') IS NULL THEN
     RAISE EXCEPTION '170 rollback: a 170 não está aplicada';
   END IF;
 END $$;
 
+-- r2 (P3-3 do Astra): a 170 é reconhecida pela definição EXATA do CHECK (validado), como no postcheck, e só depois da trava da
+-- tabela: uma restrição divergente que apenas mencione SUGESTAO_APLICADA não é trocada.
 LOCK TABLE public.festa_equipe_eventos IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.festa_equipe_eventos'::regclass AND conname = 'kidmais167_eventos_tipo_check'
+                  AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = 'CHECK ((tipo = ANY (ARRAY[''PRESTADOR_CRIADO''::text, ''PRESTADOR_ATUALIZADO''::text, ''VAGA_CRIADA''::text, ''VAGA_ATUALIZADA''::text, ''VAGA_ENCERRADA''::text, ''TITULAR_DESIGNADO''::text, ''TITULAR_TROCADO''::text, ''TITULAR_REMOVIDO''::text, ''VALOR_CONFIRMADO''::text, ''TURNO_REVISADO''::text, ''EQUIPE_ENCERRADA_CANCELAMENTO''::text, ''EQUIPE_ENCERRADA_FESTA_REMOVIDA''::text, ''SUGESTAO_APLICADA''::text])))') THEN
+    RAISE EXCEPTION '170 rollback: a 170 não está aplicada (CHECK de tipos de festa_equipe_eventos fora da definição da 170)';
+  END IF;
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '170' AND arquivada_em IS NULL) THEN
       RAISE EXCEPTION '170 rollback: a 170 tem tentativa ativa no registro; use restauração (PITR)';

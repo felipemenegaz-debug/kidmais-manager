@@ -22,7 +22,9 @@ import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
  *   mudou), remarcação, cancelamento, seleção parcial, zero vagas, funções em ajuste, pacote não identificado, isolamento,
  *   capacidade, nenhum valor (vagas nascem sem valor também para a Gestão), convite aberto da F2 intacto, lista com a situação
  *   nova antes do filtro e a prova das 301 festas.
- * - 169 (sem a 170): a sugestão aparece sem o botão e o comando responde 503 antes de qualquer trava.
+ * - 169 (sem a 170), r2 (P2-3 do Astra): detalhe sem sugestão, lista como na F1b e comando 503 antes de qualquer trava, sem SQL na regra.
+ * - r2: função só nas vagas (P2-2), faltantes que dependem de ajuste na lista (P2-4), recibo do lote máximo dentro do CHECK da 167
+ *   (P2-1), trava do fluxo segurada isoladamente (P3-2) e a 170 reconhecida só pela definição exata do CHECK (P3-3).
  * - 168 (sem a 169): a sugestão some (null) sem SQL nas tabelas da regra; o comando responde 503; a lista segue igual.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
@@ -41,7 +43,7 @@ process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${"x".repeat(24)}`;
 type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitada: null };
 type R = Record<string, unknown>;
 type Fn = { chave: string; rotulo: string; exigidas: number; abertas: number; faltam: number; sobram: number; titularesFaltando: number; foraDoHorario: boolean;
-  inicioLocal: string; fimLocal: string; ajuste: null | { motivo: string; mensagem: string } };
+  inicioLocal: string; fimLocal: string; ajuste: null | { motivo: string; mensagem: string }; soNaFesta?: boolean };
 type Sug = null | ({ aplicavel: boolean; regraRevisao: number | null; convidados: number | null } & (
   { ok: true; faixa: { de: number; ate: number }; funcoes: Fn[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number } | { ok: false; motivo: string; mensagem: string }));
 type Leitura = { podeOperar: boolean; sugestao: Sug; vagas: Array<{ id: string; funcao: string; encerrada: boolean; inicio: string; fim: string; titular: unknown }>;
@@ -52,7 +54,7 @@ type Eq = {
   comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }>;
 };
 type Regra = { salvarRegra(raw: unknown, ctx: Ctx): Promise<{ pacoteId: string; revisao: number }> };
-type FestaL = { festaId: string; situacao: string; pendente: boolean; sugestao: null | { sugeridas: number; faltam: number } };
+type FestaL = { festaId: string; situacao: string; pendente: boolean; sugestao: null | { sugeridas: number; faltam: number; ajustar: number } };
 type Lis = { consultarFestasDaEquipe(ctx: Ctx, f?: { de?: string | null; ate?: string | null; soIncompletas?: boolean }): Promise<{ limitada: boolean; festas: FestaL[] }> };
 type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
 type Conv = { comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<{ vagas: Array<{ vagaId: string; revisao: number; lista: string }> }> };
@@ -200,7 +202,7 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
     /** O corpo que a tela monta a partir da leitura: a prévia (o que falta por função) e a seleção (por padrão, tudo o que falta). */
     function corpoDe(s: Sug, selecao?: Record<string, number>) {
       assert.ok(s && s.ok, "sugestão disponível");
-      const criaveis = s.funcoes.filter((f) => !f.ajuste);
+      const criaveis = s.funcoes.filter((f) => !f.ajuste && !f.soNaFesta);
       return { acao: "aplicar_sugestao", regraRevisao: s.regraRevisao, previa: criaveis.map((f) => ({ chave: f.chave, faltam: f.faltam })),
         selecao: criaveis.map((f) => ({ chave: f.chave, quantidade: selecao ? (selecao[f.rotulo] ?? 0) : f.faltam })) };
     }
@@ -235,16 +237,33 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
 
     // -------------------------------------------------------------------------------- com a 169 sem a 170
     if (!com170) {
+      // r2 (P2-3 do Astra): sem a 170 o detalhe e a lista ficam como na F1b (sem sugestão, sem selo, fora do filtro por sugestão) e o
+      // comando responde 503; a 169 e a 170 são conferidas uma vez por operação, antes de qualquer SQL nas tabelas da regra.
       const p = await festaFormal(A, "2028-07-03");
-      await t.test("169: a sugestão aparece sem o botão; criar responde 503 antes de travar o fluxo e nada é gravado", async () => {
-        const s = await sug(p);
-        assert.ok(s && s.ok);
-        assert.equal(s.aplicavel, false, "sem a 170 não há botão");
-        assert.deepEqual(porFuncao(s), { Monitor: [2, 0, 2, 0, 0], "Garçom": [1, 0, 1, 0, 0] });
+      const comTitular = await festaFormal(A, "2028-07-04");
+      const m = await vagaNova(comTitular, "Monitor");
+      await designar(comTitular, m, await prestador("Ana Sem 170 Sintética"));
+      await t.test("169 sem a 170: detalhe sem sugestão, lista como na F1b, criar responde 503 antes de travar o fluxo; nenhum SQL na regra", async () => {
+        const semRegra = (sqls: string[]) => !sqls.some((x) => /\b(FROM|JOIN)\s+(public\.)?equipe_regra/i.test(x));
+        capturado = [];
+        const l = await ler(p);
+        let sqls = capturado; capturado = null;
+        assert.equal(l.sugestao, null, "detalhe sem sugestão");
+        assert.ok(semRegra(sqls), "detalhe: nenhum SQL nas tabelas da 169");
+        assert.equal((await ler(comTitular)).sugestao, null);
+        capturado = [];
+        const lista = await naTela(c1, () => lis.consultarFestasDaEquipe(gA.ctx(), { de: "2028-07-01", ate: "2028-07-31" }));
+        const so = await naTela(c1, () => lis.consultarFestasDaEquipe(gA.ctx(), { de: "2028-07-01", ate: "2028-07-31", soIncompletas: true }));
+        sqls = capturado; capturado = null;
+        assert.ok(semRegra(sqls), "lista: nenhum SQL nas tabelas da 169");
+        assert.deepEqual(lista.festas.map((f) => [f.festaId, f.situacao, f.pendente, f.sugestao]).sort(),
+          [[p.festaId, "SEM_EQUIPE", true, null], [comTitular.festaId, "COMPLETA", false, null]].sort(), "sem selo; a completa não vira pendente pela regra");
+        assert.deepEqual(so.festas.map((f) => f.festaId), [p.festaId], "a completa (regra pede 2 Monitores) fica fora do filtro");
         const antes = await contar(p);
         capturado = [];
-        await assert.rejects(aplicar(p, corpoDe(s)), erro(503, /Criar as vagas sugeridas ainda não está disponível/));
-        const sqls = capturado; capturado = null;
+        await assert.rejects(aplicar(p, { acao: "aplicar_sugestao", regraRevisao: rev1, previa: [], selecao: [] }), erro(503, /Criar as vagas sugeridas ainda não está disponível/));
+        sqls = capturado; capturado = null;
+        assert.ok(semRegra(sqls), "comando: nenhum SQL nas tabelas da 169");
         assert.ok(!sqls.some((x) => /FOR UPDATE/i.test(x) && /contrato_fluxos|fechamentos|contratos/i.test(x)), "503 antes da trava do fluxo");
         assert.ok(!sqls.some((x) => /^\s*INSERT/i.test(x) && /festa_/i.test(x)), "nada gravado");
         assert.deepEqual(await contar(p), antes);
@@ -435,6 +454,81 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       assert.deepEqual(porFuncao(await sug(p, opA)), { Monitor: [2, 2, 0, 0, 2], "Garçom": [1, 2, 0, 1, 1] });
     });
 
+    await t.test("r2 P2-2: função que existe só nas vagas da festa aparece como sobra (rótulo da vaga, exigência zero) e nunca entra no lote", async () => {
+      const p = await festaFormal(A, "2028-07-16");
+      await vagaNova(p, "  Recepcionista ");
+      await vagaNova(p, "RECEPCIONISTA");
+      const s = await sug(p, opA);
+      assert.ok(s && s.ok);
+      const r = s.funcoes.find((f) => f.soNaFesta)!;
+      assert.deepEqual([r.rotulo, r.exigidas, r.abertas, r.faltam, r.sobram, r.ajuste], ["Recepcionista", 0, 2, 0, 2, null], "rótulo da vaga, sem espaços nas pontas");
+      assert.deepEqual([s.faltam, s.sobram], [3, 2]);
+      assert.equal(s.funcoes.filter((f) => f.soNaFesta).length, 1, "as duas grafias são a mesma função");
+      await assert.rejects(aplicar(p, { ...corpoDe(s), selecao: [...corpoDe(s).selecao, { chave: r.chave, quantidade: 1 }] }, opA), erro(400));
+      await assert.rejects(aplicar(p, { ...corpoDe(s), previa: [...corpoDe(s).previa, { chave: r.chave, faltam: 0 }] }, opA), erro(409, MSG_MUDOU), "a sobra não faz parte da prévia");
+      const ok = await aplicar(p, corpoDe(s), opA);
+      assert.equal(ok.criadas, 3);
+      const recibo = (await um("SELECT dados FROM festa_equipe_eventos WHERE festa_id = $1::uuid AND tipo = 'SUGESTAO_APLICADA'", [p.festaId])).dados as { funcoes: Array<{ funcao: string }> };
+      assert.deepEqual(recibo.funcoes.map((x) => x.funcao).sort(), ["Garçom", "Monitor"], "a sobra fica fora do recibo");
+      assert.deepEqual(porFuncao(await sug(p, opA)).Recepcionista, [0, 2, 0, 2, 0]);
+    });
+
+    await t.test("r2 P2-4: faltantes que dependem de ajuste da folga entram na lista (ajustar) e nas pendências; o lote cria só as criáveis", async () => {
+      // Empresa B: Monitor sem folga (1) e Vigia com 600/600 min (2): numa festa de 4 h o turno do Vigia chega a 24 h e pede ajuste.
+      await naTela(c1, () => rg.salvarRegra({ pacoteId: baseB.pacote, revisao: 0, funcoes: [{ rotulo: "Monitor", minutosAntes: 0, minutosDepois: 0, valorCentavos: null },
+        { rotulo: "Vigia", minutosAntes: 600, minutosDepois: 600, valorCentavos: null }], faixas: [{ de: 1, ate: 50, quantidades: [{ funcao: 0, quantidade: 1 }, { funcao: 1, quantidade: 2 }] }] }, gB.ctx()));
+      const MES = { de: "2028-10-01", ate: "2028-10-31" };
+      const p = await festaFormal(B, "2028-10-02");
+      const s = await sug(p, gB);
+      assert.ok(s && s.ok);
+      assert.deepEqual([s.faltam, s.ajustes, (s as unknown as { faltamAjuste: number }).faltamAjuste], [1, 1, 2]);
+      const da = async (g = gB, so = false) => (await naTela(c1, () => lis.consultarFestasDaEquipe(g.ctx(), { ...MES, soIncompletas: so }))).festas.find((f) => f.festaId === p.festaId);
+      assert.deepEqual((await da())?.sugestao, { sugeridas: 3, faltam: 1, ajustar: 2 });
+      const r = await aplicar(p, corpoDe(s), gB);
+      assert.equal(r.criadas, 1, "só o Monitor");
+      await assert.rejects(aplicar(p, { ...corpoDe(await sug(p, gB)), selecao: [{ chave: s.funcoes.find((f) => f.ajuste)!.chave, quantidade: 1 }] }, gB), erro(400), "a função em ajuste nunca é criada");
+      await designar(p, r.vagaIds[0], await prestador("Bruno Vigia Sintético", gB), gB);
+      const l = await da();
+      assert.deepEqual([l?.situacao, l?.pendente, l?.sugestao], ["COMPLETA", true, { sugeridas: 3, faltam: 0, ajustar: 2 }], "o Monitor preenchido não tira a festa das pendências");
+      assert.ok(await da(gB, true), "entra em Só incompletas");
+    });
+
+    await t.test("r2 P3-3: a 170 é reconhecida só pela definição exata do CHECK, validado; uma restrição que só menciona SUGESTAO_APLICADA não habilita o lote", async () => {
+      const ss = exigirCjs(resolve(raiz, "lib/equipe/sugestao.service.ts")) as { aplicacaoInstalada(tx: unknown): Promise<boolean>; sugestaoInstalada(tx: unknown): Promise<boolean> };
+      // Esta base já tem recibos gravados; o CHECK que recusa o tipo fica na prova do rollback (migration-170.postgres.test.ts).
+      const x = executor(c3);
+      assert.deepEqual([await ss.aplicacaoInstalada(x), await ss.sugestaoInstalada(x)], [true, true]);
+      const DOZE = "'PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO', 'TITULAR_TROCADO', 'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'";
+      for (const [def, valida] of [[`tipo IN (${DOZE}, 'SUGESTAO_APLICADA') AND length(tipo) > 0`, true], [`tipo IN (${DOZE}, 'SUGESTAO_APLICADA', 'OUTRO')`, true], [`tipo IN (${DOZE}, 'SUGESTAO_APLICADA')`, false]] as const) {
+        await c3.query("BEGIN");
+        try {
+          await c3.query("ALTER TABLE public.festa_equipe_eventos DROP CONSTRAINT kidmais167_eventos_tipo_check");
+          await c3.query(`ALTER TABLE public.festa_equipe_eventos ADD CONSTRAINT kidmais167_eventos_tipo_check CHECK (${def})${valida ? "" : " NOT VALID"}`);
+          assert.deepEqual([await ss.aplicacaoInstalada(x), await ss.sugestaoInstalada(x)], [false, false], def);
+        } finally { await c3.query("ROLLBACK"); }
+      }
+      assert.equal(await ss.sugestaoInstalada(x), true, "a 170 de volta");
+    });
+
+    await t.test("r2 P3-2: com só a linha do fluxo travada por outra conexão, o lote espera nela (pg_blocking_pids) e segue quando ela solta", async () => {
+      const p = await festaFormal(A, "2028-07-17");
+      const s = await sug(p, opA);
+      const pid1 = await pid(c1), pid2 = await pid(c2);
+      let lote: Promise<unknown> | null = null;
+      await c2.query("BEGIN");
+      try {
+        await c2.query("SELECT contrato_id FROM contrato_fluxos WHERE contrato_id = $1::uuid FOR UPDATE", [p.contrato]);
+        const travas = (await c3.query<{ t: string }>(`SELECT DISTINCT c.relname AS t FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+          WHERE l.pid = $1 AND c.relkind IN ('r', 'p') AND c.relnamespace = 'public'::regnamespace ORDER BY 1`, [pid2])).rows.map((r) => r.t);
+        assert.deepEqual(travas, ["contrato_fluxos"], "a outra conexão segura só o fluxo");
+        lote = aplicar(p, corpoDe(s), opA, c1).then((r) => r, (e: unknown) => e);
+        await esperarBloqueio(c3, pid1, pid2);
+        assert.equal((await contar(p)).vagas, 0, "nada criado enquanto espera");
+      } finally { await c2.query("ROLLBACK"); }
+      const r = await lote as { criadas?: number };
+      assert.equal(r.criadas, 3, `o lote segue depois que o fluxo é solto: ${String(r)}`);
+    });
+
     await t.test("remarcação e cancelamento: versão velha recusa; depois da remarcação vale o horário novo; festa cancelada não cria", async () => {
       const p = await festaFormal(A, "2028-07-13");
       const s = await sug(p, opA);
@@ -516,12 +610,31 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       const so = await naTela(c1, () => lis.consultarFestasDaEquipe(leA.ctx(), { ...AGOSTO, soIncompletas: true }));
       capturado = null;
       const da = (id: string) => l.festas.find((f) => f.festaId === id)!;
-      assert.deepEqual([da(semEquipe.festaId).situacao, da(semEquipe.festaId).sugestao], ["SEM_EQUIPE", { sugeridas: 3, faltam: 3 }]);
-      assert.deepEqual([da(completaComFalta.festaId).situacao, da(completaComFalta.festaId).pendente, da(completaComFalta.festaId).sugestao], ["COMPLETA", true, { sugeridas: 3, faltam: 2 }]);
-      assert.deepEqual([da(completa.festaId).situacao, da(completa.festaId).pendente, da(completa.festaId).sugestao], ["COMPLETA", false, { sugeridas: 5, faltam: 0 }]);
+      assert.deepEqual([da(semEquipe.festaId).situacao, da(semEquipe.festaId).sugestao], ["SEM_EQUIPE", { sugeridas: 3, faltam: 3, ajustar: 0 }]);
+      assert.deepEqual([da(completaComFalta.festaId).situacao, da(completaComFalta.festaId).pendente, da(completaComFalta.festaId).sugestao], ["COMPLETA", true, { sugeridas: 3, faltam: 2, ajustar: 0 }]);
+      assert.deepEqual([da(completa.festaId).situacao, da(completa.festaId).pendente, da(completa.festaId).sugestao], ["COMPLETA", false, { sugeridas: 5, faltam: 0, ajustar: 0 }]);
       assert.deepEqual(so.festas.map((f) => f.festaId), [semEquipe.festaId, completaComFalta.festaId], "a completa com sugestão a aplicar entra nas pendências");
       assert.deepEqual(sql.filter((s) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(s)), [], "nenhuma escrita ao listar");
       assert.doesNotMatch(JSON.stringify(l), /valor|centavos|15000|9900/i);
+    });
+
+    await t.test("r2 P3-4: convidados gravados como número 40.0 e como texto \"40.0\" no snapshot: detalhe e lista leem igual", async () => {
+      const NOV = { de: "2028-11-01", ate: "2028-11-30" };
+      const numero = await festaFormal(A, "2028-11-02"), texto = await festaFormal(A, "2028-11-03");
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE contrato_versoes SET snapshot = jsonb_set(snapshot, '{evento,convidados}', '40.0'::jsonb) WHERE id = $1::uuid", [numero.versao]);
+        await c3.query("UPDATE contrato_versoes SET snapshot = jsonb_set(snapshot, '{evento,convidados}', '\"40.0\"'::jsonb) WHERE id = $1::uuid", [texto.versao]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+      assert.equal((await um("SELECT snapshot#>>'{evento,convidados}' AS c FROM contrato_versoes WHERE id = $1::uuid", [numero.versao])).c, "40.0", "o número ficou grafado 40.0");
+      const sn = await sug(numero), st = await sug(texto);
+      assert.ok(sn && sn.ok && sn.convidados === 40, "detalhe: o número 40.0 vale 40");
+      assert.ok(st && !st.ok && st.motivo === "CONVIDADOS_NAO_INFORMADOS", "detalhe: o texto 40.0 não é um inteiro");
+      const l = await naTela(c1, () => lis.consultarFestasDaEquipe(gA.ctx(), NOV));
+      const da = (id: string) => l.festas.find((x) => x.festaId === id)!;
+      assert.deepEqual(da(numero.festaId).sugestao, { sugeridas: 3, faltam: 3, ajustar: 0 }, "lista: o número 40.0 vale 40, como no detalhe");
+      assert.equal(da(texto.festaId).sugestao, null, "lista: o texto 40.0 fica sem sugestão, como no detalhe");
     });
 
     await t.test("prova das 301: 300 festas completas sem falta seguidas de uma que a regra pede mais uma vaga: aparece sozinha e a lista não está limitada", async () => {
@@ -563,7 +676,34 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       assert.equal(todas.festas.some((f) => f.festaId === ultima.festaId), false, "controle: a última fica depois do teto");
       const so = await naTela(c1, () => lis.consultarFestasDaEquipe(gC.ctx(), { ...DIA, soIncompletas: true }));
       assert.deepEqual([so.festas.map((f) => f.festaId), so.limitada], [[ultima.festaId], false], "a única com sugestão a aplicar aparece sozinha");
-      assert.deepEqual([so.festas[0].situacao, so.festas[0].sugestao], ["COMPLETA", { sugeridas: 2, faltam: 1 }]);
+      assert.deepEqual([so.festas[0].situacao, so.festas[0].sugestao], ["COMPLETA", { sugeridas: 2, faltam: 1, ajustar: 0 }]);
+    });
+    await t.test("r2 P2-1: lote máximo (60 vagas, 20 funções de 60 letras multibyte) cabe no CHECK de 8000 bytes; confirmar e repetir", async () => {
+      const sg = exigirCjs(resolve(raiz, "lib/equipe/sugestao.ts")) as { tamanhoJsonbTexto(v: unknown): number; LIMITE_RECIBO_BYTES: number };
+      const rot = (i: number) => String(i).padStart(2, "0") + (i % 2 ? "🎉".repeat(58) : "\u0001".repeat(58));
+      const revC = Number((await um("SELECT revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid", [C, baseC.pacote])).revisao);
+      await naTela(c1, () => rg.salvarRegra({ pacoteId: baseC.pacote, revisao: revC,
+        funcoes: Array.from({ length: 20 }, (_, i) => ({ rotulo: rot(i), minutosAntes: 0, minutosDepois: 0, valorCentavos: null })),
+        faixas: [{ de: 1, ate: 80, quantidades: Array.from({ length: 20 }, (_, i) => ({ funcao: i, quantidade: 3 })) }] }, gC.ctx()));
+      const p = await festaFormal(C, "2028-09-20");
+      const s = await sug(p, gC);
+      assert.ok(s && s.ok);
+      assert.deepEqual([s.funcoes.length, s.faltam], [20, 60]);
+      const chave = randomUUID();
+      const r = await aplicar(p, corpoDe(s), gC, c1, chave);
+      assert.deepEqual([r.criadas, r.vagaIds.length], [60, 60]);
+      const ev = (await c3.query<{ dados: { funcoes: Array<{ funcao: string; faltavam: number; pedidas: number }>; resultado: unknown }; b: number }>(
+        "SELECT dados, octet_length(dados::text) AS b FROM festa_equipe_eventos WHERE festa_id = $1::uuid AND tipo = 'SUGESTAO_APLICADA'", [p.festaId])).rows;
+      assert.equal(ev.length, 1);
+      const b = Number(ev[0].b);
+      assert.ok(b <= sg.LIMITE_RECIBO_BYTES, `recibo com ${b} bytes`);
+      assert.equal(sg.tamanhoJsonbTexto(ev[0].dados), b, "a conta do serviço é a do PostgreSQL");
+      assert.deepEqual(ev[0].dados.resultado, r, "resultado com as 60 vagas preservado");
+      assert.equal(ev[0].dados.funcoes.length, 20, "cada função uma vez");
+      assert.ok(ev[0].dados.funcoes.every((f, i) => f.faltavam === 3 && f.pedidas === 3 && f.funcao.startsWith(String(i).padStart(2, "0"))), "as duas quantidades e o começo do rótulo");
+      const depois = await contar(p);
+      assert.deepEqual(await aplicar(p, corpoDe(s), gC, c1, chave), r, "repetição devolve o mesmo");
+      assert.deepEqual(await contar(p), depois);
     });
   } finally {
     barreira = null;

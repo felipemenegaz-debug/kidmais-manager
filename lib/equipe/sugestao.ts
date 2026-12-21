@@ -51,18 +51,25 @@ export type FuncaoSugerida = {
   foraDoHorario: boolean;
   /** Só nas funções que não podem ser criadas (turno longo ou não registrável). */
   ajuste: null | { motivo: MotivoAjuste; mensagem: string };
+  /**
+   * r2 (P2-2 do Astra): função que só existe nas vagas abertas da festa, fora da faixa da regra. Exige zero, o rótulo é o da vaga,
+   * sem turno e sem entrada; só avisa a sobra (nada é encerrado) e nunca entra na prévia nem na seleção.
+   */
+  soNaFesta: boolean;
 };
 
 export type Sugestao =
-  | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number }
+  | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number;
+      /** r2 (P2-4 do Astra): vagas que faltam nas funções que pedem ajuste de folga (o lote não as cria; pendência "ajustar folga"). */
+      faltamAjuste: number }
   | { ok: false; motivo: MotivoSemSugestao; mensagem: string };
 
-/** Conta as vagas abertas por função normalizada. */
+/** Conta as vagas abertas por função normalizada (guarda o rótulo da primeira vaga, para a função que só existe na festa). */
 function contarAbertas(vagas: VagaAberta[]) {
-  const m = new Map<string, { abertas: number; titulares: number }>();
+  const m = new Map<string, { abertas: number; titulares: number; rotulo: string }>();
   for (const v of vagas) {
     const k = normalizarChave(v.funcao);
-    const c = m.get(k) ?? { abertas: 0, titulares: 0 };
+    const c = m.get(k) ?? { abertas: 0, titulares: 0, rotulo: v.funcao.trim().replace(/\s+/g, ' ') };
     c.abertas++; if (v.temTitular) c.titulares++;
     m.set(k, c);
   }
@@ -82,17 +89,28 @@ export function compararSugestao(r: ResultadoCalculo, vagas: VagaAberta[], ref?:
   const funcoes: FuncaoSugerida[] = [
     ...r.vagas.map((v) => ({ chave: v.chave, rotulo: v.rotulo, ...linha(v.chave, v.quantidade), inicioLocal: v.inicioLocal, fimLocal: v.fimLocal,
       minutosAntes: v.minutosAntes, minutosDepois: v.minutosDepois, entrada: v.entrada,
-      foraDoHorario: foraDoHorario({ inicio: new Date(v.inicio), fim: new Date(v.fim) }, janela), ajuste: null })),
+      foraDoHorario: foraDoHorario({ inicio: new Date(v.inicio), fim: new Date(v.fim) }, janela), ajuste: null, soNaFesta: false })),
     ...r.ajustes.map((a) => ({ chave: a.chave, rotulo: a.rotulo, ...linha(a.chave, a.quantidade), inicioLocal: a.inicioLocal, fimLocal: a.fimLocal,
-      minutosAntes: a.minutosAntes, minutosDepois: a.minutosDepois, entrada: null, foraDoHorario: false, ajuste: { motivo: a.motivo, mensagem: a.mensagem } })),
+      minutosAntes: a.minutosAntes, minutosDepois: a.minutosDepois, entrada: null, foraDoHorario: false, ajuste: { motivo: a.motivo, mensagem: a.mensagem },
+      soNaFesta: false })),
   ];
-  const criaveis = funcoes.filter((f) => !f.ajuste);
+  // r2 (P2-2): união das funções da faixa com as das vagas abertas, pela chave normalizada. A função que só existe na festa
+  // aparece com exigência zero e só o aviso de sobra (o rótulo continua o da vaga).
+  const daFaixa = new Set(funcoes.map((f) => normalizarChave(f.chave)));
+  for (const [chave, c] of contagem) {
+    if (daFaixa.has(chave)) continue;
+    funcoes.push({ chave, rotulo: c.rotulo, ...linha(chave, 0), inicioLocal: '', fimLocal: '', minutosAntes: 0, minutosDepois: 0, entrada: null,
+      foraDoHorario: false, ajuste: null, soNaFesta: true });
+  }
+  const criaveis = funcoes.filter((f) => !f.ajuste && !f.soNaFesta);
+  const comAjuste = funcoes.filter((f) => f.ajuste);
   return {
     ok: true, faixa: r.faixa, funcoes,
     faltam: criaveis.reduce((s, f) => s + f.faltam, 0),
     sobram: funcoes.reduce((s, f) => s + f.sobram, 0),
     titularesFaltando: funcoes.reduce((s, f) => s + f.titularesFaltando, 0),
-    ajustes: funcoes.filter((f) => f.ajuste && f.faltam > 0).length,
+    ajustes: comAjuste.filter((f) => f.faltam > 0).length,
+    faltamAjuste: comAjuste.reduce((s, f) => s + f.faltam, 0),
   };
 }
 
@@ -105,7 +123,7 @@ export function sugestaoDaFesta(entrada: EntradaDaFesta, regra: Regra | null, va
 /** O que falta por função criável (chave → faltam), a "prévia" que a tela mostra e devolve ao confirmar. */
 export function previaDe(s: Sugestao): Array<{ chave: string; faltam: number }> {
   if (!s.ok) return [];
-  return s.funcoes.filter((f) => !f.ajuste).map((f) => ({ chave: f.chave, faltam: f.faltam }));
+  return s.funcoes.filter((f) => !f.ajuste && !f.soNaFesta).map((f) => ({ chave: f.chave, faltam: f.faltam }));
 }
 
 /** A prévia que a tela viu é a de agora? Mesmas funções criáveis com o mesmo "faltam" (a ordem não importa). */
@@ -116,12 +134,70 @@ export function mesmaPrevia(vista: Array<{ chave: string; faltam: number }>, ago
 }
 
 /**
+ * Tamanho em bytes de `dados::text` no PostgreSQL (a saída do jsonb: ", " e ": " como separadores, UTF-8 cru, aspas e barra
+ * escapadas, \b \f \n \r \t com dois caracteres e os demais controles como \u00XX). É o que o CHECK da 167 mede
+ * (octet_length(dados::text) <= 8000). Chaves repetidas não existem nos objetos daqui; a ordem das chaves não muda o tamanho.
+ */
+export function tamanhoJsonbTexto(v: unknown): number {
+  if (v === null || v === undefined) return 4;
+  if (typeof v === 'boolean') return v ? 4 : 5;
+  if (typeof v === 'number') return String(v).length;
+  if (typeof v === 'string') return 2 + bytesDoTexto(v);
+  if (Array.isArray(v)) return 2 + v.reduce((s: number, x) => s + tamanhoJsonbTexto(x), 0) + 2 * Math.max(0, v.length - 1);
+  const pares = Object.entries(v as Record<string, unknown>).filter(([, x]) => x !== undefined);
+  return 2 + pares.reduce((s, [k, x]) => s + 2 + bytesDoTexto(k) + 2 + tamanhoJsonbTexto(x), 0) + 2 * Math.max(0, pares.length - 1);
+}
+function bytesDoTexto(t: string) {
+  let n = 0;
+  for (const ch of t) {
+    const c = ch.codePointAt(0)!;
+    if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x0c || c === 0x0a || c === 0x0d || c === 0x09) n += 2;
+    else if (c < 0x20) n += 6;
+    else if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c < 0x10000) n += 3; // inclui surrogate sozinho (o driver manda U+FFFD, 3 bytes)
+    else n += 4;
+  }
+  return n;
+}
+
+/** CHECK da 167 em festa_equipe_eventos.dados, com folga para não encostar no limite. */
+export const LIMITE_RECIBO_BYTES = 8000;
+const ALVO_RECIBO_BYTES = 7900;
+
+/** Corta o rótulo (por caractere, nunca no meio de um) até caber em `bytes` com reticências; inteiro quando já cabe. */
+function rotuloNoLimite(rotulo: string, bytes: number) {
+  if (2 + bytesDoTexto(rotulo) <= bytes) return rotulo;
+  const chars = [...rotulo];
+  while (chars.length && 2 + bytesDoTexto(chars.join('')) + 3 > bytes) chars.pop();
+  return `${chars.join('')}…`;
+}
+
+/**
+ * Recibo SUGESTAO_APLICADA (r2, P2-1 do Astra): cada função UMA vez, com as duas quantidades (faltavam e pedidas), o rótulo da
+ * regra e o resultado que a repetição devolve (vagaIds e criadas). Dimensionado pelo pior caso em bytes: se o lote máximo
+ * (60 vagas, 20 funções) com rótulos longos multibyte passar do alvo, os rótulos do recibo são cortados por igual (o recibo
+ * guarda o resumo; o rótulo inteiro fica em cada vaga criada). Nunca corta ids nem quantidades.
+ */
+export function reciboDoLote(r: { regraRevisao: number; faixa: { de: number; ate: number }; convidados: number | null;
+  funcoes: Array<{ rotulo: string; faltavam: number; pedidas: number }>; avisos: string[]; vagaIds: string[] }) {
+  const montar = (rotulos: string[]) => ({ regraRevisao: r.regraRevisao, faixa: r.faixa, convidados: r.convidados,
+    funcoes: r.funcoes.map((f, i) => ({ funcao: rotulos[i], faltavam: f.faltavam, pedidas: f.pedidas })),
+    avisos: r.avisos, resultado: { vagaIds: r.vagaIds, criadas: r.vagaIds.length } });
+  const inteiro = montar(r.funcoes.map((f) => f.rotulo));
+  if (tamanhoJsonbTexto(inteiro) <= ALVO_RECIBO_BYTES || !r.funcoes.length) return inteiro;
+  const fixo = tamanhoJsonbTexto(montar(r.funcoes.map(() => '')));
+  const porRotulo = Math.max(5, Math.floor((ALVO_RECIBO_BYTES - fixo) / r.funcoes.length) + 2);
+  return montar(r.funcoes.map((f) => rotuloNoLimite(f.rotulo, porRotulo)));
+}
+
+/**
  * Seleção da pessoa conferida contra a sugestão de agora: só funções criáveis, cada uma no máximo o que falta, sem chave
  * repetida, soma no máximo MAX_VAGAS_LOTE. Zero é permitido (registra o recibo sem criar). Devolve null se inválida.
  */
 export function conferirSelecao(s: Sugestao, selecao: Array<{ chave: string; quantidade: number }>) {
   if (!s.ok) return null;
-  const porChave = new Map(s.funcoes.filter((f) => !f.ajuste).map((f) => [f.chave, f]));
+  const porChave = new Map(s.funcoes.filter((f) => !f.ajuste && !f.soNaFesta).map((f) => [f.chave, f]));
   if (new Set(selecao.map((x) => x.chave)).size !== selecao.length) return null;
   let total = 0;
   const itens: Array<{ funcao: FuncaoSugerida; quantidade: number }> = [];

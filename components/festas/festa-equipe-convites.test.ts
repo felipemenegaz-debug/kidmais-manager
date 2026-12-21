@@ -517,8 +517,13 @@ test('equipe sugerida: bloco com a diferença por função, motivo do ajuste e l
     assert.match(t, /Monitor: a regra pede 2, a festa tem 1 vaga aberta · falta 1 vaga/);
     assert.match(t, /Garçom: a regra pede 1, a festa tem 0 vagas abertas · falta 1 vaga/);
     assert.match(t, /Recreador: .*não dá para criar.*O turno passa de 16 horas/);
-    assert.match(t, /passa do horário da festa/);
+    // r2 (P3-1 da Fable): a folga da regra tem texto neutro; "passa do horário" fica para o aviso do comando.
+    assert.match(t, /Monitor: .*turno 14:00 às 20:00 \(com a folga da regra\)/);
+    assert.doesNotMatch(t, /passa do horário da festa/);
     assert.match(t, /Ver ou mudar a regra de equipe por pacote/);
+    // r2 (P3-4 da Fable): o aviso de ajuste usa a classe da folha de estilo, sem estilo embutido.
+    const aviso = elementos(a).find(e => e.type === 'span' && /passa de 16 horas/.test(texto(e)));
+    assert.ok(aviso && String(aviso.props.className).includes('sugestaoAjuste') && aviso.props.style === undefined, 'aviso sem style embutido');
     a = await clicar(m, 'Criar as vagas que faltam');
     const campos = elementos(a).filter(e => e.type === 'input' && String(e.props.name).startsWith('criar:'));
     assert.deepEqual(campos.map(e => [e.props.name, e.props.max, e.props.defaultValue]), [['criar:monitor', 1, 1], ['criar:garçom', 1, 1]], 'função com ajuste não vira campo');
@@ -574,6 +579,9 @@ test('equipe sugerida: quem só consulta vê sem botão; sem a 170 avisa que cri
     let m = montar(() => convites(false), [], comSugestao({ podeOperar: false, veValores: false }, { aplicavel: false }));
     let a = await pronto(m);
     assert.match(texto(a), /Só quem opera a festa cria as vagas que faltam\./);
+    // r2 (P3-3 da Fable): quem não é Gestão não muda a regra; o link só diz "Ver".
+    assert.match(texto(a), /Ver a regra de equipe por pacote/);
+    assert.doesNotMatch(texto(a), /Ver ou mudar a regra/);
     assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);
     m = montar(() => convites(false), [], comSugestao({}, { aplicavel: false }));
     a = await pronto(m);
@@ -607,4 +615,35 @@ test('equipe sugerida: um aviso de horário para o lote; "Salvar mesmo assim" re
     assert.deepEqual(m.posts[1].corpo.selecao, m.posts[0].corpo.selecao);
     assert.match(texto(a), /2 vagas criadas pela equipe sugerida, com os avisos conferidos, sem valor/);
   }, { 'criar:monitor': '1', 'criar:garçom': '1' });
+});
+
+test('r2 (P2-2 do Astra): função só nas vagas da festa aparece como sobra, sem turno, fora da prévia e da seleção', async () => {
+  await comJanela(async () => {
+    const funcoes = [funcaoSug('monitor', 'Monitor', 2, 1),
+      funcaoSug('cozinha', 'Cozinha', 0, 2, { soNaFesta: true, inicioLocal: '', fimLocal: '', foraDoHorario: false, titularesFaltando: 0 })];
+    const m = montar(() => convites(false), [ok({ vagaIds: ['x'], criadas: 1 })], comSugestao({}, { funcoes, faltam: 1, sobram: 2, ajustes: 0 }));
+    let a = await pronto(m);
+    const t = texto(a);
+    assert.match(t, /Cozinha: a regra não pede, a festa tem 2 vagas abertas · 2 vagas a mais que a regra/);
+    assert.doesNotMatch(t, /Cozinha[^·]*·[^·]*· turno/);
+    assert.match(t, /Há vagas a mais do que a regra pede/);
+    a = await clicar(m, 'Criar as vagas que faltam');
+    const campos = elementos(a).filter(e => e.type === 'input' && String(e.props.name).startsWith('criar:'));
+    assert.deepEqual(campos.map(e => e.props.name), ['criar:monitor']);
+    await salvar(m);
+    assert.deepEqual(m.posts[0].corpo.previa, [{ chave: 'monitor', faltam: 1 }]);
+    assert.deepEqual(m.posts[0].corpo.selecao, [{ chave: 'monitor', quantidade: 1 }]);
+  }, { 'criar:monitor': '1' });
+});
+
+test('r2 (P3-2 da Fable): o histórico resume o lote pelo rótulo gravado no recibo', async () => {
+  await comJanela(async () => {
+    const recibo = { regraRevisao: 4, faixa: { de: 1, ate: 50 }, convidados: 40, avisos: [],
+      funcoes: [{ funcao: 'Monitor Bilíngue', faltavam: 2, pedidas: 2 }, { funcao: 'Garçom', faltavam: 1, pedidas: 0 }], resultado: { vagaIds: ['a', 'b'], criadas: 2 } };
+    const eq = { ...equipe, eventos: [{ tipo: 'SUGESTAO_APLICADA', em: '2027-06-01T13:00:00.000Z', usuario: 'Gestão', vagaId: null, prestadorId: null, dados: recibo, valores: null }] };
+    const m = montar(() => convites(false), [], eq);
+    const a = await pronto(m);
+    assert.match(texto(a), /Monitor Bilíngue 2/);
+    assert.doesNotMatch(texto(a), /Garçom 0|monitor bil/);
+  });
 });

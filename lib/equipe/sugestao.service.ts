@@ -8,19 +8,31 @@ import { UUID_CANONICO } from './sugestao';
  * sempre presa à empresa comprovada. Não importa service.ts nem regra.service.ts (os dois dependem daqui ou do que
  * depende daqui), para não fechar ciclo.
  *
- * - regraInstaladaParaSugestao: o MESMO catálogo da 169 da regra (lib/db/catalogo-regra-equipe.ts), conferido uma vez
- *   antes de qualquer SQL nas tabelas novas. Sem ele, detalhe e lista ficam como hoje.
- * - aplicacaoInstalada: o CHECK de tipos de festa_equipe_eventos da 170, com SUGESTAO_APLICADA (o recibo do lote). Sem a
- *   170 a confirmação fica indisponível (503) e a sugestão continua visível.
+ * - sugestaoInstalada (r2, P2-3 do Astra): UMA conferência por operação, antes de qualquer SQL nas tabelas da regra, da 169 (o
+ *   MESMO catálogo da regra, lib/db/catalogo-regra-equipe.ts) E da 170 (o CHECK de tipos de festa_equipe_eventos com
+ *   SUGESTAO_APLICADA, o recibo do lote). Sem as duas: detalhe sem sugestão, lista como na F1b e confirmação 503.
+ * - aplicacaoInstalada (r2, P3-3 do Astra): a 170 pela definição EXATA do CHECK e validado, como no postcheck da 170 (uma
+ *   restrição divergente que só mencione SUGESTAO_APLICADA não conta).
  */
 export async function regraInstaladaParaSugestao(tx: DbExecutor) {
   return catalogoCompleto(await catalogoRegra(tx));
 }
 
+/** Tipos do histórico da equipe com a 170, na ordem da migration (a mesma lista do postcheck e do aplicador). */
+export const TIPOS_EVENTOS_170 = ['PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO',
+  'TITULAR_TROCADO', 'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA',
+  'SUGESTAO_APLICADA'] as const;
+export const DEFINICAO_CHECK_170 = `CHECK ((tipo = ANY (ARRAY[${TIPOS_EVENTOS_170.map((t) => `'${t}'::text`).join(', ')}])))`;
+
 export async function aplicacaoInstalada(tx: DbExecutor) {
   const r = await tx.query<{ ok: boolean }>(`SELECT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.festa_equipe_eventos')
-      AND c.conname = 'kidmais167_eventos_tipo_check' AND c.contype = 'c' AND pg_get_constraintdef(c.oid) LIKE '%''SUGESTAO_APLICADA''%') AS ok`);
+      AND c.conname = 'kidmais167_eventos_tipo_check' AND c.contype = 'c' AND c.convalidated AND pg_get_constraintdef(c.oid) = $1) AS ok`, [DEFINICAO_CHECK_170]);
   return r.rows[0]?.ok === true;
+}
+
+/** 169 e 170 juntas: a sugestão só existe com as duas (r2, P2-3 do Astra). A 170 só é consultada com a 169 presente. */
+export async function sugestaoInstalada(tx: DbExecutor) {
+  return await regraInstaladaParaSugestao(tx) && await aplicacaoInstalada(tx);
 }
 
 export type RegraDaSugestao = Regra & { revisao: number };
@@ -50,16 +62,28 @@ export async function regrasDosPacotes(tx: DbExecutor, empresaId: string, pacote
     [empresaId, regraIds])).rows;
   const chavePorFuncao = new Map(funcoes.map((f) => [f.id, f.chave]));
   const ordemPorFuncao = new Map(funcoes.map((f) => [f.id, f.ordem]));
+  // r2 (P3-1 do Astra): agrupa UMA vez funções e faixas por regra e quantidades por faixa (antes, cada faixa varria todas as
+  // quantidades do lote).
+  const funcoesPorRegra = agrupar(funcoes, (f) => f.regra_id);
+  const faixasPorRegra = agrupar(faixas, (fx) => fx.regra_id);
+  const qtdPorFaixa = agrupar(qtd, (q) => q.faixa_id);
   for (const r of regras) {
     saida.set(r.pacote_id, {
       pacoteId: r.pacote_id, revisao: r.revisao,
-      funcoes: funcoes.filter((f) => f.regra_id === r.id).map((f) => ({ chave: f.chave, rotulo: f.rotulo, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois, valorCentavos: null })),
-      faixas: faixas.filter((fx) => fx.regra_id === r.id).map((fx) => ({
+      funcoes: (funcoesPorRegra.get(r.id) ?? []).map((f) => ({ chave: f.chave, rotulo: f.rotulo, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois, valorCentavos: null })),
+      faixas: (faixasPorRegra.get(r.id) ?? []).map((fx) => ({
         de: fx.de, ate: fx.ate,
-        quantidades: qtd.filter((q) => q.faixa_id === fx.id).sort((a, b) => (ordemPorFuncao.get(a.funcao_id) ?? 0) - (ordemPorFuncao.get(b.funcao_id) ?? 0))
+        quantidades: [...(qtdPorFaixa.get(fx.id) ?? [])].sort((a, b) => (ordemPorFuncao.get(a.funcao_id) ?? 0) - (ordemPorFuncao.get(b.funcao_id) ?? 0))
           .map((q) => ({ chave: chavePorFuncao.get(q.funcao_id)!, quantidade: q.quantidade })),
       })),
     });
   }
   return saida;
+}
+
+/** Agrupa mantendo a ordem de chegada (a ordem do ORDER BY de cada consulta). */
+function agrupar<T>(itens: T[], chave: (x: T) => string) {
+  const m = new Map<string, T[]>();
+  for (const x of itens) { const k = chave(x); const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); }
+  return m;
 }

@@ -41,9 +41,11 @@ type Vaga = {
 };
 /** Equipe sugerida (M02-F1c.2): diferença por função entre a regra do pacote e as vagas abertas. Nunca traz valores. */
 type FuncaoSugerida = { chave: string; rotulo: string; exigidas: number; abertas: number; faltam: number; sobram: number; titularesFaltando: number;
-  inicioLocal: string; fimLocal: string; foraDoHorario: boolean; ajuste: null | { motivo: string; mensagem: string } };
+  inicioLocal: string; fimLocal: string; foraDoHorario: boolean; ajuste: null | { motivo: string; mensagem: string };
+  /** r2 (P2-2 do Astra): função só das vagas da festa, fora da regra; exige zero e só avisa a sobra. */
+  soNaFesta?: boolean };
 type Sugestao = { aplicavel: boolean; regraRevisao: number | null; convidados: number | null } & (
-  | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number }
+  | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number; faltamAjuste?: number }
   | { ok: false; motivo: string; mensagem: string });
 type Equipe = {
   festaId: string; versaoId: string; horarioFesta: { data: string | null; inicio: string | null; fim: string | null }; horarioInformado: boolean; cancelada: boolean; removida: boolean;
@@ -122,12 +124,15 @@ export function mensagemDoLote(criadas: number, comAvisos: boolean) {
   const n = criadas === 1 ? '1 vaga criada' : `${criadas} vagas criadas`;
   return `${n} pela equipe sugerida${comAvisos ? ', com os avisos conferidos' : ''}, sem valor: escale e confirme o valor como numa vaga nova.`;
 }
-/** Resumo do recibo do lote no histórico: quantas vagas a confirmação criou (o servidor não devolve os ids aqui). */
-function resumoDoLote(d: Record<string, unknown>) {
-  const pedidas = Array.isArray(d.pedidas) ? d.pedidas as Array<{ funcao?: unknown; quantidade?: unknown }> : [];
-  const total = pedidas.reduce((s, p) => s + (typeof p.quantidade === 'number' ? p.quantidade : 0), 0);
-  if (!total) return 'nenhuma vaga criada';
-  return pedidas.filter(p => typeof p.quantidade === 'number' && p.quantidade > 0).map(p => `${String(p.funcao)} ${p.quantidade}`).join(', ');
+/**
+ * Resumo do recibo do lote no histórico: o que a confirmação pediu por função, pelo RÓTULO gravado no recibo (r2, P3-2 da Fable;
+ * o recibo r2 guarda cada função uma vez com o rótulo, o que faltava e o que foi pedido).
+ */
+export function resumoDoLote(d: Record<string, unknown>) {
+  const funcoes = Array.isArray(d.funcoes) ? d.funcoes as Array<{ funcao?: unknown; pedidas?: unknown }> : [];
+  const pedidas = funcoes.filter(p => typeof p.funcao === 'string' && typeof p.pedidas === 'number' && p.pedidas > 0) as Array<{ funcao: string; pedidas: number }>;
+  if (!pedidas.length) return 'nenhuma vaga criada';
+  return pedidas.map(p => `${p.funcao} ${p.pedidas}`).join(', ');
 }
 const ESTADO_DA_RESERVA = (r: ReservaConvite, gestao: boolean) => (r.aprovacaoVale ? 'aprovada' : r.aprovada || r.aprovacaoInvalidada ? 'termos mudaram: precisa de nova aprovação' : gestao ? 'aguardando sua aprovação' : 'aguardando aprovação da Gestão');
 const ESTADO_CONVITE: Record<string, string> = { ABERTA: 'aguardando', ACEITA: 'aceito', ACEITE_ENCERRADO: 'aceito, deixou de valer', RECUSADA: 'recusado', VENCIDA: 'vencido', REVOGADA: 'revogado' };
@@ -428,7 +433,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       // Nada de valor: as vagas nascem sem valor e a Gestão confirma depois, como numa vaga nova sem valor.
       const s = dados.sugestao;
       if (!s || !s.ok || !s.aplicavel || s.regraRevisao === null) { setTelaAntiga(true); setErro('A equipe sugerida mudou desde que a tela foi aberta. Atualize a tela.'); return; }
-      const criaveis = s.funcoes.filter(x => !x.ajuste);
+      const criaveis = s.funcoes.filter(x => !x.ajuste && !x.soNaFesta);
       const selecao = criaveis.map(x => ({ chave: x.chave, quantidade: x.faltam ? Number(f.get(`criar:${x.chave}`) ?? 0) : 0 }));
       if (selecao.some((x, i) => !Number.isInteger(x.quantidade) || x.quantidade < 0 || x.quantidade > criaveis[i].faltam)) { setErro('Escolha quantas vagas criar, no máximo o que falta em cada função.'); return; }
       const total = selecao.reduce((t, x) => t + x.quantidade, 0);
@@ -531,10 +536,14 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       <p>Pela regra do pacote, para {sug.convidados} convidados (faixa de {sug.faixa.de} a {sug.faixa.ate}):</p>
       <ul className={styles.sugestaoLista}>
         {sug.funcoes.map(f => <li key={f.chave} data-funcao={f.chave}>
-          <strong>{f.rotulo}</strong>: a regra pede {f.exigidas}, a festa tem {f.abertas} {f.abertas === 1 ? 'vaga aberta' : 'vagas abertas'} · {f.ajuste ? 'não dá para criar' : diferencaDaFuncao(f)}
-          {!f.ajuste && <> · turno {turnoSugerido(f, dados.horarioFesta.data)}{f.foraDoHorario ? ' (passa do horário da festa)' : ''}</>}
+          {f.soNaFesta
+            ? <><strong>{f.rotulo}</strong>: a regra não pede, a festa tem {f.abertas} {f.abertas === 1 ? 'vaga aberta' : 'vagas abertas'} · {diferencaDaFuncao(f)}</>
+            : <><strong>{f.rotulo}</strong>: a regra pede {f.exigidas}, a festa tem {f.abertas} {f.abertas === 1 ? 'vaga aberta' : 'vagas abertas'} · {f.ajuste ? 'não dá para criar' : diferencaDaFuncao(f)}</>}
+          {/* r2 (P3-1 da Fable): a folga da regra sai do horário da festa quase sempre; o texto é neutro. O que a vaga não aceita
+              vem como ajuste, com o motivo, e não é criado. */}
+          {!f.ajuste && !f.soNaFesta && <> · turno {turnoSugerido(f, dados.horarioFesta.data)}{f.foraDoHorario ? ' (com a folga da regra)' : ''}</>}
           {f.titularesFaltando > 0 && <> · {f.titularesFaltando === 1 ? '1 vaga sem titular' : `${f.titularesFaltando} vagas sem titular`}</>}
-          {f.ajuste && <span className={styles.warning} style={{ display: 'block' }}>{f.ajuste.mensagem}</span>}
+          {f.ajuste && <span className={`${styles.warning} ${styles.sugestaoAjuste}`}>{f.ajuste.mensagem}</span>}
         </li>)}
       </ul>
       {sug.faltam === 0 && sug.ajustes === 0 && <p role="status">As vagas abertas já cobrem o que a regra pede.</p>}
@@ -545,7 +554,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {podeCriarSugestao && <div className={styles.actions}><button type="button" className={styles.primary} disabled={recarregando}
         onClick={() => abrir({ tipo: 'sugestao' })}>Criar as vagas que faltam</button></div>}
     </>}
-    <p className={styles.muted}><Link href="/admin/equipes/regra">Ver ou mudar a regra de equipe por pacote</Link></p>
+    <p className={styles.muted}><Link href="/admin/equipes/regra">{/* r2 (P3-3 da Fable): só a Gestão muda a regra (podeEditar da regra = Gestão); quem só consulta vê a regra. */}{dados.veValores ? 'Ver ou mudar a regra de equipe por pacote' : 'Ver a regra de equipe por pacote'}</Link></p>
   </section>;
 
   const avisoNoCartao = !!avisoVaga && dados.vagas.some(v => v.id === avisoVaga);
@@ -625,7 +634,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {form.tipo === 'sugestao' && <><h3 id="equipe-form-titulo">Criar as vagas que faltam</h3>
         {sug && sug.ok && sug.faltam > 0 ? <>
           <p className={styles.muted}>Escolha quantas vagas criar em cada função (no máximo o que falta). As vagas nascem sem titular e sem valor, com o turno da regra; nada mais na festa muda.</p>
-          {sug.funcoes.filter(f => !f.ajuste && f.faltam > 0).map(f => <label key={f.chave}>{f.rotulo} · turno {turnoSugerido(f, dados.horarioFesta.data)} (faltam {f.faltam})
+          {sug.funcoes.filter(f => !f.ajuste && !f.soNaFesta && f.faltam > 0).map(f => <label key={f.chave}>{f.rotulo} · turno {turnoSugerido(f, dados.horarioFesta.data)} (faltam {f.faltam})
             <input name={`criar:${f.chave}`} type="number" inputMode="numeric" min={0} max={f.faltam} step={1} required defaultValue={f.faltam} /></label>)}
           {sug.funcoes.some(f => f.ajuste) && <p className={styles.muted}>Funções que pedem ajuste na regra não entram: corrija a folga na regra de equipe.</p>}
         </> : <p role="status">Não falta mais nenhuma vaga pela regra. Cancele para fechar.</p>}</>}

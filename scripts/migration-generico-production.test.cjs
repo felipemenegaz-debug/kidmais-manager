@@ -329,7 +329,7 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125']);
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167']);
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -355,6 +355,29 @@ test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = 
     assert.equal(r.codigo, 0, JSON.stringify(r.saida)); assert.equal(r.saida.resultado, 'JA_APLICADA_POSTCHECK_PASS');
     assert.ok(A.log.some(l => l.sql === com.corpos.postcheck) && !A.log.some(l => [A.corpos.postcheck, A.corpos.migration, 'COMMIT'].includes(l.sql)));
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('167 com a sucessora de trecho 170 (P2-5 do Astra, M02-F1c.2 r2): presente = hash das restrições de festa_equipe_eventos da 170; ausente = histórico; parcial = recusa; registro delega igual', async () => {
+  const t = g.SUCESSORA_DE_TRECHO['167'];
+  assert.equal(t.via, '170');
+  const raiz = path.resolve(__dirname, '..');
+  const pos167 = g.carregar(raiz, '167').postcheck, pos170 = g.carregar(raiz, '170').postcheck;
+  assert.equal(pos167.split(t.de).length, 2); assert.equal(pos170.split(t.para).length, 2);
+  // O trecho é o da prova das restrições de festa_equipe_eventos (não outra prova da 167 com o mesmo hash).
+  assert.match(pos167.slice(pos167.indexOf(t.de)), /^[^\n]*\n\s*RAISE EXCEPTION '167: restrições de festa_equipe_eventos divergentes'/);
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-170 \*\//); return linhaEstado('170', sit === 'presente'); };
+  const com = await g.corposVigentes(linhaDe('presente'), raiz, '167');
+  assert.equal(com.via, '170');
+  assert.equal(com.corpos.postcheck.replace(t.para, t.de), pos167, 'o resto das provas da 167 continua igual');
+  const sem = await g.corposVigentes(linhaDe('ausente'), raiz, '167');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos167);
+  // A 170 tem um sentinela criado só: parcial = sem o criado e sem a origem (o CHECK de tipos fora das duas listas).
+  const parcial = await g.corposVigentes(async () => linhaEstado('170', false, false, {origem: () => false}), raiz, '167');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 170 /);
+  // Registro: o mesmo resolvedor (antes só delegava com evidência por objeto ou sucessora de postcheck).
+  const reg = require('./registro-migrations-banco.cjs');
+  const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '167', g.carregar(raiz, '167'));
+  assert.equal(r.via, '170'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {

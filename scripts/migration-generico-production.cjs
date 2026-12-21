@@ -75,12 +75,13 @@ const escopoComOportunidades = t => checkEmVigor(t, `${t}_escopos_check`, DEF_ES
 /**
  * Sentinela da 170: o CHECK kidmais167_eventos_tipo_check com a definição EXATA (CHECK e validado). O nome existe desde a 167; a 170 o
  * troca com o mesmo nome acrescentando SUGESTAO_APLICADA. criados = a lista da 170; origem = a lista exata da 167 (sem nada criado, a
- * origem fora do formato vira parcial).
+ * origem fora do formato vira parcial). r2 (P1 do QA): banco sem a 167 (sem festa_equipe_eventos, como production hoje) = origem
+ * conferida e a 170 AUSENTE, como a 168 e a 169 sem a 167 (antecessora pendente no registro); a 167 presente com outra lista = parcial.
  */
 const TIPOS_EVENTOS_167 = ['PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO', 'TITULAR_TROCADO',
   'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'];
 const defTiposEventos = tipos => `CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))`;
-const tiposEventosEquipe = (rotulo, tipos) => [rotulo, `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
+const tiposEventosEquipe = (rotulo, tipos, semTabelaConfere = false) => [rotulo, `${semTabelaConfere ? "to_regclass('public.festa_equipe_eventos') IS NULL OR " : ''}EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   proibidos: Object.freeze(o.proibidos ?? []), origem: Object.freeze(o.origem ?? []),
@@ -597,7 +598,7 @@ const MIGRATIONS = Object.freeze({
       ['migration', 'database/migrations/20261221_170_equipe_sugestao_aplicada.sql', 'b934456327d93b8fd9764f5c573380006e60b785edff9d4a920e5e2de685a834'],
       ['postcheck', 'database/checks/20261221_170_postcheck.sql', '3d4e28a060faf16ccdb723af677865d291ed8a0a89e3667a99a86e7e845fa7d7']],
     criados: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 170)', [...TIPOS_EVENTOS_167, 'SUGESTAO_APLICADA'])],
-    origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167)],
+    origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167, true)],
     // ALTER TABLE (troca do CHECK) em festa_equipe_eventos pede a posse dela; nada é criado no schema. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
 });
@@ -711,8 +712,13 @@ const SUCESSORA_DE_POSTCHECK = Object.freeze({'153': '154'});
 const TIPOS_125 = ['LINK_GERADO', 'LINK_REVOGADO', 'ENTRADA', 'SAIR', 'SAIR_DE_TODOS', 'BUFFET_DESCONECTOU', 'PESSOA_CADASTRADA', 'PESSOA_REMOVIDA',
   'CONTATO_ALTERADO', 'SESSOES_DERRUBADAS', 'AVISO_PAGAMENTO', 'AVISO_PAGAMENTO_TRATADO', 'PENDENCIA_FEITA', 'PENDENCIA_DEVOLVIDA', 'PENDENCIA_VISIBILIDADE', 'AVISO_FIXO'];
 const checkTipos = tipos => `'CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))'`;
+// M02-F1c.2 r2 (P2-5 do Astra): a 170 troca, com o MESMO nome, o CHECK de tipos de festa_equipe_eventos da 167; com a 170 PRESENTE
+// o sha256 do conjunto de restrições dessa tabela no postcheck da 167 vira o do postcheck da 170 (as demais provas da 167, inclusive
+// as outras tabelas e restrições, continuam as históricas e seguem detectando alteração indevida).
 const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de: checkTipos(TIPOS_125),
-  para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])})});
+  para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])}),
+'167': Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
+  para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"})});
 /**
  * Corpos vigentes do id: {corpos} (histórico) | {corpos, via} (resto + blocos das donas) | {falha}. `lerLinha(sql)` lê UMA linha de
  * sentinelas (só catálogo). O próprio id é PRESENTE (só se resolve com o id presente), sem leitura; cada outro membro é lido uma vez.

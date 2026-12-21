@@ -49,3 +49,5 @@
 .situacaoAlerta{border-left:4px solid #945000;padding-left:8px}
 /* M02-F1c.2: equipe sugerida na festa (lista por função; quebra em 360 px sem rolagem lateral). */
 .sugestaoLista{margin:8px 0;padding-left:20px}.sugestaoLista li{margin:8px 0;overflow-wrap:anywhere;min-width:0}
+/* r2 (P3-4 da Fable): o aviso de ajuste vai na linha de baixo da função, sem estilo embutido. */
+.sugestaoAjuste{display:block}

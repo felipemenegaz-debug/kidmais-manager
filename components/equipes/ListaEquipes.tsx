@@ -20,14 +20,27 @@ type Festa = {
   pacote: string | null; convidados: number | null; nome: string;
   situacao: 'SEM_EQUIPE' | 'FALTAM' | 'COMPLETA'; rotulo: string; cobertura: string | null; aRever: boolean;
   /** Equipe sugerida pela regra do pacote: null sem regra aplicável (ou banco sem a regra). */
-  sugestao?: { sugeridas: number; faltam: number } | null;
+  /** r2 (P2-4 do Astra): sugeridas = o que a regra pede; faltam = o que dá para criar; ajustar = o que depende de ajustar a folga. */
+  sugestao?: { sugeridas: number; faltam: number; ajustar?: number } | null;
 };
-/** Texto curto da sugestão na linha: "Sem equipe" diz quantas pessoas a regra sugere; nas outras, quantas vagas faltam. */
+/**
+ * Texto curto da sugestão na linha: "Sem equipe" diz quantas pessoas a regra sugere; nas outras, quantas vagas faltam. r2 (P2-4 do
+ * Astra): o que não dá para criar sem ajustar a folga da regra aparece à parte, e a festa continua nas pendências por isso.
+ */
 export function textoSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
   const s = f.sugestao;
-  if (!s || !s.faltam) return null;
-  if (f.situacao === 'SEM_EQUIPE') return `Equipe sugerida: ${s.sugeridas} ${s.sugeridas === 1 ? 'pessoa' : 'pessoas'}`;
-  return s.faltam === 1 ? 'A regra pede mais 1 vaga' : `A regra pede mais ${s.faltam} vagas`;
+  const ajustar = s?.ajustar ?? 0;
+  if (!s || (!s.faltam && !ajustar)) return null;
+  const partes: string[] = [];
+  if (f.situacao === 'SEM_EQUIPE') partes.push(`Equipe sugerida: ${s.sugeridas} ${s.sugeridas === 1 ? 'pessoa' : 'pessoas'}`);
+  else if (s.faltam) partes.push(s.faltam === 1 ? 'A regra pede mais 1 vaga' : `A regra pede mais ${s.faltam} vagas`);
+  if (ajustar) partes.push(ajustar === 1 ? '1 vaga depende de ajustar a folga na regra' : `${ajustar} vagas dependem de ajustar a folga na regra`);
+  return partes.join(' · ');
+}
+/** Selo da linha: há vagas para criar (sugestão a aplicar) ou só o que depende de ajustar a folga da regra. */
+export function seloSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
+  if (!textoSugestao(f)) return null;
+  return f.sugestao?.faltam ? 'Sugestão a aplicar' : 'Ajustar a folga da regra';
 }
 type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
 /** `podeTentar`: falso nos erros que repetir o pedido não resolve (400 de período e 403 de permissão). */
@@ -138,7 +151,7 @@ export default function ListaEquipes() {
           <span className={styles.situacao}>
             <span className={[styles.selo, f.situacao === 'COMPLETA' ? styles.completa : styles.alerta].join(' ')}>{f.rotulo}</span>
             {f.aRever && <span className={[styles.selo, styles.alerta].join(' ')}>A rever</span>}
-            {textoSugestao(f) && <span className={[styles.selo, styles.sugestao].join(' ')} data-sugestao="">Sugestão a aplicar</span>}
+            {seloSugestao(f) && <span className={[styles.selo, styles.sugestao].join(' ')} data-sugestao="">{seloSugestao(f)}</span>}
             {textoSugestao(f) && <span className={styles.cobertura}>{textoSugestao(f)}</span>}
             {f.cobertura && <span className={styles.cobertura}>{f.cobertura}</span>}
           </span>

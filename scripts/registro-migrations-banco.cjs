@@ -583,7 +583,8 @@ async function postcheckEmC(db, corpos, id) {
  * corpos próprios sem nenhuma leitura extra.
  */
 async function corposVigentes(lerLinha, raiz, id, proprios) {
-  if (!gen.EVIDENCIA_POR_OBJETO[id] && !gen.SUCESSORA_DE_POSTCHECK[id]) return {corpos: proprios};
+  // r2 da M02-F1c.2 (P2-5 do Astra): a sucessora de trecho (167 com a 170 presente) também resolve aqui, como no aplicador genérico.
+  if (!gen.EVIDENCIA_POR_OBJETO[id] && !gen.SUCESSORA_DE_POSTCHECK[id] && !gen.SUCESSORA_DE_TRECHO[id]) return {corpos: proprios};
   return gen.corposVigentes(lerLinha, raiz, id);
 }
 /** postcheckEmC pela evidência vigente do id (ver corposVigentes). */

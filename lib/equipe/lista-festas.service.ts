@@ -7,7 +7,7 @@ import { exigir, FestaError } from '../festas/domain';
 import { localSaoPaulo } from './domain';
 import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
 import type { Regra } from './regra-calculo';
-import { regraInstaladaParaSugestao, regrasDosPacotes } from './sugestao.service';
+import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 export type { FestaDaLista } from './lista-festas';
 import type { Contexto } from './service';
 
@@ -53,7 +53,7 @@ export const SQL_LISTA_FESTAS = `WITH periodo AS (
     v.snapshot#>>'{evento,horarioFim}' AS horario_fim,
     v.snapshot#>>'{evento,pacote,nome}' AS pacote,
     v.snapshot#>>'{evento,pacote,id}' AS pacote_id,
-    v.snapshot#>>'{evento,convidados}' AS convidados,
+    v.snapshot#>'{evento,convidados}' AS convidados,
     v.snapshot#>>'{aniversariante,nome}' AS aniversariante_nome,
     v.snapshot#>>'{aniversariante,idadeNoEvento}' AS aniversariante_idade,
     v.snapshot#>>'{aniversariante,dataNascimento}' AS aniversariante_nascimento,
@@ -101,9 +101,10 @@ export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista
     const lote = LIMITE_FESTAS + 1;
     const festas: FestaDaLista[] = [];
     // M02-F1c.2: equipe sugerida calculada ANTES do filtro (festa completa com regra pedindo mais entra nas pendências).
-    // Catálogo da 169 conferido uma vez antes de qualquer SQL nas tabelas da regra; sem ela, a lista fica como na F1b.
+    // Catálogo da 169 e da 170 (r2, P2-3 do Astra) conferido uma vez antes de qualquer SQL nas tabelas da regra; sem as duas,
+    // a lista fica como na F1b (sem selo e fora do filtro por sugestão).
     // Regras lidas em lote por pacote (quatro consultas, sem juntar com as vagas) e guardadas entre os lotes.
-    const regras: Map<string, Regra> | null = await regraInstaladaParaSugestao(tx) ? new Map() : null;
+    const regras: Map<string, Regra> | null = await sugestaoInstalada(tx) ? new Map() : null;
     const lidos = new Set<string>();
     for (let lidas = 0; ; lidas += lote) {
       const linhas = (await tx.query<Linha>(SQL_LISTA_FESTAS, [tenant.empresaComprovada, periodo.de, periodo.ate, lote, lidas])).rows;

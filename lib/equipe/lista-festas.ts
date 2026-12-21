@@ -1,7 +1,7 @@
 import { nomeComIdade } from '../festas/buffet.ts';
 import { dataValida, precisaRevisar, refDoSnapshot, type RefFesta, type RefVaga } from './domain.ts';
 import type { Regra } from './regra-calculo.ts';
-import { sugestaoDaFesta, UUID_CANONICO } from './sugestao.ts';
+import { inteiroConvidados, sugestaoDaFesta, UUID_CANONICO } from './sugestao.ts';
 
 /**
  * Página Equipes (M02-F1b) — regras puras da lista das próximas festas, sem banco.
@@ -85,14 +85,17 @@ export type FestaDaLista = {
   /**
    * M02-F1c.2, equipe sugerida pela regra do pacote (a MESMA comparação do detalhe e da confirmação). null quando a regra
    * não está instalada (sem a 169) ou a festa não tem sugestão (sem regra, pacote não identificado, convidados ou horário
-   * faltando, fora das faixas). sugeridas: pessoas que a regra pede (funções criáveis); faltam: vagas que dá para criar.
-   * Com faltam > 0 a festa entra nas pendências ("Sugestão a aplicar"), ANTES do filtro.
+   * faltando, fora das faixas). sugeridas: pessoas que a regra pede (todas as funções, inclusive as que pedem ajuste de folga);
+   * faltam: vagas que dá para criar; ajustar (r2, P2-4 do Astra): vagas que faltam nas funções que pedem ajuste de folga (o lote
+   * não as cria). Com faltam > 0 ou ajustar > 0 a festa entra nas pendências ("Sugestão a aplicar"), ANTES do filtro.
    */
-  sugestao: { sugeridas: number; faltam: number } | null;
+  sugestao: { sugeridas: number; faltam: number; ajustar: number } | null;
 };
 
 export type Linha = {
-  festa_id: string; evento_data: string | null; horario_inicio: string | null; horario_fim: string | null; pacote: string | null; pacote_id: string | null; convidados: string | null;
+  festa_id: string; evento_data: string | null; horario_inicio: string | null; horario_fim: string | null; pacote: string | null; pacote_id: string | null;
+  /** r2 (P3-4 do Astra): valor JSON do snapshot com o tipo preservado (#>), lido por inteiroConvidados como no detalhe. */
+  convidados: unknown;
   aniversariante_nome: string | null; aniversariante_idade: string | null; aniversariante_nascimento: string | null; nascimento_crm: string | null;
   estabelecimento_id: string | null; salao_id: string | null; estabelecimento: string | null; salao: string | null;
   vaga_id: string | null; ref_data: string | null; ref_inicio: string | null; ref_fim: string | null; ref_estabelecimento_id: string | null; ref_salao_id: string | null;
@@ -125,13 +128,14 @@ export function agruparFestas(linhas: Linha[], regras: Map<string, Regra> | null
       evento: { data: l.evento_data ?? undefined } }, l.nascimento_crm);
     const situacao = situacaoDaFesta(vagas, ref);
     const pacoteId = pacoteDaLinha(l);
-    const s = regras ? sugestaoDaFesta({ pacoteId, convidados: inteiro(l.convidados), data: ref.data, horaInicio: ref.inicio, horaFim: ref.fim },
+    const convidados = inteiroConvidados(l.convidados);
+    const s = regras ? sugestaoDaFesta({ pacoteId, convidados, data: ref.data, horaInicio: ref.inicio, horaFim: ref.fim },
       pacoteId ? regras.get(pacoteId) ?? null : null, vagas) : null;
-    const sugestao = s?.ok ? { sugeridas: s.funcoes.filter(f => !f.ajuste).reduce((n, f) => n + f.exigidas, 0), faltam: s.faltam } : null;
+    const sugestao = s?.ok ? { sugeridas: s.funcoes.reduce((n, f) => n + f.exigidas, 0), faltam: s.faltam, ajustar: s.faltamAjuste } : null;
     return {
       festaId: l.festa_id, data: ref.data ?? l.evento_data, horaInicio: ref.inicio, horaFim: ref.fim,
-      estabelecimento: l.estabelecimento, salao: l.salao, pacote: l.pacote, convidados: inteiro(l.convidados), nome,
-      ...situacao, pendente: situacao.pendente || (sugestao?.faltam ?? 0) > 0, sugestao,
+      estabelecimento: l.estabelecimento, salao: l.salao, pacote: l.pacote, convidados, nome,
+      ...situacao, pendente: situacao.pendente || (sugestao ? sugestao.faltam + sugestao.ajustar > 0 : false), sugestao,
     };
   });
 }

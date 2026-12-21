@@ -17,9 +17,9 @@ import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './sche
 import { diaEHora } from './convites-mensagem';
 import { tokenConflito } from './convites-dominio';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
-import { aplicacaoInstalada, regraInstaladaParaSugestao, regrasDosPacotes } from './sugestao.service';
+import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import {
-  conferirSelecao, entradaDoSnapshot, mesmaPrevia, MSG_SELECAO_INVALIDA, MSG_SUGESTAO_INDISPONIVEL, MSG_SUGESTAO_MUDOU, previaDe, sugestaoDaFesta,
+  conferirSelecao, entradaDoSnapshot, mesmaPrevia, reciboDoLote, MSG_SELECAO_INVALIDA, MSG_SUGESTAO_INDISPONIVEL, MSG_SUGESTAO_MUDOU, previaDe, sugestaoDaFesta,
   type VagaAberta,
 } from './sugestao';
 
@@ -265,16 +265,16 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
 
 /**
  * Equipe sugerida no detalhe (M02-F1c.2). Só leitura: nenhum INSERT/UPDATE e nada além da retomada que a F1 já fazia.
- * Sem o catálogo da 169 (uma consulta ao catálogo, antes de qualquer SQL nas tabelas novas), devolve null e a tela fica
- * como hoje. "aplicavel" exige a 170 (recibo do lote) e quem pode operar a festa; sem a 170 a sugestão aparece sem o botão.
+ * Sem a 169 E a 170 (r2, P2-3 do Astra: uma conferência de catálogo, antes de qualquer SQL nas tabelas da regra), devolve null e
+ * a tela fica como hoje. "aplicavel" exige quem pode operar a festa e uma sugestão calculada.
  * Nunca há valor: a regra é lida sem os valores padrão.
  */
 async function sugestaoDaLeitura(tx: DbExecutor, empresaId: string, snapshot: unknown, abertas: VagaAberta[], podeOperar: boolean) {
-  if (!await regraInstaladaParaSugestao(tx)) return null;
+  if (!await sugestaoInstalada(tx)) return null;
   const entrada = entradaDoSnapshot(snapshot);
   const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId])).get(entrada.pacoteId) ?? null : null;
   const s = sugestaoDaFesta(entrada, regra, abertas);
-  return { aplicavel: podeOperar && s.ok && await aplicacaoInstalada(tx), regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
+  return { aplicavel: podeOperar && s.ok, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -396,12 +396,13 @@ async function aplicarSugestao(a: Ambito, i: Extract<ComandoEquipe, { acao: 'apl
     }
   }
   const resultado = { vagaIds, criadas: vagaIds.length };
-  await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave, payloadHash, tipo: 'SUGESTAO_APLICADA', dados: {
+  // r2 (P2-1 do Astra): cada função uma vez, com o que faltava e o que foi pedido, dimensionado para caber no CHECK da 167.
+  const pedidasPorChave = new Map(turnos.map(t => [t.funcao.chave, t.quantidade]));
+  await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave, payloadHash, tipo: 'SUGESTAO_APLICADA', dados: reciboDoLote({
     regraRevisao: regra.revisao, faixa: sug.faixa, convidados: entrada.convidados,
-    pedidas: turnos.map(t => ({ funcao: t.funcao.rotulo, quantidade: t.quantidade })),
-    faltavam: sug.funcoes.filter(f => !f.ajuste && f.faltam > 0).map(f => ({ funcao: f.rotulo, faltam: f.faltam })),
-    avisos: avisos.map(x => x.tipo), resultado,
-  } });
+    funcoes: sug.funcoes.filter(f => !f.ajuste && !f.soNaFesta && f.faltam > 0).map(f => ({ rotulo: f.rotulo, faltavam: f.faltam, pedidas: pedidasPorChave.get(f.chave) ?? 0 })),
+    avisos: avisos.map(x => x.tipo), vagaIds,
+  }) });
   return resultado;
 }
 
@@ -541,7 +542,7 @@ export async function comandarEquipe(festaId: string, raw: unknown, ctx: Context
     await autorizar(tx, tenant, 'FESTA_OPERAR');
     // M02-F1c.2: o lote da sugestão só existe com a regra (169) e o recibo (170); conferido no catálogo antes de qualquer trava
     // de linha e antes de qualquer SQL nas tabelas da regra. Sem eles nada foi gravado por esse comando, então não há replay.
-    if (i.acao === 'aplicar_sugestao') exigir(await regraInstaladaParaSugestao(tx) && await aplicacaoInstalada(tx), MSG_SUGESTAO_INDISPONIVEL, 503);
+    if (i.acao === 'aplicar_sugestao') exigir(await sugestaoInstalada(tx), MSG_SUGESTAO_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const pre = await festaNoTenant(tx, empresaId, festaId);
     exigir(pre, 'Festa não encontrada.', 404);

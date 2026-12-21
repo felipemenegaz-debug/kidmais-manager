@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 import { empresa } from "../marketing/harness-postgres.ts";
@@ -139,5 +140,72 @@ test("170: o tipo novo é aceito só com a 170; com recibo gravado ou tentativa 
       VALUES (gen_random_uuid(), 'staging', '170', 'backup-sintetico-170', 'FALHA')`);
     await assert.rejects(a.query(CONFIRMA + corpo(DOWN)), /tentativa ativa no registro/, "down com tentativa ativa");
   } finally { await a.query("ROLLBACK"); }
+  // r2 (P3-3 do Astra): CHECK divergente que só MENCIONA SUGESTAO_APLICADA (aqui, recusando o tipo) não é a 170; o down recusa sob
+  // a trava da tabela e não troca a restrição divergente.
+  const DOZE = "'PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO', 'TITULAR_TROCADO', 'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'";
+  for (const divergente of [`tipo IN (${DOZE}) AND tipo <> 'SUGESTAO_APLICADA'`, `tipo IN (${DOZE}, 'SUGESTAO_APLICADA', 'OUTRO_TIPO')`]) {
+    await a.query("BEGIN");
+    try {
+      await a.query(`ALTER TABLE public.festa_equipe_eventos DROP CONSTRAINT kidmais167_eventos_tipo_check, ADD CONSTRAINT kidmais167_eventos_tipo_check CHECK (${divergente})`);
+      await assert.rejects(a.query(CONFIRMA + corpo(DOWN)), /a 170 não está aplicada \(CHECK de tipos de festa_equipe_eventos fora da definição da 170\)/, `down com CHECK divergente: ${divergente.slice(-40)}`);
+    } finally { await a.query("ROLLBACK"); }
+  }
+  await a.query("BEGIN");
+  try {
+    await a.query("ALTER TABLE public.festa_equipe_eventos DROP CONSTRAINT kidmais167_eventos_tipo_check");
+    await a.query(`ALTER TABLE public.festa_equipe_eventos ADD CONSTRAINT kidmais167_eventos_tipo_check CHECK (tipo IN (${DOZE}, 'SUGESTAO_APLICADA')) NOT VALID`);
+    await assert.rejects(a.query(CONFIRMA + corpo(DOWN)), /fora da definição da 170/, "down com o CHECK certo mas não validado");
+  } finally { await a.query("ROLLBACK"); }
   await a.query(POS);
+});
+
+// r2 (P2-5 do Astra): com a 170 presente, a conferência da 167 pelo registro (e pelo aplicador genérico) usa o postcheck da 167 com
+// o hash das restrições de festa_equipe_eventos trocado pelo da 170; as demais provas da 167 continuam e detectam outra alteração.
+// A 168 é PRÉ-EXISTENTE e fica de fora: ela muda restrições, índices e gatilhos de festa_designacoes e o postcheck histórico da 167
+// já falha com ela (com ou sem a 170); para medir só a 170, a base aqui fica 167 + 169 + 170 (a 169 exige só a 167) e volta ao fim.
+test("170: conferência da 167 com a 170 presente — registro e aplicador genérico passam pelo trecho vigente; outra mudança ainda reprova", { skip: !opt(), timeout: 300_000 }, async () => {
+  const req = createRequire(import.meta.url);
+  const gen = req("../../scripts/migration-generico-production.cjs");
+  const reg = req("../../scripts/registro-migrations-banco.cjs");
+  const raiz = process.cwd();
+  const proprios = gen.carregar(raiz, "167");
+  const pc167 = () => reg._teste.postcheckVigenteEmC(a, raiz, "167", proprios);
+  const lerLinha = async (sql: string) => (await a.query(sql)).rows[0];
+  const DOWN168 = "SET kidmais.rollback_168 = 'remover-convites-equipe-vazios';" + ler("rollback/20261218_168_equipe_convites_down.sql");
+  const DOWN169 = "SET kidmais.rollback_169 = 'remover-regras-equipe-vazias';" + ler("rollback/20261219_169_equipe_regras_down.sql");
+  const UP168 = ler("migrations/20261218_168_equipe_convites.sql"), UP169 = ler("migrations/20261219_169_equipe_regras.sql");
+  await a.query(POS);
+  const antes = await catalogo();
+  // Base do modelo (168 presente): a 167 já reprova por festa_designacoes, que é da 168 (pré-existente, fora desta fatia).
+  const com168 = await pc167();
+  assert.equal(com168.aprovado, false);
+  assert.match(String(com168.motivo), /festa_designacoes/);
+  await a.query(CONFIRMA + DOWN); await a.query(DOWN169); await a.query(DOWN168); await a.query(UP169); await a.query(UP);
+  try {
+    await a.query(POS);
+    const v = await gen.corposVigentes(lerLinha, raiz, "167");
+    assert.equal(v.via, "170", "aplicador genérico: vigente pela 170");
+    const r = await pc167();
+    assert.equal(r.aprovado, true, JSON.stringify(r));
+    assert.equal(r.vigente, "170", "registro: vigente pela 170");
+    // Sem o trecho (postcheck histórico), a mesma base reprova só pelo CHECK trocado pela 170.
+    await assert.rejects(a.query(proprios.postcheck), /restrições de festa_equipe_eventos divergentes/);
+    // Outra mudança nas restrições de festa_equipe_eventos continua reprovando pelo trecho vigente.
+    await a.query("ALTER TABLE public.festa_equipe_eventos ADD CONSTRAINT kidmais170_extra_check CHECK (tipo <> '')");
+    try {
+      const x = await pc167();
+      assert.equal(x.aprovado, false);
+      assert.match(String(x.motivo), /restrições de festa_equipe_eventos divergentes/);
+    } finally { await a.query("ALTER TABLE public.festa_equipe_eventos DROP CONSTRAINT kidmais170_extra_check"); }
+    // Sem a 170, a 167 volta ao postcheck histórico (sem via) e passa.
+    await a.query(CONFIRMA + DOWN);
+    const sem = await pc167();
+    assert.equal(sem.aprovado, true, JSON.stringify(sem));
+    assert.equal(sem.vigente, undefined);
+    await a.query(UP);
+  } finally {
+    await a.query(CONFIRMA + DOWN); await a.query(DOWN169); await a.query(UP168); await a.query(UP169); await a.query(UP);
+  }
+  await a.query(POS);
+  assert.deepEqual(await catalogo(), antes, "volta ao catálogo da 170 sobre o modelo");
 });
