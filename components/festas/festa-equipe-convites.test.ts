@@ -4,6 +4,7 @@ import { carregarComponente, cssFalso, elementos, texto, tique, type Elemento } 
 import * as comando from '../../lib/equipe/comando-pendente.ts';
 import * as dinheiro from '../../lib/equipe/dinheiro.ts';
 import * as dominio from '../../lib/equipe/domain.ts';
+import * as faixaTexto from '../../lib/equipe/faixa-texto.ts';
 import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
 import * as ux from '../../lib/festas/ux.ts';
 
@@ -41,7 +42,7 @@ function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: n
   };
   const t = carregarComponente('components/festas/FestaEquipe.tsx', {
     '@/lib/http/admin-fetch': { adminFetch }, '@/lib/festas/ux': ux, '@/lib/equipe/dinheiro': dinheiro, '@/lib/equipe/comando-pendente': comando,
-    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, './festa.module.css': cssFalso,
+    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, '@/lib/equipe/faixa-texto': faixaTexto, './festa.module.css': cssFalso,
     'next/link': { default: (p: { children?: unknown }) => p.children },
   });
   return { t, posts, render: () => t.render('default', { festaId: 'f1' }) };
@@ -503,7 +504,7 @@ const funcaoSug = (chave: string, rotulo: string, exigidas: number, abertas: num
 function comSugestao(extra: object = {}, sug: object = {}) {
   const funcoes = [funcaoSug('monitor', 'Monitor', 2, 1), funcaoSug('garçom', 'Garçom', 1, 0),
     funcaoSug('recreador', 'Recreador', 1, 0, { faltam: 0, ajuste: { motivo: 'TURNO_LONGO', mensagem: 'O turno passa de 16 horas: ajuste a folga na regra.' } })];
-  return { ...equipe, ...extra, sugestao: { ok: true, aplicavel: true, regraRevisao: 4, convidados: 40, faixa: { de: 1, ate: 50 }, funcoes, faltam: 2, sobram: 0, titularesFaltando: 4, ajustes: 1, ...sug } };
+  return { ...equipe, ...extra, sugestao: { ok: true, aplicavel: true, podeEditarRegra: true, regraRevisao: 4, convidados: 40, faixa: { de: 1, ate: 50 }, funcoes, faltam: 2, sobram: 0, titularesFaltando: 4, ajustes: 1, ...sug } };
 }
 const MSG_MUDOU_TELA = 'A equipe sugerida mudou desde que a tela foi aberta (outra pessoa criou vagas ou mudou a regra). Atualize a tela.';
 
@@ -538,6 +539,19 @@ test('equipe sugerida: bloco com a diferença por função, motivo do ajuste e l
     assert.doesNotMatch(JSON.stringify(c), /entavos/);
     assert.match(texto(a), /1 vaga criada pela equipe sugerida, sem valor/);
   }, { 'criar:monitor': '1', 'criar:garçom': '0' });
+});
+
+test('M02-F1c.3: faixa sem teto aparece como "de 51 em diante"; o link da regra segue quem pode editá-la, não quem vê valores', async () => {
+  await comJanela(async () => {
+    let t = texto(await pronto(montar(() => convites(false), [], comSugestao({}, { convidados: 80, faixa: { de: 51, ate: 32767 } }))));
+    assert.match(t, /para 80 convidados \(faixa de 51 em diante\)/);
+    assert.doesNotMatch(t, /32767/);
+    t = texto(await pronto(montar(() => convites(false), [], comSugestao({ veValores: true }, { podeEditarRegra: false }))));
+    assert.match(t, /Ver a regra de equipe por pacote/, 'vê valores, mas não edita a regra');
+    assert.doesNotMatch(t, /Ver ou mudar/);
+    t = texto(await pronto(montar(() => convites(false), [], comSugestao({ veValores: false }, { podeEditarRegra: true }))));
+    assert.match(t, /Ver ou mudar a regra de equipe por pacote/, 'edita a regra, mesmo sem ver valores na festa');
+  });
 });
 
 test('equipe sugerida: escolher zero ou mais do que falta não envia nada', async () => {
@@ -576,7 +590,7 @@ test('equipe sugerida: 409 de tela antiga mostra "Recarregar a equipe"; recarreg
 
 test('equipe sugerida: quem só consulta vê sem botão; sem a 170 avisa que criar não está disponível; motivo sem sugestão; sem a 169 não há bloco', async () => {
   await comJanela(async () => {
-    let m = montar(() => convites(false), [], comSugestao({ podeOperar: false, veValores: false }, { aplicavel: false }));
+    let m = montar(() => convites(false), [], comSugestao({ podeOperar: false, veValores: false }, { aplicavel: false, podeEditarRegra: false }));
     let a = await pronto(m);
     assert.match(texto(a), /Só quem opera a festa cria as vagas que faltam\./);
     // r2 (P3-3 da Fable): quem não é Gestão não muda a regra; o link só diz "Ver".

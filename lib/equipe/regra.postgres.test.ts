@@ -190,6 +190,29 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
     assert.equal((await naTela(c1, () => sv.salvarRegra(buraco, gA.ctx()))).revisao, 2);
     assert.deepEqual((await naTela(c1, () => sv.consultarRegra(pA, gA.ctx()))).regra!.faixas.map((f) => [f.de, f.ate]), [[0, 50], [100, 120]]);
 
+    // M02-F1c.3: faixa sem teto ("51 em diante") grava o maior número que o banco aceita e volta igual. Só a última pode; o
+    // banco recusa qualquer faixa que comece dentro dela, mesmo sem passar pelo serviço.
+    const aberta = [{ de: 1, ate: 50, quantidades: [{ funcao: 0, quantidade: 1 }] }, { de: 51, ate: 32767, quantidades: [{ funcao: 0, quantidade: 3 }] }];
+    const faixasDe = async (p: string) => (await c3.query("SELECT f.de, f.ate FROM equipe_regra_faixas f JOIN equipe_regras r ON r.id = f.regra_id WHERE r.pacote_id = $1::uuid ORDER BY f.de", [p])).rows.map((f) => [f.de, f.ate]);
+    const pAberto = await emTx(async () => (await c3.query<{ id: string }>("INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, 'ABERTA', 'Pacote faixa sem teto', 9, true, true) RETURNING id::text AS id", [A])).rows[0].id);
+    assert.equal((await naTela(c1, () => sv.salvarRegra(envio(pAberto, 0, { faixas: aberta }), gA.ctx()))).revisao, 1);
+    assert.deepEqual(await faixasDe(pAberto), [[1, 50], [51, 32767]]);
+    assert.deepEqual((await naTela(c1, () => sv.consultarRegra(pAberto, gA.ctx()))).regra!.faixas.map((f) => [f.de, f.ate, f.quantidades[0].quantidade]), [[1, 50, 1], [51, 32767, 3]]);
+    const recusadas: Array<[unknown[], RegExp]> = [
+      [[{ de: 1, ate: 32767, quantidades: [] }, { de: 51, ate: 80, quantidades: [] }], /Faixa de 1 a \?: preencha o Até\. Só a última faixa/],
+      [[{ de: 1, ate: 32767, quantidades: [] }, { de: 51, ate: 32767, quantidades: [] }], /preencha o Até/],
+      [[{ de: 1, ate: 60, quantidades: [] }, { de: 51, ate: 32767, quantidades: [] }], /de 1 a 60 e de 51 em diante se sobrepõem/],
+    ];
+    for (const [faixas, re] of recusadas) await assert.rejects(naTela(c1, () => sv.salvarRegra(envio(pAberto, 1, { faixas }), gA.ctx())), erro(400, re));
+    await assert.rejects(c3.query("INSERT INTO equipe_regra_faixas (empresa_id, regra_id, de, ate) SELECT empresa_id, id, 200, 300 FROM equipe_regras WHERE pacote_id = $1::uuid", [pAberto]),
+      (e) => (e as { code?: string; constraint?: string }).code === "23P01" && (e as { constraint?: string }).constraint === "kidmais169_faixas_sem_sobreposicao");
+    assert.deepEqual(await faixasDe(pAberto), [[1, 50], [51, 32767]], "recusas não mudam nada");
+    // O pacote de apoio sai com a própria regra, para as contagens da empresa A adiante continuarem as mesmas.
+    await emTx(async () => {
+      await c3.query("UPDATE pacotes SET arquivado_em = now(), ativo = false WHERE id = $1::uuid", [pAberto]);
+      await (exigirCjs(resolve(raiz, "lib/comercial/pacotes-admin.ts")) as Pacotes).excluirPacoteArquivadoAdmin(executor(c3), pAberto, { empresaId: A, usuarioId: gA.u, requestId: randomUUID(), motivo: "Teste faixa sem teto" });
+    });
+
     // Revisão concorrente: duas telas da Gestão com a revisão 2; a segunda espera a trava da primeira e recebe 409.
     const pid1 = await pid(c1), pid2 = await pid(c2);
     const chegou = adiado(), seguir = adiado();

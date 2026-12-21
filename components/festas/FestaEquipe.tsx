@@ -6,6 +6,7 @@ import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
 import { decidir, desfecho, formularioLiberado, leiturasConferidas, LIVRE, MSG_CONFLITO_NOVO, MSG_RESULTADO_INCERTO, type EnvioEfetivo, type EnvioTela, type EstadoEnvio, type Pedido, type RespostaApi } from '@/lib/equipe/comando-pendente';
 import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/equipe/domain';
+import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemPronta, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import styles from './festa.module.css';
 
@@ -44,7 +45,7 @@ type FuncaoSugerida = { chave: string; rotulo: string; exigidas: number; abertas
   inicioLocal: string; fimLocal: string; foraDoHorario: boolean; ajuste: null | { motivo: string; mensagem: string };
   /** r2 (P2-2 do Astra): função só das vagas da festa, fora da regra; exige zero e só avisa a sobra. */
   soNaFesta?: boolean };
-type Sugestao = { aplicavel: boolean; regraRevisao: number | null; convidados: number | null } & (
+type Sugestao = { aplicavel: boolean; podeEditarRegra?: boolean; regraRevisao: number | null; convidados: number | null } & (
   | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number; faltamAjuste?: number }
   | { ok: false; motivo: string; mensagem: string });
 type Equipe = {
@@ -533,7 +534,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const blocoSugestao = sug && <section className={styles.card} aria-labelledby="equipe-sugerida-titulo" data-equipe-sugerida="">
     <h3 id="equipe-sugerida-titulo">Equipe sugerida</h3>
     {!sug.ok ? <p data-motivo={sug.motivo}>{sug.mensagem}</p> : <>
-      <p>Pela regra do pacote, para {sug.convidados} convidados (faixa de {sug.faixa.de} a {sug.faixa.ate}):</p>
+      <p>Pela regra do pacote, para {sug.convidados} convidados (faixa {textoFaixa(sug.faixa)}):</p>
       <ul className={styles.sugestaoLista}>
         {sug.funcoes.map(f => <li key={f.chave} data-funcao={f.chave}>
           {f.soNaFesta
@@ -554,7 +555,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {podeCriarSugestao && <div className={styles.actions}><button type="button" className={styles.primary} disabled={recarregando}
         onClick={() => abrir({ tipo: 'sugestao' })}>Criar as vagas que faltam</button></div>}
     </>}
-    <p className={styles.muted}><Link href="/admin/equipes/regra">{/* r2 (P3-3 da Fable): só a Gestão muda a regra (podeEditar da regra = Gestão); quem só consulta vê a regra. */}{dados.veValores ? 'Ver ou mudar a regra de equipe por pacote' : 'Ver a regra de equipe por pacote'}</Link></p>
+    <p className={styles.muted}><Link href="/admin/equipes/regra">{/* r2 (P3-3 da Fable): quem só consulta vê a regra. M02-F1c.3: o servidor diz quem pode mudá-la, sem deduzir de ver valores. */}{sug.podeEditarRegra ? 'Ver ou mudar a regra de equipe por pacote' : 'Ver a regra de equipe por pacote'}</Link></p>
   </section>;
 
   const avisoNoCartao = !!avisoVaga && dados.vagas.some(v => v.id === avisoVaga);

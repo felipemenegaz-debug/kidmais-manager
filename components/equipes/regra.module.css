@@ -20,6 +20,11 @@
 .ajustes{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
 .ajustes li{display:grid;gap:4px;padding:10px 14px;border-left:3px solid #FF7A3D;background:var(--input-bg);border-radius:8px}
 .ajustes strong{color:#FF7A3D}
+/* M02-F1c.3: erro junto do campo (laranja = alerta) e campos travados enquanto salva ou relê (quem só consulta lê sem esmaecer). */
+.pagina .erro{margin:0;color:#FF7A3D;font-weight:600}
+.funcao .erro{grid-column:1 / -1}
+.pagina.pagina input[aria-invalid=true]:not([type=checkbox]){border-color:#FF7A3D}
+.travado input:disabled{opacity:.6;cursor:not-allowed}
 @media(max-width:600px){
   .funcao{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .funcao .nome{grid-column:1 / -1}
