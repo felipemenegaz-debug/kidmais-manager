@@ -6,6 +6,7 @@ import * as dinheiro from '../../lib/equipe/dinheiro.ts';
 import * as dominio from '../../lib/equipe/domain.ts';
 import * as faixaTexto from '../../lib/equipe/faixa-texto.ts';
 import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
+import * as chamar from '../../lib/equipe/chamar.ts';
 import * as ux from '../../lib/festas/ux.ts';
 
 /**
@@ -33,16 +34,16 @@ function convites(comConvite: boolean, noPlano = true) {
 }
 
 type Post = { url: string; corpo: Record<string, unknown> };
-function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>, eq: unknown = equipe) {
+function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: number; json: () => Promise<unknown> }>>, eq: unknown = equipe, prestadores: unknown[] = []) {
   const posts: Post[] = [];
   const adminFetch = async (url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === 'POST') { posts.push({ url, corpo: JSON.parse(init.body!) }); return respostasPost.shift()!(); }
-    const data = url.endsWith('/equipe') ? (typeof eq === 'function' ? (eq as () => unknown)() : eq) : url.includes('prestadores') ? { prestadores: [] } : c();
-    return { status: 200, json: async () => ({ ok: true, data }) };
+    const data = url.endsWith('/equipe') ? (typeof eq === 'function' ? (eq as () => unknown)() : eq) : url.includes('prestadores') ? { prestadores } : c();
+    return { status: 200, json: async () => ({ ok: true, data: await data }) };
   };
   const t = carregarComponente('components/festas/FestaEquipe.tsx', {
     '@/lib/http/admin-fetch': { adminFetch }, '@/lib/festas/ux': ux, '@/lib/equipe/dinheiro': dinheiro, '@/lib/equipe/comando-pendente': comando,
-    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, '@/lib/equipe/faixa-texto': faixaTexto, './festa.module.css': cssFalso,
+    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, '@/lib/equipe/chamar': chamar, '@/lib/equipe/faixa-texto': faixaTexto, './festa.module.css': cssFalso,
     'next/link': { default: (p: { children?: unknown }) => p.children },
   });
   return { t, posts, render: () => t.render('default', { festaId: 'f1' }) };
@@ -174,14 +175,14 @@ test('r4 (P2 da Fable): datas do histórico em dd/mm às hh:mm de São Paulo com
     assert.match(t, /03\/06 às 09:05 · Caio Reis/);
     assert.match(t, /data-estragada · Davi Melo/);
     assert.match(t, /01\/06 às 10:00/, 'evento da equipe (ISO do servidor) no horário de São Paulo');
-    assert.match(t, /termos mudaram: convide de novo/);
+    assert.match(t, /Vaga descoberta: os termos mudaram depois do aceite\. Convide de novo\./);
     assert.doesNotMatch(t, /Invalid Date|NaN/);
     // r5 (P3 da Fable): fora do plano não há como convidar de novo; a situação só diz o que aconteceu.
     const fora = convites(false, false);
     Object.assign(fora.vagas[0], { historico, termosMudaramDepoisDoAceite: true });
     const tf = texto(await pronto(montar(() => fora, [], eq)));
-    assert.match(tf, /termos mudaram depois do aceite/);
-    assert.doesNotMatch(tf, /convide de novo/);
+    assert.match(tf, /Vaga descoberta: os termos mudaram depois do aceite\./);
+    assert.doesNotMatch(tf, /[Cc]onvide de novo/);
   } finally {
     if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
   }
@@ -209,19 +210,19 @@ test('r6 (P3 da Fable): o aviso do aceite que encerra só diz "convide de novo" 
 const dentroDeDetails = (a: unknown, alvo: Elemento) => elementos(a).filter(e => e.type === 'details').some(d => elementos(d).includes(alvo));
 function semReservas() { const c = convites(false); Object.assign(c.vagas[0], { reservas: [], oQueFazer: 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.' }); return c; }
 
-test('usabilidade: com zero reservas "Adicionar reserva" fica à vista (fora de details), sem "Reservas em ordem (0)"; um botão só por vaga', async () => {
+test('tela A: com zero reservas a ação à vista é "Chamar pelo WhatsApp"; "Adicionar reserva" continua existindo, um só por vaga, dentro de "Mais opções"', async () => {
   let a = await pronto(montar(semReservas, []));
+  const destaque = botao(a, 'Chamar pelo WhatsApp'); assert.ok(destaque);
+  assert.equal(dentroDeDetails(a, destaque), false, 'a ação de destaque não pode ficar dentro de um bloco recolhido');
   let bs = elementos(a).filter(e => e.type === 'button' && texto(e) === 'Adicionar reserva');
   assert.equal(bs.length, 1);
   assert.equal(bs[0].props['aria-label'], 'Adicionar reserva para Monitor');
-  assert.equal(dentroDeDetails(a, bs[0]), false, 'o botão não pode ficar dentro de um bloco recolhido');
+  assert.equal(dentroDeDetails(a, bs[0]), true, 'o que é raro fica em Mais opções');
   assert.doesNotMatch(texto(a), /Reservas em ordem \(0\)/);
-  assert.match(texto(a), /O que fazer agora: Vaga descoberta\. Toque em Adicionar reserva/);
-  // Com reservas: a lista aparece, e o botão continua um só e fora dela.
+  // Com reservas: a lista aparece em Mais opções, e o botão continua um só.
   a = await pronto(montar(() => convites(false), []));
   bs = elementos(a).filter(e => e.type === 'button' && texto(e) === 'Adicionar reserva');
   assert.equal(bs.length, 1);
-  assert.equal(dentroDeDetails(a, bs[0]), false);
   assert.match(texto(a), /Reservas em ordem \(1\)/);
   // Fora do plano ou sem poder operar: sem botão.
   assert.equal(botao(await pronto(montar(() => convites(false, false), [])), 'Adicionar reserva'), undefined);
@@ -660,4 +661,448 @@ test('r2 (P3-2 da Fable): o histórico resume o lote pelo rótulo gravado no rec
     assert.match(texto(a), /Monitor Bilíngue 2/);
     assert.doesNotMatch(texto(a), /Garçom 0|monitor bil/);
   });
+});
+
+/**
+ * Tela A (21/12/2026, simplificação escolhida por Felipe): resumo do topo, uma ação de destaque por situação, "Chamar pelo
+ * WhatsApp" encadeando os comandos que já existem, "Avisar pelo WhatsApp" sem link e "Mais opções".
+ */
+const P2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', RES2 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const APROV0 = '11111111-1111-4111-8111-111111111111', APROV = '99999999-9999-4999-8999-999999999999';
+const cadastro = [
+  { id: 'p1', tipo: 'PESSOA', nome: 'Ana Souza', telefone: '61999990000', funcoes: ['Monitor'], ativo: true, revisao: 1, valorPadraoCentavos: 17000 },
+  { id: P2, tipo: 'PESSOA', nome: 'Bia Lima', telefone: null, funcoes: [], ativo: true, revisao: 1, valorPadraoCentavos: 15000 },
+];
+type ReservaFalsa = { id: string; prestadorId: string; nome: string; telefone: string | null; ordem: number; ativo: boolean; aprovada: boolean; aprovacaoVale: boolean; jaConvidado: boolean;
+  aprovacao: string | null; valorCentavos?: number | null; compensacaoCentavos?: number | null };
+const anaAprovada = (): ReservaFalsa => ({ id: RES, prestadorId: 'p1', nome: 'Ana Souza', telefone: '61999990000', ordem: 1, ativo: true, aprovada: true, aprovacaoVale: true, jaConvidado: false,
+  aprovacao: APROV0, valorCentavos: 18000, compensacaoCentavos: 0 });
+const biaPendente = (): ReservaFalsa => ({ id: RES2, prestadorId: P2, nome: 'Bia Lima', telefone: null, ordem: 1, ativo: true, aprovada: false, aprovacaoVale: false, jaConvidado: false, aprovacao: null });
+
+/** Servidor de mentira com estado: cada comando muda o que a próxima leitura devolve (versão da lista, aprovação, convite). */
+function servidor(reservas: ReservaFalsa[], gestao = true) {
+  const st = { reservas, lista: 'a'.repeat(64), revisao: 3, convite: null as null | Record<string, unknown>, n: 0 };
+  const mudaLista = () => { st.n++; st.lista = String(st.n).repeat(64); };
+  const ler = () => {
+    const prox = st.convite ? null : st.reservas.find(r => r.aprovacaoVale && !r.jaConvidado) ?? null;
+    return { instalado: true, convitesNoPlano: true, veValores: gestao, podeOperar: true, buffet: 'Buffet Sintético', vagas: [{
+      vagaId: VAGA, revisao: st.revisao, lista: st.lista, funcao: 'Monitor', inicio: '2027-06-05T15:00', fim: '2027-06-05T19:00', encerrada: false, revisarTurno: false,
+      situacao: st.convite ? 'AGUARDANDO' : 'DESCOBERTA', oQueFazer: null, proxima: prox ? { reservaId: prox.id, nome: prox.nome } : null, convite: st.convite, historico: [],
+      reservas: st.reservas.map(r => { const c: ReservaFalsa = { ...r }; if (!gestao) { delete c.valorCentavos; delete c.compensacaoCentavos; } return c; }),
+    }] };
+  };
+  const executar = (corpo: Record<string, unknown>) => {
+    if (corpo.acao === 'adicionar_reserva') { st.reservas.push({ ...biaPendente(), ordem: st.reservas.length + 1 }); mudaLista(); return { vagaId: VAGA, reservaId: RES2 }; }
+    const r = st.reservas.find(x => x.id === corpo.reservaId)!;
+    if (corpo.acao === 'aprovar_reserva') {
+      Object.assign(r, { aprovada: true, aprovacaoVale: true, aprovacao: APROV, valorCentavos: corpo.valorCentavos, compensacaoCentavos: corpo.compensacaoCentavos }); mudaLista();
+      return { vagaId: VAGA, reservaId: r.id };
+    }
+    st.convite = { id: OFERTA, prestadorId: r.prestadorId, nome: r.nome, telefone: r.telefone, prazo: '2027-06-04T15:00:00.000Z', emissoes: 1, linkAbertoEm: null }; st.revisao++;
+    return { vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', revisao: st.revisao, segredo: 'S'.repeat(43) };
+  };
+  return { st, ler, executar };
+}
+type Resposta = () => Promise<{ status: number; json: () => Promise<unknown> }>;
+/** Monta a tela sobre o servidor de mentira; `especiais` troca a resposta do POST de índice n (falha, aviso, rede). */
+function comServidor(srv: ReturnType<typeof servidor>, eq: unknown = equipe, especiais: Record<number, Resposta> = {}) {
+  const fila: Resposta[] = [];
+  const m = montar(srv.ler, fila, eq, cadastro);
+  for (let i = 0; i < 10; i++) fila.push(async () => { const n = m.posts.length - 1; return especiais[n] ? especiais[n]() : ok(srv.executar(m.posts[n].corpo))(); });
+  return m;
+}
+async function assentar(m: ReturnType<typeof montar>) { for (let i = 0; i < 60; i++) await tique(); m.render(); m.t.efeitos(); return m.render(); }
+async function escolher(m: ReturnType<typeof montar>, prestadorId: string) {
+  const sel = elementos(m.render()).find(e => e.type === 'select' && e.props.name === 'prestadorId' && e.props.onChange) as Elemento; assert.ok(sel, 'select do profissional');
+  (sel.props.onChange as (ev: unknown) => void)({ target: { value: prestadorId } });
+  return m.render();
+}
+const acoes = (m: ReturnType<typeof montar>) => m.posts.map(p => p.corpo.acao);
+const campo = (a: unknown, nome: string) => elementos(a).find(e => (e.type === 'input' || e.type === 'select') && e.props.name === nome);
+const CAMPOS = { valorChamar: '150,00', compensacaoChamar: '', prazoMinutos: '1440' };
+
+test('tela A (item 1): resumo do topo com contadores de relance; pendências só quando existem', async () => {
+  const titular = { designacaoId: 'd1', prestadorId: 'p1', nome: 'Ana Souza', tipo: 'PESSOA', desde: '2027-06-01T10:00', valorCentavos: 18000, aConfirmar: false, conflitos: [] };
+  const v = equipe.vagas[0];
+  const eq = { ...equipe, pendentes: { descobertas: 2, aRevisar: 0, conflitos: 0, aConfirmar: 0 }, vagas: [{ ...v, id: 'v-a', titular }, { ...v, id: 'v-b' }, { ...v, id: 'v-c' }, { ...v, id: 'v-d', encerrada: true, encerradaMotivo: 'sobrou' }] };
+  const base = convites(true).vagas[0];
+  const c = () => ({ ...convites(false), vagas: [{ ...base, vagaId: 'v-a', situacao: 'COBERTA', convite: null }, { ...base, vagaId: 'v-b' }, { ...base, vagaId: 'v-c', situacao: 'DESCOBERTA', convite: null },
+    { ...base, vagaId: 'v-d', situacao: 'ENCERRADA', encerrada: true, convite: null }] });
+  let a = await pronto(montar(c, [], eq));
+  const itens = (arv: unknown) => { const r = elementos(arv).find(e => e.props.role === 'status' && e.props['aria-label'] === 'Resumo da equipe'); assert.ok(r, 'resumo'); return elementos(r).filter(e => e.type === 'li').map(texto); };
+  assert.deepEqual(itens(a), ['1 de 3 confirmado', '1 aguardando resposta', '1 sem ninguém'], 'a vaga encerrada não conta');
+  assert.doesNotMatch(texto(a), /Pendências:|vaga\(s\)|turno\(s\)|valor\(es\)/);
+  // Pendências maiores que zero aparecem; as zeradas, não.
+  a = await pronto(montar(c, [], { ...eq, pendentes: { descobertas: 2, aRevisar: 1, conflitos: 2, aConfirmar: 1 } }));
+  assert.deepEqual(itens(a), ['1 de 3 confirmado', '1 aguardando resposta', '1 sem ninguém', '1 turno a revisar', '2 conflitos de horário', '1 valor a confirmar']);
+  // Sem a 168 (convites não instalados): ninguém aguarda; quem não tem titular está sem ninguém.
+  a = await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], eq));
+  assert.deepEqual(itens(a), ['1 de 3 confirmado', '0 aguardando resposta', '2 sem ninguém']);
+});
+
+test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fica em "Mais opções" e nada some', async () => {
+  // Descoberta, no plano: "Chamar pelo WhatsApp" em destaque e "Escalar direto" ao lado, os dois fora de recolhível.
+  let a = await pronto(montar(() => convites(false), []));
+  const chamarB = botao(a, 'Chamar pelo WhatsApp')!, escalar = botao(a, 'Escalar direto')!;
+  assert.equal(chamarB.props.className, 'primary'); assert.equal(chamarB.props['aria-label'], 'Chamar pelo WhatsApp: Monitor');
+  assert.notEqual(escalar.props.className, 'primary');
+  assert.equal(dentroDeDetails(a, chamarB), false); assert.equal(dentroDeDetails(a, escalar), false);
+  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary').length, 1, 'uma ação de destaque só no cartão');
+  const mais = elementos(a).find(e => e.type === 'details' && e.props.className === 'maisOpcoes')!; assert.ok(mais, 'Mais opções');
+  assert.equal(mais.props.open, undefined, 'fechado');
+  for (const r of ['Alterar vaga', 'Encerrar vaga', 'Adicionar reserva', 'Aprovar de novo Ana Souza', 'Convidar Ana Souza', 'Remover Ana Souza', 'Subir Ana Souza', 'Descer Ana Souza']) {
+    const b = elementos(mais).find(e => e.type === 'button' && (texto(e) === r || e.props['aria-label'] === r)); assert.ok(b, r + ' em Mais opções');
+  }
+  assert.match(texto(a), /Vaga descoberta\./);
+  assert.doesNotMatch(texto(a), /Situação:/);
+  // Convite aguardando, sem o link à mão (página recarregada): "Gerar link novo" é a ação de destaque, com a explicação; Revogar em Mais opções.
+  a = await pronto(montar(() => convites(true), []));
+  const gerar = botao(a, 'Gerar link novo')!;
+  assert.equal(gerar.props.className, 'primary'); assert.equal(dentroDeDetails(a, gerar), false);
+  assert.match(texto(a), /Aguardando Ana Souza até 04\/06 às 12:00/);
+  assert.match(texto(a), /Gerar link novo faz o link já enviado parar de funcionar/);
+  assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
+  const revogar = botao(a, 'Revogar convite de Ana Souza')!; assert.equal(dentroDeDetails(a, revogar), true);
+  assert.ok(botao(a, 'Escalar direto'), 'escalar direto continua alcançável com convite aguardando'); assert.equal(dentroDeDetails(a, botao(a, 'Escalar direto')!), true);
+  // Turno a revisar: a ação de destaque é revisar.
+  const rev = { mudou: ['data'], antes: { data: '2027-06-05' }, depois: { data: '2027-06-06' } };
+  a = await pronto(montar(() => convites(false), [], { ...equipe, vagas: [{ ...equipe.vagas[0], revisar: rev }] }));
+  assert.equal(botao(a, 'Revisar turno')!.props.className, 'primary');
+  assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
+});
+
+test('tela A (item 3): com o link à mão, a "Mensagem pronta" é o destaque (Copiar e Abrir no WhatsApp) e "Gerar link novo" vai para Mais opções', async () => {
+  await comJanela(async () => {
+    const m = montar(() => convites(true), [ok({ vagaId: VAGA, ofertaId: OFERTA, prazo: '2027-06-04T15:00:00.000Z', segredo: 'S'.repeat(43) })]);
+    await pronto(m);
+    const a = await clicar(m, 'Gerar link novo');
+    const bloco = comRef(a, 'div', /^Mensagem pronta/)!; assert.ok(bloco);
+    assert.equal(dentroDeDetails(a, bloco), false);
+    assert.equal(elementos(bloco).find(e => e.type === 'a')!.props.className, 'button primary');
+    const gerar = botao(a, 'Gerar link novo')!; assert.equal(dentroDeDetails(a, gerar), true); assert.notEqual(gerar.props.className, 'primary');
+  });
+});
+
+test('tela A (item 2): fora do plano dos convites ou sem a 168, a vaga descoberta tem "Escalar" como hoje, sem "Chamar pelo WhatsApp"', async () => {
+  for (const c of [() => convites(false, false), () => ({ instalado: false, convitesNoPlano: true, vagas: [] }), () => ({ instalado: false, convitesNoPlano: false, vagas: [] })]) {
+    const m = montar(c, []);
+    let a = await pronto(m);
+    assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
+    assert.equal(botao(a, 'Escalar direto'), undefined);
+    const escalar = botao(a, 'Escalar')!; assert.ok(escalar, 'Escalar');
+    assert.equal(escalar.props.className, 'primary'); assert.equal(dentroDeDetails(a, escalar), false);
+    a = await clicar(m, 'Escalar');
+    assert.match(texto(a), /Escalar Monitor/, 'abre o formulário de escalar de sempre');
+  }
+  // Sem poder operar: nenhuma ação.
+  const a = await pronto(montar(() => convites(false), [], { ...equipe, podeOperar: false }));
+  assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined); assert.equal(botao(a, 'Escalar'), undefined);
+});
+
+test('tela A (item 2): o formulário único vem com a reserva aprovada e o valor dela; outra pessoa traz o valor da vaga ou o padrão do cadastro', async () => {
+  await comJanela(async () => {
+    const m = comServidor(servidor([anaAprovada()]));
+    await pronto(m);
+    let a = await clicar(m, 'Chamar pelo WhatsApp');
+    const ed = editorDe(a)!; assert.ok(ed, 'formulário aberto');
+    const cartao = elementos(a).find(e => e.type === 'article' && e.props['aria-label'] === 'Vaga Monitor')!;
+    assert.ok(elementos(cartao).includes(ed), 'o formulário abre dentro do cartão da vaga');
+    assert.match(texto(ed), /Chamar pelo WhatsApp: Monitor/);
+    assert.equal(campo(a, 'prestadorId')!.props.value, 'p1', 'a reserva aprovada e válida vem escolhida');
+    assert.equal(campo(a, 'valorChamar')!.props.defaultValue, '180', 'valor da reserva');
+    assert.equal(campo(a, 'prazoMinutos')!.props.defaultValue, '1440', 'prazo padrão de 24 horas');
+    const comp = elementos(ed).find(e => e.type === 'details')!; assert.match(texto(comp), /^Compensação se o buffet dispensar/); assert.equal(comp.props.open, false);
+    assert.equal(texto(elementos(ed).find(e => e.type === 'button' && e.props.type === 'submit')), 'Criar convite');
+    assert.match(texto(ed), /Ana Souza \(Monitor\) · valor aprovado/);
+    // Outra pessoa, fora da lista: sem valor na vaga, vale o padrão do profissional.
+    a = await escolher(m, P2);
+    assert.equal(campo(a, 'valorChamar')!.props.defaultValue, '150');
+  }, CAMPOS);
+  // Com valor na vaga, ele ganha do padrão do profissional.
+  await comJanela(async () => {
+    const m = comServidor(servidor([]), { ...equipe, vagas: [{ ...equipe.vagas[0], valorCentavos: 16000 }] });
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    assert.equal(campo(m.render(), 'prestadorId')!.props.value, '', 'sem reserva aprovada, ninguém vem escolhido');
+    assert.equal(campo(await escolher(m, P2), 'valorChamar')!.props.defaultValue, '160');
+  }, CAMPOS);
+});
+
+test('tela A (item 2): "Chamar pelo WhatsApp" encadeia adicionar reserva → aprovar → criar convite, cada um com a própria chave e com o que a recarga trouxe', async () => {
+  // Partida 1: a pessoa ainda não é reserva. Três comandos.
+  await comJanela(async () => {
+    const srv = servidor([]);
+    const m = comServidor(srv);
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    await salvar(m);
+    const a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva', 'aprovar_reserva', 'criar_oferta']);
+    const [p0, p1, p2] = m.posts.map(p => p.corpo);
+    for (const p of m.posts) { assert.match(p.url, /\/equipe\/convites$/); assert.equal(p.corpo.versaoId, 'v1'); assert.equal(p.corpo.vagaId, VAGA); }
+    assert.equal(new Set(m.posts.map(p => p.corpo.chave)).size, 3, 'uma chave de repetição por comando');
+    assert.deepEqual([p0.prestadorId, p0.lista, p0.revisao], [P2, 'a'.repeat(64), 3]);
+    assert.deepEqual([p1.reservaId, p1.lista, p1.revisao, p1.valorCentavos, p1.compensacaoCentavos], [RES2, '1'.repeat(64), 3, 15000, 0], 'aprovar leva a lista que a recarga trouxe');
+    assert.deepEqual([p2.reservaId, p2.aprovacao, p2.revisao, p2.prazoMinutos, p2.valorCentavos, p2.compensacaoCentavos], [RES2, APROV, 3, 1440, 15000, 0], 'o convite leva a aprovação que a recarga trouxe');
+    assert.equal(editorDe(a), undefined, 'formulário fechado no fim');
+    assert.match(texto(a), /Mensagem pronta/); assert.match(texto(a), /acesso\/equipe#t=S{43}/);
+    assert.match(texto(a), /Aguardando Bia Lima até 04\/06 às 12:00/);
+    assert.match(texto(a), /Convite criado para Bia Lima\. Copie a mensagem ou abra no WhatsApp para enviar\./);
+    assert.ok(botao(a, 'Copiar mensagem')); assert.ok(elementos(a).find(e => e.type === 'a' && texto(e) === 'Abrir no WhatsApp'));
+  }, CAMPOS);
+  // Partida 2: já é reserva, sem aprovação. Dois comandos.
+  await comJanela(async () => {
+    const m = comServidor(servidor([biaPendente()]));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    await salvar(m); const a = await assentar(m);
+    assert.deepEqual(acoes(m), ['aprovar_reserva', 'criar_oferta']);
+    assert.equal(m.posts[1].corpo.aprovacao, APROV);
+    assert.match(texto(a), /Mensagem pronta/);
+  }, CAMPOS);
+  // Partida 3: reserva aprovada e válida, mesmo valor. Um comando só.
+  await comJanela(async () => {
+    const m = comServidor(servidor([anaAprovada()]));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    await salvar(m); const a = await assentar(m);
+    assert.deepEqual(acoes(m), ['criar_oferta']);
+    assert.deepEqual([m.posts[0].corpo.reservaId, m.posts[0].corpo.aprovacao, m.posts[0].corpo.valorCentavos], [RES, APROV0, 18000]);
+    assert.match(texto(a), /Mensagem pronta/);
+  }, { ...CAMPOS, valorChamar: '180,00' });
+  // Partida 3 com outro valor ou outra compensação: a aprovação que existe não serve; aprova de novo e convida.
+  await comJanela(async () => {
+    const m = comServidor(servidor([anaAprovada()]));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    await salvar(m); await assentar(m);
+    assert.deepEqual(acoes(m), ['aprovar_reserva', 'criar_oferta']);
+    assert.deepEqual([m.posts[0].corpo.valorCentavos, m.posts[0].corpo.compensacaoCentavos, m.posts[1].corpo.aprovacao], [20000, 5000, APROV]);
+  }, { valorChamar: '200,00', compensacaoChamar: '50,00', prazoMinutos: '2880' });
+  // Valor vazio ou inválido: erro no formulário, nenhum comando.
+  await comJanela(async () => {
+    const m = comServidor(servidor([]));
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    const a = await salvar(m);
+    assert.equal(m.posts.length, 0);
+    assert.match(texto(elementos(editorDe(a)).find(e => e.props.role === 'alert')), /Informe o valor\./);
+  }, { ...CAMPOS, valorChamar: '' });
+});
+
+test('tela A (item 2): falha no meio para a chamada, mostra o erro no formulário e deixa a tela coerente; salvar de novo continua de onde parou', async () => {
+  await comJanela(async () => {
+    const srv = servidor([]);
+    const m = comServidor(srv, equipe, { 1: async () => ({ status: 409, json: async () => ({ ok: false, erro: 'Profissional inativo: reative o cadastro antes de aprovar.' }) }) });
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    await salvar(m);
+    let a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva', 'aprovar_reserva'], 'parou no comando que falhou: nenhum convite');
+    const ed = editorDe(a)!; assert.ok(ed, 'o formulário continua aberto');
+    assert.match(texto(elementos(ed).find(e => e.props.role === 'alert')), /Profissional inativo/);
+    assert.doesNotMatch(texto(a), /Mensagem pronta/);
+    assert.match(texto(a), /Reservas em ordem \(1\)/, 'a reserva que entrou aparece no cartão');
+    assert.match(texto(a), /Bia Lima · aguardando sua aprovação/);
+    assert.equal(campo(a, 'prestadorId')!.props.value, P2, 'a pessoa escolhida continua no formulário');
+    assert.equal(elementos(ed).find(e => e.type === 'fieldset')!.props.disabled, false, 'formulário liberado para tentar de novo');
+    // De novo: não repete o que já foi salvo.
+    await salvar(m); a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva', 'aprovar_reserva', 'aprovar_reserva', 'criar_oferta']);
+    assert.notEqual(m.posts[2].corpo.chave, m.posts[1].corpo.chave, 'comando novo, chave nova');
+    assert.equal(m.posts[2].corpo.lista, '1'.repeat(64));
+    assert.match(texto(a), /Mensagem pronta/);
+  }, CAMPOS);
+  // Resultado incerto no primeiro comando: "Tentar de novo" repete com a mesma chave e a chamada segue até o convite.
+  await comJanela(async () => {
+    const m = comServidor(servidor([]), equipe, { 0: async () => { throw new Error('rede'); } });
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    await salvar(m);
+    let a = await assentar(m);
+    assert.equal(m.posts.length, 1);
+    assert.match(texto(a), /Não foi possível confirmar se o comando foi salvo/);
+    await clicar(m, 'Tentar de novo'); a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva', 'adicionar_reserva', 'aprovar_reserva', 'criar_oferta']);
+    assert.equal(m.posts[1].corpo.chave, m.posts[0].corpo.chave);
+    assert.match(texto(a), /Mensagem pronta/);
+  }, CAMPOS);
+  // Cancelar enquanto a equipe recarrega entre dois comandos: a chamada acaba ali, sem enviar o próximo.
+  await comJanela(async () => {
+    const srv = servidor([]);
+    // A leitura depois do primeiro comando demora: é a janela em que a pessoa consegue cancelar.
+    let lenta = false; let soltar = () => undefined as void;
+    const ler = () => (lenta ? new Promise(r => { soltar = () => r(srv.ler()); }) : srv.ler());
+    const m = comServidor({ ...srv, ler: ler as typeof srv.ler });
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp'); await escolher(m, P2);
+    lenta = true;
+    const f = elementos(m.render()).find(e => e.type === 'form' && e.props.ref) as Elemento;
+    (f.props.onSubmit as (ev: unknown) => void)({ preventDefault: () => undefined, currentTarget: {} });
+    for (let i = 0; i < 10; i++) await tique();
+    assert.deepEqual(acoes(m), ['adicionar_reserva']);
+    assert.equal(elementos(editorDe(m.render())).find(e => e.type === 'fieldset')!.props.disabled, true, 'formulário travado enquanto recarrega entre dois comandos');
+    lenta = false;
+    const cancelar = botao(m.render(), 'Cancelar')!; (cancelar.props.onClick as () => void)();
+    soltar();
+    const a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva'], 'nada mais é enviado depois de cancelar');
+    assert.equal(editorDe(a), undefined);
+    assert.match(texto(a), /Reservas em ordem \(1\)/);
+  }, CAMPOS);
+});
+
+test('tela A (item 2): o aviso de conflito do convite continua pedindo confirmação dentro de "Chamar pelo WhatsApp"', async () => {
+  await comJanela(async () => {
+    const visto = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa|2027-06-05T18:00:00.000Z|2027-06-05T22:00:00.000Z';
+    const avisos = [{ tipo: 'CONFLITO', mensagem: 'Ana já está em outra festa neste horário.', conflitoVisto: visto }];
+    const m = comServidor(servidor([anaAprovada()]), equipe, { 0: async () => ({ status: 409, json: async () => ({ ok: false, codigo: 'AVISOS', erro: 'AVISOS', avisos }) }) });
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    await salvar(m);
+    let a = await assentar(m);
+    const dlg = elementos(editorDe(a)).find(e => e.props.role === 'alertdialog')!; assert.ok(dlg, 'os avisos aparecem no formulário');
+    assert.match(texto(dlg), /Ana já está em outra festa/);
+    assert.doesNotMatch(texto(a), /Mensagem pronta/);
+    await clicar(m, 'Salvar mesmo assim'); a = await assentar(m);
+    assert.deepEqual(acoes(m), ['criar_oferta', 'criar_oferta']);
+    assert.equal(m.posts[1].corpo.confirmarAvisos, true); assert.deepEqual(m.posts[1].corpo.conflitosVistos, [visto]);
+    assert.match(texto(a), /Mensagem pronta/);
+  }, { ...CAMPOS, valorChamar: '180,00' });
+});
+
+test('tela A (item 2): quem não é da Gestão não manda valor nem aprova: cria o convite só com a reserva aprovada; senão põe na lista e lê que a Gestão precisa aprovar', async () => {
+  const operador = { ...equipe, veValores: false };
+  // Reserva já aprovada: um comando, sem valor.
+  await comJanela(async () => {
+    const m = comServidor(servidor([anaAprovada()], false), operador);
+    await pronto(m);
+    let a = await clicar(m, 'Chamar pelo WhatsApp');
+    assert.equal(campo(a, 'valorChamar'), undefined, 'sem campo de valor'); assert.equal(campo(a, 'compensacaoChamar'), undefined);
+    assert.equal(campo(a, 'prestadorId')!.props.value, 'p1');
+    assert.match(texto(editorDe(a)), /O convite usa o valor e a compensação aprovados pela Gestão\./);
+    assert.doesNotMatch(texto(a), /R\$/);
+    await salvar(m); a = await assentar(m);
+    assert.deepEqual(acoes(m), ['criar_oferta']);
+    assert.equal('valorCentavos' in m.posts[0].corpo, false); assert.equal('compensacaoCentavos' in m.posts[0].corpo, false);
+    assert.match(texto(a), /Mensagem pronta/);
+  }, { prazoMinutos: '1440' });
+  // Pessoa fora da lista: o formulário diz o que vai acontecer, adiciona a reserva e para.
+  await comJanela(async () => {
+    const m = comServidor(servidor([], false), operador);
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    let a = await escolher(m, P2);
+    const ed = editorDe(a)!;
+    assert.match(texto(ed), /A Gestão precisa aprovar o valor antes do convite\. Por enquanto, Bia Lima entra na lista de reservas\./);
+    assert.equal(texto(elementos(ed).find(e => e.type === 'button' && e.props.type === 'submit')), 'Adicionar à lista de reservas');
+    assert.equal(campo(a, 'prazoMinutos'), undefined, 'sem prazo: nenhum convite sai agora');
+    await salvar(m); a = await assentar(m);
+    assert.deepEqual(acoes(m), ['adicionar_reserva'], 'nenhum comando de aprovar nem de convidar');
+    assert.equal(editorDe(a), undefined);
+    const avisos = elementos(a).filter(e => e.props.role === 'status' && texto(e) === 'Bia Lima entrou na lista de reservas. A Gestão precisa aprovar o valor antes do convite.');
+    assert.equal(avisos.length, 1);
+    assert.ok(elementos(elementos(a).find(e => e.type === 'article')).includes(avisos[0]), 'no cartão da vaga');
+    assert.doesNotMatch(texto(a), /Mensagem pronta/);
+  }, { prazoMinutos: '1440' });
+  // Pessoa já na lista, sem aprovação: só a explicação, sem botão que daria erro.
+  await comJanela(async () => {
+    const m = comServidor(servidor([biaPendente()], false), operador);
+    await pronto(m);
+    await clicar(m, 'Chamar pelo WhatsApp');
+    const a = await escolher(m, P2);
+    const ed = editorDe(a)!;
+    assert.match(texto(ed), /A Gestão precisa aprovar o valor antes do convite\. Bia Lima já está na lista de reservas/);
+    assert.equal(elementos(ed).find(e => e.type === 'button' && e.props.type === 'submit'), undefined);
+    assert.ok(botao(a, 'Cancelar'));
+    // Mesmo que o envio chegue por outro caminho (Enter), nada sai.
+    await salvar(m); await assentar(m);
+    assert.equal(m.posts.length, 0);
+  }, { prazoMinutos: '1440' });
+});
+
+const titularAna = { designacaoId: 'd1', prestadorId: 'p1', nome: 'Ana Souza', tipo: 'PESSOA', desde: '2027-06-01T10:00', valorCentavos: 18000, aConfirmar: false, conflitos: [] };
+const equipeCoberta = (extra: object = {}) => ({ ...equipe, pendentes: { descobertas: 0, aRevisar: 0, conflitos: 0 }, vagas: [{ ...equipe.vagas[0], titular: { ...titularAna, ...extra } }] });
+function convitesCoberta(situacao: 'COBERTA' | 'ACEITA', reservas: unknown[] = []) {
+  const c = convites(false); Object.assign(c.vagas[0], { situacao, reservas, historico: situacao === 'ACEITA'
+    ? [{ id: 'h1', nome: 'Ana Souza', estado: 'ACEITA', criadoEm: '2027-06-02T09:00', prazo: '2027-06-04T15:00:00.000Z', encerradaEm: '2027-06-03T10:00', motivoFim: null }] : [] });
+  return c;
+}
+const AVISO_ANA = 'Olá, Ana! Você está na equipe do Buffet Sintético como Monitor no dia 05/06, das 15:00 às 19:00.';
+
+test('tela A (item 4): vaga coberta tem "Avisar pelo WhatsApp" com texto sem link e sem aceite; copiar não manda nada ao servidor', async () => {
+  const g = globalThis as { window?: unknown };
+  const antesW = g.window; g.window = { location: { origin: 'http://localhost:3000' }, confirm: () => true };
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const copiados: string[] = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (t: string) => { copiados.push(t); } } }, configurable: true });
+  try {
+    const m = montar(() => convitesCoberta('COBERTA'), [], equipeCoberta(), cadastro);
+    let a = await pronto(m);
+    const avisar = elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp')!; assert.ok(avisar, 'Avisar pelo WhatsApp');
+    assert.equal(avisar.props.className, 'button primary'); assert.equal(dentroDeDetails(a, avisar), false);
+    assert.equal(avisar.props['aria-label'], 'Avisar pelo WhatsApp: Ana Souza');
+    assert.equal(avisar.props.href, mensagem.linkWhatsApp('61999990000', AVISO_ANA), 'wa.me com o telefone do cadastro e o texto pronto');
+    assert.match(String(avisar.props.href), /^https:\/\/wa\.me\/5561999990000\?text=/);
+    assert.doesNotMatch(decodeURIComponent(String(avisar.props.href)), /acesso\/equipe|#t=|http:\/\/|responda|aceit/i, 'sem link e sem aceite');
+    assert.equal(avisar.props.target, '_blank'); assert.equal(avisar.props.rel, 'noopener noreferrer');
+    assert.match(texto(a), /Titular: Ana Souza/);
+    assert.match(texto(a), /Escalado direto: não há link nem aceite\./);
+    assert.ok(texto(a).includes('o sistema não envia nem registra'), 'a tela diz que o aviso não é enviado nem registrado');
+    assert.ok(texto(a).includes(AVISO_ANA), 'o texto do aviso fica à vista');
+    assert.doesNotMatch(texto(a), /Aceitou pelo link|Mensagem pronta/);
+    assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined); assert.equal(botao(a, 'Escalar direto'), undefined);
+    for (const r of ['Trocar titular', 'Remover titular', 'Alterar valor', 'Alterar vaga', 'Encerrar vaga']) assert.equal(dentroDeDetails(a, botao(a, r)!), true, r + ' em Mais opções');
+    a = await clicar(m, 'Copiar mensagem de aviso para Ana Souza');
+    assert.deepEqual(copiados, [AVISO_ANA]);
+    assert.equal(m.posts.length, 0, 'o sistema não envia nem registra nada');
+    assert.equal(texto(botao(a, 'Copiar mensagem de aviso para Ana Souza')), 'Copiada');
+    // Sem telefone em lugar nenhum: o WhatsApp abre para a pessoa escolher o contato.
+    a = await pronto(montar(() => convitesCoberta('COBERTA'), [], equipeCoberta()));
+    assert.match(String(elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp')!.props.href), /^https:\/\/wa\.me\/\?text=/);
+    // Fora do plano e sem a 168: o aviso também existe (só usa o que a tela já tem); a frase do link não aparece.
+    a = await pronto(montar(() => ({ instalado: false, convitesNoPlano: false, vagas: [] }), [], equipeCoberta(), cadastro));
+    const semBuffet = elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp')!;
+    assert.match(decodeURIComponent(String(semBuffet.props.href)), /Olá, Ana! Você está na nossa equipe como Monitor no dia 05\/06, das 15:00 às 19:00\.$/);
+    assert.doesNotMatch(texto(a), /não há link nem aceite/);
+    // Valor a confirmar: a pendência da Gestão fica à vista, ao lado do aviso.
+    a = await pronto(montar(() => convitesCoberta('COBERTA'), [], equipeCoberta({ aConfirmar: true, valorCentavos: null }), cadastro));
+    assert.equal(dentroDeDetails(a, botao(a, 'Confirmar valor')!), false);
+    // Quem só consulta não ganha a ação.
+    a = await pronto(montar(() => convitesCoberta('COBERTA'), [], { ...equipeCoberta(), podeOperar: false }, cadastro));
+    assert.equal(elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp'), undefined);
+  } finally { g.window = antesW; if (nav) Object.defineProperty(globalThis, 'navigator', nav); }
+});
+
+test('tela A (item 4): titular que aceitou pelo link mostra a data do aceite; vaga coberta com reservas explica e não põe Aprovar nem Convidar em destaque', async () => {
+  let a = await pronto(montar(() => convitesCoberta('ACEITA'), [], equipeCoberta(), cadastro));
+  assert.match(texto(a), /Aceitou pelo link em 03\/06 às 10:00\./);
+  assert.doesNotMatch(texto(a), /Escalado direto/);
+  assert.ok(elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp'));
+  // Coberta com reserva aprovada (o caso em que Felipe travou).
+  a = await pronto(montar(() => convitesCoberta('COBERTA', [reserva(true)]), [], equipeCoberta(), cadastro));
+  assert.match(texto(a), /Vaga coberta: as reservas só são chamadas se a vaga ficar descoberta\./);
+  assert.equal(botao(a, 'Convidar Ana Souza'), undefined, 'sem Convidar com a vaga coberta');
+  const aprovar = botao(a, 'Aprovar de novo Ana Souza')!; assert.ok(aprovar, 'Aprovar continua alcançável');
+  assert.equal(dentroDeDetails(a, aprovar), true); assert.notEqual(aprovar.props.className, 'primary');
+  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary').length, 0, 'o único destaque é o link de avisar');
+  // Sem reservas, a frase não aparece.
+  a = await pronto(montar(() => convitesCoberta('COBERTA'), [], equipeCoberta(), cadastro));
+  assert.doesNotMatch(texto(a), /as reservas só são chamadas/);
+});
+
+test('tela A (item 7): rótulos acessíveis com a função ou a pessoa e ordem lógica (situação, ação de destaque, depois Mais opções)', async () => {
+  const a = await pronto(montar(() => convites(false), []));
+  const cartao = elementos(a).find(e => e.type === 'article')!;
+  const ordem = elementos(cartao);
+  const destaque = botao(cartao, 'Chamar pelo WhatsApp')!, mais = ordem.find(e => e.type === 'details' && e.props.className === 'maisOpcoes')!;
+  assert.ok(ordem.indexOf(destaque) < ordem.indexOf(mais), 'a ação de destaque vem antes de Mais opções na tabulação');
+  assert.equal(elementos(mais).find(e => e.type === 'summary')!.props['aria-label'], 'Mais opções: Monitor');
+  for (const b of elementos(cartao).filter(e => e.type === 'button' && !/^[↑↓]$/.test(texto(e)))) {
+    const rotulo = String(b.props['aria-label'] ?? '');
+    assert.ok(rotulo.includes('Monitor') || rotulo.includes('Ana Souza'), 'rótulo com a função ou a pessoa: ' + texto(b));
+    assert.ok(rotulo.toLowerCase().includes(texto(b).toLowerCase().split(' ')[0]), 'o rótulo começa pelo texto visível: ' + texto(b));
+  }
+  const fonte = (await import('node:fs')).readFileSync('components/festas/festa.module.css', 'utf8');
+  assert.match(fonte, /\.page \.maisOpcoes>summary\{min-height:44px/, 'alvo de toque confortável no recolhível');
 });

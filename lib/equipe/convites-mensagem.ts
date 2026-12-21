@@ -39,6 +39,16 @@ export function mensagemPronta(m: DadosMensagem) {
     + `Veja os detalhes e responda até ${prazo.data} às ${prazo.hora}: ${m.link}`;
 }
 
+/**
+ * Aviso para quem foi escalado direto (tela A, 21/12/2026): texto simples, SEM link e sem aceite. A pessoa do buffet copia
+ * ou abre no WhatsApp dela; o sistema não envia nem registra nada.
+ */
+export function mensagemDeAviso(m: { nome: string; buffet: string; funcao: string; inicio: Date | string; fim: Date | string }) {
+  const ini = dataHoraOuTexto(m.inicio), fim = dataHoraOuTexto(m.fim);
+  const equipe = m.buffet.trim() ? `na equipe do ${m.buffet.trim()}` : 'na nossa equipe';
+  return `Olá, ${m.nome}! Você está ${equipe} como ${m.funcao} no dia ${ini.data}, das ${ini.hora} às ${fim.hora}.`;
+}
+
 /** Link do WhatsApp com a mensagem; sem telefone válido, só o texto (a pessoa escolhe o contato). */
 export function linkWhatsApp(telefone: string | null, texto: string) {
   const d = (telefone ?? '').replace(/\D+/g, '');
