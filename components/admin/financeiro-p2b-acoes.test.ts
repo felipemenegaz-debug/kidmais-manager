@@ -16,6 +16,7 @@ function telas() {
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
+    './PixAConfirmar': { PixAConfirmar: 'div' },
   });
 }
 
@@ -84,6 +85,7 @@ function comRede() {
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
+    './PixAConfirmar': { PixAConfirmar: 'div' },
   });
   return { t, pedidos };
 }

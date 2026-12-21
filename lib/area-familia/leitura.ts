@@ -15,6 +15,8 @@ import { lerDocumento } from "../contratos/storage/postgres.ts";
 import type { SessaoArea } from "./acesso.ts";
 import { lerAcoesDaFamilia, SEM_ACOES, type AcoesDaFamilia } from "./acoes.ts";
 import type { AlvoPassado } from "./festas-passadas.ts";
+import { modoPixDaEmpresa } from "../pagamentos/pix/parcela/conexao.ts";
+import { parcelasEmConfirmacao } from "../pagamentos/pix/parcela/familia.ts";
 
 /**
  * F2 da área da família (sem migration): leitura do que a família vê, sempre a partir da SESSÃO (lerSessao), nunca de
@@ -34,6 +36,10 @@ export type ParcelaFamilia = {
   estado: EstadoParcela;
   /** Pix disponível para esta parcela (saldo em aberto). */
   pix: boolean;
+  /** C2: "ASAAS" = Pix pela cobrança da conta do buffet (QR sem a chave, sem "Já paguei"); "CHAVE" = como antes. */
+  pixModo: "ASAAS" | "CHAVE";
+  /** C2: Pix recebido aguardando a confirmação do buffet (linha aberta na lista Pix a confirmar). */
+  emConfirmacao: boolean;
 };
 
 export type DocumentoFamilia =
@@ -122,6 +128,7 @@ export function resumoDosPagamentos(recebiveis: Recebivel[], hoje: string): Minh
       id: r.id, numero: r.parcela, vencimento: r.vencimento, valorCentavos: r.valorCentavos,
       pagoCentavos: r.recebidoCentavos, saldoCentavos: Math.max(0, r.saldoCentavos), estado,
       pix: estado !== "PAGA" && estado !== "CANCELADA" && r.saldoCentavos > 0,
+      pixModo: "CHAVE", emConfirmacao: false,
     };
   });
   const validas = parcelas.filter((p) => p.estado !== "CANCELADA");
@@ -183,6 +190,16 @@ export async function lerMinhaFesta(tx: DbExecutor, sessao: SessaoArea, hoje: st
   const pagamentos = resumoDosPagamentos(recebiveis, hoje);
   // Festa passada: só consulta. Nenhuma parcela oferece Pix (a rota do Pix também só atende a festa da sessão).
   if (passada) for (const p of pagamentos.parcelas) p.pix = false;
+  else {
+    // C2: modo do Pix do buffet e parcelas com Pix recebido aguardando a confirmação (só leitura, sem travas).
+    const modo = await modoPixDaEmpresa(tx, sessao.empresaId);
+    const abertas = pagamentos.parcelas.filter((p) => p.pix).map((p) => p.id);
+    const emConfirmacao = await parcelasEmConfirmacao(tx, sessao.empresaId, abertas);
+    for (const p of pagamentos.parcelas) {
+      p.pixModo = modo;
+      p.emConfirmacao = emConfirmacao.has(p.id);
+    }
+  }
   return {
     festaId,
     festa: {

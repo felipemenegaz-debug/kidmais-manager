@@ -16,6 +16,7 @@ test('contato abre o cadastro em desktop e mobile, sem acionar a baixa; entrada 
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
+    './PixAConfirmar': { PixAConfirmar: 'div' },
   });
   const clienteId = '11111111-1111-4111-8111-111111111111';
   const arvore = tela.render('default', { tela: 'receber', amostra: { recebiveis: [

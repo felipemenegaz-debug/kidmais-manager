@@ -283,6 +283,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais Área da família]", evento: "falha ao abrir documento", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao iniciar entrada", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao montar Pix", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao gerar Pix da cobrança", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao sair", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao trocar de festa", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao listar as festas", chaves: SO_ERRO },

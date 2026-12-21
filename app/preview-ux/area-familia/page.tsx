@@ -27,10 +27,10 @@ const DADOS: MinhaFesta = {
   pagamentos: {
     totalCentavos: 680000, pagoCentavos: 340000, saldoCentavos: 340000,
     parcelas: [
-      { id: "p1", numero: 1, vencimento: "2026-10-10", valorCentavos: 340000, pagoCentavos: 340000, saldoCentavos: 0, estado: "PAGA", pix: false },
-      { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true },
+      { id: "p1", numero: 1, vencimento: "2026-10-10", valorCentavos: 340000, pagoCentavos: 340000, saldoCentavos: 0, estado: "PAGA", pix: false, pixModo: "CHAVE", emConfirmacao: false },
+      { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true, pixModo: "CHAVE", emConfirmacao: false },
     ],
-    proxima: { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true },
+    proxima: { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true, pixModo: "CHAVE", emConfirmacao: false },
   },
   papel: "CONTRATANTE",
   acoes: {

@@ -19,6 +19,7 @@ function telas() {
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
+    './PixAConfirmar': { PixAConfirmar: 'div' },
   });
 }
 

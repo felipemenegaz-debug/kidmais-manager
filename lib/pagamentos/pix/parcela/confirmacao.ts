@@ -253,6 +253,8 @@ export type LinhaAbertaPix = {
   linhaId: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; abertaEm: string;
   /** A parcela e o contrato a que a linha se refere (como na tela do contrato). */
   parcelaId: string; numeroParcela: number; parcelaVencimento: string; pagamentoId: string; contratoId: string | null;
+  /** C2: só os nomes que a equipe precisa para reconhecer a linha (sem documento nem contato). */
+  cliente: string; festa: string; dataEvento: string | null; totalParcelas: number;
   /** A cobrança Pix nossa da linha: valor e vencimento enviados ao provedor. */
   cobrancaId: string; valorCentavos: number; vencimento: string;
   /** Resumo já gravado na linha (só identificadores do provedor, situação e valores; sem documento, credencial nem token). */
@@ -305,16 +307,25 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
       id: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; criado: string; parcela_id: string; numero_parcela: number; parcela_vencimento: string;
       pagamento_id: string; contrato_id: string | null; cobranca_id: string; valor_centavos: string; vencimento: string; evidencias: string[];
       evidencias_total: number; sugestao_pagamento_id: string | null; sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null;
-      sugestao_pago_em: string | null;
+      sugestao_pago_em: string | null; cliente: string; festa: string; data_evento: string | null; total_parcelas: number;
     }>(
       `SELECT l.id::text, l.revisao, l.tipo, to_char(l.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS criado,
               l.parcela_id::text, c.numero_parcela, c.parcela_vencimento::text, c.pagamento_id::text, v.contrato_id::text,
               c.id::text AS cobranca_id, c.valor_centavos::text, c.vencimento::text, l.evidencias, l.evidencias_total,
-              l.sugestao_pagamento_id, l.sugestao_valor_centavos::text, l.sugestao_taxa_centavos::text, l.sugestao_pago_em::text
+              l.sugestao_pagamento_id, l.sugestao_valor_centavos::text, l.sugestao_taxa_centavos::text, l.sugestao_pago_em::text,
+              COALESCE(cli.nome_completo, 'Cliente') AS cliente,
+              COALESCE(NULLIF(v.snapshot #>> '{evento,pacote,nome}', ''), pac.nome, 'Festa') AS festa,
+              f.data_evento::text AS data_evento,
+              (SELECT count(*)::int FROM pagamento_parcelas pp WHERE pp.plano_id = c.plano_id) AS total_parcelas
          FROM pix_a_conferir l
          JOIN parcela_cobrancas_pix c ON c.id = l.cobranca_id AND c.empresa_id = l.empresa_id
          LEFT JOIN pagamentos p ON p.id = c.pagamento_id
          LEFT JOIN contrato_versoes v ON v.id = p.contrato_versao_id
+         -- C2: nomes pelo mesmo caminho das contas a receber (lib/financeiro/servico.ts), com o filtro da empresa.
+         LEFT JOIN contratos ct ON ct.id = v.contrato_id
+         LEFT JOIN fechamentos f ON f.id = ct.fechamento_id
+         LEFT JOIN pacotes pac ON pac.id = f.pacote_id AND pac.empresa_id = l.empresa_id
+         LEFT JOIN clientes cli ON cli.id = f.cliente_id AND cli.empresa_id = l.empresa_id
         WHERE l.empresa_id = $1::uuid AND l.estado = 'ABERTO'
           AND ($2::timestamptz IS NULL OR (l.criado_em, l.id) > ($2::timestamptz, $3::uuid))
         ORDER BY l.criado_em, l.id
@@ -327,7 +338,8 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
       linhas: pagina.map((l) => ({
         linhaId: l.id, revisao: l.revisao, tipo: l.tipo, abertaEm: l.criado,
         parcelaId: l.parcela_id, numeroParcela: Number(l.numero_parcela), parcelaVencimento: l.parcela_vencimento, pagamentoId: l.pagamento_id,
-        contratoId: l.contrato_id, cobrancaId: l.cobranca_id, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
+        contratoId: l.contrato_id, cliente: l.cliente, festa: l.festa, dataEvento: l.data_evento, totalParcelas: Number(l.total_parcelas),
+        cobrancaId: l.cobranca_id, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
         evidencias: [...l.evidencias], evidenciasTotal: l.evidencias_total,
         // r23 P2: a sugestão só vale na linha PRONTO de agora e completa. Linha que desceu para CONFERIR guarda os campos
         // da sugestão antiga (registrarLinha não os apaga, de propósito); a lista nunca os devolve.

@@ -287,7 +287,8 @@ function Festa({ dados }: { dados: MinhaFesta }) {
   );
 }
 
-type Pix = { copiaECola: string; qrSvg: string; valorCentavos: number; parcela: { numero: number }; recebedor: { nome: string; chaveMascarada: string } };
+// C2: no modo ASAAS a resposta não traz recebedor nem chave (D-TL-1): o QR e o copia e cola são da cobrança da parcela.
+type Pix = { copiaECola: string; qrSvg: string; valorCentavos: number; parcela: { numero: number }; modo?: "ASAAS" | "CHAVE"; recebedor?: { nome: string; chaveMascarada: string } };
 type PixDaParcela = Pix & { parcelaId: string };
 
 function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; visita: AcoesDaVisita }) {
@@ -297,13 +298,20 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
   const pedidoAtual = useRef(0);
   const [erro, setErro] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
-  async function verPix(parcelaId: string, numero: number) {
+  async function verPix(parcelaId: string, numero: number, modo: ParcelaFamilia["pixModo"]) {
     // Cada clique invalida o anterior: resposta que chega depois de outro clique é descartada, e o Pix guardado fica
     // preso à parcela pedida (e confere o número devolvido), para nunca aparecer o QR de uma parcela sob outra.
     const pedido = ++pedidoAtual.current;
     setAberto(parcelaId); setPix(null); setErro(null); setCopiado(false);
-    const r = await fetch(`${base}/api/pix?parcela=${encodeURIComponent(parcelaId)}`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
-    const json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string } & Partial<Pix>) | null : null;
+    // C2: com a conta do Asaas conectada, o Pix sai pela cobrança da parcela (POST). Se o buffet conectou depois de a
+    // página abrir, o GET responde PIX_PELA_COBRANCA e a tela pede a cobrança.
+    const pedirCobranca = () => fetch(`${base}/api/pix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcela: parcelaId }), credentials: "same-origin", cache: "no-store" }).catch(() => null);
+    let r = modo === "ASAAS" ? await pedirCobranca() : await fetch(`${base}/api/pix?parcela=${encodeURIComponent(parcelaId)}`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
+    let json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
+    if (modo !== "ASAAS" && json?.codigo === "PIX_PELA_COBRANCA" && pedido === pedidoAtual.current) {
+      r = await pedirCobranca();
+      json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
+    }
     if (pedido !== pedidoAtual.current) return;
     if (!r?.ok || !json?.ok || !json.copiaECola || json.parcela?.numero !== numero) { setErro(json?.erro ?? "Não foi possível montar o Pix."); return; }
     setPix({ ...(json as Pix), parcelaId });
@@ -325,13 +333,17 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
           <li key={p.id} className={styles.parcela}>
             <div className={styles.parcelaLinha}>
               <span>Parcela {p.numero} · {dataCurta(p.vencimento)}</span>
-              <span className={`${styles.estado} ${CLASSE_ESTADO[p.estado]}`}>{ROTULO_ESTADO[p.estado]}</span>
+              {p.emConfirmacao
+                ? <span className={`${styles.estado} ${styles.estadoAberto}`}>Em confirmação</span>
+                : <span className={`${styles.estado} ${CLASSE_ESTADO[p.estado]}`}>{ROTULO_ESTADO[p.estado]}</span>}
             </div>
             <div className={styles.parcelaLinha}>
               <strong>{reais(p.estado === "PAGA" ? p.valorCentavos : p.saldoCentavos)}</strong>
-              {p.pix ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero)}>Pagar com Pix</button> : null}
+              {p.pix && !p.emConfirmacao ? <button type="button" className={styles.pequeno} onClick={() => verPix(p.id, p.numero, p.pixModo)}>Pagar com Pix</button> : null}
             </div>
-            {dados.acoes.disponivel && p.pix ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
+            {p.emConfirmacao ? <p className={styles.ok}>Recebemos seu Pix. O buffet está confirmando. Você não precisa fazer mais nada.</p> : null}
+            {/* C2: com a cobrança do Asaas o aviso é automático; o "Já paguei" some. */}
+            {dados.acoes.disponivel && p.pix && p.pixModo !== "ASAAS" && !p.emConfirmacao ? <JaPaguei base={base} festa={dados.festaId} parcela={p} avisada={dados.acoes.parcelasAvisadas.includes(p.id) || visita.avisadas.includes(p.id)} aoAvisar={visita.marcarAvisada} /> : null}
             {aberto === p.id ? (
               <div className={styles.pix}>
                 {erro ? <p className={styles.erro} role="alert">{erro}</p> : null}
@@ -340,9 +352,13 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
                   <>
                     {/* SVG gerado no servidor por qrSvg (lib/pagamentos/pix/brcode.ts), só retângulos: sem texto do usuário. */}
                     <div className={styles.qr} role="img" aria-label="QR Code do Pix" dangerouslySetInnerHTML={{ __html: pix.qrSvg }} />
-                    <p className={styles.texto}>{reais(pix.valorCentavos)} para {pix.recebedor.nome} (chave {pix.recebedor.chaveMascarada}).</p>
+                    {pix.recebedor
+                      ? <p className={styles.texto}>{reais(pix.valorCentavos)} para {pix.recebedor.nome} (chave {pix.recebedor.chaveMascarada}).</p>
+                      : <p className={styles.texto}>{reais(pix.valorCentavos)}</p>}
                     <button type="button" className={styles.botao} onClick={copiar}>{copiado ? "Copiado!" : "Copiar Pix copia e cola"}</button>
-                    <p className={styles.ajuda}>Depois de pagar, avise o buffet. A baixa da parcela é feita pela equipe.</p>
+                    <p className={styles.ajuda}>{pix.recebedor
+                      ? "Depois de pagar, avise o buffet. A baixa da parcela é feita pela equipe."
+                      : "Pague pelo QR ou pelo copia e cola. Assim que o Pix cair, o buffet é avisado automaticamente."}</p>
                   </>
                 ) : null}
               </div>

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import Link from 'next/link';
 import { FORMAS, cabecalhoVersaoFinanceira, respostaFinanceiraDesatualizada, hojeBrasilia, periodoSelecionado, reaisDe, type FormaFinanceira, somarDias } from '@/lib/financeiro/calculos';
@@ -8,6 +8,7 @@ import { AdminPrimaryButton } from './AdminPrimaryButton';
 import styles from './financeiro.module.css';
 import { dataApresentacao } from './financeiro-apresentacao';
 import { PixParcela } from './PixParcela';
+import { PixAConfirmar, type LinhaPix } from './PixAConfirmar';
 
 type Resumo = { recebidoMesCentavos: number; aReceberCentavos: number; aPagarCentavos: number; aPagar30DiasCentavos: number; emAtrasoReceberCentavos: number; emAtrasoPagarCentavos: number; movimentoPeriodoCentavos: number | null; pagoMesCentavos: number; versao?: number };
 type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number };
@@ -78,6 +79,10 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [busca, setBusca] = useState('');
   const [periodo, setPeriodo] = useState('mes');
   const [pixParcela, setPixParcela] = useState<string | null>(null);
+  // C2: parcelas com Pix a confirmar (selo e botão Confirmar na tabela) e a que abriu o diálogo de confirmação.
+  const [pixAConfirmar, setPixAConfirmar] = useState<Map<string, LinhaPix['tipo']>>(() => new Map());
+  const [pixSelecionado, setPixSelecionado] = useState<string | null>(null);
+  const aoLinhasPix = useCallback((linhas: LinhaPix[]) => setPixAConfirmar(new Map(linhas.map((l) => [l.parcelaId, l.sugestao ? l.tipo : 'CONFERIR'] as const))), []);
   const [pagoMes, setPagoMes] = useState(0);
   // Plano sem contas a pagar (Essencial): a visão geral mostra só entradas. A barreira está no servidor.
   const [financeiroCompleto, setFinanceiroCompleto] = useState(true);
@@ -245,12 +250,13 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     {tela === 'receber' && <>
       <header className={styles.topo}><div><h1>Contas a receber</h1><p>Parcelas de contrato e entradas avulsas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('entrada')}>+ Nova entrada</AdminPrimaryButton></header>
       <Kpis itens={[['Total a receber', resumo?.aReceberCentavos], ['Vencido', resumo?.emAtrasoReceberCentavos], ['Recebido no mês', resumo?.recebidoMesCentavos]]} />
+      {!amostra && <PixAConfirmar selecionada={pixSelecionado} aoSelecionar={setPixSelecionado} aoMudar={carregar} aoLinhas={aoLinhasPix} />}
       <Filtros opcoes={['Todos', 'A receber', 'Vencidos', 'Pagos']} valor={filtro} aoMudar={setFiltro} />
       <input className={styles.busca} aria-label="Buscar cliente ou festa" placeholder="Buscar cliente ou festa" value={busca} onChange={(evento) => setBusca(evento.target.value)} />
       {listaReceber.length === 0 && <p className={styles.vazio}>{filtro === 'Vencidos' ? 'Tudo em dia. Nenhum recebimento vencido.' : 'Nenhum recebimento neste filtro.'}</p>}
       <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => ({
         id: item.id,
-        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
+        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), pixAConfirmar.has(item.id) ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
         status: item.status,
         acao: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
           // P2 fase B: baixa parcial ou total de entrada avulsa, só com a flag de liquidação ligada.
@@ -258,6 +264,8 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
           : undefined,
         // 066: Pix copia e cola / QR com a chave da própria empresa, no valor do saldo.
         pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) ? () => setPixParcela(item.id) : undefined,
+        // C2: Pix pronto para confirmar abre o mesmo diálogo de um passo da faixa.
+        extra: pixAConfirmar.get(item.id) === 'PRONTO' ? { rotulo: 'Confirmar', aoClicar: () => setPixSelecionado(item.id) } : undefined,
       }))} />
     </>}
     {tela === 'pagar' && <>

@@ -243,3 +243,14 @@
 .pixAcoes button { padding:12px 24px; border-radius:var(--admin-input-radius); font:600 14px/20px var(--admin-font); cursor:pointer; }
 .pixAcoes button:disabled { opacity:.5; cursor:not-allowed; }
 @media(max-width:800px){ .campo select { font-size:16px; line-height:24px; } .pixAcoes button { width:100%; } }
+
+/* C2: Baixa automática pelo Asaas. */
+.asaasSelo { margin-left:auto; padding:3px 8px; border-radius:6px; font-size:9px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; color:var(--secondary-text); border:1px solid var(--input-border); }
+.asaasSelo[data-conectado=true] { color:var(--emerald-accent); background:rgba(93,227,176,.1); border-color:rgba(93,227,176,.2); }
+.asaasPassos { margin:0 0 24px; padding-left:20px; display:grid; gap:12px; color:var(--main-text); font-size:14px; line-height:21px; }
+.asaasPassos li span { display:block; color:var(--secondary-text); font-size:13px; }
+.asaasDados { margin:0 0 8px; display:grid; gap:10px; }
+.asaasDados div { display:flex; justify-content:space-between; gap:16px; padding:10px 14px; border:1px solid var(--input-border); border-radius:12px; font-size:14px; }
+.asaasDados dt { color:var(--secondary-text); }
+.asaasDados dd { margin:0; text-align:right; }
+.asaasDados a { color:var(--lilac-accent); }

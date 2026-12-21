@@ -685,6 +685,7 @@ const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso
   ["app/b/[empresa]/minha-festa/api/documento/route.ts", "[Kidmais Área da família]", "falha ao abrir documento", "erro"],
   ["app/b/[empresa]/minha-festa/api/iniciar/route.ts", "[Kidmais Área da família]", "falha ao iniciar entrada", "erro"],
   ["app/b/[empresa]/minha-festa/api/pix/route.ts", "[Kidmais Área da família]", "falha ao montar Pix", "erro"],
+  ["app/b/[empresa]/minha-festa/api/pix/route.ts", "[Kidmais Área da família]", "falha ao gerar Pix da cobrança", "erro"],
   ["app/b/[empresa]/minha-festa/api/sair/route.ts", "[Kidmais Área da família]", "falha ao sair", "erro"],
   ["app/b/[empresa]/minha-festa/api/trocar/route.ts", "[Kidmais Área da família]", "falha ao trocar de festa", "erro"],
   ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao listar as festas", "erro"],
@@ -720,9 +721,10 @@ const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso
 ];
 
 test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
-  assert.equal(LOTE_6B2C.length, 37);
+  // 38: as 37 do lote mais a falha do Pix pela cobrança do Asaas na área da família (C2, 21/12/2026).
+  assert.equal(LOTE_6B2C.length, 38);
   assert.equal(new Set(LOTE_6B2C.map(([a]) => a)).size, 21);
-  assert.equal(LOTE_6B2C.filter(([a]) => a.startsWith("app/b/") || a.startsWith("lib/area-familia/")).length, 13);
+  assert.equal(LOTE_6B2C.filter(([a]) => a.startsWith("app/b/") || a.startsWith("lib/area-familia/")).length, 14);
   const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
   for (const [a, p, e, n] of LOTE_6B2C) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
   for (const [arquivo, esperado] of porArquivo) {

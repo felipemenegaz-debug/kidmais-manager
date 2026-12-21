@@ -22,6 +22,8 @@ import type { DbExecutor } from '../../../db/contracts';
 import type { SessaoAdmin } from '../../../autenticacao/service';
 import { registrarAuditoria } from '../../../clientes/repositories/auditoria.repository';
 import { PacoteAdminError } from '../../../comercial/pacotes-admin.ts';
+import { flagLigada } from '../../../config/ler';
+import { podeLerFinanceiro } from '../../../financeiro/leitura.ts';
 import { ambienteDaChave, ambientePermitido, criarProvedorAsaas } from '../provedor/asaas.ts';
 import { ProvedorPixError, type AmbienteProvedor, type ProvedorCodigo, type ProvedorPix } from '../provedor/contrato.ts';
 import { cifrarCredencialPix, decifrarCredencialPix } from '../provedor/credencial.ts';
@@ -150,6 +152,48 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
     return id;
   }));
   return { conexaoId, codigoWebhook: codigo, tokenWebhook: token, ambiente };
+}
+
+export type EstadoConexaoPix =
+  | { ok: true; instalado: false; podeGerir: boolean }
+  | { ok: true; instalado: true; podeGerir: boolean; conexao: null | {
+      provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null } }
+  | { ok: false; motivo: 'ASSINATURA_NECESSARIA' };
+
+/**
+ * C2: estado da conexão para a tela do Perfil. Lê SÓ colunas sem segredo (nunca COLUNAS_CONEXAO, credencial ou hash do
+ * webhook). Qualquer vínculo ativo lê (como a chave Pix estática); a contagem da lista só vai para quem lê o Financeiro;
+ * podeGerir = Gestão (conectar e desconectar). Mesmas checagens de sessão das ações (identificada e vigente).
+ */
+export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined): Promise<EstadoConexaoPix> {
+  exigirSessaoIdentificada(sessao);
+  return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant): Promise<EstadoConexaoPix> => {
+    if (!await acessoComercialPermite(t, tenant, 'GET')) return { ok: false, motivo: 'ASSINATURA_NECESSARIA' };
+    const podeGerir = tenant.papelAtual === GESTAO;
+    if (!await pixProvedorInstalado(t)) return { ok: true, instalado: false, podeGerir };
+    const empresaId = tenant.empresaComprovada;
+    await escopoPix(t, empresaId);
+    const linha = (await t.query<{ provedor: ProvedorCodigo; ambiente: AmbienteProvedor; criado: string; por: string | null }>(
+      `SELECT c.provedor, c.ambiente, to_char(c.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS criado, u.nome AS por
+         FROM empresa_pix_provedor c LEFT JOIN usuarios_administrativos u ON u.id = c.criado_por
+        WHERE c.empresa_id = $1::uuid AND c.estado = 'ATIVA'`, [empresaId])).rows[0];
+    if (!linha) return { ok: true, instalado: true, podeGerir, conexao: null };
+    const pixAConfirmar = podeLerFinanceiro(tenant) ? Number((await t.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO'`, [empresaId])).rows[0].n) : null;
+    return { ok: true, instalado: true, podeGerir, conexao: { provedor: linha.provedor, ambiente: linha.ambiente, conectadaEm: linha.criado, conectadaPor: linha.por, pixAConfirmar } };
+  }));
+}
+
+/**
+ * C2: a área da família emite pela conta do buffet? Só com a 166 instalada, a chave de emissão ligada e uma conexão ATIVA.
+ * Lê só a existência da conexão (nenhuma coluna de credencial). Sem isso, o Pix da chave estática segue como hoje.
+ */
+export async function modoPixDaEmpresa(tx: DbExecutor, empresaId: string, env: Record<string, string | undefined> = process.env): Promise<'ASAAS' | 'CHAVE'> {
+  if (!flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', env)) return 'CHAVE';
+  if (!await pixProvedorInstalado(tx)) return 'CHAVE';
+  await escopoPix(tx, empresaId);
+  const ativa = (await tx.query(`SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA' LIMIT 1`, [empresaId])).rows.length > 0;
+  return ativa ? 'ASAAS' : 'CHAVE';
 }
 
 /**
