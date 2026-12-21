@@ -1323,3 +1323,12 @@ export async function registrarComprovantePagamento(input: {
     return { ...comprovante, reutilizado: false };
   });
 }
+
+/**
+ * 166 — trava do pagamento para a baixa automática do Pix, na ordem única: empresa/configuração da agenda →
+ * fechamento → pagamento. Quem mexe na cobrança Pix (parcela_cobrancas_pix) chama esta antes de travá-la.
+ */
+export async function travarPagamentoParaPix(tx: DbExecutor, empresaId: string, pagamentoId: string) {
+  if (!await pagamentoPertenceAoTenant(tx, empresaId, pagamentoId)) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
+  return bloquearPagamento(pagamentoId, tx);
+}

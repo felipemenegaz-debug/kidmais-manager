@@ -73,6 +73,8 @@ const ESTADO_POSTGRES = {
   "lib/comercial/catalogo-buffet-078.postgres.test.ts": { descartavel: "063" },
   // Disponibilidade do pacote por empresa: tela (cotação pública e administração) = servidor; isolamento; legado Kidmais.
   "lib/comercial/paridade-oferta-publica.postgres.test.ts": { descartavel: "094" },
+  // Disponibilidade lenta (20/12/2026): datas_com_preco reescrito = consulta antiga, linha a linha; também no modelo atual.
+  "lib/comercial/oferta-intervalo-datas.postgres.test.ts": { descartavel: "094", tambem: ["165"] },
   // 154 (08/12/2026): também no modelo 154, com a volta da promoção de pacote no preço do cartão (igual à cotação).
   "lib/comercial/paridade-preco-minimo.postgres.test.ts": { descartavel: "094", tambem: ["154"] },
   "lib/comercial/disponibilidade-empresa.postgres.test.ts": { descartavel: "063", tambem: ["094", "b14-P10", "b14-P11", "b14-P12", "b14-P12-sem091"] },
@@ -475,6 +477,9 @@ const ESTADO_POSTGRES = {
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
+  // 166 (baixa automática do Pix das parcelas, LOCAL 16/12/2026): ciclo da migration a partir da 165 (a antecessora); comportamento na 166.
+  "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "165" },
+  "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
   "lib/contratos/services/contrato-com-assinaturas.postgres.test.ts": { descartavel: "164", tambem: ["162"] },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },

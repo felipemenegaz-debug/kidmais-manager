@@ -167,6 +167,7 @@ export const FLAGS = [
   { nome: "FINANCEIRO_LIQUIDACAO_ATIVA", tipo: "liberacao-gradual", dono: "financeiro", convencao: '"true" (com trim) liga; ausente desliga', leitura: TRUE_TRIM, revisarEm: GRADUAL },
   { nome: "FINANCEIRO_REVERSAO_ATIVA", tipo: "liberacao-gradual", dono: "financeiro", convencao: '"true" (com trim) liga; ausente desliga', leitura: TRUE_TRIM, revisarEm: GRADUAL },
   { nome: "PLANO_FINANCEIRO_AUTOMATICO_ENABLED", tipo: "liberacao-gradual", dono: "pagamentos", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
+  { nome: "PIX_PARCELA_PROVEDOR_ENABLED", tipo: "liberacao-gradual", dono: "pagamentos", convencao: '"on" liga a EMISSÃO de cobrança Pix pela conta Asaas do buffet (166); ausente desliga só a emissão (webhook, conciliação e bloqueio do QR estático seguem enquanto houver cobrança aberta)', leitura: ON, revisarEm: GRADUAL },
   { nome: "CONTRACT_IMPORT_INTEGRATION_ENABLED", tipo: "liberacao-gradual", dono: "contratos", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "CONTRATO_RESERVA_AO_LIBERAR", tipo: "liberacao-gradual", dono: "contratos", convencao: '"on" liga; ausente desliga', leitura: ON, revisarEm: GRADUAL, nota: RENDER },
   { nome: "CONTRATO_ACEITE_DEV_ENABLED", tipo: "desenvolvimento", dono: "contratos", convencao: '"true" liga o aceite de desenvolvimento; ausente desliga', leitura: TRUE, revisarEm: LONGA },

@@ -201,6 +201,8 @@ const MODELOS = {
   "168": { banco: "kidmais_v1_modelo_168", ate: "168", sem: ["098"] },
   // Regra de equipe por pacote (169, LOCAL 19/12/2026): o inventário inteiro até a 169 (a suíte da migration parte da 168).
   "169": { banco: "kidmais_v1_modelo_169", ate: "169", sem: ["098"] },
+  // Baixa automática do Pix das parcelas (166): o inventário inteiro até a 166, que chegou depois da 169 (ordem de chegada).
+  "166": { banco: "kidmais_v1_modelo_166", ate: "166", sem: ["098"] },
   // Recibo da equipe sugerida (170, LOCAL 21/12/2026): o inventário inteiro até a 170 (a suíte da migration parte da 169).
   "170": { banco: "kidmais_v1_modelo_170", ate: "170", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },

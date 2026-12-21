@@ -1,0 +1,223 @@
+/**
+ * Conexão do buffet com o provedor Pix (166): conectar, desconectar e apagar a credencial depois da drenagem.
+ * - Só a Gestão da empresa comprovada, com reautenticação recente (mesma regra da chave Pix estática).
+ * - A credencial é validada no provedor FORA da transação (conta e chave Pix ativa) e gravada cifrada; o banco só vê bytes.
+ * - O código e o token do webhook são devolvidos UMA vez; o banco guarda só o hash.
+ * - Desconectar não apaga nada: aposenta do nosso lado as cobranças abertas (CANCELADA, sem DELETE no provedor) e encerra a
+ *   emissão. A credencial fica até não haver cobrança lida pela rotina nem aviso pendente na conta (apagarCredenciaisDrenadas).
+ * - Limite aceito (L-B): cobrança terminal (aposentada, PAGA, FALHOU) não é relida nem segura a credencial; aviso do provedor
+ *   sobre ela abre CONFERIR sem consulta. Buffet que desconecta e não reconecta deixa de ser acompanhado no provedor.
+ *
+ * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
+ * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
+ * - desconectar: conexão FOR UPDATE → cobranças (conflita com a reserva: ou espera a CRIANDO ser gravada e a aposenta, ou a
+ *   reserva espera e relê a conexão já DESCONECTADA);
+ * - aviso (webhook): conexão FOR SHARE (qualquer versão, com ou sem credencial: a rota nunca é apagada) → INSERT do evento;
+ * - apagar a credencial: TODAS as versões com credencial da empresa FOR UPDATE em ordem de id → conferências da CONTA
+ *   em comandos novos (cobranças e avisos de qualquer versão dela) → UPDATE (o gatilho trava as versões da conta, mesma ordem).
+ * Trocar credencial não existe: conectar outra só depois de desconectar (nova linha, nova versão).
+ */
+import { randomBytes } from 'node:crypto';
+import type { DbExecutor } from '../../../db/contracts';
+import type { SessaoAdmin } from '../../../autenticacao/service';
+import { registrarAuditoria } from '../../../clientes/repositories/auditoria.repository';
+import { PacoteAdminError } from '../../../comercial/pacotes-admin.ts';
+import { ambienteDaChave, ambientePermitido, criarProvedorAsaas } from '../provedor/asaas.ts';
+import { ProvedorPixError, type AmbienteProvedor, type ProvedorCodigo, type ProvedorPix } from '../provedor/contrato.ts';
+import { cifrarCredencialPix, decifrarCredencialPix } from '../provedor/credencial.ts';
+import { falsoPermitido, simuladorLocal } from '../provedor/falso.ts';
+import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
+import { acessoComercialPermite, exigirReautenticacaoNaTransacao, exigirSessaoIdentificada, noTenantComSessaoVigente, quemAgeAindaPode } from './autorizacao.ts';
+
+/** Texto curto da recusa comercial (o detalhe da situação fica na tela de Assinatura). */
+const SEM_ASSINATURA = 'A situação da assinatura não permite conectar a conta de recebimento Pix.';
+
+function erro(code: string, message: string, status: number): never {
+  throw new PacoteAdminError(code, message, status);
+}
+
+export type LinhaConexao = {
+  id: string; empresa_id: string; versao: number; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conta_id: string;
+  credencial_cifrada: Buffer | null; credencial_iv: Buffer | null; credencial_tag: Buffer | null; chave_versao: number | null;
+  webhook_token_hash: string; estado: 'ATIVA' | 'DESCONECTADA' | 'COM_ERRO';
+};
+
+export const COLUNAS_CONEXAO = `id::text, empresa_id::text, versao, provedor, ambiente, conta_id, credencial_cifrada, credencial_iv, credencial_tag,
+  chave_versao, webhook_token_hash, estado`;
+
+export async function conexaoPorId(tx: DbExecutor, empresaId: string, conexaoId: string) {
+  await escopoPix(tx, empresaId);
+  return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE id = $1::uuid AND empresa_id = $2::uuid`, [conexaoId, empresaId])).rows[0] ?? null;
+}
+
+/** Conexão ATIVA da empresa. travar = FOR SHARE (reserva da emissão): conflita com desconectar e revalida ATIVA depois da espera. */
+export async function conexaoAtiva(tx: DbExecutor, empresaId: string, travar = false) {
+  await escopoPix(tx, empresaId);
+  return (await tx.query<LinhaConexao>(`SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'ATIVA'${travar ? ' FOR SHARE' : ''}`, [empresaId])).rows[0] ?? null;
+}
+
+/**
+ * Credencial da MESMA conta da versão dona (empresa, provedor, ambiente e conta_id): sempre a da versão mais nova da conta
+ * que ainda tem credencial, inclusive quando a dona guarda a sua (chave revogada no provedor e conta reconectada com chave
+ * nova: a antiga só daria 401 e a cobrança nunca drenaria). Outra conta ou outro ambiente: nunca. Nulo = nenhuma.
+ */
+export async function credencialDaConta(tx: DbExecutor, dona: LinhaConexao) {
+  await escopoPix(tx, dona.empresa_id);
+  return (await tx.query<LinhaConexao>(
+    `SELECT ${COLUNAS_CONEXAO} FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND provedor = $2 AND ambiente = $3 AND conta_id = $4
+        AND credencial_cifrada IS NOT NULL ORDER BY versao DESC LIMIT 1`, [dona.empresa_id, dona.provedor, dona.ambiente, dona.conta_id])).rows[0] ?? null;
+}
+
+/** Adaptador da conexão: mesma API Asaas para ASAAS e FALSO (este só local, sobre o simulador). */
+export function provedorDaConexao(conexao: LinhaConexao, deps: DepsPix): ProvedorPix {
+  if (!conexao.credencial_cifrada || !conexao.credencial_iv || !conexao.credencial_tag || !conexao.chave_versao) throw new ProvedorPixError('NAO_ENVIADO');
+  if (conexao.provedor === 'FALSO' && !falsoPermitido(deps.env)) throw new ProvedorPixError('NAO_ENVIADO');
+  const credencial = decifrarCredencialPix({ cifrado: conexao.credencial_cifrada, iv: conexao.credencial_iv, tag: conexao.credencial_tag, versao: conexao.chave_versao }, conexao.empresa_id, deps.env);
+  const base = deps.fetch ?? (conexao.provedor === 'FALSO' ? simuladorLocal().fetch : (url: string, init: RequestInit) => globalThis.fetch(url, init));
+  // Prazo do item estourado: nenhuma chamada nova (o adaptador a trata como incerta).
+  const fetch = (url: string, init: RequestInit) => deps.esgotado?.() ? Promise.reject(new Error('PRAZO_DO_ITEM')) : base(url, init);
+  return criarProvedorAsaas({ ambiente: conexao.ambiente, credencial, fetch, env: deps.env });
+}
+
+type Contexto = { requestId: string; ip?: string | null; userAgent?: string | null };
+const GESTAO = 'REPRESENTANTE_AUTORIZADO';
+
+/** Conecta a conta do provedor do buffet. Devolve código e token do webhook uma única vez. */
+export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined,
+  entrada: { credencial: string; provedor?: ProvedorCodigo }, ctx: Contexto) {
+  const credencial = String(entrada.credencial ?? '').trim();
+  const provedor: ProvedorCodigo = entrada.provedor === 'FALSO' ? 'FALSO' : 'ASAAS';
+  // r25 G4: sessão identificada; r26 P1: cada transação relê a sessão vigente (mesmo predicado de consultarSessao).
+  exigirSessaoIdentificada(sessao);
+  const exigir = async (tx: DbExecutor) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant) => {
+    if (tenant.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa conecta a conta de recebimento Pix.', 403);
+    await exigirReautenticacaoNaTransacao(t, sessao);
+    // r25 G1: conectar é escrita (cria a conexão e passa a emitir cobranças): só COMPLETO, antes da rede.
+    if (!await acessoComercialPermite(t, tenant, 'POST')) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
+    if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
+    return tenant;
+  });
+  const tenant = await deps.transacao(exigir);
+  const empresaId = tenant.empresaComprovada;
+
+  let ambiente: AmbienteProvedor;
+  if (provedor === 'FALSO') {
+    if (!falsoPermitido(deps.env)) erro('PIX_PROVEDOR_INVALIDO', 'Provedor de teste indisponível neste ambiente.', 400);
+    ambiente = 'LOCAL';
+  } else {
+    const declarado = ambienteDaChave(credencial);
+    if (!declarado || !ambientePermitido(declarado, deps.env)) erro('PIX_CREDENCIAL_INVALIDA', 'Confira a chave de API: ela não vale para este ambiente.', 400);
+    ambiente = declarado;
+  }
+  // Rede fora da transação: valida a credencial, descobre a conta e exige chave Pix ativa.
+  const provisoria = criarProvedorAsaas({ ambiente, credencial, fetch: deps.fetch ?? (provedor === 'FALSO' ? simuladorLocal().fetch : (u, i) => globalThis.fetch(u, i)), env: deps.env });
+  let conta: string;
+  try {
+    conta = await provisoria.conta();
+    if (!await provisoria.temChavePixAtiva()) erro('PIX_SEM_CHAVE', 'Cadastre uma chave Pix na conta do provedor antes de conectar.', 409);
+  } catch (e) {
+    if (e instanceof ProvedorPixError) erro('PIX_CREDENCIAL_INVALIDA', 'Não foi possível validar a conta com esta chave de API.', 400);
+    throw e;
+  }
+  const cifrada = cifrarCredencialPix(credencial, empresaId, deps.env);
+  const codigo = randomBytes(24).toString('base64url');
+  const token = randomBytes(32).toString('base64url');
+
+  // Transação final: TODAS as checagens de quem age de novo (a consulta ao provedor leva tempo): sessão vigente, Gestão,
+  // reautenticação recente (r26 P2: a janela de 5 minutos pode vencer durante a rede) e situação comercial.
+  const conexaoId = await deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaId, async (t, revalidado) => {
+    if (revalidado.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa conecta a conta de recebimento Pix.', 403);
+    await exigirReautenticacaoNaTransacao(t, sessao);
+    if (!await acessoComercialPermite(t, revalidado, 'POST')) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
+    if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
+    await escopoPix(t, empresaId);
+    if (await conexaoAtiva(t, empresaId)) erro('PIX_JA_CONECTADO', 'Já existe uma conta conectada. Desconecte antes de conectar outra.', 409);
+    const versao = Number((await t.query<{ v: number }>('SELECT coalesce(max(versao), 0) + 1 AS v FROM empresa_pix_provedor WHERE empresa_id = $1::uuid', [empresaId])).rows[0].v);
+    const id = (await t.query<{ id: string }>(
+      `INSERT INTO empresa_pix_provedor (empresa_id, versao, provedor, ambiente, conta_id, credencial_cifrada, credencial_iv, credencial_tag, chave_versao,
+         webhook_codigo_hash, webhook_token_hash, criado_por)
+       VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::uuid) RETURNING id::text`,
+      [empresaId, versao, provedor, ambiente, conta, cifrada.cifrado, cifrada.iv, cifrada.tag, cifrada.versao, sha256(codigo), sha256(token), sessao.usuario_id])).rows[0].id;
+    await registrarAuditoria({
+      atorTipo: 'USUARIO', usuarioId: sessao.usuario_id, acao: 'PIX_PROVEDOR_CONECTADO', entidadeTipo: 'EMPRESA_PIX_PROVEDOR', entidadeId: id,
+      dadosAntes: null, dadosDepois: { empresaId, provedor, ambiente, versao },
+      origem: 'ADMIN_PIX', requestId: ctx.requestId, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
+    }, t);
+    // r27: a última checagem de quem age vem depois do INSERT, antes do COMMIT, e desfaz tudo se recusar. Defesa em
+    // profundidade: outra transação que insira conexão desta empresa toma FOR KEY SHARE em empresas (FK), o que conflita
+    // com o FOR UPDATE do tenant; por isso a espera acontece antes das checagens acima, não no INSERT.
+    if (!await quemAgeAindaPode(t, sessao, revalidado, 'POST', true)) erro('ASSINATURA_NECESSARIA', SEM_ASSINATURA, 402);
+    return id;
+  }));
+  return { conexaoId, codigoWebhook: codigo, tokenWebhook: token, ambiente };
+}
+
+/**
+ * Desconecta: encerra a emissão e aposenta (só do nosso lado) as cobranças abertas. A credencial fica até a drenagem.
+ * r25: sessão identificada como nas demais; SEM guarda comercial, de propósito: desligar a integração é segurança (como
+ * desconectar o MCP, permitido pela guarda em qualquer situação). Não grava dinheiro e só reduz o que o sistema faz.
+ */
+export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, empresaSolicitada: string | null | undefined, ctx: Contexto) {
+  exigirSessaoIdentificada(sessao);
+  return deps.transacao((tx) => noTenantComSessaoVigente(tx, sessao, empresaSolicitada, async (t, tenant) => {
+    if (tenant.papelAtual !== GESTAO) erro('PIX_SEM_PERMISSAO', 'Somente a Gestão desta empresa desconecta a conta de recebimento Pix.', 403);
+    await exigirReautenticacaoNaTransacao(t, sessao);
+    if (!await pixProvedorInstalado(t)) erro('PIX_INDISPONIVEL', 'O recebimento automático por Pix ainda não está disponível neste ambiente.', 503);
+    const empresaId = tenant.empresaComprovada;
+    await escopoPix(t, empresaId);
+    const conexao = (await t.query<{ id: string }>(`SELECT id::text FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA' FOR UPDATE`, [empresaId])).rows[0];
+    // r27: a última checagem de quem age (sessão vigente e reautenticação pelo relógio do banco) depois da trava da conexão.
+    await quemAgeAindaPode(t, sessao, tenant, null, true);
+    if (!conexao) erro('PIX_NAO_CONECTADO', 'Nenhuma conta de recebimento Pix conectada.', 404);
+    await t.query(
+      `UPDATE empresa_pix_provedor SET estado = 'DESCONECTADA', desconectado_por = $2::uuid, desconectado_em = clock_timestamp() WHERE id = $1::uuid`,
+      [conexao.id, sessao.usuario_id]);
+    const marcadas = (await t.query(
+      `UPDATE parcela_cobrancas_pix SET estado = 'CANCELADA', motivo_cancelamento = coalesce(motivo_cancelamento, 'DESCONECTADA')
+        WHERE conexao_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`, [conexao.id])).rowCount ?? 0;
+    await registrarAuditoria({
+      atorTipo: 'USUARIO', usuarioId: sessao.usuario_id, acao: 'PIX_PROVEDOR_DESCONECTADO', entidadeTipo: 'EMPRESA_PIX_PROVEDOR', entidadeId: conexao.id,
+      dadosAntes: { estado: 'ATIVA' }, dadosDepois: { estado: 'DESCONECTADA', cobrancasParaCancelar: marcadas },
+      origem: 'ADMIN_PIX', requestId: ctx.requestId, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
+    }, t);
+    return { conexaoId: conexao.id, cobrancasParaCancelar: marcadas };
+  }));
+}
+
+/**
+ * Apaga a credencial das conexões desconectadas já drenadas, por CONTA (empresa, provedor, ambiente, conta_id) e não por
+ * versão: a consulta usa sempre a credencial mais nova da conta (credencialDaConta), então uma versão desconectada só perde
+ * a dela se uma versão MAIS NOVA da mesma conta ainda tem credencial (a antiga nunca mais seria usada) ou se NENHUMA versão
+ * da conta tem cobrança lida pela rotina (CRIANDO, INCERTA ou ATIVA) ou aviso PENDENTE. Nada terminal segura a credencial:
+ * aposentada, PAGA, linha aberta na lista e acordada_em de cobrança terminal não contam (desenho reduzido). A rota do
+ * webhook fica (só hash): aviso pela URL antiga ainda é gravado e ligado. Trava todas as versões com credencial da empresa
+ * em ordem de id (FOR UPDATE: espera o aviso que está sendo gravado, que segura a versão FOR SHARE, e a emissão) e só
+ * depois confere, em comandos novos, para enxergar o que foi gravado durante a espera. O gatilho da 166 confere de novo.
+ */
+export async function apagarCredenciaisDrenadas(tx: DbExecutor, empresaId: string) {
+  await escopoPix(tx, empresaId);
+  const versoes = (await tx.query<{ id: string; estado: string; conta: string; versao: number }>(
+    `SELECT id::text, estado, provedor || ':' || ambiente || ':' || conta_id AS conta, versao FROM empresa_pix_provedor
+      WHERE empresa_id = $1::uuid AND credencial_cifrada IS NOT NULL ORDER BY id FOR UPDATE`, [empresaId])).rows;
+  let apagadas = 0;
+  for (const conta of new Set(versoes.filter((v) => v.estado === 'DESCONECTADA').map((v) => v.conta))) {
+    const daConta = versoes.filter((v) => v.conta === conta).sort((a, b) => a.versao - b.versao);
+    const pendente = (await tx.query(
+      `SELECT 1 FROM parcela_cobrancas_pix c JOIN empresa_pix_provedor v ON v.id = c.conexao_id
+        WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2
+          AND c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA')
+       UNION ALL SELECT 1 FROM pix_provedor_eventos e JOIN empresa_pix_provedor v ON v.id = e.conexao_id
+        WHERE v.empresa_id = $1::uuid AND v.provedor || ':' || v.ambiente || ':' || v.conta_id = $2 AND e.estado = 'PENDENTE' LIMIT 1`,
+      [empresaId, conta])).rows.length > 0;
+    for (const [i, v] of daConta.entries()) {
+      if (v.estado !== 'DESCONECTADA') continue;
+      // Com trabalho pendente na conta, só a mais nova com credencial fica (a última da lista).
+      if (pendente && i === daConta.length - 1) continue;
+      apagadas += (await tx.query(
+        `UPDATE empresa_pix_provedor SET credencial_cifrada = NULL, credencial_iv = NULL, credencial_tag = NULL, chave_versao = NULL,
+                credencial_apagada_em = clock_timestamp()
+          WHERE id = $1::uuid AND credencial_cifrada IS NOT NULL`, [v.id])).rowCount ?? 0;
+    }
+  }
+  return apagadas;
+}

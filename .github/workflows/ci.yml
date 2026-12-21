@@ -321,6 +321,9 @@ jobs:
       # Colagem real em bash e bash -i num destino temporário (~20 s); o bloco é reaproveitado pelo de production da 107/108.
       - name: Testes antes órfãos — blocos de Shell da 107/108 (staging)
         run: node --test scripts/bloco-shell-107-108.test.cjs
+      # Roteiro local do sandbox do Asaas (Pix): só o teste, com o simulador; sem rede, chave, banco ou .env.
+      - name: Roteiro do sandbox do Asaas (Pix) — teste sem rede
+        run: node --experimental-strip-types --test scripts/pix-asaas-sandbox-roteiro.test.ts
 
   # B-23b: reexecuta a prova funcional de cada base antiga da lista do B-14 (CODIGOS_ANTIGOS) e compara com a evidência
   # guardada em docs/evidencias/b23-bases-antigas. Precisa do histórico completo (as bases estão no ramo de production);
