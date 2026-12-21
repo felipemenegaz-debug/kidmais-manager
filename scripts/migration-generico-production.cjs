@@ -547,6 +547,19 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
+  '166': congelar({escopo: 'Pix das parcelas pela conta Asaas do buffet, confirmado com um clique (C1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_cobranca_vistos e pix_conciliacao_rodadas (vazias, RLS forçada nas cinco de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos); pagamento_eventos não muda (sem ator SISTEMA); nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
+    arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'bfe727e738d7212f91cfeb9962abcc1d4e219b6b1b0793ffd9829c13c211906e'],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '5e49df6c0fe54b750c0b3ddc858d70a9b299704a8880e729dfde1d972027de19'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '3f0dd07baf8d94694bfad8b871cf52b8dfd0e554354dcfd7a8e2822375635434']],
+    // Todos presentes = presente; nenhum = ausente; mistura = parcial.
+    criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),
+      tabela('pix_a_conferir'), tabela('pix_conciliacao_rodadas'), tabela('pix_cobranca_vistos'),
+      funcao('kidmais166_alcance(uuid)'), funcao('kidmais166_empresa_da_cadeia(uuid,uuid,uuid)'), funcao('kidmais166_empresa_do_pagamento(uuid)'), funcao('kidmais166_conexao_imutavel()'), funcao('kidmais166_conexao_rota()'), funcao('kidmais166_cobranca_integra()'), funcao('kidmais166_conferir_integro()'), funcao('kidmais166_invalidar(uuid,uuid,text,text)'), funcao('kidmais166_gatilho_invalidar()'), funcao('kidmais166_vistos_imutaveis()'), funcao('kidmais166_rota_webhook(text)')],
+    // CREATE TABLE/FUNCTION no schema; gatilhos nas tabelas financeiras (posse); chaves para empresas,
+    // usuarios_administrativos, pagamentos, pagamento_planos, pagamento_parcelas e pagamento_recebimentos (REFERENCES). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['pagamento_recebimento_alocacoes', 'pagamento_recebimentos', 'pagamento_estornos',
+      'pagamento_parcelas', 'pagamento_planos', 'pagamento_cronogramas', 'pagamento_ajustes_contratuais', 'pagamento_devolucoes', 'pagamentos', 'contratos'],
+      funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pagamentos', 'pagamento_planos', 'pagamento_parcelas', 'pagamento_recebimentos']}}),
   '167': congelar({escopo: 'equipe da festa (M02-F1): quatro tabelas novas vazias (prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos), com dois gatilhos de conferência só nas tabelas novas (festa e versão pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; nenhuma linha muda; o código roda com e sem a 167 e a tela fica atrás de EQUIPE_ENABLED',
     arquivos: [['precheck', 'database/checks/20261217_167_precheck.sql', '25668c5ef7c9d4f5f369b04facfe4e176ba7b18d7ee60db5804f823f52702310'],
       ['migration', 'database/migrations/20261217_167_equipe_festa.sql', '1fca6c6d89861e607fd85c06b6410a242174aa956f95b2467edce29cada08362'],
@@ -767,7 +780,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168 e a 169 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168, a 169 e a 166 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1033,7 +1046,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
