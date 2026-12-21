@@ -377,7 +377,8 @@ const approvedFiles = [
   // da 169 (ordem de chegada, não a do nome); independente da 167, da 168 e da 169.
   '20261216_166_pix_parcela_provedor.sql',
   // 170: recibo da equipe sugerida (M02-F1c.2), LOCAL 21/12/2026, mesmo plano. Só troca, com o mesmo nome, o CHECK de tipos de
-  // festa_equipe_eventos (mais SUGESTAO_APLICADA). Só pelo registro, com autorização de Felipe.
+  // festa_equipe_eventos (mais SUGESTAO_APLICADA). Só pelo registro, com autorização de Felipe. Chegou depois da 166 (ordem de
+  // chegada); independente dela.
   '20261221_170_equipe_sugestao_aplicada.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,

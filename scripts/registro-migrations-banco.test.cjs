@@ -390,8 +390,8 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.ANTECESSORA['166'], '169'); assert.equal(r.PORTOES['166'], undefined); assert.equal(r.ORDEM.at(-2), '166');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-166-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-166-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '166', backup: B[1]});
-  // A 170 (recibo da equipe sugerida, M02-F1c.2) segue a 169.
-  assert.equal(r.ANTECESSORA['170'], '169'); assert.equal(r.PORTOES['170'], undefined); assert.equal(r.ORDEM.at(-1), '170');
+  // A 170 (recibo da equipe sugerida, M02-F1c.2) chegou depois da 166: segue a 166 só por ordem de chegada (exige a 167 e a 169).
+  assert.equal(r.ANTECESSORA['170'], '166'); assert.equal(r.PORTOES['170'], undefined); assert.equal(r.ORDEM.at(-1), '170');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-170-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-170-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '170', backup: B[1]});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.

@@ -470,9 +470,10 @@ const ESTADO_POSTGRES = {
   // prova a regra "indisponível" e o 503 da F1, sem SQL nas tabelas novas.
   "lib/equipe/migration-169.postgres.test.ts": { descartavel: "168" },
   "lib/equipe/regra.postgres.test.ts": { descartavel: "169", tambem: ["168", "165", "170"] },
-  // M02-F1c.2 (21/12): a 170 nasce sobre a 169 e só amplia o CHECK de tipos do histórico da equipe. A sugestão roda com a 170 e,
+  // M02-F1c.2 (21/12): a 170 exige a 169 e só amplia o CHECK de tipos do histórico da equipe; chegou depois da 166 (Pix, independente),
+  // então o ciclo da migration parte do modelo 166 (inventário até a 166, que já inclui a 169). A sugestão roda com a 170 e,
   // na 169 (sem a 170) e na 168 (sem a 169), prova a sugestão sem o botão e o catálogo ausente, sem SQL nas tabelas novas.
-  "lib/equipe/migration-170.postgres.test.ts": { descartavel: "169" },
+  "lib/equipe/migration-170.postgres.test.ts": { descartavel: "166" },
   "lib/equipe/sugestao.postgres.test.ts": { descartavel: "170", tambem: ["169", "168"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).

@@ -97,9 +97,11 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 166 (baixa automática do Pix das parcelas, outra frente) chegou depois da 169 (ordem de chegada, não a do nome, como a 148
 // depois da 150) e segue a 169 só por ordem de aplicação, sem portão; não depende da 167, da 168 nem da 169, e nenhuma delas
 // depende dela. A 013, a 015 e as tabelas do financeiro são verificadas pelo precheck.
-// A 170 (recibo da equipe sugerida) segue a 169, da qual depende: só troca, com o mesmo nome, o CHECK de tipos de festa_equipe_eventos
-// (escopo e travas no gerador).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '169'});
+// A 170 (recibo da equipe sugerida) exige a 167 e a 169 (conferidas pelo precheck) e só troca, com o mesmo nome, o CHECK de tipos de
+// festa_equipe_eventos (escopo e travas no gerador). Chegou depois da 166 e segue a 166 só por ordem de chegada, sem portão: não depende
+// da 166, e a 166 não depende dela. O cabeçalho do SQL da 170 ainda diz "Antecessora no registro: 169" (texto revisado, não mexido):
+// vale esta tabela.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa

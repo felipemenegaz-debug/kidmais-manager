@@ -396,10 +396,11 @@ test('166 chegou depois da 169: exige o registro depois dela e declara as travas
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('166')));
 });
 
-test('170 exige o registro depois da 169, sem portão, só troca o CHECK de tipos do histórico da equipe', () => {
+test('170 chegou depois da 166: exige o registro depois dela, sem portão, só troca o CHECK de tipos do histórico da equipe', () => {
   const p = o.ORDEM.at(-1);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['170', 'PELO_REGISTRO', null, o.REGISTRO, ['170']]);
-  assert.match(p.escopo, /exige a 167 e a 169 e, no registro, a 169/); assert.match(p.escopo, /nenhuma linha muda/);
+  assert.match(p.escopo, /exige a 167 e a 169 e, no registro, a 166/); assert.match(p.escopo, /nenhuma linha muda/);
+  assert.match(p.escopo, /chegou depois da 166 \(ordem de chegada\) e é independente dela/);
   assert.match(p.escopo, /kidmais167_eventos_tipo_check/); assert.match(p.escopo, /SUGESTAO_APLICADA/); assert.match(p.escopo, /ACCESS EXCLUSIVE/);
   assert.match(p.escopo, /EQUIPE_ENABLED/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(p.escopo.includes(`${o.REGISTRO} --ambiente production --aplicar-170-autorizado --backup "<registro-do-backup>" (o genérico recusa)`));

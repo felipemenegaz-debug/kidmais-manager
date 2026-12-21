@@ -7,7 +7,8 @@ import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-
 import { empresa } from "../marketing/harness-postgres.ts";
 
 /**
- * 170 (recibo da equipe sugerida) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 169: precheck, up e postcheck passam;
+ * 170 (recibo da equipe sugerida) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 166 (inventário até a 166, com a 169; a 166
+ * chegou antes da 170 e é independente dela; nos nomes abaixo, "da169" é o catálogo de partida): precheck, up e postcheck passam;
  * repetidos recusam sem alterar nada; down sem confirmação, com o registro ocupado ou com recibo gravado recusa; o down confirmado
  * volta EXATAMENTE ao catálogo da 169 e o up seguinte reproduz o da 170. Só o CHECK de tipos muda (mesmo nome); nenhuma linha muda;
  * a única trava forte é em festa_equipe_eventos. O postcheck recusa a 170 alterada.
