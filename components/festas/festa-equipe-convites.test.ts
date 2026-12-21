@@ -112,7 +112,7 @@ test('link novo: copiar sem área de transferência mostra a nota; WhatsApp é b
     assert.match(texto(a), /Mensagem pronta/);
     assert.match(texto(a), /acesso\/equipe#t=S{43}/);
     const zap = elementos(a).find(e => e.type === 'a' && texto(e) === 'Abrir no WhatsApp')!;
-    assert.equal(zap.props.className, 'button primary');
+    assert.equal(zap.props.className, 'button primary destaque');
     a = await clicar(m, 'Copiar mensagem');
     assert.match(texto(a), /Não foi possível copiar: selecione o texto acima\./);
   } finally {
@@ -208,7 +208,7 @@ test('r6 (P3 da Fable): o aviso do aceite que encerra só diz "convide de novo" 
 
 /** Usabilidade (20/12, teste de Felipe em staging): "Adicionar reserva" à vista com a lista vazia; o formulário aberto vem para a vista com foco. */
 const dentroDeDetails = (a: unknown, alvo: Elemento) => elementos(a).filter(e => e.type === 'details').some(d => elementos(d).includes(alvo));
-function semReservas() { const c = convites(false); Object.assign(c.vagas[0], { reservas: [], oQueFazer: 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.' }); return c; }
+function semReservas() { const c = convites(false); Object.assign(c.vagas[0], { reservas: [], oQueFazer: 'Toque em Adicionar reserva para montar a lista, em ordem.' }); return c; }
 
 test('tela A: com zero reservas a ação à vista é "Chamar pelo WhatsApp"; "Adicionar reserva" continua existindo, um só por vaga, dentro de "Mais opções"', async () => {
   let a = await pronto(montar(semReservas, []));
@@ -269,6 +269,11 @@ test('usabilidade: abrir "Aprovar" rola o formulário para a vista e foca o prim
     assert.deepEqual(r.visto.rolou, [{ block: 'start', behavior: 'auto' }]);
     assert.deepEqual(r.visto.focos, [['botao', { preventScroll: true }]]);
     assert.equal(r.visto.seletores[1], 'button:not(:disabled)');
+    // Tela A: formulário que ocupa quase a janela toda (700 de 800 px) também começa pelo topo, para o título não ficar cortado no celular.
+    r = await abrir('Aprovar de novo Ana Souza', 700);
+    assert.deepEqual(r.visto.rolou, [{ block: 'start', behavior: 'auto' }]);
+    r = await abrir('Adicionar reserva', 660);
+    assert.deepEqual(r.visto.rolou, [{ block: 'center', behavior: 'auto' }], 'até 85% da janela continua centralizado');
   } finally { g.window = antes; }
 });
 
@@ -744,10 +749,10 @@ test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fi
   // Descoberta, no plano: "Chamar pelo WhatsApp" em destaque e "Escalar direto" ao lado, os dois fora de recolhível.
   let a = await pronto(montar(() => convites(false), []));
   const chamarB = botao(a, 'Chamar pelo WhatsApp')!, escalar = botao(a, 'Escalar direto')!;
-  assert.equal(chamarB.props.className, 'primary'); assert.equal(chamarB.props['aria-label'], 'Chamar pelo WhatsApp: Monitor');
-  assert.notEqual(escalar.props.className, 'primary');
+  assert.equal(chamarB.props.className, 'primary destaque'); assert.equal(chamarB.props['aria-label'], 'Chamar pelo WhatsApp: Monitor');
+  assert.notEqual(escalar.props.className, 'primary destaque');
   assert.equal(dentroDeDetails(a, chamarB), false); assert.equal(dentroDeDetails(a, escalar), false);
-  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary').length, 1, 'uma ação de destaque só no cartão');
+  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary destaque').length, 1, 'uma ação de destaque só no cartão');
   const mais = elementos(a).find(e => e.type === 'details' && e.props.className === 'maisOpcoes')!; assert.ok(mais, 'Mais opções');
   assert.equal(mais.props.open, undefined, 'fechado');
   for (const r of ['Alterar vaga', 'Encerrar vaga', 'Adicionar reserva', 'Aprovar de novo Ana Souza', 'Convidar Ana Souza', 'Remover Ana Souza', 'Subir Ana Souza', 'Descer Ana Souza']) {
@@ -758,7 +763,7 @@ test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fi
   // Convite aguardando, sem o link à mão (página recarregada): "Gerar link novo" é a ação de destaque, com a explicação; Revogar em Mais opções.
   a = await pronto(montar(() => convites(true), []));
   const gerar = botao(a, 'Gerar link novo')!;
-  assert.equal(gerar.props.className, 'primary'); assert.equal(dentroDeDetails(a, gerar), false);
+  assert.equal(gerar.props.className, 'primary destaque'); assert.equal(dentroDeDetails(a, gerar), false);
   assert.match(texto(a), /Aguardando Ana Souza até 04\/06 às 12:00/);
   assert.match(texto(a), /Gerar link novo faz o link já enviado parar de funcionar/);
   assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
@@ -767,7 +772,7 @@ test('tela A (itens 2, 3 e 5): uma ação de destaque por situação; o resto fi
   // Turno a revisar: a ação de destaque é revisar.
   const rev = { mudou: ['data'], antes: { data: '2027-06-05' }, depois: { data: '2027-06-06' } };
   a = await pronto(montar(() => convites(false), [], { ...equipe, vagas: [{ ...equipe.vagas[0], revisar: rev }] }));
-  assert.equal(botao(a, 'Revisar turno')!.props.className, 'primary');
+  assert.equal(botao(a, 'Revisar turno')!.props.className, 'primary destaque');
   assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
 });
 
@@ -778,8 +783,8 @@ test('tela A (item 3): com o link à mão, a "Mensagem pronta" é o destaque (Co
     const a = await clicar(m, 'Gerar link novo');
     const bloco = comRef(a, 'div', /^Mensagem pronta/)!; assert.ok(bloco);
     assert.equal(dentroDeDetails(a, bloco), false);
-    assert.equal(elementos(bloco).find(e => e.type === 'a')!.props.className, 'button primary');
-    const gerar = botao(a, 'Gerar link novo')!; assert.equal(dentroDeDetails(a, gerar), true); assert.notEqual(gerar.props.className, 'primary');
+    assert.equal(elementos(bloco).find(e => e.type === 'a')!.props.className, 'button primary destaque');
+    const gerar = botao(a, 'Gerar link novo')!; assert.equal(dentroDeDetails(a, gerar), true); assert.notEqual(gerar.props.className, 'primary destaque');
   });
 });
 
@@ -790,7 +795,7 @@ test('tela A (item 2): fora do plano dos convites ou sem a 168, a vaga descobert
     assert.equal(botao(a, 'Chamar pelo WhatsApp'), undefined);
     assert.equal(botao(a, 'Escalar direto'), undefined);
     const escalar = botao(a, 'Escalar')!; assert.ok(escalar, 'Escalar');
-    assert.equal(escalar.props.className, 'primary'); assert.equal(dentroDeDetails(a, escalar), false);
+    assert.equal(escalar.props.className, 'primary destaque'); assert.equal(dentroDeDetails(a, escalar), false);
     a = await clicar(m, 'Escalar');
     assert.match(texto(a), /Escalar Monitor/, 'abre o formulário de escalar de sempre');
   }
@@ -1040,7 +1045,7 @@ test('tela A (item 4): vaga coberta tem "Avisar pelo WhatsApp" com texto sem lin
     const m = montar(() => convitesCoberta('COBERTA'), [], equipeCoberta(), cadastro);
     let a = await pronto(m);
     const avisar = elementos(a).find(e => e.type === 'a' && texto(e) === 'Avisar pelo WhatsApp')!; assert.ok(avisar, 'Avisar pelo WhatsApp');
-    assert.equal(avisar.props.className, 'button primary'); assert.equal(dentroDeDetails(a, avisar), false);
+    assert.equal(avisar.props.className, 'button primary destaque'); assert.equal(dentroDeDetails(a, avisar), false);
     assert.equal(avisar.props['aria-label'], 'Avisar pelo WhatsApp: Ana Souza');
     assert.equal(avisar.props.href, mensagem.linkWhatsApp('61999990000', AVISO_ANA), 'wa.me com o telefone do cadastro e o texto pronto');
     assert.match(String(avisar.props.href), /^https:\/\/wa\.me\/5561999990000\?text=/);
@@ -1084,8 +1089,8 @@ test('tela A (item 4): titular que aceitou pelo link mostra a data do aceite; va
   assert.match(texto(a), /Vaga coberta: as reservas só são chamadas se a vaga ficar descoberta\./);
   assert.equal(botao(a, 'Convidar Ana Souza'), undefined, 'sem Convidar com a vaga coberta');
   const aprovar = botao(a, 'Aprovar de novo Ana Souza')!; assert.ok(aprovar, 'Aprovar continua alcançável');
-  assert.equal(dentroDeDetails(a, aprovar), true); assert.notEqual(aprovar.props.className, 'primary');
-  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary').length, 0, 'o único destaque é o link de avisar');
+  assert.equal(dentroDeDetails(a, aprovar), true); assert.notEqual(aprovar.props.className, 'primary destaque');
+  assert.equal(elementos(a).filter(e => e.type === 'button' && e.props.className === 'primary destaque').length, 0, 'o único destaque é o link de avisar');
   // Sem reservas, a frase não aparece.
   a = await pronto(montar(() => convitesCoberta('COBERTA'), [], equipeCoberta(), cadastro));
   assert.doesNotMatch(texto(a), /as reservas só são chamadas/);
@@ -1105,4 +1110,6 @@ test('tela A (item 7): rótulos acessíveis com a função ou a pessoa e ordem l
   }
   const fonte = (await import('node:fs')).readFileSync('components/festas/festa.module.css', 'utf8');
   assert.match(fonte, /\.page \.maisOpcoes>summary\{min-height:44px/, 'alvo de toque confortável no recolhível');
+  // O destaque precisa vencer a regra geral dos botões da página (.page button:not(.cta)), senão a ação principal fica igual às outras.
+  assert.match(fonte, /\.page button\.destaque:not\(\.cta\),\.page a\.button\.destaque\{background:var\(--admin-primary/);
 });

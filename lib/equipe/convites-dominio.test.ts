@@ -192,15 +192,15 @@ test('usabilidade (20/12) e tela A (21/12): "O que fazer agora" fala com quem l�
   const base = { noPlano: true, pendente: false, proxima: null, aprovadas: 0, reservas: 1, prazo: null };
   const gestao = { ...base, gestao: true, opera: true }, operador = { ...base, gestao: false, opera: true }, consulta = { ...base, gestao: false, opera: false };
   // Há reserva sem aprovação: a Gestão confirma o valor no próprio formulário; o operador pede à Gestão.
-  assert.equal(oQueFazer('DESCOBERTA', gestao), 'Vaga descoberta. Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.');
-  assert.equal(oQueFazer('DESCOBERTA', operador), 'Vaga descoberta. Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.');
+  assert.equal(oQueFazer('DESCOBERTA', gestao), 'Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.');
+  assert.equal(oQueFazer('DESCOBERTA', operador), 'Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.');
   // Ninguém na lista.
-  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), 'Vaga descoberta. Toque em Chamar pelo WhatsApp.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Vaga descoberta. Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...consulta, reservas: 0 }), 'Vaga descoberta. Ninguém foi chamado ainda.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), 'Toque em Chamar pelo WhatsApp.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...consulta, reservas: 0 }), 'Ninguém foi chamado ainda.');
   // Todas as aprovadas já foram convidadas.
-  assert.equal(oQueFazer('RECUSADA', { ...gestao, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: toque em Chamar pelo WhatsApp para chamar outra pessoa.');
-  assert.equal(oQueFazer('RECUSADA', { ...operador, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: peça à Gestão para aprovar o valor de outra reserva.');
+  assert.equal(oQueFazer('RECUSADA', { ...gestao, aprovadas: 1 }), 'Não há outra reserva aprovada para estes termos: toque em Chamar pelo WhatsApp para chamar outra pessoa.');
+  assert.equal(oQueFazer('RECUSADA', { ...operador, aprovadas: 1 }), 'Não há outra reserva aprovada para estes termos: peça à Gestão para aprovar o valor de outra reserva.');
   // Aceite que deixou de valer.
   assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Toque em Chamar pelo WhatsApp. Você confirma o valor de novo.');
   assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Peça à Gestão para aprovar de novo o valor de uma reserva.');
@@ -217,8 +217,8 @@ test('usabilidade (20/12) e tela A (21/12): "O que fazer agora" fala com quem l�
     assert.doesNotMatch(String(oQueFazer(sit, { ...consulta, ...e })), /[Tt]oque em/, sit);
   }
   // Próxima reserva aprovada: um toque no botão de destaque.
-  assert.equal(oQueFazer('VENCIDA', { ...operador, proxima: 'Eva' }), 'Convite venceu sem resposta. Próxima reserva: Eva. Toque em Chamar pelo WhatsApp.');
-  assert.equal(oQueFazer('VENCIDA', { ...consulta, proxima: 'Eva' }), 'Convite venceu sem resposta. Próxima reserva: Eva.');
+  assert.equal(oQueFazer('VENCIDA', { ...operador, proxima: 'Eva' }), 'Próxima reserva: Eva. Toque em Chamar pelo WhatsApp.');
+  assert.equal(oQueFazer('VENCIDA', { ...consulta, proxima: 'Eva' }), 'Próxima reserva: Eva.');
   assert.equal(oQueFazer('COBERTA', gestao), null);
   assert.equal(oQueFazer('DESCOBERTA', { ...gestao, noPlano: false }), null);
   assert.equal(oQueFazer('DESCOBERTA', { ...gestao, pendente: true }), 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.');

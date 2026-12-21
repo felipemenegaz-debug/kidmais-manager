@@ -85,7 +85,7 @@ const DESCOBERTA: Partial<Record<VagaConvites['situacao'], string>> = {
 };
 export const MSG_ESCALADO_DIRETO = 'Escalado direto: não há link nem aceite.';
 export const MSG_RESERVAS_DE_VAGA_COBERTA = 'Vaga coberta: as reservas só são chamadas se a vaga ficar descoberta.';
-export const MSG_AVISO_SEM_REGISTRO = 'Aviso simples, sem link: o sistema não envia nem registra nada.';
+export const MSG_AVISO_SEM_REGISTRO = 'Aviso simples, sem link (o sistema não envia nem registra nada):';
 const PRAZOS = [{ m: 60, t: '1 hora' }, { m: 180, t: '3 horas' }, { m: 720, t: '12 horas' }, { m: 1440, t: '24 horas' }, { m: 2880, t: '2 dias' }, { m: 4320, t: '3 dias' }, { m: 10080, t: '7 dias' }];
 type Prestador = { id: string; tipo: string; nome: string; telefone: string | null; funcoes: string[]; ativo: boolean; revisao: number; valorPadraoCentavos?: number | null };
 type Form =
@@ -168,11 +168,15 @@ function linhaDoEvento(e: Equipe['eventos'][number]) {
   if (typeof d.motivo === 'string' && d.motivo) partes.push(`motivo: ${d.motivo}`);
   return partes.join(' · ');
 }
+/** Tela A: a ação de destaque. Nesta página, `primary` sozinho perde para a regra geral dos botões e não muda a aparência; `destaque` (festa.module.css) pinta de fato. */
+const DESTAQUE = `${styles.primary} ${styles.destaque}`;
 const CAMPO_EDITAVEL = 'input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea:not(:disabled)';
 /** Usabilidade (20/12): o formulário aberto vem para a vista (sem animação para quem pede menos movimento) e o foco vai ao primeiro campo; sem campo livre, ao primeiro botão. */
 const semAnimacao = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** Tela A: formulário que ocupa quase a janela toda (mais de 85% da altura) começa pelo topo; centralizado, o título ficava cortado no celular, onde a área útil da rolagem é menor que a janela. */
+export const FRACAO_ALTO = 0.85;
 function rolarAte(el: Element) {
-  const alto = typeof window !== 'undefined' && el.getBoundingClientRect().height > window.innerHeight;
+  const alto = typeof window !== 'undefined' && el.getBoundingClientRect().height > window.innerHeight * FRACAO_ALTO;
   el.scrollIntoView({ block: alto ? 'start' : 'center', behavior: semAnimacao() ? 'auto' : 'smooth' });
 }
 /** A rolagem é na section do editor (é ela que tem scroll-margin-top), não no form. */
@@ -709,7 +713,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <label><input name="ativo" type="checkbox" defaultChecked={form.prestador?.ativo ?? true} />Ativo</label></>}
       </fieldset>
       {/* Salvar fica fora do fieldset: com resultado incerto ele repete o envio guardado (mesma chave); enviando ou com aviso aberto a regra recusa e explica; conferindo, fica desabilitado e a regra também recusa (E2). */}
-      <div className={styles.actions}>{!chamar?.soExplica && <button className={styles.primary} type="submit" disabled={conferindo}>{rotuloSalvar}</button>}<button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
+      <div className={styles.actions}>{!chamar?.soExplica && <button className={DESTAQUE} type="submit" disabled={conferindo}>{rotuloSalvar}</button>}<button type="button" onClick={() => { if (envio.current.fase === 'LIVRE' || envio.current.fase === 'AVISOS') sujo.current = false; abrir(null); }}>Cancelar</button></div>
     </form>{alertas}</section>;
 
   /**
@@ -741,20 +745,20 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const temMais = ativa || (c?.reservas.length ?? 0) > 0 || (c?.historico.length ?? 0) > 0 || v.historico.length > 0;
 
     const principal = !ativa ? null
-      : v.revisar ? <button type="button" className={styles.primary} onClick={() => abrir({ tipo: 'revisar', vaga: v })} aria-label={`Revisar turno: ${v.funcao}`}>Revisar turno</button>
+      : v.revisar ? <button type="button" className={DESTAQUE} onClick={() => abrir({ tipo: 'revisar', vaga: v })} aria-label={`Revisar turno: ${v.funcao}`}>Revisar turno</button>
       : v.titular ? <>
-        <a className={`${styles.button} ${styles.primary}`} href={linkWhatsApp(telefoneDe(v.titular.prestadorId, c), textoAviso)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+        <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(telefoneDe(v.titular.prestadorId, c), textoAviso)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
           aria-label={`Avisar pelo WhatsApp: ${v.titular.nome}`}>Avisar pelo WhatsApp</a>
         <button type="button" aria-label={`Copiar mensagem de aviso para ${v.titular.nome}`} onClick={() => copiar(textoAviso, `aviso:${v.id}`)}>{copiado === `aviso:${v.id}` ? 'Copiada' : 'Copiar mensagem'}</button>
         {dados.veValores && v.titular.aConfirmar && <button type="button" onClick={valor} aria-label={`Confirmar valor de ${v.titular.nome}`}>Confirmar valor</button>}
       </>
-      : aguardando ? (pode && !link ? <button type="button" className={styles.primary} disabled={travado} onClick={gerarLink}>Gerar link novo</button>
+      : aguardando ? (pode && !link ? <button type="button" className={DESTAQUE} disabled={travado} onClick={gerarLink}>Gerar link novo</button>
         : !noPlano && convite ? <button type="button" disabled={travado} onClick={revogar} aria-label={`Revogar convite de ${convite.nome}`}>Revogar convite</button> : null)
       : pode ? <>
-        <button type="button" className={styles.primary} onClick={() => abrir({ tipo: 'chamar', vaga: v })} aria-label={`Chamar pelo WhatsApp: ${v.funcao}`}>Chamar pelo WhatsApp</button>
+        <button type="button" className={DESTAQUE} onClick={() => abrir({ tipo: 'chamar', vaga: v })} aria-label={`Chamar pelo WhatsApp: ${v.funcao}`}>Chamar pelo WhatsApp</button>
         <button type="button" onClick={escalar} aria-label={`Escalar direto: ${v.funcao}`}>Escalar direto</button>
       </>
-      : <button type="button" className={styles.primary} onClick={escalar} aria-label={`Escalar: ${v.funcao}`}>Escalar</button>;
+      : <button type="button" className={DESTAQUE} onClick={escalar} aria-label={`Escalar: ${v.funcao}`}>Escalar</button>;
 
     return <article className={styles.card} key={v.id} aria-label={`Vaga ${v.funcao}`}>
       <h3>{v.funcao}{v.encerrada ? ' (encerrada)' : ''}</h3>
@@ -785,7 +789,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         <p className={styles.quebra}>{texto}</p>
         <div className={styles.actions}>
           <button type="button" onClick={() => copiar(texto, link.ofertaId)}>{copiado === link.ofertaId ? 'Copiada' : 'Copiar mensagem'}</button>
-          <a className={`${styles.button} ${styles.primary}`} href={linkWhatsApp(convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
+          <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(convite.telefone, texto)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
         </div></div>}
       {pode && aguardando && !link && <p className={styles.muted}>O link só aparece logo depois de criado. Gerar link novo faz o link já enviado parar de funcionar. O convite e o prazo continuam os mesmos.</p>}
       {c?.oQueFazer && <p className={styles.muted}><strong>O que fazer agora:</strong> {c.oQueFazer}</p>}

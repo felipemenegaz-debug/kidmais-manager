@@ -60,5 +60,7 @@
 .page .maisOpcoes>summary{min-height:44px;padding:12px 0;font-weight:600}
 .maisOpcoes .actions{margin:8px 0 12px}
 .quebra{overflow-wrap:anywhere}
+/* A ação de destaque do cartão e o Salvar do formulário: a regra geral dos botões desta página (.page button:not(.cta)) vence .primary; esta, mais específica, pinta. */
+.page button.destaque:not(.cta),.page a.button.destaque{background:var(--admin-primary,#174f68);border-color:transparent;color:#fff}
 .card .card.editor{margin:16px 0;padding:18px}
 @media(max-width:600px){.card .card.editor{padding:12px}}
