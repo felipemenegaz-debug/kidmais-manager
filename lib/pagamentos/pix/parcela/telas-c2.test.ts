@@ -90,7 +90,7 @@ test('tela da família: modo ASAAS pede a cobrança, sem chave; "Já paguei" som
   assert.match(tela, /p\.pix && !emConfirmacao \? <button/);
   // Revisão da Fable (r1): clique repetido não faz outro pedido; "já recebido" não é erro; recebedor sem chave é o buffet.
   assert.match(tela, /if \(emCurso\.current === parcelaId\) return;/);
-  assert.match(tela, /codigo === "PIX_RECEBIDO_A_CONFIRMAR"\) \{ setRecebido/);
+  assert.match(tela, /codigo === "PIX_RECEBIDO_A_CONFIRMAR"\) \{ setRecebidos/);
   assert.match(tela, /\{reais\(pix\.valorCentavos\)\} para \{marca\.nome\}\./);
   // A chave só aparece quando a resposta traz recebedor (modo CHAVE).
   assert.match(tela, /pix\.recebedor\s*\n?\s*\? <p className=\{styles\.texto\}>\{reais\(pix\.valorCentavos\)\} para \{pix\.recebedor\.nome\} \(chave/);
@@ -120,7 +120,7 @@ test('tela do Financeiro: faixa só com linhas, confirmação de um passo e selo
   const telas = ler('components/admin/FinanceiroTelas.tsx');
   assert.match(telas, /aoMudar=\{\(\) => carregar\(\{ silencioso: true \}\)\}/);
   assert.match(telas, /acao: confirmarPix \? undefined/);
-  assert.match(telas, /pix: !confirmarPix && /);
+  assert.match(telas, /includes\(item\.status\) && !confirmarPix \? \(\) => setPixParcela/);
   assert.match(telas, /!amostra && <PixAConfirmar /);
   assert.match(telas, /Pix a confirmar<\/span>/);
 });

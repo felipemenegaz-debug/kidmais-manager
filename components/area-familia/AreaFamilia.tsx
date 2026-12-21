@@ -299,7 +299,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
   const pedidoAtual = useRef(0);
   const emCurso = useRef<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [recebido, setRecebido] = useState<string | null>(null);
+  const [recebidos, setRecebidos] = useState<readonly string[]>([]);
   // Modo de cada parcela segundo a última resposta do servidor (o buffet pode conectar ou desconectar com a página aberta).
   const [modos, setModos] = useState<Record<string, ParcelaFamilia["pixModo"]>>({});
   const [copiado, setCopiado] = useState(false);
@@ -310,11 +310,11 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
     if (emCurso.current === parcelaId) return;
     emCurso.current = parcelaId;
     const pedido = ++pedidoAtual.current;
-    setAberto(parcelaId); setPix(null); setErro(null); setRecebido(null); setCopiado(false);
+    setAberto(parcelaId); setPix(null); setErro(null); setCopiado(false);
     // C2: com a conta do Asaas conectada, o Pix sai pela cobrança da parcela (POST). Se o buffet conectou depois de a
     // página abrir, o GET responde PIX_PELA_COBRANCA e a tela pede a cobrança.
-    const pedirCobranca = () => fetch(`${base}/api/pix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcela: parcelaId }), credentials: "same-origin", cache: "no-store" }).catch(() => null);
-    let r = modo === "ASAAS" ? await pedirCobranca() : await fetch(`${base}/api/pix?parcela=${encodeURIComponent(parcelaId)}`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
+    const pedirCobranca = () => fetch(`${base}/api/pix`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parcela: parcelaId }), credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(45_000) }).catch(() => null);
+    let r = modo === "ASAAS" ? await pedirCobranca() : await fetch(`${base}/api/pix?parcela=${encodeURIComponent(parcelaId)}`, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(45_000) }).catch(() => null);
     let json = r ? (await r.json().catch(() => null)) as ({ ok?: boolean; erro?: string; codigo?: string } & Partial<Pix>) | null : null;
     if (modo !== "ASAAS" && json?.codigo === "PIX_PELA_COBRANCA" && pedido === pedidoAtual.current) {
       setModos((m) => ({ ...m, [parcelaId]: "ASAAS" }));
@@ -332,7 +332,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
     if (pedido !== pedidoAtual.current) return;
     emCurso.current = null;
     // Já pagou e a página não recarregou: é boa notícia, não erro.
-    if (json?.codigo === "PIX_RECEBIDO_A_CONFIRMAR") { setRecebido(parcelaId); setAberto(null); return; }
+    if (json?.codigo === "PIX_RECEBIDO_A_CONFIRMAR") { setRecebidos((ja) => [...ja, parcelaId]); setAberto(null); return; }
     if (!r?.ok || !json?.ok || !json.copiaECola || json.parcela?.numero !== numero) { setErro(json?.erro ?? "Não foi possível montar o Pix."); return; }
     const modoDaResposta = json.modo ?? "CHAVE";
     setModos((m) => ({ ...m, [parcelaId]: modoDaResposta }));
@@ -352,7 +352,7 @@ function Pagamentos({ base, dados, visita }: { base: string; dados: MinhaFesta; 
       {pagamentos.parcelas.length === 0 ? <p className={styles.texto}>Nenhuma parcela cadastrada.</p> : null}
       <ul className={styles.parcelas}>
         {pagamentos.parcelas.map((p) => {
-          const emConfirmacao = p.emConfirmacao || recebido === p.id;
+          const emConfirmacao = p.emConfirmacao || recebidos.includes(p.id);
           const modo = modos[p.id] ?? p.pixModo;
           return (
           <li key={p.id} className={styles.parcela}>

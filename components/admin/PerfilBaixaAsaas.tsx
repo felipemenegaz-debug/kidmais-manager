@@ -106,12 +106,12 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
   const podeGerir = Boolean(estado?.instalado && estado.podeGerir);
   const podeConectar = Boolean(estado?.instalado && estado.podeConectar);
   // Fora do Perfil: só para a Gestão sem acesso COMPLETO e com conta conectada (ou o resultado de ter desconectado).
-  if (soDesconectar && !sucesso && !(podeGerir && !podeConectar && conexao)) return null;
+  if (soDesconectar && !sucesso && !(estado && erro) && !(podeGerir && !podeConectar && conexao)) return null;
 
   return <section className={styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
     <h2 className={styles.titulo} id="baixa-asaas-titulo">
       <AdminIcon name="contact" size={12} />Baixa automática pelo Asaas
-      {estado?.instalado && <span className={styles.asaasSelo} data-conectado={conexao && !conexao.comErro ? 'true' : 'false'}>{!conexao ? 'Não conectado' : conexao.comErro ? 'Com erro' : '● Conectado'}</span>}
+      {estado?.instalado && <span className={styles.asaasSelo} data-conectado={conexao?.comErro ? 'erro' : conexao ? 'true' : 'false'}>{!conexao ? 'Não conectado' : conexao.comErro ? 'Com erro' : '● Conectado'}</span>}
     </h2>
     {!estado && erro && !sucesso && <div className={styles.pixAcoes}>
       <button type="button" className={styles.secundario} onClick={() => { setErro(''); void buscar().then(aplicar); }}>Tentar novamente</button>

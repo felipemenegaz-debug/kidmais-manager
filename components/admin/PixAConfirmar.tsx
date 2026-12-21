@@ -165,7 +165,7 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
       {mais && <p className={styles.vazio}>Há mais Pix além destes. Os próximos aparecem conforme você resolve os da lista.</p>}
       {linhas.some((l) => l.tipo === 'CONFERIR') && <p className={styles.vazio}>&quot;Já conferi&quot; só tira o aviso da lista. Se o dinheiro realmente entrou, registre o recebimento na parcela, como hoje.</p>}
     </section>}
-    {alvo && alvo.sugestao && <DialogoPix papel="dialog" titulo="Confirmar este Pix?" ocupado={ocupado} aoFechar={fechar} aoEnviar={() => void resolver(alvo, 'confirmar')}>
+    {!recusa && alvo && alvo.sugestao && <DialogoPix papel="dialog" titulo="Confirmar este Pix?" ocupado={ocupado} aoFechar={fechar} aoEnviar={() => void resolver(alvo, 'confirmar')}>
       <p>{alvo.cliente} · {alvo.festa} · Parcela {alvo.numeroParcela} de {alvo.totalParcelas}</p>
       <dl className={styles.pixResumo}>
         <div><dt>Valor pago</dt><dd>{reaisDe(alvo.sugestao.valorCentavos)}</dd></div>

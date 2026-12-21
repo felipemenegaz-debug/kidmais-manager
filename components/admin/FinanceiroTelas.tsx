@@ -98,7 +98,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   async function carregar({ silencioso = false } = {}) {
     if (amostra) return;
     if (!silencioso) setCarregando(true);
-    setErro('');
+    if (!silencioso) setErro('');
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
     const rotas: Record<TelaFinanceira, string> = {
@@ -110,7 +110,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     };
     try {
       const corpo = await (await adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() })).json();
-      if (!corpo.ok) { setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return; }
+      if (!corpo.ok) { if (!silencioso) setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
       if (tela === 'receber') { setRecebiveis(data.recebiveis); setResumo(data.resumo); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
@@ -118,7 +118,8 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       if (tela === 'fluxo') setFluxo(data);
       if (tela === 'relatorios') setRelatorio(data);
     } catch {
-      setErro('Não foi possível carregar o financeiro.');
+      // Em silêncio (depois de uma baixa que deu certo), a falha mantém os números anteriores em vez da tela de erro.
+      if (!silencioso) setErro('Não foi possível carregar o financeiro.');
     } finally {
       setCarregando(false);
     }
@@ -270,7 +271,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
           : item.origem === 'ENTRADA_MANUAL' && operacoes.liquidacao && item.saldoCentavos > 0 && !['Cancelado', 'Pago'].includes(item.status) ? () => abrirDialogo('liquidar', item)
           : undefined,
         // 066: Pix copia e cola / QR com a chave da própria empresa, no valor do saldo.
-        pix: !confirmarPix && item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) ? () => setPixParcela(item.id) : undefined,
+        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) && !confirmarPix ? () => setPixParcela(item.id) : undefined,
         extra: confirmarPix ? { rotulo: 'Confirmar', descricao: `Confirmar Pix de ${item.cliente}, vencimento ${dataApresentacao(item.vencimento)}`, aoClicar: confirmarPix } : undefined,
       }; })} />
     </>}

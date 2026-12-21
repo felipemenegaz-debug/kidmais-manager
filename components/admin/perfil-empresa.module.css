@@ -247,6 +247,7 @@
 /* C2: Baixa automática pelo Asaas. */
 .asaasSelo { margin-left:auto; padding:3px 8px; border-radius:6px; font-size:9px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; color:var(--secondary-text); border:1px solid var(--input-border); }
 .asaasSelo[data-conectado=true] { color:var(--emerald-accent); background:rgba(93,227,176,.1); border-color:rgba(93,227,176,.2); }
+.asaasSelo[data-conectado=erro] { color:#fb923c; background:rgba(251,146,60,.12); border-color:rgba(251,146,60,.3); }
 .asaasPassos { margin:0 0 24px; padding-left:20px; display:grid; gap:12px; color:var(--main-text); font-size:14px; line-height:21px; }
 .asaasPassos li span { display:block; color:var(--secondary-text); font-size:13px; }
 .asaasDados { margin:0 0 8px; display:grid; gap:10px; }
