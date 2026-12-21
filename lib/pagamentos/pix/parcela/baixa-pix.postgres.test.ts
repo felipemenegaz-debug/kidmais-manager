@@ -3175,3 +3175,50 @@ test("166 C2 r3: QR estático espera o conectar em curso; cobrança aberta vale 
     await R.fechar();
   }
 });
+
+test("166 C2 r4: GET e POST do Pix da família não cruzam travas com a revogação da sessão (empresa antes da sessão)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const antes = { ...process.env };
+  const ORIGEM = "https://familia.example.test";
+  try {
+    const { E } = await R.empresa("cred-c2-r4");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const codigoEmpresa = (await R.db.query<{ codigo: string }>("SELECT codigo FROM empresas WHERE id = $1::uuid", [E.id])).rows[0].codigo;
+    const festa = (await R.db.query<{ id: string }>("SELECT id FROM festas WHERE contrato_id = $1::uuid", [c.contrato])).rows[0].id;
+    const pessoa = await umId(R.db, "INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_usuario_id) VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid) RETURNING id",
+      [festa, E.id, c.cliente, E.gestor]);
+    const { hashTokenArea, nomeCookieArea } = carregar<typeof import("../../../area-familia/tokens.ts")>("lib/area-familia/tokens.ts");
+    Object.assign(process.env, ENV, { AREA_FAMILIA_ENABLED: "true", AREA_FAMILIA_PUBLIC_ORIGIN: ORIGEM, IDENTIDADE_OTP_PEPPER: randomBytes(24).toString("hex") });
+    (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = {
+      query: (sql: string, v?: unknown[]) => R.db.query(sql, v), connect: async () => ({ query: (sql: string, v?: unknown[]) => R.db.query(sql, v), release() {} }),
+    };
+    const rota = carregar<Record<"GET" | "POST", (r: unknown, x: unknown) => Promise<Response>>>("app/b/[empresa]/minha-festa/api/pix/route.ts");
+    for (const metodo of ["GET", "POST"] as const) {
+      const token = randomBytes(32).toString("base64url");
+      // Sessão com uso antigo (a próxima leitura marca o uso e a trava); gatilhos desligados só nesta linha da fixture.
+      await R.db.query("SET session_replication_role = replica");
+      const sessao = await umId(R.db, `INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, validacao_id, token_hash, lembrar, criado_em, ultimo_uso_em, expira_em)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, gen_random_uuid(), $4, false, now() - interval '20 minutes', now() - interval '10 minutes', now() + interval '3 hours') RETURNING id`, [pessoa, festa, E.id, hashTokenArea(token)]);
+      await R.db.query("SET session_replication_role = origin");
+      const url = new URL(`${ORIGEM}/b/${codigoEmpresa}/minha-festa/api/pix${metodo === "GET" ? `?parcela=${c.parcelas[0]}` : ""}`);
+      const pedido = Object.assign(new Request(url, { method: metodo, headers: { origin: ORIGEM, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+        ...(metodo === "POST" ? { body: JSON.stringify({ parcela: c.parcelas[0] }) } : {}) }), { nextUrl: url, cookies: { get: (n: string) => (n === nomeCookieArea(codigoEmpresa) ? { value: token } : undefined) } });
+      // A remoção do responsável: empresa em FOR UPDATE (prova de tenant) e depois a revogação da sessão.
+      await R.db2.query("BEGIN");
+      await R.db2.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [E.id]);
+      const resposta = rota[metodo](pedido, { params: Promise.resolve({ empresa: codigoEmpresa }) });
+      await R.esperarTrava(R.db2, R.pid1);
+      await R.db2.query("SET LOCAL lock_timeout = '3s'");
+      await R.db2.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [sessao]);
+      await R.db2.query("COMMIT");
+      const r = await resposta;
+      assert.deepEqual([r.status, (await r.json() as { codigo: string }).codigo], [401, "SESSAO_ENCERRADA"], metodo);
+    }
+    assert.deepEqual(await cobrancas(R.db, c.parcelas[0]), []);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in antes)) delete process.env[k];
+    Object.assign(process.env, antes);
+    await R.db2.query("ROLLBACK").catch(() => undefined);
+    await R.fechar();
+  }
+});

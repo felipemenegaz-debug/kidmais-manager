@@ -4,6 +4,7 @@ import { adminFetch } from '@/lib/http/admin-fetch';
 import { reaisDe } from '@/lib/financeiro/calculos';
 import { AdminPrimaryButton } from './AdminPrimaryButton';
 import { dataApresentacao } from './financeiro-apresentacao';
+import { criarUltimaLeitura } from './pix-a-confirmar-estado';
 import { motivoParaConferir } from './pix-a-confirmar-texto';
 import styles from './financeiro.module.css';
 
@@ -108,13 +109,19 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
     setMais(Boolean(leitura?.mais));
     aoLinhas(novas);
   }, [aoLinhas]);
-  const ler = useCallback(async () => aplicar(await buscarLinhas()), [aplicar]);
+  const [leituras] = useState(criarUltimaLeitura);
+  const ler = useCallback(async () => {
+    const valendo = leituras.comecar();
+    const r = await buscarLinhas();
+    if (valendo()) aplicar(r);
+  }, [aplicar, leituras]);
 
   useEffect(() => {
     let ativo = true;
-    void buscarLinhas().then((r) => { if (ativo) aplicar(r); });
+    const valendo = leituras.comecar();
+    void buscarLinhas().then((r) => { if (ativo && valendo()) aplicar(r); });
     return () => { ativo = false; };
-  }, [aplicar]);
+  }, [aplicar, leituras]);
 
   const alvo = selecionada ? linhas.find((l) => l.parcelaId === selecionada && l.tipo === 'PRONTO' && l.sugestao) ?? null : null;
   const fechar = useCallback(() => aoSelecionar(null), [aoSelecionar]);
@@ -136,8 +143,10 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
       await ler();
     } catch {
       if (acao === 'confirmar') aoSelecionar(null);
-      void aoMudar();
-      setRecusa({ titulo, texto: 'Não foi possível falar com o servidor. Atualize a página e confira antes de repetir.' });
+      setRecusa({ titulo, texto: 'Não foi possível falar com o servidor. Confira a parcela antes de repetir.' });
+      // A resposta se perdeu, mas pode ter gravado: relê a tabela e a faixa antes de liberar as ações.
+      await aoMudar();
+      await ler();
     } finally {
       setEmCurso(null);
     }

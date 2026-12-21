@@ -4,6 +4,7 @@ import { carregarComponente, cssFalso, elementos, achar, texto, type Elemento } 
 import * as calculos from '../../lib/financeiro/calculos.ts';
 import * as submissao from '../../lib/financeiro/submissao.ts';
 import * as apresentacao from './financeiro-apresentacao.ts';
+import * as pixEstado from './pix-a-confirmar-estado.ts';
 
 // 21:30 de 30/11 em Brasília: em UTC já é 01/12.
 const NOITE_DO_ULTIMO_DIA = new Date('2026-12-01T00:30:00.000Z');
@@ -20,6 +21,7 @@ function telas() {
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
     './PixAConfirmar': { PixAConfirmar: 'div' },
+    './pix-a-confirmar-estado': pixEstado,
   });
 }
 

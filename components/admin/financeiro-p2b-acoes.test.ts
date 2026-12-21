@@ -4,6 +4,7 @@ import { carregarComponente, cssFalso, elementos, tique, type Elemento } from '.
 import * as calculos from '../../lib/financeiro/calculos.ts';
 import * as submissao from '../../lib/financeiro/submissao.ts';
 import * as apresentacao from './financeiro-apresentacao.ts';
+import * as pixEstado from './pix-a-confirmar-estado.ts';
 
 /** P2 fase B na tela: com as flags desligadas nada muda; ligadas, aparecem só as ações previstas. */
 function telas() {
@@ -17,6 +18,7 @@ function telas() {
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
     './PixAConfirmar': { PixAConfirmar: 'div' },
+    './pix-a-confirmar-estado': pixEstado,
   });
 }
 
@@ -86,6 +88,7 @@ function comRede() {
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
     './PixAConfirmar': { PixAConfirmar: 'div' },
+    './pix-a-confirmar-estado': pixEstado,
   });
   return { t, pedidos };
 }

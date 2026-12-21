@@ -193,6 +193,14 @@ export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empre
 }
 
 /**
+ * C2: trava da empresa como PRIMEIRO passo de uma transação da família que vai decidir o QR. Tem de vir antes de lerSessao:
+ * ela pode marcar o uso (trava a sessão), e a remoção do segundo responsável trava a empresa e depois revoga a sessão.
+ */
+export async function travarEmpresaParaPix(tx: DbExecutor, empresaId: string) {
+  if (await pixProvedorInstalado(tx)) await travarConfiguracaoAgenda(tx, empresaId, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+}
+
+/**
  * C2: a área da família emite pela conta do buffet? Só com a 166 instalada, a chave de emissão ligada e uma conexão ATIVA.
  * Lê só a existência da conexão (nenhuma coluna de credencial). Sem isso, o Pix da chave estática segue como hoje.
  * travar: para quem vai entregar um QR. Espera o conectar em curso (FOR UPDATE na empresa) e segura a decisão até o fim da

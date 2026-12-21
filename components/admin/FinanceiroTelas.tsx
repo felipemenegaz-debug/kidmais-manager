@@ -9,6 +9,7 @@ import styles from './financeiro.module.css';
 import { dataApresentacao } from './financeiro-apresentacao';
 import { PixParcela } from './PixParcela';
 import { PixAConfirmar, type LinhaPix } from './PixAConfirmar';
+import { criarUltimaLeitura, estadoPorParcela, pixProntoNaParcela } from './pix-a-confirmar-estado';
 
 type Resumo = { recebidoMesCentavos: number; aReceberCentavos: number; aPagarCentavos: number; aPagar30DiasCentavos: number; emAtrasoReceberCentavos: number; emAtrasoPagarCentavos: number; movimentoPeriodoCentavos: number | null; pagoMesCentavos: number; versao?: number };
 type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number; pixAConfirmar?: 'PRONTO' | 'CONFERIR' | null };
@@ -82,9 +83,10 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   // C2: parcelas com Pix a confirmar (selo e botão Confirmar na tabela) e a que abriu o diálogo de confirmação.
   const [pixAConfirmar, setPixAConfirmar] = useState<Map<string, LinhaPix['tipo']>>(() => new Map());
   // Releitura depois de resolver um Pix: até ela terminar (ou se falhar), a tabela não oferece baixa com saldo antigo.
+  const [leituras] = useState(criarUltimaLeitura);
   const [desatualizado, setDesatualizado] = useState<'lendo' | 'falhou' | null>(null);
   const [pixSelecionado, setPixSelecionado] = useState<string | null>(null);
-  const aoLinhasPix = useCallback((linhas: LinhaPix[]) => setPixAConfirmar(new Map(linhas.map((l) => [l.parcelaId, l.sugestao ? l.tipo : 'CONFERIR'] as const))), []);
+  const aoLinhasPix = useCallback((linhas: LinhaPix[]) => setPixAConfirmar(estadoPorParcela(linhas)), []);
   const [pagoMes, setPagoMes] = useState(0);
   // Plano sem contas a pagar (Essencial): a visão geral mostra só entradas. A barreira está no servidor.
   const [financeiroCompleto, setFinanceiroCompleto] = useState(true);
@@ -99,6 +101,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   /** silencioso: atualiza os números sem trocar a tela por "Carregando…" (a faixa do Pix fica montada, com o aviso). */
   async function carregar({ silencioso = false } = {}): Promise<boolean> {
     if (amostra) return true;
+    const valendo = leituras.comecar(); // uma resposta antiga que chegue depois não troca os números nem destrava as ações
     if (silencioso) setDesatualizado('lendo');
     else setCarregando(true);
     if (!silencioso) setErro('');
@@ -113,6 +116,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     };
     try {
       const corpo = await (await adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() })).json();
+      if (!valendo()) return false;
       if (!corpo.ok) { if (silencioso) setDesatualizado('falhou'); else setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return false; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
@@ -124,16 +128,18 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       return true;
     } catch {
       // Em silêncio (depois de uma baixa que deu certo), a falha avisa e trava as ações em vez de virar tela de erro.
+      if (!valendo()) return false;
       if (silencioso) setDesatualizado('falhou'); else setErro('Não foi possível carregar o financeiro.');
       return false;
     } finally {
-      setCarregando(false);
+      if (valendo()) setCarregando(false);
     }
   }
 
   useEffect(() => {
     if (amostra) return;
     let ativo = true;
+    const valendo = leituras.comecar();
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
     const rotas: Record<TelaFinanceira, string> = {
@@ -144,7 +150,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       relatorios: `/api/admin/financeiro/relatorios?${consulta}`,
     };
     adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() }).then((resposta) => resposta.json()).then((corpo) => {
-      if (!ativo) return;
+      if (!ativo || !valendo()) return;
       if (!corpo.ok) { setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); setCarregando(false); return; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
@@ -152,10 +158,11 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       if (tela === 'pagar') { setContas(data.contas); setCategorias(data.categorias); setPagoMes(data.pagoMesCentavos ?? 0); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'fluxo') setFluxo(data);
       if (tela === 'relatorios') setRelatorio(data);
+      setDesatualizado(null);
       setCarregando(false);
-    }).catch(() => { if (ativo) { setErro('Não foi possível carregar o financeiro.'); setCarregando(false); } });
+    }).catch(() => { if (ativo && valendo()) { setErro('Não foi possível carregar o financeiro.'); setCarregando(false); } });
     return () => { ativo = false; };
-  }, [tela, periodo, amostra]);
+  }, [tela, periodo, amostra, leituras]);
 
   const listaReceber = useMemo(() => recebiveis.filter((item) => {
     const texto = `${item.cliente} ${item.pacote}`.toLowerCase().includes(busca.toLowerCase());
@@ -269,7 +276,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
         // O estado vem junto da parcela; a faixa, quando já leu a linha, tem o mais novo. Pix pronto que a faixa ainda não
         // trouxe (carregando, falha ou além das páginas lidas): só o selo, nunca "Registrar".
         const naFaixa = pixAConfirmar.get(item.id);
-        const pixPronto = (naFaixa ?? item.pixAConfirmar) === 'PRONTO';
+        const pixPronto = pixProntoNaParcela(naFaixa, item.pixAConfirmar);
         const confirmarPix = naFaixa === 'PRONTO' && !desatualizado ? () => setPixSelecionado(item.id) : undefined;
         const travada = pixPronto || desatualizado !== null;
         return {

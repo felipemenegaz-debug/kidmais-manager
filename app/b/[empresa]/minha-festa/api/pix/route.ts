@@ -13,7 +13,7 @@ import { registrar } from "@/lib/log/registro";
 import { hojeBrasilia } from "@/lib/financeiro/calculos";
 import { pixDaParcelaDoContrato } from "@/lib/pagamentos/pix/recebimento";
 import { depsPadrao } from "@/lib/pagamentos/pix/parcela/banco";
-import { modoPixDaEmpresa } from "@/lib/pagamentos/pix/parcela/conexao";
+import { modoPixDaEmpresa, travarEmpresaParaPix } from "@/lib/pagamentos/pix/parcela/conexao";
 import { emitirPixDaParcela } from "@/lib/pagamentos/pix/parcela/emissao";
 import { MENSAGENS_EMISSAO_FAMILIA, motivoIndisponivelDaEmissao, prepararPixDaFamilia } from "@/lib/pagamentos/pix/parcela/familia";
 import { registrarEventoPixParcela } from "@/lib/pagamentos/pix/parcela/log";
@@ -55,6 +55,7 @@ export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(r
     const limite = await limitarLeituraDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const r = await withTransaction(async (tx) => {
+      await travarEmpresaParaPix(tx, sessao.empresaId); // antes da sessão: ver travarEmpresaParaPix
       const atual = await lerSessao(tx, empresa, token);
       if (!atual || atual.sessaoId !== sessao.sessaoId) return null;
       const alvo = await contratoDaSessao(tx, atual);
@@ -99,6 +100,7 @@ export const POST = rota("/b/[empresa]/minha-festa/api/pix", async function POST
     const limite = await limitarAcaoDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;
     const preparo = await withTransaction(async (tx) => {
+      await travarEmpresaParaPix(tx, sessao.empresaId); // antes da sessão: ver travarEmpresaParaPix
       const atual = await lerSessao(tx, empresa, token);
       if (!atual || atual.sessaoId !== sessao.sessaoId) return null;
       const alvo = await contratoDaSessao(tx, atual);

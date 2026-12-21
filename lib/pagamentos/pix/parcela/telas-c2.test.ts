@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { motivoParaConferir } from '../../../../components/admin/pix-a-confirmar-texto.ts';
+import { criarUltimaLeitura, estadoPorParcela, pixProntoNaParcela } from '../../../../components/admin/pix-a-confirmar-estado.ts';
 import { carregarModulo } from '../../../acessos/teste-carregador.ts';
 import { MOTIVOS_AREA_FAMILIA_INDISPONIVEL } from '../../../log/eventos.ts';
 import { MENSAGENS_RECUSA } from './mensagens.ts';
@@ -122,12 +123,37 @@ test('tela do Financeiro: faixa só com linhas, confirmação de um passo e selo
   assert.match(telas, /acao: travada \? undefined/);
   assert.match(telas, /includes\(item\.status\) && !travada \? \(\) => setPixParcela/);
   // Revisão do Astra (r3): estado junto da parcela; faixa incompleta ou releitura que falhou nunca liberam a baixa manual.
-  assert.match(telas, /\(naFaixa \?\? item\.pixAConfirmar\) === 'PRONTO'/);
+  assert.match(telas, /pixProntoNaParcela\(naFaixa, item\.pixAConfirmar\)/);
+  assert.match(telas, /setPixAConfirmar\(estadoPorParcela\(linhas\)\)/);
+  assert.equal(telas.split('leituras.comecar()').length, 3, 'as duas leituras da tela disputam a mesma vez');
+  assert.match(faixa, /catch \{[\s\S]*?await aoMudar\(\);\s*await ler\(\);/, 'resposta perdida relê tabela e faixa');
   assert.match(telas, /const travada = pixPronto \|\| desatualizado !== null;/);
   assert.match(telas, /desatualizado === 'falhou' && <p/);
   assert.ok(faixa.indexOf('const atualizou = await aoMudar()') < faixa.indexOf('await ler();'));
   assert.match(telas, /!amostra && <PixAConfirmar /);
   assert.match(telas, /Pix a confirmar<\/span>/);
+});
+
+test('tabela: duas cobranças na mesma parcela, PRONTO vence em qualquer ordem e trava a baixa manual', () => {
+  const pronto = { parcelaId: 'p', tipo: 'PRONTO' as const, sugestao: {} };
+  const conferir = { parcelaId: 'p', tipo: 'CONFERIR' as const, sugestao: null };
+  assert.equal(estadoPorParcela([pronto, conferir]).get('p'), 'PRONTO');
+  assert.equal(estadoPorParcela([conferir, pronto]).get('p'), 'PRONTO');
+  assert.equal(estadoPorParcela([{ ...pronto, sugestao: null }]).get('p'), 'CONFERIR');
+  assert.deepEqual([pixProntoNaParcela('CONFERIR', 'PRONTO'), pixProntoNaParcela('PRONTO', null), pixProntoNaParcela(undefined, 'PRONTO')], [true, true, true]);
+  assert.deepEqual([pixProntoNaParcela('CONFERIR', 'CONFERIR'), pixProntoNaParcela(undefined, null)], [false, false]);
+});
+
+test('releituras fora de ordem: a resposta antiga que chega por último não vale', async () => {
+  const leituras = criarUltimaLeitura();
+  let saldo = 'inicial';
+  const ler = async (resposta: Promise<string>) => { const valendo = leituras.comecar(); const r = await resposta; if (valendo()) saldo = r; };
+  let soltar = (_: string) => {};
+  const antiga = ler(new Promise((r) => { soltar = r; }));
+  await ler(Promise.resolve('depois da baixa'));
+  soltar('antes da baixa');
+  await antiga;
+  assert.equal(saldo, 'depois da baixa');
 });
 
 test('rota Pix a confirmar, handler real: revisão zero é pedido inválido (400), sem chamar o serviço', async () => {
@@ -179,7 +205,7 @@ async function postDaFamilia(motivo: string) {
     'db/postgres': { db: () => ({}), withTransaction: async (f: (tx: unknown) => unknown) => f({}) },
     'log/registro': { registrar: () => { throw new Error('não deveria cair no catch'); } },
     'log/rota': { rota: (_: string, f: unknown) => f },
-    'financeiro/calculos': {}, 'pagamentos/pix/recebimento': {}, 'pagamentos/pix/parcela/conexao': {}, 'pagamentos/pix/parcela/log': {},
+    'financeiro/calculos': {}, 'pagamentos/pix/recebimento': {}, 'pagamentos/pix/parcela/conexao': { travarEmpresaParaPix: async () => undefined }, 'pagamentos/pix/parcela/log': {},
     'pagamentos/pix/parcela/banco': { depsPadrao: () => ({}) }, 'pagamentos/pix/parcela/elegibilidade': {},
     'pagamentos/pix/parcela/familia': { ...FAMILIA, prepararPixDaFamilia: async () => ({ modo: 'ASAAS', parcelaId: 'p1' }) },
     'pagamentos/pix/parcela/emissao': {
