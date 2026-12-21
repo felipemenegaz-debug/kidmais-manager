@@ -202,6 +202,11 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/equipe_convites', tabela: 'festa_vaga_ofertas', grupo: 'Festas', descricao: 'Convites enviados pelo link: termos, valor, prazo e desfecho (sem o segredo do link).', onde: EMP, migracao: '168' },
     { arquivo: 'festas/equipe_aceites', tabela: 'festa_vaga_aceites', grupo: 'Festas', descricao: 'Aceites dos convites (termos aceitos e origem: posse do link).', onde: EMP, migracao: '168' },
     { arquivo: 'festas/equipe_convite_eventos', tabela: 'festa_equipe_convite_eventos', grupo: 'Festas', descricao: 'Histórico das reservas e dos convites.', onde: EMP, migracao: '168' },
+    // 169 (M02-F1c.1): regra de equipe por pacote (faixas de convidados, funções com folga e valor padrão, quantidades).
+    { arquivo: 'festas/equipe_regras', tabela: 'equipe_regras', grupo: 'Festas', descricao: 'Regras de equipe de cada pacote (revisão e quem alterou por último).', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_faixas', tabela: 'equipe_regra_faixas', grupo: 'Festas', descricao: 'Faixas de convidados de cada regra de equipe.', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_funcoes', tabela: 'equipe_regra_funcoes', grupo: 'Festas', descricao: 'Funções de cada regra de equipe, com folga antes e depois e valor padrão.', onde: EMP, migracao: '169' },
+    { arquivo: 'festas/equipe_regra_quantidades', tabela: 'equipe_regra_faixa_funcoes', grupo: 'Festas', descricao: 'Quantas pessoas de cada função cada faixa de convidados pede.', onde: EMP, migracao: '169' },
     { arquivo: 'festas/solicitacoes', tabela: 'festa_solicitacoes', grupo: 'Festas', descricao: 'Solicitações da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/tarefas', tabela: 'festa_tarefas', grupo: 'Festas', descricao: 'Tarefas da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/areas', tabela: 'festa_areas', grupo: 'Festas', descricao: 'Áreas da equipe.', onde: EMP },

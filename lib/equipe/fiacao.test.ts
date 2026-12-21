@@ -11,7 +11,7 @@ import { flagLigada } from "../config/ler.ts";
  */
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const fonte = (p: string) => readFileSync(resolve(raiz, p), "utf8");
-const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts"];
+const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts", "app/api/admin/equipe/regras/route.ts"];
 const PUBLICA = "app/api/acesso/equipe/route.ts";
 
 test("EQUIPE_ENABLED: desligada sem a variável; só \"true\" liga", () => {
@@ -56,7 +56,7 @@ test("tela: a aba Equipe só existe com a flag ligada", () => {
 });
 
 test("escopo: equipe não importa plano, financeiro, contas a pagar, pagamentos nem IA, e não escreve nessas tabelas", () => {
-  for (const arquivo of ["lib/equipe/service.ts", "lib/contratos/services/equipe-cancelamento.service.ts", "lib/equipe/domain.ts", "lib/equipe/schema.ts", "lib/equipe/http.ts", ...ROTAS]) {
+  for (const arquivo of ["lib/equipe/service.ts", "lib/contratos/services/equipe-cancelamento.service.ts", "lib/equipe/domain.ts", "lib/equipe/schema.ts", "lib/equipe/http.ts", "lib/equipe/regra.service.ts", "lib/equipe/regra-calculo.ts", "lib/equipe/regra-schema.ts", "components/equipes/RegraEquipe.tsx", ...ROTAS]) {
     const s = fonte(arquivo);
     const imports = [...s.matchAll(/from ['"]([^'"]+)['"]/g)].map((m) => m[1]);
     for (const i of imports) assert.doesNotMatch(i, /assinatura|recursos-plano|financeiro|pagamentos|contas|\/ai\/|\/ia\/|openai|anthropic/i, `${arquivo} importa ${i}`);
@@ -101,4 +101,30 @@ test("M02-F2: link público só por POST, segredo fora da URL, sem cache, sem Re
   // Mensagem pronta: só copiar ou wa.me; nenhuma chamada de envio.
   for (const arquivo of ["lib/equipe/convites.ts", "lib/equipe/convites-mensagem.ts", "components/festas/FestaEquipe.tsx"])
     assert.doesNotMatch(fonte(arquivo), /enviarMensagem|enviarWhatsApp|gupshup|graph\.facebook/i, `${arquivo} envia mensagem`);
+});
+
+test("M02-F1c.1 r2: leituras da regra sem trava de tenant; gravação com trava; lista de pacotes sem teto (P3-7 e P2-2 do Astra)", () => {
+  const s = fonte("lib/equipe/regra.service.ts");
+  const trecho = (nome: string) => {
+    const i = s.indexOf(`export async function ${nome}(`);
+    assert.ok(i >= 0, nome);
+    const j = s.indexOf("\nexport ", i + 10);
+    return s.slice(i, j < 0 ? undefined : j);
+  };
+  for (const leitura of ["consultarRegras", "consultarRegra"]) {
+    const corpo = trecho(leitura);
+    assert.match(corpo, /withTransacaoLeitura\(/, `${leitura} na transação de leitura`);
+    assert.match(corpo, /abrirLeitura\(tx, ctx\)/, `${leitura} pela abertura sem trava`);
+    assert.doesNotMatch(corpo, /withTransaction\(|revalidarTenant|\babrir\(/, `${leitura} não trava o tenant`);
+  }
+  const abrirLeitura = s.slice(s.indexOf("async function abrirLeitura("), s.indexOf("export async function consultarRegras("));
+  assert.match(abrirLeitura, /consultarSessao\(ctx\.token, tx, false\)/);
+  assert.match(abrirLeitura, /provarTenantParaLeitura\(/);
+  assert.doesNotMatch(abrirLeitura, /FOR UPDATE|revalidarTenant/);
+  const salvar = trecho("salvarRegra");
+  assert.match(salvar, /withTransaction\(/);
+  assert.match(salvar, /revalidarTenant\(/);
+  const pacotes = s.slice(s.indexOf("async function pacotesDaEmpresa("));
+  assert.doesNotMatch(pacotes.slice(0, pacotes.indexOf("\n}\n")), /\bLIMIT\b/i, "sem teto na lista de pacotes");
+  assert.match(pacotes, /ORDER BY p\.ativo DESC, p\.ordem_exibicao, p\.nome, p\.id/, "ordem estável até o id");
 });

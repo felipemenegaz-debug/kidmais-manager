@@ -58,12 +58,29 @@ function desvioMinutos(instante: Date) {
   return Math.round((local - instante.getTime()) / 60000);
 }
 
-/** Instante real de um horário local de São Paulo ("YYYY-MM-DDTHH:MM:SS"). O banco faz o mesmo com AT TIME ZONE. */
+/**
+ * Instante real de um horário local de São Paulo ("YYYY-MM-DDTHH:MM:SS"), com a MESMA convenção do
+ * `timestamp AT TIME ZONE 'America/Sao_Paulo'` do PostgreSQL (DetermineTimeZoneOffsetInternal), que o comando de vaga da
+ * F1 usa (service.ts, turnoReal). M02-F1c.1 r3 (P2 do Astra):
+ * - horário comum: o único instante que existe;
+ * - horário repetido (fim do horário de verão, ex.: 16/02/2019 23:30): a ocorrência POSTERIOR, com o desvio de depois
+ *   da mudança (23:30 -03 = 02:30Z);
+ * - horário inexistente (início do horário de verão, ex.: 04/11/2018 00:30): o desvio de ANTES da mudança
+ *   (00:30 -03 = 03:30Z, que no relógio é 01:30 -02).
+ * Nos dois casos especiais o PostgreSQL fica com o maior dos dois candidatos (local menos o desvio de antes, local menos
+ * o desvio de depois). Como ele, supõe desvio menor que 24 h e mudanças a mais de 48 h uma da outra.
+ */
 export function instanteSaoPaulo(local: string) {
-  const comoUtc = new Date(local + 'Z');
-  let t = new Date(comoUtc.getTime() - desvioMinutos(comoUtc) * 60000);
-  t = new Date(comoUtc.getTime() - desvioMinutos(t) * 60000);
-  return t;
+  const comoUtc = new Date(local + 'Z').getTime();
+  const DIA = 24 * 60 * 60000;
+  const antes = desvioMinutos(new Date(comoUtc - DIA)), depois = desvioMinutos(new Date(comoUtc + DIA));
+  const tAntes = comoUtc - antes * 60000;
+  if (antes === depois) return new Date(tAntes);
+  const tDepois = comoUtc - depois * 60000;
+  const valeAntes = desvioMinutos(new Date(tAntes)) === antes, valeDepois = desvioMinutos(new Date(tDepois)) === depois;
+  if (valeAntes && !valeDepois) return new Date(tAntes);
+  if (valeDepois && !valeAntes) return new Date(tDepois);
+  return new Date(Math.max(tAntes, tDepois));
 }
 
 /** Horário local de São Paulo de um instante, "YYYY-MM-DDTHH:MM". */
@@ -74,6 +91,27 @@ export function localSaoPaulo(instante: Date) {
 export function intervaloLocal(data: string, horaInicio: string, horaFim: string): Intervalo {
   const t = turnoLocal(data, horaInicio, horaFim);
   return { inicio: instanteSaoPaulo(t.inicio), fim: instanteSaoPaulo(t.fim) };
+}
+
+/** Duração máxima de uma vaga, a mesma do CHECK kidmais167_vagas_turno_check da 167 (fim - inicio <= interval '24 hours'). */
+export const TURNO_MAX_MINUTOS = 24 * 60;
+
+export type EntradaTurno = { data: string; horaInicio: string; horaFim: string };
+
+/**
+ * Turno real → a entrada que o comando de vaga da F1 recebe (data local do início e as duas horas), ou null quando o comando
+ * não consegue representá-lo: duração fora de (0, 24 h] do CHECK da 167, horas iguais (turno vazio, C10: exatamente 24 h
+ * cai aqui) ou instantes que a reconstrução por intervaloLocal (o mesmo turnoLocal do comando) não devolve exatamente
+ * (mais de 24 h, mudança de fuso). M02-F1c.1 r2 (P2-1 do Astra): a sugestão só oferece turnos que a F1 grava.
+ */
+export function entradaDoTurno(t: Intervalo): EntradaTurno | null {
+  const duracao = t.fim.getTime() - t.inicio.getTime();
+  if (!(duracao > 0) || duracao > TURNO_MAX_MINUTOS * 60000) return null;
+  const ini = localSaoPaulo(t.inicio), fim = localSaoPaulo(t.fim);
+  const e = { data: ini.slice(0, 10), horaInicio: ini.slice(11, 16), horaFim: fim.slice(11, 16) };
+  if (turnoVazio(e.horaInicio, e.horaFim)) return null;
+  const r = intervaloLocal(e.data, e.horaInicio, e.horaFim);
+  return r.inicio.getTime() === t.inicio.getTime() && r.fim.getTime() === t.fim.getTime() ? e : null;
 }
 
 /**

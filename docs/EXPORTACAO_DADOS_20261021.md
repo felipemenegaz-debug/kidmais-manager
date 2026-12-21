@@ -601,6 +601,17 @@ mesmo usuário, inclusive com duas empresas) e
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 168, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 
+## Regra de equipe por pacote (169, M02-F1c.1)
+
+- **Com a 169 no banco**, 4 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/equipe_regras` (`equipe_regras`), `festas/equipe_regra_faixas` (`equipe_regra_faixas`),
+  `festas/equipe_regra_funcoes` (`equipe_regra_funcoes`, com o valor padrão de cada função) e
+  `festas/equipe_regra_quantidades` (`equipe_regra_faixa_funcoes`). Nenhuma coluna é segredo nem dado de pessoa (chave e
+  rótulo da função são configuração do buffet). Retrato das colunas: `lib/exportacao/colunas-esperadas-169.json`.
+- **Sem a 169**, as 4 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`

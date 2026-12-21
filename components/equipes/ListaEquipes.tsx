@@ -89,6 +89,7 @@ export default function ListaEquipes() {
   return <main className={base.page} data-pagina-equipes="">
     <h1>Equipes</h1>
     <p>Próximas festas e como está a equipe de cada uma. Abra uma festa para ver ou montar a equipe.</p>
+    <p><Link href="/admin/equipes/regra" data-link-regra="">Regra de equipe por pacote</Link>: quantas pessoas de cada função cada pacote pede, por número de convidados.</p>
     <section className={base.card} aria-label="Filtros">
       <div className={styles.filtros}>
         <label>De
