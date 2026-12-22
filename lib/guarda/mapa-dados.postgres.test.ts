@@ -63,7 +63,9 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "equipe_app_links.token_hash", "equipe_app_sessoes.motivo_fim", "equipe_app_sessoes.token_hash", "equipe_pessoa_vinculos.motivo_fim",
       "equipe_pessoas.cpf", "equipe_pessoas.email", "equipe_pessoas.nome", "equipe_pessoas.privacidade_versao", "equipe_pessoas.responsavel_nome",
       "equipe_pessoas.responsavel_telefone", "equipe_pessoas.telefone", "equipe_pessoas.termos_versao"];
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172)].sort();
+    const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }
