@@ -77,6 +77,11 @@ export function iniciarRenovacaoDeSessao() {
     renovacaoEmCurso = contexto ? { anterior: sessaoDe(contexto) } : null;
 }
 
+/** true entre o início e o fim de uma renovação desta página: a sessão dela pode mudar a qualquer momento. */
+export function renovacaoDeSessaoEmCurso() {
+    return renovacaoEmCurso !== null;
+}
+
 export function cancelarRenovacaoDeSessao() {
     renovacaoEmCurso = null;
 }

@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { carregarModulo } from '../acessos/teste-carregador.ts';
+
+/**
+ * Leitura direta (21/12/2026): GET/HEAD de /api/admin/ numa página que já conhece a própria sessão sai sem a confirmação
+ * prévia, com a sessão da página no cabeçalho; a confirmação depois da resposta nunca sai. Módulos reais, só o HTTP
+ * simulado. O servidor falso faz o que exigirApiAdminCrmDisponivel faz: 401 sem sessão e 409 com sessão diferente.
+ * Paridade: /api/x fica fora do caminho rápido e segue com as duas confirmações; o mesmo estado do servidor nos dois
+ * endereços tem de dar o mesmo erro, a mesma navegação e o mesmo aviso.
+ */
+type Sessao = { sessaoId: string; empresa: string } | null;
+type Erro = Error & { tipo?: string; enviado?: boolean };
+type Pedido = { url: string; metodo: string; headers: Headers };
+const S1: Sessao = { sessaoId: 's1', empresa: 'A' }, S2: Sessao = { sessaoId: 's2', empresa: 'B' };
+const DIRETA = '/api/admin/x', COM_PREVIA = '/api/x', SESSAO = '/api/admin/autenticacao';
+
+function ambiente({ registrar = true } = {}) {
+    const navegacoes: Array<{ destino: string; trocaPendente: boolean }> = [], pedidos: Pedido[] = [];
+    const armazenado = new Map<string, string>();
+    const estado = {
+        sessao: S1 as Sessao,
+        /** Falha da leitura da sessão, quando houver. */
+        falha: null as null | 'rede' | 'corpo-invalido' | number,
+        alvo: { status: 200, corpo: { ok: true, data: 'dados' } } as { status: number; corpo: unknown } | 'rede',
+        diagnostico: { modoEfetivo: 'DESLIGADO', painelNesteHost: null as boolean | null, toleranciaAtiva: false },
+        /** Depois de o servidor calcular a resposta do alvo, antes de ela chegar. */
+        aoResponder: async () => {}, aoLerSessao: async () => {}, aoTrocar: async () => {}, trocaAceita: true,
+    };
+    const cache = new Map();
+    const ctx = carregarModulo('lib/http/contexto-empresa-cliente.ts', {}, cache) as unknown as {
+        registrarContextoEmpresa: (s: string, e: string | null) => boolean; contextoDaPagina: () => string | null; iniciarTrocaDeEmpresa: () => void; encerrarTrocaDeEmpresa: () => void;
+        fimDaTrocaEmCurso: () => Promise<void> | null; marcarSaidaDaSessao: () => void; iniciarRenovacaoDeSessao: () => void; cancelarRenovacaoDeSessao: () => void; renovacaoDeSessaoEmCurso: () => boolean;
+    };
+    const navegar = (tipo: string) => (d: string) => { navegacoes.push({ destino: `${tipo}:${d}`, trocaPendente: ctx.fimDaTrocaEmCurso() !== null }); };
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.window = { addEventListener() {}, removeEventListener() {}, location: { pathname: '/admin/clientes', search: '', replace: navegar('replace'), assign: navegar('assign') } };
+    g.sessionStorage = { getItem: (k: string) => armazenado.get(k) ?? null, setItem: (k: string, v: string) => armazenado.set(k, v), removeItem: (k: string) => armazenado.delete(k) };
+    g.fetch = async (input: string | URL, init: RequestInit = {}) => {
+        const url = String(input), metodo = (init.method ?? 'GET').toUpperCase(), headers = new Headers(init.headers);
+        pedidos.push({ url, metodo, headers });
+        init.signal?.throwIfAborted?.();
+        if (url === '/api/endereco-atual') return Response.json(estado.diagnostico);
+        if (url === SESSAO && metodo === 'POST') {
+            await estado.aoTrocar();
+            if (estado.trocaAceita) estado.sessao = S2;
+            return Response.json({ ok: estado.trocaAceita }, { status: estado.trocaAceita ? 200 : 403 });
+        }
+        if (url === SESSAO) {
+            const { sessao: s, falha: f } = estado;
+            await estado.aoLerSessao();
+            init.signal?.throwIfAborted?.();
+            if (f === 'rede') throw new TypeError('Failed to fetch');
+            if (f === 'corpo-invalido') return new Response('<html>');
+            if (f) return new Response('{"ok":false}', { status: f });
+            return Response.json({ ok: true, data: s ? { usuarioId: 'u', sessaoId: s.sessaoId, csrf: 'csrf-da-sessao', contexto: { empresaAtual: { id: s.empresa } } } : { usuarioId: null, csrf: 'c' } });
+        }
+        const { sessao: s, alvo } = estado;
+        const recusa = !s ? 401 : headers.get('x-kidmais-sessao') !== s.sessaoId ? 409 : null;
+        await estado.aoResponder();
+        init.signal?.throwIfAborted?.();
+        if (alvo === 'rede') throw new TypeError('Failed to fetch');
+        // Servidor fora do ar responde antes de olhar a sessão.
+        if (alvo.status < 500 && recusa) return Response.json({ ok: false, codigo: 'AUTENTICACAO_ADMINISTRATIVA' }, { status: recusa });
+        return metodo === 'HEAD' ? new Response(null, { status: alvo.status }) : Response.json(alvo.corpo, { status: alvo.status });
+    };
+    const mod = carregarModulo('lib/http/admin-fetch.ts', {}, cache) as unknown as {
+        adminFetch: (u: string | URL, i?: RequestInit) => Promise<Response>; trocarEmpresaAtiva: (id: string) => Promise<Response>; ESPERA_DA_TROCA: { prazoMs: number };
+        AVISO_LEITURA_NAO_CONFIRMADA: string; AVISO_LEITURA_EM_VERIFICACAO: string; AVISO_ENDERECO_MUDOU: string;
+    };
+    const cli = carregarModulo('lib/enderecos/cliente.ts', {}, cache) as unknown as { decidirFalhaSessao: (e: unknown) => Promise<string>; enderecoFinal: () => boolean };
+    if (registrar) ctx.registrarContextoEmpresa('s1', 'A');
+    const chegarAoFinal = async () => {
+        estado.diagnostico = { modoEfetivo: 'ATIVA', painelNesteHost: false, toleranciaAtiva: true };
+        assert.equal(await cli.decidirFalhaSessao({ tipo: '403', telaCarregada: true, aindaValida: () => true }), 'ENDERECO_MUDOU');
+    };
+    const ordem = () => pedidos.filter((p) => p.url !== '/api/endereco-atual').map((p) => p.url === SESSAO ? (p.metodo === 'GET' ? 'sessao' : 'troca') : 'alvo');
+    return { mod, ctx, cli, estado, navegacoes, pedidos, ordem, chegarAoFinal, aviso: () => armazenado.get('kidmais-aviso-contexto') ?? null, alvos: () => pedidos.filter((p) => p.url !== SESSAO && p.url !== '/api/endereco-atual') };
+}
+type Amb = ReturnType<typeof ambiente>;
+const tique = () => new Promise((r) => setImmediate(r));
+async function erroDe(p: Promise<unknown>): Promise<Erro> {
+    try { await p; } catch (e) { return e as Erro; }
+    throw new assert.AssertionError({ message: 'era para falhar: nada pode ser entregue' });
+}
+async function desfecho(a: Amb, url: string, init?: RequestInit) {
+    const r = await a.mod.adminFetch(url, init).then((x) => ({ entregue: x.status }), (e: Erro) => ({ nome: e.name, tipo: e.tipo, mensagem: e.message, enviado: e.enviado }));
+    await tique();
+    return { r, navegacoes: a.navegacoes, aviso: a.aviso(), final: a.cli.enderecoFinal() };
+}
+
+// ---------------------------------------------------------------- quantas confirmações, e quando
+
+test('sem contexto: confirma antes e depois; com contexto: só depois; três simultâneas: três confirmações', async () => {
+    const a = ambiente({ registrar: false });
+    assert.equal((await a.mod.adminFetch(DIRETA)).ok, true);
+    assert.deepEqual(a.ordem(), ['sessao', 'alvo', 'sessao']);
+    a.pedidos.length = 0;
+    assert.deepEqual(await (await a.mod.adminFetch(DIRETA)).json(), { ok: true, data: 'dados' });
+    assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+    a.pedidos.length = 0;
+    await Promise.all([1, 2, 3].map((n) => a.mod.adminFetch(`${DIRETA}/${n}`)));
+    assert.equal(a.ordem().filter((o) => o === 'sessao').length, 3);
+    assert.equal(a.ordem().filter((o) => o === 'alvo').length, 3);
+    assert.deepEqual(a.navegacoes, []);
+});
+
+test('HEAD (e método em minúsculas) igual a GET', async () => {
+    for (const method of ['HEAD', 'head', 'get', 'GET']) {
+        const a = ambiente();
+        assert.equal((await a.mod.adminFetch(DIRETA, { method })).ok, true);
+        assert.deepEqual(a.ordem(), ['alvo', 'sessao'], method);
+    }
+});
+
+test('o cabeçalho leva a sessão da página, sem CSRF; os cabeçalhos de quem chamou continuam', async () => {
+    const a = ambiente();
+    await a.mod.adminFetch(DIRETA, { headers: { accept: 'text/plain' } });
+    const [p] = a.alvos();
+    assert.equal(p.headers.get('x-kidmais-sessao'), 's1');
+    assert.equal(p.headers.has('x-csrf-token'), false);
+    assert.equal(p.headers.get('accept'), 'text/plain');
+});
+
+test('escrita, consulta por POST e leitura fora de /api/admin/: confirmação antes e depois, com CSRF, como hoje', async () => {
+    const casos: Array<[string | URL, RequestInit]> = [
+        [DIRETA, { method: 'POST', body: '{}' }], [DIRETA, { method: 'PATCH', body: '{}' }], [DIRETA, { method: 'DELETE' }],
+        ['/api/admin/marketing/automacoes', { method: 'POST', body: '{"acao":"simular"}' }],
+        [COM_PREVIA, {}], ['/api/adminx', {}], ['/api/admin/../x', {}], ['/api/admin/%2e%2e/x', {}], ['//outro.test/api/admin/x', {}],
+        ['https://outro.test/api/admin/x', {}], [new URL('https://outro.test/api/admin/x'), {}],
+    ];
+    for (const [url, init] of casos) {
+        const a = ambiente();
+        await a.mod.adminFetch(url, init);
+        assert.deepEqual(a.ordem(), ['sessao', 'alvo', 'sessao'], `${init.method ?? 'GET'} ${url}`);
+        assert.equal(a.alvos()[0].headers.get('x-csrf-token'), 'csrf-da-sessao');
+    }
+});
+
+test('autenticação e senha (sem confirmação posterior) nunca dispensam a prévia', async () => {
+    for (const url of [`${SESSAO}?x=1`, `${SESSAO}/`, '/api/admin/perfil/senha', '/api/admin/x?volta=/api/admin/autenticacao']) {
+        const a = ambiente();
+        await a.mod.adminFetch(url);
+        assert.equal(a.pedidos[0].url, SESSAO, url);
+    }
+});
+
+// ---------------------------------------------------------------- outra aba
+
+test('troca em outra aba ANTES do pedido: o servidor recusa (409), nada entregue, página descartada como hoje', async () => {
+    const b = ambiente();
+    b.estado.sessao = S2;
+    const comPrevia = await desfecho(b, COM_PREVIA);
+    const c = ambiente(); c.estado.sessao = S2;
+    const direta = await desfecho(c, DIRETA);
+    assert.deepEqual(direta, comPrevia);
+    assert.deepEqual(direta.navegacoes, [{ destino: 'replace:/admin/dashboard', trocaPendente: false }]);
+    assert.equal((direta.r as { tipo?: string }).tipo, 'CONTEXTO_MUDOU');
+    assert.deepEqual(c.ordem(), ['alvo', 'sessao'], 'uma só confirmação e nenhuma repetição');
+});
+
+test('troca em outra aba DURANTE o pedido (200, sessão ou empresa diferente depois): dado nunca entregue, página descartada', async () => {
+    for (const depois of [S2, { sessaoId: 's2', empresa: 'A' }, { sessaoId: 's1', empresa: 'B' }]) {
+        const a = ambiente();
+        a.estado.aoResponder = async () => { a.estado.sessao = depois; };
+        const e = await erroDe(a.mod.adminFetch(DIRETA));
+        assert.deepEqual([e.tipo, e.enviado], ['CONTEXTO_MUDOU', true]);
+        assert.deepEqual(a.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard']);
+        assert.match(a.aviso() ?? '', /dados da tela anterior foram descartados/);
+    }
+});
+
+// ---------------------------------------------------------------- paridade com a confirmação prévia
+
+test('paridade: mesmo estado do servidor, mesmo erro, navegação e aviso nos dois caminhos', async () => {
+    const casos: Array<[string, (a: Amb) => void, { tipo: string; navega: RegExp | null }]> = [
+        ['sessão encerrada (sem usuário)', (a) => { a.estado.sessao = null; }, { tipo: 'SESSAO_ENCERRADA', navega: /^assign:\/admin\/login/ }],
+        ['sessão encerrada (401)', (a) => { a.estado.sessao = null; a.estado.falha = 401; }, { tipo: 'SESSAO_ENCERRADA', navega: /^assign:\/admin\/login/ }],
+        ['outra empresa', (a) => { a.estado.sessao = S2; }, { tipo: 'CONTEXTO_MUDOU', navega: /^replace:\/admin\/dashboard/ }],
+        ['rede caída', (a) => { a.estado.alvo = 'rede'; a.estado.falha = 'rede'; }, { tipo: 'SESSAO_NAO_CONFIRMADA', navega: null }],
+        ['servidor fora do ar (503)', (a) => { a.estado.alvo = { status: 503, corpo: {} }; a.estado.falha = 503; }, { tipo: 'SESSAO_NAO_CONFIRMADA', navega: null }],
+        ['500 com sessão ilegível', (a) => { a.estado.alvo = { status: 500, corpo: {} }; a.estado.falha = 'corpo-invalido'; }, { tipo: 'SESSAO_NAO_CONFIRMADA', navega: null }],
+        ['troca de host provada pela recusa (403)', (a) => {
+            a.estado.alvo = { status: 403, corpo: {} }; a.estado.falha = 403;
+            a.estado.diagnostico = { modoEfetivo: 'ATIVA', painelNesteHost: false, toleranciaAtiva: true };
+        }, { tipo: 'SESSAO_NAO_CONFIRMADA', navega: null }],
+    ];
+    for (const [nome, preparar, esperado] of casos) {
+        const direta = ambiente(); preparar(direta);
+        const d = await desfecho(direta, DIRETA);
+        const previa = ambiente(); preparar(previa);
+        const p = await desfecho(previa, COM_PREVIA);
+        assert.deepEqual(d, p, nome);
+        assert.equal((d.r as { tipo?: string }).tipo, esperado.tipo, nome);
+        assert.equal(d.aviso === null, esperado.tipo !== 'CONTEXTO_MUDOU', `${nome}: aviso`);
+        if (esperado.navega) { assert.equal(d.navegacoes.length, 1, nome); assert.match(d.navegacoes[0].destino, esperado.navega, nome); }
+        else assert.deepEqual(d.navegacoes, [], `${nome}: a página fica`);
+        assert.equal(d.final, nome.startsWith('troca de host'), nome);
+        assert.deepEqual(direta.ordem(), ['alvo', 'sessao'], `${nome}: uma confirmação, sem repetir a leitura`);
+        assert.deepEqual(previa.ordem(), ['sessao'], `${nome}: controle, o outro caminho para na prévia`);
+    }
+});
+
+// ---------------------------------------------------------------- resposta sem 2xx e sessão válida
+
+test('402, 404, 409 de negócio, 422 e 500 com sessão válida: resposta entregue com o corpo, uma só confirmação', async () => {
+    for (const status of [402, 404, 409, 422, 500]) {
+        const a = ambiente();
+        a.estado.alvo = { status, corpo: { ok: false, codigo: 'NEGOCIO' } };
+        const r = await a.mod.adminFetch(DIRETA);
+        assert.equal(r.status, status);
+        assert.deepEqual(await r.json(), { ok: false, codigo: 'NEGOCIO' });
+        assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+        assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+    }
+});
+
+test('409 administrativo com a mesma sessão confirmada depois: mantém o ramo de hoje', async () => {
+    const a = ambiente();
+    a.estado.alvo = { status: 409, corpo: { ok: false, codigo: 'AUTENTICACAO_ADMINISTRATIVA' } };
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.deepEqual([e.tipo, e.enviado], ['RECUSADA_PELO_CONTEXTO', true]);
+    assert.deepEqual(a.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard']);
+    assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+});
+
+test('só o pedido falhou na rede, sessão válida: o erro de rede de hoje, sem descartar nem repetir', async () => {
+    const a = ambiente();
+    a.estado.alvo = 'rede';
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.ok(e instanceof TypeError);
+    assert.deepEqual([e.tipo, e.enviado, e.message], ['REDE', true, 'Failed to fetch']);
+    assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+    assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+});
+
+test('2xx com a confirmação de depois falhando: leitura não entregue e página descartada, como hoje', async () => {
+    const a = ambiente();
+    a.estado.falha = 'rede';
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.deepEqual([e.tipo, e.message], ['SESSAO_NAO_CONFIRMADA', a.mod.AVISO_LEITURA_NAO_CONFIRMADA]);
+    assert.deepEqual(a.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard']);
+});
+
+// ---------------------------------------------------------------- troca desta página, saída e renovação
+
+test('troca desta página em curso: nada sai antes de ela terminar', async () => {
+    const a = ambiente();
+    a.ctx.iniciarTrocaDeEmpresa();
+    const pedido = a.mod.adminFetch(DIRETA);
+    for (let i = 0; i < 10; i++) await tique();
+    assert.deepEqual(a.ordem(), ['sessao'], 'só a confirmação prévia, que espera a troca');
+    a.ctx.encerrarTrocaDeEmpresa();
+    assert.equal((await pedido).ok, true, 'troca recusada: segue pelo caminho de hoje');
+    assert.deepEqual(a.ordem(), ['sessao', 'sessao', 'alvo', 'sessao']);
+});
+
+test('saída em andamento: nada é pedido ao servidor além da confirmação, sem navegar', async () => {
+    const a = ambiente();
+    a.ctx.marcarSaidaDaSessao();
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.deepEqual([e.tipo, e.message], ['SESSAO_ENCERRADA', 'Saindo da sessão.']);
+    assert.deepEqual(a.ordem(), ['sessao']);
+    assert.deepEqual(a.navegacoes, []);
+});
+
+test('renovação de sessão em curso: confirma antes; terminada, volta a dispensar', async () => {
+    const a = ambiente();
+    a.ctx.iniciarRenovacaoDeSessao();
+    assert.equal(a.ctx.renovacaoDeSessaoEmCurso(), true);
+    assert.equal((await a.mod.adminFetch(DIRETA)).ok, true);
+    assert.deepEqual(a.ordem(), ['sessao', 'alvo', 'sessao']);
+    // O servidor já renovou e a página ainda não sabe: nada sai com a sessão anterior, e nada navega.
+    a.pedidos.length = 0;
+    a.estado.sessao = { sessaoId: 's1b', empresa: 'A' };
+    assert.equal((await erroDe(a.mod.adminFetch(DIRETA))).tipo, 'CONTEXTO_MUDOU');
+    assert.deepEqual(a.ordem(), ['sessao']);
+    assert.deepEqual(a.navegacoes, []);
+    a.ctx.cancelarRenovacaoDeSessao();
+    assert.equal(a.ctx.renovacaoDeSessaoEmCurso(), false);
+    a.pedidos.length = 0;
+    a.estado.sessao = S1;
+    await a.mod.adminFetch(DIRETA);
+    assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+});
+
+for (const status of [200, 404, 409, 500] as const) {
+    test(`troca desta página iniciada depois do envio (resposta ${status}): aceita, nada entregue; recusada, a resposta chega`, async () => {
+        for (const aceita of [true, false]) {
+            const a = ambiente();
+            a.estado.alvo = { status, corpo: { ok: status < 300 } };
+            a.estado.trocaAceita = aceita;
+            let liberarTroca!: () => void, liberarAlvo!: () => void;
+            const trocaRetida = new Promise<void>((r) => { liberarTroca = r; }), alvoRetido = new Promise<void>((r) => { liberarAlvo = r; });
+            a.estado.aoTrocar = () => trocaRetida;
+            a.estado.aoResponder = () => alvoRetido;
+            let resolvido = false;
+            const pedido = a.mod.adminFetch(DIRETA).then((r) => r.status, (e: Erro) => String(e.tipo)).finally(() => { resolvido = true; });
+            const troca = a.mod.trocarEmpresaAtiva('B');
+            while (!a.ordem().includes('troca')) await tique();
+            liberarAlvo();
+            for (let i = 0; i < 20; i++) await tique();
+            assert.equal(resolvido, false, 'nada é decidido com a troca pendente');
+            liberarTroca();
+            await troca;
+            assert.equal(await pedido, aceita ? 'CONTEXTO_MUDOU' : status);
+            assert.deepEqual(a.navegacoes.filter((n) => n.trocaPendente), [], 'nada navega com a troca pendente');
+            assert.equal(a.navegacoes.length, aceita ? 1 : 0);
+        }
+    });
+}
+
+test('troca começando k microtarefas depois da confirmação de uma resposta sem 2xx: nunca entregue com a troca pendente', async () => {
+    for (const status of [404, 409]) {
+        const vistos = new Set<string>();
+        for (let k = 0; k <= 40; k++) {
+            const a = ambiente();
+            a.mod.ESPERA_DA_TROCA.prazoMs = 5;
+            a.estado.alvo = { status, corpo: { ok: false } };
+            let disparo: Promise<void> | undefined;
+            a.estado.aoLerSessao = async () => { disparo ??= (async () => { for (let n = 0; n < k; n++) await Promise.resolve(); a.ctx.iniciarTrocaDeEmpresa(); })(); };
+            let pendenteNaEntrega = false;
+            const signal = { aborted: false, reason: undefined, addEventListener() {}, removeEventListener() {}, throwIfAborted() { pendenteNaEntrega = a.ctx.fimDaTrocaEmCurso() !== null; } } as unknown as AbortSignal;
+            const r = await a.mod.adminFetch(DIRETA, { signal }).then(() => 'entregue', (e: Erro) => String(e.tipo));
+            await disparo;
+            assert.ok(!(r === 'entregue' && pendenteNaEntrega), `k ${k}: entregue com a troca pendente`);
+            assert.deepEqual(a.navegacoes, [], `k ${k}`);
+            vistos.add(r);
+            a.ctx.encerrarTrocaDeEmpresa();
+        }
+        assert.ok(vistos.has('entregue') && vistos.has('SESSAO_NAO_CONFIRMADA'), [...vistos].join(','));
+    }
+});
+
+test('troca começando enquanto o corpo de um 409 ainda chega: a sessão só é decidida depois dele, nada entregue com a troca pendente', async () => {
+    const a = ambiente();
+    a.mod.ESPERA_DA_TROCA.prazoMs = 5;
+    a.estado.alvo = { status: 409, corpo: { ok: false, codigo: 'NEGOCIO' } };
+    const g = globalThis as unknown as { fetch: (u: string, i?: RequestInit) => Promise<Response> };
+    const original = g.fetch;
+    g.fetch = async (u, i) => {
+        const r = await original(u, i);
+        if (u !== DIRETA) return r;
+        const clonar = r.clone.bind(r);
+        r.clone = () => {
+            const c = clonar();
+            const ler = c.json.bind(c);
+            c.json = async () => { await tique(); a.ctx.iniciarTrocaDeEmpresa(); return ler(); };
+            return c;
+        };
+        return r;
+    };
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.equal(e.tipo, 'SESSAO_NAO_CONFIRMADA');
+    assert.notEqual(a.ctx.fimDaTrocaEmCurso(), null, 'premissa: a troca segue pendente');
+    assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+    a.ctx.encerrarTrocaDeEmpresa();
+});
+
+// ---------------------------------------------------------------- cancelamento
+
+test('cancelada antes: nada enviado, página intacta', async () => {
+    const a = ambiente();
+    const c = new AbortController(); c.abort();
+    assert.equal((await erroDe(a.mod.adminFetch(DIRETA, { signal: c.signal }))).name, 'AbortError');
+    assert.equal(a.alvos().length, 0);
+    assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+});
+
+test('cancelada durante o pedido: o motivo do cancelamento, sem nenhuma confirmação', async () => {
+    const a = ambiente();
+    const c = new AbortController();
+    a.estado.aoResponder = async () => { c.abort(); };
+    assert.equal((await erroDe(a.mod.adminFetch(DIRETA, { signal: c.signal }))).name, 'AbortError');
+    assert.deepEqual(a.ordem(), ['alvo']);
+    assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+});
+
+test('cancelada durante a confirmação de depois (2xx, sem 2xx ou rede): o motivo, sem entregar nem descartar', async () => {
+    for (const alvo of [{ status: 200, corpo: {} }, { status: 404, corpo: {} }, { status: 409, corpo: {} }, 'rede'] as const) {
+        const a = ambiente();
+        const c = new AbortController();
+        a.estado.alvo = alvo;
+        a.estado.aoLerSessao = async () => { c.abort(); };
+        assert.equal((await erroDe(a.mod.adminFetch(DIRETA, { signal: c.signal }))).name, 'AbortError');
+        assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
+        assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+    }
+});
+
+// ---------------------------------------------------------------- troca de host
+
+test('aba já no estado final: nada sai, como hoje', async () => {
+    const a = ambiente();
+    await a.chegarAoFinal();
+    a.pedidos.length = 0;
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.deepEqual([e.tipo, e.message, e.enviado], ['ENDERECO_EM_VERIFICACAO', a.mod.AVISO_ENDERECO_MUDOU, false]);
+    assert.deepEqual(a.pedidos, []);
+});
+
+test('estado final durante o pedido: 2xx como hoje na resposta; sem 2xx ou sem resposta, como na confirmação prévia; tela mantida', async () => {
+    for (const alvo of [{ status: 200, corpo: {} }, { status: 404, corpo: {} }, { status: 401, corpo: {} }, 'rede'] as const) {
+        const a = ambiente();
+        a.estado.alvo = alvo;
+        a.estado.aoResponder = a.chegarAoFinal;
+        const e = await erroDe(a.mod.adminFetch(DIRETA));
+        assert.equal(e.tipo, 'ENDERECO_EM_VERIFICACAO');
+        assert.equal(e.message, alvo !== 'rede' && alvo.status === 200 ? a.mod.AVISO_LEITURA_EM_VERIFICACAO : a.mod.AVISO_ENDERECO_MUDOU);
+        assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+    }
+});
+
+test('endereço em verificação (2xx e sessão recusada com 403 depois): dado não entregue e tela mantida, como hoje', async () => {
+    const a = ambiente();
+    a.estado.falha = 403;
+    a.estado.diagnostico = { modoEfetivo: 'ATIVA', painelNesteHost: false, toleranciaAtiva: true };
+    const e = await erroDe(a.mod.adminFetch(DIRETA));
+    assert.deepEqual([e.tipo, e.message], ['ENDERECO_EM_VERIFICACAO', a.mod.AVISO_LEITURA_EM_VERIFICACAO]);
+    assert.deepEqual([a.navegacoes.length, a.aviso(), a.cli.enderecoFinal()], [0, null, true]);
+});
