@@ -43,6 +43,8 @@ export const MSG_NAO_APROVADA = 'Esta reserva ainda não foi aprovada pela Gest�
 export const MSG_CONVITE_FECHADO = 'Este convite não está mais aberto.';
 export const MSG_CONVITES_INDISPONIVEIS = 'Reservas e convites ainda não estão disponíveis.';
 export const MOTIVO_NOVA_APROVACAO = 'A Gestão aprovou novos termos para esta reserva.';
+export const MOTIVO_RESERVA_REMOVIDA = 'A reserva foi removida.';
+export const MSG_ESTA_NA_ESPERA = 'Esta pessoa está na lista de espera desta vaga: reabra o convite dela pela lista de espera.';
 export const MSG_APROVACAO_MUDOU = 'A aprovação desta reserva mudou depois que a tela foi aberta. Atualize a tela e confira os termos.';
 
 /** Hora gravada pelo banco (timestamptz em texto ou Date) como horário local de São Paulo, "AAAA-MM-DDTHH:MM". */
@@ -140,6 +142,14 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     exigir(r, 'Reserva não encontrada.', 404);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, r.id])).rowCount;
     exigir(!aberta, 'Esta reserva tem convite aguardando resposta: revogue o convite antes de remover.');
+    // Lista de espera da chamada (175) desta reserva: sai junto, com evento (r2, P2 do Astra). Vencida pelo prazo vira VENCIDA.
+    const esperas = (await tx.query<{ id: string; estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+      UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,encerrada_em=agora.t,
+        motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.reserva_id=$2::uuid AND x.estado='ESPERA' RETURNING x.id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
+    [empresaId, r.id, MOTIVO_RESERVA_REMOVIDA])).rows;
+    for (const o of esperas) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
+      tipo: o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: o.motivo_fim }, criadoEm: o.em });
     // Um só relógio (r5): a remoção gravada é o instante do evento.
     const removida = (await tx.query<{ em: string }>('UPDATE festa_vaga_reservas SET removida_em=clock_timestamp(),removida_por=$3 WHERE id=$1 AND empresa_id=$2 RETURNING removida_em::text AS em',
       [r.id, empresaId, s.usuario_id])).rows[0]?.em ?? null;
@@ -160,14 +170,14 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     const termos = termosDaVaga(v, i.valorCentavos, i.compensacaoCentavos);
     const termosHash = hashTermos(termos);
     // Nova aprovação com termos diferentes revoga o convite aberto desta reserva na mesma transação (r2, decisão 8): a tela
-    // aberta antes da nova aprovação não aceita os termos antigos.
+    // aberta antes da nova aprovação não aceita os termos antigos. A lista de espera da chamada também (tela B r2, P1 do Astra).
     const abertas = (await tx.query<{ id: string; termos_hash: string }>(`SELECT id,termos_hash FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid
-      AND estado='ABERTA' FOR UPDATE`, [empresaId, r.id])).rows;
+      AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [empresaId, r.id])).rows;
     for (const o of abertas) if (o.termos_hash !== termosHash) {
       const fim = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
         UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
           encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
-        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado IN ('ABERTA','ESPERA') RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
       [o.id, empresaId, MOTIVO_NOVA_APROVACAO])).rows[0];
       if (fim) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
         tipo: fim.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: fim.motivo_fim },
@@ -202,6 +212,10 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     if (termosHash !== r.termos_hash) throw new FestaError(MSG_TERMOS_MUDARAM, 409);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, v.id])).rowCount;
     exigir(!aberta, MSG_JA_HA_CONVITE);
+    // Na lista de espera desta vaga (175): um convite vivo por vaga e pessoa; o caminho é reabrir pela espera (r2, P2 do Astra).
+    const naEspera = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND prestador_id=$3::uuid AND estado=\'ESPERA\'',
+      [empresaId, v.id, r.prestador_id])).rowCount;
+    exigir(!naEspera, MSG_ESTA_NA_ESPERA);
     const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
     // Profissional travado (a escala da F1 e o aceite travam o mesmo cadastro): os conflitos lidos agora não mudam até o fim.
     // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
@@ -419,7 +433,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     // Tela B: chamadas em lote (só com a 175) e a equipe da última festa (nomes por função, para chamar de novo).
     const chamadaPronta = await chamadaInstalada(tx);
     const chamadas = chamadaPronta ? await chamadasDaFesta(tx, empresaId, festaId, vagas, ref, agora, gestao) : [];
-    const ultimaFesta = await equipeDaUltimaFesta(tx, empresaId, festaId);
+    const ultimaFesta = await equipeDaUltimaFesta(tx, empresaId, festaId, ref.data);
     await revalidarTenant(tx, tenant);
     return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: opera,
       buffet, vagas: saida, eventos, chamadaInstalada: chamadaPronta, chamadas, ultimaFesta };

@@ -2,6 +2,7 @@ import type { DbExecutor } from '../db/contracts';
 
 export const MSG_CONFLITOS_DEMAIS = 'O profissional tem mais de 50 escalas no mesmo horário. Resolva essas escalas na equipe antes de convidar.';
 export const LIMITE_CONFLITOS = 50;
+export const MSG_CHAMADA_INDISPONIVEL = 'Chamar várias pessoas ainda não está disponível.';
 
 /**
  * Peças comuns dos convites da equipe (M02-F2) e da chamada em lote (tela B, 175), sem dependência do painel: presença das
@@ -39,11 +40,11 @@ export async function eventoConvite(tx: DbExecutor, e: EventoConvite) {
     e.payloadHash ?? null, JSON.stringify(e.dados), e.valores ? JSON.stringify(e.valores) : null, e.criadoEm ?? null]);
 }
 
-/** Oferta ABERTA com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. Um só relógio (r5). */
+/** Oferta ABERTA ou em ESPERA (175) com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. Um só relógio (r5). */
 export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: string) {
   const r = (await tx.query<{ id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
-      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=$2::uuid AND x.estado='ABERTA' AND agora.t>=x.prazo
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=$2::uuid AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo
       RETURNING x.id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`,
     [empresaId, vagaId])).rows;
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,

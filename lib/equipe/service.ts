@@ -16,6 +16,7 @@ import {
 import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
 import { diaEHora } from './convites-mensagem';
 import { tokenConflito } from './convites-dominio';
+import { chamadaInstalada, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import {
@@ -408,11 +409,12 @@ async function aplicarSugestao(a: Ambito, i: Extract<ComandoEquipe, { acao: 'apl
 
 /**
  * mais_vagas (tela B): cria `quantidade` vagas iguais à vaga dada (função, tarefas, turno e valor copiados; o valor nunca sai na
- * resposta). Só a 167. Aviso de horário uma vez. Cada vaga tem o seu VAGA_CRIADA; a chave do comando fica no último, com o
+ * resposta). Faz parte da chamada em lote: sem a 175, 503 sem gravar nada. Aviso de horário uma vez. Cada vaga tem o seu VAGA_CRIADA; a chave do comando fica no último, com o
  * resultado do lote (o tipo do evento é fixo na 170, sem recibo próprio). Não mexe na vaga dada nem em convites.
  */
 async function maisVagas(a: Ambito, i: Extract<ComandoEquipe, { acao: 'mais_vagas' }>) {
   const { tx, tenant, ref, chave, payloadHash } = a;
+  exigir(await chamadaInstalada(tx), MSG_CHAMADA_INDISPONIVEL, 503);
   const v = await vagaTravada(a, i.vagaId, i.revisao);
   exigir(!revisaoPendente(v, ref), MSG_REVISAR);
   const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };

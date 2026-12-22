@@ -29,12 +29,14 @@ const DT = { fontSize: '0.85em', opacity: 0.75, marginTop: 10 } as const;
 const DD = { fontWeight: 600, margin: '2px 0 0' } as const;
 const dataHora = (l: string) => `${l.slice(8, 10)}/${l.slice(5, 7)}/${l.slice(0, 4)} às ${l.slice(11, 16)}`;
 
+const SAIU_DA_ESPERA = 'Você saiu da lista de espera. Obrigado por avisar.';
+
 /** Texto curto para a região viva (o resultado também aparece na tela). */
-function anuncio(r: Resposta | null) {
+function anuncio(r: Resposta | null, saiuDaEspera: boolean) {
   if (!r) return '';
   if (r.situacao === 'ABERTA') return 'Detalhes do convite abertos.';
   if (r.situacao === 'ACEITA') return 'Convite aceito.';
-  if (r.situacao === 'RECUSADA') return 'Convite recusado.';
+  if (r.situacao === 'RECUSADA') return saiuDaEspera ? SAIU_DA_ESPERA : 'Convite recusado.';
   if (r.situacao === 'ESPERA') return 'Você ficou na lista de espera.';
   return 'mensagem' in r ? r.mensagem : '';
 }
@@ -45,9 +47,14 @@ export default function ConviteEquipe() {
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [confirmarRecusa, setConfirmarRecusa] = useState(false);
+  const [saiuDaEspera, setSaiuDaEspera] = useState(false);
   const tituloRef = useRef<HTMLHeadingElement | null>(null);
+  const esperaRef = useRef<HTMLHeadingElement | null>(null);
   const aberta = r?.situacao === 'ABERTA';
+  const naEspera = r?.situacao === 'ESPERA';
   useEffect(() => { if (aberta) tituloRef.current?.focus(); }, [aberta]);
+  // Ao entrar na lista de espera, o foco vai para o título da seção (a tela troca inteira).
+  useEffect(() => { if (naEspera) esperaRef.current?.focus(); }, [naEspera]);
 
   async function pedir(acao: 'ver' | 'aceitar' | 'recusar') {
     if (!segredo || ocupado) return;
@@ -55,7 +62,7 @@ export default function ConviteEquipe() {
     const termos = r && (r.situacao === 'ABERTA' || r.situacao === 'ESPERA') ? r.termos : undefined;
     const res = await postarPublico<Resposta>(URL_API, acao === 'ver' ? { acao, segredo } : { acao, segredo, termos });
     setOcupado(false);
-    if (res.ok) { setR(res.data); setConfirmarRecusa(false); }
+    if (res.ok) { setSaiuDaEspera(acao === 'recusar' && r?.situacao === 'ESPERA' && res.data.situacao === 'RECUSADA'); setR(res.data); setConfirmarRecusa(false); }
     else if (res.status === 404 || res.status === 400) setR({ situacao: 'INDISPONIVEL', mensagem: INDISPONIVEL });
     else setErro(res.erro);
   }
@@ -64,7 +71,7 @@ export default function ConviteEquipe() {
   return <main className={`${admin.page} ${admin.login}`}>
     <h1>iA.Fest</h1>
     <h2>Convite de trabalho</h2>
-    <p aria-live="polite" role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{anuncio(r)}</p>
+    <p aria-live="polite" role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>{anuncio(r, saiuDaEspera)}</p>
     {erro && <p role="alert">{erro}</p>}
     {!r && <>
       <p>{semLink ? INDISPONIVEL : 'Você recebeu um convite para trabalhar em uma festa. Toque abaixo para ver os detalhes e responder.'}</p>
@@ -72,7 +79,7 @@ export default function ConviteEquipe() {
     </>}
     {r?.situacao === 'ABERTA' && <section aria-labelledby="convite-detalhes">
       <h3 id="convite-detalhes" ref={tituloRef} tabIndex={-1}>Detalhes do convite</h3>
-      {r.reaberto && <p role="note"><strong>Convite reaberto:</strong> abriu uma vaga e você estava em primeiro na lista de espera.</p>}
+      {r.reaberto && !r.cheia && <p role="note"><strong>Convite reaberto:</strong> abriu uma vaga e você estava em primeiro na lista de espera.</p>}
       <p>Olá, {r.nome}! <b>{r.buffet}</b> convida você:</p>
       <dl>
         <dt style={DT}>Função</dt><dd style={DD}>{r.funcao}</dd>
@@ -83,9 +90,11 @@ export default function ConviteEquipe() {
         <dt style={DT}>Se o buffet dispensar você depois do aceite</dt><dd style={DD}>{textoCompensacao(r.compensacaoCentavos)}</dd>
         <dt style={DT}>Responda até</dt><dd style={DD}>{dataHora(r.prazo)}</dd>
       </dl>
-      {r.cheia && <p role="note">As vagas já foram preenchidas. Se aceitar, você entra na lista de espera e o buffet chama se abrir uma vaga.</p>}
+      {r.cheia && <p role="note">{r.reaberto
+        ? 'A vaga que tinha aberto já foi preenchida. Se aceitar, você volta para a lista de espera.'
+        : 'As vagas já foram preenchidas. Se aceitar, você entra na lista de espera; se uma vaga abrir antes, você já fica confirmado(a).'}</p>}
       {!confirmarRecusa ? <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        <button type="button" disabled={ocupado} onClick={() => pedir('aceitar')}>{ocupado ? 'Enviando…' : r.cheia ? 'Entrar na lista de espera' : 'Aceitar'}</button>
+        <button type="button" disabled={ocupado} onClick={() => pedir('aceitar')}>{ocupado ? 'Enviando…' : r.cheia ? 'Aceitar e entrar na lista de espera' : 'Aceitar'}</button>
         <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(true)}>Recusar</button>
       </p> : <>
         {/* A pergunta fica na própria linha, acima dos botões, também em 360 px. */}
@@ -97,9 +106,9 @@ export default function ConviteEquipe() {
       </>}
     </section>}
     {r?.situacao === 'ACEITA' && <p role="status">Pronto! Você aceitou o convite. O buffet já vê sua confirmação.</p>}
-    {r?.situacao === 'RECUSADA' && <p role="status">Convite recusado. Obrigado por responder.</p>}
+    {r?.situacao === 'RECUSADA' && <p role="status">{saiuDaEspera ? SAIU_DA_ESPERA : 'Convite recusado. Obrigado por responder.'}</p>}
     {r?.situacao === 'ESPERA' && <section aria-labelledby="convite-espera">
-      <h3 id="convite-espera">Lista de espera</h3>
+      <h3 id="convite-espera" ref={esperaRef} tabIndex={-1}>Lista de espera</h3>
       <p role="status">{r.mensagem}</p>
       {!confirmarRecusa ? <p><button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(true)}>Sair da lista de espera</button></p> : <>
         <p><strong>Sair da lista de espera?</strong></p>

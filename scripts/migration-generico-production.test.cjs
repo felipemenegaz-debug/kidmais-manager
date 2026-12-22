@@ -1070,7 +1070,7 @@ test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índi
   const da168 = ['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check', 'kidmais168_aceites_oferta_fk', 'kidmais168_eventos_tipo_check', 'kidmais168_ofertas_aberta_uk'];
   assert.deepEqual(d.removidos.map(([nome]) => nome), da168); assert.deepEqual(d.origem.map(([nome]) => nome), da168);
   assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema],
-    [['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], [], [], true]);
+    [['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], ['kidmais168_remarcacao_encerra_ofertas()'], [], true]);
   assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /503/);
   // Estado: nada da 175 com a origem da 168 = ausente; tudo da 175 sem sobra da 168 = presente; metade = parcial.
   const n = d.criados.length, r = d.removidos.length;
@@ -1082,8 +1082,11 @@ test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índi
   const {migration} = g.carregar(raiz, '175');
   // REFERENCES só para festa_vaga_ofertas (a FK nova do aceite), que já está entre as alteradas.
   assert.deepEqual([...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))], ['festa_vaga_ofertas']);
-  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE TABLE)\b/im);
+  // Fora dos blocos DO e dos corpos de função ($f$), nenhuma escrita de linha.
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, '').replace(/AS \$f\$[\s\S]*?\$f\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE TABLE)\b/im);
   assert.deepEqual([...new Set([...migration.matchAll(/^ALTER TABLE public\.(\w+)/gm)].map(m => m[1]))].sort(), ['festa_equipe_convite_eventos', 'festa_vaga_aceites', 'festa_vaga_ofertas']);
+  // Única função substituída: a de remarcação da 168 (mesma assinatura), para encerrar também a ESPERA.
+  assert.deepEqual(migration.match(/^CREATE OR REPLACE FUNCTION public\.\w+\(\)/gm), ['CREATE OR REPLACE FUNCTION public.kidmais168_remarcacao_encerra_ofertas()']);
   assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais175_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 1);
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vaga_aceites']);
 });

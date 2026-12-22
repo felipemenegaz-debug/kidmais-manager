@@ -11,6 +11,7 @@
 --      exigir a mesma vaga (exige a mesma empresa, festa e profissional) e um gatilho novo só aceita vaga diferente quando a
 --      oferta é de chamada. A designação continua presa à vaga do aceite (gatilho kidmais168_aceite_conferir intacto).
 --   5. Tipos novos no histórico dos convites: CHAMADA_CRIADA, APROVACAO_PELO_PADRAO, OFERTA_EM_ESPERA e ESPERA_REABERTA.
+--   6. A remarcação (gatilho kidmais168_remarcacao_encerra_ofertas) encerra também a ESPERA, na mesma transação.
 -- Nada muda de valor em linha existente; nenhuma tabela nova. Exige a 168. Antecessora no registro: 172 (provisória).
 -- O código roda com e sem esta migration: a presença é conferida no catálogo a cada uso.
 BEGIN;
@@ -67,6 +68,48 @@ ALTER TABLE public.festa_equipe_convite_eventos
   ADD CONSTRAINT kidmais175_eventos_tipo_check CHECK (tipo IN ('RESERVA_ADICIONADA', 'RESERVA_REORDENADA', 'RESERVA_REMOVIDA', 'RESERVA_APROVADA',
     'APROVACAO_INVALIDADA', 'OFERTA_CRIADA', 'LINK_GERADO', 'LINK_ABERTO', 'OFERTA_ACEITA', 'OFERTA_RECUSADA', 'OFERTA_VENCIDA', 'OFERTA_REVOGADA',
     'ACEITE_ENCERRADO', 'CHAMADA_CRIADA', 'APROVACAO_PELO_PADRAO', 'OFERTA_EM_ESPERA', 'ESPERA_REABERTA'));
+
+-- 6. Remarcação: a função do gatilho da 168 passa a encerrar também a lista de espera (ESPERA vencida pelo prazo vira VENCIDA),
+--    na mesma transação da remarcação, com evento. Só troca a condição do estado; travas, motivos e eventos iguais aos da 168.
+CREATE OR REPLACE FUNCTION public.kidmais168_remarcacao_encerra_ofertas() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS $f$
+DECLARE
+  antes jsonb;
+  depois jsonb;
+  motivo text;
+  festas_ids uuid[];
+BEGIN
+  IF TG_TABLE_NAME = 'contrato_fluxos' THEN
+    SELECT v.snapshot -> 'evento' INTO antes FROM public.contrato_versoes v WHERE v.id = OLD.versao_vigente_id;
+    SELECT v.snapshot -> 'evento' INTO depois FROM public.contrato_versoes v WHERE v.id = NEW.versao_vigente_id;
+    IF left(antes ->> 'data', 10) IS NOT DISTINCT FROM left(depois ->> 'data', 10)
+       AND left(antes ->> 'horarioInicio', 5) IS NOT DISTINCT FROM left(depois ->> 'horarioInicio', 5)
+       AND left(antes ->> 'horarioFim', 5) IS NOT DISTINCT FROM left(depois ->> 'horarioFim', 5) THEN
+      RETURN NULL;
+    END IF;
+    motivo := 'A festa foi remarcada.';
+    SELECT array_agg(f.id) INTO festas_ids FROM public.festas f WHERE f.contrato_id = NEW.contrato_id;
+  ELSE
+    motivo := 'A festa mudou de unidade ou salão.';
+    SELECT array_agg(f.id) INTO festas_ids FROM public.festas f JOIN public.contratos c ON c.id = f.contrato_id WHERE c.fechamento_id = NEW.id;
+  END IF;
+  IF festas_ids IS NULL OR NOT EXISTS (SELECT 1 FROM public.festa_vaga_ofertas o WHERE o.festa_id = ANY (festas_ids) AND o.estado IN ('ABERTA', 'ESPERA')) THEN
+    RETURN NULL;
+  END IF;
+  PERFORM 1 FROM public.festa_vagas v WHERE v.festa_id = ANY (festas_ids)
+    AND EXISTS (SELECT 1 FROM public.festa_vaga_ofertas o WHERE o.vaga_id = v.id AND o.estado IN ('ABERTA', 'ESPERA')) ORDER BY v.id FOR UPDATE OF v;
+  -- Um só relógio (r5, P3 do Astra): estado, encerramento, motivo e evento com o mesmo instante.
+  WITH agora AS (SELECT clock_timestamp() AS t), fim AS (
+    UPDATE public.festa_vaga_ofertas o SET estado = CASE WHEN agora.t >= o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em = agora.t, motivo_fim = CASE WHEN agora.t >= o.prazo THEN 'Prazo encerrado' ELSE motivo END
+      FROM agora WHERE o.festa_id = ANY (festas_ids) AND o.estado IN ('ABERTA', 'ESPERA')
+      RETURNING o.empresa_id, o.festa_id, o.vaga_id, o.reserva_id, o.id, o.prestador_id, o.estado, o.motivo_fim, o.encerrada_em)
+  INSERT INTO public.festa_equipe_convite_eventos (empresa_id, festa_id, vaga_id, reserva_id, oferta_id, prestador_id, tipo, origem, dados, criado_em)
+    SELECT fim.empresa_id, fim.festa_id, fim.vaga_id, fim.reserva_id, fim.id, fim.prestador_id,
+           CASE fim.estado WHEN 'VENCIDA' THEN 'OFERTA_VENCIDA' ELSE 'OFERTA_REVOGADA' END, 'SISTEMA', jsonb_build_object('motivo', fim.motivo_fim),
+           fim.encerrada_em
+      FROM fim;
+  RETURN NULL;
+END $f$;
 
 COMMENT ON COLUMN public.festa_vaga_ofertas.chamada_id IS 'Chamada em lote que criou o convite (175, tela B); nula nos convites da F2.';
 COMMIT;

@@ -27,17 +27,22 @@ import { normalizarChave } from './regra-calculo';
  *   pelo rótulo normalizado) → valor da função mandado pela Gestão. Sem nenhum e sem Gestão: 403 "Peça à Gestão o valor desta
  *   função". A reserva fica aprovada pelo valor padrão (APROVACAO_PELO_PADRAO; aprovada_por = quem chamou); compensação nula.
  *   Quem não é da Gestão nunca vê nem manda valor (a resposta e os eventos não levam valor fora de `valores`).
- * - ESPERA: aceitou quando o grupo estava cheio. encerrada_em = hora do aceite (ordem da fila), motivo nulo, prazo não vence.
+ * - ESPERA: aceitou quando o grupo estava cheio. encerrada_em = hora do aceite (ordem da fila), motivo nulo. O prazo do convite
+ *   vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. A fila é do grupo (todas as chamadas das vagas
+ *   iguais), na ordem do aceite; só a primeira elegível (no prazo, termos e reserva valendo, cadastro ativo) pode ser reaberta.
  *   reabrir_espera revoga a ESPERA ("Convite reaberto") e cria uma oferta nova (mesma reserva, âncora e chamada; link e prazo
- *   novos), porque o prazo da 168 conta da criação.
+ *   novos), porque o prazo da 168 conta da criação. Remarcação encerra a ESPERA na mesma transação (gatilho da 168 trocado pela 175).
+ * - A revisão da vaga não muda ao chamar nem ao reabrir (r2, P1 do Astra): o convite individual da F2 aberto na âncora continua
+ *   valendo (ele confere a revisão).
  * - Nada aqui envia mensagem nem cria conta a pagar: a mensagem do grupo é montada na tela e quem envia é a pessoa.
  */
 
-export const MSG_CHAMADA_INDISPONIVEL = 'Chamar várias pessoas ainda não está disponível.';
+export { MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 export const MSG_PECA_GESTAO_VALOR = 'Peça à Gestão o valor desta função.';
 export const MSG_INFORME_VALOR = 'Esta função ainda não tem valor: informe o valor para chamar.';
 export const MSG_SEM_VAGA_LIVRE = 'Todas as vagas iguais desta função já têm titular.';
 export const MSG_FORA_DA_ESPERA = 'Esta pessoa não está mais na lista de espera.';
+export const MSG_NAO_E_A_PRIMEIRA = 'Outra pessoa está antes na lista de espera. Atualize a tela.';
 export const MOTIVO_REABERTO = 'Convite reaberto';
 export const MOTIVO_SAIU_DA_ESPERA = 'Saiu da lista de espera';
 export const MOTIVO_TERMOS_DA_CHAMADA = 'Os termos da vaga mudaram depois da chamada.';
@@ -94,6 +99,35 @@ export async function titularesDe(tx: DbExecutor, empresaId: string, vagaIds: st
 export function vagaLivre(grupo: VagaLinha[], titulares: Map<string, string>, ancoraId: string) {
   const livres = grupo.filter(v => !titulares.has(v.id));
   return livres.find(v => v.id === ancoraId) ?? [...livres].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0] ?? null;
+}
+
+type NaFila = { id: string; vaga_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
+  encerrada_em: Date | string; reserva_ok: boolean; ativo: boolean };
+
+/** Termos da oferta ainda valem na vaga dela (aberta, sem remarcação pendente, mesmo hash). */
+function termosValem(vagas: VagaLinha[], ref: RefFesta, o: Pick<NaFila, 'vaga_id' | 'termos_hash' | 'valor_centavos' | 'compensacao_centavos'>) {
+  const v = vagas.find(x => x.id === o.vaga_id);
+  return !!v && !v.encerrada_em && !mudancas(refDaVaga(v), ref).length && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash;
+}
+
+/**
+ * Primeira elegível da fila do grupo: ESPERA no prazo (pela hora do banco), na ordem do aceite (encerrada_em, id), com a reserva
+ * ativa e com os mesmos termos da oferta, cadastro ativo e termos valendo na vaga. A mesma regra no painel e no reabrir.
+ */
+export function primeiraDaFila<T extends NaFila>(fila: T[], vagas: VagaLinha[], ref: RefFesta) {
+  return [...fila].sort((a, b) => new Date(a.encerrada_em).getTime() - new Date(b.encerrada_em).getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .find(o => o.reserva_ok && o.ativo && termosValem(vagas, ref, o)) ?? null;
+}
+
+/** ESPERA no prazo das vagas dadas, travadas por id (as vencidas já foram encerradas por quem chama). */
+async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[]) {
+  if (!vagaIds.length) return [];
+  return (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
+      (r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok,coalesce(p.ativo,false) AS ativo
+    FROM festa_vaga_ofertas o LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
+      LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+    WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.estado='ESPERA' AND clock_timestamp()<o.prazo ORDER BY o.id FOR UPDATE OF o`,
+  [empresaId, vagaIds])).rows;
 }
 
 /** Referência de valor da regra do pacote da festa para a função (rótulo normalizado). Sem a 169 completa ou sem regra: null. */
@@ -179,9 +213,10 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
   const grupo = grupoDaAncora(vagas, ref, ancora);
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   exigir(grupo.some(v => !titulares.has(v.id)), MSG_SEM_VAGA_LIVRE);
-  // Convites vivos (ABERTA no prazo ou ESPERA) de qualquer vaga da função: a mesma pessoa não é chamada duas vezes.
+  // Convites vivos (ABERTA ou ESPERA no prazo) das vagas iguais (r2, P2 do Astra: só o grupo, não a função inteira): a mesma
+  // pessoa não é chamada duas vezes para o mesmo grupo.
   const vivas = new Set((await tx.query<{ prestador_id: string }>(`SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[])
-    AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [empresaId, vagas.map(v => v.id)])).rows.map(r => r.prestador_id));
+    AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [empresaId, grupo.map(v => v.id)])).rows.map(r => r.prestador_id));
   const ids = [...new Set(i.pessoas)].sort();
   exigir(ids.length === i.pessoas.length, 'A mesma pessoa aparece duas vezes na chamada.', 400);
   const pessoas = (await tx.query<{ id: string; nome: string; ativo: boolean; valor_padrao_centavos: number | null }>(
@@ -204,8 +239,9 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
     WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND removida_em IS NULL ORDER BY ordem,criado_em,id FOR UPDATE`, [empresaId, ancora.id])).rows;
   const novas = pessoas.filter(p => !reservas.some(r => r.prestador_id === p.id)).length;
   exigir(reservas.length + novas <= LIMITE_RESERVAS, 'A lista de reservas desta vaga está cheia.');
-  const revisao = (await tx.query<{ revisao: number }>('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 RETURNING revisao',
-    [ancora.id, empresaId])).rows[0].revisao;
+  const revisao = ancora.revisao;
+  // Posições compactas (r2, P3 do Astra), como no adicionar_reserva: a lista ativa volta a 1..n antes de entrarem as novas.
+  for (const [n, r] of reservas.entries()) if (r.ordem !== n + 1) await tx.query('UPDATE festa_vaga_reservas SET ordem=$3 WHERE id=$1 AND empresa_id=$2', [r.id, empresaId, n + 1]);
   const chamadaId = randomUUID();
   const base = { empresaId, festaId, vagaId: ancora.id, origem: 'PAINEL' as const, usuarioId: s.usuario_id };
   const convites: Array<{ ofertaId: string; prestadorId: string; nome: string }> = [];
@@ -251,6 +287,8 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   const { tx, s, tenant, festaId, ref, chave, payloadHash } = a;
   const empresaId = tenant.empresaComprovada;
   const { vagas, ancora } = await vagasTravadasDoPainel(tx, empresaId, festaId, i.vagaId);
+  // A espera vencida pelo prazo vira VENCIDA antes de decidir (r2, P2 do Astra).
+  for (const v of vagas) await vencerSePassou(tx, empresaId, v.id);
   const o = (await tx.query<{ id: string; reserva_id: string; prestador_id: string; termos: unknown; termos_hash: string; valor_centavos: number | null;
     compensacao_centavos: number | null; estado: string; chamada_id: string | null; nome: string }>(
     `SELECT o.id,o.reserva_id,o.prestador_id,o.termos,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,
@@ -271,21 +309,25 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   // Remarcação ou termos mudados depois da chamada: a ESPERA não volta a valer.
   if (mudancas(refDaVaga(ancora), ref).length) return encerrar(MOTIVO_REMARCADA_CHAMADA, true);
   if (hashTermos(termosDaVaga(ancora, o.valor_centavos, o.compensacao_centavos)) !== o.termos_hash) return encerrar(MOTIVO_TERMOS_DA_CHAMADA, true);
-  for (const v of vagas) await vencerSePassou(tx, empresaId, v.id);
   const grupo = grupoDaOferta(vagas, ref, o);
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   exigir(grupo.some(v => !titulares.has(v.id)), MSG_SEM_VAGA_LIVRE);
   const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId])).rows[0];
   exigir(p?.ativo === true, `${o.nome} está com o cadastro inativo: reative antes de chamar.`);
-  const r = (await tx.query<{ id: string }>('SELECT id FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE', [o.reserva_id, empresaId])).rows[0];
+  const r = (await tx.query<{ id: string; termos_hash: string | null }>('SELECT id,termos_hash FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE',
+    [o.reserva_id, empresaId])).rows[0];
   exigir(r, 'A reserva desta pessoa foi removida.');
+  // Aprovação nova com outros termos depois do aceite (r2, P1 do Astra): a espera não volta com os termos antigos.
+  if (r.termos_hash !== o.termos_hash) return encerrar(MOTIVO_TERMOS_DA_CHAMADA, true);
+  // Só a primeira elegível da fila do grupo (r2, P1 do Astra), decidida com as vagas e as ofertas travadas.
+  const primeira = primeiraDaFila(await filaDoGrupo(tx, empresaId, grupo.map(v => v.id)), vagas, ref);
+  exigir(primeira?.id === o.id, MSG_NAO_E_A_PRIMEIRA);
   const { avisos, porPessoa } = await avisosDaChamada(tx, empresaId, ancora, ref, [{ id: o.prestador_id, nome: o.nome }]);
   decidir(avisos, i.confirmarAvisos, i.conflitosVistos);
   const fim = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='REVOGADA',encerrada_em=agora.t,motivo_fim=$3
     FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ESPERA' RETURNING x.encerrada_em::text AS em`, [o.id, empresaId, MOTIVO_REABERTO])).rows[0].em;
   await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: MOTIVO_REABERTO }, criadoEm: fim });
-  const revisao = (await tx.query<{ revisao: number }>('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 AND empresa_id=$2 RETURNING revisao',
-    [ancora.id, empresaId])).rows[0].revisao;
+  const revisao = ancora.revisao;
   const nova = await inserirOferta(tx, { empresaId, festaId, vagaId: ancora.id, reservaId: o.reserva_id, prestadorId: o.prestador_id, revisao, termos: o.termos,
     termosHash: o.termos_hash, valor: o.valor_centavos, compensacao: o.compensacao_centavos, prazoMinutos: i.prazoMinutos, usuarioId: s.usuario_id,
     conflitos: porPessoa.get(o.prestador_id) ?? [], chamadaId: o.chamada_id! });
@@ -301,7 +343,10 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
 
 type OfertaDaChamada = { id: string; vaga_id: string; prestador_id: string; chamada_id: string; estado: string; prazo: Date; encerrada_em: Date | null;
   motivo_fim: string | null; link_aberto_em: string | null; emissoes: number; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
-  nome: string; telefone: string | null; criado_em: Date };
+  nome: string; telefone: string | null; criado_em: Date; ativo: boolean; reserva_ok: boolean };
+
+/** Desistência registrada: o motivo gravado no fim da escala fala em desistir. Outro motivo = "Abriu uma vaga." (r2, P2 do Astra). */
+const desistiu = (motivo: string | null) => !!motivo && /desist/i.test(motivo.normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 
 /**
  * Chamadas da festa para o painel: por chamada, os convites, a lista de espera (ordem do aceite) e o aviso "Fulana desistiu.
@@ -310,13 +355,14 @@ type OfertaDaChamada = { id: string; vaga_id: string; prestador_id: string; cham
 export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId: string, vagas: VagaLinha[], ref: RefFesta, agora: Date, gestao: boolean) {
   const ofertas = (await tx.query<OfertaDaChamada>(`SELECT o.id,o.vaga_id,o.prestador_id,o.chamada_id::text AS chamada_id,o.estado,o.prazo,o.encerrada_em,o.motivo_fim,
       o.link_aberto_em::text AS link_aberto_em,o.emissoes,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,
-      p.nome,p.telefone,o.criado_em
+      p.nome,p.telefone,o.criado_em,p.ativo,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok
     FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+      LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
-  // Quem desistiu: escala vinda de aceite de chamada que terminou (fim da vigência), a mais recente por chamada.
-  const desistencias = (await tx.query<{ oferta_id: string; nome: string; fim: Date }>(`SELECT a.oferta_id,p.nome,d.fim_vigencia AS fim FROM festa_vaga_aceites a
+  // Escala vinda de aceite de chamada que terminou (fim da vigência), a mais recente por chamada, com o motivo gravado.
+  const desistencias = (await tx.query<{ oferta_id: string; nome: string; fim: Date; motivo_fim: string | null }>(`SELECT a.oferta_id,p.nome,d.fim_vigencia AS fim,d.motivo_fim FROM festa_vaga_aceites a
       JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id AND d.fim_vigencia IS NOT NULL
       JOIN prestadores p ON p.empresa_id=a.empresa_id AND p.id=a.prestador_id
     WHERE a.empresa_id=$1::uuid AND a.oferta_id=ANY($2::uuid[]) ORDER BY d.fim_vigencia DESC`, [empresaId, ofertas.map(o => o.id)])).rows;
@@ -330,21 +376,22 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     // Grupo atual pela última oferta (mesmos termos): vagas abertas, sem remarcação, com o hash dos termos dela.
     const grupo = ancora ? grupoDaOferta(vagas, ref, lista.at(-1)!) : [];
     const livres = grupo.filter(v => !titulares.has(v.id)).length;
-    const estado = (o: OfertaDaChamada) => (o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado);
-    // A ESPERA de festa remarcada ou com termos mudados não é "primeira da espera" (reabrir_espera a encerra).
-    const valeAinda = (o: OfertaDaChamada) => !!ancora && !ancora.encerrada_em && !mudancas(refDaVaga(ancora), ref).length
-      && hashTermos(termosDaVaga(ancora, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash;
-    const espera = lista.filter(o => o.estado === 'ESPERA').sort((a, b) => new Date(a.encerrada_em!).getTime() - new Date(b.encerrada_em!).getTime() || (a.id < b.id ? -1 : 1));
-    const primeira = espera.find(valeAinda) ?? null;
-    const desistiu = desistencias.find(d => lista.some(o => o.id === d.oferta_id)) ?? null;
-    const aviso = livres && primeira ? `${desistiu ? `${primeiroNome(desistiu.nome)} desistiu.` : 'Abriu uma vaga.'} Primeira da espera: ${primeiroNome(primeira.nome)}` : null;
+    // A espera também vence pelo prazo (r2, P2 do Astra).
+    const estado = (o: OfertaDaChamada) => ((o.estado === 'ABERTA' || o.estado === 'ESPERA') && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado);
+    const naFila = (o: OfertaDaChamada) => ({ ...o, encerrada_em: o.encerrada_em! });
+    const espera = lista.filter(o => estado(o) === 'ESPERA').sort((a, b) => new Date(a.encerrada_em!).getTime() - new Date(b.encerrada_em!).getTime() || (a.id < b.id ? -1 : 1));
+    // A fila é do grupo (todas as chamadas das vagas iguais), com a mesma regra do reabrir_espera (r2, P1 do Astra).
+    const idsDoGrupo = new Set(grupo.map(v => v.id));
+    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(naFila), vagas, ref);
+    const saiu = desistencias.find(d => lista.some(o => o.id === d.oferta_id)) ?? null;
+    const aviso = livres && primeira ? `${saiu && desistiu(saiu.motivo_fim) ? `${primeiroNome(saiu.nome)} desistiu.` : 'Abriu uma vaga.'} Primeira da espera: ${primeiroNome(primeira.nome)}` : null;
     return {
       chamadaId, vagaId: lista[0].vaga_id, funcao: ancora?.funcao ?? null, vagas: grupo.map(v => v.id), livres,
-      ativa: lista.some(o => estado(o) === 'ABERTA' || o.estado === 'ESPERA'),
+      ativa: lista.some(o => estado(o) === 'ABERTA' || estado(o) === 'ESPERA'),
       convites: lista.map(o => ({ ofertaId: o.id, prestadorId: o.prestador_id, nome: o.nome, telefone: o.telefone, estado: estado(o), prazo: new Date(o.prazo).toISOString(),
         criadoEm: localSaoPaulo(new Date(o.criado_em)), encerradaEm: o.encerrada_em ? localSaoPaulo(new Date(o.encerrada_em)) : null, motivoFim: o.motivo_fim,
         linkAbertoEm: o.link_aberto_em, emissoes: o.emissoes, vagaOcupada: aceites.get(o.id) ?? null, ...valoresDe(o) })),
-      espera: espera.map(o => ({ ofertaId: o.id, prestadorId: o.prestador_id, nome: o.nome, desde: localSaoPaulo(new Date(o.encerrada_em!)), podeReabrir: valeAinda(o) && livres > 0 })),
+      espera: espera.map(o => ({ ofertaId: o.id, prestadorId: o.prestador_id, nome: o.nome, desde: localSaoPaulo(new Date(o.encerrada_em!)), podeReabrir: primeira?.id === o.id && livres > 0 })),
       primeiraDaEspera: primeira ? { ofertaId: primeira.id, nome: primeira.nome } : null,
       aviso,
     };
@@ -352,17 +399,18 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
 }
 
 /**
- * Equipe da última festa da empresa (antes desta, já começada, não removida nem cancelada): por função, só nomes e ids das
+ * Equipe da última festa da empresa (antes do dia desta, pela data do contrato, e já começada (r2, P2 do Astra), não removida nem cancelada): por função, só nomes e ids das
  * pessoas com escala vigente em vaga aberta e cadastro ativo. Sem valores, telefones nem dados de terceiros. Nenhuma: null.
  */
-export async function equipeDaUltimaFesta(tx: DbExecutor, empresaId: string, festaId: string) {
+export async function equipeDaUltimaFesta(tx: DbExecutor, empresaId: string, festaId: string, dataDaFesta: string | null) {
   const ultima = (await tx.query<{ festa_id: string; inicio: Date }>(`SELECT v.festa_id,max(v.inicio) AS inicio FROM festa_designacoes d
       JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
       JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
       JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
       JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=d.empresa_id
-    WHERE d.empresa_id=$1::uuid AND d.fim_vigencia IS NULL AND v.festa_id<>$2::uuid AND v.inicio<clock_timestamp()
-    GROUP BY v.festa_id ORDER BY max(v.inicio) DESC,v.festa_id LIMIT 1`, [empresaId, festaId])).rows[0];
+    WHERE d.empresa_id=$1::uuid AND d.fim_vigencia IS NULL AND v.festa_id<>$2::uuid
+      AND v.inicio<LEAST(clock_timestamp(),coalesce(($3::date::timestamp AT TIME ZONE 'America/Sao_Paulo'),clock_timestamp()))
+    GROUP BY v.festa_id ORDER BY max(v.inicio) DESC,v.festa_id LIMIT 1`, [empresaId, festaId, dataDaFesta])).rows[0];
   if (!ultima) return null;
   const linhas = (await tx.query<{ funcao: string; prestador_id: string; nome: string }>(`SELECT v.funcao,p.id AS prestador_id,p.nome FROM festa_designacoes d
       JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL

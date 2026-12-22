@@ -625,10 +625,10 @@ const MIGRATIONS = Object.freeze({
     // tabelas novas, em tempo de execução (as tabelas nascem vazias e nenhum gatilho dispara aqui). Nenhuma tabela existente é
     // alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'usuarios_administrativos']}}),
-  '175': congelar({escopo: 'chamada em lote da equipe (M02 tela B, B1a): coluna nova chamada_id (nula) em festa_vaga_ofertas, estado ESPERA (troca, com nomes novos kidmais175_*, os CHECKs de estado e de fim da 168 por versões mais largas; toda linha existente continua válida), CHECK de que ESPERA só existe em chamada, chave única (empresa_id, id, festa_id, prestador_id) em festa_vaga_ofertas, alvo da FK do aceite que deixa de exigir a mesma vaga da oferta (a troca da FK revalida festa_vaga_aceites, pequena), gatilho BEFORE INSERT kidmais175_aceites_da_chamada que só aceita vaga diferente quando a oferta é de chamada, índice único da oferta aberta ou em espera por vaga e profissional (troca o da 168) e dois índices parciais novos, e o CHECK de tipos de festa_equipe_convite_eventos com CHAMADA_CRIADA, APROVACAO_PELO_PADRAO, OFERTA_EM_ESPERA e ESPERA_REABERTA; trava festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE até o COMMIT; exige a 168; nenhuma linha muda; o código roda com e sem a 175 (sem ela chamar pessoas e reabrir a espera respondem 503) e tudo fica atrás de EQUIPE_ENABLED',
-    arquivos: [['precheck', 'database/checks/20261222_175_precheck.sql', 'd87675e3713cc860a22e2a0962d41c6bc80e1e32317ad83f4072b3d459751475'],
-      ['migration', 'database/migrations/20261222_175_equipe_chamada.sql', 'd0b42094811f056c8eebe654f22e2ec293492023dc21c378ccc9e33d0e42bf73'],
-      ['postcheck', 'database/checks/20261222_175_postcheck.sql', '04a935086d8568beeabe72f02a3dbed0643f19deb3f2809b4f83e2e2f32bae6b']],
+  '175': congelar({escopo: 'chamada em lote da equipe (M02 tela B, B1a): coluna nova chamada_id (nula) em festa_vaga_ofertas, estado ESPERA (troca, com nomes novos kidmais175_*, os CHECKs de estado e de fim da 168 por versões mais largas; toda linha existente continua válida), CHECK de que ESPERA só existe em chamada, chave única (empresa_id, id, festa_id, prestador_id) em festa_vaga_ofertas, alvo da FK do aceite que deixa de exigir a mesma vaga da oferta (a troca da FK revalida festa_vaga_aceites, pequena), gatilho BEFORE INSERT kidmais175_aceites_da_chamada que só aceita vaga diferente quando a oferta é de chamada, índice único da oferta aberta ou em espera por vaga e profissional (troca o da 168) e dois índices parciais novos, e o CHECK de tipos de festa_equipe_convite_eventos com CHAMADA_CRIADA, APROVACAO_PELO_PADRAO, OFERTA_EM_ESPERA e ESPERA_REABERTA, e o corpo da função de gatilho kidmais168_remarcacao_encerra_ofertas() trocado (CREATE OR REPLACE, mesmo gatilho, mesma assinatura) para encerrar também a ESPERA na remarcação; trava festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE até o COMMIT; exige a 168; nenhuma linha muda; o código roda com e sem a 175 (sem ela chamar pessoas, reabrir a espera e mais vagas iguais respondem 503) e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261222_175_precheck.sql', '817ad99f3d912fa4b8df45bfe64a1b39f8000b7772608f1ebc044641d674d19b'],
+      ['migration', 'database/migrations/20261222_175_equipe_chamada.sql', 'f3a41784123d49e2eabfeaddb59b215dbc7935d0422215d95c0240bb8ea3b224'],
+      ['postcheck', 'database/checks/20261222_175_postcheck.sql', '69df6a185d7c230b919fd9c2bd21705e2b96f1d40fc7467595d87e4f77fdaba4']],
     criados: [coluna('festa_vaga_ofertas', 'chamada_id'),
       ...['kidmais175_ofertas_estado_check', 'kidmais175_ofertas_fim_check', 'kidmais175_ofertas_espera_check', 'kidmais175_ofertas_festa_uk']
         .map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
@@ -642,9 +642,12 @@ const MIGRATIONS = Object.freeze({
     origem: [...['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check'].map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
       restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_oferta_fk'),
       restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_tipo_check'), tabela('kidmais168_ofertas_aberta_uk')],
-    // ALTER TABLE nas três tabelas da 168 pede a posse delas; CREATE FUNCTION no schema. A FK nova do aceite referencia
-    // festa_vaga_ofertas, já entre as alteradas. Nenhuma linha muda. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], funcoes: [], referenciadas: []}}),
+    // ALTER TABLE nas três tabelas da 168 pede a posse delas; CREATE FUNCTION no schema; o CREATE OR REPLACE da função de
+    // remarcação da 168 pede a posse dela. A FK nova do aceite referencia festa_vaga_ofertas, já entre as alteradas. Nenhuma linha
+    // muda. Sem GRANT. O postcheck da 168 acusa divergência depois da 175 (gatilho novo e corpo trocado), como o da 167 depois da 168:
+    // a 175 é conferida só pelo registro.
+    privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'],
+      funcoes: ['kidmais168_remarcacao_encerra_ofertas()'], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de

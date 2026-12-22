@@ -1,7 +1,7 @@
 -- Somente leitura. Confere o que a 175 deixa nas três tabelas da 168 que ela altera: colunas e índices de festa_vaga_ofertas,
 -- restrições de festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos (cada conjunto pelo sha256 da lista
 -- ordenada das definições), os gatilhos de festa_vaga_aceites (o da 175 e os dois da 168; definição e estado) e a função
--- kidmais175_* (assinatura e md5 da definição).
+-- kidmais175_* (assinatura e md5 da definição) e a função de remarcação da 168 trocada pela 175 (md5 da definição).
 -- Depois da 175, o postcheck da 168 acusa divergência nessas três tabelas: é esperado (como o da 167 depois da 168).
 DO $$
 BEGIN
@@ -50,5 +50,9 @@ BEGIN
         FROM pg_proc p WHERE p.proname LIKE 'kidmais175\_%')
      IS DISTINCT FROM '720762ee48347698b5762320cbda6269dd3a68fcb23b3db01ba3d8a2aaa579f9' THEN
     RAISE EXCEPTION '175: funções divergentes';
+  END IF;
+  IF (SELECT md5(pg_get_functiondef(to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()'))))
+     IS DISTINCT FROM '13ae615a1e6b1176e5c32d0733e2b19c' THEN
+    RAISE EXCEPTION '175: função de remarcação divergente';
   END IF;
 END $$;

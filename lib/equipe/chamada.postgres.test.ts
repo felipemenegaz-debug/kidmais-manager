@@ -47,8 +47,9 @@ type Convites = { instalado: boolean; chamadaInstalada?: boolean; chamadas?: Lid
 type Conv = {
   comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
   consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<Convites>;
+  MSG_ESTA_NA_ESPERA: string; MOTIVO_NOVA_APROVACAO: string; MOTIVO_RESERVA_REMOVIDA: string;
 };
-type Chm = { MSG_CHAMADA_INDISPONIVEL: string; MSG_PECA_GESTAO_VALOR: string; MSG_INFORME_VALOR: string; MSG_SEM_VAGA_LIVRE: string; MOTIVO_REABERTO: string;
+type Chm = { MSG_CHAMADA_INDISPONIVEL: string; MSG_PECA_GESTAO_VALOR: string; MSG_INFORME_VALOR: string; MSG_SEM_VAGA_LIVRE: string; MOTIVO_REABERTO: string; MSG_FORA_DA_ESPERA: string; MSG_NAO_E_A_PRIMEIRA: string;
   valorPadrao(e: { vaga: number | null; profissional: number | null; regra: number | null; gestao: number | null }): null | { valor: number; origem: string } };
 type Pub = { responderConvitePublico(raw: unknown): Promise<R & { situacao: string; termos?: string }>; CONVITE_ENCERRADO: R; MSG_ESPERA: string };
 type Eq = {
@@ -244,10 +245,12 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
 
     // ---------------------------------------------------------------- Sem a 175: comandos novos 503, antigos iguais
     if (!com175) {
-      await t.test("sem a 175: chamar e reabrir respondem 503 claro; reserva, convite e aceite da F2 e as vagas iguais seguem funcionando", async () => {
+      await t.test("sem a 175: chamar, reabrir e mais vagas iguais respondem 503 claro; reserva, convite e aceite da F2 seguem funcionando", async () => {
         const p = await festaFormal(A);
-        const [v1, v2] = await grupo(p, 2);
-        assert.ok(v2, "mais vagas iguais não depende da 175");
+        const v1 = await novaVaga(p);
+        // Mais vagas iguais também depende da 175 (r2, P2 do Astra): 503 e nenhuma vaga criada.
+        await assert.rejects(eqCmd(p, { acao: "mais_vagas", vagaId: v1, revisao: await revisaoDa(v1), quantidade: 2, confirmarAvisos: true }), erro(503, chm.MSG_CHAMADA_INDISPONIVEL));
+        assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vagas WHERE festa_id = $1::uuid", [p.festaId])).n), 1, "nenhuma vaga criada");
         const ana = await prestador("Ana Sem175 Sintética");
         for (const corpo of [
           { acao: "chamar_pessoas", vagaId: v1, revisao: await revisaoDa(v1), pessoas: [ana], confirmarAvisos: true },
@@ -476,6 +479,16 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       assert.deepEqual(await publico({ acao: "aceitar", segredo: re.segredo, termos: vista.termos }), { situacao: "ACEITA" });
       assert.equal(await titular(v), pedro);
       assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid AND tipo = 'ESPERA_REABERTA'", [v])).n), 1);
+      // Motivo que não fala em desistir: o aviso é só "Abriu uma vaga." (r2, P2 do Astra).
+      const d = await festaFormal(A);
+      const [dv] = await grupo(d, 1, { valorCentavos: 15000 });
+      const dani = await prestador("Dani Troca Sintética"), edu = await prestador("Edu Espera Sintético");
+      const rd = await chamar(d, dv, [dani, edu]);
+      await aceitar(segredoDe(rd, dani));
+      assert.equal((await aceitar(segredoDe(rd, edu))).situacao, "ESPERA");
+      await eqCmd(d, { acao: "remover_titular", vagaId: dv, revisao: await revisaoDa(dv), motivo: "Troca de escala (sintético)" });
+      assert.equal((await chamadaLida(d, rd.chamadaId)).aviso, "Abriu uma vaga. Primeira da espera: Edu");
+
       // Sair da lista de espera pelo link: RECUSADA, motivo próprio.
       const q = await festaFormal(A);
       const [w] = await grupo(q, 1, { valorCentavos: 15000 });
@@ -511,7 +524,7 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       await naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: wes, revisao: revWes, tipo: "PESSOA", nome: "Wes Inativo Sintético", funcoes: [], ativo: false }, gA.ctx()));
       assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE prestador_id = $1::uuid", [wes]), { estado: "REVOGADA", motivo_fim: "O profissional foi inativado." });
 
-      // Prazo: o convite aberto vence; a espera não vence (a ordem da fila é a hora do aceite).
+      // Prazo: o convite aberto vence e a espera também (r2, P2 do Astra), com evento.
       const s = await festaFormal(A);
       const [z] = await grupo(s, 1, { valorCentavos: 15000 });
       const xavi = await prestador("Xavi Fica Sintético"), yara = await prestador("Yara Espera Sintética"), zeca = await prestador("Zeca Vence Sintético");
@@ -523,10 +536,14 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       assert.deepEqual(await publico({ acao: "ver", segredo: segredoDe(rs, zeca) }), pub.CONVITE_ENCERRADO);
       const lidaS = await chamadaLida(s, rs.chamadaId);
       assert.equal(lidaS.convites.find((x) => x.nome.startsWith("Zeca"))!.estado, "VENCIDA");
-      assert.equal(await estado(rs.convites.find((x) => x.prestadorId === yara)!.ofertaId), "ESPERA");
-      assert.equal((await publico({ acao: "ver", segredo: segredoDe(rs, yara) })).situacao, "ESPERA");
+      assert.equal(lidaS.convites.find((x) => x.nome.startsWith("Yara"))!.estado, "VENCIDA", "a leitura já mostra a espera vencida");
+      assert.deepEqual(await publico({ acao: "ver", segredo: segredoDe(rs, yara) }), pub.CONVITE_ENCERRADO);
+      const oYara = rs.convites.find((x) => x.prestadorId === yara)!.ofertaId;
+      assert.equal(await estado(oYara), "VENCIDA");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [oYara])).n), 1);
 
-      // Remarcação: o gatilho da 168 encerra o aberto; a espera não é mais "primeira da espera" e reabrir a encerra.
+      // Remarcação: o gatilho da 168 (trocado pela 175) encerra o aberto e a espera na mesma transação; voltar à data antiga
+      // não traz a espera de volta (r2, P2 do Astra).
       const m = await festaFormal(A);
       const [mv] = await grupo(m, 1, { valorCentavos: 15000 });
       const alice = await prestador("Alice Fica Sintética"), bruno = await prestador("Bruno Espera Sintético"), cris = await prestador("Cris Aberta Sintética");
@@ -534,18 +551,67 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       await aceitar(segredoDe(rm, alice));
       assert.equal((await aceitar(segredoDe(rm, bruno))).situacao, "ESPERA");
       await eqCmd(m, { acao: "remover_titular", vagaId: mv, revisao: await revisaoDa(mv), motivo: "Desistiu (sintético)" });
+      const dataOriginal = m.data;
       await remarcar(m, dataUnica());
       const oBruno = rm.convites.find((x) => x.prestadorId === bruno)!.ofertaId, oCris = rm.convites.find((x) => x.prestadorId === cris)!.ofertaId;
       assert.notEqual(await estado(oCris), "ABERTA", "remarcação encerra o convite aberto");
+      assert.equal(await estado(oBruno), "REVOGADA", "remarcação encerra a espera");
+      await remarcar(m, dataOriginal);
+      assert.equal(await estado(oBruno), "REVOGADA", "voltar à data antiga não traz a espera de volta");
       const lidaM = await chamadaLida(m, rm.chamadaId);
       assert.equal(lidaM.primeiraDaEspera, null, "espera de festa remarcada não é primeira da espera");
       assert.equal(lidaM.aviso, null);
-      assert.equal(lidaM.espera[0].podeReabrir, false);
+      assert.deepEqual(lidaM.espera, [], "a espera encerrada pela remarcação sai da fila");
       assert.deepEqual(await publico({ acao: "ver", segredo: segredoDe(rm, bruno) }), pub.CONVITE_ENCERRADO, "a página não mostra espera de festa remarcada");
-      const enc = await cmd(m, { acao: "reabrir_espera", vagaId: mv, ofertaId: oBruno, prazoMinutos: 120, confirmarAvisos: true }) as R;
-      assert.equal(enc.encerrada, true);
-      assert.equal(enc.segredo, undefined);
+      await assert.rejects(cmd(m, { acao: "reabrir_espera", vagaId: mv, ofertaId: oBruno, prazoMinutos: 120, confirmarAvisos: true }), erro(409, chm.MSG_FORA_DA_ESPERA));
       assert.equal(await estado(oBruno), "REVOGADA");
+    });
+
+    await t.test("fila do grupo: só a primeira elegível reabre; aprovação nova, reserva removida e convite individual tratam a espera", async () => {
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+      const fabi = await prestador("Fabi Fica Sintética"), gil = await prestador("Gil Primeiro Sintético"), hana = await prestador("Hana Segunda Sintética");
+      const revAntes = await revisaoDa(v);
+      const r1 = await chamar(p, v, [fabi, gil]);
+      assert.equal(await revisaoDa(v), revAntes, "chamar não muda a revisão da vaga");
+      // Outra chamada do mesmo grupo antes de a vaga encher: a fila é do grupo, na ordem do aceite.
+      const r2 = await chamar(p, v, [hana]);
+      await aceitar(segredoDe(r1, fabi));
+      assert.equal((await aceitar(segredoDe(r1, gil))).situacao, "ESPERA");
+      assert.equal((await aceitar(segredoDe(r2, hana))).situacao, "ESPERA");
+      await eqCmd(p, { acao: "remover_titular", vagaId: v, revisao: await revisaoDa(v), motivo: "Desistiu (sintético)" });
+      const oGil = r1.convites.find((x) => x.prestadorId === gil)!.ofertaId, oHana = r2.convites[0].ofertaId;
+      const l2 = await chamadaLida(p, r2.chamadaId);
+      assert.equal(l2.espera[0].podeReabrir, false, "a segunda da fila não pode ser reaberta");
+      assert.equal((await chamadaLida(p, r1.chamadaId)).espera[0].podeReabrir, true);
+      await assert.rejects(cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: oHana, prazoMinutos: 120, confirmarAvisos: true }), erro(409, chm.MSG_NAO_E_A_PRIMEIRA));
+      assert.equal(await estado(oHana), "ESPERA");
+      // Na espera desta vaga: convite individual da F2 recusado, com o caminho certo.
+      const reservaGil = (await um("SELECT reserva_id::text AS r, (SELECT aprovacao_id::text FROM festa_vaga_reservas WHERE id = o.reserva_id) AS a FROM festa_vaga_ofertas o WHERE id = $1::uuid", [oGil]));
+      await assert.rejects(cmd(p, { acao: "criar_oferta", vagaId: v, revisao: await revisaoDa(v), reservaId: reservaGil.r, aprovacao: reservaGil.a, prazoMinutos: 120, confirmarAvisos: true }), erro(409, cv.MSG_ESTA_NA_ESPERA));
+      // Aprovação nova com outros termos encerra a espera da reserva (não volta com os termos antigos).
+      const lista = (await ler(p)).vagas.find((x) => x.vagaId === v)!.lista;
+      await cmd(p, { acao: "aprovar_reserva", vagaId: v, lista, revisao: await revisaoDa(v), reservaId: reservaGil.r, valorCentavos: 19000, compensacaoCentavos: 0 });
+      assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oGil]), { estado: "REVOGADA", motivo_fim: cv.MOTIVO_NOVA_APROVACAO });
+      // Agora a Hana é a primeira: reabre, e o convite individual de outra pessoa na âncora segue valendo (a revisão não mudou).
+      assert.equal((await chamadaLida(p, r2.chamadaId)).espera[0].podeReabrir, true);
+      const revReabrir = await revisaoDa(v);
+      const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: oHana, prazoMinutos: 120, confirmarAvisos: true }) as R & { segredo: string };
+      segredos.push(re.segredo);
+      assert.equal(await revisaoDa(v), revReabrir, "reabrir não muda a revisão da vaga");
+      // Reserva removida: a espera dela sai junto, com evento.
+      const q = await festaFormal(A);
+      const [w] = await grupo(q, 1, { valorCentavos: 15000 });
+      const ivo = await prestador("Ivo Fica Sintético"), jade = await prestador("Jade Sai Sintética");
+      const rq = await chamar(q, w, [ivo, jade]);
+      await aceitar(segredoDe(rq, ivo));
+      assert.equal((await aceitar(segredoDe(rq, jade))).situacao, "ESPERA");
+      const oJade = rq.convites.find((x) => x.prestadorId === jade)!.ofertaId;
+      const resJade = (await um("SELECT reserva_id::text AS r FROM festa_vaga_ofertas WHERE id = $1::uuid", [oJade])).r;
+      const listaQ = (await ler(q)).vagas.find((x) => x.vagaId === w)!.lista;
+      await cmd(q, { acao: "remover_reserva", vagaId: w, lista: listaQ, revisao: await revisaoDa(w), reservaId: resJade });
+      assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oJade]), { estado: "REVOGADA", motivo_fim: cv.MOTIVO_RESERVA_REMOVIDA });
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_REVOGADA'", [oJade])).n), 1);
     });
 
     await t.test("critério 7: exportação e mapa de dados classificam a coluna nova", async () => {
@@ -565,10 +631,18 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       const va = await novaVaga(antiga, { funcao: "Garçom", tarefas: "Salão", valorCentavos: 15000 });
       const dora = await prestador("Dora Última Sintética");
       await eqCmd(antiga, { acao: "designar", vagaId: va, revisao: await revisaoDa(va), prestadorId: dora, confirmarAvisos: true });
+      // Uma festa mais recente que a consultada não é "a última antes desta" (r2, P2 do Astra).
+      const meio = await festaFormal(A, "2026-11-20");
+      const vm = await novaVaga(meio, { funcao: "Copeira", tarefas: "Cozinha", valorCentavos: 15000 });
+      await eqCmd(meio, { acao: "designar", vagaId: vm, revisao: await revisaoDa(vm), prestadorId: await prestador("Eli Meio Sintética"), confirmarAvisos: true });
+      const entre = await festaFormal(A, "2026-11-10");
+      const ue = (await ler(entre, opA)).ultimaFesta;
+      assert.equal(ue?.data, "2026-11-01", "para a festa de 10/11, a última é a de 01/11, não a de 20/11");
       const nova = await festaFormal(A);
       const u = (await ler(nova, opA)).ultimaFesta;
       assert.ok(u, "há última festa");
-      const garcons = u!.porFuncao.find((x) => x.funcao === "Garçom");
+      assert.equal(u!.data, "2026-11-20");
+      const garcons = ue!.porFuncao.find((x) => x.funcao === "Garçom");
       assert.ok(garcons?.pessoas.some((x) => x.prestadorId === dora && x.nome === "Dora Última Sintética"));
       assert.ok(!/telefone|valor/i.test(JSON.stringify(u)));
     });

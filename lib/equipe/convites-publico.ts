@@ -144,6 +144,17 @@ async function encerrar(tx: DbExecutor, o: OfertaPublica, motivo: string) {
     tipo: r.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: r.motivo_fim }, criadoEm: r.em });
 }
 
+/**
+ * Conflito novo no aceite: a resposta depende do PRÓPRIO convite (tela B r2, P2 do Astra), não de quantos convites da vaga
+ * venceram agora (com a 175 a vaga pode ter vários). Vencido pelo relógio do banco, vira VENCIDA com evento e a resposta é
+ * convite encerrado; no prazo, "não confirmado" e o convite segue aberto.
+ */
+async function respostaAoConflito(tx: DbExecutor, o: OfertaPublica) {
+  await vencerSePassou(tx, o.empresa_id, o.vaga_id);
+  const atual = (await tx.query<{ estado: string }>('SELECT estado FROM festa_vaga_ofertas WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.id, o.empresa_id])).rows[0];
+  return atual?.estado === 'ABERTA' ? NAO_CONFIRMADO : CONVITE_ENCERRADO;
+}
+
 /** A oferta travada é a mesma que o segredo apontou antes das travas (id, empresa e criador): senão, nada. */
 const mesmaOferta = (o: OfertaPublica | null, pre: OfertaPublica): o is OfertaPublica =>
   !!o && o.id === pre.id && o.empresa_id === pre.empresa_id && o.criado_por === pre.criado_por;
@@ -235,7 +246,7 @@ export async function responderConvitePublico(raw: unknown) {
     // r7 (P2 do Astra): o prazo pode ter vencido durante a espera pelo profissional ou pela leitura dos conflitos. Antes de
     // responder "não confirmado" (que deixa o convite aberto), o relógio do banco é conferido de novo: vencido, a oferta vira
     // VENCIDA com o evento na mesma transação e a resposta é a de convite encerrado, igual à que o painel já mostraria.
-    if (novos.length) return (await vencerSePassou(tx, o.empresa_id, o.vaga_id)) ? CONVITE_ENCERRADO : NAO_CONFIRMADO;
+    if (novos.length) return respostaAoConflito(tx, o);
     const em = await transicao('ACEITA', null);
     if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
     // O instante da transição (o que valeu contra o prazo) é o do aceite imutável, do início da escala, da vaga e do evento
@@ -257,7 +268,7 @@ type Resposta = ReturnType<typeof respostaPublicaSchema.parse>;
  * Convite de chamada em lote (tela B, 175). Ordem de travas: criador (KEY SHARE) → empresa (SHARE) → configuração → fechamento →
  * contrato → fluxo → vagas da função na festa por id (FOR UPDATE, âncora incluída) → oferta → profissional → designação →
  * aceite → evento; a mesma do painel da chamada. O aceite ocupa a âncora se estiver livre, senão a primeira vaga livre do grupo;
- * com o grupo cheio, a oferta vai para a ESPERA (encerrada_em = hora do aceite, ordem da fila; o prazo não vence mais).
+ * com o grupo cheio, a oferta vai para a ESPERA (encerrada_em = hora do aceite, ordem da fila; o prazo do convite continua valendo).
  */
 async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, pre: OfertaPublica) {
   const buffet = await travarEmpresaAtiva(tx, pre);
@@ -268,7 +279,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, 
   const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     origem: 'POSSE_DO_LINK' as const, usuarioId: null };
   if (o.estado === 'ESPERA') {
-    // Na fila: festa remarcada, cancelada ou termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1).
+    // Na fila: o prazo do convite vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. Festa cancelada ou
+    // termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1; a remarcação já encerra pelo gatilho).
+    if (o.vencida) { await vencerSePassou(tx, o.empresa_id, o.vaga_id); return CONVITE_ENCERRADO; }
     if (!ok.ok) return CONVITE_ENCERRADO;
     if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
@@ -331,7 +344,7 @@ async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, 
   const autorizados = new Set(o.conflitos_autorizados);
   const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(livre.inicio), fim: new Date(livre.fim) }, livre.id))
     .filter(c => !autorizados.has(tokenConflito(c)));
-  if (novos.length) return (await vencerSePassou(tx, o.empresa_id, o.vaga_id)) ? CONVITE_ENCERRADO : NAO_CONFIRMADO;
+  if (novos.length) return respostaAoConflito(tx, o);
   const em = await transicao('ACEITA', null);
   if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
   const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)

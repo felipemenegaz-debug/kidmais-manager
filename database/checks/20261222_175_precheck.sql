@@ -28,6 +28,9 @@ BEGIN
       RAISE EXCEPTION '175: restrição % da 168 ausente', item.restricao;
     END IF;
   END LOOP;
+  IF to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()') IS NULL THEN
+    RAISE EXCEPTION '175: função kidmais168_remarcacao_encerra_ofertas da 168 ausente';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
                   WHERE c.relname = 'kidmais168_ofertas_aberta_uk' AND i.indrelid = 'public.festa_vaga_ofertas'::regclass AND i.indisunique) THEN
     RAISE EXCEPTION '175: índice kidmais168_ofertas_aberta_uk da 168 ausente';
