@@ -629,6 +629,14 @@ Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato)
   `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
   `lib/exportacao/colunas-esperadas-177.json`.
 - **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
+## Prazo de quitação do Pix parcelado (176, D-BX-5)
+
+- **Com a 176 no banco**, 1 entidade a mais no grupo Catálogo: `catalogo/pix_prazo_quitacao` (`empresa_pix_prazo_quitacao`: dias antes da
+  festa) e a coluna `prazo_quitacao_pix_dias` em `contrato_versoes`. Nenhuma é segredo nem dado pessoal. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-176.json`.
+- **Sem a 176**, a entidade aparece em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 176, com o retrato).
 
 ## Integração com a 089 (devolução) e migrations futuras
 

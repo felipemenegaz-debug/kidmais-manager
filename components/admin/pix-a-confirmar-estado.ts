@@ -14,8 +14,17 @@ export function estadoPorParcela(linhas: ReadonlyArray<{ parcelaId: string; tipo
 /** Basta uma das duas leituras dizer PRONTO para a baixa manual ficar travada. */
 export const pixProntoNaParcela = (naFaixa: EstadoPix | undefined, naParcela: EstadoPix | null | undefined) => naFaixa === 'PRONTO' || naParcela === 'PRONTO';
 
-/** Só a leitura mais recente vale: `comecar()` devolve quem responde se aquela leitura ainda é a última. */
+/**
+ * Só a leitura mais recente vale: `comecar()` devolve quem responde se aquela leitura ainda é a última. Quem publica fora
+ * de si (a faixa, no mapa da tabela) chama `encerrar()` ao desmontar: as leituras em curso e as que começarem depois não
+ * valem mais, até um novo `montar()`.
+ */
 export function criarUltimaLeitura() {
   let ultima = 0;
-  return { comecar() { const vez = ++ultima; return () => vez === ultima; } };
+  let montada = true;
+  return {
+    montar() { montada = true; },
+    encerrar() { montada = false; ultima += 1; },
+    comecar() { const vez = ++ultima; return () => montada && vez === ultima; },
+  };
 }

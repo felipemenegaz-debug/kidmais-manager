@@ -32,7 +32,7 @@ const prd = require('./conexao-production.cjs');
 const stg = require('./conexao-staging.cjs');
 const s116 = require('./migration-116-staging.cjs');
 
-const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177']);
+const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176']);
 // 132 (Wall-e 1a) e 133 (agenda) são independentes entre si: as duas têm a 131 como antecessora no registro; a 134 segue a 133.
 // A 135 (Wall-e 3b) depende da 060 (legada, fora do registro, conferida pelo precheck); no registro segue a 134, a ordem da promoção.
 // A 136 (destino externo da campanha) também segue a 134: é independente da 135 (outra tabela, sem portão), como a 132 e a 133 em relação à 131.
@@ -106,8 +106,10 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // A 171 (aplicativo do freelancer, M02-F5a) exige a 167 (conferida pelo precheck) e segue a 172 por ordem de chegada, sem portão:
 // cria cinco tabelas novas vazias e não depende da 166, da 168, da 169, da 170 nem da 172.
 // A 177 (opção de somar o Pix à vista ao desconto do dia) segue a 173 só por ordem de chegada, sem portão: exige a 077 (precheck) e só
-// cria uma coluna com padrão falso em empresa_regras_pagamento. Quem juntar a 175 ou a 176 (outras frentes) ajusta esta linha.
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173'});
+// cria uma coluna com padrão falso em empresa_regras_pagamento.
+// A 176 (prazo de quitação do Pix parcelado, D-BX-5) segue a 177 só por ordem de aplicação: cria uma tabela e uma coluna anulável em
+// contrato_versoes, sem depender da 177 nem da equipe. Quem juntar a 175 (outra frente) ajusta esta linha.
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa

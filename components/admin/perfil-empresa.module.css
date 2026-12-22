@@ -259,3 +259,18 @@
 /* Fora do Perfil (tela Assinatura): mesmo recuo e largura dos outros cartões dela. */
 .asaasAvulso { max-width:720px; margin:0 32px 32px; }
 @media (max-width:767px) { .asaasAvulso { margin:0 16px 24px; } }
+/* Prazo de quitação do Pix parcelado (176), dentro do card "Recebimento por Pix". */
+.pixPrazo { margin-top:32px; padding-top:24px; border-top:1px solid var(--border-navy); }
+.pixPrazoTitulo { margin:0 0 16px; color:var(--main-text); font:600 14px/20px var(--admin-font); }
+.pixPrazoLinha { display:flex; flex-wrap:wrap; align-items:center; gap:16px 24px; }
+.pixPrazoCampo { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; color:var(--main-text); font-size:14px; line-height:21px; }
+.pixPrazoCampo input { width:72px; text-align:center; background:var(--input-bg); color:var(--main-text); border:1px solid var(--input-border); border-radius:var(--admin-input-radius); padding:12px; font:400 14px/21px var(--admin-font); }
+.pixPrazoCampo input:focus { outline:none; border-color:var(--primary-violet); background:var(--input-focus-bg); }
+.pixPrazoCampo input:disabled { opacity:.5; cursor:not-allowed; }
+.pixPrazoLinha button { padding:12px 24px; border-radius:var(--admin-input-radius); font:600 14px/20px var(--admin-font); cursor:pointer; }
+.pixPrazoLinha button:disabled { opacity:.5; cursor:not-allowed; }
+.pixPrazoAjuda { margin:12px 0 0; color:var(--secondary-text); font-size:12px; line-height:18px; }
+.pixPrazoErro,.pixPrazoSucesso { margin:12px 0 0; font-size:14px; line-height:21px; }
+.pixPrazoErro { color:#fda4af; }
+.pixPrazoSucesso { color:var(--emerald-accent); }
+@media(max-width:800px){ .pixPrazoCampo input { font-size:16px; line-height:24px; } .pixPrazoLinha button { width:100%; } }
