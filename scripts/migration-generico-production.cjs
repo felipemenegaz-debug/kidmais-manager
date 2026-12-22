@@ -642,8 +642,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'prestadores', 'equipe_pessoas']}}),
   '180': congelar({escopo: 'histórico de festas do freelancer e base da nota (M02-F5b): CREATE TABLE equipe_historico_inicio (uma linha, a hora em que o registro começou), equipe_escala_fatos (o que aconteceu em cada escala, com contestação) e equipe_escala_fato_eventos (histórico do registro); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; exige a 168 e a 171; as FKs pedem SHARE ROW EXCLUSIVE em festa_designacoes, usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT. Só acrescenta.',
     arquivos: [['precheck', 'database/checks/20261222_180_precheck.sql', 'beb7f6569d25e697b8a803ebf19faf042bf4ef8d68ea5c7a3d6f0d8bc75436ee'],
-      ['migration', 'database/migrations/20261222_180_equipe_historico_nota.sql', 'e05a93a7cbeb6746d5073951a2b9c734b3dcffd9dcc04a71066b95d9f21f1e58'],
-      ['postcheck', 'database/checks/20261222_180_postcheck.sql', 'fd6416b2898c5e7c9b72facfccdbe94b919db761ce950383f5ae3097f89c9151']],
+      ['migration', 'database/migrations/20261222_180_equipe_historico_nota.sql', 'b3e2923d14c85dadabd444d7fa40f42f942dfeb3d08bb53305945dbd1c0087e3'],
+      ['postcheck', 'database/checks/20261222_180_postcheck.sql', '41b4549994cce64ab25ed4328953f6bdff18417dfd09894d18e68d22a7a7f04a']],
     criados: [tabela('equipe_historico_inicio'), tabela('equipe_escala_fatos'), tabela('equipe_escala_fato_eventos')],
     // CREATE TABLE no schema; REFERENCES só em tabelas que já existem. Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['festa_designacoes', 'usuarios_administrativos', 'equipe_pessoas']}}),

@@ -143,6 +143,9 @@ test("180: regras do banco — uma linha de começo, quem registra o quê, aviso
     await a.query("SET LOCAL session_replication_role = replica");
     await a.query(novo, ["CUMPRIU", "BUFFET", null, null, null, null, null]);
     await a.query("SET LOCAL session_replication_role = origin");
+    const outra = "INSERT INTO equipe_escala_fato_eventos (designacao_id, empresa_id, revisao, acao, lado, usuario_id, tipo) SELECT designacao_id, gen_random_uuid(), 1, 'REGISTRADO', 'BUFFET', gen_random_uuid(), 'CUMPRIU' FROM equipe_escala_fatos LIMIT 1";
+    await a.query("SAVEPOINT e"); await a.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await assert.rejects(a.query(outra), /kidmais180_eventos_fato_fk/, "evento de outra empresa"); await a.query("ROLLBACK TO SAVEPOINT e");
     await assert.rejects(a.query(CONFIRMA + corpo(DOWN)), /há registros de escala gravados/);
   } finally { await a.query("ROLLBACK"); }
   await a.query("BEGIN");

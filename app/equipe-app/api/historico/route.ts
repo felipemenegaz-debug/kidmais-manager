@@ -1,6 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
-import { comandarHistoricoDoApp, consultarHistoricoDoApp } from '@/lib/equipe-app/historico';
+import { comandarHistoricoDoApp, consultarHistoricoDoApp, paginasPedidas } from '@/lib/equipe-app/historico';
 import { desligada, json, lerCorpo, limitarPublico, respostaDeErro, tokenDoApp, verificarOrigem } from '@/lib/equipe-app/http';
 import { rota } from '@/lib/log/rota';
 
@@ -13,7 +13,7 @@ export const GET = rota("/equipe-app/api/historico", async function GET(request:
   try {
     const limite = await limitarPublico(request, 'LEITURA');
     if (limite) return limite;
-    return json({ ok: true, data: await consultarHistoricoDoApp(tokenDoApp(request)) });
+    return json({ ok: true, data: await consultarHistoricoDoApp(tokenDoApp(request), paginasPedidas(request.nextUrl.searchParams.get('paginas'))) });
   } catch (error) { return respostaDeErro(error); }
 });
 
@@ -24,6 +24,6 @@ export const POST = rota("/equipe-app/api/historico", async function POST(reques
     verificarOrigem(request);
     const limite = await limitarPublico(request, 'LEITURA');
     if (limite) return limite;
-    return json({ ok: true, data: await comandarHistoricoDoApp(await lerCorpo(request), tokenDoApp(request)) });
+    return json({ ok: true, data: await comandarHistoricoDoApp(await lerCorpo(request), tokenDoApp(request), paginasPedidas(request.nextUrl.searchParams.get('paginas'))) });
   } catch (error) { return respostaDeErro(error); }
 });

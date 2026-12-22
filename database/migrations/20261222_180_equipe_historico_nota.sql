@@ -52,6 +52,7 @@ CREATE TABLE public.equipe_escala_fatos (
   resposta text,
   CONSTRAINT kidmais180_fatos_designacao_fk FOREIGN KEY (empresa_id, vaga_id, prestador_id, designacao_id)
     REFERENCES public.festa_designacoes(empresa_id, vaga_id, prestador_id, id),
+  CONSTRAINT kidmais180_fatos_empresa_uk UNIQUE (empresa_id, designacao_id),
   CONSTRAINT kidmais180_fatos_tipo_check CHECK (tipo IN ('CUMPRIU', 'FALTA_SEM_AVISO', 'DESISTIU', 'DISPENSADO_PELO_BUFFET', 'MOTIVO_ACEITO', 'RETIRADO')),
   CONSTRAINT kidmais180_fatos_lado_check CHECK (lado = 'BUFFET' OR (lado = 'PESSOA' AND tipo IN ('DISPENSADO_PELO_BUFFET', 'RETIRADO'))),
   CONSTRAINT kidmais180_fatos_aviso_check CHECK ((avisado_em IS NOT NULL) = (tipo IN ('DESISTIU', 'DISPENSADO_PELO_BUFFET'))),
@@ -78,7 +79,7 @@ CREATE TABLE public.equipe_escala_fato_eventos (
   avisado_em timestamptz,
   texto text,
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT kidmais180_eventos_fato_fk FOREIGN KEY (designacao_id) REFERENCES public.equipe_escala_fatos(designacao_id),
+  CONSTRAINT kidmais180_eventos_fato_fk FOREIGN KEY (empresa_id, designacao_id) REFERENCES public.equipe_escala_fatos(empresa_id, designacao_id),
   CONSTRAINT kidmais180_eventos_usuario_fk FOREIGN KEY (usuario_id) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais180_eventos_pessoa_fk FOREIGN KEY (pessoa_id) REFERENCES public.equipe_pessoas(id),
   CONSTRAINT kidmais180_eventos_acao_check CHECK (acao IN ('REGISTRADO', 'CORRIGIDO', 'CONTESTADO', 'MANTIDO', 'RETIRADO')),

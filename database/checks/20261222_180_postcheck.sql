@@ -39,12 +39,12 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.equipe_escala_fatos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '7cde612f8582209d2771787bf77f3c45f3c5608868a771f11d9c6ea9568a197b' THEN
+     IS DISTINCT FROM '4ffe9c4aac06b705575f65f36a83ca556ddda73e5fe238a5cf340191452c3638' THEN
     RAISE EXCEPTION '180: restrições de equipe_escala_fatos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.equipe_escala_fatos'::regclass)
-     IS DISTINCT FROM '4528810b42f32691711aacb649d48e973534d9034d4049be996af257169e637d' THEN
+     IS DISTINCT FROM '041e94f6b569f91999864eae8cb9dfc786a058f6792b09c1cfe2b05b6520ae2b' THEN
     RAISE EXCEPTION '180: índices de equipe_escala_fatos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod) || ':' || a.attnotnull || ':'
@@ -56,7 +56,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.equipe_escala_fato_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'f7bd8775d238ab7f59b29cb7f8698b6e8d5b6efc1181ebe6ce34ca750afd9660' THEN
+     IS DISTINCT FROM '7db594988043ca7ef664bf0b48f56b39ae03d63ed51a619544b499d3496fd43a' THEN
     RAISE EXCEPTION '180: restrições de equipe_escala_fato_eventos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')

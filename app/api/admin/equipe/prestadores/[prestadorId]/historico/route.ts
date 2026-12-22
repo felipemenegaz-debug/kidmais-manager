@@ -3,7 +3,7 @@ import { exigirApiAdminCrmDisponivel } from '@/lib/http/admin-crm-api';
 import { ambienteFesta } from '@/lib/festas/service';
 import { contexto, desligada, json, respostaDeErro } from '@/lib/equipe/http';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
-import { comandarHistorico, consultarHistorico } from '@/lib/equipe-app/historico';
+import { comandarHistorico, consultarHistorico, paginasPedidas } from '@/lib/equipe-app/historico';
 import { rota } from '@/lib/log/rota';
 
 export const runtime = 'nodejs';
@@ -17,7 +17,7 @@ export const GET = rota("/api/admin/equipe/prestadores/[prestadorId]/historico",
   try {
     await ambienteFesta();
     await exigirApiAdminCrmDisponivel(request);
-    return json({ ok: true, data: await consultarHistorico((await params).prestadorId, contexto(request)) });
+    return json({ ok: true, data: await consultarHistorico((await params).prestadorId, contexto(request), paginasPedidas(request.nextUrl.searchParams.get('paginas'))) });
   } catch (error) { return respostaDeErro(error); }
 });
 
@@ -27,6 +27,6 @@ export const POST = rota("/api/admin/equipe/prestadores/[prestadorId]/historico"
   try {
     await ambienteFesta();
     await exigirApiAdminCrmDisponivel(request);
-    return json({ ok: true, data: await comandarHistorico((await params).prestadorId, await request.json(), contexto(request)) });
+    return json({ ok: true, data: await comandarHistorico((await params).prestadorId, await request.json(), contexto(request), paginasPedidas(request.nextUrl.searchParams.get('paginas'))) });
   } catch (error) { return respostaDeErro(error); }
 });
