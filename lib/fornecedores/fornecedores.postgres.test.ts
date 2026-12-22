@@ -156,7 +156,7 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
       assert.equal(d.revisao, 1);
       const linha = await um("SELECT servicos, telefone, email FROM fornecedores WHERE id = $1::uuid", [d.fornecedorId]);
       assert.deepEqual(linha, { servicos: ["Doces", "Bolo"], telefone: "61999990001", email: "vo@doces.test" });
-      for (const busca of ["vó", "bolo", "9999-0001"]) {
+      for (const busca of ["vó", "bolo", "9999-0001", "+55 (61) 99999-0001"]) {
         const r = await naTela(() => sv.consultarFornecedores(gA.ctx(), { busca }));
         assert.ok(r.fornecedores.some((f) => f.id === d.fornecedorId), `busca "${busca}"`);
       }
@@ -267,7 +267,7 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
       const cadastro = { acao: "criar", chave: randomUUID(), nome: "Repetido Sintético", telefone: "61999990002" };
       const a1 = await naTela(() => sv.comandarFornecedor(cadastro, gA.ctx()));
       assert.deepEqual(await naTela(() => sv.comandarFornecedor(cadastro, gA.ctx())), a1);
-      assert.equal((await um("SELECT count(*)::int AS n FROM fornecedores WHERE nome = 'Repetido Sintético'")).n, 1);
+      assert.equal((await um("SELECT count(*)::int AS n FROM fornecedores WHERE empresa_id = $1::uuid AND nome = 'Repetido Sintético'", [A])).n, 1);
     });
 
     await t.test("festa removida ou contratação cancelada: só consulta", async () => {

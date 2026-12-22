@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { conferirCadastro, ehTelaAntiga, lerServicos, linkTelefone, proximoPasso, reais, telefoneLegivel, textoDoEvento } from './tela.ts';
 import { comandoFornecedorSchema, comandoFornecimentoSchema, telefoneBrasil, termoDeBusca } from './schema.ts';
 
+const T = '(61) 99999-0001';
+
 test('próximo passo: combinado → confirmado → entregue; entregue e cancelado sem ação de destaque', () => {
   assert.deepEqual(proximoPasso('COMBINADO'), { situacao: 'CONFIRMADO', rotulo: 'Marcar como confirmado' });
   assert.deepEqual(proximoPasso('CONFIRMADO'), { situacao: 'ENTREGUE', rotulo: 'Marcar como entregue' });
@@ -23,14 +25,21 @@ test('o que fornece: separa por vírgula, tira repetidos e vazios, sem cortar; 1
   assert.deepEqual(lerServicos(' bolo, doces,,bolo , '), ['bolo', 'doces']);
   const treze = Array.from({ length: 13 }, (_, i) => 's' + i).join(',');
   assert.equal(lerServicos(treze).length, 13, 'nada é descartado em silêncio');
-  assert.match(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: treze }) ?? '', /no máximo 12/);
-  assert.equal(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: Array.from({ length: 12 }, (_, i) => 's' + i).join(',') }), null);
+  assert.match(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: treze, telefone: T }) ?? '', /no máximo 12/);
+  assert.equal(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: Array.from({ length: 12 }, (_, i) => 's' + i).join(','), telefone: T }), null);
 });
 
 test('conferência antes de criar: item só com espaços não cria cadastro nenhum', () => {
-  assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: 'Doce Lar', servicos: '', item: '   ' }) ?? '', /vai fornecer/);
+  assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: 'Doce Lar', servicos: '', telefone: T, item: '   ' }) ?? '', /vai fornecer/);
   assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: '  ', servicos: '', item: 'Bolo' }) ?? '', /nome/);
   assert.equal(conferirCadastro({ tipo: 'item', novo: false, nome: '', servicos: '', item: 'Bolo' }), null);
+});
+
+test('conferência antes de criar: telefone inválido aparece com a mensagem do campo, não a genérica', () => {
+  for (const telefone of ['123', '+1 (202) 555-0123', '(61) 3333-0001 ramal 2'])
+    assert.match(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: '', telefone }) ?? '', /Telefone inválido/, telefone);
+  assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: 'X', servicos: '', telefone: '123', item: 'Bolo' }) ?? '', /Telefone inválido/);
+  assert.equal(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: '', telefone: '(61) 99999-0001' }), null);
 });
 
 test('tela antiga: só a recusa de revisão vencida dispara a recarga', () => {
@@ -41,6 +50,8 @@ test('tela antiga: só a recusa de revisão vencida dispara a recarga', () => {
 });
 
 test('telefone do Brasil: DDI estrangeiro recusado (não vira outro número no link)', () => {
+  assert.equal(telefoneBrasil('(61) 3333-0001 ramal 2'), null, 'ramal não entra no número');
+  assert.equal(telefoneBrasil('61 3333-0001 / 2'), null);
   assert.equal(telefoneBrasil('(61) 99999-0001'), '61999990001');
   assert.equal(telefoneBrasil('+55 61 99999-0001'), '5561999990001');
   assert.equal(telefoneBrasil('+1 (202) 555-0123'), null);
@@ -55,6 +66,8 @@ test('busca: texto literal (curingas escapados) e telefone só quando o termo pa
   assert.equal(termoDeBusca('Bolo 2').digitos, '', 'não procura telefone com "2"');
   assert.equal(termoDeBusca('(61) 9999').digitos, '619999');
   assert.equal(termoDeBusca('61').digitos, '', 'curto demais para telefone');
+  assert.equal(termoDeBusca('+55 (61) 99999-0001').digitos, '61999990001', 'com +55 acha o gravado sem DDI');
+  assert.equal(termoDeBusca('x'.repeat(130)).padrao.length, 120, 'nome inteiro (até 120) conta na busca');
 });
 
 test('histórico: frases humanas; valor só quando a API devolveu (Gestão)', () => {

@@ -28,6 +28,8 @@ export function reais(centavos: number) {
   return (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+import { MSG_TELEFONE_INVALIDO, telefoneBrasil } from './schema.ts';
+
 export const MAX_SERVICOS = 12;
 export const MSG_TELA_ANTIGA_LISTA = 'Este item tinha mudado enquanto você olhava. A lista foi atualizada: confira e repita, se ainda precisar.';
 export const MSG_TELA_ANTIGA_FORM = 'Alguém alterou isto enquanto você editava. A tela foi atualizada e o que você digitou foi mantido: confira e salve de novo.';
@@ -36,9 +38,10 @@ export const MSG_TELA_ANTIGA_FORM = 'Alguém alterou isto enquanto você editava
 export function ehTelaAntiga(erro: unknown) { return typeof erro === 'string' && /alterado por outra operação/i.test(erro); }
 
 /** Conferência antes de enviar: o que o servidor recusaria depois de apagar espaços, dito antes de criar qualquer cadastro. */
-export function conferirCadastro(f: { tipo: 'item' | 'cadastro'; id?: string; novo?: boolean; nome: string; servicos: string; item?: string }): string | null {
+export function conferirCadastro(f: { tipo: 'item' | 'cadastro'; id?: string; novo?: boolean; nome: string; servicos: string; telefone?: string; item?: string }): string | null {
   const cadastra = f.tipo === 'cadastro' || (!f.id && f.novo);
   if (cadastra && !f.nome.trim()) return 'Informe o nome do fornecedor.';
+  if (cadastra && !telefoneBrasil(f.telefone ?? '')) return MSG_TELEFONE_INVALIDO;
   if (cadastra && lerServicos(f.servicos).length > MAX_SERVICOS) return `Em "O que fornece", use no máximo ${MAX_SERVICOS} itens separados por vírgula.`;
   if (cadastra && lerServicos(f.servicos).some(s => s.length > 60)) return 'Cada item de "O que fornece" pode ter até 60 caracteres.';
   if (f.tipo === 'item' && !(f.item ?? '').trim()) return 'Informe o que o fornecedor vai fornecer nesta festa.';

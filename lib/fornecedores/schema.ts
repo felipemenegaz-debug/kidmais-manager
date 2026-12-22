@@ -10,10 +10,13 @@ const revisao = z.number().int().min(1);
 
 /**
  * Telefone obrigatório, do Brasil: DDD + número (10 ou 11 dígitos) ou com o 55 na frente (12 ou 13). Código de outro país
- * ("+1 …") é recusado: guardado só em dígitos ele viraria outro número brasileiro no link de ligar.
+ * ("+1 …") é recusado: guardado só em dígitos ele viraria outro número brasileiro no link de ligar. Letras (ramal, "ou")
+ * também: juntar os dígitos do ramal ao número daria outro telefone.
  */
+export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use só DDD e número do Brasil, sem ramal.';
 export function telefoneBrasil(v: string): string | null {
   const t = v.trim();
+  if (/[^0-9\s()+.-]/.test(t)) return null;
   if (t.startsWith('+') && !/^\+\s*55/.test(t)) return null;
   const d = somenteDigitos(t);
   if (/^[0-9]{10,11}$/.test(d) && !t.startsWith('+')) return d;
@@ -21,7 +24,7 @@ export function telefoneBrasil(v: string): string | null {
 }
 const telefone = z.string().transform((v, ctx) => {
   const d = telefoneBrasil(v);
-  if (!d) { ctx.addIssue({ code: 'custom', message: 'Telefone inválido. Use DDD e número do Brasil.' }); return z.NEVER; }
+  if (!d) { ctx.addIssue({ code: 'custom', message: MSG_TELEFONE_INVALIDO }); return z.NEVER; }
   return d;
 });
 
@@ -66,7 +69,8 @@ export type ComandoFornecimento = z.infer<typeof comandoFornecimentoSchema>;
 
 /** Termo da busca: texto literal (curingas escapados) e, só quando o termo tem cara de telefone, os dígitos. */
 export function termoDeBusca(bruto: string | null | undefined) {
-  const busca = (bruto ?? '').trim().slice(0, 60);
-  const digitos = /^[0-9\s()+.-]+$/.test(busca) ? busca.replace(/\D+/g, '') : '';
+  const busca = (bruto ?? '').trim().slice(0, 120);
+  // Com "+55" na frente, procura pela parte nacional: é assim que o número digitado sem DDI fica gravado.
+  const digitos = /^[0-9\s()+.-]+$/.test(busca) ? busca.replace(/\D+/g, '').replace(/^55(?=[0-9]{10,11}$)/, '') : '';
   return { padrao: busca.replace(/[\\%_]/g, c => '\\' + c), digitos: digitos.length >= 4 ? digitos : '' };
 }
