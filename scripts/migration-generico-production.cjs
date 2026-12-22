@@ -616,8 +616,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
   '172': congelar({escopo: 'fornecedores da festa (M02-F6): três tabelas novas vazias (fornecedores, festa_fornecimentos e fornecedor_eventos), com dois gatilhos de conferência só nas tabelas novas (festa pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; sem conta a pagar; nenhuma linha muda; o código roda com e sem a 172 e a tela fica atrás de EQUIPE_ENABLED',
     arquivos: [['precheck', 'database/checks/20261221_172_precheck.sql', '8b539e9f78103b0f38d175789bf26389ab178e9bc4323b427a338c318b693e33'],
-      ['migration', 'database/migrations/20261221_172_fornecedores_festa.sql', '51b7bffd772ceed423ddddc2abc83bd37bde678abf8f0809227ed4b1625f68a2'],
-      ['postcheck', 'database/checks/20261221_172_postcheck.sql', 'bae902a1476e3c57b49c49c13ad737cb4d8cd3fdc0e5a45108da3964c4e0d2bc']],
+      ['migration', 'database/migrations/20261221_172_fornecedores_festa.sql', 'eecd5b0ded49acc83badf8f5bc64fd516d735bb86db66bfe56cb0a6a15c1017f'],
+      ['postcheck', 'database/checks/20261221_172_postcheck.sql', '94b312a2483faba8bae7df9721bce872ec0d2dff17de50cabff0c1dde1fd1f18']],
     criados: [tabela('fornecedores'), tabela('festa_fornecimentos'), tabela('fornecedor_eventos'),
       funcao('kidmais172_fornecimento_conferir()'), funcao('kidmais172_evento_conferir()')],
     // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais apontam para tabelas

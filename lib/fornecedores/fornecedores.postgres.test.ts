@@ -50,6 +50,8 @@ type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R
 
 const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: number }).status === status && (!re || re.test((e as Error).message));
 const TABELAS_172 = /\b(fornecedores|festa_fornecimentos|fornecedor_eventos)\b/;
+/** Todos os números de uma estrutura (sigilo do valor sem procurar texto dentro de identificadores). */
+const numeros = (x: unknown): number[] => typeof x === "number" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(numeros) : [];
 
 test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout: 600_000 }, async (t) => {
   const c1 = await conectarDescartavel();
@@ -191,7 +193,7 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
       assert.ok(o.itens.every((i) => !("valorCentavos" in i)), "operador não recebe valor");
       assert.ok(!("combinado" in o));
       assert.ok(o.eventos.every((e) => !("valores" in e)), "operador não recebe os valores do histórico");
-      assert.ok(!JSON.stringify(o).includes("35000"), "nenhum valor em lugar nenhum da resposta do operador");
+      assert.ok(!numeros(o).includes(35000), "nenhum valor em lugar nenhum da resposta do operador");
       // Operador edita sem enviar valor: o valor fica.
       await editarItem(pA.festaId, { id: x.itemId, revisao: 1, item: "Arco de balões", situacao: "CONFIRMADO", observacao: "Cores azul e branco" }, opA);
       assert.equal((await um("SELECT valor_centavos::int AS v FROM festa_fornecimentos WHERE id = $1::uuid", [x.itemId])).v, 35000);
@@ -206,8 +208,8 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
         ["FORNECIMENTO_ATUALIZADO", "Gestão A"], ["FORNECIMENTO_ATUALIZADO", "Gestão A"]]);
       assert.deepEqual(g.eventos[3].valores, { antes: 35000, depois: 38000 });
       assert.equal(g.eventos[2].valores, null, "edição do operador não toca valor");
-      const dados = (await c3.query("SELECT dados::text AS d FROM fornecedor_eventos WHERE festa_id = $1::uuid", [pA.festaId])).rows.map((r) => r.d).join("|");
-      assert.ok(!/35000|38000/.test(dados), "valor nunca vai para dados");
+      const dados = (await c3.query("SELECT dados FROM fornecedor_eventos WHERE festa_id = $1::uuid", [pA.festaId])).rows.flatMap((r) => numeros(r.dados));
+      assert.ok(!dados.includes(35000) && !dados.includes(38000), "valor nunca vai para dados");
     });
 
     await t.test("fornecedor inativo não entra em vínculo novo; o vínculo antigo continua visível", async () => {
@@ -284,6 +286,43 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
       const r = await ler(pR.festaId);
       assert.deepEqual([r.removida, r.podeOperar], [true, false]);
       await assert.rejects(vincular_(pR.festaId, { fornecedorId: f.fornecedorId, item: "Bolo" }), /removida/);
+    });
+
+    await t.test("cadastro no máximo do schema com texto multibyte: cria e depois inativa (histórico cabe)", async () => {
+      const servicos = Array.from({ length: 12 }, (_, i) => String.fromCharCode(0x4e00 + i) + "語".repeat(59));
+      const corpo = { nome: "語".repeat(120), servicos, telefone: "61999990002", email: "grande@fornecedores.test", observacoes: "語".repeat(500) };
+      const f = await novo(corpo, gB);
+      const e = await naTela(() => sv.comandarFornecedor({ acao: "editar", chave: randomUUID(), id: f.fornecedorId, revisao: 1, ...corpo, ativo: false }, gB.ctx()));
+      assert.equal(e.revisao, 2);
+      const t2 = (await um("SELECT octet_length(dados::text) AS n FROM fornecedor_eventos WHERE fornecedor_id = $1::uuid AND tipo = 'FORNECEDOR_ATUALIZADO'", [f.fornecedorId])).n;
+      assert.ok(t2 > 8000 && t2 <= 32000, `evento de ${t2} bytes cabe no limite`);
+    });
+
+    await t.test("busca literal: A_B não acha AXB; \"Bolo 2\" não procura no telefone", async () => {
+      const ab = await novo({ nome: "A_B Sintético", telefone: "61922220000" }, gB), axb = await novo({ nome: "AXB Sintético", telefone: "61922220001" }, gB);
+      const r = await naTela(() => sv.consultarFornecedores(gB.ctx(), { busca: "A_B" }));
+      assert.ok(r.fornecedores.some((f) => f.id === ab.fornecedorId) && !r.fornecedores.some((f) => f.id === axb.fornecedorId));
+      const b2 = await naTela(() => sv.consultarFornecedores(gB.ctx(), { busca: "Bolo 2" }));
+      assert.ok(!b2.fornecedores.some((f) => f.id === ab.fornecedorId || f.id === axb.fornecedorId), "telefone com 2 não entra");
+    });
+
+    await t.test("muitos ativos: a festa avisa que há mais e a busca acha e vincula o que ficou fora da lista", async () => {
+      await c3.query(`INSERT INTO fornecedores (empresa_id, nome, telefone, criado_por) SELECT $1::uuid, 'Lote ' || lpad(g::text, 4, '0'), '61988880000', $2::uuid
+        FROM generate_series(1, 501) g`, [B, gB.u]);
+      const ultimo = await novo({ nome: "Zz Último Sintético", telefone: "61933330000" }, gB);
+      const g = await ler(pB.festaId, gB) as DaFesta & { disponiveisMais?: boolean };
+      assert.equal(g.disponiveis.length, 500);
+      assert.equal(g.disponiveisMais, true);
+      assert.ok(!g.disponiveis.some((d) => d.id === ultimo.fornecedorId), "ficou fora da lista da festa");
+      const lista = await naTela(() => sv.consultarFornecedores(gB.ctx())) as { total: number; mais?: boolean };
+      assert.equal(lista.total, 200); assert.equal(lista.mais, true);
+      const achou = await naTela(() => sv.consultarFornecedores(gB.ctx(), { busca: "Zz Último" }));
+      assert.deepEqual(achou.fornecedores.map((f) => f.id), [ultimo.fornecedorId]);
+      const x = await vincular_(pB.festaId, { fornecedorId: ultimo.fornecedorId, item: "Som" }, gB);
+      // Banco: o evento do item tem de apontar para o mesmo fornecedor do item.
+      const outro = (await um("SELECT id::text AS id FROM fornecedores WHERE empresa_id = $1::uuid AND nome = 'Lote 0001'", [B])).id;
+      await assert.rejects(c3.query(`INSERT INTO fornecedor_eventos (empresa_id, festa_id, fornecimento_id, fornecedor_id, tipo, usuario_id)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'FORNECIMENTO_ATUALIZADO', $5::uuid)`, [B, pB.festaId, x.itemId, outro, gB.u]), { code: "23503" });
     });
 
     await t.test("nenhuma conta a pagar criada ou alterada", async () => {

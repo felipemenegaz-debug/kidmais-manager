@@ -69,3 +69,6 @@
 @media(max-width:600px){.card .card.editor{padding:12px}}
 /* M02-F6: na aba Fornecedores a ação de destaque vence a regra genérica de botão (.page button:not(.cta), mais específica que .page .primary). */
 .page .fornecedores button.primary{background:var(--admin-primary);border-color:transparent;color:#fff}
+.page .fornecedoresBusca{align-items:flex-end}
+.page .fornecedoresBusca label{flex:1 1 220px;margin:0}
+.page .fornecedoresBusca .fornecedoresBuscaFim{flex:0 0 auto;align-self:flex-end}

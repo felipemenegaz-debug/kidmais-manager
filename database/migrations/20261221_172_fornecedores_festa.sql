@@ -9,7 +9,8 @@
 --      Gestão); `dados` nunca leva valor.
 -- 4. Amarração pela cadeia real (festas não tem empresa_id): gatilhos de conferência nas tabelas NOVAS garantem que a festa
 --    do fornecimento e a do evento são da empresa da linha (festa → contrato → fechamento → empresa); FKs compostas prendem o
---    fornecedor à empresa e o evento ao fornecimento da mesma festa.
+--    fornecedor à empresa e o evento ao fornecimento da mesma festa e do mesmo fornecedor. O limite de dados (32000 bytes) cabe
+--    o maior evento válido (cadastro antes e depois com texto multibyte no máximo do schema).
 -- Nenhuma conta a pagar é criada ou alterada. Nada muda em tabela existente (nenhum gatilho em tabela existente).
 -- Exige a 016 (festas), a 043 (empresas), a 013 (usuários) e a 009 (contratos). Antecessora no registro: 170.
 -- O código roda com e sem esta migration: a presença é conferida no catálogo a cada uso.
@@ -75,7 +76,7 @@ CREATE TABLE public.festa_fornecimentos (
   CONSTRAINT kidmais172_fornecimentos_fornecedor_fk FOREIGN KEY (empresa_id, fornecedor_id) REFERENCES public.fornecedores(empresa_id, id),
   CONSTRAINT kidmais172_fornecimentos_criado_por_fk FOREIGN KEY (criado_por) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais172_fornecimentos_empresa_uk UNIQUE (empresa_id, id),
-  CONSTRAINT kidmais172_fornecimentos_festa_uk UNIQUE (empresa_id, id, festa_id),
+  CONSTRAINT kidmais172_fornecimentos_festa_uk UNIQUE (empresa_id, id, festa_id, fornecedor_id),
   CONSTRAINT kidmais172_fornecimentos_item_check CHECK (char_length(btrim(item)) BETWEEN 1 AND 120),
   CONSTRAINT kidmais172_fornecimentos_valor_check CHECK (valor_centavos BETWEEN 0 AND 99999999),
   CONSTRAINT kidmais172_fornecimentos_situacao_check CHECK (situacao IN ('COMBINADO', 'CONFIRMADO', 'ENTREGUE', 'CANCELADO')),
@@ -101,7 +102,7 @@ CREATE TABLE public.fornecedor_eventos (
   criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT kidmais172_eventos_empresa_fk FOREIGN KEY (empresa_id) REFERENCES public.empresas(id),
   CONSTRAINT kidmais172_eventos_festa_fk FOREIGN KEY (festa_id) REFERENCES public.festas(id),
-  CONSTRAINT kidmais172_eventos_fornecimento_fk FOREIGN KEY (empresa_id, fornecimento_id, festa_id) REFERENCES public.festa_fornecimentos(empresa_id, id, festa_id),
+  CONSTRAINT kidmais172_eventos_fornecimento_fk FOREIGN KEY (empresa_id, fornecimento_id, festa_id, fornecedor_id) REFERENCES public.festa_fornecimentos(empresa_id, id, festa_id, fornecedor_id),
   CONSTRAINT kidmais172_eventos_fornecedor_fk FOREIGN KEY (empresa_id, fornecedor_id) REFERENCES public.fornecedores(empresa_id, id),
   CONSTRAINT kidmais172_eventos_usuario_fk FOREIGN KEY (usuario_id) REFERENCES public.usuarios_administrativos(id),
   CONSTRAINT kidmais172_eventos_chave_uk UNIQUE (empresa_id, chave_idempotencia),
@@ -109,7 +110,7 @@ CREATE TABLE public.fornecedor_eventos (
   CONSTRAINT kidmais172_eventos_fornecimento_tem_festa_check CHECK ((fornecimento_id IS NULL) = (festa_id IS NULL)),
   CONSTRAINT kidmais172_eventos_chave_check CHECK ((chave_idempotencia IS NULL) = (payload_hash IS NULL)),
   CONSTRAINT kidmais172_eventos_hash_check CHECK (payload_hash ~ '^[0-9a-f]{64}$'),
-  CONSTRAINT kidmais172_eventos_dados_check CHECK (jsonb_typeof(dados) = 'object' AND octet_length(dados::text) <= 8000),
+  CONSTRAINT kidmais172_eventos_dados_check CHECK (jsonb_typeof(dados) = 'object' AND octet_length(dados::text) <= 32000),
   CONSTRAINT kidmais172_eventos_valores_check CHECK (valores IS NULL OR (jsonb_typeof(valores) = 'object' AND octet_length(valores::text) <= 2000))
 );
 CREATE INDEX kidmais172_eventos_festa_idx ON public.fornecedor_eventos (empresa_id, festa_id, criado_em) WHERE festa_id IS NOT NULL;

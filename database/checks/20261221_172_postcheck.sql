@@ -37,12 +37,12 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.festa_fornecimentos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'aec7d4f17d0de7f678d0808e43e53de346e1c4b2e1a8ace1a91364b0fe6db71a' THEN
+     IS DISTINCT FROM '7368f22143e4d067ab22c856ae51f9d10fc47b0bfba7ebfef12c277f38db7d8b' THEN
     RAISE EXCEPTION '172: restrições de festa_fornecimentos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
         FROM pg_index WHERE indrelid = 'public.festa_fornecimentos'::regclass)
-     IS DISTINCT FROM 'fa1efe2c3c68424b5ac99528cc17803b6343edfef1b536b69fc28da1c2c132ba' THEN
+     IS DISTINCT FROM '11da0c9b371f1d2de1a4f8bd0a528f206f8c923bb4efd385808fd68ddb2c4ea4' THEN
     RAISE EXCEPTION '172: índices de festa_fornecimentos divergentes';
   END IF;
 
@@ -55,7 +55,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.fornecedor_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM '79dc85c555ad38c99b4f26e647b969ff630f3a732cddf5ae1b08352e4fb80ec7' THEN
+     IS DISTINCT FROM 'f887b709f9a4f5177c1bbe12a93708ce6438d1b1acab2bb401051661eadf8fe4' THEN
     RAISE EXCEPTION '172: restrições de fornecedor_eventos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')

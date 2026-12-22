@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lerServicos, linkTelefone, proximoPasso, reais, telefoneLegivel, textoDoEvento } from './tela.ts';
-import { comandoFornecedorSchema, comandoFornecimentoSchema } from './schema.ts';
+import { conferirCadastro, ehTelaAntiga, lerServicos, linkTelefone, proximoPasso, reais, telefoneLegivel, textoDoEvento } from './tela.ts';
+import { comandoFornecedorSchema, comandoFornecimentoSchema, telefoneBrasil, termoDeBusca } from './schema.ts';
 
 test('próximo passo: combinado → confirmado → entregue; entregue e cancelado sem ação de destaque', () => {
   assert.deepEqual(proximoPasso('COMBINADO'), { situacao: 'CONFIRMADO', rotulo: 'Marcar como confirmado' });
@@ -19,9 +19,42 @@ test('telefone legível e link de ligação (só link, nada é enviado)', () => 
   assert.equal(linkTelefone('5561999990001'), 'tel:+5561999990001');
 });
 
-test('o que fornece: separa por vírgula, tira repetidos e vazios, no máximo 12', () => {
+test('o que fornece: separa por vírgula, tira repetidos e vazios, sem cortar; 13 itens é recusado antes do envio', () => {
   assert.deepEqual(lerServicos(' bolo, doces,,bolo , '), ['bolo', 'doces']);
-  assert.equal(lerServicos(Array.from({ length: 20 }, (_, i) => 's' + i).join(',')).length, 12);
+  const treze = Array.from({ length: 13 }, (_, i) => 's' + i).join(',');
+  assert.equal(lerServicos(treze).length, 13, 'nada é descartado em silêncio');
+  assert.match(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: treze }) ?? '', /no máximo 12/);
+  assert.equal(conferirCadastro({ tipo: 'cadastro', nome: 'X', servicos: Array.from({ length: 12 }, (_, i) => 's' + i).join(',') }), null);
+});
+
+test('conferência antes de criar: item só com espaços não cria cadastro nenhum', () => {
+  assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: 'Doce Lar', servicos: '', item: '   ' }) ?? '', /vai fornecer/);
+  assert.match(conferirCadastro({ tipo: 'item', novo: true, nome: '  ', servicos: '', item: 'Bolo' }) ?? '', /nome/);
+  assert.equal(conferirCadastro({ tipo: 'item', novo: false, nome: '', servicos: '', item: 'Bolo' }), null);
+});
+
+test('tela antiga: só a recusa de revisão vencida dispara a recarga', () => {
+  assert.ok(ehTelaAntiga('Este item foi alterado por outra operação. Atualize a tela.'));
+  assert.ok(ehTelaAntiga('Este fornecedor foi alterado por outra operação. Atualize a tela.'));
+  assert.ok(!ehTelaAntiga('Telefone inválido.'));
+  assert.ok(!ehTelaAntiga(undefined));
+});
+
+test('telefone do Brasil: DDI estrangeiro recusado (não vira outro número no link)', () => {
+  assert.equal(telefoneBrasil('(61) 99999-0001'), '61999990001');
+  assert.equal(telefoneBrasil('+55 61 99999-0001'), '5561999990001');
+  assert.equal(telefoneBrasil('+1 (202) 555-0123'), null);
+  assert.equal(telefoneBrasil('12025550123'), '12025550123', 'sem +, 11 dígitos é DDD 12 do Brasil');
+  assert.equal(telefoneBrasil('123'), null);
+  assert.equal(telefoneBrasil('999999999999'), null, '12 dígitos só com 55 na frente');
+});
+
+test('busca: texto literal (curingas escapados) e telefone só quando o termo parece telefone', () => {
+  assert.deepEqual(termoDeBusca('A_B'), { padrao: 'A\\_B', digitos: '' });
+  assert.deepEqual(termoDeBusca('100%'), { padrao: '100\\%', digitos: '' });
+  assert.equal(termoDeBusca('Bolo 2').digitos, '', 'não procura telefone com "2"');
+  assert.equal(termoDeBusca('(61) 9999').digitos, '619999');
+  assert.equal(termoDeBusca('61').digitos, '', 'curto demais para telefone');
 });
 
 test('histórico: frases humanas; valor só quando a API devolveu (Gestão)', () => {

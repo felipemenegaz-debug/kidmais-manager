@@ -4,7 +4,7 @@ import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
 import { desfecho, MSG_RESULTADO_INCERTO } from '@/lib/equipe/comando-pendente';
-import { lerServicos, linkTelefone, proximoPasso, quando, reais, ROTULO_SITUACAO, telefoneLegivel, textoDoEvento, type EventoTela, type Situacao } from '@/lib/fornecedores/tela';
+import { conferirCadastro, ehTelaAntiga, lerServicos, linkTelefone, MSG_TELA_ANTIGA_FORM, MSG_TELA_ANTIGA_LISTA, proximoPasso, quando, reais, ROTULO_SITUACAO, telefoneLegivel, textoDoEvento, type EventoTela, type Situacao } from '@/lib/fornecedores/tela';
 import styles from './festa.module.css';
 
 /**
@@ -16,12 +16,14 @@ import styles from './festa.module.css';
  * - Fornecedor novo dentro do formulário: primeiro o cadastro, depois o vínculo; se o vínculo falhar, o formulário já aponta
  *   para o cadastro criado (repetir não cria outro).
  * - O formulário abre à vista e recebe o foco no primeiro campo.
+ * - Recusa por tela antiga recarrega a lista (e atualiza o formulário aberto, mantendo o que foi digitado).
+ * - Muitos fornecedores ativos (`disponiveisMais`): o formulário procura no cadastro em vez de só listar.
  */
 
 type Fornecedor = { id: string; nome: string; servicos: string[]; telefone: string; email: string | null; observacoes: string; ativo: boolean; revisao: number };
 type Item = { id: string; revisao: number; item: string; situacao: Situacao; observacao: string; valorCentavos?: number | null;
   fornecedor: { id: string; nome: string; telefone: string; email: string | null; ativo: boolean } };
-type Dados = { cancelada: boolean; removida: boolean; podeOperar: boolean; veValores: boolean; itens: Item[]; disponiveis: Fornecedor[];
+type Dados = { cancelada: boolean; removida: boolean; podeOperar: boolean; veValores: boolean; itens: Item[]; disponiveis: Fornecedor[]; disponiveisMais?: boolean;
   combinado?: { totalCentavos: number; semValor: number }; eventos: (EventoTela & { itemId: string | null })[] };
 type FormItem = { tipo: 'item'; id?: string; revisao?: number; fornecedorId: string; novo: boolean; nome: string; servicos: string; telefone: string; email: string;
   item: string; situacao: Situacao; valor: string; observacao: string };
@@ -39,17 +41,19 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
   const [form, setForm] = useState<Form | null>(null), [envio, setEnvio] = useState<Envio>({ fase: 'LIVRE' });
   const [erro, setErro] = useState(''), [nota, setNota] = useState('');
   const [cadastros, setCadastros] = useState<Fornecedor[] | null>(null), [busca, setBusca] = useState(''), [inativos, setInativos] = useState(false), [erroCadastros, setErroCadastros] = useState('');
-  const editorRef = useRef<HTMLFormElement>(null), alertaRef = useRef<HTMLDivElement>(null);
+  const [procura, setProcura] = useState(''), [achados, setAchados] = useState<Fornecedor[] | null>(null), [procurando, setProcurando] = useState(false);
+  const editorRef = useRef<HTMLFormElement>(null), alertaRef = useRef<HTMLDivElement>(null), inicialRef = useRef('');
   const url = `/api/admin/festas/${festaId}/equipe/fornecedores`;
   const livre = envio.fase === 'LIVRE';
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (): Promise<Dados | null> => {
     try {
       const r = await adminFetch(url).then(x => x.json()) as Resposta;
       if (!r.ok) throw new Error(r.erro);
-      setDados(r.data as unknown as Dados); setErroCarga('');
-      return true;
-    } catch (e) { setErroCarga(erroHumano(e instanceof Error && e.message ? e.message : 'Não foi possível carregar os fornecedores.')); return false; }
+      const d = r.data as unknown as Dados;
+      setDados(d); setErroCarga('');
+      return d;
+    } catch (e) { setErroCarga(erroHumano(e instanceof Error && e.message ? e.message : 'Não foi possível carregar os fornecedores.')); return null; }
     finally { setCarregando(false); }
   }, [url]);
   useEffect(() => {
@@ -61,14 +65,28 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     return () => { ativo = false; };
   }, [url]);
 
-  const carregarCadastros = useCallback(async () => {
+  const carregarCadastros = useCallback(async (): Promise<Fornecedor[] | null> => {
     try {
       const q = new URLSearchParams({ busca: busca.trim(), ...(inativos ? { inativos: '1' } : {}) });
       const r = await adminFetch(`/api/admin/equipe/fornecedores?${q}`).then(x => x.json()) as Resposta;
       if (!r.ok) throw new Error(r.erro);
-      setCadastros((r.data as { fornecedores: Fornecedor[] }).fornecedores); setErroCadastros('');
-    } catch (e) { setErroCadastros(erroHumano(e instanceof Error && e.message ? e.message : 'Não foi possível carregar o cadastro.')); }
+      const lista = (r.data as { fornecedores: Fornecedor[] }).fornecedores;
+      setCadastros(lista); setErroCadastros('');
+      return lista;
+    } catch (e) { setErroCadastros(erroHumano(e instanceof Error && e.message ? e.message : 'Não foi possível carregar o cadastro.')); return null; }
   }, [busca, inativos]);
+
+  /** Procura entre os ativos do cadastro (quando a lista do formulário não traz todos). */
+  async function procurarFornecedor() {
+    if (!procura.trim() || procurando) return;
+    setProcurando(true);
+    try {
+      const r = await adminFetch(`/api/admin/equipe/fornecedores?${new URLSearchParams({ busca: procura.trim() })}`).then(x => x.json()) as Resposta;
+      if (!r.ok) throw new Error(r.erro);
+      setAchados((r.data as { fornecedores: Fornecedor[] }).fornecedores.filter(f => f.ativo));
+    } catch (e) { setErro(erroHumano(e instanceof Error && e.message ? e.message : 'Não foi possível procurar no cadastro.')); }
+    finally { setProcurando(false); }
+  }
 
   // Formulário à vista e com foco no primeiro campo ao abrir ou trocar de alvo.
   const alvo = form ? `${form.tipo}:${form.id ?? 'novo'}` : '';
@@ -92,14 +110,36 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     if ((falhou ? desfecho({ falhou: true }) : desfecho({ status, corpo: resposta })) === 'INCERTO') { setEnvio({ fase: 'INCERTO', url: destino, corpo }); return null; }
     setEnvio({ fase: 'LIVRE' });
     const r = resposta as Resposta;
+    if (!r.ok && ehTelaAntiga(r.erro)) { await atualizarDepoisDeConflito(); return null; }
     if (!r.ok) { setErro(erroHumano(r.erro)); return null; }
     return r.data ?? {};
   }
 
+  /** Outra pessoa mexeu antes: recarrega e, se houver formulário aberto, segue com a revisão nova e o que foi digitado. */
+  async function atualizarDepoisDeConflito() {
+    const novos = await carregar();
+    const lista = cadastros ? await carregarCadastros() : null;
+    setForm(f => {
+      if (!f || !f.id) return f;
+      const atual = f.tipo === 'item' ? novos?.itens.find(x => x.id === f.id) : lista?.find(x => x.id === f.id);
+      return atual ? { ...f, revisao: atual.revisao } : f;
+    });
+    setErro(form ? MSG_TELA_ANTIGA_FORM : MSG_TELA_ANTIGA_LISTA);
+  }
+
+  /** Fornecedor criado dentro do formulário entra na lista para o Salvar seguinte (sem cadastrar de novo). */
+  function incluirDisponivel(id: string, revisao: number, f: FormItem) {
+    const novo: Fornecedor = { id, nome: f.nome.trim(), servicos: lerServicos(f.servicos), telefone: f.telefone, email: null, observacoes: '', ativo: true, revisao };
+    setDados(d => (d && !d.disponiveis.some(x => x.id === id) ? { ...d, disponiveis: [novo, ...d.disponiveis] } : d));
+    setAchados(a => (a && !a.some(x => x.id === id) ? [novo, ...a] : a));
+    setForm(atual => (atual && atual.tipo === 'item' ? { ...atual, novo: false, fornecedorId: id } : atual));
+  }
+
   function abrir(f: Form) {
     if (!livre) return;
-    if (form && !window.confirm('Descartar o que você digitou?')) return;
-    setErro(''); setNota(''); setForm(f);
+    if (form && JSON.stringify(form) !== inicialRef.current && !window.confirm('Descartar o que você digitou?')) return;
+    inicialRef.current = JSON.stringify(f);
+    setErro(''); setNota(''); setProcura(''); setAchados(null); setForm(f);
   }
   const abrirNovoItem = () => abrir({ tipo: 'item', fornecedorId: '', novo: (dados?.disponiveis.length ?? 0) === 0, nome: '', servicos: '', telefone: '', email: '',
     item: '', situacao: 'COMBINADO', valor: '', observacao: '' });
@@ -117,6 +157,8 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
   async function salvar(ev: FormEvent) {
     ev.preventDefault();
     if (!form || !livre || !dados) return;
+    const falta = conferirCadastro(form);
+    if (falta) { setErro(falta); return; }
     if (form.tipo === 'cadastro') {
       const corpo = { acao: form.id ? 'editar' : 'criar', chave: crypto.randomUUID(), ...(form.id ? { id: form.id, revisao: form.revisao } : {}),
         nome: form.nome, servicos: lerServicos(form.servicos), telefone: form.telefone, email: form.email, observacoes: form.observacoes, ativo: form.ativo };
@@ -135,7 +177,7 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
         telefone: form.telefone, email: form.email, ativo: true });
       if (!criado || typeof criado.fornecedorId !== 'string') return;
       fornecedorId = criado.fornecedorId;
-      setForm({ ...form, novo: false, fornecedorId });
+      incluirDisponivel(fornecedorId, typeof criado.revisao === 'number' ? criado.revisao : 1, form);
     }
     if (!form.id && !fornecedorId) { setErro('Escolha o fornecedor.'); return; }
     const corpo = form.id
@@ -156,7 +198,7 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     const r = await postar(destino, corpo);
     if (!r) return;
     if (destino === url || corpo.acao === 'editar' || form?.tipo === 'cadastro') await concluir('Salvo.');
-    else if (form?.tipo === 'item' && typeof r.fornecedorId === 'string') { setForm({ ...form, novo: false, fornecedorId: r.fornecedorId }); setNota('Fornecedor cadastrado. Clique em Salvar para adicioná-lo à festa.'); }
+    else if (form?.tipo === 'item' && typeof r.fornecedorId === 'string') { incluirDisponivel(r.fornecedorId, typeof r.revisao === 'number' ? r.revisao : 1, form); setNota('Fornecedor cadastrado. Clique em Salvar para adicioná-lo à festa.'); }
   }
   async function conferir() {
     if (envio.fase !== 'INCERTO') return;
@@ -187,6 +229,8 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     <div ref={alertaRef} aria-live="polite">
       {nota && <p className={styles.success}>{nota}</p>}
       {erro && <div className={styles.warning} role="alert"><p>{erro}</p></div>}
+      {erroCarga && <div className={styles.warning} role="alert"><p>A lista pode estar desatualizada. {erroCarga}</p>
+        <div className={styles.actions}><button onClick={() => void carregar()}>Tentar de novo</button></div></div>}
       {envio.fase === 'INCERTO' && <div className={styles.warning} role="alert"><p>{MSG_RESULTADO_INCERTO}</p>
         <div className={styles.actions}><button className={styles.primary} onClick={() => void tentarDeNovo()}>Tentar de novo</button><button onClick={() => void conferir()}>Conferir o que foi salvo</button></div></div>}
     </div>
@@ -195,10 +239,16 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
       <h3 id="fornecedores-editor">{form.tipo === 'cadastro' ? (form.id ? 'Editar cadastro do fornecedor' : 'Cadastrar fornecedor') : form.id ? 'Editar item' : 'Adicionar fornecedor à festa'}</h3>
       <fieldset disabled={!livre}>
         {form.tipo === 'item' && !form.id && <>
+          {dados.disponiveisMais && <div className={`${styles.actions} ${styles.fornecedoresBusca}`}>
+            <label>Procurar fornecedor <small className={styles.muted}>(são muitos: procure pelo nome, o que fornece ou telefone)</small>
+              <input value={procura} onChange={e => setProcura(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void procurarFornecedor(); } }} autoComplete="off" /></label>
+            <button type="button" onClick={() => void procurarFornecedor()} disabled={procurando || !procura.trim()}>{procurando ? 'Procurando…' : 'Procurar'}</button>
+          </div>}
+          {achados?.length === 0 && <p className={styles.muted}>Nenhum fornecedor ativo encontrado com esse termo.</p>}
           {dados.disponiveis.length > 0 && <label>Fornecedor
             <select value={form.novo ? '__novo' : form.fornecedorId} onChange={e => { const v = e.target.value; setForm(f => (f && f.tipo === 'item' ? { ...f, novo: v === '__novo', fornecedorId: v === '__novo' ? '' : v } : f)); }} required>
               <option value="">Escolha…</option>
-              {dados.disponiveis.map(d => <option key={d.id} value={d.id}>{d.nome}{d.servicos.length ? ` — ${d.servicos.join(', ')}` : ''}</option>)}
+              {(achados ?? dados.disponiveis).map(d => <option key={d.id} value={d.id}>{d.nome}{d.servicos.length ? ` — ${d.servicos.join(', ')}` : ''}</option>)}
               <option value="__novo">+ Cadastrar fornecedor novo</option>
             </select></label>}
           {form.novo && <>
@@ -254,10 +304,10 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     <details className={styles.card} onToggle={e => { if ((e.target as HTMLDetailsElement).open && !cadastros) void carregarCadastros(); }}>
       <summary><strong>Fornecedores cadastrados</strong></summary>
       <p className={styles.muted}>O cadastro vale para todas as festas. Mudar o contato aqui não altera o que já foi combinado.</p>
-      <form className={styles.actions} onSubmit={e => { e.preventDefault(); void carregarCadastros(); }} role="search">
-        <label style={{ flex: '1 1 220px', margin: 0 }}>Buscar por nome, o que fornece ou telefone<input value={busca} onChange={e => setBusca(e.target.value)} autoComplete="off" /></label>
-        <label style={{ margin: 0, alignSelf: 'end' }}><input type="checkbox" checked={inativos} onChange={e => setInativos(e.target.checked)} />Mostrar inativos</label>
-        <button type="submit" style={{ alignSelf: 'end' }}>Buscar</button>
+      <form className={`${styles.actions} ${styles.fornecedoresBusca}`} onSubmit={e => { e.preventDefault(); void carregarCadastros(); }} role="search">
+        <label>Buscar por nome, o que fornece ou telefone<input value={busca} onChange={e => setBusca(e.target.value)} autoComplete="off" /></label>
+        <label className={styles.fornecedoresBuscaFim}><input type="checkbox" checked={inativos} onChange={e => setInativos(e.target.checked)} />Mostrar inativos</label>
+        <button type="submit" className={styles.fornecedoresBuscaFim}>Buscar</button>
       </form>
       {erroCadastros && <div className={styles.warning} role="alert"><p>{erroCadastros}</p></div>}
       {cadastros === null && !erroCadastros && <p className={styles.muted}>Carregando…</p>}

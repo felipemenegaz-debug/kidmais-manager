@@ -6,7 +6,7 @@ import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta } from '../festas/repository';
 import { veValores } from '../equipe/domain';
 import { abrir as abrirEquipe, autorizar, capacidades, festaNoTenant, hash, MSG_SO_GESTAO_VALOR, type Contexto } from '../equipe/service';
-import { comandoFornecedorSchema, comandoFornecimentoSchema, type Situacao } from './schema';
+import { comandoFornecedorSchema, comandoFornecimentoSchema, termoDeBusca, type Situacao } from './schema';
 
 /**
  * Fornecedores da festa (M02-F6). Mesma ordem da equipe: sessão (travada quando escreve) → tenant comprovado (a empresa vem
@@ -64,14 +64,16 @@ const COLUNAS_FORNECEDOR = 'fo.id,fo.nome,fo.servicos,fo.telefone,fo.email,fo.ob
 const fornecedorSaida = (f: FornecedorLinha) => ({ id: f.id, nome: f.nome, servicos: f.servicos, telefone: f.telefone, email: f.email,
   observacoes: f.observacoes ?? '', ativo: f.ativo, revisao: f.revisao });
 
-async function listarFornecedores(tx: DbExecutor, empresaId: string, filtro: { busca?: string | null; incluirInativos?: boolean }) {
-  const busca = (filtro.busca ?? '').trim().slice(0, 60).replace(/[%_\\]/g, '');
-  const digitos = busca.replace(/\D+/g, '');
+export const LIMITE_LISTA = 200;
+export const LIMITE_DISPONIVEIS = 500;
+
+async function listarFornecedores(tx: DbExecutor, empresaId: string, filtro: { busca?: string | null; incluirInativos?: boolean }, limite = LIMITE_LISTA) {
+  const { padrao: busca, digitos } = termoDeBusca(filtro.busca);
   return (await tx.query<FornecedorLinha>(`SELECT ${COLUNAS_FORNECEDOR} FROM fornecedores fo
     WHERE fo.empresa_id=$1::uuid AND ($2::boolean OR fo.ativo)
       AND ($3::text='' OR fo.nome ILIKE '%'||$3||'%' OR EXISTS(SELECT 1 FROM unnest(fo.servicos) s WHERE s ILIKE '%'||$3||'%')
         OR ($4::text<>'' AND fo.telefone LIKE '%'||$4||'%'))
-    ORDER BY fo.ativo DESC,fo.nome,fo.id LIMIT 200`, [empresaId, !!filtro.incluirInativos, busca, digitos])).rows;
+    ORDER BY fo.ativo DESC,fo.nome,fo.id LIMIT $5`, [empresaId, !!filtro.incluirInativos, busca, digitos, limite])).rows;
 }
 
 export async function consultarFornecedores(ctx: Contexto, filtro: { busca?: string | null; incluirInativos?: boolean } = {}) {
@@ -79,9 +81,10 @@ export async function consultarFornecedores(ctx: Contexto, filtro: { busca?: str
     const { tenant } = await abrir(tx, ctx, false);
     const caps = await capacidades(tx, tenant);
     exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-    const linhas = await listarFornecedores(tx, tenant.empresaComprovada, filtro);
+    const linhas = await listarFornecedores(tx, tenant.empresaComprovada, filtro, LIMITE_LISTA + 1);
     await revalidarTenant(tx, tenant);
-    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), fornecedores: linhas.map(fornecedorSaida) };
+    return { total: Math.min(linhas.length, LIMITE_LISTA), mais: linhas.length > LIMITE_LISTA, podeOperar: caps.includes('FESTA_OPERAR'),
+      fornecedores: linhas.slice(0, LIMITE_LISTA).map(fornecedorSaida) };
   });
 }
 
@@ -160,11 +163,13 @@ export async function consultarFornecedoresDaFesta(festaId: string, ctx: Context
         FROM fornecedor_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, em: e.criado_em, usuario: e.usuario, itemId: e.fornecimento_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
-    // Quem pode operar escolhe entre os fornecedores ativos da empresa (vínculo novo nunca aponta para inativo).
-    const disponiveis = podeOperar ? (await listarFornecedores(tx, empresaId, {})).map(fornecedorSaida) : [];
+    // Quem pode operar escolhe entre os fornecedores ativos da empresa (vínculo novo nunca aponta para inativo). Passando do
+    // limite, `disponiveisMais` avisa a tela, que então procura pelo cadastro (busca por nome, serviço ou telefone).
+    const ativos = podeOperar ? await listarFornecedores(tx, empresaId, {}, LIMITE_DISPONIVEIS + 1) : [];
+    const disponiveis = ativos.slice(0, LIMITE_DISPONIVEIS).map(fornecedorSaida), disponiveisMais = ativos.length > LIMITE_DISPONIVEIS;
     await revalidarTenant(tx, tenant);
     return {
-      festaId, cancelada, removida, podeOperar, veValores: gestao, itens, disponiveis, eventos,
+      festaId, cancelada, removida, podeOperar, veValores: gestao, itens, disponiveis, disponiveisMais, eventos,
       ...(gestao ? { combinado: combinado(linhas.map(l => ({ situacao: l.situacao, valorCentavos: l.valor_centavos }))) } : {}),
     };
   });

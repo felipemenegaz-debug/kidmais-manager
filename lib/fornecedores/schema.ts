@@ -8,10 +8,20 @@ const texto = (min: number, max: number) => z.string().trim().min(min).max(max);
 const centavos = z.number().int().min(0).max(99999999);
 const revisao = z.number().int().min(1);
 
-/** Telefone obrigatório: só dígitos, 10 a 13 (com DDD). */
+/**
+ * Telefone obrigatório, do Brasil: DDD + número (10 ou 11 dígitos) ou com o 55 na frente (12 ou 13). Código de outro país
+ * ("+1 …") é recusado: guardado só em dígitos ele viraria outro número brasileiro no link de ligar.
+ */
+export function telefoneBrasil(v: string): string | null {
+  const t = v.trim();
+  if (t.startsWith('+') && !/^\+\s*55/.test(t)) return null;
+  const d = somenteDigitos(t);
+  if (/^[0-9]{10,11}$/.test(d) && !t.startsWith('+')) return d;
+  return /^55[0-9]{10,11}$/.test(d) ? d : null;
+}
 const telefone = z.string().transform((v, ctx) => {
-  const d = somenteDigitos(v);
-  if (!/^[0-9]{10,13}$/.test(d)) { ctx.addIssue({ code: 'custom', message: 'Telefone inválido.' }); return z.NEVER; }
+  const d = telefoneBrasil(v);
+  if (!d) { ctx.addIssue({ code: 'custom', message: 'Telefone inválido. Use DDD e número do Brasil.' }); return z.NEVER; }
   return d;
 });
 
@@ -53,3 +63,10 @@ export const comandoFornecimentoSchema = z.discriminatedUnion('acao', [
     observacao: opcional(500), valorCentavos: centavos.nullable().optional() }).strict(),
 ]);
 export type ComandoFornecimento = z.infer<typeof comandoFornecimentoSchema>;
+
+/** Termo da busca: texto literal (curingas escapados) e, só quando o termo tem cara de telefone, os dígitos. */
+export function termoDeBusca(bruto: string | null | undefined) {
+  const busca = (bruto ?? '').trim().slice(0, 60);
+  const digitos = /^[0-9\s()+.-]+$/.test(busca) ? busca.replace(/\D+/g, '') : '';
+  return { padrao: busca.replace(/[\\%_]/g, c => '\\' + c), digitos: digitos.length >= 4 ? digitos : '' };
+}
