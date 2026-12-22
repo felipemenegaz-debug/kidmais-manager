@@ -50,7 +50,8 @@ export const GET = rota("/b/[empresa]/minha-festa/api/pix", async function GET(r
   if (!dados.success) return responderArea({ ok: false, erro: MENSAGENS.PARCELA_NAO_ENCONTRADA[0], codigo: "PARCELA_NAO_ENCONTRADA" }, 404);
   const token = request.cookies.get(nomeCookieArea(empresa))?.value;
   try {
-    const sessao = await lerSessao(db(), empresa, token);
+    // Leitura preliminar sem marcar o uso (como no POST): quem marca é a releitura, já com a empresa travada.
+    const sessao = await lerSessao(db(), empresa, token, { marcarUso: false });
     if (!sessao) return responderArea({ ok: false, erro: "Sua sessão terminou. Entre de novo.", codigo: "SESSAO_ENCERRADA" }, 401);
     const limite = await limitarLeituraDaSessao(await raizDaSessao(db(), sessao.sessaoId), pepper);
     if (limite) return limite;

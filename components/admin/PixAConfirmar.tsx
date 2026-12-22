@@ -117,10 +117,11 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
   }, [aplicar, leituras]);
 
   useEffect(() => {
-    let ativo = true;
+    leituras.montar();
     const valendo = leituras.comecar();
-    void buscarLinhas().then((r) => { if (ativo && valendo()) aplicar(r); });
-    return () => { ativo = false; };
+    void buscarLinhas().then((r) => { if (valendo()) aplicar(r); });
+    // Desmontada, a faixa não publica mais em aoLinhas: nem a leitura em curso, nem a que resolver() começar depois.
+    return () => leituras.encerrar();
   }, [aplicar, leituras]);
 
   const alvo = selecionada ? linhas.find((l) => l.parcelaId === selecionada && l.tipo === 'PRONTO' && l.sugestao) ?? null : null;
