@@ -146,35 +146,86 @@ test('escrita, consulta por POST e leitura fora de /api/admin/: confirmação an
     }
 });
 
-test('leitura de autenticação e senha (sem confirmação posterior) nunca dispensa a prévia, pelo caminho normalizado', async () => {
-    for (const url of [`${SESSAO}?x=1`, `${SESSAO}/`, `${SESSAO}#x`, '/api/admin/x/../autenticacao', '/api/admin/perfil/senha', '/api/admin/perfil/senha/?x=1', '/api/admin/x/../perfil/senha']) {
-        const a = ambiente();
-        await a.mod.adminFetch(url);
-        assert.deepEqual(a.pedidos.map((p) => p.url), [SESSAO, url], url);
+test('leitura administrativa da autenticação, pelo caminho normalizado: prévia e nenhuma posterior', async () => {
+    for (const method of ['GET', 'HEAD']) {
+        for (const url of [SESSAO, `${SESSAO}?x=1`, `${SESSAO}/`, `${SESSAO}#x`]) {
+            const a = ambiente();
+            await a.mod.adminFetch(url, { method });
+            assert.deepEqual(a.pedidos.map((p) => p.url), [SESSAO, url], `${method} ${url}`);
+        }
     }
 });
 
-test('rota de renovação citada só na consulta ou no fragmento: leitura comum, com a confirmação de depois', async () => {
-    for (const rota of [SESSAO, '/api/admin/perfil/senha']) {
-        for (const [url, ordem] of [
-            [`${DIRETA}?volta=${rota}`, ['alvo', 'sessao']], [`${DIRETA}#${rota}`, ['alvo', 'sessao']], [`${COM_PREVIA}?volta=${rota}`, ['sessao', 'alvo', 'sessao']],
-        ] as const) {
+test('leitura da autenticação escrita com pontos no caminho: prévia e posterior, e descarte se a empresa mudar', async () => {
+    for (const url of ['/api/admin/x/../autenticacao', '/api/admin/./autenticacao', '/api/admin/../admin/autenticacao']) {
+        for (const method of ['GET', 'HEAD']) {
             const a = ambiente();
-            assert.equal((await a.mod.adminFetch(url)).ok, true);
-            assert.deepEqual(a.ordem(), ordem, url);
-            const b = ambiente();
-            b.estado.aoResponder = async () => { b.estado.sessao = S2; };
-            assert.equal((await erroDe(b.mod.adminFetch(url))).tipo, 'CONTEXTO_MUDOU', url);
-            assert.deepEqual(b.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard'], url);
+            await a.mod.adminFetch(url, { method });
+            assert.deepEqual(a.pedidos.map((p) => p.url), [SESSAO, url, SESSAO], `${method} ${url}`);
+        }
+        const b = ambiente();
+        b.estado.aoResponder = async () => { b.estado.sessao = S2; };
+        assert.equal((await erroDe(b.mod.adminFetch(url))).tipo, 'CONTEXTO_MUDOU', url);
+        assert.equal(b.navegacoes.length, 1, url);
+    }
+});
+
+const SENHA = '/api/admin/perfil/senha';
+test('leitura administrativa que só cita uma rota de renovação: confirmação de depois, e descarte se a empresa mudar', async () => {
+    for (const url of [`${DIRETA}?volta=${SESSAO}`, `${DIRETA}#${SESSAO}`, `${DIRETA}?volta=${SENHA}`, `${SESSAO}/outra`]) {
+        const a = ambiente();
+        assert.equal((await a.mod.adminFetch(url)).ok, true);
+        assert.deepEqual(a.ordem(), ['alvo', 'sessao'], url);
+        const b = ambiente();
+        b.estado.aoResponder = async () => { b.estado.sessao = S2; };
+        assert.equal((await erroDe(b.mod.adminFetch(url))).tipo, 'CONTEXTO_MUDOU', url);
+        assert.deepEqual(b.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard'], url);
+    }
+});
+
+test('leitura fora de /api/admin/: a regra da base, que olha o endereço inteiro, inclusive com a sessão mudando no meio', async () => {
+    const ABSOLUTA = `https://kidmais.test${SESSAO}`;
+    const comPosterior: Array<string | URL> = ['api/admin/autenticacao', 'api/admin/perfil/senha', 'api/admin/x', COM_PREVIA, 'https://kidmais.test/api/admin/x'];
+    const semPosterior: Array<string | URL> = [`${COM_PREVIA}?volta=${SESSAO}`, `${COM_PREVIA}?volta=${SENHA}`, `/api/admin/../x?volta=${SESSAO}`, ABSOLUTA, new URL(ABSOLUTA)];
+    for (const url of [...comPosterior, ...semPosterior]) {
+        const posterior = comPosterior.includes(url);
+        const a = ambiente();
+        assert.equal((await a.mod.adminFetch(url)).ok, true);
+        assert.deepEqual(a.ordem(), posterior ? ['sessao', 'alvo', 'sessao'] : ['sessao', 'alvo'], String(url));
+        const b = ambiente();
+        b.estado.aoResponder = async () => { b.estado.sessao = S2; };
+        const d = await b.mod.adminFetch(url).then((r) => r.status, (e: Erro) => e.tipo);
+        assert.equal(d, posterior ? 'CONTEXTO_MUDOU' : 200, String(url));
+        assert.equal(b.navegacoes.length, posterior ? 1 : 0, String(url));
+    }
+});
+
+test('GET e HEAD da senha (405): não é renovação; entregue após uma confirmação, e login se a sessão terminou durante o pedido', async () => {
+    for (const method of ['GET', 'HEAD']) {
+        for (const registrar of [true, false]) {
+            const ordem = registrar ? ['alvo', 'sessao'] : ['sessao', 'alvo', 'sessao'];
+            const a = ambiente({ registrar });
+            a.estado.alvo = { status: 405, corpo: {} };
+            assert.equal((await a.mod.adminFetch(SENHA, { method })).status, 405);
+            assert.deepEqual(a.ordem(), ordem);
+            assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
+            const b = ambiente({ registrar });
+            b.estado.alvo = { status: 405, corpo: {} };
+            b.estado.aoResponder = async () => { b.estado.sessao = null; };
+            assert.equal((await erroDe(b.mod.adminFetch(SENHA, { method }))).tipo, 'SESSAO_ENCERRADA');
+            assert.deepEqual(b.ordem(), ordem);
+            assert.equal(b.navegacoes.length, 1);
+            assert.match(b.navegacoes[0].destino, /:\/admin\/login/);
         }
     }
 });
 
 test('escrita: a classificação da renovação não muda, nem quando a rota só aparece na consulta', async () => {
-    for (const url of ['/api/admin/perfil/senha', `${DIRETA}?volta=${SESSAO}`]) {
+    for (const [url, ordem] of [[SENHA, ['sessao', 'alvo']], [SESSAO, ['sessao', 'troca']], [`${DIRETA}?volta=${SESSAO}`, ['sessao', 'alvo']], ['/api/admin/x/../autenticacao', ['sessao', 'alvo', 'sessao']]] as const) {
         const a = ambiente();
+        a.estado.trocaAceita = false; // o POST da autenticação do servidor falso não muda a sessão
         await a.mod.adminFetch(url, { method: 'POST', body: '{}' });
-        assert.deepEqual(a.ordem(), ['sessao', 'alvo'], url);
+        assert.deepEqual(a.ordem(), ordem, url);
     }
 });
 
