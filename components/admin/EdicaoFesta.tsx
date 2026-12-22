@@ -9,8 +9,8 @@ import type { CatalogoAdicionais, PacoteComercialResumo, ResumoComercial } from 
 import type { DisponibilidadeDataPublica } from '@/lib/disponibilidade/services/models';
 import { atalhosConvidados } from '@/lib/fechamentos/convidados';
 import { duracaoDoIntervalo } from '@/lib/disponibilidade/services/horario.utils';
-import { calcularCondicaoComercial } from '@/lib/comercial/condicao-pagamento';
-import { percentualDaForma, type RegrasPagamento } from '@/lib/comercial/regras-pagamento';
+import { calcularCondicaoComercial, percentualLegado } from '@/lib/comercial/condicao-pagamento';
+import { formaSomaDia, percentualDaForma, type RegrasPagamento } from '@/lib/comercial/regras-pagamento';
 import { formatarMoeda } from '@/lib/contratos/documento/formatters';
 import styles from './admin.module.css';
 import { preservarPrecoHistorico } from '@/lib/fechamentos/revisao-preco';
@@ -41,7 +41,7 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
     const [revisarProposta, setRevisarProposta] = useState<string | null>(null);
     /** null = decidir pelo horário gravado (fora das opções do período ⇒ personalizado). */
     const [foraPadrao, setForaPadrao] = useState<boolean | null>(null);
-    const [descontoGravado, setDescontoGravado] = useState<{ forma: string; percentual?: number } | null>(null);
+    const [descontoGravado, setDescontoGravado] = useState<{ forma: string; percentual?: number; soma?: boolean } | null>(null);
     const [comercial, setComercial] = useState(false), [forma, setForma] = useState<'PIX_AVISTA' | 'PIX_PARCELADO' | 'CARTAO_CIELO'>('CARTAO_CIELO'), [base, setBase] = useState(''), [entrada, setEntrada] = useState(''), [parcela, setParcela] = useState(''), [quantidade, setQuantidade] = useState('');
     const url = `/api/admin/contratos/versoes/${versaoId}/edicao`;
     useEffect(() => {
@@ -62,7 +62,7 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
             setForma(f.formaPagamentoPretendida ?? 'CARTAO_CIELO');
             setBase(f.valorNegociado === null ? '' : String(f.valorAprovado ?? f.valorNegociado));
             // Prévia usa o desconto gravado na condição atual (regra da empresa); outra forma: legado até a aprovação.
-            setDescontoGravado(f.condicaoPagamento ? { forma: f.condicaoPagamento.forma, percentual: f.condicaoPagamento.descontoPercentual } : null);
+            setDescontoGravado(f.condicaoPagamento ? { forma: f.condicaoPagamento.forma, percentual: f.condicaoPagamento.descontoPercentual, soma: f.condicaoPagamento.somaDescontoDia === true } : null);
             const pix = f.condicaoPagamento?.aprovada;
             setEntrada(pix?.entradaCentavos == null ? '' : String(pix.entradaCentavos / 100));
             setParcela(pix?.parcelaCentavos == null ? '' : String(pix.parcelaCentavos / 100));
@@ -94,6 +94,15 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
     const duplicados = form.adicionais.filter(a => ctx.incluidos.includes(a.codigo));
     const preservarHistorico = preservarPrecoHistorico(ctx.fonte.fechamento, form, ctx.fonte.adicionais, form.adicionais, comercial);
     const preco = preservarHistorico ? ctx.fonte.fechamento.valorTabela : ctx.resumo?.valorTotalTabela;
+    // A mesma regra do servidor (regraNaRevisao): forma já gravada mantém percentual e soma; forma nova usa a regra de hoje.
+    const somaDia = descontoGravado?.forma === forma ? descontoGravado.soma === true : ctx.regrasPagamento ? formaSomaDia(ctx.regrasPagamento, forma) : false;
+    const partesDaTabela = !somaDia ? null : preservarHistorico ? ctx.fonte.fechamento : ctx.resumo
+        ? { valorPacoteBase: ctx.resumo.valorTabelaPacoteBase, valorDescontoPacote: ctx.resumo.valorDescontoPacote, valorAdicionais: ctx.resumo.valorAdicionais } : null;
+    const rotuloForma = (nome: string, f: typeof forma) => {
+        const pct = descontoGravado?.forma === f && descontoGravado.percentual !== undefined ? descontoGravado.percentual
+            : ctx.regrasPagamento ? percentualDaForma(ctx.regrasPagamento, f) : percentualLegado(f);
+        return pct > 0 ? `${nome} — ${pct}%` : nome;
+    };
     const moeda = (n: number | undefined) => n === undefined ? 'Aguardando cálculo' : formatarMoeda(n);
     return <section className={styles.card} id="editar-festa"><h2>Editar festa</h2><p>Atualize os dados e confira o preço. Esta edição mantém a mesma versão em elaboração e exige nova revisão do documento. Complete os campos ausentes antes de salvar. Para contratos importados, uma correção cadastral mantém o valor histórico.</p>
   <form onSubmit={async (e) => {
@@ -130,8 +139,8 @@ export default function EdicaoFesta({ versaoId, revisao, onSave, onClose, server
   <details><summary>Escolhas do buffet</summary><fieldset disabled={busy}><p>Preferências não geram cobrança. Ao trocar pacote, confira as escolhas e salve primeiro com buffet pendente.</p><label>Definição do buffet<select aria-label="Definição do buffet" value={form.buffetStatus} onChange={e => patch({ buffetStatus: e.target.value as 'PENDENTE' | 'DEFINIDO' })}><option value="PENDENTE">Pendente</option><option value="DEFINIDO">Definido</option></select></label><div className={styles.grid}>{(['buffetSalgados', 'buffetBebidas', 'buffetDoces', 'buffetBolo', 'buffetOutros', 'buffetLembrancinha', 'buffetEmpratado', 'buffetBombom'] as const).map((k, i) => <label key={k}>{['Salgados', 'Bebidas', 'Doces', 'Bolo', 'Outras preferências', 'Lembrancinha', 'Empratado', 'Bombom'][i]}<textarea value={form[k]} maxLength={2000} onChange={e => patch({ [k]: e.target.value })}/></label>)}</div></fieldset></details>
   <details><summary>Condições comerciais</summary><fieldset disabled={busy}><p>{preservarHistorico ? "Valor contratado preservado: " : "Valor calculado: "}<strong>{moeda(preco)}</strong>{calculando ? ' · recalculando…' : ''}</p><p>Valor anterior: {formatarMoeda(ctx.fonte.fechamento.valorTabela)} ({ctx.fonte.fechamento.basePreco === 'NEGOCIADA' ? 'base negociada' : 'base de tabela'}).</p>
   <label><input type="checkbox" checked={comercial} onChange={e => setComercial(e.target.checked)}/> Revisar e aprovar condição comercial nesta edição</label>
-  {comercial && <><div className={styles.grid}><label>Forma de pagamento<select aria-label="Forma de pagamento" value={forma} onChange={e => setForma(e.target.value as typeof forma)}><option value="PIX_AVISTA">PIX à vista — 10%</option><option value="PIX_PARCELADO">PIX parcelado — 3%</option><option value="CARTAO_CIELO">Cartão</option></select></label><label>Base negociada (opcional)<input type="number" min="0.01" step="0.01" value={base} onChange={e => setBase(e.target.value)}/></label></div><p>Em branco, aplica a base calculada pela tabela oficial. O desconto da forma de pagamento incide depois.</p>{forma === 'PIX_PARCELADO' && <div className={styles.grid}><label>Entrada acordada<input type="number" min="0" step="0.01" value={entrada} onChange={e => setEntrada(e.target.value)}/></label><label>Valor de parcela acordado<input type="number" min="0.01" step="0.01" value={parcela} onChange={e => setParcela(e.target.value)}/></label><label>Quantidade de parcelas acordada<input type="number" min="1" step="1" value={quantidade} onChange={e => setQuantidade(e.target.value)}/></label></div>}
-  {preco !== undefined && !base && <p>Valor contratual após desconto: {formatarMoeda(calcularCondicaoComercial(preco, forma, descontoGravado?.forma === forma && descontoGravado.percentual !== undefined ? descontoGravado.percentual : ctx.regrasPagamento ? percentualDaForma(ctx.regrasPagamento, forma) : undefined).valorFinalContrato)}</p>}<p>A aprovação comercial será registrada com seu usuário. Não cria cobrança nem recebimento.</p></>}
+  {comercial && <><div className={styles.grid}><label>Forma de pagamento<select aria-label="Forma de pagamento" value={forma} onChange={e => setForma(e.target.value as typeof forma)}><option value="PIX_AVISTA">{rotuloForma('PIX à vista', 'PIX_AVISTA')}</option><option value="PIX_PARCELADO">{rotuloForma('PIX parcelado', 'PIX_PARCELADO')}</option><option value="CARTAO_CIELO">Cartão</option></select></label><label>Base negociada (opcional)<input type="number" min="0.01" step="0.01" value={base} onChange={e => setBase(e.target.value)}/></label></div><p>Em branco, aplica a base calculada pela tabela oficial. {partesDaTabela ? 'O Pix à vista soma com o desconto do pacote, sobre o valor de tabela.' : 'O desconto da forma de pagamento incide depois.'}</p>{forma === 'PIX_PARCELADO' && <div className={styles.grid}><label>Entrada acordada<input type="number" min="0" step="0.01" value={entrada} onChange={e => setEntrada(e.target.value)}/></label><label>Valor de parcela acordado<input type="number" min="0.01" step="0.01" value={parcela} onChange={e => setParcela(e.target.value)}/></label><label>Quantidade de parcelas acordada<input type="number" min="1" step="1" value={quantidade} onChange={e => setQuantidade(e.target.value)}/></label></div>}
+  {preco !== undefined && !base && <p>Valor contratual após desconto: {formatarMoeda(calcularCondicaoComercial(preco, forma, descontoGravado?.forma === forma && descontoGravado.percentual !== undefined ? descontoGravado.percentual : ctx.regrasPagamento ? percentualDaForma(ctx.regrasPagamento, forma) : undefined, partesDaTabela).valorFinalContrato)}</p>}<p>A aprovação comercial será registrada com seu usuário. Não cria cobrança nem recebimento.</p></>}
   </fieldset></details><label>Observações da equipe<textarea maxLength={2000} value={form.observacoesEquipe} onChange={e => patch({ observacoesEquipe: e.target.value })}/></label>
   <label>Motivo da alteração administrativa<input required minLength={3} maxLength={500} value={form.motivo} onChange={e => patch({ motivo: e.target.value })}/></label>
   <p role="alert">{erro || serverError || (!preservarHistorico && ctx.erroPreco)}</p>{preservarHistorico && ctx.erroPreco && <p>O preço e os itens do contrato importado serão mantidos. Para mudar pacote, convidados, data, horário ou condições comerciais, será necessária uma tabela de preços vigente.</p>}<button disabled={busy || calculando || !!erro || (!preservarHistorico && (!!ctx.erroPreco || duplicados.length > 0))} type="submit">Salvar alteração da festa</button><button disabled={busy} type="button" onClick={onClose}>Cancelar edição</button>

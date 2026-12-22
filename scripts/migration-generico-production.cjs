@@ -639,6 +639,13 @@ const MIGRATIONS = Object.freeze({
       ['postcheck', 'database/checks/20261222_173_postcheck.sql', '533078eccdd74b0f41487f3c6a5cb04c2c2574ac8c7cc6ed53383f6ed91abdfb']],
     criados: [tabela('whatsapp_revisoes_nome')],
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: []}}),
+  '177': congelar({escopo: 'opção do buffet de somar o Pix à vista ao desconto do dia (coluna nova com padrão falso em empresa_regras_pagamento; nenhum buffet é ligado, nenhuma linha muda e nenhum fechamento ou contrato muda; o código roda com e sem a 177); exige a 077',
+    arquivos: [['precheck', 'database/checks/20261222_177_precheck.sql', '16b7aef34bc3d390c0c0db0200cfdeffe6a3607eb7e303520ae7298a85677414'],
+      ['migration', 'database/migrations/20261222_177_pix_soma_dia.sql', 'c104de2ace949d52057b2ad70dda4a0764fe4483493e9aa271513f1d0dd950e4'],
+      ['postcheck', 'database/checks/20261222_177_postcheck.sql', '33c7a44031db87af7ca17d87edf7f51701962a9ae35ad3b5a1609afa17d8067a']],
+    criados: [coluna('empresa_regras_pagamento', 'pix_avista_soma_dia')],
+    // ALTER TABLE ADD COLUMN em empresa_regras_pagamento pede a posse dela; nada é criado no schema. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['empresa_regras_pagamento'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1094,7 +1101,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
