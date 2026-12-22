@@ -2,7 +2,7 @@ import type { NextRequest } from 'next/server';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
 import { desligada, json, lerCorpo, respostaDeErro, verificarOrigem } from '@/lib/equipe-app/http';
 import { codigoVale, cotaDoPedido, empresaDoPedido, pedirCadastro } from '@/lib/equipe-app/pedidos';
-import { limitarConsultaDeCadastro, limitarPedidoDeCadastro } from '@/lib/http/limite-publico';
+import { limitarConsultaDeCadastro, limitarConsultaSemOrigem, limitarPedidoDeCadastro } from '@/lib/http/limite-publico';
 import { rota } from '@/lib/log/rota';
 
 export const runtime = 'nodejs';
@@ -17,7 +17,7 @@ export const POST = rota("/equipe-app/api/pedido", async function POST(request: 
     const admissao = limitarConsultaDeCadastro(request);
     if (admissao) return admissao;
     const corpo = await lerCorpo(request);
-    const consulta = limitarConsultaDeCadastro(request, await cotaDoPedido(corpo));
+    const consulta = await limitarConsultaSemOrigem(request, () => cotaDoPedido(corpo));
     if (consulta) return consulta;
     const empresaId = await empresaDoPedido(corpo);
     codigoVale(empresaId);

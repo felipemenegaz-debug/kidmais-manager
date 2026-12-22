@@ -3208,6 +3208,8 @@ test("166 C2 r4: GET e POST do Pix da família não cruzam travas com a revogaç
       await R.db2.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [E.id]);
       const resposta = rota[metodo](pedido, { params: Promise.resolve({ empresa: codigoEmpresa }) });
       await R.esperarTrava(R.db2, R.pid1);
+      // Esperando a empresa, o pedido ainda não marcou o uso: a leitura preliminar não escreve na sessão.
+      assert.equal((await R.db2.query<{ antigo: boolean }>("SELECT ultimo_uso_em < now() - interval '9 minutes' AS antigo FROM area_familia_sessoes WHERE id = $1::uuid", [sessao])).rows[0].antigo, true, metodo);
       await R.db2.query("SET LOCAL lock_timeout = '3s'");
       await R.db2.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [sessao]);
       await R.db2.query("COMMIT");

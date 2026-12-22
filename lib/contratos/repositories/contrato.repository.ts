@@ -1,5 +1,6 @@
 import type { DbExecutor } from "../../db/contracts";
 import { db } from "../../db/postgres";
+import { PRAZO_QUITACAO_PADRAO_DIAS } from "../../pagamentos/services/prazo-quitacao";
 import type {
   ContratoAceiteMetodo,
   ContratoRecord,
@@ -203,6 +204,35 @@ export async function buscarVersaoCorrente(
   return result.rows[0] ? mapVersao(result.rows[0]) : null;
 }
 
+/** 176: prazo de quitação do Pix parcelado gravado na versão. O código roda com e sem a coluna (catálogo a cada uso). */
+async function colunaPrazoQuitacaoInstalada(tx: DbExecutor) {
+  return (await tx.query<{ ok: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.contrato_versoes')
+       AND attname = 'prazo_quitacao_pix_dias' AND NOT attisdropped) AS ok`,
+  )).rows[0]?.ok === true;
+}
+
+/** Dias de antecedência da quitação do Pix parcelado desta versão; null = contrato anterior à regra (limite no dia da festa). */
+export async function lerPrazoQuitacaoDaVersao(versaoId: string, customDb?: DbExecutor): Promise<number | null> {
+  const tx = executor(customDb);
+  if (!await colunaPrazoQuitacaoInstalada(tx)) return null;
+  return (await tx.query<{ dias: number | null }>(
+    "SELECT prazo_quitacao_pix_dias AS dias FROM contrato_versoes WHERE id = $1::uuid", [versaoId],
+  )).rows[0]?.dias ?? null;
+}
+
+/**
+ * D-BX-5: só contrato NOVO lê a configuração da empresa (sem linha = padrão). Contrato que já tem versão herda o valor da
+ * última, e nulo continua nulo. Fica em coluna própria, FORA do snapshot: o snapshot tem hash e é recalculado nas conferências.
+ */
+const PRAZO_QUITACAO_DA_NOVA_VERSAO_SQL = `CASE
+         WHEN EXISTS (SELECT 1 FROM contrato_versoes a WHERE a.contrato_id = $1::uuid)
+           THEN (SELECT a.prazo_quitacao_pix_dias FROM contrato_versoes a WHERE a.contrato_id = $1::uuid ORDER BY a.numero_versao DESC LIMIT 1)
+         ELSE COALESCE((SELECT q.dias FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id
+                          JOIN empresa_pix_prazo_quitacao q ON q.empresa_id = f.empresa_id
+                         WHERE c.id = $1::uuid), ${PRAZO_QUITACAO_PADRAO_DIAS})
+       END`;
+
 export async function criarContratoVersao(
   input: {
     contratoId: string;
@@ -214,7 +244,9 @@ export async function criarContratoVersao(
   },
   customDb?: DbExecutor,
 ): Promise<ContratoVersaoRecord> {
-  const result = await executor(customDb).query<ContratoVersaoRow>(
+  const tx = executor(customDb);
+  const comPrazo = await colunaPrazoQuitacaoInstalada(tx);
+  const result = await tx.query<ContratoVersaoRow>(
     `INSERT INTO contrato_versoes (
        contrato_id,
        numero_versao,
@@ -223,7 +255,7 @@ export async function criarContratoVersao(
        snapshot,
        snapshot_hash,
        motivo_nova_versao,
-       gerado_por_usuario_id
+       gerado_por_usuario_id${comPrazo ? ",\n       prazo_quitacao_pix_dias" : ""}
      ) VALUES (
        $1::uuid,
        $2,
@@ -232,7 +264,7 @@ export async function criarContratoVersao(
        $3::jsonb,
        $4,
        $5,
-       $6::uuid
+       $6::uuid${comPrazo ? `,\n       ${PRAZO_QUITACAO_DA_NOVA_VERSAO_SQL}` : ""}
      )
      RETURNING ${versaoColumns}`,
     [

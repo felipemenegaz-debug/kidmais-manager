@@ -1,3 +1,4 @@
+import { textoPercentualDaForma } from "../../comercial/condicao-pagamento.ts";
 import { limparNomePdf } from "./nome-empresa-pdf.ts";
 import type { ContratoDocumentoLinha, GerarDocumentoContratoInput } from "./models.ts";
 import type { ContratoSnapshot } from "../repositories";
@@ -169,7 +170,7 @@ export function renderizarContratoTemplateV1(
     linha(`Forma de pagamento pretendida: ${formatarFormaPagamento(s.comercial.formaPagamentoPretendida)}`),
     ...(s.comercial.condicaoPagamento ? [
       linha(`Base comercial antes do desconto: ${formatarMoeda(s.comercial.valorBaseComercial!)}`),
-      linha(`Desconto da forma de pagamento: ${s.comercial.descontoFormaPagamentoPercentual}% (${formatarMoeda(s.comercial.valorDescontoFormaPagamento!)})`),
+      linha(`Desconto da forma de pagamento: ${textoPercentualDaForma({ descontoFormaPagamentoPercentual: s.comercial.descontoFormaPagamentoPercentual!, valorDescontoFormaPagamento: s.comercial.valorDescontoFormaPagamento!, baseDescontoFormaPagamento: s.comercial.baseDescontoFormaPagamento }, formatarMoeda)} (${formatarMoeda(s.comercial.valorDescontoFormaPagamento!)})`),
       ...(s.comercial.condicaoPagamento.forma === "PIX_PARCELADO" ? [
         linha(`Condição pretendida pelo cliente: ${formatarCondicaoPix(s.comercial.condicaoPagamento.pretendida)}`),
         linha(`Condição aprovada ${outraEmpresa ? "pelo buffet" : "pela Kidmais"}: ${formatarCondicaoPix(s.comercial.condicaoPagamento.aprovada)}`),

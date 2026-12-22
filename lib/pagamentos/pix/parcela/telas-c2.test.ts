@@ -156,6 +156,34 @@ test('releituras fora de ordem: a resposta antiga que chega por último não val
   assert.equal(saldo, 'depois da baixa');
 });
 
+test('faixa desmontada não publica no mapa da tabela: nem a leitura retida, nem a que começar depois', async () => {
+  const mapa: string[] = [];
+  const faixa = () => {
+    const leituras = criarUltimaLeitura();
+    return { leituras, ler: async (resposta: Promise<string>) => { const valendo = leituras.comecar(); const r = await resposta; if (valendo()) mapa.push(r); } };
+  };
+  const antiga = faixa();
+  antiga.leituras.montar();
+  let soltar = (_: string) => {};
+  const retida = antiga.ler(new Promise((r) => { soltar = r; }));
+  antiga.leituras.encerrar();
+  const nova = faixa();
+  nova.leituras.montar();
+  await nova.ler(Promise.resolve('sem a linha confirmada'));
+  soltar('PRONTO velho');
+  await retida;
+  await antiga.ler(Promise.resolve('PRONTO velho')); // resolver() retomou depois do await, já desmontada
+  assert.deepEqual(mapa, ['sem a linha confirmada']);
+  // Montada de novo (StrictMode), a mesma instância volta a publicar.
+  antiga.leituras.montar();
+  await antiga.ler(Promise.resolve('leitura nova'));
+  assert.deepEqual(mapa, ['sem a linha confirmada', 'leitura nova']);
+  // Ligação na tela: o efeito monta e a limpeza dele encerra; toda publicação passa por valendo().
+  const tela = readFileSync('components/admin/PixAConfirmar.tsx', 'utf8');
+  assert.match(tela, /leituras\.montar\(\);[\s\S]*?return \(\) => leituras\.encerrar\(\);/);
+  assert.equal(tela.match(/aplicar\(r\)/g)?.length, tela.match(/if \(valendo\(\)\) aplicar\(r\)/g)?.length);
+});
+
 test('rota Pix a confirmar, handler real: revisão zero é pedido inválido (400), sem chamar o serviço', async () => {
   const chamadas: unknown[] = [];
   const { POST } = carregarModulo('app/api/admin/financeiro/pix-a-confirmar/route.ts', {

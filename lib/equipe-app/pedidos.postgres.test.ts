@@ -54,11 +54,11 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     const privacidadeVersao = usar<{ versaoVigente(d: string): { versao: string } }>("lib/cadastro/documentos-legais.ts").versaoVigente("PRIVACIDADE").versao;
     const termosVersao = usar<{ TERMOS_APP_VERSAO: string }>("lib/equipe-app/textos.ts").TERMOS_APP_VERSAO;
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
-    const pidC3 = (await um("SELECT pg_backend_pid() AS n")).n;
-    /** Espera a outra conexão bater mesmo na trava de c3, até 10 s. */
+    const pidC3 = (await um("SELECT pg_backend_pid() AS n")).n, pidC2 = (await c2.query("SELECT pg_backend_pid() AS n")).rows[0].n;
+    /** Espera c2 bater mesmo na trava de c3, até 10 s. Outra conexão presa em c3 não serve. */
     const presa = async () => {
       for (let k = 0; k < 200; k += 1) {
-        if ((await c1.query("SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))", [pidC3])).rowCount) return;
+        if ((await c1.query("SELECT 1 WHERE $1::int=ANY(pg_blocking_pids($2::int))", [pidC3, pidC2])).rowCount) return;
         await new Promise(r => setTimeout(r, 50));
       }
       assert.fail("a segunda conexão não chegou à trava");
@@ -225,10 +225,20 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     await ped.comandarCadastros({ acao: "abrir" }, gB());
     let livre = ""; for (const x of ["ZZZZZZ", "YYYYYY", "XXXXXX", "WWWWWW"]) if (!livre && !(await um("SELECT 1 AS n FROM equipe_cadastro_codigos WHERE codigo=$1", [x]))) livre = x;
     assert.ok(livre);
-    assert.deepEqual(await conta200(livre), { 404: 200, 429: 1 }, "os códigos que não valem dividem uma cota só");
-    const antes = consultas;
-    for (const x of [codigo, livre, codigo, livre]) assert.equal(await chamar({ acao: "ver", codigo: x }), 429);
-    assert.equal(consultas, antes, "acima da cota, nada chega ao banco");
+    assert.deepEqual(await conta200(livre), { 404: 199, 429: 2 }, "os códigos que não valem dividem uma cota só, que já tinha a tentativa feita na pausa do B");
+    // Relógio parado: a recarga do índice a cada 30 s é permitida e não pode cair no meio desta conta.
+    const relogio = Date.now, parado = relogio();
+    try {
+      Date.now = () => parado; await chamar({ acao: "ver", codigo: livre });
+      const antes = consultas;
+      for (const x of [codigo, livre, codigo, livre]) assert.equal(await chamar({ acao: "ver", codigo: x }), 429);
+      assert.equal(consultas, antes, "acima da cota, nada chega ao banco");
+      // Tentativas durante a pausa não gastam a cota do buffet: ao reabrir, o primeiro pedido entra.
+      const codigoC = codigoB; await ped.comandarCadastros({ acao: "pausar" }, gB());
+      for (let k = 0; k < 201; k += 1) assert.equal(await chamar({ acao: "ver", codigo: codigoC }), 429, "pausado divide a cota dos que não valem, já esgotada");
+      await ped.comandarCadastros({ acao: "abrir" }, gB());
+      assert.equal(await chamar({ acao: "ver", codigo: codigoC }), 200);
+    } finally { Date.now = relogio; }
     assert.equal(await chamar({ acao: "ver", codigo: codigoB }), 200, "o buffet B segue aberto");
     const saida = log.join("\n");
     for (const x of [tel, outro, ap.segredo, de.segredo, "Marina", d.join("")]) assert.ok(!saida.includes(x), "nada pessoal no log");

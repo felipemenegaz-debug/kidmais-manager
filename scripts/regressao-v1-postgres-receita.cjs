@@ -209,7 +209,11 @@ const MODELOS = {
   "172": { banco: "kidmais_v1_modelo_172", ate: "172", sem: ["098"] },
   // Aplicativo do freelancer (171, LOCAL 22/12/2026): o inventário inteiro até a 171 (a suíte da migration parte da 170).
   "171": { banco: "kidmais_v1_modelo_171", ate: "171", sem: ["098"] },
-  // Cadastro pelo aplicativo (178, LOCAL 22/12/2026): o inventário inteiro até a 178 (a suíte da migration parte da 171).
+  // Pix à vista somado ao desconto do dia (177, LOCAL 22/12/2026): o inventário inteiro até a 177 (a suíte da migration parte do 171).
+  "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
+  // Prazo de quitação do Pix parcelado (176, LOCAL 22/12/2026): o inventário inteiro até a 176 (a suíte da migration parte do modelo 177).
+  "176": { banco: "kidmais_v1_modelo_176", ate: "176", sem: ["098"] },
+  // Cadastro pelo aplicativo (178, LOCAL 22/12/2026): o inventário inteiro até a 178 (a suíte da migration parte da 176).
   "178": { banco: "kidmais_v1_modelo_178", ate: "178", sem: ["098"] },
   // Histórico e nota (180, LOCAL 22/12/2026): o inventário inteiro até a 180 (a suíte da migration parte da 178).
   "180": { banco: "kidmais_v1_modelo_180", ate: "180", sem: ["098"] },

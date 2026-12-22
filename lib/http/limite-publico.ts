@@ -180,11 +180,16 @@ export async function limitarPublico(
   return espera === null ? null : respostaDoLimite(espera);
 }
 
-/** Consulta do código de cadastro (contra enumeração). Com origem: antes de ler o pedido, sem `empresaId`. Sem origem: com a empresa do índice em memória. */
-export function limitarConsultaDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId?: string | null) {
-  const origem = ipDaRequisicao(request);
-  if (empresaId === undefined ? !origem : !!origem) return null;
-  const espera = origem ? limitador.verificar(origem, "IDENTIDADE") : limitador.consultaDeEquipe(empresaId ?? null);
+/** Consulta do código de cadastro (contra enumeração), com origem confiável: antes de ler o pedido. Sem origem, segue para limitarConsultaSemOrigem. */
+export function limitarConsultaDeCadastro(request: { headers: { get(nome: string): string | null } }) {
+  const origem = ipDaRequisicao(request), espera = origem ? limitador.verificar(origem, "IDENTIDADE") : null;
+  return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** A mesma conta sem origem confiável: por buffet. `cota` (índice em memória) só é chamada aqui; com origem, nada é carregado. */
+export async function limitarConsultaSemOrigem(request: { headers: { get(nome: string): string | null } }, cota: () => Promise<string | null>) {
+  if (ipDaRequisicao(request)) return null;
+  const espera = limitador.consultaDeEquipe(await cota());
   return espera === null ? null : respostaDoLimite(espera);
 }
 

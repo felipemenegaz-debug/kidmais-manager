@@ -98,3 +98,6 @@
 .pixATabela { color: var(--km-teal); font-weight: 700; }
 .sucesso { color: var(--km-teal); }
 @media (max-width: 800px) { .pixLista li { grid-template-columns: 1fr; } }
+
+/* D-BX-5: aviso do prazo de quitação do Pix parcelado; informa, não bloqueia. */
+.avisoPrazo { margin: 12px 0; padding: 8px 12px; border-left: 3px solid var(--km-orange); }
