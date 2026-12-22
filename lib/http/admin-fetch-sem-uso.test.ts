@@ -8,10 +8,10 @@ import { carregarModulo } from '../acessos/teste-carregador.ts';
  */
 type Pedido = { url: string; metodo: string; marca: string | null };
 const SESSAO = '/api/admin/autenticacao', INICIO = 1_800_000_000_000;
-const relogioReal = Date.now;
+const reais = { data: Date.now, pagina: performance.now };
 let agora = INICIO;
-test.beforeEach(() => { agora = INICIO; Date.now = () => agora; });
-test.after(() => { Date.now = relogioReal; });
+test.beforeEach(() => { agora = INICIO; Date.now = () => agora; performance.now = () => agora - INICIO; });
+test.after(() => { Date.now = reais.data; performance.now = reais.pagina; });
 
 function ambiente({ registrar = true } = {}) {
     const pedidos: Pedido[] = [], eventos = new Map<string, (e: unknown) => void>();
@@ -118,4 +118,19 @@ test('leitura escrita com /api/admin/ que sai dele: prévia e posterior, mesmo c
             await a.adminFetch(caminho + resto, { method });
             assert.deepEqual(a.marcas(), ['sessao:-', 'alvo:-', 'sessao:-'], `${method} ${caminho}${resto}`);
         }
+});
+
+test('marca: o método vem da propriedade do objeto, mesmo criado em outra janela; endereço em texto ou URL é GET', async () => {
+    class DeOutraJanela { url = 'http://local/api/admin/x'; method: unknown; constructor(method: unknown) { this.method = method; } }
+    const casos: Array<[string, unknown, string | undefined, string | null]> = [
+        ['POST', new DeOutraJanela('POST'), undefined, null], ['delete', new DeOutraJanela('delete'), undefined, null], ['GET', new DeOutraJanela('GET'), undefined, '1'],
+        ['POST com init GET', new DeOutraJanela('POST'), 'GET', '1'], ['GET com init POST', new DeOutraJanela('GET'), 'POST', null], ['sem texto', new DeOutraJanela(7), undefined, '1'],
+        ['URL', new URL('http://local/api/admin/x'), undefined, '1'], ['texto', '/api/admin/x', undefined, '1'], ['URL com POST', new URL('http://local/api/admin/x'), 'POST', null],
+    ];
+    for (const [nome, entrada, method, marca] of casos) {
+        const a = ambiente();
+        agora += 60_000;
+        await a.adminFetch(entrada as Request, method ? { method } : {});
+        assert.ok(a.marcas().includes(`alvo:${marca ?? '-'}`), `${nome}: ${a.marcas()}`);
+    }
 });
