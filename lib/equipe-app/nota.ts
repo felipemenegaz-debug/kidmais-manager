@@ -19,11 +19,11 @@ export type Situacao = Tipo | 'FESTA_CANCELADA' | 'EM_REVISAO' | 'SEM_REGISTRO' 
 const HORA = 3_600_000, DIA = 24 * HORA;
 export const DIAS_SEM_REGISTRO = 3, MINIMO_DE_FESTAS = 5, MESES_DA_NOTA = 12;
 
-/** Um ano antes, no mesmo dia; de 29 de fevereiro, 28. O corte nunca anda para trás. */
+/** Um ano antes, na mesma hora; durante o 29 de fevereiro, o começo de 1º de março. O corte nunca anda para trás. */
 export function desdeQuando(agora: Date) {
   const d = new Date(agora);
   d.setUTCMonth(d.getUTCMonth() - MESES_DA_NOTA);
-  if (d.getUTCDate() !== agora.getUTCDate()) d.setUTCDate(0);
+  if (d.getUTCDate() !== agora.getUTCDate()) d.setUTCHours(0, 0, 0, 0);
   return d;
 }
 /** A festa já começou e está nos últimos 12 meses. */
@@ -71,7 +71,7 @@ export function notaDe(todas: EscalaDaNota[], lado: Lado, agora: Date): Nota {
   const festas = new Set<string>();
   let soma = 0, escalas = 0;
   for (const e of todas) {
-    if (e.inicio < desde) continue;
+    if (e.inicio < desde || e.inicio > agora) continue;
     const s = situacaoDa(e, agora);
     if (e.fato?.contestado) { if (s === cancelou || s === 'CUMPRIU' || (lado === 'PESSOA' && s === 'FALTA_SEM_AVISO')) fatos.contestadas += 1; continue; }
     const p = pontosDa(e, lado, agora);

@@ -22,14 +22,13 @@ export function explicacao(s: Situacao): string | null {
 export const notaEscrita = (n: number) => n.toFixed(1).replace('.', ',');
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
-/** Os fatos que ficam ao lado da nota. Com mais de uma escala na mesma festa, conta escalas e diz em quantas festas. */
+/** Os fatos que ficam ao lado da nota. Com mais de uma escala na mesma festa, começa pela base: "13 escalas em 5 festas: ...". */
 export function fatosDaNota(n: Nota, lado: Lado): string {
-  const f = n.fatos, repete = n.escalas > n.festas, r = [repete ? plural(f.cumpridas, 'escala cumprida', 'escalas cumpridas') : plural(f.cumpridas, 'festa cumprida', 'festas cumpridas')];
+  const f = n.fatos, repete = n.escalas > n.festas, r = [repete ? plural(f.cumpridas, 'cumprida', 'cumpridas') : plural(f.cumpridas, 'festa cumprida', 'festas cumpridas')];
   if (f.faltas) r.push(plural(f.faltas, 'falta sem aviso', 'faltas sem aviso'));
   if (f.cancelamentos) r.push((lado === 'PESSOA' ? plural(f.cancelamentos, 'desistência', 'desistências') : plural(f.cancelamentos, 'dispensa', 'dispensas')) + (f.emCimaDaHora ? ` (${f.emCimaDaHora} com menos de 48 horas)` : ''));
-  if (repete) r[r.length - 1] += ` em ${plural(n.festas, 'festa', 'festas')}`;
   if (f.contestadas) r.push(plural(f.contestadas, 'contestação sem resposta', 'contestações sem resposta'));
-  return r.join(', ') + '.';
+  return (repete ? `${n.escalas} escalas em ${plural(n.festas, 'festa', 'festas')}: ` : '') + r.join(', ') + '.';
 }
 export const REGRA_DA_NOTA = [
   'Festa cumprida vale 5. Cancelar entre 7 dias e 48 horas antes vale 3, e com menos de 48 horas vale 1.',

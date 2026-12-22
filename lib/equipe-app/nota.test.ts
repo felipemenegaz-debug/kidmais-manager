@@ -48,10 +48,10 @@ test('mínimo de 5 festas diferentes: uma festa com cinco pessoas é uma festa, 
   const na = (festa: string, k: number) => Array.from({ length: k }, () => escala({ festa }));
   const uma = notaDe(na('a', 5), 'BUFFET', AGORA), quatro = notaDe(['a', 'b', 'c', 'd'].flatMap(f => na(f, 3)), 'BUFFET', AGORA);
   assert.deepEqual([uma.nota, uma.festas, uma.escalas, quatro.nota], [null, 1, 5, null]);
-  assert.equal(fatosDaNota(uma, 'BUFFET'), '5 escalas cumpridas em 1 festa.');
+  assert.equal(fatosDaNota(uma, 'BUFFET'), '5 escalas em 1 festa: 5 cumpridas.');
   const cinco = notaDe([...['a', 'b', 'c', 'd'].flatMap(f => na(f, 3)), fato('DISPENSADO_PELO_BUFFET', 0)], 'BUFFET', AGORA);
   assert.deepEqual([cinco.nota, cinco.festas, cinco.escalas], [4.6, 5, 13]);
-  assert.equal(fatosDaNota(cinco, 'BUFFET'), '12 escalas cumpridas, 1 dispensa (1 com menos de 48 horas) em 5 festas.');
+  assert.equal(fatosDaNota(cinco, 'BUFFET'), '13 escalas em 5 festas: 12 cumpridas, 1 dispensa (1 com menos de 48 horas).');
   assert.equal(fatosDaNota(notaDe([escala()], 'PESSOA', AGORA), 'PESSOA'), '1 festa cumprida.');
 });
 
@@ -59,6 +59,9 @@ test('festa que ainda não aconteceu não entra; o corte de 12 meses nunca anda 
   const futura = fato('DESISTIU', 60 * H, false, { inicio: em(48 * H), fim: em(53 * H) });
   assert.deepEqual([pontos(futura), notaDe([escala(), escala(), escala(), escala(), futura], 'PESSOA', AGORA).nota], [[null, null], null]);
   assert.equal(pontosDa(futura, 'PESSOA', em(48 * H)), 3);
-  const cortes = ['2028-02-28T23:59:00Z', '2028-02-29T00:00:00Z', '2028-02-29T23:59:00Z', '2028-03-01T00:00:00Z'].map(x => desdeQuando(new Date(x)).toISOString().slice(0, 16));
-  assert.deepEqual(cortes, ['2027-02-28T23:59', '2027-02-28T00:00', '2027-02-28T23:59', '2027-03-01T00:00']);
+  const contestada = fato('DESISTIU', 60 * H, true, { inicio: em(48 * H), fim: em(53 * H) });
+  assert.equal(notaDe([contestada], 'PESSOA', AGORA).fatos.contestadas, 0, 'fora do placar até o dia da festa');
+  const cortes = ['2028-02-28T23:59:00Z', '2028-02-29T00:00:00Z', '2028-02-29T23:59:00Z', '2028-03-01T00:00:00Z', '2028-03-01T00:01:00Z'].map(x => desdeQuando(new Date(x)).toISOString().slice(0, 16));
+  assert.deepEqual(cortes, ['2027-02-28T23:59', '2027-03-01T00:00', '2027-03-01T00:00', '2027-03-01T00:00', '2027-03-01T00:01']);
+  assert.deepEqual([...cortes].sort(), cortes);
 });

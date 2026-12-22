@@ -135,7 +135,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
         VALUES ($1, $2, 'Monitor', $3, $4, $5, $6, '15:00', '19:00', $7, $8, $9) RETURNING id`, [f.empresa, f.festaId, comeca, new Date(comeca.getTime() + 5 * H), f.versao, f.data, u.e, u.s, donos.get(f.empresa)])).id;
       const d = (await um(`INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, inicio_vigencia, fim_vigencia, motivo_fim, criada_por, encerrada_por) VALUES ($1, $2, $3, $4, $5::timestamptz, CASE WHEN $5::timestamptz IS NOT NULL THEN 'Troca' END, $6::uuid, CASE WHEN $5::timestamptz IS NOT NULL THEN $6::uuid END) RETURNING id::text AS id`,
         [f.empresa, v, p, new Date(Date.now() + entrou), saiu === null ? null : new Date(Date.now() + saiu), donos.get(f.empresa)])).id as string;
-      turnos.set(d, new Date(comeca.getTime() - 3 * H).toISOString().slice(0, 16));
+      turnos.set(d, [comeca.getTime(), comeca.getTime() + 5 * H].map((x) => new Date(x - 3 * H).toISOString().slice(0, 16)).join("|"));
       return d;
     });
     const local = (ms: number) => new Date(Date.now() + ms - 3 * H).toISOString().slice(0, 16);
@@ -165,7 +165,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     await assert.rejects(cmd({ acao: "registrar", escalaId: marcada, revisao: 0, tipo: "DESISTIU", avisadoEm: local(-H) }), erro(409));
     for (const [avisadoEm, re] of [[undefined, /dia e a hora/], ["2026-02-30T10:00", /dia e a hora/], [local(2 * H), /depois de agora/], [local(-60 * D), /antes de a pessoa entrar/], [local(-H), /depois do fim da festa/], [local(-4 * D + 5 * H + 60_000), /depois do fim da festa/]] as const)
       await assert.rejects(cmd({ acao: "registrar", escalaId: saiu, revisao: 0, tipo: "DESISTIU", avisadoEm }), erro(400, re));
-    await assert.rejects(cmd({ acao: "registrar", escalaId: recente, revisao: 0, tipo: "CUMPRIU", turno: "2020-01-01T10:00" }), erro(409, /mudou/), "a vaga mudou de horário com a tela aberta");
+    await assert.rejects(cmd({ acao: "registrar", escalaId: recente, revisao: 0, tipo: "CUMPRIU", turno: turnos.get(recente)!.split("|")[0] + "|2020-01-01T10:00" }), erro(409, /mudou/), "só o fim da vaga mudou com a tela aberta");
     r = await cmd({ acao: "registrar", escalaId: recente, revisao: 0, tipo: "CUMPRIU" });
     assert.deepEqual([r.nota.nota, item(r, recente).revisao, item(r, recente).registro!.seu], [5, 1, true]);
     await assert.rejects(cmd({ acao: "registrar", escalaId: recente, revisao: 0, tipo: "FALTA_SEM_AVISO" }), erro(409, /mudou/));
@@ -231,6 +231,13 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     assert.deepEqual(vale(r), [true, null, "Eu avisei antes"]);
     r = await cmd({ acao: "manter", escalaId: alvo, revisao: 7, texto: "Ninguém recebeu aviso" });
     assert.deepEqual(vale(r), [false, 0, "Eu avisei antes"]);
+    // Duas contestações na mesma festa: responder uma não responde a outra.
+    const duplo = boas[2]; let rev = 0; const passo = async (raw: R, dela = false) => { if (dela) await app({ ...raw, escalaId: duplo, revisao: rev++ }); else r = await cmd({ ...raw, escalaId: duplo, revisao: rev++ }); };
+    await passo({ acao: "registrar", tipo: "FALTA_SEM_AVISO" }); await passo({ acao: "contestar", texto: "Fui e trabalhei" }, true);
+    await passo({ acao: "registrar", tipo: "DESISTIU", avisadoEm: local(-11 * D) }); await passo({ acao: "contestar", texto: "Não desisti" }, true);
+    await passo({ acao: "manter", texto: "Desistiu sim" }); await passo({ acao: "registrar", tipo: "FALTA_SEM_AVISO" });
+    assert.deepEqual([item(r, duplo).registro?.contestado, item(r, duplo).pontos, item(r, duplo).registro?.contestacao], [true, null, "Fui e trabalhei"]);
+    await passo({ acao: "retirar" });
     // Os dois lados veem todas as versões, com o texto de cada uma, também do que foi retirado.
     const versoes = item((await doApp()).buffets[0], alvo).versoes;
     assert.deepEqual(versoes, item(r, alvo).versoes);
@@ -238,7 +245,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     assert.deepEqual([versoes[0].texto, versoes[1].texto], ["Não veio", "Eu avisei antes"]);
 
     // Saiu e a vaga foi adiada depois: a antecedência é a do turno que valia para a pessoa.
-    const adiada = await escala(bia, fA, -2 * D, -3 * D), turnoAntes = turnos.get(adiada)!;
+    const adiada = await escala(bia, fA, -2 * D, -3 * D), turnoAntes = turnos.get(adiada)!.split("|")[0];
     await emTx(async () => {
       await c3.query(`INSERT INTO festa_equipe_eventos (empresa_id, festa_id, vaga_id, tipo, usuario_id, dados) SELECT d.empresa_id, v.festa_id, v.id, 'VAGA_ATUALIZADA', $2, jsonb_build_object('antes', jsonb_build_object('turno', jsonb_build_object('inicio', $3::text, 'fim', to_char(v.fim AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD"T"HH24:MI')))) FROM festa_designacoes d JOIN festa_vagas v ON v.id = d.vaga_id WHERE d.id = $1`, [adiada, gA.u, turnoAntes]);
       await c3.query("UPDATE festa_vagas SET inicio = inicio + interval '10 days', fim = fim + interval '10 days' WHERE id = (SELECT vaga_id FROM festa_designacoes WHERE id = $1)", [adiada]);
@@ -247,6 +254,17 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     assert.deepEqual([item(r, adiada).inicio.slice(0, 16), item(r, adiada).situacao], [turnoAntes, "SAIU"]);
     r = await cmd({ acao: "registrar", escalaId: adiada, revisao: 0, tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: local(-3 * D) }, bia);
     assert.equal(item(r, adiada).pontosDoBuffet, 1);
+
+    // Falta retirada e vaga remarcada para a frente: a festa volta a ser marcada, e o que foi registrado continua à vista dos dois lados.
+    const adiante = await escala(ana, fA, -3 * D);
+    await cmd({ acao: "registrar", escalaId: adiante, revisao: 0, tipo: "FALTA_SEM_AVISO" }); await cmd({ acao: "retirar", escalaId: adiante, revisao: 1 });
+    await c3.query("UPDATE festa_vagas SET inicio = inicio + interval '10 days', fim = fim + interval '10 days' WHERE id = (SELECT vaga_id FROM festa_designacoes WHERE id = $1)", [adiante]);
+    for (const x of [await h.consultarHistorico(ana, gA.ctx()), (await doApp()).buffets[0]]) assert.deepEqual([item(x, adiante)?.situacao, item(x, adiante)?.pontos, item(x, adiante)?.versoes.map((v) => v.acao)], ["MARCADA", null, ["REGISTRADO", "RETIRADO"]]);
+    // O buffet retira entre a leitura das escalas e a das versões: o cartão não se contradiz.
+    const meio = await escala(ana, fA, -7 * D); await cmd({ acao: "registrar", escalaId: meio, revisao: 0, tipo: "FALTA_SEM_AVISO" });
+    await c3.query("INSERT INTO equipe_escala_fato_eventos (designacao_id, empresa_id, revisao, acao, lado, usuario_id, tipo) VALUES ($1, $2, 2, 'RETIRADO', 'BUFFET', $3, 'FALTA_SEM_AVISO')", [meio, A, gA.u]);
+    assert.deepEqual([item((await doApp()).buffets[0], meio).revisao, item((await doApp()).buffets[0], meio).versoes.length], [1, 1]);
+    await c3.query("DELETE FROM equipe_escala_fato_eventos WHERE designacao_id = $1 AND revisao = 2", [meio]);
 
     // Trocado depois do fim: quem saiu trabalhou; quem entrou só cumpre se o buffet registrar, e não pode levar falta.
     const trocado = await escala(bia, fA, -9 * D, -8 * D), entrou = await escala(bia, fA, -9 * D, null, -8 * D);
@@ -264,6 +282,13 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     const doSom = await escala(som, fB, -10 * D);
     const notasB = await h.consultarNotas(gB.ctx());
     assert.deepEqual([notasB.buffet.nota, notasB.buffet.festas, notasB.buffet.escalas], [null, 1, 5]);
+    // Mudar o tipo do cadastro não muda o que ele era quando foi escalado, nos dois sentidos.
+    const trocarTipo = async (id: string, de: string, para: string) => { await c3.query("UPDATE prestadores SET tipo=$2 WHERE id=$1", [id, para]); await c3.query("INSERT INTO festa_equipe_eventos (empresa_id, prestador_id, tipo, usuario_id, dados) VALUES ($1, $2, 'PRESTADOR_ATUALIZADO', $3, jsonb_build_object('antes', jsonb_build_object('tipo', $4::text)))", [B, id, gB.u, de]); };
+    await trocarTipo(som, "FORNECEDOR", "PESSOA"); await trocarTipo(anaB, "PESSOA", "FORNECEDOR");
+    assert.equal((await h.consultarNotas(gB.ctx())).buffet.escalas, 5);
+    assert.deepEqual((await h.consultarHistorico(som, gB.ctx())).escalas, []);
+    await assert.rejects(cmd({ acao: "registrar", escalaId: doSom, revisao: 0, tipo: "CUMPRIU" }, som, gB), erro(404));
+    await trocarTipo(som, "PESSOA", "FORNECEDOR"); await trocarTipo(anaB, "FORNECEDOR", "PESSOA");
     await assert.rejects(cmd({ acao: "registrar", escalaId: doSom, revisao: 0, tipo: "CUMPRIU" }, som, gB), erro(404));
 
     // Mais de uma página: nada fica inalcançável, e o que espera resposta vem primeiro. Contestação não vence com os 12 meses.
@@ -289,7 +314,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     const soB = await entrar(anaB, gB, null, { acao: "entrar", como: "ENTRAR" });
     const nomes = async (s: string) => (await h.consultarHistoricoDoApp(s)).buffets.map((b) => b.buffet.slice(0, 18));
     assert.deepEqual([await nomes(token), await nomes(dois), await nomes(soB)], [["Buffet Histórico A"], ["Buffet Histórico A", "Buffet Histórico B"], ["Buffet Histórico B"]]);
-    const dispensa = (escalaId: string) => ({ acao: "registrar", escalaId, revisao: 0, tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: local(-11 * D) });
+    const dispensa = (escalaId: string) => ({ acao: "registrar", escalaId, revisao: escalaId === duplo ? rev : 0, tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: local(-11 * D) });
     await assert.rejects(app(dispensa(naB), token), erro(404)); await assert.rejects(app(dispensa(boas[2]), soB), erro(404));
     m = await app(dispensa(naB), dois);
     assert.equal(item(m.buffets[1], naB).registro!.seu, true);
@@ -300,7 +325,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     for (let k = 0; ; k += 1) { if (Number((await um("SELECT count(*) AS n FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND datname=current_database()")).n) === 1) break; assert.ok(k < 200, "o comando não chegou à trava"); await new Promise((ok) => setTimeout(ok, 50)); }
     await c3.query("COMMIT");
     assert.equal(await tarde, 401);
-    assert.equal((await um("SELECT count(*)::int AS n FROM equipe_escala_fatos WHERE designacao_id=$1", [boas[2]])).n, 0);
+    assert.deepEqual([(await um("SELECT tipo, revisao FROM equipe_escala_fatos WHERE designacao_id=$1", [duplo]))].map((x) => [x.tipo, x.revisao]), [["RETIRADO", rev]]);
     assert.equal((await h.consultarHistorico(ana, gA.ctx())).usaOApp, false, "inativa, ela não vê os registros");
     await c3.query("UPDATE prestadores SET ativo=true WHERE id=$1", [ana]);
 

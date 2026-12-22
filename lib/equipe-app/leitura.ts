@@ -9,7 +9,7 @@ import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { historicoInstalado } from './historico';
 import { idadeEm, MAIORIDADE } from './idade';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, CONTA_INTEIRA, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
-import { MSG_SESSAO, primeiroNome, TERMOS_COM_CONTATO } from './textos';
+import { MSG_SESSAO, primeiroNome, TERMOS_APP_VERSAO } from './textos';
 
 /**
  * O que o aplicativo mostra (M02-F5a): convites abertos, festas confirmadas, os próprios dados e os aparelhos com acesso. Só leitura
@@ -104,7 +104,7 @@ export async function consultarApp(token: string | null) {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
-        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(comEndereco ? { comEndereco: true as const, endereco } : {}), ...(TERMOS_COM_CONTATO.includes(p.termos_versao) ? {} : { aceiteNovo: true as const }) },
+        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(comEndereco ? { comEndereco: true as const, endereco } : {}), ...(p.termos_versao === TERMOS_APP_VERSAO ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         comHistorico: comEquipe && await historicoInstalado(tx),
         convites: comConvites ? await convites(tx, s) : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],

@@ -35,7 +35,7 @@ const MSG_INDISPONIVEL = 'O histórico ainda não está disponível.';
 /** Escalas por página. A nota é sempre calculada sobre todas as dos últimos 12 meses. */
 const POR_PAGINA = 100;
 /** Páginas pedidas pela tela: a resposta traz da primeira até esta, para nada se perder nem repetir quando a lista muda. */
-export const paginasPedidas = (v: string | null) => Math.min(1000, Math.max(1, Math.trunc(Number(v)) || 1));
+export const paginasPedidas = (v: string | null) => { const n = Number(v); return Number.isSafeInteger(n * POR_PAGINA) && n >= 1 ? Math.trunc(n) : 1; };
 
 export async function historicoInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.equipe_escala_fatos') IS NOT NULL AND to_regclass('public.equipe_historico_inicio') IS NOT NULL AS ok")).rows[0]?.ok === true;
@@ -56,12 +56,16 @@ const ESCALAS = `SELECT ${COLUNAS_VAGA},d.id AS escala_id,d.empresa_id,d.prestad
     (f.invalidada_em IS NOT NULL OR co.status='CANCELADO') AS cancelada,i.desde,CASE WHEN cv.id IS NOT NULL THEN jsonb_build_object('evento',cv.snapshot->'evento') END AS festa_snapshot,
     fe.estabelecimento_id AS festa_estabelecimento_id,fe.salao_id AS festa_salao_id,h.tipo,h.lado,h.avisado_em,h.observacao,
     h.revisao AS fato_revisao,h.contestado_em,h.contestacao,h.respondido_em,h.resposta
-  FROM festa_designacoes d JOIN prestadores pr ON pr.empresa_id=d.empresa_id AND pr.id=d.prestador_id AND pr.tipo='PESSOA' JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
+  FROM festa_designacoes d JOIN prestadores pr ON pr.empresa_id=d.empresa_id AND pr.id=d.prestador_id JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id JOIN festas f ON f.id=v.festa_id JOIN contratos co ON co.id=f.contrato_id
   JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=d.empresa_id
   LEFT JOIN contrato_fluxos cf ON cf.contrato_id=co.id LEFT JOIN contrato_versoes cv ON cv.id=cf.versao_vigente_id
   CROSS JOIN equipe_historico_inicio i LEFT JOIN equipe_escala_fatos h ON h.designacao_id=d.id
   LEFT JOIN LATERAL (SELECT ev.dados->'antes'->'turno' AS turno FROM festa_equipe_eventos ev WHERE d.fim_vigencia IS NOT NULL AND ev.empresa_id=d.empresa_id AND ev.festa_id=v.festa_id
-    AND ev.vaga_id=d.vaga_id AND ev.tipo IN ('VAGA_ATUALIZADA','TURNO_REVISADO') AND ev.criado_em>=d.fim_vigencia ORDER BY ev.criado_em,ev.id LIMIT 1) t ON true`;
+    AND ev.vaga_id=d.vaga_id AND ev.tipo IN ('VAGA_ATUALIZADA','TURNO_REVISADO') AND ev.criado_em>=d.fim_vigencia ORDER BY ev.criado_em,ev.id LIMIT 1) t ON true
+  LEFT JOIN LATERAL (SELECT ep.dados->'antes'->>'tipo' AS tipo FROM festa_equipe_eventos ep WHERE ep.empresa_id=d.empresa_id AND ep.prestador_id=d.prestador_id AND ep.tipo='PRESTADOR_ATUALIZADO'
+    AND ep.criado_em>d.inicio_vigencia ORDER BY ep.criado_em,ep.id LIMIT 1) tp ON true`;
+/** Só escala de quem era pessoa quando foi escalada: recadastrar um fornecedor como pessoa não traz o que ele fez antes para a nota. */
+const DE_PESSOA = "COALESCE(tp.tipo,pr.tipo)='PESSOA'";
 
 const vale = (l: Linha) => l.tipo !== null && l.tipo !== 'RETIRADO';
 function paraNota(l: Linha): EscalaDaNota {
@@ -89,7 +93,7 @@ function podeRegistrar(l: Linha, e: EscalaDaNota, lado: Lado, agora: Date): Tipo
     ...(fora ? ['DESISTIU' as const, 'DISPENSADO_PELO_BUFFET' as const, 'MOTIVO_ACEITO' as const] : [])];
 }
 
-type Versao = { designacao_id: string; acao: AcaoDoRegistro; lado: Lado; tipo: Tipo; avisado_em: Date | null; texto: string | null; criado_em: Date };
+type Versao = { designacao_id: string; revisao: number; acao: AcaoDoRegistro; lado: Lado; tipo: Tipo; avisado_em: Date | null; texto: string | null; criado_em: Date };
 function escalaNaTela(l: Linha, lado: Lado, agora: Date, versoes: Versao[]) {
   const e = paraNota(l), registro = vale(l);
   return {
@@ -108,19 +112,20 @@ export type EscalaNaTela = ReturnType<typeof escalaNaTela>;
 
 const relogio = async (tx: DbExecutor) => new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
 async function escalasDaEmpresa(tx: DbExecutor, empresaId: string, agora: Date) {
-  return (await tx.query<Linha>(`${ESCALAS} WHERE d.empresa_id=$1::uuid AND ${turnoDe('inicio')}>=$2::timestamptz`, [empresaId, desdeQuando(agora)])).rows;
+  return (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.empresa_id=$1::uuid AND ${turnoDe('inicio')}>=$2::timestamptz`, [empresaId, desdeQuando(agora)])).rows;
 }
 async function escalasDaPessoa(tx: DbExecutor, empresaId: string, prestadorId: string) {
-  return (await tx.query<Linha>(`${ESCALAS} WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid ORDER BY turno_ini DESC,d.id`, [empresaId, prestadorId])).rows;
+  return (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid ORDER BY turno_ini DESC,d.id`, [empresaId, prestadorId])).rows;
 }
 const espera = (l: Linha, lado: Lado) => vale(l) && l.lado === lado && !!l.contestado_em && !l.respondido_em;
 /** Primeiro o que espera resposta de quem está vendo; depois, da festa mais nova para a mais antiga. */
+/** Festa ainda por vir só aparece se já teve registro: o que foi retirado continua à vista. Versões só até a revisão lida, para o cartão não se contradizer. */
 async function historico(tx: DbExecutor, linhas: Linha[], lado: Lado, agora: Date, paginas: number) {
-  const passadas = linhas.filter(l => situacaoDa(paraNota(l), agora) !== 'MARCADA'), ordem = [...passadas.filter(l => espera(l, lado)), ...passadas.filter(l => !espera(l, lado))];
+  const passadas = linhas.filter(l => l.fato_revisao !== null || situacaoDa(paraNota(l), agora) !== 'MARCADA'), ordem = [...passadas.filter(l => espera(l, lado)), ...passadas.filter(l => !espera(l, lado))];
   const naTela = ordem.slice(0, paginas * POR_PAGINA), porEscala = new Map<string, Versao[]>();
-  const versoes = (await tx.query<Versao>('SELECT designacao_id,acao,lado,tipo,avisado_em,texto,criado_em FROM equipe_escala_fato_eventos WHERE designacao_id=ANY($1::uuid[]) ORDER BY designacao_id,revisao', [naTela.map(l => l.escala_id)])).rows;
+  const versoes = (await tx.query<Versao>('SELECT designacao_id,revisao,acao,lado,tipo,avisado_em,texto,criado_em FROM equipe_escala_fato_eventos WHERE designacao_id=ANY($1::uuid[]) ORDER BY designacao_id,revisao', [naTela.map(l => l.escala_id)])).rows;
   for (const v of versoes) porEscala.set(v.designacao_id, [...porEscala.get(v.designacao_id) ?? [], v]);
-  return { nota: notaDe(linhas.map(paraNota), 'PESSOA', agora), escalas: naTela.map(l => escalaNaTela(l, lado, agora, porEscala.get(l.escala_id) ?? [])), mais: ordem.length - naTela.length };
+  return { nota: notaDe(linhas.map(paraNota), 'PESSOA', agora), escalas: naTela.map(l => escalaNaTela(l, lado, agora, (porEscala.get(l.escala_id) ?? []).filter(v => v.revisao <= l.fato_revisao!))), mais: ordem.length - naTela.length };
 }
 
 /** Ficha do profissional: histórico com este buffet e a nota dele aqui. */
@@ -178,7 +183,7 @@ async function aplicar(tx: DbExecutor, l: Linha, i: Comando, autor: Autor) {
       [l.escala_id, l.empresa_id, i.revisao + 1, acao, autor.lado, autor.usuarioId, autor.pessoaId, tipo, avisado, t]);
   };
   if (i.acao === 'registrar') {
-    exigir(i.turno === localSaoPaulo(e.inicio), MSG_MUDOU);
+    exigir(i.turno === `${localSaoPaulo(e.inicio)}|${localSaoPaulo(e.fim)}`, MSG_MUDOU);
     exigir(!registro || l.lado === autor.lado, 'O outro lado já registrou esta festa. Se não foi assim, conteste.');
     exigir(podeRegistrar(l, e, autor.lado, agora).includes(i.tipo), e.emRevisao ? 'O horário desta festa está em revisão. Reveja a escala antes de registrar.' : 'Este registro não vale para esta festa.');
     const comAviso = i.tipo === 'DESISTIU' || i.tipo === 'DISPENSADO_PELO_BUFFET', avisado = comAviso ? await instante(tx, i.avisadoEm) : null, obs = frase(i.texto, null);
@@ -189,7 +194,7 @@ async function aplicar(tx: DbExecutor, l: Linha, i: Comando, autor: Autor) {
     }
     // Contestação do mesmo fato que ninguém respondeu: continua valendo, mesmo que o registro tenha sido corrigido ou retirado no meio.
     const aberta = (await tx.query<{ criado_em: Date; texto: string }>(`SELECT c.criado_em,c.texto FROM equipe_escala_fato_eventos c WHERE c.designacao_id=$1 AND c.acao='CONTESTADO' AND c.lado=$2 AND c.tipo=$3
-      AND NOT EXISTS(SELECT 1 FROM equipe_escala_fato_eventos r WHERE r.designacao_id=c.designacao_id AND r.acao='MANTIDO' AND r.revisao>c.revisao) ORDER BY c.revisao DESC LIMIT 1`, [l.escala_id, outro(autor.lado), i.tipo])).rows[0];
+      AND NOT EXISTS(SELECT 1 FROM equipe_escala_fato_eventos r WHERE r.designacao_id=c.designacao_id AND r.acao='MANTIDO' AND r.tipo=c.tipo AND r.revisao>c.revisao) ORDER BY c.revisao DESC LIMIT 1`, [l.escala_id, outro(autor.lado), i.tipo])).rows[0];
     await tx.query(`INSERT INTO equipe_escala_fatos(designacao_id,empresa_id,vaga_id,prestador_id,tipo,lado,avisado_em,turno_inicio,turno_fim,observacao)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(designacao_id) DO UPDATE SET tipo=EXCLUDED.tipo,lado=EXCLUDED.lado,avisado_em=EXCLUDED.avisado_em,
         turno_inicio=EXCLUDED.turno_inicio,turno_fim=EXCLUDED.turno_fim,observacao=EXCLUDED.observacao,revisao=equipe_escala_fatos.revisao+1,registrado_em=clock_timestamp(),
@@ -219,7 +224,9 @@ async function aplicar(tx: DbExecutor, l: Linha, i: Comando, autor: Autor) {
 
 async function prenderEscala(tx: DbExecutor, id: string) {
   await tx.query('SELECT 1 FROM festa_designacoes WHERE id=$1::uuid FOR NO KEY UPDATE', [id]);
-  return (await tx.query<Linha>(`${ESCALAS} WHERE d.id=$1::uuid`, [id])).rows[0];
+  const l = (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.id=$1::uuid`, [id])).rows[0];
+  exigir(l, 'Festa não encontrada.', 404);
+  return l;
 }
 
 export async function comandarHistorico(prestadorId: string, raw: unknown, ctx: Contexto, paginas = 1) {
