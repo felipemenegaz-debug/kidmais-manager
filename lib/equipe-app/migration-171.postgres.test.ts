@@ -64,6 +64,10 @@ test("171: ciclo completo, só objetos das tabelas novas, recusas sem efeito; do
     assert.deepEqual(entrou.filter((x) => !daNova(x)), [], `${k}: só das tabelas novas`);
   }
   assert.ok(da171.restricoes.every((x) => !daNova(x) || x.endsWith(":true")), "restrições novas validadas");
+  // O postcheck não depende do estilo de data, intervalo e fuso de quem roda.
+  await a.query("SET \"DateStyle\" = 'German, DMY'; SET \"IntervalStyle\" = 'iso_8601'; SET \"TimeZone\" = 'Asia/Tokyo'");
+  await a.query(POS);
+  await a.query("RESET \"DateStyle\"; RESET \"IntervalStyle\"; RESET \"TimeZone\"");
   await recusa(PRE, /171 já presente ou divergente/, "precheck repetido");
   await recusa(UP, /171 já aplicada/, "up repetido");
   await recusa(DOWN, /confirme com SET kidmais.rollback_171/, "down sem confirmação");

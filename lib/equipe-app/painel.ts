@@ -7,15 +7,15 @@ import { localSaoPaulo, veValores } from '../equipe/domain';
 import { faixaDeIdadeDoProfissional } from './idade';
 import { idSchema, painelSchema } from './schema';
 import { novoSegredoApp } from './segredo';
-import { appInstalado, eventoApp } from './sessao';
+import { abertoEm, appInstalado, eventoApp, travarPessoa, VINCULOS_DA_SESSAO } from './sessao';
 
 /**
  * Acesso ao aplicativo pela ficha do profissional (M02-F5a). Mesma ordem do painel da equipe: sessão → tenant → capacidade →
  * profissional da empresa → link → sessões.
  * - Emitir: só a Gestão. Quem abre o link vê os valores da pessoa, e valores são só da Gestão. O segredo volta uma vez, para copiar;
  *   o sistema não envia nada. O link anterior deixa de valer; os aparelhos que já entraram continuam.
- * - Encerrar: quem opera a festa. Fecha o link, o vínculo e as sessões que só mostravam este buffet. Sessão que também abriu outro
- *   buffet segue aberta, sem este.
+ * - Encerrar: quem opera a festa. Fecha o link, o vínculo e as sessões que ficaram sem buffet nenhum para mostrar. Sessão que também
+ *   abriu outro buffet (ativo) segue aberta, sem este. A pessoa fica presa antes: dois buffets encerrando juntos decidem um de cada vez.
  * - O buffet nunca vê CPF, nascimento nem se a pessoa trabalha em outro lugar.
  */
 type Profissional = { id: string; nome: string; tipo: string; ativo: boolean };
@@ -79,14 +79,15 @@ export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx
       await eventoApp(tx, { ...base, linkId: l.id, tipo: 'LINK_EMITIDO' });
       segredo = novo.segredo;
     } else {
+      const dono = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL', [empresaId, p.id])).rows[0];
+      if (dono) await travarPessoa(tx, dono.pessoa_id);
       const v = (await tx.query<{ pessoa_id: string }>(`UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
         WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING pessoa_id`, [empresaId, p.id, s.usuario_id, motivo])).rows[0];
       if (v) await eventoApp(tx, { ...base, pessoaId: v.pessoa_id, tipo: 'VINCULO_ENCERRADO', dados: { motivo } });
       const sessoes = !v ? [] : (await tx.query<{ id: string; pessoa_id: string }>(`UPDATE equipe_app_sessoes x SET encerrada_em=clock_timestamp(),motivo_fim='VINCULO_ENCERRADO'
         WHERE x.pessoa_id=$3::uuid AND x.encerrada_em IS NULL
           AND EXISTS(SELECT 1 FROM equipe_app_eventos a WHERE a.empresa_id=$1::uuid AND a.prestador_id=$2::uuid AND a.sessao_id=x.id AND a.tipo='LINK_ATIVADO')
-          AND NOT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w JOIN equipe_app_eventos a ON a.empresa_id=w.empresa_id AND a.prestador_id=w.prestador_id
-            AND a.sessao_id=x.id AND a.tipo='LINK_ATIVADO' AND a.criado_em>=w.criado_em WHERE w.pessoa_id=x.pessoa_id AND w.encerrado_em IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM ${VINCULOS_DA_SESSAO} WHERE w.pessoa_id=x.pessoa_id AND w.encerrado_em IS NULL AND ${abertoEm('x.id')})
         RETURNING x.id,x.pessoa_id`, [empresaId, p.id, v.pessoa_id])).rows;
       for (const x of sessoes) await eventoApp(tx, { ...base, pessoaId: x.pessoa_id, sessaoId: x.id, tipo: 'SESSAO_ENCERRADA', dados: { motivo: 'VINCULO_ENCERRADO' } });
     }

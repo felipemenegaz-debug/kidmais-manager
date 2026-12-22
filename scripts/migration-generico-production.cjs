@@ -617,7 +617,7 @@ const MIGRATIONS = Object.freeze({
   '171': congelar({escopo: 'aplicativo do freelancer (M02-F5a): cinco tabelas novas vazias (equipe_pessoas, equipe_app_links, equipe_pessoa_vinculos, equipe_app_sessoes e equipe_app_eventos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em prestadores e usuarios_administrativos durante a criação, até o COMMIT. Exige a 167; só pelo registro.',
     arquivos: [['precheck', 'database/checks/20261222_171_precheck.sql', '2775ac53cc18d4b2bb53d6273c4368c0f29810276afb09c8b37991328d1ea987'],
       ['migration', 'database/migrations/20261222_171_equipe_app_freelancer.sql', '2bd13b3b8eb1ea1706980f570c4d8e5247dac7793dcc14eacc0dc11dcea5ef60'],
-      ['postcheck', 'database/checks/20261222_171_postcheck.sql', 'd99e2cc5a67c747c7f06a4363038ebb84c7e3fdcb90f64516589a89e388883f2']],
+      ['postcheck', 'database/checks/20261222_171_postcheck.sql', '9e30e0783cce33d7c26d8b2799f5b0c736ab6e31233f210f91fa0300e810e870']],
     criados: [tabela('equipe_pessoas'), tabela('equipe_app_links'), tabela('equipe_pessoa_vinculos'), tabela('equipe_app_sessoes'), tabela('equipe_app_eventos')],
     // CREATE TABLE no schema; REFERENCES só nos alvos que já existem (prestadores da 167 e usuários); as demais FKs apontam para
     // tabelas criadas pela própria 171. Nenhuma tabela existente é alterada e nenhuma linha muda na aplicação. Sem GRANT.

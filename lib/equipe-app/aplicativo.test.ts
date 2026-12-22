@@ -43,3 +43,15 @@ test('datas e lugar em português, sem o fuso do aparelho', () => {
   assert.equal(quando('2027-01-09T20:00', '2027-01-10T01:00'), 'Sábado, 9 de janeiro, das 20h às 1h do dia seguinte');
   assert.equal(lugar({ estabelecimento: 'Asa Norte', salao: null }), 'Asa Norte');
 });
+
+test("corpo: lê JSON pequeno, para de receber acima do limite e recusa JSON inválido", async () => {
+  const { lerCorpo } = await import("./corpo.ts");
+  const pedido = (body?: BodyInit) => new Request("http://localhost/x", { method: "POST", body, ...({ duplex: "half" } as object) });
+  assert.deepEqual(await lerCorpo(pedido('{"acao":"ver"}')), { acao: "ver" });
+  assert.deepEqual(await lerCorpo(pedido()), {});
+  await assert.rejects(lerCorpo(pedido("{")), SyntaxError);
+  let enviados = 0;
+  const sem_fim = new ReadableStream({ pull(c) { enviados++; c.enqueue(new Uint8Array(4_000)); } });
+  await assert.rejects(lerCorpo(pedido(sem_fim)), SyntaxError);
+  assert.ok(enviados < 10, "não recebe o resto");
+});

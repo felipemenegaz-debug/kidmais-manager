@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
-import { hora, lugar, quando } from '@/lib/equipe-app/textos';
+import { hora, lugar, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
 import e from './AppEquipe.module.css';
 import { Campo, Dado, Topo } from './pecas';
 import { ColarLink } from './Entrada';
@@ -56,7 +56,7 @@ export function Detalhe({ f, voltar }: { f: ConviteDoApp | EscalaDoApp; voltar: 
 }
 
 export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () => void; aoSair: () => void }) {
-  const [editando, setEditando] = useState(false), [f, setF] = useState({ nome: d.pessoa.nome, email: d.pessoa.email, telefone: d.pessoa.telefone });
+  const [editando, setEditando] = useState(false), [f, setF] = useState({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' });
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [certo, setCerto] = useState('');
   const outros = d.aparelhos.filter(a => !a.este);
   async function mandar(url: string, corpo: unknown, depois: () => void) {
@@ -73,20 +73,21 @@ export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () 
       <section className={e.card}><h2>Seus buffets neste aparelho</h2>
         {d.buffets.length ? <dl className={e.lista}>{d.buffets.map((b, i) => <Dado key={i} nome={b.funcoes.join(', ') || 'Equipe'}>{b.nome}</Dado>)}</dl> : <p>Nenhum buffet aberto neste aparelho.</p>}
         <p className={e.nota}>Trabalha com outro buffet no iA.Fest? Abra neste aparelho o link que ele mandou. Um buffet não vê os outros.</p></section>
-      {editando ? <form className={e.card} onSubmit={salvar}><h2>Corrigir meus dados</h2>
+      {editando && !d.pessoa.parcial ? <form className={e.card} onSubmit={salvar}><h2>Corrigir meus dados</h2>
         <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} /><Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} /><Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
         <button className={e.botao} disabled={enviando}>Salvar</button>
-        <button type="button" className={e.discreto} disabled={enviando} onClick={() => { setEditando(false); setF({ nome: d.pessoa.nome, email: d.pessoa.email, telefone: d.pessoa.telefone }); }}>Cancelar</button></form>
+        <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
+        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p></section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
           <Dado nome="Celular">{d.pessoa.telefone}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>
-          <button type="button" className={e.secundario} onClick={() => { setCerto(''); setEditando(true); }}>Corrigir meus dados</button>
+          <button type="button" className={e.secundario} onClick={() => { setCerto(''); setF({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' }); setEditando(true); }}>Corrigir meus dados</button>
           <p className={e.nota}>Para corrigir CPF ou nascimento, ou para excluir sua conta, escreva para contato@demerzellabs.com.br.</p></section>}
       <ColarLink />
       <section className={e.card}><h2>Aparelhos com seu acesso</h2><dl className={e.lista}>{d.aparelhos.map((a, i) => <Dado key={i} nome={a.este ? 'Este aparelho' : 'Outro aparelho'}>Entrou em {diaEHora(a.desde)}</Dado>)}</dl>
         {outros.length > 0 && <button type="button" className={e.secundario} disabled={enviando} onClick={() => void mandar('/equipe-app/api/sair', { outros: true }, () => { setCerto('Os outros aparelhos saíram da sua conta.'); atualizar(); })}>Sair dos outros aparelhos</button>}
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => void mandar('/equipe-app/api/sair', {}, aoSair)}>Sair deste aparelho</button>
-        <p className={e.nota}>Para entrar de novo você vai precisar de um link novo do buffet.</p></section>
+        <p className={e.nota}>Aparelho que também abre outro buffet não aparece aqui. Para entrar de novo você vai precisar de um link novo do buffet.</p></section>
       <p className={e.nota}><a href="/equipe-app/termos">Termos do aplicativo</a> · <a href="/privacidade" target="_blank" rel="noopener">Aviso de privacidade</a></p>
     </main></>;
 }

@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
 import { entrarNoApp } from '@/lib/equipe-app/conta';
-import { desligada, json, lerJson, limitarPublico, respostaDeErro, tokenDoApp, verificarOrigem } from '@/lib/equipe-app/http';
+import { desligada, json, lerCorpo, limitarPublico, respostaDeErro, tokenDoApp, verificarOrigem } from '@/lib/equipe-app/http';
 import { cookieDaSessaoApp } from '@/lib/equipe-app/segredo';
 import { rota } from '@/lib/log/rota';
 
@@ -16,8 +16,11 @@ export const POST = rota("/equipe-app/api/entrada", async function POST(request:
   if (!appLigado()) return desligada();
   try {
     verificarOrigem(request);
-    const corpo = await lerJson(request);
-    const limite = await limitarPublico(request, (corpo as { acao?: unknown } | null)?.acao === 'ver' ? 'LEITURA' : 'IDENTIDADE');
+    // Toda chamada conta antes de o corpo ser lido; a que não é "ver" conta de novo no limite estrito.
+    const admissao = await limitarPublico(request, 'LEITURA');
+    if (admissao) return admissao;
+    const corpo = await lerCorpo(request);
+    const limite = (corpo as { acao?: unknown } | null)?.acao === 'ver' ? null : await limitarPublico(request, 'IDENTIDADE');
     if (limite) return limite;
     const { resposta, sessao } = await entrarNoApp(corpo, tokenDoApp(request));
     const res = json({ ok: true, data: resposta });

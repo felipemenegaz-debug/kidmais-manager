@@ -10,6 +10,11 @@ import { MSG_SESSAO } from './textos';
  * buffet abrisse a conta inteira, ele poderia abrir o próprio link e ver as festas da pessoa em outros buffets. A prova é o evento
  * LINK_ATIVADO, gravado com a sessão na mesma transação da ativação e nunca alterado; ele precisa ser posterior ao vínculo, para uma
  * ativação antiga não reabrir um acesso que o buffet encerrou e refez.
+ *
+ * O que uma sessão comanda segue a mesma regra: contato, correção de dados e "sair dos outros" só alcançam o que ela já abre.
+ * - Contato e correção: só com a conta inteira aberta nela (CONTA_INTEIRA).
+ * - Outros aparelhos: só os que não abrem nada além do que ela abre (AO_ALCANCE).
+ * Travas: ... → pessoa → sessão. Quem muda vínculo, sessão ou alcance prende a pessoa antes, e assim decide um de cada vez.
  */
 export type SessaoApp = { id: string; pessoaId: string; renovadaAte: Date | null };
 
@@ -23,12 +28,26 @@ export async function appInstalado(tx: DbExecutor) {
 export const VINCULOS_DA_SESSAO = `equipe_pessoa_vinculos w
   JOIN empresas e ON e.id=w.empresa_id AND e.status='ATIVA'
   JOIN prestadores p ON p.empresa_id=w.empresa_id AND p.id=w.prestador_id AND p.ativo AND p.tipo='PESSOA'`;
-export const ABERTO_NA_SESSAO = `w.pessoa_id=$1::uuid AND w.encerrado_em IS NULL AND EXISTS(SELECT 1 FROM equipe_app_eventos a
-  WHERE a.empresa_id=w.empresa_id AND a.prestador_id=w.prestador_id AND a.sessao_id=$2::uuid AND a.tipo='LINK_ATIVADO' AND a.criado_em>=w.criado_em)`;
+/** O link do vínculo `w` foi aberto nesta sessão (expressão SQL do id dela). */
+export const abertoEm = (sessao: '$2::uuid' | 'x.id') => `EXISTS(SELECT 1 FROM equipe_app_eventos a
+  WHERE a.empresa_id=w.empresa_id AND a.prestador_id=w.prestador_id AND a.sessao_id=${sessao} AND a.tipo='LINK_ATIVADO' AND a.criado_em>=w.criado_em)`;
+export const ABERTO_NA_SESSAO = `w.pessoa_id=$1::uuid AND w.encerrado_em IS NULL AND ${abertoEm('$2::uuid')}`;
+/** Nenhum vínculo aberto da pessoa ($1) fora desta sessão ($2). Conta também empresa suspensa e cadastro inativo. */
+export const CONTA_INTEIRA = `NOT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w WHERE w.pessoa_id=$1::uuid AND w.encerrado_em IS NULL AND NOT ${abertoEm('$2::uuid')})`;
+/** A sessão `x` da pessoa ($1) não abre nenhum buffet que esta sessão ($2) não abra. */
+export const AO_ALCANCE = `NOT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w WHERE w.pessoa_id=$1::uuid AND w.encerrado_em IS NULL
+  AND ${abertoEm('x.id')} AND NOT ${abertoEm('$2::uuid')})`;
 
-/** Sessão válida pelo cookie, ou null. `travar` prende a linha até o COMMIT (quem encerra o acesso espera ou já valeu). */
+export async function travarPessoa(tx: DbExecutor, pessoaId: string) { await tx.query('SELECT 1 FROM equipe_pessoas WHERE id=$1::uuid FOR NO KEY UPDATE', [pessoaId]); }
+
+/** Sessão válida pelo cookie, ou null. `travar` prende a pessoa e a sessão até o COMMIT (quem encerra o acesso espera ou já valeu). */
 export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { travar?: boolean; renovar?: boolean } = {}): Promise<SessaoApp | null> {
   if (!token || !FORMATO_SEGREDO_APP.test(token)) return null;
+  if (opcoes.travar) {
+    const dona = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_app_sessoes WHERE token_hash=$1', [hashSegredoApp(token)])).rows[0];
+    if (!dona) return null;
+    await travarPessoa(tx, dona.pessoa_id);
+  }
   const s = (await tx.query<{ id: string; pessoa_id: string }>(`SELECT id,pessoa_id FROM equipe_app_sessoes
     WHERE token_hash=$1 AND encerrada_em IS NULL AND expira_em>clock_timestamp()${opcoes.travar ? ' FOR UPDATE' : ''}`, [hashSegredoApp(token)])).rows[0];
   if (!s) return null;

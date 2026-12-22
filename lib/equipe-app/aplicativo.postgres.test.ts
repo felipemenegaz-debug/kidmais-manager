@@ -207,7 +207,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
     await t.test("cadastro: cada dado errado tem mensagem própria e nada fica gravado; 16 e 17 exigem responsável", async () => {
       const id = await prestador("Bia Lima"), s = await emitir(id);
       const antes = [await contar("equipe_pessoas"), await contar("equipe_app_eventos")];
-      const casos: [R, RegExp][] = [[{ nome: "Bia" }, /nome completo/], [{ cpf: "11111111111" }, /CPF/], [{ email: "bia" }, /e-mail/], [{ telefone: "123" }, /telefone/], [{ nascimento: "2001-02-30" }, /nascimento/],
+      const casos: [R, RegExp][] = [[{ nome: "Bia" }, /nome completo/], [{ cpf: "11111111111" }, /CPF/], [{ email: "bia" }, /e-mail/], [{ email: "a@b.c" }, /e-mail/], [{ telefone: "123" }, /telefone/], [{ nascimento: "2001-02-30" }, /nascimento/],
         [{ nascimento: "1850-01-01" }, /nascimento/], [{ nascimento: anos(16, 1) }, /16 anos ou mais/], [{ nascimento: anos(17) }, /responsável por você/],
         [{ nascimento: anos(18, 1), responsavelNome: "Mãe da Bia", responsavelTelefone: "61977776666", responsavelAutoriza: false }, /responsável por você/], [{ aceite: false }, /aceite/]];
       for (const [extra, re] of casos) await assert.rejects(cadastrar(s, extra), erro(400, re), JSON.stringify(extra));
@@ -219,7 +219,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const d = (await leitura.consultarApp(r.sessao!.token)).dados;
       assert.equal(d.pessoa.menorDeIdade, true);
       assert.equal(d.pessoa.responsavel, "Carla Lima");
-      assert.deepEqual(Object.keys(d.pessoa).sort(), ["email", "menorDeIdade", "nome", "responsavel", "telefone"], "CPF e nascimento nunca voltam");
+      assert.deepEqual(Object.keys(d.pessoa).sort(), ["email", "menorDeIdade", "nome", "parcial", "responsavel", "telefone"], "CPF e nascimento nunca voltam");
       const pa = await painel.consultarAcessoAoApp(id, gA.ctx());
       assert.deepEqual([pa.menorDeIdade, pa.responsavel], [true, { nome: "Carla Lima", telefone: "61977776666" }]);
       assert.equal((await painel.consultarAcessoAoApp(id, opA.ctx())).responsavel, null, "contato do responsável só para a Gestão");
@@ -293,6 +293,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       await assert.rejects(leitura.consultarApp(dois), erro(401));
       assert.deepEqual(await conta.atualizarDadosDoApp({ nome: "Davi Rocha Neto", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), { alterados: 3 });
       await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), erro(400));
+      await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi Rocha", email: "a@b.c", telefone: "61911112222" }, um1), erro(400, /e-mail/));
       assert.deepEqual(await conta.sairDoApp({}, um1), { encerradas: 1 });
       await assert.rejects(leitura.consultarApp(um1), erro(401));
       await assert.rejects(conta.sairDoApp({ outros: true }, um1), erro(401));
@@ -355,7 +356,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const id = await prestador("Lia Costa"), c = cpf();
       const velha = (await cadastrar(await emitir(id), { cpf: c, email: "lia@aplicativo.test" })).sessao!.token;
       const pessoaDe = async () => (await um("SELECT id,email FROM equipe_pessoas WHERE cpf=$1", [c])) as { id: string; email: string };
-      const antes = await pessoaDe();
+      const { id: pessoaLia } = await pessoaDe();
       await painel.comandarAcessoAoApp(id, { acao: "encerrar" }, gA.ctx());
       await assert.rejects(leitura.consultarApp(velha), erro(401));
       const s = await emitir(id);
@@ -364,7 +365,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.equal(await ativacoes(id), 0);
       await assert.rejects(cadastrar(await emitir(await prestador("Outra Lia")), { cpf: c }), erro(409, /Já existe uma conta/), "outro cadastro do mesmo buffet não religa");
       const nova = (await cadastrar(s, { cpf: c, email: "trocado@aplicativo.test" })).sessao!.token;
-      assert.deepEqual(await pessoaDe(), antes, "mesma pessoa, dados guardados intactos");
+      assert.deepEqual(await pessoaDe(), { id: pessoaLia, email: "trocado@aplicativo.test" }, "mesma pessoa; sem outro buffet, vale o contato novo");
       assert.deepEqual((await leitura.consultarApp(nova)).dados.buffets.map((x) => x.nome), [nomeA]);
       await assert.rejects(leitura.consultarApp(velha), erro(401), "a sessão encerrada não volta");
       // Sessão nascida no A que também abriu o B segue aberta, só com o B.
@@ -372,6 +373,76 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       await entrar({ acao: "entrar", segredo: sB, como: "LIGAR" }, nova);
       await painel.comandarAcessoAoApp(id, { acao: "encerrar" }, gA.ctx());
       assert.deepEqual((await leitura.consultarApp(nova)).dados.buffets.map((x) => x.nome), [nomeB]);
+    });
+
+    await t.test("volta com outro buffet aberto não muda a conta; de 16 a 17, o responsável registrado é o da autorização", async () => {
+      const a = await prestador("Nina Alves"), b = await prestador("Nina no B", gB), c = cpf(), resp = (nome: string) => ({ cpf: c, nascimento: anos(17), responsavelNome: nome, responsavelTelefone: "61977776666", responsavelAutoriza: true });
+      const guardado = () => um("SELECT email,responsavel_nome FROM equipe_pessoas WHERE cpf=$1", [c]);
+      const s1 = (await cadastrar(await emitir(a), { ...resp("Rosa Alves"), email: "nina@aplicativo.test" })).sessao!.token;
+      await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, gA.ctx());
+      await assert.rejects(leitura.consultarApp(s1), erro(401));
+      // Sem outro buffet: o responsável novo entra no lugar do antigo, com a autorização de agora.
+      const s2 = (await cadastrar(await emitir(a), { ...resp("Paulo Alves"), email: "nina@aplicativo.test" })).sessao!.token;
+      assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "Paulo Alves" });
+      assert.deepEqual((await painel.consultarAcessoAoApp(a, gA.ctx())).responsavel, { nome: "Paulo Alves", telefone: "61977776666" });
+      // Com o B aberto: responsável diferente para; igual volta, sem mexer no contato.
+      await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "LIGAR" }, s2);
+      await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, gA.ctx());
+      const s = await emitir(a);
+      await assert.rejects(cadastrar(s, resp("Outra Pessoa")), erro(409, /responsável que você informou/));
+      assert.equal(await ativacoes(a), 0);
+      const s3 = (await cadastrar(s, { ...resp("paulo alves"), email: "outra@aplicativo.test" })).sessao!.token;
+      assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "paulo alves" });
+      assert.deepEqual((await leitura.consultarApp(s3)).dados.pessoa.email, null);
+    });
+
+    await t.test("alcance: a sessão de um buffet não vê o contato, não corrige a conta e não derruba aparelho do outro", async () => {
+      const a = await prestador("Olga Pires"), b = await prestador("Olga no B", gB);
+      const doA = (await cadastrar(await emitir(a), { email: "olga@aplicativo.test" })).sessao!.token, sB = await emitir(b, gB);
+      const novo = { nome: "Olga Trocada", email: "invasor@aplicativo.test", telefone: "61900001111" };
+      assert.equal((await leitura.consultarApp(doA)).dados.pessoa.parcial, false);
+      const ambos = (await entrar({ acao: "entrar", segredo: await emitir(a), como: "ENTRAR" })).sessao!.token;
+      await entrar({ acao: "entrar", segredo: sB, como: "LIGAR" }, ambos);
+      const doB = (await entrar({ acao: "entrar", segredo: sB, como: "ENTRAR" })).sessao!.token;
+      for (const token of [doA, doB]) {
+        const d = (await leitura.consultarApp(token)).dados;
+        assert.deepEqual([d.pessoa.parcial, d.pessoa.email, d.pessoa.telefone, d.aparelhos.length], [true, null, null, 1]);
+        await assert.rejects(conta.atualizarDadosDoApp(novo, token), erro(403, /todos os seus buffets/));
+        assert.deepEqual(await conta.sairDoApp({ outros: true }, token), { encerradas: 0 });
+      }
+      const inteira = (await leitura.consultarApp(ambos)).dados;
+      assert.deepEqual([inteira.pessoa.parcial, inteira.pessoa.email, inteira.aparelhos.length], [false, "olga@aplicativo.test", 3]);
+      assert.deepEqual(await conta.atualizarDadosDoApp({ ...novo, email: "olga2@aplicativo.test" }, ambos), { alterados: 3 });
+      // Outro aparelho só do A está ao alcance do A; o do B segue de pé.
+      const doA2 = (await entrar({ acao: "entrar", segredo: await emitir(a), como: "ENTRAR" })).sessao!.token;
+      assert.equal((await leitura.consultarApp(doA)).dados.aparelhos.length, 2);
+      assert.deepEqual(await conta.sairDoApp({ outros: true }, doA), { encerradas: 1 });
+      await assert.rejects(leitura.consultarApp(doA2), erro(401));
+      for (const token of [doB, ambos]) assert.ok((await leitura.consultarApp(token)).dados.buffets.length);
+      assert.deepEqual(await conta.sairDoApp({ outros: true }, ambos), { encerradas: 2 });
+    });
+
+    await t.test("último acesso: dois buffets encerrando juntos, ou o outro suspenso, não deixam sessão viva sem buffet", async () => {
+      const comDois = async () => {
+        const a = await prestador("Rui Prado"), b = await prestador("Rui no B", gB), c = cpf();
+        const token = (await cadastrar(await emitir(a), { cpf: c })).sessao!.token;
+        await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "LIGAR" }, token);
+        return { a, b, c, token };
+      };
+      const x = await comDois();
+      // Quem segura a pessoa faz os dois encerramentos chegarem juntos à decisão.
+      let juntos: Promise<unknown> = Promise.resolve();
+      await emTx(async () => {
+        await c3.query("SELECT 1 FROM equipe_pessoas WHERE cpf=$1 FOR NO KEY UPDATE", [x.c]);
+        juntos = Promise.all([naTela(c1, () => painel.comandarAcessoAoApp(x.a, { acao: "encerrar" }, gA.ctx())), naTela(c2, () => painel.comandarAcessoAoApp(x.b, { acao: "encerrar" }, gB.ctx()))]);
+        await new Promise((r) => setTimeout(r, 400));
+      });
+      await juntos;
+      await assert.rejects(leitura.consultarApp(x.token), erro(401));
+      const y = await comDois();
+      await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [y.b]);
+      await painel.comandarAcessoAoApp(y.a, { acao: "encerrar" }, gA.ctx());
+      await assert.rejects(leitura.consultarApp(y.token), erro(401));
     });
 
     await t.test("painel: papéis, outra empresa e fornecedor", async () => {

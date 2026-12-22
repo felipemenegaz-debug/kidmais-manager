@@ -6,14 +6,17 @@ import { COLUNAS_VAGA, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, schemaIn
 import { convitesInstalados } from '../equipe/convites';
 import { hashTermos, termosDaVaga } from '../equipe/convites-dominio';
 import { idadeEm, MAIORIDADE } from './idade';
-import { ABERTO_NA_SESSAO, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
+import { ABERTO_NA_SESSAO, AO_ALCANCE, CONTA_INTEIRA, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
 import { primeiroNome } from './textos';
 
 /**
  * O que o aplicativo mostra (M02-F5a): convites abertos, festas confirmadas, os próprios dados e os aparelhos com acesso. Só leitura
  * da equipe: nada é aceito, recusado nem marcado como aberto aqui. Toda linha sai pelos vínculos abertos NESTA sessão (sessao.ts), da
  * empresa ativa e do cadastro ativo. CPF e nascimento nunca voltam, nem mascarados: quem gera o link é o buffet, e ele poderia abri-lo.
- * O nome da festa e da família não aparece, como no convite pelo link.
+ * O nome da festa e da família não aparece, como no convite pelo link. Contato e responsável só voltam com a conta inteira aberta neste
+ * aparelho, e a lista de aparelhos só traz os que não abrem outro buffet (sessao.ts).
+ * Convites e agenda saem inteiros, sem corte: são só os abertos e os futuros de uma pessoa, e um corte antes de descartar os que não
+ * valem mais esconderia convite válido.
  */
 type Turno = { inicio: string; fim: string };
 export type FestaDoApp = Turno & {
@@ -44,7 +47,7 @@ async function convites(tx: DbExecutor, s: SessaoApp): Promise<ConviteDoApp[]> {
     JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id AND o.estado='ABERTA' AND o.prazo>clock_timestamp()
     JOIN festa_vagas v ON v.empresa_id=o.empresa_id AND v.id=o.vaga_id AND v.encerrada_em IS NULL AND v.revisao=o.vaga_revisao ${FESTA_VALE}
     WHERE ${ABERTO_NA_SESSAO} AND NOT EXISTS(SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL)
-    ORDER BY o.prazo,o.id LIMIT 50`, [s.pessoaId, s.id])).rows;
+    ORDER BY o.prazo,o.id`, [s.pessoaId, s.id])).rows;
   const r: ConviteDoApp[] = [];
   for (const l of linhas) {
     // Mesmas conferências do convite pelo link: remarcada ou com termos diferentes, o convite já não vale e não aparece.
@@ -60,7 +63,7 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
     FROM ${VINCULOS_DA_SESSAO}
     JOIN festa_designacoes d ON d.empresa_id=w.empresa_id AND d.prestador_id=w.prestador_id AND d.fim_vigencia IS NULL
     JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL AND v.fim>clock_timestamp() ${FESTA_VALE}
-    WHERE ${ABERTO_NA_SESSAO} ORDER BY v.inicio,d.id LIMIT 100`, [s.pessoaId, s.id])).rows;
+    WHERE ${ABERTO_NA_SESSAO} ORDER BY v.inicio,d.id`, [s.pessoaId, s.id])).rows;
   const r: EscalaDoApp[] = [];
   for (const l of linhas) r.push({ ...await saida(tx, l), mudou: await remarcada(tx, l) });
   return r;
@@ -69,20 +72,21 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
 export async function consultarApp(token: string | null) {
   return withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token, { renovar: true });
-    const p = (await tx.query<{ nome: string; email: string; telefone: string; nascimento: string; responsavel_nome: string | null; hoje: string }>(
-      `SELECT nome,email,telefone,to_char(nascimento,'YYYY-MM-DD') AS nascimento,responsavel_nome,
-        to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje FROM equipe_pessoas WHERE id=$1::uuid`, [s.pessoaId])).rows[0];
+    const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; inteira: boolean; hoje: string }>(
+      `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
+        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,c.inteira,to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
+       FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
     const buffets = (await tx.query<{ nome: string; funcoes: string[] }>(`SELECT e.nome,p.funcoes FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} ORDER BY e.nome,w.id`,
       [s.pessoaId, s.id])).rows;
-    const aparelhos = (await tx.query<{ desde: Date; este: boolean }>(`SELECT criada_em AS desde,id=$2::uuid AS este FROM equipe_app_sessoes
-      WHERE pessoa_id=$1::uuid AND encerrada_em IS NULL AND expira_em>clock_timestamp() ORDER BY criada_em DESC LIMIT 20`, [s.pessoaId, s.id])).rows;
+    const aparelhos = (await tx.query<{ desde: Date; este: boolean }>(`SELECT x.criada_em AS desde,x.id=$2::uuid AS este FROM equipe_app_sessoes x
+      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>clock_timestamp() AND (x.id=$2::uuid OR ${AO_ALCANCE}) ORDER BY este DESC,x.criada_em DESC LIMIT 20`, [s.pessoaId, s.id])).rows;
     const comEquipe = await schemaInstalado(tx), comConvites = comEquipe && await convitesInstalados(tx);
     const idade = idadeEm(p.nascimento, p.hoje);
     return {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(p.nome),
-        pessoa: { nome: p.nome, email: p.email, telefone: p.telefone, menorDeIdade: idade !== null && idade < MAIORIDADE, responsavel: p.responsavel_nome },
+        pessoa: { nome: p.nome, email: p.email, telefone: p.telefone, menorDeIdade: idade !== null && idade < MAIORIDADE, responsavel: p.responsavel_nome, parcial: !p.inteira },
         buffets, aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         convites: comConvites ? await convites(tx, s) : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },

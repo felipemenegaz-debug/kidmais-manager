@@ -40,6 +40,7 @@
 .marcar { display:flex; align-items:flex-start; gap:12px; min-height:44px; font-size:14px; }
 .marcar input { flex:none; width:24px; height:24px; margin:0; accent-color:var(--vi); }
 .erro { padding:12px 14px; border-radius:12px; background:rgba(255,122,61,.16); color:#FFC2A3; }
+.aviso { margin:calc(12px + env(safe-area-inset-top)) 16px 0; }
 .certo { padding:12px 14px; border-radius:12px; background:rgba(93,227,176,.12); color:var(--te); }
 .app a:not([class]) { color:var(--li); text-decoration:underline; }
 .app :focus-visible { outline:2px solid var(--te); outline-offset:3px; }

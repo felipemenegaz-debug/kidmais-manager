@@ -5,6 +5,10 @@ DO $$
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
   SET LOCAL quote_all_identifiers = off;
+  -- As definições trazem datas e intervalos escritos no estilo da sessão; as assinaturas valem para este.
+  SET LOCAL "DateStyle" = 'ISO, MDY';
+  SET LOCAL "IntervalStyle" = 'postgres';
+  SET LOCAL "TimeZone" = 'UTC';
   IF to_regclass('public.equipe_pessoas') IS NULL OR to_regclass('public.equipe_app_links') IS NULL
      OR to_regclass('public.equipe_pessoa_vinculos') IS NULL OR to_regclass('public.equipe_app_sessoes') IS NULL
      OR to_regclass('public.equipe_app_eventos') IS NULL THEN

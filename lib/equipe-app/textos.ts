@@ -4,7 +4,7 @@
  * Versão dos termos do aplicativo (app/equipe-app/termos). Vai para equipe_pessoas.termos_versao no cadastro: mudou o texto, muda
  * a versão. Texto ainda NÃO aprovado por Felipe: a chave EQUIPE_APP_ENABLED só pode ser ligada para o público depois disso.
  */
-export const TERMOS_APP_VERSAO = '2026-12-22-minuta2';
+export const TERMOS_APP_VERSAO = '2026-12-22-minuta3';
 
 const SEGREDO = /^[A-Za-z0-9_-]{43}$/;
 
@@ -28,9 +28,11 @@ export function mensagemDoApp(m: { nome: string; buffet: string; link: string })
 export const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] ?? '';
 
 export const MSG_LINK_INDISPONIVEL = 'Este link não vale mais. Peça um novo ao buffet que chamou você.';
-export const MSG_JA_TEM_CONTA = 'Já existe uma conta com este CPF. Entre primeiro com o link de um buffet que você já usa e depois abra este link no mesmo aparelho.';
+export const MSG_JA_TEM_CONTA = 'Já existe uma conta com este CPF. Entre primeiro com o link de um buffet que você já usa e depois abra este link no mesmo aparelho. Se você já usou o aplicativo com este buffet, confira o CPF e a data de nascimento.';
 export const MSG_MENOR_DE_16 = 'Para trabalhar em festas pelo aplicativo é preciso ter 16 anos ou mais. Quando você fizer 16, vamos gostar de ter você aqui.';
 export const MSG_RESPONSAVEL = 'Como você ainda não fez 18 anos, precisamos do nome e do telefone de quem é responsável por você, e da autorização dessa pessoa.';
+export const MSG_RESPONSAVEL_DIFERENTE = 'A pessoa responsável que você informou é diferente da que está na sua conta. Confira os dados, ou abra este link no aparelho em que você já usa o aplicativo.';
+export const MSG_PARCIAL = 'Seu contato só aparece e só muda num aparelho com todos os seus buffets abertos. Abra aqui o link de cada um.';
 export const MSG_SESSAO = 'Seu acesso neste aparelho terminou. Peça um link novo ao buffet.';
 
 const DIAS = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];

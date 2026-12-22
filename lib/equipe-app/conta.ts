@@ -6,8 +6,8 @@ import { versaoVigente } from '../cadastro/documentos-legais';
 import { idadeEm, IDADE_MINIMA_CADASTRO, MAIORIDADE } from './idade';
 import { dadosSchema, entradaSchema, sairSchema, type Cadastro } from './schema';
 import { hashSegredoApp, novoSegredoApp } from './segredo';
-import { ABERTO_NA_SESSAO, appInstalado, eventoApp, exigirSessaoApp, lerSessaoApp, type SessaoApp } from './sessao';
-import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_RESPONSAVEL, primeiroNome, TERMOS_APP_VERSAO } from './textos';
+import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, eventoApp, exigirSessaoApp, lerSessaoApp, travarPessoa, type SessaoApp } from './sessao';
+import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, MSG_RESPONSAVEL, MSG_RESPONSAVEL_DIFERENTE, primeiroNome, TERMOS_APP_VERSAO } from './textos';
 
 /**
  * Entrada no aplicativo pelo link pessoal (M02-F5a). A credencial é a posse do link (72 h, 2 ativações).
@@ -16,7 +16,7 @@ import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_RESPONSAV
  * - CPF repetido não junta contas: quem já tem conta liga o buffet novo abrindo o link dele com a sessão aberta. A exceção é a volta: se
  *   ESTE cadastro do buffet já foi da conta e o acesso foi encerrado, CPF e nascimento iguais aos dela religam a mesma conta. Sem isso,
  *   quem trabalha com um buffet só perderia a entrada depois de "Encerrar acesso" (celular perdido, por exemplo).
- * - Travas, na ordem do painel: empresa → profissional → link → sessão. O painel (emitir, encerrar) usa a mesma ordem.
+ * - Travas, na ordem do painel: empresa → profissional → link → pessoa → sessão. O painel (emitir, encerrar) usa a mesma ordem.
  */
 type Link = { id: string; empresa_id: string; prestador_id: string; buffet: string; nome: string; telefone: string | null; vale: boolean };
 type Situacao = 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO';
@@ -63,7 +63,7 @@ async function ativar(tx: DbExecutor, l: Link, pessoaId: string, criarVinculo: b
   const base = { origem: 'POSSE_DO_LINK' as const, empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId, linkId: l.id };
   if (criarVinculo) {
     // Trava a pessoa: dois links do mesmo buffet, em cadastros diferentes, não ligam a mesma conta ao mesmo tempo.
-    await tx.query('SELECT 1 FROM equipe_pessoas WHERE id=$1::uuid FOR NO KEY UPDATE', [pessoaId]);
+    await travarPessoa(tx, pessoaId);
     const outro = (await tx.query('SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND pessoa_id=$2::uuid AND encerrado_em IS NULL', [l.empresa_id, pessoaId])).rowCount;
     exigir(!outro, 'Sua conta já está ligada a outro cadastro neste buffet. Fale com o buffet para acertar.');
     await tx.query('INSERT INTO equipe_pessoa_vinculos(empresa_id,prestador_id,pessoa_id,link_id) VALUES($1,$2,$3,$4)', [l.empresa_id, l.prestador_id, pessoaId, l.id]);
@@ -80,11 +80,13 @@ async function ativar(tx: DbExecutor, l: Link, pessoaId: string, criarVinculo: b
   return sessao;
 }
 
+type Contato = { nome: string; email: string; telefone: string };
+const CAMPOS = ['nome', 'email', 'telefone'] as const;
 const nomeLimpo = (v: string) => v.trim().replace(/\s+/g, ' ');
-function contato(i: { nome: string; email: string; telefone: string }) {
+function contato(i: Contato): Contato {
   const nome = nomeLimpo(i.nome), email = i.email.trim().toLowerCase(), telefone = somenteDigitos(i.telefone);
   exigir(nome.length >= 5 && nome.length <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
-  exigir(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length <= 254, 'Confira o e-mail.', 400);
+  exigir(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length >= 6 && email.length <= 254, 'Confira o e-mail.', 400);
   exigir(/^\d{10,13}$/.test(telefone), 'Confira o telefone, com DDD.', 400);
   return { nome, email, telefone };
 }
@@ -111,19 +113,33 @@ async function criarPessoa(tx: DbExecutor, i: Cadastro, l: Link) {
     SELECT $1,$2,$3,$4,$5::date,$6::text,$7::text,CASE WHEN $6::text IS NULL THEN NULL ELSE t END,$8,$9,t,t,t FROM (SELECT clock_timestamp() AS t) agora
     ON CONFLICT (cpf) DO NOTHING RETURNING id`,
   [cpf, c.nome, c.email, c.telefone, i.nascimento, responsavel?.nome ?? null, responsavel?.telefone ?? null, privacidade, TERMOS_APP_VERSAO])).rows[0];
-  if (!p) return voltar(tx, l, cpf, i.nascimento, privacidade);
+  if (!p) return voltar(tx, l, { cpf, nascimento: i.nascimento, privacidade, contato: c, responsavel });
   await eventoApp(tx, { tipo: 'CADASTRO_CRIADO', origem: 'POSSE_DO_LINK', empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId: p.id, linkId: l.id,
     dados: { menorDeIdade: !!responsavel } });
   return p.id;
 }
 
-/** Volta de quem já usou este mesmo cadastro. Os dados guardados não mudam (a pessoa corrige no perfil); só o aceite é renovado. */
-async function voltar(tx: DbExecutor, l: Link, cpf: string, nascimento: string, privacidade: string) {
-  const p = (await tx.query<{ id: string }>(`UPDATE equipe_pessoas q SET privacidade_versao=$5,termos_versao=$6,aceite_em=agora.t,atualizado_em=agora.t
-    FROM (SELECT clock_timestamp() AS t) agora WHERE q.cpf=$1 AND q.nascimento=$2::date AND EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w
-      WHERE w.empresa_id=$3::uuid AND w.prestador_id=$4::uuid AND w.pessoa_id=q.id AND w.encerrado_em IS NOT NULL AND w.motivo_fim<>'EXCLUSAO_A_PEDIDO') RETURNING q.id`,
-  [cpf, nascimento, l.empresa_id, l.prestador_id, privacidade, TERMOS_APP_VERSAO])).rows[0];
+/**
+ * Volta de quem já usou este mesmo cadastro. Sem outro buffet aberto, vale o que a pessoa acabou de informar (trocou de celular, mudou
+ * quem é responsável). Com outro aberto, este link não muda a conta: o contato fica como está, e responsável diferente do guardado
+ * para aqui, porque a autorização seria de uma pessoa e o registro de outra.
+ */
+async function voltar(tx: DbExecutor, l: Link, i: { cpf: string; nascimento: string; privacidade: string; contato: Contato; responsavel: { nome: string; telefone: string } | null }) {
+  const p = (await tx.query<Contato & { id: string; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT q.id,q.nome,q.email,q.telefone,q.responsavel_nome,q.responsavel_telefone
+    FROM equipe_pessoas q WHERE q.cpf=$1 AND q.nascimento=$2::date AND EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w
+      WHERE w.empresa_id=$3::uuid AND w.prestador_id=$4::uuid AND w.pessoa_id=q.id AND w.encerrado_em IS NOT NULL AND w.motivo_fim<>'EXCLUSAO_A_PEDIDO') FOR NO KEY UPDATE`,
+  [i.cpf, i.nascimento, l.empresa_id, l.prestador_id])).rows[0];
   exigir(p, MSG_JA_TEM_CONTA);
+  // Consulta própria, com a pessoa já presa: vínculo novo de outro buffet espera ou já aparece.
+  const outroAberto = !!(await tx.query('SELECT 1 FROM equipe_pessoa_vinculos WHERE pessoa_id=$1::uuid AND encerrado_em IS NULL LIMIT 1', [p.id])).rowCount;
+  const r = i.responsavel, mudouResponsavel = !!r && (r.nome.toLowerCase() !== p.responsavel_nome?.toLowerCase() || r.telefone !== p.responsavel_telefone);
+  exigir(!(outroAberto && mudouResponsavel), MSG_RESPONSAVEL_DIFERENTE);
+  const c = outroAberto ? p : i.contato;
+  await tx.query(`UPDATE equipe_pessoas q SET nome=$2,email=$3,telefone=$4,responsavel_nome=COALESCE($5::text,q.responsavel_nome),responsavel_telefone=COALESCE($6::text,q.responsavel_telefone),
+      responsavel_autorizou_em=CASE WHEN $5::text IS NULL THEN q.responsavel_autorizou_em ELSE agora.t END,privacidade_versao=$7,termos_versao=$8,aceite_em=agora.t,atualizado_em=agora.t
+    FROM (SELECT clock_timestamp() AS t) agora WHERE q.id=$1::uuid`, [p.id, c.nome, c.email, c.telefone, r?.nome ?? null, r?.telefone ?? null, i.privacidade, TERMOS_APP_VERSAO]);
+  const campos = [...CAMPOS.filter(k => p[k] !== c[k]), ...(mudouResponsavel ? ['responsavel'] : [])];
+  if (campos.length) await eventoApp(tx, { tipo: 'DADOS_ATUALIZADOS', origem: 'POSSE_DO_LINK', empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId: p.id, linkId: l.id, dados: { campos, volta: true } });
   return p.id;
 }
 
@@ -150,27 +166,28 @@ export async function entrarNoApp(raw: unknown, token: string | null) {
   });
 }
 
-/** Sair deste aparelho, ou só dos outros. Sair sem sessão válida também responde ok (o cookie é apagado). */
+/** Sair deste aparelho, ou só dos outros ao alcance dele: aparelho que abre outro buffet não cai por aqui. Sair sem sessão válida também responde ok (o cookie é apagado). */
 export async function sairDoApp(raw: unknown, token: string | null) {
   const { outros } = sairSchema.parse(raw);
   return withTransaction(async tx => {
     if (!(await appInstalado(tx))) return { encerradas: 0 };
-    const s = outros ? await exigirSessaoApp(tx, token) : await lerSessaoApp(tx, token);
+    const s = outros ? await exigirSessaoApp(tx, token, { travar: true }) : await lerSessaoApp(tx, token);
     if (!s) return { encerradas: 0 };
-    const fechadas = (await tx.query<{ id: string }>(`UPDATE equipe_app_sessoes SET encerrada_em=clock_timestamp(),motivo_fim='SAIU'
-      WHERE pessoa_id=$1::uuid AND encerrada_em IS NULL AND (id=$2::uuid)<>$3::boolean RETURNING id`, [s.pessoaId, s.id, outros])).rows;
+    const fechadas = (await tx.query<{ id: string }>(`UPDATE equipe_app_sessoes x SET encerrada_em=clock_timestamp(),motivo_fim='SAIU'
+      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND (x.id=$2::uuid)<>$3::boolean AND (x.id=$2::uuid OR ${AO_ALCANCE}) RETURNING x.id`, [s.pessoaId, s.id, outros])).rows;
     for (const f of fechadas) await eventoApp(tx, { tipo: 'SESSAO_ENCERRADA', origem: 'SESSAO_APP', pessoaId: s.pessoaId, sessaoId: f.id, dados: { motivo: 'SAIU' } });
     return { encerradas: fechadas.length };
   });
 }
 
-/** Corrige nome, e-mail e telefone. CPF e nascimento não mudam por aqui. O histórico guarda só quais campos mudaram. */
+/** Corrige nome, e-mail e telefone, só com a conta inteira aberta neste aparelho: o link de um buffet não muda o que o outro usa. CPF e nascimento não mudam por aqui. O histórico guarda só quais campos mudaram. */
 export async function atualizarDadosDoApp(raw: unknown, token: string | null) {
   const c = contato(dadosSchema.parse(raw));
   return withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token, { travar: true });
-    const antes = (await tx.query<{ nome: string; email: string; telefone: string }>('SELECT nome,email,telefone FROM equipe_pessoas WHERE id=$1::uuid FOR NO KEY UPDATE', [s.pessoaId])).rows[0];
-    const campos = (['nome', 'email', 'telefone'] as const).filter(k => antes[k] !== c[k]);
+    const antes = (await tx.query<Contato & { inteira: boolean }>(`SELECT nome,email,telefone,${CONTA_INTEIRA} AS inteira FROM equipe_pessoas WHERE id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
+    exigir(antes.inteira, MSG_PARCIAL, 403);
+    const campos = CAMPOS.filter(k => antes[k] !== c[k]);
     if (campos.length) {
       await tx.query('UPDATE equipe_pessoas SET nome=$2,email=$3,telefone=$4,atualizado_em=clock_timestamp() WHERE id=$1::uuid', [s.pessoaId, c.nome, c.email, c.telefone]);
       await eventoApp(tx, { tipo: 'DADOS_ATUALIZADOS', origem: 'SESSAO_APP', pessoaId: s.pessoaId, sessaoId: s.id, dados: { campos } });

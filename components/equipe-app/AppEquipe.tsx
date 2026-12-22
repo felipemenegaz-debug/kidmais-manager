@@ -25,6 +25,8 @@ async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: stri
   } catch { return { status: 0, erro: 'Sem conexão. Confira sua internet e tente de novo.' }; }
 }
 
+const noDetalhe = (estado: unknown) => (estado as { detalheEquipe?: boolean } | null)?.detalheEquipe === true;
+
 export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Versoes }) {
   const segredo = useSegredo();
   const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState('');
@@ -69,8 +71,11 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   // Guarda só o id: depois da releitura, o detalhe mostra o dado novo ou fecha, se o convite deixou de valer.
   const aberto = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
   // Voltar do aparelho fecha o detalhe, e não o aplicativo.
-  useEffect(() => { const f = () => setAbertoId(null); window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
-  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState(window.history.state, ''); setAbertoId(c.id); };
+  // O detalhe ocupa uma posição do histórico; fechado por outro caminho (menu, releitura, 401), ela sai junto.
+  const detalheId = aberto?.id;
+  useEffect(() => { if (!detalheId && noDetalhe(window.history.state)) window.history.back(); }, [detalheId]);
+  useEffect(() => { const f = (ev: PopStateEvent) => { if (noDetalhe(ev.state)) window.history.back(); else setAbertoId(null); }; window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
+  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setAbertoId(c.id); };
   const chave = tela.t + aba + (aberto?.id ?? ''), primeira = useRef(true);
   useEffect(() => {
     if (primeira.current) { primeira.current = false; return; }
@@ -100,7 +105,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
       <button type="button" className={e.botao} onClick={() => sairDoLink()}>Continuar</button></section></main></>;
   } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
   else conteudo = <>
-    {aviso && <p className={e.erro} role="status">{aviso}</p>}
+    {aviso && <p className={`${e.erro} ${e.aviso}`} role="status">{aviso}</p>}
     {aberto ? <Detalhe f={aberto} voltar={() => window.history.back()} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
         : <Perfil d={tela.d} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
