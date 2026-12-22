@@ -108,7 +108,7 @@ test('prévia e seleção: mesma prévia em qualquer ordem; seleção até o que
 
 test('r2 (P2-1 do Astra): recibo do lote cabe no CHECK da 167 no lote máximo (60 vagas, 20 funções, rótulos multibyte), sem perder o resultado', () => {
   const ids = Array.from({ length: 60 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-  const base = { regraRevisao: 2147483647, faixa: { de: 1, ate: 100000 }, convidados: 100000, avisos: ['FORA_DO_HORARIO', 'CONFLITO'], vagaIds: ids };
+  const base = { regraId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', regraRevisao: 2147483647, faixa: { de: 1, ate: 100000 }, convidados: 100000, avisos: ['FORA_DO_HORARIO', 'CONFLITO'], vagaIds: ids };
   // Pior caso por caractere: 4 bytes (emoji) e 6 bytes (controle escapado como \u00XX), 60 caracteres por rótulo (teto do schema).
   for (const ch of ['🎉', '\u0001', 'ç"']) {
     const funcoes = Array.from({ length: 20 }, (_, i) => ({ rotulo: String(i).padStart(2, '0') + [...ch.repeat(58)].slice(0, 58).join(''), faltavam: 3, pedidas: 3 }));
@@ -139,7 +139,7 @@ test('M02-F1c.3 (P3-1 do Astra r12): rótulos abreviados no recibo não ficam ig
     ['no começo', (i) => nn(i) + e.repeat(58)],
   ];
   for (const [nome, rotulo] of casos) {
-    const r = reciboDoLote({ regraRevisao: 1, faixa: { de: 51, ate: 32767 }, convidados: 80, avisos: ['FORA_DO_HORARIO'], vagaIds: ids,
+    const r = reciboDoLote({ regraId: ids[0], regraRevisao: 1, faixa: { de: 51, ate: 32767 }, convidados: 80, avisos: ['FORA_DO_HORARIO'], vagaIds: ids,
       funcoes: Array.from({ length: 20 }, (_, i) => ({ rotulo: rotulo(i), faltavam: 3, pedidas: 3 })) });
     assert.ok(tamanhoJsonbTexto(r) <= 7900, nome);
     assert.equal(new Set(r.funcoes.map((f) => f.funcao)).size, 20, `${nome}: vinte nomes distintos`);

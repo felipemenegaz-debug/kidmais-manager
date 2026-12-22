@@ -4,9 +4,9 @@ import { textoFaixa, textoFaixaConvidados } from './faixa-texto.ts';
 import { ateParaCampo, conferirFormulario, ehUltima, erroDaFaixaCom, inicioDaProxima, nomeDaFaixa, type FaixaForm, type FormRegra } from './regra-formulario.ts';
 
 // M02-F1c.3: formulário da regra — faixa sem teto, erros presos ao campo e prévia só com as faixas sem erro.
-const PACOTE = '11111111-1111-4111-8111-111111111111';
+const PACOTE = '11111111-1111-4111-8111-111111111111', REGRA = '33333333-3333-4333-8333-333333333333';
 const faixa = (id: string, de: string, ate: string, monitor = '1'): FaixaForm => ({ id, de, ate, qtd: { m: monitor } });
-const form = (faixas: FaixaForm[], funcoes: FormRegra['funcoes'] = [{ id: 'm', rotulo: 'Monitor', antes: '60', depois: '60', valor: '' }]): FormRegra => ({ revisao: 3, funcoes, faixas });
+const form = (faixas: FaixaForm[], funcoes: FormRegra['funcoes'] = [{ id: 'm', rotulo: 'Monitor', antes: '60', depois: '60', valor: '' }]): FormRegra => ({ regraId: REGRA, revisao: 3, funcoes, faixas });
 const conferir = (f: FormRegra) => conferirFormulario(PACOTE, f, true);
 const erros = (f: FormRegra) => conferir(f).erros.map((e) => [e.alvo, e.campo, e.texto]);
 
@@ -25,7 +25,7 @@ test('Até vazio só vale na faixa de maior início e vai ao servidor como núme
   const ok = form([faixa('b', '51', '', '3'), faixa('a', '1', '50')]);
   assert.deepEqual(erros(ok), []);
   assert.deepEqual(conferir(ok).envio?.faixas.map((f) => [f.de, f.ate]), [[51, 32767], [1, 50]]);
-  assert.equal(conferir(ok).envio?.revisao, 3);
+  assert.deepEqual([conferir(ok).envio?.regraId, conferir(ok).envio?.revisao], [REGRA, 3], 'a regra e a revisão lidas voltam no envio');
   assert.equal(nomeDaFaixa(ok.faixas[0], ok.faixas), 'Faixa de 51 em diante');
   assert.equal(ateParaCampo(32767), ''); assert.equal(ateParaCampo(50), '50');
 

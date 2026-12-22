@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import type { Regra } from './regra-calculo';
-import { donosDaRegra } from './regra-do-pacote';
+import { donosDaRegra } from '../db/regra-do-pacote';
 import { UUID_CANONICO } from './sugestao';
 
 /**
@@ -36,11 +36,11 @@ export async function sugestaoInstalada(tx: DbExecutor) {
   return await regraInstaladaParaSugestao(tx) && await aplicacaoInstalada(tx);
 }
 
-export type RegraDaSugestao = Regra & { revisao: number };
+export type RegraDaSugestao = Regra & { id: string; revisao: number };
 
 /**
  * Regras dos pacotes pedidos, da empresa comprovada, em cinco consultas (sem multiplicar linhas). Id fora do formato
- * canônico é ignorado antes do ::uuid. M02-F1c.4: a regra vale para todas as revisões do pacote (regra-do-pacote.ts); o mapa sai
+ * canônico é ignorado antes do ::uuid. M02-F1c.4: a regra vale para todas as revisões do pacote (lib/db/regra-do-pacote.ts); o mapa sai
  * pelo id pedido (a revisão que a festa contratou), mesmo que a regra esteja gravada noutra. `travar`: a regra é lida com
  * FOR SHARE (a confirmação; a gravação da regra trava a mesma linha FOR UPDATE, então a regra não muda entre a leitura e o
  * COMMIT da confirmação).
@@ -72,19 +72,19 @@ export async function regrasDosPacotes(tx: DbExecutor, empresaId: string, pacote
   const funcoesPorRegra = agrupar(funcoes, (f) => f.regra_id);
   const faixasPorRegra = agrupar(faixas, (fx) => fx.regra_id);
   const qtdPorFaixa = agrupar(qtd, (q) => q.faixa_id);
-  const regraPorDono = new Map(regras.map((r) => [r.pacote_id, r]));
+  // M02-F1c.4 r2 (P3-1 do Astra): o corpo é montado uma vez por regra e reaproveitado por todas as revisões pedidas.
+  const corpoPorDono = new Map(regras.map((r) => [r.pacote_id, {
+    id: r.id, revisao: r.revisao,
+    funcoes: (funcoesPorRegra.get(r.id) ?? []).map((f) => ({ chave: f.chave, rotulo: f.rotulo, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois, valorCentavos: null })),
+    faixas: (faixasPorRegra.get(r.id) ?? []).map((fx) => ({
+      de: fx.de, ate: fx.ate,
+      quantidades: [...(qtdPorFaixa.get(fx.id) ?? [])].sort((a, b) => (ordemPorFuncao.get(a.funcao_id) ?? 0) - (ordemPorFuncao.get(b.funcao_id) ?? 0))
+        .map((q) => ({ chave: chavePorFuncao.get(q.funcao_id)!, quantidade: q.quantidade })),
+    })),
+  }]));
   for (const [pedido, dono] of donos) {
-    const r = regraPorDono.get(dono);
-    if (!r) continue;
-    saida.set(pedido, {
-      pacoteId: pedido, revisao: r.revisao,
-      funcoes: (funcoesPorRegra.get(r.id) ?? []).map((f) => ({ chave: f.chave, rotulo: f.rotulo, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois, valorCentavos: null })),
-      faixas: (faixasPorRegra.get(r.id) ?? []).map((fx) => ({
-        de: fx.de, ate: fx.ate,
-        quantidades: [...(qtdPorFaixa.get(fx.id) ?? [])].sort((a, b) => (ordemPorFuncao.get(a.funcao_id) ?? 0) - (ordemPorFuncao.get(b.funcao_id) ?? 0))
-          .map((q) => ({ chave: chavePorFuncao.get(q.funcao_id)!, quantidade: q.quantidade })),
-      })),
-    });
+    const corpo = corpoPorDono.get(dono);
+    if (corpo) saida.set(pedido, { pacoteId: pedido, ...corpo });
   }
   return saida;
 }

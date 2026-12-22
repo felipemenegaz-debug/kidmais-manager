@@ -274,7 +274,7 @@ async function sugestaoDaLeitura(tx: DbExecutor, empresaId: string, snapshot: un
   const entrada = entradaDoSnapshot(snapshot);
   const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId])).get(entrada.pacoteId) ?? null : null;
   const s = sugestaoDaFesta(entrada, regra, abertas);
-  return { aplicavel: podeOperar && s.ok, podeEditarRegra: editaRegra, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
+  return { aplicavel: podeOperar && s.ok, podeEditarRegra: editaRegra, regraId: regra?.id ?? null, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -369,7 +369,8 @@ async function aplicarSugestao(a: Ambito, i: Extract<ComandoEquipe, { acao: 'apl
   const empresaId = tenant.empresaComprovada;
   const entrada = entradaDoSnapshot(c.snapshot);
   const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId], true)).get(entrada.pacoteId) ?? null : null;
-  exigir(regra && regra.revisao === i.regraRevisao, MSG_SUGESTAO_MUDOU);
+  // r2 da F1c.4 (P2-1 do Astra): a mesma regra (id) na mesma revisão. Mudar só o pacote que a guarda não invalida a prévia.
+  exigir(regra && regra.id === i.regraId && regra.revisao === i.regraRevisao, MSG_SUGESTAO_MUDOU);
   const abertas = (await tx.query<VagaAberta>(`SELECT v.funcao,EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=v.empresa_id AND d.vaga_id=v.id AND d.fim_vigencia IS NULL) AS "temTitular"
     FROM festa_vagas v WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid AND v.encerrada_em IS NULL`, [empresaId, festaId])).rows;
   const sug = sugestaoDaFesta(entrada, regra, abertas);
@@ -399,7 +400,7 @@ async function aplicarSugestao(a: Ambito, i: Extract<ComandoEquipe, { acao: 'apl
   // r2 (P2-1 do Astra): cada função uma vez, com o que faltava e o que foi pedido, dimensionado para caber no CHECK da 167.
   const pedidasPorChave = new Map(turnos.map(t => [t.funcao.chave, t.quantidade]));
   await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave, payloadHash, tipo: 'SUGESTAO_APLICADA', dados: reciboDoLote({
-    regraRevisao: regra.revisao, faixa: sug.faixa, convidados: entrada.convidados,
+    regraId: regra.id, regraRevisao: regra.revisao, faixa: sug.faixa, convidados: entrada.convidados,
     funcoes: sug.funcoes.filter(f => !f.ajuste && !f.soNaFesta && f.faltam > 0).map(f => ({ rotulo: f.rotulo, faltavam: f.faltam, pedidas: pedidasPorChave.get(f.chave) ?? 0 })),
     avisos: avisos.map(x => x.tipo), vagaIds,
   }) });

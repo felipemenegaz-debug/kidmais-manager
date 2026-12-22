@@ -89,7 +89,14 @@ test("M02-F1c.1: regra de equipe pelo serviço real (isolamento, valores, revis�
   global.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => { capturado?.push(sql); return (tela.getStore() ?? c1).query(sql, v); }, connect: async () => conexaoDa(tela.getStore() ?? c1) };
   const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
   try {
-    const sv = exigirCjs(resolve(raiz, "lib/equipe/regra.service.ts")) as Servico;
+    // M02-F1c.4 r2: a edição leva o id da regra que a tela leu; aqui ele sai do banco quando o caso não diz outro.
+    const comRegraLida = <T extends { salvarRegra(raw: unknown, ctx: Ctx): Promise<{ pacoteId: string; revisao: number }> }>(m: T): T => ({ ...m, async salvarRegra(raw: unknown, ctx: Ctx) {
+      const r = raw as { pacoteId: string; revisao: number; regraId?: string };
+      if (!r.revisao || r.regraId) return m.salvarRegra(raw, ctx);
+      const regraId = (await c3.query<{ id: string }>("SELECT id::text AS id FROM equipe_regras WHERE pacote_id = $1::uuid", [r.pacoteId])).rows[0]?.id;
+      return m.salvarRegra({ ...r, ...(regraId ? { regraId } : {}) }, ctx);
+    } });
+    const sv = comRegraLida(exigirCjs(resolve(raiz, "lib/equipe/regra.service.ts")) as Servico);
     const emTx = porTransacao(c3);
     const tem = async (t: string) => (await c3.query("SELECT to_regclass($1) IS NOT NULL AS t", [`public.${t}`])).rows[0].t as boolean;
     const com167 = await tem("festa_equipe_eventos"), com169 = await tem("equipe_regras");

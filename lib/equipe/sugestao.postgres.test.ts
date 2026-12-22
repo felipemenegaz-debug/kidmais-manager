@@ -44,7 +44,7 @@ type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitad
 type R = Record<string, unknown>;
 type Fn = { chave: string; rotulo: string; exigidas: number; abertas: number; faltam: number; sobram: number; titularesFaltando: number; foraDoHorario: boolean;
   inicioLocal: string; fimLocal: string; ajuste: null | { motivo: string; mensagem: string }; soNaFesta?: boolean };
-type Sug = null | ({ aplicavel: boolean; podeEditarRegra: boolean; regraRevisao: number | null; convidados: number | null } & (
+type Sug = null | ({ aplicavel: boolean; podeEditarRegra: boolean; regraId: string | null; regraRevisao: number | null; convidados: number | null } & (
   { ok: true; faixa: { de: number; ate: number }; funcoes: Fn[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number } | { ok: false; motivo: string; mensagem: string }));
 type Leitura = { podeOperar: boolean; sugestao: Sug; vagas: Array<{ id: string; funcao: string; encerrada: boolean; inicio: string; fim: string; titular: unknown }>;
   eventos: Array<{ tipo: string; vagaId: string | null; dados: R }> };
@@ -105,7 +105,14 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
   const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
   try {
     const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Eq;
-    const rg = exigirCjs(resolve(raiz, "lib/equipe/regra.service.ts")) as Regra;
+    // M02-F1c.4 r2: a edição leva o id da regra que a tela leu; aqui ele sai do banco quando o caso não diz outro.
+    const comRegraLida = <T extends { salvarRegra(raw: unknown, ctx: Ctx): Promise<{ pacoteId: string; revisao: number }> }>(m: T): T => ({ ...m, async salvarRegra(raw: unknown, ctx: Ctx) {
+      const r = raw as { pacoteId: string; revisao: number; regraId?: string };
+      if (!r.revisao || r.regraId) return m.salvarRegra(raw, ctx);
+      const regraId = (await c3.query<{ id: string }>("SELECT id::text AS id FROM equipe_regras WHERE pacote_id = $1::uuid", [r.pacoteId])).rows[0]?.id;
+      return m.salvarRegra({ ...r, ...(regraId ? { regraId } : {}) }, ctx);
+    } });
+    const rg = comRegraLida(exigirCjs(resolve(raiz, "lib/equipe/regra.service.ts")) as Regra);
     const lis = exigirCjs(resolve(raiz, "lib/equipe/lista-festas.service.ts")) as Lis;
     const festas = exigirCjs(resolve(raiz, "lib/festas/service.ts")) as Festas;
     const emTx = porTransacao(c3);
@@ -203,7 +210,7 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
     function corpoDe(s: Sug, selecao?: Record<string, number>) {
       assert.ok(s && s.ok, "sugestão disponível");
       const criaveis = s.funcoes.filter((f) => !f.ajuste && !f.soNaFesta);
-      return { acao: "aplicar_sugestao", regraRevisao: s.regraRevisao, previa: criaveis.map((f) => ({ chave: f.chave, faltam: f.faltam })),
+      return { acao: "aplicar_sugestao", regraId: s.regraId, regraRevisao: s.regraRevisao, previa: criaveis.map((f) => ({ chave: f.chave, faltam: f.faltam })),
         selecao: criaveis.map((f) => ({ chave: f.chave, quantidade: selecao ? (selecao[f.rotulo] ?? 0) : f.faltam })) };
     }
     const aplicar = (p: Festa, corpo: R, g: P = gA, c = c1, chave = randomUUID()) =>
@@ -326,7 +333,7 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       assert.deepEqual(ev.map((e) => e.tipo), ["VAGA_CRIADA", "VAGA_CRIADA", "VAGA_CRIADA", "SUGESTAO_APLICADA"]);
       assert.ok(ev.slice(0, 3).every((e) => e.chave === null && e.dados.origem === "SUGESTAO"), "evento por vaga sem a chave do lote");
       assert.equal(ev[3].chave, chave); assert.equal(ev[3].vaga_id, null);
-      assert.deepEqual([ev[3].dados.regraRevisao, ev[3].dados.convidados, ev[3].dados.resultado], [rev1, 40, r]);
+      assert.deepEqual([ev[3].dados.regraId, ev[3].dados.regraRevisao, ev[3].dados.convidados, ev[3].dados.resultado], [s!.regraId, rev1, 40, r]);
       assert.equal((await sug(p, opA))?.ok && (await sug(p, opA) as { faltam: number }).faltam, 0, "nada mais a criar");
       // Repetição (timeout da tela): mesma chave e mesmo corpo devolvem o resultado original, sem gravar de novo.
       const depois = await contar(p);
@@ -361,6 +368,7 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       assert.equal((await contar(pr)).vagas, 0);
       await naTela(c1, () => rg.salvarRegra(envio(baseA.pacote, rev4), gA.ctx()));
     });
+    const idAtual = async () => (await um("SELECT id::text AS id FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid", [A, baseA.pacote])).id as string;
     const revAtual = async () => Number((await um("SELECT revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid", [A, baseA.pacote])).revisao);
 
     await t.test("seleção parcial, seleção acima do que falta, zero vagas e funções que pedem ajuste", async () => {
@@ -398,7 +406,7 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
         assert.ok(s && !s.ok);
         assert.equal(s.aplicavel, false);
         motivos.push(s.motivo);
-        await assert.rejects(aplicar(p, { acao: "aplicar_sugestao", regraRevisao: await revAtual(), previa: [], selecao: [] }, opA), erro(409, MSG_MUDOU));
+        await assert.rejects(aplicar(p, { acao: "aplicar_sugestao", regraId: await idAtual(), regraRevisao: await revAtual(), previa: [], selecao: [] }, opA), erro(409, MSG_MUDOU));
         assert.equal((await contar(p)).vagas, 0);
       }
       assert.deepEqual(motivos, ["PACOTE_NAO_IDENTIFICADO", "CONVIDADOS_NAO_INFORMADOS", "FORA_DAS_FAIXAS", "SEM_REGRA"], "regra de outra empresa não vale");
