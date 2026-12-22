@@ -41,12 +41,14 @@ export async function eventoConvite(tx: DbExecutor, e: EventoConvite) {
 }
 
 /** Oferta ABERTA ou em ESPERA (175) com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. Um só relógio (r5). */
-export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: string) {
+/** `exceto`: oferta que quem chama vence por conta própria (com a chave do comando), fora da varredura genérica (r6). */
+export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: string, exceto: string | null = null) {
   const r = (await tx.query<{ id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
       FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=$2::uuid AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo
+        AND ($3::uuid IS NULL OR x.id<>$3::uuid)
       RETURNING x.id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`,
-    [empresaId, vagaId])).rows;
+    [empresaId, vagaId, exceto])).rows;
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
   return r.map(o => o.id);

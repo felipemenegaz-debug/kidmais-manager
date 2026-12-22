@@ -52,7 +52,7 @@ const localDoBanco = (t: string | Date | null) => t === null ? null : localSaoPa
 
 export { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou, type EventoConvite } from './convites-eventos';
 import { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
-import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MSG_CHAMADA_INDISPONIVEL, primeiroNome, reabrirEspera } from './convites-chamada';
+import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MSG_CHAMADA_INDISPONIVEL, MSG_REABERTA_AGUARDANDO, primeiroNome, reabrirEspera, vagaGuardadaParaReaberta } from './convites-chamada';
 
 async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string) {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:equipe-convite:' || $1::text || ':' || $2::text, 0))", [empresaId, chave]);
@@ -224,6 +224,9 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     const naEspera = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND prestador_id=$3::uuid AND estado=\'ESPERA\'',
       [empresaId, v.id, r.prestador_id])).rowCount;
     exigir(!naEspera, MSG_ESTA_NA_ESPERA);
+    // Vaga guardada para a reabertura da espera em outra vaga do grupo (r6, P2 do Astra): o convite individual não sai, porque o
+    // link já nasceria respondendo "Esta vaga já foi preenchida".
+    exigir(!(await chamadaInstalada(tx) && await vagaGuardadaParaReaberta(tx, empresaId, festaId, v, ref)), MSG_REABERTA_AGUARDANDO);
     const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
     // Profissional travado (a escala da F1 e o aceite travam o mesmo cadastro): os conflitos lidos agora não mudam até o fim.
     // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
@@ -382,6 +385,9 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id WHERE a.empresa_id=$1::uuid AND a.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NOT NULL`,
     [empresaId, ids])).rows.map(x => [x.oferta_id, x.motivo_fim] as const) : []);
     const unidades = await nomesDasUnidades(tx, empresaId, [], vagas);
+    // Vagas livres guardadas para uma reabertura da espera (r6): sem próxima reserva a indicar, como com a chamada aberta.
+    const guardadas = new Set<string>();
+    if (await chamadaInstalada(tx)) for (const v of vagas) if (await vagaGuardadaParaReaberta(tx, empresaId, festaId, v, ref)) guardadas.add(v.id);
     // Reservas cuja última aprovação foi apagada pela mudança de termos da vaga (gatilho da 168, r3).
     const invalidadas = new Set(reservas.length ? (await tx.query<{ reserva_id: string; tipo: string }>(`SELECT DISTINCT ON (reserva_id) reserva_id,tipo FROM festa_equipe_convite_eventos
       WHERE empresa_id=$1::uuid AND reserva_id=ANY($2::uuid[]) AND tipo IN ('RESERVA_APROVADA','APROVACAO_INVALIDADA') ORDER BY reserva_id,criado_em DESC,id`,
@@ -402,8 +408,11 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       // Convites de chamada vivos presos a esta vaga (r3, P2 do Astra): quem foi chamado conta como já convidado, e com um deles
       // ABERTO o convite individual não sai (criar_oferta recusa), então não há próxima a indicar.
       const daChamadaVivas = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora));
-      const chamadaAberta = daChamadaVivas.some(o => o.estado === 'ABERTA');
-      const ofertados = new Set([...daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id), ...daChamadaVivas.map(o => o.prestador_id)]);
+      const chamadaAberta = daChamadaVivas.some(o => o.estado === 'ABERTA') || guardadas.has(v.id);
+      // Quem já foi chamado por esta vaga conta como já convidado em qualquer desfecho (r6, P2 do Astra: quem recusou a chamada não
+      // volta como próxima reserva), como nos convites individuais; aceite que caiu porque os termos mudaram fica de fora.
+      const daChamada = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && !termosMudaram(o));
+      const ofertados = new Set([...daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id), ...daChamada.map(o => o.prestador_id)]);
       const reconvidar = !t && !encerrada && !!ultima && termosMudaram(ultima);
       const prox = !chamadaAberta && (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
         ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), ofertados) : null;

@@ -154,8 +154,21 @@ async function encerrar(tx: DbExecutor, o: OfertaPublica, motivo: string) {
  * venceram agora (com a 175 a vaga pode ter vários). Vencido pelo relógio do banco, vira VENCIDA com evento e a resposta é
  * convite encerrado; no prazo, "não confirmado" e o convite segue aberto.
  */
+/** Vence só a oferta do link (ABERTA ou ESPERA com prazo passado), com evento; nunca as de outras pessoas (r6, P1 do Astra). */
+async function vencerPropria(tx: DbExecutor, o: OfertaPublica) {
+  const v = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+    UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado' FROM agora
+    WHERE x.id=$1::uuid AND x.empresa_id=$2::uuid AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo RETURNING x.encerrada_em::text AS em`, [o.id, o.empresa_id])).rows[0];
+  if (!v) return false;
+  await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
+    tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: v.em });
+  return true;
+}
+
 async function respostaAoConflito(tx: DbExecutor, o: OfertaPublica) {
-  await vencerSePassou(tx, o.empresa_id, o.vaga_id);
+  // Só a oferta respondida (r6, P1 do Astra): varrer a vaga gravaria eventos de ofertas vencidas de outras pessoas, cujo cadastro
+  // outro aceite pode estar segurando (deadlock entre festas). As demais vencem na próxima varredura do painel ou do próprio link.
+  if (await vencerPropria(tx, o)) return CONVITE_ENCERRADO;
   const atual = (await tx.query<{ estado: string }>('SELECT estado FROM festa_vaga_ofertas WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.id, o.empresa_id])).rows[0];
   return atual?.estado === 'ABERTA' ? NAO_CONFIRMADO : CONVITE_ENCERRADO;
 }
@@ -286,7 +299,7 @@ async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, 
   if (o.estado === 'ESPERA') {
     // Na fila: o prazo do convite vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. Festa cancelada ou
     // termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1; a remarcação já encerra pelo gatilho).
-    if (o.vencida) { await vencerSePassou(tx, o.empresa_id, o.vaga_id); return CONVITE_ENCERRADO; }
+    if (o.vencida) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
     if (!ok.ok) return CONVITE_ENCERRADO;
     if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
     if (o.termos_hash !== i.termos) return INDISPONIVEL;

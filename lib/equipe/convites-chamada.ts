@@ -102,6 +102,15 @@ export function vagaLivre(grupo: VagaLinha[], titulares: Map<string, string>, an
   return livres.find(v => v.id === ancoraId) ?? [...livres].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0] ?? null;
 }
 
+/**
+ * Afastada da chamada (r6, P2 do Astra): a pessoa da oferta `o` é titular agora numa das vagas dadas (no parâmetro `p`) ou foi
+ * designada numa delas depois do convite (mesmo que a escala já tenha terminado). A designação direta não grava nada nas ofertas
+ * (mudar a ordem de travas do designar daria deadlock com a varredura dos convites); quem lê trata a oferta como fora da chamada:
+ * não segura vaga como reabertura, não é a primeira da espera e o link encerra ao ser aberto.
+ */
+export const afastadaSql = (p: string) => 'EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=o.empresa_id AND d.vaga_id=ANY(' + p + '::uuid[]) AND d.prestador_id=o.prestador_id'
+  + ' AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))';
+
 type NaFila = { id: string; vaga_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
   encerrada_em: Date | string; ordem_us: string; reserva_ok: boolean; ativo: boolean; escalada?: boolean };
 
@@ -130,7 +139,7 @@ async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[])
   if (!vagaIds.length) return [];
   return (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
       (extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok,coalesce(p.ativo,false) AS ativo,
-      EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=o.empresa_id AND d.vaga_id=ANY($2::uuid[]) AND d.prestador_id=o.prestador_id AND d.fim_vigencia IS NULL) AS escalada
+      ${afastadaSql('$2')} AS escalada
     FROM festa_vaga_ofertas o LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
       LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
     WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.estado='ESPERA' AND clock_timestamp()<o.prazo ORDER BY o.id FOR UPDATE OF o`,
@@ -158,7 +167,8 @@ export async function reabertasNoPrazo(tx: DbExecutor, empresaId: string, vagaId
     FROM festa_vaga_ofertas n WHERE n.empresa_id=$1::uuid AND n.vaga_id=ANY($2::uuid[]) AND n.estado='ABERTA'
       AND n.chamada_id IS NOT NULL AND clock_timestamp()<n.prazo AND EXISTS (SELECT 1 FROM festa_vaga_ofertas a WHERE a.empresa_id=n.empresa_id
       AND a.reserva_id=n.reserva_id AND a.chamada_id=n.chamada_id AND a.id<>n.id AND a.estado='REVOGADA' AND a.motivo_fim=$3)
-    ORDER BY n.id`, [empresaId, vagaIds, MOTIVO_REABERTO])).rows;
+      AND NOT EXISTS (SELECT 1 FROM festa_vaga_ofertas o WHERE o.id=n.id AND ${afastadaSql('$4')})
+    ORDER BY n.id`, [empresaId, vagaIds, MOTIVO_REABERTO, vagaIds])).rows;
 }
 
 /**
@@ -328,7 +338,8 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
       valores: { valor, compensacao: null } });
     const o = await inserirOferta(tx, { empresaId, festaId, vagaId: ancora.id, reservaId, prestadorId: p.id, revisao, termos, termosHash, valor, compensacao: null,
       prazoMinutos: i.prazoMinutos, usuarioId: s.usuario_id, conflitos: porPessoa.get(p.id) ?? [], chamadaId });
-    prazo = new Date(o.prazo).toISOString();
+    // Prazo anunciado = o do primeiro convite, o mais cedo do lote (r6, P3 do Astra): nenhum link vence antes do prazo devolvido.
+    if (!prazo) prazo = new Date(o.prazo).toISOString();
     segredos[o.id] = o.segredo;
     convites.push({ ofertaId: o.id, prestadorId: p.id, nome: primeiroNome(p.nome) });
     await eventoConvite(tx, { ...base, reservaId, ofertaId: o.id, prestadorId: p.id, tipo: 'OFERTA_CRIADA', dados: { nome: p.nome, chamadaId,
@@ -372,8 +383,9 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   };
   const vencidoNoInicio = await vencerAlvo();
   if (vencidoNoInicio) return vencidoNoInicio;
-  // As outras esperas vencidas viram VENCIDA antes de decidir a fila (r2, P2 do Astra).
-  for (const v of vagas) await vencerSePassou(tx, empresaId, v.id);
+  // As outras esperas vencidas viram VENCIDA antes de decidir a fila (r2, P2 do Astra). O alvo fica fora (r6, P2 do Astra): o
+  // vencimento dele é sempre o de vencerAlvo, com a chave do comando, e nunca um 409 com rollback.
+  for (const v of vagas) await vencerSePassou(tx, empresaId, v.id, i.ofertaId);
   const o = (await tx.query<{ id: string; reserva_id: string; prestador_id: string; termos: unknown; termos_hash: string; valor_centavos: number | null;
     compensacao_centavos: number | null; estado: string; chamada_id: string | null; nome: string }>(
     `SELECT o.id,o.reserva_id,o.prestador_id,o.termos,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,
@@ -398,7 +410,9 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   const livres = grupo.filter(v => !titulares.has(v.id)).length;
   exigir(livres > 0, MSG_SEM_VAGA_LIVRE);
-  exigir(livres > await reabertasVivas(tx, empresaId, grupo.map(v => v.id)), MSG_REABERTA_AGUARDANDO);
+  // Uma reabertura por vez no grupo (regra aprovada por Felipe, r6, P1 do Astra): com duas vivas, a Gestão encerrar uma vaga
+  // deixava cada link descontando o outro e a prioridade se invertia.
+  exigir(await reabertasVivas(tx, empresaId, grupo.map(v => v.id)) === 0, MSG_REABERTA_AGUARDANDO);
   const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId])).rows[0];
   exigir(p?.ativo === true, `${o.nome} está com o cadastro inativo: reative antes de chamar.`);
   const r = (await tx.query<{ id: string; termos_hash: string | null }>('SELECT id,termos_hash FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE',
@@ -456,8 +470,18 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
-  const aceites = new Map((await tx.query<{ oferta_id: string; vaga_id: string }>('SELECT oferta_id,vaga_id FROM festa_vaga_aceites WHERE empresa_id=$1::uuid AND oferta_id=ANY($2::uuid[])',
-    [empresaId, ofertas.map(o => o.id)])).rows.map(r => [r.oferta_id, r.vaga_id] as const));
+  // Vagas em que a pessoa de cada oferta é titular ou foi designada depois do convite (r6): a mesma regra de afastadaSql.
+  const designadasDe = new Map<string, string[]>();
+  for (const r of (await tx.query<{ oferta_id: string; vaga_id: string }>(`SELECT o.id AS oferta_id,d.vaga_id FROM festa_vaga_ofertas o
+      JOIN festa_designacoes d ON d.empresa_id=o.empresa_id AND d.prestador_id=o.prestador_id AND d.vaga_id=ANY($2::uuid[])
+        AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em)
+    WHERE o.empresa_id=$1::uuid AND o.id=ANY($3::uuid[])`, [empresaId, vagas.map(v => v.id), ofertas.map(o => o.id)])).rows)
+    designadasDe.set(r.oferta_id, [...(designadasDe.get(r.oferta_id) ?? []), r.vaga_id]);
+  // Aceite e a escala que ele criou (r6, P2 do Astra): a vaga só aparece ocupada enquanto a escala vale; a que terminou volta à
+  // parte com o motivo do fim, e o aceite histórico continua guardado.
+  const aceites = new Map((await tx.query<{ oferta_id: string; vaga_id: string; vale: boolean; motivo_fim: string | null }>(`SELECT a.oferta_id,a.vaga_id,d.fim_vigencia IS NULL AS vale,d.motivo_fim
+      FROM festa_vaga_aceites a JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id WHERE a.empresa_id=$1::uuid AND a.oferta_id=ANY($2::uuid[])`,
+    [empresaId, ofertas.map(o => o.id)])).rows.map(r => [r.oferta_id, r] as const));
   const porChamada = new Map<string, OfertaDaChamada[]>();
   for (const o of ofertas) porChamada.set(o.chamada_id, [...(porChamada.get(o.chamada_id) ?? []), o]);
   const valoresDe = (o: OfertaDaChamada) => (gestao ? { valorCentavos: o.valor_centavos } : {});
@@ -472,13 +496,14 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     const espera = ordemDaFila(lista.filter(o => estado(o) === 'ESPERA').map(naFila));
     // A fila é do grupo (todas as chamadas das vagas iguais), com a mesma regra do reabrir_espera (r2, P1 do Astra).
     const idsDoGrupo = new Set(grupo.map(v => v.id));
-    const escaladosNoGrupo = new Set(grupo.flatMap(v => titulares.get(v.id) ?? []));
-    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: escaladosNoGrupo.has(o.prestador_id) })), vagas, ref);
+    const afastada = (o: OfertaDaChamada) => (designadasDe.get(o.id) ?? []).some(id => idsDoGrupo.has(id));
+    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: afastada(o) })), vagas, ref);
     // Reabertura ainda aberta e no prazo segura uma vaga livre (r3, P1 do Astra): o painel desconta, como o reabrir_espera.
     const reaberta = (o: OfertaDaChamada) => estado(o) === 'ABERTA' && ofertas.some(x => x.id !== o.id && x.reserva_id === o.reserva_id && x.chamada_id === o.chamada_id
       && x.estado === 'REVOGADA' && x.motivo_fim === MOTIVO_REABERTO);
-    const aguardando = ofertas.filter(o => idsDoGrupo.has(o.vaga_id) && reaberta(o)).length;
-    const disponiveis = Math.max(0, livres - aguardando);
+    const aguardando = ofertas.filter(o => idsDoGrupo.has(o.vaga_id) && reaberta(o) && !afastada(o)).length;
+    // Uma reabertura por vez (r6): enquanto uma aguarda resposta, não há "Abriu uma vaga" nem botão de reabrir.
+    const disponiveis = aguardando ? 0 : livres;
     // Sem causa estruturada de desistência, o aviso não atribui a decisão a ninguém (r3, P2 do Astra).
     const aviso = disponiveis && primeira ? `Abriu uma vaga. Primeira da espera: ${primeiroNome(primeira.nome)}` : null;
     return {
@@ -486,7 +511,8 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
       ativa: lista.some(o => estado(o) === 'ABERTA' || estado(o) === 'ESPERA'),
       convites: lista.map(o => ({ ofertaId: o.id, prestadorId: o.prestador_id, nome: o.nome, telefone: o.telefone, estado: estado(o), prazo: new Date(o.prazo).toISOString(),
         criadoEm: localSaoPaulo(new Date(o.criado_em)), encerradaEm: o.encerrada_em ? localSaoPaulo(new Date(o.encerrada_em)) : null, motivoFim: o.motivo_fim,
-        linkAbertoEm: o.link_aberto_em, emissoes: o.emissoes, vagaOcupada: aceites.get(o.id) ?? null, ...valoresDe(o) })),
+        linkAbertoEm: o.link_aberto_em, emissoes: o.emissoes, vagaOcupada: aceites.get(o.id)?.vale ? aceites.get(o.id)!.vaga_id : null,
+        aceiteEncerrado: aceites.get(o.id) && !aceites.get(o.id)!.vale ? { vagaId: aceites.get(o.id)!.vaga_id, motivo: aceites.get(o.id)!.motivo_fim } : null, ...valoresDe(o) })),
       espera: espera.map(o => ({ ofertaId: o.id, prestadorId: o.prestador_id, nome: o.nome, desde: localSaoPaulo(new Date(o.encerrada_em!)), podeReabrir: primeira?.id === o.id && disponiveis > 0 })),
       primeiraDaEspera: primeira ? { ofertaId: primeira.id, nome: primeira.nome } : null,
       aviso,
@@ -564,7 +590,9 @@ export async function conferirVagasDaChamada(tx: DbExecutor, o: OfertaDaPagina, 
   const grupo = grupoDaOferta(vagas, ref, o);
   const titulares = await titularesDe(tx, o.empresa_id, vagas.map(v => v.id));
   // Designada direto numa vaga do grupo depois da chamada (r4, P2 do Astra): o link da chamada não vale mais para ela.
-  if (grupo.some(v => titulares.get(v.id) === o.prestador_id)) return { ok: false as const, remarcada: false, jaEscalada: true };
+  const afastada = grupo.some(v => titulares.get(v.id) === o.prestador_id) || !!(await tx.query(`SELECT 1 FROM festa_vaga_ofertas o WHERE o.id=$1::uuid AND o.empresa_id=$3::uuid
+    AND ${afastadaSql('$2')}`, [o.id, grupo.map(v => v.id), o.empresa_id])).rowCount;
+  if (afastada) return { ok: false as const, remarcada: false, jaEscalada: true };
   // Vaga guardada para a reabertura de outra pessoa não conta como livre (r5): o aceite vai para a espera, atrás dela.
   const podeOcupar = await livresParaAceite(tx, o.empresa_id, vagas, grupo, titulares, o.id);
   return { ok: true as const, ancora, livre: podeOcupar > 0 ? vagaLivre(grupo, titulares, ancora.id) : null };
