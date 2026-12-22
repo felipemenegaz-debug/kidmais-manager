@@ -116,6 +116,9 @@ test('M02-F1c.5: a conta das festas depois do período usa a mesma origem e a me
   assert.equal(lista.length, 6, 'controle: FROM, quatro junções e WHERE');
   assert.deepEqual(depois, lista);
   assert.match(trecho('SQL_FESTAS_DEPOIS'), /^export const SQL_FESTAS_DEPOIS = `SELECT count\(\*\)::int AS festas, min\(left\(v\.snapshot#>>'\{evento,data\}', 10\)\) AS proxima\n  FROM/);
+  // r15 do Astra (P2-1): as duas consultas exigem o mesmo dia civil existente, pela regra única de lista-contratos.ts.
+  for (const nome of ['SQL_LISTA_FESTAS', 'SQL_FESTAS_DEPOIS']) assert.equal(trecho(nome).split('AND ${DIA_EXISTE}').length, 2, nome);
+  assert.match(svc, /const DIA_EXISTE = `\(\$\{dataCalendarioSql\("left\(v\.snapshot#>>'\{evento,data\}', 10\)"\)\}\) IS NOT NULL`;/);
   assert.match(svc, /festasDepois\(tx, tenant\.empresaComprovada, periodo\.ate\)/, 'mesma transação, empresa comprovada e fim efetivo');
 });
 

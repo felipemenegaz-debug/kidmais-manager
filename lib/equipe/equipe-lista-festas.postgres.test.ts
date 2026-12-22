@@ -40,7 +40,7 @@ type R = Record<string, unknown>;
 type Festa = { festaId: string; data: string | null; horaInicio: string | null; nome: string; situacao: string; rotulo: string; vagas: number; preenchidas: number;
   faltam: number; aRever: boolean; cobertura: string | null; pendente: boolean } & R;
 type Lista = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[]; depois: { festas: number; proxima: string } | null };
-type Lis = { consultarFestasDaEquipe(ctx: Ctx, f?: { de?: string | null; ate?: string | null; soIncompletas?: boolean }): Promise<Lista> };
+type Lis = { SQL_FESTAS_DEPOIS: string; consultarFestasDaEquipe(ctx: Ctx, f?: { de?: string | null; ate?: string | null; soIncompletas?: boolean }): Promise<Lista> };
 type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
 type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
 
@@ -99,7 +99,7 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
     const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
       pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, aniversariante: { nome: "Lia Sintética", idadeNoEvento: 6, dataNascimento: "2021-05-04" },
       contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
-    async function festaFormal(e: string, data: string, ini = "15:00", fim = "19:00") {
+    async function festaFormal(e: string, data: string, ini = "15:00", fim = "19:00", dataSnapshot = data) {
       const base = bases.get(e)!, dono = donos.get(e)!;
       const f = await emTx(async () => {
         await travaAgendaFixture(c3, e);
@@ -110,7 +110,7 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
         await c3.query("SET LOCAL session_replication_role = replica");
         const id = async (sql: string, v: unknown[]) => (await c3.query<{ id: string }>(sql, v)).rows[0].id;
         const contrato = await id(`INSERT INTO contratos (fechamento_id, status, assinado_em, versao_atual) VALUES ($1::uuid, 'ASSINADO', now(), 1) RETURNING id::text AS id`, [f]);
-        const snapshot = snapshotDe(f, data, ini, fim);
+        const snapshot = snapshotDe(f, dataSnapshot, ini, fim);
         const hash = hashSnapshotContrato(snapshot);
         const pdf = Buffer.from(`%PDF-1.4\n% lista ${randomUUID()}\n%%EOF\n`);
         const pdfHash = createHash("sha256").update(pdf).digest("hex");
@@ -242,6 +242,27 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
       assert.deepEqual([cortada.periodo, cortada.festas.length, cortada.depois], [{ de: "2027-09-01", ate: "2028-02-28", ajustado: true }, 0, { festas: 5, proxima: "2028-03-05" }]);
     });
 
+    await t.test("r15 do Astra (P2-1): dia impossível ou texto malformado no snapshot não entra na lista nem na conta, sem abortar a consulta", async () => {
+      const { C, baseC } = await emTx(async () => { const C = await empresa(c3, "Buffet Lista C sintético"); return { C, baseC: await comercial(c3, C) }; });
+      const gC = await pessoa(C, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão Lista C");
+      bases.set(C, baseC); donos.set(C, gC.u);
+      for (const ruim of ["2028-02-30", "2028-03-2x", "2028-13-01", "2028-03-00", "20280310", "amanhã", ""]) await festaFormal(C, "2028-03-10", "15:00", "19:00", ruim);
+      const valida = await festaFormal(C, "2028-03-05");
+      const FEV = { de: "2028-02-01", ate: "2028-02-28" };
+      const antes = await listar(gC, FEV);
+      assert.deepEqual([ids(antes), antes.depois], [[], { festas: 1, proxima: "2028-03-05" }]);
+      const ate = await listar(gC, { de: FEV.de, ate: antes.depois!.proxima });
+      assert.deepEqual([ids(ate), ate.depois], [[valida.festaId], null], "a data anunciada serve no campo Até");
+      assert.deepEqual(ids(await listar(gC, JANELA)), [valida.festaId], "2028-03-2x e 2028-03-00 fora da lista de março");
+      assert.deepEqual(ids(await listar(gC, { de: "2028-02-29", ate: "2028-03-04" })), [], "2028-02-30 fora da lista");
+      // Timestamp cujo prefixo é um dia válido continua na lista e na conta; 29/02 de ano bissexto existe.
+      const comHora = await festaFormal(C, "2028-03-04", "15:00", "19:00", "2028-03-04T15:00:00-03:00");
+      const bissexto = await festaFormal(C, "2028-02-29");
+      assert.deepEqual((await listar(gC, FEV)).depois, { festas: 3, proxima: "2028-02-29" });
+      const l = await listar(gC, { de: FEV.de, ate: "2028-03-31" });
+      assert.deepEqual([ids(l), da(l, comHora.festaId).data], [[bissexto.festaId, comHora.festaId, valida.festaId], "2028-03-04"]);
+    });
+
     await t.test("só incompletas: sem equipe, faltando gente ou a rever; completa sem mudança fica fora", async () => {
       assert.deepEqual(ids(await listar(gA, { ...JANELA, soIncompletas: true })), [p1.festaId, p2.festaId, p3.festaId]);
     });
@@ -269,11 +290,19 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
       assert.doesNotMatch(texto, /valor|centavos|pix|cpf|documento|telefone|email|nascimento|4500|22000|15000|2021-05-04/i);
     });
 
-    await t.test("capacidade e período: sem FESTA_CONSULTAR 403; data inválida 400; sessão inválida recusada", async () => {
+    await t.test("capacidade e período: sem FESTA_CONSULTAR 403; data inválida 400; sessão inválida recusada; nenhuma recusa conta as festas depois", async () => {
+      capturado = [];
       assert.equal(await status(listar(semA, JANELA)), "403:Capacidade necessária: FESTA_CONSULTAR.");
       assert.equal(await status(listar(gA, { de: "2028-02-30" })), "400:Período inválido. Confira as datas.");
       assert.equal(await status(listar(gA, { de: "2028-03-10", ate: "2028-03-01" })), "400:Período inválido. Confira as datas.");
       assert.match(await status(naTela(() => lis.consultarFestasDaEquipe({ token: "token-inexistente", requestId: randomUUID(), userAgent: null, empresaSolicitada: null }, JANELA))), /Autenticação administrativa necessária/);
+      const recusados = capturado; capturado = [];
+      await listar(gA, JANELA);
+      const aceito = capturado; capturado = null;
+      const contagens = (sql: string[]) => sql.filter((s) => s === lis.SQL_FESTAS_DEPOIS).length;
+      assert.ok(recusados.some((s) => /festa_membership_capacidades/.test(s)), "o SQL das recusas foi capturado");
+      assert.equal(contagens(recusados), 0, "400, 403 e sessão inválida: nenhuma agregação");
+      assert.equal(contagens(aceito), 1, "controle: o pedido aceito agrega uma vez");
     });
 
     // r7 do Astra (P2): o teto de 300 vale para as festas que passam no filtro. Cópias em massa da cadeia de uma festa
