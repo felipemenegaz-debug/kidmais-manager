@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import type { Regra } from './regra-calculo';
+import { donosDaRegra } from './regra-do-pacote';
 import { UUID_CANONICO } from './sugestao';
 
 /**
@@ -38,17 +39,21 @@ export async function sugestaoInstalada(tx: DbExecutor) {
 export type RegraDaSugestao = Regra & { revisao: number };
 
 /**
- * Regras dos pacotes pedidos, da empresa comprovada, em quatro consultas (sem multiplicar linhas). Id fora do formato
- * canônico é ignorado antes do ::uuid. `travar`: a regra é lida com FOR SHARE (a confirmação; a gravação da regra trava a
- * mesma linha FOR UPDATE, então a regra não muda entre a leitura e o COMMIT da confirmação).
+ * Regras dos pacotes pedidos, da empresa comprovada, em cinco consultas (sem multiplicar linhas). Id fora do formato
+ * canônico é ignorado antes do ::uuid. M02-F1c.4: a regra vale para todas as revisões do pacote (regra-do-pacote.ts); o mapa sai
+ * pelo id pedido (a revisão que a festa contratou), mesmo que a regra esteja gravada noutra. `travar`: a regra é lida com
+ * FOR SHARE (a confirmação; a gravação da regra trava a mesma linha FOR UPDATE, então a regra não muda entre a leitura e o
+ * COMMIT da confirmação).
  */
 export async function regrasDosPacotes(tx: DbExecutor, empresaId: string, pacoteIds: string[], travar = false): Promise<Map<string, RegraDaSugestao>> {
   const ids = [...new Set(pacoteIds.filter((p) => UUID_CANONICO.test(p)).map((p) => p.toLowerCase()))];
   const saida = new Map<string, RegraDaSugestao>();
   if (!ids.length) return saida;
+  const donos = await donosDaRegra(tx, empresaId, ids);
+  if (!donos.size) return saida;
   const regras = (await tx.query<{ id: string; pacote_id: string; revisao: number }>(
     `SELECT id::text AS id, pacote_id::text AS pacote_id, revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = ANY($2::uuid[])
-      ORDER BY pacote_id${travar ? ' FOR SHARE' : ''}`, [empresaId, ids])).rows;
+      ORDER BY pacote_id${travar ? ' FOR SHARE' : ''}`, [empresaId, [...new Set(donos.values())]])).rows;
   if (!regras.length) return saida;
   const regraIds = regras.map((r) => r.id);
   const funcoes = (await tx.query<{ id: string; regra_id: string; chave: string; rotulo: string; ordem: number; minutos_antes: number; minutos_depois: number }>(
@@ -67,9 +72,12 @@ export async function regrasDosPacotes(tx: DbExecutor, empresaId: string, pacote
   const funcoesPorRegra = agrupar(funcoes, (f) => f.regra_id);
   const faixasPorRegra = agrupar(faixas, (fx) => fx.regra_id);
   const qtdPorFaixa = agrupar(qtd, (q) => q.faixa_id);
-  for (const r of regras) {
-    saida.set(r.pacote_id, {
-      pacoteId: r.pacote_id, revisao: r.revisao,
+  const regraPorDono = new Map(regras.map((r) => [r.pacote_id, r]));
+  for (const [pedido, dono] of donos) {
+    const r = regraPorDono.get(dono);
+    if (!r) continue;
+    saida.set(pedido, {
+      pacoteId: pedido, revisao: r.revisao,
       funcoes: (funcoesPorRegra.get(r.id) ?? []).map((f) => ({ chave: f.chave, rotulo: f.rotulo, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois, valorCentavos: null })),
       faixas: (faixasPorRegra.get(r.id) ?? []).map((fx) => ({
         de: fx.de, ate: fx.ate,

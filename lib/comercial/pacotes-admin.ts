@@ -981,6 +981,17 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
   if (regraEquipe === "COMPLETA") {
+    // M02-F1c.4: a regra é do pacote e vale para todas as revisões. Apagar a última revisão (sem uso) não pode levar a regra das
+    // festas contratadas nas anteriores: ela passa para a revisão anterior, que continua guardada. Se a anterior já tem uma
+    // regra própria, fica a dela e esta sai junto com a revisão apagada.
+    if (atual.revisaoAnteriorId) {
+      await tx.query(
+        `UPDATE equipe_regras SET pacote_id = $3::uuid
+          WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid
+            AND NOT EXISTS (SELECT 1 FROM equipe_regras o WHERE o.empresa_id = $2::uuid AND o.pacote_id = $3::uuid)`,
+        [id, ctx.empresaId, atual.revisaoAnteriorId],
+      );
+    }
     await tx.query(`DELETE FROM equipe_regra_faixa_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_faixas WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);

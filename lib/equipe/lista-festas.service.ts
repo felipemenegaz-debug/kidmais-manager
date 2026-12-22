@@ -103,7 +103,7 @@ export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista
     // M02-F1c.2: equipe sugerida calculada ANTES do filtro (festa completa com regra pedindo mais entra nas pendências).
     // Catálogo da 169 e da 170 (r2, P2-3 do Astra) conferido uma vez antes de qualquer SQL nas tabelas da regra; sem as duas,
     // a lista fica como na F1b (sem selo e fora do filtro por sugestão).
-    // Regras lidas em lote por pacote (quatro consultas, sem juntar com as vagas) e guardadas entre os lotes.
+    // Regras lidas em lote por pacote (cinco consultas, sem juntar com as vagas) e guardadas entre os lotes.
     const regras: Map<string, Regra> | null = await sugestaoInstalada(tx) ? new Map() : null;
     const lidos = new Set<string>();
     for (let lidas = 0; ; lidas += lote) {
