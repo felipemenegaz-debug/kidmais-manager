@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { acompanharUso, manterEncerrada, registrarUso, situacaoDoUso, type FaseDoUso } from '@/lib/http/uso-da-pagina';
+import { acompanharUso, registrarUso, situacaoDoUso, type FaseDoUso } from '@/lib/http/uso-da-pagina';
 import styles from './AvisoSemUso.module.css';
 
 /**
@@ -17,9 +17,9 @@ const relogio = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(
 /**
  * Aviso de falta de uso do painel: aos 28 minutos pergunta; aos 30 cobre a tela. Nunca faz logout: a leitura periódica do
  * AdminShell continua, e quem encerra a sessão é o servidor. `lerSessao` faz essa mesma leitura na hora e diz se a sessão
- * foi aceita; recusada, ela mesma leva ao login.
+ * foi aceita; recusada, ela mesma leva ao login. `semMarca`: só essa leitura conta como atividade no servidor.
  */
-export default function AvisoSemUso({ lerSessao }: { lerSessao: () => Promise<boolean> }) {
+export default function AvisoSemUso({ lerSessao }: { lerSessao: (semMarca: boolean) => Promise<boolean> }) {
     const titulo = useId();
     const descricao = useId();
     const [fase, setFase] = useState<FaseDoUso>(() => situacaoDoUso().fase);
@@ -101,21 +101,21 @@ export default function AvisoSemUso({ lerSessao }: { lerSessao: () => Promise<bo
 
     async function continuar() {
         if (conferindoAgora.current) return;
-        const estavaEncerrada = faseAtual.current === 'encerrada';
+        const estavaEncerrada = situacaoDoUso().fase === 'encerrada';
         conferindoAgora.current = true;
         setConferindo(true);
         setFalhou(false);
-        // Antes da leitura: ela sai sem a marca e renova a sessão, se o servidor ainda a aceitar.
-        registrarUso();
+        // Encerrada: o uso só é registrado, nesta e nas outras abas, depois de a sessão ser aceita.
+        if (!estavaEncerrada) registrarUso();
         let prazo: number | undefined;
         const aceita = await Promise.race([
-            lerSessao().catch(() => false),
+            lerSessao(estavaEncerrada).catch(() => false),
             new Promise<boolean>((r) => { prazo = window.setTimeout(() => r(false), PRAZO_DA_CONFERENCIA_MS); }),
         ]);
         window.clearTimeout(prazo);
         conferindoAgora.current = false;
         if (!reavaliar.current) return;
-        if (!aceita && estavaEncerrada) { manterEncerrada(); setFalhou(true); }
+        if (estavaEncerrada) { if (aceita) registrarUso(); else setFalhou(true); }
         setConferindo(false);
         reavaliar.current();
     }

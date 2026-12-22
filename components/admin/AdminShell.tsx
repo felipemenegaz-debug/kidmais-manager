@@ -79,7 +79,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     // Sem tela carregada não há o que preservar na troca de host: a falha segue o caminho de hoje (plano D4, H23).
     const telaCarregada = useRef(false);
     // A leitura da sessão deste ciclo, para o "Continuar" do aviso de falta de uso; true = sessão aceita.
-    const lerSessao = useRef<(() => Promise<unknown>) | null>(null);
+    const lerSessao = useRef<((semMarca: boolean) => Promise<unknown>) | null>(null);
     // Lida só com a sessão confirmada (como quando o menu montava o LogoEmpresa); a vitrine fica sem logo.
     const logo = useLogoEmpresa(Boolean(name) && !vitrine && path !== '/admin/login');
     useEffect(() => {
@@ -88,7 +88,9 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
         let alive = true;
         // Resposta de leitura que saiu antes de uma troca de empresa desta página é da sessão anterior: ignorada.
         const ctxDe = (marca: ReturnType<typeof marcaDaSessao>) => ({ telaCarregada: () => telaCarregada.current, vivo: () => alive, aindaValida: () => !sessaoObsoletaDesde(marca) && !saidaDaSessaoEmAndamento() });
-        const carregar = () => { const marca = marcaDaSessao(); return fetch('/api/admin/autenticacao', { cache: 'no-store', headers: cabecalhoDaLeitura() }).then(r => conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)), erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
+        // Vale só para a leitura pedida pelo botão: `carregar` monta o pedido antes de qualquer espera.
+        let semMarcaAgora = false;
+        const carregar = () => { const marca = marcaDaSessao(); return fetch('/api/admin/autenticacao', { cache: 'no-store', headers: semMarcaAgora ? {} : cabecalhoDaLeitura() }).then(r => conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)), erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
             // Null: endereço mudou ou em verificação; a tela fica como está, sem login nem descarte.
             if (b === null)
                 return;
@@ -115,7 +117,11 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 return true;
             }
         }).catch(() => { if (!sessaoObsoletaDesde(marca)) { encerrarBuscasDaAba(); router.replace(loginDestaPagina()); } }); };
-        lerSessao.current = carregar;
+        lerSessao.current = (semMarca) => {
+            semMarcaAgora = semMarca;
+            try { return carregar(); }
+            finally { semMarcaAgora = false; }
+        };
         void carregar();
         // Estado final da troca de host: para o ciclo de sessão e o foco. A faixa do aviso continua à vista.
         const ciclo = () => { if (!enderecoFinal()) void carregar(); };
@@ -289,7 +295,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                         {empresa?.desenvolvedor && <li><Link href="/desenvolvedor">Painel do desenvolvedor</Link></li>}
                         <li><button type="button" disabled={saindo} onClick={sair}>{saindo ? 'Saindo…' : 'Sair'}</button></li></ul></section></main>
                 : <EmpresaSuporteContext.Provider value={vitrine ? null : contexto?.empresaAtual?.id ?? null}><LogoEmpresaContext.Provider value={logo}>{ajudaDaTela && <Link className={styles.ajudaDaTela} href={`${ROTA_AJUDA}/${ajudaDaTela}`} data-ajuda-da-tela={ajudaDaTela}><span aria-hidden="true">?</span> Ajuda desta tela</Link>}<PermissoesAdminContext.Provider value={permissoes}>{children}</PermissoesAdminContext.Provider></LogoEmpresaContext.Provider></EmpresaSuporteContext.Provider>}</div>
-        {!vitrine && <AvisoSemUso lerSessao={async () => await lerSessao.current?.() === true} />}
+        {!vitrine && <AvisoSemUso lerSessao={async (semMarca) => await lerSessao.current?.(semMarca) === true} />}
     </PerguntarKidmaisProvider></div>;
 }
 

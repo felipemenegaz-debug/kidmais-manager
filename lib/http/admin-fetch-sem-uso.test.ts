@@ -19,8 +19,8 @@ function ambiente({ registrar = true } = {}) {
     const g = globalThis as unknown as Record<string, unknown>;
     g.window = { addEventListener: (t: string, f: (e: unknown) => void) => { eventos.set(t, f); }, removeEventListener() {}, location: { pathname: '/admin/x', search: '', replace() {}, assign() {} } };
     Object.defineProperty(g, 'localStorage', { configurable: true, writable: true, value: { getItem: () => null, setItem() {} } });
-    g.fetch = async (input: string | URL, init: RequestInit = {}) => {
-        const p = { url: String(input), metodo: (init.method ?? 'GET').toUpperCase(), marca: new Headers(init.headers).get('x-kidmais-sem-uso') };
+    g.fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+        const p = { url: input instanceof Request ? new URL(input.url).pathname : String(input), metodo: (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase(), marca: new Headers(init.headers).get('x-kidmais-sem-uso') };
         pedidos.push(p);
         estado.aoPedir(p);
         if (p.url === SESSAO) return Response.json({ ok: true, data: { usuarioId: 'u', sessaoId: 's1', csrf: 'c', contexto: { empresaAtual: { id: 'A' } } } });
@@ -28,7 +28,7 @@ function ambiente({ registrar = true } = {}) {
     };
     const cache = new Map();
     const ctx = carregarModulo('lib/http/contexto-empresa-cliente.ts', {}, cache) as unknown as { registrarContextoEmpresa: (s: string, e: string) => boolean };
-    const { adminFetch } = carregarModulo('lib/http/admin-fetch.ts', {}, cache) as unknown as { adminFetch: (u: string, i?: RequestInit) => Promise<Response> };
+    const { adminFetch } = carregarModulo('lib/http/admin-fetch.ts', {}, cache) as unknown as { adminFetch: (u: string | Request, i?: RequestInit) => Promise<Response> };
     if (registrar) ctx.registrarContextoEmpresa('s1', 'A');
     return { adminFetch, pedidos, estado, usar: () => eventos.get('keydown')!({ isTrusted: true }), marcas: () => pedidos.map((p) => `${p.url === SESSAO ? 'sessao' : 'alvo'}:${p.marca ?? '-'}`) };
 }
@@ -96,4 +96,26 @@ test('só o caminho escrito já normalizado dispensa a prévia; `.`, `..`, %2e e
             assert.deepEqual(a.marcas(), ['sessao:-', 'alvo:-', 'sessao:-'], `${method} ${JSON.stringify(url)}`);
         }
     }
+});
+
+test('objeto Request: a marca segue o método efetivo (init, senão o do Request); a ordem das conferências não muda', async () => {
+    const casos: Array<[string, string | undefined, string | null]> = [
+        ['POST', undefined, null], ['PATCH', undefined, null], ['DELETE', undefined, null], ['GET', undefined, '1'], ['HEAD', undefined, '1'],
+        ['POST', 'GET', '1'], ['POST', 'head', '1'], ['GET', 'POST', null],
+    ];
+    for (const [metodo, sobrescrito, marca] of casos) {
+        const a = ambiente();
+        agora += 60_000;
+        await a.adminFetch(new Request('http://local/api/admin/x', { method: metodo, headers: { 'x-kidmais-sem-uso': '1' } }), sobrescrito ? { method: sobrescrito } : {});
+        assert.deepEqual(a.marcas(), ['sessao:1', `alvo:${marca ?? '-'}`, 'sessao:1'], `${metodo} ${sobrescrito}`);
+    }
+});
+
+test('leitura escrita com /api/admin/ que sai dele: prévia e posterior, mesmo citando a autenticação ou a senha', async () => {
+    for (const method of ['GET', 'HEAD']) for (const caminho of ['/api/admin/../x', '/api/admin/%2e%2e/x', '/api/admin/y/../../x'])
+        for (const resto of ['', `?volta=${SESSAO}`, `#${SESSAO}`, '?volta=/api/admin/perfil/senha', '#/api/admin/perfil/senha']) {
+            const a = ambiente();
+            await a.adminFetch(caminho + resto, { method });
+            assert.deepEqual(a.marcas(), ['sessao:-', 'alvo:-', 'sessao:-'], `${method} ${caminho}${resto}`);
+        }
 });
