@@ -210,7 +210,7 @@ function mesmasIdas(novaBruta: string[], antigaBruta: string[], caso: string, re
   // só a sondagem. Sem `pagamento` (caminho que falha antes), nenhuma ida com a tabela.
   const normal = (s: string) => s.replace(/\s+/g, ' ').trim();
   const SONDA = "SELECT to_regclass('public.empresa_regras_pagamento') IS NOT NULL AS ok";
-  const LEITURA = 'SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util FROM public.empresa_regras_pagamento WHERE empresa_id = $1::uuid';
+  const LEITURA = 'SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util, COALESCE((to_jsonb(r) ->> \'pix_avista_soma_dia\')::boolean, false) AS soma_dia FROM public.empresa_regras_pagamento r WHERE empresa_id = $1::uuid';
   const brutaNova = semContador(novaBruta);
   const comTabela = brutaNova.filter((s) => /empresa_regras_pagamento/.test(s));
   let nova = brutaNova;

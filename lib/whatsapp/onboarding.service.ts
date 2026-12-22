@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { revisaoDaConexao } from '../integracoes/meta/nomes.ts';
 import type { DbExecutor } from '../db/contracts.ts';
 import { withTransaction } from '../db/postgres.ts';
 import { consultarSessao, type SessaoAdmin } from '../autenticacao/service.ts';
@@ -64,6 +65,7 @@ export async function consultarConfiguracaoWhatsapp(sessao: SessaoAdmin, deps: D
       `SELECT id,status,${ISO_UTC('expira_em')} FROM whatsapp_onboarding_tentativas
         WHERE ambiente=$1 AND empresa_id=$2::uuid ORDER BY criada_em DESC LIMIT 1`, [ambiente, tenant.empresaComprovada],
     )).rows[0] ?? null;
+    const revisaoNome = conexao ? await revisaoDaConexao(tx, tenant.empresaComprovada, conexao.id) : null;
     await revalidarTenant(tx, tenant);
     const estado = conexao ? 'CONFIGURADA_SEM_WEBHOOK_OTP'
       : tentativa?.status === 'INICIADA' ? 'AGUARDANDO_META'
@@ -71,7 +73,7 @@ export async function consultarConfiguracaoWhatsapp(sessao: SessaoAdmin, deps: D
           : tentativa?.status === 'EXPIRADA' ? 'TENTATIVA_EXPIRADA'
             : servidorPronto ? 'NAO_CONFIGURADA' : 'ACAO_NECESSARIA';
     return {
-      estado, metaConfigurada: servidorPronto, ambiente, empresa,
+      estado, metaConfigurada: servidorPronto, ambiente, empresa, revisaoNome,
       conexao: conexao && { id: conexao.id, ambiente: conexao.ambiente, businessId: conexao.business_id, wabaId: conexao.waba_id, phoneNumberId: conexao.phone_number_id, numeroExibicao: conexao.numero_exibicao, nomeVerificado: conexao.nome_verificado, status: conexao.status, metaValidadaEm: conexao.meta_validada_em, tokenExpiraEm: conexao.token_expira_em },
       tentativa,
       demoAtivosTeste,

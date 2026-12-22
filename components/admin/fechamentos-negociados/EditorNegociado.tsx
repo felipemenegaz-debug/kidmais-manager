@@ -56,7 +56,7 @@ type Agenda = {
 type Salao = { id: string; nome: string; elegivel: boolean; ocupacoes: unknown[] };
 type Adicional = { codigo?: string; nome: string; preco: number; unidadeCobranca: string };
 /** r3 (Astra r2 P1): a prévia traz a assinatura das condições resolvidas; publicar/aplicar só com ela, para o formulário atual. */
-type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null; assinaturaCondicoes: string | null };
+type Previa = { horario: { situacao: 'LIVRE' | 'OCUPADO'; mensagem: string | null }; conteudo: ConteudoCongelado | null; assinaturaCondicoes: string | null; avisoPrazoPix?: string | null };
 type Inicial = { unidadeId: string; data: string; pacote: string; configuracaoId: string };
 type Resultado = { ok: true; data: unknown } | { ok: false; mensagem: string; status: number; codigo: string; detalhes?: unknown };
 const API = '/api/admin/propostas-fechamento';
@@ -884,6 +884,7 @@ export default function EditorNegociado({ propostaId: idInicial, inicial }: { pr
         {!previa && <p>Use &quot;Ver prévia&quot; para conferir o valor antes de salvar ou publicar.</p>}
         {previa?.horario.situacao === 'OCUPADO' && <p className={styles.pending} role="status">Horário ocupado: {previa.horario.mensagem ?? 'escolha outro horário.'}</p>}
         {conteudoPrevia && composicao(conteudoPrevia)}
+        {previa?.avisoPrazoPix && <p className={styles.pending} role="status" data-aviso-prazo="">{previa.avisoPrazoPix}</p>}
         {modoConcluida && conteudoPrevia && detalhe?.vigente && diferenca(detalhe.vigente.conteudo, conteudoPrevia)}
         {comparacao.length > 0 && <><hr /><h2>Comparação com a tabela</h2>{comparacao.map((f) => <p key={f}>{f}</p>)}</>}
       </aside>

@@ -34,8 +34,9 @@ services:
         value: "false"
       - key: DATABASE_POOL_MAX
         value: "20"
+      # 2 min, igual ao painel do Render desde 21/12/2026: menos conexões novas na entrada do painel. Mais que isso, medir a memória do banco antes.
       - key: DATABASE_IDLE_TIMEOUT_MS
-        value: "30000"
+        value: "120000"
       - key: DATABASE_CONNECTION_TIMEOUT_MS
         value: "10000"
       - key: CONTRATO_ACEITE_DEV_ENABLED

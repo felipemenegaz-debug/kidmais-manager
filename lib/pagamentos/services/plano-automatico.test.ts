@@ -135,3 +135,32 @@ test('recusas de entrada: forma sem regra, valor, datas e festa antes da referê
   assert.equal(recusa(derivar({ forma: 'PIX_AVISTA', totalCentavos: 100, dataReferencia: '2026-02-30', dataFesta: '2027-01-01' })).motivo, 'DATA_INVALIDA');
   assert.equal(recusa(derivar({ forma: 'CARTAO_CIELO', totalCentavos: 100, dataReferencia: '2026-12-07', dataFesta: '2026-12-06' })).motivo, 'FESTA_ANTES_DA_REFERENCIA');
 });
+
+test('D-BX-5 plano mensal: vai até o prazo gravado, com menos parcelas e o mesmo total', () => {
+  const base = { forma: 'PIX_PARCELADO', totalCentavos: 970001, dataReferencia: '2026-12-07', dataFesta: '2027-04-10' };
+  const antigo = ok(derivar(base)), nulo = ok(derivar({ ...base, prazoDias: null })), com = ok(derivar({ ...base, prazoDias: 7 }));
+  assert.deepEqual(nulo, antigo, 'contrato antigo não muda');
+  assert.deepEqual(datas(antigo), ['2026-12-07', '2027-01-07', '2027-02-07', '2027-03-07', '2027-04-07']);
+  assert.deepEqual(datas(com), ['2026-12-07', '2027-01-07', '2027-02-07', '2027-03-07']);
+  reconcilia(com, 970001, '2027-04-10');
+});
+
+test('D-BX-5 plano mensal: só a assinatura cabe, o restante vence no prazo; prazo vencido volta à regra da festa', () => {
+  const base = { forma: 'PIX_PARCELADO', totalCentavos: 100001, dataReferencia: '2026-12-07' };
+  const curto = ok(derivar({ ...base, dataFesta: '2027-01-10', prazoDias: 7 }));
+  assert.deepEqual(datas(curto), ['2026-12-07', '2027-01-03']); reconcilia(curto, 100001, '2027-01-10');
+  const vencido = ok(derivar({ ...base, dataFesta: '2026-12-12', prazoDias: 7 }));
+  assert.deepEqual(datas(vencido), ['2026-12-07', '2026-12-12'], 'prazo já passou: o limite é o dia da festa'); reconcilia(vencido, 100001, '2026-12-12');
+  const noDia = ok(derivar({ ...base, dataFesta: '2026-12-14', prazoDias: 7 }));
+  assert.deepEqual(datas(noDia), ['2026-12-07', '2026-12-07'], 'assinatura no dia do prazo: as duas metades nesse dia'); reconcilia(noDia, 100001, '2026-12-14');
+  assert.equal(recusa(derivar({ ...base, totalCentavos: 1, dataFesta: '2026-12-14', prazoDias: 7 })).motivo, 'PARCELAMENTO_INVIAVEL', 'um centavo não se divide');
+  assert.equal(recusa(derivar({ ...base, dataFesta: '2026-12-12' })).motivo, 'PARCELAMENTO_INVIAVEL', 'sem a regra, como antes');
+});
+
+test('D-BX-5 condição aprovada que não cabe no prazo é recusada; Pix à vista e cartão ignoram o prazo', () => {
+  const base = { totalCentavos: 970000, dataReferencia: '2026-12-07', dataFesta: '2027-04-10' };
+  const aprovada = { entradaCentavos: null, parcelaCentavos: null, quantidadeParcelas: 4 };
+  ok(derivar({ ...base, forma: 'PIX_PARCELADO', aprovada }));
+  assert.equal(recusa(derivar({ ...base, forma: 'PIX_PARCELADO', aprovada, prazoDias: 7 })).motivo, 'CONDICAO_APROVADA_INVIAVEL');
+  for (const forma of ['PIX_AVISTA', 'CARTAO_CIELO']) assert.deepEqual(derivar({ ...base, forma, prazoDias: 30 }), derivar({ ...base, forma }));
+});

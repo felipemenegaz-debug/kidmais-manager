@@ -349,6 +349,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   whatsapp_atendimento_status: { SEM_DADO_PESSOAL: "ambiente estado provedor_id" },
   whatsapp_atendimento_status_colisoes: { SEM_DADO_PESSOAL: "ambiente provedor_id" },
   whatsapp_conexoes: { EMPRESA: "ambiente business_id credencial_cifrada credencial_iv credencial_tag escopos meta_app_id motivo_desconexao nome_verificado numero_exibicao phone_number_id status token_tipo waba_id" },
+  // 173. Dados do perfil comercial e do provedor, inclusive linhas próprias da plataforma.
+  whatsapp_revisoes_nome: { EMPRESA: "ambiente app_id decisao motivo nome numero waba_id" },
   whatsapp_onboarding_tentativas: { EMPRESA: "ambiente business_id erro_codigo phone_number_id state_hash status waba_id" },
 // </mapa>
 };

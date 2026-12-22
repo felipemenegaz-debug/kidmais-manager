@@ -25,7 +25,7 @@ const codigoDe = async (f: () => unknown) => { try { await f(); } catch (e: any)
 function banco() {
     return executorFalso([
         [/to_regclass\('public\.empresa_regras_pagamento'\)/, () => [{ ok: true }]],
-        [/FROM public\.empresa_regras_pagamento WHERE empresa_id = \$1::uuid/, () => [{ pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true }]],
+        [/FROM public\.empresa_regras_pagamento r WHERE empresa_id = \$1::uuid/, () => [{ pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true }]],
     ]) as unknown as DbExecutor & { executados: Array<{ sql: string; params: unknown[] }> };
 }
 

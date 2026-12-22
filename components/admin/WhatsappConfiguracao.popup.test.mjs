@@ -110,6 +110,7 @@ function montar({ expiraEm = new Date(Date.now() + 60_000).toISOString(), reauth
       if (id === '@/lib/http/admin-fetch') return http;
       if (id.endsWith('.css')) return { default: {} };
       if (id === './AdminPrimaryButton') return { AdminPrimaryButton: 'button' };
+      if (id === './RevisaoNomeWhatsapp') return { RevisaoNomeWhatsapp: 'revisao-nome' };
       if (id === './VoltarConfiguracoes') return { VoltarConfiguracoes: 'voltar' };
       if (id === 'next/link') return { default: 'a' };
       if (id === '@/lib/suporte/rota') return { ROTA_AJUDA: '/admin/ajuda' };

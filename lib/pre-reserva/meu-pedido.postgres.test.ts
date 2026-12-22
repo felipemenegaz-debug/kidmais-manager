@@ -316,6 +316,24 @@ test('Meu pedido: CPF e código, escopo, oferta, Pix, desistência, auditoria e 
       } finally { await a.query('ROLLBACK'); }
     });
 
+    await t.test('177: o preço aceito soma o Pix à vista ao desconto do dia só na condição que gravou a marca', async () => {
+      await a.query('BEGIN');
+      try {
+        await travarConfiguracaoAgenda(tx, empresa, { modo: 'COMPARTILHADA', linha: 'KEY_SHARE' });
+        const preco = async (soma: object) => {
+          await tx.query(`UPDATE fechamentos SET valor_pacote_base=9190, desconto_percentual=15, valor_desconto_pacote=1378.5, valor_pacote_aplicado=7811.5,
+            valor_adicionais=0, valor_tabela=7811.5, valor_negociado=NULL, valor_aprovado=NULL, forma_pagamento_pretendida='PIX_AVISTA',
+            condicao_pagamento=$2::jsonb WHERE id=$1`, [pedido, JSON.stringify({ schemaVersao: 1, forma: 'PIX_AVISTA', descontoPercentual: 10, pretendida: null, aprovada: null, revisaoStatus: 'DISPENSADA', ...soma })]);
+          const { oferta: atual } = (await servico.listarMeuPedido(tx, empresa, sess, PEPPER))[0];
+          assert.ok(atual.disponivel);
+          await servico.aceitarOfertaMeuPedido(tx, empresa, sess, pedido, corpoAceite(atual), PEPPER);
+          return (await tx.query('SELECT preco_aceito_centavos::int AS p FROM pre_reserva_aceites WHERE fechamento_id=$1 ORDER BY sequencia DESC LIMIT 1', [pedido])).rows[0].p;
+        };
+        assert.equal(await preco({}), 703035);
+        assert.equal(await preco({ somaDescontoDia: true }), 689250);
+      } finally { await a.query('ROLLBACK'); }
+    });
+
     await t.test('Pix de valor divergente fica a devolver e o QR do valor correto continua disponível', async () => {
       const original = await pix();
       const resultado = await porTransacao(a)(async db => {

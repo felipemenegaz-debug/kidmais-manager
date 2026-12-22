@@ -4,8 +4,8 @@ import {
   PRECOS_TRADICIONAIS_PADRAO,
 } from "./data.ts";
 import type { FormaPagamento, PacoteId } from "./types.ts";
-import { calcularCondicaoComercial } from "../../lib/comercial/condicao-pagamento.ts";
-import { REGRAS_LEGADAS, type RegrasPagamento } from "../../lib/comercial/regras-pagamento.ts";
+import { calcularCondicaoComercial, type PartesDaTabela } from "../../lib/comercial/condicao-pagamento.ts";
+import { formaSomaDia, REGRAS_LEGADAS, type RegrasPagamento } from "../../lib/comercial/regras-pagamento.ts";
 
 export function moedaParaNumero(valor: string): number {
   const limpo = valor.replace(/\D/g, "");
@@ -40,16 +40,35 @@ export function rotuloCartao(regras: RegrasPagamento): string {
   return pct > 0 ? `${regras.cartaoRotulo} · ${pct}% de desconto` : regras.cartaoRotulo;
 }
 
+/** O desconto da forma soma com o do dia da semana e o da promoção (opção do buffet, 177)? */
+export function pagamentoSomaDia(forma: FormaPagamento | "", regras: RegrasPagamento): boolean {
+  return forma === "pix_avista" && formaSomaDia(regras, "PIX_AVISTA");
+}
+
+/** A conta de tabela da cotação (pacote cheio, desconto do dia e da promoção, adicionais), como o fechamento grava. */
+export function partesDaCotacao(cotacao: { valor: number; desconto: { valor: number } } | null | undefined, adicionais: number): PartesDaTabela | null {
+  return cotacao ? {
+    valorPacoteBase: Math.round((cotacao.valor + cotacao.desconto.valor) * 100) / 100,
+    valorDescontoPacote: cotacao.desconto.valor,
+    valorAdicionais: Math.round(adicionais * 100) / 100,
+  } : null;
+}
+
+/** `partes`: a conta de tabela da cotação; sem ela, ou com a opção desligada, o desconto incide sobre `valorAprovado`. */
 export function calcularTotalPagamento(
   valorAprovado: number,
   forma: FormaPagamento | "",
   regras: RegrasPagamento = REGRAS_LEGADAS,
+  partes: PartesDaTabela | null = null,
 ) {
   const desconto = descontoPagamento(forma, regras);
   const valores = calcularCondicaoComercial(valorAprovado,
-    forma === "pix_avista" ? "PIX_AVISTA" : forma === "pix_parcelado" ? "PIX_PARCELADO" : "CARTAO_CIELO", Math.round(desconto * 100));
+    forma === "pix_avista" ? "PIX_AVISTA" : forma === "pix_parcelado" ? "PIX_PARCELADO" : "CARTAO_CIELO", Math.round(desconto * 100),
+    pagamentoSomaDia(forma, regras) ? partes : null);
   return {
     desconto,
+    /** O valor cheio sobre o qual o percentual incidiu, só quando somou. */
+    baseDesconto: valores.baseDescontoFormaPagamento ?? null,
     valorDesconto: valores.valorDescontoFormaPagamento,
     total: valores.valorFinalContrato,
   };

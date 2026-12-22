@@ -38,6 +38,10 @@ export type CriarFechamentoComercialInput = {
   condicaoPixPretendida?: PretensaoPixInput | null;
   /** Percentual que a tela mostrou para a forma escolhida; diferente da regra vigente = 409 REGRAS_PAGAMENTO_MUDARAM. */
   descontoFormaPagamentoExibido?: number;
+  /** A tela somou o Pix ao desconto do dia? Diferente da opção vigente (177) = 409 REGRAS_PAGAMENTO_MUDARAM. Ausente = não confere. */
+  somaDescontoDiaExibida?: boolean;
+  /** O valor final mostrado para a forma escolhida, em centavos; diferente do recalculado na criação = 409 REGRAS_PAGAMENTO_MUDARAM. */
+  valorFinalExibidoCentavos?: number;
   alteracoesPacote?: string | null;
   observacoesCliente?: string | null;
   buffetSalgados?: string | null;

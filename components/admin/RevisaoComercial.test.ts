@@ -173,3 +173,13 @@ test("r2 (Astra r1 P2): chave desligada (sem endereço): NEGOCIADA não tem link
   const tabela = await montar({ fechamentoExtra: { basePreco: "TABELA" } }).carregar();
   assert.equal(encontrar(tabela, "p", "As condições negociadas deste pedido só mudam pelo fechamento negociado, que está desligado no momento."), undefined);
 });
+
+test("177: a revisão mostra R$ 6.892,50 e a conta quando a condição soma; sem a marca, R$ 7.030,35 como sempre", async () => {
+  const textoDe = (no: ReactNode): string => Array.isArray(no) ? no.map(textoDe).join("") : isValidElement<{ children?: ReactNode }>(no) ? textoDe(no.props.children) : typeof no === "string" || typeof no === "number" ? String(no) : "";
+  const valores = { formaPagamentoPretendida: "PIX_AVISTA", valorPacoteBase: 9190, valorDescontoPacote: 1378.5, valorAdicionais: 0, valorTabela: 7811.5, valorNegociado: null, valorAprovado: null };
+  const tela = async (extra: object) => textoDe(await montar({ fechamentoExtra: { ...valores, condicaoPagamento: { forma: "PIX_AVISTA", descontoPercentual: 10, pretendida: null, aprovada: null, revisaoStatus: "DISPENSADA", ...extra } } }).carregar()).replace(/\u00a0/g, " ");
+  const somada = await tela({ somaDescontoDia: true });
+  assert.match(somada, /10% do valor cheio de R\$ 9\.190,00, somado ao desconto do pacote/); assert.match(somada, /Contrato R\$ 6\.892,50/);
+  const antiga = await tela({});
+  assert.match(antiga, /desconto 10% ·/); assert.match(antiga, /Contrato R\$ 7\.030,35/);
+});

@@ -1,4 +1,5 @@
 import type { SessaoAdmin } from '../autenticacao/service.ts';
+import { revisoesDaPlataforma } from '../integracoes/meta/nomes.ts';
 import { situacaoEmail } from '../acessos/email.ts';
 import { exigirDesenvolvedorNaTransacao } from './autorizacao.ts';
 import { alertasPainel, LIMITE_ALERTAS, ordenarAlertas } from './alertas.ts';
@@ -53,6 +54,7 @@ export async function resumoPainel(sessao: SessaoAdmin, deps: PainelDeps = paine
         const alertas = renovacoes.total === 0 ? base
             : { itens: ordenarAlertas([...alertasRenovacao(renovacoes.itens), ...base.itens]).slice(0, LIMITE_ALERTAS), total: base.total + renovacoes.total };
         return {
+            revisoesNome: await revisoesDaPlataforma(tx),
             interessadas: Object.fromEntries(interessadas.map((i) => [i.status, i.n])) as Record<string, number>,
             empresas: {
                 emImplantacao: empresas.em_implantacao, ativas: empresas.ativas, suspensas: empresas.suspensas,

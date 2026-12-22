@@ -3,7 +3,10 @@ import { distribuirCentavos } from './alteracao-financeira-core.ts';
 import { validarCondicaoContratual } from './condicao-contratual.ts';
 import { validarPlanoPagamento } from './financeiro-core.ts';
 import type { PlanoPagamentoInput } from './models';
+import { limiteQuitacaoPix, somarDiasCivis } from './prazo-quitacao.ts';
 import { sugerirParcelamentoPix } from './sugestao-pix.ts';
+
+export { somarDiasCivis };
 
 /**
  * Plano financeiro automático (decisões do dono D-FA-1..3, 07/12/2026). Função PURA: não lê banco nem relógio; a data de
@@ -16,6 +19,8 @@ import { sugerirParcelamentoPix } from './sugestao-pix.ts';
  *   contraproposta (a aprovada não cabe) = recusa. Sem aprovada: parcelas mensais iguais (diferença de no máximo 1
  *   centavo), a primeira na própria referência e a última até a festa; menos de duas datas = recusa.
  * - D-FA-3 Cartão: 1 parcela à vista, mesmo vencimento da D-FA-1.
+ * - D-BX-5 (só D-FA-2, só contrato com `prazoDias`): as parcelas vão até o prazo de quitação em vez da festa. Se só a da
+ *   assinatura couber, o restante vence no prazo. Prazo já vencido na referência = limite no dia da festa.
  */
 export type EntradaPlanoAutomatico = {
   forma: unknown;
@@ -23,6 +28,8 @@ export type EntradaPlanoAutomatico = {
   totalCentavos: number;
   dataReferencia: string;
   dataFesta: string;
+  /** Dias gravados na versão do contrato; null ou ausente = contrato anterior à regra. */
+  prazoDias?: number | null;
 };
 
 export type RegraPlanoAutomatico = 'D-FA-1' | 'D-FA-2-APROVADA' | 'D-FA-2-MENSAL' | 'D-FA-3';
@@ -49,12 +56,6 @@ function dataCivilValida(valor: string) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === valor;
 }
 
-export function somarDiasCivis(data: string, dias: number) {
-  const d = new Date(`${data}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + dias);
-  return d.toISOString().slice(0, 10);
-}
-
 /** Mesmo cálculo de mês da sugestão PIX: parte sempre do dia original (31/jan → 28/fev → 31/mar), sem deriva. */
 export function somarMesesCivis(data: string, meses: number) {
   const referencia = new Date(`${data}T00:00:00Z`);
@@ -71,14 +72,19 @@ function aprovadaPreenchida(aprovada: CondicaoPix | null | undefined): aprovada 
   return !!aprovada && (aprovada.entradaCentavos != null || aprovada.parcelaCentavos != null || aprovada.quantidadeParcelas != null);
 }
 
-function planoMensal(totalCentavos: number, dataReferencia: string, dataFesta: string): ResultadoPlanoAutomatico {
+function planoMensal(totalCentavos: number, dataReferencia: string, dataFesta: string, prazoDias: number | null): ResultadoPlanoAutomatico {
   const limite = Math.min(LIMITE_PARCELAS, totalCentavos);
+  const quitacao = limiteQuitacaoPix(dataFesta, dataReferencia, prazoDias);
+  const dataLimite = quitacao?.dataLimite ?? dataFesta;
   const datas: string[] = [];
   for (let mes = 0; mes < limite; mes++) {
     const data = somarMesesCivis(dataReferencia, mes);
-    if (data > dataFesta) break;
+    if (data > dataLimite) break;
     datas.push(data);
   }
+  // D-BX-5: nenhuma outra data mensal coube; o restante vence no prazo (o contrato não fica sem plano). Assinatura no próprio
+  // dia do prazo: as duas metades vencem nesse dia.
+  if (quitacao && datas.length === 1 && limite >= 2) datas.push(dataLimite);
   if (datas.length < 2) {
     return recusa('PARCELAMENTO_INVIAVEL', 'Não cabem duas parcelas mensais entre a assinatura e a festa; crie o plano manualmente.');
   }
@@ -93,12 +99,12 @@ function planoMensal(totalCentavos: number, dataReferencia: string, dataFesta: s
   };
 }
 
-function planoAprovado(totalCentavos: number, aprovada: CondicaoPix, dataReferencia: string, dataFesta: string): ResultadoPlanoAutomatico {
+function planoAprovado(totalCentavos: number, aprovada: CondicaoPix, dataReferencia: string, dataFesta: string, prazoDias: number | null): ResultadoPlanoAutomatico {
   const sugestao = sugerirParcelamentoPix(reais(totalCentavos), dataFesta, dataReferencia, {
     entrada: aprovada.entradaCentavos == null ? null : reais(aprovada.entradaCentavos),
     valorParcela: aprovada.parcelaCentavos == null ? null : reais(aprovada.parcelaCentavos),
     quantidadeParcelas: aprovada.quantidadeParcelas,
-  });
+  }, prazoDias);
   if (sugestao.contraproposta) {
     return recusa('CONDICAO_APROVADA_INVIAVEL', sugestao.motivo ?? 'A condição aprovada não cabe no calendário até a festa.');
   }
@@ -107,6 +113,7 @@ function planoAprovado(totalCentavos: number, aprovada: CondicaoPix, dataReferen
 
 export function derivarPlanoAutomatico(entrada: EntradaPlanoAutomatico): ResultadoPlanoAutomatico {
   const { forma, totalCentavos, dataReferencia, dataFesta } = entrada;
+  const prazoDias = entrada.prazoDias ?? null;
   if (forma !== 'PIX_AVISTA' && forma !== 'PIX_PARCELADO' && forma !== 'CARTAO_CIELO') {
     return recusa('FORMA_SEM_REGRA', 'A forma de pagamento do contrato não tem regra de plano automático.');
   }
@@ -124,8 +131,8 @@ export function derivarPlanoAutomatico(entrada: EntradaPlanoAutomatico): Resulta
   try {
     if (forma === 'PIX_PARCELADO') {
       resultado = aprovadaPreenchida(entrada.aprovada)
-        ? planoAprovado(totalCentavos, entrada.aprovada, dataReferencia, dataFesta)
-        : planoMensal(totalCentavos, dataReferencia, dataFesta);
+        ? planoAprovado(totalCentavos, entrada.aprovada, dataReferencia, dataFesta, prazoDias)
+        : planoMensal(totalCentavos, dataReferencia, dataFesta, prazoDias);
     } else {
       const limite = somarDiasCivis(dataReferencia, DIAS_VENCIMENTO_AVISTA);
       const vencimento = limite < dataFesta ? limite : dataFesta;
