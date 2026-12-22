@@ -67,7 +67,12 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
     const festas = exigirCjs(resolve(raiz, "lib/festas/service.ts")) as Festas;
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
-    const com172 = (await um("SELECT to_regclass('public.fornecedor_eventos') IS NOT NULL AS ok")).ok === true;
+    const tabelas172 = (await um(`SELECT count(*)::int AS n FROM unnest(ARRAY['public.fornecedores','public.festa_fornecimentos','public.fornecedor_eventos']) t WHERE to_regclass(t) IS NOT NULL`)).n;
+    const com172 = tabelas172 === 3;
+    assert.ok(tabelas172 === 0 || tabelas172 === 3, `banco pela metade: ${tabelas172} de 3 tabelas da 172`);
+    // O runner declara o modelo: banco 170 numa execução declarada 172 (ou o contrário) falha, em vez de pular os casos.
+    const declarado = process.env.KIDMAIS_POSTGRES_MODELO ?? "";
+    if (/^17[02]$/.test(declarado)) assert.equal(com172, declarado === "172", `modelo declarado ${declarado} não confere com o banco`);
 
     // ---------------------------------------------------------------- fixtures
     async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO", caps: string[], nome: string) {
@@ -169,6 +174,12 @@ test("M02-F6: fornecedores da festa pelo serviço real", { skip: !opt(), timeout
       const ev = (await c3.query("SELECT tipo, dados FROM fornecedor_eventos WHERE fornecedor_id = $1::uuid ORDER BY criado_em", [d.fornecedorId])).rows;
       assert.deepEqual(ev.map((x) => x.tipo), ["FORNECEDOR_CRIADO", "FORNECEDOR_ATUALIZADO"]);
       assert.equal(ev[1].dados.antes.ativo, true); assert.equal(ev[1].dados.depois.ativo, false);
+      // Reativa com a revisão atual: volta à lista padrão e registra o evento.
+      const r = await naTela(() => sv.comandarFornecedor({ acao: "editar", chave: randomUUID(), id: d.fornecedorId, revisao: 2, nome: "Doces da Vó", servicos: ["Doces"], telefone: "61999990001", ativo: true }, gA.ctx()));
+      assert.equal(r.revisao, 3);
+      assert.ok((await naTela(() => sv.consultarFornecedores(gA.ctx()))).fornecedores.some((f) => f.id === d.fornecedorId && f.ativo), "reativado volta à lista padrão");
+      const ev3 = (await c3.query("SELECT dados FROM fornecedor_eventos WHERE fornecedor_id = $1::uuid ORDER BY criado_em DESC LIMIT 1", [d.fornecedorId])).rows[0];
+      assert.equal(ev3.dados.antes.ativo, false); assert.equal(ev3.dados.depois.ativo, true);
     });
 
     await t.test("entrada inválida e campo a mais recusados (sem CPF, CNPJ nem Pix)", async () => {

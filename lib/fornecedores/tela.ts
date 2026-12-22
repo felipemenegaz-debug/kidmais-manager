@@ -69,6 +69,8 @@ export function textoDoEvento(e: EventoTela) {
     if (antes.item !== depois.item) partes.push(`antes “${String(antes.item ?? '')}”`);
     if (antes.situacao !== depois.situacao) partes.push(`${sit(antes.situacao).toLowerCase()} → ${sit(depois.situacao).toLowerCase()}`);
     if ((antes.observacao ?? null) !== (depois.observacao ?? null)) partes.push('observação alterada');
+    // Só o valor mudou e quem lê não é Gestão (sem `valores`): diz que houve mudança, sem citar valor.
+    if (partes.length === 1 && !(e.valores && 'depois' in e.valores)) partes.push('item atualizado');
   } else partes.push('Cadastro alterado');
   const v = e.valores;
   if (v && 'depois' in v) {

@@ -52,6 +52,9 @@ test('tela antiga: só a recusa de revisão vencida dispara a recarga', () => {
 test('telefone do Brasil: DDI estrangeiro recusado (não vira outro número no link)', () => {
   assert.equal(telefoneBrasil('(61) 3333-0001 ramal 2'), null, 'ramal não entra no número');
   assert.equal(telefoneBrasil('61 3333-0001 / 2'), null);
+  assert.equal(telefoneBrasil('(+1) 202 555-0123'), null, 'DDI entre parênteses');
+  assert.equal(telefoneBrasil('+55 +61 99999-0001'), null, 'dois sinais');
+  assert.equal(telefoneBrasil('61 +99999-0001'), null, 'sinal no meio');
   assert.equal(telefoneBrasil('(61) 99999-0001'), '61999990001');
   assert.equal(telefoneBrasil('+55 61 99999-0001'), '5561999990001');
   assert.equal(telefoneBrasil('+1 (202) 555-0123'), null);
@@ -77,6 +80,9 @@ test('histórico: frases humanas; valor só quando a API devolveu (Gestão)', ()
   const editado = { ...base, tipo: 'FORNECIMENTO_ATUALIZADO', dados: { fornecedor: 'Doce Lar', antes: { item: 'Bolo', situacao: 'COMBINADO', observacao: null }, depois: { item: 'Bolo', situacao: 'CONFIRMADO', observacao: null } } };
   assert.equal(textoDoEvento(editado), 'Doce Lar: “Bolo” · combinado → confirmado');
   assert.ok(!/R\$/.test(textoDoEvento(editado)), 'sem valores para quem não é Gestão');
+  const soValor = { ...base, tipo: 'FORNECIMENTO_ATUALIZADO', dados: { fornecedor: 'Doce Lar', antes: { item: 'Bolo', situacao: 'COMBINADO', observacao: null }, depois: { item: 'Bolo', situacao: 'COMBINADO', observacao: null } } };
+  assert.equal(textoDoEvento(soValor), 'Doce Lar: “Bolo” · item atualizado', 'operador vê que mudou, sem o valor');
+  assert.equal(textoDoEvento({ ...soValor, valores: { antes: 100, depois: 200 } }).replace(/\s/g, ' '), 'Doce Lar: “Bolo” · valor R$ 1,00 → R$ 2,00');
   const comValor = textoDoEvento({ ...editado, valores: { antes: null, depois: 35000 } }).replace(/\s/g, ' ');
   assert.match(comValor, /valor sem valor → R\$ 350,00/);
   assert.equal(reais(123456).replace(/\s/g, ' '), 'R$ 1.234,56');
@@ -87,6 +93,9 @@ test('schema: telefone obrigatório em dígitos, e-mail opcional e minúsculo, c
   assert.equal(ok.telefone, '61999990001');
   assert.equal(ok.email, 'doce@lar.com');
   assert.equal(comandoFornecedorSchema.safeParse({ acao: 'criar', chave: '11111111-1111-4111-8111-111111111111', nome: 'X', servicos: [], telefone: '' }).success, false);
+  for (const campo of [{ nome: 'Doce\u0000Lar' }, { observacoes: 'a\u0000b' }, { servicos: ['bo\u0000lo'] }])
+    assert.equal(comandoFornecedorSchema.safeParse({ acao: 'criar', chave: '11111111-1111-4111-8111-111111111111', nome: 'X', telefone: '61999990001', ...campo }).success, false, 'NUL recusado na entrada');
+  assert.equal(termoDeBusca('Doce\u0000Lar').padrao, 'DoceLar');
   assert.equal(comandoFornecedorSchema.safeParse({ acao: 'criar', chave: '11111111-1111-4111-8111-111111111111', nome: 'X', servicos: [], telefone: '61999990001', empresaId: 'x' }).success, false);
   const v = comandoFornecimentoSchema.parse({ acao: 'vincular', chave: '11111111-1111-4111-8111-111111111111', fornecedorId: '22222222-2222-4222-8222-222222222222', item: 'Bolo' });
   assert.equal(v.situacao, 'COMBINADO');

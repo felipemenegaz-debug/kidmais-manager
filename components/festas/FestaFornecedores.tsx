@@ -39,7 +39,7 @@ const semAnimacao = () => typeof window !== 'undefined' && window.matchMedia?.('
 export default function FestaFornecedores({ festaId }: { festaId: string }) {
   const [dados, setDados] = useState<Dados | null>(null), [erroCarga, setErroCarga] = useState(''), [carregando, setCarregando] = useState(true);
   const [form, setForm] = useState<Form | null>(null), [envio, setEnvio] = useState<Envio>({ fase: 'LIVRE' });
-  const [erro, setErro] = useState(''), [nota, setNota] = useState('');
+  const [erro, setErro] = useState(''), [nota, setNota] = useState(''), [tentativa, setTentativa] = useState(0);
   const [cadastros, setCadastros] = useState<Fornecedor[] | null>(null), [busca, setBusca] = useState(''), [inativos, setInativos] = useState(false), [erroCadastros, setErroCadastros] = useState('');
   const [procura, setProcura] = useState(''), [achados, setAchados] = useState<Fornecedor[] | null>(null), [procurando, setProcurando] = useState(false);
   const editorRef = useRef<HTMLFormElement>(null), alertaRef = useRef<HTMLDivElement>(null), inicialRef = useRef('');
@@ -96,7 +96,10 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     el?.scrollIntoView({ block: 'start', behavior: semAnimacao() ? 'auto' : 'smooth' });
     el?.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea')?.focus({ preventScroll: true });
   }, [alvo]);
-  useEffect(() => { if (erro || envio.fase === 'INCERTO') alertaRef.current?.scrollIntoView({ block: 'nearest', behavior: semAnimacao() ? 'auto' : 'smooth' }); }, [erro, envio.fase]);
+  useEffect(() => { if (erro || envio.fase === 'INCERTO') alertaRef.current?.scrollIntoView({ block: 'nearest', behavior: semAnimacao() ? 'auto' : 'smooth' }); }, [erro, envio.fase, tentativa]);
+
+  /** Recusa da conferência local: o aviso volta à vista a cada tentativa, mesmo com o mesmo texto. */
+  function recusar(mensagem: string) { setErro(mensagem); setTentativa(n => n + 1); }
 
   /** Envia um comando. Devolve os dados em sucesso; null em recusa (mensagem já mostrada) ou resultado incerto. */
   async function postar(destino: string, corpo: Record<string, unknown>): Promise<Record<string, unknown> | null> {
@@ -119,12 +122,21 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
   async function atualizarDepoisDeConflito() {
     const novos = await carregar();
     const lista = cadastros ? await carregarCadastros() : null;
-    setForm(f => {
-      if (!f || !f.id) return f;
-      const atual = f.tipo === 'item' ? novos?.itens.find(x => x.id === f.id) : lista?.find(x => x.id === f.id);
-      return atual ? { ...f, revisao: atual.revisao } : f;
-    });
-    setErro(form ? MSG_TELA_ANTIGA_FORM : MSG_TELA_ANTIGA_LISTA);
+    const aberto = form;
+    if (!aberto?.id) { setErro(aberto ? MSG_TELA_ANTIGA_FORM : MSG_TELA_ANTIGA_LISTA); return; }
+    let revisao = aberto.tipo === 'item' ? novos?.itens.find(x => x.id === aberto.id)?.revisao : lista?.find(x => x.id === aberto.id)?.revisao;
+    if (revisao === undefined && aberto.tipo === 'cadastro') revisao = await revisaoDoCadastro(aberto.id, aberto.nome);
+    if (revisao === undefined) { setErro('Não foi possível atualizar este formulário. Feche e abra de novo.'); return; }
+    setForm(f => (f && f.id === aberto.id ? { ...f, revisao } : f));
+    setErro(MSG_TELA_ANTIGA_FORM);
+  }
+
+  /** Revisão atual de um cadastro fora da lista filtrada (inativado por outra pessoa, ou fora da busca digitada). */
+  async function revisaoDoCadastro(id: string, nome: string): Promise<number | undefined> {
+    try {
+      const r = await adminFetch(`/api/admin/equipe/fornecedores?${new URLSearchParams({ inativos: '1', busca: nome.trim() })}`).then(x => x.json()) as Resposta;
+      return r.ok ? (r.data as { fornecedores: Fornecedor[] }).fornecedores.find(x => x.id === id)?.revisao : undefined;
+    } catch { return undefined; }
   }
 
   /** Fornecedor criado dentro do formulário entra na lista para o Salvar seguinte (sem cadastrar de novo). */
@@ -158,7 +170,7 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     ev.preventDefault();
     if (!form || !livre || !dados) return;
     const falta = conferirCadastro(form);
-    if (falta) { setErro(falta); return; }
+    if (falta) { recusar(falta); return; }
     if (form.tipo === 'cadastro') {
       const corpo = { acao: form.id ? 'editar' : 'criar', chave: crypto.randomUUID(), ...(form.id ? { id: form.id, revisao: form.revisao } : {}),
         nome: form.nome, servicos: lerServicos(form.servicos), telefone: form.telefone, email: form.email, observacoes: form.observacoes, ativo: form.ativo };
@@ -168,7 +180,7 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
     let valorCentavos: number | null | undefined;
     if (dados.veValores) {
       const v = lerValorEmReais(form.valor);
-      if (!v.ok) { setErro(v.erro); return; }
+      if (!v.ok) { recusar(v.erro); return; }
       valorCentavos = v.centavos;
     }
     let fornecedorId = form.fornecedorId;
@@ -179,7 +191,7 @@ export default function FestaFornecedores({ festaId }: { festaId: string }) {
       fornecedorId = criado.fornecedorId;
       incluirDisponivel(fornecedorId, typeof criado.revisao === 'number' ? criado.revisao : 1, form);
     }
-    if (!form.id && !fornecedorId) { setErro('Escolha o fornecedor.'); return; }
+    if (!form.id && !fornecedorId) { recusar('Escolha o fornecedor.'); return; }
     const corpo = form.id
       ? { acao: 'editar', chave: crypto.randomUUID(), id: form.id, revisao: form.revisao, item: form.item, situacao: form.situacao, observacao: form.observacao, ...(dados.veValores ? { valorCentavos } : {}) }
       : { acao: 'vincular', chave: crypto.randomUUID(), fornecedorId, item: form.item, situacao: form.situacao, observacao: form.observacao, ...(dados.veValores ? { valorCentavos } : {}) };

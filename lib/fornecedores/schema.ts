@@ -4,7 +4,9 @@ import { somenteDigitos } from '../equipe/domain.ts';
 /** Fornecedores da festa (M02-F6). Sem CPF, CNPJ nem chave Pix: strict recusa campo a mais. */
 
 const uuid = z.string().uuid().transform(v => v.toLowerCase());
-const texto = (min: number, max: number) => z.string().trim().min(min).max(max);
+/** O PostgreSQL não guarda o caractere NUL em text: recusado na entrada (400), nunca na gravação (500). */
+const semNul = (v: string) => !v.includes('\u0000');
+const texto = (min: number, max: number) => z.string().trim().min(min).max(max).refine(semNul, 'Texto com caractere inválido.');
 const centavos = z.number().int().min(0).max(99999999);
 const revisao = z.number().int().min(1);
 
@@ -17,7 +19,9 @@ export const MSG_TELEFONE_INVALIDO = 'Telefone inválido. Use só DDD e número 
 export function telefoneBrasil(v: string): string | null {
   const t = v.trim();
   if (/[^0-9\s()+.-]/.test(t)) return null;
-  if (t.startsWith('+') && !/^\+\s*55/.test(t)) return null;
+  // Sinal de DDI: no máximo um, só no começo e só com 55 ("(+1) 202…" viraria DDD 12 no link).
+  const sinais = (t.match(/\+/g) ?? []).length;
+  if (sinais > 1 || (sinais === 1 && !/^\+\s*55/.test(t))) return null;
   const d = somenteDigitos(t);
   if (/^[0-9]{10,11}$/.test(d) && !t.startsWith('+')) return d;
   return /^55[0-9]{10,11}$/.test(d) ? d : null;
@@ -40,6 +44,7 @@ const email = z.union([z.string(), z.null()]).optional().transform((v, ctx) => {
 const opcional = (max: number) => z.union([z.string(), z.null()]).optional().transform((v, ctx) => {
   const t = (v ?? '').trim();
   if (t.length > max) { ctx.addIssue({ code: 'custom', message: `Use até ${max} caracteres.` }); return z.NEVER; }
+  if (!semNul(t)) { ctx.addIssue({ code: 'custom', message: 'Texto com caractere inválido.' }); return z.NEVER; }
   return t === '' ? null : t;
 });
 
@@ -69,7 +74,7 @@ export type ComandoFornecimento = z.infer<typeof comandoFornecimentoSchema>;
 
 /** Termo da busca: texto literal (curingas escapados) e, só quando o termo tem cara de telefone, os dígitos. */
 export function termoDeBusca(bruto: string | null | undefined) {
-  const busca = (bruto ?? '').trim().slice(0, 120);
+  const busca = (bruto ?? '').replace(/\u0000/g, '').trim().slice(0, 120);
   // Com "+55" na frente, procura pela parte nacional: é assim que o número digitado sem DDI fica gravado.
   const digitos = /^[0-9\s()+.-]+$/.test(busca) ? busca.replace(/\D+/g, '').replace(/^55(?=[0-9]{10,11}$)/, '') : '';
   return { padrao: busca.replace(/[\\%_]/g, c => '\\' + c), digitos: digitos.length >= 4 ? digitos : '' };
