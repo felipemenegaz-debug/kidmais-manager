@@ -209,7 +209,8 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/equipe_regra_quantidades', tabela: 'equipe_regra_faixa_funcoes', grupo: 'Festas', descricao: 'Quantas pessoas de cada função cada faixa de convidados pede.', onde: EMP, migracao: '169' },
     // 180 (M02-F5b): o que aconteceu em cada escala (com a contestação de cada lado) e o histórico do registro. A nota não é gravada.
     { arquivo: 'festas/equipe_ocorrencias', tabela: 'equipe_escala_fatos', grupo: 'Festas', descricao: 'O que aconteceu em cada escala da equipe: cumprida, falta, desistência, dispensa, contestação e resposta.', onde: EMP, migracao: '180' },
-    { arquivo: 'festas/equipe_ocorrencia_eventos', tabela: 'equipe_escala_fato_eventos', grupo: 'Festas', descricao: 'Histórico dos registros do que aconteceu em cada escala.', onde: EMP, migracao: '180' },
+    { arquivo: 'festas/equipe_ocorrencia_eventos', tabela: 'equipe_escala_fato_eventos', grupo: 'Festas', descricao: 'Histórico dos registros do que aconteceu em cada escala.', onde: EMP, migracao: '180',
+        excluir: { pessoa_id: 'Identificador da conta do freelancer, igual em todos os buffets: cruzaria empresas. O lado que registrou já sai.' } },
     // 172 (M02-F6): fornecedores da festa (cadastro, o que cada um fornece em cada festa, com valor combinado, e o histórico).
     { arquivo: 'festas/fornecedores', tabela: 'fornecedores', grupo: 'Festas', descricao: 'Fornecedores do buffet (nome, o que fornece, telefone, e-mail e observações).', onde: EMP, migracao: '172' },
     { arquivo: 'festas/fornecimentos', tabela: 'festa_fornecimentos', grupo: 'Festas', descricao: 'O que cada fornecedor fornece em cada festa, com valor combinado e situação.', onde: EMP, migracao: '172' },
