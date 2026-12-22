@@ -20,6 +20,7 @@ const ROTA = '/api/admin/equipe/cadastros';
 async function pedir(corpo?: unknown): Promise<{ data: Resposta | null; erro: string }> {
   try {
     const r = await adminFetch(ROTA, corpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : { cache: 'no-store' });
+    if (!corpo && r.status === 404) return { data: null, erro: '' }; // chave desligada: nada a mostrar
     const j = await r.json().catch(() => null);
     return r.ok && j?.ok ? { data: j.data as Resposta, erro: '' } : { data: null, erro: erroHumano(j?.erro ?? 'Não foi possível salvar.') };
   } catch { return { data: null, erro: 'Não foi possível falar com o servidor. Confira a conexão e tente de novo.' }; }
