@@ -36,12 +36,15 @@ export async function exigirApiAdminCrmDisponivel(request: NextRequest) {
     const contextoDaPagina = request.headers.get('x-kidmais-sessao');
     if (contextoDaPagina && contextoDaPagina !== session.id)
         throw authError('A empresa ou a sessão mudou. Atualize a página.', 409);
-    if (!['GET', 'HEAD'].includes(request.method)) {
+    const leitura = ['GET', 'HEAD'].includes(request.method);
+    if (!leitura) {
         verificarOrigem(request);
         if (hashToken(request.headers.get('x-csrf-token') ?? '') !== session.csrf_hash)
             throw authError('Verificação CSRF recusada.', 403);
     }
-    await db().query('UPDATE sessoes_administrativas SET ultima_atividade_em=clock_timestamp() WHERE id=$1 AND revogado_em IS NULL', [session.id]);
+    // Leitura automática com a página sem uso (lib/http/uso-da-pagina.ts): não renova a sessão. Em escrita, a marca é ignorada.
+    if (!leitura || request.headers.get('x-kidmais-sem-uso') !== '1')
+        await db().query('UPDATE sessoes_administrativas SET ultima_atividade_em=clock_timestamp() WHERE id=$1 AND revogado_em IS NULL', [session.id]);
     // E4: situação comercial da empresa (402 ASSINATURA_NECESSARIA); nunca derruba a sessão.
     await exigirAcessoComercial(db(), session, request.method, request.nextUrl?.pathname ?? new URL(request.url).pathname);
     sessions.set(request, session);

@@ -6,6 +6,7 @@ import {
 } from './contexto-empresa-cliente';
 import { conversaSoLeu, dependeDaResposta, ehConsulta } from './consultas-admin';
 import { loginDestaPagina } from './retorno-login';
+import { CABECALHO_SEM_USO, cabecalhoDaLeitura, leituraSemUso } from './uso-da-pagina';
 import { anotarResultadoPendente, decidirFalhaSessao, enderecoFinal, registrarResultadoMantido, sessaoValida } from '../enderecos/cliente';
 
 type InfoSessao = { ok?: boolean; data?: { usuarioId?: string | null; sessaoId?: string; csrf?: string; contexto?: { empresaAtual?: { id: string } | null } } };
@@ -136,7 +137,7 @@ const paginaSaindo = () => paginaEscondida || (saidaPedidaEm !== null && perform
 async function confirmarSessao(signal?: AbortSignal | null, releitura = false): Promise<Confirmacao> {
     const marca = marcaDaSessao();
     try {
-        const r = await fetch('/api/admin/autenticacao', { cache: 'no-store', signal });
+        const r = await fetch('/api/admin/autenticacao', { cache: 'no-store', signal, headers: cabecalhoDaLeitura() });
         if (r.status === 401) return { estado: 'falha', status: 401, fimDaSessao: !sessaoObsoletaDesde(marca), marca };
         if (!r.ok) return { estado: 'falha', status: r.status };
         const info = await r.json() as InfoSessao;
@@ -359,12 +360,13 @@ function pararAntesDoEnvio(escrita: boolean) {
 
 /**
  * Caminho normalizado de uma leitura administrativa (texto relativo de `/api/admin/`, onde o servidor recusa com 409 a
- * sessão diferente da do cabeçalho); null para qualquer outro endereço, que segue a regra geral de adminFetch.
+ * sessão diferente da do cabeçalho); null para qualquer outro endereço, que segue a regra geral de adminFetch. `literal`:
+ * o caminho foi escrito já normalizado.
  */
-function caminhoAdministrativo(input: RequestInfo | URL): string | null {
+function caminhoAdministrativo(input: RequestInfo | URL): { caminho: string; literal: boolean } | null {
     if (typeof input !== 'string' || !input.startsWith('/api/admin/')) return null;
     const { pathname } = new URL(input, 'http://local');
-    return pathname.startsWith('/api/admin/') ? pathname : null;
+    return pathname.startsWith('/api/admin/') ? { caminho: pathname, literal: input.split(/[?#]/, 1)[0] === pathname } : null;
 }
 
 /**
@@ -440,9 +442,10 @@ function decidirPelaSessao(lidaPrevia: Confirmacao, { escrita, origem, signal, a
  *   - falha na confirmação da sessão depois da resposta → nada é entregue ao componente: leitura descartada;
  *     escrita confirmada continua "concluída", 5xx continua incerto, recusa continua recusa.
  * A sessão é confirmada antes do envio e depois da resposta. Leitura (GET/HEAD) de `/api/admin/` numa página que já conhece
- * a própria sessão, sem troca, saída nem renovação em curso, dispensa a de antes (sessaoDaLeituraDireta): o cabeçalho leva
- * a sessão da página e o servidor recusa se for outra. Com 2xx, a confirmação posterior é a de sempre; sem 2xx ou sem
- * resposta, uma única confirmação decide como a prévia decidiria (decidirPelaSessao).
+ * a própria sessão, com o caminho escrito já normalizado e sem troca, saída nem renovação em curso, dispensa a de antes
+ * (sessaoDaLeituraDireta): o cabeçalho leva a sessão da página e o servidor recusa se for outra. Com 2xx, a confirmação
+ * posterior é a de sempre; sem 2xx ou sem resposta, uma única confirmação decide como a prévia decidiria (decidirPelaSessao).
+ * Leitura feita com a página sem uso leva a marca que não renova a sessão (uso-da-pagina.ts); quem chama não a define.
  * `init.signal` vale para a confirmação prévia, para o pedido e, só em leitura, para a confirmação posterior. Escrita já
  * enviada sempre conclui a confirmação posterior sem o sinal: cancelar a espera nunca descarta a página nem muda o aviso
  * do resultado (9º parecer, P2). Evidência já obtida (sessão encerrada, obsoleta ou outra
@@ -458,7 +461,7 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     // Na leitura administrativa vale o caminho, e só a autenticação responde a GET: citada na consulta, não conta. Só o
     // endereço grafado diretamente dispensa a posterior; com `.` ou `..` no caminho, a leitura confirma antes e depois.
     const caminhoLido = escrita ? null : caminhoAdministrativo(input);
-    const leAutenticacao = caminhoLido?.replace(/\/+$/, '') === '/api/admin/autenticacao';
+    const leAutenticacao = caminhoLido?.caminho.replace(/\/+$/, '') === '/api/admin/autenticacao';
     const renovacao = caminhoLido === null ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
         : url.split(/[?#]/, 1)[0].replace(/\/+$/, '') === '/api/admin/autenticacao';
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
@@ -467,13 +470,15 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     const marcaOperacao = marcaDaSessao();
     const aindaValida = () => !sessaoObsoletaDesde(marcaOperacao) && !saidaDaSessaoEmAndamento();
     const pedido: PedidoConferido = { escrita, origem, signal: init.signal, aindaValida };
-    // A leitura da autenticação nunca dispensa a prévia.
-    const sessaoDireta = caminhoLido === null || leAutenticacao ? null : sessaoDaLeituraDireta(init.signal);
+    // A leitura da autenticação nunca dispensa a prévia, nem a de caminho com `.`, `..` ou outra grafia que o navegador muda.
+    const sessaoDireta = !caminhoLido?.literal || leAutenticacao ? null : sessaoDaLeituraDireta(init.signal);
     const previa = sessaoDireta ? null : decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido);
     const headers = new Headers(init.headers);
     headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
     if (previa) headers.set('x-csrf-token', previa.data.csrf ?? '');
     else headers.delete('x-csrf-token');
+    if (!escrita && leituraSemUso()) headers.set(CABECALHO_SEM_USO, '1');
+    else headers.delete(CABECALHO_SEM_USO);
     // Última conferência, SEM await daqui até o fetch (12º parecer, P2): uma troca de empresa que começou depois de a
     // confirmação prévia validar a marca (inclusive entre a validação e a retomada desta função) impede o envio. A saída
     // já foi conferida logo depois da retomada, e entre lá e aqui não há await. A reserva da ordem dos envios (F2a) vem

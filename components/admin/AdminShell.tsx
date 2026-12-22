@@ -18,6 +18,7 @@ type ContextoSessaoCliente = { empresas: { id: string; nome: string; papel: stri
 import { BotaoPerguntarKidmais, PerguntarKidmaisProvider } from './inteligencia/PerguntarKidmais';
 import LogoEmpresa, { LogoEmpresaContext, MarcaEmpresa, useLogoEmpresa } from './LogoEmpresa';
 import AvisoContexto from './AvisoContexto';
+import AvisoSemUso from './AvisoSemUso';
 import AvisoComercial, { type ComercialCliente } from './AvisoComercial';
 import { ExportacaoEmpresasSuspensas } from './ExportacaoDados';
 import { AssistenteAgendaPendente } from './AssistenteAgenda';
@@ -27,6 +28,7 @@ import { hojeBrasilia } from '@/lib/financeiro/calculos';
 import { EmpresaSuporteContext } from './ajuda/CodigoSuporte';
 import { CONSENTIMENTO_MCP, loginDestaPagina } from '@/lib/http/retorno-login';
 import { iniciarSondagemVisitas } from './sondagem-visitas';
+import { cabecalhoDaLeitura } from '@/lib/http/uso-da-pagina';
 
 /** Telas que continuam abertas com o acesso comercial BLOQUEADO: conta e cobrança (as APIs seguem a mesma lista). */
 // Créditos de IA: saldo e devolução de pacote pago continuam acessíveis com a empresa bloqueada (a compra recusa no servidor).
@@ -76,6 +78,8 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
     const router = useRouter();
     // Sem tela carregada não há o que preservar na troca de host: a falha segue o caminho de hoje (plano D4, H23).
     const telaCarregada = useRef(false);
+    // A leitura da sessão deste ciclo, para o "Continuar" do aviso de falta de uso; true = sessão aceita.
+    const lerSessao = useRef<(() => Promise<unknown>) | null>(null);
     // Lida só com a sessão confirmada (como quando o menu montava o LogoEmpresa); a vitrine fica sem logo.
     const logo = useLogoEmpresa(Boolean(name) && !vitrine && path !== '/admin/login');
     useEffect(() => {
@@ -84,7 +88,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
         let alive = true;
         // Resposta de leitura que saiu antes de uma troca de empresa desta página é da sessão anterior: ignorada.
         const ctxDe = (marca: ReturnType<typeof marcaDaSessao>) => ({ telaCarregada: () => telaCarregada.current, vivo: () => alive, aindaValida: () => !sessaoObsoletaDesde(marca) && !saidaDaSessaoEmAndamento() });
-        const carregar = () => { const marca = marcaDaSessao(); return fetch('/api/admin/autenticacao', { cache: 'no-store' }).then(r => conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)), erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
+        const carregar = () => { const marca = marcaDaSessao(); return fetch('/api/admin/autenticacao', { cache: 'no-store', headers: cabecalhoDaLeitura() }).then(r => conferirLeituraDaSessao<LeituraSessaoShell>({ resposta: r }, ctxDe(marca)), erro => conferirLeituraDaSessao<LeituraSessaoShell>({ erro }, ctxDe(marca))).then(b => {
             // Null: endereço mudou ou em verificação; a tela fica como está, sem login nem descarte.
             if (b === null)
                 return;
@@ -108,8 +112,10 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                 setEmpresaComVisitas((confirmada) => b.data.recursos?.marketing === true && confirmada === c?.empresaAtual?.id ? confirmada : null);
                 setPermissoes({ gestaoEmpresa: Boolean(c?.gestaoNaEmpresa), plataforma: Boolean(c?.plataforma), financeiroCompleto: b.data.recursos?.financeiroCompleto !== false, marketing: b.data.recursos?.marketing === true, pedidosNovos:b.data.recursos?.pedidosNovos??0, atendimentoAguardando: b.data.recursos?.atendimentoAguardando ?? 0, satisfacao: menuSatisfacaoDe(b.data.recursos?.satisfacao), fechamentoNegociado: b.data.recursos?.fechamentoNegociado === true });
                 setEmpresa(c ? { nome: c.empresaAtual?.nome ?? '', selecaoNecessaria: c.selecaoNecessaria, desenvolvedor: c.desenvolvedor } : null);
+                return true;
             }
         }).catch(() => { if (!sessaoObsoletaDesde(marca)) { encerrarBuscasDaAba(); router.replace(loginDestaPagina()); } }); };
+        lerSessao.current = carregar;
         void carregar();
         // Estado final da troca de host: para o ciclo de sessão e o foco. A faixa do aviso continua à vista.
         const ciclo = () => { if (!enderecoFinal()) void carregar(); };
@@ -283,6 +289,7 @@ export default function AdminShell({ children, vitrine, artigosAjuda = [] }: {
                         {empresa?.desenvolvedor && <li><Link href="/desenvolvedor">Painel do desenvolvedor</Link></li>}
                         <li><button type="button" disabled={saindo} onClick={sair}>{saindo ? 'Saindo…' : 'Sair'}</button></li></ul></section></main>
                 : <EmpresaSuporteContext.Provider value={vitrine ? null : contexto?.empresaAtual?.id ?? null}><LogoEmpresaContext.Provider value={logo}>{ajudaDaTela && <Link className={styles.ajudaDaTela} href={`${ROTA_AJUDA}/${ajudaDaTela}`} data-ajuda-da-tela={ajudaDaTela}><span aria-hidden="true">?</span> Ajuda desta tela</Link>}<PermissoesAdminContext.Provider value={permissoes}>{children}</PermissoesAdminContext.Provider></LogoEmpresaContext.Provider></EmpresaSuporteContext.Provider>}</div>
+        {!vitrine && <AvisoSemUso lerSessao={async () => await lerSessao.current?.() === true} />}
     </PerguntarKidmaisProvider></div>;
 }
 
