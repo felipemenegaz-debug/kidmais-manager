@@ -204,7 +204,7 @@ const MODELOS = {
   "165-161-164-depois": { banco: "kidmais_v1_modelo_165_161_164_depois", ate: "165", sem: ["098"], depois: ["161", "164"] },
   // Pix à vista somado ao desconto do dia (177): o inventário inteiro e a ordem real de production (161 e 164 depois da 165, 177 por último).
   "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
-  "177-ordem-production": { banco: "kidmais_v1_modelo_177_ordem_production", ate: "165", sem: ["098"], depois: ["161", "164", "177"] },
+  "177-ordem-production": { banco: "kidmais_v1_modelo_177_ordem_production", ate: "177", sem: ["098"], depois: ["161", "164", "177"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —
@@ -353,6 +353,23 @@ async function removerBanco(admin, banco) {
 /** Recria o modelo do schema vazio: nada herdado de execução anterior. */
 /** Ordem de aplicação da promoção (runbook do plano de promoção, §5): usada pelos modelos com `runbook: true`. */
 const ORDEM_RUNBOOK = ["089", "092", "093", "099", "090", "094", "095", "096", "097", "100", "091"];
+/** As migrations de um modelo, na ordem em que são aplicadas. Pura (testada sem banco). */
+function listaDoModelo(modelo, arquivos, fim = arquivos.findIndex((a) => a.split("_")[1] === modelo.ate)) {
+  let lista = arquivos.slice(0, fim + 1).filter((a) => !modelo.sem.includes(a.split("_")[1]));
+  if (modelo.runbook) {
+    // As da promoção vão por último, na ordem do runbook; as anteriores (até a 088) mantêm a ordem do inventário.
+    const ordem = modelo.runbook === "producao" ? ORDEM_PRODUCAO_E3 : modelo.runbook === "producao-e6-118" ? ORDEM_PRODUCAO_E6_118 : ORDEM_RUNBOOK;
+    const pos = (a) => ordem.indexOf(a.split("_")[1]);
+    lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
+  }
+  if (modelo.depois) {
+    // r7: migrations do conjunto movidas para o fim, na ordem dada (ordem real do staging).
+    const pos = (a) => modelo.depois.indexOf(a.split("_")[1]);
+    lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
+  }
+  return lista;
+}
+
 /**
  * B-19 ampliado (`runbook: "producao"`): 099 (31/10) e 105 antes da promoção, grupo A no E3 (089, 092, 093), o resto no
  * E6 (090, 094, 095, 096, 097, 100, 091). Modelo de ESTADO FINAL sem a 118 (opção (d) da D-ESC-8).
@@ -372,18 +389,7 @@ async function construirModelo(admin, porta, nome, log = () => {}) {
   await admin.query(`CREATE DATABASE ${exigirGerenciavel(modelo.banco)} TEMPLATE template0`);
   const client = await conectar(porta, modelo.banco);
   try {
-    let lista = arquivos.slice(0, fim + 1).filter((a) => !modelo.sem.includes(a.split("_")[1]));
-    if (modelo.runbook) {
-      // As da promoção vão por último, na ordem do runbook; as anteriores (até a 088) mantêm a ordem do inventário.
-      const ordem = modelo.runbook === "producao" ? ORDEM_PRODUCAO_E3 : modelo.runbook === "producao-e6-118" ? ORDEM_PRODUCAO_E6_118 : ORDEM_RUNBOOK;
-      const pos = (a) => ordem.indexOf(a.split("_")[1]);
-      lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
-    }
-    if (modelo.depois) {
-      // r7: migrations do conjunto movidas para o fim, na ordem dada (ordem real do staging).
-      const pos = (a) => modelo.depois.indexOf(a.split("_")[1]);
-      lista = [...lista.filter((a) => pos(a) < 0), ...lista.filter((a) => pos(a) >= 0).sort((x, y) => pos(x) - pos(y))];
-    }
+    const lista = listaDoModelo(modelo, arquivos, fim);
     for (const arquivo of lista) {
       await aplicarMigration(client, arquivo, checks);
       log(`  ${nome}: ${arquivo}`);
@@ -440,4 +446,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, restaurar, removerBanco, aplicarMigracoes, aplicarMigration };
+module.exports = { modeloE2E, MODELOS, ORDEM_RUNBOOK, TRABALHO, portaAutorizada, conectar, conectarAdmin, construirModelo, listaDoModelo, restaurar, removerBanco, aplicarMigracoes, aplicarMigration };

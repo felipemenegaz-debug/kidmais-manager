@@ -31,6 +31,6 @@ export const fechamentoAdministrativoSchema = z.object({
     /** A tela somou o Pix ao desconto do dia? Diferente da opção vigente (177) = 409 REGRAS_PAGAMENTO_MUDARAM. Ausente = não confere. */
     somaDescontoDiaExibida: z.boolean().optional(),
     /** O valor do contrato que a revisão mostrou, em centavos: recalculado na criação; diferente = 409 REGRAS_PAGAMENTO_MUDARAM. */
-    valorFinalExibidoCentavos: z.number().int().positive().max(999_999_999_999).optional(),
+    valorFinalExibidoCentavos: z.number().int().nonnegative().max(999_999_999_999).optional(),
 }).strict().refine(temPeriodoDoPedido, mensagemPeriodoDoPedido);
 export type FechamentoAdministrativoInput = z.infer<typeof fechamentoAdministrativoSchema>;
