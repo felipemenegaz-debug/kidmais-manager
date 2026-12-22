@@ -1212,6 +1212,14 @@ test('177 criação (Astra r2): página antiga ou pedido só com a opção nunca
     const ok = base(true); assert.equal((await ok.chamar({ ...corpo, descontoFormaPagamentoExibido: 10, somaDescontoDiaExibida: true })).status, 201);
     assert.equal(ok.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
 });
+test('177 criação (Astra, recorte): Pix de 100% já gravado mostra R$ 0,00 e a contratação continua entrando', async () => {
+    const a = ambiente(); a.state.valorBase = 1000; (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 100, soma_dia: false };
+    const corpo = { ...payload, valorCombinado: '1000,00', totalTabelaVistoCentavos: 100000, descontoFormaPagamentoExibido: 100, somaDescontoDiaExibida: false };
+    const outro = await a.chamar({ ...corpo, valorFinalExibidoCentavos: 1 });
+    assert.equal(outro.status, 409); assert.equal(a.state.fechamentos.length, 0, 'o valor mostrado continua conferido');
+    assert.equal((await a.chamar({ ...corpo, valorFinalExibidoCentavos: 0 })).status, 201);
+    assert.equal(a.state.fechamentos.length, 1);
+});
 test('177 criação (Astra r3): composição do preço muda e mantém o total de tabela — nada é gravado, a tela recalcula e só cria com o valor novo', async () => {
     const a = await formulario({}); a.state.valorBase = 1000; a.state.descontoPercentual = 15; (a.state as any).regras = REGRAS_SOMA;
     await a.preencher(); a.field('Valor comercial proposto', '850,00'); await a.submit(); await a.aguardarPrevia();
