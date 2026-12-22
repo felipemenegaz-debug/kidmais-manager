@@ -207,6 +207,9 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/equipe_regra_faixas', tabela: 'equipe_regra_faixas', grupo: 'Festas', descricao: 'Faixas de convidados de cada regra de equipe.', onde: EMP, migracao: '169' },
     { arquivo: 'festas/equipe_regra_funcoes', tabela: 'equipe_regra_funcoes', grupo: 'Festas', descricao: 'Funções de cada regra de equipe, com folga antes e depois e valor padrão.', onde: EMP, migracao: '169' },
     { arquivo: 'festas/equipe_regra_quantidades', tabela: 'equipe_regra_faixa_funcoes', grupo: 'Festas', descricao: 'Quantas pessoas de cada função cada faixa de convidados pede.', onde: EMP, migracao: '169' },
+    // 180 (M02-F5b): o que aconteceu em cada escala (com a contestação de cada lado) e o histórico do registro. A nota não é gravada.
+    { arquivo: 'festas/equipe_ocorrencias', tabela: 'equipe_escala_fatos', grupo: 'Festas', descricao: 'O que aconteceu em cada escala da equipe: cumprida, falta, desistência, dispensa, contestação e resposta.', onde: EMP, migracao: '180' },
+    { arquivo: 'festas/equipe_ocorrencia_eventos', tabela: 'equipe_escala_fato_eventos', grupo: 'Festas', descricao: 'Histórico dos registros do que aconteceu em cada escala.', onde: EMP, migracao: '180' },
     // 172 (M02-F6): fornecedores da festa (cadastro, o que cada um fornece em cada festa, com valor combinado, e o histórico).
     { arquivo: 'festas/fornecedores', tabela: 'fornecedores', grupo: 'Festas', descricao: 'Fornecedores do buffet (nome, o que fornece, telefone, e-mail e observações).', onde: EMP, migracao: '172' },
     { arquivo: 'festas/fornecimentos', tabela: 'festa_fornecimentos', grupo: 'Festas', descricao: 'O que cada fornecedor fornece em cada festa, com valor combinado e situação.', onde: EMP, migracao: '172' },
@@ -478,6 +481,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     equipe_pessoa_vinculos: 'Aplicativo do freelancer: ligação técnica entre a conta da pessoa e o profissional do buffet; controle de acesso.',
     equipe_app_sessoes: 'Aplicativo do freelancer: sessões de login (hash do token, prazo); mesmo critério das sessões administrativas.',
     equipe_app_eventos: 'Aplicativo do freelancer: registro de segurança de links, entradas e saídas; atendido por pedido específico.',
+    equipe_historico_inicio: 'Histórico da equipe: hora em que o registro começou neste ambiente, sem empresa.',
     // 178 (cadastro pelo aplicativo): o aprovado já sai em festas/profissionais; o pedido pendente ainda não é cadastro do buffet.
     equipe_cadastro_codigos: 'Aplicativo do freelancer: código de divulgação do cadastro; configuração do aplicativo.',
     equipe_cadastro_pedidos: 'Aplicativo do freelancer: pedidos de cadastro à espera de decisão. Recusado, não guarda dado pessoal; aprovado, guarda a ligação com o profissional (que já sai no pacote) e, até a pessoa entrar, o nascimento, que o buffet nunca vê.',

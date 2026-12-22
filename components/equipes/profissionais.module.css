@@ -28,4 +28,10 @@
 .mensagem{padding:12px 14px;border-radius:12px;background:var(--input-bg);overflow-wrap:anywhere}
 .codigo{letter-spacing:.12em;font-size:18px}
 .qr{display:block;width:min(240px,100%);margin-top:16px;border-radius:12px}
+.festa{display:grid;gap:10px;min-width:0;padding:16px;border:1px solid var(--border-navy, var(--input-border));border-radius:12px;overflow-wrap:anywhere}
+.entre{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 16px}
+.bom{border-color:#5DE3B0;color:#5DE3B0}
+.ruim{border-color:#FF9A66;color:#FF9A66}
+.valor{font-size:28px;font-weight:800}
+.ficha summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 @media(max-width:600px){.item .linha.linha.linha{grid-template-columns:minmax(0,1fr);padding:16px}.lado{justify-content:flex-start}.ficha{padding:0 16px 16px}}

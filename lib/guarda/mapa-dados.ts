@@ -169,6 +169,9 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   equipe_pessoa_vinculos: { SEM_DADO_PESSOAL: "motivo_fim" },
   equipe_app_sessoes: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
   equipe_app_eventos: { EMPRESA: "dados", SEM_DADO_PESSOAL: "tipo origem" },
+  // 180 (histórico e nota): observação e contestação são texto livre sobre a pessoa; o registro é do buffet.
+  equipe_escala_fatos: { HISTORICO: "observacao contestacao resposta", SEM_DADO_PESSOAL: "tipo lado" },
+  equipe_escala_fato_eventos: { HISTORICO: "texto", SEM_DADO_PESSOAL: "acao lado tipo" },
   // 178 (cadastro pelo aplicativo): pedido (apagado na decisão) e endereço são da pessoa da equipe, não de cliente do buffet.
   equipe_cadastro_codigos: { SEM_DADO_PESSOAL: "codigo" },
   equipe_cadastro_pedidos: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "estado privacidade_versao" },

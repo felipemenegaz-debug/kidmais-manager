@@ -67,7 +67,10 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     const com178 = (await c.query("SELECT to_regclass('public.equipe_cadastro_pedidos') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da178 = ["equipe_cadastro_codigos.codigo", ...["estado", "funcoes", "nome", "privacidade_versao", "telefone"].map((k) => `equipe_cadastro_pedidos.${k}`),
       ...["bairro", "cep", "cidade", "complemento", "logradouro", "numero", "uf"].map((k) => `equipe_pessoa_enderecos.${k}`)];
-    const esperadas = [...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172)].sort();
+    // Sem a 180 (histórico e nota), as duas tabelas com texto dela sobram.
+    const com180 = (await c.query("SELECT to_regclass('public.equipe_escala_fatos') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da180 = [...["contestacao", "lado", "observacao", "resposta", "tipo"].map((k) => `equipe_escala_fatos.${k}`), ...["acao", "lado", "texto", "tipo"].map((k) => `equipe_escala_fato_eventos.${k}`)];
+    const esperadas = [...(com180 ? [] : da180), ...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

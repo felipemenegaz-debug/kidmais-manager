@@ -8,6 +8,10 @@ import { centavosParaCampo, lerValorEmReais } from '@/lib/equipe/dinheiro';
 import { telefoneBr } from '@/lib/equipe-app/codigo';
 import { erroHumano } from '@/lib/festas/ux';
 import base from '@/components/festas/festa.module.css';
+import type { Notas } from '@/lib/equipe-app/historico';
+import { notaEscrita } from '@/lib/equipe-app/historico-texto';
+import { Placar } from '@/components/equipe-app/ItemHistorico';
+import HistoricoProfissional from './HistoricoProfissional';
 import PedidosDeCadastro from './PedidosDeCadastro';
 import styles from './profissionais.module.css';
 
@@ -58,6 +62,15 @@ function Formulario({ p, veValores, aoSalvar, aoCancelar }: { p: Profissional | 
 export default function Profissionais() {
   const [texto, setTexto] = useState(''), [busca, setBusca] = useState(''), [inativos, setInativos] = useState(false), [vez, setVez] = useState(0);
   const [lido, setLido] = useState<Lido | null>(null), [aberto, setAberto] = useState<string | null>(null), [form, setForm] = useState<string | null>(null), [aviso, setAviso] = useState(''), [usam, setUsam] = useState<string[]>([]);
+  const [notas, setNotas] = useState<Notas | null>(null), [vezNotas, setVezNotas] = useState(0);
+  // As notas são complemento: sem elas (chave desligada, falha), a lista segue como está.
+  useEffect(() => {
+    let vale = true;
+    void adminFetch('/api/admin/equipe/notas', { cache: 'no-store' }).then(async r => { const c = await r.json().catch(() => null); if (vale && r.ok && c?.ok) setNotas(c.data); }).catch(() => undefined);
+    return () => { vale = false; };
+  }, [vezNotas]);
+  const mudouNota = useCallback(() => setVezNotas(n => n + 1), []);
+  const comNotas = notas?.disponivel ? notas : null, notaDaPessoa = (id: string) => comNotas?.pessoas.find(p => p.id === id)?.nota;
   useEffect(() => { const t = setTimeout(() => setBusca(texto.trim()), 300); return () => clearTimeout(t); }, [texto]);
   const filtro = new URLSearchParams({ ...(busca ? { busca } : {}), ...(inativos ? { inativos: '1' } : {}) }).toString(), chave = `${filtro}#${vez}`;
   useEffect(() => {
@@ -81,6 +94,8 @@ export default function Profissionais() {
     <PedidosDeCadastro aoMudar={reler} aoLer={setUsam} />
     {dados?.podeOperar && (form === 'novo' ? <section className={base.card}><h2>Cadastrar profissional</h2><Formulario p={null} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /></section>
       : <button type="button" className={base.destaque} onClick={() => { setAviso(''); setForm('novo'); }}>Cadastrar profissional</button>)}
+    {comNotas && <section className={base.card} aria-label="Nota do buffet"><Placar titulo="Nota do seu buffet" n={comNotas.buffet} lado="BUFFET" e={{ forte: styles.nome, nota: styles.detalhe, valor: styles.valor }} />
+      <p className={styles.detalhe}>Quem trabalha com você e usa o aplicativo vê esta nota.</p></section>}
     <section className={`${base.card} ${styles.busca}`} aria-label="Busca">
       <label>Buscar<input type="search" value={texto} maxLength={60} placeholder="Nome, função ou telefone" onChange={ev => setTexto(ev.target.value)} /></label>
       <label className={styles.marcar}><input type="checkbox" checked={inativos} onChange={ev => setInativos(ev.target.checked)} />Mostrar inativos</label>
@@ -93,7 +108,7 @@ export default function Profissionais() {
       return <li key={p.id} className={styles.item} data-aberto={abertoEste || undefined}>
         <button type="button" className={styles.linha} aria-expanded={abertoEste} onClick={() => { setAberto(abertoEste ? null : p.id); setForm(null); setAviso(''); }}>
           <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.funcoes.join(', ') || 'Função não informada'}</span></span>
-          <span className={styles.lado}>{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>Inativo</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
+          <span className={styles.lado}>{notaDaPessoa(p.id) !== undefined && <span className={styles.selo}>Nota {notaEscrita(notaDaPessoa(p.id)!)}</span>}{comNotas?.esperandoResposta.includes(p.id) && <span className={`${styles.selo} ${styles.ruim}`}>Contestação para responder</span>}{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>Inativo</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
         </button>
         {abertoEste && <div className={styles.ficha}>
           {form === p.id ? <Formulario key={p.revisao} p={p} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /> : <>
@@ -102,6 +117,7 @@ export default function Profissionais() {
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}
           </>}
           {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} />}
+          {p.tipo === 'PESSOA' && <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />}
         </div>}
       </li>;
     })}</ul>}
