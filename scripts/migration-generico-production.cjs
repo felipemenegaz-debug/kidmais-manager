@@ -635,7 +635,7 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores']}}),
   '176': congelar({escopo: 'prazo de quitação do Pix parcelado (D-BX-5): tabela nova empresa_pix_prazo_quitacao (dias antes da festa por empresa, 0 a 30, sem linha = 7) e coluna nova anulável contrato_versoes.prazo_quitacao_pix_dias com CHECK (copiada só quando o contrato nasce; nula = limite no dia da festa); nenhuma linha muda; ACCESS EXCLUSIVE em contrato_versoes até o COMMIT; nenhum gatilho, função ou restrição existente muda; o código confere o catálogo a cada uso e funciona sem ela',
     arquivos: [['precheck', 'database/checks/20261222_176_precheck.sql', 'f3b407883109e6426f53375cfa1f6f676c62000759b68c08c86f0da8e4d5c94c'],
-      ['migration', 'database/migrations/20261222_176_prazo_quitacao_pix.sql', '94191420bcaae79ec077c014cf432ea5edbceb5090222b5381f1762a30131b08'],
+      ['migration', 'database/migrations/20261222_176_prazo_quitacao_pix.sql', '23939a5614aa1b7b37c59295c4dca24942fda17a670ac71661c2e5640f90be51'],
       ['postcheck', 'database/checks/20261222_176_postcheck.sql', '8ebaa5638344cc2a781332fb0ca07033442af649b842a24cd4e603fa2e51088d']],
     criados: [tabela('empresa_pix_prazo_quitacao'), coluna('contrato_versoes', 'prazo_quitacao_pix_dias')],
     // CREATE TABLE no schema; ALTER TABLE em contrato_versoes (posse dela); REFERENCES nos alvos das duas FKs da tabela nova. Sem GRANT.

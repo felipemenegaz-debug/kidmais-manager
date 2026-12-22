@@ -28,12 +28,26 @@ const MODELO = {
 };
 
 /** Data civil de São Paulo, como a assinatura; o `dia` do apoio usa UTC e erraria entre 21h e meia-noite. */
-const dia = (deslocamento: number) => somarDiasCivis(new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }), deslocamento);
+let relogio = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+/** Uma data só por cenário, fixada pelo emTx: nenhuma asserção relê o relógio. */
+let hoje = "";
+const dia = (deslocamento: number) => somarDiasCivis(hoje, deslocamento);
 const repo = () => carregar<typeof import("../../contratos/repositories/contrato.repository.ts")>("lib/contratos/repositories/contrato.repository.ts");
 const empresaServico = () => carregar<typeof import("./prazo-quitacao-empresa.ts")>("lib/pagamentos/pix/prazo-quitacao-empresa.ts");
 const pagamentos = () => carregar<typeof import("../services/pagamento.service.ts")>("lib/pagamentos/services/pagamento.service.ts");
 
+/** O contrato é gerado e assinado com o relógio real. Se o dia vira no meio, o cenário (desfeito pelo ROLLBACK) roda de novo no dia novo. */
 async function emTx(corpo: () => Promise<void>) {
+  for (;;) {
+    hoje = relogio();
+    let falha: { erro: unknown } | null = null;
+    try { await umaVez(corpo); } catch (erro) { falha = { erro }; }
+    if (relogio() !== hoje) continue;
+    if (falha) throw falha.erro;
+    return;
+  }
+}
+async function umaVez(corpo: () => Promise<void>) {
   const antes = process.env[CHAVE];
   process.env[CHAVE] = "true";
   await a.query("BEGIN");
@@ -44,7 +58,6 @@ async function emTx(corpo: () => Promise<void>) {
     if (antes === undefined) delete process.env[CHAVE]; else process.env[CHAVE] = antes;
   }
 }
-const hojeSp = async () => (await a.query<{ d: string }>("SELECT (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
 async function codigoDe(chamar: () => Promise<unknown>) {
   await a.query("SAVEPOINT s");
   try { await chamar(); return "OK"; } catch (e) { await a.query("ROLLBACK TO SAVEPOINT s"); return (e as { code?: string; name?: string }).code ?? (e as Error).name; }
@@ -99,6 +112,16 @@ test.before(async () => {
   com176 = (await a.query<{ ok: boolean }>("SELECT to_regclass('public.empresa_pix_prazo_quitacao') IS NOT NULL AS ok")).rows[0].ok;
 });
 test.after(async () => { if (a) await encerrarDescartavel(a); });
+
+test("virada do dia no meio do cenário: roda de novo com a data nova; sem virada, a falha aparece", { skip: !opt(), timeout: 60_000 }, async () => {
+  const real = relogio, datas = ["2026-12-22", "2026-12-23"], vistas: string[] = [];
+  relogio = () => (datas.length > 1 ? datas.shift()! : datas[0]);
+  try {
+    await emTx(async () => { vistas.push(dia(0)); assert.equal(hoje, "2026-12-23"); });
+    assert.deepEqual(vistas, ["2026-12-22", "2026-12-23"]);
+    await assert.rejects(emTx(async () => { throw new Error("falha do cenário"); }), /falha do cenário/);
+  } finally { relogio = real; }
+});
 
 test("configuração: padrão 7, só a Gestão altera, com versão, limites, auditoria e isolamento entre empresas", { skip: !opt(), timeout: 300_000 }, async () => {
   await emTx(async () => {
@@ -159,7 +182,7 @@ test("plano automático: a última parcela respeita o prazo da versão, e o tota
     // A configuração muda depois de o contrato nascer: vale o que ficou na versão.
     if (com176) await salvar(x.c, 0, 1);
     await assinar(x);
-    const p = await parcelas(x), hoje = await hojeSp();
+    const p = await parcelas(x);
     assert.equal(p.reduce((s, y) => s + y.centavos, 0), 10_000);
     assert.equal(p[0].vencimento, hoje);
     // 130 dias comportam a assinatura e mais 4 mensais (até 124 dias); até 100 dias só mais 3 (até 92).
@@ -172,12 +195,12 @@ test("plano automático com festa perto: o restante vence no prazo; prazo já ve
   await emTx(async () => {
     const perto = await gerar(20, "PIX_PARCELADO");
     await assinar(perto);
-    assert.deepEqual((await parcelas(perto)).map((y) => y.vencimento), com176 ? [await hojeSp(), dia(13)] : [], "sem a 176 segue a recusa de antes");
+    assert.deepEqual((await parcelas(perto)).map((y) => y.vencimento), com176 ? [hoje, dia(13)] : [], "sem a 176 segue a recusa de antes");
   });
   await emTx(async () => {
     const vencido = await gerar(5, "PIX_PARCELADO");
     await assinar(vencido);
-    assert.deepEqual((await parcelas(vencido)).map((y) => y.vencimento), com176 ? [await hojeSp(), dia(5)] : []);
+    assert.deepEqual((await parcelas(vencido)).map((y) => y.vencimento), com176 ? [hoje, dia(5)] : []);
   });
   await emTx(async () => {
     const noDia = await gerar(7, "PIX_PARCELADO");
@@ -187,7 +210,7 @@ test("plano automático com festa perto: o restante vence no prazo; prazo já ve
   await emTx(async () => {
     const avista = await gerar(5, "PIX_AVISTA");
     await assinar(avista);
-    assert.deepEqual((await parcelas(avista)).map((y) => y.vencimento), [somarDiasCivis(await hojeSp(), 3)]);
+    assert.deepEqual((await parcelas(avista)).map((y) => y.vencimento), [somarDiasCivis(hoje, 3)]);
   });
 });
 
@@ -218,7 +241,7 @@ test("painel: entre a assinatura de uma versão em cartão e o reconhecimento, c
     const { consultarPainelFinanceiro } = carregar<typeof import("../services/financeiro-consulta.service.ts")>("lib/pagamentos/services/financeiro-consulta.service.ts");
     type Painel = { reconhecida: { id: string }; vigente: { id: string }; prazoQuitacao: Record<"reconhecida" | "vigente", { dias: number; assinatura: string } | null> };
     const painel = async () => await consultarPainelFinanceiro(x.contratoId, executor(a) as never) as unknown as Painel;
-    const regra = com176 ? { dias: 7, assinatura: await hojeSp() } : null;
+    const regra = com176 ? { dias: 7, assinatura: hoje } : null;
     assert.deepEqual((await painel()).prazoQuitacao, { reconhecida: regra, vigente: regra });
     const adm = carregar<typeof import("../../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
     const v2 = (await (adm.operarContrato as unknown as Operar)(x.versaoId, { acao: "nova_versao", tipo: "NOVA_VERSAO", motivo: "Troca para cartão", chaveCriacao: randomUUID() },
@@ -260,7 +283,7 @@ test("sugestão do Financeiro: mesma regra; a confirmação grava, e a parcela m
     const ctx = { usuarioId: x.c.usuario, origem: "TESTE_176", executor: executor(a) } as never;
     const pedir = (confirmacao?: object) => pagamentos().criarPagamentoDoFechamento({ fechamentoId: x.fechamentoId, plano: { meioPagamento: "PIX", modalidade: "PARCELADO", entrada: 20, ...(confirmacao ? { confirmacao } : {}) } } as never, ctx);
     const previa = await pedir() as unknown as { sugestao: { hash: string; dataReferencia: string; prazoQuitacao?: unknown; plano: { parcelas: Array<{ vencimento: string }> } } };
-    assert.deepEqual(previa.sugestao.prazoQuitacao, com176 ? limiteQuitacaoPix(dia(130), await hojeSp(), 30) : undefined);
+    assert.deepEqual(previa.sugestao.prazoQuitacao, com176 ? limiteQuitacaoPix(dia(130), hoje, 30) : undefined);
     const datas = previa.sugestao.plano.parcelas.map((y) => y.vencimento);
     assert.equal(datas.length, com176 ? 4 : 5);
     await a.query("SAVEPOINT antes");
