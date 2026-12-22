@@ -612,6 +612,7 @@ export function diretivasUseServer(nomeArquivo: string, codigo: string): number[
 export type TipoGuarda =
   | "SESSAO_ADMIN"
   | "SESSAO_FAMILIA"
+  | "SESSAO_EQUIPE"
   | "WEBHOOK_ASSINATURA"
   | "CRON_SEGREDO"
   | "TOKEN_PUBLICO"
