@@ -462,7 +462,9 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     // endereço grafado diretamente dispensa a posterior; com `.` ou `..` no caminho, a leitura confirma antes e depois.
     const caminhoLido = escrita ? null : caminhoAdministrativo(input);
     const leAutenticacao = caminhoLido?.caminho.replace(/\/+$/, '') === '/api/admin/autenticacao';
-    const renovacao = caminhoLido === null ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
+    // Leitura escrita com `/api/admin/` cujo caminho sai dele também não vira renovação pela consulta ou pelo fragmento.
+    const leituraAdmin = !escrita && typeof input === 'string' && input.startsWith('/api/admin/');
+    const renovacao = !leituraAdmin ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
         : url.split(/[?#]/, 1)[0].replace(/\/+$/, '') === '/api/admin/autenticacao';
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
     const origem = escrita ? 'escrita' as const : 'descarte' as const;
@@ -477,7 +479,9 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
     if (previa) headers.set('x-csrf-token', previa.data.csrf ?? '');
     else headers.delete('x-csrf-token');
-    if (!escrita && leituraSemUso()) headers.set(CABECALHO_SEM_USO, '1');
+    // Só para a marca vale o método que o navegador envia, que pode vir de um `Request`.
+    const metodo = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (['GET', 'HEAD'].includes(metodo) && leituraSemUso()) headers.set(CABECALHO_SEM_USO, '1');
     else headers.delete(CABECALHO_SEM_USO);
     // Última conferência, SEM await daqui até o fetch (12º parecer, P2): uma troca de empresa que começou depois de a
     // confirmação prévia validar a marca (inclusive entre a validação e a retomada desta função) impede o envio. A saída

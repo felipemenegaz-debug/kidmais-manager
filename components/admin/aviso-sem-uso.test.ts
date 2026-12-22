@@ -47,11 +47,21 @@ function pagina() {
     };
     const emitir = (tipo: string, e: object = { isTrusted: true } satisfies Evento) => { for (const o of [...ouvintes]) if (o.tipo === tipo) o.fn({ type: tipo, ...e }); };
     return { uso, doc, campo, classes, idas, ouvintes, temporizadores, avancar, emitir, suspender: (ms: number) => { agora += ms; },
+        /** Outra aba encerrada, com módulo e eventos próprios e o mesmo armazenamento. */
+        abaB: () => {
+            const janela = g.window as object;
+            g.window = { ...janela, addEventListener() {}, removeEventListener() {} };
+            const b = carregarModulo('lib/http/uso-da-pagina.ts', {}) as unknown as Uso;
+            g.window = janela;
+            b.acompanharUso(() => {});
+            return b;
+        },
+        gravado: () => armazenado.get(uso.CHAVE_DO_USO),
         outraAba: () => { armazenado.set(uso.CHAVE_DO_USO, String(agora)); emitir('storage', { key: uso.CHAVE_DO_USO }); } };
 }
 type Pagina = ReturnType<typeof pagina>;
 
-function montarAviso(p: Pagina, lerSessao: () => Promise<boolean> = async () => true) {
+function montarAviso(p: Pagina, lerSessao: (semMarca: boolean) => Promise<boolean> = async () => true) {
     const c = carregarComponente('components/admin/AvisoSemUso.tsx', { '@/lib/http/uso-da-pagina': p.uso, './AvisoSemUso.module.css': cssFalso });
     const botao = { nome: 'botao' };
     const dialogo = { open: false, topo: 0, fechou: 0,
@@ -183,19 +193,20 @@ test('computador suspenso: ao acordar com mais de 30 min já aparece encerrada, 
     }
 });
 
-test('"Continuar" aos 28 e aos 30 min: registra o uso antes de ler a sessão; aceita, fecha', async () => {
+test('"Continuar" aos 28 e aos 30 min: uma leitura só; aceita, fecha', async () => {
     for (const minutos of [28, 30]) {
         const p = pagina();
-        const marcas: boolean[] = [];
+        const chamadas: Array<[boolean, boolean]> = [];
         let responder!: (v: boolean) => void;
-        const a = montarAviso(p, () => { marcas.push(p.uso.leituraSemUso()); return new Promise((r) => { responder = r; }); });
+        const a = montarAviso(p, (semMarca) => { chamadas.push([semMarca, p.uso.leituraSemUso()]); return new Promise((r) => { responder = r; }); });
         p.avancar(minutos * MIN);
         a.tela();
         p.emitir('pointerdown');
         p.emitir('pointerup');
         a.clicar();
         a.clicar();
-        assert.deepEqual(marcas, [false], 'uma leitura só, sem a marca');
+        // Aos 28 min o uso já foi registrado; aos 30 a página segue sem uso, e só esta leitura sai sem a marca.
+        assert.deepEqual(chamadas, [minutos === 30 ? [true, true] : [false, false]]);
         p.avancar(2 * SEG);
         let t = a.tela();
         assert.equal(t.aberto, true, 'espera a resposta');
@@ -271,6 +282,77 @@ test('CSS da encerrada: fundo opaco na janela inteira e o resto da página invis
     assert.match(css, /\.coberto body \*:not\(\.aviso, \.aviso \*\) \{ visibility: hidden !important; \}/);
 });
 
+for (const desfecho of ['aceita', 'recusada', 'rede', 'prazo'] as const) test(`tela opaca, tecla 6 s depois do "Continuar" e resposta pendente: ${desfecho}, em duas abas`, async () => {
+    const p = pagina();
+    let resolver!: (v: boolean) => void, rejeitar!: (e: Error) => void;
+    const a = montarAviso(p, () => new Promise((r, x) => { resolver = r; rejeitar = x; }));
+    const b = p.abaB();
+    p.avancar(30 * MIN);
+    a.tela();
+    const gravado = p.gravado();
+    const intactas = (quando: string) => {
+        assert.equal(p.gravado(), gravado, `${quando}: nada gravado`);
+        assert.equal(p.uso.leituraSemUso(), true, `${quando}: as outras leituras seguem marcadas`);
+        assert.equal(p.uso.situacaoDoUso().fase, 'encerrada', quando);
+        assert.equal(b.situacaoDoUso().fase, 'encerrada', `${quando}: a outra aba`);
+        assert.deepEqual([a.tela().titulo, a.tela().opaco], [ENCERRADA, true], quando);
+    };
+    p.emitir('pointerdown');
+    p.emitir('pointerup');
+    a.clicar();
+    intactas('depois do clique');
+    p.avancar(6 * SEG);
+    gesto(p, 'key');
+    p.avancar(5 * SEG);
+    intactas('tecla com a resposta pendente');
+    if (desfecho === 'aceita') resolver(true);
+    if (desfecho === 'recusada') resolver(false);
+    if (desfecho === 'rede') rejeitar(new TypeError('Failed to fetch'));
+    if (desfecho === 'prazo') p.avancar(4 * SEG);
+    await tique();
+    if (desfecho === 'aceita') {
+        assert.notEqual(p.gravado(), gravado);
+        assert.equal(b.situacaoDoUso().fase, 'em-uso');
+        p.avancar(250);
+        assert.equal(a.tela().aberto, false);
+        return;
+    }
+    gesto(p, 'key');
+    p.avancar(6 * SEG);
+    intactas('depois do desfecho');
+    assert.match(texto(a.tela().arvore), /Não foi possível confirmar a sessão/);
+    resolver(true); // resposta atrasada
+    await tique();
+    p.avancar(6 * SEG);
+    intactas('resposta atrasada');
+});
+
+test('uso de outra aba durante a conferência que falha: esta aba reabre por ele', async () => {
+    const p = pagina();
+    let resolver!: (v: boolean) => void;
+    const a = montarAviso(p, () => new Promise((r) => { resolver = r; }));
+    p.avancar(30 * MIN);
+    a.clicar();
+    p.outraAba();
+    resolver(false);
+    await tique();
+    p.avancar(250);
+    assert.equal(a.tela().aberto, false);
+});
+
+test('"Continuar" aos 28 min acionado sem gesto (leitor de tela): registra o uso antes da leitura', async () => {
+    const p = pagina();
+    const marcas: boolean[] = [];
+    const a = montarAviso(p, async () => { marcas.push(p.uso.leituraSemUso()); return true; });
+    p.avancar(28 * MIN);
+    a.tela();
+    a.clicar();
+    assert.deepEqual(marcas, [false]);
+    await tique();
+    p.avancar(250);
+    assert.equal(a.tela().aberto, false);
+});
+
 // ---------------------------------------------------------------- AdminShell
 
 const marcaDe = (nome: string) => Object.assign(function Marca() { return null; }, { displayName: nome });
@@ -344,14 +426,21 @@ test('aviso só no painel com sessão carregada: nem na vitrine, nem no login, n
 
 test('"Continuar" usa a leitura do painel: aceita diz true; recusada ou sem resposta vai ao login e não diz', async () => {
     const p = pagina(), s = montarShell(p);
-    const ler = s.aviso(await s.desenhar())!.props.lerSessao as () => Promise<boolean>;
-    assert.equal(await ler(), true);
+    const ler = s.aviso(await s.desenhar())!.props.lerSessao as (semMarca: boolean) => Promise<boolean>;
+    p.avancar(2 * MIN);
+    s.pedidos.length = 0;
+    assert.equal(await ler(true), true);
+    assert.deepEqual(s.pedidos, [null], 'a do botão sai sem a marca');
+    p.emitir('focus');
+    assert.deepEqual(s.pedidos, [null, '1'], 'a seguinte volta a levar');
+    assert.equal(await ler(false), true);
+    assert.equal(s.pedidos.at(-1), '1');
     assert.deepEqual([p.idas, s.rotas], [[], []]);
     s.estado.rede = false;
-    assert.equal(await ler(), false);
+    assert.equal(await ler(true), false);
     assert.deepEqual(s.rotas, ['/admin/login']);
     Object.assign(s.estado, { rede: true, usuario: null });
-    assert.equal(await ler(), false);
+    assert.equal(await ler(true), false);
     assert.deepEqual(p.idas, ['/admin/login']);
     assert.equal(s.aviso(await s.desenhar()), undefined, 'a tela com dados sai');
 });
