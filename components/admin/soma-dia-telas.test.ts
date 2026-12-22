@@ -118,6 +118,7 @@ test('Página pública: o cartão do Pix à vista usa a conta de tabela da cota�
   assert.match(tela, /somaDescontoDiaExibida: pagamentoSomaDia\(form\.formaPagamento, pagamento\)/);
   assert.match(tela, /valorFinalExibidoCentavos: Math\.round\(calcularTotalPagamento\(valorInformado, form\.formaPagamento, pagamento, partesDaTabela\)\.total \* 100\)/);
   assert.match(tela, /setRegrasAtualizadas\(falha\.detalhes\.pagamento as RegrasPagamento\);[^}]*setVersaoCotacao\(v => v \+ 1\);/);
+  assert.match(tela, /const somaSemCotacao = pagamentoSomaDia\(form\.formaPagamento, pagamento\) && cotacaoEstado === "carregando";\s*if \(\(!origemInterna && totalCalculado === null\) \|\| somaSemCotacao\)/);
   assert.match(tela, /const partesDaTabela = partesDaCotacao\(cotacaoAtual\?\.dados, adicionaisValor\);/);
   // A cotação como a rota devolve: `valor` já com o desconto do dia.
   const cotacao = { valor: 7811.5, desconto: { valor: 1378.5, percentual: 15, titulo: 'Desconto do dia' } };

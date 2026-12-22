@@ -1499,7 +1499,9 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   async function finalizar(event: FormEvent) {
     event.preventDefault();
     if (etapa !== 8 || envioEmCurso.current) return;
-    if (!origemInterna && totalCalculado === null) { setErro("Aguarde a cotação atualizada."); return; }
+    // Com a soma ligada, o uso interno também espera: sem a cotação, a conta mostrada ainda é a antiga e o servidor recusaria (409).
+    const somaSemCotacao = pagamentoSomaDia(form.formaPagamento, pagamento) && cotacaoEstado === "carregando";
+    if ((!origemInterna && totalCalculado === null) || somaSemCotacao) { setErro("Aguarde a cotação atualizada."); return; }
     if (!validarEtapaAtual()) return;
 
     envioEmCurso.current = true;

@@ -4,7 +4,7 @@
 --
 -- Plano: vault "Plano Pix somado ao desconto do dia 20261222", aprovado por Felipe em 22/12/2026. Classe A (preço): exige revisão
 -- e o sim de Felipe antes de qualquer ambiente. 177 conferida livre em origin/staging e nos ramos remotos em 22/12 (171, 175 e 176
--- são de outras frentes abertas). Exige a 077. Antecessora no registro: 172 (só ordem de chegada).
+-- são de outras frentes). Exige a 077. Antecessora no registro: 171 (só ordem de chegada).
 --
 -- Por quê: na KidMais, 15% do dia da semana e 10% do Pix à vista somam 25% sobre a tabela; a conta de hoje aplica o Pix sobre o
 -- valor já descontado (23,5%). A escolha é de cada buffet.

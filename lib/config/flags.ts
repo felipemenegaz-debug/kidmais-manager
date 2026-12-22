@@ -184,6 +184,7 @@ export const FLAGS = [
   { nome: "AREA_FAMILIA_LINK_CLIENTE_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "AREA_FAMILIA_ENABLED", tipo: "liberacao-gradual", dono: "area-familia", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
   { nome: "EQUIPE_ENABLED", tipo: "liberacao-gradual", dono: "equipe", convencao: '"true" liga; ausente desliga', leitura: TRUE, revisarEm: GRADUAL, nota: RENDER },
+  { nome: "EQUIPE_APP_ENABLED", tipo: "liberacao-gradual", dono: "equipe", convencao: '"true" liga (só com EQUIPE_ENABLED); ausente desliga', leitura: TRUE, revisarEm: GRADUAL },
   { nome: "CADASTRO_PUBLICO_ATIVO", tipo: "permanente", dono: "cadastro", convencao: '"true" (trim, minúsculas) liga; ausente desliga', leitura: liga("true", { trim: true, caixa: "minusculas" }), revisarEm: LONGA, nota: RENDER },
 
   // ---- Endereços ----

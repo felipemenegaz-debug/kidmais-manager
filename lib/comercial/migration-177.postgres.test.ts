@@ -5,9 +5,9 @@ import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
 
 /**
- * 177 (opção de somar o Pix à vista ao desconto do dia) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 172: precheck, up e
+ * 177 (opção de somar o Pix à vista ao desconto do dia) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 171: precheck, up e
  * postcheck passam; repetidos recusam sem alterar nada; o down sem confirmação, com o registro ocupado ou com tentativa ativa recusa;
- * o down confirmado volta ao catálogo exato da 172. Nenhum buffet é ligado, nenhuma linha antiga muda e só empresa_regras_pagamento
+ * o down confirmado volta ao catálogo exato da 171. Nenhum buffet é ligado, nenhuma linha antiga muda e só empresa_regras_pagamento
  * recebe trava forte.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
@@ -44,15 +44,15 @@ async function recusa(sql: string, re: RegExp, rotulo: string) {
   await a.query("ROLLBACK");
 }
 
-test("177: ciclo completo e recusas sem efeito; nenhum buffet ligado, nenhuma linha antiga muda; down volta à 172 exata", { skip: !opt(), timeout: 300_000 }, async () => {
-  const da172 = await catalogo();
+test("177: ciclo completo e recusas sem efeito; nenhum buffet ligado, nenhuma linha antiga muda; down volta à 171 exata", { skip: !opt(), timeout: 300_000 }, async () => {
+  const da171 = await catalogo();
   const antes = await linhasAntigas();
   assert.ok(Number((await a.query("SELECT count(*)::int AS n FROM empresa_regras_pagamento")).rows[0].n) >= 1, "o modelo tem a linha da Kidmais (077)");
   await recusa(POS, /177: forma divergente .*ausente/, "postcheck antes da 177");
   await a.query(PRE); await a.query(UP); await a.query(POS);
   const da177 = await catalogo();
-  assert.deepEqual(da177.colunas.filter((x) => !da172.colunas.includes(x)), ["empresa_regras_pagamento:pix_avista_soma_dia:boolean:NO:false"]);
-  assert.deepEqual({ ...da177, colunas: null }, { ...da172, colunas: null }, "só a coluna muda");
+  assert.deepEqual(da177.colunas.filter((x) => !da171.colunas.includes(x)), ["empresa_regras_pagamento:pix_avista_soma_dia:boolean:NO:false"]);
+  assert.deepEqual({ ...da177, colunas: null }, { ...da171, colunas: null }, "só a coluna muda");
   assert.equal((await a.query("SELECT count(*)::int AS n FROM empresa_regras_pagamento WHERE pix_avista_soma_dia")).rows[0].n, 0, "nenhum buffet é ligado, nem a Kidmais");
   assert.deepEqual(await linhasAntigas(), antes, "a 177 não altera linhas existentes");
   await recusa(PRE, /177 já presente/, "precheck repetido");
@@ -65,7 +65,7 @@ test("177: ciclo completo e recusas sem efeito; nenhum buffet ligado, nenhuma li
   }
   assert.deepEqual(await catalogo(), da177);
   await a.query(CONFIRMA + DOWN);
-  assert.deepEqual(await catalogo(), da172, "down volta ao catálogo da 172");
+  assert.deepEqual(await catalogo(), da171, "down volta ao catálogo da 171");
   assert.deepEqual(await linhasAntigas(), antes);
   await recusa(CONFIRMA + DOWN, /a 177 não está aplicada/, "down repetido");
   await a.query(PRE); await a.query(UP); await a.query(POS);

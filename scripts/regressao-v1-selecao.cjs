@@ -441,7 +441,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "177"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -481,6 +481,11 @@ const ESTADO_POSTGRES = {
   // sem SQL nas tabelas novas.
   "lib/fornecedores/migration-172.postgres.test.ts": { descartavel: "170" },
   "lib/fornecedores/fornecedores.postgres.test.ts": { descartavel: "172", tambem: ["170"] },
+  // M02-F5a (22/12): a 171 exige só a 167 e cria as cinco tabelas do aplicativo do freelancer; chegou depois da 170, então o
+  // ciclo da migration parte do modelo 170.
+  "lib/equipe-app/migration-171.postgres.test.ts": { descartavel: "170" },
+  // As rotas do aplicativo rodam na 171 e, sem ela (modelo 170), provam "indisponível" sem SQL nas tabelas novas.
+  "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
@@ -560,7 +565,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "177"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },
@@ -610,9 +615,9 @@ const ESTADO_POSTGRES = {
   // 25/10/2026: migration 103 (categoria Serviços): aplicação/reexecução/divergência/rollback no 102; estado final no 103.
   "lib/comercial/servicos-103.postgres.test.ts": { descartavel: "103", tambem: ["102"] },
   // 16/11/2026: D1 Descontos e formas de pagamento: com a 077 (122) e sem ela (075).
-  // 177 (22/12): a tela salva com e sem a coluna da opção de somar o Pix ao desconto do dia; a migration parte do modelo 172.
+  // 177 (22/12): a tela salva com e sem a coluna da opção de somar o Pix ao desconto do dia; a migration parte do modelo 171.
   "lib/comercial/regras-pagamento-admin.postgres.test.ts": { descartavel: "122", tambem: ["075", "177"] },
-  "lib/comercial/migration-177.postgres.test.ts": { descartavel: "172" },
+  "lib/comercial/migration-177.postgres.test.ts": { descartavel: "171" },
   // 154 (07/12/2026, LOCAL): promoções de pacote — gatilho por base e dias (concorrente), cotação somada com teto, admin entre empresas, fechamento público.
   "lib/comercial/promocoes-pacote-154.postgres.test.ts": { descartavel: "154" },
   // 154 (08/12/2026, r5): o desconto na revisão também no modelo 154, onde a revisão operacional grava fechamento_revisoes.desconto_titulo.

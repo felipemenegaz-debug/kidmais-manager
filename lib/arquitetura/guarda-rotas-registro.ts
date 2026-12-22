@@ -21,6 +21,10 @@ export const PRIMITIVAS: readonly Primitiva[] = [
     motivo: "Lê a sessão da Área da família pelo hash do token, com a empresa ATIVA e o acesso à festa aberto.",
   },
   {
+    ref: "lib/equipe-app/sessao#lerSessaoApp",
+    motivo: "Lê a sessão do aplicativo do freelancer pelo hash do cookie (não encerrada e no prazo de 30 dias).",
+  },
+  {
     ref: "lib/pre-reserva/acesso-pedido#abrirSessaoMeuPedido",
     motivo: "Abre o token assinado (HMAC com pepper) da sessão do Meu pedido, por empresa e prazo.",
   },
@@ -131,6 +135,19 @@ export const GUARDAS: readonly Guarda[] = [
     liga: ["lib/pre-reserva/acesso-pedido#abrirSessaoMeuPedido", "lib/pre-reserva/acesso-pedido#exigirSessaoMeuPedido"],
     motivo: "Meu pedido: abre o token assinado do cookie e recusa sessão ausente, vencida ou de outra empresa.",
   },
+  // ---- Sessão do aplicativo do freelancer (M02-F5a) --------------------------------------------------------------------
+  {
+    nome: "exigirSessaoApp", modulo: "lib/equipe-app/sessao", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#lerSessaoApp"],
+    motivo: "Recusa (401) sessão do aplicativo ausente, encerrada ou vencida.",
+  },
+  {
+    nome: "consultarApp", modulo: "lib/equipe-app/leitura", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
+    motivo: "Leitura do aplicativo: exige a sessão e só devolve o que os vínculos abertos nela alcançam.",
+  },
+  {
+    nome: "atualizarDadosDoApp", modulo: "lib/equipe-app/conta", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
+    motivo: "Correção dos próprios dados: exige a sessão, travada, e só muda a pessoa dela.",
+  },
   // ---- Webhooks com assinatura e chamadas agendadas com segredo ------------------------------------------------------
   {
     nome: "receberWebhookAsaas", modulo: "lib/assinatura/webhook-asaas", tipo: "WEBHOOK_ASSINATURA", liga: [TEMPO_CONSTANTE],
@@ -219,6 +236,9 @@ export const ISENTAS: readonly Isenta[] = [
   { arquivo: "app/api/acesso/recuperacao/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Pedido de recuperação de senha: origem + chave de recuperação pública ligada; limites no serviço." },
   { arquivo: "app/api/acesso/redefinir/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Nova senha com o token de recuperação; origem conferida." },
   { arquivo: "app/api/acesso/equipe/route.ts", metodo: "POST", categoria: "PUBLICO_POR_TOKEN", motivo: "Convite da equipe (M02-F2): segredo do link no corpo, conferido pelo hash no serviço; chave EQUIPE_ENABLED antes de tudo, origem e limite por origem." },
+  { arquivo: "app/equipe-app/api/entrada/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Entrada no aplicativo do freelancer (M02-F5a): segredo do link pessoal no corpo, conferido pelo hash no serviço; chave EQUIPE_APP_ENABLED, origem e limite." },
+  { arquivo: "app/equipe-app/api/sair/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Saída do aplicativo do freelancer: encerra a sessão do próprio cookie e o apaga; sem sessão válida só apaga o cookie; origem conferida." },
+  { arquivo: "app/equipe-app/manifest.webmanifest/route.ts", metodo: "GET", categoria: "PUBLICO_POR_DESENHO", motivo: "Manifesto do aplicativo do freelancer: estático, sem dado pessoal; chave EQUIPE_APP_ENABLED." },
   { arquivo: "app/api/cadastro/route.ts", metodo: "GET", categoria: "PUBLICO_POR_DESENHO", motivo: "Situação do cadastro público, preço e versão dos documentos legais; sem dado pessoal." },
   { arquivo: "app/api/cadastro/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Pedido de cadastro de empresa: origem, cadastro ligado e trava de pedidos no serviço." },
   { arquivo: "app/api/cadastro/confirmar/route.ts", metodo: "POST", categoria: "FLUXO_DE_ENTRADA", motivo: "Confirmação do cadastro pelo código enviado; origem conferida." },
