@@ -467,6 +467,13 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     pix_a_conferir: 'Lista técnica da conferência Pix (PRONTO/CONFERIR, evidências e resolução); o dinheiro entra no pacote pelos recebimentos e estornos.',
     pix_cobranca_vistos: 'Fatos e ids do provedor já vistos por cobrança Pix (só identificadores e status), para não avisar de novo.',
     pix_conciliacao_rodadas: 'Controle técnico da rodada de conciliação Pix por empresa (reserva e rodízio; sem dado da empresa).',
+    // 171 (aplicativo do freelancer, M02-F5a, LOCAL 22/12/2026): decisão provisória, a rever com o Astra e com Felipe. A conta
+    // da pessoa é única por CPF e não pertence a uma empresa; o profissional do buffet já sai em festas/profissionais (167).
+    equipe_pessoas: 'Aplicativo do freelancer: conta da pessoa (CPF, nascimento, contato e responsável), sem empresa; o cadastro do profissional no buffet entra no pacote.',
+    equipe_app_links: 'Aplicativo do freelancer: links de ativação (hash do token, prazo e ativações); credencial, não dado da empresa.',
+    equipe_pessoa_vinculos: 'Aplicativo do freelancer: ligação técnica entre a conta da pessoa e o profissional do buffet; controle de acesso.',
+    equipe_app_sessoes: 'Aplicativo do freelancer: sessões de login (hash do token, prazo); mesmo critério das sessões administrativas.',
+    equipe_app_eventos: 'Aplicativo do freelancer: registro de segurança de links, entradas e saídas; atendido por pedido específico.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',
