@@ -52,7 +52,12 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "pix_a_conferir.estado", "pix_a_conferir.evidencias", "pix_a_conferir.resolucao", "pix_a_conferir.sugestao_pagamento_id", "pix_a_conferir.tipo",
       "pix_cobranca_vistos.tipo", "pix_cobranca_vistos.valor", "pix_provedor_eventos.estado", "pix_provedor_eventos.evento_id",
       "pix_provedor_eventos.pagamento_externo_id", "pix_provedor_eventos.provedor", "pix_provedor_eventos.tipo", "pix_provedor_rotas.codigo_hash"];
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169)].sort();
+    // Sem a 172 (fornecedores da festa), as três tabelas dela sobram.
+    const com172 = (await c.query("SELECT to_regclass('public.fornecedores') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da172 = ["festa_fornecimentos.item", "festa_fornecimentos.observacao", "festa_fornecimentos.situacao", "fornecedor_eventos.dados",
+      "fornecedor_eventos.payload_hash", "fornecedor_eventos.tipo", "fornecedor_eventos.valores", "fornecedores.email", "fornecedores.nome",
+      "fornecedores.observacoes", "fornecedores.servicos", "fornecedores.telefone"];
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com172 ? [] : da172)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

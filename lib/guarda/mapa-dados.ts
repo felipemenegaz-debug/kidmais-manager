@@ -155,6 +155,11 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
   // 169 (regra de equipe por pacote): chave e rótulo da função são configuração do buffet, sem dado de pessoa.
   equipe_regra_funcoes: { EMPRESA: "chave rotulo" },
+  // 172 (fornecedores da festa): o cadastro do fornecedor é contato comercial do buffet; item e observação acompanham a festa;
+  // dados e valores dos eventos são histórico; tipo, hash e situação são técnicos.
+  fornecedores: { EMPRESA: "nome servicos telefone email observacoes" },
+  festa_fornecimentos: { CONTRATO: "item observacao", SEM_DADO_PESSOAL: "situacao" },
+  fornecedor_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
   // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
   // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
   // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).

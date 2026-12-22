@@ -614,6 +614,17 @@ const MIGRATIONS = Object.freeze({
     origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167, true)],
     // ALTER TABLE (troca do CHECK) em festa_equipe_eventos pede a posse dela; nada é criado no schema. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
+  '172': congelar({escopo: 'fornecedores da festa (M02-F6): três tabelas novas vazias (fornecedores, festa_fornecimentos e fornecedor_eventos), com dois gatilhos de conferência só nas tabelas novas (festa pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; sem conta a pagar; nenhuma linha muda; o código roda com e sem a 172 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261221_172_precheck.sql', '8b539e9f78103b0f38d175789bf26389ab178e9bc4323b427a338c318b693e33'],
+      ['migration', 'database/migrations/20261221_172_fornecedores_festa.sql', 'eecd5b0ded49acc83badf8f5bc64fd516d735bb86db66bfe56cb0a6a15c1017f'],
+      ['postcheck', 'database/checks/20261221_172_postcheck.sql', '94b312a2483faba8bae7df9721bce872ec0d2dff17de50cabff0c1dde1fd1f18']],
+    criados: [tabela('fornecedores'), tabela('festa_fornecimentos'), tabela('fornecedor_eventos'),
+      funcao('kidmais172_fornecimento_conferir()'), funcao('kidmais172_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais apontam para tabelas
+    // criadas pela própria 172). Os gatilhos (SECURITY INVOKER) leem festas, contratos e fechamentos com o papel de QUEM ESCREVE nas
+    // tabelas novas, em tempo de execução (as tabelas nascem vazias e nenhum gatilho dispara aqui). Nenhuma tabela existente é
+    // alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1069,7 +1080,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

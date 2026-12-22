@@ -50,7 +50,9 @@ test("rotas: cada handler confere a flag antes de tudo e, desligada, responde co
 test("tela: a aba Equipe só existe com a flag ligada", () => {
   const consolo = fonte("components/festas/FestaConsole.tsx");
   assert.match(consolo, /equipeEnabled\s*=\s*false/);
-  assert.match(consolo, /\.\.\.\(equipeEnabled\s*\?\s*\['Equipe'\]\s*:\s*\[\]\)/);
+  assert.match(consolo, /\.\.\.\(equipeEnabled\s*\?\s*\['Equipe',\s*'Fornecedores'\]\s*:\s*\[\]\)/);
+  // M02-F6: a aba Fornecedores segue a mesma chave.
+  assert.match(consolo, /aba\s*===\s*'Fornecedores'\s*&&\s*festaId\s*&&\s*equipeEnabled\s*&&\s*<FestaFornecedores/);
   assert.match(consolo, /aba\s*===\s*'Equipe'\s*&&\s*festaId\s*&&\s*equipeEnabled\s*&&\s*<FestaEquipe/);
   assert.match(fonte("app/admin/festas/[festaId]/page.tsx"), /equipeEnabled=\{equipeLigada\(\)\}/);
 });
