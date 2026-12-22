@@ -57,7 +57,7 @@ test('sem a 077 no ambiente: leitura mostra "indisponível" e gravar recusa com 
 test('buffet sem linha: a tela traz a sugestão 5%/2%, mas o que vale continua 0% (neutras) até salvar', async () => {
     const db = executorFalso([
         [/to_regclass\('public\.empresa_regras_pagamento'\)/, () => [{ ok: true }]],
-        [/FROM public\.empresa_regras_pagamento WHERE empresa_id/, () => []],
+        [/FROM public\.empresa_regras_pagamento r WHERE empresa_id/, () => []],
     ]) as any;
     const e = await m.lerDescontosAdmin(db, GESTAO);
     assert.deepEqual([e.instalada, e.configurada, e.versao], [true, false, null]);

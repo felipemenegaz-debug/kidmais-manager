@@ -41,6 +41,8 @@ import {
 } from "./data";
 import {
   calcularTotalPagamento,
+  partesDaCotacao,
+  pagamentoSomaDia,
   rotuloCartao,
   formatarMoedaDigitada,
   moedaParaNumero,
@@ -744,6 +746,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       ? descontoSobreBase(pacote.precoInicial, descontoTela.percentual * 100).aplicado
       : null;
 
+  // A conta de tabela da cotação: o Pix à vista soma com o desconto do dia quando o buffet escolheu (177), como no contrato.
+  const partesDaTabela = partesDaCotacao(cotacaoAtual?.dados, adicionaisValor);
   const valorInformado = origemInterna ? moedaParaNumero(form.valorCombinado) : totalCalculado ?? 0;
   const errosPorCampo = mapaErros(errosCampo);
   const marcar = (nome: string) => propsCampo(idPublico(nome), errosPorCampo[idPublico(nome)]);
@@ -1495,7 +1499,9 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
   async function finalizar(event: FormEvent) {
     event.preventDefault();
     if (etapa !== 8 || envioEmCurso.current) return;
-    if (!origemInterna && totalCalculado === null) { setErro("Aguarde a cotação atualizada."); return; }
+    // Com a soma ligada, o uso interno também espera: sem a cotação, a conta mostrada ainda é a antiga e o servidor recusaria (409).
+    const somaSemCotacao = pagamentoSomaDia(form.formaPagamento, pagamento) && cotacaoEstado === "carregando";
+    if ((!origemInterna && totalCalculado === null) || somaSemCotacao) { setErro("Aguarde a cotação atualizada."); return; }
     if (!validarEtapaAtual()) return;
 
     envioEmCurso.current = true;
@@ -1541,6 +1547,9 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           ...(form.formaPagamento ? {
             descontoFormaPagamentoExibido: form.formaPagamento === "pix_avista" ? pagamento.pixAvistaPercentual
               : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : (pagamento.cartaoPercentual ?? 0),
+            // A opção do buffet, também com Pix de 0%: se ela mudou no meio do caminho, o servidor pede nova conferência.
+            somaDescontoDiaExibida: form.formaPagamento === "pix_avista" && pagamento.pixAvistaSomaDia === true,
+            ...(valorInformado ? { valorFinalExibidoCentavos: Math.round(calcularTotalPagamento(valorInformado, form.formaPagamento, pagamento, partesDaTabela).total * 100) } : {}),
           } : {}),
           condicaoPixPretendida: form.formaPagamento === "pix_parcelado" ? {
             entrada: form.pixEntrada ? form.pixEntrada.replace(",", ".") : null,
@@ -1591,6 +1600,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         }
         if (falha?.codigo === "REGRAS_PAGAMENTO_MUDARAM" && falha?.detalhes?.pagamento) {
           setRegrasAtualizadas(falha.detalhes.pagamento as RegrasPagamento);
+          // A composição do preço também pode ter mudado com o mesmo total: a cotação é refeita junto.
+          setVersaoCotacao(v => v + 1);
           setErro(falha.erro || "O desconto desta forma de pagamento mudou. Confira o novo valor e envie de novo.");
           return;
         }
@@ -3343,11 +3354,13 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                   total={
                     valorInformado
                       ? numeroParaMoeda(
-                          calcularTotalPagamento(valorInformado, "pix_avista", pagamento)
+                          calcularTotalPagamento(valorInformado, "pix_avista", pagamento, partesDaTabela)
                             .total
                         )
                       : undefined
                   }
+                  detail={valorInformado && calcularTotalPagamento(valorInformado, "pix_avista", pagamento, partesDaTabela).baseDesconto != null
+                    ? "Somado ao desconto que o pacote já tem nesta data." : undefined}
                   onClick={() => atualizar("formaPagamento", "pix_avista")}
                 />
                 <PaymentCard

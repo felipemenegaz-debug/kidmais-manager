@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as modeloOportunidades from '../../lib/oportunidades/modelo.ts';
+import * as condicaoPagamento from '../../lib/comercial/condicao-pagamento.ts';
 import * as ajusteInicio from '../../lib/agenda/ajuste-inicio.ts';
 import * as sondagemVisitas from './sondagem-visitas.ts';
 // Observabilidade 6b-1: todo route.ts importa o invólucro rota(); os testes carregam o módulo real (transparente).
@@ -109,6 +110,8 @@ export function carregarComponente(arquivo: string, deps: Record<string, unknown
   }
   const todos: Record<string, unknown> = { '@/components/JanelaConfirmacao': { dialogo }, react: hooks, 'react/jsx-runtime': jsx, '@/lib/enderecos/cliente': { enderecoFinal: () => false }, '@/lib/http/busca-na-aba': { lerBuscaDaAba: () => '', guardarBuscaNaAba: () => undefined }, '@/components/identidade/reserva-email': reservaEmail, './sondagem-visitas': sondagemVisitas, ...deps };
   todos['@/lib/oportunidades/modelo'] ??= modeloOportunidades;
+  // 177 (22/12/2026): o texto do desconto da forma de pagamento sai do módulo real.
+  todos['@/lib/comercial/condicao-pagamento'] ??= condicaoPagamento;
   todos['@/lib/agenda/ajuste-inicio'] ??= ajusteInicio;
   todos['@/lib/log/rota'] ??= rotaObservada;
   for (const id of ['@/lib/log/registro', '../../log/registro.ts', '../../../log/registro.ts']) todos[id] ??= registroDeLog;

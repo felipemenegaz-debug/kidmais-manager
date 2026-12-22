@@ -1,7 +1,7 @@
 import type { DbExecutor } from '../../db/contracts';
 import type { FechamentoRecord } from '../repositories';
 import { calcularResumoComercial } from '../../comercial/services';
-import { calcularCondicaoComercial, centavosComerciais, validarPretensaoPix } from '../../comercial/condicao-pagamento';
+import { calcularDaCondicao, centavosComerciais, validarPretensaoPix } from '../../comercial/condicao-pagamento';
 import { regraNaRevisao } from '../../comercial/regras-pagamento';
 import { manterDescontoDoDia } from '../revisao-preco';
 
@@ -38,7 +38,7 @@ export async function editarFechamentoAdministrativo(id: string, raw: EdicaoFest
         recusar('Após assinatura, prepare a alteração em uma nova versão pelo painel de Contratos.');
     const anteriorAdicionais = await listarAdicionaisDoFechamento(id, tx);
     const { fechamento: novo, resumo } = await calcularEdicaoFechamento(f, input, tx);
-    if (input.comercial) await criarAprovacaoNegociacao({ fechamentoId: id, status: 'APROVADO', valorInformado: resumo.valorTotalTabela, valorAprovado: novo.valorAprovado ?? resumo.valorTotalTabela, motivo: input.motivo, aprovadoPorUsuarioId: usuarioId, condicaoPagamento: { ...novo.condicaoPagamento!, valores: calcularCondicaoComercial(novo.valorAprovado ?? resumo.valorTotalTabela, input.comercial.forma, novo.condicaoPagamento!.descontoPercentual) } }, tx);
+    if (input.comercial) await criarAprovacaoNegociacao({ fechamentoId: id, status: 'APROVADO', valorInformado: resumo.valorTotalTabela, valorAprovado: novo.valorAprovado ?? resumo.valorTotalTabela, motivo: input.motivo, aprovadoPorUsuarioId: usuarioId, condicaoPagamento: { ...novo.condicaoPagamento!, valores: calcularDaCondicao(novo.condicaoPagamento!, novo.valorAprovado ?? resumo.valorTotalTabela, novo) } }, tx);
     await persistirEdicaoFechamento(tx, novo, resumo, { caminho: 'EDICAO_LIMPA_SALAO', origem: 'EQUIPE' });
     const fotografia = await fotografarEstadoFechamento(tx, id, { motivo: input.motivo, atorUsuarioId: usuarioId, ...(resumo.pacote?.desconto && !resumo.pacote.desconto.origemGravada ? { tituloDesconto: resumo.pacote.desconto.titulo ?? null } : {}) });
     await registrarAuditoria({ atorTipo: 'USUARIO', usuarioId, clienteId: f.clienteId, acao: 'ALTERACAO_ADMINISTRATIVA', entidadeTipo: 'FECHAMENTO', entidadeId: id, origem: 'CONTRATO_ADMIN', requestId, dadosAntes: { fechamento: f, adicionais: anteriorAdicionais }, dadosDepois: { fechamento: novo, adicionais: resumo.adicionais.itens, motivo: input.motivo, pacoteSnapshotId: fotografia?.id ?? null, empresaId: fotografia?.empresaId ?? null } }, tx);
