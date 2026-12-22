@@ -67,3 +67,5 @@
 .page button.destaque:not(.cta),.page a.button.destaque{background:var(--admin-primary,#174f68);border-color:transparent;color:#fff}
 .card .card.editor{margin:16px 0;padding:18px}
 @media(max-width:600px){.card .card.editor{padding:12px}}
+/* M02-F6: na aba Fornecedores a ação de destaque vence a regra genérica de botão (.page button:not(.cta), mais específica que .page .primary). */
+.page .fornecedores button.primary{background:var(--admin-primary);border-color:transparent;color:#fff}

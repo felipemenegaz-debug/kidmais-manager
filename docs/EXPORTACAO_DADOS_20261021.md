@@ -612,6 +612,17 @@ Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 168, com o retrato)
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 
+## Fornecedores da festa (172, M02-F6)
+
+- **Com a 172 no banco**, 3 entidades a mais no grupo Festas, no pacote da Gestão, com a chave ligada ou desligada:
+  `festas/fornecedores` (`fornecedores`: nome, o que fornece, telefone, e-mail e observações, contato comercial do buffet),
+  `festas/fornecimentos` (`festa_fornecimentos`: o que cada fornecedor fornece em cada festa, com valor combinado e situação) e
+  `festas/fornecedor_eventos` (`fornecedor_eventos`: histórico). Nenhuma coluna é segredo. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-172.json`.
+- **Sem a 172**, as 3 entidades aparecem em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`
