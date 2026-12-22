@@ -1,6 +1,6 @@
 import { encerrarGarantia } from '../../pre-reserva/destinacao.ts';
 import { createHash } from "node:crypto";
-import { calcularCondicaoComercial, centavosComerciais, validarPretensaoPix,
+import { calcularDaCondicao, centavosComerciais, validarPretensaoPix,
   type PretensaoPixInput, type CondicaoPagamento } from "../../comercial/condicao-pagamento";
 import type { DbExecutor } from "../../db/contracts";
 import { withTransaction } from "../../db/postgres";
@@ -107,7 +107,7 @@ export async function revisarComercial(id: string, empresaId: string, input: Rev
       valorAprovado: aprovada ? base : null, status: aprovada ? "APROVADO" : "RECUSADO",
       motivo: input.motivo.trim(), aprovadoPorUsuarioId: context.usuarioId,
       condicaoPagamento: { ...condicao, solicitacaoId: input.solicitacaoId.toLowerCase(), decisaoHash,
-        ...(aprovada ? { valores: calcularCondicaoComercial(base, condicao.forma, condicao.descontoPercentual) } : {}) },
+        ...(aprovada ? { valores: calcularDaCondicao(condicao, base, f) } : {}) },
     }, tx);
     if (!aprovada) await encerrarGarantia(tx, empresaId, id, 'RECUSA');
     const fechamento = await registrarDecisaoNoFechamento(f, { aprovada, valorBase: aprovada ? base : null, condicao }, tx);

@@ -65,3 +65,8 @@
 .chip input:focus-visible + span { outline: 2px solid color-mix(in srgb, var(--km-violet) 60%, transparent); outline-offset: 2px; }
 .grupo:disabled .chip span { opacity: .6; }
 .subtitulo { margin: 20px 0 8px; font-size: 15px; }
+/* 22/12/2026 (177): opção de somar o Pix à vista ao desconto do dia. */
+.opcao { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; margin: 12px 0; min-height: 44px; font-size: 14px; color: var(--main-text); }
+.opcao label { display: block; cursor: pointer; }
+.opcao input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--km-violet); }
+.opcao small { display: block; margin-top: 2px; color: var(--secondary-text); font-size: 13px; }

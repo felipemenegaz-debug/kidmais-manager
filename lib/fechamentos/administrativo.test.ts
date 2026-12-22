@@ -881,8 +881,10 @@ test('F2 tela revisão P2: formulário muda depois da prévia ⇒ não confirma 
     assert.match(a.text(a.render()), /11\.000,00/);
     await a.submit();
     assert.equal(a.pedidosCriacao.length, 1);
-    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, ...enviado } = a.pedidosCriacao[0];
+    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, somaDescontoDiaExibida, valorFinalExibidoCentavos, ...enviado } = a.pedidosCriacao[0];
     assert.equal(totalTabelaVistoCentavos, 1100000); assert.deepEqual(enviado, a.pedidosPrevia.at(-1), 'envia exatamente o pedido calculado');
+    assert.equal(valorFinalExibidoCentavos, 810000, 'o valor do contrato mostrado vai junto');
+    assert.equal(somaDescontoDiaExibida, false, '177: a tela diz qual conta mostrou, para o servidor recusar se a opção mudou');
     assert.equal(descontoFormaPagamentoExibido, 10, 'F2b: o percentual da forma que a revisão mostrou (legado, sem a 077)');
     assert.match(chaveIntencao, UUID_V4);
     assert.equal(a.state.fechamentos[0].valorTabela, 11000); assert.equal(a.state.fechamentos[0].valorNegociado, 9000);
@@ -1164,4 +1166,78 @@ test('F2b tela (Astra r1): prévia LIVRE sem o valor do contrato não deixa conf
     await botao(a, /Tentar de novo/).props.onClick(); await a.aguardarPrevia();
     assert.match(a.text(a.render()), /Valor do contrato\s*R\$\s9\.000,00/);
     await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 10);
+});
+
+// 177: Pix à vista somado ao desconto do dia. Completa com 50 pagantes em dia de semana: 9.190,00 − 15% = 7.811,50 de tabela.
+const REGRAS_SOMA = { pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true, soma_dia: true };
+// O preenchimento padrão propõe 10.000,00: o combinado vira o valor de tabela antes de abrir a revisão.
+async function revisaoCompleta(regras: unknown) {
+    const a = await formulario({}); a.state.valorBase = 9190; a.state.descontoPercentual = 15; (a.state as any).regras = regras;
+    await a.preencher(); a.field('Valor comercial proposto', '7811,50'); await a.submit(); await a.aguardarPrevia(); return a;
+}
+test('177 tela do atendimento: revisão mostra R$ 6.892,50 com a conta explicada, e o fechamento grava a marca', async () => {
+    const a = await revisaoCompleta(REGRAS_SOMA);
+    const texto = a.text(a.render()).replace(/\s+/g, ' ');
+    assert.match(texto, /PIX à vista 10% do valor cheio de R\$ 9\.190,00, somado ao desconto do pacote ?− ?R\$ 919,00/);
+    assert.match(texto, /Valor do contrato ?R\$ 6\.892,50/);
+    await a.submit();
+    assert.equal(a.pedidosCriacao[0].somaDescontoDiaExibida, true); assert.equal(a.pedidosCriacao[0].valorFinalExibidoCentavos, 689250);
+    assert.equal(a.state.fechamentos.length, 1);
+    assert.equal(a.state.fechamentos[0].valorTabela, 7811.5, 'a tabela gravada continua com o desconto do dia');
+    assert.equal(a.state.fechamentos[0].condicaoPagamento.descontoPercentual, 10);
+    assert.equal(a.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+});
+test('177 tela do atendimento: desligada = R$ 7.030,35 sem marca; ligar depois da revisão não cria com o valor antigo', async () => {
+    const a = await revisaoCompleta({ ...REGRAS_SOMA, soma_dia: false });
+    assert.match(a.text(a.render()).replace(/\s+/g, ' '), /Valor do contrato ?R\$ 7\.030,35/);
+    (a.state as any).regras = REGRAS_SOMA;
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0, 'mesmo 10%, outra conta: nada criado');
+    const depois = a.text(a.render()).replace(/\s+/g, ' ');
+    assert.match(depois, /O desconto desta forma de pagamento mudou/); assert.match(depois, /Valor do contrato ?R\$ 6\.892,50/);
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+    const semMarca = await revisaoCompleta({ ...REGRAS_SOMA, soma_dia: false }); await semMarca.submit();
+    assert.equal('somaDescontoDia' in semMarca.state.fechamentos[0].condicaoPagamento, false);
+});
+test('177 criação (Astra r2): página antiga ou pedido só com a opção nunca gravam conta diferente da mostrada', async () => {
+    const base = (soma: boolean) => { const a = ambiente(); a.state.valorBase = 1000; a.state.descontoPercentual = 45; (a.state as any).regras = { ...REGRAS_SOMA, soma_dia: soma }; return a; };
+    const corpo = { ...payload, valorCombinado: '550,00', totalTabelaVistoCentavos: 55000 };
+    // Mostrou 495,00 (sem o campo); com a soma e o teto de 50% o contrato seria 500,00.
+    for (const [soma, extra] of [[true, { descontoFormaPagamentoExibido: 10 }], [false, { somaDescontoDiaExibida: true }], [true, { somaDescontoDiaExibida: false }]] as const) {
+        const a = base(soma); const r = await a.chamar({ ...corpo, ...extra });
+        assert.equal(r.status, 409); assert.equal((await r.json()).codigo, 'REGRAS_PAGAMENTO_MUDARAM');
+        assert.equal(a.state.fechamentos.length, 0); assert.equal(a.state.auditoria.length, 0);
+    }
+    const ok = base(true); assert.equal((await ok.chamar({ ...corpo, descontoFormaPagamentoExibido: 10, somaDescontoDiaExibida: true })).status, 201);
+    assert.equal(ok.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+});
+test('177 criação (Astra, recorte): Pix de 100% já gravado mostra R$ 0,00 e a contratação continua entrando', async () => {
+    const a = ambiente(); a.state.valorBase = 1000; (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 100, soma_dia: false };
+    const corpo = { ...payload, valorCombinado: '1000,00', totalTabelaVistoCentavos: 100000, descontoFormaPagamentoExibido: 100, somaDescontoDiaExibida: false };
+    const outro = await a.chamar({ ...corpo, valorFinalExibidoCentavos: 1 });
+    assert.equal(outro.status, 409); assert.equal(a.state.fechamentos.length, 0, 'o valor mostrado continua conferido');
+    assert.equal((await a.chamar({ ...corpo, valorFinalExibidoCentavos: 0 })).status, 201);
+    assert.equal(a.state.fechamentos.length, 1);
+});
+test('177 criação (Astra r3): composição do preço muda e mantém o total de tabela — nada é gravado, a tela recalcula e só cria com o valor novo', async () => {
+    const a = await formulario({}); a.state.valorBase = 1000; a.state.descontoPercentual = 15; (a.state as any).regras = REGRAS_SOMA;
+    await a.preencher(); a.field('Valor comercial proposto', '850,00'); await a.submit(); await a.aguardarPrevia();
+    assert.match(a.text(a.render()).replace(/\s+/g, ' '), /Valor do contrato ?R\$ 750,00/);
+    a.state.valorBase = 850; a.state.descontoPercentual = 0; // mesmos 850,00 de tabela; o Pix agora dá 765,00
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.equal(a.pedidosCriacao[0].valorFinalExibidoCentavos, 75000);
+    const depois = a.text(a.render()).replace(/\s+/g, ' ');
+    assert.match(depois, /O desconto desta forma de pagamento mudou/); assert.match(depois, /Valor do contrato ?R\$ 765,00/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1);
+});
+test('177 criação (Astra r4): com Pix de 0%, a opção trocada depois da prévia dá 409 e nada é gravado; conferida de novo, cria', async () => {
+    const a = await formulario({}); a.state.valorBase = 1000; a.state.descontoPercentual = 15; (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 0, soma_dia: false };
+    await a.preencher(); a.field('Valor comercial proposto', '850,00'); await a.submit(); await a.aguardarPrevia();
+    (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 0 };
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.equal(a.pedidosCriacao[0].somaDescontoDiaExibida, false);
+    assert.match(a.text(a.render()).replace(/\s+/g, ' '), /O desconto desta forma de pagamento mudou/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao[1].somaDescontoDiaExibida, true);
+    assert.equal('somaDescontoDia' in a.state.fechamentos[0].condicaoPagamento, false);
 });

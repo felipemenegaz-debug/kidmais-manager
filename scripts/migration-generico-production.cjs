@@ -547,6 +547,13 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
+  '177': congelar({escopo: 'opção do buffet de somar o Pix à vista ao desconto do dia (coluna nova com padrão falso em empresa_regras_pagamento; nenhum buffet é ligado, nenhuma linha muda e nenhum fechamento ou contrato muda; o código roda com e sem a 177); exige a 077',
+    arquivos: [['precheck', 'database/checks/20261222_177_precheck.sql', '16b7aef34bc3d390c0c0db0200cfdeffe6a3607eb7e303520ae7298a85677414'],
+      ['migration', 'database/migrations/20261222_177_pix_soma_dia.sql', 'c104de2ace949d52057b2ad70dda4a0764fe4483493e9aa271513f1d0dd950e4'],
+      ['postcheck', 'database/checks/20261222_177_postcheck.sql', '33c7a44031db87af7ca17d87edf7f51701962a9ae35ad3b5a1609afa17d8067a']],
+    criados: [coluna('empresa_regras_pagamento', 'pix_avista_soma_dia')],
+    // ALTER TABLE ADD COLUMN em empresa_regras_pagamento pede a posse dela; nada é criado no schema. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['empresa_regras_pagamento'], funcoes: [], referenciadas: []}}),
   '173': congelar({escopo: 'Última revisão do nome do WhatsApp por linha. Uma tabela nova sem alterar dados existentes.',
     arquivos: [['precheck', 'database/checks/20261222_173_precheck.sql', '71c906226a9465d7f87440ad4e8025a751408840c5bd94818a56dc0de03fe53c'],
       ['migration', 'database/migrations/20261222_173_whatsapp_nome.sql', '650b9926e13f1e89be7a64cc2f05897ed65248ade699da6bbd3a339fbfb26fd8'],
@@ -1003,7 +1010,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '173']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

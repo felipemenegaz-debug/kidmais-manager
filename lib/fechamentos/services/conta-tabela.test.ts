@@ -60,3 +60,19 @@ test("F2b: pagamento da prévia pela regra da empresa, pelo legado (sem a 077) e
   const r = pagamentoDaPrevia(1234.57, "PIX_AVISTA", regras);
   assert.equal(r.valorContratoCentavos, Math.floor((123457 * 95 + 50) / 100)); assert.equal(r.descontoCentavos + r.valorContratoCentavos, 123457);
 });
+
+test("177: prévia do painel com a soma ligada mostra o valor do contrato; desligada, parcelado e combinado seguem a conta de sempre", () => {
+  const ligada = { pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: "Cielo", descontoDiaUtil: true, pixAvistaSomaDia: true as const };
+  const desligada = { ...ligada, pixAvistaSomaDia: undefined };
+  const partes = { valorPacoteBase: 9190, valorDescontoPacote: 1378.5, valorAdicionais: 0 };
+  assert.deepEqual(pagamentoDaPrevia(7811.5, "PIX_AVISTA", ligada, partes),
+    { descontoPercentual: 10, descontoCentavos: 91900, valorContratoCentavos: 689250, somaDescontoDia: true, baseDescontoCentavos: 919000 });
+  assert.deepEqual(pagamentoDaPrevia(7811.5, "PIX_AVISTA", desligada, partes), { descontoPercentual: 10, descontoCentavos: 78115, valorContratoCentavos: 703035 });
+  assert.deepEqual(pagamentoDaPrevia(7811.5, "PIX_PARCELADO", ligada, partes), pagamentoDaPrevia(7811.5, "PIX_PARCELADO", desligada, partes));
+  assert.deepEqual(pagamentoDaPrevia(7000, "PIX_AVISTA", ligada, partes), { descontoPercentual: 10, descontoCentavos: 70000, valorContratoCentavos: 630000, somaDescontoDia: true });
+  // Pix de 0%: a conta não muda, mas a opção volta para a criação conferir (Astra r4, P2).
+  assert.deepEqual(pagamentoDaPrevia(7811.5, "PIX_AVISTA", { ...ligada, pixAvistaPercentual: 0 }, partes), { descontoPercentual: 0, descontoCentavos: 0, valorContratoCentavos: 781150, somaDescontoDia: true });
+  // O valor cheio só é mostrado: passar do limite da coluna monetária não derruba a prévia (Astra r4, P3).
+  const enorme = pagamentoDaPrevia(9_650_000_000, "PIX_AVISTA", ligada, { valorPacoteBase: 9_000_000_000, valorDescontoPacote: 1_350_000_000, valorAdicionais: 2_000_000_000 });
+  assert.deepEqual([enorme.baseDescontoCentavos, enorme.valorContratoCentavos], [1_100_000_000_000, 855_000_000_000]);
+});

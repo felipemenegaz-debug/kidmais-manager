@@ -88,6 +88,21 @@ function carregarServicos(a: Client, antigo: boolean): Servicos & { pixMontados?
   };
 }
 
+/**
+ * 177 (22/12/2026): a leitura dos pedidos traz também a conta de tabela, para o Pix à vista que soma com o desconto do dia.
+ * É a única diferença aceita em relação à cópia fixa: o trecho exato, no máximo uma vez por ida e só na leitura dos pedidos.
+ */
+const CONTA_DE_TABELA = `,
+    f.valor_pacote_base AS "valorPacoteBase", f.valor_desconto_pacote AS "valorDescontoPacote", f.valor_adicionais AS "valorAdicionais"`;
+function semContaDeTabela(sql: string) {
+  const partes = sql.split(CONTA_DE_TABELA);
+  if (partes.length === 1) return sql;
+  assert.equal(partes.length, 2, 'conta de tabela uma vez por ida');
+  assert.match(partes[0], /f\.condicao_pagamento AS "condicaoPagamento"$/);
+  assert.match(partes[1], /^\s+FROM fechamentos f\n/);
+  return partes.join('');
+}
+
 async function instalarBase(a: Client) {
   await a.query('SET CONSTRAINTS ALL IMMEDIATE');
   await a.query('SET CONSTRAINTS ALL DEFERRED');
@@ -469,7 +484,8 @@ test('U2r passo 4: pré-reserva só na principal no regime (I4)', { timeout: 300
           await a.query(`SAVEPOINT ${sp}`);
           const velho = await rodar(antigo, chamada);
           await a.query(`ROLLBACK TO SAVEPOINT ${sp}`);
-          const atual = await rodar(novo, chamada);
+          const bruto = await rodar(novo, chamada);
+          const atual = { r: bruto.r, sql: bruto.sql.map(semContaDeTabela) };
           await a.query(`RELEASE SAVEPOINT ${sp}`);
           assert.deepEqual(atual.r, velho.r, `${caso}: resposta`);
           const k = extra ? bloco : 0;
