@@ -653,6 +653,13 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('empresa_pix_prazo_quitacao'), coluna('contrato_versoes', 'prazo_quitacao_pix_dias')],
     // CREATE TABLE no schema; ALTER TABLE em contrato_versoes (posse dela); REFERENCES nos alvos das duas FKs da tabela nova. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_versoes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
+  '178': congelar({escopo: 'cadastro do freelancer pelo aplicativo (M02-F5b): três tabelas novas vazias (equipe_cadastro_codigos, equipe_cadastro_pedidos e equipe_pessoa_enderecos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em empresas, prestadores, usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT. Exige a 167 e a 171 e, no registro, a 176; só pelo registro.',
+    arquivos: [['precheck', 'database/checks/20261222_178_precheck.sql', '9dcfdc2543e77ce773819cb5943814eda9f76f913b04f670fcd6be4c71cc890c'],
+      ['migration', 'database/migrations/20261222_178_equipe_cadastro_app.sql', '92f42cfc07ff5c3c6dfb1a56adba1a94968c7e16ca10f583a5aa10cb979d3258'],
+      ['postcheck', 'database/checks/20261222_178_postcheck.sql', '0938834666baeeb28a809297f58efe43b61e8c205a8e04298908cbe70b8e4257']],
+    criados: [tabela('equipe_cadastro_codigos'), tabela('equipe_cadastro_pedidos'), tabela('equipe_pessoa_enderecos')],
+    // CREATE TABLE no schema; REFERENCES só em tabelas que já existem. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'prestadores', 'equipe_pessoas']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1108,7 +1115,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

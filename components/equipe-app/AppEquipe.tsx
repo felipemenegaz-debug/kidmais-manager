@@ -5,7 +5,8 @@ import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/lei
 import { MSG_LIGAR_PARCIAL } from '@/lib/equipe-app/textos';
 import e from './AppEquipe.module.css';
 import { Cadastro, ConfirmarEntrada, ENTRADA, Pronto, SemAcesso, type Situacao, type Versoes } from './Entrada';
-import { trocarSegredo, useSegredo } from './navegador';
+import { PedirCadastro } from './Pedido';
+import { trocarCodigo, trocarSegredo, useCodigo, useSegredo } from './navegador';
 import { Icone, Topo } from './pecas';
 import { Agenda, Convites, Detalhe, Perfil } from './Telas';
 
@@ -29,7 +30,7 @@ async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: stri
 const noDetalhe = (estado: unknown) => (estado as { detalheEquipe?: boolean } | null)?.detalheEquipe === true;
 
 export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Versoes }) {
-  const segredo = useSegredo();
+  const segredo = useSegredo(), codigo = useCodigo();
   const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState('');
   const [linkUsado, setLinkUsado] = useState<string | null>(null);
   const vez = useRef(0), raiz = useRef<HTMLDivElement>(null);
@@ -77,7 +78,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   useEffect(() => { if (!detalheId && noDetalhe(window.history.state)) window.history.back(); }, [detalheId]);
   useEffect(() => { const f = (ev: PopStateEvent) => { if (noDetalhe(ev.state)) window.history.back(); else setAbertoId(null); }; window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
   const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState({ ...window.history.state, detalheEquipe: true }, ''); setAbertoId(c.id); };
-  const chave = tela.t + aba + (aberto?.id ?? ''), primeira = useRef(true);
+  const chave = tela.t + (codigo ?? '') + aba + (aberto?.id ?? ''), primeira = useRef(true);
   useEffect(() => {
     if (primeira.current) { primeira.current = false; return; }
     window.scrollTo(0, 0); raiz.current?.querySelector('h1')?.focus({ preventScroll: true });
@@ -91,8 +92,9 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   }
 
   let conteudo;
-  if (tela.t === 'carregando') conteudo = <><Topo titulo="Abrindo…" /><main className={e.corpo} aria-busy="true"><p className={e.sub}>Só um instante.</p></main></>;
-  else if (tela.t === 'fora') conteudo = <SemAcesso mensagem={tela.mensagem} />;
+  if (codigo && tela.t !== 'link') conteudo = <PedirCadastro key={codigo} codigo={codigo} hoje={hoje} privacidadeVersao={versoes.privacidadeVersao} aoVoltar={() => trocarCodigo(null)} />;
+  else if (tela.t === 'carregando') conteudo = <><Topo titulo="Abrindo…" /><main className={e.corpo} aria-busy="true"><p className={e.sub}>Só um instante.</p></main></>;
+  else if (tela.t === 'fora') conteudo = <SemAcesso mensagem={tela.mensagem} aoPedir={trocarCodigo} />;
   else if (tela.t === 'falha') conteudo = <><Topo titulo="Não deu para abrir" /><main className={e.corpo}><p className={e.erro} role="alert">{tela.mensagem}</p>
     <button type="button" className={e.botao} onClick={() => { const s = tela.segredo; setTela({ t: 'carregando' }); void (s ? conferir(s) : abrir()); }}>Tentar de novo</button></main></>;
   else if (tela.t === 'link') {
@@ -109,7 +111,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     {aviso && <p className={`${e.erro} ${e.avisoTopo}`} role="status">{aviso}</p>}
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
-        : <Perfil d={tela.d} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
+        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
   </>;
   return <div className={e.app}><div className={e.coluna} ref={raiz}>{conteudo}</div></div>;

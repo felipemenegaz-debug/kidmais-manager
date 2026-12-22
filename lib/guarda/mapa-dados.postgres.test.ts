@@ -65,7 +65,11 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "equipe_pessoas.responsavel_telefone", "equipe_pessoas.telefone", "equipe_pessoas.termos_versao"];
     const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
+    // Sem a 178 (cadastro pelo aplicativo), as três tabelas dela sobram.
+    const com178 = (await c.query("SELECT to_regclass('public.equipe_cadastro_pedidos') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da178 = ["equipe_cadastro_codigos.codigo", ...["estado", "funcoes", "nome", "privacidade_versao", "telefone"].map((k) => `equipe_cadastro_pedidos.${k}`),
+      ...["bairro", "cep", "cidade", "complemento", "logradouro", "numero", "uf"].map((k) => `equipe_pessoa_enderecos.${k}`)];
+    const esperadas = [...(com178 ? [] : da178), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }
