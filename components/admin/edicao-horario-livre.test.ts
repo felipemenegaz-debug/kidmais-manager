@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { achar, carregarComponente, cssFalso, elementos, tique } from './teste-componente.ts';
 import * as errosPreco from '../../lib/comercial/services/errors.ts';
 import { manterDescontoDoDia, preservarPrecoHistorico } from '../../lib/fechamentos/revisao-preco.ts';
+import { percentualLegado } from '../../lib/comercial/condicao-pagamento.ts';
 import { duracaoAceita, duracaoDoIntervalo } from '../../lib/disponibilidade/services/horario.utils.ts';
 import { gerarCandidatosLivres } from '../../lib/disponibilidade/services/availability.service.ts';
 import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
@@ -94,8 +95,8 @@ test('tela de edição: envia a duração atual, oferece 15h–18h livre e grava
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
-    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }) },
-    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0 },
+    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }), percentualLegado },
+    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0, formaSomaDia: () => false },
     '@/lib/contratos/documento/formatters': { formatarMoeda: String },
     '@/lib/fechamentos/revisao-preco': { manterDescontoDoDia, preservarPrecoHistorico }, './admin.module.css': cssFalso,
   });
@@ -165,8 +166,8 @@ test('edição: festa em horário antigo fora da lista — período atual visív
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async (url: string) => { urls.push(url); return get(url); } },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
-    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }) },
-    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0 },
+    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 5000 }), percentualLegado },
+    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0, formaSomaDia: () => false },
     '@/lib/contratos/documento/formatters': { formatarMoeda: String },
     '@/lib/fechamentos/revisao-preco': { manterDescontoDoDia, preservarPrecoHistorico }, './admin.module.css': cssFalso,
   });
