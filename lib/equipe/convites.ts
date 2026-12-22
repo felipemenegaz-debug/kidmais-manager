@@ -62,12 +62,12 @@ async function repeticao(tx: DbExecutor, empresaId: string, chave: string, paylo
   exigir(e.payload_hash === payloadHash && e.usuario_id === s.usuario_id && e.festa_id === festaId, 'Chave já utilizada com outro comando.');
   // A repetição nunca devolve o segredo do link (ele não é gravado): a tela oferece "Gerar link novo".
   const r: Record<string, unknown> = { ...((e.dados.resultado ?? {}) as Record<string, unknown>), repetido: true };
-  // Recibo da chamada guarda só ids: os primeiros nomes vêm do cadastro da mesma empresa.
+  // Recibo da chamada guarda só ids (r4, P3 do Astra): os primeiros nomes vêm do OFERTA_CRIADA de cada oferta, o nome da emissão.
   if (Array.isArray(r.convites)) {
     const lista = r.convites as Array<{ ofertaId: string; prestadorId: string }>;
-    const nomes = new Map((await tx.query<{ id: string; nome: string }>('SELECT id,nome FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[])',
-      [empresaId, lista.map(x => x.prestadorId)])).rows.map(x => [x.id, x.nome] as const));
-    r.convites = lista.map(x => ({ ...x, nome: primeiroNome(nomes.get(x.prestadorId) ?? '') }));
+    const nomes = new Map((await tx.query<{ oferta_id: string; nome: string | null }>(`SELECT oferta_id,dados->>'nome' AS nome FROM festa_equipe_convite_eventos
+      WHERE empresa_id=$1::uuid AND oferta_id=ANY($2::uuid[]) AND tipo='OFERTA_CRIADA'`, [empresaId, lista.map(x => x.ofertaId)])).rows.map(x => [x.oferta_id, x.nome ?? ''] as const));
+    r.convites = lista.map(x => ({ ...x, nome: primeiroNome(nomes.get(x.ofertaId) ?? '') }));
   }
   return r;
 }
@@ -414,7 +414,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
         termosMudaramDepoisDoAceite: reconvidar,
-        oQueFazer: oQueFazer(sit, { noPlano, gestao, opera, pendente, reconvidar, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
+        oQueFazer: oQueFazer(sit, { noPlano, gestao, opera, pendente, reconvidar, chamada: chamadaAberta && !t, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
           prazo: aberta ? diaEHora(new Date(aberta.prazo)) : null }),
         reservas: rs.map(({ r, valem }) => ({
           id: r.id, prestadorId: r.prestador_id, nome: r.nome, telefone: r.telefone, ordem: r.ordem, ativo: r.ativo,

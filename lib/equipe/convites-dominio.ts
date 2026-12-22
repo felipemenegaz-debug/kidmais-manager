@@ -122,11 +122,13 @@ export const TOKEN_CONFLITO_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * Rodada 2 (P2-1 da Fable): com convite aguardando, a frase vale com e sem o link à mão (não manda enviar uma mensagem que
  * pode não estar na tela nem aponta "Gerar link novo" para Mais opções, onde ele não está quando é o destaque).
  */
-export function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; gestao: boolean; opera: boolean; pendente: boolean; reconvidar?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
+export function oQueFazer(sit: SituacaoVaga, e: { noPlano: boolean; gestao: boolean; opera: boolean; pendente: boolean; reconvidar?: boolean; chamada?: boolean; proxima: string | null; aprovadas: number; reservas: number; prazo: string | null }) {
   if (sit === 'ENCERRADA' || sit === 'ACEITA' || sit === 'COBERTA') return null;
   // Fora do plano, só o aviso do topo da equipe (P3 da r1): nada repetido em cada vaga.
   if (!e.noPlano) return null;
   if (e.pendente) return 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.';
+  // Tela B r5 (P2 do Astra): com convite da chamada aberto nesta vaga, o convite individual não sai; a orientação é acompanhar.
+  if (e.chamada) return 'Chamada em andamento: acompanhe as respostas na chamada desta função.';
   const chamar = 'Toque em Chamar pelo WhatsApp.';
   // r4 (P1 do Astra): o aceite deixou de valer com a mudança dos termos.
   if (e.reconvidar) return `Os termos mudaram depois do aceite: convide de novo. ${e.proxima ? `Próxima reserva: ${e.proxima}.${e.opera ? ' ' + chamar : ''}` : !e.opera ? 'Nenhuma reserva está aprovada para os termos atuais.' : e.gestao ? `${chamar} Você confirma o valor de novo.` : 'Peça à Gestão para aprovar de novo o valor de uma reserva.'}`;
