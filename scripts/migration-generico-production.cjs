@@ -625,6 +625,26 @@ const MIGRATIONS = Object.freeze({
     // tabelas novas, em tempo de execução (as tabelas nascem vazias e nenhum gatilho dispara aqui). Nenhuma tabela existente é
     // alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'usuarios_administrativos']}}),
+  '175': congelar({escopo: 'chamada em lote da equipe (M02 tela B, B1a): coluna nova chamada_id (nula) em festa_vaga_ofertas, estado ESPERA (troca, com nomes novos kidmais175_*, os CHECKs de estado e de fim da 168 por versões mais largas; toda linha existente continua válida), CHECK de que ESPERA só existe em chamada, chave única (empresa_id, id, festa_id, prestador_id) em festa_vaga_ofertas, alvo da FK do aceite que deixa de exigir a mesma vaga da oferta (a troca da FK revalida festa_vaga_aceites, pequena), gatilho BEFORE INSERT kidmais175_aceites_da_chamada que só aceita vaga diferente quando a oferta é de chamada, índice único da oferta aberta ou em espera por vaga e profissional (troca o da 168) e dois índices parciais novos, e o CHECK de tipos de festa_equipe_convite_eventos com CHAMADA_CRIADA, APROVACAO_PELO_PADRAO, OFERTA_EM_ESPERA e ESPERA_REABERTA; trava festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE até o COMMIT; exige a 168; nenhuma linha muda; o código roda com e sem a 175 (sem ela chamar pessoas e reabrir a espera respondem 503) e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261222_175_precheck.sql', 'd87675e3713cc860a22e2a0962d41c6bc80e1e32317ad83f4072b3d459751475'],
+      ['migration', 'database/migrations/20261222_175_equipe_chamada.sql', 'd0b42094811f056c8eebe654f22e2ec293492023dc21c378ccc9e33d0e42bf73'],
+      ['postcheck', 'database/checks/20261222_175_postcheck.sql', '04a935086d8568beeabe72f02a3dbed0643f19deb3f2809b4f83e2e2f32bae6b']],
+    criados: [coluna('festa_vaga_ofertas', 'chamada_id'),
+      ...['kidmais175_ofertas_estado_check', 'kidmais175_ofertas_fim_check', 'kidmais175_ofertas_espera_check', 'kidmais175_ofertas_festa_uk']
+        .map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais175_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais175_eventos_tipo_check'),
+      tabela('kidmais175_ofertas_aberta_uk'), tabela('kidmais175_ofertas_chamada_idx'), tabela('kidmais175_ofertas_espera_idx'),
+      funcao('kidmais175_aceite_da_chamada()')],
+    removidos: [...['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check'].map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_tipo_check'), tabela('kidmais168_ofertas_aberta_uk')],
+    origem: [...['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check'].map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_tipo_check'), tabela('kidmais168_ofertas_aberta_uk')],
+    // ALTER TABLE nas três tabelas da 168 pede a posse delas; CREATE FUNCTION no schema. A FK nova do aceite referencia
+    // festa_vaga_ofertas, já entre as alteradas. Nenhuma linha muda. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -814,7 +834,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168, a 169, a 166 e a 170 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168, a 169, a 166, a 170, a 172 e a 175 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1080,7 +1100,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '175']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

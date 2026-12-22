@@ -623,6 +623,16 @@ Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato)
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 
+## Chamada em lote da equipe (175, tela B)
+
+- **Com a 175 no banco**, nenhuma entidade nova: `festas/equipe_convites` (`festa_vaga_ofertas`) ganha a coluna `chamada_id`
+  (uuid que agrupa os convites de uma mesma chamada; sem dado pessoal) e o estado `ESPERA` (aceitou depois que as vagas
+  encheram). `festas/equipe_convite_eventos` passa a ter os tipos `CHAMADA_CRIADA`, `APROVACAO_PELO_PADRAO`,
+  `OFERTA_EM_ESPERA` e `ESPERA_REABERTA`. Retrato das colunas: `lib/exportacao/colunas-esperadas-175.json`.
+- **Sem a 175**, a exportação fica como na 172.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 175, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`

@@ -93,7 +93,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '175']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -145,7 +145,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '175']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -437,7 +437,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '175']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -1060,6 +1060,32 @@ test('172: três tabelas novas dos fornecedores da festa; tudo ou nada, sem alte
   assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais172_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 2);
   // Gatilhos só nas tabelas novas: nenhum gatilho em tabela existente.
   assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_fornecimentos', 'fornecedor_eventos']);
+});
+
+test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índices, uma função e um gatilho); a origem é a da 168; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['175'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['festa_vaga_ofertas.chamada_id', 'kidmais175_ofertas_estado_check', 'kidmais175_ofertas_fim_check',
+    'kidmais175_ofertas_espera_check', 'kidmais175_ofertas_festa_uk', 'kidmais175_aceites_oferta_fk', 'kidmais175_eventos_tipo_check',
+    'kidmais175_ofertas_aberta_uk', 'kidmais175_ofertas_chamada_idx', 'kidmais175_ofertas_espera_idx', 'kidmais175_aceite_da_chamada()']);
+  const da168 = ['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check', 'kidmais168_aceites_oferta_fk', 'kidmais168_eventos_tipo_check', 'kidmais168_ofertas_aberta_uk'];
+  assert.deepEqual(d.removidos.map(([nome]) => nome), da168); assert.deepEqual(d.origem.map(([nome]) => nome), da168);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema],
+    [['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'], [], [], true]);
+  assert.match(d.escopo, /nenhuma linha muda/); assert.match(d.escopo, /EQUIPE_ENABLED/); assert.match(d.escopo, /503/);
+  // Estado: nada da 175 com a origem da 168 = ausente; tudo da 175 sem sobra da 168 = presente; metade = parcial.
+  const n = d.criados.length, r = d.removidos.length;
+  const linha = (c, rr, o) => Object.fromEntries([...Array.from({length: n}, (_, i) => ['c' + i, c]), ...Array.from({length: r}, (_, i) => ['r' + i, rr]), ...Array.from({length: r}, (_, i) => ['o' + i, o])]);
+  assert.equal(g.lerEstado('175', linha(false, true, true)).situacao, 'ausente');
+  assert.equal(g.lerEstado('175', linha(true, false, false)).situacao, 'presente');
+  assert.equal(g.lerEstado('175', linha(false, false, false)).situacao, 'parcial');
+  assert.equal(g.lerEstado('175', {...linha(true, false, false), r0: true}).situacao, 'parcial');
+  const {migration} = g.carregar(raiz, '175');
+  // REFERENCES só para festa_vaga_ofertas (a FK nova do aceite), que já está entre as alteradas.
+  assert.deepEqual([...new Set([...migration.matchAll(/REFERENCES public\.(\w+)/g)].map(m => m[1]))], ['festa_vaga_ofertas']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE TABLE)\b/im);
+  assert.deepEqual([...new Set([...migration.matchAll(/^ALTER TABLE public\.(\w+)/gm)].map(m => m[1]))].sort(), ['festa_equipe_convite_eventos', 'festa_vaga_aceites', 'festa_vaga_ofertas']);
+  assert.equal(migration.match(/^CREATE FUNCTION public\.kidmais175_\w+\(\) RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS/gm).length, 1);
+  assert.deepEqual(migration.match(/^CREATE TRIGGER \w+ .* ON public\.\w+$/gm).map(l => l.replace(/^.* ON public\./, '')), ['festa_vaga_aceites']);
 });
 
 test('169: quatro tabelas novas da regra de equipe, btree_gist e a chave única de apoio em pacotes; sem gatilho, função ou linha mudada', () => {
