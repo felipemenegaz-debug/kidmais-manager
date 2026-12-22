@@ -49,7 +49,7 @@ export function Detalhe({ f, voltar }: { f: ConviteDoApp | EscalaDoApp; voltar: 
         <Dado nome="Quando">{quando(f.inicio, f.fim)}</Dado>
         <Dado nome="Onde">{onde || 'O buffet ainda vai confirmar o lugar.'}</Dado>
         {f.tarefas && <Dado nome="O que você vai fazer">{f.tarefas}</Dado>}
-        {(convite || f.compensacaoCentavos !== null) && <Dado nome="Se o buffet dispensar você na chegada">{f.compensacaoCentavos ? 'O buffet combina pagar ' + textoCompensacao(f.compensacaoCentavos) + '.' : 'Este convite não prevê pagamento.'}</Dado>}
+        {(convite || f.compensacaoCentavos !== null) && <Dado nome="Se o buffet dispensar você na chegada">{f.compensacaoCentavos ? 'O buffet combina pagar ' + textoCompensacao(f.compensacaoCentavos) + '.' : 'O combinado não prevê pagamento.'}</Dado>}
       </dl></section>
       {convite && <section className={e.card}><h2>Para responder</h2><p>Abra a mensagem que o buffet mandou com o link deste convite. Lá você aceita ou diz que não pode.</p><p className={e.nota}>Não achou a mensagem? Peça ao buffet para mandar de novo.</p></section>}
     </main></>;

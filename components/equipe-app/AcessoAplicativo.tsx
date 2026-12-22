@@ -21,13 +21,17 @@ async function pedir<T>(url: string, corpo?: unknown): Promise<{ data?: T; erro:
   } catch { return { erro: 'Falha de conexão. Tente de novo.' }; }
 }
 
-export default function AcessoAplicativo({ prestadorId, nome, telefone }: { prestadorId: string; nome: string; telefone: string | null }) {
+type Props = { prestadorId: string; nome: string; telefone: string | null };
+/** Uma instância por pessoa: trocar de ficha descarta na hora o link e as respostas da anterior. */
+export default function AcessoAplicativo(p: Props) { return <Cartao key={p.prestadorId} {...p} />; }
+
+function Cartao({ prestadorId, nome, telefone }: Props) {
   const url = `/api/admin/equipe/prestadores/${encodeURIComponent(prestadorId)}/aplicativo`;
   const [d, setD] = useState<Dados | null>(null), [mensagem, setMensagem] = useState(''), [copiado, setCopiado] = useState(false);
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [confirmar, setConfirmar] = useState(false);
   useEffect(() => {
     let vale = true;
-    void pedir<Dados>(url).then(r => { if (vale) { setD(r.data ?? null); setMensagem(''); setErro(''); setConfirmar(false); } });
+    void pedir<Dados>(url).then(r => { if (vale) setD(r.data ?? null); });
     return () => { vale = false; };
   }, [url]);
   if (!d || !d.disponivel || !d.pessoa) return null;

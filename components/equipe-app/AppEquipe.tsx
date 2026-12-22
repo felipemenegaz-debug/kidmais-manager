@@ -27,23 +27,28 @@ async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: stri
 
 export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Versoes }) {
   const segredo = useSegredo();
-  const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [aberto, setAberto] = useState<ConviteDoApp | EscalaDoApp | null>(null);
+  const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState('');
   const [linkUsado, setLinkUsado] = useState<string | null>(null);
   const vez = useRef(0), raiz = useRef<HTMLDivElement>(null);
 
-  /** Abre pela sessão. `pronto` mostra antes a tela de instalar. Só a chamada mais recente muda a tela. */
-  const abrir = useCallback(async (pronto = false, mensagem?: string) => {
+  /**
+   * Abre pela sessão. 'pronto' mostra antes a tela de instalar; 'reler' é a releitura com o aplicativo já aberto: sem conexão, fica o que
+   * já estava na tela. Só a chamada mais recente muda a tela.
+   */
+  const abrir = useCallback(async (modo: 'abrir' | 'pronto' | 'reler' = 'abrir') => {
     const n = ++vez.current, r = await lerInicio();
     if (n !== vez.current) return;
-    if (r.d) setTela({ t: pronto ? 'pronto' : 'dentro', d: r.d });
-    else if (r.status === 401) setTela({ t: 'fora', mensagem });
+    setAviso('');
+    if (r.d) setTela({ t: modo === 'pronto' ? 'pronto' : 'dentro', d: r.d });
+    else if (r.status === 401) { setAbertoId(null); setTela({ t: 'fora', mensagem: modo === 'reler' ? r.erro : undefined }); }
+    else if (modo === 'reler') setAviso('Não deu para atualizar agora. O que aparece aqui pode ter mudado.');
     else setTela({ t: 'falha', mensagem: r.erro, segredo: null });
   }, []);
   const conferir = useCallback(async (s: string) => {
     const n = ++vez.current, r = await postarPublico<Situacao>(ENTRADA, { acao: 'ver', segredo: s });
     if (n !== vez.current) return;
     if (!r.ok) return setTela({ t: 'falha', mensagem: r.erro, segredo: s });
-    setAberto(null);
+    setAbertoId(null);
     if (r.data.situacao === 'JA_ENTROU') { trocarSegredo(null); return; }
     setTela({ t: 'link', s: r.data, segredo: s });
   }, []);
@@ -56,19 +61,24 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   const dentro = tela.t === 'dentro';
   useEffect(() => {
     if (!dentro) return;
-    const reler = () => { if (document.visibilityState === 'visible') void abrir(); };
+    const reler = () => { if (document.visibilityState === 'visible') void abrir('reler'); };
     document.addEventListener('visibilitychange', reler);
     return () => document.removeEventListener('visibilitychange', reler);
   }, [dentro, abrir]);
   // Troca de tela leva o foco e a rolagem ao título (leitor de tela e teclado).
+  // Guarda só o id: depois da releitura, o detalhe mostra o dado novo ou fecha, se o convite deixou de valer.
+  const aberto = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
+  // Voltar do aparelho fecha o detalhe, e não o aplicativo.
+  useEffect(() => { const f = () => setAbertoId(null); window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f); }, []);
+  const abrirDetalhe = (c: ConviteDoApp | EscalaDoApp) => { window.history.pushState(window.history.state, ''); setAbertoId(c.id); };
   const chave = tela.t + aba + (aberto?.id ?? ''), primeira = useRef(true);
   useEffect(() => {
     if (primeira.current) { primeira.current = false; return; }
     window.scrollTo(0, 0); raiz.current?.querySelector('h1')?.focus({ preventScroll: true });
   }, [chave]);
 
-  function entrou() { setLinkUsado(segredo ?? null); vez.current++; setTela({ t: 'carregando' }); void abrir(true); }
-  function sairDoLink(mensagem?: string) { if (segredo) trocarSegredo(null); else void abrir(false, mensagem); }
+  function entrou() { setLinkUsado(segredo ?? null); vez.current++; setTela({ t: 'carregando' }); void abrir('pronto'); }
+  function sairDoLink() { if (segredo) trocarSegredo(null); else void abrir(); }
   async function sairDaConta() {
     const r = await postarPublico('/equipe-app/api/sair', {});
     if (r.ok && segredo) void conferir(segredo); else if (!r.ok) setTela({ t: 'falha', mensagem: r.erro, segredo: segredo ?? null });
@@ -88,12 +98,13 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     else conteudo = <><Topo titulo="Este link não abriu" /><main className={e.corpo}><section className={e.card}>
       <p>{s.situacao === 'OUTRO_CADASTRO' ? `Sua conta já está ligada a outro cadastro em ${s.buffet}. Fale com o buffet para acertar.` : s.mensagem}</p>
       <button type="button" className={e.botao} onClick={() => sairDoLink()}>Continuar</button></section></main></>;
-  } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAberto(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
+  } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
   else conteudo = <>
-    {aberto ? <Detalhe f={aberto} voltar={() => setAberto(null)} />
-      : aba === 'convites' ? <Convites d={tela.d} abrir={setAberto} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={setAberto} />
-        : <Perfil d={tela.d} atualizar={() => void abrir()} aoSair={() => { vez.current++; setAba('convites'); setTela({ t: 'fora' }); }} />}
-    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAberto(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
+    {aviso && <p className={e.erro} role="status">{aviso}</p>}
+    {aberto ? <Detalhe f={aberto} voltar={() => window.history.back()} />
+      : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
+        : <Perfil d={tela.d} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
+    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
   </>;
   return <div className={e.app}><div className={e.coluna} ref={raiz}>{conteudo}</div></div>;
 }

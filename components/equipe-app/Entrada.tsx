@@ -102,7 +102,7 @@ export function Pronto({ nome, segredo, aoComecar }: { nome: string; segredo: st
         <h2>Coloque na tela inicial</h2>
         <p>Assim o iA.Fest abre como um aplicativo, com um toque.</p>
         {como === 'botao' && <button type="button" className={e.secundario} onClick={() => void instalar()}>Instalar o aplicativo</button>}
-        {como === 'iphone' && <><p>No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Na primeira vez que abrir pelo ícone, cole o seu link.</p>
+        {como === 'iphone' && <><p>No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Na primeira vez que abrir pelo ícone, cole o seu link. Faça isso hoje: o link vence e abre em só mais um lugar.</p>
           {segredo && <button type="button" className={e.secundario} onClick={() => navigator.clipboard.writeText(linkDoApp(window.location.origin, segredo)).then(() => setCopiado(true), () => undefined)}>{copiado ? 'Link copiado' : 'Copiar meu link'}</button>}</>}
         {como === 'menu' && <p>No menu do navegador, escolha “Instalar aplicativo” ou “Adicionar à tela inicial”.</p>}
       </section>}

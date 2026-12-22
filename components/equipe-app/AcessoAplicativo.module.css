@@ -7,6 +7,6 @@
 .mensagem { padding:12px 14px; border-radius:12px; background:rgba(255,255,255,.05); white-space:pre-line; }
 .erro { color:#FFB08A; }
 .acoes { display:flex; flex-wrap:wrap; gap:10px; }
-.acoes button,.acoes a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 16px; border-radius:10px; border:1px solid rgba(184,194,216,.45); background:#1B2238; color:#F5F7FC; font:600 14px/1.25 inherit; font-family:inherit; text-decoration:none; cursor:pointer; }
+.acoes button,.acoes a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 16px; border-radius:10px; border:1px solid rgba(184,194,216,.45); background:#1B2238; color:#F5F7FC; font-size:14px; font-weight:600; line-height:1.25; font-family:inherit; text-decoration:none; cursor:pointer; }
 .acoes .principal { border-color:transparent; background:linear-gradient(135deg,#2563EB,#7C3AED); color:#fff; }
 .acoes button:disabled { opacity:.6; cursor:default; }

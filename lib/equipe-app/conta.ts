@@ -13,7 +13,9 @@ import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_RESPONSAV
  * Entrada no aplicativo pelo link pessoal (M02-F5a). A credencial é a posse do link (72 h, 2 ativações).
  * - "ver" não grava nada e não gasta ativação. "entrar" e "cadastrar" gastam uma, na mesma transação da sessão e do vínculo.
  * - Link desconhecido, vencido, encerrado, gasto, de empresa suspensa ou de cadastro inativo: sempre a mesma resposta.
- * - CPF repetido nunca junta contas: quem já tem conta liga o buffet novo abrindo o link dele com a sessão aberta.
+ * - CPF repetido não junta contas: quem já tem conta liga o buffet novo abrindo o link dele com a sessão aberta. A exceção é a volta: se
+ *   ESTE cadastro do buffet já foi da conta e o acesso foi encerrado, CPF e nascimento iguais aos dela religam a mesma conta. Sem isso,
+ *   quem trabalha com um buffet só perderia a entrada depois de "Encerrar acesso" (celular perdido, por exemplo).
  * - Travas, na ordem do painel: empresa → profissional → link → sessão. O painel (emitir, encerrar) usa a mesma ordem.
  */
 type Link = { id: string; empresa_id: string; prestador_id: string; buffet: string; nome: string; telefone: string | null; vale: boolean };
@@ -59,7 +61,13 @@ async function ativar(tx: DbExecutor, l: Link, pessoaId: string, criarVinculo: b
      WHERE x.id=$1::uuid AND x.encerrado_em IS NULL AND x.ativacoes<2 AND agora.t<x.expira_em RETURNING x.ativacoes`, [l.id])).rows[0];
   exigir(a, MSG_LINK_INDISPONIVEL, 410);
   const base = { origem: 'POSSE_DO_LINK' as const, empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId, linkId: l.id };
-  if (criarVinculo) await tx.query('INSERT INTO equipe_pessoa_vinculos(empresa_id,prestador_id,pessoa_id,link_id) VALUES($1,$2,$3,$4)', [l.empresa_id, l.prestador_id, pessoaId, l.id]);
+  if (criarVinculo) {
+    // Trava a pessoa: dois links do mesmo buffet, em cadastros diferentes, não ligam a mesma conta ao mesmo tempo.
+    await tx.query('SELECT 1 FROM equipe_pessoas WHERE id=$1::uuid FOR NO KEY UPDATE', [pessoaId]);
+    const outro = (await tx.query('SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND pessoa_id=$2::uuid AND encerrado_em IS NULL', [l.empresa_id, pessoaId])).rowCount;
+    exigir(!outro, 'Sua conta já está ligada a outro cadastro neste buffet. Fale com o buffet para acertar.');
+    await tx.query('INSERT INTO equipe_pessoa_vinculos(empresa_id,prestador_id,pessoa_id,link_id) VALUES($1,$2,$3,$4)', [l.empresa_id, l.prestador_id, pessoaId, l.id]);
+  }
   let sessaoId = s?.id ?? null, sessao: { token: string; expiraEm: Date } | null = null;
   if (!sessaoId) {
     const { segredo, hash } = novoSegredoApp();
@@ -103,9 +111,19 @@ async function criarPessoa(tx: DbExecutor, i: Cadastro, l: Link) {
     SELECT $1,$2,$3,$4,$5::date,$6::text,$7::text,CASE WHEN $6::text IS NULL THEN NULL ELSE t END,$8,$9,t,t,t FROM (SELECT clock_timestamp() AS t) agora
     ON CONFLICT (cpf) DO NOTHING RETURNING id`,
   [cpf, c.nome, c.email, c.telefone, i.nascimento, responsavel?.nome ?? null, responsavel?.telefone ?? null, privacidade, TERMOS_APP_VERSAO])).rows[0];
-  exigir(p, MSG_JA_TEM_CONTA);
+  if (!p) return voltar(tx, l, cpf, i.nascimento, privacidade);
   await eventoApp(tx, { tipo: 'CADASTRO_CRIADO', origem: 'POSSE_DO_LINK', empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId: p.id, linkId: l.id,
     dados: { menorDeIdade: !!responsavel } });
+  return p.id;
+}
+
+/** Volta de quem já usou este mesmo cadastro. Os dados guardados não mudam (a pessoa corrige no perfil); só o aceite é renovado. */
+async function voltar(tx: DbExecutor, l: Link, cpf: string, nascimento: string, privacidade: string) {
+  const p = (await tx.query<{ id: string }>(`UPDATE equipe_pessoas q SET privacidade_versao=$5,termos_versao=$6,aceite_em=agora.t,atualizado_em=agora.t
+    FROM (SELECT clock_timestamp() AS t) agora WHERE q.cpf=$1 AND q.nascimento=$2::date AND EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w
+      WHERE w.empresa_id=$3::uuid AND w.prestador_id=$4::uuid AND w.pessoa_id=q.id AND w.encerrado_em IS NOT NULL AND w.motivo_fim<>'EXCLUSAO_A_PEDIDO') RETURNING q.id`,
+  [cpf, nascimento, l.empresa_id, l.prestador_id, privacidade, TERMOS_APP_VERSAO])).rows[0];
+  exigir(p, MSG_JA_TEM_CONTA);
   return p.id;
 }
 

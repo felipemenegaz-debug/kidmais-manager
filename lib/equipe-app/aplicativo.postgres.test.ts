@@ -351,6 +351,29 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.equal((await leitura.consultarApp(sessaoB)).dados.buffets.length, 2);
     });
 
+    await t.test("volta de quem tem um buffet só: acesso encerrado, link novo com o mesmo CPF e nascimento religa a conta; outro cadastro ou nascimento, não", async () => {
+      const id = await prestador("Lia Costa"), c = cpf();
+      const velha = (await cadastrar(await emitir(id), { cpf: c, email: "lia@aplicativo.test" })).sessao!.token;
+      const pessoaDe = async () => (await um("SELECT id,email FROM equipe_pessoas WHERE cpf=$1", [c])) as { id: string; email: string };
+      const antes = await pessoaDe();
+      await painel.comandarAcessoAoApp(id, { acao: "encerrar" }, gA.ctx());
+      await assert.rejects(leitura.consultarApp(velha), erro(401));
+      const s = await emitir(id);
+      assert.equal((await ver(s)).situacao, "CADASTRAR");
+      await assert.rejects(cadastrar(s, { cpf: c, nascimento: "1995-03-11" }), erro(409, /Já existe uma conta/));
+      assert.equal(await ativacoes(id), 0);
+      await assert.rejects(cadastrar(await emitir(await prestador("Outra Lia")), { cpf: c }), erro(409, /Já existe uma conta/), "outro cadastro do mesmo buffet não religa");
+      const nova = (await cadastrar(s, { cpf: c, email: "trocado@aplicativo.test" })).sessao!.token;
+      assert.deepEqual(await pessoaDe(), antes, "mesma pessoa, dados guardados intactos");
+      assert.deepEqual((await leitura.consultarApp(nova)).dados.buffets.map((x) => x.nome), [nomeA]);
+      await assert.rejects(leitura.consultarApp(velha), erro(401), "a sessão encerrada não volta");
+      // Sessão nascida no A que também abriu o B segue aberta, só com o B.
+      const sB = await emitir(await prestador("Lia no B", gB), gB);
+      await entrar({ acao: "entrar", segredo: sB, como: "LIGAR" }, nova);
+      await painel.comandarAcessoAoApp(id, { acao: "encerrar" }, gA.ctx());
+      assert.deepEqual((await leitura.consultarApp(nova)).dados.buffets.map((x) => x.nome), [nomeB]);
+    });
+
     await t.test("painel: papéis, outra empresa e fornecedor", async () => {
       const id = await prestador("Hugo Paz");
       await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, opA.ctx()), erro(403, /Gestão/));
