@@ -409,6 +409,8 @@ const regra = (dias: number | null, assinatura = '2026-12-01') => { const r = di
 for (const [caso, extra, avisa] of [
   ['30 dias', { prazoQuitacao: regra(30) }, true], ['7 dias', { prazoQuitacao: regra(7) }, false],
   ['prazo já passado na assinatura', { prazoQuitacao: regra(30, '2027-01-22') }, 'INFORMA'],
+  ['festa antecipada numa versão sem impacto financeiro', { prazoQuitacao: regra(7), vigente: { numero: 2, id: 'v2', snapshot: { evento: { data: '2027-01-25' }, comercial: { valorFinalContrato: 6315 } } } }, 'ANTECIPADA'],
+  ['festa adiada numa versão sem impacto financeiro', { prazoQuitacao: regra(30), vigente: { numero: 2, id: 'v2', snapshot: { evento: { data: '2027-03-20' }, comercial: { valorFinalContrato: 6315 } } } }, false],
   ['contrato antigo', { prazoQuitacao: regra(null) }, false], ['Pix à vista', { forma: 'PIX_AVISTA', prazoQuitacao: regra(null) }, false],
   ['cobrança encerrada', { prazoQuitacao: regra(30), cobranca: { encerrada: true, saldoACobrar: '0', acertoAdministrativoPendente: false } }, false],
 ] as const) test(`D-BX-5: aviso de parcela depois do prazo no Financeiro do contrato: ${caso}`, async () => {
@@ -428,6 +430,7 @@ for (const [caso, extra, avisa] of [
   const avisos = elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).map(e => texto(e));
   assert.equal(avisos.length, avisa ? 1 : 0);
   if (avisa === 'INFORMA') { assert.match(avisos[0], /já tinha passado na assinatura/); assert.doesNotMatch(avisos[0], /confira/); }
+  else if (avisa === 'ANTECIPADA') assert.match(avisos[0], /prazo de quitação deste contrato \(18\/01\/2027\)/);
   else if (avisa) assert.match(avisos[0], /^Uma parcela vence depois do prazo de quitação deste contrato \(21\/01\/2027\)/);
 });
 
