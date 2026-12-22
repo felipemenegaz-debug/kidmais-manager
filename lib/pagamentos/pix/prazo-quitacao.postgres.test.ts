@@ -42,9 +42,9 @@ async function emTx(corpo: () => Promise<void>) {
   }
 }
 const hojeSp = async () => (await a.query<{ d: string }>("SELECT (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date::text AS d")).rows[0].d;
-async function codigoDe(p: Promise<unknown>) {
+async function codigoDe(chamar: () => Promise<unknown>) {
   await a.query("SAVEPOINT s");
-  try { await p; return "OK"; } catch (e) { await a.query("ROLLBACK TO SAVEPOINT s"); return (e as { code?: string; name?: string }).code ?? (e as Error).name; }
+  try { await chamar(); return "OK"; } catch (e) { await a.query("ROLLBACK TO SAVEPOINT s"); return (e as { code?: string; name?: string }).code ?? (e as Error).name; }
 }
 const tenant = (empresaId: string, usuarioId: string, papelAtual = "REPRESENTANTE_AUTORIZADO") => ({ empresaComprovada: empresaId, membershipId: "m", usuarioId, papelAtual }) as never;
 const sessao = (usuarioId: string) => ({ usuario_id: usuarioId }) as never;
@@ -103,16 +103,16 @@ test("configuração: padrão 7, só a Gestão altera, com versão, limites, aud
     const ler = (c: Cenario, papel?: string) => s.consultarPrazoQuitacao(executor(a) as never, tenant(c.empresa, c.usuario, papel));
     if (!com176) {
       assert.deepEqual(await ler(A), { instalado: false, dias: null, versao: null, podeEditar: true });
-      assert.equal(await codigoDe(salvar(A, 5, null)), "PRAZO_QUITACAO_INDISPONIVEL");
+      assert.equal(await codigoDe(() => salvar(A, 5, null)), "PRAZO_QUITACAO_INDISPONIVEL");
       return;
     }
     assert.deepEqual(await ler(A), { instalado: true, dias: 7, versao: null, podeEditar: true });
     assert.equal((await ler(A, "EQUIPE")).podeEditar, false);
-    assert.equal(await codigoDe(salvar(A, 5, null, "EQUIPE")), "PRAZO_QUITACAO_SEM_PERMISSAO");
-    for (const dias of [-1, 31, 2.5]) assert.equal(await codigoDe(salvar(A, dias, null)), "ZodError");
-    assert.equal(await codigoDe(salvar(A, 5, 1)), "PRAZO_QUITACAO_VERSAO", "versão de uma linha que não existe");
+    assert.equal(await codigoDe(() => salvar(A, 5, null, "EQUIPE")), "PRAZO_QUITACAO_SEM_PERMISSAO");
+    for (const dias of [-1, 31, 2.5]) assert.equal(await codigoDe(() => salvar(A, dias, null)), "ZodError");
+    assert.equal(await codigoDe(() => salvar(A, 5, 1)), "PRAZO_QUITACAO_VERSAO", "versão de uma linha que não existe");
     assert.deepEqual(await salvar(A, 0, null), { dias: 0, versao: 1 });
-    assert.equal(await codigoDe(salvar(A, 5, null)), "PRAZO_QUITACAO_VERSAO", "tela antiga, sem a versão gravada");
+    assert.equal(await codigoDe(() => salvar(A, 5, null)), "PRAZO_QUITACAO_VERSAO", "tela antiga, sem a versão gravada");
     assert.deepEqual(await salvar(A, 0, 1), { dias: 0, versao: 1 }, "valor igual não escreve");
     assert.deepEqual(await salvar(A, 30, 1), { dias: 30, versao: 2 });
     assert.deepEqual(await ler(B), { instalado: true, dias: 7, versao: null, podeEditar: true }, "a outra empresa não muda");
@@ -134,11 +134,19 @@ test("contrato novo copia o prazo; mudar a configuração não mexe nele; nova v
     if (!com176) return;
     await salvar(x.c, 3, 1);
     assert.equal(await prazoDaVersao(x.versaoId), 12, "configuração nova só vale para contrato novo");
-    const nova = async (g: Gerado, numeroVersao: number) => (await repo().criarContratoVersao({ contratoId: g.contratoId, numeroVersao, snapshot: linha.snapshot, snapshotHash: linha.snapshot_hash,
-      motivoNovaVersao: "Correção sintética", geradoPorUsuarioId: g.c.usuario } as never, executor(a) as never)).id;
-    assert.equal(await prazoDaVersao(await nova(x, 2)), 12, "nova versão herda");
+    // Nova versão pelo caminho real: contrato assinado, a equipe abre outra versão.
+    const adm = carregar<typeof import("../../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
+    const nova = async (g: Gerado) => (await (adm.operarContrato as unknown as Operar)(g.versaoId, { acao: "nova_versao", tipo: "NOVA_VERSAO", motivo: "Correção sintética", chaveCriacao: randomUUID() },
+      g.c.token, contexto(), g.c.empresa) as { versaoId: string }).versaoId;
+    await assinar(x);
+    const v2 = await nova(x);
+    assert.notEqual(v2, x.versaoId);
+    assert.equal(await prazoDaVersao(v2), 12, "nova versão herda, mesmo com a configuração em 3");
+    assert.equal(await prazoDaVersao(x.versaoId), 12);
     await a.query("UPDATE contrato_versoes SET prazo_quitacao_pix_dias = NULL WHERE id = $1::uuid", [padrao.versaoId]);
-    assert.equal(await prazoDaVersao(await nova(padrao, 2)), null, "contrato anterior à regra continua sem prazo");
+    await assinar(padrao);
+    assert.equal(await prazoDaVersao(await nova(padrao)), null, "contrato anterior à regra continua sem prazo");
+    assert.notEqual(await codigoDe(() => a.query("UPDATE contrato_versoes SET prazo_quitacao_pix_dias = 3 WHERE id = $1::uuid", [x.versaoId])), "OK", "versão assinada é imutável, também no prazo");
   });
 });
 
@@ -193,7 +201,7 @@ test("sugestão do Financeiro: mesma regra; a confirmação grava, e a parcela m
     await a.query("ROLLBACK TO SAVEPOINT antes");
     const manual = (ultima: string) => pagamentos().criarPagamentoDoFechamento({ fechamentoId: x.fechamentoId, plano: { meioPagamento: "PIX", modalidade: "PARCELADO",
       parcelas: [{ valor: 40, vencimento: dia(1), confirmaReserva: true }, { valor: 60, vencimento: ultima, confirmaReserva: false }] } } as never, ctx);
-    assert.notEqual(await codigoDe(manual(dia(131))), "OK", "depois da festa continua recusado");
+    assert.notEqual(await codigoDe(() => manual(dia(131))), "OK", "depois da festa continua recusado");
     await manual(dia(130));
     assert.equal((await parcelas(x)).at(-1)!.vencimento, dia(130));
   });
