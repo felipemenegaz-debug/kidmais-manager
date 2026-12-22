@@ -188,23 +188,41 @@ test('r3: datas do painel em dd/mm às hh:mm (São Paulo) e valor da página pú
   assert.match(textoCompensacao(5000), /^R\$\s50,00$/);
 });
 
-test('usabilidade (20/12): "O que fazer agora" fala com quem lê (Gestão aprova; operador pede à Gestão; lista vazia cita o botão)', () => {
+test('usabilidade (20/12) e tela A (21/12): "O que fazer agora" fala com quem lê e aponta para "Chamar pelo WhatsApp"; prazo e pendência de aprovação continuam ditos', () => {
   const base = { noPlano: true, pendente: false, proxima: null, aprovadas: 0, reservas: 1, prazo: null };
-  const gestao = { ...base, gestao: true, opera: true }, operador = { ...base, gestao: false, opera: true };
-  assert.equal(oQueFazer('DESCOBERTA', gestao), 'Vaga descoberta. Aprove uma reserva com valor e compensação para poder convidar.');
-  assert.equal(oQueFazer('DESCOBERTA', operador), 'Vaga descoberta. Peça à Gestão para aprovar uma reserva com valor e compensação.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0, opera: false }), 'Vaga descoberta. A lista de reservas está vazia.');
-  assert.equal(oQueFazer('RECUSADA', { ...gestao, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: aprove ou adicione outra.');
-  assert.equal(oQueFazer('RECUSADA', { ...operador, aprovadas: 1 }), 'Convite recusado. Não há outra reserva aprovada para estes termos: peça à Gestão para aprovar outra ou adicione outra.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Aprove de novo uma reserva com os termos atuais.');
-  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Peça à Gestão para aprovar de novo uma reserva com os termos atuais.');
-  // Nenhuma frase manda a Gestão pedir à Gestão.
-  for (const sit of ['AGUARDANDO', 'RECUSADA', 'VENCIDA', 'DESCOBERTA'] as const) for (const reservas of [0, 1]) for (const aprovadas of [0, 1]) for (const reconvidar of [false, true]) for (const pendente of [false, true])
-    assert.doesNotMatch(String(oQueFazer(sit, { ...gestao, reservas, aprovadas, reconvidar, pendente, prazo: '05/06 às 12:00' })), /Gestão/, sit);
-  // O que não depende de quem lê continua igual.
-  assert.equal(oQueFazer('VENCIDA', { ...operador, proxima: 'Eva' }), 'Convite venceu sem resposta. Próxima reserva: Eva. Crie o convite com um toque.');
+  const gestao = { ...base, gestao: true, opera: true }, operador = { ...base, gestao: false, opera: true }, consulta = { ...base, gestao: false, opera: false };
+  // Há reserva sem aprovação: a Gestão confirma o valor no próprio formulário; o operador pede à Gestão.
+  assert.equal(oQueFazer('DESCOBERTA', gestao), 'Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.');
+  assert.equal(oQueFazer('DESCOBERTA', operador), 'Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.');
+  // Ninguém na lista.
+  // Rodada 2: para a Gestão a frase só repetiria o botão de destaque; a linha não aparece.
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reservas: 0 }), null);
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reservas: 0 }), 'Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...consulta, reservas: 0 }), 'Ninguém foi chamado ainda.');
+  // Todas as aprovadas já foram convidadas.
+  assert.equal(oQueFazer('RECUSADA', { ...gestao, aprovadas: 1 }), 'Não há outra reserva aprovada para estes termos: toque em Chamar pelo WhatsApp para chamar outra pessoa.');
+  assert.equal(oQueFazer('RECUSADA', { ...operador, aprovadas: 1 }), 'Não há outra reserva aprovada para estes termos: peça à Gestão para aprovar o valor de outra reserva.');
+  // Aceite que deixou de valer.
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Toque em Chamar pelo WhatsApp. Você confirma o valor de novo.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true }), 'Os termos mudaram depois do aceite: convide de novo. Peça à Gestão para aprovar de novo o valor de uma reserva.');
+  assert.equal(oQueFazer('DESCOBERTA', { ...operador, reconvidar: true, proxima: 'Eva' }), 'Os termos mudaram depois do aceite: convide de novo. Próxima reserva: Eva. Toque em Chamar pelo WhatsApp.');
+  // Convite aguardando: o prazo continua na frase, para quem opera e para quem só consulta.
+  assert.equal(oQueFazer('AGUARDANDO', { ...gestao, prazo: '05/06 às 12:00' }), 'Aguardando resposta até 05/06 às 12:00. Se a mensagem ainda não foi enviada, mande pelo WhatsApp. Para revogar o convite, abra Mais opções.');
+  // Rodada 2 (P2-1 da Fable): a frase vale com e sem o link à mão; não aponta Gerar link novo para Mais opções.
+  assert.doesNotMatch(String(oQueFazer('AGUARDANDO', { ...operador, prazo: '05/06 às 12:00' })), /[Gg]er[ae] o link|Gerar link|Mande a mensagem pelo WhatsApp e aguarde/);
+  assert.equal(oQueFazer('AGUARDANDO', { ...consulta, prazo: '05/06 às 12:00' }), 'Aguardando resposta até 05/06 às 12:00.');
+  // Nenhuma frase manda a Gestão pedir à Gestão, nem cita botão que saiu do destaque.
+  for (const sit of ['AGUARDANDO', 'RECUSADA', 'VENCIDA', 'DESCOBERTA'] as const) for (const reservas of [0, 1]) for (const aprovadas of [0, 1]) for (const reconvidar of [false, true]) for (const pendente of [false, true]) for (const proxima of [null, 'Eva']) {
+    const e = { reservas, aprovadas, reconvidar, pendente, proxima, prazo: '05/06 às 12:00' };
+    assert.doesNotMatch(String(oQueFazer(sit, { ...gestao, ...e })), /Gestão/, sit);
+    for (const quem of [gestao, operador, consulta]) assert.doesNotMatch(String(oQueFazer(sit, { ...quem, ...e })), /com um toque|Adicionar reserva|Aprove uma reserva/, sit);
+    // Quem só consulta não recebe ordem de tocar em botão.
+    assert.doesNotMatch(String(oQueFazer(sit, { ...consulta, ...e })), /[Tt]oque em/, sit);
+  }
+  // Próxima reserva aprovada: um toque no botão de destaque.
+  assert.equal(oQueFazer('VENCIDA', { ...operador, proxima: 'Eva' }), 'Próxima reserva: Eva. Toque em Chamar pelo WhatsApp.');
+  assert.equal(oQueFazer('VENCIDA', { ...consulta, proxima: 'Eva' }), 'Próxima reserva: Eva.');
   assert.equal(oQueFazer('COBERTA', gestao), null);
   assert.equal(oQueFazer('DESCOBERTA', { ...gestao, noPlano: false }), null);
+  assert.equal(oQueFazer('DESCOBERTA', { ...gestao, pendente: true }), 'A festa foi remarcada ou mudou de unidade: revise o turno antes de convidar.');
 });

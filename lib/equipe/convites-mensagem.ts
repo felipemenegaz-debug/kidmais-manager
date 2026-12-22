@@ -39,11 +39,35 @@ export function mensagemPronta(m: DadosMensagem) {
     + `Veja os detalhes e responda até ${prazo.data} às ${prazo.hora}: ${m.link}`;
 }
 
+/**
+ * Aviso para quem foi escalado direto (tela A, 21/12/2026): texto simples, SEM link e sem aceite. A pessoa do buffet copia
+ * ou abre no WhatsApp dela; o sistema não envia nem registra nada.
+ */
+export function mensagemDeAviso(m: { nome: string; buffet: string; funcao: string; inicio: Date | string; fim: Date | string }) {
+  const ini = dataHoraOuTexto(m.inicio), fim = dataHoraOuTexto(m.fim);
+  // Rodada 2 (P3-7 da Fable): o buffet é o sujeito da frase, sem artigo ("do Buffet X" errava o gênero em "da Casa Y").
+  const quem = m.buffet.trim() ? `${m.buffet.trim()} confirma` : 'Confirmamos';
+  return `Olá, ${m.nome}! ${quem} você como ${m.funcao} no dia ${ini.data}, das ${ini.hora} às ${fim.hora}.`;
+}
+
+/**
+ * Nome na saudação ("Olá, X!"): o primeiro nome de uma pessoa; o nome inteiro de um cadastro que não é pessoa (fornecedor,
+ * empresa), para não sair "Olá, Buffet!" ou "Olá, Som!". Sem saber o tipo, vale o primeiro nome, como antes.
+ */
+export function nomeNaSaudacao(nome: string, tipo?: string | null) {
+  const inteiro = nome.trim().replace(/\s+/g, ' ');
+  return tipo && tipo !== 'PESSOA' ? inteiro : inteiro.split(' ')[0] || nome;
+}
+
+/** Número para o wa.me (com 55 quando falta); vazio quando o telefone não serve. */
+export function numeroWhatsApp(telefone: string | null | undefined) {
+  const d = (telefone ?? '').replace(/\D+/g, '');
+  return d.length === 10 || d.length === 11 ? '55' + d : d.length >= 12 && d.length <= 13 ? d : '';
+}
+
 /** Link do WhatsApp com a mensagem; sem telefone válido, só o texto (a pessoa escolhe o contato). */
 export function linkWhatsApp(telefone: string | null, texto: string) {
-  const d = (telefone ?? '').replace(/\D+/g, '');
-  const numero = d.length === 10 || d.length === 11 ? '55' + d : d.length >= 12 && d.length <= 13 ? d : '';
-  return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+  return `https://wa.me/${numeroWhatsApp(telefone)}?text=${encodeURIComponent(texto)}`;
 }
 
 /** Link do convite: o segredo vai no fragmento. */
