@@ -1,28 +1,47 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
 import { deflateSync } from "node:zlib";
 import { LIMITES, extrairTextoPdf, lerToUnicode, temTextoNativo, type TextoPdf } from "./pdf-texto.ts";
 
 /**
- * PDF hostil (B1). Casos que poderiam travar rodam num Worker com prazo e `terminate()`:
+ * Tempo de processador gasto por este processo (todas as threads), em ms. Os limites deste arquivo usam CPU, e não
+ * relógio de parede: com o computador ocupado o processo espera a vez, e a espera não é lentidão do leitor de PDF.
+ */
+const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1_000; };
+
+/** O prazo interno do leitor (`performance.now`) também passa a contar CPU: a espera não interrompe a leitura. */
+const prazoEmCpu = (t: TestContext) => { t.mock.method(performance, "now", cpuMs); };
+
+/** Folga do relógio de parede: só encerra um Worker que parou sem gastar CPU. */
+const PAREDE_MS = 120_000;
+
+/**
+ * PDF hostil (B1). Casos que poderiam travar rodam num Worker com teto de CPU e `terminate()`:
  * se uma regressão reintroduzir laço infinito, o teste falha por timeout em vez de travar a suíte.
  */
-function extrairIsolado(bytes: Uint8Array, opcoes: { limiteTrabalho?: number; prazoMs?: number } = {}, timeoutMs = 8_000): Promise<TextoPdf | "TIMEOUT"> {
+function extrairIsolado(bytes: Uint8Array, opcoes: { limiteTrabalho?: number; prazoMs?: number } = {}, tetoCpuMs = 8_000): Promise<TextoPdf | "TIMEOUT"> {
   const modulo = new URL("./pdf-texto.ts", import.meta.url).href;
   const codigo = `const { parentPort, workerData } = require("node:worker_threads");
 import(workerData.modulo)
   .then((m) => parentPort.postMessage({ ok: m.extrairTextoPdf(new Uint8Array(workerData.bytes), workerData.opcoes) }))
   .catch((e) => parentPort.postMessage({ erro: String(e && e.message) }));`;
   return new Promise((resolve, reject) => {
+    const inicioCpu = cpuMs();
+    const inicio = Date.now();
     const worker = new Worker(codigo, { eval: true, workerData: { modulo, bytes, opcoes } });
-    const timer = setTimeout(() => { void worker.terminate(); resolve("TIMEOUT"); }, timeoutMs);
+    const timer = setInterval(() => {
+      if (cpuMs() - inicioCpu < tetoCpuMs && Date.now() - inicio < PAREDE_MS) return;
+      clearInterval(timer);
+      void worker.terminate();
+      resolve("TIMEOUT");
+    }, 50);
     worker.once("message", (m: { ok?: TextoPdf; erro?: string }) => {
-      clearTimeout(timer);
+      clearInterval(timer);
       void worker.terminate();
       if (m.erro) reject(new Error(m.erro)); else resolve(m.ok!);
     });
-    worker.once("error", (e) => { clearTimeout(timer); reject(e); });
+    worker.once("error", (e) => { clearInterval(timer); reject(e); });
   });
 }
 
@@ -64,7 +83,7 @@ test("CMap com entradas demais é truncado com aviso", () => {
 
 test("PDF com CMap 2^53 dentro do limite de bytes: termina, sem travar, e sem inventar texto", async () => {
   const pdf = pdfCom(range("20000000000000", "20000000000010", "0041"), "BT /F1 10 Tf <0041> Tj ET");
-  const r = await extrairIsolado(pdf);
+  const r = await extrairIsolado(pdf, { prazoMs: PAREDE_MS });
   assert.notEqual(r, "TIMEOUT");
   if (r === "TIMEOUT") return;
   assert.ok(r.avisos.includes("CMAP_RANGE_INVALIDO"));
@@ -75,7 +94,7 @@ test("explosão de trabalho dentro do limite de bytes: orçamento interrompe, co
   // ~6 MB de tokens minúsculos comprimem para poucos KB.
   const pdf = pdfCom("", "1 ".repeat(3_000_000));
   assert.ok(pdf.length < 64 * 1024, `arquivo pequeno: ${pdf.length} bytes`);
-  const limitado = await extrairIsolado(pdf, { limiteTrabalho: 200_000 });
+  const limitado = await extrairIsolado(pdf, { limiteTrabalho: 200_000, prazoMs: PAREDE_MS });
   assert.notEqual(limitado, "TIMEOUT");
   if (limitado !== "TIMEOUT") {
     assert.equal(limitado.interrompido, "LIMITE_TRABALHO");
@@ -88,10 +107,8 @@ test("explosão de trabalho dentro do limite de bytes: orçamento interrompe, co
 
 test("muitos cabeçalhos sem endobj não viram varredura quadrática", async () => {
   const hostil = new Uint8Array(Buffer.from(`%PDF-1.4\n${"1 0 obj\n<< >>\n".repeat(19_000)}endobj\n%%EOF`, "latin1"));
-  const inicio = Date.now();
-  const r = await extrairIsolado(hostil);
+  const r = await extrairIsolado(hostil, { prazoMs: PAREDE_MS });
   assert.notEqual(r, "TIMEOUT");
-  assert.ok(Date.now() - inicio < 8_000);
 });
 
 test("prazo de relógio e cancelamento interrompem a extração", () => {
@@ -113,23 +130,26 @@ test("estrutura corrompida nunca lança para quem chama", () => {
 
 // ---------------------------------------------------------------- rodada 3: CMap sem regex, dicionários limitados
 
-test("A1: PDF de poucos KB com beginbfchar repetido sem fechamento não bloqueia (antes: regex quadrática > 4 s)", async () => {
+test("A1: PDF de poucos KB com beginbfchar repetido sem fechamento não bloqueia (antes: regex quadrática > 4 s)", (t) => {
+  prazoEmCpu(t);
   const cmap = "beginbfchar <0001> ".repeat(300_000);
   const pdf = pdfCom(cmap, "BT /F1 10 Tf <0001> Tj ET");
   assert.ok(pdf.length < 64 * 1024, `arquivo pequeno: ${pdf.length} bytes`);
-  const inicio = performance.now();
+  const inicio = cpuMs();
   const r = extrairTextoPdf(pdf);
-  const ms = performance.now() - inicio;
-  assert.ok(ms < 2_000, `terminou em ${Math.round(ms)} ms`);
+  const ms = cpuMs() - inicio;
+  assert.ok(ms < 2_000, `gastou ${Math.round(ms)} ms de CPU`);
   assert.ok(r.avisos.includes("CMAP_BLOCO_SEM_FIM") || r.avisos.includes("CMAP_GRANDE") || r.interrompido !== null, JSON.stringify(r.avisos));
 });
 
-test("A1: beginbfrange repetido sem fechamento, hex sem '>' e arrays sem ']' são lidos em uma passada", () => {
+test("A1: beginbfrange repetido sem fechamento, hex sem '>' e arrays sem ']' são lidos em uma passada", (t) => {
+  prazoEmCpu(t);
   for (const cmap of ["beginbfrange <00> <01> ".repeat(200_000), "beginbfchar <" + "0".repeat(2_000_000), "beginbfrange <0000> <0001> [" + "<0041> ".repeat(300_000)]) {
     const avisos: string[] = [];
-    const inicio = performance.now();
+    const inicio = cpuMs();
     lerToUnicode(cmap, avisos);
-    assert.ok(performance.now() - inicio < 2_000, cmap.slice(0, 30));
+    const ms = cpuMs() - inicio;
+    assert.ok(ms < 2_000, `${cmap.slice(0, 30)}: gastou ${Math.round(ms)} ms de CPU`);
   }
   const avisos: string[] = [];
   assert.equal(lerToUnicode("beginbfchar <0001> <0041> beginbfchar <0002> <0042> endbfchar", avisos).size, 2);
@@ -137,12 +157,14 @@ test("A1: beginbfrange repetido sem fechamento, hex sem '>' e arrays sem ']' sã
   assert.equal(lerToUnicode(`beginbfchar <${"1".repeat(200)}> <0041> endbfchar`, avisos).size, 0, "token hex longo demais é inválido");
 });
 
-test("A1: dicionário gigante com /Filter[ e /Kids[ repetidos sem fechamento não vira varredura quadrática", () => {
+test("A1: dicionário gigante com /Filter[ e /Kids[ repetidos sem fechamento não vira varredura quadrática", (t) => {
+  prazoEmCpu(t);
   const dicionario = "/Filter [ /Kids [ ".repeat(200_000);
   const pdf = new Uint8Array(Buffer.from(`%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages ${dicionario} >>\nendobj\n%%EOF`, "latin1"));
-  const inicio = performance.now();
+  const inicio = cpuMs();
   const r = extrairTextoPdf(pdf);
-  assert.ok(performance.now() - inicio < 2_000);
+  const ms = cpuMs() - inicio;
+  assert.ok(ms < 2_000, `gastou ${Math.round(ms)} ms de CPU`);
   assert.ok(r.avisos.includes("DICIONARIO_GRANDE"));
 });
 
