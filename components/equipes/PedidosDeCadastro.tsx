@@ -33,8 +33,10 @@ function Qr({ texto }: { texto: string }) {
 
 export default function PedidosDeCadastro({ aoMudar, aoLer }: { aoMudar: () => void; aoLer: (usam: string[]) => void }) {
   const [d, setD] = useState<Resposta | null>(null), [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [verQr, setVerQr] = useState(false), [copiado, setCopiado] = useState('');
-  const [aprovado, setAprovado] = useState<Aprovado | null>(null);
-  useEffect(() => { let vale = true; void pedir().then(r => { if (!vale) return; setD(r.data); if (r.data?.disponivel) aoLer(r.data.usamOAplicativo); }); return () => { vale = false; }; }, [aoLer]);
+  const [aprovado, setAprovado] = useState<Aprovado | null>(null), [vez, setVez] = useState(0);
+  useEffect(() => { let vale = true; void pedir().then(r => { if (!vale) return; setD(r.data); setErro(r.erro); if (r.data?.disponivel) aoLer(r.data.usamOAplicativo); }); return () => { vale = false; }; }, [aoLer, vez]);
+  if (!d && erro) return <section className={base.card}><h2>Cadastro pelo aplicativo</h2><p className={styles.erro} role="alert">Não foi possível ler os pedidos de cadastro. {erro}</p>
+    <div className={styles.acoes}><button type="button" onClick={() => setVez(vez + 1)}>Tentar de novo</button></div></section>;
   if (!d?.disponivel) return null;
 
   async function mandar(corpo: Record<string, unknown>) {
@@ -62,14 +64,15 @@ export default function PedidosDeCadastro({ aoMudar, aoLer }: { aoMudar: () => v
         <button type="button" className={styles.leve} onClick={() => setAprovado(null)}>Fechar</button></div></section>}
     {erro && <p className={styles.erro} role="alert">{erro}</p>}
     {d.pedidos.length > 0 && <section className={base.card}><h2>{d.pedidos.length === 1 ? '1 pedido para analisar' : `${d.pedidos.length} pedidos para analisar`}</h2>
+      {aprovado && <p className={styles.detalhe}>Mande o link de {aprovado.nome} e toque em Fechar para analisar o próximo.</p>}
       <ul className={styles.lista}>{d.pedidos.map(p => <li key={p.id} className={styles.pedido}>
         <div><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.funcoes.join(', ')}</span><span className={styles.detalhe}>{telefoneBr(p.telefone)}</span>
           {p.menorDeIdade && <span className={styles.alerta}>Tem 16 ou 17 anos. Não pode trabalhar entre 22h e 5h.</span>}
           {p.cadastros.length > 0 && <span className={styles.alerta}>Este telefone já está em {p.cadastros.map(c => c.nome + (c.ativo ? '' : ' (inativo)')).join(' e ')}.</span>}</div>
         <div className={styles.acoes}>
-          {p.cadastros.filter(c => c.ativo).map(c => <button key={c.id} type="button" className={base.destaque} disabled={enviando} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, cadastroId: c.id })}>Aprovar em {c.nome}</button>)}
-          <button type="button" className={p.cadastros.length ? styles.leve : base.destaque} disabled={enviando} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, ...(p.cadastros.length ? { criarOutro: true } : {}) })}>{p.cadastros.length ? 'Aprovar como novo' : 'Aprovar e gerar link'}</button>
-          <button type="button" className={styles.leve} disabled={enviando} onClick={() => void recusar(p.id, p.nome)}>Recusar</button></div></li>)}</ul></section>}
+          {p.cadastros.filter(c => c.ativo).map(c => <button key={c.id} type="button" className={base.destaque} disabled={enviando || !!aprovado} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, cadastroId: c.id })}>Aprovar em {c.nome}</button>)}
+          <button type="button" className={p.cadastros.length ? styles.leve : base.destaque} disabled={enviando || !!aprovado} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, ...(p.cadastros.length ? { criarOutro: true } : {}) })}>{p.cadastros.length ? 'Aprovar como novo' : 'Aprovar e gerar link'}</button>
+          <button type="button" className={styles.leve} disabled={enviando || !!aprovado} onClick={() => void recusar(p.id, p.nome)}>Recusar</button></div></li>)}</ul></section>}
     <section className={base.card}><h2>Cadastro pelo aplicativo</h2>
       {d.codigo ? <><p>Divulgue o link ou o QR para quem quer trabalhar com você. Código: <strong className={styles.codigo}>{d.codigo}</strong></p>
         <div className={styles.acoes}><button type="button" onClick={() => void copiar('link', link)}>{copiado === 'link' ? 'Link copiado' : 'Copiar link'}</button>

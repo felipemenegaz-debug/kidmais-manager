@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { diaEHora, linkWhatsApp } from '@/lib/equipe/convites-mensagem';
 import type { comandarAcessoAoApp, consultarAcessoAoApp } from '@/lib/equipe-app/painel';
+import { telefoneBr } from '@/lib/equipe-app/codigo';
 import { linkDoApp, mensagemDoApp } from '@/lib/equipe-app/textos';
 import e from './AcessoAplicativo.module.css';
 
@@ -48,7 +49,7 @@ function Cartao({ prestadorId, nome, telefone }: Props) {
   return <section className={e.caixa} aria-label="Acesso ao aplicativo">
     <h3>Aplicativo da equipe</h3>
     <p>{d.entrouEm ? `${nome} usa o aplicativo desde ${diaEHora(d.entrouEm)}.` : l?.vale ? `O link gerado ainda não foi usado. Vale até ${diaEHora(l.expiraEm)}.` : l ? 'O último link venceu sem uso. Gere um novo.' : `${nome} ainda não tem acesso ao aplicativo.`}</p>
-    {d.contato && <p>Contato que {nome} informou: {d.contato.telefone}.{d.contato.endereco ? ` Endereço: ${d.contato.endereco}.` : ' Endereço ainda não informado.'}</p>}
+    {d.contato && <p>Contato que {nome} informou: {telefoneBr(d.contato.telefone)}.{d.contato.endereco ? ` Endereço: ${d.contato.endereco}.` : ' Endereço ainda não informado.'}</p>}
     {d.menorDeIdade && <div className={e.menor}><p>{nome} tem menos de 18 anos. Não pode trabalhar entre 22h e 5h. Também não deve servir bebida alcoólica.</p>
       {d.responsavel && <p>Responsável: {d.responsavel.nome}, {d.responsavel.telefone}.</p>}</div>}
     {mensagem && <><p className={e.mensagem}>{mensagem}</p><p className={e.nota}>Este link aparece só agora. Ele é pessoal: mande direto para {nome}. O sistema não envia nada.</p>

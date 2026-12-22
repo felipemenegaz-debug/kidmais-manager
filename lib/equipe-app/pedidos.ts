@@ -19,28 +19,39 @@ import { MSG_MENOR_DE_16 } from './textos';
  * - O pedido não cria conta nem acesso. A entrada continua sendo o link pessoal da F5a, que nasce na aprovação.
  * - A resposta de "enviar" é a mesma para pedido novo e repetido: não diz se aquele telefone já é conhecido do buffet.
  * - Aprovar com telefone já cadastrado no buffet exige dizer qual cadastro usar: nada é juntado sozinho.
- * - Decidido o pedido, os dados pessoais saem dele (o cadastro do profissional passa a valer; recusado, não fica nada).
+ * - Decidido o pedido, os dados pessoais saem dele (o cadastro do profissional passa a valer; recusado, não fica nada). Só o nascimento
+ *   aprovado espera a pessoa entrar: quem foi aprovado com 17 anos não cria conta de adulto.
  * Travas: empresa/sessão (abrir) → profissional → pedido → link.
  */
 const MSG_CODIGO = 'Não encontramos esse código. Confira com o buffet.';
 const MAXIMO_PENDENTES = 200;
+/** Telefone sem o 55: com e sem ele, é o mesmo celular. O cadastro do profissional guarda dos dois jeitos. */
+const semDdi = (v: string | null) => somenteDigitos(v ?? '').replace(/^55(?=\d{10,11}$)/, '');
+const TELEFONE_SEM_DDI = "regexp_replace(telefone,'^55([0-9]{10,11})$','\\1')";
 const limpo = (v: string) => v.trim().replace(/\s+/g, ' ');
 
-async function buffetDoCodigo(tx: DbExecutor, codigo: string) {
+async function buffetDoCodigo(tx: DbExecutor, codigo: string, travar = false) {
   return (await tx.query<{ id: string; nome: string }>(`SELECT e.id,e.nome FROM equipe_cadastro_codigos c JOIN empresas e ON e.id=c.empresa_id AND e.status='ATIVA'
-    WHERE c.codigo=$1 AND c.ativo`, [codigo])).rows[0] ?? null;
+    WHERE c.codigo=$1 AND c.ativo${travar ? ' FOR UPDATE OF c' : ''}`, [codigo])).rows[0] ?? null;
+}
+
+/** Empresa do código de um envio, para a rota cobrar o limite por buffet antes de gravar. Null: código que não vale. */
+export async function empresaDoPedido(raw: unknown) {
+  const i = pedidoSchema.parse(raw);
+  return withTransaction(async tx => (await cadastroAppInstalado(tx) ? await buffetDoCodigo(tx, i.codigo) : null)?.id ?? null);
 }
 
 export async function pedirCadastro(raw: unknown) {
   const i = pedidoSchema.parse(raw);
   return withTransaction(async tx => {
-    const b = await cadastroAppInstalado(tx) ? await buffetDoCodigo(tx, i.codigo) : null;
+    const b = await cadastroAppInstalado(tx) ? await buffetDoCodigo(tx, i.codigo, i.acao === 'enviar') : null; // no envio, um por vez em cada buffet: o teto de pendentes vale
     exigir(b, MSG_CODIGO, 404);
     if (i.acao === 'ver') return { buffet: b.nome };
-    const nome = limpo(i.nome), telefone = somenteDigitos(i.telefone), funcoes = [...new Set(i.funcoes.map(limpo).filter(Boolean))];
+    const nome = limpo(i.nome), telefone = semDdi(i.telefone), funcoes = [...new Set(i.funcoes.map(limpo).filter(Boolean))];
     exigir(nome.length >= 5 && nome.length <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
-    exigir(/^\d{10,13}$/.test(telefone), 'Confira o telefone, com DDD.', 400);
+    exigir(/^\d{10,11}$/.test(telefone), 'Confira o telefone, com DDD.', 400);
     exigir(funcoes.length >= 1 && funcoes.length <= 12 && funcoes.every(f => f.length <= 60), 'Conte o que você faz. Exemplo: monitor, garçom.', 400);
+    exigir(Buffer.byteLength(funcoes.join(',')) <= 2000, 'A lista do que você faz ficou comprida. Escreva menos.', 400);
     const hoje = (await tx.query<{ hoje: string }>("SELECT to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje")).rows[0].hoje;
     const idade = idadeEm(i.nascimento, hoje);
     exigir(idade !== null && i.nascimento >= '1900-01-01', 'Confira a data de nascimento.', 400);
@@ -61,12 +72,12 @@ async function situacao(tx: DbExecutor, empresaId: string) {
   const pedidos = (await tx.query<Pedido>(`SELECT id,nome,telefone,to_char(nascimento,'YYYY-MM-DD') AS nascimento,to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje,funcoes,criado_em
     FROM equipe_cadastro_pedidos WHERE empresa_id=$1::uuid AND estado='PENDENTE' ORDER BY criado_em,id LIMIT ${MAXIMO_PENDENTES}`, [empresaId])).rows;
   const iguais = pedidos.length ? (await tx.query<{ id: string; nome: string; telefone: string; ativo: boolean }>(`SELECT id,nome,telefone,ativo FROM prestadores
-    WHERE empresa_id=$1::uuid AND tipo='PESSOA' AND telefone=ANY($2::text[]) ORDER BY ativo DESC,nome,id`, [empresaId, pedidos.map(p => p.telefone)])).rows : [];
+    WHERE empresa_id=$1::uuid AND tipo='PESSOA' AND ${TELEFONE_SEM_DDI}=ANY($2::text[]) ORDER BY ativo DESC,nome,id`, [empresaId, pedidos.map(p => p.telefone)])).rows : [];
   const usam = (await tx.query<{ id: string }>('SELECT prestador_id AS id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND encerrado_em IS NULL', [empresaId])).rows;
   return {
     disponivel: true as const, codigo: c?.ativo ? c.codigo : null, usamOAplicativo: usam.map(u => u.id),
     pedidos: pedidos.map(p => ({ id: p.id, nome: p.nome, telefone: p.telefone, funcoes: p.funcoes, enviadoEm: localSaoPaulo(new Date(p.criado_em)),
-      menorDeIdade: (idadeEm(p.nascimento, p.hoje) ?? 0) < MAIORIDADE, cadastros: iguais.filter(x => x.telefone === p.telefone).map(x => ({ id: x.id, nome: x.nome, ativo: x.ativo })) })),
+      menorDeIdade: (idadeEm(p.nascimento, p.hoje) ?? 0) < MAIORIDADE, cadastros: iguais.filter(x => semDdi(x.telefone) === p.telefone).map(x => ({ id: x.id, nome: x.nome, ativo: x.ativo })) })),
   };
 }
 export type CadastrosDoApp = Awaited<ReturnType<typeof situacao>>;
@@ -100,7 +111,7 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
     exigir(veValores(tenant.papelAtual), 'Somente a Gestão cuida dos pedidos de cadastro.', 403);
     exigir(await cadastroAppInstalado(tx), 'O cadastro pelo aplicativo ainda não está disponível.', 503);
     const empresaId = tenant.empresaComprovada, usuarioId = s.usuario_id;
-    let aprovado: { prestadorId: string; nome: string; telefone: string; segredo: string; buffet: string } | null = null;
+    let aprovado: null | { prestadorId: string; nome: string; telefone: string; segredo: string; buffet: string } = null, jaUsa = false;
     if (i.acao === 'abrir') await abrirCodigo(tx, empresaId, usuarioId);
     else if (i.acao === 'pausar') await tx.query('UPDATE equipe_cadastro_codigos SET ativo=false,atualizado_por=$2::uuid,atualizado_em=clock_timestamp() WHERE empresa_id=$1::uuid', [empresaId, usuarioId]);
     else {
@@ -112,10 +123,16 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
       exigir(p.estado === 'PENDENTE', 'Este pedido já foi respondido.');
       if (i.acao === 'aprovar') {
         if (i.cadastroId) {
-          exigir(usado && usado.telefone === p.telefone, 'O cadastro escolhido mudou. Confira de novo.');
+          exigir(usado && semDdi(usado.telefone) === p.telefone, 'O cadastro escolhido mudou. Confira de novo.');
           exigir(usado.ativo, 'Este cadastro está inativo. Reative antes de aprovar.');
+          // Quem já usa o aplicativo: o link abre a conta dela, então o pedido só vale com o celular e o nascimento que a conta tem hoje.
+          const dono = (await tx.query<{ telefone: string; nascimento: string }>(`SELECT q.telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento FROM equipe_pessoa_vinculos w
+            JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, usado.id])).rows[0];
+          exigir(!dono || (semDdi(dono.telefone) === p.telefone && dono.nascimento === p.nascimento),
+            'Este cadastro já usa o aplicativo com outros dados. Confirme com a pessoa e gere o link pela ficha dela. Depois recuse este pedido.');
+          jaUsa = !!dono;
         } else {
-          const igual = (await tx.query("SELECT 1 FROM prestadores WHERE empresa_id=$1::uuid AND tipo='PESSOA' AND telefone=$2 LIMIT 1", [empresaId, p.telefone])).rowCount;
+          const igual = (await tx.query("SELECT 1 FROM prestadores WHERE empresa_id=$1::uuid AND tipo='PESSOA' AND " + TELEFONE_SEM_DDI + "=$2 LIMIT 1", [empresaId, p.telefone])).rowCount;
           exigir(!igual || i.criarOutro, 'Já existe um cadastro com este telefone. Escolha qual usar.');
           usado = (await tx.query<{ id: string; nome: string; telefone: string; ativo: boolean }>(`INSERT INTO prestadores(empresa_id,tipo,nome,telefone,funcoes,ativo,criado_por)
             VALUES($1,'PESSOA',$2,$3,$4::text[],true,$5) RETURNING id,nome,telefone,ativo`, [empresaId, p.nome, p.telefone, p.funcoes, usuarioId])).rows[0];
@@ -123,8 +140,10 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
             [empresaId, usado.id, usuarioId, JSON.stringify({ nome: p.nome, tipo: 'PESSOA', funcoes: p.funcoes, ativo: true, origem: 'PEDIDO_DO_APLICATIVO' })]);
         }
       }
-      await tx.query(`UPDATE equipe_cadastro_pedidos SET estado=$3,prestador_id=$4::uuid,decidido_em=clock_timestamp(),decidido_por=$5::uuid,nome=NULL,telefone=NULL,nascimento=NULL,funcoes=NULL
-        WHERE id=$1::uuid AND empresa_id=$2::uuid`, [p.id, empresaId, i.acao === 'aprovar' ? 'APROVADO' : 'RECUSADO', usado?.id ?? null, usuarioId]);
+      // O nascimento aprovado espera a pessoa entrar (conta.ts confere e apaga). Um pedido novo do mesmo cadastro substitui o anterior.
+      if (usado) await tx.query('UPDATE equipe_cadastro_pedidos SET nascimento=NULL WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND nascimento IS NOT NULL', [empresaId, usado.id]);
+      await tx.query(`UPDATE equipe_cadastro_pedidos SET estado=$3,prestador_id=$4::uuid,decidido_em=clock_timestamp(),decidido_por=$5::uuid,nome=NULL,telefone=NULL,nascimento=CASE WHEN $6::boolean THEN nascimento END,funcoes=NULL
+        WHERE id=$1::uuid AND empresa_id=$2::uuid`, [p.id, empresaId, i.acao === 'aprovar' ? 'APROVADO' : 'RECUSADO', usado?.id ?? null, usuarioId, !!usado && !jaUsa]);
       if (usado) {
         const segredo = await emitirLink(tx, { empresaId, prestadorId: usado.id, usuarioId });
         const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0].nome;

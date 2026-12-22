@@ -72,6 +72,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   const porEntidade = new Map<string, Map<string, Balde>>();
   const ingestao = new Map<string, Balde>();
   const protocolos = new Map<string, Balde>();
+  const cadastros = new Map<string, Balde>();
   /** Recusa uma chave NOVA quando o mapa está cheio mesmo depois de tirar os vencidos (fail-closed sob ataque). */
   function semEspaco<T>(mapa: Map<string, T>, maximo: number, venceu: (v: T) => boolean) {
     if (mapa.size < maximo) return false;
@@ -125,7 +126,16 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       if (!protocolos.has(chave) && semEspaco(protocolos, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(PROTOCOLO.janelaMs / 1000);
       return contar(protocolos, chave, origem ? PROTOCOLO : { ...PROTOCOLO, limite: PROTOCOLO.limite * SEM_ORIGEM_FATOR }, t);
     },
-    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size,
+    /** Pedido de cadastro do freelancer, em mapa próprio: 10 por hora por origem e 60 por hora por buffet (id obtido no servidor). */
+    cadastroDeEquipe(origem: string | null, empresaId: string): number | null {
+      const t = agora();
+      const contarCadastro = (chave: string, regra: Regra) => {
+        if (!cadastros.has(chave) && semEspaco(cadastros, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(regra.janelaMs / 1000);
+        return contar(cadastros, chave, regra, t);
+      };
+      return (origem ? contarCadastro(`ip:${origem}`, REGRAS.PEDIDO) : null) ?? contarCadastro(`empresa:${empresaId}`, PEDIDO_POR_EMPRESA);
+    },
+    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size,
   };
 }
 
@@ -161,6 +171,12 @@ export async function limitarPublico(
   const origem = ipDaRequisicao(request);
   const url = request.nextUrl ?? (request.url ? new URL(request.url) : null);
   const espera = limitador.verificar(origem, grupo, await chaveDaEmpresaPublica(url?.searchParams.get("empresa") || null, carregar));
+  return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** Envio do pedido de cadastro do freelancer: por origem e por buffet (id obtido no servidor), sem gastar a cota de pedidos de festa do mesmo buffet. */
+export function limitarPedidoDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId: string) {
+  const espera = limitador.cadastroDeEquipe(ipDaRequisicao(request), empresaId);
   return espera === null ? null : respostaDoLimite(espera);
 }
 

@@ -9,7 +9,7 @@ import type { Endereco } from './endereco-texto';
 import { dadosSchema, entradaSchema, sairSchema, type Cadastro } from './schema';
 import { hashSegredoApp, novoSegredoApp } from './segredo';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, eventoApp, exigirSessaoApp, lerSessaoApp, travarPessoa, type SessaoApp } from './sessao';
-import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, MSG_RESPONSAVEL, primeiroNome, TERMOS_APP_VERSAO } from './textos';
+import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, MSG_RESPONSAVEL, primeiroNome, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos';
 
 /**
  * Entrada no aplicativo pelo link pessoal (M02-F5a). A credencial é a posse do link (72 h, 2 ativações).
@@ -60,6 +60,15 @@ async function situacaoDo(tx: DbExecutor, l: Link, s: SessaoApp | null): Promise
   return inteira ? { situacao: 'LIGAR', pessoaId: s.pessoaId } : { situacao: 'CONTA_PARCIAL', pessoaId: null };
 }
 
+/** O buffet aprovou o pedido vendo se a pessoa é menor: a conta ligada tem de ter o mesmo nascimento. Conferido, ele sai do pedido. */
+async function conferirNascimentoAprovado(tx: DbExecutor, l: Link, pessoaId: string) {
+  if (!await cadastroAppInstalado(tx)) return;
+  const difere = (await tx.query(`SELECT 1 FROM equipe_cadastro_pedidos c JOIN equipe_pessoas q ON q.id=$3::uuid
+    WHERE c.empresa_id=$1::uuid AND c.prestador_id=$2::uuid AND c.nascimento<>q.nascimento`, [l.empresa_id, l.prestador_id, pessoaId])).rowCount;
+  exigir(!difere, 'A data de nascimento é diferente da que você informou no pedido. Se errou no pedido, envie outro com o código do buffet.');
+  await tx.query('UPDATE equipe_cadastro_pedidos SET nascimento=NULL WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND nascimento IS NOT NULL', [l.empresa_id, l.prestador_id]);
+}
+
 /** Gasta uma ativação (prazo e limite conferidos pelo relógio do banco no próprio UPDATE), abre a sessão se faltar e registra. */
 async function ativar(tx: DbExecutor, l: Link, pessoaId: string, criarVinculo: boolean, s: SessaoApp | null) {
   const a = (await tx.query<{ ativacoes: number }>(`WITH agora AS (SELECT clock_timestamp() AS t)
@@ -72,6 +81,7 @@ async function ativar(tx: DbExecutor, l: Link, pessoaId: string, criarVinculo: b
     await travarPessoa(tx, pessoaId);
     const outro = (await tx.query('SELECT 1 FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND pessoa_id=$2::uuid AND encerrado_em IS NULL', [l.empresa_id, pessoaId])).rowCount;
     exigir(!outro, 'Sua conta já está ligada a outro cadastro neste buffet. Fale com o buffet para acertar.');
+    await conferirNascimentoAprovado(tx, l, pessoaId);
     await tx.query('INSERT INTO equipe_pessoa_vinculos(empresa_id,prestador_id,pessoa_id,link_id) VALUES($1,$2,$3,$4)', [l.empresa_id, l.prestador_id, pessoaId, l.id]);
   }
   let sessaoId = s?.id ?? null, sessao: { token: string; expiraEm: Date } | null = null;
@@ -186,13 +196,30 @@ export async function sairDoApp(raw: unknown, token: string | null) {
   });
 }
 
-/** Corrige nome, e-mail e telefone, só com a conta inteira aberta neste aparelho: o link de um buffet não muda o que o outro usa. CPF e nascimento não mudam por aqui. O histórico guarda só quais campos mudaram. */
-export async function atualizarDadosDoApp(raw: unknown, token: string | null) {
-  const i = dadosSchema.parse(raw), c = contato(i);
+/** Aceite dos termos novos por quem já tinha conta: é ele que libera celular e endereço para a Gestão. Só com a conta inteira aberta. */
+async function aceitarTermosNovos(i: { termosVersao: string; privacidadeVersao: string }, token: string | null) {
   return withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token);
-    const antes = (await tx.query<Contato & { inteira: boolean }>(`SELECT nome,email,telefone,${CONTA_INTEIRA} AS inteira FROM equipe_pessoas WHERE id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
+    exigir((await tx.query<{ inteira: boolean }>(`SELECT ${CONTA_INTEIRA} AS inteira`, [s.pessoaId, s.id])).rows[0].inteira, MSG_PARCIAL, 403);
+    const privacidade = versaoVigente('PRIVACIDADE').versao;
+    exigir(i.termosVersao === TERMOS_APP_VERSAO && i.privacidadeVersao === privacidade, 'Os termos foram atualizados. Recarregue a página e leia de novo.');
+    const mudou = (await tx.query(`UPDATE equipe_pessoas SET termos_versao=$2,privacidade_versao=$3,aceite_em=agora.t,atualizado_em=agora.t FROM (SELECT clock_timestamp() AS t) agora
+      WHERE id=$1::uuid AND (termos_versao,privacidade_versao)<>($2,$3)`, [s.pessoaId, TERMOS_APP_VERSAO, privacidade])).rowCount ?? 0;
+    if (mudou) await eventoApp(tx, { tipo: 'DADOS_ATUALIZADOS', origem: 'SESSAO_APP', pessoaId: s.pessoaId, sessaoId: s.id, dados: { campos: ['termos'] } });
+    return { alterados: mudou };
+  });
+}
+
+/** Corrige nome, e-mail e telefone, só com a conta inteira aberta neste aparelho: o link de um buffet não muda o que o outro usa. CPF e nascimento não mudam por aqui. O histórico guarda só quais campos mudaram. */
+export async function atualizarDadosDoApp(raw: unknown, token: string | null) {
+  const i = dadosSchema.parse(raw);
+  if ('aceite' in i) return aceitarTermosNovos(i, token);
+  const c = contato(i);
+  return withTransaction(async tx => {
+    const s = await exigirSessaoApp(tx, token);
+    const antes = (await tx.query<Contato & { termos_versao: string; inteira: boolean }>(`SELECT nome,email,telefone,termos_versao,${CONTA_INTEIRA} AS inteira FROM equipe_pessoas WHERE id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
     exigir(antes.inteira, MSG_PARCIAL, 403);
+    exigir(!i.endereco || TERMOS_COM_CONTATO.includes(antes.termos_versao), 'Antes de informar o endereço, leia e aceite os termos novos.');
     const campos: string[] = CAMPOS.filter(k => antes[k] !== c[k]);
     if (i.endereco && await cadastroAppInstalado(tx) && await gravarEndereco(tx, s.pessoaId, conferirEndereco(i.endereco))) campos.push('endereco');
     if (campos.length) {

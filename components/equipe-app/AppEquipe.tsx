@@ -111,7 +111,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     {aviso && <p className={`${e.erro} ${e.avisoTopo}`} role="status">{aviso}</p>}
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
-        : <Perfil d={tela.d} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
+        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
   </>;
   return <div className={e.app}><div className={e.coluna} ref={raiz}>{conteudo}</div></div>;

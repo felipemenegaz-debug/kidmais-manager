@@ -28,4 +28,4 @@
 .mensagem{padding:12px 14px;border-radius:12px;background:var(--input-bg);overflow-wrap:anywhere}
 .codigo{letter-spacing:.12em;font-size:18px}
 .qr{display:block;width:min(240px,100%);margin-top:16px;border-radius:12px}
-@media(max-width:600px){.item .linha.linha.linha{padding:16px}.ficha{padding:0 16px 16px}}
+@media(max-width:600px){.item .linha.linha.linha{grid-template-columns:minmax(0,1fr);padding:16px}.lado{justify-content:flex-start}.ficha{padding:0 16px 16px}}

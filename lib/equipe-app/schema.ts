@@ -21,7 +21,11 @@ export const entradaSchema = z.discriminatedUnion('acao', [
 export type Entrada = z.infer<typeof entradaSchema>;
 export type Cadastro = Extract<Entrada, { acao: 'cadastrar' }>;
 
-export const dadosSchema = z.object({ nome: campo, email: campo, telefone: campo, endereco: endereco.optional() }).strict();
+/** Corrigir os dados, ou aceitar os termos novos (conta criada antes de a Gestão ver celular e endereço). */
+export const dadosSchema = z.union([
+  z.object({ nome: campo, email: campo, telefone: campo, endereco: endereco.optional() }).strict(),
+  z.object({ aceite: z.literal(true), termosVersao: campo, privacidadeVersao: campo }).strict(),
+]);
 export const sairSchema = z.object({ outros: z.boolean().default(false) }).strict();
 export const painelSchema = z.object({ acao: z.enum(['emitir', 'encerrar']) }).strict();
 export const idSchema = z.uuid();

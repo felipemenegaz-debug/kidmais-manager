@@ -137,6 +137,8 @@ test("178: regras do banco — idade, um pendente por telefone, dados apagados n
     await falha("UPDATE equipe_cadastro_pedidos SET estado = 'RECUSADO', decidido_em = now(), decidido_por = $2 WHERE id = $1", [id, u], /kidmais178_pedidos_dados_check/);
     const p = (await a.query<{ id: string }>("INSERT INTO prestadores (empresa_id, tipo, nome, criado_por) VALUES ($1, 'PESSOA', 'Outra empresa', $2) RETURNING id", [B, u])).rows[0].id;
     await falha("UPDATE equipe_cadastro_pedidos SET estado = 'APROVADO', decidido_em = now(), decidido_por = $2, prestador_id = $3, nome = NULL, telefone = NULL, nascimento = NULL, funcoes = NULL WHERE id = $1", [id, u, p], /kidmais178_pedidos_prestador_fk/);
+    await falha(novo, [A, "5561900001780", "1990-01-01"], /kidmais178_pedidos_telefone_check/);
+    await falha("UPDATE equipe_cadastro_pedidos SET estado = 'RECUSADO', decidido_em = now(), decidido_por = $2, nome = NULL, telefone = NULL, funcoes = NULL WHERE id = $1", [id, u], /kidmais178_pedidos_dados_check/);
     await a.query("UPDATE equipe_cadastro_pedidos SET estado = 'RECUSADO', decidido_em = now(), decidido_por = $2, nome = NULL, telefone = NULL, nascimento = NULL, funcoes = NULL WHERE id = $1", [id, u]);
     await a.query(novo, [A, "61900001780", "1990-01-01"]);
     await falha("INSERT INTO equipe_cadastro_codigos (empresa_id, codigo, atualizado_por) VALUES ($1, 'ABC10O', $2)", [A, u], /kidmais178_codigos_codigo_check/);

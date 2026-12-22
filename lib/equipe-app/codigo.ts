@@ -1,3 +1,5 @@
+import { segredoDoTexto } from './textos.ts';
+
 /** Código que o buffet divulga para receber pedidos de cadastro. Sem letras e números que se confundem (I, O, 0, 1). */
 export const LETRAS_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODIGO = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -9,6 +11,13 @@ export function codigoDoTexto(texto: string | null | undefined): string | null {
   return CODIGO.test(c) ? c : null;
 }
 export function linkDeCadastro(origem: string, codigo: string) { return `${origem.replace(/\/+$/, '')}/equipe-app#c=${codigo}`; }
+type Chegada = { segredo: string | null; codigo: string | null };
+/** O que fica na memória quando o endereço traz um link. O link pessoal vence: com ele, o código do buffet já cumpriu o papel. */
+export function aoChegar(atual: Chegada, hash: string): Chegada {
+  const segredo = segredoDoTexto('/equipe-app' + hash);
+  if (segredo) return { segredo, codigo: null };
+  return hash.startsWith('#c=') ? { ...atual, codigo: codigoDoTexto('/equipe-app' + hash) } : atual;
+}
 /** (61) 90000-0000 a partir dos dígitos guardados, com ou sem 55. */
 export function telefoneBr(t: string | null | undefined) {
   const d = (t ?? '').replace(/^55(?=\d{10,11}$)/, '');

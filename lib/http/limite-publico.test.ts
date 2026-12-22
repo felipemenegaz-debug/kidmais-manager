@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { carregarModulo } from '../acessos/teste-carregador.ts';
 
-type Limitador = { verificar(origem: string, grupo: 'LEITURA' | 'PEDIDO', empresa?: string | null): number | null; protocolo(origem: string | null, site: string): number | null };
+type Limitador = { verificar(origem: string, grupo: 'LEITURA' | 'PEDIDO', empresa?: string | null): number | null; protocolo(origem: string | null, site: string): number | null; cadastroDeEquipe(origem: string | null, empresaId: string): number | null };
 const { criarLimitador } = carregarModulo('lib/http/limite-publico.ts', {}) as { criarLimitador(agora: () => number, maximoEntidades?: number): Limitador };
 
 test('leitura: 120 por minuto por origem; outra origem não é afetada; libera na janela seguinte', () => {
@@ -219,6 +219,17 @@ test('P3-R5-2: carga no teto de 20.000 fica marcada e avisada uma vez, sem dado 
 });
 
 // r2 (P2 do Astra r1): cota de ingestão dos cliques do site externo.
+test('178: pedido de cadastro do freelancer: 10/h por origem e 60/h por buffet, sem um buffet gastar a cota do outro', () => {
+  const l = criarLimitador(() => 0) as unknown as Limitador;
+  for (let i = 0; i < 10; i++) assert.equal(l.cadastroDeEquipe('ip1', 'a'), null);
+  assert.ok((l.cadastroDeEquipe('ip1', 'b') ?? 0) >= 1, '11º da mesma origem');
+  for (let i = 0; i < 50; i++) assert.equal(l.cadastroDeEquipe(null, 'a'), null, `${i + 11}`);
+  assert.ok((l.cadastroDeEquipe(null, 'a') ?? 0) >= 1, '61º do buffet, sem origem');
+  assert.ok((l.cadastroDeEquipe('ip2', 'a') ?? 0) >= 1, '61º do buffet, com origem');
+  assert.equal(l.cadastroDeEquipe(null, 'b'), null, 'outro buffet segue');
+  assert.equal(l.verificar('ip1', 'PEDIDO', 'empresa:a'), null, 'pedido de festa tem cota própria');
+});
+
 test('162: protocolo do WhatsApp do site: 20/h por origem e site, 200/h por site sem origem, em mapa próprio', () => {
     let t = 0;
     const l = criarLimitador(() => t);

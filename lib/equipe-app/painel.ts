@@ -7,6 +7,7 @@ import { localSaoPaulo, veValores } from '../equipe/domain';
 import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { faixaDeIdadeDoProfissional } from './idade';
 import { textoEndereco } from './endereco-texto';
+import { TERMOS_COM_CONTATO } from './textos';
 import { idSchema, painelSchema } from './schema';
 import { novoSegredoApp } from './segredo';
 import { abertoEm, appInstalado, eventoApp, travarPessoa, VINCULOS_DA_SESSAO } from './sessao';
@@ -25,13 +26,14 @@ type Profissional = { id: string; nome: string; tipo: string; ativo: boolean };
 async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gestao: boolean, podeOperar: boolean) {
   const l = (await tx.query<{ expira_em: Date; ativacoes: number; ultima_ativacao_em: Date | null; vale: boolean }>(`SELECT expira_em,ativacoes,ultima_ativacao_em,
       (ativacoes<2 AND clock_timestamp()<expira_em AND $3::boolean) AS vale FROM equipe_app_links WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL`, [empresaId, p.id, p.ativo && p.tipo === 'PESSOA'])).rows[0];
-  const v = (await tx.query<{ criado_em: Date; pessoa_id: string; telefone: string; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT w.criado_em,w.pessoa_id,q.telefone,q.responsavel_nome,q.responsavel_telefone
+  const v = (await tx.query<{ criado_em: Date; pessoa_id: string; telefone: string; termos_versao: string; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT w.criado_em,w.pessoa_id,q.telefone,q.termos_versao,q.responsavel_nome,q.responsavel_telefone
     FROM equipe_pessoa_vinculos w JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, p.id])).rows[0];
   const menor = v ? await faixaDeIdadeDoProfissional(tx, { empresaId, prestadorId: p.id }) === 'MENOR_16_17' : false;
   // Telefone e endereço que a própria pessoa informou: só a Gestão (M02-F5b, pedido de Felipe em 22/12/2026).
-  const endereco = v && gestao && await cadastroAppInstalado(tx) ? await lerEndereco(tx, v.pessoa_id) : null;
+  const mostra = !!v && gestao && TERMOS_COM_CONTATO.includes(v.termos_versao);
+  const endereco = v && mostra && await cadastroAppInstalado(tx) ? await lerEndereco(tx, v.pessoa_id) : null;
   return {
-    contato: v && gestao ? { telefone: v.telefone, endereco: endereco && textoEndereco(endereco) } : null,
+    contato: v && mostra ? { telefone: v.telefone, endereco: endereco && textoEndereco(endereco) } : null,
     disponivel: true as const, pessoa: p.tipo === 'PESSOA', ativo: p.ativo, podeGerar: gestao && podeOperar && p.ativo && p.tipo === 'PESSOA', podeEncerrar: podeOperar && !!(l || v),
     entrouEm: v ? localSaoPaulo(new Date(v.criado_em)) : null, menorDeIdade: menor,
     responsavel: menor && gestao && v?.responsavel_nome ? { nome: v.responsavel_nome, telefone: v.responsavel_telefone } : null,

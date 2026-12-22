@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appLigado, equipeDesligadaNoCaminho } from '../equipe/caminho-desligado.ts';
-import { codigoDoTexto, linkDeCadastro, telefoneBr } from './codigo.ts';
+import { aoChegar, codigoDoTexto, linkDeCadastro, telefoneBr } from './codigo.ts';
 import { cookieApagadoApp, cookieDaSessaoApp, FORMATO_SEGREDO_APP, hashSegredoApp, novoSegredoApp } from './segredo.ts';
 import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto } from './textos.ts';
 
@@ -55,6 +55,13 @@ test("corpo: lê JSON pequeno, para de receber acima do limite e recusa JSON inv
   const sem_fim = new ReadableStream({ pull(c) { enviados++; c.enqueue(new Uint8Array(4_000)); } });
   await assert.rejects(lerCorpo(pedido(sem_fim)), SyntaxError);
   assert.ok(enviados < 10, "não recebe o resto");
+});
+
+test('link pessoal que chega com o código do buffet na memória tira o código da frente', () => {
+  const s = 'a'.repeat(43), comCodigo = aoChegar({ segredo: null, codigo: null }, '#c=ABC234');
+  assert.deepEqual(comCodigo, { segredo: null, codigo: 'ABC234' });
+  assert.deepEqual(aoChegar(comCodigo, '#t=' + s), { segredo: s, codigo: null });
+  assert.deepEqual(aoChegar(comCodigo, '#outro'), comCodigo);
 });
 
 test('código do buffet: aceita digitado, com espaço ou o link; recusa letra que confunde e o link pessoal', () => {

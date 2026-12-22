@@ -5,6 +5,8 @@
  * a versão. Texto ainda NÃO aprovado por Felipe: a chave EQUIPE_APP_ENABLED só pode ser ligada para o público depois disso.
  */
 export const TERMOS_APP_VERSAO = '2026-12-22-minuta5';
+/** Versões dos termos que dizem que a Gestão vê celular e endereço. Conta que aceitou texto anterior não mostra esses dados ao buffet. */
+export const TERMOS_COM_CONTATO: readonly string[] = ['2026-12-22-minuta5'];
 
 const SEGREDO = /^[A-Za-z0-9_-]{43}$/;
 

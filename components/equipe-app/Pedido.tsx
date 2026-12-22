@@ -56,7 +56,7 @@ export function PedirCadastro({ codigo, hoje, privacidadeVersao, aoVoltar }: { c
       <Campo nome="Data de nascimento" type="date" min="1900-01-01" max={hoje} autoComplete="bday" {...campo('nascimento')} />
       <Campo nome="O que você faz (separe por vírgula)" placeholder="Monitor, garçom" autoComplete="off" {...campo('funcoes')} />
       {pequena && <p className={e.erro} role="alert">{MSG_MENOR_DE_16}</p>}
-      <p className={e.nota}>O buffet vê seu nome, seu celular, o que você faz e se você tem menos de 18 anos. Se ele não aprovar, seus dados são apagados do pedido.</p>
+      <p className={e.nota}>O buffet vê seu nome, seu celular, o que você faz e se você tem menos de 18 anos. Se ele recusar, seus dados são apagados do pedido. Enquanto ele não responde, o pedido fica guardado. Desistiu? Peça ao buffet para recusar.</p>
       <label className={e.marcar}><input type="checkbox" required checked={ciente} onChange={ev => setCiente(ev.target.checked)} /><span>Li o <a href="/privacidade" target="_blank" rel="noopener">aviso de privacidade</a>.</span></label>
       {erro && <p className={e.erro} role="alert">{erro}</p>}
       <button className={e.botao} disabled={enviando || pequena}>{enviando ? 'Enviando…' : 'Enviar meu cadastro'}</button>

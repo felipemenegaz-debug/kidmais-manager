@@ -3,8 +3,9 @@
 -- Decisões de Felipe (22/12/2026): o freelancer se cadastra pelo aplicativo e o buffet aprova; telefone e endereço de cada um.
 --   1. equipe_cadastro_codigos: o código que o buffet divulga (link e QR), um por empresa. Não é segredo: só abre o formulário.
 --   2. equipe_cadastro_pedidos: o pedido da pessoa (nome, telefone, nascimento, funções). Um pendente por telefone em cada
---      empresa. Decidido o pedido, nome, telefone, nascimento e funções saem da linha: aprovado, valem no cadastro do
---      profissional; recusado, o buffet não guarda dado de quem não entrou. O banco recusa menor de 16 (rede de baixo do código).
+--      empresa, sem o 55. Decidido o pedido, nome, telefone e funções saem da linha: aprovado, valem no cadastro do profissional;
+--      recusado, sai também o nascimento e o buffet não guarda dado de quem não entrou. Aprovado, o nascimento fica só até a pessoa
+--      entrar: a conta tem de nascer com a mesma data que o buffet aprovou. O banco recusa menor de 16 (rede de baixo do código).
 --   3. equipe_pessoa_enderecos: endereço da conta do aplicativo, um por pessoa, em tabela própria para não alterar a 171.
 -- Nenhuma função, nenhum gatilho e nenhuma tabela existente muda. As FKs pedem SHARE ROW EXCLUSIVE em empresas, prestadores,
 -- usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT.
@@ -60,9 +61,9 @@ CREATE TABLE public.equipe_cadastro_pedidos (
     AND (estado = 'APROVADO') = (prestador_id IS NOT NULL)),
   CONSTRAINT kidmais178_pedidos_dados_check CHECK (CASE WHEN estado = 'PENDENTE'
     THEN nome IS NOT NULL AND telefone IS NOT NULL AND nascimento IS NOT NULL AND funcoes IS NOT NULL
-    ELSE nome IS NULL AND telefone IS NULL AND nascimento IS NULL AND funcoes IS NULL END),
+    ELSE nome IS NULL AND telefone IS NULL AND funcoes IS NULL AND (nascimento IS NULL OR estado = 'APROVADO') END),
   CONSTRAINT kidmais178_pedidos_nome_check CHECK (nome = btrim(nome) AND char_length(nome) BETWEEN 5 AND 120),
-  CONSTRAINT kidmais178_pedidos_telefone_check CHECK (telefone ~ '^[0-9]{10,13}$'),
+  CONSTRAINT kidmais178_pedidos_telefone_check CHECK (telefone ~ '^[0-9]{10,11}$'),
   CONSTRAINT kidmais178_pedidos_idade_check CHECK (nascimento >= DATE '1900-01-01'
     AND nascimento + interval '16 years' <= (criado_em AT TIME ZONE 'America/Sao_Paulo')::date),
   CONSTRAINT kidmais178_pedidos_funcoes_check CHECK (cardinality(funcoes) BETWEEN 1 AND 12 AND array_position(funcoes, NULL) IS NULL

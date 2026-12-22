@@ -39,7 +39,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.equipe_cadastro_pedidos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'd5f7d9a0bf6532af429e373cce12fe1b401166a22ba4b12cdf2c1d5d49dc390f' THEN
+     IS DISTINCT FROM '70b54130d0bbfa68001dbfc1091bb32ffb5235b61cbb115087d84bd347783604' THEN
     RAISE EXCEPTION '178: restrições de equipe_cadastro_pedidos divergentes';
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(pg_get_indexdef(indexrelid), E'\n' ORDER BY pg_get_indexdef(indexrelid)), 'UTF8')), 'hex')
