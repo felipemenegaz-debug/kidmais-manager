@@ -13,11 +13,12 @@ import * as regraSchema from '../../lib/equipe/regra-schema.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
 const P2 = '22222222-2222-4222-8222-222222222222';
+const R1 = '33333333-3333-4333-8333-333333333333';
 const LISTA = { disponivel: true, podeEditar: true, veValores: true, pacotes: [
   { id: P1, nome: 'Completa', codigo: null, ativo: true, temRegra: true, revisao: 1, faixas: 1 },
   { id: P2, nome: 'Pocket', codigo: null, ativo: true, temRegra: false, revisao: 0, faixas: 0 },
 ] };
-const regraDe = (antes = 60, depois = 60) => ({ disponivel: true, podeEditar: true, veValores: true, regra: { revisao: 1,
+const regraDe = (antes = 60, depois = 60) => ({ disponivel: true, podeEditar: true, veValores: true, regra: { regraId: R1, revisao: 1,
   funcoes: [{ chave: 'monitor', rotulo: 'Monitor', minutosAntes: antes, minutosDepois: depois, valorCentavos: 15000 }],
   faixas: [{ de: 1, ate: 50, quantidades: [{ chave: 'monitor', quantidade: 2 }] }] } });
 
@@ -364,7 +365,21 @@ test('M02-F1c.3: o caso de Felipe — última faixa com o Até vazio vale "em di
     await t.ciclo();
     const enviado = JSON.parse(t.pedidos.find((p) => p.metodo === 'POST')!.corpo!);
     assert.deepEqual(enviado.faixas.map((f: { de: number; ate: number }) => [f.de, f.ate]), [[1, 50], [51, 32767]], 'o servidor recebe número');
+    assert.deepEqual([enviado.pacoteId, enviado.regraId, enviado.revisao], [P1, R1, 1], 'a edição diz qual regra leu');
     assert.match(texto(t.todos()[0]), /Regra salva\./);
+  } finally { t.fim(); }
+});
+
+test('M02-F1c.4 r2 (P2-2 do Astra): pacote sem regra é gravado como criação, sem id e na revisão zero', async () => {
+  const t = montarTela();
+  try {
+    await t.ciclo();
+    (t.select().props.onChange as (ev: unknown) => void)({ target: { value: P2 }, currentTarget: null });
+    await t.ciclo();
+    await clicar(t, 'Salvar regra');
+    await t.ciclo();
+    const enviado = JSON.parse(t.pedidos.find((p) => p.metodo === 'POST')!.corpo!);
+    assert.deepEqual([enviado.pacoteId, enviado.regraId, enviado.revisao], [P2, null, 0]);
   } finally { t.fim(); }
 });
 

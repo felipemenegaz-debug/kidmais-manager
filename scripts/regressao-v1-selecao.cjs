@@ -475,6 +475,8 @@ const ESTADO_POSTGRES = {
   // na 169 (sem a 170) e na 168 (sem a 169), prova a sugestão sem o botão e o catálogo ausente, sem SQL nas tabelas novas.
   "lib/equipe/migration-170.postgres.test.ts": { descartavel: "166" },
   "lib/equipe/sugestao.postgres.test.ts": { descartavel: "170", tambem: ["169", "168"] },
+  // M02-F1c.4 (22/12): a regra vale para todas as revisões do pacote, sem migration; a sugestão só existe com a 169 e a 170.
+  "lib/equipe/regra-revisoes.postgres.test.ts": { descartavel: "170" },
   // M02-F6 (21/12): a 172 nasce sobre a 170; os fornecedores rodam com a 172 e, no 170 (sem ela), provam o 503 "ainda não disponível"
   // sem SQL nas tabelas novas.
   "lib/fornecedores/migration-172.postgres.test.ts": { descartavel: "170" },

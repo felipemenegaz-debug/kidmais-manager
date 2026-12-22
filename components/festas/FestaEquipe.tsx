@@ -56,7 +56,7 @@ type FuncaoSugerida = { chave: string; rotulo: string; exigidas: number; abertas
   inicioLocal: string; fimLocal: string; foraDoHorario: boolean; ajuste: null | { motivo: string; mensagem: string };
   /** r2 (P2-2 do Astra): função só das vagas da festa, fora da regra; exige zero e só avisa a sobra. */
   soNaFesta?: boolean };
-type Sugestao = { aplicavel: boolean; podeEditarRegra?: boolean; regraRevisao: number | null; convidados: number | null } & (
+type Sugestao = { aplicavel: boolean; podeEditarRegra?: boolean; regraId: string | null; regraRevisao: number | null; convidados: number | null } & (
   | { ok: true; faixa: { de: number; ate: number }; funcoes: FuncaoSugerida[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number; faltamAjuste?: number }
   | { ok: false; motivo: string; mensagem: string });
 type Equipe = {
@@ -539,13 +539,13 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       // M02-F1c.2: a prévia é o que a tela mostrou faltando por função; a seleção, quantas criar de cada (até o que falta).
       // Nada de valor: as vagas nascem sem valor e a Gestão confirma depois, como numa vaga nova sem valor.
       const s = dados.sugestao;
-      if (!s || !s.ok || !s.aplicavel || s.regraRevisao === null) { setTelaAntiga(true); setErro('A equipe sugerida mudou desde que a tela foi aberta. Atualize a tela.'); return; }
+      if (!s || !s.ok || !s.aplicavel || !s.regraId || s.regraRevisao === null) { setTelaAntiga(true); setErro('A equipe sugerida mudou desde que a tela foi aberta. Atualize a tela.'); return; }
       const criaveis = s.funcoes.filter(x => !x.ajuste && !x.soNaFesta);
       const selecao = criaveis.map(x => ({ chave: x.chave, quantidade: x.faltam ? Number(f.get(`criar:${x.chave}`) ?? 0) : 0 }));
       if (selecao.some((x, i) => !Number.isInteger(x.quantidade) || x.quantidade < 0 || x.quantidade > criaveis[i].faltam)) { setErro('Escolha quantas vagas criar, no máximo o que falta em cada função.'); return; }
       const total = selecao.reduce((t, x) => t + x.quantidade, 0);
       if (!total) { setErro('Escolha ao menos uma vaga para criar.'); return; }
-      void enviar({ url: urlEquipe, corpo: { acao: 'aplicar_sugestao', ...base, regraRevisao: s.regraRevisao, previa: criaveis.map(x => ({ chave: x.chave, faltam: x.faltam })), selecao },
+      void enviar({ url: urlEquipe, corpo: { acao: 'aplicar_sugestao', ...base, regraId: s.regraId, regraRevisao: s.regraRevisao, previa: criaveis.map(x => ({ chave: x.chave, faltam: x.faltam })), selecao },
         sucesso: mensagemDoLote(total, false) });
     } else if (form.tipo === 'revogar') {
       void enviar({ url: urlConvites, corpo: { acao: 'revogar_oferta', ...base, vagaId: form.vaga.id, ofertaId: form.ofertaId, motivo: String(f.get('motivo')) }, sucesso: 'Convite revogado: o link deixou de valer.' });

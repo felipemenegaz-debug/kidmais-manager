@@ -10,7 +10,8 @@ import { conferirFaixas, erroDaFuncao, LIMITES_REGRA, RegraInvalida, salvarRegra
  */
 export type FuncaoForm = { id: string; rotulo: string; antes: string; depois: string; valor: string };
 export type FaixaForm = { id: string; de: string; ate: string; qtd: Record<string, string> };
-export type FormRegra = { revisao: number; funcoes: FuncaoForm[]; faixas: FaixaForm[] };
+/** regraId e revisao: a regra que a tela leu (null e 0 = pacote ainda sem regra). */
+export type FormRegra = { regraId: string | null; revisao: number; funcoes: FuncaoForm[]; faixas: FaixaForm[] };
 
 /** Só dígitos (r2, P3-3 do QA): "1e1", "0x10", "+5", "1.5" e vazio não são número de campo. */
 export const numero = (t: string) => (/^\d+$/.test(t.trim()) ? Number(t.trim()) : NaN);
@@ -36,7 +37,7 @@ export function inicioDaProxima(faixas: FaixaForm[]) {
 
 /** Erro preso a um campo: alvo = id da função ou da faixa; campo = o nome do campo ou "qtd-<id da função>". */
 export type ErroDeCampo = { alvo: string; campo: string; texto: string };
-type Envio = { pacoteId: string; revisao: number; funcoes: Array<{ rotulo: string; minutosAntes: number; minutosDepois: number; valorCentavos: number | null }>;
+type Envio = { pacoteId: string; regraId: string | null; revisao: number; funcoes: Array<{ rotulo: string; minutosAntes: number; minutosDepois: number; valorCentavos: number | null }>;
   faixas: Array<{ de: number; ate: number; quantidades: Array<{ funcao: number; quantidade: number }> }> };
 export type Conferencia = {
   /** Na ordem dos campos na tela (o primeiro recebe o foco ao salvar). No máximo um por campo. */
@@ -102,7 +103,7 @@ export function conferirFormulario(pacoteId: string, f: FormRegra, veValores: bo
   }
 
   const conferir = (faixas: Envio['faixas']) => {
-    const envio: Envio = { pacoteId, revisao: f.revisao, funcoes, faixas };
+    const envio: Envio = { pacoteId, regraId: f.regraId, revisao: f.revisao, funcoes, faixas };
     const lido = salvarRegraSchema.safeParse(envio);
     if (!lido.success) throw new RegraInvalida('Confira os campos: há algum número fora do limite.');
     return { envio, regra: validarRegra(lido.data) };
