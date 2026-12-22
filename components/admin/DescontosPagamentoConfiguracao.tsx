@@ -111,12 +111,14 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
             {campo('pixParcelado', 'Pix parcelado (%)', 'pct')}
             {campo('cartao', 'Nome do cartão para o cliente', 'texto')}
           </div>
-          {estado.somaDiaDisponivel && <label className={styles.opcao}>
-            <input type="checkbox" checked={soma} disabled={enviando} aria-describedby="desc-soma-ajuda" onChange={(e) => { setSoma(e.target.checked); setAviso(null); }} />
-            <span><b>Somar o Pix à vista ao desconto do dia</b>
-              <small id="desc-soma-ajuda">Exemplo: 15% do dia da semana + 10% do Pix = 25% do valor de tabela. Desligado, o Pix entra depois, sobre o valor já com o desconto do dia. Promoções também somam, e a soma no pacote para em {TETO}%.</small></span>
-          </label>}
-          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão não tem desconto. Promoções (seção 5) dão desconto no pacote, antes da forma de pagamento.</p>
+          {estado.somaDiaDisponivel && <div className={styles.opcao}>
+            <input id="desc-soma" type="checkbox" checked={soma} disabled={enviando} aria-describedby="desc-soma-ajuda" onChange={(e) => { setSoma(e.target.checked); setAviso(null); }} />
+            <div><label htmlFor="desc-soma"><b>Somar o Pix à vista ao desconto do dia</b></label>
+              <small id="desc-soma-ajuda">Exemplo: 15% do dia da semana + 10% do Pix = 25% do valor de tabela. Desligado, o Pix entra depois, sobre o valor já com o desconto do dia.</small></div>
+          </div>}
+          <p className={styles.muted}>O limite de cada desconto é {TETO}%. O cartão não tem desconto. {soma
+            ? `Promoções (seção 5) também somam: dia, promoção e Pix à vista juntos chegam a no máximo ${TETO}% do pacote.`
+            : 'Promoções (seção 5) dão desconto no pacote, antes da forma de pagamento.'}</p>
           <div className={styles.acoes}>
             <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : 'Salvar formas de pagamento'}</button>
             <small>Vale para fechamentos novos. Os já feitos não mudam.</small>

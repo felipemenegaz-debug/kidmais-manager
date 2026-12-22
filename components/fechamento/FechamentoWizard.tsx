@@ -41,6 +41,7 @@ import {
 } from "./data";
 import {
   calcularTotalPagamento,
+  partesDaCotacao,
   pagamentoSomaDia,
   rotuloCartao,
   formatarMoedaDigitada,
@@ -746,11 +747,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       : null;
 
   // A conta de tabela da cotação: o Pix à vista soma com o desconto do dia quando o buffet escolheu (177), como no contrato.
-  const partesDaTabela = cotacaoAtual?.dados ? {
-    valorPacoteBase: Math.round((cotacaoAtual.dados.valor + cotacaoAtual.dados.desconto.valor) * 100) / 100,
-    valorDescontoPacote: cotacaoAtual.dados.desconto.valor,
-    valorAdicionais: Math.round(adicionaisValor * 100) / 100,
-  } : null;
+  const partesDaTabela = partesDaCotacao(cotacaoAtual?.dados, adicionaisValor);
   const valorInformado = origemInterna ? moedaParaNumero(form.valorCombinado) : totalCalculado ?? 0;
   const errosPorCampo = mapaErros(errosCampo);
   const marcar = (nome: string) => propsCampo(idPublico(nome), errosPorCampo[idPublico(nome)]);

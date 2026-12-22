@@ -1,5 +1,5 @@
 import type { DbExecutor } from "../db/contracts.ts";
-import type { FormaComercial } from "./condicao-pagamento.ts";
+import { calcularCondicaoComercial, type FormaComercial, type PartesDaTabela } from "./condicao-pagamento.ts";
 
 /**
  * Regras de pagamento de cada empresa (migration 077, `empresa_regras_pagamento`).
@@ -125,16 +125,23 @@ export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, f
  * Criação com a confirmação da tela: `exibido` é o percentual que o cliente viu para a forma escolhida. Se a regra
  * vigente (ou o legado, sem a 077) diverge, lança RegrasPagamentoMudaramError com as regras atuais, sem gravar nada,
  * para a tela mostrar os valores novos e pedir nova confirmação. Sem `exibido`, igual a regraNaCondicao.
- * `somaExibida`: se a tela somou o Pix ao desconto do dia; diferente da opção vigente também recusa. Ausente = página aberta
- * antes da 177, que não sabe somar: só o percentual é conferido.
+ * `somaExibida`: se a tela somou o Pix ao desconto do dia; diferente da opção vigente também recusa, venha ou não o percentual.
+ * Percentual sem `somaExibida` = página aberta antes da 177, que mostrou a conta sem a soma: com a soma ligada, só passa se o
+ * valor não ficar acima do mostrado (o teto da soma pode encarecer quando o desconto do pacote já é muito alto; Astra r2, P1).
  */
-export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial, exibido?: number, somaExibida?: boolean) {
+export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial, exibido?: number, somaExibida?: boolean,
+  conta?: { base: number; partes: PartesDaTabela }) {
   const regras = await lerRegrasPagamento(tx, empresaId);
-  if (typeof exibido === "number") {
-    const vigentes = regras ?? REGRAS_LEGADAS;
-    const vigente = percentualDaForma(vigentes, forma);
-    const mudouSoma = somaExibida !== undefined && somaExibida !== formaSomaDia(vigentes, forma);
-    if (vigente !== exibido || mudouSoma) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes);
+  const vigentes = regras ?? REGRAS_LEGADAS;
+  const vigente = percentualDaForma(vigentes, forma);
+  const soma = formaSomaDia(vigentes, forma);
+  if ((typeof exibido === "number" && vigente !== exibido) || (somaExibida !== undefined && somaExibida !== soma)) {
+    throw new RegrasPagamentoMudaramError(exibido ?? vigente, vigente, vigentes);
+  }
+  if (typeof exibido === "number" && somaExibida === undefined && soma) {
+    const final = (partes: PartesDaTabela | null) => conta && calcularCondicaoComercial(conta.base, forma, vigente, partes).valorFinalContrato;
+    const [mostrado, novo] = [final(null), final(conta?.partes ?? null)];
+    if (mostrado === undefined || novo === undefined || novo > mostrado) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes, true);
   }
   return regras ? campoDaCondicao(regras, forma) : {};
 }
@@ -143,8 +150,9 @@ export class RegrasPagamentoMudaramError extends Error {
   readonly exibido: number;
   readonly vigente: number;
   readonly regras: RegrasPagamento;
-  constructor(exibido: number, vigente: number, regras: RegrasPagamento) {
-    super(exibido === vigente
+  constructor(exibido: number, vigente: number, regras: RegrasPagamento, paginaAntiga = false) {
+    super(paginaAntiga ? "A conta do desconto desta forma de pagamento mudou. Atualize a página e confira o novo valor antes de enviar."
+      : exibido === vigente
       ? "A conta do desconto desta forma de pagamento mudou. Confira o novo valor e envie de novo."
       : `O desconto desta forma de pagamento mudou de ${exibido}% para ${vigente}%. Confira o novo valor e envie de novo.`);
     this.name = "RegrasPagamentoMudaramError";

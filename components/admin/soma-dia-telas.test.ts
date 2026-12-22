@@ -55,6 +55,7 @@ test('Descontos: a opção nasce desligada, a prévia muda ao ligar e o salvar e
   // 5.000 com 15% + 10% = 25%: 3.750.
   assert.match(t.soma(arvore), /Desconto do Pix à vista \(10% sobre o valor de tabela\)− R\$ 500,00Cliente pagaR\$ 3\.750,00/);
   assert.match(t.soma(arvore), /somados/);
+  assert.match(limpo(arvore), /dia, promoção e Pix à vista juntos chegam a no máximo 50% do pacote/); assert.doesNotMatch(limpo(arvore), /antes da forma de pagamento/);
   (achar(arvore, 'form').props.onSubmit as (e: unknown) => void)({ preventDefault() {} });
   await tique();
   assert.deepEqual(t.envios, [{ pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: 'Cielo', pixAvistaSomaDia: true, versao: 'v1' }]);
@@ -97,9 +98,9 @@ async function edicao(condicaoPagamento: Record<string, unknown>, regrasPagament
 test('Edição da festa: fechamento antigo mantém a conta dele com a opção ligada; o que já soma continua somando com ela desligada', async () => {
   const ligada = { ...regras.REGRAS_LEGADAS, pixAvistaSomaDia: true };
   const antigo = await edicao({ forma: 'PIX_AVISTA', descontoPercentual: 10 }, ligada);
-  assert.match(limpo(antigo()), /Valor contratual após desconto: R\$ 7\.030,35/);
+  assert.match(limpo(antigo()), /O desconto da forma de pagamento incide depois\.[\s\S]*Valor contratual após desconto: R\$ 7\.030,35/);
   const somado = await edicao({ forma: 'PIX_AVISTA', descontoPercentual: 10, somaDescontoDia: true }, { ...regras.REGRAS_LEGADAS });
-  assert.match(limpo(somado()), /Valor contratual após desconto: R\$ 6\.892,50/);
+  assert.match(limpo(somado()), /O Pix à vista soma com o desconto do pacote[\s\S]*Valor contratual após desconto: R\$ 6\.892,50/);
   // Trocar de forma usa a regra de hoje, e os rótulos vêm da regra, não de um texto fixo.
   const trocado = await edicao({ forma: 'CARTAO_CIELO', descontoPercentual: 0 }, { ...ligada, pixParceladoPercentual: 2 });
   const forma = achar(trocado(), 'select', 'Forma de pagamento');
@@ -115,8 +116,12 @@ test('Página pública: o cartão do Pix à vista usa a conta de tabela da cota�
   assert.doesNotMatch(tela, /calcularTotalPagamento\( ?valorInformado, "pix_avista", pagamento ?\)/, 'nenhum total do Pix à vista sem as partes');
   assert.match(tela, /Somado ao desconto que o pacote já tem nesta data\./);
   assert.match(tela, /somaDescontoDiaExibida: pagamentoSomaDia\(form\.formaPagamento, pagamento\)/);
-  // A mesma conta do cartão, com os números da página: cotação com 15% e nenhum adicional.
-  const partes = { valorPacoteBase: 9190, valorDescontoPacote: 1378.5, valorAdicionais: 0 };
+  assert.match(tela, /const partesDaTabela = partesDaCotacao\(cotacaoAtual\?\.dados, adicionaisValor\);/);
+  // A cotação como a rota devolve: `valor` já com o desconto do dia.
+  const cotacao = { valor: 7811.5, desconto: { valor: 1378.5, percentual: 15, titulo: 'Desconto do dia' } };
+  const partes = calculos.partesDaCotacao(cotacao, 0)!;
+  assert.deepEqual(partes, { valorPacoteBase: 9190, valorDescontoPacote: 1378.5, valorAdicionais: 0 });
+  assert.deepEqual([calculos.partesDaCotacao(null, 0), calculos.partesDaCotacao(cotacao, 0.1 + 0.2)?.valorAdicionais], [null, 0.3]);
   const ligada = { ...regras.REGRAS_LEGADAS, pixAvistaSomaDia: true as const };
   assert.deepEqual([calculos.calcularTotalPagamento(7811.5, 'pix_avista', ligada, partes).total, calculos.calcularTotalPagamento(7811.5, 'pix_avista', regras.REGRAS_LEGADAS, partes).total], [6892.5, 7030.35]);
 });

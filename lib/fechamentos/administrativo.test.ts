@@ -1199,3 +1199,15 @@ test('177 tela do atendimento: desligada = R$ 7.030,35 sem marca; ligar depois d
     const semMarca = await revisaoCompleta({ ...REGRAS_SOMA, soma_dia: false }); await semMarca.submit();
     assert.equal('somaDescontoDia' in semMarca.state.fechamentos[0].condicaoPagamento, false);
 });
+test('177 criação (Astra r2): página antiga ou pedido só com a opção nunca gravam conta diferente da mostrada', async () => {
+    const base = (soma: boolean) => { const a = ambiente(); a.state.valorBase = 1000; a.state.descontoPercentual = 45; (a.state as any).regras = { ...REGRAS_SOMA, soma_dia: soma }; return a; };
+    const corpo = { ...payload, valorCombinado: '550,00', totalTabelaVistoCentavos: 55000 };
+    // Mostrou 495,00 (sem o campo); com a soma e o teto de 50% o contrato seria 500,00.
+    for (const [soma, extra] of [[true, { descontoFormaPagamentoExibido: 10 }], [false, { somaDescontoDiaExibida: true }], [true, { somaDescontoDiaExibida: false }]] as const) {
+        const a = base(soma); const r = await a.chamar({ ...corpo, ...extra });
+        assert.equal(r.status, 409); assert.equal((await r.json()).codigo, 'REGRAS_PAGAMENTO_MUDARAM');
+        assert.equal(a.state.fechamentos.length, 0); assert.equal(a.state.auditoria.length, 0);
+    }
+    const ok = base(true); assert.equal((await ok.chamar({ ...corpo, descontoFormaPagamentoExibido: 10, somaDescontoDiaExibida: true })).status, 201);
+    assert.equal(ok.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+});

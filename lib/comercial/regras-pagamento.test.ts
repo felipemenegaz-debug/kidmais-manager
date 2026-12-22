@@ -58,7 +58,7 @@ test('cálculo e criação usam o percentual gravado na condição', () => {
     assert.match(ler('lib/fechamentos/services/revisao-comercial.service.ts'), /calcularDaCondicao\(condicao, base, f\)/);
     // Criação confere o percentual exibido; revisões mantêm o gravado na mesma forma (Astra r1, P1/P2, 16/11/2026).
     const criacao = ler('lib/fechamentos/services/fechamento.service.ts');
-    assert.match(criacao, /await regraConferidaNaCriacao\(tx, resumoComercial\.pacote\.pacote\.empresaId \?\? null, input\.formaPagamentoPretendida,\s*input\.descontoFormaPagamentoExibido, input\.somaDescontoDiaExibida\)/);
+    assert.match(criacao, /await regraConferidaNaCriacao\(tx, resumoComercial\.pacote\.pacote\.empresaId \?\? null, input\.formaPagamentoPretendida,\s*input\.descontoFormaPagamentoExibido, input\.somaDescontoDiaExibida, \{ base: valorProposto,/);
     assert.match(criacao, /new FechamentoServiceError\("REGRAS_PAGAMENTO_MUDARAM", erro\.message, 409,/);
     assert.match(criacao, /\.\.\.regraDaCondicao,/);
     const edicao = ler('lib/fechamentos/services/edicao-administrativa.service.ts');

@@ -45,6 +45,15 @@ export function pagamentoSomaDia(forma: FormaPagamento | "", regras: RegrasPagam
   return forma === "pix_avista" && formaSomaDia(regras, "PIX_AVISTA");
 }
 
+/** A conta de tabela da cotação (pacote cheio, desconto do dia e da promoção, adicionais), como o fechamento grava. */
+export function partesDaCotacao(cotacao: { valor: number; desconto: { valor: number } } | null | undefined, adicionais: number): PartesDaTabela | null {
+  return cotacao ? {
+    valorPacoteBase: Math.round((cotacao.valor + cotacao.desconto.valor) * 100) / 100,
+    valorDescontoPacote: cotacao.desconto.valor,
+    valorAdicionais: Math.round(adicionais * 100) / 100,
+  } : null;
+}
+
 /** `partes`: a conta de tabela da cotação; sem ela, ou com a opção desligada, o desconto incide sobre `valorAprovado`. */
 export function calcularTotalPagamento(
   valorAprovado: number,

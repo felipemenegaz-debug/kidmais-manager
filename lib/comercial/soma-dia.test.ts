@@ -93,7 +93,7 @@ test('a marca nasce só no Pix à vista do buffet que ligou, e a revisão manté
   assert.deepEqual(await regraNaRevisao(banco(true), EMPRESA, 'PIX_AVISTA', { forma: 'PIX_PARCELADO', descontoPercentual: 3 }), { descontoPercentual: 10, somaDescontoDia: true });
 });
 
-test('criação: tela que mostrou outra conta é recusada antes de gravar; página antiga (sem o campo) segue pelo percentual', async () => {
+test('criação: tela que mostrou outra conta é recusada antes de gravar; página antiga (sem o campo) nunca grava acima do que mostrou', async () => {
   for (const [ligado, exibida] of [[true, false], [false, true]] as const) {
     await assert.rejects(regraConferidaNaCriacao(banco(ligado), EMPRESA, 'PIX_AVISTA', 10, exibida), (e) => {
       assert.ok(e instanceof RegrasPagamentoMudaramError);
@@ -103,7 +103,15 @@ test('criação: tela que mostrou outra conta é recusada antes de gravar; pági
     });
   }
   assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 10, true), { descontoPercentual: 10, somaDescontoDia: true });
-  assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 10), { descontoPercentual: 10, somaDescontoDia: true });
+  // Página antiga: 7.030,35 na tela e 6.892,50 no contrato passa; 495,00 na tela e 500,00 no contrato (teto da soma) não.
+  assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 10, undefined, { base: 7811.5, partes: COMPLETA }), { descontoPercentual: 10, somaDescontoDia: true });
+  const caro = { base: 550, partes: { valorPacoteBase: 1000, valorDescontoPacote: 450, valorAdicionais: 0 } };
+  for (const conta of [caro, undefined]) await assert.rejects(regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 10, undefined, conta), (e) => e instanceof RegrasPagamentoMudaramError && /Atualize a página/.test(e.message));
+  assert.deepEqual(await regraConferidaNaCriacao(banco(false), EMPRESA, 'PIX_AVISTA', 10, undefined, caro), { descontoPercentual: 10 });
+  // Só a opção informada, sem o percentual: também é conferida.
+  for (const [ligado, exibida] of [[false, true], [true, false]] as const) await assert.rejects(regraConferidaNaCriacao(banco(ligado), EMPRESA, 'PIX_AVISTA', undefined, exibida), RegrasPagamentoMudaramError);
+  assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', undefined, true), { descontoPercentual: 10, somaDescontoDia: true });
+  assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA'), { descontoPercentual: 10, somaDescontoDia: true }, 'sem nada mostrado, a regra vigente');
   assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_PARCELADO', 3, false), { descontoPercentual: 3 });
   await assert.rejects(regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 5, true), /mudou de 5% para 10%/);
 });
@@ -113,4 +121,12 @@ test('texto do percentual: igual ao de hoje sem a soma; com ela diz o valor chei
   assert.equal(textoPercentualDaForma(calcularCondicaoComercial(7811.5, 'PIX_AVISTA', 10, COMPLETA), brl), '10% do valor cheio de R$ 9190.00, somado ao desconto do pacote');
   const teto = { valorPacoteBase: 1000, valorDescontoPacote: 450, valorAdicionais: 0 };
   assert.match(textoPercentualDaForma(calcularCondicaoComercial(550, 'PIX_AVISTA', 10, teto), brl), /somado ao desconto do pacote, até o limite de 50% no pacote$/);
+  // Teto que tira um centavo só: 1,00 − 0,45, Pix de 6% dá 0,05 em vez de 0,06 (Astra r2, P3). Arredondamento sem teto não fala em limite.
+  const centavo = calcularCondicaoComercial(0.55, 'PIX_AVISTA', 6, { valorPacoteBase: 1, valorDescontoPacote: 0.45, valorAdicionais: 0 });
+  assert.equal(centavo.valorDescontoFormaPagamento, 0.05);
+  assert.match(textoPercentualDaForma(centavo, brl), /até o limite de 50% no pacote$/);
+  for (let c = 1; c <= 400; c++) for (const pct of [3, 7, 10]) {
+    const v = calcularCondicaoComercial((1000 + c - 100) / 100, 'PIX_AVISTA', pct, { valorPacoteBase: (1000 + c) / 100, valorDescontoPacote: 1, valorAdicionais: 0 });
+    assert.doesNotMatch(textoPercentualDaForma(v, brl), /limite/, `${c} ${pct}`);
+  }
 });

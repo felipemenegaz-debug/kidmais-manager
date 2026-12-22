@@ -144,7 +144,8 @@ export function textoPercentualDaForma(v: Pick<ValoresPagamento, "descontoFormaP
   moeda: (valor: number) => string): string {
   const pct = `${v.descontoFormaPagamentoPercentual}%`;
   if (v.baseDescontoFormaPagamento == null) return pct;
-  const integral = Math.round(v.baseDescontoFormaPagamento * v.descontoFormaPagamentoPercentual);
-  const limitado = integral - Math.round(v.valorDescontoFormaPagamento * 100) > 1;
+  // O desconto que sairia sem o teto, com o mesmo arredondamento da conta (meio centavo fica no valor final), em inteiros.
+  const semTeto = Math.ceil((Math.round(v.baseDescontoFormaPagamento * 100) * v.descontoFormaPagamentoPercentual - 50) / 100);
+  const limitado = Math.round(v.valorDescontoFormaPagamento * 100) < semTeto;
   return `${pct} do valor cheio de ${moeda(v.baseDescontoFormaPagamento)}, somado ao desconto do pacote${limitado ? `, até o limite de ${TETO_SOMA_PACOTE}% no pacote` : ""}`;
 }
