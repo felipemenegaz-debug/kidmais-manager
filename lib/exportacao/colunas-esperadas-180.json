@@ -848,7 +848,8 @@
     "assinado_em",
     "documento_template_versao",
     "documento_pdf_hash",
-    "aceite_metodo"
+    "aceite_metodo",
+    "prazo_quitacao_pix_dias"
   ],
   "contrato_documentos": [
     "id",
@@ -1236,37 +1237,6 @@
     "faixa_id",
     "funcao_id",
     "quantidade"
-  ],
-  "equipe_escala_fatos": [
-    "designacao_id",
-    "empresa_id",
-    "vaga_id",
-    "prestador_id",
-    "tipo",
-    "lado",
-    "avisado_em",
-    "turno_inicio",
-    "turno_fim",
-    "observacao",
-    "revisao",
-    "registrado_em",
-    "contestado_em",
-    "contestacao",
-    "respondido_em",
-    "resposta"
-  ],
-  "equipe_escala_fato_eventos": [
-    "id",
-    "designacao_id",
-    "empresa_id",
-    "revisao",
-    "acao",
-    "lado",
-    "usuario_id",
-    "tipo",
-    "avisado_em",
-    "texto",
-    "criado_em"
   ],
   "fornecedores": [
     "id",
@@ -2055,7 +2025,8 @@
     "desconto_dia_util",
     "motivo",
     "criado_em",
-    "atualizado_em"
+    "atualizado_em",
+    "pix_avista_soma_dia"
   ],
   "empresa_promocoes_pagamento": [
     "id",
@@ -2123,6 +2094,13 @@
     "chave",
     "nome_recebedor",
     "cidade_recebedor",
+    "versao",
+    "atualizado_por",
+    "atualizado_em"
+  ],
+  "empresa_pix_prazo_quitacao": [
+    "empresa_id",
+    "dias",
     "versao",
     "atualizado_por",
     "atualizado_em"
@@ -3178,5 +3156,36 @@
     "criado_por",
     "criado_em",
     "atualizado_em"
+  ],
+  "equipe_escala_fatos": [
+    "designacao_id",
+    "empresa_id",
+    "vaga_id",
+    "prestador_id",
+    "tipo",
+    "lado",
+    "avisado_em",
+    "turno_inicio",
+    "turno_fim",
+    "observacao",
+    "revisao",
+    "registrado_em",
+    "contestado_em",
+    "contestacao",
+    "respondido_em",
+    "resposta"
+  ],
+  "equipe_escala_fato_eventos": [
+    "id",
+    "designacao_id",
+    "empresa_id",
+    "revisao",
+    "acao",
+    "lado",
+    "usuario_id",
+    "tipo",
+    "avisado_em",
+    "texto",
+    "criado_em"
   ]
 }
