@@ -317,6 +317,8 @@ test('AdminShell renderizado: chip "Ajuda desta tela" só com artigo publicado d
         './inteligencia/PerguntarKidmais': { BotaoPerguntarKidmais: marca('BotaoPerguntarKidmais'), PerguntarKidmaisProvider: marca('PerguntarKidmaisProvider') },
         './LogoEmpresa': { default: marca('LogoEmpresa'), LogoEmpresaContext: contextoFalso(), MarcaEmpresa: marca('MarcaEmpresa'), useLogoEmpresa: () => null },
         './AvisoContexto': { default: marca('AvisoContexto') },
+        './AvisoSemUso': { default: marca('AvisoSemUso') },
+        '@/lib/http/uso-da-pagina': { cabecalhoDaLeitura: () => ({}) },
         './AvisoComercial': { default: marca('AvisoComercial') },
         './ExportacaoDados': { ExportacaoEmpresasSuspensas: marca('ExportacaoEmpresasSuspensas') },
         '@/lib/suporte/rota': { ROTA_AJUDA: '/admin/ajuda' },
