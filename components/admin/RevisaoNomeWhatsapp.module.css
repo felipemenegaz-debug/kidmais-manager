@@ -1,0 +1,12 @@
+.item {
+  padding-block: .8rem;
+  border-top: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 15%, transparent);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.linha { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .25rem; }
+.selo { padding: .2rem .6rem; border-radius: 1rem; font-size: .8rem; font-weight: 600; background: #fff1cc; color: #744000; }
+.selo[data-decisao="APPROVED"] { background: #def7ec; color: #07543b; }
+.selo[data-decisao="REJECTED"] { background: #fee5e5; color: #912024; }
+.item p { margin: .4rem 0 0; }
