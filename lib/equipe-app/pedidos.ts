@@ -39,7 +39,7 @@ async function buffetDoCodigo(tx: DbExecutor, codigo: string, travar = false) {
 const codigosAtivos = criarCodigosAtivos(limite => withTransaction(async tx => await cadastroAppInstalado(tx)
   ? (await tx.query<{ codigo: string; empresa_id: string }>("SELECT c.codigo,c.empresa_id FROM equipe_cadastro_codigos c JOIN empresas e ON e.id=c.empresa_id AND e.status='ATIVA' WHERE c.ativo ORDER BY c.codigo LIMIT $1", [limite])).rows : []));
 /** De quem é a cota deste pedido, sem consultar o banco a cada tentativa. Null: código desconhecido até a próxima carga. */
-export async function cotaDoPedido(raw: unknown) { return codigosAtivos(pedidoSchema.parse(raw).codigo); }
+export async function cotaDoPedido(raw: unknown) { return codigosAtivos.empresaDo(pedidoSchema.parse(raw).codigo); }
 
 /** Empresa do código, para a rota cobrar o limite por buffet. Null: código que não vale, e a rota para ali. */
 export async function empresaDoPedido(raw: unknown) {
@@ -113,7 +113,7 @@ async function abrirCodigo(tx: DbExecutor, empresaId: string, usuarioId: string)
 
 export async function comandarCadastros(raw: unknown, ctx: Contexto) {
   const i = cadastrosSchema.parse(raw);
-  return withTransaction(async tx => {
+  const { empresaId, resposta } = await withTransaction(async tx => {
     const { s, tenant } = await abrir(tx, ctx, true);
     await autorizar(tx, tenant, 'FESTA_OPERAR');
     exigir(veValores(tenant.papelAtual), 'Somente a Gestão cuida dos pedidos de cadastro.', 403);
@@ -159,6 +159,9 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
     }
     const atual = await situacao(tx, empresaId);
     await revalidarTenant(tx, tenant);
-    return { ...atual, ...(aprovado ? { aprovado } : {}) };
+    return { empresaId, resposta: { ...atual, ...(aprovado ? { aprovado } : {}) } };
   });
+  // Depois do commit: a cota por buffet acompanha o abrir e o pausar sem esperar a próxima carga.
+  if (i.acao === 'abrir' || i.acao === 'pausar') codigosAtivos.anotar(empresaId, resposta.codigo);
+  return resposta;
 }

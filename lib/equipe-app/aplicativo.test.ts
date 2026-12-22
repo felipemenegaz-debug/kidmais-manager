@@ -66,7 +66,7 @@ test('termos: a versão vigente está entre as que mostram o contato à Gestão;
 
 test('códigos ativos: uma carga por intervalo, compartilhada; falha da carga deixa o código desconhecido', async () => {
   let t = 0, cargas = 0, linhas = [{ codigo: 'ABC234', empresa_id: 'a' }];
-  const de = criarCodigosAtivos(async () => { cargas += 1; if (t === 60_000) throw new Error('banco fora'); return linhas; }, () => t);
+  const indice = criarCodigosAtivos(async () => { cargas += 1; if (t === 60_000) throw new Error('banco fora'); return linhas; }, () => t), de = (c: string) => indice.empresaDo(c);
   assert.deepEqual(await Promise.all([de('ABC234'), de('ZZZZZZ'), de('ABC234')]), ['a', null, 'a']);
   for (let k = 0; k < 50; k += 1) await de('ZZZZZZ');
   assert.equal(cargas, 1);
@@ -74,6 +74,22 @@ test('códigos ativos: uma carga por intervalo, compartilhada; falha da carga de
   assert.deepEqual([await de('DEF567'), await de('ABC234'), cargas], ['b', null, 2]);
   t = 60_000;
   assert.deepEqual([await de('ZZZZZZ'), await de('DEF567'), cargas], [null, 'b', 3]);
+});
+
+test('índice de códigos: pausar e abrir valem na hora, também no meio de uma carga; mudança de outro processo aparece no intervalo seguinte', async () => {
+  let t = 0, cargas = 0, linhas = [{ codigo: 'ABC234', empresa_id: 'a' }], solta: null | (() => void) = null, segurar = false;
+  const indice = criarCodigosAtivos(async () => { cargas += 1; const lidas = linhas; if (segurar) await new Promise<void>(ok => { solta = ok; }); return lidas; }, () => t), de = (c: string) => indice.empresaDo(c);
+  assert.equal(await de('ABC234'), 'a');
+  indice.anotar('a', null); assert.equal(await de('ABC234'), null, 'pausado: gasta a cota dos desconhecidos, não a do buffet');
+  indice.anotar('a', 'ABC234'); indice.anotar('b', 'DEF567');
+  assert.deepEqual([await de('ABC234'), await de('DEF567'), cargas], ['a', 'b', 1]);
+  // Pausado em outro processo: só acertos no índice também renovam, uma vez.
+  t = 30_000; linhas = [{ codigo: 'DEF567', empresa_id: 'b' }];
+  assert.deepEqual([await Promise.all([de('ABC234'), de('ABC234')]), await de('ABC234'), cargas], [[null, null], null, 2]);
+  // A carga leu o código aberto e a pausa veio antes de ela terminar.
+  t = 60_000; segurar = true; const espera = de('DEF567');
+  indice.anotar('b', null); solta!();
+  assert.deepEqual([await espera, await de('DEF567'), cargas], [null, null, 3]);
 });
 
 test('endereço: a entrada aceita 160 caracteres que ocupam dois lugares cada', () => {

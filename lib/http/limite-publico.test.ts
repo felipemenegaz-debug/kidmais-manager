@@ -293,3 +293,19 @@ test('r2 rota de cliques do site externo: 429 (no-store, Retry-After) antes de q
         assert.deepEqual(gravacoes.slice(300), [CB]);
     });
 });
+
+test('consulta do código de cadastro: com origem confiável conta antes de ler o pedido e nunca carrega o índice; sem origem, conta por buffet', async () => {
+    const pedido = { headers: { get: () => null } };
+    type Consulta = { limitarConsultaDeCadastro(r: typeof pedido): Response | null; limitarConsultaSemOrigem(r: typeof pedido, cota: () => Promise<string | null>): Promise<Response | null> };
+    const com = (ip: string | null) => carregarModulo('lib/http/limite-publico.ts', { 'lib/acessos/http': { ipDaRequisicao: () => ip }, 'next/server': { NextResponse: { json: (_: unknown, i: ResponseInit) => new Response(null, i) } } }) as unknown as Consulta;
+    let cargas = 0; const cota = (id: string | null) => async () => { cargas += 1; return id; };
+    const comIp = com('177.10.20.30');
+    assert.equal(comIp.limitarConsultaDeCadastro(pedido), null);
+    assert.deepEqual([await comIp.limitarConsultaSemOrigem(pedido, cota('a')), cargas], [null, 0]);
+    let n = 0; while (!comIp.limitarConsultaDeCadastro(pedido)) assert.ok((n += 1) < 1000);
+    const semIp = com(null);
+    assert.equal(semIp.limitarConsultaDeCadastro(pedido), null);
+    for (let i = 0; i < 200; i++) assert.equal(await semIp.limitarConsultaSemOrigem(pedido, cota('a')), null);
+    assert.equal((await semIp.limitarConsultaSemOrigem(pedido, cota('a')))?.status, 429);
+    assert.equal(await semIp.limitarConsultaSemOrigem(pedido, cota('b')), null, 'um buffet não gasta a cota do outro');
+});
