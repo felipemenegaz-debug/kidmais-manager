@@ -157,7 +157,8 @@ test('leitura administrativa da autenticação, pelo caminho normalizado: prévi
 });
 
 test('leitura da autenticação escrita com pontos no caminho: prévia e posterior, e descarte se a empresa mudar', async () => {
-    for (const url of ['/api/admin/x/../autenticacao', '/api/admin/./autenticacao', '/api/admin/../admin/autenticacao']) {
+    for (const url of ['/api/admin/x/../autenticacao', '/api/admin/./autenticacao', '/api/admin/../admin/autenticacao', `${SESSAO}/.`, `${SESSAO}/x/..`,
+        `/api/admin/./autenticacao?volta=${SESSAO}`, `/api/admin/./autenticacao#${SESSAO}`, `${SESSAO}/./?x=1`]) {
         for (const method of ['GET', 'HEAD']) {
             const a = ambiente();
             await a.mod.adminFetch(url, { method });

@@ -455,12 +455,12 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     const conversa = natureza === 'escrita' && dependeDaResposta(input);
     // Reautenticação e troca de senha renovam a sessão e são confirmadas por quem as chamou.
     const url = String(input);
-    // Na leitura administrativa vale o caminho, e só a autenticação responde a GET: citada na consulta, não conta. Escrita
-    // com `.` ou `..` no caminho, a autenticação confirma antes e depois.
+    // Na leitura administrativa vale o caminho, e só a autenticação responde a GET: citada na consulta, não conta. Só o
+    // endereço grafado diretamente dispensa a posterior; com `.` ou `..` no caminho, a leitura confirma antes e depois.
     const caminhoLido = escrita ? null : caminhoAdministrativo(input);
     const leAutenticacao = caminhoLido?.replace(/\/+$/, '') === '/api/admin/autenticacao';
     const renovacao = caminhoLido === null ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
-        : leAutenticacao && url.includes('/api/admin/autenticacao');
+        : url.split(/[?#]/, 1)[0].replace(/\/+$/, '') === '/api/admin/autenticacao';
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
     const origem = escrita ? 'escrita' as const : 'descarte' as const;
     pararAntesDoEnvio(escrita);
