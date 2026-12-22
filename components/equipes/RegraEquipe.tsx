@@ -25,7 +25,7 @@ import styles from './regra.module.css';
 type Pacote = { id: string; nome: string; codigo: string | null; ativo: boolean; temRegra: boolean; revisao: number; faixas: number };
 type Lista = { disponivel: boolean; podeEditar: boolean; veValores: boolean; pacotes: Pacote[] };
 type FuncaoLida = { chave: string; rotulo: string; minutosAntes: number; minutosDepois: number; valorCentavos: number | null };
-type RegraLida = { revisao: number; funcoes: FuncaoLida[]; faixas: Array<{ de: number; ate: number; quantidades: Array<{ chave: string; quantidade: number }> }> };
+type RegraLida = { regraId: string; revisao: number; funcoes: FuncaoLida[]; faixas: Array<{ de: number; ate: number; quantidades: Array<{ chave: string; quantidade: number }> }> };
 type Detalhe = { disponivel: boolean; podeEditar: boolean; veValores: boolean; regra: RegraLida | null };
 
 let seq = 0;
@@ -62,11 +62,11 @@ async function pedir<T>(url: string, init?: RequestInit): Promise<{ ok: true; da
 }
 
 function paraForm(regra: RegraLida | null): Form {
-  if (!regra) return { revisao: 0, funcoes: [], faixas: [] };
+  if (!regra) return { regraId: null, revisao: 0, funcoes: [], faixas: [] };
   const funcoes = regra.funcoes.map((f) => ({ id: novoId(), chave: f.chave, rotulo: f.rotulo, antes: String(f.minutosAntes), depois: String(f.minutosDepois), valor: centavosParaCampo(f.valorCentavos) }));
   const idPorChave = new Map(funcoes.map((f) => [f.chave, f.id]));
   return {
-    revisao: regra.revisao,
+    regraId: regra.regraId, revisao: regra.revisao,
     funcoes: funcoes.map((f) => ({ id: f.id, rotulo: f.rotulo, antes: f.antes, depois: f.depois, valor: f.valor })),
     faixas: regra.faixas.map((fx) => ({ id: novoId(), de: String(fx.de), ate: ateParaCampo(fx.ate),
       qtd: Object.fromEntries(fx.quantidades.map((q) => [idPorChave.get(q.chave) ?? '', String(q.quantidade)])) })),

@@ -508,10 +508,11 @@ test('usabilidade (item 6): a Gestão lê "aguardando sua aprovação" e "depois
 const funcaoSug = (chave: string, rotulo: string, exigidas: number, abertas: number, extra: object = {}) => ({ chave, rotulo, exigidas, abertas,
   faltam: Math.max(0, exigidas - abertas), sobram: Math.max(0, abertas - exigidas), titularesFaltando: exigidas, inicioLocal: '2027-06-05T14:00', fimLocal: '2027-06-05T20:00',
   foraDoHorario: true, ajuste: null, ...extra });
+const REGRA = '77777777-7777-4777-8777-777777777777';
 function comSugestao(extra: object = {}, sug: object = {}) {
   const funcoes = [funcaoSug('monitor', 'Monitor', 2, 1), funcaoSug('garçom', 'Garçom', 1, 0),
     funcaoSug('recreador', 'Recreador', 1, 0, { faltam: 0, ajuste: { motivo: 'TURNO_LONGO', mensagem: 'O turno passa de 16 horas: ajuste a folga na regra.' } })];
-  return { ...equipe, ...extra, sugestao: { ok: true, aplicavel: true, podeEditarRegra: true, regraRevisao: 4, convidados: 40, faixa: { de: 1, ate: 50 }, funcoes, faltam: 2, sobram: 0, titularesFaltando: 4, ajustes: 1, ...sug } };
+  return { ...equipe, ...extra, sugestao: { ok: true, aplicavel: true, podeEditarRegra: true, regraId: REGRA, regraRevisao: 4, convidados: 40, faixa: { de: 1, ate: 50 }, funcoes, faltam: 2, sobram: 0, titularesFaltando: 4, ajustes: 1, ...sug } };
 }
 const MSG_MUDOU_TELA = 'A equipe sugerida mudou desde que a tela foi aberta (outra pessoa criou vagas ou mudou a regra). Atualize a tela.';
 
@@ -539,7 +540,7 @@ test('equipe sugerida: bloco com a diferença por função, motivo do ajuste e l
     assert.equal(m.posts.length, 1);
     const c = m.posts[0].corpo;
     assert.equal(c.acao, 'aplicar_sugestao');
-    assert.equal(c.regraRevisao, 4);
+    assert.deepEqual([c.regraId, c.regraRevisao], [REGRA, 4]);
     assert.deepEqual(c.previa, [{ chave: 'monitor', faltam: 1 }, { chave: 'garçom', faltam: 1 }], 'a prévia é só das funções criáveis (como previaDe no servidor)');
     assert.deepEqual(c.selecao, [{ chave: 'monitor', quantidade: 1 }, { chave: 'garçom', quantidade: 0 }]);
     assert.equal(typeof c.chave, 'string');
@@ -608,7 +609,7 @@ test('equipe sugerida: quem só consulta vê sem botão; sem a 170 avisa que cri
     a = await pronto(m);
     assert.match(texto(a), /Criar as vagas sugeridas ainda não está disponível/);
     assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);
-    m = montar(() => convites(false), [], { ...equipe, sugestao: { ok: false, aplicavel: false, regraRevisao: null, convidados: null, motivo: 'PACOTE_NAO_IDENTIFICADO', mensagem: 'O contrato desta festa não identifica o pacote: não há equipe sugerida.' } });
+    m = montar(() => convites(false), [], { ...equipe, sugestao: { ok: false, aplicavel: false, regraId: null, regraRevisao: null, convidados: null, motivo: 'PACOTE_NAO_IDENTIFICADO', mensagem: 'O contrato desta festa não identifica o pacote: não há equipe sugerida.' } });
     a = await pronto(m);
     assert.match(texto(a), /não identifica o pacote/);
     assert.equal(botao(a, 'Criar as vagas que faltam'), undefined);

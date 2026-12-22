@@ -42,6 +42,11 @@ const faixaSchema = z.object({
 
 export const salvarRegraSchema = z.object({
   pacoteId: uuid,
+  /**
+   * Regra que a tela viu (id do cabeçalho); null ou ausente quando o pacote ainda não tinha regra. M02-F1c.4 r2 (P2-2 do Astra):
+   * a revisão sozinha não identifica a regra, porque duas revisões do pacote podem ter regras diferentes com o mesmo número.
+   */
+  regraId: uuid.nullable().optional(),
   /** Revisão que a tela viu: 0 quando o pacote ainda não tinha regra. */
   revisao: inteiro(0, 2147483647),
   funcoes: z.array(funcaoSchema).max(LIMITES_REGRA.funcoes),

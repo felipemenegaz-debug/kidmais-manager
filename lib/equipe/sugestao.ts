@@ -231,10 +231,11 @@ export function abreviarRotulos(rotulos: string[], bytes: number): string[] {
  * regra e o resultado que a repetição devolve (vagaIds e criadas). Dimensionado pelo pior caso em bytes: se o lote máximo
  * (60 vagas, 20 funções) com rótulos longos multibyte passar do alvo, os rótulos do recibo são abreviados no mesmo limite, sem
  * dois iguais (abreviarRotulos; o recibo guarda o resumo; o rótulo inteiro fica em cada vaga criada). Nunca corta ids nem quantidades.
+ * regraId + regraRevisao dizem qual regra gerou o lote (M02-F1c.4 r2); recibos anteriores só têm a revisão.
  */
-export function reciboDoLote(r: { regraRevisao: number; faixa: { de: number; ate: number }; convidados: number | null;
+export function reciboDoLote(r: { regraId: string; regraRevisao: number; faixa: { de: number; ate: number }; convidados: number | null;
   funcoes: Array<{ rotulo: string; faltavam: number; pedidas: number }>; avisos: string[]; vagaIds: string[] }) {
-  const montar = (rotulos: string[]) => ({ regraRevisao: r.regraRevisao, faixa: r.faixa, convidados: r.convidados,
+  const montar = (rotulos: string[]) => ({ regraId: r.regraId, regraRevisao: r.regraRevisao, faixa: r.faixa, convidados: r.convidados,
     funcoes: r.funcoes.map((f, i) => ({ funcao: rotulos[i], faltavam: f.faltavam, pedidas: f.pedidas })),
     avisos: r.avisos, resultado: { vagaIds: r.vagaIds, criadas: r.vagaIds.length } });
   const inteiro = montar(r.funcoes.map((f) => f.rotulo));

@@ -9,6 +9,7 @@ import { MSG_EQUIPE_INDISPONIVEL } from './lista-festas.service';
 import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
+import { donosDaRegra } from '../db/regra-do-pacote';
 
 /**
  * Regra de equipe por pacote (M02-F1c.1). Mesma ordem da equipe da festa: sessão (travada quando grava) → tenant comprovado
@@ -17,7 +18,10 @@ import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
  *
  * - Empresa sempre a do vínculo autenticado; pacote de outra empresa responde igual a inexistente (404).
  * - Leitura com FESTA_CONSULTAR; valores só para a Gestão (papel REPRESENTANTE_AUTORIZADO nesta empresa).
- * - Gravação só pela Gestão: a regra inteira numa transação, exigindo a revisão que a tela viu (0 = criar) e somando 1.
+ * - Gravação só pela Gestão: a regra inteira numa transação, exigindo a regra e a revisão que a tela viu (sem id e
+ *   revisão 0 = criar) e somando 1.
+ * - A regra é do pacote e vale para todas as revisões dele (M02-F1c.4, lib/db/regra-do-pacote.ts): a tela lista um item por pacote (a
+ *   revisão vigente) com a regra em vigor, e gravar altera essa mesma regra, mesmo que ela tenha nascido noutra revisão.
  * - Nada aqui cria vaga, designação, convite, conta a pagar ou título. A sugestão na festa é da F1c.2.
  */
 
@@ -38,15 +42,20 @@ export async function regraInstalada(tx: DbExecutor) {
 export type PacoteDaRegra = { id: string; nome: string; codigo: string | null; ativo: boolean; temRegra: boolean; revisao: number; faixas: number };
 
 async function pacotesDaEmpresa(tx: DbExecutor, empresaId: string) {
-  return (await tx.query<PacoteDaRegra>(`SELECT p.id::text AS id, p.nome, p.codigo, p.ativo,
-      r.id IS NOT NULL AS "temRegra", coalesce(r.revisao, 0) AS revisao,
-      (SELECT count(*)::int FROM equipe_regra_faixas f WHERE f.empresa_id = p.empresa_id AND f.regra_id = r.id) AS faixas
+  const pacotes = (await tx.query<Pick<PacoteDaRegra, 'id' | 'nome' | 'codigo' | 'ativo'>>(`SELECT p.id::text AS id, p.nome, p.codigo, p.ativo
     FROM pacotes p
-    LEFT JOIN equipe_regras r ON r.empresa_id = p.empresa_id AND r.pacote_id = p.id
     WHERE p.empresa_id = $1::uuid AND p.vigente AND p.arquivado_em IS NULL
     ORDER BY p.ativo DESC, p.ordem_exibicao, p.nome, p.id`, [empresaId])).rows;
   // r2 (P2-2 do Astra): sem teto. Todo pacote vigente da empresa precisa aparecer para ganhar regra; o volume é o do
   // catálogo de um buffet (dezenas), e a ordem termina no id para ser estável.
+  const donos = await donosDaRegra(tx, empresaId, pacotes.map((p) => p.id));
+  const regras = new Map((await tx.query<{ pacote_id: string; revisao: number; faixas: number }>(`SELECT r.pacote_id::text AS pacote_id, r.revisao,
+      (SELECT count(*)::int FROM equipe_regra_faixas f WHERE f.empresa_id = r.empresa_id AND f.regra_id = r.id) AS faixas
+    FROM equipe_regras r WHERE r.empresa_id = $1::uuid AND r.pacote_id = ANY($2::uuid[])`, [empresaId, [...donos.values()]])).rows.map((r) => [r.pacote_id, r]));
+  return pacotes.map((p): PacoteDaRegra => {
+    const r = regras.get(donos.get(p.id) ?? '');
+    return { ...p, temRegra: !!r, revisao: r?.revisao ?? 0, faixas: r?.faixas ?? 0 };
+  });
 }
 
 /** UUID canônico (8-4-4-4-12). Outro texto responde como pacote inexistente, sem chegar ao ::uuid (r2, P3-3 do Astra). */
@@ -58,11 +67,13 @@ async function pacoteNoTenant(tx: DbExecutor, empresaId: string, pacoteId: strin
     'SELECT id::text AS id, nome, ativo FROM pacotes WHERE id = $1::uuid AND empresa_id = $2::uuid', [pacoteId, empresaId])).rows[0];
 }
 
-type RegraLida = RegraValidada & { revisao: number; atualizadoEm: string | null };
+type RegraLida = RegraValidada & { regraId: string; revisao: number; atualizadoEm: string | null };
 
 async function lerRegra(tx: DbExecutor, empresaId: string, pacoteId: string, gestao: boolean): Promise<RegraLida | null> {
+  const dono = (await donosDaRegra(tx, empresaId, [pacoteId])).get(pacoteId);
+  if (!dono) return null;
   const r = (await tx.query<{ id: string; revisao: number; atualizado_em: string }>(
-    'SELECT id, revisao, atualizado_em::text FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid', [empresaId, pacoteId])).rows[0];
+    'SELECT id, revisao, atualizado_em::text FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid', [empresaId, dono])).rows[0];
   if (!r) return null;
   const funcoes = (await tx.query<{ id: string; chave: string; rotulo: string; ordem: number; minutos_antes: number; minutos_depois: number; valor_centavos: string | null }>(
     `SELECT id, chave, rotulo, ordem, minutos_antes, minutos_depois, valor_centavos FROM equipe_regra_funcoes
@@ -74,7 +85,7 @@ async function lerRegra(tx: DbExecutor, empresaId: string, pacoteId: string, ges
   const chavePorId = new Map(funcoes.map((f) => [f.id, f.chave]));
   const ordemPorChave = new Map(funcoes.map((f) => [f.chave, f.ordem]));
   return {
-    revisao: r.revisao, atualizadoEm: r.atualizado_em,
+    regraId: r.id, revisao: r.revisao, atualizadoEm: r.atualizado_em,
     funcoes: funcoes.map((f) => ({
       chave: f.chave, rotulo: f.rotulo, ordem: f.ordem, minutosAntes: f.minutos_antes, minutosDepois: f.minutos_depois,
       // Valores só para a Gestão: para os demais o campo nem sai do servidor com número.
@@ -126,7 +137,7 @@ export async function consultarRegra(pacoteId: string, ctx: Contexto) {
   });
 }
 
-/** Grava a regra inteira do pacote. Revisão diferente da vista (ou regra criada por outra tela) → 409. */
+/** Grava a regra inteira do pacote. Regra ou revisão diferente da vista (ou regra criada por outra tela) → 409. */
 export async function salvarRegra(raw: unknown, ctx: Contexto) {
   const i = salvarRegraSchema.parse(raw);
   let regra: RegraValidada;
@@ -140,17 +151,21 @@ export async function salvarRegra(raw: unknown, ctx: Contexto) {
     const empresaId = tenant.empresaComprovada;
     const pacote = await pacoteNoTenant(tx, empresaId, i.pacoteId);
     exigir(pacote, MSG_PACOTE_NAO_ENCONTRADO, 404);
+    // A regra em vigor do pacote pode estar noutra revisão: altera essa, nunca cria uma segunda. A trava da empresa (abrir) já
+    // serializa as gravações da mesma empresa, então a resposta não muda até a linha ser travada.
+    const dono = (await donosDaRegra(tx, empresaId, [pacote.id])).get(pacote.id) ?? pacote.id;
     const atual = (await tx.query<{ id: string; revisao: number }>(
-      'SELECT id, revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid FOR UPDATE', [empresaId, pacote.id])).rows[0];
+      'SELECT id, revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid FOR UPDATE', [empresaId, dono])).rows[0];
     let regraId: string, revisao: number;
     if (!atual) {
-      exigir(i.revisao === 0, MSG_REGRA_ALTERADA, 409);
+      exigir(!i.regraId && i.revisao === 0, MSG_REGRA_ALTERADA, 409);
       const criada = (await tx.query<{ id: string; revisao: number }>(`INSERT INTO equipe_regras (empresa_id, pacote_id, criado_por, atualizado_por)
         VALUES ($1::uuid, $2::uuid, $3::uuid, $3::uuid) ON CONFLICT (empresa_id, pacote_id) DO NOTHING RETURNING id, revisao`, [empresaId, pacote.id, s.usuario_id])).rows[0];
       exigir(criada, MSG_REGRA_ALTERADA, 409);
       regraId = criada.id; revisao = criada.revisao;
     } else {
-      exigir(atual.revisao === i.revisao, MSG_REGRA_ALTERADA, 409);
+      // r2 (P2-2 do Astra): a regra em vigor pode ter passado a ser outra, com o mesmo número de revisão.
+      exigir(atual.id === i.regraId && atual.revisao === i.revisao, MSG_REGRA_ALTERADA, 409);
       await tx.query('DELETE FROM equipe_regra_faixa_funcoes WHERE empresa_id = $1::uuid AND regra_id = $2::uuid', [empresaId, atual.id]);
       await tx.query('DELETE FROM equipe_regra_faixas WHERE empresa_id = $1::uuid AND regra_id = $2::uuid', [empresaId, atual.id]);
       await tx.query('DELETE FROM equipe_regra_funcoes WHERE empresa_id = $1::uuid AND regra_id = $2::uuid', [empresaId, atual.id]);
