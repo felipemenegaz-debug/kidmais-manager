@@ -2025,7 +2025,8 @@
     "desconto_dia_util",
     "motivo",
     "criado_em",
-    "atualizado_em"
+    "atualizado_em",
+    "pix_avista_soma_dia"
   ],
   "empresa_promocoes_pagamento": [
     "id",
