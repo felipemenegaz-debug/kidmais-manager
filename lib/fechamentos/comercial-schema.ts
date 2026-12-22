@@ -58,6 +58,8 @@ export const camposComerciaisFechamento = {
    * quem não envia (scripts, fluxo administrativo) segue com a regra vigente.
    */
   descontoFormaPagamentoExibido: z.number().int().min(0).max(100).optional(),
+  /** A tela somou o Pix ao desconto do dia? Diferente da opção vigente (177) = 409 REGRAS_PAGAMENTO_MUDARAM. Ausente = não confere. */
+  somaDescontoDiaExibida: z.boolean().optional(),
   condicaoPagamento: z.never().optional(),
   condicaoAprovada: z.never().optional(),
   valorAprovado: z.never().optional(),

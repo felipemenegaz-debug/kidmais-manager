@@ -41,6 +41,7 @@ import {
 } from "./data";
 import {
   calcularTotalPagamento,
+  pagamentoSomaDia,
   rotuloCartao,
   formatarMoedaDigitada,
   moedaParaNumero,
@@ -744,6 +745,12 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
       ? descontoSobreBase(pacote.precoInicial, descontoTela.percentual * 100).aplicado
       : null;
 
+  // A conta de tabela da cotação: o Pix à vista soma com o desconto do dia quando o buffet escolheu (177), como no contrato.
+  const partesDaTabela = cotacaoAtual?.dados ? {
+    valorPacoteBase: Math.round((cotacaoAtual.dados.valor + cotacaoAtual.dados.desconto.valor) * 100) / 100,
+    valorDescontoPacote: cotacaoAtual.dados.desconto.valor,
+    valorAdicionais: Math.round(adicionaisValor * 100) / 100,
+  } : null;
   const valorInformado = origemInterna ? moedaParaNumero(form.valorCombinado) : totalCalculado ?? 0;
   const errosPorCampo = mapaErros(errosCampo);
   const marcar = (nome: string) => propsCampo(idPublico(nome), errosPorCampo[idPublico(nome)]);
@@ -1541,6 +1548,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           ...(form.formaPagamento ? {
             descontoFormaPagamentoExibido: form.formaPagamento === "pix_avista" ? pagamento.pixAvistaPercentual
               : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : (pagamento.cartaoPercentual ?? 0),
+            somaDescontoDiaExibida: pagamentoSomaDia(form.formaPagamento, pagamento),
           } : {}),
           condicaoPixPretendida: form.formaPagamento === "pix_parcelado" ? {
             entrada: form.pixEntrada ? form.pixEntrada.replace(",", ".") : null,
@@ -3343,11 +3351,13 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
                   total={
                     valorInformado
                       ? numeroParaMoeda(
-                          calcularTotalPagamento(valorInformado, "pix_avista", pagamento)
+                          calcularTotalPagamento(valorInformado, "pix_avista", pagamento, partesDaTabela)
                             .total
                         )
                       : undefined
                   }
+                  detail={valorInformado && calcularTotalPagamento(valorInformado, "pix_avista", pagamento, partesDaTabela).baseDesconto != null
+                    ? "Somado ao desconto que o pacote já tem nesta data." : undefined}
                   onClick={() => atualizar("formaPagamento", "pix_avista")}
                 />
                 <PaymentCard

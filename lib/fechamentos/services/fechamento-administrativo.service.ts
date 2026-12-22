@@ -190,6 +190,7 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
             totalTabelaVistoCentavos: input.totalTabelaVistoCentavos,
             // F2b: o percentual da forma que a revisão mostrou; diferente da regra vigente = 409 REGRAS_PAGAMENTO_MUDARAM.
             descontoFormaPagamentoExibido: input.descontoFormaPagamentoExibido,
+            somaDescontoDiaExibida: input.somaDescontoDiaExibida,
         }, tx);
         const evento = { clienteId: cliente.id, usuarioId: sessao.usuario_id,
             entidadeTipo: 'FECHAMENTO', entidadeId: resultado.fechamento.id, origem: 'ATENDIMENTO_KIDMAIS' };
@@ -223,6 +224,7 @@ export function resumoDoPedido(input: PedidoPainel): string {
     const pedido: Record<string, unknown> = { ...input };
     delete pedido.totalTabelaVistoCentavos;
     delete pedido.descontoFormaPagamentoExibido;
+    delete pedido.somaDescontoDiaExibida;
     delete pedido.chaveIntencao;
     return createHash('sha256').update(serializacaoEstavel(pedido)).digest('hex');
 }
@@ -346,7 +348,8 @@ export async function previaFechamentoAdministrativo(id: string, raw: unknown, c
             const revisao = revisaoComercial(valorTabela, gravado, forma);
             const propostoCentavos = Math.round(gravado * 100);
             // F2b: mesma regra (empresa do pacote) e mesma conta do contrato, sobre o valor que será gravado.
-            const pagamento = pagamentoDaPrevia(gravado, forma, await lerRegrasPagamento(t, resumo.pacote.pacote.empresaId ?? null));
+            const pagamento = pagamentoDaPrevia(gravado, forma, await lerRegrasPagamento(t, resumo.pacote.pacote.empresaId ?? null),
+                { valorPacoteBase: conta.valorBaseCentavos / 100, valorDescontoPacote: conta.descontoCentavos / 100, valorAdicionais: conta.adicionaisCentavos / 100 });
             return { horario: { situacao: 'LIVRE', mensagem: null }, conta, valorPropostoCentavos: propostoCentavos,
                 diferencaCentavos: propostoCentavos - conta.totalTabelaCentavos, revisaoComercial: revisao.exigida ? 'EXIGIDA' : 'DISPENSADA', motivosRevisao: revisao.motivos, pagamento };
         });

@@ -27,6 +27,11 @@ export type RegrasPagamento = {
   cartaoRotulo: string;
   /** Selo automático de -15% de segunda a quinta no calendário público (regra da tela da Kidmais). */
   descontoDiaUtil: boolean;
+  /**
+   * O Pix à vista soma com o desconto do dia da semana e da promoção (15% + 10% = 25% da tabela) em vez de entrar depois
+   * (migration 177, opção de cada buffet; decisão de Felipe em 22/12/2026). Ausente = desligado, a conta de sempre.
+   */
+  pixAvistaSomaDia?: true;
   /** Desconto do cartão; existia só durante promoção da fase 1 (153). Hoje nunca é preenchido: o cartão não tem desconto. */
   cartaoPercentual?: number;
   /** Promoção da fase 1 que definia os percentuais; hoje nunca é preenchida (ver o cabeçalho). */
@@ -50,16 +55,21 @@ export function percentualDaForma(regras: RegrasPagamento, forma: FormaComercial
   return forma === "PIX_AVISTA" ? regras.pixAvistaPercentual : forma === "PIX_PARCELADO" ? regras.pixParceladoPercentual : (regras.cartaoPercentual ?? 0);
 }
 
+/** O desconto desta forma soma com o do dia? Só o Pix à vista, com a opção ligada e desconto maior que zero. */
+export function formaSomaDia(regras: RegrasPagamento, forma: FormaComercial): boolean {
+  return forma === "PIX_AVISTA" && regras.pixAvistaSomaDia === true && regras.pixAvistaPercentual > 0;
+}
+
 /** O que identifica a promoção vigente nas regras (null fora dela). A promoção substitui as três formas. */
 export function promocaoDaCondicao(regras: RegrasPagamento): PromocaoNaCondicao | null {
   return regras.promocao ? { id: regras.promocao.id, nome: regras.promocao.nome } : null;
 }
 
 /** Campos a gravar na condição: o percentual da forma e, se veio de promoção, o id e o nome dela. */
-function campoDaCondicao(regras: RegrasPagamento, forma: FormaComercial): { descontoPercentual: number; promocao?: PromocaoNaCondicao } {
+function campoDaCondicao(regras: RegrasPagamento, forma: FormaComercial): { descontoPercentual: number; promocao?: PromocaoNaCondicao; somaDescontoDia?: true } {
   const descontoPercentual = percentualDaForma(regras, forma);
   const promocao = promocaoDaCondicao(regras);
-  return promocao ? { descontoPercentual, promocao } : { descontoPercentual };
+  return { descontoPercentual, ...(promocao ? { promocao } : {}), ...(formaSomaDia(regras, forma) ? { somaDescontoDia: true as const } : {}) };
 }
 
 export async function regrasPagamentoInstaladas(tx: DbExecutor) {
@@ -73,15 +83,19 @@ export async function lerRegrasPagamento(tx: DbExecutor, empresaId: string | nul
   return regrasNormais(tx, empresaId);
 }
 
+/** Lê a coluna da 177 sem depender dela: antes da migration, a chave não existe na linha e vale desligado. */
+export const SQL_SOMA_DIA = "COALESCE((to_jsonb(r) ->> 'pix_avista_soma_dia')::boolean, false)";
+
 /** Regras gravadas da empresa (077); neutras sem linha. Supõe a 077 instalada. */
 export async function regrasNormais(tx: DbExecutor, empresaId: string): Promise<RegrasPagamento> {
-  const linha = (await tx.query<{ pix_avista_percentual: number; pix_parcelado_percentual: number; cartao_rotulo: string; desconto_dia_util: boolean }>(
-    `SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util
-       FROM public.empresa_regras_pagamento WHERE empresa_id = $1::uuid`, [empresaId])).rows[0];
+  const linha = (await tx.query<{ pix_avista_percentual: number; pix_parcelado_percentual: number; cartao_rotulo: string; desconto_dia_util: boolean; soma_dia?: boolean | null }>(
+    `SELECT pix_avista_percentual, pix_parcelado_percentual, cartao_rotulo, desconto_dia_util, ${SQL_SOMA_DIA} AS soma_dia
+       FROM public.empresa_regras_pagamento r WHERE empresa_id = $1::uuid`, [empresaId])).rows[0];
   if (!linha) return REGRAS_NEUTRAS;
   return {
     pixAvistaPercentual: Number(linha.pix_avista_percentual), pixParceladoPercentual: Number(linha.pix_parcelado_percentual),
     cartaoRotulo: linha.cartao_rotulo, descontoDiaUtil: linha.desconto_dia_util,
+    ...(linha.soma_dia === true ? { pixAvistaSomaDia: true as const } : {}),
   };
 }
 
@@ -95,12 +109,13 @@ export async function regrasNormais(tx: DbExecutor, empresaId: string): Promise<
  * valor; nem a regra vigente nem o legado 10/3 entram (Astra r2, P1, 16/11/2026).
  */
 export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial,
-  anterior: { forma?: string | null; descontoPercentual?: number | null; promocao?: PromocaoNaCondicao | null } | null | undefined,
-  formaRegistrada?: string | null): Promise<{ descontoPercentual?: number; promocao?: PromocaoNaCondicao }> {
+  anterior: { forma?: string | null; descontoPercentual?: number | null; promocao?: PromocaoNaCondicao | null; somaDescontoDia?: true } | null | undefined,
+  formaRegistrada?: string | null): Promise<{ descontoPercentual?: number; promocao?: PromocaoNaCondicao; somaDescontoDia?: true }> {
   // Mesma forma: o percentual gravado e a promoção que o originou ficam, mesmo depois que ela termina (decisão de 07/12/2026).
   if (anterior && anterior.forma === forma)
     return typeof anterior.descontoPercentual === "number"
-      ? { descontoPercentual: anterior.descontoPercentual, ...(anterior.promocao ? { promocao: anterior.promocao } : {}) }
+      ? { descontoPercentual: anterior.descontoPercentual, ...(anterior.promocao ? { promocao: anterior.promocao } : {}),
+        ...(anterior.somaDescontoDia ? { somaDescontoDia: true } : {}) }
       : {};
   if (!anterior && formaRegistrada === forma) return { descontoPercentual: 0 };
   return regraNaCondicao(tx, empresaId, forma);
@@ -110,13 +125,16 @@ export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, f
  * Criação com a confirmação da tela: `exibido` é o percentual que o cliente viu para a forma escolhida. Se a regra
  * vigente (ou o legado, sem a 077) diverge, lança RegrasPagamentoMudaramError com as regras atuais, sem gravar nada,
  * para a tela mostrar os valores novos e pedir nova confirmação. Sem `exibido`, igual a regraNaCondicao.
+ * `somaExibida`: se a tela somou o Pix ao desconto do dia; diferente da opção vigente também recusa. Ausente = página aberta
+ * antes da 177, que não sabe somar: só o percentual é conferido.
  */
-export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial, exibido?: number) {
+export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial, exibido?: number, somaExibida?: boolean) {
   const regras = await lerRegrasPagamento(tx, empresaId);
   if (typeof exibido === "number") {
     const vigentes = regras ?? REGRAS_LEGADAS;
     const vigente = percentualDaForma(vigentes, forma);
-    if (vigente !== exibido) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes);
+    const mudouSoma = somaExibida !== undefined && somaExibida !== formaSomaDia(vigentes, forma);
+    if (vigente !== exibido || mudouSoma) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes);
   }
   return regras ? campoDaCondicao(regras, forma) : {};
 }
@@ -126,7 +144,9 @@ export class RegrasPagamentoMudaramError extends Error {
   readonly vigente: number;
   readonly regras: RegrasPagamento;
   constructor(exibido: number, vigente: number, regras: RegrasPagamento) {
-    super(`O desconto desta forma de pagamento mudou de ${exibido}% para ${vigente}%. Confira o novo valor e envie de novo.`);
+    super(exibido === vigente
+      ? "A conta do desconto desta forma de pagamento mudou. Confira o novo valor e envie de novo."
+      : `O desconto desta forma de pagamento mudou de ${exibido}% para ${vigente}%. Confira o novo valor e envie de novo.`);
     this.name = "RegrasPagamentoMudaramError";
     this.exibido = exibido;
     this.vigente = vigente;

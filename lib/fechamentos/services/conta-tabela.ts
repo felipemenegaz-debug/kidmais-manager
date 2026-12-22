@@ -1,6 +1,6 @@
 import { FechamentoServiceError } from "./errors.ts";
-import { calcularCondicaoComercial, centavosComerciais, percentualLegado, type FormaComercial } from "../../comercial/condicao-pagamento.ts";
-import { percentualDaForma, type RegrasPagamento } from "../../comercial/regras-pagamento.ts";
+import { calcularCondicaoComercial, centavosComerciais, percentualLegado, type FormaComercial, type PartesDaTabela } from "../../comercial/condicao-pagamento.ts";
+import { formaSomaDia, percentualDaForma, type RegrasPagamento } from "../../comercial/regras-pagamento.ts";
 import type { ResumoComercial } from "../../comercial/services";
 import type { FormaPagamentoPretendida } from "../repositories";
 
@@ -38,19 +38,27 @@ export function contaDeTabela(resumo: ResumoComercial): ContaTabela {
 }
 
 /** F2b: desconto da forma de pagamento e valor que vai no contrato, em centavos, para a revisão do painel. */
-export type PagamentoDaPrevia = { descontoPercentual: number; descontoCentavos: number; valorContratoCentavos: number };
+export type PagamentoDaPrevia = { descontoPercentual: number; descontoCentavos: number; valorContratoCentavos: number;
+  /** O buffet soma o Pix à vista ao desconto do dia (177): volta na criação para conferir com a opção vigente. */
+  somaDescontoDia?: true;
+  /** Só quando a soma valeu nesta conta: o valor cheio sobre o qual o percentual incidiu. */
+  baseDescontoCentavos?: number };
 
 /**
  * F2b: a MESMA conta do contrato (`calcularCondicaoComercial(valorAprovado ?? valorTabela, forma, descontoPercentual)`),
  * sobre o valor que a criação grava (combinado ou tabela: o combinado é antes do desconto, decisão de Felipe 04/12/2026).
  * `regras` null = 077 ausente: a condição nasce sem percentual e o contrato usa o legado, que é o que vale aqui.
  */
-export function pagamentoDaPrevia(valorGravado: number, forma: FormaComercial, regras: RegrasPagamento | null): PagamentoDaPrevia {
+export function pagamentoDaPrevia(valorGravado: number, forma: FormaComercial, regras: RegrasPagamento | null,
+  partes: PartesDaTabela | null = null): PagamentoDaPrevia {
   const percentual = regras ? percentualDaForma(regras, forma) : percentualLegado(forma);
-  const valores = calcularCondicaoComercial(valorGravado, forma, percentual);
+  const somaDescontoDia = regras ? formaSomaDia(regras, forma) : false;
+  const valores = calcularCondicaoComercial(valorGravado, forma, percentual, somaDescontoDia ? partes : null);
   return { descontoPercentual: valores.descontoFormaPagamentoPercentual,
     descontoCentavos: centavosComerciais(valores.valorDescontoFormaPagamento, true),
-    valorContratoCentavos: centavosComerciais(valores.valorFinalContrato, true) };
+    valorContratoCentavos: centavosComerciais(valores.valorFinalContrato, true),
+    ...(somaDescontoDia ? { somaDescontoDia: true as const } : {}),
+    ...(valores.baseDescontoFormaPagamento == null ? {} : { baseDescontoCentavos: centavosComerciais(valores.baseDescontoFormaPagamento) }) };
 }
 
 export type MotivoRevisao = "NEGOCIACAO" | "PIX_PARCELADO";

@@ -623,6 +623,13 @@ Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato)
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 
+## Pix à vista somado ao desconto do dia (177)
+
+- **Com a 177 no banco**, a entidade das regras de pagamento da empresa (`empresa_regras_pagamento`) ganha a coluna
+  `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-177.json`.
+- **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
+
 ## Integração com a 089 (devolução) e migrations futuras
 
 A 089 cria `assinatura_encerramentos`. **Integrada em 22/10/2026** na branch `codex/devolucao-cancelamento-20261021`

@@ -881,8 +881,9 @@ test('F2 tela revisão P2: formulário muda depois da prévia ⇒ não confirma 
     assert.match(a.text(a.render()), /11\.000,00/);
     await a.submit();
     assert.equal(a.pedidosCriacao.length, 1);
-    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, ...enviado } = a.pedidosCriacao[0];
+    const { totalTabelaVistoCentavos, chaveIntencao, descontoFormaPagamentoExibido, somaDescontoDiaExibida, ...enviado } = a.pedidosCriacao[0];
     assert.equal(totalTabelaVistoCentavos, 1100000); assert.deepEqual(enviado, a.pedidosPrevia.at(-1), 'envia exatamente o pedido calculado');
+    assert.equal(somaDescontoDiaExibida, false, '177: a tela diz qual conta mostrou, para o servidor recusar se a opção mudou');
     assert.equal(descontoFormaPagamentoExibido, 10, 'F2b: o percentual da forma que a revisão mostrou (legado, sem a 077)');
     assert.match(chaveIntencao, UUID_V4);
     assert.equal(a.state.fechamentos[0].valorTabela, 11000); assert.equal(a.state.fechamentos[0].valorNegociado, 9000);
@@ -1164,4 +1165,37 @@ test('F2b tela (Astra r1): prévia LIVRE sem o valor do contrato não deixa conf
     await botao(a, /Tentar de novo/).props.onClick(); await a.aguardarPrevia();
     assert.match(a.text(a.render()), /Valor do contrato\s*R\$\s9\.000,00/);
     await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao.at(-1).descontoFormaPagamentoExibido, 10);
+});
+
+// 177: Pix à vista somado ao desconto do dia. Completa com 50 pagantes em dia de semana: 9.190,00 − 15% = 7.811,50 de tabela.
+const REGRAS_SOMA = { pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true, soma_dia: true };
+// O preenchimento padrão propõe 10.000,00: o combinado vira o valor de tabela antes de abrir a revisão.
+async function revisaoCompleta(regras: unknown) {
+    const a = await formulario({}); a.state.valorBase = 9190; a.state.descontoPercentual = 15; (a.state as any).regras = regras;
+    await a.preencher(); a.field('Valor comercial proposto', '7811,50'); await a.submit(); await a.aguardarPrevia(); return a;
+}
+test('177 tela do atendimento: revisão mostra R$ 6.892,50 com a conta explicada, e o fechamento grava a marca', async () => {
+    const a = await revisaoCompleta(REGRAS_SOMA);
+    const texto = a.text(a.render()).replace(/\s+/g, ' ');
+    assert.match(texto, /PIX à vista 10% do valor cheio de R\$ 9\.190,00, somado ao desconto do pacote ?− ?R\$ 919,00/);
+    assert.match(texto, /Valor do contrato ?R\$ 6\.892,50/);
+    await a.submit();
+    assert.equal(a.pedidosCriacao[0].somaDescontoDiaExibida, true);
+    assert.equal(a.state.fechamentos.length, 1);
+    assert.equal(a.state.fechamentos[0].valorTabela, 7811.5, 'a tabela gravada continua com o desconto do dia');
+    assert.equal(a.state.fechamentos[0].condicaoPagamento.descontoPercentual, 10);
+    assert.equal(a.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+});
+test('177 tela do atendimento: desligada = R$ 7.030,35 sem marca; ligar depois da revisão não cria com o valor antigo', async () => {
+    const a = await revisaoCompleta({ ...REGRAS_SOMA, soma_dia: false });
+    assert.match(a.text(a.render()).replace(/\s+/g, ' '), /Valor do contrato ?R\$ 7\.030,35/);
+    (a.state as any).regras = REGRAS_SOMA;
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0, 'mesmo 10%, outra conta: nada criado');
+    const depois = a.text(a.render()).replace(/\s+/g, ' ');
+    assert.match(depois, /O desconto desta forma de pagamento mudou/); assert.match(depois, /Valor do contrato ?R\$ 6\.892,50/);
+    await a.submit();
+    assert.equal(a.state.fechamentos.length, 1); assert.equal(a.state.fechamentos[0].condicaoPagamento.somaDescontoDia, true);
+    const semMarca = await revisaoCompleta({ ...REGRAS_SOMA, soma_dia: false }); await semMarca.submit();
+    assert.equal('somaDescontoDia' in semMarca.state.fechamentos[0].condicaoPagamento, false);
 });

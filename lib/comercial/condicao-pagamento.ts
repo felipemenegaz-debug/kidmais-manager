@@ -15,7 +15,14 @@ export type ValoresPagamento = {
   descontoFormaPagamentoPercentual: number;
   valorDescontoFormaPagamento: number;
   valorFinalContrato: number;
+  /**
+   * Só quando o Pix foi somado ao desconto do dia: o valor cheio (pacote de tabela + adicionais) sobre o qual o percentual
+   * incidiu. Ausente = o percentual incidiu sobre `valorBaseComercial`, como sempre.
+   */
+  baseDescontoFormaPagamento?: number;
 };
+/** A conta de tabela do fechamento, em reais: pacote cheio, desconto do pacote (dia e promoção) e adicionais. */
+export type PartesDaTabela = { valorPacoteBase: number; valorDescontoPacote: number; valorAdicionais: number };
 export type CondicaoPagamento = {
   schemaVersao: 1;
   forma: FormaComercial;
@@ -32,6 +39,12 @@ export type CondicaoPagamento = {
    * contrato continuam com o percentual dela depois que a promoção termina. Ausente = regras normais da empresa.
    */
   promocao?: { id: string; nome: string };
+  /**
+   * 22/12/2026 (migration 177): o percentual da forma soma com o desconto do pacote (15% + 10% = 25% da tabela), em vez de
+   * incidir sobre o valor já descontado. Gravado quando a condição nasce; ausente = a conta de sempre. Ligar ou desligar a
+   * opção do buffet nunca muda condição, fechamento ou contrato já gravado.
+   */
+  somaDescontoDia?: true;
 };
 export type DecisaoCondicaoPagamento = CondicaoPagamento & {
   solicitacaoId?: string;
@@ -80,7 +93,16 @@ export function percentualLegado(forma: FormaComercial) {
   return forma === "PIX_AVISTA" ? 10 : forma === "PIX_PARCELADO" ? 3 : 0;
 }
 
-export function calcularCondicaoComercial(base: number, forma: FormaComercial, descontoPercentual?: number | null): ValoresPagamento {
+/** Teto da soma dos descontos sobre o pacote (dia + promoção + Pix). Não reduz desconto do dia que já passe dele. */
+export const TETO_SOMA_PACOTE = 50;
+
+/**
+ * Valores da condição. Com `soma` (condição com `somaDescontoDia`), o percentual incide sobre o valor cheio: pacote de tabela,
+ * até o teto da soma no pacote, mais adicionais. A soma só vale quando `base` é exatamente o total dessa conta de tabela;
+ * valor combinado (diferente da tabela) já é o preço antes do Pix, e o percentual incide sobre ele, como sempre.
+ */
+export function calcularCondicaoComercial(base: number, forma: FormaComercial, descontoPercentual?: number | null,
+  soma?: PartesDaTabela | null): ValoresPagamento {
   const centavos = centavosComerciais(base);
   if (!["PIX_AVISTA", "PIX_PARCELADO", "CARTAO_CIELO"].includes(forma)) {
     throw new CondicaoPagamentoError("Forma de pagamento inválida.");
@@ -89,12 +111,40 @@ export function calcularCondicaoComercial(base: number, forma: FormaComercial, d
     throw new CondicaoPagamentoError("Desconto da forma de pagamento inválido.");
   }
   const percentual = descontoPercentual ?? percentualLegado(forma);
+  let desconto = centavos * percentual; // em centésimos de centavo
+  let cheio: number | null = null;
+  if (soma && percentual > 0) {
+    const pacote = centavosComerciais(soma.valorPacoteBase, true);
+    const doPacote = centavosComerciais(soma.valorDescontoPacote, true);
+    const adicionais = centavosComerciais(soma.valorAdicionais, true);
+    if (doPacote > 0 && pacote - doPacote + adicionais === centavos) {
+      cheio = pacote + adicionais;
+      desconto = adicionais * percentual + Math.min(pacote * percentual, Math.max(0, pacote * TETO_SOMA_PACOTE - doPacote * 100));
+    }
+  }
   // O produto inteiro permanece abaixo de Number.MAX_SAFE_INTEGER no domínio numeric(12,2).
-  const final = Math.floor((centavos * (100 - percentual) + 50) / 100);
+  const final = Math.floor((centavos * 100 - desconto + 50) / 100);
   return {
     valorBaseComercial: centavos / 100,
     descontoFormaPagamentoPercentual: percentual,
     valorDescontoFormaPagamento: (centavos - final) / 100,
     valorFinalContrato: final / 100,
+    ...(cheio === null ? {} : { baseDescontoFormaPagamento: cheio / 100 }),
   };
+}
+
+/** Os valores de uma condição gravada: percentual e forma de somar vêm dela, nunca da regra de hoje. */
+export function calcularDaCondicao(condicao: Pick<CondicaoPagamento, "forma" | "descontoPercentual" | "somaDescontoDia">, base: number,
+  partes: PartesDaTabela | null): ValoresPagamento {
+  return calcularCondicaoComercial(base, condicao.forma, condicao.descontoPercentual, condicao.somaDescontoDia ? partes : null);
+}
+
+/** "10%", ou "10% do valor cheio de R$ 9.190,00, somado ao desconto do pacote" quando o Pix somou; diz quando o teto limitou. */
+export function textoPercentualDaForma(v: Pick<ValoresPagamento, "descontoFormaPagamentoPercentual" | "valorDescontoFormaPagamento" | "baseDescontoFormaPagamento">,
+  moeda: (valor: number) => string): string {
+  const pct = `${v.descontoFormaPagamentoPercentual}%`;
+  if (v.baseDescontoFormaPagamento == null) return pct;
+  const integral = Math.round(v.baseDescontoFormaPagamento * v.descontoFormaPagamentoPercentual);
+  const limitado = integral - Math.round(v.valorDescontoFormaPagamento * 100) > 1;
+  return `${pct} do valor cheio de ${moeda(v.baseDescontoFormaPagamento)}, somado ao desconto do pacote${limitado ? `, até o limite de ${TETO_SOMA_PACOTE}% no pacote` : ""}`;
 }

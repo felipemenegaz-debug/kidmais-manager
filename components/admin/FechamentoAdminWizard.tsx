@@ -17,6 +17,7 @@ import { MENSAGEM_MODELO_INCOMPATIVEL_PJ } from '@/lib/contratos/modelo-empresa/
 /** ID estável de cada controle (N1/N2) e ordem visual do formulário, para o resumo e o foco no primeiro erro. */
 const idFechamento = (campo: string) => `fechamento-${campo}`;
 const ORDEM_CAMPOS = ['dataFesta', 'configuracaoId', 'horarioInicio', 'horarioFim', 'convidadosPagantes', 'aniversarianteId', 'responsavelAdicionalId', 'idadeAniversariante', 'temaFesta', 'buffetDefinicao', 'valorCombinado', 'formaPagamento', 'condicaoPixPretendida'];
+import { textoPercentualDaForma } from '@/lib/comercial/condicao-pagamento';
 import type { RegraPacoteEmpresa } from '@/lib/agenda/disponibilidade';
 import { PACOTES_CONTRATAVEIS_V1 } from '@/lib/comercial/pacotes-v1';
 import type { DisponibilidadeDataPublica, PeriodoDisponibilidadePublica } from '@/lib/disponibilidade/services/models';
@@ -300,7 +301,8 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
             // O total de tabela visto vai junto: o servidor recalcula e, se mudou, recusa sem gravar (409 TOTAL_TABELA_MUDOU).
             // F2b: o percentual do desconto da forma que a revisão mostrou também vai; se a regra mudou, 409 sem gravar.
             const descontoVisto = previa?.estado === 'pronta' ? previa.data.pagamento?.descontoPercentual : undefined;
-            const pedido = { ...atual.data, totalTabelaVistoCentavos: visto, descontoFormaPagamentoExibido: descontoVisto };
+            const somaVista = previa?.estado === 'pronta' && previa.data.pagamento ? previa.data.pagamento.somaDescontoDia === true : undefined;
+            const pedido = { ...atual.data, totalTabelaVistoCentavos: visto, descontoFormaPagamentoExibido: descontoVisto, somaDescontoDiaExibida: somaVista };
             const motivos = previa?.estado === 'pronta' ? previa.data.motivosRevisao : [];
             if (preparacao) {
                 // Motivos do pedido ENVIADO: "Verificar de novo" usa estes, não os da prévia aberta depois (pode ter mudado).
@@ -500,7 +502,7 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
                 <div><dt><strong>Total de tabela</strong></dt><dd><strong>{brl(conta.totalTabelaCentavos)}</strong></dd></div>
                 {diferenca !== 0 && pronta?.valorPropostoCentavos != null && <div><dt>Valor combinado</dt><dd>{brl(pronta.valorPropostoCentavos)} ({diferenca > 0 ? '+' : '−'} {brl(Math.abs(diferenca))} em relação à tabela)</dd></div>}
                 {/* F2b: o desconto da forma de pagamento (regra da empresa) sai do valor combinado ou da tabela; é o valor do contrato. */}
-                {pagamento && pagamento.descontoPercentual > 0 && <div><dt>Desconto {pagamentoNome} {pagamento.descontoPercentual.toLocaleString('pt-BR')}%</dt><dd>− {brl(pagamento.descontoCentavos)}</dd></div>}
+                {pagamento && pagamento.descontoPercentual > 0 && <div><dt>Desconto {pagamentoNome} {textoPercentualDaForma({ descontoFormaPagamentoPercentual: pagamento.descontoPercentual, valorDescontoFormaPagamento: pagamento.descontoCentavos / 100, baseDescontoFormaPagamento: pagamento.baseDescontoCentavos === undefined ? undefined : pagamento.baseDescontoCentavos / 100 }, v => brl(Math.round(v * 100)))}</dt><dd>− {brl(pagamento.descontoCentavos)}</dd></div>}
                 {pagamento && <div><dt><strong>{pronta?.revisaoComercial === 'EXIGIDA' ? 'Valor do contrato (se aprovado como está)' : 'Valor do contrato'}</strong></dt><dd><strong>{brl(pagamento.valorContratoCentavos)}</strong></dd></div>}
             </dl>
             {pronta?.motivosRevisao.includes('NEGOCIACAO') && <p>O valor combinado é diferente da tabela: o fechamento vai para aprovação.</p>}
