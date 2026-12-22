@@ -869,6 +869,7 @@ export async function criarFechamentoPublicoComIdentidade(
         condicaoPixPretendida: input.condicaoPixPretendida,
         descontoFormaPagamentoExibido: input.descontoFormaPagamentoExibido,
         somaDescontoDiaExibida: input.somaDescontoDiaExibida,
+        valorFinalExibidoCentavos: input.valorFinalExibidoCentavos,
         alteracoesPacote: input.alteracoesPacote,
         observacoesCliente: input.observacoesCliente,
         buffetSalgados: input.buffetSalgados,

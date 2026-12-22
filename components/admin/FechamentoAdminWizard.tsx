@@ -302,7 +302,8 @@ export default function FechamentoAdminWizard({ clienteId, rascunho, pedido }: {
             // F2b: o percentual do desconto da forma que a revisão mostrou também vai; se a regra mudou, 409 sem gravar.
             const descontoVisto = previa?.estado === 'pronta' ? previa.data.pagamento?.descontoPercentual : undefined;
             const somaVista = previa?.estado === 'pronta' && previa.data.pagamento ? previa.data.pagamento.somaDescontoDia === true : undefined;
-            const pedido = { ...atual.data, totalTabelaVistoCentavos: visto, descontoFormaPagamentoExibido: descontoVisto, somaDescontoDiaExibida: somaVista };
+            const finalVisto = previa?.estado === 'pronta' ? previa.data.pagamento?.valorContratoCentavos : undefined;
+            const pedido = { ...atual.data, totalTabelaVistoCentavos: visto, descontoFormaPagamentoExibido: descontoVisto, somaDescontoDiaExibida: somaVista, valorFinalExibidoCentavos: finalVisto };
             const motivos = previa?.estado === 'pronta' ? previa.data.motivosRevisao : [];
             if (preparacao) {
                 // Motivos do pedido ENVIADO: "Verificar de novo" usa estes, não os da prévia aberta depois (pode ter mudado).

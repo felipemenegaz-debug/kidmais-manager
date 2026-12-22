@@ -128,9 +128,11 @@ export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, f
  * `somaExibida`: se a tela somou o Pix ao desconto do dia; diferente da opção vigente também recusa, venha ou não o percentual.
  * Percentual sem `somaExibida` = página aberta antes da 177, que mostrou a conta sem a soma: com a soma ligada, só passa se o
  * valor não ficar acima do mostrado (o teto da soma pode encarecer quando o desconto do pacote já é muito alto; Astra r2, P1).
+ * `conta.exibidoCentavos`: o valor final que a tela mostrou; recalculado com as partes de agora, qualquer diferença recusa. Cobre a
+ * composição que muda e mantém o total de tabela (pacote e desconto do dia trocam entre si; Astra r3, P1).
  */
 export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string | null, forma: FormaComercial, exibido?: number, somaExibida?: boolean,
-  conta?: { base: number; partes: PartesDaTabela }) {
+  conta?: { base: number; partes: PartesDaTabela; exibidoCentavos?: number }) {
   const regras = await lerRegrasPagamento(tx, empresaId);
   const vigentes = regras ?? REGRAS_LEGADAS;
   const vigente = percentualDaForma(vigentes, forma);
@@ -138,8 +140,11 @@ export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string 
   if ((typeof exibido === "number" && vigente !== exibido) || (somaExibida !== undefined && somaExibida !== soma)) {
     throw new RegrasPagamentoMudaramError(exibido ?? vigente, vigente, vigentes);
   }
+  const final = (partes: PartesDaTabela | null) => conta && calcularCondicaoComercial(conta.base, forma, vigente, partes).valorFinalContrato;
+  if (conta?.exibidoCentavos !== undefined && Math.round(final(soma ? conta.partes : null)! * 100) !== conta.exibidoCentavos) {
+    throw new RegrasPagamentoMudaramError(vigente, vigente, vigentes);
+  }
   if (typeof exibido === "number" && somaExibida === undefined && soma) {
-    const final = (partes: PartesDaTabela | null) => conta && calcularCondicaoComercial(conta.base, forma, vigente, partes).valorFinalContrato;
     const [mostrado, novo] = [final(null), final(conta?.partes ?? null)];
     if (mostrado === undefined || novo === undefined || novo > mostrado) throw new RegrasPagamentoMudaramError(exibido, vigente, vigentes, true);
   }

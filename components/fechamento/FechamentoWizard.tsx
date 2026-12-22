@@ -1546,6 +1546,7 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
             descontoFormaPagamentoExibido: form.formaPagamento === "pix_avista" ? pagamento.pixAvistaPercentual
               : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : (pagamento.cartaoPercentual ?? 0),
             somaDescontoDiaExibida: pagamentoSomaDia(form.formaPagamento, pagamento),
+            ...(valorInformado ? { valorFinalExibidoCentavos: Math.round(calcularTotalPagamento(valorInformado, form.formaPagamento, pagamento, partesDaTabela).total * 100) } : {}),
           } : {}),
           condicaoPixPretendida: form.formaPagamento === "pix_parcelado" ? {
             entrada: form.pixEntrada ? form.pixEntrada.replace(",", ".") : null,
@@ -1596,6 +1597,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
         }
         if (falha?.codigo === "REGRAS_PAGAMENTO_MUDARAM" && falha?.detalhes?.pagamento) {
           setRegrasAtualizadas(falha.detalhes.pagamento as RegrasPagamento);
+          // A composição do preço também pode ter mudado com o mesmo total: a cotação é refeita junto.
+          setVersaoCotacao(v => v + 1);
           setErro(falha.erro || "O desconto desta forma de pagamento mudou. Confira o novo valor e envie de novo.");
           return;
         }

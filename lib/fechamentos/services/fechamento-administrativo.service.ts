@@ -191,6 +191,7 @@ async function criarNoTenant(id: string, raw: unknown, contexto: Contexto, sessa
             // F2b: o percentual da forma que a revisão mostrou; diferente da regra vigente = 409 REGRAS_PAGAMENTO_MUDARAM.
             descontoFormaPagamentoExibido: input.descontoFormaPagamentoExibido,
             somaDescontoDiaExibida: input.somaDescontoDiaExibida,
+            valorFinalExibidoCentavos: input.valorFinalExibidoCentavos,
         }, tx);
         const evento = { clienteId: cliente.id, usuarioId: sessao.usuario_id,
             entidadeTipo: 'FECHAMENTO', entidadeId: resultado.fechamento.id, origem: 'ATENDIMENTO_KIDMAIS' };
@@ -225,6 +226,7 @@ export function resumoDoPedido(input: PedidoPainel): string {
     delete pedido.totalTabelaVistoCentavos;
     delete pedido.descontoFormaPagamentoExibido;
     delete pedido.somaDescontoDiaExibida;
+    delete pedido.valorFinalExibidoCentavos;
     delete pedido.chaveIntencao;
     return createHash('sha256').update(serializacaoEstavel(pedido)).digest('hex');
 }
