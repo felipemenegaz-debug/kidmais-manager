@@ -6,7 +6,7 @@ import * as core from './financeiro-core.ts';
 import * as condicao from './condicao-contratual.ts';
 import * as historico from './pagamento-historico.ts';
 import { distribuirCentavos } from './alteracao-financeira-core.ts';
-import { sugerirParcelamentoPix } from './sugestao-pix.ts';
+import { recusaVencimentoUnico, sugerirParcelamentoPix } from './sugestao-pix.ts';
 import { PagamentoServiceError } from './errors.ts';
 import { hashSnapshotContrato } from '../../contratos/services/snapshot-core.ts';
 import type { CriarPagamentoInput, SugerirPagamentoInput, SugestaoPagamentoResult, PlanoPagamentoInput, PagamentoDetalhe } from './models';
@@ -30,7 +30,7 @@ function servico(existente = false, forma = 'PIX_PARCELADO', prazoDias: number |
     './financeiro-core': core,
     './condicao-contratual': condicao,
     './pagamento-historico': historico,
-    './sugestao-pix': { sugerirParcelamentoPix },
+    './sugestao-pix': { recusaVencimentoUnico, sugerirParcelamentoPix },
     './errors': { PagamentoServiceError },
     '../../contratos/services/snapshot-core': { hashSnapshotContrato },
     '../../db/postgres': { withTransaction: async (fn: (tx: unknown) => unknown) => fn(tx) },

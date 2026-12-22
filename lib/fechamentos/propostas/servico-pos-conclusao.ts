@@ -245,7 +245,7 @@ export async function revisarPropostaConcluida(tx: DbExecutor, tenant: TenantCom
   }
   // r3 (Astra r2 P1/P2): o pedido só recebe o que a Gestão conferiu na prévia (valores, regra de pagamento, preços e o salão
   // efetivo, inclusive uma troca na Agenda depois da prévia). Antes de descartar rascunho e de gravar: nada muda no 409.
-  conferirAssinaturaCondicoes(r.conteudo, conferida);
+  conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
 
   // r2 (Astra r1 P1): um rascunho pendente só pode ser anterior à conclusão (salvar rascunho recusa a CONCLUIDA). Ele não
   // é lido nem consumido: é descartado aqui, e a versão nova nasce da vigente, com a autoria de quem revisa.

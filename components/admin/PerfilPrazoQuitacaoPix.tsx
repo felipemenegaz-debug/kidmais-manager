@@ -61,10 +61,10 @@ export function PerfilPrazoQuitacaoPix() {
     }
   }
 
-  if (dados && !dados.instalado) return null;
+  // Antes da resposta, nada: sem a 176 o título não pode piscar na tela.
+  if (dados ? !dados.instalado : !erro) return null;
   return <div className={styles.pixPrazo} role="group" aria-labelledby="pix-prazo-titulo">
     <h3 className={styles.pixPrazoTitulo} id="pix-prazo-titulo">Prazo do Pix parcelado</h3>
-    {!dados && !erro && <p className={styles.pixResumo} role="status">Carregando.</p>}
     {dados && !dados.podeEditar && <p className={styles.pixResumo}>Quitar o Pix parcelado <strong>{frase(dados.dias ?? 0)}</strong>. Somente a Gestão desta empresa altera o prazo.</p>}
     {dados?.podeEditar && <>
       <div className={styles.pixPrazoLinha}>

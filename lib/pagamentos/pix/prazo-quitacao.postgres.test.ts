@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -177,9 +178,47 @@ test("plano automático com festa perto: o restante vence no prazo; prazo já ve
     assert.deepEqual((await parcelas(vencido)).map((y) => y.vencimento), com176 ? [await hojeSp(), dia(5)] : []);
   });
   await emTx(async () => {
+    const noDia = await gerar(7, "PIX_PARCELADO");
+    await assinar(noDia);
+    assert.deepEqual(await parcelas(noDia), com176 ? [1, 2].map(() => ({ vencimento: dia(0), centavos: 5000 })) : [], "assinatura no dia do prazo: as duas metades hoje");
+  });
+  await emTx(async () => {
     const avista = await gerar(5, "PIX_AVISTA");
     await assinar(avista);
     assert.deepEqual((await parcelas(avista)).map((y) => y.vencimento), [somarDiasCivis(await hojeSp(), 3)]);
+  });
+});
+
+test("sugestão do Financeiro: um só vencimento é recusado na prévia; prazo que passou depois da assinatura vem marcado", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    process.env[CHAVE] = "false";
+    const x = await gerar(5, "PIX_PARCELADO");
+    await assinar(x);
+    const pedir = (plano: object = {}) => pagamentos().criarPagamentoDoFechamento({ fechamentoId: x.fechamentoId, plano: { meioPagamento: "PIX", modalidade: "PARCELADO", ...plano } } as never,
+      { usuarioId: x.c.usuario, origem: "TESTE_176", executor: executor(a) } as never) as unknown as Promise<{ sugestao: { prazoQuitacao?: { prazoVencido: boolean; prazoPerdido?: true }; plano: { parcelas: Array<{ vencimento: string }> } } }>;
+    assert.equal(await codigoDe(() => pedir()), "SUGESTAO_PIX_INVALIDA");
+    assert.equal(await codigoDe(() => pedir({ entrada: 20, quantidadeParcelas: 1 })), "OK");
+    if (!com176) return;
+    assert.deepEqual((({ prazoVencido, prazoPerdido }) => [prazoVencido, prazoPerdido])((await pedir({ entrada: 20 })).sugestao.prazoQuitacao!), [true, undefined], "assinado hoje, prazo já passado");
+    // Relógio não anda no teste: a assinatura é recuada 10 dias só neste banco descartável (o prazo passou há 2 dias).
+    await a.query("SET LOCAL session_replication_role = replica");
+    await a.query("UPDATE contrato_versoes SET assinado_em = assinado_em - interval '10 days' WHERE id = $1::uuid", [x.versaoId]);
+    await a.query("SET LOCAL session_replication_role = origin");
+    const depois = (await pedir({ entrada: 20 })).sugestao;
+    assert.deepEqual([depois.prazoQuitacao!.prazoVencido, depois.prazoQuitacao!.prazoPerdido, depois.plano.parcelas.at(-1)!.vencimento], [false, true, dia(5)]);
+  });
+});
+
+test("rollback da 176: com a configuração vazia, o prazo padrão gravado num contrato basta para recusar", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  if (!com176) return t.skip("modelo sem a 176");
+  await emTx(async () => {
+    const x = await gerar(130, "PIX_PARCELADO");
+    assert.equal((await a.query("SELECT count(*)::int AS n FROM empresa_pix_prazo_quitacao")).rows[0].n, 0);
+    const down = readFileSync("database/rollback/20261222_176_prazo_quitacao_pix_down.sql", "utf8").replace(/^BEGIN[^;]*;/m, "").replace(/^COMMIT;/m, "");
+    await a.query("SAVEPOINT s");
+    await assert.rejects(a.query("SET LOCAL kidmais.rollback_176 = 'remover-prazo-quitacao-vazio';" + down), /há prazo de quitação gravado/);
+    await a.query("ROLLBACK TO SAVEPOINT s");
+    assert.equal(await prazoDaVersao(x.versaoId), 7);
   });
 });
 

@@ -17,7 +17,7 @@ import { observacoesDasEscolhas } from "../../comercial/adicionais-escolhas.ts";
 import { ITEM_DE_ESCOLHA_SQL } from "../../comercial/itens-de-escolha.ts";
 import { lerRegrasPagamento, percentualDaForma, promocaoDaCondicao, REGRAS_LEGADAS, type PromocaoNaCondicao } from "../../comercial/regras-pagamento.ts";
 import type { CondicaoPix } from "../../comercial/condicao-pagamento.ts";
-import { sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.ts";
+import { recusaVencimentoUnico, sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.ts";
 import { prazoQuitacaoDaEmpresa } from "../../pagamentos/pix/prazo-quitacao-leitura.ts";
 import { avisoPrazoVencido, limiteQuitacaoPix } from "../../pagamentos/services/prazo-quitacao.ts";
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
@@ -93,13 +93,13 @@ export function assinaturaCondicoes(c: ConteudoProposta): string {
 /**
  * Gravação presa à prévia (r3): as condições recalculadas sob as travas precisam ter a assinatura que a tela conferiu.
  * Diferente = 409 CONDICOES_MUDARAM com a prévia nova (para a tela mostrar e pedir nova confirmação), antes de qualquer
- * escrita.
+ * escrita. O aviso do prazo do Pix vai junto na prévia nova, fora do conteúdo e da assinatura.
  */
-export function conferirAssinaturaCondicoes(conteudo: ConteudoProposta, conferida: string) {
+export function conferirAssinaturaCondicoes(conteudo: ConteudoProposta, conferida: string, avisoPrazoPix: string | null) {
   const atual = assinaturaCondicoes(conteudo);
   if (atual === conferida) return;
   recusar("CONDICOES_MUDARAM", "As condições mudaram desde a prévia. Confira os valores novos e confirme de novo.", 409,
-    { previa: { horario: { situacao: "LIVRE", mensagem: null }, conteudo, assinaturaCondicoes: atual } });
+    { previa: { horario: { situacao: "LIVRE", mensagem: null }, conteudo, assinaturaCondicoes: atual, avisoPrazoPix } });
 }
 
 const centavosDe = (reais: number | string) => Math.round(Number(reais) * 100);
@@ -260,6 +260,9 @@ function conferirCondicaoPix(condicao: CondicaoPix, valorContratoCentavos: numbe
     recusar("CONDICAO_PIX_INVALIDA", sugestao.motivo ?? "A condição do Pix parcelado não cabe no valor do contrato.", 409,
       { valorContratoCentavos, quantidadeMaxima: sugestao.quantidadeMaxima });
   }
+  // Entrada igual ao total, sem saldo, segue aceita na proposta (decisão da R1); aqui só o saldo sem entrada em uma data.
+  const unico = sugestao.saldoParcelado > 0 ? recusaVencimentoUnico(sugestao) : null;
+  if (unico) recusar("CONDICAO_PIX_INVALIDA", unico, 409, { valorContratoCentavos, quantidadeMaxima: sugestao.quantidadeMaxima });
 }
 
 /**
@@ -699,7 +702,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
 
   const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
   // r3 (Astra r2 P1): o que é publicado é o que a Gestão conferiu na prévia (regra de pagamento, preços, salão), antes de gravar.
-  conferirAssinaturaCondicoes(r.conteudo, conferida);
+  conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
   const { versao, conteudoHash } = await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, r, chaveHash, resumo);
 
   let token: string | null = null;

@@ -151,7 +151,9 @@ test('D-BX-5 plano mensal: só a assinatura cabe, o restante vence no prazo; pra
   assert.deepEqual(datas(curto), ['2026-12-07', '2027-01-03']); reconcilia(curto, 100001, '2027-01-10');
   const vencido = ok(derivar({ ...base, dataFesta: '2026-12-12', prazoDias: 7 }));
   assert.deepEqual(datas(vencido), ['2026-12-07', '2026-12-12'], 'prazo já passou: o limite é o dia da festa'); reconcilia(vencido, 100001, '2026-12-12');
-  assert.equal(recusa(derivar({ ...base, dataFesta: '2026-12-14', prazoDias: 7 })).motivo, 'PARCELAMENTO_INVIAVEL', 'prazo no próprio dia: não há segunda data');
+  const noDia = ok(derivar({ ...base, dataFesta: '2026-12-14', prazoDias: 7 }));
+  assert.deepEqual(datas(noDia), ['2026-12-07', '2026-12-07'], 'assinatura no dia do prazo: as duas metades nesse dia'); reconcilia(noDia, 100001, '2026-12-14');
+  assert.equal(recusa(derivar({ ...base, totalCentavos: 1, dataFesta: '2026-12-14', prazoDias: 7 })).motivo, 'PARCELAMENTO_INVIAVEL', 'um centavo não se divide');
   assert.equal(recusa(derivar({ ...base, dataFesta: '2026-12-12' })).motivo, 'PARCELAMENTO_INVIAVEL', 'sem a regra, como antes');
 });
 

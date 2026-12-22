@@ -175,3 +175,11 @@ for (const forma of ['PIX_AVISTA', 'PIX_PARCELADO', 'CARTAO_CIELO', '', 'DESCONH
     if (forma === 'PIX_PARCELADO') assert.match(texto(ui.render()), /Entrada pretendida/);
   }
 });
+test('D-BX-5: prazo que passou depois da assinatura avisa e muda o texto do botão; exceção normal mantém o botão', async () => {
+  for (const [assinatura, botao, aviso] of [['2027-01-10', 'Confirmar com vencimento depois do prazo', /passou depois da assinatura/], ['2027-01-14', 'Confirmar plano financeiro', /já passou\. O limite/]] as const) {
+    const sugestao = { ...sugerirParcelamentoPix(contexto.valor, '2027-01-20', '2027-01-14', { entrada: 10 }, 7, assinatura), hash: 'a'.repeat(64) };
+    const ui = tela(async () => Response.json({ ok: true, data: { sugestao, exigeConfirmacao: true } }), { ...contexto, forma: 'PIX_PARCELADO', dataFesta: '2027-01-20' });
+    await ui.click('Criar plano financeiro'); await ui.submit(); await new Promise(resolve => setImmediate(resolve));
+    assert(ui.find('button', botao)); assert.match(texto(ui.render()), aviso);
+  }
+});

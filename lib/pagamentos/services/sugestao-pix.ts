@@ -18,8 +18,9 @@ function dataCivil(value: string) {
 /**
  * Total já descontado do snapshot assinado. Quantidade refere-se somente ao saldo.
  * `prazoDias` (D-BX-5): prazo de quitação gravado na versão (ou o da empresa, na proposta); null = limite no dia da festa.
+ * `dataAssinatura`: decide se o prazo já tinha passado na assinatura; ausente = a própria data de referência.
  */
-export function sugerirParcelamentoPix(valorFinal: number, dataFesta: string, dataReferencia: string, input: PretensaoPixInput = {}, prazoDias: number | null = null) {
+export function sugerirParcelamentoPix(valorFinal: number, dataFesta: string, dataReferencia: string, input: PretensaoPixInput = {}, prazoDias: number | null = null, dataAssinatura = dataReferencia) {
   const total = dinheiroParaCentavos(valorFinal);
   let pedido;
   try { pedido = validarPretensaoPix(input); } catch { recusar('Condição PIX inválida; informe valores em centavos e quantidade inteira positiva.'); }
@@ -27,7 +28,7 @@ export function sugerirParcelamentoPix(valorFinal: number, dataFesta: string, da
   if (entrada > total) recusar('A entrada não pode superar o valor final do contrato.');
   const referencia = dataCivil(dataReferencia), festa = dataCivil(dataFesta);
   if (festa < referencia) recusar('A Festa já passou; não existe cronograma viável.');
-  const quitacao = limiteQuitacaoPix(dataFesta, dataReferencia, prazoDias);
+  const quitacao = limiteQuitacaoPix(dataFesta, dataReferencia, prazoDias, dataAssinatura);
   const dataLimite = quitacao?.dataLimite ?? dataFesta, limiteCalendario = dataCivil(dataLimite);
   const saldo = total - entrada;
   const limite = Math.min(60 - (entrada > 0 ? 1 : 0), saldo);
@@ -46,7 +47,7 @@ export function sugerirParcelamentoPix(valorFinal: number, dataFesta: string, da
   let motivo: string | null = null;
   if (quantidade !== null && pretendido !== null && quantidade !== necessaria) motivo = 'Valor e quantidade não quitam o saldo com uma última parcela positiva até o valor pretendido.';
   const solicitada = quantidade ?? necessaria ?? maxima;
-  if (solicitada > maxima) motivo = quitacao && !quitacao.prazoVencido
+  if (solicitada > maxima) motivo = quitacao && dataLimite !== dataFesta
     ? `A quantidade pretendida não cabe no calendário até o prazo de quitação (${dataLimite.split('-').reverse().join('/')}) ou no limite de 60 lançamentos.`
     : 'A quantidade pretendida não cabe no calendário até a Festa ou no limite de 60 lançamentos.';
   if (saldo === 0 && (quantidade !== null || pretendido !== null)) motivo = 'A entrada já cobre o contrato; não há saldo a parcelar.';
@@ -74,3 +75,15 @@ export function sugerirParcelamentoPix(valorFinal: number, dataFesta: string, da
   };
 }
 export type SugestaoPix = ReturnType<typeof sugerirParcelamentoPix>;
+
+/**
+ * Contrato PIX_PARCELADO exige pelo menos duas parcelas (validarCondicaoContratual). Uma condição que resulta em um único
+ * vencimento é recusada já na proposta e na prévia do Financeiro, com o que a equipe precisa informar; null = pode seguir.
+ */
+export function recusaVencimentoUnico(sugestao: SugestaoPix): string | null {
+  if (sugestao.plano.parcelas.length > 1) return null;
+  const data = sugestao.plano.parcelas[0].vencimento.split('-').reverse().join('/');
+  const saida = sugestao.saldoParcelado === 0 ? 'Informe uma entrada menor que o total.'
+    : sugestao.quantidadeMaxima > 1 ? 'Informe uma entrada ou mais parcelas.' : 'Informe uma entrada para dividir o pagamento.';
+  return `O Pix parcelado precisa de pelo menos duas parcelas, e esta condição resulta em um único vencimento (${data}). ${saida}`;
+}

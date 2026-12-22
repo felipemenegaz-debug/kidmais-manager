@@ -22,5 +22,6 @@ export async function consultarPainelFinanceiro(contratoId:string,executor?:DbEx
  const pendencias=p.pendencias.map(pend=>{const ts=p.tratamentos.filter(t=>t.pendencia_id===pend.id);return{...pend,situacao:p.ajustes.some(a=>a.versao_reconhecida_id===pend.versao_nova_id)?'RESOLVIDA':pend.versao_nova_id!==p.vigente.id?'SUPERADA':ts.some(t=>t.estado==='EM_TRATAMENTO')?'EM_TRATAMENTO':p.motivos.length?'PENDENTE':'SEM_IMPACTO',tentativas:ts};});
  // D-BX-5: só para o aviso da tela; não entra na posição nem no hash dela.
  const prazoQuitacaoDias=p.forma==='PIX_PARCELADO'?await lerPrazoQuitacaoDaVersao(p.vigente.id,tx):null;
- return serializarFinanceiro({...p,pendencias,origens,provas,timeline,prazoQuitacaoDias});
+ const prazoQuitacaoAssinatura=prazoQuitacaoDias===null?null:(await tx.query<{d:string|null}>("SELECT (assinado_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS d FROM contrato_versoes WHERE id=$1::uuid",[p.vigente.id])).rows[0]?.d??null;
+ return serializarFinanceiro({...p,pendencias,origens,provas,timeline,prazoQuitacaoDias,prazoQuitacaoAssinatura});
 });}

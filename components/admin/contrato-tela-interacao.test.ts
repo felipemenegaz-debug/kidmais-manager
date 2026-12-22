@@ -407,6 +407,7 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
 // D-BX-5: festa em 20/02/2027, última parcela em 23/01. Com 30 dias o prazo é 21/01 e a tela avisa; com 7 (13/02), não.
 for (const [caso, extra, avisa] of [
   ['30 dias', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30 }, true], ['7 dias', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 7 }, false],
+  ['prazo já passado na assinatura', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30, prazoQuitacaoAssinatura: '2027-01-22' }, 'INFORMA'],
   ['contrato antigo', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: null }, false], ['Pix à vista', { forma: 'PIX_AVISTA', prazoQuitacaoDias: 30 }, false],
   ['cobrança encerrada', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30, cobranca: { encerrada: true, saldoACobrar: '0', acertoAdministrativoPendente: false } }, false],
 ] as const) test(`D-BX-5: aviso de parcela depois do prazo no Financeiro do contrato: ${caso}`, async () => {
@@ -425,7 +426,8 @@ for (const [caso, extra, avisa] of [
   render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique();
   const avisos = elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).map(e => texto(e));
   assert.equal(avisos.length, avisa ? 1 : 0);
-  if (avisa) assert.match(avisos[0], /^Uma parcela vence depois do prazo de quitação deste contrato \(21\/01\/2027\)/);
+  if (avisa === 'INFORMA') { assert.match(avisos[0], /já tinha passado na assinatura/); assert.doesNotMatch(avisos[0], /confira/); }
+  else if (avisa) assert.match(avisos[0], /^Uma parcela vence depois do prazo de quitação deste contrato \(21\/01\/2027\)/);
 });
 
 test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitação; sem a regra ou com o prazo passado, no dia da festa', async t => {
@@ -447,6 +449,10 @@ test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitaçã
   render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique();
   clicar(render(), 'Reprogramar cronograma');
   assert.deepEqual(propostos, [esperado], `${hoje}, ${dias}`);
+  clicar(render(), 'Estornar recebimento');
+  const reprogramar = elementos(render()).find(e => e.props?.type === 'checkbox' && !e.props.checked);
+  (reprogramar!.props.onChange as (e: object) => void)({ target: { checked: true } });
+  assert.equal(elementos(render()).find(e => e.type === 'input' && e.props.type === 'date')?.props.value, esperado, `estorno: ${hoje}, ${dias}`);
   t.mock.timers.reset();
   }
 });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sugerirParcelamentoPix as sugerir } from './sugestao-pix.ts';
+import { recusaVencimentoUnico, sugerirParcelamentoPix as sugerir } from './sugestao-pix.ts';
 import { calcularCondicaoComercial } from '../../comercial/condicao-pagamento.ts';
 import { validarPlanoPagamento } from './financeiro-core.ts';
 
@@ -118,4 +118,16 @@ test('D-BX-5: quantidade que só cabia até a festa vira contraproposta citando 
   assert.equal(sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 4 }).contraproposta, false);
   const s = sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 4 }, 7);
   assert.equal(s.contraproposta, true); assert.match(s.motivo!, /prazo de quitação \(13\/01\/2027\)/); reconciliar(s);
+});
+test('D-BX-5: consulta depois do prazo que valia na assinatura não usa a exceção em silêncio: vem marcada', () => {
+  const s = sugerir(9700, '2027-01-20', '2027-01-14', { entrada: 2000 }, 7, '2027-01-10');
+  assert.deepEqual([s.prazoQuitacao?.prazoVencido, s.prazoQuitacao?.prazoPerdido, datas(s).at(-1)], [false, true, '2027-01-20']); reconciliar(s);
+  const excecao = sugerir(9700, '2027-01-20', '2027-01-15', { entrada: 2000 }, 7, '2027-01-14');
+  assert.deepEqual([excecao.prazoQuitacao?.prazoVencido, excecao.prazoQuitacao?.prazoPerdido], [true, undefined]);
+});
+test('condição com um único vencimento é recusada com o que falta informar; duas ou mais seguem', () => {
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2026-10-22', '2026-09-20', {}, 7))!, /\(15\/10\/2026\)\. Informe uma entrada para dividir/);
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 1 }, 7))!, /Informe uma entrada ou mais parcelas/);
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2027-01-20', '2026-09-20', { entrada: 9700 }, 7))!, /entrada menor que o total/);
+  for (const s of [sugerir(9700, '2026-10-22', '2026-09-20', { entrada: 2000 }, 7), sugerir(9700, '2027-01-20', '2026-09-20')]) assert.equal(recusaVencimentoUnico(s), null);
 });

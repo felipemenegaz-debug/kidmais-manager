@@ -82,8 +82,9 @@ function planoMensal(totalCentavos: number, dataReferencia: string, dataFesta: s
     if (data > dataLimite) break;
     datas.push(data);
   }
-  // D-BX-5: nenhuma outra data mensal coube; o restante vence no prazo (o contrato não fica sem plano).
-  if (quitacao && datas.length === 1 && limite >= 2 && dataLimite > dataReferencia) datas.push(dataLimite);
+  // D-BX-5: nenhuma outra data mensal coube; o restante vence no prazo (o contrato não fica sem plano). Assinatura no próprio
+  // dia do prazo: as duas metades vencem nesse dia.
+  if (quitacao && datas.length === 1 && limite >= 2) datas.push(dataLimite);
   if (datas.length < 2) {
     return recusa('PARCELAMENTO_INVIAVEL', 'Não cabem duas parcelas mensais entre a assinatura e a festa; crie o plano manualmente.');
   }

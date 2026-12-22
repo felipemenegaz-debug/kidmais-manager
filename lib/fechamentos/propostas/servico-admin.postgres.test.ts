@@ -1551,5 +1551,16 @@ test("D-BX-5: a condição do Pix é conferida até o prazo de quitação da emp
     const vencido = await previa(dia(20), 1);
     assert.match(vencido.avisoPrazoPix ?? "", /já passou.*dia da festa/);
     assert.equal((await previa(dia(20), null, "PIX_AVISTA")).avisoPrazoPix, null, "Pix à vista não usa o prazo");
+    // Um único vencimento (sem entrada) não vira proposta: o contrato PIX_PARCELADO recusaria o plano na assinatura.
+    const unico = await recusa(() => s.previaNoTenant(executor(a), T(f.equipe), entrada(f, { data: dia(95), formaPagamento: "PIX_PARCELADO",
+      condicaoPix: { entradaCentavos: null, parcelaCentavos: null, quantidadeParcelas: 1 } })), "CONDICAO_PIX_INVALIDA");
+    assert.match(unico.message ?? "", /único vencimento.*Informe uma entrada/);
+    // 409 CONDICOES_MUDARAM na publicação: a prévia nova leva o aviso do prazo, que não entra no conteúdo.
+    const condicao = { data: dia(20), formaPagamento: "PIX_PARCELADO", condicaoPix: { entradaCentavos: 50_000, parcelaCentavos: null, quantidadeParcelas: 1 } };
+    const r = await preparar(f, condicao);
+    const mudou = await recusa(() => s.publicarProposta(executor(a), T(f.gestao), r.propostaId, { ...publicacao(f, null, condicao), assinaturaCondicoes: "0".repeat(64) }, ctx()), "CONDICOES_MUDARAM") as unknown as
+      { details: { previa: { avisoPrazoPix: string | null; conteudo: unknown } } };
+    assert.equal(mudou.details.previa.avisoPrazoPix, vencido.avisoPrazoPix);
+    assert.doesNotMatch(JSON.stringify(mudou.details.previa.conteudo), /avisoPrazo/i);
   });
 });
