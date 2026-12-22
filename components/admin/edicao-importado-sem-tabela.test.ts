@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './teste-componente.ts';
 import * as errosPreco from '../../lib/comercial/services/errors.ts';
 import { manterDescontoDoDia, preservarPrecoHistorico } from '../../lib/fechamentos/revisao-preco.ts';
+import { percentualLegado } from '../../lib/comercial/condicao-pagamento.ts';
 import { duracaoDoIntervalo } from '../../lib/disponibilidade/services/horario.utils.ts';
 import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
@@ -65,8 +66,8 @@ test('editor abre sem catálogo, salva cadastro preservando adicionais e bloquei
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(resposta) },
     '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
     '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
-    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 7811.5 }) },
-    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0 },
+    '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 7811.5 }), percentualLegado },
+    '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0, formaSomaDia: () => false },
     '@/lib/contratos/documento/formatters': { formatarMoeda: String },
     '@/lib/fechamentos/revisao-preco': { manterDescontoDoDia, preservarPrecoHistorico }, './admin.module.css': cssFalso,
   });
@@ -102,8 +103,8 @@ test('Etapa 5: edição de pedido NEGOCIADA recusada (FECHAMENTO_NEGOCIADO) most
       '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json(corpo, { status: 409 }) },
       '@/lib/fechamentos/convidados': { atalhosConvidados: () => [] },
       '@/lib/disponibilidade/services/horario.utils': { duracaoDoIntervalo },
-      '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 0 }) },
-      '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0 },
+      '@/lib/comercial/condicao-pagamento': { calcularCondicaoComercial: () => ({ valorFinalContrato: 0 }), percentualLegado },
+      '@/lib/comercial/regras-pagamento': { percentualDaForma: () => 0, formaSomaDia: () => false },
       '@/lib/contratos/documento/formatters': { formatarMoeda: String },
       '@/lib/fechamentos/revisao-preco': { manterDescontoDoDia, preservarPrecoHistorico }, './admin.module.css': cssFalso,
     });

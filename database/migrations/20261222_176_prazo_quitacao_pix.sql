@@ -7,7 +7,7 @@
 --      conferências. Versão assinada continua imutável (gatilho da 013, que compara a linha inteira).
 -- Nenhuma linha muda: todos os contratos existentes ficam nulos. ACCESS EXCLUSIVE em contrato_versoes até o COMMIT (o CHECK
 -- lê a tabela uma vez). Nenhum gatilho, função ou restrição existente muda.
--- Exige a 009 (contrato_versoes), a 013 (usuários) e a 031 (empresas). Antecessora no registro: 171.
+-- Exige a 009 (contrato_versoes), a 013 (usuários) e a 031 (empresas). Antecessora no registro: 177.
 -- O código roda com e sem esta migration: a presença é conferida no catálogo a cada uso.
 BEGIN;
 SET LOCAL lock_timeout = '5s';

@@ -6,9 +6,9 @@ import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgr
 import { empresa } from "../../marketing/harness-postgres.ts";
 
 /**
- * 176 (prazo de quitação do Pix parcelado) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 171: precheck, up e postcheck
+ * 176 (prazo de quitação do Pix parcelado) — ciclo no PostgreSQL DESCARTÁVEL recriado do modelo 177: precheck, up e postcheck
  * passam; repetidos recusam sem alterar nada; down sem confirmação, com o registro ocupado, com tentativa ativa ou com prazo
- * gravado recusa; o down confirmado volta ao catálogo exato da 171 e o up seguinte reproduz o da 176. Nenhuma linha muda.
+ * gravado recusa; o down confirmado volta ao catálogo exato da 177 e o up seguinte reproduz o da 176. Nenhuma linha muda.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
 const ler = (f: string) => readFileSync(`database/${f}`, "utf8");
@@ -45,8 +45,8 @@ async function recusa(sql: string, re: RegExp, rotulo: string) {
 /** Linhas de contrato_versoes sem a coluna nova: o conteúdo antigo é idêntico antes e depois. */
 const versoes = async () => (await a.query<{ h: string; n: number }>(`SELECT md5(coalesce(string_agg((to_jsonb(v) - 'prazo_quitacao_pix_dias')::text, '|' ORDER BY v.id), '')) AS h, count(*)::int AS n FROM contrato_versoes v`)).rows[0];
 
-test("176: ciclo completo e recusas sem efeito; nenhuma linha muda; down volta à 171 exata", { skip: !opt(), timeout: 300_000 }, async () => {
-  const da171 = await catalogo();
+test("176: ciclo completo e recusas sem efeito; nenhuma linha muda; down volta à 177 exata", { skip: !opt(), timeout: 300_000 }, async () => {
+  const da177 = await catalogo();
   const antes = await linhasAntigas(), versoesAntes = await versoes();
   await recusa(POS, /176: tabela ausente/, "postcheck antes da 176");
   await a.query(PRE); await a.query(UP); await a.query(POS);
@@ -54,8 +54,8 @@ test("176: ciclo completo e recusas sem efeito; nenhuma linha muda; down volta �
   assert.deepEqual(await linhasAntigas(), antes, "a 176 não altera linhas existentes");
   assert.deepEqual(await versoes(), versoesAntes, "nem as versões de contrato");
   assert.equal((await a.query("SELECT count(*)::int AS n FROM contrato_versoes WHERE prazo_quitacao_pix_dias IS NOT NULL")).rows[0].n, 0, "contratos existentes ficam nulos");
-  assert.deepEqual(da176.gatilhos, da171.gatilhos, "nenhum gatilho novo nem alterado");
-  assert.deepEqual(da176.funcoes, da171.funcoes, "nenhuma função nova nem alterada");
+  assert.deepEqual(da176.gatilhos, da177.gatilhos, "nenhum gatilho novo nem alterado");
+  assert.deepEqual(da176.funcoes, da177.funcoes, "nenhuma função nova nem alterada");
   await recusa(PRE, /176 já presente/, "precheck repetido");
   await recusa(UP, /176 já aplicada/, "up repetido");
   await recusa(DOWN, /confirme com SET kidmais.rollback_176/, "down sem confirmação");
@@ -66,7 +66,7 @@ test("176: ciclo completo e recusas sem efeito; nenhuma linha muda; down volta �
   }
   assert.deepEqual(await catalogo(), da176);
   await a.query(CONFIRMA + DOWN);
-  assert.deepEqual(await catalogo(), da171, "down volta ao catálogo da 171");
+  assert.deepEqual(await catalogo(), da177, "down volta ao catálogo da 177");
   await a.query(PRE); await a.query(UP); await a.query(POS);
   assert.deepEqual(await catalogo(), da176, "up de novo reproduz a 176");
 });

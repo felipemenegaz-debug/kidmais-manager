@@ -4,8 +4,9 @@ import { consultarSessao } from '../autenticacao/service';
 import { provarTenantParaLeitura } from '../saas/provar-tenant';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
+import { dataCalendarioSql } from '../contratos/services/lista-contratos';
 import { localSaoPaulo } from './domain';
-import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
+import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type FestasDepois, type Linha } from './lista-festas';
 import type { Regra } from './regra-calculo';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 export type { FestaDaLista } from './lista-festas';
@@ -44,6 +45,11 @@ async function schemaInstalado(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_equipe_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 
+// Dia civil que existe (r15 do Astra, P2-1): a mesma regra da lista de contratos sobre os dez primeiros caracteres da data do
+// snapshot, sem cast que lance erro. Dia impossível (2028-02-30) ou texto malformado fica fora da lista e da conta das festas
+// depois; timestamp com prefixo válido continua valendo. A comparação textual do período fica ao lado, igual a antes.
+const DIA_EXISTE = `(${dataCalendarioSql("left(v.snapshot#>>'{evento,data}', 10)")}) IS NOT NULL`;
+
 // $1 empresa comprovada, $2 início e $3 fim do período (datas locais), $4 festas por lote e $5 festas já lidas (ordem estável:
 // data, início e id; o instantâneo único da transação de leitura mantém os lotes coerentes).
 export const SQL_LISTA_FESTAS = `WITH periodo AS (
@@ -68,6 +74,7 @@ export const SQL_LISTA_FESTAS = `WITH periodo AS (
   LEFT JOIN agenda_saloes s ON s.empresa_id = $1::uuid AND s.id = fe.salao_id
   WHERE f.invalidada_em IS NULL
     AND left(v.snapshot#>>'{evento,data}', 10) BETWEEN $2::text AND $3::text
+    AND ${DIA_EXISTE}
   ORDER BY evento_data, horario_inicio NULLS LAST, f.id
   LIMIT $4 OFFSET $5
 )
@@ -79,6 +86,24 @@ SELECT p.*, va.id AS vaga_id, va.funcao, va.ref_data::text AS ref_data, to_char(
 FROM periodo p
 LEFT JOIN festa_vagas va ON va.empresa_id = $1::uuid AND va.festa_id = p.festa_id AND va.encerrada_em IS NULL
 ORDER BY p.evento_data, p.horario_inicio NULLS LAST, p.festa_id, va.inicio, va.id`;
+
+// M02-F1c.5: festas DEPOIS do período, com os mesmos critérios de visibilidade da lista acima (o teste compara os dois textos).
+// Só contagem e data, para a página não parecer vazia quando as festas são mais adiante. Não depende do filtro de pendências
+// (a sugestão não é calculada para elas). $1 empresa comprovada, $2 fim efetivo do período (já com o teto de 180 dias).
+export const SQL_FESTAS_DEPOIS = `SELECT count(*)::int AS festas, min(left(v.snapshot#>>'{evento,data}', 10)) AS proxima
+  FROM festas f
+  JOIN contratos co ON co.id = f.contrato_id AND co.status <> 'CANCELADO'
+  JOIN fechamentos fe ON fe.id = co.fechamento_id AND fe.empresa_id = $1::uuid
+  JOIN contrato_fluxos cf ON cf.contrato_id = f.contrato_id
+  JOIN contrato_versoes v ON v.id = cf.versao_vigente_id AND v.contrato_id = f.contrato_id
+  WHERE f.invalidada_em IS NULL
+    AND left(v.snapshot#>>'{evento,data}', 10) > $2::text
+    AND ${DIA_EXISTE}`;
+
+async function festasDepois(tx: DbExecutor, empresaId: string, ate: string): Promise<FestasDepois | null> {
+  const r = (await tx.query<{ festas: number; proxima: string | null }>(SQL_FESTAS_DEPOIS, [empresaId, ate])).rows[0];
+  return r?.festas && r.proxima ? { festas: r.festas, proxima: r.proxima } : null;
+}
 
 /** Período a partir de hoje em São Paulo; data inválida vira 400 com mensagem humana. */
 function lerPeriodo(filtro: FiltroLista) {
@@ -118,6 +143,7 @@ export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista
       if (festas.length > LIMITE_FESTAS || doLote.length < lote) break;
     }
     const limitada = festas.length > LIMITE_FESTAS;
-    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas: festas.slice(0, LIMITE_FESTAS) };
+    const depois = await festasDepois(tx, tenant.empresaComprovada, periodo.ate);
+    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas: festas.slice(0, LIMITE_FESTAS), depois };
   });
 }

@@ -46,6 +46,9 @@ type Pedido = {
   salaoNome: string | null;
   valorAprovado: string | null;
   valorTabela: string;
+  valorPacoteBase: string;
+  valorDescontoPacote: string;
+  valorAdicionais: string;
   condicaoPagamento: CondicaoPagamento | null;
 };
 
@@ -57,7 +60,8 @@ export async function lerPedidosDoTitular(tx: DbExecutor, sessao: SessaoMeuPedid
     to_char((f.data_evento + f.horario_fim) AT TIME ZONE 'America/Sao_Paulo' AT TIME ZONE 'UTC',
       'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "fimEvento",
     f.estabelecimento_id AS "estabelecimentoId", u.nome AS "unidadeNome", s.id AS "salaoId", s.nome AS "salaoNome",
-    f.valor_aprovado AS "valorAprovado", f.valor_tabela AS "valorTabela", f.condicao_pagamento AS "condicaoPagamento"
+    f.valor_aprovado AS "valorAprovado", f.valor_tabela AS "valorTabela", f.condicao_pagamento AS "condicaoPagamento",
+    f.valor_pacote_base AS "valorPacoteBase", f.valor_desconto_pacote AS "valorDescontoPacote", f.valor_adicionais AS "valorAdicionais"
     FROM fechamentos f
     LEFT JOIN estabelecimentos u ON (u.empresa_id,u.id)=(f.empresa_id,f.estabelecimento_id)
     LEFT JOIN agenda_saloes s ON (s.empresa_id,s.id)=(f.empresa_id,coalesce(f.salao_id,f.salao_preferido_id))
@@ -127,6 +131,7 @@ function precoAceitoDoPedido(pedido: Pedido) {
     return Math.round(valorFinalContrato({
       valorAprovado: pedido.valorAprovado === null ? null : Number(pedido.valorAprovado),
       valorTabela: Number(pedido.valorTabela), condicaoPagamento: pedido.condicaoPagamento,
+      valorPacoteBase: Number(pedido.valorPacoteBase), valorDescontoPacote: Number(pedido.valorDescontoPacote), valorAdicionais: Number(pedido.valorAdicionais),
     }) * 100);
   } catch (error) {
     if (error instanceof CondicaoPagamentoError) return NaN;

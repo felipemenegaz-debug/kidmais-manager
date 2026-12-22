@@ -12,6 +12,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Página Equipes (M02-F1b): próximas festas e a situação da equipe de cada uma. Só leitura, sem valores.
  * `?de=AAAA-MM-DD&ate=AAAA-MM-DD` (padrão: hoje a 60 dias; teto de 180) e `?incompletas=1`.
+ * `depois`: quantas festas há depois do período e a data da próxima (null quando não há).
  */
 export const GET = rota("/api/admin/equipe/festas", async function GET(request: NextRequest) {
   if (!equipeLigada()) return desligada();

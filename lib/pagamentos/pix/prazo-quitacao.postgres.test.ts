@@ -12,7 +12,7 @@ import { limiteQuitacaoPix, somarDiasCivis } from "../services/prazo-quitacao.ts
 
 /**
  * Prazo de quitação do Pix parcelado (176, D-BX-5) no PostgreSQL DESCARTÁVEL, pelo caminho real: a Gestão configura, o contrato
- * nasce com o número copiado, o cliente assina e o plano automático respeita o prazo da VERSÃO. Roda na 176 e na 171 (código
+ * nasce com o número copiado, o cliente assina e o plano automático respeita o prazo da VERSÃO. Roda na 176 e na 177 (código
  * novo sobre o banco anterior: tudo como antes, limite no dia da festa). Cada teste termina em ROLLBACK.
  */
 const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
