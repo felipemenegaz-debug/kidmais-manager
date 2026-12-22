@@ -135,9 +135,19 @@ function referralDoAnuncio(r: { source_type?: unknown; source_id?: unknown; ctwa
   if (r?.source_type !== 'ad' || typeof r.source_id !== 'string' || !/^[0-9]{1,32}$/.test(r.source_id)) return undefined;
   return { anuncioId: r.source_id, ctwaClid: typeof r.ctwa_clid === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(r.ctwa_clid) ? r.ctwa_clid : null };
 }
+const revisao = z.object({
+  display_phone_number: z.string().max(40).regex(/^\+?[0-9 ().-]+$/)
+    .transform(n => n.replace(/\D/g, '')).pipe(z.string().regex(/^[1-9][0-9]{6,14}$/)),
+  requested_verified_name: z.string().trim().min(1).max(255).regex(/^[^\p{Cc}\p{Cf}]+$/u),
+  decision: z.enum(['APPROVED', 'REJECTED', 'PENDING', 'DEFERRED']),
+  rejection_reason: z.string().trim().min(1).max(255).regex(/^[^\p{Cc}\p{Cf}]+$/u).nullish().catch(null),
+});
+export type RevisaoNome = { waba: string; numero: string; nome: string; instante: number;
+  decisao: z.infer<typeof revisao>['decision']; motivo: string | null };
+
 const envelope = z.object({
   object: z.literal('whatsapp_business_account'),
-  entry: z.array(z.object({ id: idMeta, changes: z.array(z.object({ field: z.string(), value: z.unknown() })).max(100) })).min(1).max(100),
+  entry: z.array(z.object({ id: idMeta, time: z.unknown().optional(), changes: z.array(z.object({ field: z.string(), value: z.unknown() })).max(100) })).min(1).max(100),
 });
 
 /**
@@ -145,11 +155,22 @@ const envelope = z.object({
  * itens fora do formato são ignorados um a um: um item malformado não derruba os outros nem faz a Meta repetir o lote.
  * Texto vazio ou acima de 4000 caracteres vira conteúdo sem texto (vai para a equipe, como no Gupshup).
  */
-export function eventosMeta(valor: unknown): Required<EventosMeta> | null {
+export function eventosMeta(valor: unknown): (Required<EventosMeta> & { revisoes?: RevisaoNome[] }) | null {
   const lido = envelope.safeParse(valor);
   if (!lido.success) return null;
-  const eventos: Required<EventosMeta> = { entradas: [], status: [], ecos: [] };
+  const eventos: Required<EventosMeta> & { revisoes?: RevisaoNome[] } = { entradas: [], status: [], ecos: [] };
   for (const entry of lido.data.entry) for (const change of entry.changes) {
+    if (change.field === 'phone_number_name_update') {
+      const v = revisao.safeParse(change.value);
+      if (!v.success || typeof entry.time !== 'number' || !Number.isSafeInteger(entry.time)
+        || entry.time < 1 || entry.time > Date.now() / 1000 + 300) continue;
+      (eventos.revisoes ??= []).push({
+        waba: entry.id, numero: v.data.display_phone_number, instante: entry.time,
+        nome: v.data.requested_verified_name, decisao: v.data.decision,
+        motivo: v.data.decision === 'REJECTED' ? v.data.rejection_reason ?? null : null,
+      });
+      continue;
+    }
     if (change.field === 'smb_message_echoes') {
       const v = valorEcos.safeParse(change.value);
       if (!v.success) continue;
@@ -185,7 +206,7 @@ export function eventosMeta(valor: unknown): Required<EventosMeta> | null {
 }
 
 /** Projeção sem conteúdo, contato nem identificadores para o log depois da resposta. */
-export type ResumoMeta = { entradas: number; status: number; ecos: number };
+export type ResumoMeta = { entradas: number; status: number; ecos: number; revisoes?: number };
 
 /** POST: assinatura → corpo → eventos → persistência (opcional, só com a recepção ligada). Sem cookies nem sessão. */
 export async function receberWebhookMeta(
@@ -193,6 +214,7 @@ export async function receberWebhookMeta(
   env: Environment,
   registrarLog: (resumo: ResumoMeta) => void,
   persistir?: (eventos: EventosMeta) => Promise<void>,
+  salvarNomes?: (revisoes: RevisaoNome[]) => Promise<void>,
 ): Promise<Response> {
   if (request.method !== 'POST') return response(405);
   if (!ambienteValido(env) || !segredoValido(env.META_APP_SECRET)) return response(503);
@@ -203,12 +225,18 @@ export async function receberWebhookMeta(
   let corpo: Uint8Array;
   try { corpo = await lerCorpoLimitado(request); } catch (error) { return response(error instanceof BodyError ? error.status : 400); }
   if (!assinaturaConfere(corpo, request.headers.get(SIGNATURE_HEADER), env.META_APP_SECRET)) return response(401);
-  let eventos: Required<EventosMeta> | null;
+  let eventos: ReturnType<typeof eventosMeta>;
   try { eventos = eventosMeta(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(corpo))); } catch { return response(400); }
   if (!eventos) return response(400);
-  if (persistir && (eventos.entradas.length || eventos.status.length || eventos.ecos.length)) {
-    try { await persistir(eventos); } catch { return response(503); }
+  // A linha de autenticação também recebe decisões quando o atendimento está desligado.
+  const { revisoes, ...mensagens } = eventos;
+  if (revisoes && salvarNomes) {
+    try { await salvarNomes(revisoes); } catch { return response(503); }
   }
-  registrarLog({ entradas: eventos.entradas.length, status: eventos.status.length, ecos: eventos.ecos.length });
+  if (persistir && (eventos.entradas.length || eventos.status.length || eventos.ecos.length)) {
+    try { await persistir(mensagens); } catch { return response(503); }
+  }
+  registrarLog({ entradas: eventos.entradas.length, status: eventos.status.length, ecos: eventos.ecos.length,
+    ...(revisoes ? { revisoes: revisoes.length } : {}) });
   return response(200);
 }

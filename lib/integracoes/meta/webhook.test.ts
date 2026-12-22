@@ -22,6 +22,46 @@ function post(body: unknown = corpoPadrao(), headers: Record<string, string> = {
 const get = (q: Record<string, string>, url = URL_WEBHOOK) => new Request(`${url}?${new URLSearchParams(q)}`);
 const verificacao = (extra: Record<string, string> = {}) => get({ 'hub.mode': 'subscribe', 'hub.verify_token': verifyToken, 'hub.challenge': '1158201444', ...extra });
 
+const nome = (decision: string, numero = '+55 (61) 3333-0000') => mudanca({
+  requested_verified_name: 'Marca fictícia', display_phone_number: numero,
+  rejection_reason: 'NAME_FORMAT_UNACCEPTABLE', decision,
+}, 'phone_number_name_update');
+const lote = (...changes: unknown[]) => ({
+  object: 'whatsapp_business_account', entry: [{ id: '111', time: 1710000000, changes }],
+});
+
+test('revisões assinadas independem do atendimento, só registram contagens e ignoram entradas inválidas', async () => {
+  const payload = lote(nome('APPROVED'), nome('PENDING'), nome('DEFERRED'), nome('REJECTED'),
+    nome('DESCONHECIDA'), nome('APPROVED', '123xx'), nome('APPROVED', ''));
+  const logs: ResumoMeta[] = [];
+  const chamadas: unknown[] = [];
+  const r = await receberWebhookMeta(post(payload), env, l => logs.push(l), undefined, async revisoes => {
+    chamadas.push(...revisoes);
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(chamadas, ['APPROVED','PENDING','DEFERRED','REJECTED'].map(decisao => ({
+    waba: '111', numero: '556133330000', nome: 'Marca fictícia', instante: 1710000000,
+    decisao, motivo: decisao === 'REJECTED' ? 'NAME_FORMAT_UNACCEPTABLE' : null,
+  })));
+  assert.deepEqual(logs, [{ entradas: 0, status: 0, ecos: 0, revisoes: 4 }]);
+  assert.equal(eventosMeta(envelope(nome('APPROVED')))?.revisoes, undefined);
+});
+
+test('assinatura inválida não grava, erro de banco pede repetição e lote misto separa o atendimento', async () => {
+  const payload = lote(nome('APPROVED'), mudanca(valor({ messages: [texto()] })));
+  const falhar = async () => { throw new Error('indisponível'); };
+  assert.equal((await receberWebhookMeta(post(payload, { [SIGNATURE_HEADER]: assinar('outro') }), env,
+    () => assert.fail(), falhar, falhar)).status, 401);
+  assert.equal((await receberWebhookMeta(post(payload), env, () => assert.fail(), undefined, falhar)).status, 503);
+  const contagens: number[] = [];
+  const r = await receberWebhookMeta(post(payload), env, () => {}, async eventos => {
+    assert.ok(!('revisoes' in eventos));
+    contagens.push(eventos.entradas.length);
+  }, async revisoes => { contagens.push(revisoes.length); });
+  assert.equal(r.status, 200);
+  assert.deepEqual(contagens, [1, 1]);
+});
+
 test('GET: devolve o challenge só com o token exato, em https e ambiente conhecido', async () => {
   const ok = verificarWebhookMeta(verificacao(), env);
   assert.equal(ok.status, 200);
