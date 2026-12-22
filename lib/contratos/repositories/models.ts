@@ -158,6 +158,8 @@ bombom?: string | null;
     valorBaseComercial?: number;
     descontoFormaPagamentoPercentual?: number;
     valorDescontoFormaPagamento?: number;
+    /** Só quando o Pix somou com o desconto do pacote: o valor cheio sobre o qual o percentual incidiu. */
+    baseDescontoFormaPagamento?: number;
     condicaoPagamento?: import("../../comercial/condicao-pagamento").CondicaoPagamento;
     formaPagamentoPretendida: string | null;
     /** 151 (R2-12): só no fechamento negociado. Ausente = tabela (ou importação histórica; ver basePrecoDoSnapshot). */

@@ -4,10 +4,10 @@ import type { Client } from "pg";
 import type { DbExecutor } from "../db/contracts.ts";
 import type { TenantComprovado } from "../saas/provar-tenant.ts";
 import { cenario, executor, representante } from "../../scripts/integracao-importados-test-support.ts";
-import { calcularCondicaoComercial } from "./condicao-pagamento.ts";
+import { calcularCondicaoComercial, calcularDaCondicao } from "./condicao-pagamento.ts";
 import { conectarDescartavel, encerrarDescartavel } from "./postgres-descartavel.ts";
-import { lerDescontosAdmin, salvarDescontosAdmin } from "./regras-pagamento-admin.ts";
-import { lerRegrasPagamento, regraNaCondicao, REGRAS_NEUTRAS, regrasPagamentoInstaladas } from "./regras-pagamento.ts";
+import { lerDescontosAdmin, salvarDescontosAdmin, somaDiaInstalada } from "./regras-pagamento-admin.ts";
+import { lerRegrasPagamento, regraNaCondicao, regraNaRevisao, REGRAS_NEUTRAS, regrasPagamentoInstaladas } from "./regras-pagamento.ts";
 
 /**
  * D1 (16/11/2026) — Descontos e formas de pagamento no PostgreSQL DESCARTÁVEL (postgres-descartavel), com o serviço real.
@@ -160,4 +160,60 @@ test("D1 sem a 077 no ambiente: leitura indisponível, gravação 503 e nada esc
   await rejeita(emTransacao(() => salvarDescontosAdmin(tx, gestaoA, { pixAvistaPercentual: 5, pixParceladoPercentual: 2, cartaoRotulo: "Cartão de crédito", versao: null }, { requestId: null })), "REGRAS_PAGAMENTO_INDISPONIVEL", 503);
   assert.equal((await client.query("SELECT to_regclass('public.empresa_regras_pagamento') IS NULL AS ausente")).rows[0].ausente, true);
   assert.equal(await auditorias(), 0);
+});
+
+test("177: a Gestão liga a soma só do próprio buffet; condição antiga fica; sem a coluna, 503 e o resto continua salvando", async (t) => {
+  if (!(await regrasPagamentoInstaladas(tx))) {
+    t.skip("modelo sem a 077");
+    return;
+  }
+  const A = await cenario(client);
+  const B = await cenario(client);
+  const gestaoA = await representante(client, A) as TenantComprovado;
+  const gestaoB = await representante(client, B) as TenantComprovado;
+  const base = { pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: "Cielo" };
+  const inicial = await emTransacao(() => lerDescontosAdmin(tx, gestaoA));
+  assert.ok(inicial.instalada);
+  if (!(await somaDiaInstalada(tx))) {
+    assert.equal(inicial.somaDiaDisponivel, false);
+    await rejeita(emTransacao(() => salvarDescontosAdmin(tx, gestaoA, { ...base, pixAvistaSomaDia: true, versao: null }, { requestId: null })), "SOMA_DIA_INDISPONIVEL", 503);
+    assert.equal(await linha(A.empresa), null, "nada gravado");
+    const r = await salvarMedindo(gestaoA, { ...base, versao: null });
+    assert.ok(r.estado.instalada && r.estado.vigente.pixAvistaSomaDia === undefined);
+    return;
+  }
+  const soma = async (empresa: string) => (await client.query("SELECT pix_avista_soma_dia AS s FROM empresa_regras_pagamento WHERE empresa_id = $1::uuid", [empresa])).rows[0]?.s ?? null;
+  assert.equal(inicial.somaDiaDisponivel, true);
+  // Buffet novo e o vizinho: desligados até alguém da Gestão ligar.
+  const a1 = await salvarMedindo(gestaoA, { ...base, versao: null });
+  const b1 = await salvarMedindo(gestaoB, { ...base, versao: null });
+  assert.ok(a1.estado.instalada && b1.estado.instalada);
+  assert.deepEqual([await soma(A.empresa), await soma(B.empresa)], [false, false]);
+  const antiga = await regraNaCondicao(tx, A.empresa, "PIX_AVISTA");
+  assert.deepEqual(antiga, { descontoPercentual: 10 });
+
+  const a2 = await salvarMedindo(gestaoA, { ...base, pixAvistaSomaDia: true, versao: a1.estado.versao });
+  assert.ok(a2.estado.instalada);
+  assert.deepEqual(a2.escritas.filter((n) => !ESPERADAS.has(n)), []);
+  assert.deepEqual([await soma(A.empresa), await soma(B.empresa)], [true, false], "só o próprio buffet");
+  assert.deepEqual(a2.estado.formulario, { ...base, pixAvistaSomaDia: true });
+  assert.deepEqual(a2.estado.historico[0].mudancas, ["Somar o Pix à vista ao desconto do dia: desligado → ligado"]);
+
+  // Condição nova soma: Completa com 50 pagantes em dia de semana = R$ 6.892,50; a criada antes e a do vizinho seguem 7.030,35.
+  const partes = { valorPacoteBase: 9190, valorDescontoPacote: 1378.5, valorAdicionais: 0 };
+  const nova = await regraNaCondicao(tx, A.empresa, "PIX_AVISTA");
+  assert.deepEqual(nova, { descontoPercentual: 10, somaDescontoDia: true });
+  const final = (c: object) => calcularDaCondicao({ forma: "PIX_AVISTA", ...c }, 7811.5, partes).valorFinalContrato;
+  assert.deepEqual([final(nova), final(antiga), final(await regraNaCondicao(tx, B.empresa, "PIX_AVISTA"))], [6892.5, 7030.35, 7030.35]);
+  assert.deepEqual(await regraNaRevisao(tx, A.empresa, "PIX_AVISTA", { forma: "PIX_AVISTA", descontoPercentual: 10 }), { descontoPercentual: 10 });
+
+  // Página aberta antes da 177 não manda a opção: salvar os outros campos não a desliga. Desligar é explícito.
+  const a3 = await salvarMedindo(gestaoA, { ...base, pixParceladoPercentual: 2, versao: a2.estado.versao });
+  assert.ok(a3.estado.instalada);
+  assert.equal(await soma(A.empresa), true);
+  const a4 = await salvarMedindo(gestaoA, { ...base, pixParceladoPercentual: 2, pixAvistaSomaDia: false, versao: a3.estado.versao });
+  assert.ok(a4.estado.instalada);
+  assert.equal(await soma(A.empresa), false);
+  assert.deepEqual(a4.estado.historico[0].mudancas, ["Somar o Pix à vista ao desconto do dia: ligado → desligado"]);
+  assert.deepEqual(await regraNaCondicao(tx, A.empresa, "PIX_AVISTA"), { descontoPercentual: 10 });
 });

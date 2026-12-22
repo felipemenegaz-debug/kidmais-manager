@@ -49,7 +49,7 @@ import type {
 } from "./models";
 
 import { hashSnapshotContrato, valorFinalContrato } from "./snapshot-core";
-import { calcularCondicaoComercial } from "../../comercial/condicao-pagamento";
+import { calcularDaCondicao } from "../../comercial/condicao-pagamento";
 import { empresaDoFechamento, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
 
 export function montarSnapshotContratoV1(input: {
@@ -166,7 +166,7 @@ bombom: fechamento.buffetBombom ?? null,
       valorFinalContrato: valorFinalContrato(fechamento),
       formaPagamentoPretendida: fechamento.formaPagamentoPretendida,
       ...(fechamento.condicaoPagamento ? {
-        ...calcularCondicaoComercial(fechamento.valorAprovado ?? fechamento.valorTabela, fechamento.condicaoPagamento.forma, fechamento.condicaoPagamento.descontoPercentual),
+        ...calcularDaCondicao(fechamento.condicaoPagamento, fechamento.valorAprovado ?? fechamento.valorTabela, fechamento),
         condicaoPagamento: fechamento.condicaoPagamento,
       } : {}),
       ...(negociada ? { basePreco: "NEGOCIADA" as const, negociada } : {}),

@@ -298,6 +298,8 @@ export const POST = rota("/api/fechamentos", async function POST(request: NextRe
       formaPagamentoPretendida: FORMA_PAGAMENTO_BANCO[dados.data.formaPagamento],
       condicaoPixPretendida: dados.data.condicaoPixPretendida,
       descontoFormaPagamentoExibido: dados.data.descontoFormaPagamentoExibido,
+      somaDescontoDiaExibida: dados.data.somaDescontoDiaExibida,
+      valorFinalExibidoCentavos: dados.data.valorFinalExibidoCentavos,
       responsavelAdicionalNome: dados.data.outroResponsavel,
       identidade,
       cliente: {

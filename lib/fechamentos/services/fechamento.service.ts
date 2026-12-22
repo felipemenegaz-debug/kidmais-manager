@@ -127,7 +127,9 @@ async function criarFechamentoComercialNaTransacao(
   const revisaoNecessaria = revisao.exigida;
   const regraDaCondicao = input.formaPagamentoPretendida
     ? await regraConferidaNaCriacao(tx, resumoComercial.pacote.pacote.empresaId ?? null, input.formaPagamentoPretendida,
-      input.descontoFormaPagamentoExibido).catch((erro: unknown) => {
+      input.descontoFormaPagamentoExibido, input.somaDescontoDiaExibida, { base: valorProposto, exibidoCentavos: input.valorFinalExibidoCentavos, partes: {
+        valorPacoteBase: resumoComercial.valorTabelaPacoteBase, valorDescontoPacote: resumoComercial.valorDescontoPacote,
+        valorAdicionais: resumoComercial.valorAdicionais } }).catch((erro: unknown) => {
       if (!(erro instanceof RegrasPagamentoMudaramError)) throw erro;
       throw new FechamentoServiceError("REGRAS_PAGAMENTO_MUDARAM", erro.message, 409, {
         pagamento: erro.regras, exibido: erro.exibido, vigente: erro.vigente,

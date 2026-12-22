@@ -605,3 +605,10 @@ pós-conferência (`NAO_CLASSIFICADAS NENHUMA`).
 ## Atualização local de capacidade — 22/10/2026
 
 A pendência acima de carregar cada PDF inteiro foi tratada localmente com blocos de 1 MiB. Ensaio com Next em produção e 5/10/20/40 sessões: sem erros, pico máximo 377 MiB. Não houve limite rígido de 512 MiB nem reprodução da CPU do Render; logins e duas exportações concorrentes continuam pendentes. Detalhes, metodologia e validações em [Exportação e capacidade](EXPORTACAO_CAPACIDADE_20261022.md). Delta ainda não publicado; revisão independente APROVADO com ressalvas P3, fechadas localmente em 22/10 e aguardando conferência.
+
+## Pix à vista somado ao desconto do dia (177)
+
+- **Com a 177 no banco**, a entidade das regras de pagamento da empresa (`empresa_regras_pagamento`) ganha a coluna
+  `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-177-recorte.json`.
+- **Sem a 177**, a coluna simplesmente não sai; nada mais muda.

@@ -53,6 +53,8 @@ export const RETRATO_157 = "lib/exportacao/colunas-esperadas-157.json";
 export const RETRATO_162 = "lib/exportacao/colunas-esperadas-162.json";
 /** 164 (contrato com assinaturas): o da 162 com contrato_documentos.documento_origem_id. */
 export const RETRATO_164 = "lib/exportacao/colunas-esperadas-164.json";
+/** 177 em production (sem a equipe e os fornecedores): o da 164 com empresa_regras_pagamento.pix_avista_soma_dia. */
+export const RETRATO_177_RECORTE = "lib/exportacao/colunas-esperadas-177-recorte.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
 // Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151 e 152; reconhecido pela tabela das reservas SEM
