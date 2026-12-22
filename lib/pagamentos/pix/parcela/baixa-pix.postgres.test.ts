@@ -46,7 +46,9 @@ const { emitirPixDaParcela } = carregar<Emissao>("lib/pagamentos/pix/parcela/emi
 const { conciliarCobranca, conciliarEmpresa, processarEventosPendentes, cicloPixParcelas, registrarLinha, contradizSugestao, SELECAO_DO_CICLO, CHECAGEM_DE_TRABALHO } = carregar<Conciliacao>("lib/pagamentos/pix/parcela/conciliacao.ts");
 const { registrarRecebimentoPagamento } = carregar<Servico>("lib/pagamentos/services/pagamento.service.ts");
 const { receberWebhookPix } = carregar<Webhook>("lib/pagamentos/pix/parcela/webhook.ts");
-const { conectarProvedorPix, desconectarProvedorPix } = carregar<Conexao>("lib/pagamentos/pix/parcela/conexao.ts");
+const { conectarProvedorPix, desconectarProvedorPix, estadoConexaoPix, modoPixDaEmpresa } = carregar<Conexao>("lib/pagamentos/pix/parcela/conexao.ts");
+const { pixAConfirmarPorParcela } = carregar<typeof import("./bloqueio.ts")>("lib/pagamentos/pix/parcela/bloqueio.ts");
+const { prepararPixDaFamilia, parcelasComCobrancaAberta, parcelasEmConfirmacao } = carregar<typeof import("./familia.ts")>("lib/pagamentos/pix/parcela/familia.ts");
 const { bloqueioPixDaParcela } = carregar<Bloqueio>("lib/pagamentos/pix/parcela/bloqueio.ts");
 const { criarSimuladorAsaas } = carregar<Falso>("lib/pagamentos/pix/provedor/falso.ts");
 const { pixDaParcelaDoContrato } = carregar<Recebimento>("lib/pagamentos/pix/recebimento.ts");
@@ -1970,7 +1972,8 @@ test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginada
       await R.db.query("BEGIN");
       try {
         await R.db.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kidmais166_teste_rls') THEN CREATE ROLE kidmais166_teste_rls NOLOGIN; END IF; END $$`);
-        await R.db.query("GRANT SELECT ON pix_a_conferir, parcela_cobrancas_pix, pagamentos, contrato_versoes TO kidmais166_teste_rls");
+        // C2: a lista também lê os nomes (cliente, festa) e o total de parcelas.
+        await R.db.query("GRANT SELECT ON pix_a_conferir, parcela_cobrancas_pix, pagamentos, contrato_versoes, contratos, fechamentos, pacotes, clientes, pagamento_parcelas TO kidmais166_teste_rls");
         const base = executor(R.db);
         let trocou = false;
         const comTroca = { ...base, query: async (sql: string, params?: unknown[]) => {
@@ -2973,6 +2976,249 @@ test("r27 varredura: desconectar com a reautenticação vencendo enquanto espera
     await assert.rejects(desconexao, (e: { code?: string }) => e.code === "PERFIL_REAUTENTICACAO");
     assert.equal((await R.db.query(`SELECT 1 FROM empresa_pix_provedor WHERE id = $1::uuid AND estado = 'ATIVA' AND credencial_cifrada IS NOT NULL`, [id])).rowCount, 1, "a conexão segue");
   } finally {
+    await R.fechar();
+  }
+});
+
+// ------------------------------------------------------------------ C2 (21/12/2026): leituras das telas e da família
+
+test("166 C2: estado da conexão sem credencial e por empresa; lista com nomes; modo da família; parcela de outro contrato não é emitida", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-a");
+    // Empresa B sem conexão: o estado é dela, nunca o da A.
+    await R.db.query("BEGIN");
+    const B = await novaEmpresa(R.db);
+    await R.db.query("COMMIT");
+    const estadoB = await estadoConexaoPix(R.deps(), sessaoDe(B), B.id);
+    assert.deepEqual(estadoB, { ok: true, instalado: true, podeGerir: true, podeConectar: true, emissaoLigada: true, conexao: null });
+    // Pedir a empresa A com a sessão da B não lê a A (o tenant vem só da sessão).
+    await assert.rejects(estadoConexaoPix(R.deps(), sessaoDe(B), E.id));
+
+    const p = await R.pronta(E, "cred-c2-a");
+    const estadoA = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
+    assert.equal(estadoA.ok && estadoA.instalado && estadoA.conexao?.ambiente, "LOCAL");
+    assert.equal(estadoA.ok && estadoA.instalado && estadoA.conexao?.pixAConfirmar, 1);
+    assert.equal(estadoA.ok && estadoA.instalado && estadoA.conexao?.conectadaPor, "Teste Pix");
+    const texto = JSON.stringify(estadoA);
+    assert.doesNotMatch(texto, /cred-c2-a|credencial|cifrad|webhook|token/i, "nada de segredo na resposta da tela");
+
+    // Lista: nome do cliente, festa, data e total de parcelas (sem documento).
+    const lista = await linhasAbertasPix(R.deps(), sessaoDe(E), {});
+    assert.equal(lista.ok, true);
+    const [linha] = (lista as Extract<typeof lista, { ok: true }>).linhas;
+    assert.deepEqual([linha.parcelaId, linha.cliente, linha.festa, linha.dataEvento, linha.numeroParcela, linha.totalParcelas],
+      [p.c.parcelas[0], "Maria Silva", "Festa Completa", EVENTO, 1, 1]);
+    const cpfDaLinha = (await R.db.query<{ cpf: string }>(
+      `SELECT cl.cpf FROM contratos c JOIN fechamentos f ON f.id = c.fechamento_id JOIN clientes cl ON cl.id = f.cliente_id WHERE c.id = $1::uuid`, [p.c.contrato])).rows[0].cpf;
+    assert.match(cpfDaLinha, /^\d{11}$/);
+    assert.equal(JSON.stringify(linha).includes(cpfDaLinha), false, "sem o documento do cliente desta linha");
+    assert.deepEqual((await linhasAbertasPix(R.deps(), sessaoDe(B), {}) as { linhas: unknown[] }).linhas, [], "a B não vê a linha da A");
+
+    // Família: modo ASAAS só com a chave ligada e a conexão ATIVA; parcela em confirmação; outra parcela/contrato = não encontrada.
+    const outro = await R.contratoReal(E, [{ valor: 50, vencimento: FUTURO }]);
+    await emTransacao(R.db, async () => {
+      const tx = executor(R.db);
+      assert.equal(await modoPixDaEmpresa(tx, E.id, ENV), "ASAAS");
+      assert.equal(await modoPixDaEmpresa(tx, E.id, { ...ENV, PIX_PARCELA_PROVEDOR_ENABLED: "off" }), "CHAVE");
+      assert.equal(await modoPixDaEmpresa(tx, B.id, ENV), "CHAVE", "sem conexão, chave estática");
+      assert.deepEqual(await prepararPixDaFamilia(tx, E.id, p.c.contrato, p.c.parcelas[0], ENV), { modo: "ASAAS", parcelaId: p.c.parcelas[0] });
+      assert.deepEqual(await prepararPixDaFamilia(tx, E.id, p.c.contrato, outro.parcelas[0], ENV), { modo: "ASAAS", motivo: "PARCELA_NAO_ENCONTRADA" }, "parcela de outro contrato");
+      assert.deepEqual(await prepararPixDaFamilia(tx, E.id, p.c.contrato, "nao-e-uuid", ENV), { modo: "ASAAS", motivo: "PARCELA_NAO_ENCONTRADA" });
+      assert.deepEqual(await prepararPixDaFamilia(tx, B.id, p.c.contrato, p.c.parcelas[0], ENV), { modo: "CHAVE" });
+      assert.deepEqual([...await parcelasEmConfirmacao(tx, E.id, [p.c.parcelas[0], outro.parcelas[0]])], [p.c.parcelas[0]]);
+      assert.deepEqual([...await parcelasEmConfirmacao(tx, B.id, [p.c.parcelas[0]])], [], "a B não enxerga a linha da A");
+    });
+
+    // Desconectada: volta à chave estática e o estado mostra sem conexão.
+    await R.db.query(`UPDATE sessoes_administrativas SET autenticado_em = clock_timestamp() WHERE id = $1::uuid`, [E.sessao.id]);
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() });
+    await emTransacao(R.db, async () => assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE"));
+    const depois = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
+    assert.equal(depois.ok && depois.instalado && depois.conexao, null);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r1: desconectar em qualquer situação comercial, só a conta vista na tela; COM_ERRO aparece e segura a vaga", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-r1");
+    const ctx = () => ({ requestId: randomUUID() });
+    const estado = async () => {
+      const e = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
+      assert.ok(e.ok && e.instalado);
+      return e;
+    };
+    const viva = async () => (await R.db.query<{ versao: number; estado: string }>(
+      `SELECT versao, estado FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado <> 'DESCONECTADA'`, [E.id])).rows;
+    const vista = (await estado()).conexao!.versao;
+
+    // Outra pessoa troca a conta depois que esta tela abriu: o pedido antigo não derruba a nova.
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), vista);
+    await conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-b", provedor: "FALSO" }, ctx());
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    await assert.rejects(desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), vista), (e: { code?: string }) => e.code === "PIX_CONEXAO_MUDOU");
+    assert.deepEqual((await viva()).map((x) => x.estado), ["ATIVA"]);
+    assert.equal((await cobrancas(R.db, c.parcelas[0]))[0].estado, "ATIVA", "a cobrança da conta nova não foi aposentada");
+
+    // COM_ERRO: a tela mostra, a família volta à chave e outra conta só entra depois de desconectar.
+    await R.db.query(`UPDATE empresa_pix_provedor SET estado = 'COM_ERRO' WHERE empresa_id = $1::uuid AND estado = 'ATIVA'`, [E.id]);
+    assert.equal((await estado()).conexao?.comErro, true);
+    await emTransacao(R.db, async () => assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE"));
+    await assert.rejects(conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-c", provedor: "FALSO" }, ctx()),
+      (e: { code?: string }) => e.code === "PIX_JA_CONECTADO");
+
+    // Bloqueio e leitura: a Gestão ainda vê o mínimo e desconecta; conectar continua recusado.
+    await nivelComercial(R.db, E.id, "BLOQUEADO");
+    const bloqueada = await estado();
+    assert.deepEqual([bloqueada.podeGerir, bloqueada.podeConectar, bloqueada.conexao?.conectadaPor, bloqueada.conexao?.pixAConfirmar], [true, false, null, null]);
+    await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, ctx(), bloqueada.conexao!.versao);
+    assert.deepEqual(await viva(), []);
+    await assert.rejects(conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: "cred-c2-r1-d", provedor: "FALSO" }, ctx()),
+      (e: { code?: string }) => e.code === "ASSINATURA_NECESSARIA");
+    await nivelComercial(R.db, E.id, "SOMENTE_LEITURA");
+    assert.deepEqual([(await estado()).podeGerir, (await estado()).podeConectar], [true, false]);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r1: acesso da família encerrado durante a emissão: na espera da trava, antes do POST e depois dele", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-acesso");
+    // Uma sessão gravada no banco faz o papel da sessão da família: a releitura do acesso é uma consulta de verdade.
+    let F = E;
+    const abrir = async () => { F = await novaSessao(R.db, E); };
+    const encerrar = async (db: Client) => { await db.query("UPDATE sessoes_administrativas SET revogado_em = clock_timestamp() WHERE id = $1::uuid", [F.sessao.id]); };
+    const acesso = async (tx: DbExecutor) => (await tx.query("SELECT 1 FROM sessoes_administrativas WHERE id = $1::uuid AND revogado_em IS NULL", [F.sessao.id])).rows.length > 0;
+
+    // 1. Encerrada enquanto a emissão espera a trava do pagamento: nada reservado, nada enviado.
+    await abrir();
+    const c1 = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    await R.db2.query("BEGIN");
+    await R.db2.query("SELECT 1 FROM pagamentos WHERE id = $1::uuid FOR UPDATE", [c1.pagamento]);
+    const emissao = emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    await R.esperarTrava(R.db2, R.pid1);
+    await encerrar(R.db2);
+    await R.db2.query("COMMIT");
+    assert.deepEqual(await emissao, { ok: false, motivo: "ACESSO_ENCERRADO" });
+    assert.deepEqual(await cobrancas(R.db, c1.parcelas[0]), []);
+    assert.equal(postsDeCobranca(R.sim), 0);
+
+    // 2. Encerrada na busca do cliente, antes do POST da cobrança: a reserva libera a parcela.
+    await abrir();
+    R.durante({ metodo: "GET", caminho: "/customers", h: async () => encerrar(R.db2) });
+    const antes = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!antes.ok && antes.motivo, "ACESSO_ENCERRADO");
+    assert.deepEqual((await cobrancas(R.db, c1.parcelas[0])).map((x) => x.estado), ["FALHOU"]);
+    assert.equal(postsDeCobranca(R.sim), 0);
+
+    // 3. Encerrada durante o POST: a cobrança existe e fica ATIVA, mas o QR não sai; quem tem acesso a reaproveita.
+    await abrir();
+    R.durante({ metodo: "POST", caminho: "/payments", h: async () => encerrar(R.db2) });
+    const depois = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!depois.ok && depois.motivo, "ACESSO_ENCERRADO");
+    assert.equal(postsDeCobranca(R.sim), 1);
+    const semAcesso = await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso);
+    assert.equal(!semAcesso.ok && semAcesso.motivo, "ACESSO_ENCERRADO", "nem a cobrança pronta é devolvida");
+    await abrir();
+    assert.equal(ok(await emitirPixDaParcela(R.deps(), E.id, c1.parcelas[0], acesso)).reutilizada, true);
+    assert.equal(postsDeCobranca(R.sim), 1);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r3: QR estático espera o conectar em curso; cobrança aberta vale com a emissão desligada; estado do Pix por parcela", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-c2-r3");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    // O conectar em curso, na forma que importa: a empresa em FOR UPDATE e a conexão ATIVA ainda não confirmada.
+    await R.db.query("UPDATE empresa_pix_provedor SET estado = 'COM_ERRO' WHERE empresa_id = $1::uuid", [E.id]);
+    await R.db2.query("BEGIN");
+    await R.db2.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [E.id]);
+    await R.db2.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await R.db2.query("UPDATE empresa_pix_provedor SET estado = 'ATIVA' WHERE empresa_id = $1::uuid", [E.id]);
+    await R.db.query("BEGIN");
+    assert.equal(await modoPixDaEmpresa(executor(R.db), E.id, ENV), "CHAVE", "sem a trava, leria o modo antigo");
+    const preparo = prepararPixDaFamilia(executor(R.db), E.id, c.contrato, c.parcelas[0], ENV);
+    await R.esperarTrava(R.db2, R.pid1);
+    await R.db2.query("COMMIT");
+    assert.deepEqual(await preparo, { modo: "ASAAS", parcelaId: c.parcelas[0] }, "com a trava, vê a conexão confirmada");
+    await R.db.query("COMMIT");
+
+    // Cobrança emitida: segue aberta para a tela mesmo com a chave de emissão desligada (modo CHAVE).
+    ok(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]));
+    const p = await R.pronta(E, "cred-c2-r3");
+    await emTransacao(R.db, async () => {
+      const tx = executor(R.db);
+      assert.equal(await modoPixDaEmpresa(tx, E.id, { ...ENV, PIX_PARCELA_PROVEDOR_ENABLED: "off" }), "CHAVE");
+      assert.deepEqual([...await parcelasComCobrancaAberta(tx, E.id, [c.parcelas[0]])], [c.parcelas[0]]);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, E.id)], [[p.c.parcelas[0], "PRONTO"]]);
+    });
+    await R.db.query("UPDATE pix_a_conferir SET tipo = 'CONFERIR', revisao = revisao + 1 WHERE empresa_id = $1::uuid AND estado = 'ABERTO'", [E.id]);
+    await R.db.query("BEGIN");
+    const B = await novaEmpresa(R.db);
+    await R.db.query("COMMIT");
+    await emTransacao(R.db, async () => {
+      const tx = executor(R.db);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, E.id)], [[p.c.parcelas[0], "CONFERIR"]]);
+      assert.deepEqual([...await pixAConfirmarPorParcela(tx, B.id)], [], "a B não vê a linha da A");
+      assert.deepEqual([...await parcelasComCobrancaAberta(tx, B.id, [c.parcelas[0]])], []);
+    });
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("166 C2 r4: GET e POST do Pix da família não cruzam travas com a revogação da sessão (empresa antes da sessão)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  const antes = { ...process.env };
+  const ORIGEM = "https://familia.example.test";
+  try {
+    const { E } = await R.empresa("cred-c2-r4");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const codigoEmpresa = (await R.db.query<{ codigo: string }>("SELECT codigo FROM empresas WHERE id = $1::uuid", [E.id])).rows[0].codigo;
+    const festa = (await R.db.query<{ id: string }>("SELECT id FROM festas WHERE contrato_id = $1::uuid", [c.contrato])).rows[0].id;
+    const pessoa = await umId(R.db, "INSERT INTO festa_pessoas (festa_id, empresa_id, papel, cliente_id, criado_por_usuario_id) VALUES ($1::uuid, $2::uuid, 'CONTRATANTE', $3::uuid, $4::uuid) RETURNING id",
+      [festa, E.id, c.cliente, E.gestor]);
+    const { hashTokenArea, nomeCookieArea } = carregar<typeof import("../../../area-familia/tokens.ts")>("lib/area-familia/tokens.ts");
+    Object.assign(process.env, ENV, { AREA_FAMILIA_ENABLED: "true", AREA_FAMILIA_PUBLIC_ORIGIN: ORIGEM, IDENTIDADE_OTP_PEPPER: randomBytes(24).toString("hex") });
+    (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = {
+      query: (sql: string, v?: unknown[]) => R.db.query(sql, v), connect: async () => ({ query: (sql: string, v?: unknown[]) => R.db.query(sql, v), release() {} }),
+    };
+    const rota = carregar<Record<"GET" | "POST", (r: unknown, x: unknown) => Promise<Response>>>("app/b/[empresa]/minha-festa/api/pix/route.ts");
+    for (const metodo of ["GET", "POST"] as const) {
+      const token = randomBytes(32).toString("base64url");
+      // Sessão com uso antigo (a próxima leitura marca o uso e a trava); gatilhos desligados só nesta linha da fixture.
+      await R.db.query("SET session_replication_role = replica");
+      const sessao = await umId(R.db, `INSERT INTO area_familia_sessoes (pessoa_id, festa_id, empresa_id, validacao_id, token_hash, lembrar, criado_em, ultimo_uso_em, expira_em)
+        VALUES ($1::uuid, $2::uuid, $3::uuid, gen_random_uuid(), $4, false, now() - interval '20 minutes', now() - interval '10 minutes', now() + interval '3 hours') RETURNING id`, [pessoa, festa, E.id, hashTokenArea(token)]);
+      await R.db.query("SET session_replication_role = origin");
+      const url = new URL(`${ORIGEM}/b/${codigoEmpresa}/minha-festa/api/pix${metodo === "GET" ? `?parcela=${c.parcelas[0]}` : ""}`);
+      const pedido = Object.assign(new Request(url, { method: metodo, headers: { origin: ORIGEM, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+        ...(metodo === "POST" ? { body: JSON.stringify({ parcela: c.parcelas[0] }) } : {}) }), { nextUrl: url, cookies: { get: (n: string) => (n === nomeCookieArea(codigoEmpresa) ? { value: token } : undefined) } });
+      // A remoção do responsável: empresa em FOR UPDATE (prova de tenant) e depois a revogação da sessão.
+      await R.db2.query("BEGIN");
+      await R.db2.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [E.id]);
+      const resposta = rota[metodo](pedido, { params: Promise.resolve({ empresa: codigoEmpresa }) });
+      await R.esperarTrava(R.db2, R.pid1);
+      await R.db2.query("SET LOCAL lock_timeout = '3s'");
+      await R.db2.query("UPDATE area_familia_sessoes SET revogada_em = clock_timestamp(), motivo_revogacao = 'SAIR' WHERE id = $1::uuid", [sessao]);
+      await R.db2.query("COMMIT");
+      const r = await resposta;
+      assert.deepEqual([r.status, (await r.json() as { codigo: string }).codigo], [401, "SESSAO_ENCERRADA"], metodo);
+    }
+    assert.deepEqual(await cobrancas(R.db, c.parcelas[0]), []);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in antes)) delete process.env[k];
+    Object.assign(process.env, antes);
+    await R.db2.query("ROLLBACK").catch(() => undefined);
     await R.fechar();
   }
 });

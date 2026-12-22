@@ -1132,10 +1132,17 @@ test('r6 P2 área da família: uma linha de motivo fixo por 503 montado pela rot
   // registra o erro sanitizado logo antes.
   for (const nome of ['acao', 'confirmar', 'documento', 'iniciar', 'pix', 'sair', 'trocar']) {
     const fonte = readFileSync(`app/b/[empresa]/minha-festa/api/${nome}/route.ts`, 'utf8');
-    const semLinha = fonte.split('\n').filter((l) => /\b50\d\)/.test(l) && !l.includes('indisponivelArea('));
-    assert.ok(semLinha.length <= 1, `${nome}: ${semLinha.join('\n')}`);
-    for (const l of semLinha) {
-      const i = fonte.indexOf(l);
+    // C2 (21/12/2026): no máximo uma por handler exportado (a rota do Pix tem GET e POST, cada um com o seu catch);
+    // cada linha é conferida pela própria posição (linhas iguais em handlers diferentes).
+    const handlers = (fonte.match(/^export const (GET|POST|PUT|PATCH|DELETE)\b/gm) ?? []).length || 1;
+    const posicoes: number[] = [];
+    let desloc = 0;
+    for (const l of fonte.split('\n')) {
+      if (/\b50\d\)/.test(l) && !l.includes('indisponivelArea(')) posicoes.push(desloc);
+      desloc += l.length + 1;
+    }
+    assert.ok(posicoes.length <= handlers, `${nome}: ${posicoes.length} respostas 5xx sem motivo fixo para ${handlers} handler(s)`);
+    for (const i of posicoes) {
       const antes = fonte.slice(fonte.lastIndexOf('} catch (error) {', i), i);
       assert.match(antes, /registrar\("\[Kidmais Área da família\]", "[^"]+", \{ erro: error \}, "erro"\);/, `${nome}: 5xx sem linha`);
     }

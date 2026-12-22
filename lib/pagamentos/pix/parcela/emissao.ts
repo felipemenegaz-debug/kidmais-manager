@@ -35,7 +35,7 @@ import { empresaPodeEmitir } from './autorizacao.ts';
 export type ResultadoEmissao =
   | { ok: true; reutilizada: boolean; cobrancaId: string; copiaECola: string; qrSvg: string; valorCentavos: number; vencimento: string; parcela: { numero: number } }
   | { ok: false; motivo: 'EMISSAO_DESLIGADA' | 'EMISSAO_SUSPENSA' | 'PIX_INDISPONIVEL' | 'PIX_NAO_CONECTADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO'
-      | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU'; cobrancaId?: string };
+      | 'PIX_EM_ANDAMENTO' | 'PIX_EM_CONFERENCIA' | 'CONTRATANTE_SEM_DOCUMENTO' | 'PROVEDOR_RECUSOU' | 'ACESSO_ENCERRADO'; cobrancaId?: string };
 
 type LinhaCobranca = { id: string; estado: string; valor_centavos: string; vencimento: string; parcela_vencimento: string; copia_e_cola: string | null; numero_parcela: number; conexao_id: string; expira_em: string | null };
 const COLUNAS = `id::text, estado, valor_centavos::text, vencimento::text, parcela_vencimento::text, copia_e_cola, numero_parcela, conexao_id::text, to_char(expira_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expira_em`;
@@ -55,25 +55,32 @@ type Preparada = { tipo: 'pronta'; resultado: ResultadoEmissao } | {
 };
 
 /**
+ * C2: quem pediu ainda pode ver esta parcela? Relido DEPOIS das travas da reserva, antes de cada envio e antes de entregar
+ * o QR: a sessão da família pode ser encerrada (ou a pessoa, removida) enquanto a emissão espera. Só leitura, sem travas.
+ */
+export type AcessoVigente = (tx: DbExecutor) => Promise<boolean>;
+const SEMPRE: AcessoVigente = async () => true;
+
+/**
  * r27 P2 (virada do dia): o vencimento da reserva sai do dia de Brasília calculado SOB as travas (relógio de deps), e as
  * conferências da rede recusam (DIA_VIROU) se ele já passou antes do POST /payments: a reserva não enviada vira FALHOU
  * (libera a parcela) e a emissão é refeita UMA vez, do zero, com o dia vigente (nova reserva, mesmas checagens). Nenhum
  * vencimento passado chega ao provedor. Se o dia virar de novo na segunda tentativa (só com um relógio defeituoso), a
  * recusa é limpa: PIX_INDISPONIVEL com a reserva FALHOU, e a próxima emissão começa na hora.
  */
-export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parcelaId: string): Promise<ResultadoEmissao> {
+export async function emitirPixDaParcela(deps: DepsPix, empresaId: string, parcelaId: string, acesso: AcessoVigente = SEMPRE): Promise<ResultadoEmissao> {
   if (!flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', deps.env)) return { ok: false, motivo: 'EMISSAO_DESLIGADA' };
   if (!UUID_PIX.test(parcelaId)) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
-  const primeira = await emitirUmaVez(deps, empresaId, parcelaId);
+  const primeira = await emitirUmaVez(deps, empresaId, parcelaId, acesso);
   if (primeira !== DIA_VIROU) return primeira;
   deps.log?.('pix_parcela_emissao_dia_virou', { refeita: true });
-  const segunda = await emitirUmaVez(deps, empresaId, parcelaId);
+  const segunda = await emitirUmaVez(deps, empresaId, parcelaId, acesso);
   return segunda === DIA_VIROU ? { ok: false, motivo: 'PIX_INDISPONIVEL' } : segunda;
 }
 
 const DIA_VIROU = Symbol('DIA_VIROU');
 
-async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string): Promise<ResultadoEmissao | typeof DIA_VIROU> {
+async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string, acesso: AcessoVigente): Promise<ResultadoEmissao | typeof DIA_VIROU> {
   const preparada = await deps.transacao<Preparada>(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'PIX_INDISPONIVEL' } };
     const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
@@ -94,6 +101,7 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string)
     // r27 P2: a ÚLTIMA checagem comercial, DEPOIS de todas as travas e antes de reaproveitar (devolver o QR) ou reservar:
     // o teste pode vencer durante a espera. Suspensa: nada gravado, a cobrança ATIVA fica como está (D-CF-1).
     if (!await empresaPodeEmitir(tx, empresaId)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'EMISSAO_SUSPENSA' } };
+    if (!await acesso(tx)) return { tipo: 'pronta', resultado: { ok: false, motivo: 'ACESSO_ENCERRADO' } };
     // r27 P2: o dia de Brasília lido sob as travas (relógio de deps), não antes da espera.
     const hoje = hojeBrasilia(deps.agora());
     const titulo = await tituloElegivel(tx, empresaId, cadeia, hoje);
@@ -137,7 +145,7 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string)
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   // r26 P2: ou a situação comercial deixou de permitir emitir (EMISSAO_SUSPENSA) antes do POST /payments.
   // r27 P2: ou o dia de Brasília virou e o vencimento reservado já passou (DIA_VIROU, interno: a emissão é refeita).
-  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | 'EMISSAO_SUSPENSA' | 'DIA_VIROU' | null = null;
+  let parada: 'PIX_NAO_CONECTADO' | 'PIX_EM_ANDAMENTO' | 'EMISSAO_SUSPENSA' | 'ACESSO_ENCERRADO' | 'DIA_VIROU' | null = null;
   // r26 P3: exceção LOCAL dentro do gancho antesDeCriar (banco, por exemplo). O adaptador a converte em NAO_ENVIADO; a
   // origem é guardada aqui e relançada, para a família ver PIX_INDISPONIVEL e não recusa do provedor.
   let erroDoGancho: { erro: unknown } | null = null;
@@ -159,6 +167,7 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string)
     // durante a rede (busca do cliente, por exemplo) para ANTES do POST /payments; a reserva vira FALHOU (libera a parcela).
     const conferir = () => deps.transacao(async (tx) => {
       if (!await empresaPodeEmitir(tx, empresaId)) return { parada: 'EMISSAO_SUSPENSA' as const };
+      if (!await acesso(tx)) return { parada: 'ACESSO_ENCERRADO' as const };
       const c = await conexaoPorId(tx, empresaId, preparada.conexaoId);
       if (!c || c.estado !== 'ATIVA') return { parada: 'PIX_NAO_CONECTADO' as const };
       const reserva = (await tx.query<{ estado: string }>(
@@ -261,6 +270,8 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string)
     // cobrança ATIVA já existente: a checagem da reserva recusa EMISSAO_SUSPENSA antes do reuso, então nenhum QR sai com a
     // empresa suspensa; voltando a COMPLETO, a próxima emissão reaproveita esta cobrança se saldo, vencimento e QR valem.
     if (!await empresaPodeEmitir(tx, empresaId)) return { ok: false, motivo: 'EMISSAO_SUSPENSA', cobrancaId: atual.id } as ResultadoEmissao;
+    // C2: acesso encerrado depois do POST: a cobrança fica ATIVA (D-CF-1), mas o QR não é entregue a quem saiu.
+    if (!await acesso(tx)) return { ok: false, motivo: 'ACESSO_ENCERRADO', cobrancaId: atual.id } as ResultadoEmissao;
     if (linha.copia_e_cola) return pronta(linha, false);
     return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
   });

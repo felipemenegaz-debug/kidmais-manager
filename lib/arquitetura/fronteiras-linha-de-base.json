@@ -84,6 +84,7 @@
     "area-familia -> http",
     "area-familia -> identidade",
     "area-familia -> log",
+    "area-familia -> pagamentos",
     "area-familia -> saas",
     "arquitetura -> config",
     "assinatura -> acessos",

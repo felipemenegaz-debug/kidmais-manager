@@ -31,6 +31,9 @@ const PERMITIDAS_POR_METODO: ReadonlyArray<readonly [string, string]> = [
     ['GET', '/api/admin/creditos'], ['HEAD', '/api/admin/creditos'], ['GET', '/api/admin/creditos/pedido'], ['POST', '/api/admin/creditos/devolucao'],
     // Canal MCP (105): ver e DESCONECTAR assistentes externos é segurança, nunca bloqueado pela assinatura. Criar conexão não entra.
     ['GET', '/api/admin/mcp/conexoes'], ['POST', '/api/admin/mcp/conexoes'],
+    // Conta do Asaas do buffet (166): ver o estado e DESCONECTAR idem. Conectar é o mesmo POST, mas o serviço
+    // (conectarProvedorPix) exige acesso COMPLETO dentro da transação.
+    ['GET', '/api/admin/configuracoes/pix/provedor'], ['POST', '/api/admin/configuracoes/pix/provedor'],
 ];
 export function rotaPermitidaPorMetodo(metodo: string, caminho: string) {
     const limpo = caminho.replace(/\/+$/, ''), m = metodo.toUpperCase();
