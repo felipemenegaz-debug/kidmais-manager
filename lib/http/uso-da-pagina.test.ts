@@ -421,19 +421,23 @@ test('sequências aleatórias: aba coberta só reabre por "Continuar" aceito nel
         type Aba = ReturnType<typeof abrirAba> & { i: number; dorme: boolean; coberta: boolean; lidos: Set<Uso1 | null>; ultimo: string | null; gravouEm: number; clicou: number | null; relogios: typeof temporizadores };
         const abas: Aba[] = [];
         let atual = 0, saindo = false;
+        /** O módulo engole o erro de `setItem`: a violação fica anotada e é cobrada quando ele devolve o controle ao teste. */
+        const violacoes: string[] = [];
+        const semViolacao = () => assert.deepEqual(violacoes, []);
         const falha = (texto: string) => `${texto}; semente ${inicio}; ${passos.join(' | ')}`;
         const armazenamento = {
             getItem: () => { if (!guardado.le) throw new Error('bloqueado'); if (abas[atual]) { abas[atual].lidos.add(guardado.uso); abas[atual].ultimo = guardado.valor; } return guardado.valor; },
             setItem: (_: string, v: string) => {
-                if (!guardado.grava) throw new Error('cheio');
-                const uso = usos.findLast((u) => u.aba === atual && u.hora === v);
-                assert.ok(uso, falha(`aba ${atual} gravou ${v} sem uso dela`));
-                assert.ok(naPagina() - uso.em <= 10_000, falha(`aba ${atual} gravou uso de ${naPagina() - uso.em} ms atrás`));
-                const aba = abas[atual];
+                const uso = usos.findLast((u) => u.aba === atual && u.hora === v) ?? null, aba = abas[atual];
+                if (!uso) violacoes.push(falha(`aba ${atual} gravou ${v} sem uso dela`));
+                else if (naPagina() - uso.em > 10_000) violacoes.push(falha(`aba ${atual} gravou uso de ${naPagina() - uso.em} ms atrás`));
                 if (aba) {
-                    assert.equal(aba.coberta, false, falha(`aba ${atual} coberta gravou`));
-                    assert.ok(saindo || naPagina() - aba.gravouEm >= 5_000, falha(`aba ${atual} gravou antes dos 5 s`));
+                    if (aba.coberta) violacoes.push(falha(`aba ${atual} coberta gravou`));
+                    if (!saindo && naPagina() - aba.gravouEm < 5_000) violacoes.push(falha(`aba ${atual} gravou antes dos 5 s`));
                     aba.gravouEm = naPagina();
+                }
+                if (!guardado.grava) throw new Error('cheio');
+                if (aba) {
                     aba.lidos.add(uso);
                     aba.ultimo = v;
                 }
@@ -471,7 +475,9 @@ test('sequências aleatórias: aba coberta só reabre por "Continuar" aceito nel
             for (const u of a.lidos) conhecidos.add(u);
             ultimo = a.ultimo;
             fn(a);
+            semViolacao();
             olhar(aceito);
+            semViolacao();
             a.relogios = temporizadores;
         };
         const usar = (i: number) => na(i, (a) => { if (!a.coberta) usos.push({ aba: i, hora: String(agora), em: naPagina() }); a.emitir('keydown'); });
@@ -480,6 +486,7 @@ test('sequências aleatórias: aba coberta só reabre por "Continuar" aceito nel
             temporizadores = [];
             usos.push({ aba: atual, hora: String(agora), em: naPagina() });
             const a = abrirAba(armazenamento);
+            semViolacao();
             a.mod.acompanharUso(() => {});
             abas.push({ ...a, i: atual, dorme: false, coberta: false, lidos: new Set([guardado.uso]), ultimo: guardado.valor, gravouEm: naPagina(), clicou: null, relogios: temporizadores });
         }
@@ -507,7 +514,7 @@ test('sequências aleatórias: aba coberta só reabre por "Continuar" aceito nel
             else if (a.clicou !== null) {
                 const aceita = acao === 'aceita' && naPagina() - a.clicou < 15_000;
                 a.clicou = null;
-                if (aceita) na(i, (x) => { usos.push({ aba: i, hora: String(agora), em: naPagina() }); x.mod.registrarUso(); x.coberta = false; contas.reaberturas++; contas.continuar++; }, true);
+                if (aceita) na(i, (x) => { usos.push({ aba: i, hora: String(agora), em: naPagina() }); x.coberta = false; x.mod.registrarUso(); contas.reaberturas++; contas.continuar++; }, true);
             }
         }
     }
