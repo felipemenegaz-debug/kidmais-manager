@@ -111,6 +111,9 @@ test("175: postcheck recusa a 175 alterada; precheck e up recusam base sem a 168
     [POS, "", "ALTER TABLE public.festa_vaga_aceites DISABLE TRIGGER kidmais175_aceites_da_chamada", /gatilhos divergentes/],
     [POS, "", "CREATE OR REPLACE FUNCTION public.kidmais175_aceite_da_chamada() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS 'BEGIN RETURN NEW; END'", /funções divergentes/],
     [POS, "", "CREATE OR REPLACE FUNCTION public.kidmais168_remarcacao_encerra_ofertas() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_catalog AS 'BEGIN RETURN NULL; END'", /função de remarcação divergente/],
+    [POS, "", "ALTER TABLE public.contrato_fluxos DISABLE TRIGGER kidmais168_fluxos_remarcacao", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
+    [POS, "", "ALTER TABLE public.fechamentos DISABLE TRIGGER kidmais168_fechamentos_remarcacao", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
+    [POS, "", "DROP TRIGGER kidmais168_fechamentos_remarcacao ON public.fechamentos", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
     [PRE, CONFIRMA + corpo(DOWN), "DROP FUNCTION public.kidmais168_remarcacao_encerra_ofertas() CASCADE", /175: função kidmais168_remarcacao_encerra_ofertas da 168 ausente/],
   ];
   for (const [check, preparo, mutacao, re] of casos) {

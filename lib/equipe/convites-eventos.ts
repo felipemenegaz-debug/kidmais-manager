@@ -49,5 +49,5 @@ export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: 
     [empresaId, vagaId])).rows;
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
-  return r.length;
+  return r.map(o => o.id);
 }

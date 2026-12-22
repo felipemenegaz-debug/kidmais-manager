@@ -50,6 +50,7 @@ export const NAO_CONFIRMADO = { situacao: 'NAO_CONFIRMADO' as const, mensagem: '
 export const MOTIVO_REMARCADA = 'A festa foi remarcada ou mudou de unidade ou salão.';
 export const MSG_ESPERA = 'A vaga já foi preenchida: você ficou na lista de espera. Se abrir uma vaga, o buffet manda um convite novo.';
 export const MOTIVO_SAIU_DA_ESPERA = 'Saiu da lista de espera';
+export const MOTIVO_VAGA_OCUPADA_PELA_CHAMADA = 'A vaga foi ocupada por quem aceitou a chamada.';
 
 type OfertaPublica = {
   id: string; empresa_id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string;
@@ -354,6 +355,17 @@ async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, 
   [o.empresa_id, o.festa_id, livre.id, o.id, o.prestador_id, d.id, JSON.stringify(o.termos), o.termos_hash, o.valor_centavos, o.compensacao_centavos, em]);
   await tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=$3::timestamptz WHERE id=$1 AND empresa_id=$2', [livre.id, o.empresa_id, em]);
   await eventoConvite(tx, { ...ev, tipo: 'OFERTA_ACEITA', dados: { designacaoId: d.id, vagaOcupada: livre.id }, valores: { valor: o.valor_centavos, compensacao: o.compensacao_centavos }, criadoEm: em });
+  // Convite individual (F2) aberto na vaga que a chamada acabou de ocupar (r3, P1 do Astra): encerra junto, com evento, para não
+  // ficar ABERTO com a revisão antiga e bloquear um convite novo. Os convites de chamada seguem (podem ocupar outra vaga ou esperar).
+  await vencerSePassou(tx, o.empresa_id, livre.id);
+  const individuais = (await tx.query<{ id: string; reserva_id: string; prestador_id: string }>(`SELECT id,reserva_id,prestador_id FROM festa_vaga_ofertas
+    WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND estado='ABERTA' AND chamada_id IS NULL ORDER BY id FOR UPDATE`, [o.empresa_id, livre.id])).rows;
+  for (const x of individuais) {
+    await tx.query(`UPDATE festa_vaga_ofertas SET estado='REVOGADA',encerrada_em=$3::timestamptz,motivo_fim=$4 WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA'`,
+      [x.id, o.empresa_id, em, MOTIVO_VAGA_OCUPADA_PELA_CHAMADA]);
+    await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: livre.id, reservaId: x.reserva_id, ofertaId: x.id, prestadorId: x.prestador_id,
+      origem: 'SISTEMA', usuarioId: null, tipo: 'OFERTA_REVOGADA', dados: { motivo: MOTIVO_VAGA_OCUPADA_PELA_CHAMADA, ofertaDaChamada: o.id }, criadoEm: em });
+  }
   return { situacao: 'ACEITA' as const };
 }
 

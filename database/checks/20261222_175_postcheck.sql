@@ -55,4 +55,11 @@ BEGIN
      IS DISTINCT FROM '13ae615a1e6b1176e5c32d0733e2b19c' THEN
     RAISE EXCEPTION '175: função de remarcação divergente';
   END IF;
+  -- Os dois gatilhos da 168 que executam a remarcação: presentes, habilitados e apontando para a função (r3, P2 do Astra).
+  IF (SELECT count(*) FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
+        AND t.tgfoid = to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()')
+        AND ((t.tgname = 'kidmais168_fluxos_remarcacao' AND t.tgrelid = 'public.contrato_fluxos'::regclass)
+          OR (t.tgname = 'kidmais168_fechamentos_remarcacao' AND t.tgrelid = 'public.fechamentos'::regclass))) <> 2 THEN
+    RAISE EXCEPTION '175: gatilhos de remarcação ausentes, desabilitados ou divergentes';
+  END IF;
 END $$;
