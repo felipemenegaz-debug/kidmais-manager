@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Client } from 'pg';
+import { conectarDescartavel, encerrarDescartavel } from '../../comercial/postgres-descartavel.ts';
 import { readFileSync } from 'node:fs';
 import { revisaoDaConexao, revisoesDaPlataforma, salvarRevisoes } from './nomes.ts';
 import type { RevisaoNome } from './webhook.ts';
 
-test('revisão vinculada, atraso, finalização, isolamento e linha da plataforma', {
-  skip: process.env.TESTE_NOME_PG !== 'descartavel-173',
-}, async () => {
-  // Sem DATABASE_URL. Só esquema temporário na instância local de testes.
-  const c = new Client({ host: '127.0.0.1', port: 58473, user: 'testes_nome', database: 'postgres' });
-  await c.connect();
+test('revisão vinculada, atraso, finalização, isolamento e linha da plataforma', async () => {
+  const c = await conectarDescartavel();
   try {
     await c.query('BEGIN');
     await c.query('SET LOCAL search_path = pg_temp, pg_catalog');
@@ -49,7 +45,6 @@ test('revisão vinculada, atraso, finalização, isolamento e linha da plataform
     assert.equal(await ler(),null);
     assert.equal(await revisaoDaConexao(c, outra, id, env), null);
   } finally {
-    await c.query('ROLLBACK');
-    await c.end();
+    await encerrarDescartavel(c);
   }
 });
