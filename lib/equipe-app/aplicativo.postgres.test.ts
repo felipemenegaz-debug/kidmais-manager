@@ -1,0 +1,395 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { format } from "node:util";
+import ts from "typescript";
+import type { Client } from "pg";
+import { hashToken } from "../autenticacao/senha.ts";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { hashSnapshotContrato } from "../contratos/services/snapshot-core.ts";
+import { cliente, cod, comercial, empresa, executor, fechamento, porTransacao, SENHA_FALSA, vincular } from "../marketing/harness-postgres.ts";
+import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
+
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const exigirCjs = createRequire(import.meta.url);
+const extensoes = exigirCjs.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, filename: string) => void>;
+extensoes[".ts"] = (m, filename) => {
+  const saida = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: filename,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, caminho: string) => `require(${JSON.stringify(resolve(raiz, caminho))})`);
+  m._compile(saida, filename);
+};
+process.env.EQUIPE_ENABLED = "true";
+process.env.EQUIPE_APP_ENABLED = "true";
+process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${"x".repeat(24)}`;
+
+type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitada: null };
+type R = Record<string, unknown>;
+type Entrou = { resposta: R & { situacao: string }; sessao: null | { token: string; expiraEm: Date } };
+type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<Entrou>; sairDoApp(raw: unknown, token: string | null): Promise<{ encerradas: number }>; atualizarDadosDoApp(raw: unknown, token: string | null): Promise<{ alterados: number }> };
+type Item = R & { buffet: string; funcao: string; inicio: string; valorCentavos: number | null; compensacaoCentavos: number | null };
+type Leitura = { consultarApp(token: string | null): Promise<{ renovadaAte: Date | null; dados: { pessoa: R; buffets: { nome: string }[]; aparelhos: { este: boolean }[]; convites: Item[]; agenda: (Item & { mudou: boolean })[] } }> };
+type Painel = { consultarAcessoAoApp(id: string, ctx: Ctx): Promise<R & { disponivel: boolean }>; comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise<R & { segredo?: string }> };
+type Conv = { comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<{ vagas: Array<{ vagaId: string; revisao: number; lista: string }> }> };
+type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
+type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string | null> };
+
+const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: number }).status === status && (!re || re.test((e as Error).message));
+/** CPF sintético válido e único. */
+let seq = Number(BigInt("0x" + randomBytes(5).toString("hex")) % 100_000_000n);
+function cpf() {
+  const d = String(100_000_000 + ++seq).slice(0, 9).split("").map(Number);
+  for (const n of [9, 10]) { const s = d.slice(0, n).reduce((a, x, i) => a + x * (n + 1 - i), 0); d.push(((s * 10) % 11) % 10); }
+  return d.join("");
+}
+const anos = (n: number, dias = 0) => { const h = new Date(Date.now() - 3 * 3_600_000 + dias * 86_400_000); return String(h.getUTCFullYear() - n) + h.toISOString().slice(4, 10).replace("-02-29", "-02-28"); };
+
+/**
+ * Aplicativo do freelancer (M02-F5a) pelos SERVIÇOS REAIS no PostgreSQL DESCARTÁVEL, com dados COMMITADOS e duas conexões (duas telas).
+ * Roda no modelo 171 e, sem a 171 (modelo 170), prova indisponível sem erro de SQL. Fixtures 100% sintéticas (as de contrato e plano
+ * seguem convites.postgres.test.ts). Todo o console é capturado: nenhum segredo, CPF ou cookie pode aparecer em log nem no histórico.
+ */
+test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos serviços reais", { skip: !opt(), timeout: 300_000 }, async (t) => {
+  const c1 = await conectarDescartavel();
+  const c2 = await conectarDescartavel({ travar: false });
+  const c3 = await conectarDescartavel({ travar: false });
+  const global = globalThis as { __kidmaisPgPool?: unknown };
+  const tela = new AsyncLocalStorage<Client>();
+  global.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v),
+    connect: async () => { const c = tela.getStore() ?? c1; return { query: (sql: string, v?: unknown[]) => c.query(sql, v), release() {} }; } };
+  const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
+  const log: string[] = [], segredos: string[] = [];
+  const originais = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+  for (const k of Object.keys(originais) as Array<keyof typeof originais>) console[k] = (...a: unknown[]) => { log.push(format(...a)); originais[k](...a); };
+  try {
+    const conta = exigirCjs(resolve(raiz, "lib/equipe-app/conta.ts")) as Conta;
+    const leitura = exigirCjs(resolve(raiz, "lib/equipe-app/leitura.ts")) as Leitura;
+    const painel = exigirCjs(resolve(raiz, "lib/equipe-app/painel.ts")) as Painel;
+    const cv = exigirCjs(resolve(raiz, "lib/equipe/convites.ts")) as Conv;
+    const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Eq;
+    const planos = exigirCjs(resolve(raiz, "lib/assinatura/limites-usuarios.ts")) as Planos;
+    const { versaoVigente } = exigirCjs(resolve(raiz, "lib/cadastro/documentos-legais.ts")) as { versaoVigente(d: string): { versao: string } };
+    const { TERMOS_APP_VERSAO } = exigirCjs(resolve(raiz, "lib/equipe-app/textos.ts")) as { TERMOS_APP_VERSAO: string };
+    const emTx = porTransacao(c3);
+    const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
+
+    // ---------------------------------------------------------------- fixtures (as de convites.postgres.test.ts)
+    const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
+      VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`, [`${cod("u")}@aplicativo.test`, nome, SENHA_FALSA])).rows[0].id;
+    async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO", caps: string[], nome: string) {
+      return emTx(async () => {
+        const u = await identidade(nome);
+        const { membership } = await vincular(c3, e, u, papel, nome);
+        for (const cap of caps) await c3.query(`INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, 'Fixture aplicativo')`, [e, membership, cap, u]);
+        const token = randomBytes(32).toString("base64url");
+        await c3.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em)
+          VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [u, hashToken(token), hashToken(randomBytes(32).toString("base64url"))]);
+        return { u, ctx: (): Ctx => ({ token, requestId: randomUUID(), userAgent: null, empresaSolicitada: null }) };
+      });
+    }
+    const nomeA = "Buffet Aplicativo A " + cod("a"), nomeB = "Buffet Aplicativo B " + cod("b");
+    const { A, B, baseA, baseB } = await emTx(async () => {
+      const A = await empresa(c3, nomeA), B = await empresa(c3, nomeB);
+      return { A, B, baseA: await comercial(c3, A), baseB: await comercial(c3, B) };
+    });
+    const TODAS = ["FESTA_CONSULTAR", "FESTA_OPERAR", "FESTA_CORRIGIR"];
+    const gA = await pessoa(A, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão A");
+    const opA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR", "FESTA_OPERAR"], "Operador A");
+    const verA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR"], "Consulta A");
+    const gB = await pessoa(B, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão B");
+    type P = typeof gA;
+    let dia = 0, tel = 0;
+    const bases = new Map<string, Awaited<ReturnType<typeof comercial>>>([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
+    const dataUnica = () => new Date(Date.UTC(2027, 5, 1) + ++dia * 86_400_000).toISOString().slice(0, 10);
+    const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
+      pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
+    async function festaFormal(e: string, data = dataUnica()) {
+      const base = bases.get(e)!, dono = donos.get(e)!;
+      const f = await emTx(async () => {
+        await travaAgendaFixture(c3, e);
+        const cl = await cliente(c3, e, "Família Aplicativo Sintética", `55119777${String(60000 + ++tel).padStart(5, "0")}`, `${cod("c")}@aplicativo.test`);
+        return fechamento(c3, e, base, cl, { data, status: "AGUARDANDO_PAGAMENTO" });
+      });
+      return emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const id = async (sql: string, v: unknown[]) => (await c3.query<{ id: string }>(sql, v)).rows[0].id;
+        const contrato = await id(`INSERT INTO contratos (fechamento_id, status, assinado_em, versao_atual) VALUES ($1::uuid, 'ASSINADO', now(), 1) RETURNING id::text AS id`, [f]);
+        const snapshot = snapshotDe(f, data, "15:00", "19:00");
+        const hash = hashSnapshotContrato(snapshot);
+        const pdf = Buffer.from(`%PDF-1.4\n% aplicativo ${randomUUID()}\n%%EOF\n`);
+        const pdfHash = createHash("sha256").update(pdf).digest("hex");
+        const versao = await id(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+          VALUES ($1::uuid, 1, 'ASSINADA', $2::jsonb, $3, now(), 1, $4, 'OTP') RETURNING id::text AS id`, [contrato, JSON.stringify(snapshot), hash, pdfHash]);
+        const doc = await id(`INSERT INTO contrato_documentos (contrato_versao_id, categoria, revisao, snapshot_hash, template_codigo, template_versao, pdf_hash, tamanho_bytes, conteudo_pdf, gerado_por_usuario_id)
+          VALUES ($1::uuid, 'CONTRATO', 1, $2, 'CONTRATO_EQUIPE', 1, $3, $4, $5, $6::uuid) RETURNING id::text AS id`, [versao, hash, pdfHash, pdf.length, pdf, dono]);
+        await c3.query(`INSERT INTO contrato_edicoes (contrato_versao_id, contrato_id, tipo, estado, dados_fonte, alteracoes, criado_por_usuario_id, atualizado_por_usuario_id, documento_revisado_id, revisado_por_usuario_id, revisado_em)
+          VALUES ($1::uuid, $2::uuid, 'INICIAL', 'CONCLUIDA', '{"schemaVersao":1}'::jsonb, '{}'::jsonb, $3::uuid, $3::uuid, $4::uuid, $3::uuid, now())`, [versao, contrato, dono, doc]);
+        await c3.query(`INSERT INTO contrato_fluxos (contrato_id, versao_vigente_id) VALUES ($1::uuid, $2::uuid)`, [contrato, versao]);
+        const festaId = await id(`INSERT INTO festas (contrato_id, versao_contratual_criacao_id, chave_criacao, payload_hash, criado_por) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid) RETURNING id::text AS id`,
+          [contrato, versao, randomUUID(), createHash("sha256").update("aplicativo").digest("hex"), dono]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+        return { f, contrato, versao, festaId, data, empresa: e };
+      });
+    }
+    async function plano(e: string, nome: "ESSENCIAL" | "PROFISSIONAL" | "PREMIUM", dono: string) {
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const k = (await c3.query<{ id: string }>(`INSERT INTO assinatura_contratacoes (empresa_id, chave_idempotencia, plano, ciclo, catalogo_versao, valor_regular_centavos, valor_final_centavos, criada_por)
+          VALUES ($1, gen_random_uuid(), $2, 'MENSAL', 'teste-171', 9700, 9700, $3) RETURNING id::text AS id`, [e, nome, dono])).rows[0].id;
+        await c3.query(`UPDATE assinatura_contratacoes SET estado = 'CONFIRMADA', confirmada_em = clock_timestamp(), pagamento_confirmacao_id = $2, provedor_assinatura_id = $2 WHERE id = $1`, [k, cod("pay_")]);
+        await c3.query(`INSERT INTO empresa_assinaturas (empresa_id, plano, situacao, ciclo, periodo_atual_fim, teste_inicio, teste_fim, contratacao_atual_id)
+          VALUES ($1, $2, 'ATIVA', 'MENSAL', now() + interval '30 days', now() - interval '40 days', now() - interval '10 days', $3)
+          ON CONFLICT (empresa_id) DO UPDATE SET plano = EXCLUDED.plano, contratacao_atual_id = EXCLUDED.contratacao_atual_id`, [e, nome, k]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+      return planos.planoConfirmado(executor(c3), e);
+    }
+    assert.equal(await plano(A, "PROFISSIONAL", gA.u), "profissional");
+    assert.equal(await plano(B, "PREMIUM", gB.u), "premium");
+
+    const prestador = async (nome: string, g: P = gA, tipo = "PESSOA") => (await eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo, funcoes: ["Monitor"], nome, telefone: "61988887777" }, g.ctx())).prestadorId;
+    const emitir = async (id: string, g: P = gA, c = c1) => { const r = await naTela(c, () => painel.comandarAcessoAoApp(id, { acao: "emitir" }, g.ctx())); assert.match(r.segredo!, /^[A-Za-z0-9_-]{43}$/); segredos.push(r.segredo!); return r.segredo!; };
+    const entrar = async (raw: R, token: string | null = null, c = c1) => { const r = await naTela(c, () => conta.entrarNoApp(raw, token)); if (r.sessao) segredos.push(r.sessao.token); return r; };
+    const ver = async (segredo: string, token: string | null = null) => (await entrar({ acao: "ver", segredo }, token)).resposta;
+    const dados = (extra: R = {}) => ({ nome: "Ana Souza Sintética", cpf: cpf(), email: "Ana@Aplicativo.Test", telefone: "(61) 98888-7777", nascimento: "1995-03-10", aceite: true,
+      termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao, ...extra });
+    const cadastrar = (segredo: string, extra: R = {}, token: string | null = null, c = c1) => entrar({ acao: "cadastrar", segredo, ...dados(extra) }, token, c);
+
+    if (!(await um("SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AS ok")).ok) {
+      await t.test("sem a 171: entrada indisponível, sem sessão, painel não mostra e comando dá 503, sem erro de SQL", async () => {
+        const id = await prestador("Ana Sem171"), s = randomBytes(32).toString("base64url");
+        assert.equal((await ver(s)).situacao, "INDISPONIVEL");
+        await assert.rejects(leitura.consultarApp(s), erro(401));
+        assert.deepEqual(await conta.sairDoApp({}, s), { encerradas: 0 });
+        assert.deepEqual(await painel.consultarAcessoAoApp(id, gA.ctx()), { disponivel: false });
+        await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, gA.ctx()), erro(503));
+        assert.ok(!/42P01|does not exist/i.test(log.join("\n")));
+      });
+      return;
+    }
+    const contar = async (tabela: string) => Number((await um("SELECT count(*) AS n FROM " + tabela)).n);
+    const ativacoes = async (prestadorId: string) => Number((await um("SELECT ativacoes FROM equipe_app_links WHERE prestador_id=$1 AND encerrado_em IS NULL", [prestadorId])).ativacoes);
+
+    let ana = "", tokenAna = "", anaB = "";
+    const cpfAna = cpf();
+    await t.test("cadastro pelo link: ver não grava, cadastro cria conta, vínculo e sessão de 30 dias, e o link vale para dois aparelhos", async () => {
+      ana = await prestador("Ana Souza");
+      const s = await emitir(ana);
+      const antes = [await contar("equipe_app_eventos"), await contar("equipe_app_sessoes")];
+      const v = await ver(s);
+      assert.deepEqual(v, { situacao: "CADASTRAR", buffet: nomeA, nome: "Ana", cadastro: { nome: "Ana Souza", telefone: v.cadastro && (v.cadastro as R).telefone } });
+      assert.deepEqual([await contar("equipe_app_eventos"), await contar("equipe_app_sessoes")], antes);
+      assert.equal(await ativacoes(ana), 0);
+      const r = await cadastrar(s, { cpf: cpfAna.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4") });
+      assert.equal(r.resposta.situacao, "PRONTO");
+      tokenAna = r.sessao!.token;
+      assert.ok(Math.abs(r.sessao!.expiraEm.getTime() - Date.now() - 30 * 86_400_000) < 60_000);
+      const p = await um("SELECT cpf,email,telefone,responsavel_nome FROM equipe_pessoas WHERE cpf=$1", [cpfAna]);
+      assert.deepEqual(p, { cpf: cpfAna, email: "ana@aplicativo.test", telefone: "61988887777", responsavel_nome: null });
+      assert.equal((await ver(s, tokenAna)).situacao, "JA_ENTROU");
+      assert.equal(await ativacoes(ana), 1, "abrir de novo no mesmo aparelho não gasta ativação");
+      // Segundo aparelho: entra na mesma conta; terceiro: link gasto.
+      assert.equal((await ver(s)).situacao, "ENTRAR");
+      const segundo = await entrar({ acao: "entrar", segredo: s, como: "ENTRAR" });
+      assert.ok(segundo.sessao);
+      assert.equal((await ver(s)).situacao, "INDISPONIVEL");
+      assert.equal((await entrar({ acao: "entrar", segredo: s, como: "ENTRAR" })).resposta.situacao, "INDISPONIVEL");
+      assert.equal((await ver(s, tokenAna)).situacao, "JA_ENTROU", "link gasto segue de atalho no aparelho que já entrou");
+      assert.equal((await leitura.consultarApp(tokenAna)).dados.aparelhos.length, 2);
+    });
+
+    await t.test("cadastro: cada dado errado tem mensagem própria e nada fica gravado; 16 e 17 exigem responsável", async () => {
+      const id = await prestador("Bia Lima"), s = await emitir(id);
+      const antes = [await contar("equipe_pessoas"), await contar("equipe_app_eventos")];
+      const casos: [R, RegExp][] = [[{ nome: "Bia" }, /nome completo/], [{ cpf: "11111111111" }, /CPF/], [{ email: "bia" }, /e-mail/], [{ telefone: "123" }, /telefone/], [{ nascimento: "2001-02-30" }, /nascimento/],
+        [{ nascimento: "1850-01-01" }, /nascimento/], [{ nascimento: anos(16, 1) }, /16 anos ou mais/], [{ nascimento: anos(17) }, /responsável por você/],
+        [{ nascimento: anos(18, 1), responsavelNome: "Mãe da Bia", responsavelTelefone: "61977776666", responsavelAutoriza: false }, /responsável por você/], [{ aceite: false }, /aceite/]];
+      for (const [extra, re] of casos) await assert.rejects(cadastrar(s, extra), erro(400, re), JSON.stringify(extra));
+      await assert.rejects(cadastrar(s, { termosVersao: "antiga" }), erro(409, /atualizados/));
+      await assert.rejects(cadastrar(s, { cpf: cpfAna }), erro(409, /Já existe uma conta/));
+      assert.deepEqual([await contar("equipe_pessoas"), await contar("equipe_app_eventos"), await ativacoes(id)], [...antes, 0]);
+      // Exatamente 16 anos hoje, com responsável.
+      const r = await cadastrar(s, { nascimento: anos(16), responsavelNome: "Carla Lima", responsavelTelefone: "61977776666", responsavelAutoriza: true });
+      const d = (await leitura.consultarApp(r.sessao!.token)).dados;
+      assert.equal(d.pessoa.menorDeIdade, true);
+      assert.equal(d.pessoa.responsavel, "Carla Lima");
+      assert.deepEqual(Object.keys(d.pessoa).sort(), ["email", "menorDeIdade", "nome", "responsavel", "telefone"], "CPF e nascimento nunca voltam");
+      const pa = await painel.consultarAcessoAoApp(id, gA.ctx());
+      assert.deepEqual([pa.menorDeIdade, pa.responsavel], [true, { nome: "Carla Lima", telefone: "61977776666" }]);
+      assert.equal((await painel.consultarAcessoAoApp(id, opA.ctx())).responsavel, null, "contato do responsável só para a Gestão");
+      // 18 anos hoje: não pede nem guarda responsável, mesmo se vier.
+      const m = await prestador("Caio Maior"), sm = await emitir(m), cp = cpf();
+      await cadastrar(sm, { cpf: cp, nascimento: anos(18), responsavelNome: "Não Guardar", responsavelTelefone: "61977776666", responsavelAutoriza: true });
+      assert.equal((await um("SELECT responsavel_nome FROM equipe_pessoas WHERE cpf=$1", [cp])).responsavel_nome, null);
+    });
+
+    await t.test("dois buffets, uma conta: ligar exige o link com a sessão aberta e a posse do link de um buffet nunca mostra o outro", async () => {
+      anaB = await prestador("Ana no B", gB);
+      const sB = await emitir(anaB, gB);
+      await assert.rejects(cadastrar(sB, { cpf: cpfAna }), erro(409, /Já existe uma conta/));
+      assert.equal((await ver(sB, tokenAna)).situacao, "LIGAR");
+      await assert.rejects(entrar({ acao: "entrar", segredo: sB, como: "ENTRAR" }, tokenAna), erro(409));
+      const r = await entrar({ acao: "entrar", segredo: sB, como: "LIGAR" }, tokenAna);
+      assert.deepEqual([r.resposta.situacao, r.sessao], ["PRONTO", null], "liga na sessão que já existe");
+      assert.deepEqual((await leitura.consultarApp(tokenAna)).dados.buffets.map((b) => b.nome).sort(), [nomeA, nomeB].sort());
+      // O próprio buffet B abre o link que gerou: entra só no que é dele.
+      const espiao = await entrar({ acao: "entrar", segredo: sB, como: "ENTRAR" });
+      assert.deepEqual((await leitura.consultarApp(espiao.sessao!.token)).dados.buffets.map((b) => b.nome), [nomeB]);
+      // Outro cadastro no mesmo buffet, e link de outra pessoa com sessão aberta.
+      const dupla = await emitir(await prestador("Ana repetida"));
+      assert.equal((await ver(dupla, tokenAna)).situacao, "OUTRO_CADASTRO");
+      const caio = await prestador("Caio Dias"), sc = await emitir(caio);
+      await cadastrar(sc);
+      assert.equal((await ver(sc, tokenAna)).situacao, "OUTRA_CONTA");
+      await assert.rejects(entrar({ acao: "entrar", segredo: sc, como: "ENTRAR" }, tokenAna), erro(409));
+    });
+
+    await t.test("leitura: convites abertos e agenda só dos buffets abertos na sessão, com valor e sem o nome da festa", async () => {
+      const cmdEq = (p: { festaId: string; versao: string }, corpo: R, g: P) => eq.comandarEquipe(p.festaId, { chave: randomUUID(), versaoId: p.versao, confirmarAvisos: true, ...corpo }, g.ctx());
+      async function vagaCom(g: P, e: string, pr: string, valor: number, convite: boolean) {
+        const p = await festaFormal(e);
+        const vagaId = (await cmdEq(p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio: "15:00", horaFim: "19:00" }, g)).vagaId as string;
+        if (!convite) { await cmdEq(p, { acao: "designar", vagaId, revisao: 1, prestadorId: pr, valorCentavos: valor }, g); return { p, vagaId, reservaId: "" }; }
+        const cmd = async (corpo: R) => { const v = (await cv.consultarConvitesDaFesta(p.festaId, g.ctx())).vagas.find((x) => x.vagaId === vagaId)!; return cv.comandarConvites(p.festaId, { chave: randomUUID(), versaoId: p.versao, vagaId, revisao: v.revisao, ...corpo }, g.ctx()); };
+        const lista = async () => (await cv.consultarConvitesDaFesta(p.festaId, g.ctx())).vagas.find((x) => x.vagaId === vagaId)!.lista;
+        const { reservaId } = await cmd({ acao: "adicionar_reserva", prestadorId: pr, lista: await lista() }) as { reservaId: string };
+        await cmd({ acao: "aprovar_reserva", reservaId, valorCentavos: valor, compensacaoCentavos: 5000, lista: await lista() });
+        const aprovacao = (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id=$1", [reservaId])).a;
+        const o = await cmd({ acao: "criar_oferta", reservaId, aprovacao, prazoMinutos: 120, confirmarAvisos: true, conflitosVistos: [] }) as { ofertaId: string; segredo: string };
+        segredos.push(o.segredo);
+        return { p, vagaId, reservaId, ofertaId: o.ofertaId };
+      }
+      const ca = await vagaCom(gA, A, ana, 18000, true), cb = await vagaCom(gB, B, anaB, 22000, true);
+      await vagaCom(gA, A, ana, 15000, false);
+      const d = (await leitura.consultarApp(tokenAna)).dados;
+      assert.deepEqual(d.convites.map((c) => [c.buffet, c.valorCentavos, c.compensacaoCentavos]).sort(), [[nomeA, 18000, 5000], [nomeB, 22000, 5000]].sort());
+      assert.deepEqual(d.agenda.map((a) => [a.buffet, a.funcao, a.mudou]), [[nomeA, "Monitor", false]]);
+      assert.ok(!JSON.stringify(d).includes("Família"), "sem nome da família");
+      // Sessão aberta só pelo link do B não vê nada do A.
+      const s2 = await emitir(anaB, gB), so = (await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).sessao!.token;
+      const db = (await leitura.consultarApp(so)).dados;
+      assert.deepEqual([db.convites.map((c) => c.buffet), db.agenda.length], [[nomeB], 0]);
+      assert.ok(!JSON.stringify(db).includes(nomeA));
+      // Convite que deixou de valer some: revogado pelo buffet e vaga alterada.
+      await cv.comandarConvites(cb.p.festaId, { chave: randomUUID(), versaoId: cb.p.versao, acao: "revogar_oferta", vagaId: cb.vagaId, ofertaId: cb.ofertaId, motivo: "Mudou o plano" }, gB.ctx());
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE festa_vaga_ofertas SET termos_hash=$2 WHERE id=$1", [ca.ofertaId, "0".repeat(64)]); });
+      assert.deepEqual((await leitura.consultarApp(tokenAna)).dados.convites, []);
+    });
+
+    await t.test("sessão: renova no uso depois de uma hora, vence em 30 dias parada, sair e sair dos outros", async () => {
+      assert.equal((await leitura.consultarApp(tokenAna)).renovadaAte, null, "uso recente não regrava");
+      const mover = (t2: string, idade: string) => emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE equipe_app_sessoes SET criada_em=criada_em-$2::interval,ultima_atividade_em=ultima_atividade_em-$2::interval,expira_em=expira_em-$2::interval WHERE token_hash=$1", [createHash("sha256").update(t2).digest("hex"), idade]); });
+      await mover(tokenAna, "29 days");
+      const r = (await leitura.consultarApp(tokenAna)).renovadaAte;
+      assert.ok(r && Math.abs(r.getTime() - Date.now() - 30 * 86_400_000) < 60_000);
+      const id = await prestador("Davi Rocha"), s = await emitir(id), um1 = (await cadastrar(s)).sessao!.token, dois = (await entrar({ acao: "entrar", segredo: s, como: "ENTRAR" })).sessao!.token;
+      assert.deepEqual(await conta.sairDoApp({ outros: true }, um1), { encerradas: 1 });
+      await assert.rejects(leitura.consultarApp(dois), erro(401));
+      assert.deepEqual(await conta.atualizarDadosDoApp({ nome: "Davi Rocha Neto", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), { alterados: 3 });
+      await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), erro(400));
+      assert.deepEqual(await conta.sairDoApp({}, um1), { encerradas: 1 });
+      await assert.rejects(leitura.consultarApp(um1), erro(401));
+      await assert.rejects(conta.sairDoApp({ outros: true }, um1), erro(401));
+      assert.deepEqual(await conta.sairDoApp({}, um1), { encerradas: 0 });
+      const v = await prestador("Edu Prazo"), vencida = (await cadastrar(await emitir(v))).sessao!.token;
+      await mover(vencida, "30 days 1 minute");
+      await assert.rejects(leitura.consultarApp(vencida), erro(401));
+    });
+
+    await t.test("link: vence em 72 horas, reemitir cancela o anterior e mantém quem já entrou, cadastro inativo e empresa suspensa não abrem", async () => {
+      const id = await prestador("Fabi Melo"), s = await emitir(id);
+      const token = (await cadastrar(s)).sessao!.token;
+      const s2 = await emitir(id);
+      assert.equal((await ver(s)).situacao, "INDISPONIVEL");
+      assert.ok((await leitura.consultarApp(token)).dados.buffets.length);
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE equipe_app_links SET emitido_em=emitido_em-interval '72 hours',expira_em=expira_em-interval '72 hours' WHERE prestador_id=$1 AND encerrado_em IS NULL", [id]); });
+      assert.equal((await ver(s2)).situacao, "INDISPONIVEL");
+      assert.equal((await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).resposta.situacao, "INDISPONIVEL");
+      const s3 = await emitir(id);
+      await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [id]);
+      assert.equal((await ver(s3)).situacao, "INDISPONIVEL");
+      assert.deepEqual((await leitura.consultarApp(token)).dados.buffets, [], "cadastro inativo some da sessão");
+      await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, gA.ctx()), erro(409, /inativo/));
+      await c3.query("UPDATE prestadores SET ativo=true WHERE id=$1", [id]);
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE empresas SET status='SUSPENSA' WHERE id=$1", [A]); });
+      assert.equal((await ver(s3)).situacao, "INDISPONIVEL");
+      assert.deepEqual((await leitura.consultarApp(token)).dados.buffets, []);
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE empresas SET status='ATIVA' WHERE id=$1", [A]); });
+      assert.equal((await ver(randomBytes(32).toString("base64url"))).situacao, "INDISPONIVEL");
+    });
+
+    await t.test("encerrar: derruba o acesso deste buffet na hora, sem mexer no outro, e um acesso refeito não reabre a sessão antiga", async () => {
+      // Sessão nascida no B e ligada ao A: encerrar o A só tira o A dela.
+      const a = await prestador("Gabi Reis"), b = await prestador("Gabi no B", gB);
+      const sessaoB = (await cadastrar(await emitir(b, gB))).sessao!.token, sA = await emitir(a);
+      await entrar({ acao: "entrar", segredo: sA, como: "LIGAR" }, sessaoB);
+      const sessaoA = (await entrar({ acao: "entrar", segredo: sA, como: "ENTRAR" })).sessao!.token;
+      const r = await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, opA.ctx());
+      assert.deepEqual([r.entrouEm, r.link, r.podeEncerrar, "segredo" in r], [null, null, false, false]);
+      await assert.rejects(leitura.consultarApp(sessaoA), erro(401));
+      assert.deepEqual((await leitura.consultarApp(sessaoB)).dados.buffets.map((x) => x.nome), [nomeB]);
+      const novo = await emitir(a);
+      assert.equal((await ver(novo, sessaoB)).situacao, "LIGAR");
+      await entrar({ acao: "entrar", segredo: novo, como: "LIGAR" }, sessaoB);
+      const fresca = (await entrar({ acao: "entrar", segredo: novo, como: "ENTRAR" })).sessao!.token;
+      assert.deepEqual((await leitura.consultarApp(fresca)).dados.buffets.map((x) => x.nome), [nomeA]);
+      // Encerra e refaz o vínculo por outro aparelho da mesma pessoa: a sessão antiga, que tinha aberto o A, só volta a ver o A abrindo o link nela.
+      const outroAparelho = (await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "ENTRAR" })).sessao!.token;
+      await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, gA.ctx());
+      const refeito = await emitir(a);
+      await entrar({ acao: "entrar", segredo: refeito, como: "LIGAR" }, outroAparelho);
+      assert.equal((await leitura.consultarApp(outroAparelho)).dados.buffets.length, 2);
+      assert.deepEqual((await leitura.consultarApp(sessaoB)).dados.buffets.map((x) => x.nome), [nomeB]);
+      assert.equal((await ver(refeito, sessaoB)).situacao, "ENTRAR");
+      await entrar({ acao: "entrar", segredo: refeito, como: "ENTRAR" }, sessaoB);
+      assert.equal((await leitura.consultarApp(sessaoB)).dados.buffets.length, 2);
+    });
+
+    await t.test("painel: papéis, outra empresa e fornecedor", async () => {
+      const id = await prestador("Hugo Paz");
+      await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, opA.ctx()), erro(403, /Gestão/));
+      await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "encerrar" }, verA.ctx()), erro(403));
+      assert.deepEqual(await painel.consultarAcessoAoApp(id, verA.ctx()).then((x) => [x.podeGerar, x.podeEncerrar]), [false, false]);
+      await assert.rejects(painel.consultarAcessoAoApp(id, gB.ctx()), erro(404));
+      await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, gB.ctx()), erro(404));
+      const forn = await prestador("Som e Luz Ltda", gA, "EMPRESA").catch(() => null);
+      if (forn) await assert.rejects(painel.comandarAcessoAoApp(forn, { acao: "emitir" }, gA.ctx()), erro(400));
+    });
+
+    await t.test("ao mesmo tempo: duas ativações da última vaga do link, dois cadastros com o mesmo CPF e entrar contra encerrar", async () => {
+      const id = await prestador("Iara Luz"), s = await emitir(id);
+      await cadastrar(s);
+      const r = await Promise.all([entrar({ acao: "entrar", segredo: s, como: "ENTRAR" }, null, c1), entrar({ acao: "entrar", segredo: s, como: "ENTRAR" }, null, c2)]);
+      assert.deepEqual(r.map((x) => x.resposta.situacao).sort(), ["INDISPONIVEL", "PRONTO"]);
+      assert.equal(await ativacoes(id), 2);
+      const p1 = await emitir(await prestador("João Um")), p2 = await emitir(await prestador("João Dois", gB), gB), mesmo = cpf();
+      const c = await Promise.allSettled([cadastrar(p1, { cpf: mesmo }, null, c1), cadastrar(p2, { cpf: mesmo }, null, c2)]);
+      assert.deepEqual(c.map((x) => x.status).sort(), ["fulfilled", "rejected"]);
+      const k = await prestador("Kika Sol"), sk = await emitir(k);
+      const e = await Promise.allSettled([cadastrar(sk, {}, null, c1), naTela(c2, () => painel.comandarAcessoAoApp(k, { acao: "encerrar" }, gA.ctx()))]);
+      assert.equal(e[1].status, "fulfilled");
+      const vivos = await um("SELECT (SELECT count(*) FROM equipe_pessoa_vinculos WHERE prestador_id=$1 AND encerrado_em IS NULL)::int AS v,(SELECT count(*) FROM equipe_app_sessoes x JOIN equipe_app_links l ON l.id=x.link_id WHERE l.prestador_id=$1 AND x.encerrada_em IS NULL)::int AS s", [k]);
+      assert.deepEqual(vivos, { v: 0, s: 0 }, "encerrar sempre ganha, em qualquer ordem");
+    });
+
+    await t.test("nenhum segredo, cookie ou CPF em log ou no histórico", async () => {
+      const eventos = JSON.stringify((await c3.query("SELECT * FROM equipe_app_eventos")).rows), tudo = log.join("\n") + eventos;
+      for (const s of segredos) assert.ok(!tudo.includes(s));
+      const cpfs = (await c3.query("SELECT cpf,telefone,email FROM equipe_pessoas")).rows as { cpf: string; telefone: string; email: string }[];
+      for (const p of cpfs) for (const v of [p.cpf, p.telefone, p.email]) assert.ok(!tudo.includes(v));
+      assert.ok(!tudo.includes("1995-03-10"));
+    });
+  } finally {
+    Object.assign(console, originais);
+    delete global.__kidmaisPgPool;
+    await encerrarDescartavel(c3, false);
+    await encerrarDescartavel(c2, false);
+    await encerrarDescartavel(c1);
+  }
+});

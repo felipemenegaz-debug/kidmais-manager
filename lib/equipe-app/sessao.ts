@@ -1,0 +1,58 @@
+import type { DbExecutor } from '../db/contracts';
+import { exigir } from '../festas/domain';
+import { FORMATO_SEGREDO_APP, hashSegredoApp } from './segredo';
+import { MSG_SESSAO } from './textos';
+
+/**
+ * Sessão do aparelho (M02-F5a): 30 dias, renovada no uso, sem senha nem PIN. Só o hash do cookie fica no banco.
+ *
+ * O que uma sessão mostra: SÓ os buffets cujo link pessoal foi aberto NELA. Quem gera o link é o buffet; se a posse do link de um
+ * buffet abrisse a conta inteira, ele poderia abrir o próprio link e ver as festas da pessoa em outros buffets. A prova é o evento
+ * LINK_ATIVADO, gravado com a sessão na mesma transação da ativação e nunca alterado; ele precisa ser posterior ao vínculo, para uma
+ * ativação antiga não reabrir um acesso que o buffet encerrou e refez.
+ */
+export type SessaoApp = { id: string; pessoaId: string; renovadaAte: Date | null };
+
+export async function appInstalado(tx: DbExecutor) {
+  return (await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AND to_regclass('public.equipe_app_links') IS NOT NULL
+    AND to_regclass('public.equipe_pessoa_vinculos') IS NOT NULL AND to_regclass('public.equipe_app_sessoes') IS NOT NULL
+    AND to_regclass('public.equipe_app_eventos') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+}
+
+/** Vínculos `w` da pessoa ($1) abertos na sessão ($2), com a empresa `e` ativa e o cadastro `p` ativo. Os demais parâmetros começam em $3. */
+export const VINCULOS_DA_SESSAO = `equipe_pessoa_vinculos w
+  JOIN empresas e ON e.id=w.empresa_id AND e.status='ATIVA'
+  JOIN prestadores p ON p.empresa_id=w.empresa_id AND p.id=w.prestador_id AND p.ativo AND p.tipo='PESSOA'`;
+export const ABERTO_NA_SESSAO = `w.pessoa_id=$1::uuid AND w.encerrado_em IS NULL AND EXISTS(SELECT 1 FROM equipe_app_eventos a
+  WHERE a.empresa_id=w.empresa_id AND a.prestador_id=w.prestador_id AND a.sessao_id=$2::uuid AND a.tipo='LINK_ATIVADO' AND a.criado_em>=w.criado_em)`;
+
+/** Sessão válida pelo cookie, ou null. `travar` prende a linha até o COMMIT (quem encerra o acesso espera ou já valeu). */
+export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { travar?: boolean; renovar?: boolean } = {}): Promise<SessaoApp | null> {
+  if (!token || !FORMATO_SEGREDO_APP.test(token)) return null;
+  const s = (await tx.query<{ id: string; pessoa_id: string }>(`SELECT id,pessoa_id FROM equipe_app_sessoes
+    WHERE token_hash=$1 AND encerrada_em IS NULL AND expira_em>clock_timestamp()${opcoes.travar ? ' FOR UPDATE' : ''}`, [hashSegredoApp(token)])).rows[0];
+  if (!s) return null;
+  // Renovação no uso, no máximo uma gravação por hora. Um só relógio para a atividade e o prazo.
+  const r = opcoes.renovar ? (await tx.query<{ expira_em: Date }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+    UPDATE equipe_app_sessoes x SET ultima_atividade_em=agora.t,expira_em=agora.t+interval '30 days' FROM agora
+     WHERE x.id=$1::uuid AND x.encerrada_em IS NULL AND x.expira_em>agora.t AND x.ultima_atividade_em<agora.t-interval '1 hour' RETURNING x.expira_em`, [s.id])).rows[0] : null;
+  return { id: s.id, pessoaId: s.pessoa_id, renovadaAte: r ? new Date(r.expira_em) : null };
+}
+
+export async function exigirSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { travar?: boolean; renovar?: boolean } = {}): Promise<SessaoApp> {
+  const s = await appInstalado(tx) ? await lerSessaoApp(tx, token, opcoes) : null;
+  exigir(s, MSG_SESSAO, 401);
+  return s;
+}
+
+export type EventoApp = {
+  tipo: 'LINK_EMITIDO' | 'LINK_ENCERRADO' | 'LINK_ATIVADO' | 'CADASTRO_CRIADO' | 'VINCULO_CRIADO' | 'VINCULO_ENCERRADO' | 'SESSAO_ENCERRADA' | 'DADOS_ATUALIZADOS';
+  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SESSAO_APP'; empresaId?: string | null; prestadorId?: string | null; pessoaId?: string | null; linkId?: string | null;
+  sessaoId?: string | null; usuarioId?: string | null; dados?: Record<string, unknown>;
+};
+/** Histórico do aplicativo. `dados` nunca leva segredo, CPF, nascimento, telefone nem e-mail. */
+export async function eventoApp(tx: DbExecutor, e: EventoApp) {
+  await tx.query(`INSERT INTO equipe_app_eventos(empresa_id,prestador_id,pessoa_id,link_id,sessao_id,tipo,origem,usuario_id,dados)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`, [e.empresaId ?? null, e.prestadorId ?? null, e.pessoaId ?? null, e.linkId ?? null, e.sessaoId ?? null,
+    e.tipo, e.origem, e.usuarioId ?? null, JSON.stringify(e.dados ?? {})]);
+}

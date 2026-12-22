@@ -478,6 +478,8 @@ const ESTADO_POSTGRES = {
   // M02-F5a (22/12): a 171 exige só a 167 e cria as cinco tabelas do aplicativo do freelancer; chegou depois da 170, então o
   // ciclo da migration parte do modelo 170.
   "lib/equipe-app/migration-171.postgres.test.ts": { descartavel: "170" },
+  // As rotas do aplicativo rodam na 171 e, sem ela (modelo 170), provam "indisponível" sem SQL nas tabelas novas.
+  "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

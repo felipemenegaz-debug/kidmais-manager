@@ -1,0 +1,26 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import e from '@/components/equipe-app/AppEquipe.module.css';
+import { appLigado } from '@/lib/equipe/caminho-desligado';
+import { TERMOS_APP_VERSAO } from '@/lib/equipe-app/textos';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Termos do aplicativo da equipe | iA.Fest' };
+
+/** Texto MINUTA, sem aprovação de Felipe. Mudou o texto: mude TERMOS_APP_VERSAO (lib/equipe-app/textos.ts). */
+const SECOES: [string, string[]][] = [
+  ['O que é o aplicativo', ['O aplicativo da equipe do iA.Fest mostra os convites e as festas que os buffets combinam com você. Ele é grátis para quem trabalha nas festas.', 'Quem convida, combina o valor e paga é o buffet. O iA.Fest é a ferramenta que os dois usam, não contrata você e não faz o pagamento.']],
+  ['Quem pode usar', ['É preciso ter 16 anos ou mais. Quem tem 16 ou 17 anos precisa da autorização de uma pessoa responsável e não pode trabalhar entre 22h e 5h.', 'Os dados que você informa precisam ser verdadeiros e seus.']],
+  ['Seu acesso', ['Você entra pelo link pessoal que o buffet manda. Ele vale por 72 horas e abre em até dois aparelhos. O acesso fica aberto por 30 dias e se renova quando você usa.', 'Não repasse o link. Se perder o aparelho, use “Sair dos outros aparelhos” no seu perfil ou peça ao buffet para encerrar o acesso.', 'O buffet pode encerrar o acesso às festas dele a qualquer momento. Isso não mexe na sua conta com outros buffets.']],
+  ['O que cada um vê', ['O buffet vê o cadastro que ele mesmo fez de você e as festas que você faz com ele. Ele não vê seu CPF, sua data de nascimento nem os outros lugares em que você trabalha.', 'Se você tem 16 ou 17 anos, o buffet vê que você é menor de idade e o nome e o telefone da pessoa responsável.']],
+  ['Sair ou excluir a conta', ['Você pode sair quando quiser. Para corrigir CPF ou nascimento, ou para excluir a conta, escreva para contato@demerzellabs.com.br. O registro das festas que você já fez fica com o buffet, que responde por ele.']],
+];
+
+export default function TermosDoApp() {
+  if (!appLigado()) notFound();
+  return <div className={e.app}><div className={e.coluna}>
+    <header className={e.topo}><h1>Termos do aplicativo da equipe</h1><p className={e.sub}>Versão {TERMOS_APP_VERSAO}</p></header>
+    <main className={`${e.corpo} ${e.termos}`}>{SECOES.map(([titulo, ps]) => <section key={titulo} className={e.corpo} style={{ padding: 0, gap: 8 }}><h2>{titulo}</h2>{ps.map(p => <p key={p}>{p}</p>)}</section>)}
+      <p className={e.nota}>Leia também o <a href="/privacidade">aviso de privacidade do iA.Fest</a>. <a href="/equipe-app">Voltar ao aplicativo</a></p></main>
+  </div></div>;
+}

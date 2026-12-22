@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { appLigado, equipeDesligadaNoCaminho } from '../equipe/caminho-desligado.ts';
+import { cookieApagadoApp, cookieDaSessaoApp, FORMATO_SEGREDO_APP, hashSegredoApp, novoSegredoApp } from './segredo.ts';
+import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto } from './textos.ts';
+
+test('chave: só liga com as duas em "true"; desligada, páginas, rotas, ícones e acesso pela ficha somem', () => {
+  assert.equal(appLigado({}), false);
+  assert.equal(appLigado({ EQUIPE_APP_ENABLED: 'true' }), false);
+  assert.equal(appLigado({ EQUIPE_ENABLED: 'true' }), false);
+  const ligado = { EQUIPE_ENABLED: 'true', EQUIPE_APP_ENABLED: 'true' }, soEquipe = { EQUIPE_ENABLED: 'true' };
+  assert.equal(appLigado(ligado), true);
+  for (const p of ['/equipe-app', '/equipe-app/', '/equipe-app/termos', '/equipe-app/api/entrada', '/equipe-app/manifest.webmanifest', '/equipe-app/icone-192.png', '/api/admin/equipe/prestadores/abc/aplicativo']) {
+    assert.equal(equipeDesligadaNoCaminho(p, soEquipe), true, p);
+    assert.equal(equipeDesligadaNoCaminho(p, ligado), false, p);
+  }
+  for (const p of ['/equipe-apps', '/api/admin/equipe/prestadores', '/admin']) assert.equal(equipeDesligadaNoCaminho(p, soEquipe), false, p);
+});
+
+test('segredo e cookie: 32 bytes, só o hash é guardado, cookie preso ao caminho do aplicativo', () => {
+  const { segredo, hash } = novoSegredoApp();
+  assert.match(segredo, FORMATO_SEGREDO_APP);
+  assert.equal(hash, hashSegredoApp(segredo));
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  const c = cookieDaSessaoApp(segredo, new Date(1));
+  assert.deepEqual([c.httpOnly, c.secure, c.sameSite, c.path, c.name.startsWith('__Secure-')], [true, true, 'lax', '/equipe-app', true]);
+  assert.deepEqual([cookieApagadoApp().value, cookieApagadoApp().expires.getTime()], ['', 0]);
+});
+
+test('link colado: aceita o link, a mensagem inteira ou o código; recusa o resto e o convite de festa', () => {
+  const { segredo } = novoSegredoApp(), link = linkDoApp('https://exemplo.test/', segredo);
+  assert.equal(link, 'https://exemplo.test/equipe-app#t=' + segredo);
+  const m = mensagemDoApp({ nome: 'Ana Souza', buffet: 'Buffet Estrela', link });
+  assert.ok(m.startsWith('Olá, Ana! '));
+  for (const t of [segredo, ' ' + link + ' ', m, m + '\nObrigado']) assert.equal(segredoDoTexto(t), segredo);
+  for (const t of ['', null, 'oi', link + 'x', 'https://exemplo.test/acesso/equipe#t=' + segredo, link.slice(0, -1)]) assert.equal(segredoDoTexto(t), null);
+});
+
+test('datas e lugar em português, sem o fuso do aparelho', () => {
+  assert.equal(diaPorExtenso('2027-01-09T14:00'), 'Sábado, 9 de janeiro');
+  assert.equal(hora('2027-01-09T08:05'), '8h05');
+  assert.equal(quando('2027-01-09T14:00', '2027-01-09T20:30'), 'Sábado, 9 de janeiro, das 14h às 20h30');
+  assert.equal(quando('2027-01-09T20:00', '2027-01-10T01:00'), 'Sábado, 9 de janeiro, das 20h às 1h do dia seguinte');
+  assert.equal(lugar({ estabelecimento: 'Asa Norte', salao: null }), 'Asa Norte');
+});
