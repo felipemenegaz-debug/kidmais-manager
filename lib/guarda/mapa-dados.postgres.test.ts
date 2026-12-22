@@ -29,7 +29,9 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
     const da162 = ["marketing_whatsapp_protocolos.ambiente", "marketing_whatsapp_protocolos.identificadores", "marketing_whatsapp_protocolos.numero_destino",
       "marketing_whatsapp_protocolos.token_hash", "whatsapp_atendimento_origens.ambiente", "whatsapp_atendimento_origens.anuncio_id",
       "whatsapp_atendimento_origens.ctwa_clid", "whatsapp_atendimento_origens.identificadores", "whatsapp_atendimento_origens.tipo"];
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162)].sort();
+    const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }
