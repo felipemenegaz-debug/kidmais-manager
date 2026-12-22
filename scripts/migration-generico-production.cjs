@@ -554,6 +554,12 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('empresa_regras_pagamento', 'pix_avista_soma_dia')],
     // ALTER TABLE ADD COLUMN em empresa_regras_pagamento pede a posse dela; nada é criado no schema. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['empresa_regras_pagamento'], funcoes: [], referenciadas: []}}),
+  '173': congelar({escopo: 'Última revisão do nome do WhatsApp por linha. Uma tabela nova sem alterar dados existentes.',
+    arquivos: [['precheck', 'database/checks/20261222_173_precheck.sql', '71c906226a9465d7f87440ad4e8025a751408840c5bd94818a56dc0de03fe53c'],
+      ['migration', 'database/migrations/20261222_173_whatsapp_nome.sql', '650b9926e13f1e89be7a64cc2f05897ed65248ade699da6bbd3a339fbfb26fd8'],
+      ['postcheck', 'database/checks/20261222_173_postcheck.sql', '533078eccdd74b0f41487f3c6a5cb04c2c2574ac8c7cc6ed53383f6ed91abdfb']],
+    criados: [tabela('whatsapp_revisoes_nome')],
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1004,7 +1010,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

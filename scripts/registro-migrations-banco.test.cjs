@@ -285,92 +285,94 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   // A 140 (composição das unidades no regime) exige a 139 no registro, sem portão.
   assert.equal(r.ANTECESSORA['140'], '139'); assert.equal(r.PORTOES['140'], undefined);
   // A 143 (agenda H-2) segue a 136, sem portão; vem depois da 138 e da 139 na ORDEM; 137, 141 e 142 não estão no registro.
-  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-27, -23), ['138', '139', '140', '143']);
+  assert.equal(r.ANTECESSORA['143'], '136'); assert.equal(r.PORTOES['143'], undefined); assert.deepEqual(r.ORDEM.slice(-28, -24), ['138', '139', '140', '143']);
   for (const id of ['137', '141', '142']) { assert.ok(!r.ORDEM.includes(id), id); assert.equal(r.ANTECESSORA[id], undefined, id); }
   // A 144 (áudio do Wall-e) segue a 143 só por ordem, vem antes da 145 na ORDEM e não tem portão.
-  assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-23), '144');
+  assert.equal(r.ANTECESSORA['144'], '143'); assert.equal(r.PORTOES['144'], undefined); assert.equal(r.ORDEM.at(-24), '144');
   // A 145 (comprovante do sinal) segue a 136, sem portão; a 147 (Meta CAPI) e a 149 (origem CONVITE_GESTAO) seguem a 145, sem portão, e vêm nessa ordem logo antes da 150 na ORDEM.
-  assert.equal(r.ANTECESSORA['145'], '136'); assert.equal(r.PORTOES['145'], undefined); assert.equal(r.ORDEM.at(-22), '145');
-  assert.equal(r.ANTECESSORA['147'], '145'); assert.equal(r.PORTOES['147'], undefined); assert.equal(r.ORDEM.at(-21), '147');
-  assert.equal(r.ANTECESSORA['149'], '145'); assert.equal(r.PORTOES['149'], undefined); assert.equal(r.ORDEM.at(-20), '149');
+  assert.equal(r.ANTECESSORA['145'], '136'); assert.equal(r.PORTOES['145'], undefined); assert.equal(r.ORDEM.at(-23), '145');
+  assert.equal(r.ANTECESSORA['147'], '145'); assert.equal(r.PORTOES['147'], undefined); assert.equal(r.ORDEM.at(-22), '147');
+  assert.equal(r.ANTECESSORA['149'], '145'); assert.equal(r.PORTOES['149'], undefined); assert.equal(r.ORDEM.at(-21), '149');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-147', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-147-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '147', backup: B[1]});
   // A 150 (D1: bloqueio só da principal no regime) exige a 140 no registro, sem portão, e vem logo antes da 148 na ORDEM.
-  assert.equal(r.ANTECESSORA['150'], '140'); assert.equal(r.PORTOES['150'], undefined); assert.equal(r.ORDEM.at(-19), '150');
+  assert.equal(r.ANTECESSORA['150'], '140'); assert.equal(r.PORTOES['150'], undefined); assert.equal(r.ORDEM.at(-20), '150');
   // A 148 (follow-up comercial pelo MCP) chega depois da 150 (ordem de chegada do inventário, não a do nome), segue a 150 só por
   // ordem, sem portão, e vem logo antes da 151 na ORDEM; o aplicar dela é o mesmo das outras (--aplicar-148-autorizado com backup).
-  assert.equal(r.ANTECESSORA['148'], '150'); assert.equal(r.PORTOES['148'], undefined); assert.equal(r.ORDEM.at(-18), '148');
-  assert.deepEqual(r.ORDEM.slice(-22, -17), ['145', '147', '149', '150', '148']);
+  assert.equal(r.ANTECESSORA['148'], '150'); assert.equal(r.PORTOES['148'], undefined); assert.equal(r.ORDEM.at(-19), '148');
+  assert.deepEqual(r.ORDEM.slice(-23, -18), ['145', '147', '149', '150', '148']);
   assert.match(recusa(['--ambiente', 'production', '--aplicar-148', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-148-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '148', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-148']), {ambiente: 'staging', modo: 'conferir-id', id: '148'});
   // A 151 (fechamento negociado, dados) segue a 148 só por ordem da promoção (a 147 é conferida pelo precheck), sem portão, e vem
   // antes da 152, da 146, da 153, da 154, da 155 e da 156 na ORDEM; o aplicar dela é o mesmo das outras (--aplicar-151-autorizado com backup).
-  assert.equal(r.ANTECESSORA['151'], '148'); assert.equal(r.PORTOES['151'], undefined); assert.equal(r.ORDEM.at(-17), '151');
-  assert.deepEqual(r.ORDEM.slice(-21), ['147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177']);
+  assert.equal(r.ANTECESSORA['151'], '148'); assert.equal(r.PORTOES['151'], undefined); assert.equal(r.ORDEM.at(-18), '151');
+  assert.deepEqual(r.ORDEM.slice(-22), ['147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173']);
+  assert.equal(r.ANTECESSORA['173'], '177'); assert.equal(r.ORDEM.at(-1), '173');
+  assert.match(recusa(['--ambiente','staging','--aplicar-173-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.match(recusa(['--ambiente', 'production', '--aplicar-151', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-151-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '151', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-151']), {ambiente: 'staging', modo: 'conferir-id', id: '151'});
-  assert.equal(r.ANTECESSORA['152'], '151'); assert.equal(r.PORTOES['152'], undefined); assert.equal(r.ORDEM.at(-16), '152');
+  assert.equal(r.ANTECESSORA['152'], '151'); assert.equal(r.PORTOES['152'], undefined); assert.equal(r.ORDEM.at(-17), '152');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-152', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-152-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '152', backup: B[1]});
   // A 146 (reserva ao liberar, F4a) chega depois da 152 (ordem de chegada) e tem a 150 como antecessora (troca corpos da 131 e da 139), sem portão;
   // vem logo antes da 153, da 154 e da 155 (ordem de chegada em production); o aplicar dela é o mesmo das outras (--aplicar-146-autorizado com backup).
-  assert.equal(r.ANTECESSORA['146'], '150'); assert.equal(r.PORTOES['146'], undefined); assert.equal(r.ORDEM.at(-15), '146');
+  assert.equal(r.ANTECESSORA['146'], '150'); assert.equal(r.PORTOES['146'], undefined); assert.equal(r.ORDEM.at(-16), '146');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-146', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-146-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '146', backup: B[1]});
   // A 155 (sites da página embutida) tem a 146 como antecessora no registro (usa só empresas, conferida pelo precheck), sem portão, e vem depois da 154 e antes da 156, da 157 e da 158 na ORDEM.
-  assert.equal(r.ANTECESSORA['155'], '146'); assert.equal(r.PORTOES['155'], undefined); assert.equal(r.ORDEM.at(-12), '155');
+  assert.equal(r.ANTECESSORA['155'], '146'); assert.equal(r.PORTOES['155'], undefined); assert.equal(r.ORDEM.at(-13), '155');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-155', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-155-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '155', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-146']), {ambiente: 'staging', modo: 'conferir-id', id: '146'});
   // A 153 (promoções de pagamento) tem a 152 como antecessora e, em production, chega depois da 146 (ordem de chegada), sem portão.
-  assert.equal(r.ANTECESSORA['153'], '152'); assert.equal(r.PORTOES['153'], undefined); assert.equal(r.ORDEM.at(-14), '153');
+  assert.equal(r.ANTECESSORA['153'], '152'); assert.equal(r.PORTOES['153'], undefined); assert.equal(r.ORDEM.at(-15), '153');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-153', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-153-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '153', backup: B[1]});
   // A 154 (promoção no pacote, fase 2) tem a 153 como antecessora (sucessora de postcheck dela) e vem logo antes da 155, sem portão.
-  assert.equal(r.ANTECESSORA['154'], '153'); assert.equal(r.PORTOES['154'], undefined); assert.equal(r.ORDEM.at(-13), '154');
+  assert.equal(r.ANTECESSORA['154'], '153'); assert.equal(r.PORTOES['154'], undefined); assert.equal(r.ORDEM.at(-14), '154');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-154', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-154-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '154', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-154']), {ambiente: 'staging', modo: 'conferir-id', id: '154'});
   // A 156 (área da família, várias festas) tem a 154 como antecessora, sem portão, e vem depois da 155 (antes da 157 e da 158).
-  assert.equal(r.ANTECESSORA['156'], '154'); assert.equal(r.PORTOES['156'], undefined); assert.equal(r.ORDEM.at(-11), '156');
+  assert.equal(r.ANTECESSORA['156'], '154'); assert.equal(r.PORTOES['156'], undefined); assert.equal(r.ORDEM.at(-12), '156');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-156', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-156-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '156', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-156']), {ambiente: 'staging', modo: 'conferir-id', id: '156'});
   // A 157 (eliminação controlada da importação por IA) segue a 155 só por ordem da promoção, sem portão, e vem logo antes da 158 na ORDEM.
-  assert.equal(r.ANTECESSORA['157'], '155'); assert.equal(r.PORTOES['157'], undefined); assert.equal(r.ORDEM.at(-10), '157');
+  assert.equal(r.ANTECESSORA['157'], '155'); assert.equal(r.PORTOES['157'], undefined); assert.equal(r.ORDEM.at(-11), '157');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-157', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-157-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '157', backup: B[1]});
   // A 158 (leitura revisada da importação concluída) tem a 157 como antecessora, sem portão.
-  assert.equal(r.ANTECESSORA['158'], '157'); assert.equal(r.PORTOES['158'], undefined); assert.equal(r.ORDEM.at(-9), '158');
+  assert.equal(r.ANTECESSORA['158'], '157'); assert.equal(r.PORTOES['158'], undefined); assert.equal(r.ORDEM.at(-10), '158');
   assert.match(recusa(['--ambiente', 'production', '--aplicar-158', ...B]), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'production', '--aplicar-158-autorizado', ...B]), {ambiente: 'production', modo: 'aplicar', id: '158', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-158']), {ambiente: 'staging', modo: 'conferir-id', id: '158'});
-  assert.equal(r.ANTECESSORA['159'], '158'); assert.equal(r.PORTOES['159'], undefined); assert.equal(r.ORDEM.at(-8), '159');
+  assert.equal(r.ANTECESSORA['159'], '158'); assert.equal(r.PORTOES['159'], undefined); assert.equal(r.ORDEM.at(-9), '159');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-159-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-159-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '159', backup: B[1]});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-159']), {ambiente: 'staging', modo: 'conferir-id', id: '159'});
   // A 160 (lembrete de aniversário) segue a 159 por ordem de aplicação, sem portão.
-  assert.equal(r.ANTECESSORA['160'], '159'); assert.equal(r.PORTOES['160'].flag, '--portao-160'); assert.equal(r.ORDEM.at(-7), '160');
+  assert.equal(r.ANTECESSORA['160'], '159'); assert.equal(r.PORTOES['160'].flag, '--portao-160'); assert.equal(r.ORDEM.at(-8), '160');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-160-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-160-autorizado', ...B, '--portao-160', 'web e worker com a assinatura 160 LIVE']), {ambiente: 'staging', modo: 'aplicar', id: '160', backup: B[1], portao: 'web e worker com a assinatura 160 LIVE'});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-160']), {ambiente: 'staging', modo: 'conferir-id', id: '160'});
   // A 161 (link do cliente) segue a 160, com portão.
-  assert.equal(r.ANTECESSORA['161'], '160'); assert.equal(r.PORTOES['161'].flag, '--portao-161'); assert.equal(r.ORDEM.at(-6), '161');
+  assert.equal(r.ANTECESSORA['161'], '160'); assert.equal(r.PORTOES['161'].flag, '--portao-161'); assert.equal(r.ORDEM.at(-7), '161');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-161-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-161-autorizado', ...B, '--portao-161', 'web e worker com o inventário 161 LIVE']), {ambiente: 'staging', modo: 'aplicar', id: '161', backup: B[1], portao: 'web e worker com o inventário 161 LIVE'});
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--conferir-161']), {ambiente: 'staging', modo: 'conferir-id', id: '161'});
   // A 162 (atribuição de anúncios) segue a 160, sem portão, independente da 161.
-  assert.equal(r.ANTECESSORA['162'], '160'); assert.equal(r.PORTOES['162'], undefined); assert.equal(r.ORDEM.at(-5), '162');
+  assert.equal(r.ANTECESSORA['162'], '160'); assert.equal(r.PORTOES['162'], undefined); assert.equal(r.ORDEM.at(-6), '162');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-162-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-162-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '162', backup: B[1]});
   // A 164 (contrato com assinaturas) segue a 162, sem portão.
-  assert.equal(r.ANTECESSORA['164'], '162'); assert.equal(r.PORTOES['164'], undefined); assert.equal(r.ORDEM.at(-3), '164');
+  assert.equal(r.ANTECESSORA['164'], '162'); assert.equal(r.PORTOES['164'], undefined); assert.equal(r.ORDEM.at(-4), '164');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-164-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-164-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '164', backup: B[1]});
   // A 177 (somar o Pix à vista ao desconto do dia) segue a 165 em production, sem portão.
-  assert.equal(r.ANTECESSORA['177'], '165'); assert.equal(r.PORTOES['177'], undefined); assert.equal(r.ORDEM.at(-1), '177');
+  assert.equal(r.ANTECESSORA['177'], '165'); assert.equal(r.PORTOES['177'], undefined); assert.equal(r.ORDEM.at(-2), '177');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-177-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-177-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '177', backup: B[1]});
   // Astra r1 P1: validador único. Só espaços, só pontuação, controle no meio ou nas pontas e não-string são recusados; espaços das pontas saem.

@@ -53,6 +53,7 @@ const RETRATO_COM_GATILHOS = "retrato do catálogo (funções/gatilhos de fecham
 // Liberar agenda com mais de um salão (F5): as suítes funcionais da agenda por salão no modelo 108/109 rodam também no
 // 114 (gatilhos da 019 com a verificação da trava da configuração); o classificador dos combinados quebrava só lá.
 const ESTADO_POSTGRES = {
+  "lib/integracoes/meta/nomes.postgres.test.ts": { descartavel: "atual" },
   "lib/oportunidades/recusar-pedido.postgres.test.ts": { descartavel: "122" },
   "lib/oportunidades/followup.postgres.test.ts": { descartavel: "148" },
   // 148 (04/12/2026, LOCAL): CHECKs sem varredura sob a trava, down que confere sem bloquear leitura, ciclo up/down/up.

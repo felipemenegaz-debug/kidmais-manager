@@ -204,7 +204,8 @@ const MODELOS = {
   "165-161-164-depois": { banco: "kidmais_v1_modelo_165_161_164_depois", ate: "165", sem: ["098"], depois: ["161", "164"] },
   // Pix à vista somado ao desconto do dia (177): o inventário inteiro e a ordem real de production (161 e 164 depois da 165, 177 por último).
   "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
-  "177-ordem-production": { banco: "kidmais_v1_modelo_177_ordem_production", ate: "177", sem: ["098"], depois: ["161", "164", "177"] },
+  // Na produção o recorte do Pix entrou antes da revisão do WhatsApp.
+  "177-ordem-production": { banco: "kidmais_v1_modelo_177_ordem_production", ate: "177", sem: ["098"], depois: ["161", "164", "177", "173"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

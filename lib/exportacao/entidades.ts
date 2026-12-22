@@ -445,6 +445,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     marketing_transporte_simulado: 'Simulação técnica local de envio.',
     marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, vale 24 h, some no uso; os vencidos saem na rotina de retenção).',
     whatsapp_atendimento_status: 'Recibos técnicos de entrega do provedor.',
+    whatsapp_revisoes_nome: 'Estado técnico da revisão pela Meta por aplicativo e número, inclusive linhas da plataforma sem empresa (173).',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',

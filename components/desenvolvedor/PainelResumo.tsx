@@ -1,12 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { RevisaoNomeWhatsapp } from '@/components/admin/RevisaoNomeWhatsapp';
+import type { ResultadoNome } from '@/lib/integracoes/meta/nomes';
 import admin from '@/components/admin/admin.module.css';
 import workspace from '@/components/admin/workspace.module.css';
 import estilos from './desenvolvedor.module.css';
 import { chamar, formatarData, rotuloAcao } from './cliente';
 
 type Resumo = {
+    revisoesNome: ResultadoNome[] | null;
     interessadas: Record<string, number>;
     empresas: { emImplantacao: number; ativas: number; suspensas: number; aguardandoPrimeiroAcesso: number; emConfiguracao: number; semCadastro: number };
     aguardando: { id: string; nome: string; implantacao: string; criado_em: string; convites_pendentes: number }[];
@@ -87,6 +90,14 @@ export default function PainelResumo() {
                     </tr>)}</tbody>
                 </table></div>}
             </section>
+            {dados.revisoesNome && <section className={workspace.card} aria-labelledby="t-nomes">
+                <h2 id="t-nomes">Nomes de exibição do WhatsApp</h2>
+                <p className={workspace.muted}>{dados.revisoesNome.length
+                    ? 'Última atualização da Meta por número. Mostrando até 20 números recentes.'
+                    : 'Nenhuma atualização de nome recebida da Meta até agora.'}</p>
+                {dados.revisoesNome.map((resultado, i) =>
+                    <RevisaoNomeWhatsapp key={i} resultado={resultado} />)}
+            </section>}
         </>}
     </main>;
 }

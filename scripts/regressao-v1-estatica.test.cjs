@@ -129,7 +129,7 @@ test("D3: toda suíte PostgreSQL declara um estado da receita; o runner restaura
   // A 177 parte da 165 e do banco de production de hoje (161 e 164 aplicadas depois da 165).
   assert.deepEqual(ESTADO_POSTGRES["lib/comercial/migration-177.postgres.test.ts"], { descartavel: "165", tambem: ["165-161-164-depois"] });
   const inventario = fs.readdirSync(path.join(raiz, "database", "migrations")).filter((a) => a.endsWith(".sql")).sort();
-  for (const [modelo, fim] of [["165-161-164-depois", ["165", "161", "164"]], ["177", ["164", "165", "177"]], ["177-ordem-production", ["165", "161", "164", "177"]]]) {
+  for (const [modelo, fim] of [["165-161-164-depois", ["165", "161", "164"]], ["177", ["164", "165", "173", "177"]], ["177-ordem-production", ["165", "161", "164", "177", "173"]]]) {
     assert.deepEqual(receita.listaDoModelo(receita.MODELOS[modelo], inventario).slice(-fim.length).map((a) => a.split("_")[1]), fim, `ordem efetiva do modelo ${modelo}`);
   }
   assert.deepEqual(ESTADO_POSTGRES["lib/contratos/migration-164.postgres.test.ts"], { descartavel: "162", tambem: ["165-161-depois"] });
