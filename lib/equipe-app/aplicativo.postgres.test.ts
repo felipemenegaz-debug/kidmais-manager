@@ -107,7 +107,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
     type P = typeof gA;
     let dia = 0, tel = 0;
     const bases = new Map<string, Awaited<ReturnType<typeof comercial>>>([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
-    const dataUnica = () => new Date(Date.UTC(2027, 5, 1) + ++dia * 86_400_000).toISOString().slice(0, 10);
+    const dataUnica = () => new Date(Date.now() + (60 + ++dia) * 86_400_000).toISOString().slice(0, 10);
     const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
       pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
     async function festaFormal(e: string, data = dataUnica()) {
@@ -302,6 +302,12 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.deepEqual(await conta.atualizarDadosDoApp({ nome: "Davi Rocha Neto", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), { alterados: 3 });
       await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), erro(400));
       await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi Rocha", email: "a@b.c", telefone: "61911112222" }, um1), erro(400, /e-mail/));
+      // Aparelho vencido não é outro aparelho: nada a encerrar, nada no histórico.
+      const tres = (await entrar({ acao: "entrar", segredo: await emitir(id), como: "ENTRAR" })).sessao!.token;
+      await mover(tres, "30 days 1 minute");
+      const eventosAntes = await contar("equipe_app_eventos");
+      assert.deepEqual(await conta.sairDoApp({ outros: true }, um1), { encerradas: 0 });
+      assert.equal(await contar("equipe_app_eventos"), eventosAntes);
       assert.deepEqual(await conta.sairDoApp({}, um1), { encerradas: 1 });
       await assert.rejects(leitura.consultarApp(um1), erro(401));
       await assert.rejects(conta.sairDoApp({ outros: true }, um1), erro(401));
@@ -328,6 +334,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const prazo = await prazoDe(), contatoNovo = { nome: "Fabi Trocada", email: "fabi@aplicativo.test", telefone: "61911112222" };
       const semBuffet = async (motivo: string) => { await assert.rejects(leitura.consultarApp(token), erro(401), motivo); await assert.rejects(conta.atualizarDadosDoApp(contatoNovo, token), erro(401), motivo); assert.equal(await prazoDe(), prazo, "não renova"); };
       await semBuffet("único cadastro inativo");
+      assert.equal((await ver(s3, token)).situacao, "INDISPONIVEL", "o atalho do aparelho só vale com o buffet valendo");
       assert.equal(((await painel.consultarAcessoAoApp(id, gA.ctx())).link as R).vale, false, "a ficha não diz que o link vale");
       await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, gA.ctx()), erro(409, /inativo/));
       await c3.query("UPDATE prestadores SET ativo=true WHERE id=$1", [id]);
@@ -399,6 +406,12 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const s2 = (await cadastrar(await emitir(a), { ...resp("Paulo Alves"), email: "nina@aplicativo.test" })).sessao!.token;
       assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "Paulo Alves" });
       assert.deepEqual((await painel.consultarAcessoAoApp(a, gA.ctx())).responsavel, { nome: "Paulo Alves", telefone: "61977776666" });
+      // Fez 18: o nome do responsável deixa de sair na resposta, mesmo guardado.
+      assert.equal((await leitura.consultarApp(s2)).dados.pessoa.responsavel, "Paulo Alves");
+      await c3.query("UPDATE equipe_pessoas SET nascimento=$2::date WHERE cpf=$1", [c, anos(18)]);
+      const adulta = (await leitura.consultarApp(s2)).dados.pessoa;
+      assert.deepEqual([adulta.menorDeIdade, adulta.responsavel], [false, null]);
+      await c3.query("UPDATE equipe_pessoas SET nascimento=$2::date WHERE cpf=$1", [c, anos(17)]);
       // Com o B aberto, o link do A não religa sem o aparelho da pessoa, nem com tudo certo; no aparelho dela, liga.
       await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "LIGAR" }, s2);
       await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, gA.ctx());
@@ -475,6 +488,16 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
         await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),motivo_fim='ENCERRADO_PELO_BUFFET',encerrado_por=$2 WHERE pessoa_id=(SELECT id FROM equipe_pessoas WHERE cpf=$1)", [z.c, gA.u]);
       });
       assert.equal(await leu, 401);
+      // Segundo encerramento do A, com o B suspenso: o aparelho que só tinha aberto o A da vigência anterior espera o B voltar.
+      const w = await comDois();
+      const segundo = (await entrar({ acao: "entrar", segredo: await emitir(w.b, gB), como: "ENTRAR" })).sessao!.token;
+      await painel.comandarAcessoAoApp(w.a, { acao: "encerrar" }, gA.ctx());
+      await entrar({ acao: "entrar", segredo: await emitir(w.a), como: "LIGAR" }, segundo);
+      await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [w.b]);
+      await painel.comandarAcessoAoApp(w.a, { acao: "encerrar" }, gA.ctx());
+      await c3.query("UPDATE prestadores SET ativo=true WHERE id=$1", [w.b]);
+      assert.deepEqual((await leitura.consultarApp(w.token)).dados.buffets.map((x) => x.nome), [nomeB]);
+      await assert.rejects(leitura.consultarApp(segundo), erro(401), "o que abriu o vínculo encerrado cai");
       const y = await comDois();
       await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [y.b]);
       await painel.comandarAcessoAoApp(y.a, { acao: "encerrar" }, gA.ctx());

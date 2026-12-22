@@ -96,12 +96,12 @@ export async function consultarApp(token: string | null) {
     exigir(buffets[0], MSG_SESSAO, 401);
     // Com só parte dos buffets, o nome é o do cadastro que este aparelho já abre, nunca o da conta.
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
-    const idade = idadeEm(p.nascimento, p.hoje);
+    const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
     return {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
-        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade: idade !== null && idade < MAIORIDADE, responsavel: p.responsavel_nome, parcial: !p.inteira },
+        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         convites: comConvites ? await convites(tx, s) : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },

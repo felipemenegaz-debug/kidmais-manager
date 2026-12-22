@@ -20,7 +20,7 @@ import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, 
  *   outros aparelhos da pessoa podem ver e corrigir.
  * - Travas, na ordem do painel: empresa → profissional → link → pessoa → sessão. O painel (emitir, encerrar) usa a mesma ordem.
  */
-type Link = { id: string; empresa_id: string; prestador_id: string; buffet: string; nome: string; telefone: string | null; vale: boolean };
+type Link = { id: string; empresa_id: string; prestador_id: string; buffet: string; nome: string; telefone: string | null; utilizavel: boolean; vale: boolean };
 type Situacao = 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO' | 'CONTA_PARCIAL';
 
 const INDISPONIVEL = { situacao: 'INDISPONIVEL' as const, mensagem: MSG_LINK_INDISPONIVEL };
@@ -35,7 +35,7 @@ async function linkDoSegredo(tx: DbExecutor, segredo: string, travar: boolean): 
     await tx.query('SELECT 1 FROM equipe_app_links WHERE token_hash=$1 FOR UPDATE', [hash]);
   }
   // Consulta própria depois das travas: enxerga o que quem as segurava gravou.
-  return (await tx.query<Link>(`SELECT l.id,l.empresa_id,l.prestador_id,e.nome AS buffet,p.nome,p.telefone,
+  return (await tx.query<Link>(`SELECT l.id,l.empresa_id,l.prestador_id,e.nome AS buffet,p.nome,p.telefone,(e.status='ATIVA' AND p.ativo AND p.tipo='PESSOA') AS utilizavel,
       (l.encerrado_em IS NULL AND l.ativacoes<2 AND clock_timestamp()<l.expira_em AND e.status='ATIVA' AND p.ativo AND p.tipo='PESSOA') AS vale
     FROM equipe_app_links l JOIN empresas e ON e.id=l.empresa_id JOIN prestadores p ON p.empresa_id=l.empresa_id AND p.id=l.prestador_id
     WHERE l.token_hash=$1`, [hash])).rows[0] ?? null;
@@ -153,8 +153,8 @@ export async function entrarNoApp(raw: unknown, token: string | null) {
     if (!l) return { resposta: INDISPONIVEL, sessao: null };
     const s = await lerSessaoApp(tx, token, { travar: i.acao !== 'ver' });
     const { situacao, pessoaId } = await situacaoDo(tx, l, s);
-    // Link já aberto neste aparelho continua servindo de atalho, mesmo vencido ou gasto: a sessão é que dá o acesso.
-    if (situacao === 'JA_ENTROU') return { resposta: { situacao }, sessao: null };
+    // Link já aberto neste aparelho continua servindo de atalho, mesmo vencido ou gasto, enquanto o buffet valer: a sessão é que dá o acesso.
+    if (situacao === 'JA_ENTROU' && l.utilizavel) return { resposta: { situacao }, sessao: null };
     if (!l.vale) return { resposta: INDISPONIVEL, sessao: null };
     if (i.acao === 'ver') {
       return { resposta: { situacao, buffet: l.buffet, nome: primeiroNome(l.nome), ...(situacao === 'CADASTRAR' ? { cadastro: { nome: l.nome, telefone: l.telefone ?? '' } } : {}) }, sessao: null };
@@ -175,7 +175,7 @@ export async function sairDoApp(raw: unknown, token: string | null) {
     const s = outros ? await exigirSessaoApp(tx, token) : await lerSessaoApp(tx, token);
     if (!s) return { encerradas: 0 };
     const fechadas = (await tx.query<{ id: string }>(`UPDATE equipe_app_sessoes x SET encerrada_em=clock_timestamp(),motivo_fim='SAIU'
-      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND (x.id=$2::uuid)<>$3::boolean AND (x.id=$2::uuid OR ${AO_ALCANCE}) RETURNING x.id`, [s.pessoaId, s.id, outros])).rows;
+      WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL AND (x.id=$2::uuid)<>$3::boolean AND (x.id=$2::uuid OR (x.expira_em>clock_timestamp() AND ${AO_ALCANCE})) RETURNING x.id`, [s.pessoaId, s.id, outros])).rows;
     for (const f of fechadas) await eventoApp(tx, { tipo: 'SESSAO_ENCERRADA', origem: 'SESSAO_APP', pessoaId: s.pessoaId, sessaoId: f.id, dados: { motivo: 'SAIU' } });
     return { encerradas: fechadas.length };
   });

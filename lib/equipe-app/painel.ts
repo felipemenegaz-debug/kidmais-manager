@@ -81,14 +81,15 @@ export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx
     } else {
       const dono = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL', [empresaId, p.id])).rows[0];
       if (dono) await travarPessoa(tx, dono.pessoa_id);
-      const v = (await tx.query<{ pessoa_id: string }>(`UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
-        WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING pessoa_id`, [empresaId, p.id, s.usuario_id, motivo])).rows[0];
+      const v = (await tx.query<{ id: string; pessoa_id: string }>(`UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
+        WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id,pessoa_id`, [empresaId, p.id, s.usuario_id, motivo])).rows[0];
       if (v) await eventoApp(tx, { ...base, pessoaId: v.pessoa_id, tipo: 'VINCULO_ENCERRADO', dados: { motivo } });
+      // Só aparelhos que abriram ESTE vínculo: ativação de uma vigência anterior do mesmo cadastro não conta.
       const sessoes = !v ? [] : (await tx.query<{ id: string; pessoa_id: string }>(`UPDATE equipe_app_sessoes x SET encerrada_em=clock_timestamp(),motivo_fim='VINCULO_ENCERRADO'
-        WHERE x.pessoa_id=$3::uuid AND x.encerrada_em IS NULL
-          AND EXISTS(SELECT 1 FROM equipe_app_eventos a WHERE a.empresa_id=$1::uuid AND a.prestador_id=$2::uuid AND a.sessao_id=x.id AND a.tipo='LINK_ATIVADO')
+        WHERE x.pessoa_id=$1::uuid AND x.encerrada_em IS NULL
+          AND EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w WHERE w.id=$2::uuid AND ${abertoEm('x.id')})
           AND NOT EXISTS(SELECT 1 FROM ${VINCULOS_DA_SESSAO} WHERE w.pessoa_id=x.pessoa_id AND w.encerrado_em IS NULL AND ${abertoEm('x.id')})
-        RETURNING x.id,x.pessoa_id`, [empresaId, p.id, v.pessoa_id])).rows;
+        RETURNING x.id,x.pessoa_id`, [v.pessoa_id, v.id])).rows;
       for (const x of sessoes) await eventoApp(tx, { ...base, pessoaId: x.pessoa_id, sessaoId: x.id, tipo: 'SESSAO_ENCERRADA', dados: { motivo: 'VINCULO_ENCERRADO' } });
     }
     const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0].nome;
