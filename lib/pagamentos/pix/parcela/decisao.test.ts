@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, dadosDoCredito, decidir, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -302,4 +302,34 @@ test('r25 P2: data efetiva = data civil do Asaas na convenção da baixa manual;
   assert.equal(dadosDoCredito(credito('2027-01-01'), new Date('2027-01-01T02:59:00.000Z')), null);
   assert.ok(dadosDoCredito(credito('2027-01-01'), new Date('2027-01-01T03:00:00.000Z')));
   for (const invalida of ['2026-02-29', '2026-13-01', '2026-12-32']) assert.equal(dadosDoCredito(credito(invalida), new Date('2027-06-01T12:00:00Z')), null, invalida);
+});
+
+test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e falha não dizem nada; uma evidência basta', () => {
+  const pg = (campos: Partial<CobrancaProvedor> = {}): CobrancaProvedor => ({ id: 'pay_P', status: 'RECEIVED', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: VALOR - 99,
+    referencia: NOSSA, vencimento: ONTEM, pagoEm: ONTEM, pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM, excluida: false, ...campos });
+  const c = (estado: string): CobrancaObservada => ({ id: NOSSA, estado, idExterno: 'pay_P', valorCentavos: VALOR, criadaEm: new Date('2026-12-01T00:00:00Z'), temQr: true, vencimento: ONTEM });
+  const o = (p: CobrancaProvedor | null, extra: Partial<Observacao> = {}): Observacao => ({ principal: p ?? 'AUSENTE', busca: p ? [{ ...p }] : [],
+    devolucao: new Map(p && CREDITO.has(p.status) ? [[p.id, 0]] : []), ...extra });
+  const acao = (estado: string, obs: Observacao) => decidirEncerrada(c(estado), obs).acao;
+  for (const estado of ['CANCELADA', 'EXPIRADA', 'PAGA']) for (const status of STATUS.filter((s) => s !== 'NENHUM')) for (const excluida of [false, true]) {
+    const esperado = estado === 'PAGA' ? (status === 'RECEIVED' && !excluida ? 'NADA' : 'CONFERIR') : EM_ABERTO.has(status) ? 'NADA' : 'CONFERIR';
+    assert.equal(acao(estado, o(pg({ status, excluida }))), esperado, `${estado} ${status} ${excluida}`);
+  }
+  // Sumiu do provedor: normal na encerrada, estranho na paga (e só com todas as fontes respondidas).
+  assert.equal(acao('CANCELADA', o(null)), 'NADA');
+  assert.deepEqual(decidirEncerrada(c('PAGA'), o(null)), { acao: 'CONFERIR', evidencias: ['pay_P:SEM_PAGAMENTO'] });
+  assert.equal(acao('PAGA', o(null, { busca: 'FALHOU' })), 'NADA');
+  const fora: Observacao = { principal: 'FALHOU', busca: 'FALHOU', devolucao: new Map() };
+  for (const estado of ['CANCELADA', 'PAGA']) assert.equal(acao(estado, fora), 'NADA');
+  // Devolução por qualquer das duas vias; crédito visto por uma fonte só, com a outra fora.
+  assert.equal(acao('PAGA', o(pg(), { devolucao: new Map([['pay_P', 1]]) })), 'CONFERIR');
+  assert.equal(acao('PAGA', o(pg({ devolucoesVistas: 'SIM' }))), 'CONFERIR');
+  assert.equal(acao('CANCELADA', o(pg(), { busca: 'FALHOU' })), 'CONFERIR');
+  // Paga com valor diferente ou com um segundo crédito na mesma referência.
+  assert.equal(acao('PAGA', o(pg({ valorCentavos: VALOR + 1 }))), 'CONFERIR');
+  const segundo = pg({ id: 'pay_Q' });
+  assert.equal(acao('PAGA', o(pg(), { busca: [pg(), segundo], devolucao: new Map([['pay_P', 0], ['pay_Q', 0]]) })), 'CONFERIR');
+  // Outra cobrança ainda em aberto ao lado do crédito não entra nas evidências (não reabriria por um fato sem novidade).
+  const ladoAberto = decidirEncerrada(c('CANCELADA'), o(pg(), { busca: [pg(), pg({ id: 'pay_Q', status: 'PENDING' })] }));
+  assert.deepEqual(ladoAberto, { acao: 'CONFERIR', evidencias: ['pay_P:RECEIVED:15000'] });
 });

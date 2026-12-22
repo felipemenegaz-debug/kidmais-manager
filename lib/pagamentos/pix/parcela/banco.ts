@@ -60,8 +60,8 @@ export { hojeBrasilia };
  * Expiração da cobrança aberta e ainda pendente no provedor. Com a validade efetiva do QR (expira_em, lida do provedor):
  * só depois dela; uma parcela vencida emitida hoje (vencimento do QR = hoje) segue pagável pelo prazo que o QR tem. Sem
  * expira_em (QR ainda não lido ou provedor sem a data), a regra conservadora é a de antes: vencimento enviado ao provedor
- * anterior a hoje em Brasília. QR vencido não é mostrado: a emissão aposenta a cobrança (EXPIRADA, só do nosso lado; não é
- * mais relida, aviso do provedor sobre ela abre CONFERIR) e reserva uma nova na mesma transação.
+ * anterior a hoje em Brasília. QR vencido não é mostrado: a emissão aposenta a cobrança (EXPIRADA, só do nosso lado; a
+ * releitura das encerradas ainda acha um pagamento tardio e abre CONFERIR) e reserva uma nova na mesma transação.
  */
 export function qrVencido(c: { vencimento: string; expira_em: string | null }, agora: Date) {
   if (c.expira_em) {

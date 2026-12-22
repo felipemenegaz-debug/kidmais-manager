@@ -9,8 +9,12 @@
  * equipe: uma linha aberta por cobrança, fato novo só uma vez (pix_cobranca_vistos), PRONTO só desce a CONFERIR e linha
  * resolvida nunca é reaberta.
  *
- * Leitura periódica SÓ de CRIANDO, INCERTA e ATIVA (desenho reduzido; L-B): cobrança terminal (aposentada, PAGA, FALHOU)
- * não é relida. Sem conclusão por 24 h vira CONFERIR.
+ * Leitura periódica de CRIANDO, INCERTA e ATIVA a cada rodada. Sem conclusão por 24 h vira CONFERIR.
+ *
+ * Releitura das encerradas (CANCELADA, EXPIRADA) e das PAGA (decisão de 22/12/2026, revê o limite L-B): nada é cancelado no
+ * provedor, então a família ainda pode pagar um QR antigo, e um Pix já confirmado pode ser devolvido. Só com a MESMA conta
+ * conectada, a cada RELEITURA_HORAS (ou logo depois de reconectar), por RELEITURA_DIAS. Só abre CONFERIR; nunca PRONTO,
+ * nunca muda a cobrança. FALHOU não é relida (nada foi criado no provedor).
  *
  * Avisos do webhook, sem rede: ligam TODAS as cobranças da conta pelo id gravado, por id já descoberto ou pela referência.
  * Na cobrança lida pela rotina, o aviso normal só acorda (acordada_em). Tipo fora da lista normal, id diferente do gravado,
@@ -28,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
 import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
-  type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
+  decidirEncerrada, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
 
@@ -55,9 +59,30 @@ export const PRAZO_ITEM_MS = 60_000;
 export const TIPOS_NORMAIS: ReadonlySet<string> = new Set(['PAYMENT_CREATED', 'PAYMENT_UPDATED', 'PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED',
   'PAYMENT_OVERDUE', 'PAYMENT_DELETED', 'PAYMENT_BANK_SLIP_VIEWED', 'PAYMENT_CHECKOUT_VIEWED']);
 
-/** Os únicos estados lidos pela rotina; aviso de qualquer outro (terminal) abre CONFERIR direto e não acorda. */
+/** Estados lidos a cada rodada; aviso de qualquer outro (terminal) abre CONFERIR direto e não acorda. */
 export const ESTADOS_LIDOS: ReadonlySet<string> = new Set(['CRIANDO', 'INCERTA', 'ATIVA']);
 const LIDA = `estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`;
+
+/** Terminais que ainda podem receber ou devolver dinheiro no provedor. */
+export const ESTADOS_RELIDOS: ReadonlySet<string> = new Set(['CANCELADA', 'EXPIRADA', 'PAGA']);
+/** Intervalo entre duas releituras da mesma cobrança terminal: poucas chamadas ao provedor, sem disputar com as abertas. */
+export const RELEITURA_HORAS = 6;
+/** Período da releitura, contado do mais recente entre emissão, vencimento e pagamento: cobre os 90 dias em que um Pix pode ser devolvido. */
+export const RELEITURA_DIAS = 100;
+/**
+ * Terminais na vez de reler ($1 = empresa). A conta da cobrança tem de ser a conectada agora (qualquer versão): desconectada
+ * ou trocada, nada é consultado nem adiado. Reconectar põe todas na vez. Ficam fora as que o gatilho da 166 não deixa mais
+ * atualizar (recebimento que não está mais confirmado ou parcela que mudou de plano): sem isso falhariam para sempre
+ * na frente da fila. Lê as cobranças da empresa pelo kidmais166_cobranca_empresa_id_uk; são centenas, não pede índice novo.
+ */
+const ENCERRADAS_NA_VEZ = `FROM empresa_pix_provedor a
+  JOIN empresa_pix_provedor d ON d.empresa_id = a.empresa_id AND d.provedor = a.provedor AND d.ambiente = a.ambiente AND d.conta_id = a.conta_id
+  JOIN parcela_cobrancas_pix c ON c.empresa_id = d.empresa_id AND c.conexao_id = d.id
+ WHERE a.empresa_id = $1::uuid AND a.estado <> 'DESCONECTADA' AND a.estado = 'ATIVA' AND c.estado IN ('CANCELADA', 'EXPIRADA', 'PAGA')
+   AND (c.consultado_em < clock_timestamp() - interval '${RELEITURA_HORAS} hours' OR c.consultado_em < a.criado_em)
+   AND greatest(c.criado_em, c.vencimento::timestamptz, c.pago_em) > clock_timestamp() - interval '${RELEITURA_DIAS} days'
+   AND coalesce((SELECT r.status FROM pagamento_recebimentos r WHERE r.id = c.recebimento_id), 'CONFIRMADO') = 'CONFIRMADO'
+   AND kidmais166_empresa_da_cadeia(c.parcela_id, c.plano_id, c.pagamento_id) = c.empresa_id`;
 
 export type ResultadoConciliacao = 'PRONTO' | 'CONFERIR' | 'AGUARDANDO' | 'CANCELADA' | 'LIGADA' | 'SEM_ACAO';
 
@@ -354,7 +379,7 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
  * Fecha o item e guarda os ids vistos. Observação completa com decisão: limpa sem_conclusao_desde e limpa acordada_em só
  * se ainda for a lida no início (aviso novo durante a consulta não se perde). Sem conclusão: marca o início e, passadas
  * 24 h, abre CONFERIR (SEM_CONCLUSAO:<acordada_em ou, sem ela, o início>) e solta a acordada. Só CRIANDO, INCERTA e ATIVA
- * são lidas, então só elas têm o prazo.
+ * têm o prazo; a terminal relida só guarda os ids e desce uma linha PRONTO que a leitura contradiz.
  */
 async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean, ids: readonly string[],
   leitura: { o: Observacao; d: Decisao } | null): Promise<boolean> {
@@ -365,7 +390,7 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
     // revisão nova; o clique que leu antes e grava depois recusa pela revisão (REVISAO_MUDOU).
     const desceu = leitura !== null && atual.estado === c.estado && atual.id_externo === c.id_externo
       && await descerSeContradiz(tx, atual, c, leitura, deps.log);
-    // Saiu da leitura no meio (aposentada, paga ou falhou): nada de prazo.
+    // Terminal (relida, ou que saiu da leitura no meio): nada de prazo.
     if (!ESTADOS_LIDOS.has(atual.estado)) return desceu;
     if (concluiu) {
       await tx.query(`UPDATE parcela_cobrancas_pix SET sem_conclusao_desde = NULL,
@@ -389,14 +414,17 @@ async function fecharItem(deps: DepsPix, c: LinhaCobrancaPix, concluiu: boolean,
 /**
  * Lê uma cobrança (empresa já comprovada pelo chamador). A consulta usa a credencial mais nova da MESMA conta
  * (credencialDaConta): a devolução depois da reconexão não se perde. Sem credencial viva = sem conclusão.
+ * Terminal (ESTADOS_RELIDOS): só com a conta conectada agora, e só NADA ou CONFERIR. Quem chama decide a vez dela.
  */
 export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobrancaId: string): Promise<ResultadoConciliacao> {
   const lido = await deps.transacao(async (tx) => {
     if (!await pixProvedorInstalado(tx)) return null;
     const c = await lerCobranca(tx, empresaId, cobrancaId);
     const conexao = c ? await conexaoPorId(tx, empresaId, c.conexao_id) : null;
-    if (!c || !conexao || !ESTADOS_LIDOS.has(c.estado)) return null;
-    return { c, conhecidos: await idsConhecidos(tx, c), fonte: await credencialDaConta(tx, conexao) };
+    if (!c || !conexao || !(ESTADOS_LIDOS.has(c.estado) || ESTADOS_RELIDOS.has(c.estado))) return null;
+    const fonte = await credencialDaConta(tx, conexao);
+    if (ESTADOS_RELIDOS.has(c.estado) && fonte?.estado !== 'ATIVA') return null;
+    return { c, conhecidos: await idsConhecidos(tx, c), fonte };
   });
   if (!lido) return 'SEM_ACAO';
   const { c } = lido;
@@ -405,7 +433,7 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
   let provedor: ProvedorPix | null = null;
   try { provedor = lido.fonte ? provedorDaConexao(lido.fonte, deps) : null; } catch { provedor = null; }
   const o = provedor ? await observar(provedor, c, lido.conhecidos) : naoObservada;
-  const d = decidir(observada(c), o, agora);
+  const d = ESTADOS_RELIDOS.has(c.estado) ? decidirEncerrada(observada(c), o) : decidir(observada(c), o, agora);
   // Sem provedor nada é registrado: a observação vazia nunca abre linha nem conclui.
   const ids = idsDaCobranca(c.id, o);
   const r = provedor ? await aplicar(deps, c, provedor, d, ids, o) : 'AGUARDANDO';
@@ -451,7 +479,7 @@ async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log
     const lida = ESTADOS_LIDOS.has(c.estado);
     const semIdAinda = !c.id_externo && (c.estado === 'CRIANDO' || c.estado === 'INCERTA');
     const doId = c.id_externo !== null && c.id_externo === ev.pagamento_externo_id;
-    // Id de uma cobrança com referência de outra nunca é normal; cobrança terminal não é relida, então o aviso vai direto à equipe.
+    // Id de uma cobrança com referência de outra nunca é normal; aviso de cobrança terminal vai direto à equipe, sem esperar a releitura.
     const outraReferencia = ev.referencia !== null && ev.referencia !== c.id;
     const normal = lida && !cruzado && TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId) && !outraReferencia;
     if (!normal) await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`AVISO:${ev.evento_id}`] }, log);
@@ -490,13 +518,14 @@ export async function processarEventosPendentes(deps: DepsPix, empresaId: string
   return processados;
 }
 
-/** Filas de cobranças, na ordem: as lidas acordadas por aviso, depois todas as lidas (CRIANDO, INCERTA, ATIVA). */
-const FILAS = [`${LIDA} AND acordada_em IS NOT NULL`, LIDA];
-/** Fração acumulada do orçamento ao fim de cada fila (avisos e as duas de cobranças): o que uma não usa passa adiante. */
-const FATIAS_DO_ORCAMENTO = [0.3, 0.6, 1] as const;
+const daEmpresa = (filtro: string) => `SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${filtro} ORDER BY consultado_em, id LIMIT $2`;
+/** Filas de cobranças, na ordem: as lidas acordadas por aviso, todas as lidas (CRIANDO, INCERTA, ATIVA) e as terminais na vez de reler. */
+const FILAS = [daEmpresa(`${LIDA} AND acordada_em IS NOT NULL`), daEmpresa(LIDA), `SELECT c.id::text ${ENCERRADAS_NA_VEZ} ORDER BY c.consultado_em, c.id LIMIT $2`];
+/** Fração acumulada do orçamento ao fim de cada fila (avisos e as três de cobranças): o que uma não usa passa adiante. */
+const FATIAS_DO_ORCAMENTO = [0.3, 0.6, 0.9, 1] as const;
 
 /**
- * Rodada de uma empresa: avisos, as duas filas de cobranças e o apagamento da credencial drenada. Cada fila tem a sua
+ * Rodada de uma empresa: avisos, as três filas de cobranças e o apagamento da credencial drenada. Cada fila tem a sua
  * fatia e sempre tenta ao menos um item; consultado_em avança ANTES de cada tentativa (nada depende de memória).
  */
 export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite = 50, orcamentoMs = ORCAMENTO_EMPRESA_MS, antesDeCada?: () => Promise<void>) {
@@ -507,12 +536,11 @@ export async function conciliarEmpresa(deps: DepsPix, empresaId: string, limite 
   const resultados: ResultadoConciliacao[] = [];
   const vistos = new Set<string>();
   let n = -1;
-  for (const filtro of FILAS) {
+  for (const fila of FILAS) {
     n += 1;
     const ids = await deps.transacao(async (tx) => {
       await escopoPix(tx, empresaId);
-      return (await tx.query<{ id: string }>(`SELECT id::text FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${filtro} ORDER BY consultado_em, id LIMIT $2`,
-        [empresaId, limite])).rows.map((r) => r.id).filter((id) => !vistos.has(id));
+      return (await tx.query<{ id: string }>(fila, [empresaId, limite])).rows.map((r) => r.id).filter((id) => !vistos.has(id));
     });
     for (const [i, id] of ids.entries()) {
       if (i > 0 && fatia(n + 1).esgotado()) { deps.log?.('pix_parcela_empresa_no_limite', {}); break; }
@@ -636,17 +664,19 @@ export const SELECAO_DO_CICLO = `SELECT f.empresa_id::text AS empresa_id FROM (
 /**
  * A empresa tem trabalho? Cada parte pelo seu índice parcial da 166: cobranças em leitura (kidmais166_cobranca_abertas),
  * avisos pendentes (kidmais166_eventos_pendentes) e, r27 P2, conexões desconectadas com credencial ainda por apagar
- * (kidmais166_provedor_drenando): as versões já drenadas de muitas reconexões não são lidas. Exportada para o teste do plano.
+ * (kidmais166_provedor_drenando): as versões já drenadas de muitas reconexões não são lidas. Por último, só sem nada disso,
+ * as terminais na vez de reler. Exportada para o teste do plano.
  */
 export const CHECAGEM_DE_TRABALHO = `SELECT 1 FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND ${LIDA}
            UNION ALL SELECT 1 FROM pix_provedor_eventos WHERE empresa_id = $1::uuid AND estado = 'PENDENTE'
            UNION ALL SELECT 1 FROM empresa_pix_provedor WHERE empresa_id = $1::uuid AND estado = 'DESCONECTADA' AND credencial_cifrada IS NOT NULL
+           UNION ALL SELECT 1 ${ENCERRADAS_NA_VEZ}
            LIMIT 1`;
 
 /**
  * Ciclo das empresas com rota (rotas nunca são apagadas) que têm trabalho: cobrança lida pela rotina (CRIANDO, INCERTA,
- * ATIVA), aviso PENDENTE ou credencial de conexão desconectada ainda por apagar. Cobrança terminal não traz a empresa ao
- * ciclo. Sem a 166: nada.
+ * ATIVA), aviso PENDENTE, credencial de conexão desconectada ainda por apagar ou cobrança terminal na vez de reler. Sem a
+ * 166: nada.
  *
  * r25 P2 (trabalho limitado): o orçamento do ciclo começa ANTES da seleção e vale para ela e para as rodadas. A seleção lê
  * só um LOTE da fila das empresas conectadas (SELECAO_DO_CICLO, r26: pelo índice da fila, sem ler as rotas), na ordem do

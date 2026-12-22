@@ -5,8 +5,9 @@
  * - O código e o token do webhook são devolvidos UMA vez; o banco guarda só o hash.
  * - Desconectar não apaga nada: aposenta do nosso lado as cobranças abertas (CANCELADA, sem DELETE no provedor) e encerra a
  *   emissão. A credencial fica até não haver cobrança lida pela rotina nem aviso pendente na conta (apagarCredenciaisDrenadas).
- * - Limite aceito (L-B): cobrança terminal (aposentada, PAGA, FALHOU) não é relida nem segura a credencial; aviso do provedor
- *   sobre ela abre CONFERIR sem consulta. Buffet que desconecta e não reconecta deixa de ser acompanhado no provedor.
+ * - Cobrança terminal (aposentada, PAGA, FALHOU) não segura a credencial; aviso do provedor sobre ela abre CONFERIR sem
+ *   consulta. Com a mesma conta conectada, a rotina relê as terminais por um período (conciliacao.ts). Limite aceito: buffet
+ *   que desconecta e não reconecta a mesma conta deixa de ser acompanhado no provedor; a tela diz quantas ficaram em aberto.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
  * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
@@ -159,12 +160,14 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
 export type EstadoConexaoPix =
   | { ok: true; instalado: false; podeGerir: boolean }
   | { ok: true; instalado: true; podeGerir: boolean; podeConectar: boolean; emissaoLigada: boolean; conexao: null | {
-      versao: number; comErro: boolean; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null } }
+      versao: number; comErro: boolean; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null;
+      /** Cobranças emitidas e ainda em aberto do nosso lado: continuam pagáveis no Asaas se a conta for desconectada. */
+      cobrancasAbertas: number | null } }
   | { ok: false; motivo: 'ASSINATURA_NECESSARIA' };
 
 /**
  * C2: estado da conexão para a tela do Perfil. Lê SÓ colunas sem segredo (nunca COLUNAS_CONEXAO, credencial ou hash do
- * webhook). Qualquer vínculo ativo lê (como a chave Pix estática); a contagem da lista só vai para quem lê o Financeiro;
+ * webhook). Qualquer vínculo ativo lê (como a chave Pix estática); as contagens (lista e cobranças em aberto) só vão para quem lê o Financeiro;
  * podeGerir = Gestão (desconectar); podeConectar = Gestão com acesso COMPLETO. Mesmas checagens de sessão das ações
  * (identificada e vigente). Em BLOQUEADO só a Gestão lê, e só o mínimo para desconectar (sem nome nem contagem).
  * Conexão COM_ERRO também aparece (ela segura a vaga da empresa e precisa do desconectar). `versao` volta no pedido de
@@ -185,10 +188,11 @@ export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empre
          FROM empresa_pix_provedor c LEFT JOIN usuarios_administrativos u ON u.id = c.criado_por
         WHERE c.empresa_id = $1::uuid AND c.estado <> 'DESCONECTADA'`, [empresaId])).rows[0];
     if (!linha) return { ...base, conexao: null };
-    const pixAConfirmar = podeLer && podeLerFinanceiro(tenant) ? Number((await t.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO'`, [empresaId])).rows[0].n) : null;
+    const contas = podeLer && podeLerFinanceiro(tenant) ? (await t.query<{ conferir: number; abertas: number }>(
+      `SELECT (SELECT count(*)::int FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO') AS conferir,
+              (SELECT count(*)::int FROM parcela_cobrancas_pix WHERE empresa_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA')) AS abertas`, [empresaId])).rows[0] : null;
     return { ...base, conexao: { versao: Number(linha.versao), comErro: linha.estado === 'COM_ERRO', provedor: linha.provedor, ambiente: linha.ambiente, conectadaEm: linha.criado,
-      conectadaPor: podeLer ? linha.por : null, pixAConfirmar } };
+      conectadaPor: podeLer ? linha.por : null, pixAConfirmar: contas && Number(contas.conferir), cobrancasAbertas: contas && Number(contas.abertas) } };
   }));
 }
 

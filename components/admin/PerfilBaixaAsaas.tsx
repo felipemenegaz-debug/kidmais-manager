@@ -5,13 +5,20 @@ import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import { AdminIcon } from './AdminIcon';
 import styles from './perfil-empresa.module.css';
 
-type Conexao = { versao: number; comErro: boolean; provedor: string; ambiente: string; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null };
+type Conexao = { versao: number; comErro: boolean; provedor: string; ambiente: string; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null; cobrancasAbertas: number | null };
 type Estado = { instalado: false; podeGerir: boolean } | { instalado: true; podeGerir: boolean; podeConectar: boolean; emissaoLigada: boolean; conexao: Conexao | null };
 type Etapa = 'editar' | 'confirmar';
 
 const ROTA = '/api/admin/configuracoes/pix/provedor';
 const EMISSAO_DESLIGADA = 'A cobrança pelo Asaas ainda não está ligada neste ambiente: por enquanto, as famílias continuam vendo o Pix da chave cadastrada no Perfil da empresa.';
 const AO_DESCONECTAR = 'Ao desconectar, o iA.Fest para de emitir cobranças novas. As cobranças já emitidas continuam existindo no Asaas: nada é cancelado lá automaticamente. As famílias voltam a ver o Pix da chave cadastrada no Perfil da empresa.';
+
+/** Cobranças que a família ainda pode pagar no Asaas depois de desconectar (nada é cancelado lá). */
+function emAberto(n: number, depois: boolean) {
+  const quantas = n === 1 ? '1 cobrança' : `${n} cobranças`;
+  const ficam = depois ? (n === 1 ? 'ficou em aberto' : 'ficaram em aberto') : (n === 1 ? 'está em aberto' : 'estão em aberto');
+  return `${quantas} ${ficam} no Asaas e ainda ${n === 1 ? 'pode ser paga' : 'podem ser pagas'}. Enquanto a conta estiver desconectada, o iA.Fest não vê esses pagamentos; ao reconectar a mesma conta, ele procura e avisa. Para que ninguém pague, cancele ${n === 1 ? 'a cobrança' : 'as cobranças'} no Asaas.`;
+}
 
 async function buscar(): Promise<{ estado: Estado } | { erro: string; falha?: boolean }> {
   try {
@@ -89,7 +96,7 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
         ? estado?.instalado && estado.emissaoLigada
           ? 'Conta do Asaas conectada. Os próximos Pix das parcelas já saem pela sua conta.'
           : `Conta do Asaas conectada. ${EMISSAO_DESLIGADA}`
-        : 'Conta do Asaas desconectada. As famílias voltam a ver o Pix da chave cadastrada no Perfil da empresa.');
+        : `Conta do Asaas desconectada. As famílias voltam a ver o Pix da chave cadastrada no Perfil da empresa.${json.data?.cobrancasAposentadas > 0 ? ` ${emAberto(json.data.cobrancasAposentadas, true)}` : ''}`);
       setEtapa('editar');
       const novo = await buscar();
       if ('estado' in novo) setEstado(novo.estado);
@@ -173,6 +180,7 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
           ? <>Confirme sua senha para <strong>conectar</strong> a conta do Asaas.</>
           : <>Confirme sua senha para <strong>desconectar</strong> a conta do Asaas. {AO_DESCONECTAR}</>}
       </p>
+      {acao === 'desconectar' && Boolean(conexao?.cobrancasAbertas) && <p className={styles.pixResumo}><strong>{emAberto(conexao!.cobrancasAbertas!, false)}</strong></p>}
       <div className={styles.grade}>
         <label className={styles.campo}><span className={styles.rotulo}>Sua senha</span>
           <input aria-label="Sua senha" type="password" name="senha-confirmacao-asaas" autoFocus autoComplete="current-password" value={senha} disabled={ocupado}

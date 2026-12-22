@@ -45,7 +45,7 @@ export type Observacao = {
 export type DadosCredito = { taxaCentavos: number; recebidoEm: string };
 
 /**
- * Só CRIANDO, INCERTA e ATIVA são lidas (desenho reduzido). APOSENTAR: a ATIVA excluída no provedor (ou ausente na leitura
+ * decidir: só CRIANDO, INCERTA e ATIVA (as encerradas usam decidirEncerrada). APOSENTAR: a ATIVA excluída no provedor (ou ausente na leitura
  * completa) é aposentada do nosso lado. LIGAR: grava o id achado pela referência (CRIANDO ou INCERTA). PRONTO: o crédito
  * exato e os dados para a sugestão da linha.
  */
@@ -173,10 +173,30 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
       return exato && !p.excluida && ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED'].includes(p.status);
     case 'ATIVA':
       return principal && (emAberto(p.status) || (!p.excluida && (p.status === 'RECEIVED' || p.status === 'CONFIRMED')));
-    // Os demais estados não são lidos pela rotina; o clique numa cobrança que deixou de ser ATIVA recusa antes de gravar.
+    // Os demais estados têm regra própria na rotina (decidirEncerrada); o clique numa cobrança que deixou de ser ATIVA recusa antes de gravar.
     default:
       return false;
   }
+}
+
+/**
+ * Releitura de cobrança encerrada do nosso lado (CANCELADA, EXPIRADA) ou já confirmada (PAGA): só NADA ou CONFERIR, nunca
+ * PRONTO nem mudança na cobrança. Uma evidência basta, com ou sem as outras fontes. Encerrada: qualquer coisa além de "em
+ * aberto" (crédito, devolução, disputa, situação desconhecida). PAGA: o mesmo, menos o próprio crédito confirmado; e, com
+ * todas as fontes respondidas, a falta desse crédito. Leitura que falhou não diz nada: a próxima volta tenta de novo.
+ */
+export function decidirEncerrada(c: CobrancaObservada, o: Observacao): Extract<Decisao, { acao: 'NADA' | 'CONFERIR' }> {
+  const confirmado = (p: CobrancaProvedor) => c.estado === 'PAGA' && p.id === c.idExterno && p.status === 'RECEIVED' && !p.excluida
+    && p.referencia === c.id && p.billingType === 'PIX' && p.valorCentavos === c.valorCentavos;
+  const versoes = versoesDe(o);
+  const anormal = o.busca === 'LISTA_LONGA' || Boolean(o.avisadosDemais)
+    || versoes.some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !(emAberto(p.status) || confirmado(p)))
+    || (c.estado === 'PAGA' && completa(o) && !versoes.some(confirmado));
+  if (!anormal) return { acao: 'NADA' };
+  // "Sem pagamento" só entra quando é o próprio motivo: ao lado de outra evidência, seria um fato novo sem novidade.
+  const todas = evidenciasDe(c, o);
+  const fortes = todas.filter((e) => !e.endsWith(':SEM_PAGAMENTO'));
+  return { acao: 'CONFERIR', evidencias: fortes.length ? fortes : todas.length ? todas : [`${c.id}:SEM_PAGAMENTO`] };
 }
 
 export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decisao {

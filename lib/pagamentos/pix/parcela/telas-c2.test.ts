@@ -293,3 +293,14 @@ test('rota do provedor, handler real: simulador só por configuração do servid
   await rodar({}, { acao: 'desconectar', versao: 2 });
   assert.deepEqual(chamadas[3], ['desconectar', 2]);
 });
+
+test('releitura: frases da cobrança encerrada e da já confirmada, e o aviso de cobranças em aberto ao desconectar', () => {
+  assert.equal(motivoParaConferir(['pay_1:RECEIVED:10000'], 'CANCELADA'), 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.');
+  assert.match(motivoParaConferir(['pay_1:REFUNDED:10000:DEVOLUCAO_1'], 'CANCELADA'), /^O Asaas mostra uma devolução/);
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:10000'], 'ATIVA'), /^O iA\.Fest não conseguiu concluir sozinho/);
+  assert.match(motivoParaConferir(['pay_1:REFUND_IN_PROGRESS:10000'], 'PAGA'), /^Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução/);
+  assert.match(motivoParaConferir(['pay_1:SEM_PAGAMENTO'], 'PAGA'), /^Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente/);
+  const tela = readFileSync(new URL('../../../../components/admin/PerfilBaixaAsaas.tsx', import.meta.url), 'utf8');
+  assert.match(tela, /emAberto\(json\.data\.cobrancasAposentadas, true\)/);
+  assert.match(tela, /emAberto\(conexao!\.cobrancasAbertas!, false\)/);
+});

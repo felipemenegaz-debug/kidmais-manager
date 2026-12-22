@@ -4,7 +4,7 @@
  * Nunca mostra o código cru; a primeira regra que casar vale.
  */
 const REGRAS: Array<[RegExp, string]> = [
-  [/DEVOLUCAO/, 'O Asaas mostra uma devolução neste pagamento.'],
+  [/DEVOLUCAO|REFUND/, 'O Asaas mostra uma devolução neste pagamento.'],
   [/EXCLUIDA/, 'A cobrança aparece como apagada no Asaas.'],
   [/NAO_PIX/, 'Este pagamento não foi feito por Pix.'],
   [/ID_DE_OUTRA_COBRANCA|OUTRA_REFERENCIA/, 'O pagamento aponta para outra cobrança.'],
@@ -12,8 +12,17 @@ const REGRAS: Array<[RegExp, string]> = [
   [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'],
 ];
 
-export function motivoParaConferir(evidencias: readonly string[]): string {
+/** `cobrancaEstado`: a situação da cobrança aqui; a já confirmada (PAGA) e a encerrada têm frase própria. */
+export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado?: string): string {
   const texto = evidencias.join('\n');
+  if (cobrancaEstado === 'PAGA') {
+    return /DEVOLUCAO|REFUND/.test(texto)
+      ? 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.'
+      : 'Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente. Veja no Asaas.';
+  }
   const regra = REGRAS.find(([padrao]) => padrao.test(texto));
+  if (!regra && (cobrancaEstado === 'CANCELADA' || cobrancaEstado === 'EXPIRADA') && /:(RECEIVED|CONFIRMED|RECEIVED_IN_CASH|DUNNING_RECEIVED):/.test(texto)) {
+    return 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.';
+  }
   return `${regra ? regra[1] : 'O iA.Fest não conseguiu concluir sozinho.'} Veja no Asaas antes de dar baixa.`;
 }
