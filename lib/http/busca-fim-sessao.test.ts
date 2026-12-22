@@ -21,7 +21,7 @@ type Leitura = { sessao: string; empresa: string } | 'sem-usuario' | 401;
 const S1: Leitura = { sessao: 's1', empresa: 'A' }, S2: Leitura = { sessao: 's2', empresa: 'B' };
 const CHAVE = 'kidmais-busca:contratos';
 
-function ambiente(leituras: Array<Leitura | (() => Promise<Leitura>)>, troca: { status: number; segurar?: Promise<void> } = { status: 200 }) {
+function ambiente(leituras: Array<Leitura | (() => Promise<Leitura>)>, troca: { status: number; segurar?: Promise<void> } = { status: 200 }, statusDoAlvo = 200) {
     const armazenado = new Map<string, string>(), navegacoes: string[] = [], pedidos: string[] = [];
     const g = globalThis as unknown as Record<string, unknown>;
     g.window = { addEventListener() {}, removeEventListener() {}, location: { pathname: '/admin/contratos', search: '?filtro=proximas', host: 'kidmais.test', hostname: 'kidmais.test', origin: 'https://kidmais.test', href: 'https://kidmais.test/admin/contratos?filtro=proximas', replace: (u: string) => navegacoes.push(`replace:${u}`), assign: (u: string) => navegacoes.push(`assign:${u}`) } };
@@ -42,7 +42,7 @@ function ambiente(leituras: Array<Leitura | (() => Promise<Leitura>)>, troca: { 
         if (String(input) === '/api/endereco-atual') return Response.json({ modoEfetivo: 'ATIVA', painelNesteHost: false, toleranciaAtiva: true });
         if (String(input) === '/api/admin/autenticacao') await troca.segurar;
         if (String(input) === '/api/admin/autenticacao') return new Response(JSON.stringify({ ok: troca.status < 400 }), { status: troca.status, headers: { 'content-type': 'application/json' } });
-        return Response.json({ ok: true, data: { itens: [] } });
+        return statusDoAlvo === 200 ? Response.json({ ok: true, data: { itens: [] } }) : Response.json({ ok: false }, { status: statusDoAlvo });
     };
     const cache = new Map<string, Record<string, unknown>>();
     const ctx = carregarModulo('lib/http/contexto-empresa-cliente.ts', {}, cache) as Record<string, Fn>;
@@ -110,6 +110,18 @@ for (const [rotulo, fim] of [['401', 401], ['200 sem usuário (controle)', 'sem-
         assert.equal(e?.tipo, 'SESSAO_ENCERRADA');
         assert.equal(a.navegacoes.length, 1); assert.match(a.navegacoes[0], /^assign:\/admin\/login/);
         assert.equal(a.pedidos.some((p) => p.includes('/lista')), false, 'nada é pedido à lista');
+        travada(a);
+    });
+}
+
+for (const [rotulo, fim] of [['401', 401], ['200 sem usuário', 'sem-usuario']] as const) {
+    test(`leitura direta recusada com 401 e sessão encerrada (${rotulo}): trava e apaga a busca e vai ao login, sem aviso`, async () => {
+        const a = ambiente([fim], undefined, 401);
+        const e = await erroDe(a.mod.adminFetch(LISTA));
+        assert.equal(e?.tipo, 'SESSAO_ENCERRADA');
+        assert.deepEqual(a.pedidos, [`GET ${LISTA}`, 'GET /api/admin/autenticacao']);
+        assert.equal(a.navegacoes.length, 1); assert.match(a.navegacoes[0], /^assign:\/admin\/login/);
+        assert.equal(a.armazenado.get('kidmais-aviso-contexto'), undefined);
         travada(a);
     });
 }

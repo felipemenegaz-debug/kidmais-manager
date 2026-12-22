@@ -83,6 +83,11 @@ async function erroDe(p: Promise<unknown>): Promise<Erro> {
     try { await p; } catch (e) { return e as Erro; }
     throw new assert.AssertionError({ message: 'era para falhar: nada pode ser entregue' });
 }
+/** Espera com limite: a premissa que não chega vira asserção com a ordem observada, e não teste pendurado. */
+async function ateQue(a: Amb, condicao: () => boolean, oQue: string) {
+    for (let i = 0; i < 500 && !condicao(); i++) await tique();
+    assert.ok(condicao(), `${oQue}; pedidos observados: ${a.ordem().join(', ')}`);
+}
 async function desfecho(a: Amb, url: string, init?: RequestInit) {
     const r = await a.mod.adminFetch(url, init).then((x) => ({ entregue: x.status }), (e: Erro) => ({ nome: e.name, tipo: e.tipo, mensagem: e.message, enviado: e.enviado }));
     await tique();
@@ -120,6 +125,10 @@ test('o cabeçalho leva a sessão da página, sem CSRF; os cabeçalhos de quem c
     assert.equal(p.headers.get('x-kidmais-sessao'), 's1');
     assert.equal(p.headers.has('x-csrf-token'), false);
     assert.equal(p.headers.get('accept'), 'text/plain');
+    const b = ambiente();
+    await b.mod.adminFetch(DIRETA, { headers: { 'X-CSRF-Token': 'anterior', accept: 'text/plain' } });
+    assert.equal(b.alvos()[0].headers.has('x-csrf-token'), false, 'o CSRF de quem chamou também sai');
+    assert.deepEqual([b.alvos()[0].headers.get('accept'), b.alvos()[0].headers.get('x-kidmais-sessao')], ['text/plain', 's1']);
 });
 
 test('escrita, consulta por POST e leitura fora de /api/admin/: confirmação antes e depois, com CSRF, como hoje', async () => {
@@ -137,11 +146,35 @@ test('escrita, consulta por POST e leitura fora de /api/admin/: confirmação an
     }
 });
 
-test('autenticação e senha (sem confirmação posterior) nunca dispensam a prévia', async () => {
-    for (const url of [`${SESSAO}?x=1`, `${SESSAO}/`, '/api/admin/perfil/senha', '/api/admin/x?volta=/api/admin/autenticacao']) {
+test('leitura de autenticação e senha (sem confirmação posterior) nunca dispensa a prévia, pelo caminho normalizado', async () => {
+    for (const url of [`${SESSAO}?x=1`, `${SESSAO}/`, `${SESSAO}#x`, '/api/admin/x/../autenticacao', '/api/admin/perfil/senha', '/api/admin/perfil/senha/?x=1', '/api/admin/x/../perfil/senha']) {
         const a = ambiente();
         await a.mod.adminFetch(url);
-        assert.equal(a.pedidos[0].url, SESSAO, url);
+        assert.deepEqual(a.pedidos.map((p) => p.url), [SESSAO, url], url);
+    }
+});
+
+test('rota de renovação citada só na consulta ou no fragmento: leitura comum, com a confirmação de depois', async () => {
+    for (const rota of [SESSAO, '/api/admin/perfil/senha']) {
+        for (const [url, ordem] of [
+            [`${DIRETA}?volta=${rota}`, ['alvo', 'sessao']], [`${DIRETA}#${rota}`, ['alvo', 'sessao']], [`${COM_PREVIA}?volta=${rota}`, ['sessao', 'alvo', 'sessao']],
+        ] as const) {
+            const a = ambiente();
+            assert.equal((await a.mod.adminFetch(url)).ok, true);
+            assert.deepEqual(a.ordem(), ordem, url);
+            const b = ambiente();
+            b.estado.aoResponder = async () => { b.estado.sessao = S2; };
+            assert.equal((await erroDe(b.mod.adminFetch(url))).tipo, 'CONTEXTO_MUDOU', url);
+            assert.deepEqual(b.navegacoes.map((n) => n.destino), ['replace:/admin/dashboard'], url);
+        }
+    }
+});
+
+test('escrita: a classificação da renovação não muda, nem quando a rota só aparece na consulta', async () => {
+    for (const url of ['/api/admin/perfil/senha', `${DIRETA}?volta=${SESSAO}`]) {
+        const a = ambiente();
+        await a.mod.adminFetch(url, { method: 'POST', body: '{}' });
+        assert.deepEqual(a.ordem(), ['sessao', 'alvo'], url);
     }
 });
 
@@ -284,31 +317,50 @@ test('renovação de sessão em curso: confirma antes; terminada, volta a dispen
     assert.deepEqual(a.ordem(), ['alvo', 'sessao']);
 });
 
+/** Leitura direta enviada, troca desta página com o POST retido e, então, a resposta da leitura. */
+async function trocaDepoisDoEnvio(alvo: { status: number; corpo: unknown }, aceita: boolean) {
+    const a = ambiente();
+    a.estado.alvo = alvo;
+    a.estado.trocaAceita = aceita;
+    let liberarTroca!: () => void, liberarAlvo!: () => void;
+    const trocaRetida = new Promise<void>((r) => { liberarTroca = r; }), alvoRetido = new Promise<void>((r) => { liberarAlvo = r; });
+    a.estado.aoTrocar = () => trocaRetida;
+    a.estado.aoResponder = () => alvoRetido;
+    let resolvido = false;
+    const pedido = a.mod.adminFetch(DIRETA).then((r) => r.status, (e: Erro) => String(e.tipo)).finally(() => { resolvido = true; });
+    const troca = a.mod.trocarEmpresaAtiva('B').then(() => null, (e: Error) => e);
+    try {
+        await ateQue(a, () => a.ordem().includes('troca'), 'o POST da troca não saiu');
+        liberarAlvo();
+        for (let i = 0; i < 20; i++) await tique();
+        assert.equal(resolvido, false, 'nada é decidido com a troca pendente');
+        assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null], 'com a troca pendente, nada navega nem deixa aviso');
+        liberarTroca();
+        assert.equal(await troca, null);
+        return { a, desfecho: await pedido };
+    }
+    finally { liberarAlvo(); liberarTroca(); await Promise.all([pedido, troca]); }
+}
+
 for (const status of [200, 404, 409, 500] as const) {
     test(`troca desta página iniciada depois do envio (resposta ${status}): aceita, nada entregue; recusada, a resposta chega`, async () => {
         for (const aceita of [true, false]) {
-            const a = ambiente();
-            a.estado.alvo = { status, corpo: { ok: status < 300 } };
-            a.estado.trocaAceita = aceita;
-            let liberarTroca!: () => void, liberarAlvo!: () => void;
-            const trocaRetida = new Promise<void>((r) => { liberarTroca = r; }), alvoRetido = new Promise<void>((r) => { liberarAlvo = r; });
-            a.estado.aoTrocar = () => trocaRetida;
-            a.estado.aoResponder = () => alvoRetido;
-            let resolvido = false;
-            const pedido = a.mod.adminFetch(DIRETA).then((r) => r.status, (e: Erro) => String(e.tipo)).finally(() => { resolvido = true; });
-            const troca = a.mod.trocarEmpresaAtiva('B');
-            while (!a.ordem().includes('troca')) await tique();
-            liberarAlvo();
-            for (let i = 0; i < 20; i++) await tique();
-            assert.equal(resolvido, false, 'nada é decidido com a troca pendente');
-            liberarTroca();
-            await troca;
-            assert.equal(await pedido, aceita ? 'CONTEXTO_MUDOU' : status);
+            const { a, desfecho: d } = await trocaDepoisDoEnvio({ status, corpo: { ok: status < 300 } }, aceita);
+            assert.equal(d, aceita ? 'CONTEXTO_MUDOU' : status);
             assert.deepEqual(a.navegacoes.filter((n) => n.trocaPendente), [], 'nada navega com a troca pendente');
             assert.equal(a.navegacoes.length, aceita ? 1 : 0);
         }
     });
 }
+
+test('409 administrativo com troca desta página pendente: nada navega nem deixa aviso até ela terminar, aceita ou recusada', async () => {
+    for (const aceita of [true, false]) {
+        const { a, desfecho: d } = await trocaDepoisDoEnvio({ status: 409, corpo: { ok: false, codigo: 'AUTENTICACAO_ADMINISTRATIVA' } }, aceita);
+        // Terminada a troca: aceita, a sessão é outra; recusada, a sessão é a mesma e vale o ramo de hoje do 409 administrativo.
+        assert.equal(d, aceita ? 'CONTEXTO_MUDOU' : 'RECUSADA_PELO_CONTEXTO');
+        assert.deepEqual(a.navegacoes, [{ destino: 'replace:/admin/dashboard', trocaPendente: false }]);
+    }
+});
 
 test('troca começando k microtarefas depois da confirmação de uma resposta sem 2xx: nunca entregue com a troca pendente', async () => {
     for (const status of [404, 409]) {
@@ -332,10 +384,13 @@ test('troca começando k microtarefas depois da confirmação de uma resposta se
     }
 });
 
-test('troca começando enquanto o corpo de um 409 ainda chega: a sessão só é decidida depois dele, nada entregue com a troca pendente', async () => {
-    const a = ambiente();
-    a.mod.ESPERA_DA_TROCA.prazoMs = 5;
-    a.estado.alvo = { status: 409, corpo: { ok: false, codigo: 'NEGOCIO' } };
+// ---------------------------------------------------------------- 409 com o corpo ainda chegando
+
+/** Cabeçalhos do 409 já chegaram; o corpo só termina com `liberar`. `lendo` = alguém já espera por ele. */
+function corpoRetido(a: Amb, codigo: string) {
+    a.estado.alvo = { status: 409, corpo: { ok: false, codigo } };
+    let liberar!: () => void, lendo = false;
+    const retido = new Promise<void>((r) => { liberar = r; });
     const g = globalThis as unknown as { fetch: (u: string, i?: RequestInit) => Promise<Response> };
     const original = g.fetch;
     g.fetch = async (u, i) => {
@@ -343,18 +398,62 @@ test('troca começando enquanto o corpo de um 409 ainda chega: a sessão só é 
         if (u !== DIRETA) return r;
         const clonar = r.clone.bind(r);
         r.clone = () => {
-            const c = clonar();
-            const ler = c.json.bind(c);
-            c.json = async () => { await tique(); a.ctx.iniciarTrocaDeEmpresa(); return ler(); };
+            const c = clonar(), ler = c.json.bind(c);
+            c.json = async () => { lendo = true; await retido; return ler(); };
             return c;
         };
         return r;
     };
-    const e = await erroDe(a.mod.adminFetch(DIRETA));
-    assert.equal(e.tipo, 'SESSAO_NAO_CONFIRMADA');
-    assert.notEqual(a.ctx.fimDaTrocaEmCurso(), null, 'premissa: a troca segue pendente');
-    assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null]);
-    a.ctx.encerrarTrocaDeEmpresa();
+    return { liberar: () => liberar(), lendo: () => lendo };
+}
+
+test('409 com o corpo retido: sessão encerrada ou outra empresa decide antes de o corpo chegar', async () => {
+    for (const [sessao, tipo, destino] of [[null, 'SESSAO_ENCERRADA', /^assign:\/admin\/login/], [S2, 'CONTEXTO_MUDOU', /^replace:\/admin\/dashboard/]] as const) {
+        const a = ambiente();
+        const corpo = corpoRetido(a, 'NEGOCIO');
+        // O servidor respondeu 409 e a sessão mudou em seguida.
+        a.estado.aoResponder = async () => { a.estado.sessao = sessao; };
+        let erro: Erro | null = null;
+        const pedido = a.mod.adminFetch(DIRETA).then(() => {}, (e: Erro) => { erro = e; });
+        try {
+            await ateQue(a, () => erro !== null, 'a leitura esperou o corpo do 409 em vez de decidir pela sessão');
+            assert.equal((erro as unknown as Erro).tipo, tipo);
+            assert.equal(corpo.lendo(), false, 'o corpo nem é esperado');
+            assert.equal(a.navegacoes.length, 1);
+            assert.match(a.navegacoes[0].destino, destino);
+        }
+        finally { corpo.liberar(); await pedido; }
+    }
+});
+
+test('troca desta página, saída, cancelamento ou estado final começando durante o corpo do 409: nada entregue, nada descartado', async () => {
+    const casos: Array<[string, (a: Amb, c: AbortController) => void | Promise<void>, (a: Amb, e: Erro) => void]> = [
+        ['troca pendente', (a) => { a.ctx.iniciarTrocaDeEmpresa(); }, (a, e) => { assert.deepEqual([e.tipo, e.message], ['SESSAO_NAO_CONFIRMADA', 'A empresa ativa pode estar mudando. Tente novamente.']); assert.notEqual(a.ctx.fimDaTrocaEmCurso(), null); }],
+        ['troca já terminada', (a) => { a.ctx.iniciarTrocaDeEmpresa(); a.ctx.encerrarTrocaDeEmpresa(); }, (_, e) => assert.equal(e.tipo, 'SESSAO_NAO_CONFIRMADA')],
+        ['saída', (a) => { a.ctx.marcarSaidaDaSessao(); }, (_, e) => assert.deepEqual([e.tipo, e.message], ['SESSAO_ENCERRADA', 'Saindo da sessão.'])],
+        ['cancelamento', (_, c) => { c.abort(); }, (_, e) => assert.equal(e.name, 'AbortError')],
+        ['estado final do endereço', (a) => a.chegarAoFinal(), (_, e) => assert.equal(e.tipo, 'ENDERECO_EM_VERIFICACAO')],
+    ];
+    for (const codigo of ['NEGOCIO', 'AUTENTICACAO_ADMINISTRATIVA']) {
+        for (const [nome, comecar, conferir] of casos) {
+            const a = ambiente();
+            const c = new AbortController();
+            const corpo = corpoRetido(a, codigo);
+            const pedido = a.mod.adminFetch(DIRETA, { signal: c.signal }).then(() => null, (e: Erro) => e);
+            try {
+                await ateQue(a, corpo.lendo, `${nome}: o corpo do 409 não foi pedido`);
+                assert.deepEqual(a.ordem(), ['alvo', 'sessao'], 'premissa: a sessão já foi aprovada');
+                await comecar(a, c);
+                corpo.liberar();
+                const e = await pedido;
+                assert.ok(e, `${nome}, ${codigo}: a resposta não pode ser entregue`);
+                conferir(a, e);
+                assert.deepEqual([a.navegacoes.length, a.aviso()], [0, null], `${nome}, ${codigo}`);
+                assert.deepEqual(a.ordem(), ['alvo', 'sessao'], 'sem outra confirmação nem repetição');
+            }
+            finally { corpo.liberar(); await pedido; a.ctx.encerrarTrocaDeEmpresa(); }
+        }
+    }
 });
 
 // ---------------------------------------------------------------- cancelamento

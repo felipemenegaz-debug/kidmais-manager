@@ -12,7 +12,8 @@ type InfoSessao = { ok?: boolean; data?: { usuarioId?: string | null; sessaoId?:
 
 /**
  * Erro das telas administrativas com a causa tipada (lote de importação, plano rev. 2 R2-3). A mensagem é a mesma de
- * antes: quem só lê `message` não muda. `enviado` diz se o pedido chegou a sair para o servidor.
+ * antes: quem só lê `message` não muda. `enviado` diz se o pedido chegou a sair para o servidor. Em leitura, `false` quer
+ * dizer que nada foi entregue, mesmo que o pedido tenha saído (leitura direta, decidirPelaSessao).
  */
 export type TipoErroContexto = 'ENDERECO_EM_VERIFICACAO' | 'SESSAO_NAO_CONFIRMADA' | 'CONTEXTO_MUDOU' | 'SESSAO_ENCERRADA' | 'REDE' | 'RESULTADO_INCERTO' | 'RECUSADA_PELO_CONTEXTO';
 export class ErroContextoAdmin extends Error {
@@ -357,6 +358,19 @@ function pararAntesDoEnvio(escrita: boolean) {
 }
 
 /**
+ * Leitura das rotas que renovam a sessão, sem confirmação posterior. Vale o caminho já normalizado: a rota citada só na
+ * consulta não conta. A escrita tem a própria regra em adminFetch.
+ */
+function leituraDeRenovacao(url: string): boolean {
+    try {
+        return ['/api/admin/autenticacao', '/api/admin/perfil/senha'].includes(new URL(url, 'http://local').pathname.replace(/\/+$/, ''));
+    }
+    catch {
+        return false; // Endereço inválido: o próprio fetch recusa.
+    }
+}
+
+/**
  * Sessão da página para a leitura que dispensa a confirmação prévia; null = confirma antes, como todo o resto. Sem await
  * daqui até o envio. Só endereço relativo de `/api/admin/`, onde o servidor recusa (409) sessão diferente da do cabeçalho.
  */
@@ -446,7 +460,7 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     const conversa = natureza === 'escrita' && dependeDaResposta(input);
     // Reautenticação e troca de senha renovam a sessão e são confirmadas por quem as chamou.
     const url = String(input);
-    const renovacao = url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha');
+    const renovacao = escrita ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha') : leituraDeRenovacao(url);
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
     const origem = escrita ? 'escrita' as const : 'descarte' as const;
     pararAntesDoEnvio(escrita);
@@ -459,6 +473,7 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     const headers = new Headers(init.headers);
     headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
     if (previa) headers.set('x-csrf-token', previa.data.csrf ?? '');
+    else headers.delete('x-csrf-token');
     // Última conferência, SEM await daqui até o fetch (12º parecer, P2): uma troca de empresa que começou depois de a
     // confirmação prévia validar a marca (inclusive entre a validação e a retomada desta função) impede o envio. A saída
     // já foi conferida logo depois da retomada, e entre lá e aqui não há await. A reserva da ordem dos envios (F2a) vem
@@ -493,16 +508,19 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     }
     // Daqui em diante vale o que a resposta mostrou: consulta nunca deixa aviso com prioridade de resultado de escrita.
     const origemDoResultado = natureza === 'escrita' ? 'escrita' as const : 'descarte' as const;
-    const lerRecusa = () => resposta.clone().json().catch(() => null) as Promise<{ codigo?: string } | null>;
     // Leitura direta sem 2xx: a sessão decide antes de tudo, e esta confirmação, posterior à resposta, vale como a de depois.
-    // O corpo do 409 é lido antes dela: entre a decisão e a entrega não há await.
-    const conferida = sessaoDireta !== null && !resposta.ok;
-    const recusaLida = conferida && resposta.status === 409 ? await lerRecusa() : null;
-    if (conferida) decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido);
+    // Não espera o corpo: ele pode demorar, e a sessão encerrada ou trocada não depende dele.
+    const conferida = sessaoDireta !== null && !resposta.ok ? decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido) : null;
     pararSeEnderecoFinal(natureza, situacao, avisoDeSucesso);
     if (resposta.status === 409) {
-        const corpo = conferida ? recusaLida : await lerRecusa();
+        const corpo = await resposta.clone().json().catch(() => null) as { codigo?: string } | null;
         pararSeEnderecoFinal(natureza, situacao, avisoDeSucesso);
+        if (conferida) {
+            // Leitura direta: a espera do corpo veio depois da decisão. O que começou nela é conferido aqui, sem await até o fim.
+            if (saidaDaSessaoEmAndamento()) throw new ErroContextoAdmin('SESSAO_ENCERRADA', 'Saindo da sessão.', false);
+            if (conferida.marca && sessaoObsoletaDesde(conferida.marca)) throw erroDaTrocaAntesDoEnvio(false);
+            init.signal?.throwIfAborted();
+        }
         if (corpo?.codigo === 'AUTENTICACAO_ADMINISTRATIVA') {
             // O servidor recusou ANTES de executar: a página usava uma sessão/empresa que já não é a atual.
             // 15º parecer, P2: com a troca desta página pendente, a recusa é devolvida sem navegar.
