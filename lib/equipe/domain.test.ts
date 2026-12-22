@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   conflita, foraDoHorario, instanteSaoPaulo, intervaloLocal, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, MSG_TURNO_VAZIO,
-  precisaRevisar, previsto, refDoSnapshot, situacaoHorario, textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores,
+  precisaRevisar, previsto, refDoSnapshot, situacaoHorario, textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, podeEditarRegra,
 } from './domain.ts';
 
 test('22h–02h conflita com 01h–03h do dia seguinte (America/Sao_Paulo)', () => {
@@ -92,6 +92,11 @@ test('remarcação: data ou horário diferentes pedem revisão; turno ajustado �
   const sug = turnoSugerido(turno, { data: '2026-12-19', inicio: '15:00', fim: '19:00' }, { data: '2026-12-26', inicio: '16:00', fim: '20:00' })!;
   assert.equal(localSaoPaulo(sug.inicio), '2026-12-26T14:30');
   assert.equal(localSaoPaulo(sug.fim), '2026-12-26T21:00');
+});
+
+test('M02-F1c.3: só a Gestão edita a regra de equipe', () => {
+  assert.equal(podeEditarRegra('REPRESENTANTE_AUTORIZADO'), true);
+  for (const p of ['ADMINISTRATIVO', 'OPERADOR', '']) assert.equal(podeEditarRegra(p), false);
 });
 
 test('só a Gestão vê valores', () => {

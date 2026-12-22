@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TURNO_MAX_MINUTOS } from './domain.ts';
+import { CONVIDADOS_MAX, textoFaixa } from './faixa-texto.ts';
 import { normalizarChave, type Regra } from './regra-calculo.ts';
 
 /**
@@ -15,7 +16,8 @@ export const LIMITES_REGRA = {
   vagasPorFaixa: 60,
   quantidadePorFuncao: 99,
   folgaMinutos: 720,
-  convidados: 32767,
+  /** Também é o teto gravado na faixa sem teto ("51 em diante", lib/equipe/faixa-texto.ts). */
+  convidados: CONVIDADOS_MAX,
   valorCentavos: 99999999,
 } as const;
 
@@ -64,6 +66,44 @@ export const LIMITE_NOME_FUNCAO = 60;
  */
 export const FOLGA_MAX_SOMADA = TURNO_MAX_MINUTOS - 2;
 
+/** Conferência de uma função (com a chave já normalizada), dizendo o campo. A mesma na tela (junto do campo) e no servidor. */
+export function erroDaFuncao(f: { chave: string; rotulo: string; minutosAntes: number; minutosDepois: number }, vistas: ReadonlySet<string>): { campo: 'rotulo' | 'depois'; texto: string } | null {
+  // r2 (P3-4 do Astra): o banco recusaria com 500/409 (texto com caractere nulo; char_length da chave > 60 depois de
+  // virar minúscula, ex.: "İ" vira dois caracteres). Aqui sai antes, como erro do campo.
+  if (f.rotulo.includes('\u0000')) return { campo: 'rotulo', texto: 'O nome de uma função tem um caractere inválido. Digite o nome de novo.' };
+  if ([...f.chave].length > LIMITE_NOME_FUNCAO) {
+    return { campo: 'rotulo', texto: `O nome da função "${f.rotulo}" fica longo demais: use até ${LIMITE_NOME_FUNCAO} letras.` };
+  }
+  if (f.minutosAntes + f.minutosDepois > FOLGA_MAX_SOMADA) {
+    return { campo: 'depois', texto: `A função "${f.rotulo}" tem ${f.minutosAntes} min antes e ${f.minutosDepois} min depois: somadas, as folgas passam de ${FOLGA_MAX_SOMADA} min e nenhuma festa caberia em um turno de menos de 24 horas. Diminua a folga.` };
+  }
+  if (vistas.has(f.chave)) return { campo: 'rotulo', texto: `A função "${f.rotulo}" aparece duas vezes. Use um nome para cada função.` };
+  return null;
+}
+
+export type ErroDeFaixa = { indice: number; campo: 'de' | 'ate'; texto: string };
+/**
+ * Conferência dos limites das faixas entre si (M02-F1c.3), a mesma na tela e no servidor: só a faixa de maior início pode ficar
+ * sem teto, o fim não vem antes do início e nenhuma começa dentro de outra. No máximo um erro por faixa, do menor início para
+ * o maior. ate null = o Até não é um número (a tela já avisou): conta para saber qual é a última, e nada mais.
+ */
+export function conferirFaixas(faixas: Array<{ de: number; ate: number | null }>): ErroDeFaixa[] {
+  const ordem = faixas.map((f, indice) => ({ ...f, indice })).sort((a, b) => a.de - b.de || (a.ate ?? CONVIDADOS_MAX) - (b.ate ?? CONVIDADOS_MAX));
+  const erros: ErroDeFaixa[] = [];
+  let anterior: { de: number; ate: number } | null = null;
+  for (const [k, { de, ate, indice }] of ordem.entries()) {
+    if (ate === null) continue;
+    if (ate === CONVIDADOS_MAX && k < ordem.length - 1) {
+      erros.push({ indice, campo: 'ate', texto: `Faixa ${textoFaixa({ de, ate: '' })}: preencha o Até. Só a última faixa pode ficar sem ele.` });
+    } else if (ate < de) {
+      erros.push({ indice, campo: 'ate', texto: `Faixa ${textoFaixa({ de, ate })}: o fim precisa ser maior ou igual ao início.` });
+    } else if (anterior && de <= anterior.ate) {
+      erros.push({ indice, campo: 'de', texto: `As faixas ${textoFaixa(anterior)} e ${textoFaixa({ de, ate })} se sobrepõem. Cada número de convidados cabe em uma faixa só.` });
+    } else anterior = { de, ate };
+  }
+  return erros;
+}
+
 /** Conferências do envio, com mensagem para o buffet. Faixas devolvidas em ordem; quantidade zero é omitida. */
 export function validarRegra(i: SalvarRegra): RegraValidada {
   const funcoes = i.funcoes.map((f, ordem) => ({
@@ -72,40 +112,30 @@ export function validarRegra(i: SalvarRegra): RegraValidada {
   }));
   const vistas = new Set<string>();
   for (const f of funcoes) {
-    // r2 (P3-4 do Astra): o banco recusaria com 500/409 (texto com caractere nulo; char_length da chave > 60 depois de
-    // virar minúscula, ex.: "İ" vira dois caracteres). Aqui sai antes, como erro do campo.
-    if (f.rotulo.includes('\u0000')) throw new RegraInvalida(`O nome de uma função tem um caractere inválido. Digite o nome de novo.`);
-    if ([...f.chave].length > LIMITE_NOME_FUNCAO) {
-      throw new RegraInvalida(`O nome da função "${f.rotulo}" fica longo demais: use até ${LIMITE_NOME_FUNCAO} letras.`);
-    }
-    if (f.minutosAntes + f.minutosDepois > FOLGA_MAX_SOMADA) {
-      throw new RegraInvalida(`A função "${f.rotulo}" tem ${f.minutosAntes} min antes e ${f.minutosDepois} min depois: somadas, as folgas passam de ${FOLGA_MAX_SOMADA} min e nenhuma festa caberia em um turno de menos de 24 horas. Diminua a folga.`);
-    }
-    if (vistas.has(f.chave)) throw new RegraInvalida(`A função "${f.rotulo}" aparece duas vezes. Use um nome para cada função.`);
+    const erro = erroDaFuncao(f, vistas);
+    if (erro) throw new RegraInvalida(erro.texto);
     vistas.add(f.chave);
   }
+  const [erroFaixa] = conferirFaixas(i.faixas);
+  if (erroFaixa) throw new RegraInvalida(erroFaixa.texto);
   const faixas = [...i.faixas].sort((a, b) => a.de - b.de || a.ate - b.ate).map((fx) => {
-    if (fx.ate < fx.de) throw new RegraInvalida(`Faixa ${fx.de} a ${fx.ate}: o fim precisa ser maior ou igual ao início.`);
+    const nome = `Faixa ${textoFaixa(fx)}`;
     const usadas = new Set<number>();
     const quantidades: Array<{ chave: string; quantidade: number }> = [];
     let total = 0;
     for (const q of fx.quantidades) {
-      if (q.funcao >= funcoes.length) throw new RegraInvalida(`Faixa ${fx.de} a ${fx.ate}: há quantidade para uma função que não existe.`);
-      if (usadas.has(q.funcao)) throw new RegraInvalida(`Faixa ${fx.de} a ${fx.ate}: a função "${funcoes[q.funcao].rotulo}" aparece duas vezes.`);
+      if (q.funcao >= funcoes.length) throw new RegraInvalida(`${nome}: há quantidade para uma função que não existe.`);
+      if (usadas.has(q.funcao)) throw new RegraInvalida(`${nome}: a função "${funcoes[q.funcao].rotulo}" aparece duas vezes.`);
       usadas.add(q.funcao);
       if (q.quantidade === 0) continue;
       total += q.quantidade;
       quantidades.push({ chave: funcoes[q.funcao].chave, quantidade: q.quantidade });
     }
     if (total > LIMITES_REGRA.vagasPorFaixa) {
-      throw new RegraInvalida(`Faixa ${fx.de} a ${fx.ate}: no máximo ${LIMITES_REGRA.vagasPorFaixa} vagas por festa (a faixa soma ${total}).`);
+      throw new RegraInvalida(`${nome}: no máximo ${LIMITES_REGRA.vagasPorFaixa} vagas por festa (a faixa soma ${total}).`);
     }
     return { de: fx.de, ate: fx.ate, quantidades };
   });
-  for (let k = 1; k < faixas.length; k++) {
-    const a = faixas[k - 1], b = faixas[k];
-    if (b.de <= a.ate) throw new RegraInvalida(`As faixas ${a.de} a ${a.ate} e ${b.de} a ${b.ate} se sobrepõem. Cada número de convidados cabe em uma faixa só.`);
-  }
   return { funcoes, faixas };
 }
 

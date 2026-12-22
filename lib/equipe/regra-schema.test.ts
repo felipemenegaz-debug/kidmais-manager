@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calcularEquipe, normalizarChave } from './regra-calculo.ts';
-import { FOLGA_MAX_SOMADA, LIMITE_NOME_FUNCAO, LIMITES_REGRA, RegraInvalida, regraParaCalculo, salvarRegraSchema, validarRegra, type SalvarRegra } from './regra-schema.ts';
+import { conferirFaixas, FOLGA_MAX_SOMADA, LIMITE_NOME_FUNCAO, LIMITES_REGRA, RegraInvalida, regraParaCalculo, salvarRegraSchema, validarRegra, type SalvarRegra } from './regra-schema.ts';
 
 // M02-F1c.1: conferências do envio da regra de equipe, com a mensagem que o buffet vê. O banco repete a proteção contra
 // sobreposição (EXCLUDE da 169); aqui a recusa sai antes, com texto humano.
@@ -15,9 +15,9 @@ const faixa = (de: number, ate: number, ...q: number[]) => ({ de, ate, quantidad
 const recusa = (f: () => unknown, msg: RegExp) => assert.throws(f, (e: unknown) => e instanceof RegraInvalida && msg.test(e.message));
 
 test('faixas que se tocam na borda se sobrepõem (inclusivas); vizinhas e com buraco passam', () => {
-  recusa(() => validarRegra(envio([faixa(1, 50, 1), faixa(50, 80, 1)])), /As faixas 1 a 50 e 50 a 80 se sobrepõem/);
+  recusa(() => validarRegra(envio([faixa(1, 50, 1), faixa(50, 80, 1)])), /As faixas de 1 a 50 e de 50 a 80 se sobrepõem/);
   recusa(() => validarRegra(envio([faixa(1, 100, 1), faixa(20, 30, 1)])), /se sobrepõem/);
-  recusa(() => validarRegra(envio([faixa(51, 80, 1), faixa(1, 51, 1)])), /As faixas 1 a 51 e 51 a 80 se sobrepõem/, );
+  recusa(() => validarRegra(envio([faixa(51, 80, 1), faixa(1, 51, 1)])), /As faixas de 1 a 51 e de 51 a 80 se sobrepõem/);
   assert.deepEqual(validarRegra(envio([faixa(51, 80, 1), faixa(1, 50, 2)])).faixas.map((f) => [f.de, f.ate]), [[1, 50], [51, 80]], 'ordem pelo início');
   assert.deepEqual(validarRegra(envio([faixa(1, 30, 1), faixa(60, 90, 1)])).faixas.map((f) => [f.de, f.ate]), [[1, 30], [60, 90]], 'buraco é permitido');
   assert.equal(validarRegra(envio([faixa(40, 40, 1)])).faixas[0].de, 40, 'faixa de um número só');
@@ -72,4 +72,26 @@ test('r2 (P3-4 do Astra): nome com caractere nulo ou chave longa demais depois d
   recusa(() => validarRegra(envio([], [{ rotulo: turco, minutosAntes: 60, minutosDepois: 60 }])), new RegExp(`até ${LIMITE_NOME_FUNCAO} letras`));
   assert.equal(validarRegra(envio([], [{ rotulo: '\u0130'.repeat(30), minutosAntes: 60, minutosDepois: 60 }])).funcoes.length, 1, '60 caracteres cabem');
   assert.equal(validarRegra(envio([], [{ rotulo: 'á'.repeat(60), minutosAntes: 60, minutosDepois: 60 }])).funcoes[0].chave, 'á'.repeat(60), 'acento não sai da chave');
+});
+
+test('M02-F1c.3: só a última faixa (maior início) pode ficar sem teto; o texto nunca mostra o número do banco', () => {
+  const T = LIMITES_REGRA.convidados;
+  assert.equal(T, 32767, 'o mesmo teto do CHECK kidmais169_faixas_limites_check');
+  assert.deepEqual(validarRegra(envio([faixa(51, T, 2), faixa(1, 50, 1)])).faixas.map((f) => [f.de, f.ate]), [[1, 50], [51, T]], 'última aberta: aceita, com ate numérico');
+  assert.equal(validarRegra(envio([faixa(1, T, 1)])).faixas.length, 1, 'faixa única aberta');
+  recusa(() => validarRegra(envio([faixa(1, T, 1), faixa(51, 80, 1)])), /^Faixa de 1 a \?: preencha o Até\. Só a última faixa pode ficar sem ele\.$/);
+  recusa(() => validarRegra(envio([faixa(1, T, 1), faixa(51, T, 1)])), /^Faixa de 1 a \?: preencha o Até/);
+  recusa(() => validarRegra(envio([faixa(51, T, 1), faixa(51, T, 1)])), /^Faixa de 51 a \?: preencha o Até/);
+  recusa(() => validarRegra(envio([faixa(1, 60, 1), faixa(51, T, 1)])), /^As faixas de 1 a 60 e de 51 em diante se sobrepõem/);
+  recusa(() => validarRegra(envio([faixa(51, T, 40, 21)])), /^Faixa de 51 em diante: no máximo 60 vagas/);
+  // Um erro por faixa, sem o de uma esconder o da outra; Até ilegível (null) conta só para saber qual é a última.
+  assert.deepEqual(conferirFaixas([{ de: 1, ate: 100 }, { de: 20, ate: 30 }, { de: 40, ate: 50 }, { de: 200, ate: 150 }]).map((e) => [e.indice, e.campo]), [[1, 'de'], [2, 'de'], [3, 'ate']]);
+  assert.deepEqual(conferirFaixas([{ de: 1, ate: T }, { de: 51, ate: null }]).map((e) => [e.indice, e.campo]), [[0, 'ate']]);
+});
+
+test('M02-F1c.3: 51, 5000 e 32767 convidados caem na faixa sem teto', () => {
+  const regra = regraParaCalculo('p', validarRegra(envio([faixa(1, 50, 1), faixa(51, LIMITES_REGRA.convidados, 3)])));
+  const vagas = (convidados: number) => { const r = calcularEquipe({ pacoteId: 'p', convidados, data: '2026-12-19', horaInicio: '14:00', horaFim: '18:00', regra }); return r.ok ? [r.faixa.de, r.vagas[0].quantidade] : r.motivo; };
+  assert.deepEqual(vagas(50), [1, 1]);
+  for (const n of [51, 80, 5000, 32767]) assert.deepEqual(vagas(n), [51, 3], String(n));
 });

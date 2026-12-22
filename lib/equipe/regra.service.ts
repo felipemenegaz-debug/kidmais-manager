@@ -4,7 +4,7 @@ import { consultarSessao } from '../autenticacao/service';
 import { provarTenantParaLeitura, revalidarTenant } from '../saas/provar-tenant';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
-import { veValores } from './domain';
+import { podeEditarRegra, veValores } from './domain';
 import { MSG_EQUIPE_INDISPONIVEL } from './lista-festas.service';
 import { abrir, capacidades, schemaInstalado, type Contexto } from './service';
 import { RegraInvalida, salvarRegraSchema, validarRegra, type RegraValidada } from './regra-schema';
@@ -101,28 +101,28 @@ async function abrirLeitura(tx: DbExecutor, ctx: Contexto) {
   const caps = (await tx.query<{ capacidade: string }>('SELECT capacidade FROM festa_membership_capacidades WHERE membership_id=$1 AND empresa_id=$2 AND revogado_em IS NULL',
     [tenant.membershipId, tenant.empresaComprovada])).rows.map((r) => r.capacidade);
   exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-  return { tenant, gestao: veValores(tenant.papelAtual) };
+  return { tenant, gestao: veValores(tenant.papelAtual), podeEditar: podeEditarRegra(tenant.papelAtual) };
 }
 
 /** Lista dos pacotes vigentes da empresa com a situação da regra. Sem a 169: { disponivel: false } e nada mais. */
 export async function consultarRegras(ctx: Contexto) {
   return withTransacaoLeitura(async (tx) => {
-    const { tenant, gestao } = await abrirLeitura(tx, ctx);
+    const { tenant, gestao, podeEditar } = await abrirLeitura(tx, ctx);
     if (!(await regraInstalada(tx))) return { disponivel: false as const, podeEditar: false, veValores: gestao, pacotes: [] };
     const pacotes = await pacotesDaEmpresa(tx, tenant.empresaComprovada);
-    return { disponivel: true as const, podeEditar: gestao, veValores: gestao, pacotes };
+    return { disponivel: true as const, podeEditar, veValores: gestao, pacotes };
   });
 }
 
 /** Regra de um pacote da empresa (null quando o pacote ainda não tem regra). */
 export async function consultarRegra(pacoteId: string, ctx: Contexto) {
   return withTransacaoLeitura(async (tx) => {
-    const { tenant, gestao } = await abrirLeitura(tx, ctx);
+    const { tenant, gestao, podeEditar } = await abrirLeitura(tx, ctx);
     if (!(await regraInstalada(tx))) return { disponivel: false as const, podeEditar: false, veValores: gestao, pacote: null, regra: null };
     const pacote = await pacoteNoTenant(tx, tenant.empresaComprovada, pacoteId);
     exigir(pacote, MSG_PACOTE_NAO_ENCONTRADO, 404);
     const regra = await lerRegra(tx, tenant.empresaComprovada, pacote.id, gestao);
-    return { disponivel: true as const, podeEditar: gestao, veValores: gestao, pacote, regra };
+    return { disponivel: true as const, podeEditar, veValores: gestao, pacote, regra };
   });
 }
 
@@ -135,7 +135,7 @@ export async function salvarRegra(raw: unknown, ctx: Contexto) {
     const { s, tenant } = await abrir(tx, ctx, true);
     const caps = await capacidades(tx, tenant);
     exigir(caps.includes('FESTA_CONSULTAR'), 'Capacidade necessária: FESTA_CONSULTAR.', 403);
-    exigir(veValores(tenant.papelAtual), MSG_SO_GESTAO_REGRA, 403);
+    exigir(podeEditarRegra(tenant.papelAtual), MSG_SO_GESTAO_REGRA, 403);
     exigir(await regraInstalada(tx), MSG_REGRA_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada;
     const pacote = await pacoteNoTenant(tx, empresaId, i.pacoteId);

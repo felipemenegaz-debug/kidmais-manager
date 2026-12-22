@@ -40,8 +40,10 @@ export function textoSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
 /** Selo da linha: há vagas para criar (sugestão a aplicar) ou só o que depende de ajustar a folga da regra. */
 export function seloSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
   if (!textoSugestao(f)) return null;
-  return f.sugestao?.faltam ? 'Sugestão a aplicar' : 'Ajustar a folga da regra';
+  return soAjuste(f) ? 'Ajustar a folga da regra' : 'Sugestão a aplicar';
 }
+/** Só falta o que depende de corrigir a folga: é alerta (laranja). Havendo o que criar, é sugestão (violeta), nada está errado. */
+export const soAjuste = (f: Pick<Festa, 'sugestao'>) => !f.sugestao?.faltam && !!f.sugestao?.ajustar;
 type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
 /** `podeTentar`: falso nos erros que repetir o pedido não resolve (400 de período e 403 de permissão). */
 type Lido = { chave: string; dados: Resposta | null; mensagem: string; podeTentar: boolean };
@@ -151,7 +153,7 @@ export default function ListaEquipes() {
           <span className={styles.situacao}>
             <span className={[styles.selo, f.situacao === 'COMPLETA' ? styles.completa : styles.alerta].join(' ')}>{f.rotulo}</span>
             {f.aRever && <span className={[styles.selo, styles.alerta].join(' ')}>A rever</span>}
-            {seloSugestao(f) && <span className={[styles.selo, styles.sugestao].join(' ')} data-sugestao="">{seloSugestao(f)}</span>}
+            {seloSugestao(f) && <span className={[styles.selo, soAjuste(f) ? styles.alerta : styles.sugestao].join(' ')} data-sugestao="">{seloSugestao(f)}</span>}
             {textoSugestao(f) && <span className={styles.cobertura}>{textoSugestao(f)}</span>}
             {f.cobertura && <span className={styles.cobertura}>{f.cobertura}</span>}
           </span>

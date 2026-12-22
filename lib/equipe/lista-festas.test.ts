@@ -256,3 +256,18 @@ test('r2 (P2-4 do Astra): a linha da lista diz o que falta criar e, à parte, o 
   assert.equal(texto(f('COMPLETA', { sugeridas: 2, faltam: 0, ajustar: 0 })), null);
   assert.equal(selo(f('COMPLETA', null)), null);
 });
+
+test('M02-F1c.3: na página Equipes o selo "Ajustar a folga da regra" é alerta (laranja) e o de "Sugestão a aplicar" segue violeta', async () => {
+  const { carregarComponente, cssFalso, elementos, texto, tique } = await import('../../components/admin/teste-componente.ts');
+  const festa = (festaId: string, sugestao: object) => ({ festaId, data: '2027-01-05', horaInicio: '15:00', horaFim: '19:00', estabelecimento: null, salao: null, pacote: 'Completa',
+    convidados: 80, nome: festaId, situacao: 'COMPLETA', rotulo: 'Equipe completa', cobertura: null, aRever: false, sugestao });
+  const data = { periodo: { de: '2027-01-01', ate: '2027-02-01', ajustado: false }, limitada: false,
+    festas: [festa('ajuste', { sugeridas: 3, faltam: 0, ajustar: 1 }), festa('criar', { sugeridas: 3, faltam: 1, ajustar: 1 }), festa('nada', { sugeridas: 3, faltam: 0, ajustar: 0 })] };
+  const t = carregarComponente('components/equipes/ListaEquipes.tsx', {
+    'next/link': { __esModule: true, default: () => null }, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data }) },
+    '@/lib/festas/ux': { erroHumano: () => '' }, '@/components/festas/festa.module.css': cssFalso, './equipes.module.css': cssFalso,
+  });
+  t.render(); t.efeitos(); for (let i = 0; i < 4; i++) await tique();
+  const selos = elementos(t.render()).filter((e) => e.props['data-sugestao'] === '').map((e) => [texto(e), e.props.className]);
+  assert.deepEqual(selos, [['Ajustar a folga da regra', 'selo alerta'], ['Sugestão a aplicar', 'selo sugestao']]);
+});

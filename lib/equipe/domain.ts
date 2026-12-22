@@ -234,5 +234,7 @@ export function textoPrevisto(p: Previsto) {
 /** Só a Gestão (papel persistido nesta empresa) vê e informa valores. */
 export const PAPEL_GESTAO = 'REPRESENTANTE_AUTORIZADO';
 export function veValores(papel: string) { return papel === PAPEL_GESTAO; }
+/** Quem altera a regra de equipe por pacote (M02-F1c.3): decisão própria, separada de ver valores, mesmo sendo hoje o mesmo papel. */
+export function podeEditarRegra(papel: string) { return papel === PAPEL_GESTAO; }
 
 export function somenteDigitos(telefone: string) { return telefone.replace(/\D+/g, ''); }
