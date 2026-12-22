@@ -181,22 +181,24 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
 
 /**
  * Releitura de cobrança encerrada do nosso lado (CANCELADA, EXPIRADA) ou já confirmada (PAGA): só NADA ou CONFERIR, nunca
- * PRONTO nem mudança na cobrança. Uma evidência basta, com ou sem as outras fontes. Encerrada: qualquer coisa além de "em
- * aberto" (crédito, devolução, disputa, situação desconhecida). PAGA: o mesmo, menos o próprio crédito confirmado; e, com
- * todas as fontes respondidas, a falta desse crédito. Leitura que falhou não diz nada: a próxima volta tenta de novo.
+ * PRONTO nem mudança na cobrança. Só com todas as fontes respondidas: aqui ninguém espera um clique, e meia leitura descreveria
+ * a mesma devolução com outro texto e reabriria o que a equipe já conferiu; a próxima volta tenta de novo. Encerrada: qualquer
+ * coisa além de "em aberto" (crédito, devolução, disputa, situação desconhecida). PAGA: o mesmo, menos o próprio crédito
+ * confirmado, e também o sumiço desse crédito (CREDITO_SUMIU).
  */
 export function decidirEncerrada(c: CobrancaObservada, o: Observacao): Extract<Decisao, { acao: 'NADA' | 'CONFERIR' }> {
   const confirmado = (p: CobrancaProvedor) => c.estado === 'PAGA' && p.id === c.idExterno && p.status === 'RECEIVED' && !p.excluida
     && p.referencia === c.id && p.billingType === 'PIX' && p.valorCentavos === c.valorCentavos;
+  if (!completa(o)) return { acao: 'NADA' };
   const versoes = versoesDe(o);
+  // O crédito confirmado não está mais lá: 404 ou de volta a "em aberto" (devolvido ou disputado já é evidência própria).
+  const sumiu = c.estado === 'PAGA' && !versoes.some((p) => p.id === c.idExterno && !emAberto(p.status));
   const anormal = o.busca === 'LISTA_LONGA' || Boolean(o.avisadosDemais)
     || versoes.some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !(emAberto(p.status) || confirmado(p)))
-    || (c.estado === 'PAGA' && completa(o) && !versoes.some(confirmado));
+    || sumiu;
   if (!anormal) return { acao: 'NADA' };
-  // "Sem pagamento" só entra quando é o próprio motivo: ao lado de outra evidência, seria um fato novo sem novidade.
-  const todas = evidenciasDe(c, o);
-  const fortes = todas.filter((e) => !e.endsWith(':SEM_PAGAMENTO'));
-  return { acao: 'CONFERIR', evidencias: fortes.length ? fortes : todas.length ? todas : [`${c.id}:SEM_PAGAMENTO`] };
+  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade.
+  return { acao: 'CONFERIR', evidencias: [...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []), ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))] };
 }
 
 export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decisao {

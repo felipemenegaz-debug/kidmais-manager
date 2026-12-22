@@ -304,7 +304,7 @@ test('r25 P2: data efetiva = data civil do Asaas na convenção da baixa manual;
   for (const invalida of ['2026-02-29', '2026-13-01', '2026-12-32']) assert.equal(dadosDoCredito(credito(invalida), new Date('2027-06-01T12:00:00Z')), null, invalida);
 });
 
-test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e falha não dizem nada; uma evidência basta', () => {
+test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e leitura incompleta não dizem nada', () => {
   const pg = (campos: Partial<CobrancaProvedor> = {}): CobrancaProvedor => ({ id: 'pay_P', status: 'RECEIVED', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: VALOR - 99,
     referencia: NOSSA, vencimento: ONTEM, pagoEm: ONTEM, pagoClienteEm: ONTEM, pagoProvedorEm: ONTEM, excluida: false, ...campos });
   const c = (estado: string): CobrancaObservada => ({ id: NOSSA, estado, idExterno: 'pay_P', valorCentavos: VALOR, criadaEm: new Date('2026-12-01T00:00:00Z'), temQr: true, vencimento: ONTEM });
@@ -317,14 +317,18 @@ test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e falha 
   }
   // Sumiu do provedor: normal na encerrada, estranho na paga (e só com todas as fontes respondidas).
   assert.equal(acao('CANCELADA', o(null)), 'NADA');
-  assert.deepEqual(decidirEncerrada(c('PAGA'), o(null)), { acao: 'CONFERIR', evidencias: ['pay_P:SEM_PAGAMENTO'] });
+  assert.deepEqual(decidirEncerrada(c('PAGA'), o(null)), { acao: 'CONFERIR', evidencias: ['pay_P:CREDITO_SUMIU'] });
   assert.equal(acao('PAGA', o(null, { busca: 'FALHOU' })), 'NADA');
   const fora: Observacao = { principal: 'FALHOU', busca: 'FALHOU', devolucao: new Map() };
   for (const estado of ['CANCELADA', 'PAGA']) assert.equal(acao(estado, fora), 'NADA');
-  // Devolução por qualquer das duas vias; crédito visto por uma fonte só, com a outra fora.
+  // Devolução por qualquer das duas vias; com uma fonte fora, espera a leitura inteira (o texto do fato não muda entre voltas).
   assert.equal(acao('PAGA', o(pg(), { devolucao: new Map([['pay_P', 1]]) })), 'CONFERIR');
   assert.equal(acao('PAGA', o(pg({ devolucoesVistas: 'SIM' }))), 'CONFERIR');
-  assert.equal(acao('CANCELADA', o(pg(), { busca: 'FALHOU' })), 'CONFERIR');
+  assert.equal(acao('CANCELADA', o(pg(), { busca: 'FALHOU' })), 'NADA');
+  assert.equal(acao('PAGA', o(pg({ status: 'REFUNDED', devolucoesVistas: 'SIM' }), { devolucao: new Map([['pay_P', 'FALHOU' as const]]) })), 'NADA');
+  // O crédito confirmado sumiu e só resta outro, já conhecido: o sumiço tem evidência própria.
+  assert.deepEqual(decidirEncerrada(c('PAGA'), o(null, { busca: [pg({ id: 'pay_Q' })], devolucao: new Map([['pay_Q', 0]]) })),
+    { acao: 'CONFERIR', evidencias: ['pay_P:CREDITO_SUMIU', 'pay_Q:RECEIVED:15000'] });
   // Paga com valor diferente ou com um segundo crédito na mesma referência.
   assert.equal(acao('PAGA', o(pg({ valorCentavos: VALOR + 1 }))), 'CONFERIR');
   const segundo = pg({ id: 'pay_Q' });

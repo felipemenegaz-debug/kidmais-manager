@@ -3,13 +3,14 @@
  * conciliação: `id:STATUS:valor[:DEVOLUCAO_n][:EXCLUIDA]...`, `LEITURA_CONTRADIZ:...`, `CONFIRMACAO_RECUSADA:...` etc.).
  * Nunca mostra o código cru; a primeira regra que casar vale.
  */
+const GENERICA: [RegExp, string] = [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'];
 const REGRAS: Array<[RegExp, string]> = [
   [/DEVOLUCAO|REFUND/, 'O Asaas mostra uma devolução neste pagamento.'],
   [/EXCLUIDA/, 'A cobrança aparece como apagada no Asaas.'],
   [/NAO_PIX/, 'Este pagamento não foi feito por Pix.'],
   [/ID_DE_OUTRA_COBRANCA|OUTRA_REFERENCIA/, 'O pagamento aponta para outra cobrança.'],
   [/DIVERGENTE|LEITURA_CONTRADIZ|CONFIRMACAO_RECUSADA/, 'O Asaas mostrou uma informação diferente da que estava na lista.'],
-  [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'],
+  GENERICA,
 ];
 
 /** `cobrancaEstado`: a situação da cobrança aqui; a já confirmada (PAGA) e a encerrada têm frase própria. */
@@ -21,7 +22,9 @@ export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado
       : 'Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente. Veja no Asaas.';
   }
   const regra = REGRAS.find(([padrao]) => padrao.test(texto));
-  if (!regra && (cobrancaEstado === 'CANCELADA' || cobrancaEstado === 'EXPIRADA') && /:(RECEIVED|CONFIRMED|RECEIVED_IN_CASH|DUNNING_RECEIVED):/.test(texto)) {
+  // Só cede às regras específicas: o aviso que chegou junto (genérica) não esconde o que aconteceu.
+  if ((!regra || regra === GENERICA) && (cobrancaEstado === 'CANCELADA' || cobrancaEstado === 'EXPIRADA')
+      && /:(RECEIVED|CONFIRMED|RECEIVED_IN_CASH|DUNNING_RECEIVED):/.test(texto)) {
     return 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.';
   }
   return `${regra ? regra[1] : 'O iA.Fest não conseguiu concluir sozinho.'} Veja no Asaas antes de dar baixa.`;

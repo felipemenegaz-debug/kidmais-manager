@@ -67,7 +67,10 @@ const LIDA = `estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`;
 export const ESTADOS_RELIDOS: ReadonlySet<string> = new Set(['CANCELADA', 'EXPIRADA', 'PAGA']);
 /** Intervalo entre duas releituras da mesma cobrança terminal: poucas chamadas ao provedor, sem disputar com as abertas. */
 export const RELEITURA_HORAS = 6;
-/** Período da releitura, contado do mais recente entre emissão, vencimento e pagamento: cobre os 90 dias em que um Pix pode ser devolvido. */
+/**
+ * Período da releitura, contado do mais recente entre emissão, vencimento, pagamento e o último fato visto no provedor (o
+ * crédito tardio de uma encerrada, que não tem pago_em): cobre os 90 dias em que um Pix pode ser devolvido.
+ */
 export const RELEITURA_DIAS = 100;
 /**
  * Terminais na vez de reler ($1 = empresa). A conta da cobrança tem de ser a conectada agora (qualquer versão): desconectada
@@ -80,7 +83,8 @@ const ENCERRADAS_NA_VEZ = `FROM empresa_pix_provedor a
   JOIN parcela_cobrancas_pix c ON c.empresa_id = d.empresa_id AND c.conexao_id = d.id
  WHERE a.empresa_id = $1::uuid AND a.estado <> 'DESCONECTADA' AND a.estado = 'ATIVA' AND c.estado IN ('CANCELADA', 'EXPIRADA', 'PAGA')
    AND (c.consultado_em < clock_timestamp() - interval '${RELEITURA_HORAS} hours' OR c.consultado_em < a.criado_em)
-   AND greatest(c.criado_em, c.vencimento::timestamptz, c.pago_em) > clock_timestamp() - interval '${RELEITURA_DIAS} days'
+   AND greatest(c.criado_em, c.vencimento::timestamptz, c.pago_em,
+         (SELECT max(v.visto_em) FROM pix_cobranca_vistos v WHERE v.cobranca_id = c.id AND v.tipo = 'FATO')) > clock_timestamp() - interval '${RELEITURA_DIAS} days'
    AND coalesce((SELECT r.status FROM pagamento_recebimentos r WHERE r.id = c.recebimento_id), 'CONFIRMADO') = 'CONFIRMADO'
    AND kidmais166_empresa_da_cadeia(c.parcela_id, c.plano_id, c.pagamento_id) = c.empresa_id`;
 
@@ -479,13 +483,16 @@ async function tratarAviso(tx: DbExecutor, empresaId: string, ev: EventoPix, log
     const lida = ESTADOS_LIDOS.has(c.estado);
     const semIdAinda = !c.id_externo && (c.estado === 'CRIANDO' || c.estado === 'INCERTA');
     const doId = c.id_externo !== null && c.id_externo === ev.pagamento_externo_id;
-    // Id de uma cobrança com referência de outra nunca é normal; aviso de cobrança terminal vai direto à equipe, sem esperar a releitura.
+    // Id de uma cobrança com referência de outra nunca é normal; aviso de cobrança terminal vai direto à equipe.
     const outraReferencia = ev.referencia !== null && ev.referencia !== c.id;
     const normal = lida && !cruzado && TIPOS_NORMAIS.has(ev.tipo ?? '') && (semIdAinda || doId) && !outraReferencia;
     if (!normal) await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [`AVISO:${ev.evento_id}`] }, log);
-    // Todo aviso ligado sobe o contador (G3: o clique compara o número gravado na sugestão); só a lida é acordada.
+    // Todo aviso ligado sobe o contador (G3: o clique compara o número gravado na sugestão); só a lida é acordada. A terminal
+    // vai para a frente da releitura, na mesma rodada: o que o aviso conta entra na MESMA linha, e não numa segunda linha
+    // depois que a equipe já conferiu esta.
     await tx.query(`UPDATE parcela_cobrancas_pix SET avisos_ligados = avisos_ligados + 1,
-                      acordada_em = CASE WHEN $2 THEN clock_timestamp() ELSE acordada_em END WHERE id = $1::uuid`, [c.id, lida]);
+                      acordada_em = CASE WHEN $2 THEN clock_timestamp() ELSE acordada_em END,
+                      consultado_em = CASE WHEN $2 THEN consultado_em ELSE to_timestamp(0) END WHERE id = $1::uuid`, [c.id, lida]);
   }
   await tx.query(`UPDATE pix_provedor_eventos SET estado = $2, tentado_em = clock_timestamp(), processado_em = clock_timestamp()
                    WHERE id = $1::uuid AND estado = 'PENDENTE'`, [ev.id, ligadas.length ? 'PROCESSADO' : 'DESCARTADO']);
