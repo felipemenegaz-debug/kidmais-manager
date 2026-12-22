@@ -52,13 +52,18 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "pix_a_conferir.estado", "pix_a_conferir.evidencias", "pix_a_conferir.resolucao", "pix_a_conferir.sugestao_pagamento_id", "pix_a_conferir.tipo",
       "pix_cobranca_vistos.tipo", "pix_cobranca_vistos.valor", "pix_provedor_eventos.estado", "pix_provedor_eventos.evento_id",
       "pix_provedor_eventos.pagamento_externo_id", "pix_provedor_eventos.provedor", "pix_provedor_eventos.tipo", "pix_provedor_rotas.codigo_hash"];
+    // Sem a 172 (fornecedores da festa), as três tabelas dela sobram.
+    const com172 = (await c.query("SELECT to_regclass('public.fornecedores') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da172 = ["festa_fornecimentos.item", "festa_fornecimentos.observacao", "festa_fornecimentos.situacao", "fornecedor_eventos.dados",
+      "fornecedor_eventos.payload_hash", "fornecedor_eventos.tipo", "fornecedor_eventos.valores", "fornecedores.email", "fornecedores.nome",
+      "fornecedores.observacoes", "fornecedores.servicos", "fornecedores.telefone"];
     // Sem a 171 (aplicativo do freelancer), as colunas de texto dela sobram.
     const com171 = (await c.query("SELECT to_regclass('public.equipe_pessoas') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da171 = ["equipe_app_eventos.dados", "equipe_app_eventos.origem", "equipe_app_eventos.tipo", "equipe_app_links.motivo_fim",
       "equipe_app_links.token_hash", "equipe_app_sessoes.motivo_fim", "equipe_app_sessoes.token_hash", "equipe_pessoa_vinculos.motivo_fim",
       "equipe_pessoas.cpf", "equipe_pessoas.email", "equipe_pessoas.nome", "equipe_pessoas.privacidade_versao", "equipe_pessoas.responsavel_nome",
       "equipe_pessoas.responsavel_telefone", "equipe_pessoas.telefone", "equipe_pessoas.termos_versao"];
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171)].sort();
+    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com166 ? [] : da166), ...(com167 ? [] : da167), ...(com168 ? [] : da168), ...(com169 ? [] : da169), ...(com171 ? [] : da171), ...(com172 ? [] : da172)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

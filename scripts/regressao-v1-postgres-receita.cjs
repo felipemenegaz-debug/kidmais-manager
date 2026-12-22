@@ -205,6 +205,8 @@ const MODELOS = {
   "166": { banco: "kidmais_v1_modelo_166", ate: "166", sem: ["098"] },
   // Recibo da equipe sugerida (170, LOCAL 21/12/2026): o inventário inteiro até a 170, com a 166 antes dela (ordem de chegada; a suíte da migration parte do modelo 166).
   "170": { banco: "kidmais_v1_modelo_170", ate: "170", sem: ["098"] },
+  // Fornecedores da festa (172, LOCAL 21/12/2026): o inventário inteiro até a 172 (a suíte da migration parte do modelo 170).
+  "172": { banco: "kidmais_v1_modelo_172", ate: "172", sem: ["098"] },
   // Aplicativo do freelancer (171, LOCAL 22/12/2026): o inventário inteiro até a 171 (a suíte da migration parte da 170).
   "171": { banco: "kidmais_v1_modelo_171", ate: "171", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },

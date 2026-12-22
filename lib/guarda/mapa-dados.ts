@@ -155,6 +155,11 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
   // 169 (regra de equipe por pacote): chave e rótulo da função são configuração do buffet, sem dado de pessoa.
   equipe_regra_funcoes: { EMPRESA: "chave rotulo" },
+  // 172 (fornecedores da festa): o cadastro do fornecedor é contato comercial do buffet; item e observação acompanham a festa;
+  // dados e valores dos eventos são histórico; tipo, hash e situação são técnicos.
+  fornecedores: { EMPRESA: "nome servicos telefone email observacoes" },
+  festa_fornecimentos: { CONTRATO: "item observacao", SEM_DADO_PESSOAL: "situacao" },
+  fornecedor_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
   // 171 (aplicativo do freelancer): a pessoa da equipe e o responsável dela (16 e 17 anos) não são clientes do buffet; como o
   // cadastro do profissional da 167, ficam fora da guarda dos clientes (a exclusão a pedido do profissional é fluxo próprio,
   // marcado nos vínculos e nas sessões). Hashes, versões, tipos, origens e motivos são técnicos; `dados` do histórico nunca leva

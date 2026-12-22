@@ -207,6 +207,10 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'festas/equipe_regra_faixas', tabela: 'equipe_regra_faixas', grupo: 'Festas', descricao: 'Faixas de convidados de cada regra de equipe.', onde: EMP, migracao: '169' },
     { arquivo: 'festas/equipe_regra_funcoes', tabela: 'equipe_regra_funcoes', grupo: 'Festas', descricao: 'Funções de cada regra de equipe, com folga antes e depois e valor padrão.', onde: EMP, migracao: '169' },
     { arquivo: 'festas/equipe_regra_quantidades', tabela: 'equipe_regra_faixa_funcoes', grupo: 'Festas', descricao: 'Quantas pessoas de cada função cada faixa de convidados pede.', onde: EMP, migracao: '169' },
+    // 172 (M02-F6): fornecedores da festa (cadastro, o que cada um fornece em cada festa, com valor combinado, e o histórico).
+    { arquivo: 'festas/fornecedores', tabela: 'fornecedores', grupo: 'Festas', descricao: 'Fornecedores do buffet (nome, o que fornece, telefone, e-mail e observações).', onde: EMP, migracao: '172' },
+    { arquivo: 'festas/fornecimentos', tabela: 'festa_fornecimentos', grupo: 'Festas', descricao: 'O que cada fornecedor fornece em cada festa, com valor combinado e situação.', onde: EMP, migracao: '172' },
+    { arquivo: 'festas/fornecedor_eventos', tabela: 'fornecedor_eventos', grupo: 'Festas', descricao: 'Histórico de alterações dos fornecedores e dos fornecimentos.', onde: EMP, migracao: '172' },
     { arquivo: 'festas/solicitacoes', tabela: 'festa_solicitacoes', grupo: 'Festas', descricao: 'Solicitações da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/tarefas', tabela: 'festa_tarefas', grupo: 'Festas', descricao: 'Tarefas da festa.', onde: em(FESTAS, 'festa_id') },
     { arquivo: 'festas/areas', tabela: 'festa_areas', grupo: 'Festas', descricao: 'Áreas da equipe.', onde: EMP },

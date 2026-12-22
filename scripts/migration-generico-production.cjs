@@ -614,6 +614,17 @@ const MIGRATIONS = Object.freeze({
     origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167, true)],
     // ALTER TABLE (troca do CHECK) em festa_equipe_eventos pede a posse dela; nada é criado no schema. Sem GRANT.
     privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
+  '172': congelar({escopo: 'fornecedores da festa (M02-F6): três tabelas novas vazias (fornecedores, festa_fornecimentos e fornecedor_eventos), com dois gatilhos de conferência só nas tabelas novas (festa pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; sem conta a pagar; nenhuma linha muda; o código roda com e sem a 172 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261221_172_precheck.sql', '8b539e9f78103b0f38d175789bf26389ab178e9bc4323b427a338c318b693e33'],
+      ['migration', 'database/migrations/20261221_172_fornecedores_festa.sql', 'eecd5b0ded49acc83badf8f5bc64fd516d735bb86db66bfe56cb0a6a15c1017f'],
+      ['postcheck', 'database/checks/20261221_172_postcheck.sql', '94b312a2483faba8bae7df9721bce872ec0d2dff17de50cabff0c1dde1fd1f18']],
+    criados: [tabela('fornecedores'), tabela('festa_fornecimentos'), tabela('fornecedor_eventos'),
+      funcao('kidmais172_fornecimento_conferir()'), funcao('kidmais172_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais apontam para tabelas
+    // criadas pela própria 172). Os gatilhos (SECURITY INVOKER) leem festas, contratos e fechamentos com o papel de QUEM ESCREVE nas
+    // tabelas novas, em tempo de execução (as tabelas nascem vazias e nenhum gatilho dispara aqui). Nenhuma tabela existente é
+    // alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'usuarios_administrativos']}}),
   '171': congelar({escopo: 'aplicativo do freelancer (M02-F5a): cinco tabelas novas vazias (equipe_pessoas, equipe_app_links, equipe_pessoa_vinculos, equipe_app_sessoes e equipe_app_eventos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em prestadores e usuarios_administrativos durante a criação, até o COMMIT. Exige a 167; só pelo registro.',
     arquivos: [['precheck', 'database/checks/20261222_171_precheck.sql', '2775ac53cc18d4b2bb53d6273c4368c0f29810276afb09c8b37991328d1ea987'],
       ['migration', 'database/migrations/20261222_171_equipe_app_freelancer.sql', '2bd13b3b8eb1ea1706980f570c4d8e5247dac7793dcc14eacc0dc11dcea5ef60'],
@@ -1077,7 +1088,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '171']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
