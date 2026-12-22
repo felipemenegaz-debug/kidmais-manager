@@ -3,7 +3,9 @@ import { FORMATO_SEGREDO_APP } from './segredo.ts';
 
 const segredo = z.string().regex(FORMATO_SEGREDO_APP);
 const campo = z.string().max(300);
-const endereco = z.object({ cep: campo, logradouro: campo, numero: campo, complemento: campo, bairro: campo, cidade: campo, uf: campo }).strict();
+/** Folga para a contagem em caracteres de conferirEndereco (até 160, e cada um pode ocupar dois aqui). */
+const linha = z.string().max(600);
+const endereco = z.object({ cep: campo, logradouro: linha, numero: campo, complemento: linha, bairro: linha, cidade: linha, uf: campo }).strict();
 
 /**
  * Entrada pelo link pessoal. `como` é o que a tela mostrou: se a situação mudou no meio, nada acontece e a tela relê. Os campos do

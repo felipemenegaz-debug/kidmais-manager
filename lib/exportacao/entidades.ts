@@ -480,7 +480,7 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     equipe_app_eventos: 'Aplicativo do freelancer: registro de segurança de links, entradas e saídas; atendido por pedido específico.',
     // 178 (cadastro pelo aplicativo): o aprovado já sai em festas/profissionais; o pedido pendente ainda não é cadastro do buffet.
     equipe_cadastro_codigos: 'Aplicativo do freelancer: código de divulgação do cadastro; configuração do aplicativo.',
-    equipe_cadastro_pedidos: 'Aplicativo do freelancer: pedidos de cadastro à espera de decisão. Recusado, não guarda dado pessoal; aprovado, guarda só o nascimento até a pessoa entrar, que o buffet nunca vê.',
+    equipe_cadastro_pedidos: 'Aplicativo do freelancer: pedidos de cadastro à espera de decisão. Recusado, não guarda dado pessoal; aprovado, guarda a ligação com o profissional (que já sai no pacote) e, até a pessoa entrar, o nascimento, que o buffet nunca vê.',
     equipe_pessoa_enderecos: 'Aplicativo do freelancer: endereço da conta da pessoa, sem empresa; mesmo critério da conta.',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',

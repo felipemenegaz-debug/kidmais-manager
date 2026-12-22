@@ -8,6 +8,7 @@ import { abrir, autorizar, type Contexto } from '../equipe/service';
 import { localSaoPaulo, veValores } from '../equipe/domain';
 import { idadeEm, IDADE_MINIMA_CADASTRO, MAIORIDADE } from './idade';
 import { cadastroAppInstalado } from './endereco';
+import { criarCodigosAtivos } from './codigos-ativos';
 import { LETRAS_CODIGO, semDdi } from './codigo';
 import { donoPreso, emitirLink } from './painel';
 import { cadastrosSchema, pedidoSchema } from './schema';
@@ -34,6 +35,11 @@ async function buffetDoCodigo(tx: DbExecutor, codigo: string, travar = false) {
   return (await tx.query<{ id: string; nome: string }>(`SELECT e.id,e.nome FROM equipe_cadastro_codigos c JOIN empresas e ON e.id=c.empresa_id AND e.status='ATIVA'
     WHERE c.codigo=$1 AND c.ativo${travar ? ' FOR UPDATE OF c' : ''}`, [codigo])).rows[0] ?? null;
 }
+
+const codigosAtivos = criarCodigosAtivos(limite => withTransaction(async tx => await cadastroAppInstalado(tx)
+  ? (await tx.query<{ codigo: string; empresa_id: string }>("SELECT c.codigo,c.empresa_id FROM equipe_cadastro_codigos c JOIN empresas e ON e.id=c.empresa_id AND e.status='ATIVA' WHERE c.ativo ORDER BY c.codigo LIMIT $1", [limite])).rows : []));
+/** De quem é a cota deste pedido, sem consultar o banco a cada tentativa. Null: código desconhecido até a próxima carga. */
+export async function cotaDoPedido(raw: unknown) { return codigosAtivos(pedidoSchema.parse(raw).codigo); }
 
 /** Empresa do código, para a rota cobrar o limite por buffet. Null: código que não vale, e a rota para ali. */
 export async function empresaDoPedido(raw: unknown) {

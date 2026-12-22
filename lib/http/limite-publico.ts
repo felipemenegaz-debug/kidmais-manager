@@ -180,7 +180,7 @@ export async function limitarPublico(
   return espera === null ? null : respostaDoLimite(espera);
 }
 
-/** Consulta do código de cadastro (contra enumeração). Com origem: antes de ler o pedido, sem `empresaId`. Sem origem: depois de resolver o código. */
+/** Consulta do código de cadastro (contra enumeração). Com origem: antes de ler o pedido, sem `empresaId`. Sem origem: com a empresa do índice em memória. */
 export function limitarConsultaDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId?: string | null) {
   const origem = ipDaRequisicao(request);
   if (empresaId === undefined ? !origem : !!origem) return null;

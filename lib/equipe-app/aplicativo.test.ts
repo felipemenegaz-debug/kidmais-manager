@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appLigado, equipeDesligadaNoCaminho } from '../equipe/caminho-desligado.ts';
+import { criarCodigosAtivos } from './codigos-ativos.ts';
+import { dadosSchema } from './schema.ts';
 import { aoChegar, codigoDoTexto, linkDeCadastro, semDdi, telefoneBr } from './codigo.ts';
 import { cookieApagadoApp, cookieDaSessaoApp, FORMATO_SEGREDO_APP, hashSegredoApp, novoSegredoApp } from './segredo.ts';
 import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto, letras, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos.ts';
@@ -60,6 +62,23 @@ test("corpo: lê JSON pequeno, para de receber acima do limite e recusa JSON inv
 test('termos: a versão vigente está entre as que mostram o contato à Gestão; e o tamanho conta caracteres, como o banco', () => {
   assert.ok(TERMOS_COM_CONTATO.includes(TERMOS_APP_VERSAO));
   assert.deepEqual([letras('\u{20BB7} \u{20BB7}'), semDdi('+55 (61) 90000-0000'), semDdi('5532000000'), semDdi(null)], [3, '61900000000', '5532000000', '']);
+});
+
+test('códigos ativos: uma carga por intervalo, compartilhada; falha da carga deixa o código desconhecido', async () => {
+  let t = 0, cargas = 0, linhas = [{ codigo: 'ABC234', empresa_id: 'a' }];
+  const de = criarCodigosAtivos(async () => { cargas += 1; if (t === 60_000) throw new Error('banco fora'); return linhas; }, () => t);
+  assert.deepEqual(await Promise.all([de('ABC234'), de('ZZZZZZ'), de('ABC234')]), ['a', null, 'a']);
+  for (let k = 0; k < 50; k += 1) await de('ZZZZZZ');
+  assert.equal(cargas, 1);
+  linhas = [{ codigo: 'DEF567', empresa_id: 'b' }]; t = 30_000;
+  assert.deepEqual([await de('DEF567'), await de('ABC234'), cargas], ['b', null, 2]);
+  t = 60_000;
+  assert.deepEqual([await de('ZZZZZZ'), await de('DEF567'), cargas], [null, 'b', 3]);
+});
+
+test('endereço: a entrada aceita 160 caracteres que ocupam dois lugares cada', () => {
+  const e = { cep: '70000000', logradouro: '\u{20BB7}'.repeat(160), numero: '1', complemento: '', bairro: 'Asa', cidade: 'Teste', uf: 'DF' };
+  assert.ok(dadosSchema.safeParse({ nome: 'A B', email: 'a@b.co', telefone: '61900000000', endereco: e }).success);
 });
 
 test('link pessoal que chega com o código do buffet na memória tira o código da frente', () => {

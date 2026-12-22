@@ -43,9 +43,9 @@ const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: n
  */
 test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", { skip: !opt(), timeout: 300_000 }, async () => {
   const c1 = await conectarDescartavel(), c2 = await conectarDescartavel({ travar: false }), c3 = await conectarDescartavel({ travar: false });
-  const tela = new AsyncLocalStorage<Client>();
-  (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v),
-    connect: async () => { const c = tela.getStore() ?? c1; return { query: (sql: string, v?: unknown[]) => c.query(sql, v), release() {} }; } };
+  const tela = new AsyncLocalStorage<Client>(); let consultas = 0;
+  (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => { consultas += 1; return (tela.getStore() ?? c1).query(sql, v); },
+    connect: async () => { const c = tela.getStore() ?? c1; return { query: (sql: string, v?: unknown[]) => { consultas += 1; return c.query(sql, v); }, release() {} }; } };
   const log: string[] = [], originais = { log: console.log, info: console.info, warn: console.warn, error: console.error };
   for (const k of Object.keys(originais) as Array<keyof typeof originais>) console[k] = (...a: unknown[]) => { log.push(format(...a)); originais[k](...a); };
   try {
@@ -54,6 +54,15 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     const privacidadeVersao = usar<{ versaoVigente(d: string): { versao: string } }>("lib/cadastro/documentos-legais.ts").versaoVigente("PRIVACIDADE").versao;
     const termosVersao = usar<{ TERMOS_APP_VERSAO: string }>("lib/equipe-app/textos.ts").TERMOS_APP_VERSAO;
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
+    const pidC3 = (await um("SELECT pg_backend_pid() AS n")).n;
+    /** Espera a outra conexão bater mesmo na trava de c3, até 10 s. */
+    const presa = async () => {
+      for (let k = 0; k < 200; k += 1) {
+        if ((await c1.query("SELECT 1 FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))", [pidC3])).rowCount) return;
+        await new Promise(r => setTimeout(r, 50));
+      }
+      assert.fail("a segunda conexão não chegou à trava");
+    };
     const emTx = porTransacao(c3);
     const A = await emTx(() => empresa(c3, "Buffet Cadastro A " + cod("a"))), B = await emTx(() => empresa(c3, "Buffet Cadastro B " + cod("b")));
     const pessoa = (e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO") => emTx(async () => {
@@ -94,7 +103,7 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     // Pausa com a empresa presa e um envio junto: o envio espera e recebe o código pausado, sem travar os dois.
     await c3.query("BEGIN"); await c3.query("SELECT 1 FROM empresas WHERE id=$1 FOR UPDATE", [A]);
     const juntos = tela.run(c2, () => ped.pedirCadastro(pedido(codigo))).then(() => null, (e: unknown) => e);
-    await new Promise(r => setTimeout(r, 400));
+    await presa();
     await c3.query("UPDATE equipe_cadastro_codigos SET ativo=false WHERE empresa_id=$1", [A]); await c3.query("COMMIT");
     assert.ok(erro(404)(await juntos));
     await ped.comandarCadastros({ acao: "abrir" }, gA());
@@ -180,7 +189,7 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     // Correção de celular começada antes da aprovação: a aprovação espera e vê o número novo.
     await c3.query("BEGIN"); await c3.query("UPDATE equipe_pessoas SET telefone=$2 WHERE cpf=$1", [d.join(""), outro]);
     const espera = tela.run(c2, () => ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: ap.prestadorId }, gA2())).then(() => null, (e: unknown) => e);
-    await new Promise(r => setTimeout(r, 400)); await c3.query("COMMIT");
+    await presa(); await c3.query("COMMIT");
     assert.ok(erro(409, /outros dados/)(await espera));
     await um("UPDATE equipe_pessoas SET telefone=$2,nascimento='1995-03-13' WHERE cpf=$1", [d.join(""), tel]);
     await assert.rejects(ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: ap.prestadorId }, gA()), erro(409, /outros dados/));
@@ -206,7 +215,12 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     await ped.comandarCadastros({ acao: "pausar" }, gB());
     assert.equal(await chamar(pedido(codigoB, { telefone: outro })), 404, "código pausado para antes de gravar");
     await ped.comandarCadastros({ acao: "abrir" }, gB());
-    assert.deepEqual(await conta200("ZZZZZZ"), { 404: 199, 429: 2 }, "os códigos que não valem dividem uma cota só, com o pausado");
+    let livre = ""; for (const x of ["ZZZZZZ", "YYYYYY", "XXXXXX", "WWWWWW"]) if (!livre && !(await um("SELECT 1 AS n FROM equipe_cadastro_codigos WHERE codigo=$1", [x]))) livre = x;
+    assert.ok(livre);
+    assert.deepEqual(await conta200(livre), { 404: 200, 429: 1 }, "os códigos que não valem dividem uma cota só");
+    const antes = consultas;
+    for (const x of [codigo, livre, codigo, livre]) assert.equal(await chamar({ acao: "ver", codigo: x }), 429);
+    assert.equal(consultas, antes, "acima da cota, nada chega ao banco");
     assert.equal(await chamar({ acao: "ver", codigo: codigoB }), 200, "o buffet B segue aberto");
     const saida = log.join("\n");
     for (const x of [tel, outro, ap.segredo, de.segredo, "Marina", d.join("")]) assert.ok(!saida.includes(x), "nada pessoal no log");

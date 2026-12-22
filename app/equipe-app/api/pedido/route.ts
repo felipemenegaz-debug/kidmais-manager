@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
 import { desligada, json, lerCorpo, respostaDeErro, verificarOrigem } from '@/lib/equipe-app/http';
-import { codigoVale, empresaDoPedido, pedirCadastro } from '@/lib/equipe-app/pedidos';
+import { codigoVale, cotaDoPedido, empresaDoPedido, pedirCadastro } from '@/lib/equipe-app/pedidos';
 import { limitarConsultaDeCadastro, limitarPedidoDeCadastro } from '@/lib/http/limite-publico';
 import { rota } from '@/lib/log/rota';
 
@@ -16,9 +16,10 @@ export const POST = rota("/equipe-app/api/pedido", async function POST(request: 
     // Toda chamada conta no limite contra enumeração: o código é curto. Sem origem confiável, conta por buffet, e um buffet não gasta a cota do outro.
     const admissao = limitarConsultaDeCadastro(request);
     if (admissao) return admissao;
-    const corpo = await lerCorpo(request), empresaId = await empresaDoPedido(corpo);
-    const consulta = limitarConsultaDeCadastro(request, empresaId);
+    const corpo = await lerCorpo(request);
+    const consulta = limitarConsultaDeCadastro(request, await cotaDoPedido(corpo));
     if (consulta) return consulta;
+    const empresaId = await empresaDoPedido(corpo);
     codigoVale(empresaId);
     const envio = (corpo as { acao?: unknown }).acao === 'ver' ? null : limitarPedidoDeCadastro(request, empresaId);
     if (envio) return envio;
