@@ -1,8 +1,8 @@
 'use client';
 import {
-    cancelarRenovacaoDeSessao, concluirRenovacaoDeSessao, contextoMudou, encerrarBuscasDaAba, guardarAvisoDeContexto, iniciarRenovacaoDeSessao,
-    encerrarTrocaDeEmpresa, fimDaTrocaEmCurso, iniciarTrocaDeEmpresa, marcaDaSessao, registrarContextoEmpresa, reiniciarContextoEmpresa, saidaDaSessaoEmAndamento,
-    sessaoObsoletaDesde, type MarcaDaSessao,
+    cancelarRenovacaoDeSessao, concluirRenovacaoDeSessao, contextoDaPagina, contextoMudou, encerrarBuscasDaAba, guardarAvisoDeContexto, iniciarRenovacaoDeSessao,
+    encerrarTrocaDeEmpresa, fimDaTrocaEmCurso, iniciarTrocaDeEmpresa, marcaDaSessao, registrarContextoEmpresa, reiniciarContextoEmpresa, renovacaoDeSessaoEmCurso,
+    saidaDaSessaoEmAndamento, sessaoObsoletaDesde, type MarcaDaSessao,
 } from './contexto-empresa-cliente';
 import { conversaSoLeu, dependeDaResposta, ehConsulta } from './consultas-admin';
 import { loginDestaPagina } from './retorno-login';
@@ -12,7 +12,8 @@ type InfoSessao = { ok?: boolean; data?: { usuarioId?: string | null; sessaoId?:
 
 /**
  * Erro das telas administrativas com a causa tipada (lote de importação, plano rev. 2 R2-3). A mensagem é a mesma de
- * antes: quem só lê `message` não muda. `enviado` diz se o pedido chegou a sair para o servidor.
+ * antes: quem só lê `message` não muda. `enviado` diz se o pedido chegou a sair para o servidor. Em leitura, `false` quer
+ * dizer que nada foi entregue, mesmo que o pedido tenha saído (leitura direta, decidirPelaSessao).
  */
 export type TipoErroContexto = 'ENDERECO_EM_VERIFICACAO' | 'SESSAO_NAO_CONFIRMADA' | 'CONTEXTO_MUDOU' | 'SESSAO_ENCERRADA' | 'REDE' | 'RESULTADO_INCERTO' | 'RECUSADA_PELO_CONTEXTO';
 export class ErroContextoAdmin extends Error {
@@ -357,38 +358,36 @@ function pararAntesDoEnvio(escrita: boolean) {
 }
 
 /**
- * fetch das telas administrativas: CSRF + sessão da página (x-kidmais-sessao). Nunca repete uma requisição.
- * Se a empresa/sessão mudar no meio do caminho, descarta a página e deixa um aviso com o resultado REAL:
- *   - mudou antes do envio, ou o servidor recusou pelo contexto antigo → nada foi alterado;
- *   - escrita respondida com sucesso, contexto mudou depois → concluída (dados antigos descartados);
- *   - escrita sem resposta (conexão) ou erro 5xx → resultado incerto;
- *   - falha na confirmação da sessão depois da resposta → nada é entregue ao componente: leitura descartada;
- *     escrita confirmada continua "concluída", 5xx continua incerto, recusa continua recusa.
- * `init.signal` vale para a confirmação prévia, para o pedido e, só em leitura, para a confirmação posterior. Escrita já
- * enviada sempre conclui a confirmação posterior sem o sinal: cancelar a espera nunca descarta a página nem muda o aviso
- * do resultado (9º parecer, P2). Evidência já obtida (sessão encerrada, obsoleta ou outra
- * empresa) segue a regra normal mesmo com o sinal abortado. Sem evidência, a confirmação interrompida termina com o motivo
- * do cancelamento e não descarta a página: nada se sabe sobre a sessão, só que ninguém espera mais a resposta.
+ * Caminho normalizado de uma leitura administrativa (texto relativo de `/api/admin/`, onde o servidor recusa com 409 a
+ * sessão diferente da do cabeçalho); null para qualquer outro endereço, que segue a regra geral de adminFetch.
  */
-export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}, avisoDeSucesso = AVISO_ESCRITA_EM_VERIFICACAO) {
-    const escrita = !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
-    let natureza: Natureza = !escrita ? 'leitura' : ehConsulta(input, init) ? 'consulta' : 'escrita';
-    const conversa = natureza === 'escrita' && dependeDaResposta(input);
-    // Reautenticação e troca de senha renovam a sessão e são confirmadas por quem as chamou.
-    const url = String(input);
-    const renovacao = url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha');
-    // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
-    const origem = escrita ? 'escrita' as const : 'descarte' as const;
-    pararAntesDoEnvio(escrita);
-    const marcaOperacao = marcaDaSessao();
-    const aindaValida = () => !sessaoObsoletaDesde(marcaOperacao) && !saidaDaSessaoEmAndamento();
-    const lidaPrevia = travarNoFim(await confirmarSessao(init.signal));
+function caminhoAdministrativo(input: RequestInfo | URL): string | null {
+    if (typeof input !== 'string' || !input.startsWith('/api/admin/')) return null;
+    const { pathname } = new URL(input, 'http://local');
+    return pathname.startsWith('/api/admin/') ? pathname : null;
+}
+
+/**
+ * Sessão da página para a leitura administrativa que dispensa a confirmação prévia; null = confirma antes, como todo o
+ * resto. Sem await daqui até o envio.
+ */
+function sessaoDaLeituraDireta(signal?: AbortSignal | null): string | null {
+    if (signal?.aborted || fimDaTrocaEmCurso() || saidaDaSessaoEmAndamento() || renovacaoDeSessaoEmCurso()) return null;
+    return contextoDaPagina()?.split(':')[0] || null;
+}
+
+type PedidoConferido = { escrita: boolean; origem: 'escrita' | 'descarte'; signal?: AbortSignal | null; aindaValida: () => boolean };
+/**
+ * Decide o pedido pela sessão lida: antes do envio ou, na leitura direta que não voltou 2xx, depois dele. Síncrona: quem
+ * chama usa o resultado sem outro await no meio. Lança quando nada pode ser enviado nem entregue.
+ */
+function decidirPelaSessao(lidaPrevia: Confirmacao, { escrita, origem, signal, aindaValida }: PedidoConferido) {
     // 15º parecer, P2: "encerrada" cuja marca deixou de valer na volta do await é resposta da sessão anterior a uma troca
     // desta página (obsoleta): nada é enviado e nada vai ao login; a troca decide.
     const previa: Confirmacao = lidaPrevia.estado === 'encerrada' && sessaoObsoletaDesde(lidaPrevia.marca) ? { estado: 'obsoleta' } : lidaPrevia;
     // O estado final do endereço vale antes de qualquer ramo: nada sai, e nada navega nem descarta.
     pararAntesDoEnvio(escrita);
-    if (previa.estado === 'falha' && init.signal?.aborted) throw init.signal.reason;
+    if (previa.estado === 'falha' && signal?.aborted) throw signal.reason;
     // A saída começou durante a confirmação prévia: ela tem precedência sobre qualquer outro resultado (12º parecer).
     if (saidaDaSessaoEmAndamento())
         throw new ErroContextoAdmin('SESSAO_ENCERRADA', escrita ? 'Saindo da sessão. Nada foi enviado.' : 'Saindo da sessão.', false);
@@ -428,15 +427,58 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
         throw new ErroContextoAdmin('CONTEXTO_MUDOU', 'A empresa ou a sessão mudou. Atualizando a página.', false);
     sessaoValida();
     // Sessão confirmada e cancelada antes do envio: nada sai para o servidor, em leitura ou escrita.
-    init.signal?.throwIfAborted();
+    signal?.throwIfAborted();
+    return { data: info.data, marca: previa.marca };
+}
+
+/**
+ * fetch das telas administrativas: CSRF + sessão da página (x-kidmais-sessao). Nunca repete uma requisição.
+ * Se a empresa/sessão mudar no meio do caminho, descarta a página e deixa um aviso com o resultado REAL:
+ *   - mudou antes do envio, ou o servidor recusou pelo contexto antigo → nada foi alterado;
+ *   - escrita respondida com sucesso, contexto mudou depois → concluída (dados antigos descartados);
+ *   - escrita sem resposta (conexão) ou erro 5xx → resultado incerto;
+ *   - falha na confirmação da sessão depois da resposta → nada é entregue ao componente: leitura descartada;
+ *     escrita confirmada continua "concluída", 5xx continua incerto, recusa continua recusa.
+ * A sessão é confirmada antes do envio e depois da resposta. Leitura (GET/HEAD) de `/api/admin/` numa página que já conhece
+ * a própria sessão, sem troca, saída nem renovação em curso, dispensa a de antes (sessaoDaLeituraDireta): o cabeçalho leva
+ * a sessão da página e o servidor recusa se for outra. Com 2xx, a confirmação posterior é a de sempre; sem 2xx ou sem
+ * resposta, uma única confirmação decide como a prévia decidiria (decidirPelaSessao).
+ * `init.signal` vale para a confirmação prévia, para o pedido e, só em leitura, para a confirmação posterior. Escrita já
+ * enviada sempre conclui a confirmação posterior sem o sinal: cancelar a espera nunca descarta a página nem muda o aviso
+ * do resultado (9º parecer, P2). Evidência já obtida (sessão encerrada, obsoleta ou outra
+ * empresa) segue a regra normal mesmo com o sinal abortado. Sem evidência, a confirmação interrompida termina com o motivo
+ * do cancelamento e não descarta a página: nada se sabe sobre a sessão, só que ninguém espera mais a resposta.
+ */
+export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {}, avisoDeSucesso = AVISO_ESCRITA_EM_VERIFICACAO) {
+    const escrita = !['GET', 'HEAD'].includes((init.method ?? 'GET').toUpperCase());
+    let natureza: Natureza = !escrita ? 'leitura' : ehConsulta(input, init) ? 'consulta' : 'escrita';
+    const conversa = natureza === 'escrita' && dependeDaResposta(input);
+    // Reautenticação e troca de senha renovam a sessão e são confirmadas por quem as chamou.
+    const url = String(input);
+    // Na leitura administrativa vale o caminho, e só a autenticação responde a GET: citada na consulta, não conta. Só o
+    // endereço grafado diretamente dispensa a posterior; com `.` ou `..` no caminho, a leitura confirma antes e depois.
+    const caminhoLido = escrita ? null : caminhoAdministrativo(input);
+    const leAutenticacao = caminhoLido?.replace(/\/+$/, '') === '/api/admin/autenticacao';
+    const renovacao = caminhoLido === null ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
+        : url.split(/[?#]/, 1)[0].replace(/\/+$/, '') === '/api/admin/autenticacao';
+    // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
+    const origem = escrita ? 'escrita' as const : 'descarte' as const;
+    pararAntesDoEnvio(escrita);
+    const marcaOperacao = marcaDaSessao();
+    const aindaValida = () => !sessaoObsoletaDesde(marcaOperacao) && !saidaDaSessaoEmAndamento();
+    const pedido: PedidoConferido = { escrita, origem, signal: init.signal, aindaValida };
+    // A leitura da autenticação nunca dispensa a prévia.
+    const sessaoDireta = caminhoLido === null || leAutenticacao ? null : sessaoDaLeituraDireta(init.signal);
+    const previa = sessaoDireta ? null : decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido);
     const headers = new Headers(init.headers);
-    headers.set('x-kidmais-sessao', info.data.sessaoId!);
-    headers.set('x-csrf-token', info.data.csrf ?? '');
+    headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
+    if (previa) headers.set('x-csrf-token', previa.data.csrf ?? '');
+    else headers.delete('x-csrf-token');
     // Última conferência, SEM await daqui até o fetch (12º parecer, P2): uma troca de empresa que começou depois de a
     // confirmação prévia validar a marca (inclusive entre a validação e a retomada desta função) impede o envio. A saída
     // já foi conferida logo depois da retomada, e entre lá e aqui não há await. A reserva da ordem dos envios (F2a) vem
     // depois, para um pedido barrado não ocupar posição.
-    if (previa.estado === 'valida' && sessaoObsoletaDesde(previa.marca))
+    if (previa?.marca && sessaoObsoletaDesde(previa.marca))
         throw erroDaTrocaAntesDoEnvio(escrita);
     const posicaoDaConversa = conversa ? reservarEnvio() : 0;
     let envio: Envio | null = natureza !== 'escrita' || conversa ? null : renovacao ? ENVIO_DE_RENOVACAO : novoEnvio();
@@ -449,6 +491,8 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
             (conversa ? ocuparEnvio(posicaoDaConversa) : envio)?.anotar(AVISO_RESULTADO_INCERTO);
             throw new ErroContextoAdmin('RESULTADO_INCERTO', AVISO_RESULTADO_INCERTO, true);
         }
+        // Leitura direta sem resposta: a sessão decide primeiro, com os erros da confirmação prévia.
+        if (sessaoDireta && !init.signal?.aborted) decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido);
         // Leitura: o MESMO erro de antes (nome, pilha, instanceof), só com a causa tipada anexada.
         if (erro instanceof Error) throw Object.assign(erro, { tipo: 'REDE' as const, enviado: true });
         throw new ErroContextoAdmin('REDE', String(erro), true);
@@ -464,10 +508,19 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     }
     // Daqui em diante vale o que a resposta mostrou: consulta nunca deixa aviso com prioridade de resultado de escrita.
     const origemDoResultado = natureza === 'escrita' ? 'escrita' as const : 'descarte' as const;
+    // Leitura direta sem 2xx: a sessão decide antes de tudo, e esta confirmação, posterior à resposta, vale como a de depois.
+    // Não espera o corpo: ele pode demorar, e a sessão encerrada ou trocada não depende dele.
+    const conferida = sessaoDireta !== null && !resposta.ok ? decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido) : null;
     pararSeEnderecoFinal(natureza, situacao, avisoDeSucesso);
     if (resposta.status === 409) {
         const corpo = await resposta.clone().json().catch(() => null) as { codigo?: string } | null;
         pararSeEnderecoFinal(natureza, situacao, avisoDeSucesso);
+        if (conferida) {
+            // Leitura direta: a espera do corpo veio depois da decisão. O que começou nela é conferido aqui, sem await até o fim.
+            if (saidaDaSessaoEmAndamento()) throw new ErroContextoAdmin('SESSAO_ENCERRADA', 'Saindo da sessão.', false);
+            if (conferida.marca && sessaoObsoletaDesde(conferida.marca)) throw erroDaTrocaAntesDoEnvio(false);
+            init.signal?.throwIfAborted();
+        }
         if (corpo?.codigo === 'AUTENTICACAO_ADMINISTRATIVA') {
             // O servidor recusou ANTES de executar: a página usava uma sessão/empresa que já não é a atual.
             // 15º parecer, P2: com a troca desta página pendente, a recusa é devolvida sem navegar.
@@ -475,7 +528,7 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
             throw new ErroContextoAdmin('RECUSADA_PELO_CONTEXTO', 'A empresa ou a sessão mudou. Nada foi alterado.', true);
         }
     }
-    if (renovacao) return protegerResposta(natureza, resposta, situacao, avisoDeSucesso);
+    if (renovacao || conferida) return protegerResposta(natureza, resposta, situacao, avisoDeSucesso);
     // Nenhum dado chega ao componente sem confirmar que a empresa/sessão continuam as mesmas.
     // Escrita já respondida: a confirmação posterior não é cancelável (igual à base), para o cancelamento da espera não
     // descartar a página. Leitura: cancelável; sem evidência, termina com o motivo do cancelamento.
