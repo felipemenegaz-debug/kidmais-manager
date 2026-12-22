@@ -404,12 +404,13 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
   assert.match(opcoes[1], /^Parcela 3 ·\s*2027-01-23 · R\$\s2\.000,00$/);
 });
 
+const regra = (dias: number | null, assinatura = '2026-12-01') => { const r = dias === null ? null : { dias, assinatura }; return { reconhecida: r, vigente: r }; };
 // D-BX-5: festa em 20/02/2027, última parcela em 23/01. Com 30 dias o prazo é 21/01 e a tela avisa; com 7 (13/02), não.
 for (const [caso, extra, avisa] of [
-  ['30 dias', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30 }, true], ['7 dias', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 7 }, false],
-  ['prazo já passado na assinatura', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30, prazoQuitacaoAssinatura: '2027-01-22' }, 'INFORMA'],
-  ['contrato antigo', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: null }, false], ['Pix à vista', { forma: 'PIX_AVISTA', prazoQuitacaoDias: 30 }, false],
-  ['cobrança encerrada', { forma: 'PIX_PARCELADO', prazoQuitacaoDias: 30, cobranca: { encerrada: true, saldoACobrar: '0', acertoAdministrativoPendente: false } }, false],
+  ['30 dias', { prazoQuitacao: regra(30) }, true], ['7 dias', { prazoQuitacao: regra(7) }, false],
+  ['prazo já passado na assinatura', { prazoQuitacao: regra(30, '2027-01-22') }, 'INFORMA'],
+  ['contrato antigo', { prazoQuitacao: regra(null) }, false], ['Pix à vista', { forma: 'PIX_AVISTA', prazoQuitacao: regra(null) }, false],
+  ['cobrança encerrada', { prazoQuitacao: regra(30), cobranca: { encerrada: true, saldoACobrar: '0', acertoAdministrativoPendente: false } }, false],
 ] as const) test(`D-BX-5: aviso de parcela depois do prazo no Financeiro do contrato: ${caso}`, async () => {
   const base = { numero: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 6315 } } };
   const painel = { valorVigente: '631500', motivos: [], posicao: { obrigacao: '631500', recebido: '311500', estornado: '0', devolvido: '0', liquido: '311500', saldo: '320000', credito: '0', reservado: '0', disponivel: '0' },
@@ -431,9 +432,10 @@ for (const [caso, extra, avisa] of [
 });
 
 test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitação; sem a regra ou com o prazo passado, no dia da festa', async t => {
-  for (const [hoje, dias, esperado] of [['2026-12-03', 30, '2027-01-21'], ['2027-01-21', 30, '2027-01-21'], ['2027-01-22', 30, '2027-02-20'], ['2026-12-03', null, '2027-02-20']] as const) {
+  // A última linha é o intervalo entre a assinatura de uma versão nova (cartão) e o reconhecimento: vale a regra da reconhecida (Pix).
+  for (const [hoje, dias, esperado, forma = 'PIX_PARCELADO'] of [['2026-12-03', 30, '2027-01-21'], ['2027-01-21', 30, '2027-01-21'], ['2027-01-22', 30, '2027-02-20'], ['2026-12-03', null, '2027-02-20'], ['2026-12-03', 30, '2027-01-21', 'CARTAO_CIELO']] as [string, number | null, string, string?][]) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${hoje}T15:00:00Z`) });
-  const extra = { prazoQuitacaoDias: dias }, propostos: string[] = [];
+  const extra = { forma, prazoQuitacao: { ...regra(dias), ...(forma === 'CARTAO_CIELO' ? { vigente: null } : {}) } }, propostos: string[] = [];
   const base = { numero: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 6315 } } };
   const painel = { valorVigente: '631500', motivos: [], posicao: { obrigacao: '631500', recebido: '311500', estornado: '0', devolvido: '0', liquido: '311500', saldo: '320000', credito: '0', reservado: '0', disponivel: '0' },
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
@@ -453,6 +455,12 @@ test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitaçã
   const reprogramar = elementos(render()).find(e => e.props?.type === 'checkbox' && !e.props.checked);
   (reprogramar!.props.onChange as (e: object) => void)({ target: { checked: true } });
   assert.equal(elementos(render()).find(e => e.type === 'input' && e.props.type === 'date')?.props.value, esperado, `estorno: ${hoje}, ${dias}`);
+  if (dias === 30 && hoje === '2026-12-03') {
+    const campo = elementos(render()).find(e => e.type === 'input' && e.props.type === 'date')!;
+    const antes = elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).length;
+    (campo.props.onChange as (e: object) => void)({ target: { value: '2027-02-20' } });
+    assert.equal(elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).length, antes + 1, `estorno depois do prazo avisa: ${forma}`);
+  }
   t.mock.timers.reset();
   }
 });

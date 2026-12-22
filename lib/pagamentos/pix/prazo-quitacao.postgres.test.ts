@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../../comercial/postgres-descartavel.ts";
 import {
-  ambienteAssinatura, assinarComoCliente, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, dia, executor, id, poolNaTransacao, validarAgora, type Cenario,
+  ambienteAssinatura, assinarComoCliente, carregar, catalogoNativo, cenario, congelarEAssinarKidmais, cpfValido, executor, id, poolNaTransacao, validarAgora, type Cenario,
 } from "../../../scripts/integracao-importados-test-support.ts";
 import { travarConfiguracaoAgenda } from "../../agenda/trava-configuracao.ts";
 import { limiteQuitacaoPix, somarDiasCivis } from "../services/prazo-quitacao.ts";
@@ -27,6 +27,8 @@ const MODELO = {
   clausulas: [{ titulo: "Objeto", texto: "Festa em {{festa.data}} das {{festa.inicio}} às {{festa.fim}} ({{festa.pacote}}), {{festa.convidados}} convidados, {{valor.total}}, {{pagamento.condicao}}. {{contratante.tipo_documento}} {{contratante.documento}}." }],
 };
 
+/** Data civil de São Paulo, como a assinatura; o `dia` do apoio usa UTC e erraria entre 21h e meia-noite. */
+const dia = (deslocamento: number) => somarDiasCivis(new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }), deslocamento);
 const repo = () => carregar<typeof import("../../contratos/repositories/contrato.repository.ts")>("lib/contratos/repositories/contrato.repository.ts");
 const empresaServico = () => carregar<typeof import("./prazo-quitacao-empresa.ts")>("lib/pagamentos/pix/prazo-quitacao-empresa.ts");
 const pagamentos = () => carregar<typeof import("../services/pagamento.service.ts")>("lib/pagamentos/services/pagamento.service.ts");
@@ -206,6 +208,33 @@ test("sugestão do Financeiro: um só vencimento é recusado na prévia; prazo q
     await a.query("SET LOCAL session_replication_role = origin");
     const depois = (await pedir({ entrada: 20 })).sugestao;
     assert.deepEqual([depois.prazoQuitacao!.prazoVencido, depois.prazoQuitacao!.prazoPerdido, depois.plano.parcelas.at(-1)!.vencimento], [false, true, dia(5)]);
+  });
+});
+
+test("painel: entre a assinatura de uma versão em cartão e o reconhecimento, cada versão traz a própria regra", { skip: !opt(), timeout: 300_000 }, async () => {
+  await emTx(async () => {
+    const x = await gerar(130, "PIX_PARCELADO");
+    await assinar(x);
+    const { consultarPainelFinanceiro } = carregar<typeof import("../services/financeiro-consulta.service.ts")>("lib/pagamentos/services/financeiro-consulta.service.ts");
+    type Painel = { reconhecida: { id: string }; vigente: { id: string }; prazoQuitacao: Record<"reconhecida" | "vigente", { dias: number; assinatura: string } | null> };
+    const painel = async () => await consultarPainelFinanceiro(x.contratoId, executor(a) as never) as unknown as Painel;
+    const regra = com176 ? { dias: 7, assinatura: await hojeSp() } : null;
+    assert.deepEqual((await painel()).prazoQuitacao, { reconhecida: regra, vigente: regra });
+    const adm = carregar<typeof import("../../contratos/services/administrativo.service.ts")>("lib/contratos/services/administrativo.service.ts");
+    const v2 = (await (adm.operarContrato as unknown as Operar)(x.versaoId, { acao: "nova_versao", tipo: "NOVA_VERSAO", motivo: "Troca para cartão", chaveCriacao: randomUUID() },
+      x.c.token, contexto(), x.c.empresa) as { versaoId: string }).versaoId;
+    await assinar({ ...x, versaoId: v2 });
+    // A troca da forma é escrita direto na versão 2, só neste banco descartável: o que se prova é a leitura do painel.
+    const { hashSnapshotContrato } = carregar<typeof import("../../contratos/services/snapshot-core.ts")>("lib/contratos/services/snapshot-core.ts");
+    const s2 = (await a.query("SELECT snapshot FROM contrato_versoes WHERE id = $1::uuid", [v2])).rows[0].snapshot;
+    s2.comercial.formaPagamentoPretendida = "CARTAO_CIELO";
+    if (s2.comercial.condicaoPagamento) s2.comercial.condicaoPagamento.forma = "CARTAO_CIELO";
+    await a.query("SET LOCAL session_replication_role = replica");
+    await a.query("UPDATE contrato_versoes SET snapshot = $2::jsonb, snapshot_hash = $3 WHERE id = $1::uuid", [v2, JSON.stringify(s2), hashSnapshotContrato(s2)]);
+    await a.query("SET LOCAL session_replication_role = origin");
+    const depois = await painel();
+    assert.deepEqual([depois.reconhecida.id, depois.vigente.id], [x.versaoId, v2]);
+    assert.deepEqual(depois.prazoQuitacao, { reconhecida: regra, vigente: null });
   });
 });
 
