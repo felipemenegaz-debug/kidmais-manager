@@ -18,6 +18,9 @@
 .sugestao{border-color:var(--lilac-accent);color:var(--lilac-accent)}
 .cobertura{font-size:13px;color:var(--secondary-text)}
 .tentar{margin-top:8px}
+/* M02-F1c.5: festas depois do período. Informação, não alerta: sem laranja; em tela estreita o botão desce. */
+.depois{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:16px 0;color:var(--secondary-text)}
+.depois p{margin:0;min-width:0;overflow-wrap:anywhere}
 @media(max-width:600px){
   .linha{grid-template-columns:minmax(0,1fr);padding:16px}
   .situacao{align-items:flex-start;text-align:left;flex-direction:row;flex-wrap:wrap}
