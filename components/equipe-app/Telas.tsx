@@ -77,7 +77,7 @@ export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () 
         <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} /><Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} /><Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
         <button className={e.botao} disabled={enviando}>Salvar</button>
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
-        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p></section>
+        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p><p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p></section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
           <Dado nome="Celular">{d.pessoa.telefone}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>

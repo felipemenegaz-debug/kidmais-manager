@@ -22,7 +22,7 @@ type Profissional = { id: string; nome: string; tipo: string; ativo: boolean };
 
 async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gestao: boolean, podeOperar: boolean) {
   const l = (await tx.query<{ expira_em: Date; ativacoes: number; ultima_ativacao_em: Date | null; vale: boolean }>(`SELECT expira_em,ativacoes,ultima_ativacao_em,
-      (ativacoes<2 AND clock_timestamp()<expira_em) AS vale FROM equipe_app_links WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL`, [empresaId, p.id])).rows[0];
+      (ativacoes<2 AND clock_timestamp()<expira_em AND $3::boolean) AS vale FROM equipe_app_links WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL`, [empresaId, p.id, p.ativo && p.tipo === 'PESSOA'])).rows[0];
   const v = (await tx.query<{ criado_em: Date; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT w.criado_em,q.responsavel_nome,q.responsavel_telefone
     FROM equipe_pessoa_vinculos w JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, p.id])).rows[0];
   const menor = v ? await faixaDeIdadeDoProfissional(tx, { empresaId, prestadorId: p.id }) === 'MENOR_16_17' : false;

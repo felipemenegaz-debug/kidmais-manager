@@ -34,7 +34,7 @@ type R = Record<string, unknown>;
 type Entrou = { resposta: R & { situacao: string }; sessao: null | { token: string; expiraEm: Date } };
 type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<Entrou>; sairDoApp(raw: unknown, token: string | null): Promise<{ encerradas: number }>; atualizarDadosDoApp(raw: unknown, token: string | null): Promise<{ alterados: number }> };
 type Item = R & { buffet: string; funcao: string; inicio: string; valorCentavos: number | null; compensacaoCentavos: number | null };
-type Leitura = { consultarApp(token: string | null): Promise<{ renovadaAte: Date | null; dados: { pessoa: R; buffets: { nome: string }[]; aparelhos: { este: boolean }[]; convites: Item[]; agenda: (Item & { mudou: boolean })[] } }> };
+type Leitura = { consultarApp(token: string | null): Promise<{ renovadaAte: Date | null; dados: { primeiroNome: string; pessoa: R; buffets: { nome: string }[]; aparelhos: { este: boolean }[]; convites: Item[]; agenda: (Item & { mudou: boolean })[] } }> };
 type Painel = { consultarAcessoAoApp(id: string, ctx: Ctx): Promise<R & { disponivel: boolean }>; comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise<R & { segredo?: string }> };
 type Conv = { comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<{ vagas: Array<{ vagaId: string; revisao: number; lista: string }> }> };
 type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
@@ -94,15 +94,16 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       });
     }
     const nomeA = "Buffet Aplicativo A " + cod("a"), nomeB = "Buffet Aplicativo B " + cod("b");
-    const { A, B, baseA, baseB } = await emTx(async () => {
-      const A = await empresa(c3, nomeA), B = await empresa(c3, nomeB);
-      return { A, B, baseA: await comercial(c3, A), baseB: await comercial(c3, B) };
+    const { A, B, C, baseA, baseB } = await emTx(async () => {
+      const A = await empresa(c3, nomeA), B = await empresa(c3, nomeB), C = await empresa(c3, "Buffet Aplicativo C " + cod("c"));
+      return { A, B, C, baseA: await comercial(c3, A), baseB: await comercial(c3, B) };
     });
     const TODAS = ["FESTA_CONSULTAR", "FESTA_OPERAR", "FESTA_CORRIGIR"];
     const gA = await pessoa(A, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão A");
     const opA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR", "FESTA_OPERAR"], "Operador A");
     const verA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR"], "Consulta A");
     const gB = await pessoa(B, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão B");
+    const gC = await pessoa(C, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão C");
     type P = typeof gA;
     let dia = 0, tel = 0;
     const bases = new Map<string, Awaited<ReturnType<typeof comercial>>>([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
@@ -152,6 +153,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
     }
     assert.equal(await plano(A, "PROFISSIONAL", gA.u), "profissional");
     assert.equal(await plano(B, "PREMIUM", gB.u), "premium");
+    assert.equal(await plano(C, "PREMIUM", gC.u), "premium");
 
     const prestador = async (nome: string, g: P = gA, tipo = "PESSOA") => (await eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo, funcoes: ["Monitor"], nome, telefone: "61988887777" }, g.ctx())).prestadorId;
     const emitir = async (id: string, g: P = gA, c = c1) => { const r = await naTela(c, () => painel.comandarAcessoAoApp(id, { acao: "emitir" }, g.ctx())); assert.match(r.segredo!, /^[A-Za-z0-9_-]{43}$/); segredos.push(r.segredo!); return r.segredo!; };
@@ -271,6 +273,12 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.deepEqual(d.convites.map((c) => [c.buffet, c.valorCentavos, c.compensacaoCentavos]).sort(), [[nomeA, 18000, 5000], [nomeB, 22000, 5000]].sort());
       assert.deepEqual(d.agenda.map((a) => [a.buffet, a.funcao, a.mudou]), [[nomeA, "Monitor", false]]);
       assert.ok(!JSON.stringify(d).includes("Família"), "sem nome da família");
+      // A quantidade de consultas não cresce com a quantidade de festas.
+      const consultas = async () => { let n = 0; const q = c1.query; (c1 as { query: unknown }).query = (...a: unknown[]) => { n++; return (q as (...x: unknown[]) => unknown).apply(c1, a); }; try { await leitura.consultarApp(tokenAna); } finally { (c1 as { query: unknown }).query = q; } return n; };
+      const umaFesta = await consultas();
+      for (let i = 0; i < 3; i++) await vagaCom(gA, A, ana, 16000, false);
+      assert.equal((await leitura.consultarApp(tokenAna)).dados.agenda.length, 4);
+      assert.equal(await consultas(), umaFesta);
       // Sessão aberta só pelo link do B não vê nada do A.
       const s2 = await emitir(anaB, gB), so = (await entrar({ acao: "entrar", segredo: s2, como: "ENTRAR" })).sessao!.token;
       const db = (await leitura.consultarApp(so)).dados;
@@ -315,13 +323,19 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const s3 = await emitir(id);
       await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [id]);
       assert.equal((await ver(s3)).situacao, "INDISPONIVEL");
-      assert.deepEqual((await leitura.consultarApp(token)).dados.buffets, [], "cadastro inativo some da sessão");
+      const prazoDe = async () => String((await um("SELECT expira_em::text AS e FROM equipe_app_sessoes WHERE token_hash=$1", [createHash("sha256").update(token).digest("hex")])).e);
+      await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE equipe_app_sessoes SET criada_em=criada_em-interval '2 days',ultima_atividade_em=ultima_atividade_em-interval '2 days',expira_em=expira_em-interval '2 days' WHERE token_hash=$1", [createHash("sha256").update(token).digest("hex")]); });
+      const prazo = await prazoDe(), contatoNovo = { nome: "Fabi Trocada", email: "fabi@aplicativo.test", telefone: "61911112222" };
+      const semBuffet = async (motivo: string) => { await assert.rejects(leitura.consultarApp(token), erro(401), motivo); await assert.rejects(conta.atualizarDadosDoApp(contatoNovo, token), erro(401), motivo); assert.equal(await prazoDe(), prazo, "não renova"); };
+      await semBuffet("único cadastro inativo");
+      assert.equal(((await painel.consultarAcessoAoApp(id, gA.ctx())).link as R).vale, false, "a ficha não diz que o link vale");
       await assert.rejects(painel.comandarAcessoAoApp(id, { acao: "emitir" }, gA.ctx()), erro(409, /inativo/));
       await c3.query("UPDATE prestadores SET ativo=true WHERE id=$1", [id]);
       await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE empresas SET status='SUSPENSA' WHERE id=$1", [A]); });
       assert.equal((await ver(s3)).situacao, "INDISPONIVEL");
-      assert.deepEqual((await leitura.consultarApp(token)).dados.buffets, []);
+      await semBuffet("única empresa suspensa");
       await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("UPDATE empresas SET status='ATIVA' WHERE id=$1", [A]); });
+      assert.equal((await leitura.consultarApp(token)).dados.buffets.length, 1, "volta quando o buffet volta");
       assert.equal((await ver(randomBytes(32).toString("base64url"))).situacao, "INDISPONIVEL");
     });
 
@@ -385,15 +399,15 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const s2 = (await cadastrar(await emitir(a), { ...resp("Paulo Alves"), email: "nina@aplicativo.test" })).sessao!.token;
       assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "Paulo Alves" });
       assert.deepEqual((await painel.consultarAcessoAoApp(a, gA.ctx())).responsavel, { nome: "Paulo Alves", telefone: "61977776666" });
-      // Com o B aberto: responsável diferente para; igual volta, sem mexer no contato.
+      // Com o B aberto, o link do A não religa sem o aparelho da pessoa, nem com tudo certo; no aparelho dela, liga.
       await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "LIGAR" }, s2);
       await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, gA.ctx());
       const s = await emitir(a);
-      await assert.rejects(cadastrar(s, resp("Outra Pessoa")), erro(409, /responsável que você informou/));
+      await assert.rejects(cadastrar(s, { ...resp("Outra Pessoa"), email: "outra@aplicativo.test" }), erro(409, /Já existe uma conta/));
       assert.equal(await ativacoes(a), 0);
-      const s3 = (await cadastrar(s, { ...resp("paulo alves"), email: "outra@aplicativo.test" })).sessao!.token;
-      assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "paulo alves" });
-      assert.deepEqual((await leitura.consultarApp(s3)).dados.pessoa.email, null);
+      assert.deepEqual(await guardado(), { email: "nina@aplicativo.test", responsavel_nome: "Paulo Alves" });
+      await entrar({ acao: "entrar", segredo: s, como: "LIGAR" }, s2);
+      assert.equal((await leitura.consultarApp(s2)).dados.buffets.length, 2);
     });
 
     await t.test("alcance: a sessão de um buffet não vê o contato, não corrige a conta e não derruba aparelho do outro", async () => {
@@ -413,6 +427,17 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const inteira = (await leitura.consultarApp(ambos)).dados;
       assert.deepEqual([inteira.pessoa.parcial, inteira.pessoa.email, inteira.aparelhos.length], [false, "olga@aplicativo.test", 3]);
       assert.deepEqual(await conta.atualizarDadosDoApp({ ...novo, email: "olga2@aplicativo.test" }, ambos), { alterados: 3 });
+      for (const [token, nome] of [[doA, "Olga Pires"], [doB, "Olga no B"]]) {
+        const d = (await leitura.consultarApp(token)).dados;
+        assert.deepEqual([d.pessoa.nome, d.primeiroNome], [nome, "Olga"], "sessão parcial mostra o nome do cadastro dela, não o da conta");
+      }
+      // Buffet novo: a sessão parcial não liga, nem mexe no alcance da inteira; a inteira liga.
+      const nC = await emitir(await prestador("Olga no C", gC), gC);
+      assert.equal((await ver(nC, doA)).situacao, "CONTA_PARCIAL");
+      await assert.rejects(entrar({ acao: "entrar", segredo: nC, como: "LIGAR" }, doA), erro(409));
+      assert.equal((await leitura.consultarApp(ambos)).dados.pessoa.parcial, false);
+      assert.equal((await um("SELECT ativacoes FROM equipe_app_links WHERE token_hash=$1", [createHash("sha256").update(nC).digest("hex")])).ativacoes, 0);
+      assert.equal((await ver(nC, ambos)).situacao, "LIGAR");
       // Outro aparelho só do A está ao alcance do A; o do B segue de pé.
       const doA2 = (await entrar({ acao: "entrar", segredo: await emitir(a), como: "ENTRAR" })).sessao!.token;
       assert.equal((await leitura.consultarApp(doA)).dados.aparelhos.length, 2);
@@ -439,6 +464,17 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       });
       await juntos;
       await assert.rejects(leitura.consultarApp(x.token), erro(401));
+      // Leitura de um aparelho parcial que chega junto com o encerramento dos dois: 401, nunca o contato.
+      const z = await comDois(), parcial = (await entrar({ acao: "entrar", segredo: await emitir(z.a), como: "ENTRAR" })).sessao!.token;
+      let leu: Promise<unknown> = Promise.resolve();
+      await emTx(async () => {
+        await c3.query("SELECT 1 FROM equipe_pessoas WHERE cpf=$1 FOR NO KEY UPDATE", [z.c]);
+        leu = naTela(c2, () => leitura.consultarApp(parcial)).then((r) => r.dados.pessoa, (e) => (e as { status?: number }).status);
+        await new Promise((r) => setTimeout(r, 300));
+        await c3.query("UPDATE equipe_app_sessoes SET encerrada_em=clock_timestamp(),motivo_fim='VINCULO_ENCERRADO' WHERE token_hash=$1", [createHash("sha256").update(parcial).digest("hex")]);
+        await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),motivo_fim='ENCERRADO_PELO_BUFFET',encerrado_por=$2 WHERE pessoa_id=(SELECT id FROM equipe_pessoas WHERE cpf=$1)", [z.c, gA.u]);
+      });
+      assert.equal(await leu, 401);
       const y = await comDois();
       await c3.query("UPDATE prestadores SET ativo=false WHERE id=$1", [y.b]);
       await painel.comandarAcessoAoApp(y.a, { acao: "encerrar" }, gA.ctx());

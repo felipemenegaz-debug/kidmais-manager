@@ -40,8 +40,9 @@ export const AO_ALCANCE = `NOT EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w WHE
 
 export async function travarPessoa(tx: DbExecutor, pessoaId: string) { await tx.query('SELECT 1 FROM equipe_pessoas WHERE id=$1::uuid FOR NO KEY UPDATE', [pessoaId]); }
 
-/** Sessão válida pelo cookie, ou null. `travar` prende a pessoa e a sessão até o COMMIT (quem encerra o acesso espera ou já valeu). */
-export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { travar?: boolean; renovar?: boolean } = {}): Promise<SessaoApp | null> {
+/** Sessão válida pelo cookie, ou null. `comBuffet` exige algum buffet utilizável aberto nela, e sem ele nem renova. `travar` prende a pessoa e a sessão até o COMMIT (quem encerra o acesso espera ou já valeu). */
+type OpcoesDaSessao = { travar?: boolean; renovar?: boolean; comBuffet?: boolean };
+export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: OpcoesDaSessao = {}): Promise<SessaoApp | null> {
   if (!token || !FORMATO_SEGREDO_APP.test(token)) return null;
   if (opcoes.travar) {
     const dona = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_app_sessoes WHERE token_hash=$1', [hashSegredoApp(token)])).rows[0];
@@ -51,6 +52,7 @@ export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefi
   const s = (await tx.query<{ id: string; pessoa_id: string }>(`SELECT id,pessoa_id FROM equipe_app_sessoes
     WHERE token_hash=$1 AND encerrada_em IS NULL AND expira_em>clock_timestamp()${opcoes.travar ? ' FOR UPDATE' : ''}`, [hashSegredoApp(token)])).rows[0];
   if (!s) return null;
+  if (opcoes.comBuffet && !(await tx.query(`SELECT 1 FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} LIMIT 1`, [s.pessoa_id, s.id])).rowCount) return null;
   // Renovação no uso, no máximo uma gravação por hora. Um só relógio para a atividade e o prazo.
   const r = opcoes.renovar ? (await tx.query<{ expira_em: Date }>(`WITH agora AS (SELECT clock_timestamp() AS t)
     UPDATE equipe_app_sessoes x SET ultima_atividade_em=agora.t,expira_em=agora.t+interval '30 days' FROM agora
@@ -58,8 +60,12 @@ export async function lerSessaoApp(tx: DbExecutor, token: string | null | undefi
   return { id: s.id, pessoaId: s.pessoa_id, renovadaAte: r ? new Date(r.expira_em) : null };
 }
 
-export async function exigirSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { travar?: boolean; renovar?: boolean } = {}): Promise<SessaoApp> {
-  const s = await appInstalado(tx) ? await lerSessaoApp(tx, token, opcoes) : null;
+/**
+ * Para ler e comandar. Sempre com a pessoa e a sessão presas: o que se decide aqui vale até o fim da transação, mesmo com um buffet
+ * encerrando ao mesmo tempo. Sem nenhum buffet utilizável (cadastro inativo, empresa suspensa), 401 até ele voltar a valer.
+ */
+export async function exigirSessaoApp(tx: DbExecutor, token: string | null | undefined, opcoes: { renovar?: boolean } = {}): Promise<SessaoApp> {
+  const s = await appInstalado(tx) ? await lerSessaoApp(tx, token, { ...opcoes, travar: true, comBuffet: true }) : null;
   exigir(s, MSG_SESSAO, 401);
   return s;
 }

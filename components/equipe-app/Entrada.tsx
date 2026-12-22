@@ -8,7 +8,7 @@ import { instalar, trocarSegredo, useInstalacao } from './navegador';
 import { Campo, Topo } from './pecas';
 
 /** Primeiro acesso, entrada em outro aparelho e ligação de mais um buffet, pelo link pessoal. */
-export type Situacao = { situacao: 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO' | 'INDISPONIVEL'; buffet?: string; nome?: string; mensagem?: string; cadastro?: { nome: string; telefone: string } };
+export type Situacao = { situacao: 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO' | 'CONTA_PARCIAL' | 'INDISPONIVEL'; buffet?: string; nome?: string; mensagem?: string; cadastro?: { nome: string; telefone: string } };
 export type Versoes = { termosVersao: string; privacidadeVersao: string };
 export const ENTRADA = '/equipe-app/api/entrada';
 

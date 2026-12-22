@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { postarPublico } from '@/components/acesso/token';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
+import { MSG_LIGAR_PARCIAL } from '@/lib/equipe-app/textos';
 import e from './AppEquipe.module.css';
 import { Cadastro, ConfirmarEntrada, ENTRADA, Pronto, SemAcesso, type Situacao, type Versoes } from './Entrada';
 import { trocarSegredo, useSegredo } from './navegador';
@@ -101,12 +102,12 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     else if (s.situacao === 'OUTRA_CONTA') conteudo = <><Topo titulo="Este aparelho está com outra conta" /><main className={e.corpo}><section className={e.card}><p>O link de {s.buffet} é da conta de {s.nome}. Para usar, saia da conta que está aberta aqui.</p>
       <button type="button" className={e.botao} onClick={() => void sairDaConta()}>Sair e abrir o link</button><button type="button" className={e.discreto} onClick={() => sairDoLink()}>Ficar na conta atual</button></section></main></>;
     else conteudo = <><Topo titulo="Este link não abriu" /><main className={e.corpo}><section className={e.card}>
-      <p>{s.situacao === 'OUTRO_CADASTRO' ? `Sua conta já está ligada a outro cadastro em ${s.buffet}. Fale com o buffet para acertar.` : s.mensagem}</p>
+      <p>{s.situacao === 'OUTRO_CADASTRO' ? `Sua conta já está ligada a outro cadastro em ${s.buffet}. Fale com o buffet para acertar.` : s.situacao === 'CONTA_PARCIAL' ? MSG_LIGAR_PARCIAL : s.mensagem}</p>
       <button type="button" className={e.botao} onClick={() => sairDoLink()}>Continuar</button></section></main></>;
   } else if (tela.t === 'pronto') conteudo = <Pronto nome={tela.d.primeiroNome} segredo={linkUsado} aoComecar={() => { setAba('convites'); setAbertoId(null); setLinkUsado(null); setTela({ t: 'dentro', d: tela.d }); trocarSegredo(null); }} />;
   else conteudo = <>
-    {aviso && <p className={`${e.erro} ${e.aviso}`} role="status">{aviso}</p>}
-    {aberto ? <Detalhe f={aberto} voltar={() => window.history.back()} />
+    {aviso && <p className={`${e.erro} ${e.avisoTopo}`} role="status">{aviso}</p>}
+    {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
         : <Perfil d={tela.d} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
