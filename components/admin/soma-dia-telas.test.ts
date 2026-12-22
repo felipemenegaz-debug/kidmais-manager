@@ -115,7 +115,7 @@ test('Página pública: o cartão do Pix à vista usa a conta de tabela da cota�
   assert.equal(chamadas.length, 2, 'valor e aviso do cartão');
   assert.doesNotMatch(tela, /calcularTotalPagamento\( ?valorInformado, "pix_avista", pagamento ?\)/, 'nenhum total do Pix à vista sem as partes');
   assert.match(tela, /Somado ao desconto que o pacote já tem nesta data\./);
-  assert.match(tela, /somaDescontoDiaExibida: pagamentoSomaDia\(form\.formaPagamento, pagamento\)/);
+  assert.match(tela, /somaDescontoDiaExibida: form\.formaPagamento === "pix_avista" && pagamento\.pixAvistaSomaDia === true,/);
   assert.match(tela, /valorFinalExibidoCentavos: Math\.round\(calcularTotalPagamento\(valorInformado, form\.formaPagamento, pagamento, partesDaTabela\)\.total \* 100\)/);
   assert.match(tela, /setRegrasAtualizadas\(falha\.detalhes\.pagamento as RegrasPagamento\);[^}]*setVersaoCotacao\(v => v \+ 1\);/);
   assert.match(tela, /const somaSemCotacao = pagamentoSomaDia\(form\.formaPagamento, pagamento\) && cotacaoEstado === "carregando";\s*if \(\(!origemInterna && totalCalculado === null\) \|\| somaSemCotacao\)/);

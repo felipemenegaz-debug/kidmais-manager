@@ -1223,3 +1223,13 @@ test('177 criação (Astra r3): composição do preço muda e mantém o total de
     assert.match(depois, /O desconto desta forma de pagamento mudou/); assert.match(depois, /Valor do contrato ?R\$ 765,00/);
     await a.submit(); assert.equal(a.state.fechamentos.length, 1);
 });
+test('177 criação (Astra r4): com Pix de 0%, a opção trocada depois da prévia dá 409 e nada é gravado; conferida de novo, cria', async () => {
+    const a = await formulario({}); a.state.valorBase = 1000; a.state.descontoPercentual = 15; (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 0, soma_dia: false };
+    await a.preencher(); a.field('Valor comercial proposto', '850,00'); await a.submit(); await a.aguardarPrevia();
+    (a.state as any).regras = { ...REGRAS_SOMA, pix_avista_percentual: 0 };
+    await a.submit(); await a.aguardarPrevia();
+    assert.equal(a.state.fechamentos.length, 0); assert.equal(a.pedidosCriacao[0].somaDescontoDiaExibida, false);
+    assert.match(a.text(a.render()).replace(/\s+/g, ' '), /O desconto desta forma de pagamento mudou/);
+    await a.submit(); assert.equal(a.state.fechamentos.length, 1); assert.equal(a.pedidosCriacao[1].somaDescontoDiaExibida, true);
+    assert.equal('somaDescontoDia' in a.state.fechamentos[0].condicaoPagamento, false);
+});

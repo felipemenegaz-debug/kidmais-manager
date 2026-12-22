@@ -1547,7 +1547,8 @@ export default function FechamentoWizard({ empresa = null, logo = null, base, at
           ...(form.formaPagamento ? {
             descontoFormaPagamentoExibido: form.formaPagamento === "pix_avista" ? pagamento.pixAvistaPercentual
               : form.formaPagamento === "pix_parcelado" ? pagamento.pixParceladoPercentual : (pagamento.cartaoPercentual ?? 0),
-            somaDescontoDiaExibida: pagamentoSomaDia(form.formaPagamento, pagamento),
+            // A opção do buffet, também com Pix de 0%: se ela mudou no meio do caminho, o servidor pede nova conferência.
+            somaDescontoDiaExibida: form.formaPagamento === "pix_avista" && pagamento.pixAvistaSomaDia === true,
             ...(valorInformado ? { valorFinalExibidoCentavos: Math.round(calcularTotalPagamento(valorInformado, form.formaPagamento, pagamento, partesDaTabela).total * 100) } : {}),
           } : {}),
           condicaoPixPretendida: form.formaPagamento === "pix_parcelado" ? {

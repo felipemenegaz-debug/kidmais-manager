@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { DbExecutor } from '../db/contracts.ts';
 import { executorFalso } from '../acessos/teste-carregador.ts';
 import { calcularCondicaoComercial, calcularDaCondicao, textoPercentualDaForma, type FormaComercial, type PartesDaTabela } from './condicao-pagamento.ts';
-import { formaSomaDia, REGRAS_LEGADAS, REGRAS_NEUTRAS, RegrasPagamentoMudaramError, lerRegrasPagamento, regraConferidaNaCriacao, regraNaCondicao, regraNaRevisao } from './regras-pagamento.ts';
+import { formaSomaDia, opcaoSomaDia, REGRAS_LEGADAS, REGRAS_NEUTRAS, RegrasPagamentoMudaramError, lerRegrasPagamento, regraConferidaNaCriacao, regraNaCondicao, regraNaRevisao } from './regras-pagamento.ts';
 import { calcularTotalPagamento, pagamentoSomaDia } from '../../components/fechamento/calculos.ts';
 import { valorFinalContrato } from '../contratos/services/snapshot-core.ts';
 
@@ -73,9 +73,9 @@ test('página pública: só o Pix à vista soma; parcelado e cartão seguem igua
 });
 
 const EMPRESA = '00000000-0000-4000-8000-000000000001';
-const banco = (soma: boolean | null) => executorFalso([
+const banco = (soma: boolean | null, pix = 10) => executorFalso([
   [/to_regclass\('public\.empresa_regras_pagamento'\)/, () => [{ ok: true }]],
-  [/FROM public\.empresa_regras_pagamento r WHERE empresa_id = \$1::uuid/, () => [{ pix_avista_percentual: 10, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true, soma_dia: soma }]],
+  [/FROM public\.empresa_regras_pagamento r WHERE empresa_id = \$1::uuid/, () => [{ pix_avista_percentual: pix, pix_parcelado_percentual: 3, cartao_rotulo: 'Cielo', desconto_dia_util: true, soma_dia: soma }]],
 ]) as unknown as DbExecutor;
 
 test('a marca nasce só no Pix à vista do buffet que ligou, e a revisão mantém a da condição', async () => {
@@ -114,6 +114,15 @@ test('criação: tela que mostrou outra conta é recusada antes de gravar; pági
   assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA'), { descontoPercentual: 10, somaDescontoDia: true }, 'sem nada mostrado, a regra vigente');
   assert.deepEqual(await regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_PARCELADO', 3, false), { descontoPercentual: 3 });
   await assert.rejects(regraConferidaNaCriacao(banco(true), EMPRESA, 'PIX_AVISTA', 5, true), /mudou de 5% para 10%/);
+});
+
+test('Pix de 0%: a opção que mudou no meio também pede nova conferência, e a condição nasce sem a marca (Astra r4, P2)', async () => {
+  assert.deepEqual([opcaoSomaDia({ ...LIGADA, pixAvistaPercentual: 0 }, 'PIX_AVISTA'), opcaoSomaDia(LIGADA, 'PIX_PARCELADO'), opcaoSomaDia(REGRAS_LEGADAS, 'PIX_AVISTA')], [true, false, false]);
+  const conta = { base: 850, partes: { valorPacoteBase: 1000, valorDescontoPacote: 150, valorAdicionais: 0 }, exibidoCentavos: 85000 };
+  for (const [ligado, exibida] of [[true, false], [false, true]] as const)
+    await assert.rejects(regraConferidaNaCriacao(banco(ligado, 0), EMPRESA, 'PIX_AVISTA', 0, exibida, conta), RegrasPagamentoMudaramError);
+  for (const ligado of [true, false])
+    assert.deepEqual(await regraConferidaNaCriacao(banco(ligado, 0), EMPRESA, 'PIX_AVISTA', 0, ligado, conta), { descontoPercentual: 0 });
 });
 
 test('texto do percentual: igual ao de hoje sem a soma; com ela diz o valor cheio e, no teto, o limite', () => {

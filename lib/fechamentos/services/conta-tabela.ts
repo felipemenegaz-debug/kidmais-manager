@@ -1,6 +1,6 @@
 import { FechamentoServiceError } from "./errors.ts";
-import { calcularCondicaoComercial, centavosComerciais, percentualLegado, type FormaComercial, type PartesDaTabela } from "../../comercial/condicao-pagamento.ts";
-import { formaSomaDia, percentualDaForma, type RegrasPagamento } from "../../comercial/regras-pagamento.ts";
+import { calcularCondicaoComercial, centavosComerciais, CondicaoPagamentoError, percentualLegado, type FormaComercial, type PartesDaTabela } from "../../comercial/condicao-pagamento.ts";
+import { formaSomaDia, opcaoSomaDia, percentualDaForma, type RegrasPagamento } from "../../comercial/regras-pagamento.ts";
 import type { ResumoComercial } from "../../comercial/services";
 import type { FormaPagamentoPretendida } from "../repositories";
 
@@ -44,6 +44,13 @@ export type PagamentoDaPrevia = { descontoPercentual: number; descontoCentavos: 
   /** Só quando a soma valeu nesta conta: o valor cheio sobre o qual o percentual incidiu. */
   baseDescontoCentavos?: number };
 
+/** Valor só mostrado na tela (o cheio antes dos descontos): não vai para coluna numeric(12,2), então não herda o limite dela (Astra r4, P3). */
+function centavosDeExibicao(valor: number) {
+  const centavos = Math.round(valor * 100);
+  if (!Number.isSafeInteger(centavos) || centavos < 0) throw new CondicaoPagamentoError("Valor monetário inválido.");
+  return centavos;
+}
+
 /**
  * F2b: a MESMA conta do contrato (`calcularCondicaoComercial(valorAprovado ?? valorTabela, forma, descontoPercentual)`),
  * sobre o valor que a criação grava (combinado ou tabela: o combinado é antes do desconto, decisão de Felipe 04/12/2026).
@@ -57,8 +64,8 @@ export function pagamentoDaPrevia(valorGravado: number, forma: FormaComercial, r
   return { descontoPercentual: valores.descontoFormaPagamentoPercentual,
     descontoCentavos: centavosComerciais(valores.valorDescontoFormaPagamento, true),
     valorContratoCentavos: centavosComerciais(valores.valorFinalContrato, true),
-    ...(somaDescontoDia ? { somaDescontoDia: true as const } : {}),
-    ...(valores.baseDescontoFormaPagamento == null ? {} : { baseDescontoCentavos: centavosComerciais(valores.baseDescontoFormaPagamento) }) };
+    ...(regras && opcaoSomaDia(regras, forma) ? { somaDescontoDia: true as const } : {}),
+    ...(valores.baseDescontoFormaPagamento == null ? {} : { baseDescontoCentavos: centavosDeExibicao(valores.baseDescontoFormaPagamento) }) };
 }
 
 export type MotivoRevisao = "NEGOCIACAO" | "PIX_PARCELADO";

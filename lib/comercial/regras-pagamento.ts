@@ -55,9 +55,14 @@ export function percentualDaForma(regras: RegrasPagamento, forma: FormaComercial
   return forma === "PIX_AVISTA" ? regras.pixAvistaPercentual : forma === "PIX_PARCELADO" ? regras.pixParceladoPercentual : (regras.cartaoPercentual ?? 0);
 }
 
+/** A opção do buffet (177) para esta forma, seja qual for o percentual: é o que a tela informa e a criação confere. */
+export function opcaoSomaDia(regras: RegrasPagamento, forma: FormaComercial): boolean {
+  return forma === "PIX_AVISTA" && regras.pixAvistaSomaDia === true;
+}
+
 /** O desconto desta forma soma com o do dia? Só o Pix à vista, com a opção ligada e desconto maior que zero. */
 export function formaSomaDia(regras: RegrasPagamento, forma: FormaComercial): boolean {
-  return forma === "PIX_AVISTA" && regras.pixAvistaSomaDia === true && regras.pixAvistaPercentual > 0;
+  return opcaoSomaDia(regras, forma) && regras.pixAvistaPercentual > 0;
 }
 
 /** O que identifica a promoção vigente nas regras (null fora dela). A promoção substitui as três formas. */
@@ -125,7 +130,8 @@ export async function regraNaRevisao(tx: DbExecutor, empresaId: string | null, f
  * Criação com a confirmação da tela: `exibido` é o percentual que o cliente viu para a forma escolhida. Se a regra
  * vigente (ou o legado, sem a 077) diverge, lança RegrasPagamentoMudaramError com as regras atuais, sem gravar nada,
  * para a tela mostrar os valores novos e pedir nova confirmação. Sem `exibido`, igual a regraNaCondicao.
- * `somaExibida`: se a tela somou o Pix ao desconto do dia; diferente da opção vigente também recusa, venha ou não o percentual.
+ * `somaExibida`: a opção do buffet que a tela tinha (vale também com Pix de 0%, em que a conta não muda; Astra r4, P2); diferente da
+ * vigente recusa, venha ou não o percentual.
  * Percentual sem `somaExibida` = página aberta antes da 177, que mostrou a conta sem a soma: com a soma ligada, só passa se o
  * valor não ficar acima do mostrado (o teto da soma pode encarecer quando o desconto do pacote já é muito alto; Astra r2, P1).
  * `conta.exibidoCentavos`: o valor final que a tela mostrou; recalculado com as partes de agora, qualquer diferença recusa. Cobre a
@@ -137,7 +143,7 @@ export async function regraConferidaNaCriacao(tx: DbExecutor, empresaId: string 
   const vigentes = regras ?? REGRAS_LEGADAS;
   const vigente = percentualDaForma(vigentes, forma);
   const soma = formaSomaDia(vigentes, forma);
-  if ((typeof exibido === "number" && vigente !== exibido) || (somaExibida !== undefined && somaExibida !== soma)) {
+  if ((typeof exibido === "number" && vigente !== exibido) || (somaExibida !== undefined && somaExibida !== opcaoSomaDia(vigentes, forma))) {
     throw new RegrasPagamentoMudaramError(exibido ?? vigente, vigente, vigentes);
   }
   const final = (partes: PartesDaTabela | null) => conta && calcularCondicaoComercial(conta.base, forma, vigente, partes).valorFinalContrato;
