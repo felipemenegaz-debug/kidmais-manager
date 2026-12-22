@@ -160,6 +160,15 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   fornecedores: { EMPRESA: "nome servicos telefone email observacoes" },
   festa_fornecimentos: { CONTRATO: "item observacao", SEM_DADO_PESSOAL: "situacao" },
   fornecedor_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
+  // 171 (aplicativo do freelancer): a pessoa da equipe e o responsável dela (16 e 17 anos) não são clientes do buffet; como o
+  // cadastro do profissional da 167, ficam fora da guarda dos clientes (a exclusão a pedido do profissional é fluxo próprio,
+  // marcado nos vínculos e nas sessões). Hashes, versões, tipos, origens e motivos são técnicos; `dados` do histórico nunca leva
+  // CPF, nascimento nem segredo (comentário da 171) e acompanha a pessoa.
+  equipe_pessoas: { EMPRESA: "cpf nome email telefone responsavel_nome responsavel_telefone", SEM_DADO_PESSOAL: "privacidade_versao termos_versao" },
+  equipe_app_links: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_pessoa_vinculos: { SEM_DADO_PESSOAL: "motivo_fim" },
+  equipe_app_sessoes: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_app_eventos: { EMPRESA: "dados", SEM_DADO_PESSOAL: "tipo origem" },
   // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
   // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
   // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).
