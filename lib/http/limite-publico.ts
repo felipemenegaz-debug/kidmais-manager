@@ -135,6 +135,12 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       };
       return (origem ? contarCadastro(`ip:${origem}`, REGRAS.PEDIDO) : null) ?? contarCadastro(`empresa:${empresaId}`, PEDIDO_POR_EMPRESA);
     },
+    /** Consulta do código de cadastro sem origem confiável: teto por buffet, e um só para todos os códigos que não valem. */
+    consultaDeEquipe(empresaId: string | null): number | null {
+      const t = agora(), chave = `consulta:${empresaId ?? "desconhecido"}`;
+      if (!cadastros.has(chave) && semEspaco(cadastros, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(REGRAS.IDENTIDADE.janelaMs / 1000);
+      return contar(cadastros, chave, { ...REGRAS.IDENTIDADE, limite: REGRAS.IDENTIDADE.limite * SEM_ORIGEM_FATOR }, t);
+    },
     tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size,
   };
 }
@@ -171,6 +177,14 @@ export async function limitarPublico(
   const origem = ipDaRequisicao(request);
   const url = request.nextUrl ?? (request.url ? new URL(request.url) : null);
   const espera = limitador.verificar(origem, grupo, await chaveDaEmpresaPublica(url?.searchParams.get("empresa") || null, carregar));
+  return espera === null ? null : respostaDoLimite(espera);
+}
+
+/** Consulta do código de cadastro (contra enumeração). Com origem: antes de ler o pedido, sem `empresaId`. Sem origem: depois de resolver o código. */
+export function limitarConsultaDeCadastro(request: { headers: { get(nome: string): string | null } }, empresaId?: string | null) {
+  const origem = ipDaRequisicao(request);
+  if (empresaId === undefined ? !origem : !!origem) return null;
+  const espera = origem ? limitador.verificar(origem, "IDENTIDADE") : limitador.consultaDeEquipe(empresaId ?? null);
   return espera === null ? null : respostaDoLimite(espera);
 }
 

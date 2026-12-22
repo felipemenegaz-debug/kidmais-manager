@@ -101,7 +101,7 @@ export default function Profissionais() {
             {dados.veValores && <p>Valor padrão: {p.valorPadraoCentavos == null ? 'não informado' : reais(p.valorPadraoCentavos)}</p>}
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}
           </>}
-          {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} telefone={p.telefone} />}
+          {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} />}
         </div>}
       </li>;
     })}</ul>}

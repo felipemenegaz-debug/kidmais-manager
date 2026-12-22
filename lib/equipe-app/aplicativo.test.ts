@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appLigado, equipeDesligadaNoCaminho } from '../equipe/caminho-desligado.ts';
-import { aoChegar, codigoDoTexto, linkDeCadastro, telefoneBr } from './codigo.ts';
+import { aoChegar, codigoDoTexto, linkDeCadastro, semDdi, telefoneBr } from './codigo.ts';
 import { cookieApagadoApp, cookieDaSessaoApp, FORMATO_SEGREDO_APP, hashSegredoApp, novoSegredoApp } from './segredo.ts';
-import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto } from './textos.ts';
+import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto, letras, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos.ts';
 
 test('chave: só liga com as duas em "true"; desligada, páginas, rotas, ícones e acesso pela ficha somem', () => {
   assert.equal(appLigado({}), false);
@@ -55,6 +55,11 @@ test("corpo: lê JSON pequeno, para de receber acima do limite e recusa JSON inv
   const sem_fim = new ReadableStream({ pull(c) { enviados++; c.enqueue(new Uint8Array(4_000)); } });
   await assert.rejects(lerCorpo(pedido(sem_fim)), SyntaxError);
   assert.ok(enviados < 10, "não recebe o resto");
+});
+
+test('termos: a versão vigente está entre as que mostram o contato à Gestão; e o tamanho conta caracteres, como o banco', () => {
+  assert.ok(TERMOS_COM_CONTATO.includes(TERMOS_APP_VERSAO));
+  assert.deepEqual([letras('\u{20BB7} \u{20BB7}'), semDdi('+55 (61) 90000-0000'), semDdi('5532000000'), semDdi(null)], [3, '61900000000', '5532000000', '']);
 });
 
 test('link pessoal que chega com o código do buffet na memória tira o código da frente', () => {

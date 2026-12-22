@@ -2,17 +2,16 @@ import { randomInt } from 'node:crypto';
 import { withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
 import { exigir } from '../festas/domain';
-import { somenteDigitos } from '../acessos/validacao';
 import { versaoVigente } from '../cadastro/documentos-legais';
 import { revalidarTenant } from '../saas/provar-tenant';
 import { abrir, autorizar, type Contexto } from '../equipe/service';
 import { localSaoPaulo, veValores } from '../equipe/domain';
 import { idadeEm, IDADE_MINIMA_CADASTRO, MAIORIDADE } from './idade';
 import { cadastroAppInstalado } from './endereco';
-import { LETRAS_CODIGO } from './codigo';
-import { emitirLink } from './painel';
+import { LETRAS_CODIGO, semDdi } from './codigo';
+import { donoPreso, emitirLink } from './painel';
 import { cadastrosSchema, pedidoSchema } from './schema';
-import { MSG_MENOR_DE_16 } from './textos';
+import { letras, MSG_MENOR_DE_16 } from './textos';
 
 /**
  * Cadastro pelo aplicativo (M02-F5b): a pessoa usa o código do buffet, manda o pedido e a Gestão aprova ou recusa.
@@ -25,21 +24,24 @@ import { MSG_MENOR_DE_16 } from './textos';
  */
 const MSG_CODIGO = 'Não encontramos esse código. Confira com o buffet.';
 const MAXIMO_PENDENTES = 200;
-/** Telefone sem o 55: com e sem ele, é o mesmo celular. O cadastro do profissional guarda dos dois jeitos. */
-const semDdi = (v: string | null) => somenteDigitos(v ?? '').replace(/^55(?=\d{10,11}$)/, '');
+/** O mesmo que semDdi (codigo.ts), no banco. */
 const TELEFONE_SEM_DDI = "regexp_replace(telefone,'^55([0-9]{10,11})$','\\1')";
 const limpo = (v: string) => v.trim().replace(/\s+/g, ' ');
 
 async function buffetDoCodigo(tx: DbExecutor, codigo: string, travar = false) {
+  // Empresa antes do código, como em abrir e pausar: na ordem inversa, envio e pausa juntos se travariam.
+  if (travar) await tx.query('SELECT 1 FROM empresas WHERE id=(SELECT empresa_id FROM equipe_cadastro_codigos WHERE codigo=$1) FOR SHARE', [codigo]);
   return (await tx.query<{ id: string; nome: string }>(`SELECT e.id,e.nome FROM equipe_cadastro_codigos c JOIN empresas e ON e.id=c.empresa_id AND e.status='ATIVA'
     WHERE c.codigo=$1 AND c.ativo${travar ? ' FOR UPDATE OF c' : ''}`, [codigo])).rows[0] ?? null;
 }
 
-/** Empresa do código de um envio, para a rota cobrar o limite por buffet antes de gravar. Null: código que não vale. */
+/** Empresa do código, para a rota cobrar o limite por buffet. Null: código que não vale, e a rota para ali. */
 export async function empresaDoPedido(raw: unknown) {
   const i = pedidoSchema.parse(raw);
   return withTransaction(async tx => (await cadastroAppInstalado(tx) ? await buffetDoCodigo(tx, i.codigo) : null)?.id ?? null);
 }
+
+export function codigoVale(empresaId: string | null): asserts empresaId is string { exigir(empresaId, MSG_CODIGO, 404); }
 
 export async function pedirCadastro(raw: unknown) {
   const i = pedidoSchema.parse(raw);
@@ -48,7 +50,7 @@ export async function pedirCadastro(raw: unknown) {
     exigir(b, MSG_CODIGO, 404);
     if (i.acao === 'ver') return { buffet: b.nome };
     const nome = limpo(i.nome), telefone = semDdi(i.telefone), funcoes = [...new Set(i.funcoes.map(limpo).filter(Boolean))];
-    exigir(nome.length >= 5 && nome.length <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
+    exigir(letras(nome) >= 5 && letras(nome) <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
     exigir(/^\d{10,11}$/.test(telefone), 'Confira o telefone, com DDD.', 400);
     exigir(funcoes.length >= 1 && funcoes.length <= 12 && funcoes.every(f => f.length <= 60), 'Conte o que você faz. Exemplo: monitor, garçom.', 400);
     exigir(Buffer.byteLength(funcoes.join(',')) <= 2000, 'A lista do que você faz ficou comprida. Escreva menos.', 400);
@@ -126,8 +128,7 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
           exigir(usado && semDdi(usado.telefone) === p.telefone, 'O cadastro escolhido mudou. Confira de novo.');
           exigir(usado.ativo, 'Este cadastro está inativo. Reative antes de aprovar.');
           // Quem já usa o aplicativo: o link abre a conta dela, então o pedido só vale com o celular e o nascimento que a conta tem hoje.
-          const dono = (await tx.query<{ telefone: string; nascimento: string }>(`SELECT q.telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento FROM equipe_pessoa_vinculos w
-            JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, usado.id])).rows[0];
+          const dono = await donoPreso(tx, empresaId, usado.id);
           exigir(!dono || (semDdi(dono.telefone) === p.telefone && dono.nascimento === p.nascimento),
             'Este cadastro já usa o aplicativo com outros dados. Confirme com a pessoa e gere o link pela ficha dela. Depois recuse este pedido.');
           jaUsa = !!dono;

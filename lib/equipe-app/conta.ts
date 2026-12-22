@@ -9,7 +9,7 @@ import type { Endereco } from './endereco-texto';
 import { dadosSchema, entradaSchema, sairSchema, type Cadastro } from './schema';
 import { hashSegredoApp, novoSegredoApp } from './segredo';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, eventoApp, exigirSessaoApp, lerSessaoApp, travarPessoa, type SessaoApp } from './sessao';
-import { MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, MSG_RESPONSAVEL, primeiroNome, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos';
+import { letras, MSG_JA_TEM_CONTA, MSG_LINK_INDISPONIVEL, MSG_MENOR_DE_16, MSG_PARCIAL, MSG_RESPONSAVEL, primeiroNome, TERMOS_APP_VERSAO, TERMOS_COM_CONTATO } from './textos';
 
 /**
  * Entrada no aplicativo pelo link pessoal (M02-F5a). A credencial é a posse do link (72 h, 2 ativações).
@@ -101,7 +101,7 @@ const CAMPOS = ['nome', 'email', 'telefone'] as const;
 const nomeLimpo = (v: string) => v.trim().replace(/\s+/g, ' ');
 function contato(i: Contato): Contato {
   const nome = nomeLimpo(i.nome), email = i.email.trim().toLowerCase(), telefone = somenteDigitos(i.telefone);
-  exigir(nome.length >= 5 && nome.length <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
+  exigir(letras(nome) >= 5 && letras(nome) <= 120 && nome.includes(' '), 'Escreva seu nome completo.', 400);
   exigir(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && email.length >= 6 && email.length <= 254, 'Confira o e-mail.', 400);
   exigir(/^\d{10,13}$/.test(telefone), 'Confira o telefone, com DDD.', 400);
   return { nome, email, telefone };
@@ -117,7 +117,7 @@ async function criarPessoa(tx: DbExecutor, i: Cadastro, l: Link) {
   let responsavel: { nome: string; telefone: string } | null = null;
   if (idade < MAIORIDADE) {
     const nome = nomeLimpo(i.responsavelNome ?? ''), telefone = somenteDigitos(i.responsavelTelefone);
-    exigir(nome.length >= 5 && nome.length <= 120 && /^\d{10,13}$/.test(telefone) && i.responsavelAutoriza === true, MSG_RESPONSAVEL, 400);
+    exigir(letras(nome) >= 5 && letras(nome) <= 120 && /^\d{10,13}$/.test(telefone) && i.responsavelAutoriza === true, MSG_RESPONSAVEL, 400);
     responsavel = { nome, telefone };
   }
   exigir(i.aceite, 'Para continuar, leia e aceite os termos e o aviso de privacidade.', 400);

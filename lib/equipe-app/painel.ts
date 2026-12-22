@@ -7,6 +7,7 @@ import { localSaoPaulo, veValores } from '../equipe/domain';
 import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { faixaDeIdadeDoProfissional } from './idade';
 import { textoEndereco } from './endereco-texto';
+import { semDdi } from './codigo';
 import { TERMOS_COM_CONTATO } from './textos';
 import { idSchema, painelSchema } from './schema';
 import { novoSegredoApp } from './segredo';
@@ -21,7 +22,7 @@ import { abertoEm, appInstalado, eventoApp, travarPessoa, VINCULOS_DA_SESSAO } f
  *   abriu outro buffet (ativo) segue aberta, sem este. A pessoa fica presa antes: dois buffets encerrando juntos decidem um de cada vez.
  * - O buffet nunca vê CPF, nascimento nem se a pessoa trabalha em outro lugar.
  */
-type Profissional = { id: string; nome: string; tipo: string; ativo: boolean };
+type Profissional = { id: string; nome: string; telefone: string | null; tipo: string; ativo: boolean };
 
 async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gestao: boolean, podeOperar: boolean) {
   const l = (await tx.query<{ expira_em: Date; ativacoes: number; ultima_ativacao_em: Date | null; vale: boolean }>(`SELECT expira_em,ativacoes,ultima_ativacao_em,
@@ -42,7 +43,7 @@ async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gest
 }
 
 async function profissional(tx: DbExecutor, empresaId: string, id: string, travar: boolean) {
-  const p = (await tx.query<Profissional>(`SELECT id,nome,tipo,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid${travar ? ' FOR UPDATE' : ''}`, [id, empresaId])).rows[0];
+  const p = (await tx.query<Profissional>(`SELECT id,nome,telefone,tipo,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid${travar ? ' FOR UPDATE' : ''}`, [id, empresaId])).rows[0];
   exigir(p, 'Profissional não encontrado.', 404);
   return p;
 }
@@ -58,6 +59,24 @@ export async function consultarAcessoAoApp(prestadorId: string, ctx: Contexto) {
     await revalidarTenant(tx, tenant);
     return r;
   });
+}
+
+/** Conta que usa este cadastro, presa até o COMMIT: uma correção de celular em andamento termina antes ou espera. Null: ninguém entrou. */
+export async function donoPreso(tx: DbExecutor, empresaId: string, prestadorId: string) {
+  const v = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL', [empresaId, prestadorId])).rows[0];
+  if (!v) return null;
+  await travarPessoa(tx, v.pessoa_id);
+  return (await tx.query<{ telefone: string; nascimento: string; termos_versao: string }>("SELECT telefone,to_char(nascimento,'YYYY-MM-DD') AS nascimento,termos_versao FROM equipe_pessoas WHERE id=$1::uuid", [v.pessoa_id])).rows[0];
+}
+/**
+ * Para qual celular a Gestão pode mandar o link. Com a conta já ligada, o link abre a conta: vale o celular dela, se a pessoa aceitou
+ * mostrá-lo; sem o aceite, o do cadastro só serve se for o mesmo. Divergente: nenhum, e a tela pede para confirmar com a pessoa.
+ */
+async function destinoDoLink(tx: DbExecutor, empresaId: string, p: Profissional) {
+  const dono = await donoPreso(tx, empresaId, p.id);
+  if (!dono) return { telefone: p.telefone, confirmar: false };
+  if (TERMOS_COM_CONTATO.includes(dono.termos_versao)) return { telefone: dono.telefone, confirmar: false };
+  return semDdi(dono.telefone) === semDdi(p.telefone) ? { telefone: p.telefone, confirmar: false } : { telefone: null, confirmar: true };
 }
 
 /** Gera o link pessoal de um cadastro já preso (FOR UPDATE), ativo e de pessoa. O anterior deixa de valer. Devolve o segredo, uma única vez. */
@@ -91,8 +110,8 @@ export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx
     const anterior = acao === 'emitir' ? null : (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
       WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id`, [empresaId, p.id, s.usuario_id, motivo])).rows[0];
     if (anterior) await eventoApp(tx, { ...base, linkId: anterior.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
-    let segredo: string | null = null;
-    if (acao === 'emitir') segredo = await emitirLink(tx, { empresaId, prestadorId: p.id, usuarioId: s.usuario_id });
+    let segredo: string | null = null, destino: Awaited<ReturnType<typeof destinoDoLink>> | null = null;
+    if (acao === 'emitir') { destino = await destinoDoLink(tx, empresaId, p); segredo = await emitirLink(tx, { empresaId, prestadorId: p.id, usuarioId: s.usuario_id }); }
     else {
       const dono = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL', [empresaId, p.id])).rows[0];
       if (dono) await travarPessoa(tx, dono.pessoa_id);
@@ -110,6 +129,6 @@ export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx
     const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0].nome;
     const atual = await situacao(tx, empresaId, p, gestao, true);
     await revalidarTenant(tx, tenant);
-    return { ...atual, buffet, ...(segredo ? { segredo } : {}) };
+    return { ...atual, buffet, ...(segredo && destino ? { segredo, destino } : {}) };
   });
 }

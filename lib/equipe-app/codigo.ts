@@ -18,8 +18,10 @@ export function aoChegar(atual: Chegada, hash: string): Chegada {
   if (segredo) return { segredo, codigo: null };
   return hash.startsWith('#c=') ? { ...atual, codigo: codigoDoTexto('/equipe-app' + hash) } : atual;
 }
+/** Telefone só com dígitos e sem o 55: com e sem ele, é o mesmo celular. O cadastro do profissional guarda dos dois jeitos. */
+export const semDdi = (t: string | null | undefined) => (t ?? '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
 /** (61) 90000-0000 a partir dos dígitos guardados, com ou sem 55. */
 export function telefoneBr(t: string | null | undefined) {
-  const d = (t ?? '').replace(/^55(?=\d{10,11}$)/, '');
+  const d = semDdi(t);
   return /^\d{10,11}$/.test(d) ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : t ?? '';
 }

@@ -1,8 +1,8 @@
 import type { NextRequest } from 'next/server';
 import { appLigado } from '@/lib/equipe/caminho-desligado';
-import { desligada, json, lerCorpo, limitarPublico, respostaDeErro, verificarOrigem } from '@/lib/equipe-app/http';
-import { empresaDoPedido, pedirCadastro } from '@/lib/equipe-app/pedidos';
-import { limitarPedidoDeCadastro } from '@/lib/http/limite-publico';
+import { desligada, json, lerCorpo, respostaDeErro, verificarOrigem } from '@/lib/equipe-app/http';
+import { codigoVale, empresaDoPedido, pedirCadastro } from '@/lib/equipe-app/pedidos';
+import { limitarConsultaDeCadastro, limitarPedidoDeCadastro } from '@/lib/http/limite-publico';
 import { rota } from '@/lib/log/rota';
 
 export const runtime = 'nodejs';
@@ -13,14 +13,15 @@ export const POST = rota("/equipe-app/api/pedido", async function POST(request: 
   if (!appLigado()) return desligada();
   try {
     verificarOrigem(request);
-    // Toda chamada conta no limite contra enumeração: o código é curto. O envio conta também no limite por origem e por buffet.
-    const admissao = await limitarPublico(request, 'IDENTIDADE');
+    // Toda chamada conta no limite contra enumeração: o código é curto. Sem origem confiável, conta por buffet, e um buffet não gasta a cota do outro.
+    const admissao = limitarConsultaDeCadastro(request);
     if (admissao) return admissao;
-    const corpo = await lerCorpo(request);
-    if ((corpo as { acao?: unknown } | null)?.acao !== 'ver') {
-      const empresaId = await empresaDoPedido(corpo), limite = empresaId ? limitarPedidoDeCadastro(request, empresaId) : null;
-      if (limite) return limite;
-    }
+    const corpo = await lerCorpo(request), empresaId = await empresaDoPedido(corpo);
+    const consulta = limitarConsultaDeCadastro(request, empresaId);
+    if (consulta) return consulta;
+    codigoVale(empresaId);
+    const envio = (corpo as { acao?: unknown }).acao === 'ver' ? null : limitarPedidoDeCadastro(request, empresaId);
+    if (envio) return envio;
     return json({ ok: true, data: await pedirCadastro(corpo) });
   } catch (error) { return respostaDeErro(error); }
 });

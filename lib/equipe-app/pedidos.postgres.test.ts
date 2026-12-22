@@ -34,7 +34,7 @@ type Cadastros = { disponivel: boolean; codigo: string | null; usamOAplicativo: 
 type Pedidos = { pedirCadastro(raw: unknown): Promise<R>; consultarCadastros(ctx: Ctx): Promise<Cadastros>; comandarCadastros(raw: unknown, ctx: Ctx): Promise<Cadastros> };
 type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<{ resposta: R; sessao: null | { token: string } }>; atualizarDadosDoApp(raw: unknown, token: string | null): Promise<{ alterados: number }> };
 type Leitura = { consultarApp(token: string | null): Promise<{ dados: { pessoa: R & { endereco: R | null } } }> };
-type Painel = { consultarAcessoAoApp(id: string, ctx: Ctx): Promise<R & { contato: null | { telefone: string; endereco: string | null } }> };
+type Painel = { comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise<R & { destino?: { telefone: string | null; confirmar: boolean } }>; consultarAcessoAoApp(id: string, ctx: Ctx): Promise<R & { contato: null | { telefone: string; endereco: string | null } }> };
 const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: number }).status === status && (!re || re.test((e as Error).message));
 
 /**
@@ -90,6 +90,14 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     await assert.rejects(ped.pedirCadastro(pedido(codigo, { nascimento: jovem })), erro(400, /16 anos/));
     await assert.rejects(ped.pedirCadastro(pedido(codigo, { nome: "Marina" })), erro(400, /nome completo/));
     await assert.rejects(ped.pedirCadastro(pedido(codigo, { funcoes: [" "] })), erro(400));
+    await assert.rejects(ped.pedirCadastro(pedido(codigo, { nome: "\u{20BB7} \u{20BB7}" })), erro(400, /nome completo/));
+    // Pausa com a empresa presa e um envio junto: o envio espera e recebe o código pausado, sem travar os dois.
+    await c3.query("BEGIN"); await c3.query("SELECT 1 FROM empresas WHERE id=$1 FOR UPDATE", [A]);
+    const juntos = tela.run(c2, () => ped.pedirCadastro(pedido(codigo))).then(() => null, (e: unknown) => e);
+    await new Promise(r => setTimeout(r, 400));
+    await c3.query("UPDATE equipe_cadastro_codigos SET ativo=false WHERE empresa_id=$1", [A]); await c3.query("COMMIT");
+    assert.ok(erro(404)(await juntos));
+    await ped.comandarCadastros({ acao: "abrir" }, gA());
     await assert.rejects(ped.pedirCadastro(pedido(codigo, { ciente: false })), erro(400, /privacidade/));
     const primeira = await ped.pedirCadastro(pedido(codigo));
     assert.deepEqual(await ped.pedirCadastro(pedido(codigo)), primeira, "repetido responde igual");
@@ -109,7 +117,9 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     const rs = await Promise.allSettled([aprovar(c1, { acao: "aprovar", pedidoId: lista[0].id }), aprovar(c2, { acao: "aprovar", pedidoId: lista[0].id }, gA2)]);
     const bons = rs.filter(r => r.status === "fulfilled");
     assert.equal(bons.length, 1, JSON.stringify(rs.map(r => r.status === "rejected" ? String(r.reason) : "ok")));
+    assert.ok(rs.some(r => r.status === "rejected" && erro(409, /já foi respondido/)(r.reason)), "a outra recebe o conflito, não um erro qualquer");
     const ap = bons[0].value.aprovado!;
+    assert.equal((await um("SELECT count(*)::int AS n FROM equipe_app_links WHERE prestador_id=$1", [ap.prestadorId])).n, 1, "um link ao todo, contando os encerrados");
     assert.deepEqual([ap.nome, ap.telefone], ["Marina Sintética Lopes", tel]);
     assert.equal((await um("SELECT count(*)::int AS n FROM prestadores WHERE empresa_id=$1 AND telefone=$2", [A, tel])).n, 1);
     assert.deepEqual(await um("SELECT estado,nome,telefone,nascimento::text AS nascimento,funcoes,prestador_id FROM equipe_cadastro_pedidos WHERE id=$1", [lista[0].id]),
@@ -161,6 +171,17 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     await assert.rejects(ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: alheio }, gA()), erro(409), "cadastro de outra empresa não serve");
     await um("UPDATE equipe_pessoas SET telefone=$2 WHERE cpf=$1", [d.join(""), outro]);
     await assert.rejects(ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: ap.prestadorId }, gA()), erro(409, /já usa o aplicativo com outros dados/), "link não vai para o celular antigo");
+    // Da recusa à ficha: o link novo vai para o celular da conta; sem o aceite, para nenhum.
+    const naFichaEmitir = async () => (await painel.comandarAcessoAoApp(ap.prestadorId, { acao: "emitir" }, gA())).destino;
+    assert.deepEqual(await naFichaEmitir(), { telefone: outro, confirmar: false });
+    await um("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta4' WHERE cpf=$1", [d.join("")]);
+    assert.deepEqual(await naFichaEmitir(), { telefone: null, confirmar: true });
+    await um("UPDATE equipe_pessoas SET termos_versao=$2,telefone=$3 WHERE cpf=$1", [d.join(""), termosVersao, tel]);
+    // Correção de celular começada antes da aprovação: a aprovação espera e vê o número novo.
+    await c3.query("BEGIN"); await c3.query("UPDATE equipe_pessoas SET telefone=$2 WHERE cpf=$1", [d.join(""), outro]);
+    const espera = tela.run(c2, () => ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: ap.prestadorId }, gA2())).then(() => null, (e: unknown) => e);
+    await new Promise(r => setTimeout(r, 400)); await c3.query("COMMIT");
+    assert.ok(erro(409, /outros dados/)(await espera));
     await um("UPDATE equipe_pessoas SET telefone=$2,nascimento='1995-03-13' WHERE cpf=$1", [d.join(""), tel]);
     await assert.rejects(ped.comandarCadastros({ acao: "aprovar", pedidoId: rep.id, cadastroId: ap.prestadorId }, gA()), erro(409, /outros dados/));
     await um("UPDATE equipe_pessoas SET nascimento='1995-03-12' WHERE cpf=$1", [d.join("")]);
@@ -174,6 +195,19 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     const fila = await Promise.allSettled([c1, c2].map((c, k) => tela.run(c, () => ped.pedirCadastro(pedido(codigo, { telefone: "6390000000" + k })))));
     assert.deepEqual(fila.map(r => r.status).sort(), ["fulfilled", "rejected"]);
     assert.equal((await um("SELECT count(*)::int AS n FROM equipe_cadastro_pedidos WHERE empresa_id=$1 AND estado='PENDENTE'", [A])).n, 200);
+    // Rota inteira sem origem confiável: o buffet A gasta a cota dele (e os códigos errados, a deles) sem fechar o B.
+    const codigoB = (await ped.comandarCadastros({ acao: "abrir" }, gB())).codigo!;
+    process.env.ADMIN_AUTH_ORIGIN = "http://localhost:3999";
+    const { POST } = usar<{ POST(r: unknown, c?: unknown): Promise<Response> }>("app/equipe-app/api/pedido/route.ts"), { NextRequest } = exigirCjs("next/server") as typeof import("next/server");
+    const chamar = async (corpo: R) => (await POST(new NextRequest("http://localhost:3999/equipe-app/api/pedido", { method: "POST", headers: { origin: "http://localhost:3999", "content-type": "application/json" }, body: JSON.stringify(corpo) }), {})).status;
+    const conta200 = async (c: string) => { const n: Record<number, number> = {}; for (let k = 0; k < 201; k += 1) { const st = await chamar({ acao: "ver", codigo: c }); n[st] = (n[st] ?? 0) + 1; } return n; };
+    assert.deepEqual(await conta200(codigo), { 200: 200, 429: 1 });
+    assert.equal(await chamar(pedido(codigoB)), 200);
+    await ped.comandarCadastros({ acao: "pausar" }, gB());
+    assert.equal(await chamar(pedido(codigoB, { telefone: outro })), 404, "código pausado para antes de gravar");
+    await ped.comandarCadastros({ acao: "abrir" }, gB());
+    assert.deepEqual(await conta200("ZZZZZZ"), { 404: 199, 429: 2 }, "os códigos que não valem dividem uma cota só, com o pausado");
+    assert.equal(await chamar({ acao: "ver", codigo: codigoB }), 200, "o buffet B segue aberto");
     const saida = log.join("\n");
     for (const x of [tel, outro, ap.segredo, de.segredo, "Marina", d.join("")]) assert.ok(!saida.includes(x), "nada pessoal no log");
   } finally {

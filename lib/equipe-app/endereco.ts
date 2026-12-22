@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../db/contracts';
 import { exigir } from '../festas/domain';
 import { somenteDigitos } from '../acessos/validacao';
+import { letras } from './textos';
 import { UFS, type Endereco } from './endereco-texto';
 
 /** Endereço da conta do aplicativo (M02-F5b, migration 178). Só a própria pessoa grava; no buffet, só a Gestão vê. */
@@ -15,11 +16,11 @@ export function conferirEndereco(i: Endereco | undefined): Endereco {
   const r: Endereco = { cep: somenteDigitos(i.cep), logradouro: limpo(i.logradouro), numero: limpo(i.numero), complemento: limpo(i.complemento), bairro: limpo(i.bairro),
     cidade: limpo(i.cidade), uf: i.uf.trim().toUpperCase() };
   exigir(/^\d{8}$/.test(r.cep), 'Confira o CEP, com 8 números.', 400);
-  exigir(r.logradouro.length >= 2 && r.logradouro.length <= 160, 'Confira a rua ou quadra.', 400);
-  exigir(r.numero.length >= 1 && r.numero.length <= 20, 'Confira o número. Sem número, escreva S/N.', 400);
-  exigir(r.complemento.length <= 80, 'O complemento ficou comprido. Use até 80 letras.', 400);
-  exigir(r.bairro.length >= 2 && r.bairro.length <= 80, 'Confira o bairro.', 400);
-  exigir(r.cidade.length >= 2 && r.cidade.length <= 80, 'Confira a cidade.', 400);
+  exigir(letras(r.logradouro) >= 2 && letras(r.logradouro) <= 160, 'Confira a rua ou quadra.', 400);
+  exigir(letras(r.numero) >= 1 && letras(r.numero) <= 20, 'Confira o número. Sem número, escreva S/N.', 400);
+  exigir(letras(r.complemento) <= 80, 'O complemento ficou comprido. Use até 80 letras.', 400);
+  exigir(letras(r.bairro) >= 2 && letras(r.bairro) <= 80, 'Confira o bairro.', 400);
+  exigir(letras(r.cidade) >= 2 && letras(r.cidade) <= 80, 'Confira a cidade.', 400);
   exigir((UFS as readonly string[]).includes(r.uf), 'Escolha o estado.', 400);
   return r;
 }

@@ -635,8 +635,8 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores']}}),
   '178': congelar({escopo: 'cadastro do freelancer pelo aplicativo (M02-F5b): três tabelas novas vazias (equipe_cadastro_codigos, equipe_cadastro_pedidos e equipe_pessoa_enderecos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em empresas, prestadores, usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT. Exige a 167 e a 171; só pelo registro.',
     arquivos: [['precheck', 'database/checks/20261222_178_precheck.sql', '9dcfdc2543e77ce773819cb5943814eda9f76f913b04f670fcd6be4c71cc890c'],
-      ['migration', 'database/migrations/20261222_178_equipe_cadastro_app.sql', '218e67782761aa63aa546a9378a779de53fac586ce6e01bc32dbdd58b97fdc5b'],
-      ['postcheck', 'database/checks/20261222_178_postcheck.sql', '0ca6c9e3d16932c6a78316bf4c3b2540c6a3b8c5f8e074a4207f40530cfe4357']],
+      ['migration', 'database/migrations/20261222_178_equipe_cadastro_app.sql', '92f42cfc07ff5c3c6dfb1a56adba1a94968c7e16ca10f583a5aa10cb979d3258'],
+      ['postcheck', 'database/checks/20261222_178_postcheck.sql', '0938834666baeeb28a809297f58efe43b61e8c205a8e04298908cbe70b8e4257']],
     criados: [tabela('equipe_cadastro_codigos'), tabela('equipe_cadastro_pedidos'), tabela('equipe_pessoa_enderecos')],
     // CREATE TABLE no schema; REFERENCES só em tabelas que já existem. Nenhuma tabela existente é alterada. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'prestadores', 'equipe_pessoas']}}),

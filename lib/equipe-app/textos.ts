@@ -8,6 +8,9 @@ export const TERMOS_APP_VERSAO = '2026-12-22-minuta5';
 /** Versões dos termos que dizem que a Gestão vê celular e endereço. Conta que aceitou texto anterior não mostra esses dados ao buffet. */
 export const TERMOS_COM_CONTATO: readonly string[] = ['2026-12-22-minuta5'];
 
+/** Tamanho em caracteres, como o char_length do banco (length do JavaScript conta alguns em dobro). */
+export const letras = (v: string) => [...v].length;
+
 const SEGREDO = /^[A-Za-z0-9_-]{43}$/;
 
 /** Segredo do link colado pela pessoa: aceita o link inteiro, a mensagem do WhatsApp com o link no meio ou só o código. */
