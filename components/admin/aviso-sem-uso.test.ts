@@ -13,8 +13,8 @@ type Uso = typeof import('../../lib/http/uso-da-pagina.ts');
 type Evento = { isTrusted: boolean };
 const SEG = 1000, MIN = 60 * SEG, INICIO = 1_800_000_000_000;
 const g = globalThis as unknown as Record<string, unknown>;
-const antes = { window: g.window, document: g.document, fetch: g.fetch, agora: Date.now };
-test.after(() => { Object.assign(g, { window: antes.window, document: antes.document, fetch: antes.fetch }); Date.now = antes.agora; });
+const antes = { window: g.window, document: g.document, fetch: g.fetch, agora: Date.now, naPagina: performance.now };
+test.after(() => { Object.assign(g, { window: antes.window, document: antes.document, fetch: antes.fetch }); Date.now = antes.agora; performance.now = antes.naPagina; });
 
 /** Página com relógio próprio: `avancar` dispara os temporizadores na ordem; `suspender` só passa a hora. */
 function pagina() {
@@ -29,6 +29,7 @@ function pagina() {
     const agendar = (cada: boolean) => (fn: () => void, ms: number) => { temporizadores.set(proximo, { em: agora + ms, cada: cada ? ms : null, fn }); return proximo++; };
     const cancelar = (id: number) => { temporizadores.delete(id); };
     Date.now = () => agora;
+    performance.now = () => agora - INICIO;
     g.document = doc;
     Object.defineProperty(g, 'localStorage', { configurable: true, writable: true, value: { getItem: (k: string) => armazenado.get(k) ?? null, setItem: (k: string, v: string) => { armazenado.set(k, v); } } });
     g.window = { addEventListener: registrar, removeEventListener: retirar, setInterval: agendar(true), setTimeout: agendar(false), clearTimeout: cancelar, clearInterval: cancelar,

@@ -16,15 +16,16 @@ export const FIM_SEM_USO_MS = 30 * 60_000;
 export const CHAVE_DO_USO = 'kidmais-ultimo-uso';
 const GRAVACAO_MINIMA_MS = 5_000;
 
-/** Entre o uso em outra aba e a chegada da hora aqui: o intervalo de gravação, com folga. */
-const ATRASO_ENTRE_ABAS_MS = 2 * GRAVACAO_MINIMA_MS;
+/** Uso à espera de gravação há mais do que isto não sai mais para as outras abas. */
+const USO_PENDENTE_MAXIMO_MS = 10_000;
+/** O relógio de duas abas (processos do navegador) pode diferir em milissegundos: até aqui, a hora adiantada vale como agora. */
+const FOLGA_ENTRE_ABAS_MS = 1_000;
 
 let ultimoUso = Date.now();
-/** Hora que `ultimoUso` tinha antes de ser trocada por "agora" (relógio atrasado); null quando ele é a hora de um uso. */
-let antesDoAjuste: number | null = null;
-let gravadoEm: number | null = null;
-/** Uso desta aba ainda não gravado: sai no fim do intervalo, ou antes se a página sair ou ficar escondida. */
-let pendente: number | null = null;
+/** `naPagina` e `gravadoEm` são performance.now(): acertar o relógio do computador não os muda. */
+let gravadoEm = -Infinity;
+/** Uso desta aba ainda não gravado: sai no fim do intervalo, ou antes se a página sair. */
+let pendente: { hora: number; naPagina: number } | null = null;
 let gravacao: number | undefined;
 /** Último texto lido ou gravado: cada valor de outra aba é considerado uma vez só. */
 let textoVisto: string | null = null;
@@ -36,43 +37,35 @@ const avisar = () => { for (const ouvinte of [...ouvintes]) ouvinte(); };
 /** Hora no futuro (relógio atrasado depois do uso) conta como agora. */
 function tempoSemUso() {
     const agora = Date.now();
-    if (ultimoUso > agora) {
-        antesDoAjuste = Math.max(antesDoAjuste ?? 0, ultimoUso);
-        ultimoUso = agora;
-    }
+    if (ultimoUso > agora) ultimoUso = agora;
     return agora - ultimoUso;
 }
 
-function esquecerPendente() {
+/** Grava a hora do uso pendente, nunca "agora": um uso velho não reabre outra aba. */
+function gravarPendente() {
+    conferir();
+    const uso = pendente;
     if (gravacao !== undefined) window.clearTimeout(gravacao);
     gravacao = undefined;
     pendente = null;
-}
-
-/** Grava a hora do uso pendente, nunca "agora": um uso antigo não reabre outra aba. */
-function gravarPendente() {
-    conferir();
-    const hora = pendente;
-    esquecerPendente();
-    if (hora === null) return;
-    gravadoEm = Date.now();
+    // Encerrada, ou outra aba já gravou um uso mais novo.
+    if (!uso || encerrada || uso.hora < ultimoUso) return;
+    const idade = Date.now() - uso.hora;
+    if (idade < 0 || Math.max(idade, performance.now() - uso.naPagina) > USO_PENDENTE_MAXIMO_MS) return;
+    gravadoEm = performance.now();
     try {
-        // Outra aba gravou um uso mais novo enquanto este esperava.
-        const guardada = Number(localStorage.getItem(CHAVE_DO_USO));
-        if (guardada >= hora && guardada <= gravadoEm) return;
-        localStorage.setItem(CHAVE_DO_USO, String(hora));
-        textoVisto = String(hora);
+        localStorage.setItem(CHAVE_DO_USO, String(uso.hora));
+        textoVisto = String(uso.hora);
     }
     catch { /* sem armazenamento: vale só esta aba */ }
 }
 
 function marcarUso() {
     ultimoUso = Date.now();
-    antesDoAjuste = null;
-    pendente = ultimoUso;
-    const desdeAGravacao = gravadoEm === null ? GRAVACAO_MINIMA_MS : Math.abs(ultimoUso - gravadoEm);
-    if (desdeAGravacao >= GRAVACAO_MINIMA_MS) gravarPendente();
-    else gravacao ??= window.setTimeout(gravarPendente, GRAVACAO_MINIMA_MS - desdeAGravacao);
+    pendente = { hora: ultimoUso, naPagina: performance.now() };
+    const espera = GRAVACAO_MINIMA_MS - (pendente.naPagina - gravadoEm);
+    if (espera <= 0) gravarPendente();
+    else gravacao ??= window.setTimeout(gravarPendente, espera);
 }
 
 /** Lê direto do armazenamento: aba suspensa ou restaurada pode ter perdido o evento `storage`. */
@@ -81,22 +74,17 @@ function lerOutrasAbas() {
     try { texto = localStorage.getItem(CHAVE_DO_USO); } catch { /* sem armazenamento */ }
     if (texto === null || texto === textoVisto) return;
     textoVisto = texto;
-    const hora = Number(texto);
-    if (!Number.isFinite(hora) || hora <= 0) return;
-    tempoSemUso(); // acerta a hora desta aba antes de comparar
-    const futura = hora > Date.now();
-    // Depois de um ajuste, `ultimoUso` não é um uso: a hora futura se compara com a de antes dele, e a que chega agora
-    // pode ser um pouco anterior ao ajuste.
-    if (antesDoAjuste !== null ? hora <= (futura ? antesDoAjuste : ultimoUso - ATRASO_ENTRE_ABAS_MS) : hora <= ultimoUso) return;
-    ultimoUso = futura ? Date.now() : hora;
-    antesDoAjuste = futura ? hora : null;
-    if (tempoSemUso() < FIM_SEM_USO_MS) encerrada = false;
+    const hora = Number(texto), idade = Date.now() - hora;
+    if (!(idade >= -FOLGA_ENTRE_ABAS_MS && idade < FIM_SEM_USO_MS)) return; // no futuro, vencida ou inválida
+    // Coberta, qualquer hora nova reabre: a desta aba pode ser de antes de o relógio mudar.
+    if (!encerrada && hora <= ultimoUso) return;
+    ultimoUso = hora;
+    encerrada = false;
 }
 
 function conferir() {
     lerOutrasAbas();
     if (ouvintes.size > 0 && tempoSemUso() >= FIM_SEM_USO_MS) encerrada = true;
-    if (encerrada) esquecerPendente();
 }
 
 function aoUsar(evento: Event) {
@@ -117,8 +105,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
         conferir();
         avisar();
     });
+    // Única gravação antes do intervalo: a página acaba aqui.
     window.addEventListener('pagehide', gravarPendente);
-    window.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') gravarPendente(); });
 }
 
 /** true quando a leitura que sai agora não deve contar como atividade. */

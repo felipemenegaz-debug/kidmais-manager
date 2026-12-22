@@ -479,8 +479,9 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
     if (previa) headers.set('x-csrf-token', previa.data.csrf ?? '');
     else headers.delete('x-csrf-token');
-    // Só para a marca vale o método que o navegador envia, que pode vir de um `Request`.
-    const metodo = (init.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    // Só para a marca vale o método que o navegador envia, que pode vir de um `Request`, inclusive de outra janela.
+    const { method: herdado } = input as { method?: unknown };
+    const metodo = (init.method ?? (typeof herdado === 'string' ? herdado : 'GET')).toUpperCase();
     if (['GET', 'HEAD'].includes(metodo) && leituraSemUso()) headers.set(CABECALHO_SEM_USO, '1');
     else headers.delete(CABECALHO_SEM_USO);
     // Última conferência, SEM await daqui até o fetch (12º parecer, P2): uma troca de empresa que começou depois de a
