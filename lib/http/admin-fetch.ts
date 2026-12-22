@@ -358,26 +358,21 @@ function pararAntesDoEnvio(escrita: boolean) {
 }
 
 /**
- * Leitura das rotas que renovam a sessão, sem confirmação posterior. Vale o caminho já normalizado: a rota citada só na
- * consulta não conta. A escrita tem a própria regra em adminFetch.
+ * Caminho normalizado de uma leitura administrativa (texto relativo de `/api/admin/`, onde o servidor recusa com 409 a
+ * sessão diferente da do cabeçalho); null para qualquer outro endereço, que segue a regra geral de adminFetch.
  */
-function leituraDeRenovacao(url: string): boolean {
-    try {
-        return ['/api/admin/autenticacao', '/api/admin/perfil/senha'].includes(new URL(url, 'http://local').pathname.replace(/\/+$/, ''));
-    }
-    catch {
-        return false; // Endereço inválido: o próprio fetch recusa.
-    }
+function caminhoAdministrativo(input: RequestInfo | URL): string | null {
+    if (typeof input !== 'string' || !input.startsWith('/api/admin/')) return null;
+    const { pathname } = new URL(input, 'http://local');
+    return pathname.startsWith('/api/admin/') ? pathname : null;
 }
 
 /**
- * Sessão da página para a leitura que dispensa a confirmação prévia; null = confirma antes, como todo o resto. Sem await
- * daqui até o envio. Só endereço relativo de `/api/admin/`, onde o servidor recusa (409) sessão diferente da do cabeçalho.
+ * Sessão da página para a leitura administrativa que dispensa a confirmação prévia; null = confirma antes, como todo o
+ * resto. Sem await daqui até o envio.
  */
-function sessaoDaLeituraDireta(input: RequestInfo | URL, signal?: AbortSignal | null): string | null {
-    if (typeof input !== 'string' || !input.startsWith('/api/admin/') || signal?.aborted) return null;
-    if (!new URL(input, 'http://local').pathname.startsWith('/api/admin/')) return null;
-    if (fimDaTrocaEmCurso() || saidaDaSessaoEmAndamento() || renovacaoDeSessaoEmCurso()) return null;
+function sessaoDaLeituraDireta(signal?: AbortSignal | null): string | null {
+    if (signal?.aborted || fimDaTrocaEmCurso() || saidaDaSessaoEmAndamento() || renovacaoDeSessaoEmCurso()) return null;
     return contextoDaPagina()?.split(':')[0] || null;
 }
 
@@ -460,15 +455,20 @@ export async function adminFetch(input: RequestInfo | URL, init: RequestInit = {
     const conversa = natureza === 'escrita' && dependeDaResposta(input);
     // Reautenticação e troca de senha renovam a sessão e são confirmadas por quem as chamou.
     const url = String(input);
-    const renovacao = escrita ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha') : leituraDeRenovacao(url);
+    // Na leitura administrativa vale o caminho, e só a autenticação responde a GET: citada na consulta, não conta. Escrita
+    // com `.` ou `..` no caminho, a autenticação confirma antes e depois.
+    const caminhoLido = escrita ? null : caminhoAdministrativo(input);
+    const leAutenticacao = caminhoLido?.replace(/\/+$/, '') === '/api/admin/autenticacao';
+    const renovacao = caminhoLido === null ? url.includes('/api/admin/autenticacao') || url.includes('/api/admin/perfil/senha')
+        : leAutenticacao && url.includes('/api/admin/autenticacao');
     // Aviso de escrita = resultado real da operação: nenhum descarte posterior desta página o apaga (G16).
     const origem = escrita ? 'escrita' as const : 'descarte' as const;
     pararAntesDoEnvio(escrita);
     const marcaOperacao = marcaDaSessao();
     const aindaValida = () => !sessaoObsoletaDesde(marcaOperacao) && !saidaDaSessaoEmAndamento();
     const pedido: PedidoConferido = { escrita, origem, signal: init.signal, aindaValida };
-    // Autenticação e senha renovam a sessão e não têm confirmação posterior: nunca dispensam a prévia.
-    const sessaoDireta = escrita || renovacao ? null : sessaoDaLeituraDireta(input, init.signal);
+    // A leitura da autenticação nunca dispensa a prévia.
+    const sessaoDireta = caminhoLido === null || leAutenticacao ? null : sessaoDaLeituraDireta(init.signal);
     const previa = sessaoDireta ? null : decidirPelaSessao(travarNoFim(await confirmarSessao(init.signal)), pedido);
     const headers = new Headers(init.headers);
     headers.set('x-kidmais-sessao', previa ? previa.data.sessaoId! : sessaoDireta!);
