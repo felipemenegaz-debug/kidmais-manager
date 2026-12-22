@@ -8,6 +8,7 @@ import { operacoesP2 } from "@/lib/financeiro/escritor-p2";
 import { apiErrorResponse, jsonNoStore } from "@/lib/http/api-response";
 import { contextoCrmDaRequest, exigirApiAdminCrmDisponivel, tokenAdmin } from "@/lib/http/admin-crm-api";
 import { withTenantTransaction } from "@/lib/saas/provar-tenant";
+import { pixAConfirmarPorParcela } from "@/lib/pagamentos/pix/parcela/bloqueio";
 import { rota } from "@/lib/log/rota";
 
 export const runtime = "nodejs";
@@ -43,7 +44,9 @@ export const GET = rota("/api/admin/financeiro/contas-receber", async function G
   return consultarFinanceiro(request, async (tx, tenant) => {
     const recebiveis = await listarRecebiveis(tx, tenant.empresaComprovada, hoje);
     const recebido = await recebidoNoMes(tx, tenant.empresaComprovada, hoje);
-    return { recebiveis, resumo: resumo(recebiveis, [], recebido, hoje), operacoes: operacoesP2() };
+    // C2: o estado do Pix vai junto de cada parcela, para a tabela não depender da paginação da faixa "Pix a confirmar".
+    const pix = await pixAConfirmarPorParcela(tx, tenant.empresaComprovada);
+    return { recebiveis: recebiveis.map((r) => ({ ...r, pixAConfirmar: pix.get(r.id) ?? null })), resumo: resumo(recebiveis, [], recebido, hoje), operacoes: operacoesP2() };
   });
 });
 

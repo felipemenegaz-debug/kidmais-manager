@@ -173,11 +173,64 @@ function rotuloNoLimite(rotulo: string, bytes: number) {
   return `${chars.join('')}…`;
 }
 
+const semCaixa = (c: string) => c.toLocaleLowerCase('pt-BR');
+/** Quantos caracteres iniciais todos os rótulos têm em comum (maiúsculas não contam, como na chave da função). */
+function comecoComum(rotulos: string[][]) {
+  const [base, ...outros] = rotulos;
+  let n = 0;
+  while (n < base.length && outros.every((r) => n < r.length && semCaixa(r[n]) === semCaixa(base[n]))) n++;
+  return n;
+}
+/** "começo…trecho" (ou "começo…trecho…"): o trecho nasce no primeiro caractere que distingue o rótulo; o começo ocupa o resto. */
+function rotuloPeloTrecho(rotulo: string, em: number, bytes: number) {
+  const chars = [...rotulo];
+  if (em >= chars.length) return rotuloNoLimite(rotulo, bytes);
+  const livre = bytes - 2 - 3; // aspas e a reticência do meio
+  let trecho = chars.slice(em).join('');
+  if (bytesDoTexto(trecho) > livre / 2) {
+    const parte: string[] = [];
+    for (const c of chars.slice(em)) { if (parte.length && bytesDoTexto(parte.join('') + c) + 3 > livre / 2) break; parte.push(c); }
+    trecho = `${parte.join('')}…`;
+  }
+  const comeco: string[] = [];
+  for (const c of chars.slice(0, em)) { if (bytesDoTexto(comeco.join('') + c) + bytesDoTexto(trecho) > livre) break; comeco.push(c); }
+  return `${comeco.join('')}…${trecho}`;
+}
+/**
+ * Rótulos abreviados para caber em `bytes` cada um, sem que duas funções fiquem com o mesmo nome (M02-F1c.3, P3-1 do Astra r12).
+ * Primeiro o corte simples; os que ficarem iguais entre si são refeitos mostrando o trecho em que diferem, grupo a grupo. Se
+ * ainda sobrar repetido (rótulos montados para isso), um número no fim distingue.
+ */
+export function abreviarRotulos(rotulos: string[], bytes: number): string[] {
+  const saida = rotulos.map((r) => rotuloNoLimite(r, bytes));
+  const repetidos = (indices: number[]) => {
+    const grupos = new Map<string, number[]>();
+    for (const i of indices) { const k = normalizarChave(saida[i]); grupos.set(k, [...(grupos.get(k) ?? []), i]); }
+    return [...grupos.values()].filter((g) => g.length > 1);
+  };
+  const distinguir = (grupo: number[]) => {
+    const em = comecoComum(grupo.map((i) => [...rotulos[i]]));
+    for (const i of grupo) saida[i] = rotuloPeloTrecho(rotulos[i], em, bytes);
+    for (const menor of repetidos(grupo)) if (menor.length < grupo.length) distinguir(menor);
+  };
+  const todos = rotulos.map((_, i) => i);
+  for (const g of repetidos(todos)) distinguir(g);
+  for (let volta = 0; volta < rotulos.length; volta++) {
+    const sobra = repetidos(todos);
+    if (!sobra.length) break;
+    for (const i of sobra.flatMap((g) => g.slice(1))) {
+      const marca = ` (${i + 1})`;
+      saida[i] = `${rotuloNoLimite(`${rotulos[i]}…`, bytes - bytesDoTexto(marca))}${marca}`;
+    }
+  }
+  return saida;
+}
+
 /**
  * Recibo SUGESTAO_APLICADA (r2, P2-1 do Astra): cada função UMA vez, com as duas quantidades (faltavam e pedidas), o rótulo da
  * regra e o resultado que a repetição devolve (vagaIds e criadas). Dimensionado pelo pior caso em bytes: se o lote máximo
- * (60 vagas, 20 funções) com rótulos longos multibyte passar do alvo, os rótulos do recibo são cortados por igual (o recibo
- * guarda o resumo; o rótulo inteiro fica em cada vaga criada). Nunca corta ids nem quantidades.
+ * (60 vagas, 20 funções) com rótulos longos multibyte passar do alvo, os rótulos do recibo são abreviados no mesmo limite, sem
+ * dois iguais (abreviarRotulos; o recibo guarda o resumo; o rótulo inteiro fica em cada vaga criada). Nunca corta ids nem quantidades.
  */
 export function reciboDoLote(r: { regraRevisao: number; faixa: { de: number; ate: number }; convidados: number | null;
   funcoes: Array<{ rotulo: string; faltavam: number; pedidas: number }>; avisos: string[]; vagaIds: string[] }) {
@@ -188,7 +241,7 @@ export function reciboDoLote(r: { regraRevisao: number; faixa: { de: number; ate
   if (tamanhoJsonbTexto(inteiro) <= ALVO_RECIBO_BYTES || !r.funcoes.length) return inteiro;
   const fixo = tamanhoJsonbTexto(montar(r.funcoes.map(() => '')));
   const porRotulo = Math.max(5, Math.floor((ALVO_RECIBO_BYTES - fixo) / r.funcoes.length) + 2);
-  return montar(r.funcoes.map((f) => rotuloNoLimite(f.rotulo, porRotulo)));
+  return montar(abreviarRotulos(r.funcoes.map((f) => f.rotulo), porRotulo));
 }
 
 /**

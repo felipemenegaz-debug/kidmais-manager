@@ -22,7 +22,7 @@ import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
  *   mudou), remarcação, cancelamento, seleção parcial, zero vagas, funções em ajuste, pacote não identificado, isolamento,
  *   capacidade, nenhum valor (vagas nascem sem valor também para a Gestão), convite aberto da F2 intacto, lista com a situação
  *   nova antes do filtro e a prova das 301 festas.
- * - 169 (sem a 170), r2 (P2-3 do Astra): detalhe sem sugestão, lista como na F1b e comando 503 antes de qualquer trava, sem SQL na regra.
+ * - 169 (sem a 170), r2 (P2-3 do Astra): detalhe sem sugestão, lista como na F1b e comando 503 antes das travas da festa, sem SQL na regra.
  * - r2: função só nas vagas (P2-2), faltantes que dependem de ajuste na lista (P2-4), recibo do lote máximo dentro do CHECK da 167
  *   (P2-1), trava do fluxo segurada isoladamente (P3-2) e a 170 reconhecida só pela definição exata do CHECK (P3-3).
  * - 168 (sem a 169): a sugestão some (null) sem SQL nas tabelas da regra; o comando responde 503; a lista segue igual.
@@ -44,7 +44,7 @@ type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitad
 type R = Record<string, unknown>;
 type Fn = { chave: string; rotulo: string; exigidas: number; abertas: number; faltam: number; sobram: number; titularesFaltando: number; foraDoHorario: boolean;
   inicioLocal: string; fimLocal: string; ajuste: null | { motivo: string; mensagem: string }; soNaFesta?: boolean };
-type Sug = null | ({ aplicavel: boolean; regraRevisao: number | null; convidados: number | null } & (
+type Sug = null | ({ aplicavel: boolean; podeEditarRegra: boolean; regraRevisao: number | null; convidados: number | null } & (
   { ok: true; faixa: { de: number; ate: number }; funcoes: Fn[]; faltam: number; sobram: number; titularesFaltando: number; ajustes: number } | { ok: false; motivo: string; mensagem: string }));
 type Leitura = { podeOperar: boolean; sugestao: Sug; vagas: Array<{ id: string; funcao: string; encerrada: boolean; inicio: string; fim: string; titular: unknown }>;
   eventos: Array<{ tipo: string; vagaId: string | null; dados: R }> };
@@ -408,6 +408,12 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       const p = await festaFormal(A, "2028-07-10");
       const s = await sug(p, leA);
       assert.ok(s && s.ok); assert.equal(s.aplicavel, false);
+      // M02-F1c.3: quem pode editar a regra vem dito pelo servidor (só a Gestão), com ou sem sugestão calculada.
+      const legada = await festaFormal(A, "2028-07-10", { ini: "20:00", fim: "23:00", pacote: null });
+      for (const [g, edita] of [[gA, true], [opA, false], [leA, false]] as const) {
+        assert.equal((await sug(p, g))!.podeEditarRegra, edita);
+        assert.equal((await sug(legada, g))!.podeEditarRegra, edita);
+      }
       await assert.rejects(aplicar(p, corpoDe(s), leA), erro(403, /FESTA_OPERAR/));
       await assert.rejects(ler(p, gB), erro(404));
       await assert.rejects(aplicar(p, corpoDe(s), gB), erro(404));
@@ -704,6 +710,24 @@ test("M02-F1c.2: equipe sugerida e criação em lote pelo serviço real (170; 16
       const depois = await contar(p);
       assert.deepEqual(await aplicar(p, corpoDe(s), gC, c1, chave), r, "repetição devolve o mesmo");
       assert.deepEqual(await contar(p), depois);
+    });
+
+    await t.test("M02-F1c.3: festa na faixa sem teto (51 em diante) recebe a sugestão; rótulos que só diferem no fim ficam distintos no recibo gravado", async () => {
+      const revC = Number((await um("SELECT revisao FROM equipe_regras WHERE empresa_id = $1::uuid AND pacote_id = $2::uuid", [C, baseC.pacote])).revisao);
+      const nn = (i: number) => String(i).padStart(2, "0");
+      await naTela(c1, () => rg.salvarRegra({ pacoteId: baseC.pacote, revisao: revC,
+        funcoes: Array.from({ length: 20 }, (_, i) => ({ rotulo: "\u0001".repeat(58) + nn(i), minutosAntes: 0, minutosDepois: 0, valorCentavos: null })),
+        faixas: [{ de: 1, ate: 50, quantidades: [] }, { de: 51, ate: 32767, quantidades: Array.from({ length: 20 }, (_, i) => ({ funcao: i, quantidade: 3 })) }] }, gC.ctx()));
+      const p = await festaFormal(C, "2028-09-21", { convidados: 80 });
+      const s = await sug(p, gC);
+      assert.ok(s && s.ok);
+      assert.deepEqual([s.faixa, s.faltam], [{ de: 51, ate: 32767 }, 60]);
+      assert.equal((await aplicar(p, corpoDe(s), gC)).criadas, 60);
+      const ev = (await c3.query<{ dados: { funcoes: Array<{ funcao: string }> }; b: number }>(
+        "SELECT dados, octet_length(dados::text) AS b FROM festa_equipe_eventos WHERE festa_id = $1::uuid AND tipo = 'SUGESTAO_APLICADA'", [p.festaId])).rows[0];
+      assert.ok(Number(ev.b) <= 8000, `recibo com ${ev.b} bytes`);
+      assert.equal(new Set(ev.dados.funcoes.map((f) => f.funcao)).size, 20, "vinte nomes distintos no histórico");
+      assert.ok(ev.dados.funcoes.every((f, i) => f.funcao.includes("…") && f.funcao.endsWith(nn(i))));
     });
   } finally {
     barreira = null;

@@ -256,8 +256,16 @@ test("guarda C1: o sistema nunca grava dinheiro sozinho; só o clique (confirmac
   assert.equal(/'DELETE'|"DELETE"|excluir/.test(adaptador), false, "o adaptador não exclui cobrança");
   assert.equal(/excluir/.test(readFileSync(join(raiz, "lib/pagamentos/pix/provedor/contrato.ts"), "utf8")), false);
   assert.deepEqual(usam(/pix\/parcela\/(conciliacao|emissao)/).filter((f) => f.startsWith("app/api/admin/")), []);
-  // A rota da família segue só de leitura: não emite cobrança no provedor.
-  assert.equal(/emitirPixDaParcela|parcela\/emissao/.test(readFileSync(join(raiz, "app/b/[empresa]/minha-festa/api/pix/route.ts"), "utf8")), false);
+  // C2 (21/12/2026): a rota da família emite a cobrança da parcela só no POST, depois de conferir na transação que a
+  // parcela é do contrato da sessão (prepararPixDaFamilia). O GET segue só de leitura. Nenhuma rota grava recebimento.
+  const familia = readFileSync(join(raiz, "app/b/[empresa]/minha-festa/api/pix/route.ts"), "utf8");
+  const inicioPost = familia.indexOf("export const POST");
+  assert.ok(inicioPost > 0);
+  assert.equal(/emitirPixDaParcela\(/.test(familia.slice(0, inicioPost)), false, "o GET não emite");
+  const corpoPost = familia.slice(inicioPost);
+  assert.equal((corpoPost.match(/emitirPixDaParcela\(/g) ?? []).length, 1);
+  assert.ok(corpoPost.indexOf("prepararPixDaFamilia(") >= 0 && corpoPost.indexOf("prepararPixDaFamilia(") < corpoPost.indexOf("emitirPixDaParcela("), "confere o contrato antes de emitir");
+  assert.equal(/registrarRecebimento\w*\(|confirmarRecebimentoPix/.test(familia), false);
 });
 
 test("guarda: o QR estático é bloqueado nas duas entradas quando há cobrança automática ou conferência", () => {

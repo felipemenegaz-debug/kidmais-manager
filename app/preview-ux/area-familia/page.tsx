@@ -25,12 +25,14 @@ const DADOS: MinhaFesta = {
   assinadoEmPapel: false,
   assinadoPeloClienteEmPapel: "Você assinou o contrato em papel em 10/11/2026. O buffet assinou eletronicamente.",
   pagamentos: {
-    totalCentavos: 680000, pagoCentavos: 340000, saldoCentavos: 340000,
+    totalCentavos: 780000, pagoCentavos: 340000, saldoCentavos: 440000,
     parcelas: [
-      { id: "p1", numero: 1, vencimento: "2026-10-10", valorCentavos: 340000, pagoCentavos: 340000, saldoCentavos: 0, estado: "PAGA", pix: false },
-      { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true },
+      { id: "p1", numero: 1, vencimento: "2026-10-10", valorCentavos: 340000, pagoCentavos: 340000, saldoCentavos: 0, estado: "PAGA", pix: false, pixModo: "CHAVE", emConfirmacao: false, cobrancaAberta: false },
+      { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true, pixModo: "CHAVE", emConfirmacao: false, cobrancaAberta: false },
+      { id: "p3", numero: 3, vencimento: "2026-12-05", valorCentavos: 50000, pagoCentavos: 0, saldoCentavos: 50000, estado: "EM_ABERTO", pix: true, pixModo: "ASAAS", emConfirmacao: false, cobrancaAberta: true },
+      { id: "p4", numero: 4, vencimento: "2026-12-08", valorCentavos: 50000, pagoCentavos: 0, saldoCentavos: 50000, estado: "EM_ABERTO", pix: true, pixModo: "ASAAS", emConfirmacao: true, cobrancaAberta: true },
     ],
-    proxima: { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true },
+    proxima: { id: "p2", numero: 2, vencimento: "2026-12-01", valorCentavos: 340000, pagoCentavos: 0, saldoCentavos: 340000, estado: "EM_ABERTO", pix: true, pixModo: "CHAVE", emConfirmacao: false, cobrancaAberta: false },
   },
   papel: "CONTRATANTE",
   acoes: {

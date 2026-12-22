@@ -11,7 +11,7 @@ import { reconciliarEquipe } from '../contratos/services/equipe-cancelamento.ser
 import { revogarOfertasAbertas } from '../contratos/services/equipe-ofertas-invalidar';
 import {
   FUSO, MSG_TURNO_VAZIO, foraDoHorario, janelaDaFesta, localSaoPaulo, mensagemForaDoHorario, mudancas, previsto, refDoSnapshot,
-  textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, type Intervalo, type RefFesta, type RefVaga,
+  podeEditarRegra, textoPrevisto, turnoLocal, turnoSugerido, turnoVazio, veValores, type Intervalo, type RefFesta, type RefVaga,
 } from './domain';
 import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
 import { diaEHora } from './convites-mensagem';
@@ -245,7 +245,7 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, em: e.criado_em, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
     const abertas = saida.filter(v => !v.encerrada);
     const podeOperar = caps.includes('FESTA_OPERAR') && !cancelada && !removida;
-    const sugestao = await sugestaoDaLeitura(tx, empresaId, c.snapshot, abertas.map(v => ({ funcao: v.funcao, temTitular: !!v.titular })), podeOperar);
+    const sugestao = await sugestaoDaLeitura(tx, empresaId, c.snapshot, abertas.map(v => ({ funcao: v.funcao, temTitular: !!v.titular })), podeOperar, podeEditarRegra(tenant.papelAtual));
     await revalidarTenant(tx, tenant);
     return {
       festaId, versaoId: c.versao_id, horarioFesta: { data: ref.data, inicio: ref.inicio, fim: ref.fim }, horarioInformado: janela !== null, cancelada, removida,
@@ -267,14 +267,14 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
  * Equipe sugerida no detalhe (M02-F1c.2). Só leitura: nenhum INSERT/UPDATE e nada além da retomada que a F1 já fazia.
  * Sem a 169 E a 170 (r2, P2-3 do Astra: uma conferência de catálogo, antes de qualquer SQL nas tabelas da regra), devolve null e
  * a tela fica como hoje. "aplicavel" exige quem pode operar a festa e uma sugestão calculada.
- * Nunca há valor: a regra é lida sem os valores padrão.
+ * Nunca há valor: a regra é lida sem os valores padrão. "podeEditarRegra" (M02-F1c.3) diz se o link da regra é para mudar ou só ver.
  */
-async function sugestaoDaLeitura(tx: DbExecutor, empresaId: string, snapshot: unknown, abertas: VagaAberta[], podeOperar: boolean) {
+async function sugestaoDaLeitura(tx: DbExecutor, empresaId: string, snapshot: unknown, abertas: VagaAberta[], podeOperar: boolean, editaRegra: boolean) {
   if (!await sugestaoInstalada(tx)) return null;
   const entrada = entradaDoSnapshot(snapshot);
   const regra = entrada.pacoteId ? (await regrasDosPacotes(tx, empresaId, [entrada.pacoteId])).get(entrada.pacoteId) ?? null : null;
   const s = sugestaoDaFesta(entrada, regra, abertas);
-  return { aplicavel: podeOperar && s.ok, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
+  return { aplicavel: podeOperar && s.ok, podeEditarRegra: editaRegra, regraRevisao: regra?.revisao ?? null, convidados: entrada.convidados, ...s };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -540,8 +540,9 @@ export async function comandarEquipe(festaId: string, raw: unknown, ctx: Context
   return withTransaction(async tx => {
     const { s, tenant } = await abrir(tx, ctx, true);
     await autorizar(tx, tenant, 'FESTA_OPERAR');
-    // M02-F1c.2: o lote da sugestão só existe com a regra (169) e o recibo (170); conferido no catálogo antes de qualquer trava
-    // de linha e antes de qualquer SQL nas tabelas da regra. Sem eles nada foi gravado por esse comando, então não há replay.
+    // M02-F1c.2: o lote da sugestão só existe com a regra (169) e o recibo (170). Sem eles o 503 antecede as travas DA FESTA
+    // (fechamento, contrato e fluxo, abaixo) e qualquer SQL nas tabelas da regra; a sessão e o vínculo já foram travados e
+    // conferidos em abrir(). Sem os dois nada foi gravado por esse comando, então não há replay.
     if (i.acao === 'aplicar_sugestao') exigir(await sugestaoInstalada(tx), MSG_SUGESTAO_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const pre = await festaNoTenant(tx, empresaId, festaId);

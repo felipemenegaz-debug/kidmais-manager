@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Regra } from './regra-calculo.ts';
-import { type EntradaDaFesta, compararSugestao, conferirSelecao, entradaDoSnapshot, MAX_VAGAS_LOTE, mesmaPrevia, previaDe, reciboDoLote, sugestaoDaFesta, tamanhoJsonbTexto, LIMITE_RECIBO_BYTES } from './sugestao.ts';
+import { abreviarRotulos, type EntradaDaFesta, compararSugestao, conferirSelecao, entradaDoSnapshot, MAX_VAGAS_LOTE, mesmaPrevia, previaDe, reciboDoLote, sugestaoDaFesta, tamanhoJsonbTexto, LIMITE_RECIBO_BYTES } from './sugestao.ts';
 
 /** M02-F1c.2: comparação pura da regra com as vagas abertas, a mesma no detalhe, na lista e na confirmação. */
 const P = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
@@ -127,4 +127,33 @@ test('r2 (P2-1 do Astra): recibo do lote cabe no CHECK da 167 no lote máximo (6
   // O tamanho calculado é o do texto que o jsonb devolve (", " e ": "), conferido contra o JSON compacto + separadores.
   const amostra = { a: [1, 'x"y', { b: 'ç\n' }], c: null };
   assert.equal(tamanhoJsonbTexto(amostra), Buffer.byteLength('{"a": [1, "x\\"y", {"b": "ç\\n"}], "c": null}'));
+});
+
+test('M02-F1c.3 (P3-1 do Astra r12): rótulos abreviados no recibo não ficam iguais e mostram o trecho que distingue', () => {
+  const ids = Array.from({ length: 60 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  const nn = (i: number) => String(i).padStart(2, '0');
+  const e = '🎉';
+  const casos: Array<[string, (i: number) => string]> = [
+    ['no fim (o caso do Astra)', (i) => e.repeat(58) + nn(i)],
+    ['no meio', (i) => e.repeat(29) + nn(i) + e.repeat(29)],
+    ['no começo', (i) => nn(i) + e.repeat(58)],
+  ];
+  for (const [nome, rotulo] of casos) {
+    const r = reciboDoLote({ regraRevisao: 1, faixa: { de: 51, ate: 32767 }, convidados: 80, avisos: ['FORA_DO_HORARIO'], vagaIds: ids,
+      funcoes: Array.from({ length: 20 }, (_, i) => ({ rotulo: rotulo(i), faltavam: 3, pedidas: 3 })) });
+    assert.ok(tamanhoJsonbTexto(r) <= 7900, nome);
+    assert.equal(new Set(r.funcoes.map((f) => f.funcao)).size, 20, `${nome}: vinte nomes distintos`);
+    r.funcoes.forEach((f, i) => { assert.ok(f.funcao.includes(nn(i)), `${nome}: ${f.funcao}`); assert.ok(f.funcao.includes('…')); });
+    assert.equal(r.resultado.criadas, 60);
+  }
+  // Diferenças em pontos diferentes: cada grupo mostra o trecho dele; quem só é o começo do outro também se distingue.
+  const p = 'a'.repeat(30);
+  const varios = [`${p}${p}1`, `${p}${p}2`, `${p}b${p}`, `${p}${p}`, 'Monitor'];
+  const curtos = abreviarRotulos(varios, 24);
+  assert.equal(new Set(curtos).size, varios.length, JSON.stringify(curtos));
+  assert.match(curtos[0], /…1$/); assert.match(curtos[1], /…2$/); assert.match(curtos[2], /…b/); assert.equal(curtos[4], 'Monitor');
+  for (const c of curtos) assert.ok(tamanhoJsonbTexto(c) <= 24, c);
+  // Rótulos montados para colidir com um já abreviado: o número no fim distingue.
+  const armados = [`${p}x`, `${p}y`, abreviarRotulos([`${p}x`, `${p}y`], 24)[0]];
+  assert.equal(new Set(abreviarRotulos(armados, 24)).size, 3);
 });

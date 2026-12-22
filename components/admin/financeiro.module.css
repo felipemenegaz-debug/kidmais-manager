@@ -78,3 +78,23 @@
   .painel, .tabela { display: none; }
   .cards { display: block; }
 }
+
+/* C2: faixa Pix a confirmar (só aparece com linhas). Laranja só no "Precisa conferir" (alerta). */
+.pixFaixa { margin: 0 0 20px; padding: 20px; border: 1px solid color-mix(in srgb, var(--km-teal) 35%, var(--km-border)); border-radius: var(--km-radius); background: linear-gradient(color-mix(in srgb, var(--km-teal) 6%, var(--km-card)), var(--km-card)); display: grid; gap: 12px; }
+.pixFaixa h2 { margin: 0; font-size: 16px; }
+.pixLista { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pixLista li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; padding: 14px 16px; border: 1px solid var(--km-border); border-radius: 12px; background: var(--km-card); }
+.pixQuem { display: grid; gap: 2px; min-width: 0; }
+.pixQuem span { color: var(--secondary-text); font-size: 13px; }
+.pixSelo { justify-self: start; margin-top: 4px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-style: normal; font-weight: 700; color: var(--km-teal); background: color-mix(in srgb, var(--km-teal) 12%, transparent); }
+.pixSelo[data-tipo=CONFERIR] { color: #fb923c; background: rgba(251,146,60,.12); }
+.pixMotivo { grid-column: 1 / -1; margin: 0; color: #fdba74; font-size: 13px; }
+.pixValor { display: grid; gap: 2px; }
+.pixValor span { color: var(--secondary-text); font-size: 12px; }
+.pixResumo { margin: 0; display: grid; gap: 8px; }
+.pixResumo div { display: flex; justify-content: space-between; gap: 12px; }
+.pixResumo dt { color: var(--secondary-text); }
+.pixResumo dd { margin: 0; font-weight: 600; }
+.pixATabela { color: var(--km-teal); font-weight: 700; }
+.sucesso { color: var(--km-teal); }
+@media (max-width: 800px) { .pixLista li { grid-template-columns: 1fr; } }

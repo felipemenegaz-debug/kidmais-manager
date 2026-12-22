@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import Link from 'next/link';
 import { FORMAS, cabecalhoVersaoFinanceira, respostaFinanceiraDesatualizada, hojeBrasilia, periodoSelecionado, reaisDe, type FormaFinanceira, somarDias } from '@/lib/financeiro/calculos';
@@ -8,9 +8,11 @@ import { AdminPrimaryButton } from './AdminPrimaryButton';
 import styles from './financeiro.module.css';
 import { dataApresentacao } from './financeiro-apresentacao';
 import { PixParcela } from './PixParcela';
+import { PixAConfirmar, type LinhaPix } from './PixAConfirmar';
+import { criarUltimaLeitura, estadoPorParcela, pixProntoNaParcela } from './pix-a-confirmar-estado';
 
 type Resumo = { recebidoMesCentavos: number; aReceberCentavos: number; aPagarCentavos: number; aPagar30DiasCentavos: number; emAtrasoReceberCentavos: number; emAtrasoPagarCentavos: number; movimentoPeriodoCentavos: number | null; pagoMesCentavos: number; versao?: number };
-type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number };
+type Recebivel = { id: string; origem?: "CONTRATO" | "ENTRADA_MANUAL"; cliente: string; clienteId?: string | null; pacote: string; festaId: string | null; parcela: number; vencimento: string; valorCentavos: number; recebidoCentavos: number; saldoCentavos: number; forma: string; status: string; diasAtraso: number; pixAConfirmar?: 'PRONTO' | 'CONFERIR' | null };
 type Conta = { id: string; descricao: string; favorecido: string | null; categoria: string; categoriaId: string; vencimento: string; valorCentavos: number; saldoCentavos: number; pagoCentavos: number; status: string; forma: string | null };
 type Categoria = { id: string; nome: string };
 /** P2 fase B: cada operação só aparece com a flag ligada no servidor (que também barra). */
@@ -78,6 +80,13 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [busca, setBusca] = useState('');
   const [periodo, setPeriodo] = useState('mes');
   const [pixParcela, setPixParcela] = useState<string | null>(null);
+  // C2: parcelas com Pix a confirmar (selo e botão Confirmar na tabela) e a que abriu o diálogo de confirmação.
+  const [pixAConfirmar, setPixAConfirmar] = useState<Map<string, LinhaPix['tipo']>>(() => new Map());
+  // Releitura depois de resolver um Pix: até ela terminar (ou se falhar), a tabela não oferece baixa com saldo antigo.
+  const [leituras] = useState(criarUltimaLeitura);
+  const [desatualizado, setDesatualizado] = useState<'lendo' | 'falhou' | null>(null);
+  const [pixSelecionado, setPixSelecionado] = useState<string | null>(null);
+  const aoLinhasPix = useCallback((linhas: LinhaPix[]) => setPixAConfirmar(estadoPorParcela(linhas)), []);
   const [pagoMes, setPagoMes] = useState(0);
   // Plano sem contas a pagar (Essencial): a visão geral mostra só entradas. A barreira está no servidor.
   const [financeiroCompleto, setFinanceiroCompleto] = useState(true);
@@ -89,10 +98,13 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
   const [alvo, setAlvo] = useState<Recebivel | Conta | null>(null);
   const [aviso, setAviso] = useState('');
 
-  async function carregar() {
-    if (amostra) return;
-    setCarregando(true);
-    setErro('');
+  /** silencioso: atualiza os números sem trocar a tela por "Carregando…" (a faixa do Pix fica montada, com o aviso). */
+  async function carregar({ silencioso = false } = {}): Promise<boolean> {
+    if (amostra) return true;
+    const valendo = leituras.comecar(); // uma resposta antiga que chegue depois não troca os números nem destrava as ações
+    if (silencioso) setDesatualizado('lendo');
+    else setCarregando(true);
+    if (!silencioso) setErro('');
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
     const rotas: Record<TelaFinanceira, string> = {
@@ -104,23 +116,30 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     };
     try {
       const corpo = await (await adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() })).json();
-      if (!corpo.ok) { setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return; }
+      if (!valendo()) return false;
+      if (!corpo.ok) { if (silencioso) setDesatualizado('falhou'); else setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); return false; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
       if (tela === 'receber') { setRecebiveis(data.recebiveis); setResumo(data.resumo); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'pagar') { setContas(data.contas); setCategorias(data.categorias); setPagoMes(data.pagoMesCentavos ?? 0); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'fluxo') setFluxo(data);
       if (tela === 'relatorios') setRelatorio(data);
+      setDesatualizado(null);
+      return true;
     } catch {
-      setErro('Não foi possível carregar o financeiro.');
+      // Em silêncio (depois de uma baixa que deu certo), a falha avisa e trava as ações em vez de virar tela de erro.
+      if (!valendo()) return false;
+      if (silencioso) setDesatualizado('falhou'); else setErro('Não foi possível carregar o financeiro.');
+      return false;
     } finally {
-      setCarregando(false);
+      if (valendo()) setCarregando(false);
     }
   }
 
   useEffect(() => {
     if (amostra) return;
     let ativo = true;
+    const valendo = leituras.comecar();
     const { inicio, fim } = intervalo(periodo);
     const consulta = `inicio=${inicio}&fim=${fim}`;
     const rotas: Record<TelaFinanceira, string> = {
@@ -131,7 +150,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       relatorios: `/api/admin/financeiro/relatorios?${consulta}`,
     };
     adminFetch(rotas[tela], { headers: cabecalhoVersaoFinanceira() }).then((resposta) => resposta.json()).then((corpo) => {
-      if (!ativo) return;
+      if (!ativo || !valendo()) return;
       if (!corpo.ok) { setErro(corpo.erro || 'Não foi possível carregar o financeiro.'); setCarregando(false); return; }
       const data = corpo.data;
       if (tela === 'visao') { setResumo(data.resumo); setRecebiveis(data.recebimentos); setContas(data.pagamentos); setAlertas(data.alertas); setFinanceiroCompleto(data.financeiroCompleto !== false); }
@@ -139,10 +158,11 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       if (tela === 'pagar') { setContas(data.contas); setCategorias(data.categorias); setPagoMes(data.pagoMesCentavos ?? 0); setOperacoes({ ...DESLIGADAS, ...data.operacoes }); }
       if (tela === 'fluxo') setFluxo(data);
       if (tela === 'relatorios') setRelatorio(data);
+      setDesatualizado(null);
       setCarregando(false);
-    }).catch(() => { if (ativo) { setErro('Não foi possível carregar o financeiro.'); setCarregando(false); } });
+    }).catch(() => { if (ativo && valendo()) { setErro('Não foi possível carregar o financeiro.'); setCarregando(false); } });
     return () => { ativo = false; };
-  }, [tela, periodo, amostra]);
+  }, [tela, periodo, amostra, leituras]);
 
   const listaReceber = useMemo(() => recebiveis.filter((item) => {
     const texto = `${item.cliente} ${item.pacote}`.toLowerCase().includes(busca.toLowerCase());
@@ -245,20 +265,34 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
     {tela === 'receber' && <>
       <header className={styles.topo}><div><h1>Contas a receber</h1><p>Parcelas de contrato e entradas avulsas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('entrada')}>+ Nova entrada</AdminPrimaryButton></header>
       <Kpis itens={[['Total a receber', resumo?.aReceberCentavos], ['Vencido', resumo?.emAtrasoReceberCentavos], ['Recebido no mês', resumo?.recebidoMesCentavos]]} />
+      {!amostra && <PixAConfirmar selecionada={pixSelecionado} aoSelecionar={setPixSelecionado} aoMudar={() => carregar({ silencioso: true })} aoLinhas={aoLinhasPix} />}
+      {desatualizado === 'falhou' && <p className={styles.erro} role="alert">Os valores abaixo podem estar desatualizados. Atualize antes de registrar outro recebimento. <button className={styles.acao} type="button" onClick={() => void carregar({ silencioso: true })}>Atualizar valores</button></p>}
       <Filtros opcoes={['Todos', 'A receber', 'Vencidos', 'Pagos']} valor={filtro} aoMudar={setFiltro} />
       <input className={styles.busca} aria-label="Buscar cliente ou festa" placeholder="Buscar cliente ou festa" value={busca} onChange={(evento) => setBusca(evento.target.value)} />
       {listaReceber.length === 0 && <p className={styles.vazio}>{filtro === 'Vencidos' ? 'Tudo em dia. Nenhum recebimento vencido.' : 'Nenhum recebimento neste filtro.'}</p>}
-      <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => ({
+      <Tabela colunas={['Cliente', 'Festa', 'Vencimento', 'Valor', 'Saldo', 'Status', '']} linhas={listaReceber.map((item) => {
+        // C2: Pix pronto para confirmar. A linha só oferece "Confirmar" (o mesmo diálogo da faixa): sem QR novo nem
+        // registro à mão de um Pix que já entrou. Linha "Precisa conferir" segue como sempre.
+        // O estado vem junto da parcela; a faixa, quando já leu a linha, tem o mais novo. Pix pronto que a faixa ainda não
+        // trouxe (carregando, falha ou além das páginas lidas): só o selo, nunca "Registrar".
+        const naFaixa = pixAConfirmar.get(item.id);
+        const pixPronto = pixProntoNaParcela(naFaixa, item.pixAConfirmar);
+        const confirmarPix = naFaixa === 'PRONTO' && !desatualizado ? () => setPixSelecionado(item.id) : undefined;
+        const travada = pixPronto || desatualizado !== null;
+        return {
         id: item.id,
-        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), item.status],
+        celulas: [item.clienteId ? <Link href={`/clientes/${item.clienteId}`} onClick={(evento) => evento.stopPropagation()}>{item.cliente}</Link> : item.cliente, item.pacote, dataApresentacao(item.vencimento), reaisDe(item.valorCentavos), reaisDe(item.saldoCentavos), pixPronto ? <span className={styles.pixATabela}>Pix a confirmar</span> : item.status],
         status: item.status,
-        acao: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
+        clique: confirmarPix,
+        acao: travada ? undefined
+          : item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && item.status !== 'Cancelado' ? () => abrirDialogo('receber', item)
           // P2 fase B: baixa parcial ou total de entrada avulsa, só com a flag de liquidação ligada.
           : item.origem === 'ENTRADA_MANUAL' && operacoes.liquidacao && item.saldoCentavos > 0 && !['Cancelado', 'Pago'].includes(item.status) ? () => abrirDialogo('liquidar', item)
           : undefined,
         // 066: Pix copia e cola / QR com a chave da própria empresa, no valor do saldo.
-        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) ? () => setPixParcela(item.id) : undefined,
-      }))} />
+        pix: item.origem !== 'ENTRADA_MANUAL' && item.saldoCentavos > 0 && !['Cancelado', 'Reembolsado', 'Pago'].includes(item.status) && !travada ? () => setPixParcela(item.id) : undefined,
+        extra: confirmarPix ? { rotulo: 'Confirmar', descricao: `Confirmar Pix de ${item.cliente}, vencimento ${dataApresentacao(item.vencimento)}`, aoClicar: confirmarPix } : undefined,
+      }; })} />
     </>}
     {tela === 'pagar' && <>
       <header className={styles.topo}><div><h1>Contas a pagar</h1><p>Saídas previstas e pagas desta empresa.</p></div><AdminPrimaryButton type="button" disabled={acao.fase === 'submitting'} onClick={() => abrirDialogo('nova')}>+ Nova conta</AdminPrimaryButton></header>
@@ -278,7 +312,7 @@ export default function FinanceiroTelas({ tela, amostra }: { tela: TelaFinanceir
       <Kpis itens={[['Saldo inicial', fluxo.saldoInicialCentavos], ['Entradas', fluxo.entradasCentavos], ['Saídas', fluxo.saidasCentavos], ['Saldo final', fluxo.saldoFinalCentavos]]} />
       <AvisoSaldo fluxo={fluxo} />
       <AvisoTaxas semTaxa={fluxo.recebimentosSemTaxa} />
-      {!amostra && <PainelAbertura aoMudar={carregar} />}
+      {!amostra && <PainelAbertura aoMudar={async () => { await carregar(); }} />}
       {fluxo.saldoFinalCentavos != null && <section className={styles.cartao}><h2>Saldo ao longo do período</h2><Grafico linhas={fluxo.linhas} /></section>}
       {fluxo.linhas.length === 0 && <p className={styles.vazio}>Nenhuma movimentação neste período.</p>}
       <Tabela colunas={['Data', 'Descrição', 'Entrada', 'Saída', 'Saldo', '']} linhas={fluxo.linhas.map((item, indice) => ({ id: String(indice), celulas: [dataApresentacao(item.data), `${item.descricao} (${item.tipo})`, item.entrada ? reaisDe(item.entrada) : '—', item.saida ? reaisDe(item.saida) : '—', item.saldo == null ? '—' : reaisDe(item.saldo)], status: item.tipo }))} />
@@ -397,13 +431,13 @@ function Filtros({ opcoes, valor, aoMudar }: { opcoes: string[]; valor: string; 
 function Lista({ titulo, vazio, itens }: { titulo: string; vazio: string; itens: Array<{ id: string; titulo: string; detalhe: string; valor: number }> }) {
   return <section className={styles.cartao}><h2>{titulo}</h2>{itens.length === 0 && <p className={styles.vazio}>{vazio}</p>}{itens.map((item) => <div className={styles.linha} key={item.id}><div><p>{item.titulo}</p><small>{item.detalhe}</small></div><strong>{reaisDe(item.valor)}</strong></div>)}</section>;
 }
-type AcaoExtra = { rotulo: string; aoClicar: () => void };
-function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: string; celulas: ReactNode[]; status: string; acao?: () => void; pix?: () => void; extra?: AcaoExtra }> }) {
+type AcaoExtra = { rotulo: string; descricao?: string; aoClicar: () => void };
+function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: string; celulas: ReactNode[]; status: string; clique?: () => void; acao?: () => void; pix?: () => void; extra?: AcaoExtra }> }) {
   return <>
     <div className={styles.painel}>
       <table className={styles.tabela}>
         <thead><tr>{colunas.filter(Boolean).map((coluna) => <th key={coluna}>{coluna}</th>)}<th><span className={styles.srOnly}>Ações</span></th></tr></thead>
-        <tbody>{linhas.map((linha) => <tr key={linha.id} onClick={linha.acao}>{linha.celulas.map((celula, indice) => <td key={indice} className={indice === linha.celulas.length - 1 && ["Vencido", "Pago", "Reembolsado", "A receber", "Parcialmente pago", "Parcialmente paga", "A pagar", "Cancelado"].includes(linha.status) ? classe(linha.status) : undefined}>{celula}</td>)}<td>{linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={(evento) => { evento.stopPropagation(); linha.pix?.(); }}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" aria-label="Registrar" onClick={(evento) => { evento.stopPropagation(); linha.acao?.(); }}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" onClick={(evento) => { evento.stopPropagation(); linha.extra?.aoClicar(); }}>{linha.extra.rotulo}</button> : null}</td></tr>)}</tbody>
+        <tbody>{linhas.map((linha) => <tr key={linha.id} onClick={linha.clique ?? linha.acao}>{linha.celulas.map((celula, indice) => <td key={indice} className={indice === linha.celulas.length - 1 && ["Vencido", "Pago", "Reembolsado", "A receber", "Parcialmente pago", "Parcialmente paga", "A pagar", "Cancelado"].includes(linha.status) ? classe(linha.status) : undefined}>{celula}</td>)}<td>{linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={(evento) => { evento.stopPropagation(); linha.pix?.(); }}>Pix</button> : null}{linha.acao ? <button className={styles.acao} type="button" aria-label="Registrar" onClick={(evento) => { evento.stopPropagation(); linha.acao?.(); }}>Registrar</button> : null}{linha.extra ? <button className={styles.acao} type="button" aria-label={linha.extra.descricao} onClick={(evento) => { evento.stopPropagation(); linha.extra?.aoClicar(); }}>{linha.extra.rotulo}</button> : null}</td></tr>)}</tbody>
       </table>
     </div>
     <div className={styles.cards}>{linhas.map((linha) => <article className={styles.card} key={linha.id}>
@@ -414,7 +448,7 @@ function Tabela({ colunas, linhas }: { colunas: string[]; linhas: Array<{ id: st
       {(linha.pix || linha.acao || linha.extra) && <div className={styles.acoesCard}>
         {linha.pix ? <button className={styles.acao} type="button" aria-label="Pix da parcela" onClick={linha.pix}>Pix</button> : null}
         {linha.acao ? <button className={styles.acao} type="button" onClick={linha.acao}>Registrar</button> : null}
-        {linha.extra ? <button className={styles.acao} type="button" onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}
+        {linha.extra ? <button className={styles.acao} type="button" aria-label={linha.extra.descricao} onClick={linha.extra.aoClicar}>{linha.extra.rotulo}</button> : null}
       </div>}
     </article>)}</div>
   </>;

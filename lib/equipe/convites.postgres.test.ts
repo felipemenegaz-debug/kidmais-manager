@@ -406,12 +406,13 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const p = await festaFormal(A);
       const lia = await prestador("Lia Texto Sintética");
       const vagaId = await novaVaga(p);
-      for (const g of [gA, opA]) assert.equal((await vagaC(p, vagaId, g)).oQueFazer, "Vaga descoberta. Toque em Adicionar reserva para montar a lista, em ordem.");
+      assert.equal((await vagaC(p, vagaId, gA)).oQueFazer, null, "para a Gestão a frase só repetiria o botão de destaque");
+      assert.equal((await vagaC(p, vagaId, opA)).oQueFazer, "Toque em Chamar pelo WhatsApp para indicar alguém: a Gestão aprova o valor antes do convite.");
       const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId: lia }) as { reservaId: string };
-      assert.equal((await vagaC(p, vagaId)).oQueFazer, "Vaga descoberta. Aprove uma reserva com valor e compensação para poder convidar.");
-      assert.equal((await vagaC(p, vagaId, opA)).oQueFazer, "Vaga descoberta. Peça à Gestão para aprovar uma reserva com valor e compensação.");
+      assert.equal((await vagaC(p, vagaId)).oQueFazer, "Há reserva aguardando a sua aprovação do valor: toque em Chamar pelo WhatsApp e confirme o valor.");
+      assert.equal((await vagaC(p, vagaId, opA)).oQueFazer, "Peça à Gestão para aprovar o valor de uma reserva; depois, toque em Chamar pelo WhatsApp.");
       await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
-      for (const g of [gA, opA]) assert.equal((await vagaC(p, vagaId, g)).oQueFazer, "Vaga descoberta. Próxima reserva: Lia Texto Sintética. Crie o convite com um toque.");
+      for (const g of [gA, opA]) assert.equal((await vagaC(p, vagaId, g)).oQueFazer, "Próxima reserva: Lia Texto Sintética. Toque em Chamar pelo WhatsApp.");
     });
 
     await t.test("reserva aprovada a R$ 180 não recebe oferta de R$ 220 nem de outro turno; não Gestão não manda valor nem aprova", async () => {
@@ -1865,6 +1866,8 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
         assert.equal(await editadas(vagaId), 3, "cada salvamento fica no histórico da equipe (a repetição pela chave continua valendo)");
         const g = await vagaC(p, vagaId);
         assert.equal(g.situacao, "AGUARDANDO"); assert.equal(g.convite?.id, o.ofertaId); assert.equal(g.reservas[0].aprovacaoVale, true);
+        // Tela A, rodada 2 (P2-1 da Fable): a frase vale com e sem o link à mão.
+        assert.match(String(g.oQueFazer), /^Aguardando resposta até \d{2}\/\d{2} às \d{2}:\d{2}\. Se a mensagem ainda não foi enviada, mande pelo WhatsApp\. Para revogar o convite, abra Mais opções\.$/);
         // O link original (emitido antes dos salvamentos) mostra e aceita.
         assert.equal(await termosDe(o.segredo), termos);
         assert.equal((await publico({ acao: "aceitar", segredo: o.segredo, termos })).situacao, "ACEITA");

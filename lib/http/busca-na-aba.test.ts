@@ -186,7 +186,8 @@ test('pontos de fim de sessão chamam encerrarBuscasDaAba antes de navegar ao lo
     assert.match(fetch, /function travarNoFim\(confirmacao: Confirmacao\): Confirmacao \{\s*if \(fimConfirmado\(confirmacao\)\) encerrarBuscasDaAba\(\);\s*return confirmacao;\s*\}/, 'fim vigente trava ao consumir');
     assert.equal(fetch.split('encerrarBuscasDaAba()').length - 1, 2, 'só travarNoFim e o 401 do POST da troca travam');
     const leituras = fetch.split('await confirmarSessao(').length - 1;
-    assert.equal(leituras, 6, 'seis pontos de consumo');
+    // 21/12/2026: mais dois, da leitura direta (sem a confirmação prévia) que volta sem 2xx ou sem resposta.
+    assert.equal(leituras, 8, 'oito pontos de consumo');
     assert.equal(fetch.split('travarNoFim(await confirmarSessao(').length - 1, leituras, 'nenhuma confirmação contorna a trava no consumo');    // A terceira é o 401 do POST da troca: trava antes do estado final.
     assert.match(fetch, /if \(resposta\.status === 401\) encerrarBuscasDaAba\(\);\s*pararSeEnderecoFinal\('escrita', situacao\);/, '401 da troca trava antes do estado final');
 });

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { carregarComponente, cssFalso, elementos, texto, tique, type Elemento } from '../admin/teste-componente.ts';
-import * as protegerSaida from '../admin/modelo-contrato/protegerSaida.ts';
+import { carregarComponente, cssFalso, elementos, moduloReal, texto, tique, type Elemento } from '../admin/teste-componente.ts';
 import * as domain from '../../lib/equipe/domain.ts';
 import * as dinheiro from '../../lib/equipe/dinheiro.ts';
+import * as faixaTexto from '../../lib/equipe/faixa-texto.ts';
 import * as regraCalculo from '../../lib/equipe/regra-calculo.ts';
+import * as regraFormulario from '../../lib/equipe/regra-formulario.ts';
 import * as regraSchema from '../../lib/equipe/regra-schema.ts';
 
 // M02-F1c.1 r2: tela da regra de equipe com o componente real (RegraEquipe.tsx) e hooks isolados.
@@ -21,50 +22,79 @@ const regraDe = (antes = 60, depois = 60) => ({ disponivel: true, podeEditar: tr
   faixas: [{ de: 1, ate: 50, quantidades: [{ chave: 'monitor', quantidade: 2 }] }] } });
 
 type Resposta = { status?: number; corpo?: unknown; falha?: Error };
-type Pedido = { url: string; metodo: string };
+type Pedido = { url: string; metodo: string; corpo?: string };
+type Campo = { focos: number; rolagens: unknown[]; focus(): void; scrollIntoView(o: unknown): void };
 
 function montarTela(opcoes: { detalhe?: (id: string) => Resposta; gravar?: () => Resposta; lista?: () => Resposta } = {}) {
   const pedidos: Pedido[] = [];
   const confirmacoes: Array<{ titulo: string; mensagem: string }> = [];
   const respostasDialogo: boolean[] = [];
+  const enderecosNaPergunta: string[] = [];
   const empurrados: string[] = [];
   const doc: Record<string, (ev: unknown) => void> = {};
   const jan: Record<string, (ev: unknown) => void> = {};
   const pendentes: Array<() => void> = [];
   let segurarRecarga = false;
+  // Histórico com Navigation API (o do Chrome): Equipes → Regra. O guardião real (protecao-saida.ts) é instalado antes do
+  // "roteador", como no layout raiz; traverseTo é assíncrono, como no navegador.
+  const ORIGEM = 'https://app.teste';
+  const entradas = ['/admin/equipes', '/admin/equipes/regra'].map((p, index) => ({ key: `e${index}`, url: ORIGEM + p, index }));
+  const local = { origin: ORIGEM, pathname: '/admin/equipes/regra', search: '', href: entradas[1].url };
+  const ouvintes: Record<string, Array<(ev: unknown) => void>> = {};
+  const ouvir = (t: string, fn: (ev: unknown) => void) => { (ouvintes[t] ??= []).push(fn); };
+  const largar = (t: string, fn: (ev: unknown) => void) => { ouvintes[t] = (ouvintes[t] ?? []).filter((f) => f !== fn); };
+  const roteador: string[] = [];
+  const irParaEntrada = (i: number) => {
+    navegacao.currentEntry = entradas[i]; local.href = entradas[i].url; local.pathname = new URL(entradas[i].url).pathname;
+    for (const fn of [...(ouvintes.currententrychange ?? [])]) fn({});
+    let parou = false;
+    const ev = { state: null, stopImmediatePropagation() { parou = true; } };
+    for (const fn of [...(ouvintes.popstate ?? [])]) { fn(ev); if (parou) break; }
+    if (!parou) roteador.push(local.pathname);
+  };
+  const navegacao = { currentEntry: entradas[1], addEventListener: ouvir, removeEventListener: largar,
+    traverseTo: (chave: string) => { setImmediate(() => irParaEntrada(entradas.findIndex((e) => e.key === chave))); return {}; } };
+  const campos = new Map<string, Campo>();
   const anteriores = { document: (globalThis as { document?: unknown }).document, window: (globalThis as { window?: unknown }).window };
   (globalThis as { document?: unknown }).document = {
+    getElementById: (id: string) => {
+      if (!elementos(arvore).some((e) => e.props.id === id)) return null;
+      if (!campos.has(id)) campos.set(id, { focos: 0, rolagens: [], focus() { this.focos++; }, scrollIntoView(o) { this.rolagens.push(o); } });
+      return campos.get(id);
+    },
     addEventListener: (t: string, fn: (ev: unknown) => void) => { doc[t] = fn; },
     removeEventListener: (t: string, fn: (ev: unknown) => void) => { if (doc[t] === fn) delete doc[t]; },
   };
   (globalThis as { window?: unknown }).window = {
-    location: { origin: 'https://app.teste', pathname: '/admin/equipes/regra', search: '', href: 'https://app.teste/admin/equipes/regra' },
-    addEventListener: (t: string, fn: (ev: unknown) => void) => { jan[t] = fn; },
-    removeEventListener: (t: string, fn: (ev: unknown) => void) => { if (jan[t] === fn) delete jan[t]; },
+    location: local, navigation: navegacao,
+    addEventListener: (t: string, fn: (ev: unknown) => void) => { jan[t] = fn; ouvir(t, fn); },
+    removeEventListener: (t: string, fn: (ev: unknown) => void) => { if (jan[t] === fn) delete jan[t]; largar(t, fn); },
   };
   const responder = (r: Resposta) => {
     if (r.falha) throw r.falha;
     return Response.json(r.corpo ?? { ok: false, erro: 'x' }, { status: r.status ?? 200 });
   };
   const adminFetch = async (url: string, init?: RequestInit) => {
-    pedidos.push({ url, metodo: init?.method ?? 'GET' });
+    pedidos.push({ url, metodo: init?.method ?? 'GET', corpo: init?.body as string | undefined });
     if (init?.method === 'POST') return responder(opcoes.gravar?.() ?? { corpo: { ok: true, data: { revisao: 2 } } });
     if (segurarRecarga) await new Promise<void>((resolve) => pendentes.push(resolve));
     const id = new URL(url, 'https://app.teste').searchParams.get('pacoteId');
     if (!id) return responder(opcoes.lista?.() ?? { corpo: { ok: true, data: LISTA } });
     return responder(opcoes.detalhe?.(id) ?? { corpo: { ok: true, data: id === P1 ? regraDe() : { ...regraDe(), regra: null } } });
   };
-  const dialogo = { confirmar: async (titulo: string, mensagem: string) => { confirmacoes.push({ titulo, mensagem }); return respostasDialogo.shift() ?? false; } };
+  const dialogo = { confirmar: async (titulo: string, mensagem: string) => { confirmacoes.push({ titulo, mensagem }); enderecosNaPergunta.push(local.pathname); return respostasDialogo.shift() ?? false; } };
   const router = { push: (destino: string) => { empurrados.push(destino); } };
   const c = carregarComponente('components/equipes/RegraEquipe.tsx', {
     'next/link': { default: (p: { children?: unknown }) => p.children },
     'next/navigation': { useRouter: () => router },
     '@/components/JanelaConfirmacao': { dialogo },
-    '@/components/admin/modelo-contrato/protegerSaida': protegerSaida,
+    '@/components/admin/marketing/protecao-saida': moduloReal('components/admin/marketing/protecao-saida.ts'),
     '@/lib/http/admin-fetch': { adminFetch },
     '@/lib/equipe/domain': domain,
     '@/lib/equipe/dinheiro': dinheiro,
+    '@/lib/equipe/faixa-texto': faixaTexto,
     '@/lib/equipe/regra-calculo': regraCalculo,
+    '@/lib/equipe/regra-formulario': regraFormulario,
     '@/lib/equipe/regra-schema': regraSchema,
     '@/components/festas/festa.module.css': cssFalso,
     './regra.module.css': cssFalso,
@@ -84,11 +114,12 @@ function montarTela(opcoes: { detalhe?: (id: string) => Resposta; gravar?: () =>
   const clicarLink = (href: string) => {
     const ev = { defaultPrevented: false, button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, prevenido: false, parado: false,
       preventDefault() { this.prevenido = true; }, stopPropagation() { this.parado = true; },
-      target: { closest: () => ({ getAttribute: (n: string) => (n === 'href' ? href : null), hasAttribute: () => false, closest: () => null }) } };
+      target: { closest: () => ({ href: new URL(href, local.href).href, target: '', hasAttribute: () => false }) } };
     doc.click?.(ev);
     return ev;
   };
   return {
+    voltar: () => irParaEntrada(navegacao.currentEntry.index - 1), local, roteador, enderecosNaPergunta, campos,
     c, ciclo, todos, select, inputDe, botao, digitar, previa, clicarLink, pedidos, confirmacoes, respostasDialogo, empurrados, doc, jan,
     segurar: (s: boolean) => { segurarRecarga = s; }, soltar: () => { while (pendentes.length) pendentes.shift()!(); },
     fim: () => { c.desmontar(); Object.assign(globalThis, anteriores); },
@@ -137,10 +168,9 @@ test('sair pelo link com alteração não salva pergunta; fechar a aba tem o avi
     await t.ciclo();
     const aoFechar = t.jan.beforeunload as ((ev: unknown) => void) | undefined;
     assert.ok(aoFechar, 'alteração não salva: aviso ao fechar ou recarregar');
-    const fechar = { prevenido: false, returnValue: 'x', preventDefault() { this.prevenido = true; } };
+    const fechar = { prevenido: false, preventDefault() { this.prevenido = true; } };
     aoFechar(fechar);
     assert.equal(fechar.prevenido, true);
-    assert.equal(fechar.returnValue, '');
 
     t.respostasDialogo.push(false);
     const recusado = t.clicarLink('/admin/equipes');
@@ -298,4 +328,142 @@ test('faixas com nome acessível, prévia com véspera e ajuste de folga, data d
     await v.ciclo();
     assert.match(v.previa(), /A festa começa e termina no mesmo horário/);
   } finally { v.fim(); }
+});
+
+const FAIXA_51 = { de: 51, ate: 32767, quantidades: [{ chave: 'monitor', quantidade: 3 }] };
+const comFaixas = (faixas: unknown[]) => ({ detalhe: () => ({ corpo: { ok: true, data: { ...regraDe(), regra: { ...regraDe().regra, faixas } } } }) });
+type Tela = ReturnType<typeof montarTela>;
+const faixaN = (t: Tela, n: number) => t.todos().filter((e) => e.props['data-faixa'] === '')[n];
+/** Campos da faixa na ordem: De, Até, quantidade de cada função. */
+const campoDa = (t: Tela, n: number, campo: 0 | 1 | 2) => elementos(faixaN(t, n)).filter((e) => e.type === 'input')[campo];
+const convidadosDoExemplo = (t: Tela) => t.todos().find((e) => e.type === 'input' && e.props.placeholder === 'Não informado');
+const errosNa = (e: unknown) => elementos(e).filter((x) => x.props['data-erro'] !== undefined);
+const clicar = (t: Tela, rotulo: string) => (t.botao(rotulo)!.props.onClick as () => unknown)();
+
+test('M02-F1c.3: o caso de Felipe — última faixa com o Até vazio vale "em diante", a prévia calcula e a regra salva', async () => {
+  const t = montarTela();
+  try {
+    await t.ciclo();
+    clicar(t, 'Adicionar faixa');
+    await t.ciclo();
+    assert.deepEqual([campoDa(t, 1, 0).props.value, campoDa(t, 1, 1).props.value, campoDa(t, 1, 1).props.placeholder], ['51', '', 'em diante']);
+    assert.equal(campoDa(t, 0, 1).props.placeholder, undefined, 'só a última diz "em diante"');
+    t.digitar(campoDa(t, 1, 2), '3');
+    await t.ciclo();
+    assert.equal(texto(elementos(faixaN(t, 1)).find((e) => e.type === 'legend')), 'Faixa de 51 em diante');
+    assert.ok(t.botao('Remover a faixa de 51 em diante'));
+    assert.equal(errosNa(t.todos()[0]).length, 0);
+    assert.match(texto(t.todos()[0]), /deixe vazio na última faixa para valer daí em diante/);
+    t.digitar(convidadosDoExemplo(t), '80');
+    await t.ciclo();
+    assert.match(t.previa(), /^Faixa de 51 em diante:3 × Monitor/);
+    t.digitar(convidadosDoExemplo(t), '50');
+    await t.ciclo();
+    assert.match(t.previa(), /^Faixa de 1 a 50 convidados:2 × Monitor/);
+    await clicar(t, 'Salvar regra');
+    await t.ciclo();
+    const enviado = JSON.parse(t.pedidos.find((p) => p.metodo === 'POST')!.corpo!);
+    assert.deepEqual(enviado.faixas.map((f: { de: number; ate: number }) => [f.de, f.ate]), [[1, 50], [51, 32767]], 'o servidor recebe número');
+    assert.match(texto(t.todos()[0]), /Regra salva\./);
+  } finally { t.fim(); }
+});
+
+test('M02-F1c.3: regra gravada com o teto do banco abre com o Até vazio e "em diante", sem contar como alterada', async () => {
+  const t = montarTela(comFaixas([{ de: 1, ate: 50, quantidades: [] }, FAIXA_51]));
+  try {
+    await t.ciclo();
+    assert.equal(campoDa(t, 1, 1).props.value, '');
+    assert.match(texto(faixaN(t, 1)), /Faixa de 51 em diante/);
+    assert.doesNotMatch(JSON.stringify(t.todos().map((e) => e.props.value)) + texto(t.todos()[0]), /32767/);
+    assert.equal(t.jan.beforeunload, undefined);
+    // Outra faixa depois da "em diante": o início fica para a pessoa, e a que deixou de ser a última passa a pedir o Até.
+    clicar(t, 'Adicionar faixa');
+    await t.ciclo();
+    assert.equal(campoDa(t, 2, 0).props.value, '');
+    t.digitar(campoDa(t, 2, 0), '100');
+    await t.ciclo();
+    assert.deepEqual(errosNa(t.todos()[0]).map(texto), ['Faixa de 51 a ?: preencha o Até. Só a última faixa pode ficar sem ele.']);
+  } finally { t.fim(); }
+});
+
+test('M02-F1c.3: erro junto do campo, ligado a ele; as outras faixas continuam na prévia; salvar recusa e leva o foco ao primeiro erro', async () => {
+  const t = montarTela(comFaixas([{ de: 1, ate: 50, quantidades: [{ chave: 'monitor', quantidade: 2 }] }, { de: 51, ate: 80, quantidades: [{ chave: 'monitor', quantidade: 3 }] }, { de: 81, ate: 120, quantidades: [{ chave: 'monitor', quantidade: 4 }] }]));
+  try {
+    await t.ciclo();
+    t.digitar(campoDa(t, 1, 1), '');
+    await t.ciclo();
+    const campo = campoDa(t, 1, 1);
+    assert.equal(campo.props['aria-invalid'], true);
+    const [aviso, ...outros] = errosNa(faixaN(t, 1));
+    assert.equal(outros.length, 0);
+    assert.match(texto(aviso), /^Faixa de 51 a \?: preencha o Até\./);
+    assert.ok(String(campo.props['aria-describedby']).split(' ').includes(String(aviso.props.id)), 'o campo aponta para o texto do erro');
+    assert.equal(errosNa(faixaN(t, 0)).length + errosNa(faixaN(t, 2)).length, 0);
+    assert.equal(campoDa(t, 0, 1).props['aria-invalid'], undefined);
+    assert.match(t.previa(), /Faixa de 1 a 50 convidados:2 × Monitor/, '40 convidados: faixa sem erro');
+    t.digitar(convidadosDoExemplo(t), '100');
+    await t.ciclo();
+    assert.match(t.previa(), /Faixa de 81 a 120 convidados:4 × Monitor/);
+    t.digitar(convidadosDoExemplo(t), '60');
+    await t.ciclo();
+    assert.match(t.previa(), /^Faixa de 51 a \?: preencha o Até/, 'só quem cairia na faixa com erro vê o erro na prévia');
+    t.digitar(convidadosDoExemplo(t), '500');
+    await t.ciclo();
+    assert.match(t.previa(), /não está em nenhuma faixa/);
+    // Mais um erro, abaixo do primeiro: o foco vai ao de cima.
+    t.digitar(campoDa(t, 2, 2), '100');
+    await t.ciclo();
+    assert.equal(errosNa(t.todos()[0]).length, 2, 'um erro não esconde o outro');
+    await clicar(t, 'Salvar regra');
+    await t.ciclo();
+    assert.equal(t.pedidos.filter((p) => p.metodo === 'POST').length, 0, 'nada enviado');
+    assert.match(texto(t.todos().find((e) => e.props.role === 'alert')), /A regra não foi salva\. Faixa de 51 a \?: preencha o Até/);
+    assert.deepEqual([...t.campos].map(([id, c]) => [id, c.focos, c.rolagens.length]), [[campoDa(t, 1, 1).props.id, 1, 1]]);
+  } finally { t.fim(); }
+});
+
+test('M02-F1c.3: o voltar do navegador com alteração não salva pede a mesma confirmação dos links', async () => {
+  const t = montarTela();
+  try {
+    await t.ciclo();
+    t.digitar(t.inputDe('60'), '90');
+    await t.ciclo();
+    t.respostasDialogo.push(false);
+    t.voltar();
+    await t.ciclo(6);
+    assert.deepEqual(t.confirmacoes, [{ titulo: 'Descartar alterações', mensagem: 'A regra deste pacote tem alterações que não foram salvas. Sair desta página descarta o que foi digitado.' }]);
+    assert.deepEqual(t.enderecosNaPergunta, ['/admin/equipes/regra'], 'a janela abre com o endereço de volta na regra (senão ela se cancela)');
+    assert.deepEqual([t.local.pathname, t.roteador], ['/admin/equipes/regra', []], 'recusou: o roteador nem soube');
+    assert.ok(t.inputDe('90'), 'o digitado continua');
+    t.respostasDialogo.push(true);
+    t.voltar();
+    await t.ciclo(6);
+    assert.equal(t.confirmacoes.length, 2);
+    assert.deepEqual([t.local.pathname, t.roteador], ['/admin/equipes', ['/admin/equipes']], 'confirmou: sai para onde ia');
+  } finally { t.fim(); }
+  const livre = montarTela();
+  try {
+    await livre.ciclo();
+    livre.voltar();
+    await livre.ciclo();
+    assert.equal(livre.confirmacoes.length, 0, 'sem alteração não pergunta');
+    assert.deepEqual(livre.roteador, ['/admin/equipes']);
+  } finally { livre.fim(); }
+});
+
+test('M02-F1c.3: campos travados ao salvar e ao reler têm aparência própria', async () => {
+  const t = montarTela();
+  try {
+    await t.ciclo();
+    const pagina = () => String(t.todos().find((e) => e.type === 'main')!.props.className).split(' ');
+    assert.ok(!pagina().includes('travado'));
+    t.segurar(true);
+    await clicar(t, 'Salvar regra');
+    await t.ciclo();
+    assert.ok(t.botao('Atualizando…'));
+    assert.ok(pagina().includes('travado'));
+    t.segurar(false); t.soltar();
+    await t.ciclo();
+    assert.ok(!pagina().includes('travado'));
+  } finally { t.fim(); }
 });
