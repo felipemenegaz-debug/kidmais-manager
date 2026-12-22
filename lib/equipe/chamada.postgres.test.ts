@@ -1,0 +1,589 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { format } from "node:util";
+import ts from "typescript";
+import type { Client } from "pg";
+import { hashToken } from "../autenticacao/senha.ts";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { hashSnapshotContrato } from "../contratos/services/snapshot-core.ts";
+import { cliente, cod, comercial, empresa, executor, fechamento, porTransacao, SENHA_FALSA, vincular } from "../marketing/harness-postgres.ts";
+import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
+
+/**
+ * Tela B, fatia B1a (175): chamada em lote da equipe pelos SERVIÇOS REAIS no PostgreSQL DESCARTÁVEL. Primeiro aceite fica com a
+ * vaga, quem aceita depois entra na lista de espera; valor padrão na ordem decidida por Felipe (vaga → profissional → regra →
+ * Gestão); empresa A não toca nada da B; sem a 175 os comandos novos dão 503 e os antigos seguem iguais. Três conexões (c1 e c2 =
+ * duas telas ou dois toques; c3 grava fixtures e observa), dados COMMITADOS. Roda no modelo 175, no 172 e no 168.
+ * Fixtures 100% sintéticas (mesmo preparo de convites.postgres.test.ts). Nenhum segredo de link pode aparecer em log nem no banco.
+ */
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const exigirCjs = createRequire(import.meta.url);
+const extensoes = exigirCjs.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, filename: string) => void>;
+extensoes[".ts"] = (m, filename) => {
+  const saida = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: filename,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, caminho: string) => `require(${JSON.stringify(resolve(raiz, caminho))})`);
+  m._compile(saida, filename);
+};
+process.env.EQUIPE_ENABLED = "true";
+process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${"x".repeat(24)}`;
+
+type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitada: null };
+type R = Record<string, unknown>;
+type ConviteChamada = { ofertaId: string; prestadorId: string; nome: string; segredo?: string };
+type Chamada = { vagaId: string; chamadaId: string; revisao: number; prazo: string; convites: ConviteChamada[]; repetido?: boolean };
+type LidaChamada = { chamadaId: string; vagaId: string; vagas: string[]; livres: number; ativa: boolean; aviso: string | null;
+  convites: Array<R & { ofertaId: string; nome: string; estado: string; vagaOcupada: string | null }>;
+  espera: Array<{ ofertaId: string; nome: string; podeReabrir: boolean }>; primeiraDaEspera: null | { ofertaId: string; nome: string } };
+type Convites = { instalado: boolean; chamadaInstalada?: boolean; chamadas?: LidaChamada[]; ultimaFesta?: null | { data: string; porFuncao: Array<{ funcao: string; pessoas: Array<{ prestadorId: string; nome: string }> }> };
+  vagas: Array<R & { vagaId: string; revisao: number; lista?: string }>; eventos: Array<R & { tipo: string; dados: R; valores?: R | null }> };
+type Conv = {
+  comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
+  consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<Convites>;
+};
+type Chm = { MSG_CHAMADA_INDISPONIVEL: string; MSG_PECA_GESTAO_VALOR: string; MSG_INFORME_VALOR: string; MSG_SEM_VAGA_LIVRE: string; MOTIVO_REABERTO: string;
+  valorPadrao(e: { vaga: number | null; profissional: number | null; regra: number | null; gestao: number | null }): null | { valor: number; origem: string } };
+type Pub = { responderConvitePublico(raw: unknown): Promise<R & { situacao: string; termos?: string }>; CONVITE_ENCERRADO: R; MSG_ESPERA: string };
+type Eq = {
+  comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
+  comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }>;
+  MSG_SO_GESTAO_VALOR: string;
+};
+type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
+type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string | null> };
+
+const erro = (status: number, re?: RegExp | string) => (e: unknown) => (e as { status?: number }).status === status
+  && (!re || (typeof re === "string" ? (e as Error).message === re : re.test((e as Error).message)));
+const pid = async (c: Client) => Number((await c.query("SELECT pg_backend_pid() AS p")).rows[0].p);
+const adiado = () => { let liberar!: () => void; const p = new Promise<void>((r) => { liberar = r; }); return { p, liberar }; };
+async function esperarBloqueio(obs: Client, alvo: number, bloqueador: number) {
+  for (let i = 0; i < 500; i++) {
+    await obs.query("SELECT pg_stat_clear_snapshot()");
+    const r = (await obs.query("SELECT $2::int = ANY (pg_blocking_pids($1::int)) AS b", [alvo, bloqueador])).rows[0];
+    if (r?.b) return;
+    await new Promise((fim) => setTimeout(fim, 10));
+  }
+  throw new Error(`backend ${alvo} não ficou bloqueado por ${bloqueador}`);
+}
+
+test("valor padrão da chamada: vaga → profissional → regra → Gestão; nenhum = sem valor", () => {
+  const chm = exigirCjs(resolve(raiz, "lib/equipe/convites-chamada.ts")) as Chm;
+  assert.deepEqual(chm.valorPadrao({ vaga: 100, profissional: 200, regra: 300, gestao: 400 }), { valor: 100, origem: "VAGA" });
+  assert.deepEqual(chm.valorPadrao({ vaga: null, profissional: 200, regra: 300, gestao: 400 }), { valor: 200, origem: "PROFISSIONAL" });
+  assert.deepEqual(chm.valorPadrao({ vaga: null, profissional: null, regra: 300, gestao: 400 }), { valor: 300, origem: "REGRA" });
+  assert.deepEqual(chm.valorPadrao({ vaga: null, profissional: null, regra: null, gestao: 400 }), { valor: 400, origem: "GESTAO" });
+  assert.equal(chm.valorPadrao({ vaga: null, profissional: null, regra: null, gestao: null }), null);
+  // Zero é valor (voluntário), não ausência.
+  assert.deepEqual(chm.valorPadrao({ vaga: 0, profissional: 200, regra: null, gestao: null }), { valor: 0, origem: "VAGA" });
+});
+
+test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { skip: !opt(), timeout: 600_000 }, async (t) => {
+  const c1 = await conectarDescartavel();
+  const c2 = await conectarDescartavel({ travar: false });
+  const c3 = await conectarDescartavel({ travar: false });
+  const global = globalThis as { __kidmaisPgPool?: unknown };
+  const tela = new AsyncLocalStorage<Client>();
+  let barreira: { conexao: Client; trecho: RegExp; chegou: ReturnType<typeof adiado>; seguir: ReturnType<typeof adiado> } | null = null;
+  const conexaoDa = (c: Client) => ({ async query(sql: string, v?: unknown[]) {
+    const r = await c.query(sql, v);
+    if (barreira && barreira.conexao === c && barreira.trecho.test(sql)) { const b = barreira; barreira = null; b.chegou.liberar(); await b.seguir.p; }
+    return r;
+  }, release() {} });
+  global.__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v), connect: async () => conexaoDa(tela.getStore() ?? c1) };
+  const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
+  const log: string[] = [];
+  const originais = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+  for (const k of Object.keys(originais) as Array<keyof typeof originais>) console[k] = (...a: unknown[]) => { log.push(format(...a)); originais[k](...a); };
+  const segredos: string[] = [];
+  try {
+    const cv = exigirCjs(resolve(raiz, "lib/equipe/convites.ts")) as Conv;
+    const chm = exigirCjs(resolve(raiz, "lib/equipe/convites-chamada.ts")) as Chm;
+    const pub = exigirCjs(resolve(raiz, "lib/equipe/convites-publico.ts")) as Pub;
+    const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Eq;
+    const festas = exigirCjs(resolve(raiz, "lib/festas/service.ts")) as Festas;
+    const planos = exigirCjs(resolve(raiz, "lib/assinatura/limites-usuarios.ts")) as Planos;
+    const emTx = porTransacao(c3);
+    const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
+    const com168 = (await um("SELECT to_regclass('public.festa_vaga_ofertas') IS NOT NULL AS ok")).ok as boolean;
+    const com175 = (await um("SELECT to_regprocedure('public.kidmais175_aceite_da_chamada()') IS NOT NULL AS ok")).ok as boolean;
+    assert.ok(com168, "a suíte da chamada roda a partir do modelo 168");
+
+    // ---------------------------------------------------------------- fixtures (mesmas de convites.postgres.test.ts)
+    const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
+      VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`, [`${cod("u")}@chamada.test`, nome, SENHA_FALSA])).rows[0].id;
+    async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO", caps: string[], nome: string) {
+      return emTx(async () => {
+        const u = await identidade(nome);
+        const { membership } = await vincular(c3, e, u, papel, nome);
+        for (const cap of caps) await c3.query(`INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, 'Fixture chamada')`, [e, membership, cap, u]);
+        const token = randomBytes(32).toString("base64url");
+        await c3.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em)
+          VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [u, hashToken(token), hashToken(randomBytes(32).toString("base64url"))]);
+        return { u, ctx: (): Ctx => ({ token, requestId: randomUUID(), userAgent: null, empresaSolicitada: null }) };
+      });
+    }
+    const { A, B, baseA, baseB } = await emTx(async () => {
+      const A = await empresa(c3, "Buffet Chamada A sintético"), B = await empresa(c3, "Buffet Chamada B sintético");
+      return { A, B, baseA: await comercial(c3, A), baseB: await comercial(c3, B) };
+    });
+    const TODAS = ["FESTA_CONSULTAR", "FESTA_OPERAR", "FESTA_CORRIGIR"];
+    const gA = await pessoa(A, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão A");
+    const opA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR", "FESTA_OPERAR"], "Operador A");
+    const gB = await pessoa(B, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão B");
+    type P = typeof gA;
+
+    let dia = 0, tel = 0;
+    const bases = new Map([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
+    const dataUnica = () => new Date(Date.UTC(2027, 7, 1) + ++dia * 86_400_000).toISOString().slice(0, 10);
+    const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
+      pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
+    async function festaFormal(e: string, data = dataUnica()) {
+      const base = bases.get(e)!, dono = donos.get(e)!;
+      const f = await emTx(async () => {
+        await travaAgendaFixture(c3, e);
+        const cl = await cliente(c3, e, "Família Chamada Sintética", `55119666${String(60000 + ++tel).padStart(5, "0")}`, `${cod("c")}@chamada.test`);
+        return fechamento(c3, e, base, cl, { data, status: "AGUARDANDO_PAGAMENTO" });
+      });
+      return emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const id = async (sql: string, v: unknown[]) => (await c3.query<{ id: string }>(sql, v)).rows[0].id;
+        const contrato = await id(`INSERT INTO contratos (fechamento_id, status, assinado_em, versao_atual) VALUES ($1::uuid, 'ASSINADO', now(), 1) RETURNING id::text AS id`, [f]);
+        const snapshot = snapshotDe(f, data, "15:00", "19:00");
+        const hash = hashSnapshotContrato(snapshot);
+        const pdf = Buffer.from(`%PDF-1.4\n% chamada ${randomUUID()}\n%%EOF\n`);
+        const pdfHash = createHash("sha256").update(pdf).digest("hex");
+        const versao = await id(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+          VALUES ($1::uuid, 1, 'ASSINADA', $2::jsonb, $3, now(), 1, $4, 'OTP') RETURNING id::text AS id`, [contrato, JSON.stringify(snapshot), hash, pdfHash]);
+        const doc = await id(`INSERT INTO contrato_documentos (contrato_versao_id, categoria, revisao, snapshot_hash, template_codigo, template_versao, pdf_hash, tamanho_bytes, conteudo_pdf, gerado_por_usuario_id)
+          VALUES ($1::uuid, 'CONTRATO', 1, $2, 'CONTRATO_EQUIPE', 1, $3, $4, $5, $6::uuid) RETURNING id::text AS id`, [versao, hash, pdfHash, pdf.length, pdf, dono]);
+        await c3.query(`INSERT INTO contrato_edicoes (contrato_versao_id, contrato_id, tipo, estado, dados_fonte, alteracoes, criado_por_usuario_id, atualizado_por_usuario_id, documento_revisado_id, revisado_por_usuario_id, revisado_em)
+          VALUES ($1::uuid, $2::uuid, 'INICIAL', 'CONCLUIDA', '{"schemaVersao":1}'::jsonb, '{}'::jsonb, $3::uuid, $3::uuid, $4::uuid, $3::uuid, now())`, [versao, contrato, dono, doc]);
+        await c3.query(`INSERT INTO contrato_fluxos (contrato_id, versao_vigente_id) VALUES ($1::uuid, $2::uuid)`, [contrato, versao]);
+        const festaId = await id(`INSERT INTO festas (contrato_id, versao_contratual_criacao_id, chave_criacao, payload_hash, criado_por) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid) RETURNING id::text AS id`,
+          [contrato, versao, randomUUID(), createHash("sha256").update("chamada").digest("hex"), dono]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+        return { f, contrato, versao, festaId, data, empresa: e };
+      });
+    }
+    type Festa = Awaited<ReturnType<typeof festaFormal>>;
+    /** Remarcação com nova versão assinada vigente; o gatilho da 168 encerra as ofertas ABERTAS como numa remarcação de verdade. */
+    async function remarcar(p: Festa, data: string) {
+      await emTx(async () => {
+        await travaAgendaFixture(c3, p.empresa);
+        await c3.query("SELECT 1 FROM contrato_fluxos WHERE contrato_id = $1::uuid FOR UPDATE", [p.contrato]);
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const n = Number((await c3.query("SELECT max(numero_versao) AS n FROM contrato_versoes WHERE contrato_id = $1::uuid", [p.contrato])).rows[0].n) + 1;
+        const snapshot = snapshotDe(p.f, data, "15:00", "19:00");
+        await c3.query("UPDATE contrato_versoes SET status = 'SUBSTITUIDA', substituido_em = now() WHERE contrato_id = $1::uuid AND status = 'ASSINADA'", [p.contrato]);
+        const v = (await c3.query<{ id: string }>(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+          VALUES ($1::uuid, $2, 'ASSINADA', $3::jsonb, $4, now(), 1, $5, 'OTP') RETURNING id::text AS id`, [p.contrato, n, JSON.stringify(snapshot), hashSnapshotContrato(snapshot), "d".repeat(64)])).rows[0].id;
+        await c3.query("ALTER TABLE contrato_fluxos ENABLE ALWAYS TRIGGER kidmais168_fluxos_remarcacao");
+        await c3.query("UPDATE contrato_fluxos SET versao_vigente_id = $2::uuid WHERE contrato_id = $1::uuid", [p.contrato, v]);
+        await c3.query("ALTER TABLE contrato_fluxos ENABLE TRIGGER kidmais168_fluxos_remarcacao");
+        await c3.query("UPDATE contratos SET versao_atual = $2 WHERE id = $1::uuid", [p.contrato, n]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+        p.versao = v;
+      });
+    }
+    async function plano(e: string, nome: "PROFISSIONAL" | "PREMIUM", dono: string) {
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const k = (await c3.query<{ id: string }>(`INSERT INTO assinatura_contratacoes (empresa_id, chave_idempotencia, plano, ciclo, catalogo_versao, valor_regular_centavos, valor_final_centavos, criada_por)
+          VALUES ($1, gen_random_uuid(), $2, 'MENSAL', 'teste-175', 9700, 9700, $3) RETURNING id::text AS id`, [e, nome, dono])).rows[0].id;
+        await c3.query(`UPDATE assinatura_contratacoes SET estado = 'CONFIRMADA', confirmada_em = clock_timestamp(), pagamento_confirmacao_id = $2, provedor_assinatura_id = $2 WHERE id = $1`, [k, cod("pay_")]);
+        await c3.query(`INSERT INTO empresa_assinaturas (empresa_id, plano, situacao, ciclo, periodo_atual_fim, teste_inicio, teste_fim, contratacao_atual_id)
+          VALUES ($1, $2, 'ATIVA', 'MENSAL', now() + interval '30 days', now() - interval '40 days', now() - interval '10 days', $3)
+          ON CONFLICT (empresa_id) DO UPDATE SET plano = EXCLUDED.plano, contratacao_atual_id = EXCLUDED.contratacao_atual_id`, [e, nome, k]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+      return planos.planoConfirmado(executor(c3), e);
+    }
+    assert.equal(await plano(A, "PROFISSIONAL", gA.u), "profissional");
+    assert.equal(await plano(B, "PREMIUM", gB.u), "premium");
+
+    // ---------------------------------------------------------------- atalhos pelos serviços reais
+    const eqCmd = (p: Festa, corpo: R, g: P = gA, c = c1) => naTela(c, () => eq.comandarEquipe(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...corpo }, g.ctx()));
+    const cmd = (p: Festa, corpo: R, g: P = gA, c = c1) => naTela(c, () => cv.comandarConvites(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...corpo }, g.ctx()));
+    const ler = (p: Festa, g: P = gA) => naTela(c1, () => cv.consultarConvitesDaFesta(p.festaId, g.ctx()));
+    const publico = (corpo: R, c = c1) => naTela(c, () => pub.responderConvitePublico(corpo));
+    const prestador = async (nome: string, valorPadraoCentavos?: number, g: P = gA) =>
+      (await naTela(c1, () => eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo: "PESSOA", funcoes: [], nome, ...(valorPadraoCentavos !== undefined ? { valorPadraoCentavos } : {}) }, g.ctx()))).prestadorId;
+    const novaVaga = async (p: Festa, extra: R = {}, g: P = gA) =>
+      (await eqCmd(p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio: "15:00", horaFim: "19:00", confirmarAvisos: true, ...extra }, g)).vagaId as string;
+    const revisaoDa = async (vagaId: string) => Number((await um("SELECT revisao FROM festa_vagas WHERE id = $1::uuid", [vagaId])).revisao);
+    /** Grupo de `n` vagas iguais: uma criada e as outras pelo comando novo "mais vagas iguais". */
+    async function grupo(p: Festa, n: number, extra: R = {}) {
+      const v = await novaVaga(p, extra);
+      if (n === 1) return [v];
+      const r = await eqCmd(p, { acao: "mais_vagas", vagaId: v, revisao: await revisaoDa(v), quantidade: n - 1, confirmarAvisos: true }) as { criadas: number; vagaIds: string[] };
+      assert.equal(r.criadas, n - 1);
+      return [v, ...r.vagaIds];
+    }
+    const chamar = async (p: Festa, vagaId: string, pessoas: string[], g: P = gA, extra: R = {}, c = c1) => {
+      const r = await cmd(p, { acao: "chamar_pessoas", vagaId, revisao: await revisaoDa(vagaId), pessoas, prazoMinutos: 120, confirmarAvisos: true, ...extra }, g, c) as unknown as Chamada;
+      for (const x of r.convites) if (x.segredo) { assert.match(x.segredo, /^[A-Za-z0-9_-]{43}$/); segredos.push(x.segredo); }
+      return r;
+    };
+    const segredoDe = (r: Chamada, prestadorId: string) => r.convites.find((x) => x.prestadorId === prestadorId)!.segredo!;
+    const termosDe = async (segredo: string) => {
+      const v = await publico({ acao: "ver", segredo });
+      assert.equal(v.situacao, "ABERTA");
+      return v.termos as string;
+    };
+    const aceitar = async (segredo: string, c = c1) => publico({ acao: "aceitar", segredo, termos: await termosDe(segredo) }, c);
+    const estado = async (ofertaId: string) => (await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [ofertaId])).estado as string;
+    const titular = async (vagaId: string) => ((await um("SELECT prestador_id::text AS p FROM festa_designacoes WHERE vaga_id = $1::uuid AND fim_vigencia IS NULL", [vagaId])) ?? {}).p as string | undefined;
+    const chamadaLida = async (p: Festa, chamadaId: string, g: P = gA) => (await ler(p, g)).chamadas!.find((x) => x.chamadaId === chamadaId)!;
+
+    // ---------------------------------------------------------------- Sem a 175: comandos novos 503, antigos iguais
+    if (!com175) {
+      await t.test("sem a 175: chamar e reabrir respondem 503 claro; reserva, convite e aceite da F2 e as vagas iguais seguem funcionando", async () => {
+        const p = await festaFormal(A);
+        const [v1, v2] = await grupo(p, 2);
+        assert.ok(v2, "mais vagas iguais não depende da 175");
+        const ana = await prestador("Ana Sem175 Sintética");
+        for (const corpo of [
+          { acao: "chamar_pessoas", vagaId: v1, revisao: await revisaoDa(v1), pessoas: [ana], confirmarAvisos: true },
+          { acao: "reabrir_espera", vagaId: v1, ofertaId: randomUUID(), confirmarAvisos: true },
+        ]) await assert.rejects(cmd(p, corpo), erro(503, chm.MSG_CHAMADA_INDISPONIVEL), String(corpo.acao));
+        // Mesmo para quem não é da Gestão e para a outra empresa: a resposta é a mesma, sem gravar nada.
+        await assert.rejects(cmd(p, { acao: "chamar_pessoas", vagaId: v1, revisao: 1, pessoas: [ana] }, opA), erro(503, chm.MSG_CHAMADA_INDISPONIVEL));
+        // F2 igual: reserva aprovada pela Gestão, convite, aceite pelo link.
+        const ler1 = await ler(p);
+        assert.equal(ler1.chamadaInstalada, false);
+        assert.deepEqual(ler1.chamadas, []);
+        const lista = (ler1.vagas.find((x) => x.vagaId === v1)!.lista);
+        const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId: v1, lista, revisao: await revisaoDa(v1), prestadorId: ana }) as { reservaId: string };
+        const lista2 = ((await ler(p)).vagas.find((x) => x.vagaId === v1)!.lista);
+        await cmd(p, { acao: "aprovar_reserva", vagaId: v1, lista: lista2, revisao: await revisaoDa(v1), reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+        const aprovacao = (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id = $1::uuid", [reservaId])).a;
+        const o = await cmd(p, { acao: "criar_oferta", vagaId: v1, revisao: await revisaoDa(v1), reservaId, aprovacao, prazoMinutos: 120, confirmarAvisos: true }) as { ofertaId: string; segredo: string };
+        segredos.push(o.segredo);
+        assert.deepEqual(await aceitar(o.segredo), { situacao: "ACEITA" });
+        assert.equal(await titular(v1), ana);
+        assert.equal(await estado(o.ofertaId), "ACEITA");
+        assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE festa_id = $1::uuid AND tipo = 'CHAMADA_CRIADA'", [p.festaId])).n), 0);
+      });
+      return;
+    }
+
+    // ---------------------------------------------------------------- Com a 175
+    const corrida = async <T, U>(primeira: Client, trecho: RegExp, a: () => Promise<T>, b: (c: Client) => Promise<U>) => {
+      const segunda = primeira === c1 ? c2 : c1;
+      const pidPrimeira = await pid(primeira), pidSegunda = await pid(segunda);
+      barreira = { conexao: primeira, trecho, chegou: adiado(), seguir: adiado() };
+      const bar = barreira;
+      const pa = naTela(primeira, a);
+      pa.catch(() => undefined);
+      const semBarreira = pa.then(() => { throw new Error(`a primeira operação terminou sem passar por ${trecho}`); });
+      semBarreira.catch(() => undefined);
+      let pb: Promise<{ ok: U } | { erro: string }> | null = null;
+      try {
+        await Promise.race([bar.chegou.p, semBarreira]);
+        pb = b(segunda).then((x) => ({ ok: x }), (e: unknown) => ({ erro: `${(e as { status?: number }).status}:${(e as Error).message}` }));
+        await esperarBloqueio(c3, pidSegunda, pidPrimeira);
+      } finally {
+        if (barreira === bar) barreira = null;
+        bar.seguir.liberar();
+        await Promise.allSettled([pa, ...(pb ? [pb] : [])]);
+      }
+      return { a: await pa, b: (await pb)! };
+    };
+
+    await t.test("critério 2: três convites para duas vagas iguais; os dois primeiros aceites ocupam as duas e o terceiro vê a lista de espera", async () => {
+      const p = await festaFormal(A);
+      const [v1, v2] = await grupo(p, 2, { valorCentavos: 20000 });
+      const ana = await prestador("Ana Chamada Sintética"), bia = await prestador("Bia Chamada Sintética"), caio = await prestador("Caio Chamada Sintético");
+      const r = await chamar(p, v1, [ana, bia, caio]);
+      assert.equal(r.convites.length, 3);
+      // A mensagem do grupo usa o primeiro nome e o link de cada pessoa (segredo só nesta resposta).
+      assert.deepEqual(r.convites.map((x) => x.nome).sort(), ["Ana", "Bia", "Caio"]);
+      assert.equal(new Set(r.convites.map((x) => x.segredo)).size, 3);
+      assert.deepEqual(await aceitar(segredoDe(r, ana)), { situacao: "ACEITA" });
+      assert.equal(await titular(v1), ana, "o primeiro aceite ocupa a âncora");
+      // O segundo aceite ocupa a outra vaga igual (aceite em vaga diferente da oferta, liberado pela 175).
+      assert.deepEqual(await aceitar(segredoDe(r, bia)), { situacao: "ACEITA" });
+      assert.equal(await titular(v2), bia);
+      const ac = await um("SELECT a.vaga_id::text AS vaga, o.vaga_id::text AS oferta FROM festa_vaga_aceites a JOIN festa_vaga_ofertas o ON o.id = a.oferta_id WHERE a.prestador_id = $1::uuid", [bia]);
+      assert.deepEqual(ac, { vaga: v2, oferta: v1 });
+      // O terceiro vê que está cheio e, ao aceitar, entra na lista de espera.
+      const vista = await publico({ acao: "ver", segredo: segredoDe(r, caio) });
+      assert.equal(vista.situacao, "ABERTA");
+      assert.equal(vista.cheia, true);
+      assert.equal(vista.chamada, true);
+      const esp = await publico({ acao: "aceitar", segredo: segredoDe(r, caio), termos: vista.termos });
+      assert.equal(esp.situacao, "ESPERA");
+      assert.equal(esp.mensagem, pub.MSG_ESPERA);
+      const oCaio = r.convites.find((x) => x.prestadorId === caio)!.ofertaId;
+      assert.equal(await estado(oCaio), "ESPERA");
+      // Ver de novo e repetir o aceite respondem a espera sem gravar outro evento.
+      assert.equal((await publico({ acao: "ver", segredo: segredoDe(r, caio) })).situacao, "ESPERA");
+      assert.equal((await publico({ acao: "aceitar", segredo: segredoDe(r, caio), termos: vista.termos })).situacao, "ESPERA");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_EM_ESPERA'", [oCaio])).n), 1);
+      // Painel: a chamada com as duas vagas ocupadas, a espera em ordem e nenhuma vaga livre (sem aviso).
+      const lida = await chamadaLida(p, r.chamadaId);
+      assert.deepEqual(lida.vagas.sort(), [v1, v2].sort());
+      assert.equal(lida.livres, 0);
+      assert.deepEqual(lida.espera.map((x) => x.nome), ["Caio Chamada Sintético"]);
+      assert.equal(lida.aviso, null);
+      assert.equal(lida.convites.find((x) => x.nome.startsWith("Bia"))!.vagaOcupada, v2);
+      // Repetir a chamada com a mesma chave devolve o mesmo resultado, sem segredo e sem convite novo.
+      const chave = randomUUID();
+      const p2 = await festaFormal(A);
+      const [w] = await grupo(p2, 1, { valorCentavos: 20000 });
+      const dani = await prestador("Dani Repetição Sintética");
+      const corpo = { acao: "chamar_pessoas", chave, vagaId: w, revisao: await revisaoDa(w), pessoas: [dani], prazoMinutos: 120, confirmarAvisos: true };
+      const primeira = await cmd(p2, corpo) as unknown as Chamada;
+      segredos.push(primeira.convites[0].segredo!);
+      const repetida = await cmd(p2, corpo) as unknown as Chamada;
+      assert.equal(repetida.repetido, true);
+      assert.equal(repetida.chamadaId, primeira.chamadaId);
+      assert.equal(repetida.convites[0].segredo, undefined, "a repetição nunca devolve o link");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [w])).n), 1);
+      // A mesma pessoa não é chamada duas vezes para a função enquanto o convite dela está vivo.
+      await assert.rejects(chamar(p2, w, [dani]), erro(409, /já foi chamada para esta função/));
+    });
+
+    await t.test("critério 1: duas pessoas aceitam ao mesmo tempo a última vaga; uma fica, a outra vai para a espera; sem deadlock nas ordens novas", async () => {
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+      const eva = await prestador("Eva Corrida Sintética"), fabio = await prestador("Fábio Corrida Sintético");
+      const r = await chamar(p, v, [eva, fabio]);
+      const tEva = await termosDe(segredoDe(r, eva)), tFabio = await termosDe(segredoDe(r, fabio));
+      const x = await corrida(c1, /INSERT INTO festa_vaga_aceites/, () => pub.responderConvitePublico({ acao: "aceitar", segredo: segredoDe(r, eva), termos: tEva }),
+        (c) => publico({ acao: "aceitar", segredo: segredoDe(r, fabio), termos: tFabio }, c));
+      assert.deepEqual(x.a, { situacao: "ACEITA" });
+      assert.ok("ok" in x.b, JSON.stringify(x.b));
+      assert.equal((x.b as { ok: R }).ok.situacao, "ESPERA");
+      assert.equal(await titular(v), eva);
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE vaga_id = $1::uuid", [v])).n), 1);
+
+      // Painel × página: a chamada nova parada depois de travar as vagas; o aceite espera e entra depois (vaga ainda livre).
+      const q = await festaFormal(A);
+      const [w] = await grupo(q, 1, { valorCentavos: 15000 });
+      const gil = await prestador("Gil Painel Sintético"), hana = await prestador("Hana Painel Sintética");
+      const rg = await chamar(q, w, [gil]);
+      const tGil = await termosDe(segredoDe(rg, gil));
+      const rev = await revisaoDa(w);
+      const y = await corrida(c1, /INSERT INTO festa_vaga_ofertas/, () => cv.comandarConvites(q.festaId, { acao: "chamar_pessoas", chave: randomUUID(), versaoId: q.versao, vagaId: w,
+        revisao: rev, pessoas: [hana], prazoMinutos: 120, confirmarAvisos: true }, gA.ctx()), (c) => publico({ acao: "aceitar", segredo: segredoDe(rg, gil), termos: tGil }, c));
+      const rh = y.a as unknown as Chamada;
+      segredos.push(rh.convites[0].segredo!);
+      assert.deepEqual((y.b as { ok: R }).ok, { situacao: "ACEITA" });
+      assert.equal(await titular(w), gil);
+      // E na ordem inversa: o aceite parado com as vagas travadas; a chamada espera e então encontra o grupo cheio.
+      const s = await festaFormal(A);
+      const [z] = await grupo(s, 1, { valorCentavos: 15000 });
+      const ivo = await prestador("Ivo Página Sintético"), jade = await prestador("Jade Página Sintética");
+      const ri = await chamar(s, z, [ivo]);
+      const tIvo = await termosDe(segredoDe(ri, ivo));
+      const revZ = await revisaoDa(z);
+      const w2 = await corrida(c1, /INSERT INTO festa_vaga_aceites/, () => pub.responderConvitePublico({ acao: "aceitar", segredo: segredoDe(ri, ivo), termos: tIvo }),
+        (c) => naTela(c, () => cv.comandarConvites(s.festaId, { acao: "chamar_pessoas", chave: randomUUID(), versaoId: s.versao, vagaId: z, revisao: revZ, pessoas: [jade], prazoMinutos: 120, confirmarAvisos: true }, gA.ctx())));
+      assert.deepEqual(w2.a, { situacao: "ACEITA" });
+      assert.ok("erro" in w2.b, "a chamada viu o grupo cheio");
+      assert.match((w2.b as { erro: string }).erro, /^409:|Esta vaga|Todas as vagas|tela/);
+      assert.ok(!/deadlock/i.test(log.join("\n")), "nenhum deadlock");
+    });
+
+    await t.test("critério 3: quem não é da Gestão chama sem ver nem mandar valor; valor padrão na ordem decidida; histórico pelo valor padrão", async () => {
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1);
+      const kim = await prestador("Kim Padrão Sintética", 16000), leo = await prestador("Leo Sem Valor Sintético");
+      // Sem valor na vaga nem no cadastro de alguém: só a Gestão pode chamar, mandando o valor da função.
+      await assert.rejects(chamar(p, v, [kim, leo], opA), erro(403, chm.MSG_PECA_GESTAO_VALOR));
+      await assert.rejects(chamar(p, v, [kim, leo], opA, { valorCentavos: 15000 }), erro(403, eq.MSG_SO_GESTAO_VALOR));
+      await assert.rejects(chamar(p, v, [leo]), erro(409, chm.MSG_INFORME_VALOR));
+      // Operador chama quem tem valor no cadastro: valor gravado = o do profissional; evento APROVACAO_PELO_PADRAO.
+      const r = await chamar(p, v, [kim], opA);
+      const oKim = r.convites[0].ofertaId;
+      const linha = await um(`SELECT o.valor_centavos::int AS oferta, r.valor_centavos::int AS reserva, r.compensacao_centavos AS comp, r.aprovada_por::text AS por
+        FROM festa_vaga_ofertas o JOIN festa_vaga_reservas r ON r.id = o.reserva_id WHERE o.id = $1::uuid`, [oKim]);
+      assert.deepEqual(linha, { oferta: 16000, reserva: 16000, comp: null, por: opA.u });
+      const ev = await um("SELECT dados->>'origemValor' AS origem FROM festa_equipe_convite_eventos WHERE reserva_id = (SELECT reserva_id FROM festa_vaga_ofertas WHERE id = $1::uuid) AND tipo = 'APROVACAO_PELO_PADRAO'", [oKim]);
+      assert.deepEqual(ev, { origem: "PROFISSIONAL" });
+      // A leitura do operador não mostra valor nenhum (nem na chamada nem nos eventos); a da Gestão mostra.
+      const doOp = await ler(p, opA);
+      assert.ok(!/valorCentavos|"valor"/.test(JSON.stringify(doOp.chamadas)), "chamada sem valor para o operador");
+      assert.ok(doOp.eventos.filter((e) => e.tipo === "APROVACAO_PELO_PADRAO").every((e) => !e.valores), "evento sem valor para o operador");
+      assert.ok(doOp.eventos.some((e) => e.tipo === "APROVACAO_PELO_PADRAO"), "o histórico marca a aprovação pelo valor padrão");
+      assert.equal((await chamadaLida(p, r.chamadaId)).convites[0].valorCentavos, 16000);
+      // A Gestão manda o valor da função para quem não tem valor: evento de aprovação normal, origem GESTAO.
+      const rl = await chamar(p, v, [leo], gA, { valorCentavos: 14000 });
+      assert.equal((await um("SELECT valor_centavos::int AS v FROM festa_vaga_ofertas WHERE id = $1::uuid", [rl.convites[0].ofertaId])).v, 14000);
+      assert.equal((await um("SELECT dados->>'origemValor' AS o FROM festa_equipe_convite_eventos WHERE prestador_id = $1::uuid AND tipo = 'RESERVA_APROVADA'", [leo])).o, "GESTAO");
+      // Com valor na vaga, ele vence o do cadastro.
+      const q = await festaFormal(A);
+      const [w] = await grupo(q, 1, { valorCentavos: 21000 });
+      const rq = await chamar(q, w, [kim], opA);
+      assert.equal((await um("SELECT valor_centavos::int AS v FROM festa_vaga_ofertas WHERE id = $1::uuid", [rq.convites[0].ofertaId])).v, 21000);
+      assert.equal((await um("SELECT dados->>'origemValor' AS o FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid AND tipo = 'APROVACAO_PELO_PADRAO'", [w])).o, "VAGA");
+    });
+
+    await t.test("critério 4: empresa A não toca festa, vaga, oferta nem profissional da empresa B (404 igual a inexistente)", async () => {
+      const pA = await festaFormal(A), pB = await festaFormal(B);
+      const [vA] = await grupo(pA, 1, { valorCentavos: 15000 });
+      const vB = await novaVaga(pB, { valorCentavos: 15000 }, gB);
+      const mara = await prestador("Mara A Sintética"), nina = await prestador("Nina B Sintética", 15000, gB);
+      // Festa da B pela Gestão da A, e a festa inexistente: mesma resposta.
+      await assert.rejects(cmd(pB, { acao: "chamar_pessoas", vagaId: vB, revisao: await revisaoDa(vB), pessoas: [mara], confirmarAvisos: true }), erro(404, /Festa não encontrada/));
+      await assert.rejects(naTela(c1, () => cv.comandarConvites(randomUUID(), { acao: "chamar_pessoas", chave: randomUUID(), versaoId: pA.versao, vagaId: vA, revisao: 1, pessoas: [mara] }, gA.ctx())), erro(404, /Festa não encontrada/));
+      // Vaga da B na festa da A e profissional da B na chamada da A.
+      await assert.rejects(cmd(pA, { acao: "chamar_pessoas", vagaId: vB, revisao: await revisaoDa(vB), pessoas: [mara], confirmarAvisos: true }), erro(404, /Vaga não encontrada/));
+      await assert.rejects(cmd(pA, { acao: "chamar_pessoas", vagaId: randomUUID(), revisao: 1, pessoas: [mara], confirmarAvisos: true }), erro(404, /Vaga não encontrada/));
+      await assert.rejects(chamar(pA, vA, [nina]), erro(404, /Profissional não encontrado/));
+      // Oferta de chamada da B reaberta pela A, e leitura da festa da B.
+      const rB = await naTela(c1, () => cv.comandarConvites(pB.festaId, { acao: "chamar_pessoas", chave: randomUUID(), versaoId: pB.versao, vagaId: vB, revisao: 1, pessoas: [nina], prazoMinutos: 120, confirmarAvisos: true }, gB.ctx())) as unknown as Chamada;
+      segredos.push(rB.convites[0].segredo!);
+      await assert.rejects(cmd(pA, { acao: "reabrir_espera", vagaId: vA, ofertaId: rB.convites[0].ofertaId, confirmarAvisos: true }), erro(404));
+      await assert.rejects(ler(pB), erro(404, /Festa não encontrada/));
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid", [vA])).n), 0, "nada gravado na A");
+      assert.equal(await estado(rB.convites[0].ofertaId), "ABERTA", "nada mudou na B");
+    });
+
+    await t.test("desistência: abre a vaga, o painel mostra quem desistiu e a primeira da espera; reabrir manda convite novo e o aceite ocupa a vaga", async () => {
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+      const olga = await prestador("Olga Desiste Sintética"), pedro = await prestador("Pedro Espera Sintético");
+      const r = await chamar(p, v, [olga, pedro]);
+      assert.deepEqual(await aceitar(segredoDe(r, olga)), { situacao: "ACEITA" });
+      assert.equal((await aceitar(segredoDe(r, pedro))).situacao, "ESPERA");
+      const oPedro = r.convites.find((x) => x.prestadorId === pedro)!.ofertaId;
+      // Olga desiste (a Gestão tira a titular): a vaga abre e o painel avisa.
+      await eqCmd(p, { acao: "remover_titular", vagaId: v, revisao: await revisaoDa(v), motivo: "Desistiu (sintético)" });
+      assert.equal(await estado(oPedro), "ESPERA", "tirar a titular não mexe na espera");
+      const lida = await chamadaLida(p, r.chamadaId);
+      assert.equal(lida.livres, 1);
+      assert.equal(lida.aviso, "Olga desistiu. Primeira da espera: Pedro");
+      assert.deepEqual(lida.primeiraDaEspera, { ofertaId: oPedro, nome: "Pedro Espera Sintético" });
+      assert.equal(lida.espera[0].podeReabrir, true);
+      // Reabrir: a espera vira REVOGADA ("Convite reaberto") e nasce um convite novo, com link novo.
+      const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: oPedro, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+      segredos.push(re.segredo);
+      assert.match(re.segredo, /^[A-Za-z0-9_-]{43}$/);
+      assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oPedro]), { estado: "REVOGADA", motivo_fim: chm.MOTIVO_REABERTO });
+      assert.deepEqual((await publico({ acao: "ver", segredo: segredoDe(r, pedro) })), pub.CONVITE_ENCERRADO, "o link antigo não vale mais");
+      const vista = await publico({ acao: "ver", segredo: re.segredo });
+      assert.equal(vista.reaberto, true);
+      assert.equal(vista.cheia, false);
+      assert.deepEqual(await publico({ acao: "aceitar", segredo: re.segredo, termos: vista.termos }), { situacao: "ACEITA" });
+      assert.equal(await titular(v), pedro);
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid AND tipo = 'ESPERA_REABERTA'", [v])).n), 1);
+      // Sair da lista de espera pelo link: RECUSADA, motivo próprio.
+      const q = await festaFormal(A);
+      const [w] = await grupo(q, 1, { valorCentavos: 15000 });
+      const quel = await prestador("Quel Fica Sintética"), rui = await prestador("Rui Sai Sintético");
+      const rq = await chamar(q, w, [quel, rui]);
+      await aceitar(segredoDe(rq, quel));
+      const espera = await aceitar(segredoDe(rq, rui));
+      assert.equal(espera.situacao, "ESPERA");
+      assert.deepEqual(await publico({ acao: "recusar", segredo: segredoDe(rq, rui), termos: espera.termos }), { situacao: "RECUSADA" });
+      assert.equal((await um("SELECT motivo_fim FROM festa_vaga_ofertas WHERE prestador_id = $1::uuid", [rui])).motivo_fim, "Saiu da lista de espera");
+    });
+
+    await t.test("critério 6: remarcação, cancelamento, inativação e prazo vencido encerram os convites, inclusive os em espera", async () => {
+      // Cancelamento: a espera e o convite aberto saem juntos.
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+      const sara = await prestador("Sara Cancela Sintética"), teo = await prestador("Teo Cancela Sintético"), uma = await prestador("Uma Cancela Sintética");
+      const r = await chamar(p, v, [sara, teo, uma]);
+      await aceitar(segredoDe(r, sara));
+      assert.equal((await aceitar(segredoDe(r, teo))).situacao, "ESPERA");
+      const revFesta = Number((await um("SELECT revisao FROM festas WHERE id = $1::uuid", [p.festaId])).revisao);
+      await naTela(c1, () => festas.comandarFesta(p.festaId, { acao: "cancelar_contratacao", chave: randomUUID(), revisao: revFesta, versaoId: p.versao, motivo: "Família desistiu (sintético)" }, gA.ctx()));
+      for (const pr of [teo, uma]) assert.equal(await estado(r.convites.find((x) => x.prestadorId === pr)!.ofertaId), "REVOGADA", "cancelamento encerra espera e aberto");
+
+      // Inativação do profissional que está na espera.
+      const q = await festaFormal(A);
+      const [w] = await grupo(q, 1, { valorCentavos: 15000 });
+      const vera = await prestador("Vera Fica Sintética"), wes = await prestador("Wes Inativo Sintético");
+      const rq = await chamar(q, w, [vera, wes]);
+      await aceitar(segredoDe(rq, vera));
+      assert.equal((await aceitar(segredoDe(rq, wes))).situacao, "ESPERA");
+      const revWes = Number((await um("SELECT revisao FROM prestadores WHERE id = $1::uuid", [wes])).revisao);
+      await naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: wes, revisao: revWes, tipo: "PESSOA", nome: "Wes Inativo Sintético", funcoes: [], ativo: false }, gA.ctx()));
+      assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE prestador_id = $1::uuid", [wes]), { estado: "REVOGADA", motivo_fim: "O profissional foi inativado." });
+
+      // Prazo: o convite aberto vence; a espera não vence (a ordem da fila é a hora do aceite).
+      const s = await festaFormal(A);
+      const [z] = await grupo(s, 1, { valorCentavos: 15000 });
+      const xavi = await prestador("Xavi Fica Sintético"), yara = await prestador("Yara Espera Sintética"), zeca = await prestador("Zeca Vence Sintético");
+      const rs = await chamar(s, z, [xavi, yara, zeca]);
+      await aceitar(segredoDe(rs, xavi));
+      assert.equal((await aceitar(segredoDe(rs, yara))).situacao, "ESPERA");
+      await c3.query(`UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second'
+        WHERE chamada_id = $1::uuid AND prestador_id = ANY($2::uuid[])`, [rs.chamadaId, [yara, zeca]]);
+      assert.deepEqual(await publico({ acao: "ver", segredo: segredoDe(rs, zeca) }), pub.CONVITE_ENCERRADO);
+      const lidaS = await chamadaLida(s, rs.chamadaId);
+      assert.equal(lidaS.convites.find((x) => x.nome.startsWith("Zeca"))!.estado, "VENCIDA");
+      assert.equal(await estado(rs.convites.find((x) => x.prestadorId === yara)!.ofertaId), "ESPERA");
+      assert.equal((await publico({ acao: "ver", segredo: segredoDe(rs, yara) })).situacao, "ESPERA");
+
+      // Remarcação: o gatilho da 168 encerra o aberto; a espera não é mais "primeira da espera" e reabrir a encerra.
+      const m = await festaFormal(A);
+      const [mv] = await grupo(m, 1, { valorCentavos: 15000 });
+      const alice = await prestador("Alice Fica Sintética"), bruno = await prestador("Bruno Espera Sintético"), cris = await prestador("Cris Aberta Sintética");
+      const rm = await chamar(m, mv, [alice, bruno, cris]);
+      await aceitar(segredoDe(rm, alice));
+      assert.equal((await aceitar(segredoDe(rm, bruno))).situacao, "ESPERA");
+      await eqCmd(m, { acao: "remover_titular", vagaId: mv, revisao: await revisaoDa(mv), motivo: "Desistiu (sintético)" });
+      await remarcar(m, dataUnica());
+      const oBruno = rm.convites.find((x) => x.prestadorId === bruno)!.ofertaId, oCris = rm.convites.find((x) => x.prestadorId === cris)!.ofertaId;
+      assert.notEqual(await estado(oCris), "ABERTA", "remarcação encerra o convite aberto");
+      const lidaM = await chamadaLida(m, rm.chamadaId);
+      assert.equal(lidaM.primeiraDaEspera, null, "espera de festa remarcada não é primeira da espera");
+      assert.equal(lidaM.aviso, null);
+      assert.equal(lidaM.espera[0].podeReabrir, false);
+      assert.deepEqual(await publico({ acao: "ver", segredo: segredoDe(rm, bruno) }), pub.CONVITE_ENCERRADO, "a página não mostra espera de festa remarcada");
+      const enc = await cmd(m, { acao: "reabrir_espera", vagaId: mv, ofertaId: oBruno, prazoMinutos: 120, confirmarAvisos: true }) as R;
+      assert.equal(enc.encerrada, true);
+      assert.equal(enc.segredo, undefined);
+      assert.equal(await estado(oBruno), "REVOGADA");
+    });
+
+    await t.test("critério 7: exportação e mapa de dados classificam a coluna nova", async () => {
+      const col = await um("SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'festa_vaga_ofertas' AND column_name = 'chamada_id'");
+      // O mapa da guarda cobre texto, binário, JSON, enum e IP; uuid fica fora por regra (vínculo por id, sem texto pessoal).
+      assert.deepEqual(col, { data_type: "uuid" });
+      const tipos = (exigirCjs(resolve(raiz, "lib/guarda/mapa-dados.ts")) as { TIPOS_CONFERIDOS: { escalares: string[] } }).TIPOS_CONFERIDOS;
+      assert.ok(!tipos.escalares.includes("uuid"));
+      const retrato = JSON.parse(readFileSync(resolve(raiz, "lib/exportacao/colunas-esperadas-175.json"), "utf8")) as unknown;
+      assert.ok(JSON.stringify(retrato).includes("\"chamada_id\""), "o retrato da exportação da 175 tem a coluna nova");
+      // O estado novo cabe no CHECK da 175.
+      assert.ok((await um("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'public.festa_vaga_ofertas'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%ESPERA%'"))?.d);
+    });
+
+    await t.test("equipe da última festa: nomes por função das escalas vigentes, sem valores nem telefones", async () => {
+      const antiga = await festaFormal(A, "2026-11-01");
+      const va = await novaVaga(antiga, { funcao: "Garçom", tarefas: "Salão", valorCentavos: 15000 });
+      const dora = await prestador("Dora Última Sintética");
+      await eqCmd(antiga, { acao: "designar", vagaId: va, revisao: await revisaoDa(va), prestadorId: dora, confirmarAvisos: true });
+      const nova = await festaFormal(A);
+      const u = (await ler(nova, opA)).ultimaFesta;
+      assert.ok(u, "há última festa");
+      const garcons = u!.porFuncao.find((x) => x.funcao === "Garçom");
+      assert.ok(garcons?.pessoas.some((x) => x.prestadorId === dora && x.nome === "Dora Última Sintética"));
+      assert.ok(!/telefone|valor/i.test(JSON.stringify(u)));
+    });
+
+    await t.test("segredo do link nunca aparece em log nem em linha do banco (só o hash)", async () => {
+      assert.ok(segredos.length >= 10, `segredos exercitados: ${segredos.length}`);
+      const texto = log.join("\n");
+      for (const s of segredos) assert.ok(!texto.includes(s), "segredo em log");
+      const banco = (await um(`SELECT concat_ws('|', (SELECT string_agg(t::text, '|') FROM festa_vaga_ofertas t), (SELECT string_agg(t::text, '|') FROM festa_equipe_convite_eventos t),
+        (SELECT string_agg(t::text, '|') FROM festa_vaga_aceites t), (SELECT string_agg(t::text, '|') FROM festa_vaga_reservas t)) AS x`)).x as string;
+      for (const s of segredos) assert.ok(!banco.includes(s), "segredo gravado");
+    });
+  } finally {
+    for (const k of Object.keys(originais) as Array<keyof typeof originais>) console[k] = originais[k];
+    delete global.__kidmaisPgPool;
+    for (const c of [c1, c2, c3]) await encerrarDescartavel(c);
+  }
+});

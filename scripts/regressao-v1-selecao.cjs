@@ -482,6 +482,7 @@ const ESTADO_POSTGRES = {
   // Tela B (22/12): a 175 nasce sobre a 172 (ordem de aplicação; exige só a 168). A chamada em lote roda com a 175 e, na 172 e na 168
   // (sem ela), prova o 503 de chamar pessoas e reabrir a espera, com o caminho antigo dos convites intacto.
   "lib/equipe/migration-175.postgres.test.ts": { descartavel: "172" },
+  "lib/equipe/chamada.postgres.test.ts": { descartavel: "175", tambem: ["172", "168"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

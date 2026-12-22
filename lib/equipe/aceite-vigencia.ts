@@ -73,16 +73,16 @@ export async function encerrarAceiteSeTermosMudaram(tx: DbExecutor, e: { empresa
  */
 export async function revogarOfertasDoPrestador(tx: DbExecutor, e: { empresaId: string; prestadorId: string; usuarioId: string }) {
   if (!(await aceitesInstalados(tx))) return 0;
-  const vagas = (await tx.query<{ vaga_id: string }>(`SELECT DISTINCT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado='ABERTA'`,
+  const vagas = (await tx.query<{ vaga_id: string }>(`SELECT DISTINCT vaga_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND estado IN ('ABERTA','ESPERA')`,
     [e.empresaId, e.prestadorId])).rows.map(r => r.vaga_id);
   if (!vagas.length) return 0;
   await tx.query('SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE', [e.empresaId, vagas]);
   // Um só relógio (r5, P3 do Astra): estado, encerramento, motivo e evento com o mesmo instante; o motivo do evento é o gravado.
   const linhas = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; estado: string; motivo_fim: string; em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t)
-     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
-        encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $4 END
-      FROM agora WHERE x.empresa_id=$1::uuid AND x.prestador_id=$2::uuid AND x.vaga_id=ANY($3::uuid[]) AND x.estado='ABERTA'
+     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN x.estado='ABERTA' AND agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
+        encerrada_em=agora.t,motivo_fim=CASE WHEN x.estado='ABERTA' AND agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $4 END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.prestador_id=$2::uuid AND x.vaga_id=ANY($3::uuid[]) AND x.estado IN ('ABERTA','ESPERA')
       RETURNING x.id,x.festa_id,x.vaga_id,x.reserva_id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [e.empresaId, e.prestadorId, vagas, MOTIVO_PRESTADOR_INATIVADO])).rows;
   for (const o of linhas) {
     await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,dados,criado_em)

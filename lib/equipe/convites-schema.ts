@@ -6,6 +6,7 @@ const centavos = z.number().int().min(0).max(99999999);
 const base = { chave: uuid, versaoId: uuid, vagaId: uuid };
 const lista = z.string().regex(/^[0-9a-f]{64}$/);
 const revisao = z.number().int().min(1);
+const prazo = z.number().int().min(PRAZO_MIN_MINUTOS).max(PRAZO_MAX_MINUTOS);
 
 /**
  * Comandos das reservas e convites (M02-F2). Todos levam a versão vigente da festa vista na tela; a oferta e a aprovação
@@ -25,6 +26,13 @@ export const comandoConviteSchema = z.discriminatedUnion('acao', [
     // r5: cada conflito visto é a designação e o intervalo (tokenConflito), não só o id.
     conflitosVistos: z.array(z.string().regex(TOKEN_CONFLITO_RE)).max(50).default([]) }).strict(),
   z.object({ acao: z.literal('gerar_link'), ...base, ofertaId: uuid }).strict(),
+  // Tela B (175): chamar várias pessoas para as vagas iguais da função da vaga âncora. Valor só da Gestão (valor da função
+  // usado quando a vaga, o profissional e a regra não têm valor); conflitos vistos de todas as pessoas juntos.
+  z.object({ acao: z.literal('chamar_pessoas'), ...base, revisao, pessoas: z.array(uuid).min(1).max(20),
+    prazoMinutos: prazo.default(1440), valorCentavos: centavos.optional(), confirmarAvisos: z.boolean().default(false),
+    conflitosVistos: z.array(z.string().regex(TOKEN_CONFLITO_RE)).max(1000).default([]) }).strict(),
+  z.object({ acao: z.literal('reabrir_espera'), ...base, ofertaId: uuid, prazoMinutos: prazo.default(1440), confirmarAvisos: z.boolean().default(false),
+    conflitosVistos: z.array(z.string().regex(TOKEN_CONFLITO_RE)).max(50).default([]) }).strict(),
   z.object({ acao: z.literal('revogar_oferta'), ...base, ofertaId: uuid, motivo: z.string().trim().min(3).max(300) }).strict(),
 ]);
 export type ComandoConvite = z.infer<typeof comandoConviteSchema>;

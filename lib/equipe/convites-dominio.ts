@@ -66,7 +66,8 @@ export function versaoDaLista(reservas: ReservaVersao[]) {
 /** Vencida quando agora >= prazo (pela hora do servidor; nada depende de rotina). */
 export function vencida(prazo: Date | string, agora: Date) { return agora.getTime() >= new Date(prazo).getTime(); }
 
-export type EstadoOferta = 'ABERTA' | 'ACEITA' | 'RECUSADA' | 'VENCIDA' | 'REVOGADA';
+/** ESPERA (175): aceitou quando as vagas iguais da chamada já estavam preenchidas; fica na fila sem prazo. */
+export type EstadoOferta = 'ABERTA' | 'ACEITA' | 'RECUSADA' | 'VENCIDA' | 'REVOGADA' | 'ESPERA';
 export type SituacaoVaga = 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA';
 
 /**
