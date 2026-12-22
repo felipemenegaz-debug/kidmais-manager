@@ -3,8 +3,7 @@ import { receberWebhookMeta, verificarWebhookMeta } from '@/lib/integracoes/meta
 import { persistenciaWebhookMeta } from '@/lib/whatsapp/atendimento/meta';
 import { opcoesRecepcaoAtendimento } from '@/app/api/admin/inteligencia/whatsapp/automacao';
 import { rota } from "@/lib/log/rota";
-import { db } from '@/lib/db/postgres';
-import { salvarRevisoes } from '@/lib/integracoes/meta/nomes';
+import { persistirRevisoesNome } from '@/lib/integracoes/meta/nomes.service';
 
 export const runtime = 'nodejs';
 
@@ -29,5 +28,5 @@ export const GET = rota("/api/integracoes/meta/webhook", async function GET(requ
 export const POST = rota("/api/integracoes/meta/webhook", async function POST(request: Request) {
   return receberWebhookMeta(request, ambiente(), (resumo) => {
     after(() => { console.info('[Meta webhook]', JSON.stringify(resumo)); });
-  }, persistenciaWebhookMeta(opcoesRecepcaoAtendimento()), nomes => salvarRevisoes(db(), nomes));
+  }, persistenciaWebhookMeta(opcoesRecepcaoAtendimento()), persistirRevisoesNome);
 });
