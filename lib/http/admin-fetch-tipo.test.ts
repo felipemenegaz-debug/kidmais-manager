@@ -44,6 +44,8 @@ function ambiente() {
 }
 const URL_ESCRITA = '/api/admin/inteligencia/importacoes';
 const URL_LEITURA = '/api/admin/inteligencia/importacoes?x=1';
+// Leitura fora de /api/admin/: sempre confirma antes e depois. A de cima, com o contexto já registrado, só confirma depois.
+const URL_LEITURA_COM_PREVIA = '/api/inteligencia/importacoes?x=1';
 const POST = { method: 'POST', body: '{}' };
 async function falha(p: Promise<unknown>): Promise<Erro> {
     try { await p; } catch (e) { return e as Erro; }
@@ -169,35 +171,35 @@ test('falha de confirmação sem cancelamento continua descartando a leitura', a
 });
 
 // A resposta da confirmação já trouxe a evidência quando o sinal é abortado: a evidência vence o cancelamento.
-async function cancelarComEvidencia(momento: 'previa' | 'posterior', evidencia: (a: ReturnType<typeof comSinal>) => void) {
+async function cancelarComEvidencia(momento: 'previa' | 'posterior', url: string, evidencia: (a: ReturnType<typeof comSinal>) => void) {
     const a = comSinal();
     const c = new AbortController();
     await a.mod.adminFetch(URL_LEITURA); // registra o contexto inicial
     a.entregarMesmoCancelado();
     const base = a.sinais.length;
-    const alvo = base + (momento === 'previa' ? 1 : 3);
+    const alvo = base + (momento === 'previa' ? 1 : url === URL_LEITURA ? 2 : 3);
     const enviosAntes = a.envios.length;
     a.aoChamar((n) => { if (n === alvo) { evidencia(a); c.abort(); } });
-    const e = await falha(a.mod.adminFetch(URL_LEITURA, { signal: c.signal }));
+    const e = await falha(a.mod.adminFetch(url, { signal: c.signal }));
     return { a, e, novosEnvios: a.envios.length - enviosAntes };
 }
 
-for (const momento of ['previa', 'posterior'] as const) {
+for (const [momento, url, rotulo] of [['previa', URL_LEITURA_COM_PREVIA, 'previa'], ['posterior', URL_LEITURA_COM_PREVIA, 'posterior'], ['posterior', URL_LEITURA, 'posterior, leitura direta']] as const) {
     const enviados = momento === 'previa' ? 0 : 1;
-    test(`aborto na confirmação ${momento} com outra empresa: descarta a página`, async () => {
-        const { a, e, novosEnvios } = await cancelarComEvidencia(momento, (x) => x.trocarEmpresa('beta'));
+    test(`aborto na confirmação ${rotulo} com outra empresa: descarta a página`, async () => {
+        const { a, e, novosEnvios } = await cancelarComEvidencia(momento, url, (x) => x.trocarEmpresa('beta'));
         assert.equal(e.tipo, 'CONTEXTO_MUDOU');
         assert.equal(novosEnvios, enviados);
         assert.equal(a.navegacoes.length, 1);
     });
-    test(`aborto na confirmação ${momento} com sessão encerrada: vai ao login`, async () => {
-        const { a, e } = await cancelarComEvidencia(momento, (x) => x.sair());
+    test(`aborto na confirmação ${rotulo} com sessão encerrada: vai ao login`, async () => {
+        const { a, e } = await cancelarComEvidencia(momento, url, (x) => x.sair());
         assert.equal(e.tipo, 'SESSAO_ENCERRADA');
         assert.equal(a.navegacoes.length, 1);
         assert.match(a.navegacoes[0], /login/);
     });
-    test(`aborto na confirmação ${momento} com troca em curso: sessão obsoleta não vai ao login`, async () => {
-        const { a, e } = await cancelarComEvidencia(momento, (x) => { x.sair(); x.contexto.iniciarTrocaDeEmpresa(); });
+    test(`aborto na confirmação ${rotulo} com troca em curso: sessão obsoleta não vai ao login`, async () => {
+        const { a, e } = await cancelarComEvidencia(momento, url, (x) => { x.sair(); x.contexto.iniciarTrocaDeEmpresa(); });
         if (momento === 'posterior') {
             // 14º parecer, P2: depois da resposta, a troca pendente ainda não diz se foi aceita; a leitura cancelada
             // termina com o motivo do cancelamento e nada navega daqui (a troca decide).
@@ -206,8 +208,8 @@ for (const momento of ['previa', 'posterior'] as const) {
         } else assert.equal(e.tipo, 'CONTEXTO_MUDOU');
         assert.equal(a.navegacoes.some((d) => /login/.test(d)), false);
     });
-    test(`aborto na confirmação ${momento} com a mesma sessão: motivo do cancelamento, página intacta`, async () => {
-        const { a, e, novosEnvios } = await cancelarComEvidencia(momento, () => undefined);
+    test(`aborto na confirmação ${rotulo} com a mesma sessão: motivo do cancelamento, página intacta`, async () => {
+        const { a, e, novosEnvios } = await cancelarComEvidencia(momento, url, () => undefined);
         assert.equal(e.name, 'AbortError');
         assert.equal(novosEnvios, enviados);
         assert.deepEqual(a.navegacoes, []);
@@ -290,7 +292,7 @@ test('POST com sinal, aborto antes do envio sem evidência: nada enviado, sem av
 
 // 10º parecer, P2 (preexistente na base): a confirmação posterior sai com a sessão A, a troca para B termina e só então a
 // leitura VÁLIDA de A chega. Ela não pode liberar a resposta antiga: a confirmação espera a troca e lê de novo.
-async function corridaComTroca(metodo: 'POST' | 'GET', trocaConcluida: boolean) {
+async function corridaComTroca(metodo: 'POST' | 'GET', trocaConcluida: boolean, url = metodo === 'POST' ? URL_ESCRITA : URL_LEITURA) {
     const a = ambiente();
     const ctx = a.contexto as unknown as { iniciarTrocaDeEmpresa: () => void; encerrarTrocaDeEmpresa: () => void; lerAvisoDeContexto: () => string | null };
     const g = globalThis as unknown as { fetch: (i: string, init?: RequestInit) => Promise<Response>; window: { location: { replace: (d?: string) => void; assign: (d?: string) => void } } };
@@ -304,7 +306,7 @@ async function corridaComTroca(metodo: 'POST' | 'GET', trocaConcluida: boolean) 
         const resposta = await original(input, init); // já calculada com a sessão A
         if (String(input) === '/api/admin/autenticacao' && (init.method ?? 'GET') === 'GET') {
             leiturasDaSessao += 1;
-            if (leiturasDaSessao === 2) {
+            if (leiturasDaSessao === (url === URL_LEITURA ? 1 : 2)) {
                 ctx.iniciarTrocaDeEmpresa();
                 if (trocaConcluida) a.trocarEmpresa('beta');
                 ctx.encerrarTrocaDeEmpresa();
@@ -313,7 +315,6 @@ async function corridaComTroca(metodo: 'POST' | 'GET', trocaConcluida: boolean) 
         return resposta;
     };
     const init = metodo === 'POST' ? POST : {};
-    const url = metodo === 'POST' ? URL_ESCRITA : URL_LEITURA;
     let resultado: Response | Erro;
     try { resultado = await a.mod.adminFetch(url, init); } catch (e) { resultado = e as Erro; }
     return { resultado, navegacoes, leiturasDaSessao, aviso: ctx.lerAvisoDeContexto() };
@@ -330,9 +331,11 @@ test('corrida: POST com confirmação válida de A atrasada até depois da troca
 });
 
 test('corrida: leitura com confirmação válida de A atrasada até depois da troca para B é descartada', async () => {
-    const r = await corridaComTroca('GET', true);
-    assert.equal((r.resultado as Erro).tipo, 'CONTEXTO_MUDOU');
-    assert.equal(r.navegacoes.length, 1);
+    for (const url of [URL_LEITURA, URL_LEITURA_COM_PREVIA]) {
+        const r = await corridaComTroca('GET', true, url);
+        assert.equal((r.resultado as Erro).tipo, 'CONTEXTO_MUDOU');
+        assert.equal(r.navegacoes.length, 1);
+    }
 });
 
 test('corrida: troca recusada durante a confirmação posterior relê a mesma sessão e entrega a resposta', async () => {
@@ -365,17 +368,19 @@ function comRoteiro(roteiro: (leitura: number, ctx: Ctx, a: ReturnType<typeof am
 }
 
 test('troca pendurada: leitura cancelada durante a espera termina na hora com o motivo, sem descartar a página', async () => {
-    const r = comRoteiro((n, ctx) => { if (n === 2) ctx.iniciarTrocaDeEmpresa(); });
-    r.mod.ESPERA_DA_TROCA.prazoMs = 60_000;
-    await r.ligar();
-    const c = new AbortController();
-    const inicio = Date.now();
-    const pedido = falha(r.mod.adminFetch(URL_LEITURA, { signal: c.signal }));
-    setTimeout(() => c.abort(), 50);
-    const e = await pedido;
-    assert.equal(e.name, 'AbortError');
-    assert.ok(Date.now() - inicio < 2000, 'não ficou preso na troca');
-    assert.deepEqual(r.navegacoes, []);
+    for (const [url, posterior] of [[URL_LEITURA, 1], [URL_LEITURA_COM_PREVIA, 2]] as const) {
+        const r = comRoteiro((n, ctx) => { if (n === posterior) ctx.iniciarTrocaDeEmpresa(); });
+        r.mod.ESPERA_DA_TROCA.prazoMs = 60_000;
+        await r.ligar();
+        const c = new AbortController();
+        const inicio = Date.now();
+        const pedido = falha(r.mod.adminFetch(url, { signal: c.signal }));
+        setTimeout(() => c.abort(), 50);
+        const e = await dentroDe(pedido, 2000, 'leitura cancelada com troca pendurada');
+        assert.equal(e.name, 'AbortError');
+        assert.ok(Date.now() - inicio < 2000, 'não ficou preso na troca');
+        assert.deepEqual(r.navegacoes, []);
+    }
 });
 
 test('troca pendurada: POST respondido 200 sai no prazo da espera com o resultado conhecido, sem afirmar mudança', async () => {
@@ -423,15 +428,17 @@ test('duas trocas recusadas em sequência: contexto indeterminado, nunca o aviso
 });
 
 test('troca pendurada e sinal cancelado antes da espera começar: termina na hora, sem esperar o prazo', async () => {
-    const c = new AbortController();
-    const r = comRoteiro((n, ctx) => { if (n === 2) { ctx.iniciarTrocaDeEmpresa(); c.abort(); } });
-    r.mod.ESPERA_DA_TROCA.prazoMs = 60_000;
-    await r.ligar();
-    const inicio = Date.now();
-    const e = await falha(r.mod.adminFetch(URL_LEITURA, { signal: c.signal }));
-    assert.equal(e.name, 'AbortError');
-    assert.ok(Date.now() - inicio < 2000, 'não esperou o prazo da troca');
-    assert.equal(r.leituras(), 2);
+    for (const [url, posterior] of [[URL_LEITURA, 1], [URL_LEITURA_COM_PREVIA, 2]] as const) {
+        const c = new AbortController();
+        const r = comRoteiro((n, ctx) => { if (n === posterior) { ctx.iniciarTrocaDeEmpresa(); c.abort(); } });
+        r.mod.ESPERA_DA_TROCA.prazoMs = 60_000;
+        await r.ligar();
+        const inicio = Date.now();
+        const e = await dentroDe(falha(r.mod.adminFetch(url, { signal: c.signal })), 2000, 'leitura já cancelada com troca pendurada');
+        assert.equal(e.name, 'AbortError');
+        assert.ok(Date.now() - inicio < 2000, 'não esperou o prazo da troca');
+        assert.equal(r.leituras(), posterior);
+    }
 });
 
 test('releitura que também cruzou uma troca e veio sem usuário: falha (contexto indeterminado), nunca mudou nem encerrada', async () => {
@@ -727,7 +734,8 @@ for (const metodo of ['POST', 'GET'] as const) {
             negocioEnviado(); await negocio;
             return Response.json({ ok: false, codigo: 'AUTENTICACAO_ADMINISTRATIVA' }, { status: 409 });
         });
-        const p = mod.adminFetch('/api/admin/x', metodo === 'POST' ? { method: 'POST', body: '{}' } : {}).then(() => null, (e: Erro) => e);
+        // GET fora de /api/admin/: a leitura direta recusada confere a sessão antes (admin-fetch-leitura-rapida.test.ts).
+        const p = mod.adminFetch(metodo === 'POST' ? '/api/admin/x' : '/api/x', metodo === 'POST' ? { method: 'POST', body: '{}' } : {}).then(() => null, (e: Erro) => e);
         await sinalNegocio;
         const t = mod.trocarEmpresaAtiva('beta');
         await sinalTroca;
@@ -745,8 +753,8 @@ for (const metodo of ['POST', 'GET'] as const) {
     });
 }
 
-for (const fase of ['previa', 'posterior'] as const) {
-    test(`15º parecer: confirmação "encerrada" na volta do await (${fase}) com troca começando: nunca vai ao login com a troca pendente`, async () => {
+for (const [fase, url, daVez] of [['previa', '/api/x', 1], ['posterior', '/api/x', 2], ['posterior', '/api/admin/x', 1]] as const) {
+    test(`15º parecer: confirmação "encerrada" na volta do await (${fase}, ${url}) com troca começando: nunca vai ao login com a troca pendente`, async () => {
         const vistos = new Set<string>();
         for (let k = 0; k <= 12; k++) {
             const { ctx, mod, navegacoes } = prepararTrocaPendente();
@@ -756,13 +764,13 @@ for (const fase of ['previa', 'posterior'] as const) {
             definirFetch(async (u) => {
                 if (u !== '/api/admin/autenticacao') return Response.json({ ok: true });
                 leituras++;
-                if (leituras !== (fase === 'previa' ? 1 : 2)) return Response.json(sessaoS1());
+                if (leituras !== daVez) return Response.json(sessaoS1());
                 return { ok: true, json: async () => {
                     disparo = (async () => { for (let n = 0; n < k; n++) await Promise.resolve(); ctx.iniciarTrocaDeEmpresa(); })();
                     return { ok: true, data: { usuarioId: null } };
                 } };
             });
-            const r = await mod.adminFetch('/api/admin/x').then(() => 'entregue', (e: Erro) => String(e.tipo));
+            const r = await mod.adminFetch(url).then(() => 'entregue', (e: Erro) => String(e.tipo));
             await disparo;
             assert.deepEqual(navegacoes.filter((n) => n.pendente), [], 'k ' + k + ': navegou com a troca pendente');
             vistos.add(r + (navegacoes.some((n) => /login/.test(n.destino)) ? '+login' : ''));
@@ -790,8 +798,8 @@ test('15º parecer: "encerrada" cruzada com trocarEmpresaAtiva real não vai ao 
         if (i.method === 'POST') { postChegou(); await post; return Response.json({ ok: true }); }
         n++;
         if (n === 1) { avisarGet(); return { ok: true, json: () => confirmacaoTroca }; }
-        if (n === 2) return Response.json(sessaoS1());
-        if (n === 3) return { ok: true, json: async () => { soltarConfirmacaoTroca(sessaoS1()); return { ok: true, data: { usuarioId: null } }; } };
+        // n 2 = confirmação posterior da leitura (leitura direta: sem a prévia).
+        if (n === 2) return { ok: true, json: async () => { soltarConfirmacaoTroca(sessaoS1()); return { ok: true, data: { usuarioId: null } }; } };
         return Response.json(sessaoS1());
     });
     const t = mod.trocarEmpresaAtiva('beta');
