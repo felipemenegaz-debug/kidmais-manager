@@ -13,6 +13,9 @@ const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user 
 /** O prazo interno do leitor (`performance.now`) também passa a contar CPU: a espera não interrompe a leitura. */
 const prazoEmCpu = (t: TestContext) => { t.mock.method(performance, "now", cpuMs); };
 
+/** Relógio de parede que não muda com ajuste da hora do sistema, em ms. */
+const paredeMs = () => Number(process.hrtime.bigint() / BigInt(1_000_000));
+
 /** Folga do relógio de parede: só encerra um Worker que parou sem gastar CPU. */
 const PAREDE_MS = 120_000;
 
@@ -28,10 +31,11 @@ import(workerData.modulo)
   .catch((e) => parentPort.postMessage({ erro: String(e && e.message) }));`;
   return new Promise((resolve, reject) => {
     const inicioCpu = cpuMs();
-    const inicio = Date.now();
+    const inicio = paredeMs();
+    const estourou = () => cpuMs() - inicioCpu >= tetoCpuMs || paredeMs() - inicio >= PAREDE_MS;
     const worker = new Worker(codigo, { eval: true, workerData: { modulo, bytes, opcoes } });
     const timer = setInterval(() => {
-      if (cpuMs() - inicioCpu < tetoCpuMs && Date.now() - inicio < PAREDE_MS) return;
+      if (!estourou()) return;
       clearInterval(timer);
       void worker.terminate();
       resolve("TIMEOUT");
@@ -39,7 +43,9 @@ import(workerData.modulo)
     worker.once("message", (m: { ok?: TextoPdf; erro?: string }) => {
       clearInterval(timer);
       void worker.terminate();
-      if (m.erro) reject(new Error(m.erro)); else resolve(m.ok!);
+      // O teto pode ter sido passado entre duas conferências do intervalo: resposta atrasada não vale.
+      if (estourou()) resolve("TIMEOUT");
+      else if (m.erro) reject(new Error(m.erro)); else resolve(m.ok!);
     });
     worker.once("error", (e) => { clearInterval(timer); reject(e); });
   });
