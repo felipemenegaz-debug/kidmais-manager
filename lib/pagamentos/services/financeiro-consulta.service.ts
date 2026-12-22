@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../../db/contracts';
 import { naTransacao } from './transacao';
 import { lerPosicaoFinanceira, serializarFinanceiro } from '../repositories/alteracao-financeira.repository';
+import { lerPrazoQuitacaoDaVersao } from '../../contratos/repositories';
 
 export async function consultarPainelFinanceiro(contratoId:string,executor?:DbExecutor){return naTransacao(executor,async tx=>{
  const p=await lerPosicaoFinanceira(tx,contratoId);
@@ -19,5 +20,7 @@ export async function consultarPainelFinanceiro(contratoId:string,executor?:DbEx
  }
  timeline.sort((a,b)=>(a.instante??'').localeCompare(b.instante??'')||a.id.localeCompare(b.id));
  const pendencias=p.pendencias.map(pend=>{const ts=p.tratamentos.filter(t=>t.pendencia_id===pend.id);return{...pend,situacao:p.ajustes.some(a=>a.versao_reconhecida_id===pend.versao_nova_id)?'RESOLVIDA':pend.versao_nova_id!==p.vigente.id?'SUPERADA':ts.some(t=>t.estado==='EM_TRATAMENTO')?'EM_TRATAMENTO':p.motivos.length?'PENDENTE':'SEM_IMPACTO',tentativas:ts};});
- return serializarFinanceiro({...p,pendencias,origens,provas,timeline});
+ // D-BX-5: só para o aviso da tela; não entra na posição nem no hash dela.
+ const prazoQuitacaoDias=p.forma==='PIX_PARCELADO'?await lerPrazoQuitacaoDaVersao(p.vigente.id,tx):null;
+ return serializarFinanceiro({...p,pendencias,origens,provas,timeline,prazoQuitacaoDias});
 });}

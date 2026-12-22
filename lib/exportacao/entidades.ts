@@ -288,6 +288,8 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'contratacao/pre_reserva_aceites', tabela: 'pre_reserva_aceites', grupo: 'Contratação', descricao: 'Política e recurso aceitos pelo titular do pedido.', onde: EMP, migracao: '130', excluir: { chave_pix: 'Identificador bancário do recebedor à época do aceite.' } },
     { arquivo: 'contratacao/pre_reserva_recebimentos', tabela: 'pre_reserva_recebimentos', grupo: 'Contratação', descricao: 'Movimentos do sinal e baixas manuais da empresa.', onde: EMP, migracao: '130', excluir: { end_to_end_id: 'Referência restrita à conciliação.', referencia_devolucao: 'Referência restrita à conciliação.' } },
     { arquivo: 'catalogo/pix_recebimento', tabela: 'empresa_pix_recebimento', grupo: 'Catálogo', descricao: 'Chave Pix de recebimento da empresa.', onde: EMP },
+    // 176: prazo de quitação do Pix parcelado (o número copiado para cada contrato vai em contrato_versoes).
+    { arquivo: 'catalogo/pix_prazo_quitacao', tabela: 'empresa_pix_prazo_quitacao', grupo: 'Catálogo', descricao: 'Dias antes da festa para quitar o Pix parcelado (contratos novos).', onde: EMP, migracao: '176' },
     { arquivo: 'catalogo/modelos_contrato', tabela: 'modelos_contrato_empresa', grupo: 'Catálogo', descricao: 'Modelos de contrato da empresa.', onde: EMP },
     { arquivo: 'catalogo/importacoes_comerciais', tabela: 'importacoes_comerciais', grupo: 'Catálogo', descricao: 'Importações de tabela de preços e modelo (arquivo: tamanho e SHA-256).', onde: EMP },
 

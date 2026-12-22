@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as core from './criacao-financeira.ts';
 import { sugerirParcelamentoPix } from '../../lib/pagamentos/services/sugestao-pix.ts';
+import * as prazoQuitacao from '../../lib/pagamentos/services/prazo-quitacao.ts';
 import { statusPagamentoPorLiquido, statusParcelaPorLiquido } from '../../lib/pagamentos/services/financeiro-core.ts';
 import type { ContratoSnapshotV1 } from '../../lib/contratos/repositories/models';
 
@@ -75,7 +76,7 @@ function tela(fetcher: typeof fetch, ctx: core.ContextoCriacao | null = contexto
     useRef: (initial: unknown) => { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
   };
   const deps: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': jsx,
-    '@/lib/http/admin-fetch': { adminFetch: fetcher }, './criacao-financeira': core, './financeiro.module.css': { default: {} } };
+    '@/lib/http/admin-fetch': { adminFetch: fetcher }, './criacao-financeira': core, '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao, './financeiro.module.css': { default: {} } };
   const js = ts.transpileModule(readFileSync('components/admin/CriarPlanoFinanceiro.tsx', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

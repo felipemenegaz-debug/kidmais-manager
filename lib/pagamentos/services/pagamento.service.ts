@@ -16,6 +16,7 @@ import {
   buscarContratoPorFechamentoId,
   buscarContratoPorId,
   buscarVersaoCorrente,
+  lerPrazoQuitacaoDaVersao,
   buscarVersaoPorId,
 } from "../../contratos/repositories";
 import {
@@ -390,7 +391,7 @@ async function criarPagamentoComTravas(
       const sugestao = sugerirParcelamentoPix(valorContratoDaVersao(versao.snapshot), versao.snapshot.evento.data,
         pedido.confirmacao?.dataReferencia ?? hoje, {
           entrada: pedido.entrada, valorParcela: pedido.valorParcela, quantidadeParcelas: pedido.quantidadeParcelas,
-        });
+        }, await lerPrazoQuitacaoDaVersao(versao.id, tx));
       const hash = hashSnapshotContrato({ versaoId: versao.id, snapshotHash: versao.snapshotHash, sugestao });
       if (!pedido.confirmacao) return { sugestao: { ...sugestao, hash }, exigeConfirmacao: true };
       if (pedido.confirmacao.hash !== hash) {

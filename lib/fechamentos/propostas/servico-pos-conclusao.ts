@@ -326,7 +326,7 @@ export async function previaRevisaoConcluidaNoTenant(tx: DbExecutor, tenant: Ten
   try {
     const plano = await planejarRevisao(tx, empresaId, fechamento, vigente.conteudo, entrada);
     const r = await resolverRevisao(tx, empresaId, fechamento, vigente.conteudo, plano, null);
-    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo) };
+    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo), avisoPrazoPix: r.avisoPrazoPix };
   } catch (erro) {
     if (!isAvailabilityServiceError(erro) && !(erro instanceof PropostaError)) throw erro;
     if (!HORARIO_INDISPONIVEL.has(erro.code)) throw erro;
