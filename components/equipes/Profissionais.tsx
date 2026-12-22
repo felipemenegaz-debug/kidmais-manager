@@ -117,7 +117,8 @@ export default function Profissionais() {
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}
           </>}
           {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} />}
-          {p.tipo === 'PESSOA' && <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />}
+          {/* Fornecedor sem festa como pessoa não tem histórico, e a seção some sozinha. */}
+          <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />
         </div>}
       </li>;
     })}</ul>}

@@ -114,12 +114,19 @@ const relogio = async (tx: DbExecutor) => new Date((await tx.query<{ t: Date }>(
 async function escalasDaEmpresa(tx: DbExecutor, empresaId: string, agora: Date) {
   return (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.empresa_id=$1::uuid AND ${turnoDe('inicio')}>=$2::timestamptz`, [empresaId, desdeQuando(agora)])).rows;
 }
+/** O placar do buffet e os cartões da pessoa numa leitura só: um registro que muda no meio não deixa os dois em desacordo. */
+async function escalasParaOApp(tx: DbExecutor, empresaId: string, prestadorId: string, agora: Date) {
+  const linhas = (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.empresa_id=$1::uuid AND (${turnoDe('inicio')}>=$2::timestamptz OR d.prestador_id=$3::uuid) ORDER BY turno_ini DESC,d.id`, [empresaId, desdeQuando(agora), prestadorId])).rows;
+  return { linhas, dela: linhas.filter(l => l.prestador_id === prestadorId) };
+}
 async function escalasDaPessoa(tx: DbExecutor, empresaId: string, prestadorId: string) {
   return (await tx.query<Linha>(`${ESCALAS} WHERE ${DE_PESSOA} AND d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid ORDER BY turno_ini DESC,d.id`, [empresaId, prestadorId])).rows;
 }
 const espera = (l: Linha, lado: Lado) => vale(l) && l.lado === lado && !!l.contestado_em && !l.respondido_em;
-/** Primeiro o que espera resposta de quem está vendo; depois, da festa mais nova para a mais antiga. */
-/** Festa ainda por vir só aparece se já teve registro: o que foi retirado continua à vista. Versões só até a revisão lida, para o cartão não se contradizer. */
+/**
+ * Primeiro o que espera resposta de quem está vendo; depois, da festa mais nova para a mais antiga.
+ * Festa ainda por vir só aparece se já teve registro: o que foi retirado continua à vista. Versões só até a revisão lida, para o cartão não se contradizer.
+ */
 async function historico(tx: DbExecutor, linhas: Linha[], lado: Lado, agora: Date, paginas: number) {
   const passadas = linhas.filter(l => l.fato_revisao !== null || situacaoDa(paraNota(l), agora) !== 'MARCADA'), ordem = [...passadas.filter(l => espera(l, lado)), ...passadas.filter(l => !espera(l, lado))];
   const naTela = ordem.slice(0, paginas * POR_PAGINA), porEscala = new Map<string, Versao[]>();
@@ -140,10 +147,13 @@ export async function consultarHistorico(prestadorId: string, ctx: Contexto, pag
   });
 }
 async function naFicha(tx: DbExecutor, empresaId: string, id: string, podeOperar: boolean, paginas: number) {
-  exigir((await tx.query("SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid AND tipo='PESSOA'", [id, empresaId])).rowCount, 'Profissional não encontrado.', 404);
-  if (!(await historicoInstalado(tx))) return { disponivel: false as const };
+  const tipo = (await tx.query<{ tipo: string }>('SELECT tipo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [id, empresaId])).rows[0]?.tipo, instalado = await historicoInstalado(tx);
+  // Quem virou fornecedor continua com as escalas de quando era pessoa: o buffet ainda responde ao que foi contestado.
+  const linhas = instalado && tipo ? await escalasDaPessoa(tx, empresaId, id) : [];
+  exigir(tipo === 'PESSOA' || linhas.length, 'Profissional não encontrado.', 404);
+  if (!instalado) return { disponivel: false as const };
   const agora = await relogio(tx), usaOApp = !!(await tx.query(`SELECT 1 FROM ${VINCULOS_DA_SESSAO} WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, id])).rowCount;
-  return { disponivel: true as const, podeOperar, usaOApp, ...await historico(tx, await escalasDaPessoa(tx, empresaId, id), 'BUFFET', agora, paginas) };
+  return { disponivel: true as const, podeOperar, usaOApp, ...await historico(tx, linhas, 'BUFFET', agora, paginas) };
 }
 
 /** Nota do buffet e a de cada profissional, para a lista. */
@@ -192,9 +202,9 @@ async function aplicar(tx: DbExecutor, l: Linha, i: Comando, autor: Autor) {
       exigir(avisado < e.fim, 'Informe quando foi o aviso, não a hora do registro: ele não pode ser depois do fim da festa.', 400);
       exigir(avisado.getTime() >= Math.floor(new Date(l.comecou_em).getTime() / 60_000) * 60_000, 'O aviso não pode ser antes de a pessoa entrar na escala.', 400);
     }
-    // Contestação do mesmo fato que ninguém respondeu: continua valendo, mesmo que o registro tenha sido corrigido ou retirado no meio.
+    // Contestação do mesmo fato, do mesmo autor, que ele não respondeu: continua valendo, mesmo que o registro tenha sido corrigido ou retirado no meio.
     const aberta = (await tx.query<{ criado_em: Date; texto: string }>(`SELECT c.criado_em,c.texto FROM equipe_escala_fato_eventos c WHERE c.designacao_id=$1 AND c.acao='CONTESTADO' AND c.lado=$2 AND c.tipo=$3
-      AND NOT EXISTS(SELECT 1 FROM equipe_escala_fato_eventos r WHERE r.designacao_id=c.designacao_id AND r.acao='MANTIDO' AND r.tipo=c.tipo AND r.revisao>c.revisao) ORDER BY c.revisao DESC LIMIT 1`, [l.escala_id, outro(autor.lado), i.tipo])).rows[0];
+      AND NOT EXISTS(SELECT 1 FROM equipe_escala_fato_eventos r WHERE r.designacao_id=c.designacao_id AND r.acao='MANTIDO' AND r.tipo=c.tipo AND r.lado<>c.lado AND r.revisao>c.revisao) ORDER BY c.revisao DESC LIMIT 1`, [l.escala_id, outro(autor.lado), i.tipo])).rows[0];
     await tx.query(`INSERT INTO equipe_escala_fatos(designacao_id,empresa_id,vaga_id,prestador_id,tipo,lado,avisado_em,turno_inicio,turno_fim,observacao)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(designacao_id) DO UPDATE SET tipo=EXCLUDED.tipo,lado=EXCLUDED.lado,avisado_em=EXCLUDED.avisado_em,
         turno_inicio=EXCLUDED.turno_inicio,turno_fim=EXCLUDED.turno_fim,observacao=EXCLUDED.observacao,revisao=equipe_escala_fatos.revisao+1,registrado_em=clock_timestamp(),
@@ -236,7 +246,7 @@ export async function comandarHistorico(prestadorId: string, raw: unknown, ctx: 
     await autorizar(tx, tenant, 'FESTA_OPERAR');
     exigir(await historicoInstalado(tx), MSG_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada;
-    exigir((await tx.query("SELECT 1 FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id AND p.tipo='PESSOA' WHERE d.id=$1::uuid AND d.empresa_id=$2::uuid AND d.prestador_id=$3::uuid", [i.escalaId, empresaId, id])).rowCount, 'Festa não encontrada.', 404);
+    exigir((await tx.query("SELECT 1 FROM festa_designacoes d WHERE d.id=$1::uuid AND d.empresa_id=$2::uuid AND d.prestador_id=$3::uuid", [i.escalaId, empresaId, id])).rowCount, 'Festa não encontrada.', 404);
     await aplicar(tx, await prenderEscala(tx, i.escalaId), i, { lado: 'BUFFET', usuarioId: s.usuario_id, pessoaId: null });
     const r = await naFicha(tx, empresaId, id, true, paginas);
     await revalidarTenant(tx, tenant);
@@ -248,7 +258,10 @@ async function noApp(tx: DbExecutor, pessoaId: string, sessaoId: string, paginas
   const agora = await relogio(tx);
   const vinculos = (await tx.query<{ empresa_id: string; prestador_id: string; nome: string }>(`SELECT w.empresa_id,w.prestador_id,e.nome FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} ORDER BY e.nome,w.id`, [pessoaId, sessaoId])).rows;
   const buffets = [];
-  for (const v of vinculos) buffets.push({ buffet: v.nome, notaDoBuffet: notaDe((await escalasDaEmpresa(tx, v.empresa_id, agora)).map(paraNota), 'BUFFET', agora), ...await historico(tx, await escalasDaPessoa(tx, v.empresa_id, v.prestador_id), 'PESSOA', agora, paginas) });
+  for (const v of vinculos) {
+    const { linhas, dela } = await escalasParaOApp(tx, v.empresa_id, v.prestador_id, agora);
+    buffets.push({ buffet: v.nome, notaDoBuffet: notaDe(linhas.map(paraNota), 'BUFFET', agora), ...await historico(tx, dela, 'PESSOA', agora, paginas) });
+  }
   return { disponivel: true as const, buffets };
 }
 /**

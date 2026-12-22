@@ -53,6 +53,8 @@ test('mínimo de 5 festas diferentes: uma festa com cinco pessoas é uma festa, 
   assert.deepEqual([cinco.nota, cinco.festas, cinco.escalas], [4.6, 5, 13]);
   assert.equal(fatosDaNota(cinco, 'BUFFET'), '13 escalas em 5 festas: 12 cumpridas, 1 dispensa (1 com menos de 48 horas).');
   assert.equal(fatosDaNota(notaDe([escala()], 'PESSOA', AGORA), 'PESSOA'), '1 festa cumprida.');
+  const comContestada = { nota: null, festas: 3, escalas: 5, fatos: { cumpridas: 5, faltas: 0, cancelamentos: 0, emCimaDaHora: 0, contestadas: 1 } };
+  assert.equal(fatosDaNota(comContestada, 'PESSOA'), '5 escalas em 3 festas: 5 cumpridas. 1 contestação sem resposta, fora da conta.');
 });
 
 test('festa que ainda não aconteceu não entra; o corte de 12 meses nunca anda para trás', () => {

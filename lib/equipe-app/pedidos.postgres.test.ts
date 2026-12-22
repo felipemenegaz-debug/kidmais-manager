@@ -158,7 +158,15 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     const naFicha = (await painel.consultarAcessoAoApp(ap.prestadorId, gA())).contato!;
     assert.equal(naFicha.telefone, tel); assert.match(naFicha.endereco!, /Quadra Sintética 1, S\/N, Asa Teste, Brasília\/DF, CEP 70000-000/);
     assert.equal((await painel.consultarAcessoAoApp(ap.prestadorId, opA())).contato, null, "operador não vê o contato informado");
+    // Aceitou a minuta5, que já autorizava o contato: recebe o aceite novo e continua podendo corrigir o endereço.
+    const pessoaNoApp = async () => { const p = (await leitura.consultarApp(s.token)).dados.pessoa as R; return [p.aceiteNovo === true, p.contatoAutorizado]; };
+    assert.deepEqual(await pessoaNoApp(), [false, true]);
+    await um("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta5' WHERE cpf=$1", [d.join("")]);
+    assert.deepEqual(await pessoaNoApp(), [true, true]);
+    const eu = (await leitura.consultarApp(s.token)).dados.pessoa as R, corrigir = (numero: string) => conta.atualizarDadosDoApp({ nome: eu.nome, email: eu.email, telefone: eu.telefone, endereco: { ...endereco, numero } }, s.token);
+    assert.deepEqual([(await corrigir("9")).alterados, (await corrigir(endereco.numero)).alterados], [1, 1]);
     await um("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta4' WHERE cpf=$1", [d.join("")]);
+    assert.deepEqual(await pessoaNoApp(), [true, false]);
     assert.equal((await painel.consultarAcessoAoApp(ap.prestadorId, gA())).contato, null, "quem aceitou o texto anterior não tem o contato mostrado");
     await assert.rejects(conta.atualizarDadosDoApp({ nome: "Marina Souza", email: "marina@pedidos.test", telefone: tel, endereco }, s.token), erro(409, /aceite os termos novos/));
     await assert.rejects(conta.atualizarDadosDoApp({ aceite: true, termosVersao: "2026-12-22-minuta4", privacidadeVersao }, s.token), erro(409, /atualizados/));

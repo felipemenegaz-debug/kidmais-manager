@@ -55,8 +55,10 @@ function cpf() {
 test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais", { skip: !opt(), timeout: 300_000 }, async () => {
   const c1 = await conectarDescartavel(), c2 = await conectarDescartavel({ travar: false }), c3 = await conectarDescartavel({ travar: false });
   const tela = new AsyncLocalStorage<Client>();
+  // Roda uma vez, logo depois da primeira leitura das escalas: outra pessoa mexendo no meio de uma consulta.
+  let noMeio: null | (() => Promise<unknown>) = null;
   (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v),
-    connect: async () => { const c = tela.getStore() ?? c1; return { query: (sql: string, v?: unknown[]) => c.query(sql, v), release() {} }; } };
+    connect: async () => { const c = tela.getStore() ?? c1; return { query: async (sql: string, v?: unknown[]) => { const q = await c.query(sql, v); if (noMeio && c === c1 && sql.includes("CROSS JOIN equipe_historico_inicio")) { const f = noMeio; noMeio = null; await f(); } return q; }, release() {} }; } };
   try {
     const usar = <T>(f: string) => exigirCjs(resolve(raiz, f)) as T;
     const h = usar<Hist>("lib/equipe-app/historico.ts"), conta = usar<Conta>("lib/equipe-app/conta.ts"), painel = usar<Painel>("lib/equipe-app/painel.ts");
@@ -238,6 +240,14 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     await passo({ acao: "manter", texto: "Desistiu sim" }); await passo({ acao: "registrar", tipo: "FALTA_SEM_AVISO" });
     assert.deepEqual([item(r, duplo).registro?.contestado, item(r, duplo).pontos, item(r, duplo).registro?.contestacao], [true, null, "Fui e trabalhei"]);
     await passo({ acao: "retirar" });
+    // Os autores se alternam no mesmo tipo: a resposta do buffet à pessoa não responde o que ele mesmo contestou.
+    const mesmo = { acao: "registrar", tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: local(-10 * D + H) };
+    await passo(mesmo, true); await passo({ acao: "contestar", texto: "Trabalhou com a gente" }); await passo({ acao: "retirar" }, true);
+    await passo(mesmo); await passo({ acao: "contestar", texto: "Ninguém me avisou" }, true); await passo({ acao: "manter", texto: "Avisamos na hora" }); await passo({ acao: "retirar" });
+    await passo(mesmo, true);
+    const refeito = item((await doApp()).buffets[0], duplo);
+    assert.deepEqual([refeito.registro?.contestado, refeito.pontosDoBuffet, refeito.registro?.contestacao], [true, null, "Trabalhou com a gente"]);
+    await passo({ acao: "retirar" }, true); r = await h.consultarHistorico(ana, gA.ctx());
     // Os dois lados veem todas as versões, com o texto de cada uma, também do que foi retirado.
     const versoes = item((await doApp()).buffets[0], alvo).versoes;
     assert.deepEqual(versoes, item(r, alvo).versoes);
@@ -266,6 +276,13 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     assert.deepEqual([item((await doApp()).buffets[0], meio).revisao, item((await doApp()).buffets[0], meio).versoes.length], [1, 1]);
     await c3.query("DELETE FROM equipe_escala_fato_eventos WHERE designacao_id = $1 AND revisao = 2", [meio]);
 
+    // O buffet retira uma dispensa no meio da consulta do aplicativo: placar e cartão contam a mesma história.
+    const durante = await escala(ana, fA, -5 * D); await cmd({ acao: "registrar", escalaId: durante, revisao: 0, tipo: "DISPENSADO_PELO_BUFFET", avisadoEm: local(-5 * D + H) });
+    const placar = (x: Awaited<ReturnType<typeof doApp>>) => [x.buffets[0].notaDoBuffet.fatos.cancelamentos, item(x.buffets[0], durante).situacao, item(x.buffets[0], durante).versoes.length], antesDela = await doApp(), n = antesDela.buffets[0].notaDoBuffet.fatos.cancelamentos;
+    noMeio = () => tela.run(c2, () => cmd({ acao: "retirar", escalaId: durante, revisao: 1 }));
+    const naHora = await doApp(); assert.equal(noMeio, null);
+    assert.deepEqual([placar(antesDela), placar(naHora), placar(await doApp())], [[n, "DISPENSADO_PELO_BUFFET", 1], [n, "DISPENSADO_PELO_BUFFET", 1], [n - 1, "CUMPRIU", 2]]);
+
     // Trocado depois do fim: quem saiu trabalhou; quem entrou só cumpre se o buffet registrar, e não pode levar falta.
     const trocado = await escala(bia, fA, -9 * D, -8 * D), entrou = await escala(bia, fA, -9 * D, null, -8 * D);
     r = await h.consultarHistorico(bia, gA.ctx());
@@ -288,8 +305,19 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     assert.equal((await h.consultarNotas(gB.ctx())).buffet.escalas, 5);
     assert.deepEqual((await h.consultarHistorico(som, gB.ctx())).escalas, []);
     await assert.rejects(cmd({ acao: "registrar", escalaId: doSom, revisao: 0, tipo: "CUMPRIU" }, som, gB), erro(404));
+    // Virou fornecedora com contestação pendente: o buffet ainda abre a ficha e responde.
+    const dela = await escala(anaB, fB, -6 * D, null, -20 * D);
+    await c3.query("UPDATE festa_designacoes SET inicio_vigencia = now() - interval '20 days' WHERE id = $1", [dela]);
+    let doB = await cmd({ acao: "registrar", escalaId: dela, revisao: 0, tipo: "FALTA_SEM_AVISO" }, anaB, gB);
+    await c3.query("UPDATE equipe_escala_fatos SET contestado_em = now(), contestacao = 'Eu fui' WHERE designacao_id = $1", [dela]);
+    assert.ok((await h.consultarNotas(gB.ctx())).esperandoResposta.includes(anaB));
+    assert.equal(item(await h.consultarHistorico(anaB, gB.ctx()), dela).registro?.contestado, true);
+    doB = await cmd({ acao: "manter", escalaId: dela, revisao: 1, texto: "Não veio" }, anaB, gB);
+    assert.deepEqual([item(doB, dela).registro?.contestado, item(doB, dela).pontos], [false, 0]);
+    await cmd({ acao: "retirar", escalaId: dela, revisao: 2 }, anaB, gB);
     await trocarTipo(som, "PESSOA", "FORNECEDOR"); await trocarTipo(anaB, "FORNECEDOR", "PESSOA");
     await assert.rejects(cmd({ acao: "registrar", escalaId: doSom, revisao: 0, tipo: "CUMPRIU" }, som, gB), erro(404));
+    await assert.rejects(h.consultarHistorico(som, gB.ctx()), erro(404), "fornecedor que nunca foi pessoa não tem ficha");
 
     // Mais de uma página: nada fica inalcançável, e o que espera resposta vem primeiro. Contestação não vence com os 12 meses.
     const caio = await prestador(A, "Caio Sintético"), antiga = await escala(caio, fA, -13 * D);
