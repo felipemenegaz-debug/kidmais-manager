@@ -5,6 +5,7 @@ import { localSaoPaulo, mudancas, refDoSnapshot } from '../equipe/domain';
 import { COLUNAS_VAGA, nomeDe, nomesDasUnidades, refDaVaga, schemaInstalado, type VagaLinha } from '../equipe/service';
 import { convitesInstalados } from '../equipe/convites';
 import { hashTermos, termosDaVaga } from '../equipe/convites-dominio';
+import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { idadeEm, MAIORIDADE } from './idade';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, CONTA_INTEIRA, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
 import { MSG_SESSAO, primeiroNome } from './textos';
@@ -97,11 +98,12 @@ export async function consultarApp(token: string | null) {
     // Com só parte dos buffets, o nome é o do cadastro que este aparelho já abre, nunca o da conta.
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
+    const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
     return {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
-        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira },
+        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(comEndereco ? { comEndereco: true as const, endereco } : {}) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         convites: comConvites ? await convites(tx, s) : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },

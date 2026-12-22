@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appLigado, equipeDesligadaNoCaminho } from '../equipe/caminho-desligado.ts';
+import { codigoDoTexto, linkDeCadastro, telefoneBr } from './codigo.ts';
 import { cookieApagadoApp, cookieDaSessaoApp, FORMATO_SEGREDO_APP, hashSegredoApp, novoSegredoApp } from './segredo.ts';
 import { diaPorExtenso, hora, linkDoApp, lugar, mensagemDoApp, quando, segredoDoTexto } from './textos.ts';
 
@@ -10,7 +11,7 @@ test('chave: só liga com as duas em "true"; desligada, páginas, rotas, ícones
   assert.equal(appLigado({ EQUIPE_ENABLED: 'true' }), false);
   const ligado = { EQUIPE_ENABLED: 'true', EQUIPE_APP_ENABLED: 'true' }, soEquipe = { EQUIPE_ENABLED: 'true' };
   assert.equal(appLigado(ligado), true);
-  for (const p of ['/equipe-app', '/equipe-app/', '/equipe-app/termos', '/equipe-app/api/entrada', '/equipe-app/manifest.webmanifest', '/equipe-app/icone-192.png', '/api/admin/equipe/prestadores/abc/aplicativo']) {
+  for (const p of ['/equipe-app', '/equipe-app/', '/equipe-app/termos', '/equipe-app/api/entrada', '/equipe-app/manifest.webmanifest', '/equipe-app/icone-192.png', '/api/admin/equipe/prestadores/abc/aplicativo', '/api/admin/equipe/cadastros', '/equipe-app/api/pedido']) {
     assert.equal(equipeDesligadaNoCaminho(p, soEquipe), true, p);
     assert.equal(equipeDesligadaNoCaminho(p, ligado), false, p);
   }
@@ -54,4 +55,12 @@ test("corpo: lê JSON pequeno, para de receber acima do limite e recusa JSON inv
   const sem_fim = new ReadableStream({ pull(c) { enviados++; c.enqueue(new Uint8Array(4_000)); } });
   await assert.rejects(lerCorpo(pedido(sem_fim)), SyntaxError);
   assert.ok(enviados < 10, "não recebe o resto");
+});
+
+test('código do buffet: aceita digitado, com espaço ou o link; recusa letra que confunde e o link pessoal', () => {
+  const link = linkDeCadastro('https://exemplo.test/', 'ABC234');
+  assert.equal(link, 'https://exemplo.test/equipe-app#c=ABC234');
+  for (const t of ['ABC234', ' abc-234 ', 'abc 234', link]) assert.equal(codigoDoTexto(t), 'ABC234', t);
+  for (const t of ['', null, 'ABC10O', 'ABC23', 'ABC2345', link + 'X', 'https://exemplo.test/equipe-app#t=ABC234']) assert.equal(codigoDoTexto(t), null, String(t));
+  assert.deepEqual([telefoneBr('61900000000'), telefoneBr('556132000000'), telefoneBr(null)], ['(61) 90000-0000', '(61) 3200-0000', '']);
 });

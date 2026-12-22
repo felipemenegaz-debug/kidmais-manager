@@ -169,6 +169,10 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   equipe_pessoa_vinculos: { SEM_DADO_PESSOAL: "motivo_fim" },
   equipe_app_sessoes: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
   equipe_app_eventos: { EMPRESA: "dados", SEM_DADO_PESSOAL: "tipo origem" },
+  // 178 (cadastro pelo aplicativo): pedido (apagado na decisão) e endereço são da pessoa da equipe, não de cliente do buffet.
+  equipe_cadastro_codigos: { SEM_DADO_PESSOAL: "codigo" },
+  equipe_cadastro_pedidos: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "estado privacidade_versao" },
+  equipe_pessoa_enderecos: { EMPRESA: "cep logradouro numero complemento bairro cidade uf" },
   // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
   // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
   // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).

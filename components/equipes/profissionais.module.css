@@ -1,0 +1,31 @@
+/* Profissionais (M02-F5b). Base de components/festas/festa.module.css (page, card, warning, success). */
+.busca label{margin:0}
+.busca .marcar{margin-top:12px}
+.marcar{display:flex;align-items:center;gap:10px;min-height:48px}
+.marcar input{width:auto}
+.lista{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
+.item{min-width:0;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--card-bg)}
+.item[data-aberto]{border-color:var(--lilac-accent)}
+.item .linha.linha.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;align-items:center;width:100%;margin:0;padding:18px 20px;border:0;border-radius:inherit;background:none;box-shadow:none;color:var(--main-text, inherit);font:inherit;text-align:left;cursor:pointer}
+.item .linha.linha.linha:focus-visible{outline:3px solid #ba6600;outline-offset:3px}
+.nome{display:block;font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.detalhe{display:block;color:var(--secondary-text);overflow-wrap:anywhere}
+.alerta{display:block;color:#FF9A66;overflow-wrap:anywhere}
+.erro{color:#FFB08A}
+.lado{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.selo{padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid var(--input-border);background:var(--input-bg)}
+.ficha{display:grid;gap:12px;justify-items:start;padding:0 20px 20px}
+.ficha>*{max-width:100%}
+.ficha>section,.ficha>form{width:100%}
+.ficha p{margin:0}
+.form{display:grid;gap:12px}
+.form label{margin:0;min-width:0}
+.acoes{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.acoes>*{margin:0}
+.leve.leve{background:var(--input-bg);border:1px solid var(--input-border);box-shadow:none;color:var(--main-text, inherit)}
+.principal{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border-radius:10px;background:linear-gradient(135deg,#2563EB,#7C3AED);color:#fff !important;font-weight:700;text-decoration:none !important}
+.pedido{display:grid;gap:8px;padding:14px 0;border-top:1px solid var(--border-navy, var(--input-border))}
+.mensagem{padding:12px 14px;border-radius:12px;background:var(--input-bg);overflow-wrap:anywhere}
+.codigo{letter-spacing:.12em;font-size:18px}
+.qr{display:block;width:min(240px,100%);margin-top:16px;border-radius:12px}
+@media(max-width:600px){.item .linha.linha.linha{padding:16px}.ficha{padding:0 16px 16px}}

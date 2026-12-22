@@ -3,7 +3,9 @@ import type { DbExecutor } from '../db/contracts';
 import { exigir, FestaError } from '../festas/domain';
 import { cpfValido, somenteDigitos } from '../acessos/validacao';
 import { versaoVigente } from '../cadastro/documentos-legais';
+import { cadastroAppInstalado, conferirEndereco, gravarEndereco } from './endereco';
 import { idadeEm, IDADE_MINIMA_CADASTRO, MAIORIDADE } from './idade';
+import type { Endereco } from './endereco-texto';
 import { dadosSchema, entradaSchema, sairSchema, type Cadastro } from './schema';
 import { hashSegredoApp, novoSegredoApp } from './segredo';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, appInstalado, CONTA_INTEIRA, eventoApp, exigirSessaoApp, lerSessaoApp, travarPessoa, type SessaoApp } from './sessao';
@@ -112,12 +114,14 @@ async function criarPessoa(tx: DbExecutor, i: Cadastro, l: Link) {
   // O aceite vale para o texto que a pessoa viu: tela aberta com versão antiga recarrega antes.
   const privacidade = versaoVigente('PRIVACIDADE').versao;
   exigir(i.termosVersao === TERMOS_APP_VERSAO && i.privacidadeVersao === privacidade, 'Os termos foram atualizados. Recarregue a página e leia de novo.');
+  const endereco = await cadastroAppInstalado(tx) ? conferirEndereco(i.endereco) : null;
   const p = (await tx.query<{ id: string }>(`INSERT INTO equipe_pessoas(cpf,nome,email,telefone,nascimento,responsavel_nome,responsavel_telefone,responsavel_autorizou_em,
       privacidade_versao,termos_versao,aceite_em,criado_em,atualizado_em)
     SELECT $1,$2,$3,$4,$5::date,$6::text,$7::text,CASE WHEN $6::text IS NULL THEN NULL ELSE t END,$8,$9,t,t,t FROM (SELECT clock_timestamp() AS t) agora
     ON CONFLICT (cpf) DO NOTHING RETURNING id`,
   [cpf, c.nome, c.email, c.telefone, i.nascimento, responsavel?.nome ?? null, responsavel?.telefone ?? null, privacidade, TERMOS_APP_VERSAO])).rows[0];
-  if (!p) return voltar(tx, l, { cpf, nascimento: i.nascimento, privacidade, contato: c, responsavel });
+  if (!p) return voltar(tx, l, { cpf, nascimento: i.nascimento, privacidade, contato: c, responsavel, endereco });
+  if (endereco) await gravarEndereco(tx, p.id, endereco);
   await eventoApp(tx, { tipo: 'CADASTRO_CRIADO', origem: 'POSSE_DO_LINK', empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId: p.id, linkId: l.id,
     dados: { menorDeIdade: !!responsavel } });
   return p.id;
@@ -127,7 +131,7 @@ async function criarPessoa(tx: DbExecutor, i: Cadastro, l: Link) {
  * Volta de quem já usou este mesmo cadastro e não tem outro buffet aberto (com outro aberto, a pessoa liga pelo aparelho dela). Vale o
  * que ela acabou de informar: pode ter trocado de celular ou mudado quem é responsável.
  */
-async function voltar(tx: DbExecutor, l: Link, i: { cpf: string; nascimento: string; privacidade: string; contato: Contato; responsavel: { nome: string; telefone: string } | null }) {
+async function voltar(tx: DbExecutor, l: Link, i: { cpf: string; nascimento: string; privacidade: string; contato: Contato; responsavel: { nome: string; telefone: string } | null; endereco: Endereco | null }) {
   const p = (await tx.query<Contato & { id: string; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT q.id,q.nome,q.email,q.telefone,q.responsavel_nome,q.responsavel_telefone
     FROM equipe_pessoas q WHERE q.cpf=$1 AND q.nascimento=$2::date AND EXISTS(SELECT 1 FROM equipe_pessoa_vinculos w
       WHERE w.empresa_id=$3::uuid AND w.prestador_id=$4::uuid AND w.pessoa_id=q.id AND w.encerrado_em IS NOT NULL AND w.motivo_fim<>'EXCLUSAO_A_PEDIDO') FOR NO KEY UPDATE`,
@@ -139,7 +143,8 @@ async function voltar(tx: DbExecutor, l: Link, i: { cpf: string; nascimento: str
   await tx.query(`UPDATE equipe_pessoas q SET nome=$2,email=$3,telefone=$4,responsavel_nome=COALESCE($5::text,q.responsavel_nome),responsavel_telefone=COALESCE($6::text,q.responsavel_telefone),
       responsavel_autorizou_em=CASE WHEN $5::text IS NULL THEN q.responsavel_autorizou_em ELSE agora.t END,privacidade_versao=$7,termos_versao=$8,aceite_em=agora.t,atualizado_em=agora.t
     FROM (SELECT clock_timestamp() AS t) agora WHERE q.id=$1::uuid`, [p.id, c.nome, c.email, c.telefone, r?.nome ?? null, r?.telefone ?? null, i.privacidade, TERMOS_APP_VERSAO]);
-  const campos = [...CAMPOS.filter(k => p[k] !== c[k]), ...(r && (r.nome !== p.responsavel_nome || r.telefone !== p.responsavel_telefone) ? ['responsavel'] : [])];
+  const mudouEndereco = i.endereco ? await gravarEndereco(tx, p.id, i.endereco) : false;
+  const campos = [...CAMPOS.filter(k => p[k] !== c[k]), ...(mudouEndereco ? ['endereco'] : []), ...(r && (r.nome !== p.responsavel_nome || r.telefone !== p.responsavel_telefone) ? ['responsavel'] : [])];
   if (campos.length) await eventoApp(tx, { tipo: 'DADOS_ATUALIZADOS', origem: 'POSSE_DO_LINK', empresaId: l.empresa_id, prestadorId: l.prestador_id, pessoaId: p.id, linkId: l.id, dados: { campos, volta: true } });
   return p.id;
 }
@@ -157,7 +162,7 @@ export async function entrarNoApp(raw: unknown, token: string | null) {
     if (situacao === 'JA_ENTROU' && l.utilizavel) return { resposta: { situacao }, sessao: null };
     if (!l.vale) return { resposta: INDISPONIVEL, sessao: null };
     if (i.acao === 'ver') {
-      return { resposta: { situacao, buffet: l.buffet, nome: primeiroNome(l.nome), ...(situacao === 'CADASTRAR' ? { cadastro: { nome: l.nome, telefone: l.telefone ?? '' } } : {}) }, sessao: null };
+      return { resposta: { situacao, buffet: l.buffet, nome: primeiroNome(l.nome), ...(situacao === 'CADASTRAR' ? { cadastro: { nome: l.nome, telefone: l.telefone ?? '', ...(await cadastroAppInstalado(tx) ? { comEndereco: true as const } : {}) } } : {}) }, sessao: null };
     }
     const esperada = i.acao === 'cadastrar' ? 'CADASTRAR' : i.como;
     if (situacao !== esperada) throw new FestaError('A situação deste link mudou. Abra o link de novo.', 409);
@@ -183,12 +188,13 @@ export async function sairDoApp(raw: unknown, token: string | null) {
 
 /** Corrige nome, e-mail e telefone, só com a conta inteira aberta neste aparelho: o link de um buffet não muda o que o outro usa. CPF e nascimento não mudam por aqui. O histórico guarda só quais campos mudaram. */
 export async function atualizarDadosDoApp(raw: unknown, token: string | null) {
-  const c = contato(dadosSchema.parse(raw));
+  const i = dadosSchema.parse(raw), c = contato(i);
   return withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token);
     const antes = (await tx.query<Contato & { inteira: boolean }>(`SELECT nome,email,telefone,${CONTA_INTEIRA} AS inteira FROM equipe_pessoas WHERE id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
     exigir(antes.inteira, MSG_PARCIAL, 403);
-    const campos = CAMPOS.filter(k => antes[k] !== c[k]);
+    const campos: string[] = CAMPOS.filter(k => antes[k] !== c[k]);
+    if (i.endereco && await cadastroAppInstalado(tx) && await gravarEndereco(tx, s.pessoaId, conferirEndereco(i.endereco))) campos.push('endereco');
     if (campos.length) {
       await tx.query('UPDATE equipe_pessoas SET nome=$2,email=$3,telefone=$4,atualizado_em=clock_timestamp() WHERE id=$1::uuid', [s.pessoaId, c.nome, c.email, c.telefone]);
       await eventoApp(tx, { tipo: 'DADOS_ATUALIZADOS', origem: 'SESSAO_APP', pessoaId: s.pessoaId, sessaoId: s.id, dados: { campos } });

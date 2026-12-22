@@ -4,7 +4,9 @@ import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
 import { hora, lugar, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
+import { ENDERECO_VAZIO, textoEndereco } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
+import { CamposEndereco } from './CamposEndereco';
 import { Campo, Dado, Topo } from './pecas';
 import { ColarLink } from './Entrada';
 
@@ -57,6 +59,7 @@ export function Detalhe({ f, voltar }: { f: ConviteDoApp | EscalaDoApp; voltar: 
 
 export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () => void; aoSair: () => void }) {
   const [editando, setEditando] = useState(false), [f, setF] = useState({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' });
+  const [endereco, setEndereco] = useState(d.pessoa.endereco ?? ENDERECO_VAZIO);
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [certo, setCerto] = useState('');
   const outros = d.aparelhos.filter(a => !a.este);
   async function mandar(url: string, corpo: unknown, depois: () => void) {
@@ -65,7 +68,7 @@ export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () 
     setEnviando(false);
     if (r.ok) depois(); else setErro(r.erro);
   }
-  function salvar(ev: FormEvent) { ev.preventDefault(); void mandar('/equipe-app/api/dados', f, () => { setEditando(false); setCerto('Seus dados foram salvos.'); atualizar(); }); }
+  function salvar(ev: FormEvent) { ev.preventDefault(); void mandar('/equipe-app/api/dados', { ...f, ...(d.pessoa.comEndereco ? { endereco } : {}) }, () => { setEditando(false); setCerto('Seus dados foram salvos.'); atualizar(); }); }
   const campo = (k: keyof typeof f) => ({ id: k, value: f[k], required: true, onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: ev.target.value }) });
   return <><Topo titulo="Seu perfil" sub={d.pessoa.nome} />
     <main className={e.corpo}>
@@ -75,13 +78,14 @@ export function Perfil({ d, atualizar, aoSair }: { d: DadosDoApp; atualizar: () 
         <p className={e.nota}>Trabalha com outro buffet no iA.Fest? Abra neste aparelho o link que ele mandou. Um buffet não vê os outros.</p></section>
       {editando && !d.pessoa.parcial ? <form className={e.card} onSubmit={salvar}><h2>Corrigir meus dados</h2>
         <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} /><Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} /><Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
+        {d.pessoa.comEndereco && <CamposEndereco valor={endereco} mudar={setEndereco} />}
         <button className={e.botao} disabled={enviando}>Salvar</button>
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
         : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p><p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p></section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
-          <Dado nome="Celular">{d.pessoa.telefone}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>
+          <Dado nome="Celular">{d.pessoa.telefone}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>{d.pessoa.comEndereco && <Dado nome="Endereço">{d.pessoa.endereco ? textoEndereco(d.pessoa.endereco) : 'Ainda não informado.'}</Dado>}
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>
-          <button type="button" className={e.secundario} onClick={() => { setCerto(''); setF({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' }); setEditando(true); }}>Corrigir meus dados</button>
+          <button type="button" className={e.secundario} onClick={() => { setCerto(''); setF({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' }); setEndereco(d.pessoa.endereco ?? ENDERECO_VAZIO); setEditando(true); }}>Corrigir meus dados</button>
           <p className={e.nota}>Para corrigir CPF ou nascimento, ou para excluir sua conta, escreva para contato@demerzellabs.com.br.</p></section>}
       <ColarLink />
       <section className={e.card}><h2>Aparelhos com seu acesso</h2><dl className={e.lista}>{d.aparelhos.map((a, i) => <Dado key={i} nome={a.este ? 'Este aparelho' : 'Outro aparelho'}>Entrou em {diaEHora(a.desde)}</Dado>)}</dl>

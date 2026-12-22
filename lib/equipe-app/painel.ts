@@ -4,7 +4,9 @@ import { exigir } from '../festas/domain';
 import { revalidarTenant } from '../saas/provar-tenant';
 import { abrir, autorizar, capacidades, type Contexto } from '../equipe/service';
 import { localSaoPaulo, veValores } from '../equipe/domain';
+import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { faixaDeIdadeDoProfissional } from './idade';
+import { textoEndereco } from './endereco-texto';
 import { idSchema, painelSchema } from './schema';
 import { novoSegredoApp } from './segredo';
 import { abertoEm, appInstalado, eventoApp, travarPessoa, VINCULOS_DA_SESSAO } from './sessao';
@@ -23,10 +25,13 @@ type Profissional = { id: string; nome: string; tipo: string; ativo: boolean };
 async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gestao: boolean, podeOperar: boolean) {
   const l = (await tx.query<{ expira_em: Date; ativacoes: number; ultima_ativacao_em: Date | null; vale: boolean }>(`SELECT expira_em,ativacoes,ultima_ativacao_em,
       (ativacoes<2 AND clock_timestamp()<expira_em AND $3::boolean) AS vale FROM equipe_app_links WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL`, [empresaId, p.id, p.ativo && p.tipo === 'PESSOA'])).rows[0];
-  const v = (await tx.query<{ criado_em: Date; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT w.criado_em,q.responsavel_nome,q.responsavel_telefone
+  const v = (await tx.query<{ criado_em: Date; pessoa_id: string; telefone: string; responsavel_nome: string | null; responsavel_telefone: string | null }>(`SELECT w.criado_em,w.pessoa_id,q.telefone,q.responsavel_nome,q.responsavel_telefone
     FROM equipe_pessoa_vinculos w JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, p.id])).rows[0];
   const menor = v ? await faixaDeIdadeDoProfissional(tx, { empresaId, prestadorId: p.id }) === 'MENOR_16_17' : false;
+  // Telefone e endereço que a própria pessoa informou: só a Gestão (M02-F5b, pedido de Felipe em 22/12/2026).
+  const endereco = v && gestao && await cadastroAppInstalado(tx) ? await lerEndereco(tx, v.pessoa_id) : null;
   return {
+    contato: v && gestao ? { telefone: v.telefone, endereco: endereco && textoEndereco(endereco) } : null,
     disponivel: true as const, pessoa: p.tipo === 'PESSOA', ativo: p.ativo, podeGerar: gestao && podeOperar && p.ativo && p.tipo === 'PESSOA', podeEncerrar: podeOperar && !!(l || v),
     entrouEm: v ? localSaoPaulo(new Date(v.criado_em)) : null, menorDeIdade: menor,
     responsavel: menor && gestao && v?.responsavel_nome ? { nome: v.responsavel_nome, telefone: v.responsavel_telefone } : null,
@@ -53,6 +58,19 @@ export async function consultarAcessoAoApp(prestadorId: string, ctx: Contexto) {
   });
 }
 
+/** Gera o link pessoal de um cadastro já preso (FOR UPDATE), ativo e de pessoa. O anterior deixa de valer. Devolve o segredo, uma única vez. */
+export async function emitirLink(tx: DbExecutor, i: { empresaId: string; prestadorId: string; usuarioId: string }) {
+  const base = { origem: 'PAINEL' as const, ...i };
+  const anterior = (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim='REEMITIDO'
+    WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id`, [i.empresaId, i.prestadorId, i.usuarioId])).rows[0];
+  if (anterior) await eventoApp(tx, { ...base, linkId: anterior.id, tipo: 'LINK_ENCERRADO', dados: { motivo: 'REEMITIDO' } });
+  const novo = novoSegredoApp();
+  const l = (await tx.query<{ id: string }>(`INSERT INTO equipe_app_links(empresa_id,prestador_id,token_hash,emitido_por,emitido_em,expira_em)
+    SELECT $1::uuid,$2::uuid,$3,$4::uuid,t,t+interval '72 hours' FROM (SELECT clock_timestamp() AS t) agora RETURNING id`, [i.empresaId, i.prestadorId, novo.hash, i.usuarioId])).rows[0];
+  await eventoApp(tx, { ...base, linkId: l.id, tipo: 'LINK_EMITIDO' });
+  return novo.segredo;
+}
+
 export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx: Contexto) {
   const id = idSchema.parse(prestadorId), { acao } = painelSchema.parse(raw);
   return withTransaction(async tx => {
@@ -67,18 +85,13 @@ export async function comandarAcessoAoApp(prestadorId: string, raw: unknown, ctx
       exigir(p.tipo === 'PESSOA', 'O aplicativo é para pessoas da equipe, não para fornecedores.', 400);
       exigir(p.ativo, 'Este cadastro está inativo. Reative antes de gerar o link.');
     }
-    const motivo = acao === 'emitir' ? 'REEMITIDO' : 'ENCERRADO_PELO_BUFFET';
-    const anterior = (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
+    const motivo = 'ENCERRADO_PELO_BUFFET';
+    const anterior = acao === 'emitir' ? null : (await tx.query<{ id: string }>(`UPDATE equipe_app_links SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
       WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL RETURNING id`, [empresaId, p.id, s.usuario_id, motivo])).rows[0];
     if (anterior) await eventoApp(tx, { ...base, linkId: anterior.id, tipo: 'LINK_ENCERRADO', dados: { motivo } });
     let segredo: string | null = null;
-    if (acao === 'emitir') {
-      const novo = novoSegredoApp();
-      const l = (await tx.query<{ id: string }>(`INSERT INTO equipe_app_links(empresa_id,prestador_id,token_hash,emitido_por,emitido_em,expira_em)
-        SELECT $1::uuid,$2::uuid,$3,$4::uuid,t,t+interval '72 hours' FROM (SELECT clock_timestamp() AS t) agora RETURNING id`, [empresaId, p.id, novo.hash, s.usuario_id])).rows[0];
-      await eventoApp(tx, { ...base, linkId: l.id, tipo: 'LINK_EMITIDO' });
-      segredo = novo.segredo;
-    } else {
+    if (acao === 'emitir') segredo = await emitirLink(tx, { empresaId, prestadorId: p.id, usuarioId: s.usuario_id });
+    else {
       const dono = (await tx.query<{ pessoa_id: string }>('SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND encerrado_em IS NULL', [empresaId, p.id])).rows[0];
       if (dono) await travarPessoa(tx, dono.pessoa_id);
       const v = (await tx.query<{ id: string; pessoa_id: string }>(`UPDATE equipe_pessoa_vinculos SET encerrado_em=clock_timestamp(),encerrado_por=$3::uuid,motivo_fim=$4
