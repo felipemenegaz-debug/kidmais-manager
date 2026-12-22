@@ -39,7 +39,7 @@ type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitad
 type R = Record<string, unknown>;
 type Festa = { festaId: string; data: string | null; horaInicio: string | null; nome: string; situacao: string; rotulo: string; vagas: number; preenchidas: number;
   faltam: number; aRever: boolean; cobertura: string | null; pendente: boolean } & R;
-type Lista = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
+type Lista = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[]; depois: { festas: number; proxima: string } | null };
 type Lis = { consultarFestasDaEquipe(ctx: Ctx, f?: { de?: string | null; ate?: string | null; soIncompletas?: boolean }): Promise<Lista> };
 type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
 type Festas = { comandarFesta(id: string, raw: unknown, ctx: unknown): Promise<R> };
@@ -227,6 +227,21 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
       assert.equal((await listar(gA, { de: "2028-03-01", ate: "2029-03-01" })).periodo.ajustado, true, "teto de 180 dias");
     });
 
+    await t.test("M02-F1c.5: festas depois do período, com os critérios da lista (cancelada, removida e de outra empresa não contam)", async () => {
+      // Depois de 08/03: p5 (cancelada, 09), p6 (removida, 10), p7 (cancelada na pausa, 11), p3 (remarcada para 21) e p4 (02/04).
+      const ATE8 = { de: "2028-03-01", ate: "2028-03-08" };
+      assert.deepEqual((await listar(gA, ATE8)).depois, { festas: 2, proxima: "2028-03-21" }, "só p3 (pela data nova) e p4");
+      assert.deepEqual((await listar(gA, { ...ATE8, soIncompletas: true })).depois, { festas: 2, proxima: "2028-03-21" }, "o filtro não muda a conta");
+      assert.deepEqual((await listar(leA, ATE8)).depois, { festas: 2, proxima: "2028-03-21" }, "quem só consulta recebe o mesmo");
+      assert.deepEqual((await listar(gA, JANELA)).depois, { festas: 1, proxima: "2028-04-02" });
+      assert.equal((await listar(gA, { de: "2028-03-01", ate: "2028-04-02" })).depois, null, "a festa do último dia está na lista, não depois");
+      assert.deepEqual((await listar(gB, { de: "2028-03-01", ate: "2028-03-04" })).depois, { festas: 1, proxima: "2028-03-05" }, "B só conta a própria festa");
+      assert.equal((await listar(gB, ATE8)).depois, null, "as festas de A não contam para B");
+      // Teto de 180 dias: conta a partir do fim efetivo (28/02), não do pedido (31/03).
+      const cortada = await listar(gA, { de: "2027-09-01", ate: "2028-03-31" });
+      assert.deepEqual([cortada.periodo, cortada.festas.length, cortada.depois], [{ de: "2027-09-01", ate: "2028-02-28", ajustado: true }, 0, { festas: 5, proxima: "2028-03-05" }]);
+    });
+
     await t.test("só incompletas: sem equipe, faltando gente ou a rever; completa sem mudança fica fora", async () => {
       assert.deepEqual(ids(await listar(gA, { ...JANELA, soIncompletas: true })), [p1.festaId, p2.festaId, p3.festaId]);
     });
@@ -242,6 +257,7 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
       await listar(gA, JANELA); await listar(gA, { ...JANELA, soIncompletas: true }); await listar(leA, JANELA);
       const sql = capturado; capturado = null;
       assert.ok(sql.some((s) => /festa_vagas/.test(s)), "o SQL foi capturado");
+      assert.equal(sql.filter((s) => /count\(\*\)::int AS festas/.test(s)).length, 3, "uma única agregação das festas depois por abertura");
       assert.deepEqual(sql.filter((s) => /^\s*(INSERT|UPDATE|DELETE)\b/i.test(s) && /festa_|prestador|contrat|fechament/i.test(s)), [], "nenhuma escrita em festa, equipe ou contrato");
       assert.deepEqual(sql.filter((s) => /FOR UPDATE|pg_advisory_xact_lock/i.test(s) && /festa/i.test(s)), [], "nenhuma trava de festa (a retomada trava)");
       assert.equal(await estado(), antes, "vagas, designações e eventos da empresa intactos");

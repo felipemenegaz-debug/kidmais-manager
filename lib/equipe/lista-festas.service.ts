@@ -5,7 +5,7 @@ import { provarTenantParaLeitura } from '../saas/provar-tenant';
 import { validarAmbienteFesta } from '../festas/ambiente';
 import { exigir, FestaError } from '../festas/domain';
 import { localSaoPaulo } from './domain';
-import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type Linha } from './lista-festas';
+import { agruparFestas, MSG_PERIODO_INVALIDO, pacoteDaLinha, periodoDaLista, type FestaDaLista, type FestasDepois, type Linha } from './lista-festas';
 import type { Regra } from './regra-calculo';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 export type { FestaDaLista } from './lista-festas';
@@ -80,6 +80,24 @@ FROM periodo p
 LEFT JOIN festa_vagas va ON va.empresa_id = $1::uuid AND va.festa_id = p.festa_id AND va.encerrada_em IS NULL
 ORDER BY p.evento_data, p.horario_inicio NULLS LAST, p.festa_id, va.inicio, va.id`;
 
+// M02-F1c.5: festas DEPOIS do período, com os mesmos critérios de visibilidade da lista acima (o teste compara os dois textos).
+// Só contagem e data, para a página não parecer vazia quando as festas são mais adiante. Não depende do filtro de pendências
+// (a sugestão não é calculada para elas). $1 empresa comprovada, $2 fim efetivo do período (já com o teto de 180 dias).
+export const SQL_FESTAS_DEPOIS = `SELECT count(*)::int AS festas, min(left(v.snapshot#>>'{evento,data}', 10)) AS proxima
+  FROM festas f
+  JOIN contratos co ON co.id = f.contrato_id AND co.status <> 'CANCELADO'
+  JOIN fechamentos fe ON fe.id = co.fechamento_id AND fe.empresa_id = $1::uuid
+  JOIN contrato_fluxos cf ON cf.contrato_id = f.contrato_id
+  JOIN contrato_versoes v ON v.id = cf.versao_vigente_id AND v.contrato_id = f.contrato_id
+  WHERE f.invalidada_em IS NULL
+    AND left(v.snapshot#>>'{evento,data}', 10) > $2::text
+    AND left(v.snapshot#>>'{evento,data}', 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`;
+
+async function festasDepois(tx: DbExecutor, empresaId: string, ate: string): Promise<FestasDepois | null> {
+  const r = (await tx.query<{ festas: number; proxima: string | null }>(SQL_FESTAS_DEPOIS, [empresaId, ate])).rows[0];
+  return r?.festas && r.proxima ? { festas: r.festas, proxima: r.proxima } : null;
+}
+
 /** Período a partir de hoje em São Paulo; data inválida vira 400 com mensagem humana. */
 function lerPeriodo(filtro: FiltroLista) {
   try { return periodoDaLista(localSaoPaulo(new Date()).slice(0, 10), filtro.de, filtro.ate); }
@@ -118,6 +136,7 @@ export async function consultarFestasDaEquipe(ctx: Contexto, filtro: FiltroLista
       if (festas.length > LIMITE_FESTAS || doLote.length < lote) break;
     }
     const limitada = festas.length > LIMITE_FESTAS;
-    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas: festas.slice(0, LIMITE_FESTAS) };
+    const depois = await festasDepois(tx, tenant.empresaComprovada, periodo.ate);
+    return { periodo, soIncompletas: !!filtro.soIncompletas, limitada, festas: festas.slice(0, LIMITE_FESTAS), depois };
   });
 }
