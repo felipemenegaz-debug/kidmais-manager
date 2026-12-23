@@ -5,9 +5,10 @@ import { localSaoPaulo, mudancas, refDoSnapshot } from '../equipe/domain';
 import { COLUNAS_VAGA, nomeDe, nomesDasUnidades, refDaVaga, schemaInstalado, type VagaLinha } from '../equipe/service';
 import { convitesInstalados } from '../equipe/convites';
 import { hashTermos, termosDaVaga } from '../equipe/convites-dominio';
+import { cadastroAppInstalado, lerEndereco } from './endereco';
 import { idadeEm, MAIORIDADE } from './idade';
 import { ABERTO_NA_SESSAO, AO_ALCANCE, CONTA_INTEIRA, exigirSessaoApp, VINCULOS_DA_SESSAO, type SessaoApp } from './sessao';
-import { MSG_SESSAO, primeiroNome } from './textos';
+import { MSG_SESSAO, primeiroNome, TERMOS_COM_CONTATO } from './textos';
 
 /**
  * O que o aplicativo mostra (M02-F5a): convites abertos, festas confirmadas, os próprios dados e os aparelhos com acesso. Só leitura
@@ -83,9 +84,9 @@ async function agenda(tx: DbExecutor, s: SessaoApp, comConvites: boolean): Promi
 export async function consultarApp(token: string | null) {
   return withTransaction(async tx => {
     const s = await exigirSessaoApp(tx, token, { renovar: true });
-    const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; inteira: boolean; hoje: string }>(
+    const p = (await tx.query<{ nome: string; email: string | null; telefone: string | null; nascimento: string; responsavel_nome: string | null; termos_versao: string; inteira: boolean; hoje: string }>(
       `SELECT q.nome,CASE WHEN c.inteira THEN q.email END AS email,CASE WHEN c.inteira THEN q.telefone END AS telefone,to_char(q.nascimento,'YYYY-MM-DD') AS nascimento,
-        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,c.inteira,to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
+        CASE WHEN c.inteira THEN q.responsavel_nome END AS responsavel_nome,q.termos_versao,c.inteira,to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS hoje
        FROM equipe_pessoas q CROSS JOIN (SELECT ${CONTA_INTEIRA} AS inteira) c WHERE q.id=$1::uuid`, [s.pessoaId, s.id])).rows[0];
     const buffets = (await tx.query<{ nome: string; funcoes: string[]; cadastro: string }>(`SELECT e.nome,p.funcoes,p.nome AS cadastro FROM ${VINCULOS_DA_SESSAO} WHERE ${ABERTO_NA_SESSAO} ORDER BY e.nome,w.id`,
       [s.pessoaId, s.id])).rows;
@@ -97,11 +98,12 @@ export async function consultarApp(token: string | null) {
     // Com só parte dos buffets, o nome é o do cadastro que este aparelho já abre, nunca o da conta.
     const nome = p.inteira ? p.nome : buffets[0].cadastro;
     const idade = idadeEm(p.nascimento, p.hoje), menorDeIdade = idade !== null && idade < MAIORIDADE;
+    const comEndereco = await cadastroAppInstalado(tx), endereco = comEndereco && p.inteira ? await lerEndereco(tx, s.pessoaId) : null;
     return {
       renovadaAte: s.renovadaAte,
       dados: {
         hoje: p.hoje, primeiroNome: primeiroNome(nome),
-        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira },
+        pessoa: { nome, email: p.email, telefone: p.telefone, menorDeIdade, responsavel: menorDeIdade ? p.responsavel_nome : null, parcial: !p.inteira, ...(comEndereco ? { comEndereco: true as const, endereco } : {}), ...(TERMOS_COM_CONTATO.includes(p.termos_versao) ? {} : { aceiteNovo: true as const }) },
         buffets: buffets.map(b => ({ nome: b.nome, funcoes: b.funcoes })), aparelhos: aparelhos.map(a => ({ desde: localSaoPaulo(new Date(a.desde)), este: a.este })),
         convites: comConvites ? await convites(tx, s) : [], agenda: comEquipe ? await agenda(tx, s, comConvites) : [],
       },

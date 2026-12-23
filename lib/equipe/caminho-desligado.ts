@@ -19,7 +19,7 @@ import { flagLigada, type Ambiente } from '../config/ler.ts';
 const CAMINHOS = [/^\/api\/admin\/equipe(?:\/|$)/, /^\/api\/admin\/festas\/[^/]+\/equipe(?:\/|$)/, /^\/api\/acesso\/equipe(?:\/|$)/];
 
 // M02-F5a: o aplicativo do freelancer (páginas, rotas, manifesto e ícones) e o acesso a ele pela ficha têm chave própria.
-const CAMINHOS_DO_APP = [/^\/equipe-app(?:\/|$)/, /^\/api\/admin\/equipe\/prestadores\/[^/]+\/aplicativo(?:\/|$)/];
+const CAMINHOS_DO_APP = [/^\/equipe-app(?:\/|$)/, /^\/api\/admin\/equipe\/prestadores\/[^/]+\/aplicativo(?:\/|$)/, /^\/api\/admin\/equipe\/cadastros(?:\/|$)/];
 
 /** Chave do aplicativo do freelancer: desligada por padrão e só vale com a equipe ligada, porque ele lê escalas e convites dela. */
 export function appLigado(env: Ambiente = process.env) { return flagLigada('EQUIPE_ENABLED', env) && flagLigada('EQUIPE_APP_ENABLED', env); }

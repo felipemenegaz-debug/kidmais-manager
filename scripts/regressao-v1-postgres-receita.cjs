@@ -213,6 +213,8 @@ const MODELOS = {
   "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
   // Prazo de quitação do Pix parcelado (176, LOCAL 22/12/2026): o inventário inteiro até a 176 (a suíte da migration parte do modelo 177).
   "176": { banco: "kidmais_v1_modelo_176", ate: "176", sem: ["098"] },
+  // Cadastro pelo aplicativo (178, LOCAL 22/12/2026): o inventário inteiro até a 178 (a suíte da migration parte da 176).
+  "178": { banco: "kidmais_v1_modelo_178", ate: "178", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations
   // além da 088 aplicado na ORDEM DO RUNBOOK (`runbook: true`: 089, 092, 093, 099 → 090, 094, 095, 096, 097, 100, 091 —

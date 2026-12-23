@@ -442,7 +442,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "167", "168", "169", "170", "172", "171", "177", "176", "178"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -487,6 +487,9 @@ const ESTADO_POSTGRES = {
   "lib/equipe-app/migration-171.postgres.test.ts": { descartavel: "170" },
   // As rotas do aplicativo rodam na 171 e, sem ela (modelo 170), provam "indisponível" sem SQL nas tabelas novas.
   "lib/equipe-app/aplicativo.postgres.test.ts": { descartavel: "171", tambem: ["170"] },
+  // M02-F5b (22/12): a 178 exige a 171. O cadastro pelo aplicativo roda na 178 e, no 171, prova "indisponível" sem SQL nas tabelas novas.
+  "lib/equipe-app/migration-178.postgres.test.ts": { descartavel: "176" },
+  "lib/equipe-app/pedidos.postgres.test.ts": { descartavel: "178", tambem: ["171"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },
@@ -570,7 +573,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "153", "146", "146-recorte", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "167", "168", "169", "170", "172", "171", "177", "176", "178"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

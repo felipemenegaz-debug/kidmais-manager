@@ -3,12 +3,15 @@ import { useState, type FormEvent } from 'react';
 import { postarPublico } from '@/components/acesso/token';
 import { idadeEm } from '@/lib/equipe-app/idade';
 import { linkDoApp, MSG_MENOR_DE_16, MSG_RESPONSAVEL, segredoDoTexto } from '@/lib/equipe-app/textos';
+import { ENDERECO_VAZIO } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
+import { CamposEndereco } from './CamposEndereco';
 import { instalar, trocarSegredo, useInstalacao } from './navegador';
 import { Campo, Topo } from './pecas';
+import { QueroMeCadastrar } from './Pedido';
 
 /** Primeiro acesso, entrada em outro aparelho e ligação de mais um buffet, pelo link pessoal. */
-export type Situacao = { situacao: 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO' | 'CONTA_PARCIAL' | 'INDISPONIVEL'; buffet?: string; nome?: string; mensagem?: string; cadastro?: { nome: string; telefone: string } };
+export type Situacao = { situacao: 'JA_ENTROU' | 'ENTRAR' | 'LIGAR' | 'CADASTRAR' | 'OUTRA_CONTA' | 'OUTRO_CADASTRO' | 'CONTA_PARCIAL' | 'INDISPONIVEL'; buffet?: string; nome?: string; mensagem?: string; cadastro?: { nome: string; telefone: string; comEndereco?: boolean } };
 export type Versoes = { termosVersao: string; privacidadeVersao: string };
 export const ENTRADA = '/equipe-app/api/entrada';
 
@@ -27,12 +30,12 @@ export function ColarLink() {
   </form>;
 }
 
-export function SemAcesso({ mensagem }: { mensagem?: string }) {
+export function SemAcesso({ mensagem, aoPedir }: { mensagem?: string; aoPedir: (codigo: string) => void }) {
   return <><Topo titulo="Aplicativo da equipe" sub="Seus convites e suas festas em um lugar só." />
     <main className={e.corpo}>
       {mensagem && <p className={e.erro} role="alert">{mensagem}</p>}
       <ColarLink />
-      <p className={e.nota}>Ainda não tem um link? Peça ao buffet que chama você para trabalhar. O link é só seu: não repasse para ninguém.</p>
+      <QueroMeCadastrar aoAbrir={aoPedir} />
     </main></>;
 }
 
@@ -60,13 +63,14 @@ export function ConfirmarEntrada({ s, segredo, aoEntrar, aoDesistir }: { s: Situ
 
 export function Cadastro({ s, segredo, hoje, versoes, aoEntrar }: { s: Situacao; segredo: string; hoje: string; versoes: Versoes; aoEntrar: () => void }) {
   const [f, setF] = useState({ nome: s.cadastro?.nome ?? '', cpf: '', nascimento: '', telefone: s.cadastro?.telefone ?? '', email: '', responsavelNome: '', responsavelTelefone: '' });
+  const [endereco, setEndereco] = useState(ENDERECO_VAZIO), comEndereco = s.cadastro?.comEndereco === true;
   const [autoriza, setAutoriza] = useState(false), [aceite, setAceite] = useState(false), [enviando, setEnviando] = useState(false), [erro, setErro] = useState('');
   const idade = idadeEm(f.nascimento, hoje), pequena = idade !== null && idade < 16, menor = idade !== null && idade >= 16 && idade < 18;
   const campo = (k: keyof typeof f) => ({ id: k, value: f[k], required: true, onChange: (ev: React.ChangeEvent<HTMLInputElement>) => { setF({ ...f, [k]: ev.target.value }); setErro(''); } });
   async function enviar(ev: FormEvent) {
     ev.preventDefault(); setEnviando(true); setErro('');
     const { responsavelNome, responsavelTelefone, ...dados } = f;
-    const r = await postarPublico<Situacao>(ENTRADA, { acao: 'cadastrar', segredo, ...dados, aceite, ...versoes, ...(menor ? { responsavelNome, responsavelTelefone, responsavelAutoriza: autoriza } : {}) });
+    const r = await postarPublico<Situacao>(ENTRADA, { acao: 'cadastrar', segredo, ...dados, ...(comEndereco ? { endereco } : {}), aceite, ...versoes, ...(menor ? { responsavelNome, responsavelTelefone, responsavelAutoriza: autoriza } : {}) });
     if (r.ok && r.data.situacao !== 'INDISPONIVEL') return aoEntrar();
     setErro(r.ok ? r.data.mensagem ?? '' : r.erro); setEnviando(false);
   }
@@ -78,7 +82,8 @@ export function Cadastro({ s, segredo, hoje, versoes, aoEntrar }: { s: Situacao;
       <Campo nome="Data de nascimento" type="date" min="1900-01-01" max={hoje} autoComplete="bday" {...campo('nascimento')} />
       <Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} />
       <Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
-      <p className={e.nota}>O buffet não vê seu CPF nem sua data de nascimento.</p>
+      {comEndereco && <><h2>Seu endereço</h2><CamposEndereco valor={endereco} mudar={v => { setEndereco(v); setErro(''); }} /></>}
+      <p className={e.nota}>{comEndereco ? 'A Gestão do buffet vê seu celular e seu endereço. ' : ''}O buffet não vê seu CPF nem sua data de nascimento.</p>
       {pequena && <p className={e.erro} role="alert">{MSG_MENOR_DE_16}</p>}
       {menor && <>
         <h2>Quem é responsável por você</h2>

@@ -1,19 +1,20 @@
 'use client';
 import { useSyncExternalStore } from 'react';
-import { segredoDoTexto } from '@/lib/equipe-app/textos';
+import { aoChegar } from '@/lib/equipe-app/codigo';
 
 /**
  * Segredo do link pessoal: chega no fragmento (#t=), que não vai ao servidor. É lido, tirado da barra de endereço e guardado só na
  * memória da página. Com o aplicativo já aberto, um link novo chega como hashchange.
  */
-let segredo: string | null = null, lido = false;
+let segredo: string | null = null, codigo: string | null = null, lido = false;
 const ouvintes = new Set<() => void>();
 function lerFragmento() {
   const hash = window.location.hash;
   if (!hash) return;
-  const novo = segredoDoTexto('/equipe-app' + hash);
+  ({ segredo, codigo } = aoChegar({ segredo, codigo }, hash));
+  // O código do buffet não é segredo: fica no endereço, e recarregar a página não perde o pedido.
+  if (hash.startsWith('#c=') && codigo) return;
   window.history.replaceState(null, '', window.location.pathname);
-  if (novo) segredo = novo;
 }
 function assinarSegredo(avisar: () => void) {
   const mudou = () => { lerFragmento(); ouvintes.forEach(f => f()); };
@@ -24,7 +25,10 @@ function assinarSegredo(avisar: () => void) {
 export function useSegredo() {
   return useSyncExternalStore<string | null | undefined>(assinarSegredo, () => { if (!lido) { lido = true; lerFragmento(); } return segredo; }, () => undefined);
 }
-export function trocarSegredo(novo: string | null) { segredo = novo; ouvintes.forEach(f => f()); }
+/** Código do buffet que chegou no link ou no QR de cadastro (#c=), ou null. */
+export function useCodigo() { return useSyncExternalStore<string | null>(assinarSegredo, () => { if (!lido) { lido = true; lerFragmento(); } return codigo; }, () => null); }
+export function trocarCodigo(novo: string | null) { codigo = novo; window.history.replaceState(null, '', window.location.pathname + (novo ? '#c=' + novo : '')); ouvintes.forEach(f => f()); }
+export function trocarSegredo(novo: string | null) { segredo = novo; if (novo) codigo = null; ouvintes.forEach(f => f()); }
 
 /** Instalação: o Android avisa por beforeinstallprompt; no iPhone é pelo menu Compartilhar. */
 type PedidoDeInstalar = Event & { prompt: () => Promise<unknown> };

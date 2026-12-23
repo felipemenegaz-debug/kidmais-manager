@@ -302,6 +302,13 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.deepEqual(await conta.atualizarDadosDoApp({ nome: "Davi Rocha Neto", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), { alterados: 3 });
       await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi", email: "davi@aplicativo.test", telefone: "61911112222" }, um1), erro(400));
       await assert.rejects(conta.atualizarDadosDoApp({ nome: "Davi Rocha", email: "a@b.c", telefone: "61911112222" }, um1), erro(400, /e-mail/));
+      // Conta dos termos anteriores: recebe o convite para aceitar os novos, mesmo sem a 178 (sem endereço), e ele some depois do aceite.
+      assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
+      await c3.query("UPDATE equipe_pessoas SET termos_versao='2026-12-22-minuta4' WHERE id=(SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id=$1::uuid AND encerrado_em IS NULL)", [id]);
+      const antiga = (await leitura.consultarApp(um1)).dados.pessoa;
+      assert.deepEqual([antiga.aceiteNovo, "comEndereco" in antiga], [true, false]);
+      assert.deepEqual(await conta.atualizarDadosDoApp({ aceite: true, termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao }, um1), { alterados: 1 });
+      assert.equal("aceiteNovo" in (await leitura.consultarApp(um1)).dados.pessoa, false);
       // Aparelho vencido não é outro aparelho: nada a encerrar, nada no histórico.
       const tres = (await entrar({ acao: "entrar", segredo: await emitir(id), como: "ENTRAR" })).sessao!.token;
       await mover(tres, "30 days 1 minute");
