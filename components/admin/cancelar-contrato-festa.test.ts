@@ -89,7 +89,7 @@ test('contrato importado com V2 aberta: cancelamento fica só no menu "Mais", ab
         './EdicaoFesta': { default: Filho }, './CancelarContratoFesta': { default: Cancelar },
         // 124: registro da assinatura do cliente em papel (componente filho, não expandido).
         './RegistrarPapelCliente': { default: Filho, LinhaPapelCliente: Filho },
-        './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho },
+        './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho }, './AvisoPixContrato': { default: Filho },
         './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
         './ListaContratos': { default: Lista },
         // F1b: data da festa passada na faixa "Sem versão para assinar" (dia fixo, só para a montagem).

@@ -247,7 +247,8 @@ export async function confirmarRecebimentoPix(deps: DepsPix, sessao: SessaoPix, 
 /** Tamanho padrão e teto fixo da página da lista aberta (r23). */
 export const LINHAS_PIX_PADRAO = 50;
 export const LINHAS_PIX_MAX = 100;
-export type PedidoLinhasAbertas = { limite?: number; depois?: string | null };
+/** contratoId: só as linhas desse contrato (o aviso no contrato e na festa). */
+export type PedidoLinhasAbertas = { limite?: number; depois?: string | null; contratoId?: string | null };
 export type LinhaAbertaPix = {
   /** linhaId + revisao = o PedidoLinha que confirmarRecebimentoPix e jaConferi recebem. */
   linhaId: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; abertaEm: string;
@@ -298,6 +299,8 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
   if (!Number.isSafeInteger(limite) || limite < 1 || limite > LINHAS_PIX_MAX) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
   const depois = pedido.depois == null ? null : lerCursor(pedido.depois);
   if (pedido.depois != null && !depois) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
+  const contratoId = pedido.contratoId ?? null;
+  if (contratoId !== null && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(contratoId)) return { ok: false, motivo: 'PEDIDO_INVALIDO' };
   return naTransacao(deps, sessao, async (tx, tenant): Promise<ResultadoLinhasAbertas> => {
     // r25 G1: leitura do financeiro (como o GET das contas a receber): SOMENTE_LEITURA lê; BLOQUEADO recusa.
     if (!await acessoComercialPermite(tx, tenant, 'GET')) return SEM_ASSINATURA;
@@ -329,9 +332,10 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
          LEFT JOIN clientes cli ON cli.id = f.cliente_id AND cli.empresa_id = l.empresa_id
         WHERE l.empresa_id = $1::uuid AND l.estado = 'ABERTO'
           AND ($2::timestamptz IS NULL OR (l.criado_em, l.id) > ($2::timestamptz, $3::uuid))
+          AND ($5::uuid IS NULL OR v.contrato_id = $5::uuid)
         ORDER BY l.criado_em, l.id
         LIMIT $4`,
-      [empresa, depois?.criado ?? null, depois?.id ?? null, limite + 1])).rows;
+      [empresa, depois?.criado ?? null, depois?.id ?? null, limite + 1, contratoId])).rows;
     const pagina = linhas.slice(0, limite);
     const ultima = pagina[pagina.length - 1];
     return {

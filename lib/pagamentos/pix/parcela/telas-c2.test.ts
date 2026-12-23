@@ -312,3 +312,15 @@ test('releitura: frases da cobrança encerrada e da já confirmada, e o aviso de
   assert.doesNotMatch(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'ATIVA'), /devolução/);
   assert.match(motivoParaConferir(['AVISO:evt_1'], 'CANCELADA'), /^O iA\.Fest não conseguiu concluir sozinho/);
 });
+
+test('aviso no contrato e na festa: usa a lista filtrada, a mesma frase, só leva à lista e fica acima das abas', () => {
+  const aviso = ler('components/admin/AvisoPixContrato.tsx');
+  assert.match(aviso, /pix-a-confirmar\?limite=100&contrato=/);
+  assert.match(aviso, /motivoParaConferir\(l\.evidencias, l\.cobrancaEstado\)/);
+  assert.match(aviso, /href="\/admin\/financeiro\/contas-receber"/);
+  assert.doesNotMatch(aviso, /method:|<button/, 'o aviso não resolve nada');
+  const contrato = ler('components/admin/ContratoAdmin.tsx');
+  assert.ok(contrato.indexOf('<AvisoPixContrato contratoId={cid} />') > 0 && contrato.indexOf('<AvisoPixContrato contratoId={cid} />') < contrato.indexOf('role="tablist" aria-label="Conteúdo do contrato"'));
+  const festa = ler('components/festas/FestaConsole.tsx');
+  assert.ok(festa.indexOf('<AvisoPixContrato') > 0 && festa.indexOf('<AvisoPixContrato') < festa.indexOf('aria-label="Seções da Festa"'));
+});

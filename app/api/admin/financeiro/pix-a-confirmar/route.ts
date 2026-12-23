@@ -31,7 +31,7 @@ export const GET = rota("/api/admin/financeiro/pix-a-confirmar", async function 
     const params = request.nextUrl.searchParams;
     const limiteTexto = params.get("limite");
     const limite = limiteTexto == null ? undefined : Number(limiteTexto);
-    const r = await linhasAbertasPix(depsPadrao(), sessao, { limite, depois: params.get("depois") });
+    const r = await linhasAbertasPix(depsPadrao(), sessao, { limite, depois: params.get("depois"), contratoId: params.get("contrato") });
     if (!r.ok) {
       if (r.motivo === "ASSINATURA_NECESSARIA") throw new PacoteAdminError("ASSINATURA_NECESSARIA", MENSAGENS_RECUSA.ASSINATURA_NECESSARIA, 402);
       if (r.motivo === "PEDIDO_INVALIDO") throw new PacoteAdminError("DADOS_INVALIDOS", "Pedido inválido.", 400);

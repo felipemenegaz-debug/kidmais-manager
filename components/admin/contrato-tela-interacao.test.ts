@@ -44,7 +44,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
     // 124: registro da assinatura do cliente em papel (componente filho, não expandido).
     './RegistrarPapelCliente': { default: Filho, LinhaPapelCliente: Filho },
     './EdicaoFesta': { default: Filho }, './CancelarContratoFesta': { default: Filho },
-    './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho },
+    './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho }, './AvisoPixContrato': { default: Filho },
     './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
     './ListaContratos': { default: Lista },
     './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
