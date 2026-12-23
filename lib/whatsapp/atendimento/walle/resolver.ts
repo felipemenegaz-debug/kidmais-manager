@@ -4,7 +4,7 @@ import { retornoForaDoHorario } from '../horario.ts';
 import type { Finalidade } from '../prontas.ts';
 import { comPendente, jaEnviado, mesclarContexto, registrarEnviado } from './contexto.ts';
 import { clausulasDoTema, modeloVigente } from './contrato-modelo.ts';
-import { consultaDeFormas, FATO_DE_PAGAMENTO, OCORRENCIA_DE_PAGAMENTO, PAGAMENTO_PESSOAL, textoDePagamento, CONSULTA_DE_FORMAS, textoFormasPagamento } from './formas-pagamento.ts';
+import { consultaDeDescontoPorForma, consultaDeFormas, textoDescontoPorForma, FATO_DE_PAGAMENTO, OCORRENCIA_DE_PAGAMENTO, PAGAMENTO_PESSOAL, textoDePagamento, CONSULTA_DE_FORMAS, textoFormasPagamento } from './formas-pagamento.ts';
 import { CONTRATO_PARA_ASSINAR, DESISTE_CONTRATAR, ENTRADA_CONVIDADOS, cardapioDispensado, cumprimentoDoCliente, dataCitadaInvalida, irritacaoComMensagens, itemExternoDoCliente, pedeIntencao, registroDoBloqueio, semAcento, turnoNoDia, unidadesDeDestino } from './entendimento.ts';
 import { PASSAGEM_AO_CLIENTE, type EscopoAgendaConsultado, type Anexo, type CampoPendente, type Catalogos, type ContextoWallE, type CriterioConsultaComum, type Entendimento, type Fonte, type Intencao, type MotivoPassagem, type Passagem, type ResultadoWallE, type Saida, type TipoIntencao } from './tipos.ts';
 
@@ -104,9 +104,11 @@ const dizerFormasPagamento = (e: Estado) => {
   // Astra r1 (07/12/2026): a resposta aprovada de pagamento vence também no ramo de contrato; alergia e reclamação
   // mantêm a passagem sem condição comercial; ocorrência (cobrança em dobro, recusa, estorno, quitação) é da equipe.
   // Astra r2: lista positiva — só pergunta de pré-venda sobre meios ou condições (consultaDeFormas).
+  // 23/12/2026: a pergunta sobre o desconto de cada forma recebe os percentuais; sem desconto configurado, a equipe.
+  const resposta = consultaDeDescontoPorForma(e.texto) ? textoDescontoPorForma(e.catalogos.pagamento) : consultaDeFormas(e.texto) ? textoFormasPagamento(e.catalogos.pagamento) : null;
   if (respostaAprovadaDePagamento(e.entendimento, e.catalogos) || e.entendimento.alergia || e.entendimento.sinais?.reclamacao
-    || !consultaDeFormas(e.texto) || perguntaCadastradaIgual(e)) return false;
-  if (!e.paragrafos.some((p) => p.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO'))) dizer(e, textoFormasPagamento(e.catalogos.pagamento), [{ tipo: 'REGRAS_PAGAMENTO' }]);
+    || !resposta || perguntaCadastradaIgual(e)) return false;
+  if (!e.paragrafos.some((p) => p.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO'))) dizer(e, resposta, [{ tipo: 'REGRAS_PAGAMENTO' }]);
   return true;
 };
 /** `opcional`: convite depois de uma resposta completa ("se quiser, me conte o tema"), não um dado que falta. */
@@ -1436,7 +1438,9 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const duvidaDeAtraso = entendimento.intencoes.some((i) => i.tipo === 'CONTRATO' && i.tema === 'INADIMPLENCIA') && DUVIDA_GERAL_ATRASO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag);
   // Astra r4 (modelo fechado): a mensagem inteira é pergunta de pré-venda conhecida ("aceitam cartão ou pix?"): o meio
   // citado não é pedido nem aviso de pagamento.
-  const preVenda = !!catalogos.pagamento && consultaDeFormas(entrada.texto);
+  // 23/12/2026: também a pergunta sobre o desconto de cada forma ("tem desconto no pix?"), quando a empresa tem desconto.
+  const descontoPorForma = !!catalogos.pagamento && consultaDeDescontoPorForma(entrada.texto) && textoDescontoPorForma(catalogos.pagamento) !== null;
+  const preVenda = descontoPorForma || (!!catalogos.pagamento && consultaDeFormas(entrada.texto));
   const pedidoDePagamento = !preVenda && !duvidaDeAtraso && !!s?.pagamentoAcao && /\b(?:pix|chave|comprovante|transferi\w*|deposit\w*|paguei|pagamos|vou pagar|quero pagar|como (?:eu )?pago|dados bancarios|conta (?:pra|para) (?:deposito|transferencia)|agencia|qr ?code)\b/.test(tPag);
   const protecao = !!entendimento.alergia || !!s?.reclamacao || pedidoDePagamento || entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   const excecaoPaga = !protecao && await excecaoDeCapacidadePaga(e);
@@ -1592,6 +1596,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   // Astra r6 (P1): as regras já responderam a mensagem inteira, que é uma pergunta fechada de pré-venda. A classificação
   // do modelo (DUVIDA sem pergunta cadastrada, CONTRATO de pagamento sem modelo, saudação) não acrescenta resposta nem passagem.
   if (formasPelasRegras) intencoes = [];
+  // A resposta aprovada da empresa para a mesma pergunta de desconto por forma também basta: não é negociação.
+  else if (descontoPorForma && condicaoCadastrada && perguntaCadastradaIgual(e)) intencoes = intencoes.filter((i) => i.tipo !== 'NEGOCIACAO');
   if (intencoes.some((i) => i.tipo === 'CARDAPIO') && intencoes.some((i) => i.tipo === 'CONTRATAR')) intencoes = [...intencoes.filter((i) => i.tipo !== 'CONTRATAR'), ...intencoes.filter((i) => i.tipo === 'CONTRATAR')];
   const tipos = new Set(intencoes.map((i) => i.tipo));
   const reacao = REACAO_INICIAL.test(entrada.texto.trim());

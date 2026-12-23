@@ -3020,6 +3020,24 @@ Felipe autorizou seguir e finalizar integração/publicação no staging. PR #33
 
 **Base 3c7ba59a validada:** 262 testes pertinentes, build webpack completo (inclui TypeScript) e diff-check passaram. ESLint do mesmo delta aprovado. review_respostas aprovou novamente contra essa base; código pronto para PR de staging.
 
+### Desconto por forma de pagamento — 23/12/2026
+
+Problema (production, cliente antes de contratar): "Gostaria de saber se há descontos a depender da forma de pagamento" ia
+para a equipe. A frase não estava na lista fechada de perguntas de pagamento, e a palavra "desconto" vira negociação.
+
+- A mensagem inteira, sem saudação e cortesia, que pergunta se há ou qual é o desconto do Pix, do cartão, à vista,
+  parcelado ou por forma de pagamento recebe os percentuais da tela **Descontos e formas de pagamento** (fonte
+  `REGRAS_PAGAMENTO`), e o Wall-e continua o atendimento. Exemplo: "O desconto depende da forma de pagamento: 10% no Pix à
+  vista e 3% no Pix parcelado. No cartão de crédito (Cielo) não há desconto. As demais condições ficam definidas na
+  contratação."
+- Continuam com a equipe: pedido de desconto (maior, com valor, "faz um desconto no pix?"), "tem desconto?" sem a forma,
+  mensagem com outro assunto, meio que as regras não guardam (boleto, dinheiro, débito), pagamento já feito, alergia,
+  reclamação e festa já contratada.
+- Empresa sem nenhum percentual configurado: o Wall-e não nega o desconto; a equipe responde, como antes.
+- A resposta aprovada da empresa para a mesma pergunta continua valendo antes das regras, agora sem passar à equipe.
+
+Arquivos: `walle/formas-pagamento.ts` (`consultaDeDescontoPorForma`, `textoDescontoPorForma`) e `walle/resolver.ts`.
+
 ### Formas de pagamento pelas regras da empresa — 07/12/2026 (local, sem commit)
 
 Problema: perguntas como "quais as formas de pagamento?", "aceitam cartão?" ou "vocês parcelam?" iam para a equipe como
