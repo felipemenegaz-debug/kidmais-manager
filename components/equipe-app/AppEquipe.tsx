@@ -22,6 +22,8 @@ const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'
 
 /** Com o aplicativo aberto na tela, relê sozinho a cada minuto. Uma leitura sem resposta desiste em 15 s. */
 const RELER_MS = 60_000, ESPERA_MS = 15_000;
+/** Status de quem não teve resposta: sem rede, ou servidor que não respondeu a tempo. */
+const SEM_REDE = 0, DEMOROU = -1;
 
 async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: string }> {
   const corte = new AbortController(), relogio = setTimeout(() => corte.abort(), ESPERA_MS);
@@ -29,7 +31,7 @@ async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: stri
     const r = await fetch('/equipe-app/api/inicio', { cache: 'no-store', signal: corte.signal });
     const j = await r.json().catch(() => null) as { ok?: boolean; data?: DadosDoApp; erro?: string } | null;
     return { status: r.status, d: r.ok && j?.ok ? j.data : undefined, erro: j?.erro ?? 'Não foi possível abrir agora.' };
-  } catch { return { status: 0, erro: 'Sem conexão. Confira sua internet e tente de novo.' }; } finally { clearTimeout(relogio); }
+  } catch { return corte.signal.aborted ? { status: DEMOROU, erro: 'O aplicativo demorou para responder. Tente de novo.' } : { status: SEM_REDE, erro: 'Sem conexão. Confira sua internet e tente de novo.' }; } finally { clearTimeout(relogio); }
 }
 
 const horaDe = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
@@ -57,11 +59,12 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     if (modo === 'reler' && comLink.current) return false;
     const n = ++vez.current, r = await lerInicio();
     if (n !== vez.current) return false;
-    setAviso('');
     if (r.d) lida.current = new Date();
+    // A leitura pode terminar bem depois de a conexão cair: aí o aviso fica, com a hora nova.
+    setAviso(r.d && navigator.onLine === false ? textoSemLeitura('conexao', lida.current) : '');
     if (r.d) setTela({ t: modo === 'pronto' ? 'pronto' : 'dentro', d: r.d });
     else if (r.status === 401) { setAbertoId(null); setTela({ t: 'fora', mensagem: modo === 'reler' ? r.erro : undefined }); }
-    else if (modo === 'reler') setAviso(textoSemLeitura(r.status === 0 ? 'conexao' : 'servidor', lida.current));
+    else if (modo === 'reler') setAviso(textoSemLeitura(r.status === SEM_REDE ? 'conexao' : 'servidor', lida.current));
     else setTela({ t: 'falha', mensagem: r.erro, segredo: null });
     return !!r.d;
   }, []);
@@ -81,13 +84,13 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     const t = setTimeout(() => { void (segredo ? conferir(segredo) : abrir()); }, 0);
     return () => clearTimeout(t);
   }, [segredo, conferir, abrir]);
-  // Não abriu e a conexão voltou: tenta sozinho.
+  // Não abriu e a conexão voltou: tenta sozinho. Com o pedido de cadastro na frente, não: tiraria o foco de quem está digitando.
   useEffect(() => {
-    if (tela.t !== 'falha') return;
+    if (tela.t !== 'falha' || codigo) return;
     const s = tela.segredo, voltou = () => tentar(s);
     window.addEventListener('online', voltou);
     return () => window.removeEventListener('online', voltou);
-  }, [tela, tentar]);
+  }, [tela, codigo, tentar]);
   // De volta ao aplicativo, quando a conexão volta e a cada minuto com ele na tela: relê, para o convite novo aparecer e o vencido sair.
   // Durante uma leitura pedida no botão, não: ela seria descartada.
   const dentro = tela.t === 'dentro';

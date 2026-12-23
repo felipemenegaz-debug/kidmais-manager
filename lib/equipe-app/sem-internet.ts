@@ -1,6 +1,7 @@
 /**
  * Abrir o aplicativo sem internet: o service worker só entra quando a navegação falha e devolve esta tela, que vai dentro dele.
  * Não usa cache nem armazenamento: nenhum convite, festa ou dado pessoal fica no aparelho. Página, rotas e imagens seguem direto à rede.
+ * Só vale para as páginas do aplicativo: o alcance do navegador é por prefixo e pegaria também imagem, rota e outro caminho parecido.
  * A tela mantém o endereço, com o fragmento: o link pessoal aberto sem internet continua valendo no "Tentar de novo".
  */
 export const PAGINA_SEM_INTERNET = `<!DOCTYPE html>
@@ -22,19 +23,29 @@ button:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
 function abrir(){location.reload()}
 document.querySelector('button').addEventListener('click',abrir);
 addEventListener('online',abrir);
+// Wi-Fi ligado sem saída para a internet não gera 'online': pergunta ao servidor em 5, 10, 20, 40 e depois a cada 60 segundos.
+function conferir(){
+  if(document.visibilityState!=='visible')return Promise.resolve();
+  const corte=new AbortController(),relogio=setTimeout(()=>corte.abort(),8000);
+  return fetch('/equipe-app/manifest.webmanifest',{cache:'no-store',signal:corte.signal}).then(r=>{if(r.ok)abrir()}).catch(()=>{}).then(()=>clearTimeout(relogio));
+}
+function agendar(espera){setTimeout(()=>conferir().then(()=>agendar(Math.min(espera*2,60000))),espera)}
+agendar(5000);
+document.addEventListener('visibilitychange',conferir);
 </script></body></html>`;
 
 const CABECALHOS = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 export const SERVICE_WORKER = `const PAGINA = ${JSON.stringify(PAGINA_SEM_INTERNET)};
+const PAGINAS = /^\\/equipe-app(\\/termos)?\\/?$/;
 const CABECALHOS = ${JSON.stringify(CABECALHOS)};
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', ev => ev.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', ev => {
-  if (ev.request.mode !== 'navigate') return;
+  if (ev.request.mode !== 'navigate' || ev.request.method !== 'GET' || !PAGINAS.test(new URL(ev.request.url).pathname)) return;
   ev.respondWith(fetch(ev.request).catch(() => new Response(PAGINA, { status: 503, headers: CABECALHOS })));
 });
 `;
