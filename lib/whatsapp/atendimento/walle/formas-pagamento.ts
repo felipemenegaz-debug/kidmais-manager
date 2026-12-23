@@ -133,12 +133,13 @@ const DESCONTO_POR_FORMA = new RegExp('^(?:' + [
   '(?:o |os )?' + DESCONTO + ' (?:mudam?|variam?|dependem?|e diferente) ' + POR_FORMA,
   ALVO + ' (?:' + HA_DESCONTO + '|' + QUAL_DESCONTO + '|' + MAIS_BARATO_NA_FORMA + ')',
 ].join('|') + ')(?: (?:ai|voces|com voces|de voces))?$');
-// Astra r1: "se eu pagar O cartão tem desconto?" fala da fatura a quitar; "pagar NO cartão" é a forma (ver COBRANCA_COMO_OBJETO).
-const PAGAR_O_MEIO = new RegExp('\\bpag(?:ar|ando|a) (?:o|a|os|as|um|uma) ' + MEIO + '\\b');
+// Astra r1: "se eu pagar O cartão tem desconto?" fala da fatura a quitar; "pagar NO cartão" e "pagar a
+// crédito" são a forma (ver COBRANCA_COMO_OBJETO).
+const PAGAR_O_MEIO = new RegExp('\\bpag(?:ar|ando|a) (?:o|a(?! (?:credito|debito)\\b)|os|as|um|uma) ' + MEIO + '\\b');
 /** Pergunta fechada sobre o desconto de cada forma de pagamento (ver acima). */
 export const consultaDeDescontoPorForma = (texto: string) => {
-  // Astra r1: "tem + desconto no pix?" pede mais desconto; o sinal não pode sumir com a pontuação.
-  const t = semCortesia(texto.replace(/\+/g, ' mais '));
+  // Astra r1: "tem + desconto no pix?" pede mais desconto; o sinal (também o emoji ➕, Astra r2) não pode sumir com a pontuação.
+  const t = semCortesia(texto.replace(/[+\u2795\uFF0B\uFE62\u207A]/g, ' mais '));
   return !PAGAR_O_MEIO.test(t) && DESCONTO_POR_FORMA.test(t);
 };
 

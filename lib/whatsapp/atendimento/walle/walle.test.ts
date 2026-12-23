@@ -4549,7 +4549,7 @@ test('desconto por forma de pagamento: responde pelas regras da empresa sem pass
     'Tem desconto à vista?', 'tem desconto para pagamento à vista?', 'Qual o desconto para pagamento à vista?', 'qual é o desconto no pix?', 'quanto de desconto no pix?', 'de quanto é o desconto à vista?',
     'pagamento à vista tem desconto?', 'à vista tem desconto?', 'desconto no pix?', 'tem desconto no cartão?', 'tem desconto no pix ou no cartão?', 'pagando no pix fica mais barato?', 'no pix sai mais barato?',
     'no pix tem quanto de desconto?', 'qual a porcentagem de desconto no pix?', 'tem desconto no pagamento à vista no pix?', 'o desconto muda conforme a forma de pagamento?', 'quanto vocês dão de desconto no pix?', 'tem desconto pra quem paga à vista?',
-    'se eu pagar no cartão tem desconto?', 'pagando no cartão de crédito à vista tem desconto?']) {
+    'se eu pagar no cartão tem desconto?', 'Se eu pagar a crédito tem desconto?', 'pagando no cartão de crédito à vista tem desconto?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), DESCONTOS, t);
     assert.doesNotMatch(texto(r), /decididos pela equipe|de uma festa|Vou passar|combinadas com a equipe/, t);
@@ -4562,7 +4562,7 @@ test('desconto por forma de pagamento: responde pelas regras da empresa sem pass
     'se eu fechar hoje tem desconto no pix?', 'tem desconto no pix? faz por 5 mil?', 'tem desconto no pix que fiz ontem?', 'paguei no pix, cadê o desconto?', 'não veio o desconto do pix', 'tem desconto no boleto?',
     'tem desconto em dinheiro?', 'tem desconto no cartão de débito?', 'tem desconto no pix? me passa a chave', 'além do desconto no pix, tem outro desconto?', 'tem desconto pra pagar o sinal no pix?', 'consegue parcelar em 10 sem juros?',
     // Astra r1: "+" é "mais"; "pagar o cartão" é a fatura a quitar.
-    'Tem + desconto no Pix?', 'Se eu pagar o cartão de crédito à vista tem desconto?', 'pagando o cartão tem desconto?', 'tem desconto pra quem paga o cartão à vista?']) {
+    'Tem + desconto no Pix?', 'Tem ➕ desconto no Pix?', 'tem ＋ desconto à vista?', 'Se eu pagar o cartão de crédito à vista tem desconto?', 'pagando o cartão tem desconto?', 'tem desconto pra quem paga o cartão à vista?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!pelasRegras(r), `${t}: ${texto(r)}`);
     assert.ok(r.passagem, `${t}: ${texto(r)}`);
