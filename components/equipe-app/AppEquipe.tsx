@@ -32,6 +32,7 @@ async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: stri
   try {
     const r = await fetch('/equipe-app/api/inicio', { cache: 'no-store', signal: corte.signal });
     const j = await r.json().catch(() => null) as { ok?: boolean; data?: DadosDoApp; erro?: string } | null;
+    if (r.ok && !j) throw new Error('resposta cortada no meio');
     return { status: r.status, d: r.ok && j?.ok ? j.data : undefined, erro: j?.erro ?? 'Não foi possível abrir agora.' };
   } catch { return corte.signal.aborted ? { status: DEMOROU, erro: 'O aplicativo demorou para responder. Tente de novo.' } : { status: SEM_REDE, erro: 'Sem conexão. Confira sua internet e tente de novo.' }; } finally { clearTimeout(relogio); }
 }
@@ -50,7 +51,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState<{ motivo: string; hora: string } | null>(null), [voltas, setVoltas] = useState(0);
   const [linkUsado, setLinkUsado] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState(false), [lidoAs, setLidoAs] = useState('');
-  const vez = useRef(0), comLink = useRef(false), lendo = useRef(false), raiz = useRef<HTMLDivElement>(null), lida = useRef<Date | null>(null), avisado = useRef(false), tentativas = useRef(0);
+  const vez = useRef(0), comLink = useRef(false), lendo = useRef(false), raiz = useRef<HTMLDivElement>(null), lida = useRef<Date | null>(null), avisado = useRef(false), tentativas = useRef(0), tentando = useRef(false);
 
   /**
    * Abre pela sessão. 'pronto' mostra antes a tela de instalar; 'reler' é a releitura com o aplicativo já aberto: sem conexão, fica o que
@@ -82,6 +83,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     setTela({ t: 'link', s: r.data, segredo: s });
   }, []);
   const tentar = useCallback((s: string | null) => { setTela({ t: 'carregando' }); void (s ? conferir(s) : abrir()); }, [conferir, abrir]);
+  useEffect(() => { prepararSemInternet(); }, []);
   useEffect(() => { comLink.current = !!segredo; }, [segredo]);
   useEffect(() => {
     if (segredo === undefined) return;
@@ -93,9 +95,13 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   useEffect(() => {
     if (tela.t !== 'falha') { if (tela.t !== 'carregando') tentativas.current = 0; return; }
     if (codigo) return;
-    const s = tela.segredo, voltou = () => void (s ? conferir(s) : abrir());
+    const s = tela.segredo, voltou = () => {
+      if (tentando.current) return; // uma de cada vez: a nova descartaria a que está para responder
+      tentando.current = true; tentativas.current += 1;
+      void (s ? conferir(s) : abrir()).finally(() => { tentando.current = false; });
+    };
     window.addEventListener('online', voltou);
-    const relogio = tela.semResposta ? setInterval(() => { if (document.visibilityState === 'visible') { tentativas.current += 1; voltou(); } }, esperaDaTentativa(tentativas.current)) : undefined;
+    const relogio = tela.semResposta ? setInterval(() => { if (document.visibilityState === 'visible') voltou(); }, esperaDaTentativa(tentativas.current)) : undefined;
     return () => { window.removeEventListener('online', voltou); clearInterval(relogio); };
   }, [tela, codigo, conferir, abrir]);
   // De volta ao aplicativo, quando a conexão volta e a cada minuto com ele na tela: relê, para o convite novo aparecer e o vencido sair.

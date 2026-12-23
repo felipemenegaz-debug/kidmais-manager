@@ -81,7 +81,7 @@ test('acesso encerrado durante a espera tira da tela; com link na mão, a releit
 });
 
 test('caiu a conexão: avisa junto do menu, mantém os dados e relê sozinho quando ela volta', async (t) => {
-  const m = await montar(t as never); await m.pintar(); assert.equal(m.e.preparos, 1, 'a tela sem conexão fica pronta para a próxima abertura');
+  const m = await montar(t as never); await m.pintar();
   m.e.proxima = dados([convite('c4')]); await m.passar(60_000);
   let a = await m.conexao('offline');
   assert.deepEqual(m.idsDe(a), ['c4']); assert.match(m.semLeitura(a), /^Sem conexão\. Estes dados são das /); assert.equal(m.e.leituras, 2, 'sem conexão, avisar não consulta');
@@ -138,6 +138,21 @@ test('não abriu e o navegador não avisa a volta: tenta sozinho, cada vez mais 
   for (const s of [5, 10, 20, 40, 60, 60]) { await m.passar(s * 1000 - 1); assert.equal(m.e.leituras, n, 'antes de ' + s); await m.passar(1); n += 1; assert.equal(m.e.leituras, n, 'em ' + s); }
   m.e.visivel = 'hidden'; await m.passar(300_000); assert.equal(m.e.leituras, n);
   m.e.visivel = 'visible'; m.e.proxima = dados([convite('c8')]); assert.deepEqual(m.idsDe(await m.passar(60_000)), ['c8']);
+});
+
+test('não abriu, com internet lenta: espera a tentativa em andamento e aceita a resposta que demora', async (t) => {
+  const m = await montar(t as never, new Error('sem rede')); await m.pintar();
+  let soltar!: (r: Resposta) => void; m.e.proxima = new Promise(r => { soltar = r; });
+  await m.passar(5_000); assert.equal(m.e.leituras, 2); await m.passar(9_000); await m.conexao('online'); assert.equal(m.e.leituras, 2, 'nenhuma leitura por cima da que está em andamento');
+  soltar(dados([convite('c9')])); await m.assentar(); assert.deepEqual(m.idsDe(await m.pintar()), ['c9']);
+});
+
+test('abertura cortada no meio da resposta também tenta sozinha', async (t) => {
+  const m = await montar(t as never, { status: 200, corpo: null }); await m.pintar(); m.e.proxima = dados([convite('c10')]); assert.deepEqual(m.idsDe(await m.passar(5_000)), ['c10']);
+});
+
+test('a tela sem conexão fica pronta já na primeira visita, antes de entrar na conta', async (t) => {
+  const m = await montar(t as never, { status: 401, corpo: { ok: false } }); await m.pintar(); assert.equal(m.e.preparos, 1);
 });
 
 test('erro respondido pelo servidor ao abrir não fica repetindo sozinho', async (t) => {
