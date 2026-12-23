@@ -467,7 +467,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
           ...valores({ valorCentavos: aberta.valor_centavos, compensacaoCentavos: aberta.compensacao_centavos }),
         } : null,
         historico: daVaga.map(o => ({
-          id: o.id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
+          id: o.id, prestadorId: o.prestador_id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
           // Aceito cuja escala terminou: "aceito, deixou de valer" com o motivo do fim (o aceite e os termos aceitos continuam guardados).
           estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? 'ACEITE_ENCERRADO' : o.estado,
           prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? aceitesEncerrados.get(o.id) ?? null : o.motivo_fim,

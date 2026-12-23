@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
+import { vagaDaEscala, LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
   LIMITE_RESERVAS, MSG_VAGA_GUARDADA, ancoraQueCabe, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, origensParaCopiar, semResposta, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
@@ -144,8 +144,8 @@ test('r13 (Astra): reabertura guarda a vaga, revisão parcial, já combinei, ân
   // +1 vaga: uma origem por turno diferente.
   const tarde = { inicio: '2027-01-09T19:00', fim: '2027-01-09T23:00' };
   assert.deepEqual(origensParaCopiar({ vagas: [vaga(1), vaga(2), vaga(3, tarde)] }).map(v => v.id), [id(1), id(3)]);
-  // Convite individual recusado ou vencido: etiqueta pela pessoa achada na lista de reservas (nome único).
-  const hist = [{ vagaId: id(1), convite: null, reservas: [{ prestadorId: id(105), nome: 'Eva Reis' }], historico: [{ id: id(700), nome: 'Eva Reis', estado: 'RECUSADA' }] }];
+  // Convite individual recusado ou vencido: etiqueta pelo id da pessoa no histórico.
+  const hist = [{ vagaId: id(1), convite: null, reservas: [{ prestadorId: id(105), nome: 'Eva Reis' }], historico: [{ id: id(700), prestadorId: id(105), nome: 'Eva Reis', estado: 'RECUSADA' }] }];
   const [gh] = linhasPorFuncao([vaga(1)], { individuais: hist });
   assert.deepEqual(gh.pessoas.map(p => [p.prestadorId, p.situacao]), [[id(105), 'nao']]);
   // Titular de manhã convidada à tarde: a etiqueta é "confirmou", mas ela conta como aguardando.
@@ -153,6 +153,37 @@ test('r13 (Astra): reabertura guarda a vaga, revisão parcial, já combinei, ân
   assert.equal(gw.aguardando, 1);
   // Homônimos que só diferem no espaço: ambíguo.
   assert.equal(nomesDoGrupo([{ prestadorId: 'a', nome: 'Ana' }, { prestadorId: 'b', nome: 'Ana' }], x => (x === 'a' ? 'Ana Silva' : 'Ana  Silva')).ambiguo, true);
+});
+
+test('r14 (Astra): valor da vaga enviada, homônimas no histórico, nome completo faltando, escala na vaga certa, vaga guardada na escala, +1 por valor, âncora ocupada, conflito da escala', () => {
+  // Âncora ocupada: o chamar_pessoas aceita a vaga com titular quando o grupo tem outra livre.
+  const [go] = linhasPorFuncao([vaga(1), vaga(2, { titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+  assert.deepEqual(go.turnos[0].ancoras, [id(1), id(2)]);
+  assert.deepEqual(go.turnos[0].livresIds, [id(1)]);
+  const cheia = Array.from({ length: LIMITE_RESERVAS }, (_, i) => ({ prestadorId: id(200 + i), nome: `R${i}` }));
+  assert.equal(ancoraQueCabe(go.turnos[0], [{ vagaId: id(1), convite: null, reservas: cheia }], [id(300)]), id(2));
+  // Homônimas no histórico: cada desfecho vai para o id certo, mesmo sem reserva.
+  const [gh] = linhasPorFuncao([vaga(1)], { individuais: [{ vagaId: id(1), convite: null, reservas: [{ prestadorId: id(106), nome: 'Eva' }],
+    historico: [{ id: id(700), prestadorId: id(105), nome: 'Eva', estado: 'RECUSADA' }, { id: id(701), prestadorId: id(106), nome: 'Eva', estado: 'VENCIDA' }] }] });
+  assert.deepEqual(gh.pessoas.map(p => p.prestadorId).sort(), [id(105), id(106)]);
+  // Primeiro nome repetido sem nome completo no cadastro: ambíguo (uma mensagem por pessoa).
+  assert.equal(nomesDoGrupo([{ prestadorId: 'a', nome: 'Ana' }, { prestadorId: 'b', nome: 'Ana' }], x => (x === 'a' ? 'Ana Silva' : null)).ambiguo, true);
+  assert.equal(nomesDoGrupo([{ prestadorId: 'a', nome: 'Ana' }, { prestadorId: 'b', nome: 'Bia' }], () => null).ambiguo, false);
+  // Escala direta: a vaga do convite individual da pessoa; senão uma sem convite de outra pessoa.
+  const [ge] = linhasPorFuncao([vaga(1), vaga(2), vaga(3)], {});
+  const conv = (v: number, p: number) => ({ vagaId: id(v), convite: { id: id(800 + v), prestadorId: id(p), nome: `P${p}`, prazo: '2027-01-08T21:00:00.000Z' } });
+  assert.equal(vagaDaEscala(ge.turnos[0], [conv(1, 102), conv(2, 101)], id(101)), id(2));
+  assert.equal(vagaDaEscala(ge.turnos[0], [conv(1, 102)], id(103)), id(2));
+  // Vaga guardada para a reabertura: some do convite, mas a escala direta ainda a vê.
+  const [gg] = linhasPorFuncao([vaga(1)], { chamadas: [chamada([], { vagaId: id(1), vagas: [id(1)], aguardandoResposta: 1 })] });
+  assert.equal(gg.turnos.length, 0);
+  assert.deepEqual(gg.turnosEscala.map(t => t.livresIds), [[id(1)]]);
+  // +1 vaga: mesmas horas e tarefas com valores diferentes são duas origens.
+  const comValor = (n: number, valorCentavos: number) => ({ ...vaga(n), valorCentavos });
+  assert.deepEqual(origensParaCopiar({ vagas: [comValor(1, 18000), comValor(2, 24000), comValor(3, 18000)] }).map(v => v.id), [id(1), id(2)]);
+  // Conflito do designar (sem "Nome: "): vai para a única pessoa enviada; aviso de horário não.
+  const m = conflitosPorPessoa([{ tipo: 'CONFLITO', mensagem: 'O profissional já está escalado em outra festa.' }, { tipo: 'FORA_DO_HORARIO', mensagem: 'Fora do horário.' }], [{ id: id(101), nome: 'Ana' }], id(101));
+  assert.deepEqual([...m.entries()], [[id(101), ['O profissional já está escalado em outra festa.']]]);
 });
 
 test('mensagem do grupo: primeiro nome e link pessoal de cada um, sem valores; lembrete sem link', () => {

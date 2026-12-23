@@ -37,17 +37,22 @@ export type VagaDaLinha = {
 };
 /** Convite individual (F2) aguardando numa vaga: entra na etiqueta e bloqueia a pessoa na chamada (o servidor também recusa). */
 export type ConviteIndividual = { vagaId: string; convite: { id: string; prestadorId: string; nome: string; prazo: string; telefone?: string | null; linkAbertoEm?: string | null } | null;
-  /** Lista de reservas da vaga (sem as removidas), para o limite de 50 e para achar a pessoa de um desfecho do histórico. */
+  /** Lista de reservas da vaga (sem as removidas), para o limite de 50 por vaga. */
   reservas?: ReadonlyArray<{ prestadorId: string; nome: string }>;
-  historico?: ReadonlyArray<{ id: string; nome: string; estado: string }> };
+  historico?: ReadonlyArray<{ id: string; prestadorId?: string; nome: string; estado: string }> };
 export type FuncaoDaRegra = { chave: string; rotulo: string; exigidas: number; soNaFesta?: boolean };
 
 export type SituacaoEtiqueta = 'ok' | 'esp' | 'espera' | 'nao';
 export type Etiqueta = { prestadorId: string; nome: string; situacao: SituacaoEtiqueta; texto: string };
-export type TurnoDaLinha = { chave: string; ancoraId: string; ancoras: string[]; inicio: string; fim: string; tarefas: string; livres: number };
+/**
+ * Turno da linha. `livresIds`: as vagas sem titular (destino da escala direta). `ancoras`: as vagas que o chamar_pessoas aceita,
+ * primeiro as livres e depois as ocupadas do mesmo grupo (r14, P2 do Astra: o servidor aceita vaga ocupada quando o grupo tem
+ * outra livre). `guardadas`: vagas livres guardadas para reaberturas da espera, fora de `livres`.
+ */
+export type TurnoDaLinha = { chave: string; ancoraId: string; ancoras: string[]; livresIds: string[]; inicio: string; fim: string; tarefas: string; livres: number; guardadas: number };
 export type LinhaDaFuncao<V extends VagaDaLinha = VagaDaLinha> = {
   funcao: string; chave: string; abertas: number; confirmados: number; faltam: number; aguardando: number; vazios: number;
-  pessoas: Etiqueta[]; vagas: V[]; turnos: TurnoDaLinha[]; chamadas: ChamadaDaTela[]; avisoDaRegra: string | null;
+  pessoas: Etiqueta[]; vagas: V[]; turnos: TurnoDaLinha[]; turnosEscala: TurnoDaLinha[]; chamadas: ChamadaDaTela[]; avisoDaRegra: string | null;
 };
 
 /** Pessoas por chamada: o mesmo limite do schema do chamar_pessoas (convites-schema.ts, max 20). */
@@ -97,15 +102,14 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     };
     for (const v of abertas) if (v.titular) marcar(v.titular.prestadorId, v.titular.nome, 'ok');
     for (const i of o.individuais ?? []) if (ids.has(i.vagaId) && i.convite) marcar(i.convite.prestadorId, i.convite.nome, 'esp');
-    // Desfecho dos convites individuais (r13, P2 do Astra): o histórico não traz o id da pessoa; ela é achada pelo nome na lista
-    // de reservas da vaga, só quando o nome é de uma pessoa só. Ofertas das chamadas ficam com a chamada.
+    // Desfecho dos convites individuais (r13 e r14, P2 do Astra): pelo id da pessoa que o histórico traz, mesmo com a reserva já
+    // removida ou com homônimas. Ofertas das chamadas ficam com a chamada.
     const daChamada = new Set(chamadas.flatMap(c => c.convites.map(x => x.ofertaId)));
     for (const i of o.individuais ?? []) {
       if (!ids.has(i.vagaId)) continue;
       for (const h of i.historico ?? []) {
         if (daChamada.has(h.id) || (h.estado !== 'RECUSADA' && h.estado !== 'VENCIDA')) continue;
-        const quem = (i.reservas ?? []).filter(r => r.nome === h.nome);
-        if (quem.length === 1) marcar(quem[0].prestadorId, h.nome, 'nao');
+        if (h.prestadorId) marcar(h.prestadorId, h.nome, 'nao');
       }
     }
     for (const c of chamadas) for (const x of c.convites) {
@@ -137,19 +141,24 @@ export function linhasPorFuncao<V extends VagaDaLinha>(vagas: readonly V[], o: {
     for (const v of abertas) {
       if (v.titular || v.revisar) continue;
       const k = chaveDoTurno(v), t = turnos.get(k);
-      if (t) { t.livres++; t.ancoras.push(v.id); } else turnos.set(k, { chave: k, ancoraId: v.id, ancoras: [v.id], inicio: v.inicio, fim: v.fim, tarefas: v.tarefas.trim(), livres: 1 });
+      if (t) { t.livres++; t.ancoras.push(v.id); t.livresIds.push(v.id); }
+      else turnos.set(k, { chave: k, ancoraId: v.id, ancoras: [v.id], livresIds: [v.id], inicio: v.inicio, fim: v.fim, tarefas: v.tarefas.trim(), livres: 1, guardadas: 0 });
     }
+    for (const v of abertas) if (v.titular && !v.revisar) turnos.get(chaveDoTurno(v))?.ancoras.push(v.id);
+    // "Já combinei com ela" usa todas as vagas livres (r14, P2 do Astra): a beneficiária da reabertura pode ser escalada na vaga guardada.
+    const turnosEscala = [...turnos.values()].map(t => ({ ...t, ancoras: [...t.ancoras], livresIds: [...t.livresIds] }));
     // Vaga guardada para uma reabertura da espera não é anunciada (r13, P2 do Astra). O servidor repete a mesma contagem em
     // todas as chamadas do grupo: vale uma vez por grupo. Turno sem lugar sobrando sai da lista (motivoSemTurno explica).
     for (const [k, t] of turnos) {
       const guardadas = Math.max(0, ...chamadas.filter(c => grupoDaChamada(c, grupos) === k).map(c => c.aguardandoResposta));
-      t.livres -= guardadas;
+      t.guardadas = Math.min(t.livres, guardadas);
+      t.livres -= t.guardadas;
       if (t.livres <= 0) turnos.delete(k);
     }
     const r = (o.regra ?? []).find(f => f.chave === chave && !f.soNaFesta);
     const avisoDaRegra = r && r.exigidas !== abertas.length ? `A regra do pacote pede ${r.exigidas} para esta festa.` : null;
     return { funcao: abertas[0].funcao, chave, abertas: abertas.length, confirmados, faltam, aguardando, vazios,
-      pessoas, vagas: abertas, turnos: [...turnos.values()], chamadas, avisoDaRegra };
+      pessoas, vagas: abertas, turnos: [...turnos.values()], turnosEscala, chamadas, avisoDaRegra };
   });
 }
 
@@ -198,10 +207,23 @@ export function ancoraQueCabe(t: Pick<TurnoDaLinha, 'ancoras'>, individuais: rea
   return null;
 }
 
-/** Vagas que o "+1 vaga" pode copiar, uma por turno diferente (r13, P2 do Astra), sem as de turno a revisar (o servidor recusa). */
+/**
+ * Vaga livre do turno para "Já combinei com ela" (r14, P2 do Astra): a do convite individual da própria pessoa, se houver; senão
+ * uma sem convite individual de outra pessoa (o designar revogaria esse convite); na falta, a primeira livre.
+ */
+export function vagaDaEscala(t: Pick<TurnoDaLinha, 'livresIds'>, individuais: readonly ConviteIndividual[] | null | undefined, prestadorId: string) {
+  const convite = (id: string) => (individuais ?? []).find(i => i.vagaId === id)?.convite ?? null;
+  return t.livresIds.find(id => convite(id)?.prestadorId === prestadorId) ?? t.livresIds.find(id => !convite(id)) ?? t.livresIds[0] ?? null;
+}
+
+/**
+ * Vagas que o "+1 vaga" pode copiar, uma por cópia diferente: turno, tarefas e valor, que o mais_vagas copia (r13 e r14, P2 do
+ * Astra). Sem as de turno a revisar (o servidor recusa). Para quem não vê valores a vaga chega sem valor e as cópias se juntam.
+ */
 export function origensParaCopiar<V extends VagaDaLinha>(l: Pick<LinhaDaFuncao<V>, 'vagas'>): V[] {
   const vistos = new Set<string>();
-  return l.vagas.filter(v => !v.revisar && !vistos.has(chaveDoTurno(v)) && !!vistos.add(chaveDoTurno(v)));
+  const chave = (v: V) => `${chaveDoTurno(v)}|${(v as { valorCentavos?: number | null }).valorCentavos ?? ''}`;
+  return l.vagas.filter(v => !v.revisar && !vistos.has(chave(v)) && !!vistos.add(chave(v)));
 }
 
 /** A primeira origem do "+1 vaga" (a única, quando a função tem um turno só). */
@@ -255,13 +277,15 @@ export function combinaBusca(c: Candidato, busca: string) {
  * pessoa no painel; a decisão continua no "Salvar mesmo assim" dos avisos, que mostra todos. Nome de mais de um candidato
  * (homônimos) não marca ninguém (r12, P2 do Astra): o aviso fica só na lista geral.
  */
-export function conflitosPorPessoa(avisos: ReadonlyArray<{ mensagem: string }>, candidatos: ReadonlyArray<{ id: string; nome: string }>) {
+export function conflitosPorPessoa(avisos: ReadonlyArray<{ tipo?: string; mensagem: string }>, candidatos: ReadonlyArray<{ id: string; nome: string }>, unica?: string | null) {
   const porNome = new Map<string, string[]>();
   for (const c of candidatos) porNome.set(c.nome, [...(porNome.get(c.nome) ?? []), c.id]);
   const nomes = [...porNome.keys()].sort((x, y) => y.length - x.length);
   const mapa = new Map<string, string[]>();
   for (const a of avisos) {
     const nome = nomes.find(n => a.mensagem.startsWith(`${n}: `));
+    // Escala direta (r14, P3 do Astra): o designar não põe o nome no aviso; o conflito é da única pessoa enviada.
+    if (!nome && unica && a.tipo === 'CONFLITO') { mapa.set(unica, [...(mapa.get(unica) ?? []), a.mensagem]); continue; }
     const ids = nome ? porNome.get(nome)! : [];
     if (ids.length !== 1) continue;
     mapa.set(ids[0], [...(mapa.get(ids[0]) ?? []), a.mensagem.slice(nome!.length + 2)]);
@@ -280,8 +304,15 @@ export function nomesDoGrupo(itens: ReadonlyArray<{ prestadorId: string; nome: s
   const primeiro = (n: string) => n.trim().split(/\s+/)[0] ?? '';
   const conta = new Map<string, number>();
   for (const it of itens) conta.set(semAcento(primeiro(it.nome)), (conta.get(semAcento(primeiro(it.nome))) ?? 0) + 1);
-  const nomes = itens.map(it => ((conta.get(semAcento(primeiro(it.nome))) ?? 0) > 1 ? (completo(it.prestadorId)?.trim() || it.nome.trim()) : primeiro(it.nome) || it.nome.trim()));
-  const ambiguo = new Set(nomes.map(semAcento)).size !== nomes.length;
+  // Primeiro nome repetido sem o nome completo no cadastro carregado (r14, P2 do Astra): não libera a mensagem do grupo.
+  let faltaCompleto = false;
+  const nomes = itens.map(it => {
+    if ((conta.get(semAcento(primeiro(it.nome))) ?? 0) <= 1) return primeiro(it.nome) || it.nome.trim();
+    const c = completo(it.prestadorId)?.trim();
+    if (!c) faltaCompleto = true;
+    return c || it.nome.trim();
+  });
+  const ambiguo = faltaCompleto || new Set(nomes.map(semAcento)).size !== nomes.length;
   return { nomes, ambiguo };
 }
 

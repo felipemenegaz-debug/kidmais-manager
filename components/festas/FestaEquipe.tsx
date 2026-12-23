@@ -9,7 +9,7 @@ import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/eq
 import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemDeAviso, mensagemPronta, nomeNaSaudacao, numeroWhatsApp, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, textosDoResumo, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
-import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
+import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, vagaDaEscala, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
   nomesDoGrupo, semResposta,
   LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE, TEXTO_SITUACAO,
   type Candidato, type ChamadaDaTela, type FilaDeEnvio, type LinhaDaFuncao, type SituacaoEtiqueta, type UltimaFesta } from '@/lib/equipe/chamada-tela';
@@ -81,7 +81,7 @@ type VagaConvites = {
   situacao: 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | 'RECUSADA' | 'VENCIDA' | 'DESCOBERTA'; oQueFazer: string | null;
   reservas: ReservaConvite[]; proxima: { reservaId: string; nome: string | null } | null;
   convite: null | { id: string; prestadorId: string; nome: string; telefone: string | null; prazo: string; emissoes: number; linkAbertoEm: string | null; valorCentavos?: number | null; compensacaoCentavos?: number | null };
-  historico: { id: string; nome: string; estado: string; criadoEm: string; prazo: string; encerradaEm: string | null; motivoFim: string | null; valorCentavos?: number | null }[];
+  historico: { id: string; prestadorId?: string; nome: string; estado: string; criadoEm: string; prazo: string; encerradaEm: string | null; motivoFim: string | null; valorCentavos?: number | null }[];
 };
 type Convites = { instalado: boolean; convitesNoPlano: boolean; veValores?: boolean; podeOperar?: boolean; buffet?: string; vagas: VagaConvites[];
   /** B2: chamada em lote (175) instalada, as chamadas da festa e a equipe da última festa (só nomes, por função). */
@@ -263,7 +263,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   /** "+1 vaga" com mais de um turno na função: a vaga escolhida para copiar, por linha (r13, P2 do Astra). */
   const [origemMais, setOrigemMais] = useState<Record<string, string>>({});
   /** B2: avisos que o servidor devolveu na última tentativa da chamada; marcam o conflito ao lado do nome. */
-  const [avisosLote, setAvisosLote] = useState<Array<{ mensagem: string }>>([]);
+  const [avisosLote, setAvisosLote] = useState<Array<{ tipo?: string; mensagem: string }>>([]);
   /** B2: o que a resposta do chamar_pessoas não traz (função, turno e lugares), guardado no envio. */
   const loteCtx = useRef<{ funcao: string; inicio: string; fim: string; lugares: number } | null>(null);
   /** B2: fila de envio de cada chamada criada nesta tela. Os links só existem aqui (nunca vão para o servidor nem para o navegador). */
@@ -515,7 +515,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const linhasDaTela = (): LinhaDaFuncao<Vaga>[] => (dados ? linhasPorFuncao(dados.vagas, { chamadas: convites?.chamadas, individuais: convites?.vagas,
     regra: dados.sugestao?.ok ? dados.sugestao.funcoes : null }) : []);
   /** B2: turno escolhido no painel (o primeiro livre quando nada foi escolhido). */
-  const turnoDaLinha = (l: LinhaDaFuncao) => l.turnos.find(t => t.ancoraId === turnoLote) ?? l.turnos[0] ?? null;
+  /** Turnos do painel: "Já combinei com ela" vê também as vagas guardadas para reaberturas (r14, P2 do Astra). */
+  const turnosDoModo = (l: LinhaDaFuncao) => (comoChamar === 'combinado' ? l.turnosEscala : l.turnos);
+  const turnoDaLinha = (l: LinhaDaFuncao) => turnosDoModo(l).find(t => t.ancoraId === turnoLote) ?? turnosDoModo(l)[0] ?? null;
   /** Versão da lista de reservas que esta tela mostra (o servidor recusa se outra pessoa mudou a lista). */
   const listaDaVaga = (vagaId: string) => convites?.vagas.find(x => x.vagaId === vagaId)?.lista ?? '';
   /** Revisão da vaga que a tela de convites mostrou (r3: comandos da lista conferem também a revisão). */
@@ -601,7 +603,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       if (comoChamar === 'combinado') {
         if (marcados.length !== 1) { setErro(MSG_JA_COMBINEI_UMA); return; }
         const nome = prestadores.find(p => p.id === marcados[0])?.nome ?? 'A pessoa';
-        void enviar({ url: urlEquipe, corpo: { acao: 'designar', ...base, vagaId: ancora.id, revisao: ancora.revisao, prestadorId: marcados[0], motivo: '' }, sucesso: `${nome} escalada como ${l.funcao}.` });
+        // A vaga do convite individual da própria pessoa, ou uma sem convite de outra (r14, P2 do Astra).
+        const destinoId = vagaDaEscala(t, convites?.vagas, marcados[0]), destino = dados.vagas.find(v => v.id === destinoId) ?? ancora;
+        void enviar({ url: urlEquipe, corpo: { acao: 'designar', ...base, vagaId: destino.id, revisao: destino.revisao, prestadorId: marcados[0], motivo: '' }, sucesso: `${nome} escalada como ${l.funcao}.` });
         return;
       }
       const prazoMinutos = Number(f.get('prazoMinutos') ?? 1440) || 1440;
@@ -717,7 +721,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const cand = candidatosDaChamada(l.funcao, prestadores, convites?.ultimaFesta ?? null, bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId, comoChamar === 'combinado'));
     const ids = new Set(l.vagas.map(v => v.id));
     const reservas = new Set((convites?.vagas ?? []).filter(c => ids.has(c.vagaId)).flatMap(c => c.reservas.filter(r => r.ativo).map(r => r.prestadorId)));
-    return { l, t, ancora, cand, conflitos: conflitosPorPessoa(avisosLote, [...cand.ultima, ...cand.daFuncao, ...cand.outras]), reservas };
+    // Vaga que vai no chamar_pessoas para as pessoas marcadas: o valor mostrado é o dela (r14, P2 do Astra).
+    const alvoId = t ? ancoraQueCabe(t, convites?.vagas, marcados) : null, alvo = dados.vagas.find(v => v.id === alvoId) ?? ancora;
+    return { l, t, ancora, alvo, cand, conflitos: conflitosPorPessoa(avisosLote, [...cand.ultima, ...cand.daFuncao, ...cand.outras], comoChamar === 'combinado' ? marcados[0] : null), reservas };
   })() : null;
   const rotuloSalvar = form?.tipo === 'sugestao' ? 'Criar as vagas' : form?.tipo === 'lote'
     ? (comoChamar === 'combinado' ? 'Escalar agora' : marcados.length ? `Chamar ${marcados.length === 1 ? '1 pessoa' : `${marcados.length} pessoas`}` : 'Chamar pessoas') : chamar ? (chamar.sel && !chamar.convida ? 'Adicionar à lista de reservas' : 'Criar convite') : 'Salvar';
@@ -797,14 +803,14 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
             {conflito && <span className={styles.conflitoNome}>Conflito: {conflito.join(' ')}</span>}
           </label>;
         };
-        const { l, t, ancora, cand } = lote;
+        const { l, t, alvo, cand } = lote, turnosPainel = turnosDoModo(l);
         const outras = filtra(cand.outras);
         return <>
           <h3 id="equipe-form-titulo">Chamar pessoas: {l.funcao}</h3>
           {t ? <p>{turnoTexto(t.inicio, t.fim)}{t.tarefas ? ` · ${t.tarefas}` : ''} · {t.livres === 1 ? 'falta 1 pessoa' : `faltam ${t.livres} pessoas`}</p>
             : <p className={styles.warning}>{motivoSemTurno(l)}</p>}
-          {l.turnos.length > 1 && <label>Turno<select value={t?.ancoraId ?? ''} onChange={ev => { const novo = ev.target.value, b = bloqueadosDaLinha(l, convites?.vagas, novo, comoChamar === 'combinado'); setTurnoLote(novo); setMarcados(xs => xs.filter(x => !b.has(x))); }}>
-            {l.turnos.map(x => <option key={x.chave} value={x.ancoraId}>{turnoTexto(x.inicio, x.fim)}{x.tarefas ? ` · ${x.tarefas}` : ''} ({x.livres === 1 ? '1 lugar' : `${x.livres} lugares`})</option>)}</select></label>}
+          {turnosPainel.length > 1 && <label>Turno<select value={t?.ancoraId ?? ''} onChange={ev => { const novo = ev.target.value, b = bloqueadosDaLinha(l, convites?.vagas, novo, comoChamar === 'combinado'); setTurnoLote(novo); setMarcados(xs => xs.filter(x => !b.has(x))); }}>
+            {turnosPainel.map(x => <option key={x.chave} value={x.ancoraId}>{turnoTexto(x.inicio, x.fim)}{x.tarefas ? ` · ${x.tarefas}` : ''} ({x.livres === 1 ? '1 lugar' : `${x.livres} lugares`})</option>)}</select></label>}
           <fieldset><legend>Como chamar</legend>
             <label className={styles.candidato}><input type="radio" name="comoChamar" checked={comoChamar === 'whatsapp'} onChange={() => { const b = bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId); setComoChamar('whatsapp'); setMarcados(xs => xs.filter(x => !b.has(x))); }} />Convidar pelo WhatsApp (cada pessoa responde pelo próprio link)</label>
             <label className={styles.candidato}><input type="radio" name="comoChamar" checked={comoChamar === 'combinado'} onChange={() => setComoChamar('combinado')} />Já combinei com ela (entra na vaga agora, sem link e sem aceite)</label>
@@ -822,7 +828,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
               {!outras.length && <p className={styles.muted}>Ninguém encontrado.</p>}</div>
             : <button type="button" onClick={() => setVerOutras(true)}>Mostrar pessoas de outras funções ({cand.outras.length})</button>)}
           {comoChamar === 'whatsapp' && <>
-            {dados.veValores ? (ancora?.valorCentavos != null ? <p>Valor por pessoa: {reais(ancora.valorCentavos)} (valor da vaga).</p>
+            {dados.veValores ? (alvo?.valorCentavos != null ? <p>Valor por pessoa: {reais(alvo.valorCentavos)} (valor da vaga).</p>
               : <label>Valor da função (R$; vale só para quem não tiver valor no cadastro nem na regra do pacote)<input name="valor" inputMode="decimal" /></label>)
               : <p className={styles.muted}>Valor por pessoa: o da vaga, do cadastro da pessoa ou da regra do pacote. Só a Gestão muda.</p>}
             <label>Prazo para responder<select name="prazoMinutos" defaultValue="1440">{PRAZOS.map(x => <option key={x.m} value={x.m}>{x.t}</option>)}</select></label>
@@ -941,7 +947,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       {semCopiar === `aviso:${v.id}` && <p className={styles.warning} role="alert">{MSG_SEM_COPIAR}</p>}
       {!modoB2 && aviso && avisoVaga === v.id && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
       {vagaDoEditor === v.id && editor}
-      {convite && link && <div className={styles.success} ref={mensagemRef}>
+      {convite && link && <div className={styles.success} ref={modoB2 ? undefined : mensagemRef}>
         <p><strong>Mensagem pronta</strong> (o sistema não envia; repetir não muda o convite nem o prazo):</p>
         <p className={styles.quebra}>{texto}</p>
         <div className={styles.actions}>
@@ -1038,7 +1044,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           ? <button type="button" className={destaqueChamar} disabled={aberto} onClick={() => abrir({ tipo: 'lote', funcao: l.funcao, chave: l.chave })} aria-label={`Chamar pessoas: ${l.funcao}`}>Chamar pessoas</button>
           : <span className={styles.muted}>Completa</span>}
         {origens.length > 1 && <label>Turno da vaga nova<select value={copiarDe?.id ?? ''} onChange={ev => { const v = ev.target.value; setOrigemMais(m => ({ ...m, [l.chave]: v })); }}>
-          {origens.map(v => <option key={v.id} value={v.id}>{turnoTexto(v.inicio, v.fim)}{v.tarefas.trim() ? ` · ${v.tarefas.trim()}` : ''}</option>)}</select></label>}
+          {origens.map(v => <option key={v.id} value={v.id}>{turnoTexto(v.inicio, v.fim)}{v.tarefas.trim() ? ` · ${v.tarefas.trim()}` : ''}{dados.veValores && v.valorCentavos != null ? ` · ${reais(v.valorCentavos)}` : ''}</option>)}</select></label>}
         <button type="button" disabled={travadoB2 || !copiarDe} onClick={maisUma} aria-label={`Mais uma vaga de ${l.funcao}`}>+1 vaga</button>
       </div>}
       {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
