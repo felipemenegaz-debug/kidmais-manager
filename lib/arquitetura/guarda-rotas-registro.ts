@@ -148,6 +148,14 @@ export const GUARDAS: readonly Guarda[] = [
     nome: "atualizarDadosDoApp", modulo: "lib/equipe-app/conta", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
     motivo: "Correção dos próprios dados: exige a sessão, travada, e só muda a pessoa dela.",
   },
+  {
+    nome: "consultarHistoricoDoApp", modulo: "lib/equipe-app/historico", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
+    motivo: "Histórico e notas do aplicativo: exige a sessão e só devolve os buffets abertos nela.",
+  },
+  {
+    nome: "comandarHistoricoDoApp", modulo: "lib/equipe-app/historico", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
+    motivo: "Registro e contestação pela pessoa: exige a sessão, travada, e só alcança escalas dos vínculos abertos nela.",
+  },
   // ---- Webhooks com assinatura e chamadas agendadas com segredo ------------------------------------------------------
   {
     nome: "receberWebhookAsaas", modulo: "lib/assinatura/webhook-asaas", tipo: "WEBHOOK_ASSINATURA", liga: [TEMPO_CONSTANTE],

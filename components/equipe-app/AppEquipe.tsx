@@ -7,6 +7,7 @@ import e from './AppEquipe.module.css';
 import { Cadastro, ConfirmarEntrada, ENTRADA, Pronto, SemAcesso, type Situacao, type Versoes } from './Entrada';
 import { PedirCadastro } from './Pedido';
 import { trocarCodigo, trocarSegredo, useCodigo, useSegredo } from './navegador';
+import { Historico } from './Historico';
 import { Icone, Topo } from './pecas';
 import { Agenda, Convites, Detalhe, Perfil } from './Telas';
 
@@ -16,8 +17,8 @@ import { Agenda, Convites, Detalhe, Perfil } from './Telas';
  */
 type Tela = { t: 'carregando' } | { t: 'fora'; mensagem?: string } | { t: 'falha'; mensagem: string; segredo: string | null }
   | { t: 'link'; s: Situacao; segredo: string } | { t: 'pronto'; d: DadosDoApp } | { t: 'dentro'; d: DadosDoApp };
-type Aba = 'convites' | 'agenda' | 'perfil';
-const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'], ['perfil', 'Perfil', 'perfil']] as const;
+type Aba = 'convites' | 'agenda' | 'historico' | 'perfil';
+const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'], ['historico', 'Histórico', 'historico'], ['perfil', 'Perfil', 'perfil']] as const;
 
 async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: string }> {
   try {
@@ -84,6 +85,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     window.scrollTo(0, 0); raiz.current?.querySelector('h1')?.focus({ preventScroll: true });
   }, [chave]);
 
+  const perdeuAcesso = useCallback(() => { void abrir('reler'); }, [abrir]);
   function entrou() { setLinkUsado(segredo ?? null); vez.current++; setTela({ t: 'carregando' }); void abrir('pronto'); }
   function sairDoLink() { if (segredo) trocarSegredo(null); else void abrir(); }
   async function sairDaConta() {
@@ -111,8 +113,9 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     {aviso && <p className={`${e.erro} ${e.avisoTopo}`} role="status">{aviso}</p>}
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} />
+        : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
-    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
+    <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); }}><Icone nome={icone} />{nome}</button>)}</nav>
   </>;
   return <div className={e.app}><div className={e.coluna} ref={raiz}>{conteudo}</div></div>;
 }

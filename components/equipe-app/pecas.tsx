@@ -5,6 +5,7 @@ import e from './AppEquipe.module.css';
 const TRACO = {
   convite: <><path d="M3 6h18v12H3z" /><path d="m3 7 9 7 9-7" /></>,
   agenda: <path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4" />,
+  historico: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   perfil: <><circle cx="12" cy="8" r="4" /><path d="M4 21c1-4 4-6 8-6s7 2 8 6" /></>,
   volta: <path d="m15 5-7 7 7 7" />,
 };

@@ -70,7 +70,7 @@ export function Perfil({ d, versoes, atualizar, aoSair }: { d: DadosDoApp; verso
     setEnviando(false);
     if (r.ok) depois(); else setErro(r.erro);
   }
-  function salvar(ev: FormEvent) { ev.preventDefault(); void mandar('/equipe-app/api/dados', { ...f, ...(d.pessoa.comEndereco && !d.pessoa.aceiteNovo && !semEndereco ? { endereco } : {}) }, () => { setEditando(false); setCerto('Seus dados foram salvos.'); atualizar(); }); }
+  function salvar(ev: FormEvent) { ev.preventDefault(); void mandar('/equipe-app/api/dados', { ...f, ...(d.pessoa.contatoAutorizado && !semEndereco ? { endereco } : {}) }, () => { setEditando(false); setCerto('Seus dados foram salvos.'); atualizar(); }); }
   function aceitar(ev: FormEvent) { ev.preventDefault(); void mandar('/equipe-app/api/dados', { aceite, ...versoes }, () => { setCerto('Termos aceitos.'); atualizar(); }); }
   const campo = (k: keyof typeof f) => ({ id: k, value: f[k], required: true, onChange: (ev: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: ev.target.value }) });
   return <><Topo titulo="Seu perfil" sub={d.pessoa.nome} />
@@ -80,12 +80,12 @@ export function Perfil({ d, versoes, atualizar, aoSair }: { d: DadosDoApp; verso
         {d.buffets.length ? <dl className={e.lista}>{d.buffets.map((b, i) => <Dado key={i} nome={b.funcoes.join(', ') || 'Equipe'}>{b.nome}</Dado>)}</dl> : <p>Nenhum buffet aberto neste aparelho.</p>}
         <p className={e.nota}>Trabalha com outro buffet no iA.Fest? Abra neste aparelho o link que ele mandou. Um buffet não vê os outros.</p></section>
       {d.pessoa.aceiteNovo && !d.pessoa.parcial && <form className={e.card} onSubmit={aceitar}><h2>Os termos mudaram</h2>
-        <p>Se você aceitar, a Gestão de cada buffet com que você trabalha passa a ver o celular e o endereço que você informar aqui. Enquanto não aceitar, ela não vê.</p>
+        <p>Os termos novos explicam o histórico das festas e a nota. Eles também permitem que a Gestão de cada buffet com que você trabalha veja o celular e o endereço que você informar aqui.</p>
         <label className={e.marcar}><input type="checkbox" required checked={aceite} onChange={ev => setAceite(ev.target.checked)} /><span>Li e aceito os <a href="/equipe-app/termos" target="_blank" rel="noopener">termos do aplicativo</a> e o <a href="/privacidade" target="_blank" rel="noopener">aviso de privacidade</a>.</span></label>
         <button className={e.botao} disabled={enviando}>Aceitar</button></form>}
       {editando && !d.pessoa.parcial ? <form className={e.card} onSubmit={salvar}><h2>Corrigir meus dados</h2>
         <Campo nome="Nome completo" autoComplete="name" {...campo('nome')} /><Campo nome="Celular com DDD" type="tel" autoComplete="tel" {...campo('telefone')} /><Campo nome="E-mail" type="email" autoComplete="email" {...campo('email')} />
-        {d.pessoa.comEndereco && !d.pessoa.aceiteNovo && <><h2>Seu endereço</h2><CamposEndereco valor={endereco} mudar={setEndereco} opcional={!d.pessoa.endereco} />
+        {d.pessoa.contatoAutorizado && <><h2>Seu endereço</h2><CamposEndereco valor={endereco} mudar={setEndereco} opcional={!d.pessoa.endereco} />
           <p className={e.nota}>A Gestão do buffet vê seu celular e seu endereço. Ela não vê seu CPF nem sua data de nascimento.</p></>}
         <button className={e.botao} disabled={enviando}>Salvar</button>
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>

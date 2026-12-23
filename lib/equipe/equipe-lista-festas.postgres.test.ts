@@ -286,7 +286,8 @@ test("M02-F1b: lista das próximas festas pelo serviço real (167; no 165, o mes
     });
 
     await t.test("resposta sem valores: nenhum campo de dinheiro, Pix, documento ou data de nascimento", async () => {
-      const texto = JSON.stringify(await listar(gA, JANELA));
+      // Sem os ids: um UUID aleatório pode conter 4500 ou outro dos números procurados.
+      const texto = JSON.stringify(await listar(gA, JANELA)).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "id");
       assert.doesNotMatch(texto, /valor|centavos|pix|cpf|documento|telefone|email|nascimento|4500|22000|15000|2021-05-04/i);
     });
 
