@@ -272,7 +272,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       const ok = await conferir(tx, pre, buffet);
       const o = await localizar(tx, canal, true);
       if (!mesmaOferta(o, pre)) return INDISPONIVEL;
-      await prenderQuem(tx, o, canal, 'SHARE');
+      const quem = await prenderQuem(tx, o, canal, 'SHARE');
       if (o.estado !== 'ABERTA') return fechado(tx, o, 'ver');
       // Um só instante do banco (r6, P2 do Astra), lido com a oferta já travada: é ele que autoriza mostrar os detalhes e é ele
       // que fica gravado na primeira abertura. Prazo que vence entre a trava e a gravação = convite vencido, nada sai e nada grava.
@@ -281,6 +281,8 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       [o.id, o.token_hash])).rows[0];
       if (!agora?.no_prazo) return fechado(tx, o, 'ver');
       if (!ok.ok) return ok.guardada || (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
+      // Cadastro lido com a trava (r3 do Astra, P2): inativado durante a espera, o convite não aparece aberto nem marca a abertura.
+      if (!quem?.ativo) return CONVITE_ENCERRADO;
       // Abertura registrada uma vez por emissão do link (a ação é explícita: botão na página); releitura da mesma emissão não
       // grava de novo. O UPDATE confere o prazo com o mesmo instante, que também vai para o evento.
       const marcou = canal.tipo !== 'LINK' ? undefined : (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
@@ -325,7 +327,8 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       origem: origemDo(canal), usuarioId: null };
     if (!p?.ativo) return CONVITE_ENCERRADO;
     // 16 e 17 anos no turno da noite (B1b): o aceite não sai e nada grava; recusar continua valendo.
-    if (i.acao === 'aceitar' && ok.ok && await menorNaVaga(tx, o, ok.v)) return MENOR_NOTURNO;
+    // O prazo é conferido antes (r3 do Astra, P2): vencido durante a espera, vira VENCIDA com evento, e não "aviso de idade".
+    if (i.acao === 'aceitar' && ok.ok && await menorNaVaga(tx, o, ok.v)) return (await vencerPropria(tx, o)) ? CONVITE_ENCERRADO : MENOR_NOTURNO;
     // Um só relógio (r5): o prazo conferido e o encerramento gravado são o mesmo instante, repetido no evento.
     const transicao = async (estado: 'ACEITA' | 'RECUSADA', motivo: string | null) => (await tx.query<{ em: string }>(
       `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado=$3,encerrada_em=agora.t,motivo_fim=$4
@@ -424,13 +427,14 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   if (!ok.ok && 'jaEscalada' in ok && ok.jaEscalada) { await encerrar(tx, o, MOTIVO_JA_ESCALADA); return CONVITE_ENCERRADO; }
   if (i.acao === 'ver') {
     // Cadastro travado antes de ler a idade (r1 do Astra, P2): o aviso de menor não muda no meio da leitura.
-    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR SHARE', [o.prestador_id, o.empresa_id]);
+    const quem = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR SHARE', [o.prestador_id, o.empresa_id])).rows[0];
     const agora = (await tx.query<{ t: string; no_prazo: boolean }>(`WITH agora AS (SELECT clock_timestamp() AS t)
       SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
     [o.id, o.token_hash])).rows[0];
     // Prazo passado: grava o vencimento da própria oferta com evento ao abrir (r8, P2 do Astra), como já fazia com a ESPERA.
     if (!agora?.no_prazo) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
-    if (!ok.ok) return CONVITE_ENCERRADO;
+    // Cadastro lido com a trava (r3 do Astra, P2): inativado durante a espera, nada aparece e nada grava.
+    if (!ok.ok || !quem?.ativo) return CONVITE_ENCERRADO;
     const marcou = canal.tipo !== 'LINK' ? undefined : (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
       WHERE id=$1 AND token_hash=$2 AND estado='ABERTA' AND $3::timestamptz<prazo AND (link_aberto_em IS NULL OR link_aberto_em<link_emitido_em)
       RETURNING link_aberto_em::text AS em`, [o.id, o.token_hash, agora.t])).rows[0]?.em;
@@ -440,7 +444,8 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     const reaberto = !!(await tx.query(`SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND id<>$3::uuid
       AND to_jsonb(festa_vaga_ofertas)->>'chamada_id'=$4 AND estado='REVOGADA' AND motivo_fim=$5 LIMIT 1`, [o.empresa_id, o.reserva_id, o.id, o.chamada_id, MOTIVO_REABERTO])).rowCount;
     const unidades = await nomesDasUnidades(tx, o.empresa_id, [v.ref_estabelecimento_id, v.ref_salao_id]);
-    const menor = await menorNaVaga(tx, o, v);
+    // A idade vale na âncora e na vaga que a pessoa ocuparia agora (r3 do Astra, P1).
+    const menor = await menorNaVaga(tx, o, v) || (!!ok.livre && ok.livre.id !== v.id && await menorNaVaga(tx, o, ok.livre));
     return {
       ...(menor ? { menorNoturno: true as const, aviso: MSG_MENOR_NOTURNO_PESSOA } : {}),
       situacao: 'ABERTA' as const, buffet, nome: primeiroNome(ok.pessoa), funcao: v.funcao, tarefas: v.tarefas ?? '',
@@ -460,7 +465,10 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   const livre = ok.livre;
   if (!(await prender()).find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
   // 16 e 17 anos no turno da noite (B1b): nem escala nem lista de espera; recusar continua valendo.
-  if (i.acao === 'aceitar' && await menorNaVaga(tx, o, ok.ancora)) return MENOR_NOTURNO;
+  // Conferida na âncora e na vaga que vai ser ocupada (r3 do Astra, P1); o prazo vem antes do aviso (r3 do Astra, P2).
+  if (i.acao === 'aceitar' && (await menorNaVaga(tx, o, ok.ancora) || (!!livre && livre.id !== ok.ancora.id && await menorNaVaga(tx, o, livre)))) {
+    return (await vencerPropria(tx, o)) ? CONVITE_ENCERRADO : MENOR_NOTURNO;
+  }
   const transicao = async (estado: 'ACEITA' | 'RECUSADA' | 'ESPERA', motivo: string | null) => (await tx.query<{ em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado=$3,encerrada_em=agora.t,motivo_fim=$4
       FROM agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA' AND agora.t<x.prazo RETURNING x.encerrada_em::text AS em`,

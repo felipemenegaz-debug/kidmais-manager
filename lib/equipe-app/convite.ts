@@ -65,7 +65,12 @@ export async function responderConvitePeloApp(raw: unknown, token: string | null
     exigir(await appInstalado(tx), MSG_SESSAO, 401);
     const s = await lerSessaoApp(tx, token, { comBuffet: true });
     exigir(s, MSG_SESSAO, 401);
-    if (!(await contaNoConviteGarantida(tx))) throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
+    if (!(await contaNoConviteGarantida(tx))) {
+      // A espera pelas tabelas pode ter sido longa (rollback da 181 em curso): a sessão que acabou nesse tempo responde 401, não 503
+      // (r3 do Astra, P2). Releitura sem gravar nada.
+      exigir(await lerSessaoApp(tx, token, { comBuffet: true }), MSG_SESSAO, 401);
+      throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
+    }
     const v = await vinculoDoConvite(tx, s.pessoaId, s.id, i.ofertaId);
     exigir(v, MSG_NAO_ENCONTRADO, 404);
     const revalidar = async (t: DbExecutor) => {

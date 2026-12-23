@@ -91,8 +91,10 @@ export type VagaLinha = {
   id: string; festa_id: string; funcao: string; tarefas: string | null; inicio: Date; fim: Date; valor_centavos: number | null; revisao: number;
   ref_versao_id: string; ref_data: string; ref_inicio: string | null; ref_fim: string | null; encerrada_em: string | null; encerrada_motivo: string | null;
   ref_estabelecimento_id: string | null; ref_salao_id: string | null;
+  /** Início e fim com a precisão do banco (microssegundos), em texto; o Date acima só guarda milissegundos (r3 do Astra, P1). */
+  inicio_exato?: string; fim_exato?: string;
 };
-export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
+export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.inicio::text AS inicio_exato,v.fim::text AS fim_exato,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
   v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
   v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id`;
 export const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
