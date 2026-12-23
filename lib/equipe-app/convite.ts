@@ -1,0 +1,65 @@
+import { z } from 'zod';
+import { withTransaction } from '../db/postgres';
+import type { DbExecutor } from '../db/contracts';
+import { exigir, FestaError } from '../festas/domain';
+import { responderConviteDaConta } from '../equipe/convites-publico';
+import { ABERTO_NA_SESSAO, appInstalado, lerSessaoApp, travarPessoa, VINCULOS_DA_SESSAO } from './sessao';
+import { MSG_SESSAO } from './textos';
+
+/**
+ * Convite respondido pela conta do aplicativo (fatia B1b da tela B, 23/12/2026). A pessoa logada vê, aceita ou recusa um convite
+ * feito ao cadastro dela num buffet aberto nesta sessão, sem o segredo do link.
+ *
+ * - Quem é: a sessão do cookie. Empresa e cadastro saem do vínculo aberto nesta sessão, nunca do pedido; o pedido só traz o id do
+ *   convite. Convite de outra pessoa, de outro buffet ou de buffet não aberto aqui = 404 igual a inexistente.
+ * - Travas: a sessão é lida SEM trava no começo (exigirSessaoApp prende a pessoa primeiro, e o painel trava prestador → pessoa:
+ *   prender a pessoa antes das travas do convite podia dar deadlock). O caminho do convite segue a ordem da F2 e, depois de travar
+ *   o cadastro, `revalidar` prende a pessoa e a sessão e confere de novo sessão e vínculo antes de qualquer gravação da pessoa.
+ *   Acesso encerrado no meio = 401 e nada gravado. Sem renovar a sessão aqui (gravaria a sessão antes das travas do convite).
+ * - Sem a 181 (origem SESSAO_APP), 503 com o caminho do link; o resto do app segue igual.
+ */
+
+export const MSG_CONVITE_SO_PELO_LINK = 'Por enquanto, responda pelo link que o buffet mandou.';
+const MSG_NAO_ENCONTRADO = 'Convite não encontrado.';
+
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+export const conviteDaContaSchema = z.discriminatedUnion('acao', [
+  z.object({ acao: z.literal('ver'), ofertaId: z.uuid() }).strict(),
+  z.object({ acao: z.literal('aceitar'), ofertaId: z.uuid(), termos: hash }).strict(),
+  z.object({ acao: z.literal('recusar'), ofertaId: z.uuid(), termos: hash }).strict(),
+]);
+
+/** A 181 está no banco: os dois CHECKs de origem com SESSAO_APP. */
+export async function contaNoConviteInstalada(tx: DbExecutor) {
+  return (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_constraint
+    WHERE conname IN ('kidmais181_aceites_origem_check','kidmais181_eventos_origem_check')`)).rows[0]?.n === 2;
+}
+
+/** Vínculo aberto nesta sessão, com empresa ativa e cadastro ativo, do cadastro dono do convite. */
+async function vinculoDoConvite(tx: DbExecutor, pessoaId: string, sessaoId: string, ofertaId: string) {
+  return (await tx.query<{ empresa_id: string; prestador_id: string }>(`SELECT w.empresa_id,w.prestador_id FROM ${VINCULOS_DA_SESSAO}
+    JOIN festa_vaga_ofertas o ON o.empresa_id=w.empresa_id AND o.prestador_id=w.prestador_id
+    WHERE ${ABERTO_NA_SESSAO} AND o.id=$3::uuid`, [pessoaId, sessaoId, ofertaId])).rows[0] ?? null;
+}
+
+export async function responderConvitePeloApp(raw: unknown, token: string | null | undefined) {
+  const i = conviteDaContaSchema.parse(raw);
+  return withTransaction(async tx => {
+    exigir(await appInstalado(tx), MSG_SESSAO, 401);
+    const s = await lerSessaoApp(tx, token, { comBuffet: true });
+    exigir(s, MSG_SESSAO, 401);
+    if (!(await contaNoConviteInstalada(tx))) throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
+    const v = await vinculoDoConvite(tx, s.pessoaId, s.id, i.ofertaId);
+    exigir(v, MSG_NAO_ENCONTRADO, 404);
+    const revalidar = async (t: DbExecutor) => {
+      await travarPessoa(t, s.pessoaId);
+      const viva = (await t.query('SELECT 1 FROM equipe_app_sessoes WHERE id=$1::uuid AND pessoa_id=$2::uuid AND encerrada_em IS NULL AND expira_em>clock_timestamp() FOR UPDATE',
+        [s.id, s.pessoaId])).rowCount;
+      exigir(viva, MSG_SESSAO, 401);
+      const ainda = await vinculoDoConvite(t, s.pessoaId, s.id, i.ofertaId);
+      exigir(ainda && ainda.empresa_id === v.empresa_id && ainda.prestador_id === v.prestador_id, MSG_SESSAO, 401);
+    };
+    const pedido = i.acao === 'ver' ? { acao: 'ver' as const } : { acao: i.acao, termos: i.termos };
+    return responderConviteDaConta(tx, { ofertaId: i.ofertaId, empresaId: v.empresa_id, prestadorId: v.prestador_id, pedido, revalidar });
+  });
+}

@@ -6,6 +6,7 @@ import { exigir, FestaError } from '../festas/domain';
 import type { Contrato } from '../festas/repository';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import { dataValida, horaValida, instanteSaoPaulo, localSaoPaulo, mudancas, refDoSnapshot, type RefFesta } from './domain';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import { avisosDoTurno, COLUNAS_VAGA, EquipeAvisos, local, MSG_REVISAR, MSG_TELA_ANTIGA_VAGA, refDaVaga, type Aviso, type VagaLinha } from './service';
 import { hashTermos, novoSegredo, termosDaVaga, vencida } from './convites-dominio';
 import { eventoConvite, LIMITE_CONFLITOS, MOTIVO_JA_ESCALADA, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
@@ -360,6 +361,8 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
     exigir(p.ativo, `${p.nome} está com o cadastro inativo: reative antes de chamar.`);
     exigir(!vivas.has(p.id), `${p.nome} já foi chamada para esta função.`);
     exigir(!escalados.has(p.id), `${p.nome} já está escalada nesta função.`);
+    // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, inicio: new Date(ancora.inicio), fim: new Date(ancora.fim) })), mensagemMenorNoturnoPainel(p.nome));
   }
   // Valor de cada pessoa pela ordem decidida. A referência da regra só é lida se a vaga não tem valor.
   const regra = ancora.valor_centavos === null ? await valorDaRegra(tx, empresaId, c, ancora.funcao) : null;
@@ -483,6 +486,8 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   if (await reabertasVivas(tx, empresaId, vagas, ref, grupo.map(v => v.id))) return recusar(MSG_REABERTA_AGUARDANDO);
   const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId])).rows[0];
   if (p?.ativo !== true) return recusar(`${o.nome} está com o cadastro inativo: reative antes de chamar.`);
+  // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+  if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, inicio: new Date(ancora.inicio), fim: new Date(ancora.fim) })) return recusar(mensagemMenorNoturnoPainel(o.nome));
   const r = (await tx.query<{ id: string; termos_hash: string | null }>('SELECT id,termos_hash FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE',
     [o.reserva_id, empresaId])).rows[0];
   if (!r) return recusar('A reserva desta pessoa foi removida.');

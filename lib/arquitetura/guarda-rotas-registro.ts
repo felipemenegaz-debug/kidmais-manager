@@ -156,6 +156,10 @@ export const GUARDAS: readonly Guarda[] = [
     nome: "comandarHistoricoDoApp", modulo: "lib/equipe-app/historico", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#exigirSessaoApp"],
     motivo: "Registro e contestação pela pessoa: exige a sessão, travada, e só alcança escalas dos vínculos abertos nela.",
   },
+  {
+    nome: "responderConvitePeloApp", modulo: "lib/equipe-app/convite", tipo: "SESSAO_EQUIPE", liga: ["lib/equipe-app/sessao#lerSessaoApp"],
+    motivo: "Convite pela conta do aplicativo (tela B, B1b): lê a sessão sem travar (ordem prestador → pessoa), recusa (401) ausente ou vencida, só alcança convites dos vínculos abertos nela e revalida a sessão travada antes de gravar.",
+  },
   // ---- Webhooks com assinatura e chamadas agendadas com segredo ------------------------------------------------------
   {
     nome: "receberWebhookAsaas", modulo: "lib/assinatura/webhook-asaas", tipo: "WEBHOOK_ASSINATURA", liga: [TEMPO_CONSTANTE],

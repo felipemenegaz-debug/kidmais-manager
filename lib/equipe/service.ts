@@ -19,6 +19,7 @@ import { tokenConflito } from './convites-dominio';
 import { chamadaInstalada, encerrarChamadasDaPessoa, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import {
   conferirSelecao, entradaDoSnapshot, mesmaPrevia, reciboDoLote, MSG_SELECAO_INVALIDA, MSG_SUGESTAO_INDISPONIVEL, MSG_SUGESTAO_MUDOU, previaDe, sugestaoDaFesta,
   type VagaAberta,
@@ -476,6 +477,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
     const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: i.funcao, tarefas: i.tarefas, inicio: turno.inicio, fim: turno.fim,
       ref_estabelecimento_id: v.ref_estabelecimento_id, ref_salao_id: v.ref_salao_id });
+    // Titular que continua na vaga e horário novo à noite (B1b): quem tem 16 ou 17 anos não fica escalado no turno da noite.
+    if (t && !encerra && mudou) exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: t.prestador_id, inicio: turno.inicio, fim: turno.fim })), mensagemMenorNoturnoPainel(t.nome));
     const avisos = [...(encerra ? [avisoAceiteEncerra(t!.nome)] : []), ...await avisosDoTurno(tx, empresaId, turno, ref, encerra ? null : t?.prestador_id ?? null, v.id)];
     decidirAvisos(avisos, i.confirmarAvisos);
     if (mudou) await tx.query(`UPDATE festa_vagas SET funcao=$3,tarefas=NULLIF($4,''),inicio=$5,fim=$6,valor_centavos=CASE WHEN $7 THEN $8::bigint ELSE valor_centavos END,
@@ -495,6 +498,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
       'SELECT id,nome,ativo,valor_padrao_centavos::int AS valor_padrao_centavos FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [i.prestadorId, empresaId])).rows[0];
     exigir(p, 'Profissional não encontrado.', 404);
     exigir(p.ativo, 'Profissional inativo: reative o cadastro antes de escalar.');
+    // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, inicio: turnoAtual.inicio, fim: turnoAtual.fim })), mensagemMenorNoturnoPainel(p.nome));
     const atual = await titularAberto(a, v.id);
     exigir(!atual || atual.prestador_id !== p.id, 'Este profissional já é o titular da vaga.');
     if (atual) exigir(i.motivo.trim().length >= 3, 'Informe o motivo da troca.', 400);

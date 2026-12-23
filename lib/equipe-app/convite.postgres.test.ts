@@ -1,0 +1,283 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import type { Client } from "pg";
+import { hashToken } from "../autenticacao/senha.ts";
+import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
+import { hashSnapshotContrato } from "../contratos/services/snapshot-core.ts";
+import { cliente, cod, comercial, empresa, executor, fechamento, porTransacao, SENHA_FALSA, vincular } from "../marketing/harness-postgres.ts";
+import { travaAgendaFixture } from "../satisfacao/harness-postgres.ts";
+
+/**
+ * Convite respondido pela conta do aplicativo (tela B, B1b, 181) e trava de 16 e 17 anos no turno da noite, pelos SERVIÇOS REAIS no
+ * PostgreSQL DESCARTÁVEL, com dados COMMITADOS (c1 = a tela, c3 grava fixtures e observa). Roda no modelo 181 e no 175: sem a 181
+ * o aplicativo responde 503 com o aviso de usar o link, e o link e a trava de idade seguem iguais. Fixtures 100% sintéticas; contrato
+ * formalizado e plano gravados com session_replication_role = replica (precedente: convites.postgres.test.ts).
+ */
+const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_v1_descartavel";
+const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const exigirCjs = createRequire(import.meta.url);
+const extensoes = exigirCjs.extensions as unknown as Record<string, (m: { _compile(code: string, filename: string): void }, filename: string) => void>;
+extensoes[".ts"] = (m, filename) => {
+  const saida = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: filename,
+  }).outputText.replace(/require\("@\/([^"\n]+)"\)/g, (_t, caminho: string) => `require(${JSON.stringify(resolve(raiz, caminho))})`);
+  m._compile(saida, filename);
+};
+process.env.EQUIPE_ENABLED = "true";
+process.env.ADMIN_AUTH_SECRET = `segredo-sintetico-de-teste-${"x".repeat(24)}`;
+process.env.EQUIPE_APP_ENABLED = "true";
+
+type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitada: null };
+type R = Record<string, unknown>;
+type Resp = R & { situacao: string; termos?: string; mensagem?: string; menorNoturno?: boolean; aviso?: string };
+type Conv = { comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<{ vagas: Array<{ vagaId: string; revisao: number }> }> };
+type Pub = { responderConvitePublico(raw: unknown): Promise<Resp> };
+type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
+type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string | null> };
+type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<{ sessao: null | { token: string } }> };
+type Painel = { comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise<R & { segredo?: string }> };
+type App = { responderConvitePeloApp(raw: unknown, token: string | null): Promise<Resp>; MSG_CONVITE_SO_PELO_LINK: string };
+type Noite = { MSG_MENOR_NOTURNO_PESSOA: string; mensagemMenorNoturnoPainel(nome: string): string };
+
+const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: number }).status === status && (!re || re.test((e as Error).message));
+const comMensagem = (texto: string) => (e: unknown) => (e as Error).message === texto;
+let seq = Number(BigInt("0x" + randomBytes(5).toString("hex")) % 100_000_000n);
+function cpf() {
+  const d = String(100_000_000 + ++seq).slice(0, 9).split("").map(Number);
+  for (const n of [9, 10]) { const s = d.slice(0, n).reduce((a, x, i) => a + x * (n + 1 - i), 0); d.push(((s * 10) % 11) % 10); }
+  return d.join("");
+}
+
+test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da noite", { skip: !opt(), timeout: 600_000 }, async () => {
+  const c1 = await conectarDescartavel();
+  const c3 = await conectarDescartavel({ travar: false });
+  const tela = new AsyncLocalStorage<Client>();
+  (globalThis as { __kidmaisPgPool?: unknown }).__kidmaisPgPool = { query: (sql: string, v?: unknown[]) => (tela.getStore() ?? c1).query(sql, v),
+    connect: async () => { const c = tela.getStore() ?? c1; return { query: (sql: string, v?: unknown[]) => c.query(sql, v), release() {} }; } };
+  const naTela = <T>(c: Client, f: () => Promise<T>) => tela.run(c, f);
+  try {
+    const usar = <T>(f: string) => exigirCjs(resolve(raiz, f)) as T;
+    const cv = usar<Conv>("lib/equipe/convites.ts"), pub = usar<Pub>("lib/equipe/convites-publico.ts"), eq = usar<Eq>("lib/equipe/service.ts");
+    const planos = usar<Planos>("lib/assinatura/limites-usuarios.ts"), conta = usar<Conta>("lib/equipe-app/conta.ts"), painel = usar<Painel>("lib/equipe-app/painel.ts");
+    const app = usar<App>("lib/equipe-app/convite.ts"), noite = usar<Noite>("lib/equipe/menor-noturno.ts");
+    const { versaoVigente } = usar<{ versaoVigente(d: string): { versao: string } }>("lib/cadastro/documentos-legais.ts"), { TERMOS_APP_VERSAO } = usar<{ TERMOS_APP_VERSAO: string }>("lib/equipe-app/textos.ts");
+    const emTx = porTransacao(c3);
+    const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
+    const com181 = Number((await um("SELECT count(*) AS n FROM pg_constraint WHERE conname IN ('kidmais181_aceites_origem_check', 'kidmais181_eventos_origem_check')")).n) === 2;
+
+    // ---------------------------------------------------------------- fixtures
+        const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
+      VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`, [`${cod("u")}@convite-app.test`, nome, SENHA_FALSA])).rows[0].id;
+    async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO", caps: string[], nome: string) {
+      return emTx(async () => {
+        const u = await identidade(nome);
+        const { membership } = await vincular(c3, e, u, papel, nome);
+        for (const cap of caps) await c3.query(`INSERT INTO festa_membership_capacidades (empresa_id, membership_id, capacidade, concedido_por, motivo) VALUES ($1::uuid, $2::uuid, $3, $4::uuid, 'Fixture convite app')`, [e, membership, cap, u]);
+        const token = randomBytes(32).toString("base64url");
+        await c3.query(`INSERT INTO sessoes_administrativas (usuario_id, token_hash, csrf_hash, autenticado_em, ultima_atividade_em, expira_em)
+          VALUES ($1::uuid, $2, $3, clock_timestamp(), clock_timestamp(), clock_timestamp() + interval '8 hours')`, [u, hashToken(token), hashToken(randomBytes(32).toString("base64url"))]);
+        return { u, ctx: (): Ctx => ({ token, requestId: randomUUID(), userAgent: null, empresaSolicitada: null }) };
+      });
+    }
+    const { A, B, baseA, baseB } = await emTx(async () => {
+      const A = await empresa(c3, "Buffet Convite App A sintético"), B = await empresa(c3, "Buffet Convite App B sintético");
+      return { A, B, baseA: await comercial(c3, A), baseB: await comercial(c3, B) };
+    });
+    const TODAS = ["FESTA_CONSULTAR", "FESTA_OPERAR", "FESTA_CORRIGIR"];
+    const gA = await pessoa(A, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão A");
+    const gB = await pessoa(B, "REPRESENTANTE_AUTORIZADO", TODAS, "Gestão B");
+    type P = typeof gA;
+
+    let dia = 0, tel = 0;
+    const bases = new Map<string, Awaited<ReturnType<typeof comercial>>>([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
+    const dataUnica = () => new Date(Date.UTC(2027, 5, 1) + ++dia * 86_400_000).toISOString().slice(0, 10);
+    const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
+      pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
+    async function festaFormal(e: string, data = dataUnica()) {
+      const base = bases.get(e)!, dono = donos.get(e)!;
+      const f = await emTx(async () => {
+        await travaAgendaFixture(c3, e);
+        const cl = await cliente(c3, e, "Família Convites Sintética", `55119777${String(60000 + ++tel).padStart(5, "0")}`, `${cod("c")}@convite-app.test`);
+        return fechamento(c3, e, base, cl, { data, status: "AGUARDANDO_PAGAMENTO" });
+      });
+      return emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const id = async (sql: string, v: unknown[]) => (await c3.query<{ id: string }>(sql, v)).rows[0].id;
+        const contrato = await id(`INSERT INTO contratos (fechamento_id, status, assinado_em, versao_atual) VALUES ($1::uuid, 'ASSINADO', now(), 1) RETURNING id::text AS id`, [f]);
+        const snapshot = snapshotDe(f, data, "15:00", "19:00");
+        const hash = hashSnapshotContrato(snapshot);
+        const pdf = Buffer.from(`%PDF-1.4\n% convites ${randomUUID()}\n%%EOF\n`);
+        const pdfHash = createHash("sha256").update(pdf).digest("hex");
+        const versao = await id(`INSERT INTO contrato_versoes (contrato_id, numero_versao, status, snapshot, snapshot_hash, assinado_em, documento_template_versao, documento_pdf_hash, aceite_metodo)
+          VALUES ($1::uuid, 1, 'ASSINADA', $2::jsonb, $3, now(), 1, $4, 'OTP') RETURNING id::text AS id`, [contrato, JSON.stringify(snapshot), hash, pdfHash]);
+        const doc = await id(`INSERT INTO contrato_documentos (contrato_versao_id, categoria, revisao, snapshot_hash, template_codigo, template_versao, pdf_hash, tamanho_bytes, conteudo_pdf, gerado_por_usuario_id)
+          VALUES ($1::uuid, 'CONTRATO', 1, $2, 'CONTRATO_EQUIPE', 1, $3, $4, $5, $6::uuid) RETURNING id::text AS id`, [versao, hash, pdfHash, pdf.length, pdf, dono]);
+        await c3.query(`INSERT INTO contrato_edicoes (contrato_versao_id, contrato_id, tipo, estado, dados_fonte, alteracoes, criado_por_usuario_id, atualizado_por_usuario_id, documento_revisado_id, revisado_por_usuario_id, revisado_em)
+          VALUES ($1::uuid, $2::uuid, 'INICIAL', 'CONCLUIDA', '{"schemaVersao":1}'::jsonb, '{}'::jsonb, $3::uuid, $3::uuid, $4::uuid, $3::uuid, now())`, [versao, contrato, dono, doc]);
+        await c3.query(`INSERT INTO contrato_fluxos (contrato_id, versao_vigente_id) VALUES ($1::uuid, $2::uuid)`, [contrato, versao]);
+        const festaId = await id(`INSERT INTO festas (contrato_id, versao_contratual_criacao_id, chave_criacao, payload_hash, criado_por) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5::uuid) RETURNING id::text AS id`,
+          [contrato, versao, randomUUID(), createHash("sha256").update("convites").digest("hex"), dono]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+        return { f, contrato, versao, festaId, data, empresa: e };
+      });
+    }
+    type Festa = Awaited<ReturnType<typeof festaFormal>>;
+    async function plano(e: string, nome: "ESSENCIAL" | "PROFISSIONAL" | "PREMIUM", dono: string) {
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        const k = (await c3.query<{ id: string }>(`INSERT INTO assinatura_contratacoes (empresa_id, chave_idempotencia, plano, ciclo, catalogo_versao, valor_regular_centavos, valor_final_centavos, criada_por)
+          VALUES ($1, gen_random_uuid(), $2, 'MENSAL', 'teste-168', 9700, 9700, $3) RETURNING id::text AS id`, [e, nome, dono])).rows[0].id;
+        await c3.query(`UPDATE assinatura_contratacoes SET estado = 'CONFIRMADA', confirmada_em = clock_timestamp(), pagamento_confirmacao_id = $2, provedor_assinatura_id = $2 WHERE id = $1`, [k, cod("pay_")]);
+        await c3.query(`INSERT INTO empresa_assinaturas (empresa_id, plano, situacao, ciclo, periodo_atual_fim, teste_inicio, teste_fim, contratacao_atual_id)
+          VALUES ($1, $2, 'ATIVA', 'MENSAL', now() + interval '30 days', now() - interval '40 days', now() - interval '10 days', $3)
+          ON CONFLICT (empresa_id) DO UPDATE SET plano = EXCLUDED.plano, contratacao_atual_id = EXCLUDED.contratacao_atual_id`, [e, nome, k]);
+        await c3.query("SET LOCAL session_replication_role = origin");
+      });
+      return planos.planoConfirmado(executor(c3), e);
+    }
+    assert.equal(await plano(A, "PROFISSIONAL", gA.u), "profissional");
+    assert.equal(await plano(B, "PREMIUM", gB.u), "premium");
+
+    const eqCmd = (p: Festa, corpo: R, g: P = gA) => naTela(c1, () => eq.comandarEquipe(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...corpo }, g.ctx()));
+    const revisaoDa = async (vagaId: string) => Number((await um("SELECT revisao FROM festa_vagas WHERE id = $1::uuid", [vagaId])).revisao);
+    const cmd = (p: Festa, corpo: R, g: P = gA) => naTela(c1, () => cv.comandarConvites(p.festaId, { chave: randomUUID(), versaoId: p.versao, ...corpo }, g.ctx()));
+    const lista = async (p: Festa, vagaId: string, g: P = gA) => {
+      const v = (await naTela(c1, () => cv.consultarConvitesDaFesta(p.festaId, g.ctx()))).vagas.find((x) => x.vagaId === vagaId) as unknown as { lista: string; revisao: number };
+      return { lista: v.lista, revisao: v.revisao };
+    };
+    const publico = (corpo: R) => naTela(c1, () => pub.responderConvitePublico(corpo));
+    const peloApp = (corpo: R, token: string | null) => naTela(c1, () => app.responderConvitePeloApp(corpo, token));
+    const prestador = async (nome: string, g: P = gA) => (await naTela(c1, () => eq.comandarPrestador({ acao: "criar", chave: randomUUID(), tipo: "PESSOA", funcoes: [], nome }, g.ctx()))).prestadorId;
+    const novaVaga = async (p: Festa, horaInicio: string, horaFim: string, g: P = gA) =>
+      (await eqCmd(p, { acao: "criar_vaga", funcao: "Monitor", tarefas: "Recreação", data: p.data, horaInicio, horaFim, confirmarAvisos: true }, g)).vagaId as string;
+    async function reservaAprovada(p: Festa, vagaId: string, prestadorId: string, g: P = gA) {
+      const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId, prestadorId, ...(await lista(p, vagaId, g)) }, g) as { reservaId: string };
+      await cmd(p, { acao: "aprovar_reserva", vagaId, reservaId, valorCentavos: 18000, compensacaoCentavos: 5000, ...(await lista(p, vagaId, g)) }, g);
+      return reservaId;
+    }
+    async function oferta(p: Festa, vagaId: string, reservaId: string, g: P = gA) {
+      const aprovacao = (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id = $1::uuid", [reservaId])).a as string;
+      return cmd(p, { acao: "criar_oferta", vagaId, revisao: await revisaoDa(vagaId), reservaId, aprovacao, prazoMinutos: 120, confirmarAvisos: true }, g) as Promise<{ ofertaId: string; segredo: string }>;
+    }
+    /** Conta do aplicativo da pessoa do cadastro `p`, com a data de nascimento dada; devolve o token da sessão. */
+    const contaDoApp = async (p: string, nome: string, nascimento: string, g: P = gA) => (await conta.entrarNoApp({ acao: "cadastrar", nome, cpf: cpf(), email: `${cod("p")}@convite-app.test`,
+      telefone: "61988887777", nascimento, endereco: { cep: "70000000", logradouro: "Rua Sintética", numero: "1", complemento: "", bairro: "Centro", cidade: "Brasília", uf: "DF" },
+      ...(nascimento.startsWith("2010") ? { responsavelNome: "Mãe da Bia Sintética", responsavelTelefone: "61977776666", responsavelAutoriza: true } : {}),
+      aceite: true, termosVersao: TERMOS_APP_VERSAO, privacidadeVersao: versaoVigente("PRIVACIDADE").versao, segredo: (await naTela(c1, () => painel.comandarAcessoAoApp(p, { acao: "emitir" }, g.ctx()))).segredo }, null)).sessao!.token;
+    const foto = async (vagaId: string) => um(`SELECT (SELECT count(*) FROM festa_designacoes WHERE vaga_id = $1::uuid)::int AS designacoes,
+      (SELECT count(*) FROM festa_vaga_aceites WHERE vaga_id = $1::uuid)::int AS aceites,
+      (SELECT string_agg(estado, ',' ORDER BY criado_em) FROM festa_vaga_ofertas WHERE vaga_id = $1::uuid) AS ofertas,
+      (SELECT count(*) FROM festa_equipe_convite_eventos WHERE vaga_id = $1::uuid)::int AS eventos`, [vagaId]);
+
+    // Dia: 15h às 19h. Noite: 20h às 23h (passa das 22h no horário de São Paulo).
+    const diurna = await festaFormal(A), noturna = await festaFormal(A), doB = await festaFormal(B);
+    const vDia = await novaVaga(diurna, "15:00", "19:00"), vNoite = await novaVaga(noturna, "20:00", "23:00"), vNoite2 = await novaVaga(noturna, "20:00", "23:00");
+    const vB = await novaVaga(doB, "15:00", "19:00", gB);
+    const ana = await prestador("Ana Adulta Sintética"), bia = await prestador("Bia Dezessete Sintética"), cid = await prestador("Cid Sem Conta Sintético");
+    const anaB = await prestador("Ana no B", gB);
+
+    // A oferta da noite para a Bia nasce com a idade dela desconhecida (sem conta no app): o painel deixa e o buffet decide.
+    const oBia = await oferta(noturna, vNoite, await reservaAprovada(noturna, vNoite, bia));
+    // Idade desconhecida também não trava a designação direta no turno da noite.
+    await eqCmd(noturna, { acao: "designar", vagaId: vNoite2, revisao: await revisaoDa(vNoite2), prestadorId: cid, confirmarAvisos: true });
+    const tokenAna = await contaDoApp(ana, "Ana Adulta Sintética", "1995-03-10");
+    // A Bia tem 16 anos hoje e 17 na data das festas (junho de 2027): pode ter conta, não pode trabalhar à noite.
+    const tokenBia = await contaDoApp(bia, "Bia Dezessete Sintética", "2010-01-01");
+    const tokenAnaB = await contaDoApp(anaB, "Ana do Buffet B", "1990-05-05", gB);
+
+    // ---------------------------------------------------------------- painel: 16 e 17 anos no turno da noite
+    const msgPainel = noite.mensagemMenorNoturnoPainel("Bia Dezessete Sintética");
+    const vNoite3 = await novaVaga(noturna, "21:00", "23:30");
+    const rBia3 = await reservaAprovada(noturna, vNoite3, bia);
+    const antes3 = await foto(vNoite3);
+    await assert.rejects(oferta(noturna, vNoite3, rBia3), comMensagem(msgPainel), "convite da noite para quem tem 17 anos");
+    await assert.rejects(eqCmd(noturna, { acao: "designar", vagaId: vNoite3, revisao: await revisaoDa(vNoite3), prestadorId: bia, confirmarAvisos: true }), comMensagem(msgPainel), "designação direta");
+    assert.deepEqual(await foto(vNoite3), antes3, "a recusa do painel não grava nada");
+    // De dia a Bia pode: o convite sai normalmente.
+    const vDia2 = await novaVaga(diurna, "15:00", "19:00");
+    const oBiaDia = await oferta(diurna, vDia2, await reservaAprovada(diurna, vDia2, bia));
+    // Mudar para a noite o turno de uma vaga com a Bia como titular também é recusado.
+    const vDia3 = await novaVaga(diurna, "15:00", "19:00");
+    await eqCmd(diurna, { acao: "designar", vagaId: vDia3, revisao: await revisaoDa(vDia3), prestadorId: bia, confirmarAvisos: true });
+    await assert.rejects(eqCmd(diurna, { acao: "editar_vaga", vagaId: vDia3, revisao: await revisaoDa(vDia3), funcao: "Monitor", tarefas: "Recreação", data: diurna.data, horaInicio: "19:00", horaFim: "22:30", confirmarAvisos: true }),
+      comMensagem(msgPainel), "turno do titular indo para a noite");
+
+    // ---------------------------------------------------------------- link: a Bia vê o aviso e não consegue aceitar
+    const vistoBia = await publico({ acao: "ver", segredo: oBia.segredo });
+    assert.equal(vistoBia.situacao, "ABERTA");
+    assert.equal(vistoBia.menorNoturno, true); assert.equal(vistoBia.aviso, noite.MSG_MENOR_NOTURNO_PESSOA);
+    const antesBia = await foto(vNoite);
+    assert.deepEqual(await publico({ acao: "aceitar", segredo: oBia.segredo, termos: vistoBia.termos }),
+      { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true }, "aceite da noite pelo link");
+    assert.deepEqual(await foto(vNoite), antesBia, "o aceite recusado não grava nada");
+    // De diurna o aviso não aparece.
+    const vistoDia = await publico({ acao: "ver", segredo: oBiaDia.segredo });
+    assert.equal(vistoDia.situacao, "ABERTA"); assert.equal(vistoDia.menorNoturno, undefined);
+
+    const oAna = await oferta(diurna, vDia, await reservaAprovada(diurna, vDia, ana));
+    const oAnaB = await oferta(doB, vB, await reservaAprovada(doB, vB, anaB, gB), gB);
+
+    if (!com181) {
+      // ---------------------------------------------------------------- sem a 181: o app pede o link, o link segue igual
+      await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, tokenAna), erro(503, new RegExp(app.MSG_CONVITE_SO_PELO_LINK)));
+      await assert.rejects(peloApp({ acao: "aceitar", ofertaId: oAna.ofertaId, termos: "a".repeat(64) }, tokenAna), erro(503));
+      await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, null), erro(401), "sem sessão é 401 antes do 503");
+      const termos = (await publico({ acao: "ver", segredo: oAna.segredo })).termos;
+      assert.equal((await publico({ acao: "aceitar", segredo: oAna.segredo, termos })).situacao, "ACEITA");
+      assert.equal((await publico({ acao: "recusar", segredo: oBia.segredo, termos: (await publico({ acao: "ver", segredo: oBia.segredo })).termos })).situacao, "RECUSADA", "a Bia recusa pelo link");
+      return;
+    }
+
+    // ---------------------------------------------------------------- com a 181: o convite pela conta do app
+    // Sem sessão, sessão de outra pessoa, convite de outro buffet ou inexistente: nada vaza.
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, null), erro(401));
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, randomBytes(32).toString("base64url")), erro(401));
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oAnaB.ofertaId }, tokenAna), erro(404), "convite de outro buffet");
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, tokenAnaB), erro(404), "convite de outra pessoa");
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: randomUUID() }, tokenAna), erro(404));
+    await assert.rejects(peloApp({ acao: "aceitar", ofertaId: oAna.ofertaId }, tokenAna), (e) => (e as Error).name === "ZodError", "aceitar sem termos");
+
+    // Ver pelo app não marca o link como aberto.
+    const eventosAntes = Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid", [oAna.ofertaId])).n);
+    const visto = await peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, tokenAna);
+    assert.equal(visto.situacao, "ABERTA"); assert.match(String(visto.termos), /^[0-9a-f]{64}$/);
+    assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid", [oAna.ofertaId])).n), eventosAntes, "ver pelo app não grava evento");
+    // Termos antigos não aceitam; os atuais aceitam, com origem SESSAO_APP no aceite e no histórico; repetir devolve o mesmo resultado.
+    assert.notEqual((await peloApp({ acao: "aceitar", ofertaId: oAna.ofertaId, termos: "0".repeat(64) }, tokenAna)).situacao, "ACEITA");
+    assert.equal((await peloApp({ acao: "aceitar", ofertaId: oAna.ofertaId, termos: visto.termos }, tokenAna)).situacao, "ACEITA");
+    assert.equal((await peloApp({ acao: "aceitar", ofertaId: oAna.ofertaId, termos: visto.termos }, tokenAna)).situacao, "ACEITA", "repetir é idempotente");
+    assert.deepEqual(await um("SELECT origem FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [oAna.ofertaId]), { origem: "SESSAO_APP" });
+    assert.deepEqual(await um("SELECT origem, usuario_id FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_ACEITA'", [oAna.ofertaId]), { origem: "SESSAO_APP", usuario_id: null });
+    assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE vaga_id = $1::uuid AND prestador_id = $2::uuid AND fim_vigencia IS NULL", [vDia, ana])).n), 1);
+
+    // A Bia, pelo app: vê o aviso, não aceita (nada gravado) e recusa.
+    const vistoApp = await peloApp({ acao: "ver", ofertaId: oBia.ofertaId }, tokenBia);
+    assert.equal(vistoApp.menorNoturno, true); assert.equal(vistoApp.aviso, noite.MSG_MENOR_NOTURNO_PESSOA);
+    const antesApp = await foto(vNoite);
+    assert.deepEqual(await peloApp({ acao: "aceitar", ofertaId: oBia.ofertaId, termos: vistoApp.termos }, tokenBia),
+      { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true });
+    assert.deepEqual(await foto(vNoite), antesApp, "o aceite recusado pelo app não grava nada");
+    assert.equal((await peloApp({ acao: "recusar", ofertaId: oBia.ofertaId, termos: vistoApp.termos }, tokenBia)).situacao, "RECUSADA");
+    assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oBia.ofertaId]), { estado: "RECUSADA" });
+    assert.deepEqual(await um("SELECT origem, usuario_id FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_RECUSADA'", [oBia.ofertaId]), { origem: "SESSAO_APP", usuario_id: null });
+    // O link da Bia, depois da recusa pelo app, mostra a recusa.
+    assert.equal((await publico({ acao: "ver", segredo: oBia.segredo })).situacao, "RECUSADA");
+
+    // Sessão encerrada: 401, mesmo para um convite que ela já viu.
+    await c3.query("UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE pessoa_id = (SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id = $1::uuid AND encerrado_em IS NULL)", [bia]);
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oBiaDia.ofertaId }, tokenBia), erro(401));
+    // Vínculo encerrado pelo buffet: o convite some da conta (404) e o link continua respondendo.
+    await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em = clock_timestamp(), motivo_fim = 'ENCERRADO_PELO_BUFFET' WHERE prestador_id = $1::uuid AND encerrado_em IS NULL", [anaB]);
+    await assert.rejects(peloApp({ acao: "ver", ofertaId: oAnaB.ofertaId }, tokenAnaB), (e) => [401, 404].includes((e as { status?: number }).status ?? 0));
+    assert.equal((await publico({ acao: "ver", segredo: oAnaB.segredo })).situacao, "ABERTA");
+  } finally {
+    await encerrarDescartavel(c1); await encerrarDescartavel(c3);
+  }
+});

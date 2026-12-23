@@ -690,6 +690,19 @@ const MIGRATIONS = Object.freeze({
     // a 175 é conferida só pelo registro.
     privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'],
       funcoes: ['kidmais168_remarcacao_encerra_ofertas()'], referenciadas: []}}),
+  '181': congelar({escopo: 'origem SESSAO_APP no convite da equipe (M02 tela B, B1b): troca, com nomes novos kidmais181_*, os dois CHECKs de origem da 168 (festa_vaga_aceites aceita POSSE_DO_LINK ou SESSAO_APP; festa_equipe_convite_eventos ganha SESSAO_APP sem usuario_id) por versões mais largas (toda linha existente continua válida); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vaga_aceites e festa_equipe_convite_eventos em SHARE ROW EXCLUSIVE só durante o ALTER, até o COMMIT; o código roda com e sem a 181 (sem ela, responder pelo aplicativo dá 503 e o link segue igual) e a rota fica atrás da chave do aplicativo; exige a 168 e a 171 e, no registro, segue a 175',
+    arquivos: [['precheck', 'database/checks/20261223_181_precheck.sql', '913fe0a39d4c59a4e759f35dd004453103e7f86cb0d346c586171463fa5b511b'],
+      ['migration', 'database/migrations/20261223_181_equipe_convite_pela_conta.sql', '4bb5b55622a82b59c87a0546597d1f4ed96ca32e72d7755217d8c65b557a4e08'],
+      ['postcheck', 'database/checks/20261223_181_postcheck.sql', 'dfd5cec5470f41b84a9633262e51b3bdb6e184a3344cb75c00bd1115b2446924']],
+    criados: [restricaoNaTabela('festa_vaga_aceites', 'kidmais181_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais181_eventos_origem_check')],
+    removidos: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_origem_check')],
+    origem: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_origem_check')],
+    // ALTER TABLE nas duas tabelas da 168 pede a posse delas; nada é criado no schema. Nenhuma linha muda. Sem GRANT. Os postchecks
+    // da 168 e da 175 acusam divergência nas restrições dessas tabelas depois da 181: a 181 é conferida só pelo registro.
+    privilegios: {criaNoSchema: false, alteradas: ['festa_vaga_aceites', 'festa_equipe_convite_eventos'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1145,7 +1158,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

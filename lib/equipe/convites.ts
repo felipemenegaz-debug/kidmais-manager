@@ -13,6 +13,7 @@ import {
 } from './service';
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import { hashTermos, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
@@ -237,6 +238,8 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
     const cadastro = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [r.prestador_id, empresaId])).rows[0];
     exigir(cadastro?.ativo === true, 'Profissional inativo: reative o cadastro antes de convidar.');
+    // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: r.prestador_id, inicio: turno.inicio, fim: turno.fim })), mensagemMenorNoturnoPainel(r.nome));
     const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id, true);
     const atuais = avisos.flatMap(x => x.conflitoVisto ? [x.conflitoVisto] : []);
     // Mais de 50 escalas no horário: recusa clara (a oferta guarda até 50; nunca um recorte silencioso).
