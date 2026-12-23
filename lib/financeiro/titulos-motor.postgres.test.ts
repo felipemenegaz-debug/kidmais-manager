@@ -1187,8 +1187,8 @@ test("Pix, pré-validação, confirmação do motor, MCP e CSV concordam em cada
 
     // ------------------------------------------------ Estorno simplificado (23/12/2026): o recebimento está em A, fora do
     // cronograma vigente (só B cobra). Sem vencimento, o motor recusa sem gravar; com ele, a tela manda a proposta de
-    // propostaDeParcelas: no cartão, B fica como está e nasce uma cobrança só do valor estornado; no Pix à vista, cobrança única.
-    for (const [forma, esperado] of [["CARTAO_CIELO", [["40000", "2026-12-10"], ["60000", "2026-12-08"]]], ["PIX_AVISTA", [["100000", "2026-12-10"]]]] as const) {
+    // propostaDeParcelas: no cartão, B fica como está e nasce uma cobrança só do valor estornado; no Pix à vista, cobrança única na data confirmada.
+    for (const [forma, esperado] of [["CARTAO_CIELO", [["40000", "2026-12-10"], ["60000", "2026-12-08"]]], ["PIX_AVISTA", [["100000", "2026-12-08"]]]] as const) {
       const id = await novaEmpresa();
       const c = await contratoComFesta(db, id, atorA);
       const a = await parcela(db, await plano(db, c.pagamento), 1, 1000, "2026-03-05");
@@ -1202,7 +1202,7 @@ test("Pix, pré-validação, confirmação do motor, MCP e CSV concordam em cada
       assert.equal(await codigoDe(estornar({})), "ESTORNO_EXIGE_REPROGRAMACAO", forma);
       assert.equal((await lerPosicaoFinanceira(tx, c.contrato)).posicaoHash, antes.posicaoHash, `${forma}: a recusa não grava nada`);
       const futuro = antes.futuro.map(({ parcelaId, valorCentavos, vencimento }) => ({ parcelaId, valorCentavos, vencimento }));
-      await estornar({ reprogramacao: { posicaoHash: antes.posicaoHash, ...propostaDeParcelas("100000", futuro, "2026-12-08", forma === "PIX_AVISTA"), credito: "NAO_SE_APLICA", decisaoContratante: "NAO_SE_APLICA", justificativa: "Estorno do recebimento de 05/03/2026" } });
+      await estornar({ reprogramacao: { posicaoHash: antes.posicaoHash, ...propostaDeParcelas("100000", forma === "PIX_AVISTA" ? [] : futuro, "2026-12-08", forma === "PIX_AVISTA"), credito: "NAO_SE_APLICA", decisaoContratante: "NAO_SE_APLICA", justificativa: "Estorno do recebimento de 05/03/2026" } });
       await validar015Agora();
       const depois = await lerPosicaoFinanceira(tx, c.contrato);
       assert.deepEqual([depois.posicao.liquido, depois.posicao.saldo], [0n, 100000n], forma);
