@@ -225,9 +225,9 @@ export async function livresParaAceite(tx: DbExecutor, empresaId: string, vagas:
 
 /**
  * Convites de chamada (ABERTA ou ESPERA) de quem foi designado direto numa vaga do grupo depois do convite (r7, P2 do Astra):
- * encerrados com evento, como a varredura dos vencidos, por quem já segura as vagas da função por id (chamar, reabrir). O
- * designar não grava nas ofertas: é um comando que já existia (não muda de comportamento) e com ordem de travas própria; a
- * limpeza fica com os comandos da chamada, na mesma ordem da varredura. Até lá, a leitura já trata a oferta como fora da chamada.
+ * encerrados com evento, como a varredura dos vencidos, por quem já segura as vagas da função por id (chamar, reabrir). Desde a
+ * r8 o designar com a 175 encerra esses convites na própria transação (encerrarChamadasDaPessoa, com as vagas da função travadas
+ * em ordem de id); esta limpeza fica como rede de segurança para convites de antes disso.
  */
 export async function encerrarAfastadas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta, exceto: string | null = null) {
   if (!vagas.length) return [];

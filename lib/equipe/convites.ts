@@ -436,8 +436,14 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const daChamada = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && !termosMudaram(o));
       const ofertados = new Set([...daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id), ...daChamada.map(o => o.prestador_id)]);
       const reconvidar = !t && !encerrada && !!ultima && termosMudaram(ultima);
+      // Quem tem chamada viva noutra vaga igual (r10, P2 do Astra) não é indicado como próxima: criar_oferta recusa pela mesma
+      // regra (temChamadaNoGrupo: mesma função e os termos desta vaga com o valor e a compensação da própria oferta dão o hash
+      // dela, no prazo). Quem vem atrás na lista passa a ser indicado; vencida a chamada, a pessoa volta a contar.
+      const chamadasNoGrupo = ofertas.filter(o => o.vaga_id !== v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora)
+        && vagas.find(w => w.id === o.vaga_id)?.funcao === v.funcao && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
+      const naoIndicar = new Set([...ofertados, ...chamadasNoGrupo.map(o => o.prestador_id)]);
       const prox = !chamadaAberta && (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
-        ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), ofertados) : null;
+        ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), naoIndicar) : null;
       const proxNome = prox ? rs.find(x => x.r.id === prox.id)!.r.nome : null;
       const pendente = !encerrada && mudancas(refDaVaga(v), ref).length > 0;
       const aberta = ultima && ultima.estado === 'ABERTA' && !vencida(ultima.prazo, agora) ? ultima : null;

@@ -1053,6 +1053,23 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       const indMel = await ofertaIndividual(m, mC, mel);
       assert.match(indMel.segredo, /^[A-Za-z0-9_-]{43}$/);
 
+      // Painel (r10, P2 do Astra): na vaga B, a Ivi tem reserva aprovada na frente, mas tem chamada viva pela vaga igual A; a
+      // próxima indicada é o Gil, que vem atrás. Vencida a chamada da Ivi, ela volta a ser a próxima.
+      const n = await festaFormal(A);
+      const [nA, nB] = await grupo(n, 2, { valorCentavos: 15000 });
+      const ivi = await prestador("Ivi R10 Sintética"), gil = await prestador("Gil R10 Sintético");
+      const rn = await chamar(n, nA, [ivi]);
+      for (const pessoa of [ivi, gil]) {
+        const lista = (await ler(n)).vagas.find((x) => x.vagaId === nB)!.lista;
+        const { reservaId } = await cmd(n, { acao: "adicionar_reserva", vagaId: nB, lista, revisao: await revisaoDa(nB), prestadorId: pessoa }) as { reservaId: string };
+        const lista2 = (await ler(n)).vagas.find((x) => x.vagaId === nB)!.lista;
+        await cmd(n, { acao: "aprovar_reserva", vagaId: nB, lista: lista2, revisao: await revisaoDa(nB), reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+      }
+      const proximaDeB = async () => ((await ler(n)).vagas.find((x) => x.vagaId === nB)! as unknown as { proxima: null | { nome: string } }).proxima?.nome ?? null;
+      assert.equal(await proximaDeB(), "Gil R10 Sintético");
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [rn.convites[0].ofertaId]);
+      assert.equal(await proximaDeB(), "Ivi R10 Sintética");
+
       // gerar_link depois da designação: o convite já está encerrado, não sai segredo novo.
       const g = await festaFormal(A);
       const [g1] = await grupo(g, 1, { valorCentavos: 15000 });
