@@ -7,6 +7,7 @@ import * as dominio from '../../lib/equipe/domain.ts';
 import * as faixaTexto from '../../lib/equipe/faixa-texto.ts';
 import * as mensagem from '../../lib/equipe/convites-mensagem.ts';
 import * as chamar from '../../lib/equipe/chamar.ts';
+import * as chamadaTela from '../../lib/equipe/chamada-tela.ts';
 import * as dominioConvites from '../../lib/equipe/convites-dominio.ts';
 import * as ux from '../../lib/festas/ux.ts';
 
@@ -44,7 +45,7 @@ function montar(c: () => unknown, respostasPost: Array<() => Promise<{ status: n
   };
   const t = carregarComponente('components/festas/FestaEquipe.tsx', {
     '@/lib/http/admin-fetch': { adminFetch }, '@/lib/festas/ux': ux, '@/lib/equipe/dinheiro': dinheiro, '@/lib/equipe/comando-pendente': comando,
-    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, '@/lib/equipe/chamar': chamar, '@/lib/equipe/faixa-texto': faixaTexto, './festa.module.css': cssFalso,
+    '@/lib/equipe/domain': dominio, '@/lib/equipe/convites-mensagem': mensagem, '@/lib/equipe/chamar': chamar, '@/lib/equipe/chamada-tela': chamadaTela, '@/lib/equipe/faixa-texto': faixaTexto, './festa.module.css': cssFalso,
     'next/link': { default: (p: { children?: unknown }) => p.children },
   });
   return { t, posts, render: () => t.render('default', { festaId: 'f1' }) };

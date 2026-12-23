@@ -72,3 +72,17 @@
 .page .fornecedoresBusca{align-items:flex-end}
 .page .fornecedoresBusca label{flex:1 1 220px;margin:0}
 .page .fornecedoresBusca .fornecedoresBuscaFim{flex:0 0 auto;align-self:flex-end}
+/* Tela B2 (22/12/2026): linha por função, etiquetas por estado, painel de chamar e fila de envio. */
+.linhaFuncao{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}.linhaFuncao h3{margin:0}
+.contaFuncao{font-size:1.2rem;font-weight:700}
+.legenda,.etiquetas{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:10px 0;padding:0}
+.legenda li,.etiquetas li{padding:4px 12px;border-radius:999px;border:1px solid var(--input-border);background:var(--input-bg);overflow-wrap:anywhere;min-width:0}
+.legenda li.etiquetaOk,.etiquetas li.etiquetaOk{border-color:var(--km-teal,#21663c);border-left-width:6px}
+.legenda li.etiquetaEsp,.etiquetas li.etiquetaEsp{border-color:var(--admin-primary,#174f68);border-left-width:6px}
+.legenda li.etiquetaEspera,.etiquetas li.etiquetaEspera{border-style:dashed;border-color:var(--admin-primary,#174f68)}
+.legenda li.etiquetaNao,.etiquetas li.etiquetaNao{border-color:#945000;opacity:.85}
+.legenda li.etiquetaVazia,.etiquetas li.etiquetaVazia{border-style:dashed;background:transparent}
+.page label.candidato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin:10px 0}
+.filaItem{padding:12px 0;border-bottom:1px solid var(--input-border)}.filaItem:last-child{border-bottom:0}
+.bolha{background:var(--input-bg);border-radius:10px;padding:10px 14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.conflitoNome{flex-basis:100%;border-left:4px solid #945000;padding-left:8px}
