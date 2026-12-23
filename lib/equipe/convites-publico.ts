@@ -233,7 +233,11 @@ export async function responderConvitePublico(raw: unknown) {
     if (!mesmaOferta(o, pre)) return INDISPONIVEL;
     if (o.estado !== 'ABERTA') return fechado(tx, o, i.acao, i.termos);
     if (o.vencida) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
-    if (!ok.ok) {
+    // Vaga guardada para uma reabertura da espera (decisão de Felipe na r10, P2 do Astra): a guarda só impede ocupar a vaga.
+    // A recusa com segredo, termos e prazo válidos grava RECUSADA; sem isso o convite ficaria aberto e voltaria a valer quando
+    // a reabertura vencesse.
+    const recusaNaGuardada = !ok.ok && !!ok.guardada && i.acao === 'recusar';
+    if (!ok.ok && !recusaNaGuardada) {
       // Remarcada (ou mudou de unidade) e ainda aberta: encerra de vez aqui também, com evento (a volta ao horário não a reabre).
       if (ok.remarcada) { await encerrar(tx, o, MOTIVO_REMARCADA); return CONVITE_ENCERRADO; }
       return ok.guardada || (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
@@ -255,6 +259,7 @@ export async function responderConvitePublico(raw: unknown) {
       await eventoConvite(tx, { ...ev, tipo: 'OFERTA_RECUSADA', dados: {}, criadoEm: em });
       return { situacao: 'RECUSADA' as const };
     }
+    if (!ok.ok) return VAGA_PREENCHIDA;
     // Conflito com outra escala da mesma empresa: só os confirmados pelo buffet ao convidar passam; conflito novo não aceita
     // sozinho (quem decide é o buffet) e o convite segue aberto. Confirmado = mesma designação E mesmo intervalo que o buffet
     // viu (r5, P2 do Astra): a escala confirmada que mudou de horário depois do convite é conflito novo.

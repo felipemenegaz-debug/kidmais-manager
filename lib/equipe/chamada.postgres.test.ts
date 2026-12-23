@@ -641,6 +641,35 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       return { ...o, reservaId, aprovacao };
     }
 
+    await t.test("r11: vaga guardada para a reaberta não impede recusar o convite individual", async () => {
+      const p = await festaFormal(A);
+      const [v, v2] = await grupo(p, 2, { valorCentavos: 15000 });
+      const ari = await prestador("Ari Fica R11 Sintética"), bru = await prestador("Bru Sai R11 Sintético"), cel = await prestador("Cel Espera R11 Sintética");
+      const dora = await prestador("Dora Individual R11 Sintética");
+      const r = await chamar(p, v, [ari, bru, cel]);
+      assert.deepEqual(await aceitar(segredoDe(r, ari)), { situacao: "ACEITA" });
+      assert.deepEqual(await aceitar(segredoDe(r, bru)), { situacao: "ACEITA" });
+      assert.equal((await aceitar(segredoDe(r, cel))).situacao, "ESPERA");
+      await eqCmd(p, { acao: "remover_titular", vagaId: v2, revisao: await revisaoDa(v2), motivo: "Desistiu (sintético)" });
+      // Dora recebe e abre o convite individual na vaga livre; depois a espera é reaberta e a vaga fica guardada para a Cel.
+      const ind = await ofertaIndividual(p, v2, dora);
+      const vista = await publico({ acao: "ver", segredo: ind.segredo });
+      assert.equal(vista.situacao, "ABERTA");
+      const oCel = r.convites.find((x) => x.prestadorId === cel)!.ofertaId;
+      const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: oCel, prazoMinutos: 120, confirmarAvisos: true }) as R & { segredo: string };
+      segredos.push(re.segredo);
+      // Aceitar continua barrado pela guarda; recusar vale e fica gravado com evento.
+      assert.deepEqual(await publico({ acao: "aceitar", segredo: ind.segredo, termos: vista.termos }), pub.VAGA_PREENCHIDA);
+      assert.equal(await estado(ind.ofertaId), "ABERTA");
+      assert.deepEqual(await publico({ acao: "recusar", segredo: ind.segredo, termos: vista.termos }), { situacao: "RECUSADA" });
+      assert.equal(await estado(ind.ofertaId), "RECUSADA");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_RECUSADA'", [ind.ofertaId])).n), 1);
+      // A reabertura vence: o convite recusado não volta a valer.
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [oCel]);
+      assert.notEqual((await publico({ acao: "ver", segredo: ind.segredo })).situacao, "ABERTA");
+      assert.equal(await estado(ind.ofertaId), "RECUSADA");
+    });
+
     await t.test("r4: vaga ocupada pela chamada revoga o convite individual; reaberta não é reaberta de novo; prazo, fila e recibo", async () => {
       // Convite individual numa vaga do grupo e chamada no mesmo grupo: quem aceita a chamada e ocupa essa vaga revoga o individual.
       const p = await festaFormal(A);
