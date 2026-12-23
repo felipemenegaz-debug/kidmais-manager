@@ -75,7 +75,7 @@ test('sem recebimento disponível: explica e não oferece estorno', () => {
 });
 
 function Filho() { return null; }
-function financeiro(cronograma: boolean, respostas: Array<{ ok: boolean; codigo?: string; erro?: string }>, { forma = 'PIX_PARCELADO', parcelas = 1 } = {}) {
+function financeiro(cronograma: boolean, respostas: Array<{ ok: boolean; codigo?: string; erro?: string }>, { forma = 'PIX_PARCELADO', parcelas = 1, chavesGuardadas = undefined as { current: Map<string, string> } | undefined } = {}) {
   const rede = { cai: false }, falhas: unknown[][] = [];
   const base = { numero_versao: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 1000, condicaoPagamento: { forma } } } };
   const painel = { valorVigente: '100000', motivos: [], posicao: { obrigacao: '100000', recebido: '40000', estornado: '0', devolvido: '0', liquido: '40000', saldo: '60000', credito: '0', reservado: '0', disponivel: '0' },
@@ -88,7 +88,7 @@ function financeiro(cronograma: boolean, respostas: Array<{ ok: boolean; codigo?
     '@/lib/http/admin-fetch': { adminFetch: async (url: string, init?: RequestInit) => { if (init?.method !== 'POST' && rede.cai) throw Error('rede'); if (init?.method !== 'POST') return Response.json({ ok: true, data: { painel, papel: 'X' } }); enviados.push({ url, corpo: JSON.parse(String(init.body)) }); return Response.json(respostas.shift() ?? { ok: true, data: {} }); } },
   });
   const onFalha = (...a: unknown[]) => { falhas.push(a); };
-  const render = () => tela.render('default', { contratoId: 'c1', onFalha });
+  const render = () => tela.render('default', { contratoId: 'c1', onFalha, chavesGuardadas });
   const abrir = async () => { render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique(); (achar(render(), 'button', 'Estornar recebimento').props.onClick as () => void)(); return elementos(render()).find(e => e.type === Filho)!.props.aoEstornar as (p: PedidoEstorno) => Promise<boolean>; };
   return { render, abrir, enviados, rede, falhas };
 }
@@ -122,27 +122,41 @@ test('envio: gravou e a releitura caiu: a aba recebe a falha com o aviso de que 
   await enviar(pedido()); assert.notEqual(f.enviados[0].corpo.chaveIdempotencia, f.enviados[1].corpo.chaveIdempotencia);
 });
 test('aba Pagamentos: releitura recusada (409) ou caída depois de gravar tira os valores e avisa até ler de novo', async () => {
-  const respostas: Array<Response | null> = [Response.json({ ok: true, data: { painel: { valorVigente: '100000', posicao: { obrigacao: '100000', liquido: '40000', saldo: '60000', credito: '0', reservado: '0' }, cobranca: { encerrada: false, saldoACobrar: '60000' }, futuro: [] } } })];
+  const boa = () => Response.json({ ok: true, data: { painel: { valorVigente: '100000', posicao: { obrigacao: '100000', liquido: '40000', saldo: '60000', credito: '0', reservado: '0' }, cobranca: { encerrada: false, saldoACobrar: '60000' }, futuro: [] } } });
+  const respostas: Array<Response | null> = [boa()];
   const tela = carregarComponente('components/admin/PagamentosResumo.tsx', { '@/lib/http/admin-fetch': { adminFetch: async () => { const r = respostas.shift(); if (!r) throw Error('rede'); return r; } },
     '@/lib/pagamentos/futuro-ordem': { proximaParcelaEmAberto: () => undefined }, './FinanceiroContrato': { default: Filho }, './contrato-tela': contratoTela, './contratos-ux.module.css': cssFalso });
   const render = () => tela.render('default', { contratoId: 'c1', temVigente: true });
   const ler = async () => { render(); tela.efeitos(); for (let n = 0; n < 6; n++) await tique(); return render(); };
-  const falhar = elementos(await ler()).find(e => e.type === Filho)!.props.onFalha as (s: number, c?: string, g?: string) => void;
+  const painel = elementos(await ler()).find(e => e.type === Filho)!, chaves = painel.props.chavesGuardadas; assert.ok(chaves);
+  const falhar = painel.props.onFalha as (s: number, c?: string, g?: string) => void;
   falhar(409, 'POSICAO_INCONSISTENTE', 'Estorno confirmado.');
   assert.match(limpo(render()), /^Estorno confirmado\. Não repita o movimento/); assert.doesNotMatch(limpo(render()), /R\$/);
   falhar(0, undefined, 'Estorno confirmado.');
-  (achar(render(), 'button', 'Tentar de novo').props.onClick as () => void)(); assert.match(limpo(await ler()), /^Estorno confirmado\./, 'nova falha mantém o aviso');
+  (achar(render(), 'button', 'Tentar de novo').props.onClick as () => void)();
+  assert.match(limpo(render()), /^Estorno confirmado\..*Carregando pagamentos/, 'o aviso fica enquanto a leitura não responde');
+  assert.match(limpo(await ler()), /^Estorno confirmado\./, 'nova falha mantém o aviso');
+  (achar(render(), 'button', 'Tentar de novo').props.onClick as () => void)(); respostas.push(boa()); const lido = await ler();
+  assert.doesNotMatch(limpo(lido), /Estorno confirmado/); assert.match(limpo(lido), /A cobrar/);
+  assert.equal(elementos(lido).find(e => e.type === Filho)!.props.chavesGuardadas, chaves, 'as chaves sobrevivem à saída do painel');
 });
-test('recebimento: dois envios idênticos continuam com a mesma chave', async () => {
-  const f = financeiro(false, []); await f.abrir();
-  for (let n = 0; n < 2; n++) {
+async function receber(f: ReturnType<typeof financeiro>) {
     (achar(f.render(), 'button', 'Registrar recebimento').props.onClick as () => void)();
     const campo = (tipo: string, i = 0) => elementos(elementos(f.render()).filter(e => e.type === 'fieldset').at(-1)).filter(e => e.type === tipo)[i];
     const por = (e: ReturnType<typeof campo>, value: string) => (e.props.onChange as (x: object) => void)({ target: { value } });
     por(campo('select'), 'p2'); por(campo('input'), '100'); por(campo('textarea'), 'x'); por(campo('input', 1), '2026-12-22T10:00');
     (achar(f.render(), 'button', 'Confirmar movimento financeiro').props.onClick as () => void)(); for (let i = 0; i < 6; i++) await tique();
-  }
+}
+test('recebimento: dois envios idênticos continuam com a mesma chave', async () => {
+  const f = financeiro(false, []); await f.abrir(); await receber(f); await receber(f);
   assert.equal(f.enviados.length, 2); assert.equal(f.enviados[0].corpo.chaveIdempotencia, f.enviados[1].corpo.chaveIdempotencia);
+});
+test('recebimento gravado com releitura caída: o painel remontado reenvia o idêntico com a chave original', async () => {
+  const chavesGuardadas = { current: new Map<string, string>() };
+  const antes = financeiro(false, [], { chavesGuardadas }); await antes.abrir(); antes.rede.cai = true; await receber(antes);
+  assert.deepEqual(antes.falhas, [[0, undefined, 'Recebimento confirmado.']]);
+  const depois = financeiro(false, [], { chavesGuardadas }); await depois.abrir(); await receber(depois);
+  assert.ok(antes.enviados[0].corpo.chaveIdempotencia); assert.equal(depois.enviados[0].corpo.chaveIdempotencia, antes.enviados[0].corpo.chaveIdempotencia);
 });
 test('envio: Pix à vista usa a data confirmada na cobrança única', async () => {
   const f = financeiro(true, [{ ok: false, codigo: 'ESTORNO_EXIGE_REPROGRAMACAO' }], { forma: 'PIX_AVISTA' }); const enviar = await f.abrir();
