@@ -1355,3 +1355,39 @@ test('rodada 2 (P3-10): as setas de ordem das reservas ficam num grupo só, lado
   const fonte = (await import('node:fs')).readFileSync('components/festas/festa.module.css', 'utf8');
   assert.match(fonte, /\.setas\{display:flex;gap:8px\}\.page \.setas>button\{flex:1 1 0;min-width:48px/);
 });
+
+/** Tela B2 (Fable r12 P3): com a 175 a equipe aparece por função; sem ela, a tela A como antes. */
+const G = (n: number) => `${String(n).padStart(8, '0')}-dddd-4ddd-8ddd-dddddddddddd`;
+const equipeB2 = { ...equipe, vagas: [1, 2, 3].map(n => ({ ...equipe.vagas[0], id: G(n), funcao: 'Garçom' })) };
+const convitesB2 = (chamada = true) => ({ ...convites(false), vagas: [], chamadaInstalada: chamada, chamadas: [], ultimaFesta: null });
+const prestadoresB2 = [
+  { id: 'p1', tipo: 'PESSOA', nome: 'Ana Souza', telefone: '61999990000', funcoes: ['Garçom'], ativo: true, revisao: 1 },
+  { id: 'p2', tipo: 'PESSOA', nome: 'Bia Lima', telefone: '61999990001', funcoes: ['Garçom'], ativo: true, revisao: 1 },
+];
+test('B2: linha por função, sem os botões da tela A; chamar_pessoas vira fila só na memória; painel reaberto zera os marcados', async () => {
+  await comJanela(async () => {
+    const m = montar(() => convitesB2(), [ok({ vagaId: G(1), chamadaId: 'c1', revisao: 4, prazo: '2027-06-04T15:00:00.000Z',
+      convites: [{ ofertaId: 'o1', prestadorId: 'p1', nome: 'Ana', segredo: 'A'.repeat(43) }, { ofertaId: 'o2', prestadorId: 'p2', nome: 'Bia', segredo: 'B'.repeat(43) }] })], equipeB2, prestadoresB2);
+    let a = await pronto(m);
+    assert.match(texto(a), /Garçom0 de 3|Garçom 0 de 3/);
+    for (const r of ['Aprovar', 'Convidar', 'Adicionar reserva', 'Chamar pelo WhatsApp', 'Nova vaga']) assert.equal(botao(a, r), undefined, r + ' não aparece na B2');
+    assert.equal(elementos(a).filter(e => e.type === 'li' && texto(e) === 'lugar vazio').length, 3);
+    a = await clicar(m, 'Chamar pessoas: Garçom');
+    const caixas = () => elementos(m.render()).filter(e => e.type === 'input' && e.props.type === 'checkbox');
+    assert.equal(caixas().length, 2);
+    for (const i of [0, 1]) { (caixas()[i].props.onChange as () => void)(); await tique(); }
+    a = await salvar(m);
+    assert.equal(m.posts[0].corpo.acao, 'chamar_pessoas');
+    assert.deepEqual(m.posts[0].corpo.pessoas, ['p1', 'p2']);
+    assert.equal(m.posts[0].corpo.vagaId, G(1));
+    assert.match(texto(a), /0 de 2 enviadas/);
+    assert.match(texto(a), /acesso\/equipe#t=A{43}/);
+    assert.ok(botao(a, 'Uma para o grupo'));
+    a = await clicar(m, 'Chamar pessoas: Garçom');
+    assert.ok(caixas().every(c => !c.props.checked), 'marcados zerados ao reabrir');
+  }, { prazoMinutos: '1440' });
+  // Sem a 175: cartões da tela A.
+  const a = await pronto(montar(() => convitesB2(false), [], equipeB2, prestadoresB2));
+  assert.equal(botao(a, 'Chamar pessoas: Garçom'), undefined);
+  assert.ok(botao(a, 'Nova vaga'));
+});

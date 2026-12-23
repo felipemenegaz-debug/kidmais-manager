@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LIMITE_PESSOAS, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorNome, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, semResposta,
+import { LIMITE_PESSOAS, MSG_SEM_TURNO_LIVRE, MSG_TURNO_A_REVISAR, bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao,
+  mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno, nomesDoGrupo, semResposta, vagaParaCopiar,
   type ChamadaDaTela, type ConviteDaChamada, type VagaDaLinha } from './chamada-tela.ts';
 import { comandoConviteSchema } from './convites-schema.ts';
 
@@ -62,11 +63,56 @@ test('bloqueados e candidatos: última festa primeiro, depois a função, depois
   assert.ok(combinaBusca({ id: '', nome: 'Fábio', telefone: null, funcoes: [] }, 'fabio'), 'busca sem acento');
 });
 
-test('conflitos por nome: prefixo "Nome: " dos avisos, o nome mais longo vence', () => {
-  const m = conflitosPorNome([{ mensagem: 'Ana Lima: também escalada como Monitor 15:00–19:00.' }, { mensagem: 'Ana: outra festa no mesmo horário.' }, { mensagem: 'Turno passa do horário.' }], ['Ana', 'Ana Lima']);
-  assert.deepEqual(m.get('Ana Lima'), ['também escalada como Monitor 15:00–19:00.']);
-  assert.deepEqual(m.get('Ana'), ['outra festa no mesmo horário.']);
+test('conflitos por pessoa: prefixo "Nome: " dos avisos, o nome mais longo vence; homônimos não marcam ninguém', () => {
+  const avisos = [{ mensagem: 'Ana Lima: também escalada como Monitor 15:00–19:00.' }, { mensagem: 'Ana: outra festa no mesmo horário.' }, { mensagem: 'Turno passa do horário.' },
+    { mensagem: 'Bia Souza: outra festa no mesmo horário.' }];
+  const m = conflitosPorPessoa(avisos, [{ id: 'a', nome: 'Ana' }, { id: 'al', nome: 'Ana Lima' }, { id: 'b1', nome: 'Bia Souza' }, { id: 'b2', nome: 'Bia Souza' }]);
+  assert.deepEqual(m.get('al'), ['também escalada como Monitor 15:00–19:00.']);
+  assert.deepEqual(m.get('a'), ['outra festa no mesmo horário.']);
+  assert.equal(m.has('b1') || m.has('b2'), false, 'duas Bia Souza: o aviso fica só na lista geral');
   assert.equal(m.size, 2);
+});
+
+test('r12 (Astra): turnos por grafia exata, vazios e bloqueios por turno, pendentes individuais, nomes repetidos no grupo, busca', () => {
+  // Grafias diferentes da função: a mesma linha, dois turnos (o servidor oferece só o grupo da âncora).
+  const [gm] = linhasPorFuncao([vaga(1, { funcao: 'Monitor' }), vaga(2, { funcao: 'MONITOR' })], {});
+  assert.equal(gm.chave, 'monitor');
+  assert.deepEqual(gm.turnos.map(t => [t.ancoraId, t.livres]), [[id(1), 1], [id(2), 1]]);
+  // Manhã e tarde: dois convites de manhã não preenchem a tarde.
+  const tarde = { inicio: '2027-01-09T19:00', fim: '2027-01-09T23:00' };
+  const vagas = [vaga(1), vaga(2, tarde), vaga(3, { ...tarde, titular: { prestadorId: id(101), nome: 'Ana' } })];
+  const manha = chamada([convite(2, 'ABERTA'), convite(3, 'ABERTA'), convite(4, 'ESPERA')], { vagaId: id(1), vagas: [id(1)] });
+  const [g] = linhasPorFuncao(vagas, { chamadas: [manha] });
+  assert.equal(g.vazios, 1, 'a vaga da tarde continua vazia');
+  // Ana é titular à tarde: bloqueada à tarde, livre de manhã; quem foi chamado de manhã fica livre para a tarde.
+  assert.deepEqual([...bloqueadosDaLinha(g, null, id(2))], [id(101)]);
+  assert.deepEqual([...bloqueadosDaLinha(g, null, id(1))].sort(), [id(102), id(103), id(104)].sort());
+  assert.equal(bloqueadosDaLinha(g, null).size, 4, 'sem âncora: a função inteira');
+  // Convite individual aberto (de antes da B2) aparece em Sem resposta, com o turno da vaga dele.
+  const individuais = [{ vagaId: id(2), convite: { id: id(700), prestadorId: id(105), nome: 'Eva', prazo: '2027-01-08T18:00:00Z', telefone: '11988887777', linkAbertoEm: null } }];
+  const [gi] = linhasPorFuncao(vagas, { chamadas: [manha], individuais });
+  assert.equal(gi.vazios, 0, 'Eva aguardando ocupa a vaga da tarde');
+  const pend = semResposta(gi, individuais);
+  assert.deepEqual(pend.map(x => [x.nome, x.ancoraId, x.inicio, x.individual]), [['Pessoa 2', id(1), vagas[0].inicio, false], ['Pessoa 3', id(1), vagas[0].inicio, false],
+    ['Eva', id(2), tarde.inicio, true]]);
+  assert.equal(pend[2].telefone, '11988887777');
+  // Turno a revisar: a mensagem manda revisar, e o +1 copia uma vaga sem pendência.
+  const [rv] = linhasPorFuncao([vaga(1, { revisar: { mudou: ['data'] } }), vaga(2, { titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+  assert.equal(motivoSemTurno(rv), MSG_TURNO_A_REVISAR);
+  assert.equal(vagaParaCopiar(rv)?.id, id(2));
+  const [cheia] = linhasPorFuncao([vaga(1, { titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+  assert.equal(motivoSemTurno(cheia), MSG_SEM_TURNO_LIVRE);
+  assert.equal(vagaParaCopiar(linhasPorFuncao([vaga(1, { revisar: { mudou: ['data'] } })], {})[0]), null);
+  // Nomes do grupo: primeiro nome; repetido vai com o nome completo; se ainda repetir, ambíguo.
+  const completo = (x: string) => ({ a: 'Ana Silva', b: 'Ana Costa', c: 'Bia Lima', d: 'Ana Silva' } as Record<string, string>)[x];
+  assert.deepEqual(nomesDoGrupo([{ prestadorId: 'a', nome: 'Ana' }, { prestadorId: 'b', nome: 'Ána' }, { prestadorId: 'c', nome: 'Bia' }], completo),
+    { nomes: ['Ana Silva', 'Ana Costa', 'Bia'], ambiguo: false });
+  assert.equal(nomesDoGrupo([{ prestadorId: 'a', nome: 'Ana' }, { prestadorId: 'd', nome: 'Ana' }], completo).ambiguo, true);
+  // Busca: telefone só quando a busca parece telefone.
+  const bia = { id: '', nome: 'Bia', telefone: '(11) 92222-3333', funcoes: [] };
+  assert.ok(!combinaBusca(bia, 'Ana 2'));
+  assert.ok(combinaBusca(bia, '92222'));
+  assert.ok(combinaBusca(bia, '(11) 9'));
 });
 
 test('mensagem do grupo: primeiro nome e link pessoal de cada um, sem valores; lembrete sem link', () => {
