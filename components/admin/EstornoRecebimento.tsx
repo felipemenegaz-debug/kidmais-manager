@@ -42,7 +42,7 @@ export default function EstornoRecebimento({ origens, ocupado, cobrancaUnica, ve
 
   if (!disponiveis.length) return <fieldset><legend>Estornar recebimento</legend><p>Não há recebimento para estornar neste contrato.</p><div className={styles.actions}><button type="button" onClick={aoFechar}>Fechar</button></div></fieldset>;
   if (!origem) return <fieldset disabled={ocupado}><legend>Qual recebimento você quer estornar?</legend>
-    <ul>{disponiveis.map((o) => <li key={o.id}><strong>{moeda(o.disponivel_centavos)}</strong> · {descricao(o)}{o.valor_bruto && disponiveis.filter((x) => x.recebimento_id === o.recebimento_id).length > 1 ? ` · parte de um recebimento de ${moeda(String(Math.round(Number(o.valor_bruto) * 100)))}` : ''}<div className={styles.actions}><button type="button" onClick={() => setEscolhida(o.id)}>Estornar {moeda(o.disponivel_centavos)}</button></div></li>)}</ul>
+    <ul>{disponiveis.map((o) => <li key={o.id}><strong>{moeda(o.disponivel_centavos)}</strong> · {descricao(o)}{o.valor_bruto && disponiveis.filter((x) => x.recebimento_id === o.recebimento_id).length > 1 ? ` · parte de um recebimento de ${moeda(String(Math.round(Number(o.valor_bruto) * 100)))}` : ''}<div className={styles.actions}><button type="button" data-origem={`${o.recebimento_id}:${o.parcela_id}`} onClick={() => setEscolhida(o.id)}>Estornar {moeda(o.disponivel_centavos)}</button></div></li>)}</ul>
     <div className={styles.actions}><button type="button" onClick={aoFechar}>Fechar</button></div></fieldset>;
 
   let valorCentavos = origem.disponivel_centavos, valorInvalido = '';
