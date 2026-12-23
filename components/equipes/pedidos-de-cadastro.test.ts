@@ -28,5 +28,7 @@ test('com um ativo e um inativo, o ativo é o destaque; sem cadastro, só aprova
   const m = await montar([{ id: 'c2', nome: 'Ana', ativo: true }, { id: 'c1', nome: 'Marina', ativo: false }]);
   assert.deepEqual(m.nomes.slice(0, 3), ['Aprovar em Ana', 'Reativar Marina e aprovar', 'Aprovar como novo']);
   assert.deepEqual(m.botoes.slice(0, 2).map(b => b.props.className), ['destaque', 'leve']);
+  const dois = await montar([{ id: 'c1', nome: 'Marina', ativo: false }, { id: 'c3', nome: 'Mari', ativo: false }]);
+  assert.deepEqual(dois.botoes.slice(0, 2).map(b => b.props.className), ['destaque', 'leve'], 'um destaque só');
   assert.deepEqual((await montar([])).nomes.slice(0, 2), ['Aprovar e gerar link', 'Recusar']);
 });

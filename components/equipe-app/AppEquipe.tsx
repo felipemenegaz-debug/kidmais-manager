@@ -39,15 +39,17 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState('');
   const [linkUsado, setLinkUsado] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState(false), [lidoAs, setLidoAs] = useState('');
-  const vez = useRef(0), raiz = useRef<HTMLDivElement>(null);
+  const vez = useRef(0), comLink = useRef(false), lendo = useRef(false), raiz = useRef<HTMLDivElement>(null);
 
   /**
    * Abre pela sessão. 'pronto' mostra antes a tela de instalar; 'reler' é a releitura com o aplicativo já aberto: sem conexão, fica o que
-   * já estava na tela. Só a chamada mais recente muda a tela.
+   * já estava na tela; com um link na mão ela não acontece, para não descartar a conferência dele. Só a chamada mais recente muda a tela.
+   * Devolve se foi esta leitura que atualizou a tela.
    */
   const abrir = useCallback(async (modo: 'abrir' | 'pronto' | 'reler' = 'abrir') => {
+    if (modo === 'reler' && comLink.current) return false;
     const n = ++vez.current, r = await lerInicio();
-    if (n !== vez.current) return !!r.d;
+    if (n !== vez.current) return false;
     setAviso('');
     if (r.d) setTela({ t: modo === 'pronto' ? 'pronto' : 'dentro', d: r.d });
     else if (r.status === 401) { setAbertoId(null); setTela({ t: 'fora', mensagem: modo === 'reler' ? r.erro : undefined }); }
@@ -63,21 +65,22 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     if (r.data.situacao === 'JA_ENTROU') { trocarSegredo(null); return; }
     setTela({ t: 'link', s: r.data, segredo: s });
   }, []);
+  useEffect(() => { comLink.current = !!segredo; }, [segredo]);
   useEffect(() => {
     if (segredo === undefined) return;
     const t = setTimeout(() => { void (segredo ? conferir(segredo) : abrir()); }, 0);
     return () => clearTimeout(t);
   }, [segredo, conferir, abrir]);
   // De volta ao aplicativo, e a cada minuto com ele na tela: relê, para o convite novo aparecer e o vencido sair.
-  // Com um link na mão, não: a releitura descartaria a conferência do link.
+  // Durante uma leitura pedida no botão, não: ela seria descartada.
   const dentro = tela.t === 'dentro';
   useEffect(() => {
-    if (!dentro || segredo) return;
-    const reler = () => { if (document.visibilityState === 'visible') void abrir('reler'); };
+    if (!dentro) return;
+    const reler = () => { if (document.visibilityState === 'visible' && !lendo.current) void abrir('reler'); };
     document.addEventListener('visibilitychange', reler);
     const relogio = setInterval(reler, RELER_MS);
     return () => { document.removeEventListener('visibilitychange', reler); clearInterval(relogio); };
-  }, [dentro, segredo, abrir]);
+  }, [dentro, abrir]);
   // Troca de tela leva o foco e a rolagem ao título (leitor de tela e teclado).
   // Guarda só o id: depois da releitura, o detalhe mostra o dado novo ou fecha, se o convite deixou de valer.
   const aberto = tela.t === 'dentro' && abertoId ? [...tela.d.convites, ...tela.d.agenda].find(x => x.id === abertoId) ?? null : null;
@@ -95,9 +98,9 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
 
   /** Botão "Atualizar": a hora só aparece quando a leitura deu certo. */
   async function atualizarAgora() {
-    setAtualizando(true); setLidoAs('');
+    lendo.current = true; setAtualizando(true); setLidoAs('');
     const ok = await abrir('reler');
-    setAtualizando(false);
+    lendo.current = false; setAtualizando(false);
     if (ok) setLidoAs(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }).replace(':', 'h'));
   }
   const perdeuAcesso = useCallback(() => { void abrir('reler'); }, [abrir]);

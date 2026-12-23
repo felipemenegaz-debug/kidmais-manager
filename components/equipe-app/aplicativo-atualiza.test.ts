@@ -56,6 +56,7 @@ test('Atualizar relê na hora, não repete enquanto lê e mostra a hora só quan
   let soltar!: (r: Resposta) => void; m.e.proxima = new Promise(r => { soltar = r; });
   tocar(a); a = await m.pintar();
   assert.equal(texto(achar(m.botao(a), 'button')), 'Atualizando…'); tocar(a); assert.equal(m.e.leituras, 2, 'o segundo toque não repete');
+  t.mock.timers.tick(60_000); await m.assentar(); assert.equal(m.e.leituras, 2, 'o relógio não descarta a leitura pedida');
   soltar(dados([convite('c3')])); await m.assentar(); a = await m.pintar();
   assert.deepEqual(m.idsDe(a), ['c3']); assert.match(texto(m.botao(a)), /^Atualizado às \d{2}h\d{2}Atualizar$/);
   m.e.proxima = new Error('sem rede'); tocar(a); await m.assentar(); a = await m.pintar();
@@ -65,7 +66,8 @@ test('Atualizar relê na hora, não repete enquanto lê e mostra a hora só quan
 
 test('acesso encerrado durante a espera tira da tela; com link na mão, a releitura não atropela a conferência', async (t) => {
   const m = await montar(t as never); await m.pintar();
-  m.e.segredo = 'x'.repeat(43); await m.pintar(); await m.passar(0); assert.equal(m.e.conferencias, 1);
+  m.e.segredo = 'x'.repeat(43); const comLink = await m.pintar(); await m.passar(0); assert.equal(m.e.conferencias, 1);
+  (achar(m.botao(comLink), 'button').props.onClick as () => void)(); await m.assentar(); assert.equal(m.e.leituras, 1, 'nem o botão descarta a conferência do link');
   await m.passar(180_000); assert.equal(m.e.leituras, 1, 'nenhuma releitura com o link aberto');
   m.e.segredo = null; await m.pintar(); m.e.proxima = { status: 401, corpo: { ok: false, erro: 'Seu acesso terminou.' } };
   const a = await m.passar(60_000);
