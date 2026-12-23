@@ -42,5 +42,5 @@ export const cadastrosSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('abrir') }).strict(),
   z.object({ acao: z.literal('pausar') }).strict(),
   z.object({ acao: z.literal('recusar'), pedidoId: z.uuid() }).strict(),
-  z.object({ acao: z.literal('aprovar'), pedidoId: z.uuid(), cadastroId: z.uuid().optional(), criarOutro: z.boolean().default(false) }).strict(),
+  z.object({ acao: z.literal('aprovar'), pedidoId: z.uuid(), cadastroId: z.uuid().optional(), criarOutro: z.boolean().default(false), reativar: z.boolean().default(false) }).strict(),
 ]);

@@ -72,6 +72,7 @@ export default function PedidosDeCadastro({ aoMudar, aoLer }: { aoMudar: () => v
           {p.cadastros.length > 0 && <span className={styles.alerta}>Este telefone já está em {p.cadastros.map(c => c.nome + (c.ativo ? '' : ' (inativo)')).join(' e ')}.</span>}</div>
         <div className={styles.acoes}>
           {p.cadastros.filter(c => c.ativo).map(c => <button key={c.id} type="button" className={base.destaque} disabled={enviando || !!aprovado} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, cadastroId: c.id })}>Aprovar em {c.nome}</button>)}
+          {p.cadastros.filter(c => !c.ativo).map((c, k) => <button key={c.id} type="button" className={k > 0 || p.cadastros.some(x => x.ativo) ? styles.leve : base.destaque} disabled={enviando || !!aprovado} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, cadastroId: c.id, reativar: true })}>Reativar {c.nome} e aprovar</button>)}
           <button type="button" className={p.cadastros.length ? styles.leve : base.destaque} disabled={enviando || !!aprovado} onClick={() => void mandar({ acao: 'aprovar', pedidoId: p.id, ...(p.cadastros.length ? { criarOutro: true } : {}) })}>{p.cadastros.length ? 'Aprovar como novo' : 'Aprovar e gerar link'}</button>
           <button type="button" className={styles.leve} disabled={enviando || !!aprovado} onClick={() => void recusar(p.id, p.nome)}>Recusar</button></div></li>)}</ul></section>}
     <section className={base.card}><h2>Cadastro pelo aplicativo</h2>
