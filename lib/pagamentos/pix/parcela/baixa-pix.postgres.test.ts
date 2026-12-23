@@ -2207,6 +2207,12 @@ test("r22 P2 (r23): a equipe lê as linhas abertas da própria empresa, paginada
     assert.equal(new Set(todas.map((l) => l.linhaId)).size, 4);
     assert.deepEqual(todas.map((l) => l.abertaEm), [...todas.map((l) => l.abertaEm)].sort());
     assert.deepEqual(ok(await linhasAbertasPix(R.deps(), sessaoDe(A))).linhas, todas, "página padrão = as mesmas, na mesma ordem");
+    // Filtro por contrato (aviso no contrato e na festa): só as dele; de outra empresa, nada; id inválido recusa.
+    const doContrato = ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { contratoId: conf.c.contrato }));
+    assert.deepEqual(doContrato.linhas, todas.filter((l) => l.contratoId === conf.c.contrato));
+    assert.equal(doContrato.linhas.length, 1);
+    assert.deepEqual(ok(await linhasAbertasPix(R.deps(), sessaoDe(A), { contratoId: deB.c.contrato })).linhas, []);
+    assert.deepEqual(await linhasAbertasPix(R.deps(), sessaoDe(A), { contratoId: "x" }), { ok: false, motivo: "PEDIDO_INVALIDO" });
     // Campos: parcela, contrato, cobrança, valor e a sugestão gravada (PRONTO); CONFERIR sem sugestão.
     const pr = todas.find((l) => l.parcelaId === prontas[0].c.parcelas[0])!;
     assert.equal(pr.tipo, "PRONTO");
