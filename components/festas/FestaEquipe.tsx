@@ -9,8 +9,8 @@ import { MSG_HORARIO_NAO_INFORMADO, MSG_TURNO_VAZIO, turnoVazio } from '@/lib/eq
 import { textoFaixa } from '@/lib/equipe/faixa-texto';
 import { diaEHora, linkDoConvite, linkWhatsApp, mensagemDeAviso, mensagemPronta, nomeNaSaudacao, numeroWhatsApp, textoCompensacao } from '@/lib/equipe/convites-mensagem';
 import { MSG_CHAMADA_MUDOU, MSG_CHAMADA_SEM_RECARGA, MSG_GESTAO_APROVA, MSG_SEM_RECARGA, pendenciasDoResumo, proximoPassoDaChamada, resumoDaEquipe, textosDoResumo, type AcaoDaChamada, type PedidoChamada, type PassoDaChamada } from '@/lib/equipe/chamar';
-import { bloqueadosDaLinha, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
-  nomesDoGrupo, semResposta, vagaParaCopiar,
+import { ancoraQueCabe, bloqueadosDaLinha, MSG_RESERVAS_CHEIAS, origensParaCopiar, candidatosDaChamada, combinaBusca, conflitosPorPessoa, contagemDaLinha, filaDaResposta, linhasPorFuncao, mensagemDeLembrete, mensagemDoGrupo, motivoSemTurno,
+  nomesDoGrupo, semResposta,
   LIMITE_PESSOAS, MSG_ESPERA_EXPLICA, MSG_GRUPO_NOMES_IGUAIS, MSG_JA_COMBINEI_UMA, MSG_NAO_ENVIA, MSG_REPETIDA_SEM_LINKS, MSG_SEM_TURNO_LIVRE, TEXTO_SITUACAO,
   type Candidato, type ChamadaDaTela, type FilaDeEnvio, type LinhaDaFuncao, type SituacaoEtiqueta, type UltimaFesta } from '@/lib/equipe/chamada-tela';
 import styles from './festa.module.css';
@@ -260,6 +260,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
   const [verOutras, setVerOutras] = useState(false);
   const [turnoLote, setTurnoLote] = useState('');
   const [comoChamar, setComoChamar] = useState<'whatsapp' | 'combinado'>('whatsapp');
+  /** "+1 vaga" com mais de um turno na função: a vaga escolhida para copiar, por linha (r13, P2 do Astra). */
+  const [origemMais, setOrigemMais] = useState<Record<string, string>>({});
   /** B2: avisos que o servidor devolveu na última tentativa da chamada; marcam o conflito ao lado do nome. */
   const [avisosLote, setAvisosLote] = useState<Array<{ mensagem: string }>>([]);
   /** B2: o que a resposta do chamar_pessoas não traz (função, turno e lugares), guardado no envio. */
@@ -603,8 +605,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         return;
       }
       const prazoMinutos = Number(f.get('prazoMinutos') ?? 1440) || 1440;
+      const vagaId = ancoraQueCabe(t, convites?.vagas, marcados), alvo = dados.vagas.find(v => v.id === vagaId);
+      if (!alvo) { setErro(MSG_RESERVAS_CHEIAS); return; }
       loteCtx.current = { funcao: l.funcao, inicio: ancora.inicio, fim: ancora.fim, lugares: t.livres };
-      void enviar({ url: urlConvites, corpo: { acao: 'chamar_pessoas', ...base, vagaId: ancora.id, revisao: ancora.revisao, pessoas: marcados, prazoMinutos, ...(valor == null ? {} : { valorCentavos: valor }) },
+      void enviar({ url: urlConvites, corpo: { acao: 'chamar_pessoas', ...base, vagaId: alvo.id, revisao: alvo.revisao, pessoas: marcados, prazoMinutos, ...(valor == null ? {} : { valorCentavos: valor }) },
         sucesso: marcados.length === 1 ? 'Convite criado. Agora é só mandar a mensagem.' : `${marcados.length} convites criados. Agora é só mandar as mensagens.` });
     } else if (form.tipo === 'revogar') {
       void enviar({ url: urlConvites, corpo: { acao: 'revogar_oferta', ...base, vagaId: form.vaga.id, ofertaId: form.ofertaId, motivo: String(f.get('motivo')) }, sucesso: 'Convite revogado: o link deixou de valer.' });
@@ -710,7 +714,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     if (!l) return null;
     const t = turnoDaLinha(l), ancora = t ? dados.vagas.find(v => v.id === t.ancoraId) ?? null : null;
     // Bloqueio pelo turno escolhido (r12, P2 do Astra): titular ou convidada de manhã ainda pode ser chamada para a tarde.
-    const cand = candidatosDaChamada(l.funcao, prestadores, convites?.ultimaFesta ?? null, bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId));
+    const cand = candidatosDaChamada(l.funcao, prestadores, convites?.ultimaFesta ?? null, bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId, comoChamar === 'combinado'));
     const ids = new Set(l.vagas.map(v => v.id));
     const reservas = new Set((convites?.vagas ?? []).filter(c => ids.has(c.vagaId)).flatMap(c => c.reservas.filter(r => r.ativo).map(r => r.prestadorId)));
     return { l, t, ancora, cand, conflitos: conflitosPorPessoa(avisosLote, [...cand.ultima, ...cand.daFuncao, ...cand.outras]), reservas };
@@ -799,10 +803,10 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           <h3 id="equipe-form-titulo">Chamar pessoas: {l.funcao}</h3>
           {t ? <p>{turnoTexto(t.inicio, t.fim)}{t.tarefas ? ` · ${t.tarefas}` : ''} · {t.livres === 1 ? 'falta 1 pessoa' : `faltam ${t.livres} pessoas`}</p>
             : <p className={styles.warning}>{motivoSemTurno(l)}</p>}
-          {l.turnos.length > 1 && <label>Turno<select value={t?.ancoraId ?? ''} onChange={ev => { const novo = ev.target.value, b = bloqueadosDaLinha(l, convites?.vagas, novo); setTurnoLote(novo); setMarcados(xs => xs.filter(x => !b.has(x))); }}>
+          {l.turnos.length > 1 && <label>Turno<select value={t?.ancoraId ?? ''} onChange={ev => { const novo = ev.target.value, b = bloqueadosDaLinha(l, convites?.vagas, novo, comoChamar === 'combinado'); setTurnoLote(novo); setMarcados(xs => xs.filter(x => !b.has(x))); }}>
             {l.turnos.map(x => <option key={x.chave} value={x.ancoraId}>{turnoTexto(x.inicio, x.fim)}{x.tarefas ? ` · ${x.tarefas}` : ''} ({x.livres === 1 ? '1 lugar' : `${x.livres} lugares`})</option>)}</select></label>}
           <fieldset><legend>Como chamar</legend>
-            <label className={styles.candidato}><input type="radio" name="comoChamar" checked={comoChamar === 'whatsapp'} onChange={() => setComoChamar('whatsapp')} />Convidar pelo WhatsApp (cada pessoa responde pelo próprio link)</label>
+            <label className={styles.candidato}><input type="radio" name="comoChamar" checked={comoChamar === 'whatsapp'} onChange={() => { const b = bloqueadosDaLinha(l, convites?.vagas, t?.ancoraId); setComoChamar('whatsapp'); setMarcados(xs => xs.filter(x => !b.has(x))); }} />Convidar pelo WhatsApp (cada pessoa responde pelo próprio link)</label>
             <label className={styles.candidato}><input type="radio" name="comoChamar" checked={comoChamar === 'combinado'} onChange={() => setComoChamar('combinado')} />Já combinei com ela (entra na vaga agora, sem link e sem aceite)</label>
           </fieldset>
           <p className={styles.muted}>{comoChamar === 'whatsapp' ? MSG_ESPERA_EXPLICA : 'Marque só a pessoa com quem você já combinou.'}</p>
@@ -1007,7 +1011,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
     const destaqueChamar = !aberto && l.faltam > 0 && l.turnos.length > 0 ? DESTAQUE : undefined;
     const minhasFilas = filas.filter(x => ids.has(x.vagaId));
     const pendentes = semResposta(l, convites?.vagas);
-    const copiarDe = vagaParaCopiar(l);
+    const origens = origensParaCopiar(l);
+    const copiarDe = origens.find(v => v.id === origemMais[l.chave]) ?? origens[0] ?? null;
     const turnos = [...new Set(l.vagas.map(v => turnoTexto(v.inicio, v.fim)))];
     const maisUma = () => {
       const v = copiarDe;
@@ -1032,6 +1037,8 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
         {l.faltam > 0 || l.turnos.length > 0
           ? <button type="button" className={destaqueChamar} disabled={aberto} onClick={() => abrir({ tipo: 'lote', funcao: l.funcao, chave: l.chave })} aria-label={`Chamar pessoas: ${l.funcao}`}>Chamar pessoas</button>
           : <span className={styles.muted}>Completa</span>}
+        {origens.length > 1 && <label>Turno da vaga nova<select value={copiarDe?.id ?? ''} onChange={ev => { const v = ev.target.value; setOrigemMais(m => ({ ...m, [l.chave]: v })); }}>
+          {origens.map(v => <option key={v.id} value={v.id}>{turnoTexto(v.inicio, v.fim)}{v.tarefas.trim() ? ` · ${v.tarefas.trim()}` : ''}</option>)}</select></label>}
         <button type="button" disabled={travadoB2 || !copiarDe} onClick={maisUma} aria-label={`Mais uma vaga de ${l.funcao}`}>+1 vaga</button>
       </div>}
       {aviso && avisoVaga && ids.has(avisoVaga) && <p ref={avisoRef} className={[styles.success, styles.aVista].join(' ')} role="status">{aviso}</p>}
@@ -1046,7 +1053,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
           pessoas: comLink.map((it, i) => ({ nome: doGrupo.nomes[i], link: it.link })) });
         const textos = comLink.map(it => ({ it, texto: mensagemPronta({ nome: nomeNaSaudacao(it.nome, tipoDoProfissional(it.prestadorId)), buffet: convites?.buffet ?? '', funcao: fila.funcao,
           inicio: fila.inicio, fim: fila.fim, prazo: fila.prazo, link: it.link }) }));
-        return <section key={fila.chamadaId} className={styles.success} aria-label={`Mensagens para mandar: ${fila.funcao}`} ref={mensagemRef}>
+        return <section key={fila.chamadaId} className={styles.success} aria-label={`Mensagens para mandar: ${fila.funcao}`}>
           <p><strong>Mensagens para mandar</strong> · {feitos} de {comLink.length} enviadas</p>
           <p className={styles.muted}>{MSG_NAO_ENVIA} Os links só ficam nesta tela: se fechar, use Gerar link novo.</p>
           {comLink.length > 1 && <div className={styles.tabs} role="group" aria-label="Como mandar">
@@ -1094,7 +1101,7 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
               <a className={styles.button} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, lembrete)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={`Lembrar pelo WhatsApp: ${p.nome}`}>Lembrar</a>
               <button type="button" disabled={travadoB2} onClick={() => comandoRapido(p.ancoraId, { acao: 'gerar_link', ofertaId: p.ofertaId }, 'Link novo gerado: o anterior deixou de valer. Copie a mensagem ou abra no WhatsApp.')} aria-label={`Gerar link novo: ${p.nome}`}>Gerar link novo</button>
             </div>}
-            {link && <div className={styles.success}>
+            {link && <div className={styles.success} ref={mensagemRef}>
               <p className={[styles.bolha, styles.quebra].join(' ')}>{novo}</p>
               <div className={styles.actions}>
                 <a className={`${styles.button} ${DESTAQUE}`} href={linkWhatsApp(numeroWhatsApp(tel) ? tel : null, novo)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Abrir no WhatsApp</a>
