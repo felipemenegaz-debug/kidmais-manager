@@ -30,7 +30,7 @@ test('convites, rotas e imagens não passam pelo service worker, e nada é guard
   assert.doesNotMatch(SERVICE_WORKER, /caches|indexedDB|localStorage/);
 });
 
-type Rede = () => Promise<{ ok: boolean }>;
+type Rede = () => Promise<{ status: number }>;
 function abrirTela(rede: Rede) {
   const roteiro = PAGINA_SEM_INTERNET.match(/<script>([\s\S]*)<\/script>/)![1], e = { recargas: 0, visivel: 'visible', pedidos: [] as string[], rede }, toque: (() => void)[] = [], janela = new Map<string, () => void>(), doc = new Map<string, () => void>();
   let relogios: { f: () => void; ms: number }[] = [];
@@ -44,7 +44,7 @@ function abrirTela(rede: Rede) {
 }
 
 test('a tela tenta de novo no mesmo endereço, pelo botão e quando a conexão volta', () => {
-  const m = abrirTela(async () => ({ ok: true })); m.toque[0](); m.janela.get('online')!(); assert.equal(m.e.recargas, 2);
+  const m = abrirTela(async () => ({ status: 200 })); m.toque[0](); m.janela.get('online')!(); assert.equal(m.e.recargas, 2);
   assert.doesNotMatch(PAGINA_SEM_INTERNET, /https?:|src=|href=/, 'nada de fora: sem rede não carregaria');
 });
 
@@ -52,7 +52,7 @@ test('Wi-Fi ligado sem internet, sem aviso do navegador: pergunta ao servidor ca
   const m = abrirTela(async () => { throw new TypeError('sem rede'); }), esperas: number[] = [];
   for (let k = 0; k < 6; k += 1) esperas.push(await m.proxima());
   assert.deepEqual(esperas, [5000, 10000, 20000, 40000, 60000, 60000]); assert.equal(m.e.recargas, 0); assert.deepEqual([...new Set(m.e.pedidos)], ['/equipe-app/manifest.webmanifest']);
-  m.e.rede = async () => ({ ok: false }); await m.proxima(); assert.equal(m.e.recargas, 0, 'servidor com erro: continua esperando');
-  m.e.rede = async () => ({ ok: true }); m.e.visivel = 'hidden'; const n = m.e.pedidos.length; await m.proxima(); assert.equal(m.e.pedidos.length, n, 'fora da tela não consulta');
-  m.e.visivel = 'visible'; m.doc.get('visibilitychange')!(); await m.assentar(); assert.equal(m.e.recargas, 1, 'de volta à tela, confere na hora');
+  m.e.rede = async () => ({ status: 502 }); await m.proxima(); assert.equal(m.e.recargas, 0, 'servidor com erro: continua esperando');
+  m.e.rede = async () => ({ status: 404 }); m.e.visivel = 'hidden'; const n = m.e.pedidos.length; await m.proxima(); assert.equal(m.e.pedidos.length, n, 'fora da tela não consulta');
+  m.e.visivel = 'visible'; m.doc.get('visibilitychange')!(); await m.assentar(); assert.equal(m.e.recargas, 1, 'de volta à tela, confere na hora; aplicativo desligado também é resposta');
 });

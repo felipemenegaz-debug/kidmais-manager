@@ -9,8 +9,8 @@ import { Topo } from './pecas';
 const ROTA = '/equipe-app/api/historico';
 const E: Estilo = { item: a.registro, entre: a.entre, forte: a.forte, nota: a.nota, selo: a.chip, bom: a.ok, alerta: a.alerta, valor: a.valorGrande, form: a.registro, campo: a.campo, acoes: a.acoes, principal: a.botao, leve: a.secundario, erro: a.erro };
 
-/** Festas que já passaram e notas, um cartão por buffet: cada nota sai só das festas daquele buffet. */
-export function Historico({ aoPerderAcesso }: { aoPerderAcesso: () => void }) {
+/** Festas que já passaram e notas, um cartão por buffet: cada nota sai só das festas daquele buffet. `voltas` muda quando a conexão volta, e aí relê. */
+export function Historico({ aoPerderAcesso, voltas = 0 }: { aoPerderAcesso: () => void; voltas?: number }) {
   const [d, setD] = useState<HistoricoDoApp | null>(null), [erro, setErro] = useState(''), [vez, setVez] = useState(0), [paginas, setPaginas] = useState(1);
   useEffect(() => {
     let vale = true;
@@ -20,7 +20,7 @@ export function Historico({ aoPerderAcesso }: { aoPerderAcesso: () => void }) {
       if (r.status === 401) aoPerderAcesso(); else if (r.ok && j?.ok) { setD(j.data); setErro(''); } else setErro(j?.erro ?? 'Não foi possível abrir o histórico agora.');
     }).catch(() => { if (vale) setErro('Sem conexão. Confira sua internet e tente de novo.'); });
     return () => { vale = false; };
-  }, [vez, paginas, aoPerderAcesso]);
+  }, [vez, voltas, paginas, aoPerderAcesso]);
   const enviar = useCallback(async (c: Comando) => { const r = await postarPublico<HistoricoDoApp>(`${ROTA}?paginas=${paginas}`, c); if (!r.ok) { if (r.status === 409) setVez(v => v + 1); return r.erro; } setD(r.data); return null; }, [paginas]);
   return <><Topo titulo="Seu histórico" sub="As festas que já passaram e a nota de cada lado." />
     <main className={a.corpo} aria-busy={!d && !erro}>

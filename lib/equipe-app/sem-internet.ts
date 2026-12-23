@@ -23,11 +23,12 @@ button:focus-visible{outline:2px solid #5DE3B0;outline-offset:3px}
 function abrir(){location.reload()}
 document.querySelector('button').addEventListener('click',abrir);
 addEventListener('online',abrir);
+// Qualquer resposta abaixo de 500 diz que o servidor voltou, até a do aplicativo desligado. Com 5xx, continua esperando aqui.
 // Wi-Fi ligado sem saída para a internet não gera 'online': pergunta ao servidor em 5, 10, 20, 40 e depois a cada 60 segundos.
 function conferir(){
   if(document.visibilityState!=='visible')return Promise.resolve();
   const corte=new AbortController(),relogio=setTimeout(()=>corte.abort(),8000);
-  return fetch('/equipe-app/manifest.webmanifest',{cache:'no-store',signal:corte.signal}).then(r=>{if(r.ok)abrir()}).catch(()=>{}).then(()=>clearTimeout(relogio));
+  return fetch('/equipe-app/manifest.webmanifest',{cache:'no-store',signal:corte.signal}).then(r=>{if(r.status<500)abrir()}).catch(()=>{}).then(()=>clearTimeout(relogio));
 }
 function agendar(espera){setTimeout(()=>conferir().then(()=>agendar(Math.min(espera*2,60000))),espera)}
 agendar(5000);

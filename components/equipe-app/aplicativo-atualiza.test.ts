@@ -16,12 +16,12 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   g.window = { addEventListener: (n: string, f: () => void) => janela(n).add(f), removeEventListener: (n: string, f: () => void) => janela(n).delete(f), scrollTo() {}, history: { state: null, back() {}, pushState() {} } };
   g.fetch = async (_u: string, o: { signal: AbortSignal }) => { e.leituras += 1; const r = await Promise.race([e.proxima, new Promise<Error>(f => o.signal.addEventListener('abort', () => f(new Error('corte'))))]); if (r instanceof Error) throw r; return { status: r.status, ok: r.status === 200, json: async () => r.corpo }; };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const Convites = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null;
+  const Convites = () => null, Historico = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null;
   const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
   const c = carregarComponente('components/equipe-app/AppEquipe.tsx', {
     '@/components/acesso/token': { postarPublico: () => { e.conferencias += 1; return new Promise(() => {}); } }, '@/lib/equipe-app/textos': { MSG_LIGAR_PARCIAL: '' }, './AppEquipe.module.css': cssFalso,
     './Entrada': { Cadastro: Convites, ConfirmarEntrada: Convites, ENTRADA: '', Pronto: Convites, SemAcesso }, './Pedido': { PedirCadastro: Convites },
-    './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => e.codigo, useSegredo: () => e.segredo }, './Historico': { Historico: Convites }, './pecas': pecas,
+    './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => e.codigo, useSegredo: () => e.segredo }, './Historico': { Historico }, './pecas': pecas,
     './Telas': { Agenda, Convites, Detalhe, Perfil } });
   t.after(() => { c.desmontar(); t.mock.timers.reset(); Object.assign(g, antes); });
   const assentar = async () => { for (let k = 0; k < 4; k += 1) await new Promise(r => setImmediate(r)); };
@@ -32,7 +32,7 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   const botao = (a: unknown) => { const acao = elementos(a).find(n => n.type === Convites)!.props.acao as Elemento; return (acao.type as (p: object) => unknown)(acao.props); };
   const conexao = async (n: 'online' | 'offline') => { for (const f of [...janela(n)]) f(); t.mock.timers.tick(0); await assentar(); return pintar(); };
   const semLeitura = (a: unknown) => texto(elementos(a).find(n => n.type === 'p' && n.props.className === 'semLeitura'));
-  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, conexao, semLeitura };
+  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, Historico, conexao, semLeitura };
 }
 
 test('convite novo aparece em um minuto com o aplicativo aberto, e o menu mostra quantos esperam', async (t) => {
@@ -117,4 +117,39 @@ test('com o pedido de cadastro na frente, a volta da conexão não mexe na tela'
   const m = await montar(t as never, new Error('sem rede'), 'ABCDEF');
   await m.pintar(); await m.conexao('online'); assert.equal(m.e.leituras, 1);
   m.e.codigo = null; await m.pintar(); m.e.proxima = dados([]); await m.conexao('online'); assert.equal(m.e.leituras, 2, 'sem o pedido, tenta');
+});
+
+test('no Histórico, o aviso não dá a hora de outra leitura, e a volta da conexão relê os registros', async (t) => {
+  const m = await montar(t as never), hist = (a: unknown) => elementos(a).find(n => n.type === m.Historico)!; let a = await m.pintar();
+  (elementos(elementos(a).find(n => n.type === 'nav')).find(n => n.type === 'button' && /Histórico/.test(texto(n)))!.props.onClick as () => void)(); a = await m.pintar();
+  const antes = hist(a).props.voltas as number; assert.equal((hist(await m.passar(60_000))).props.voltas, antes, 'releitura comum não recarrega o histórico');
+  a = await m.conexao('offline'); assert.equal(m.semLeitura(a), 'Sem conexão. O que aparece aqui pode ter mudado.');
+  assert.equal(hist(await m.conexao('online')).props.voltas, antes + 1);
+});
+
+test('queda no meio da resposta conta como falta de conexão', async (t) => {
+  const m = await montar(t as never); await m.pintar(); const antes = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+  Object.defineProperty(globalThis, 'navigator', { value: { onLine: false }, configurable: true }); t.after(() => Object.defineProperty(globalThis, 'navigator', antes));
+  m.e.proxima = { status: 200, corpo: null }; assert.match(m.semLeitura(await m.passar(60_000)), /^Sem conexão\./);
+});
+
+test('não abriu e o navegador não avisa a volta: tenta sozinho, cada vez mais espaçado, só na tela', async (t) => {
+  const m = await montar(t as never, new Error('sem rede')); await m.pintar(); let n = 1;
+  for (const s of [5, 10, 20, 40, 60, 60]) { await m.passar(s * 1000 - 1); assert.equal(m.e.leituras, n, 'antes de ' + s); await m.passar(1); n += 1; assert.equal(m.e.leituras, n, 'em ' + s); }
+  m.e.visivel = 'hidden'; await m.passar(300_000); assert.equal(m.e.leituras, n);
+  m.e.visivel = 'visible'; m.e.proxima = dados([convite('c8')]); assert.deepEqual(m.idsDe(await m.passar(60_000)), ['c8']);
+});
+
+test('erro respondido pelo servidor ao abrir não fica repetindo sozinho', async (t) => {
+  const m = await montar(t as never, { status: 500, corpo: null }); await m.pintar(); await m.passar(300_000); assert.equal(m.e.leituras, 1);
+});
+
+test('registro da tela sem conexão: uma vez só; se falhou, a leitura seguinte tenta de novo', async (t) => {
+  const antes = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!, pedidos: unknown[][] = []; let falhar = true; const g = globalThis as Record<string, unknown>, janela = g.window;
+  g.window = { addEventListener() {} }; Object.defineProperty(globalThis, 'navigator', { value: { serviceWorker: { register: async (...a: unknown[]) => { pedidos.push(a); if (falhar) throw new Error('queda'); } } }, configurable: true });
+  t.after(() => { Object.defineProperty(globalThis, 'navigator', antes); g.window = janela; });
+  const n = carregarComponente('components/equipe-app/navegador.ts', { '@/lib/equipe-app/codigo': { aoChegar() {} } }).modulo as { prepararSemInternet: () => void }, assentar = () => new Promise(r => setImmediate(r));
+  n.prepararSemInternet(); n.prepararSemInternet(); await assentar(); assert.equal(pedidos.length, 1);
+  falhar = false; n.prepararSemInternet(); await assentar(); n.prepararSemInternet(); await assentar(); assert.equal(pedidos.length, 2);
+  assert.deepEqual(pedidos[1], ['/equipe-app/sw.js', { scope: '/equipe-app', updateViaCache: 'none' }]);
 });

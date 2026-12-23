@@ -49,7 +49,11 @@ export function useInstalacao() {
 }
 export async function instalar() { const p = pedido; if (!p) return; pedido = null; await p.prompt().catch(() => undefined); instalacao.forEach(f => f()); }
 
-/** Registra a tela "Sem conexão" para a próxima abertura sem internet (lib/equipe-app/sem-internet.ts). Sem suporte, nada muda. */
+/** Registra a tela "Sem conexão" para a próxima abertura sem internet (lib/equipe-app/sem-internet.ts). Sem suporte, nada muda.
+ * Chamada a cada leitura que deu certo: registra uma vez, e só tenta de novo se o registro falhou. */
+let preparado = false;
 export function prepararSemInternet() {
-  if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/equipe-app/sw.js', { scope: '/equipe-app', updateViaCache: 'none' }).catch(() => undefined);
+  if (preparado || !('serviceWorker' in navigator)) return;
+  preparado = true;
+  void navigator.serviceWorker.register('/equipe-app/sw.js', { scope: '/equipe-app', updateViaCache: 'none' }).catch(() => { preparado = false; });
 }

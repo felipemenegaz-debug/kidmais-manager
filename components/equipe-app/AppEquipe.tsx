@@ -15,7 +15,7 @@ import { Agenda, Convites, Detalhe, Perfil } from './Telas';
  * Aplicativo do freelancer (M02-F5a). Com link na mão, primeiro confere o link; sem link, abre pela sessão do aparelho. Todo dado vem
  * do servidor a cada abertura; nada fica guardado no aparelho além do cookie da sessão.
  */
-type Tela = { t: 'carregando' } | { t: 'fora'; mensagem?: string } | { t: 'falha'; mensagem: string; segredo: string | null }
+type Tela = { t: 'carregando' } | { t: 'fora'; mensagem?: string } | { t: 'falha'; mensagem: string; segredo: string | null; semResposta?: boolean }
   | { t: 'link'; s: Situacao; segredo: string } | { t: 'pronto'; d: DadosDoApp } | { t: 'dentro'; d: DadosDoApp };
 type Aba = 'convites' | 'agenda' | 'historico' | 'perfil';
 const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'], ['historico', 'Histórico', 'historico'], ['perfil', 'Perfil', 'perfil']] as const;
@@ -24,6 +24,8 @@ const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'
 const RELER_MS = 60_000, ESPERA_MS = 15_000;
 /** Status de quem não teve resposta: sem rede, ou servidor que não respondeu a tempo. */
 const SEM_REDE = 0, DEMOROU = -1;
+/** Sem abrir por falta de resposta, tenta de novo em 5, 10, 20, 40 e depois a cada 60 segundos. */
+const esperaDaTentativa = (n: number) => Math.min(5_000 * 2 ** n, 60_000);
 
 async function lerInicio(): Promise<{ status: number; d?: DadosDoApp; erro: string }> {
   const corte = new AbortController(), relogio = setTimeout(() => corte.abort(), ESPERA_MS);
@@ -38,17 +40,17 @@ const horaDe = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', min
 /** De quando são os dados que ficaram na tela: a hora e, se já virou o dia, a data. */
 function textoSemLeitura(motivo: 'conexao' | 'servidor', lida: Date | null) {
   const agora = new Date(), dia = lida && lida.toDateString() !== agora.toDateString() ? `de ${lida.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}, ` : 'das ';
-  return `${motivo === 'conexao' ? 'Sem conexão.' : 'Não deu para atualizar.'}${lida ? ` Estes dados são ${dia}${horaDe(lida)}.` : ''}`;
+  return { motivo: motivo === 'conexao' ? 'Sem conexão.' : 'Não deu para atualizar.', hora: lida ? `Estes dados são ${dia}${horaDe(lida)}.` : '' };
 }
 
 const noDetalhe = (estado: unknown) => (estado as { detalheEquipe?: boolean } | null)?.detalheEquipe === true;
 
 export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Versoes }) {
   const segredo = useSegredo(), codigo = useCodigo();
-  const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState('');
+  const [tela, setTela] = useState<Tela>({ t: 'carregando' }), [aba, setAba] = useState<Aba>('convites'), [abertoId, setAbertoId] = useState<string | null>(null), [aviso, setAviso] = useState<{ motivo: string; hora: string } | null>(null), [voltas, setVoltas] = useState(0);
   const [linkUsado, setLinkUsado] = useState<string | null>(null);
   const [atualizando, setAtualizando] = useState(false), [lidoAs, setLidoAs] = useState('');
-  const vez = useRef(0), comLink = useRef(false), lendo = useRef(false), raiz = useRef<HTMLDivElement>(null), lida = useRef<Date | null>(null);
+  const vez = useRef(0), comLink = useRef(false), lendo = useRef(false), raiz = useRef<HTMLDivElement>(null), lida = useRef<Date | null>(null), avisado = useRef(false), tentativas = useRef(0);
 
   /**
    * Abre pela sessão. 'pronto' mostra antes a tela de instalar; 'reler' é a releitura com o aplicativo já aberto: sem conexão, fica o que
@@ -59,45 +61,50 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     if (modo === 'reler' && comLink.current) return false;
     const n = ++vez.current, r = await lerInicio();
     if (n !== vez.current) return false;
-    if (r.d) lida.current = new Date();
+    if (r.d) { lida.current = new Date(); prepararSemInternet(); }
     // A leitura pode terminar bem depois de a conexão cair: aí o aviso fica, com a hora nova.
-    setAviso(r.d && navigator.onLine === false ? textoSemLeitura('conexao', lida.current) : '');
+    const desligado = navigator.onLine === false;
+    setAviso(r.d && desligado ? textoSemLeitura('conexao', lida.current) : null);
+    // Voltou depois de um aviso: o Histórico tem leitura própria e relê também.
+    if (r.d && !desligado && avisado.current) { avisado.current = false; setVoltas(v => v + 1); }
     if (r.d) setTela({ t: modo === 'pronto' ? 'pronto' : 'dentro', d: r.d });
     else if (r.status === 401) { setAbertoId(null); setTela({ t: 'fora', mensagem: modo === 'reler' ? r.erro : undefined }); }
-    else if (modo === 'reler') setAviso(textoSemLeitura(r.status === SEM_REDE ? 'conexao' : 'servidor', lida.current));
-    else setTela({ t: 'falha', mensagem: r.erro, segredo: null });
+    else if (modo === 'reler') { avisado.current = true; setAviso(textoSemLeitura(r.status === SEM_REDE || desligado ? 'conexao' : 'servidor', lida.current)); }
+    else setTela({ t: 'falha', mensagem: r.erro, segredo: null, semResposta: r.status <= SEM_REDE });
     return !!r.d;
   }, []);
   const conferir = useCallback(async (s: string) => {
     const n = ++vez.current, r = await postarPublico<Situacao>(ENTRADA, { acao: 'ver', segredo: s });
     if (n !== vez.current) return;
-    if (!r.ok) return setTela({ t: 'falha', mensagem: r.erro, segredo: s });
+    if (!r.ok) return setTela({ t: 'falha', mensagem: r.erro, segredo: s, semResposta: r.status === SEM_REDE });
     setAbertoId(null);
     if (r.data.situacao === 'JA_ENTROU') { trocarSegredo(null); return; }
     setTela({ t: 'link', s: r.data, segredo: s });
   }, []);
   const tentar = useCallback((s: string | null) => { setTela({ t: 'carregando' }); void (s ? conferir(s) : abrir()); }, [conferir, abrir]);
-  useEffect(() => { prepararSemInternet(); }, []);
   useEffect(() => { comLink.current = !!segredo; }, [segredo]);
   useEffect(() => {
     if (segredo === undefined) return;
     const t = setTimeout(() => { void (segredo ? conferir(segredo) : abrir()); }, 0);
     return () => clearTimeout(t);
   }, [segredo, conferir, abrir]);
-  // Não abriu e a conexão voltou: tenta sozinho. Com o pedido de cadastro na frente, não: tiraria o foco de quem está digitando.
+  // Não abriu: tenta sozinho quando a conexão volta e, sem resposta, de tempos em tempos (Wi-Fi ligado sem internet não avisa a volta).
+  // Sem passar por "Abrindo…", para não mexer no foco a cada tentativa. Com o pedido de cadastro na frente, não: tiraria o foco de quem está digitando.
   useEffect(() => {
-    if (tela.t !== 'falha' || codigo) return;
-    const s = tela.segredo, voltou = () => tentar(s);
+    if (tela.t !== 'falha') { if (tela.t !== 'carregando') tentativas.current = 0; return; }
+    if (codigo) return;
+    const s = tela.segredo, voltou = () => void (s ? conferir(s) : abrir());
     window.addEventListener('online', voltou);
-    return () => window.removeEventListener('online', voltou);
-  }, [tela, codigo, tentar]);
+    const relogio = tela.semResposta ? setInterval(() => { if (document.visibilityState === 'visible') { tentativas.current += 1; voltou(); } }, esperaDaTentativa(tentativas.current)) : undefined;
+    return () => { window.removeEventListener('online', voltou); clearInterval(relogio); };
+  }, [tela, codigo, conferir, abrir]);
   // De volta ao aplicativo, quando a conexão volta e a cada minuto com ele na tela: relê, para o convite novo aparecer e o vencido sair.
   // Durante uma leitura pedida no botão, não: ela seria descartada.
   const dentro = tela.t === 'dentro';
   useEffect(() => {
     if (!dentro) return;
     const reler = () => { if (document.visibilityState === 'visible' && !lendo.current) void abrir('reler'); };
-    const caiu = () => setAviso(textoSemLeitura('conexao', lida.current));
+    const caiu = () => { avisado.current = true; setAviso(textoSemLeitura('conexao', lida.current)); };
     document.addEventListener('visibilitychange', reler); window.addEventListener('online', reler); window.addEventListener('offline', caiu);
     const relogio = setInterval(reler, RELER_MS);
     return () => { document.removeEventListener('visibilitychange', reler); window.removeEventListener('online', reler); window.removeEventListener('offline', caiu); clearInterval(relogio); };
@@ -151,9 +158,9 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   else { const acao = <Atualizar lendo={atualizando} lidoAs={lidoAs} aoTocar={() => void atualizarAgora()} />, n = tela.d.convites.length; conteudo = <>
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
-        : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} />
+        : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
         : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
-    <div className={e.rodape}><div role="status">{aviso && <p className={e.semLeitura}>{aviso}</p>}</div>
+    <div className={e.rodape}><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder</span></span>}</button>)}</nav></div>
     <p className={e.soLeitor} role="status">{n > 0 ? `${n === 1 ? '1 convite' : n + ' convites'} para responder.` : ''}</p>
   </>; }
