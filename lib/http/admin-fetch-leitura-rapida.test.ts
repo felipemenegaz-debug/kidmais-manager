@@ -186,8 +186,8 @@ test('leitura administrativa que só cita uma rota de renovação: confirmação
 
 test('leitura fora de /api/admin/: a regra da base, que olha o endereço inteiro, inclusive com a sessão mudando no meio', async () => {
     const ABSOLUTA = `https://kidmais.test${SESSAO}`;
-    const comPosterior: Array<string | URL> = ['api/admin/autenticacao', 'api/admin/perfil/senha', 'api/admin/x', COM_PREVIA, 'https://kidmais.test/api/admin/x'];
-    const semPosterior: Array<string | URL> = [`${COM_PREVIA}?volta=${SESSAO}`, `${COM_PREVIA}?volta=${SENHA}`, `/api/admin/../x?volta=${SESSAO}`, ABSOLUTA, new URL(ABSOLUTA)];
+    const comPosterior: Array<string | URL> = ['api/admin/autenticacao', 'api/admin/perfil/senha', 'api/admin/x', COM_PREVIA, 'https://kidmais.test/api/admin/x', `/api/admin/../x?volta=${SESSAO}`];
+    const semPosterior: Array<string | URL> = [`${COM_PREVIA}?volta=${SESSAO}`, `${COM_PREVIA}?volta=${SENHA}`, ABSOLUTA, new URL(ABSOLUTA)];
     for (const url of [...comPosterior, ...semPosterior]) {
         const posterior = comPosterior.includes(url);
         const a = ambiente();

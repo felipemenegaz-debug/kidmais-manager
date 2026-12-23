@@ -256,7 +256,8 @@ export type LinhaAbertaPix = {
   /** C2: só os nomes que a equipe precisa para reconhecer a linha (sem documento nem contato). */
   cliente: string; festa: string; dataEvento: string | null; totalParcelas: number;
   /** A cobrança Pix nossa da linha: valor e vencimento enviados ao provedor. */
-  cobrancaId: string; valorCentavos: number; vencimento: string;
+  /** cobrancaEstado: situação da cobrança aqui (encerrada ou já paga tem frase própria na tela). */
+  cobrancaId: string; cobrancaEstado: string; valorCentavos: number; vencimento: string;
   /** Resumo já gravado na linha (só identificadores do provedor, situação e valores; sem documento, credencial nem token). */
   evidencias: string[]; evidenciasTotal: number;
   /** O crédito sugerido (só em PRONTO): id do pagamento no provedor, valor, tarifa e data. */
@@ -307,11 +308,11 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
       id: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR'; criado: string; parcela_id: string; numero_parcela: number; parcela_vencimento: string;
       pagamento_id: string; contrato_id: string | null; cobranca_id: string; valor_centavos: string; vencimento: string; evidencias: string[];
       evidencias_total: number; sugestao_pagamento_id: string | null; sugestao_valor_centavos: string | null; sugestao_taxa_centavos: string | null;
-      sugestao_pago_em: string | null; cliente: string; festa: string; data_evento: string | null; total_parcelas: number;
+      sugestao_pago_em: string | null; cobranca_estado: string; cliente: string; festa: string; data_evento: string | null; total_parcelas: number;
     }>(
       `SELECT l.id::text, l.revisao, l.tipo, to_char(l.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS criado,
               l.parcela_id::text, c.numero_parcela, c.parcela_vencimento::text, c.pagamento_id::text, v.contrato_id::text,
-              c.id::text AS cobranca_id, c.valor_centavos::text, c.vencimento::text, l.evidencias, l.evidencias_total,
+              c.id::text AS cobranca_id, c.estado AS cobranca_estado, c.valor_centavos::text, c.vencimento::text, l.evidencias, l.evidencias_total,
               l.sugestao_pagamento_id, l.sugestao_valor_centavos::text, l.sugestao_taxa_centavos::text, l.sugestao_pago_em::text,
               COALESCE(cli.nome_completo, 'Cliente') AS cliente,
               COALESCE(NULLIF(v.snapshot #>> '{evento,pacote,nome}', ''), pac.nome, 'Festa') AS festa,
@@ -339,7 +340,7 @@ export async function linhasAbertasPix(deps: DepsPix, sessao: SessaoPix, pedido:
         linhaId: l.id, revisao: l.revisao, tipo: l.tipo, abertaEm: l.criado,
         parcelaId: l.parcela_id, numeroParcela: Number(l.numero_parcela), parcelaVencimento: l.parcela_vencimento, pagamentoId: l.pagamento_id,
         contratoId: l.contrato_id, cliente: l.cliente, festa: l.festa, dataEvento: l.data_evento, totalParcelas: Number(l.total_parcelas),
-        cobrancaId: l.cobranca_id, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
+        cobrancaId: l.cobranca_id, cobrancaEstado: l.cobranca_estado, valorCentavos: Number(l.valor_centavos), vencimento: l.vencimento,
         evidencias: [...l.evidencias], evidenciasTotal: l.evidencias_total,
         // r23 P2: a sugestão só vale na linha PRONTO de agora e completa. Linha que desceu para CONFERIR guarda os campos
         // da sugestão antiga (registrarLinha não os apaga, de propósito); a lista nunca os devolve.

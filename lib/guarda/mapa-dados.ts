@@ -160,6 +160,22 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   fornecedores: { EMPRESA: "nome servicos telefone email observacoes" },
   festa_fornecimentos: { CONTRATO: "item observacao", SEM_DADO_PESSOAL: "situacao" },
   fornecedor_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
+  // 171 (aplicativo do freelancer): a pessoa da equipe e o responsável dela (16 e 17 anos) não são clientes do buffet; como o
+  // cadastro do profissional da 167, ficam fora da guarda dos clientes (a exclusão a pedido do profissional é fluxo próprio,
+  // marcado nos vínculos e nas sessões). Hashes, versões, tipos, origens e motivos são técnicos; `dados` do histórico nunca leva
+  // CPF, nascimento nem segredo (comentário da 171) e acompanha a pessoa.
+  equipe_pessoas: { EMPRESA: "cpf nome email telefone responsavel_nome responsavel_telefone", SEM_DADO_PESSOAL: "privacidade_versao termos_versao" },
+  equipe_app_links: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_pessoa_vinculos: { SEM_DADO_PESSOAL: "motivo_fim" },
+  equipe_app_sessoes: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_app_eventos: { EMPRESA: "dados", SEM_DADO_PESSOAL: "tipo origem" },
+  // 180 (histórico e nota): observação e contestação são texto livre sobre a pessoa; o registro é do buffet.
+  equipe_escala_fatos: { HISTORICO: "observacao contestacao resposta", SEM_DADO_PESSOAL: "tipo lado" },
+  equipe_escala_fato_eventos: { HISTORICO: "texto", SEM_DADO_PESSOAL: "acao lado tipo" },
+  // 178 (cadastro pelo aplicativo): pedido (apagado na decisão) e endereço são da pessoa da equipe, não de cliente do buffet.
+  equipe_cadastro_codigos: { SEM_DADO_PESSOAL: "codigo" },
+  equipe_cadastro_pedidos: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "estado privacidade_versao" },
+  equipe_pessoa_enderecos: { EMPRESA: "cep logradouro numero complemento bairro cidade uf" },
   // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
   // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
   // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).
@@ -336,6 +352,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   whatsapp_atendimento_status: { SEM_DADO_PESSOAL: "ambiente estado provedor_id" },
   whatsapp_atendimento_status_colisoes: { SEM_DADO_PESSOAL: "ambiente provedor_id" },
   whatsapp_conexoes: { EMPRESA: "ambiente business_id credencial_cifrada credencial_iv credencial_tag escopos meta_app_id motivo_desconexao nome_verificado numero_exibicao phone_number_id status token_tipo waba_id" },
+  // 173. Dados do perfil comercial e do provedor, inclusive linhas próprias da plataforma.
+  whatsapp_revisoes_nome: { EMPRESA: "ambiente app_id decisao motivo nome numero waba_id" },
   whatsapp_onboarding_tentativas: { EMPRESA: "ambiente business_id erro_codigo phone_number_id state_hash status waba_id" },
 // </mapa>
 };

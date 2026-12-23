@@ -55,7 +55,9 @@ export const comandoEquipeSchema = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('mais_vagas'), ...daVaga, quantidade: z.number().int().min(1).max(60), confirmarAvisos: z.boolean().default(false) }).strict(),
   // M02-F1c.2: cria em lote as vagas que faltam pela regra do pacote. A tela devolve a revisão da regra e a prévia que viu
   // (função → quantas faltavam) e escolhe quantas criar de cada função (zero ou menos que o déficit valem). Nunca valor.
-  z.object({ acao: z.literal('aplicar_sugestao'), ...base, regraRevisao: z.number().int().min(1),
+  // M02-F1c.4 r2 (P2-1 do Astra): regraId diz QUAL regra a tela viu (duas revisões do pacote podem ter regras com a mesma
+  // revisão). Opcional só para o pedido montado antes do campo existir: já concluído, a repetição devolve o resultado; novo, 409.
+  z.object({ acao: z.literal('aplicar_sugestao'), ...base, regraId: uuid.optional(), regraRevisao: z.number().int().min(1),
     previa: z.array(z.object({ chave: texto(1, 60), faltam: z.number().int().min(0).max(99) }).strict()).max(20),
     selecao: z.array(z.object({ chave: texto(1, 60), quantidade: z.number().int().min(0).max(99) }).strict()).max(20),
     confirmarAvisos: z.boolean().default(false) }).strict(),

@@ -64,7 +64,13 @@ export const RETRATO_168 = "lib/exportacao/colunas-esperadas-168.json";
 export const RETRATO_169 = "lib/exportacao/colunas-esperadas-169.json";
 /** 172 (fornecedores da festa): o da 169 com fornecedores, festa_fornecimentos e fornecedor_eventos. */
 export const RETRATO_172 = "lib/exportacao/colunas-esperadas-172.json";
-// A 175 (chamada em lote da equipe) acrescenta festa_vaga_ofertas.chamada_id (uuid, sem dado pessoal).
+/** 177 (opção de somar o Pix ao desconto do dia): o da 172 com empresa_regras_pagamento.pix_avista_soma_dia. */
+export const RETRATO_177 = "lib/exportacao/colunas-esperadas-177.json";
+/** 176 (prazo de quitação do Pix): o da 177 com empresa_pix_prazo_quitacao e contrato_versoes.prazo_quitacao_pix_dias. */
+export const RETRATO_176 = "lib/exportacao/colunas-esperadas-176.json";
+/** 180 (histórico e nota do freelancer): o da 176 com equipe_escala_fatos e equipe_escala_fato_eventos (sem pessoa_id). */
+export const RETRATO_180 = "lib/exportacao/colunas-esperadas-180.json";
+/** 175 (chamada em lote da equipe): o da 180 com festa_vaga_ofertas.chamada_id (uuid, sem dado pessoal). */
 export const RETRATO_175 = "lib/exportacao/colunas-esperadas-175.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";

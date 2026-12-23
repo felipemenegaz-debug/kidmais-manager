@@ -20,6 +20,8 @@ export const DIAS_MAXIMO = 180;
 export const MSG_PERIODO_INVALIDO = 'Período inválido. Confira as datas.';
 
 export type Periodo = { de: string; ate: string; ajustado: boolean };
+/** M02-F1c.5: quantas festas existem depois do fim do período e a data da próxima (AAAA-MM-DD). Só contagem e data. */
+export type FestasDepois = { festas: number; proxima: string };
 
 function somarDias(data: string, dias: number) {
   const d = new Date(data + 'T12:00:00Z');

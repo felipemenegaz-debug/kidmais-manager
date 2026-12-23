@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sugerirParcelamentoPix as sugerir } from './sugestao-pix.ts';
+import { recusaVencimentoUnico, sugerirParcelamentoPix as sugerir } from './sugestao-pix.ts';
 import { calcularCondicaoComercial } from '../../comercial/condicao-pagamento.ts';
 import { validarPlanoPagamento } from './financeiro-core.ts';
 
@@ -93,4 +93,41 @@ test('validador final preserva PIX_APOS_DATA_FESTA mesmo se sugestão for adulte
   const s = sugerir(100, '2027-02-01', '2027-01-01');
   s.plano.parcelas[0].vencimento = '2027-02-02';
   assert.throws(() => validarPlanoPagamento(100, s.plano, s.dataFesta), { code: 'PIX_APOS_DATA_FESTA' });
+});
+test('D-BX-5: parcelas depois do prazo não são criadas; menos parcelas de valor maior, mesmo total', () => {
+  const sem = sugerir(9700, '2027-01-20', '2026-09-20'), com = sugerir(9700, '2027-01-20', '2026-09-20', {}, 7);
+  assert.equal(sem.quantidadeParcelas, 4); assert.equal(com.quantidadeParcelas, 3);
+  assert.equal(datas(com).at(-1), '2026-12-20'); assert(valores(com)[0] > valores(sem)[0]);
+  assert.deepEqual(com.prazoQuitacao, { dias: 7, dataPrazo: '2027-01-13', dataLimite: '2027-01-13', prazoVencido: false });
+  assert(!('prazoQuitacao' in sem), 'contrato antigo: mesma resposta, mesmo hash'); reconciliar(com);
+});
+test('D-BX-5: 0 dia é o dia da festa e a data exata do prazo ainda cabe', () => {
+  assert.deepEqual(datas(sugerir(9700, '2027-01-20', '2026-09-20', {}, 0)), datas(sugerir(9700, '2027-01-20', '2026-09-20')));
+  assert.equal(datas(sugerir(9700, '2027-01-27', '2026-09-20', {}, 7)).at(-1), '2027-01-20');
+  assert.equal(datas(sugerir(9700, '2027-01-26', '2026-09-20', {}, 7)).at(-1), '2026-12-20');
+});
+test('D-BX-5: nenhuma data mensal cabe, o saldo vence no prazo; prazo já vencido volta ao dia da festa', () => {
+  const curto = sugerir(9700, '2026-10-22', '2026-09-20', { entrada: 2000 }, 7);
+  assert.deepEqual(datas(curto), ['2026-09-20', '2026-10-15']); assert.deepEqual(valores(curto), [2000, 7700]); reconciliar(curto);
+  const hoje = sugerir(9700, '2026-09-27', '2026-09-20', { entrada: 2000 }, 7);
+  assert.deepEqual([hoje.prazoQuitacao?.prazoVencido, datas(hoje).at(-1)], [false, '2026-09-20'], 'prazo hoje ainda não passou');
+  const vencido = sugerir(9700, '2026-09-26', '2026-09-20', { entrada: 2000 }, 7);
+  assert.deepEqual([vencido.prazoQuitacao?.prazoVencido, datas(vencido).at(-1)], [true, '2026-09-26']); reconciliar(vencido);
+});
+test('D-BX-5: quantidade que só cabia até a festa vira contraproposta citando o prazo', () => {
+  assert.equal(sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 4 }).contraproposta, false);
+  const s = sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 4 }, 7);
+  assert.equal(s.contraproposta, true); assert.match(s.motivo!, /prazo de quitação \(13\/01\/2027\)/); reconciliar(s);
+});
+test('D-BX-5: consulta depois do prazo que valia na assinatura não usa a exceção em silêncio: vem marcada', () => {
+  const s = sugerir(9700, '2027-01-20', '2027-01-14', { entrada: 2000 }, 7, '2027-01-10');
+  assert.deepEqual([s.prazoQuitacao?.prazoVencido, s.prazoQuitacao?.prazoPerdido, datas(s).at(-1)], [false, true, '2027-01-20']); reconciliar(s);
+  const excecao = sugerir(9700, '2027-01-20', '2027-01-15', { entrada: 2000 }, 7, '2027-01-14');
+  assert.deepEqual([excecao.prazoQuitacao?.prazoVencido, excecao.prazoQuitacao?.prazoPerdido], [true, undefined]);
+});
+test('condição com um único vencimento é recusada com o que falta informar; duas ou mais seguem', () => {
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2026-10-22', '2026-09-20', {}, 7))!, /\(15\/10\/2026\)\. Informe uma entrada para dividir/);
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2027-01-20', '2026-09-20', { quantidadeParcelas: 1 }, 7))!, /Informe uma entrada ou mais parcelas/);
+  assert.match(recusaVencimentoUnico(sugerir(9700, '2027-01-20', '2026-09-20', { entrada: 9700 }, 7))!, /entrada menor que o total/);
+  for (const s of [sugerir(9700, '2026-10-22', '2026-09-20', { entrada: 2000 }, 7), sugerir(9700, '2027-01-20', '2026-09-20')]) assert.equal(recusaVencimentoUnico(s), null);
 });

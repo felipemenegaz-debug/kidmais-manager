@@ -6,13 +6,13 @@ import * as core from './financeiro-core.ts';
 import * as condicao from './condicao-contratual.ts';
 import * as historico from './pagamento-historico.ts';
 import { distribuirCentavos } from './alteracao-financeira-core.ts';
-import { sugerirParcelamentoPix } from './sugestao-pix.ts';
+import { recusaVencimentoUnico, sugerirParcelamentoPix } from './sugestao-pix.ts';
 import { PagamentoServiceError } from './errors.ts';
 import { hashSnapshotContrato } from '../../contratos/services/snapshot-core.ts';
 import type { CriarPagamentoInput, SugerirPagamentoInput, SugestaoPagamentoResult, PlanoPagamentoInput, PagamentoDetalhe } from './models';
 
 // Exercita o serviço real com repositórios em memória; nenhum pool/credencial é carregado.
-function servico(existente = false, forma = 'PIX_PARCELADO') {
+function servico(existente = false, forma = 'PIX_PARCELADO', prazoDias: number | null = null) {
   const escritas: string[] = [];
   const snapshot = { evento: { data: '2027-06-15' }, comercial: { valorFinalContrato: 9700, formaPagamentoPretendida: forma } };
   const versao = { id: 'v', contratoId: 'c', status: 'ASSINADA', assinadoEm: '2026-09-20', numeroVersao: 1,
@@ -30,7 +30,7 @@ function servico(existente = false, forma = 'PIX_PARCELADO') {
     './financeiro-core': core,
     './condicao-contratual': condicao,
     './pagamento-historico': historico,
-    './sugestao-pix': { sugerirParcelamentoPix },
+    './sugestao-pix': { recusaVencimentoUnico, sugerirParcelamentoPix },
     './errors': { PagamentoServiceError },
     '../../contratos/services/snapshot-core': { hashSnapshotContrato },
     '../../db/postgres': { withTransaction: async (fn: (tx: unknown) => unknown) => fn(tx) },
@@ -42,6 +42,7 @@ function servico(existente = false, forma = 'PIX_PARCELADO') {
     '../../contratos/repositories': {
       buscarContratoPorFechamentoId: async () => contrato, buscarContratoPorId: async () => contrato,
       buscarVersaoCorrente: async () => versao, buscarVersaoPorId: async () => versao,
+      lerPrazoQuitacaoDaVersao: async (id: string) => { assert.equal(id, 'v'); return prazoDias; },
     },
     '../../fechamentos/repositories': {
       buscarFechamentoPorIdParaAtualizacao: async () => fechamento,
@@ -232,4 +233,26 @@ test('sugestão exige ator administrativo e não muda cartão ou PIX à vista', 
   const s = servico();
   await assert.rejects(s.automatico(automatico(), { origem: 'TESTE' }), { code: 'SUGESTAO_PIX_NAO_PERMITIDA' });
   assert.deepEqual(s.escritas, []);
+});
+test('D-BX-5: a sugestão respeita o prazo gravado na versão e a confirmação grava as datas até ele', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 8, 20, 15) });
+  // Festa 15/06/2027: sem prazo a última mensal é 20/05; com 30 dias (16/05) é 20/04, com menos parcelas de valor maior.
+  const ultima = async (dias: number | null) => {
+    const s = servico(false, 'PIX_PARCELADO', dias), preview = await s.automatico(automatico(), contextoAdmin);
+    assert('sugestao' in preview);
+    const { sugestao } = preview;
+    const salvo = await s.automatico({ ...automatico(), plano: { ...automatico().plano, confirmacao: { hash: sugestao.hash, dataReferencia: sugestao.dataReferencia } } }, contextoAdmin);
+    assert('detalhe' in salvo);
+    assert.equal(salvo.detalhe.parcelas.reduce((soma, p) => soma + Math.round(p.valorPrevisto * 100), 0), 970_000);
+    return { n: salvo.detalhe.parcelas.length, data: salvo.detalhe.parcelas.at(-1)!.vencimento, hash: sugestao.hash, comPrazo: 'prazoQuitacao' in sugestao };
+  };
+  const sem = await ultima(null), com = await ultima(30);
+  assert.deepEqual([sem.n, sem.data, sem.comPrazo], [8, '2027-05-20', false]);
+  assert.deepEqual([com.n, com.data, com.comPrazo], [7, '2027-04-20', true]);
+  assert.notEqual(sem.hash, com.hash);
+});
+test('D-BX-5: parcela marcada à mão depois do prazo é aceita até o dia da festa', async () => {
+  const s = servico(false, 'PIX_PARCELADO', 30);
+  const criado = await s.criar({ fechamentoId: 'f', plano: plano('2027-06-15') }, contextoAdmin);
+  assert.equal(criado.detalhe.parcelas.at(-1)!.vencimento, '2027-06-15');
 });

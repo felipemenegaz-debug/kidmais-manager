@@ -1,5 +1,6 @@
 'use client';
 import { dialogo } from '@/components/JanelaConfirmacao';
+import { textoPercentualDaForma } from '@/lib/comercial/condicao-pagamento';
 import { analisarRevisao } from '@/lib/contratos/services/alteracoes';
 import { MOTIVOS_PERDA } from '@/lib/oportunidades/modelo';
 import { TEXTO_ASSINADO_EM_PAPEL, dataCivilBr, versaoConferenciaImportada } from '@/lib/contratos/assinatura-papel';
@@ -719,7 +720,7 @@ export default function ContratoAdmin() {
  <h2>Contratante e pagamento</h2><dl className={styles.dados}>
  <div><dt>Contratante</dt><dd>{snap.contratante.nomeCompleto}{snap.contratante.email ? ` · ${snap.contratante.email}` : ''}</dd></div>
  <div><dt>{temVigente ? 'Valor do contrato' : 'Valor proposto'}</dt><dd><strong>{formatarMoeda(snap.comercial.valorFinalContrato)}</strong> · {formatarFormaPagamento(snap.comercial.formaPagamentoPretendida)}</dd></div>
- {snap.comercial.valorBaseComercial != null && <div><dt>Base</dt><dd>{formatarMoeda(snap.comercial.valorBaseComercial)} · desconto: {snap.comercial.descontoFormaPagamentoPercentual}%</dd></div>}
+ {snap.comercial.valorBaseComercial != null && <div><dt>Base</dt><dd>{formatarMoeda(snap.comercial.valorBaseComercial)} · desconto: {textoPercentualDaForma({ descontoFormaPagamentoPercentual: snap.comercial.descontoFormaPagamentoPercentual ?? 0, valorDescontoFormaPagamento: snap.comercial.valorDescontoFormaPagamento ?? 0, baseDescontoFormaPagamento: snap.comercial.baseDescontoFormaPagamento }, formatarMoeda)}</dd></div>}
  {snap.comercial.condicaoPagamento && <><div><dt>Condição proposta</dt><dd>{formatarCondicaoPix(snap.comercial.condicaoPagamento.pretendida)}</dd></div><div><dt>Condição aprovada</dt><dd>{formatarCondicaoPix(snap.comercial.condicaoPagamento.aprovada)} · revisão {snap.comercial.condicaoPagamento.revisaoStatus}</dd></div></>}
  </dl>
  </section>
@@ -769,4 +770,4 @@ function campoNoResumo(campo:string){return campo!=='documental.observacoes'&&ca
 function rotuloValorReferencia(snapshot:unknown):string {const s=(snapshot ?? {}) as {comercial?:{basePreco?:unknown}|null;origem?:{tipo?:unknown}|null;fechamento?:{origem?:unknown}|null};if(s.comercial?.basePreco==='NEGOCIADA')return 'Valor negociado';if(s.comercial?.basePreco!=='TABELA'&&(s.origem?.tipo==='IMPORTACAO_HISTORICA'||s.fechamento?.origem==='IMPORTACAO_HISTORICA'))return 'Valor do contrato importado';return 'Valor de tabela';}
 function rotuloCampo(campo:string, snapshot?:unknown):string {
     // 151 (R2-12/R3-7): o valor de referência é "de tabela" só nos nativos sem base negociada; importado mantém o rótulo próprio.
-    const labels:Record<string,string>={'evento.pacote.nome':'Pacote','evento.convidados':'Convidados','evento.convidadosFaturados':'Convidados faturados','comercial.valorPacoteBase':'Valor base do pacote','comercial.valorPacoteAplicado':'Valor aplicado ao pacote','comercial.valorBaseComercial':'Base comercial','evento.data':'Data','evento.horarioInicio':'Início','evento.horarioFim':'Fim','comercial.valorFinalContrato':'Valor contratual','comercial.valorTabela':rotuloValorReferencia(snapshot),'comercial.formaPagamentoPretendida':'Forma de pagamento','contratacao.adicionais':'Adicionais','documental.observacoes':'Observações documentais'};return labels[campo] ?? campo.replaceAll('.', ' / ').replace(/([a-z])([A-Z])/g,'$1 $2');}
+    const labels:Record<string,string>={'evento.pacote.nome':'Pacote','evento.convidados':'Convidados','evento.convidadosFaturados':'Convidados faturados','comercial.valorPacoteBase':'Valor base do pacote','comercial.valorPacoteAplicado':'Valor aplicado ao pacote','comercial.valorBaseComercial':'Base comercial','comercial.baseDescontoFormaPagamento':'Valor cheio do desconto do Pix','evento.data':'Data','evento.horarioInicio':'Início','evento.horarioFim':'Fim','comercial.valorFinalContrato':'Valor contratual','comercial.valorTabela':rotuloValorReferencia(snapshot),'comercial.formaPagamentoPretendida':'Forma de pagamento','contratacao.adicionais':'Adicionais','documental.observacoes':'Observações documentais'};return labels[campo] ?? campo.replaceAll('.', ' / ').replace(/([a-z])([A-Z])/g,'$1 $2');}

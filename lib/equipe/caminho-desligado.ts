@@ -18,9 +18,16 @@ import { flagLigada, type Ambiente } from '../config/ler.ts';
 // /acesso/equipe continua existindo e mostra só a entrada genérica.
 const CAMINHOS = [/^\/api\/admin\/equipe(?:\/|$)/, /^\/api\/admin\/festas\/[^/]+\/equipe(?:\/|$)/, /^\/api\/acesso\/equipe(?:\/|$)/];
 
+// M02-F5a: o aplicativo do freelancer (páginas, rotas, manifesto e ícones) e o acesso a ele pela ficha têm chave própria.
+const CAMINHOS_DO_APP = [/^\/equipe-app(?:\/|$)/, /^\/api\/admin\/equipe\/prestadores\/[^/]+\/aplicativo(?:\/|$)/, /^\/api\/admin\/equipe\/cadastros(?:\/|$)/];
+
+/** Chave do aplicativo do freelancer: desligada por padrão e só vale com a equipe ligada, porque ele lê escalas e convites dela. */
+export function appLigado(env: Ambiente = process.env) { return flagLigada('EQUIPE_ENABLED', env) && flagLigada('EQUIPE_APP_ENABLED', env); }
+
 /** Caminho privado (pasta "_kidmais" fora do roteamento): a reescrita cai sempre na 404 global. */
 export const DESTINO_INEXISTENTE = '/_kidmais/rota-inexistente';
 
 export function equipeDesligadaNoCaminho(pathname: string, env: Ambiente = process.env) {
-  return CAMINHOS.some(r => r.test(pathname)) && !flagLigada('EQUIPE_ENABLED', env);
+  return (CAMINHOS.some(r => r.test(pathname)) && !flagLigada('EQUIPE_ENABLED', env))
+    || (CAMINHOS_DO_APP.some(r => r.test(pathname)) && !appLigado(env));
 }

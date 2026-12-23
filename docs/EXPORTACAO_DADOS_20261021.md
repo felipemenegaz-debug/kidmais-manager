@@ -623,13 +623,28 @@ Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 169, com o retrato)
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 172, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 
+## Pix à vista somado ao desconto do dia (177)
+
+- **Com a 177 no banco**, a entidade das regras de pagamento da empresa (`empresa_regras_pagamento`) ganha a coluna
+  `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-177.json`.
+- **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
+## Prazo de quitação do Pix parcelado (176, D-BX-5)
+
+- **Com a 176 no banco**, 1 entidade a mais no grupo Catálogo: `catalogo/pix_prazo_quitacao` (`empresa_pix_prazo_quitacao`: dias antes da
+  festa) e a coluna `prazo_quitacao_pix_dias` em `contrato_versoes`. Nenhuma é segredo nem dado pessoal. Retrato das colunas:
+  `lib/exportacao/colunas-esperadas-176.json`.
+- **Sem a 176**, a entidade aparece em `entidadesAusentes` no `MANIFESTO.json`.
+
+Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 176, com o retrato).
+
 ## Chamada em lote da equipe (175, tela B)
 
 - **Com a 175 no banco**, nenhuma entidade nova: `festas/equipe_convites` (`festa_vaga_ofertas`) ganha a coluna `chamada_id`
   (uuid que agrupa os convites de uma mesma chamada; sem dado pessoal) e o estado `ESPERA` (aceitou depois que as vagas
   encheram). `festas/equipe_convite_eventos` passa a ter os tipos `CHAMADA_CRIADA`, `APROVACAO_PELO_PADRAO`,
   `OFERTA_EM_ESPERA` e `ESPERA_REABERTA`. Retrato das colunas: `lib/exportacao/colunas-esperadas-175.json`.
-- **Sem a 175**, a exportação fica como na 172.
+- **Sem a 175**, a exportação fica como na 180.
 
 Testes: `lib/exportacao/exportacao.postgres.test.ts` (modelo 175, com o retrato) e `lib/guarda/mapa-dados.postgres.test.ts`.
 

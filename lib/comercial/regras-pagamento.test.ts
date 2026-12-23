@@ -42,7 +42,7 @@ test('regras por empresa: sem a 077 = null (legado, nada gravado); com a 077 = l
     const linha = { pix_avista_percentual: 8, pix_parcelado_percentual: 2, cartao_rotulo: 'Cartão', desconto_dia_util: false };
     const comTabela = (temLinha: boolean) => executorFalso([
         [/to_regclass\('public\.empresa_regras_pagamento'\)/, () => [{ ok: true }]],
-        [/FROM public\.empresa_regras_pagamento WHERE empresa_id = \$1::uuid/, (p) => temLinha && p[0] === EMPRESA ? [linha] : []],
+        [/FROM public\.empresa_regras_pagamento r WHERE empresa_id = \$1::uuid/, (p) => temLinha && p[0] === EMPRESA ? [linha] : []],
     ]) as unknown as DbExecutor;
     assert.deepEqual(await lerRegrasPagamento(comTabela(true), EMPRESA), { pixAvistaPercentual: 8, pixParceladoPercentual: 2, cartaoRotulo: 'Cartão', descontoDiaUtil: false });
     assert.deepEqual(await regraNaCondicao(comTabela(true), EMPRESA, 'PIX_PARCELADO'), { descontoPercentual: 2 });
@@ -53,17 +53,17 @@ test('regras por empresa: sem a 077 = null (legado, nada gravado); com a 077 = l
 });
 
 test('cálculo e criação usam o percentual gravado na condição', () => {
-    assert.match(ler('lib/contratos/services/snapshot-core.ts'), /calcularCondicaoComercial\(base, input\.condicaoPagamento\.forma, input\.condicaoPagamento\.descontoPercentual\)/);
-    assert.match(ler('lib/contratos/services/contrato.service.ts'), /fechamento\.condicaoPagamento\.forma, fechamento\.condicaoPagamento\.descontoPercentual\)/);
-    assert.match(ler('lib/fechamentos/services/revisao-comercial.service.ts'), /calcularCondicaoComercial\(base, condicao\.forma, condicao\.descontoPercentual\)/);
+    assert.match(ler('lib/contratos/services/snapshot-core.ts'), /calcularDaCondicao\(input\.condicaoPagamento, base, partesDaTabela\(input, input\.condicaoPagamento\)\)/);
+    assert.match(ler('lib/contratos/services/contrato.service.ts'), /calcularDaCondicao\(fechamento\.condicaoPagamento, fechamento\.valorAprovado \?\? fechamento\.valorTabela, fechamento\)/);
+    assert.match(ler('lib/fechamentos/services/revisao-comercial.service.ts'), /calcularDaCondicao\(condicao, base, f\)/);
     // Criação confere o percentual exibido; revisões mantêm o gravado na mesma forma (Astra r1, P1/P2, 16/11/2026).
     const criacao = ler('lib/fechamentos/services/fechamento.service.ts');
-    assert.match(criacao, /await regraConferidaNaCriacao\(tx, resumoComercial\.pacote\.pacote\.empresaId \?\? null, input\.formaPagamentoPretendida,\s*input\.descontoFormaPagamentoExibido\)/);
+    assert.match(criacao, /await regraConferidaNaCriacao\(tx, resumoComercial\.pacote\.pacote\.empresaId \?\? null, input\.formaPagamentoPretendida,\s*input\.descontoFormaPagamentoExibido, input\.somaDescontoDiaExibida, \{ base: valorProposto, exibidoCentavos: input\.valorFinalExibidoCentavos,/);
     assert.match(criacao, /new FechamentoServiceError\("REGRAS_PAGAMENTO_MUDARAM", erro\.message, 409,/);
     assert.match(criacao, /\.\.\.regraDaCondicao,/);
     const edicao = ler('lib/fechamentos/services/edicao-administrativa.service.ts');
     assert.match(edicao, /revisaoStatus: 'APROVADA', \.\.\.\(await regraNaRevisao\(tx, empresaEsperada, com\.forma, f\.condicaoPagamento, f\.formaPagamentoPretendida\)\) \}/);
-    assert.match(edicao, /calcularCondicaoComercial\(novo\.valorAprovado \?\? resumo\.valorTotalTabela, input\.comercial\.forma, novo\.condicaoPagamento!\.descontoPercentual\)/);
+    assert.match(edicao, /calcularDaCondicao\(novo\.condicaoPagamento!, novo\.valorAprovado \?\? resumo\.valorTotalTabela, novo\)/);
     assert.match(ler('lib/fechamentos/services/revisao-operacional.service.ts'), /revisaoStatus: 'APROVADA', \.\.\.\(await regraNaRevisao\(tx, empresaAutorizada, com\.forma, r\.operacao\.condicaoPagamento, r\.operacao\.formaPagamentoPretendida\)\) \}/);
 });
 
@@ -82,7 +82,7 @@ test('tela pública: Kidmais com o texto e os rótulos de hoje; outra empresa co
     assert.equal(descontoEfetivo(config, 'completa', '2026-11-03', 'noite').ativo, true);
     assert.equal(descontoEfetivo(config, 'completa', '2026-11-03', 'noite', false).ativo, false);
     const wizard = ler('components/fechamento/FechamentoWizard.tsx');
-    assert.match(wizard, /calcularTotalPagamento\(valorInformado, "pix_avista", pagamento\)/);
+    assert.match(wizard, /calcularTotalPagamento\(valorInformado, "pix_avista", pagamento, partesDaTabela\)/);
     // 153 (07/12/2026): o rótulo do cartão passa por rotuloCartao (rótulo da empresa e, na promoção, o desconto).
     assert.match(wizard, /subtitle=\{rotuloCartao\(pagamento\)\}/);
     // D4 (18/11/2026): o aviso sai de avisoDescontoDoPacote; sem regras da empresa (Kidmais), a mesma condição de antes.

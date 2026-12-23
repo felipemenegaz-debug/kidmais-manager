@@ -168,6 +168,8 @@ test('D-RC-10: /admin/conexoes-ia renderiza com a empresa bloqueada e sem empres
         './inteligencia/PerguntarKidmais': { BotaoPerguntarKidmais: marca('BotaoPerguntarKidmais'), PerguntarKidmaisProvider: marca('PerguntarKidmaisProvider') },
         './LogoEmpresa': { default: marca('LogoEmpresa'), LogoEmpresaContext: contextoFalso(), MarcaEmpresa: marca('MarcaEmpresa'), useLogoEmpresa: () => null },
         './AvisoContexto': { default: marca('AvisoContexto') },
+        './AvisoSemUso': { default: marca('AvisoSemUso') },
+        '@/lib/http/uso-da-pagina': { cabecalhoDaLeitura: () => ({}) },
         './AvisoComercial': { default: marca('AvisoComercial') },
         './ExportacaoDados': { ExportacaoEmpresasSuspensas: marca('ExportacaoEmpresasSuspensas') },
         '@/lib/suporte/rota': { ROTA_AJUDA: '/admin/ajuda' },

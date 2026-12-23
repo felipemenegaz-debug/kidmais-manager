@@ -62,6 +62,16 @@ test('schema comercial: aceita configuracaoId sem horarioBase, o legado sem id, 
   assert.equal(comercialFechamentoSchema.safeParse({ ...base, horarioBase: '' }).success, false, 'horarioBase vazio não é legado válido');
 });
 
+test('177: o valor final que a tela mostrou pode ser zero (Pix de 100% já gravado), nunca negativo nem quebrado', () => {
+  const base = {
+    dataFesta: DIA, configuracaoId: H3, ajusteHorario: '0', horarioInicio: '19:00', horarioFim: '22:00', statusDisponibilidade: 'disponivel',
+    pacote: 'pocket', convidadosPagantes: 20, buffetDefinicao: 'depois', valorCombinado: '1000,00', formaPagamento: 'pix_avista',
+  };
+  for (const [valor, aceito] of [[0, true], [90000, true], [-1, false], [0.5, false], [1_000_000_000_000, false]] as const) {
+    assert.equal(comercialFechamentoSchema.safeParse({ ...base, valorFinalExibidoCentavos: valor }).success, aceito, String(valor));
+  }
+});
+
 test('revalidação por configuracaoId: acha HORARIO_n e candidatos fora de -30/0/30 (tolerância ±15)', async () => {
   const { db } = banco();
   const r = await revalidarHorarioSelecionado({ data: DIA, configuracaoId: H3, inicio: '19:15', fim: '22:15', ajusteMinutos: 15 }, db);

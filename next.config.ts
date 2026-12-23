@@ -52,12 +52,21 @@ const nextConfig: NextConfig = {
         source: "/:path(e/.*|e)",
         headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
       },
-      ...["/admin/:path*", "/desenvolvedor/:path*", "/acesso/:path*", "/clientes/:path*", "/contrato/:path*", "/convite/:path*", "/convites/:path*", "/api/:path*"].map(
+      ...["/admin/:path*", "/desenvolvedor/:path*", "/acesso/:path*", "/clientes/:path*", "/contrato/:path*", "/equipe-app/:path*", "/convite/:path*", "/convites/:path*", "/api/:path*"].map(
         (source) => ({
           source,
           headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],
         }),
       ),
+      // Aplicativo do freelancer (M02-F5a): dado pessoal na tela e link pessoal no fragmento. Sem cache, sem Referer e nada de terceiros.
+      {
+        source: "/equipe-app/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Content-Security-Policy", value: cspPesquisa },
+        ],
+      },
       // Pesquisa pública de satisfação (110, PS-1): sem cache, sem indexação, sem Referer e sem nada de terceiros (o token
       // fica no fragmento; a CSP limita scripts, estilos, fontes e conexões à própria origem).
       {

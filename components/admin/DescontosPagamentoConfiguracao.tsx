@@ -69,16 +69,17 @@ type PreviaDia = { pct: number; dias: number[] };
 
 function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPromo }: { estado: Extract<EstadoDescontos, { instalada: true }>; aoSalvar: (e: EstadoDescontos) => void; aviso: Aviso | null; setAviso: (a: Aviso | null) => void; dia: PreviaDia; secaoDia: ReactNode; secaoPromo: ReactNode }) {
   const [rascunho, setRascunho] = useState<Rascunho>(() => rascunhoDe(estado.formulario));
+  const [soma, setSoma] = useState(estado.formulario.pixAvistaSomaDia === true);
   const [enviando, setEnviando] = useState(false);
   const { campos, erros } = conferir(rascunho);
-  const previa: RegrasPagamento = campos ? { ...REGRAS_NEUTRAS, ...campos } : estado.vigente;
+  const previa: RegrasPagamento = campos ? { ...REGRAS_NEUTRAS, ...campos, pixAvistaSomaDia: soma ? true : undefined } : estado.vigente;
 
   async function salvar() {
     if (!campos || enviando) return;
     setEnviando(true);
     setAviso(null);
     try {
-      const novo = await enviarMarketing<EstadoDescontos>(URL_API, { ...campos, versao: estado.versao });
+      const novo = await enviarMarketing<EstadoDescontos>(URL_API, { ...campos, ...(estado.somaDiaDisponivel ? { pixAvistaSomaDia: soma } : {}), versao: estado.versao });
       aoSalvar(novo);
       setAviso({ tipo: 'ok', texto: 'Salvo. Vale para os próximos fechamentos; os já feitos não mudam.' });
     } catch (e) {
@@ -110,7 +111,14 @@ function Formulario({ estado, aoSalvar, aviso, setAviso, dia, secaoDia, secaoPro
             {campo('pixParcelado', 'Pix parcelado (%)', 'pct')}
             {campo('cartao', 'Nome do cartão para o cliente', 'texto')}
           </div>
-          <p className={styles.muted}>O limite é {TETO}% por desconto. O cartão não tem desconto. Promoções (seção 5) dão desconto no pacote, antes da forma de pagamento.</p>
+          {estado.somaDiaDisponivel && <div className={styles.opcao}>
+            <input id="desc-soma" type="checkbox" checked={soma} disabled={enviando} aria-describedby="desc-soma-ajuda" onChange={(e) => { setSoma(e.target.checked); setAviso(null); }} />
+            <div><label htmlFor="desc-soma"><b>Somar o Pix à vista ao desconto do dia</b></label>
+              <small id="desc-soma-ajuda">Exemplo: 15% do dia da semana + 10% do Pix = 25% do valor de tabela. Desligado, o Pix entra depois, sobre o valor já com o desconto do dia.</small></div>
+          </div>}
+          <p className={styles.muted}>O limite de cada desconto é {TETO}%. O cartão não tem desconto. {soma
+            ? `Promoções (seção 5) também somam: dia, promoção e Pix à vista juntos chegam a no máximo ${TETO}% do pacote.`
+            : 'Promoções (seção 5) dão desconto no pacote, antes da forma de pagamento.'}</p>
           <div className={styles.acoes}>
             <button type="submit" className={styles.primario} disabled={!campos || enviando}>{enviando ? 'Salvando…' : 'Salvar formas de pagamento'}</button>
             <small>Vale para fechamentos novos. Os já feitos não mudam.</small>
@@ -146,20 +154,24 @@ function Forma({ titulo, sub, total }: { titulo: string; sub: string; total: num
   return <li className={styles.forma}><strong>{titulo}</strong><span>{sub}</span><b>{numeroParaMoeda(total)}</b></li>;
 }
 
-/** Ordem fixa: desconto do dia sobre o pacote, depois o da forma de pagamento sobre o total (mesma conta do servidor). */
+/** Desconto do dia sobre o pacote; depois o da forma, sobre o total ou, com a opção de somar, sobre a tabela (mesma conta do servidor). */
 function SomaDescontos({ regras, dia }: { regras: RegrasPagamento; dia: PreviaDia }) {
   // Servidor: valorDesconto = arredondarDinheiro(base * pct / 100) (pricing.service.ts).
   const descontoDia = Math.round(EXEMPLO * dia.pct) / 100;
   const posDia = EXEMPLO - descontoDia;
-  const pix = calcularTotalPagamento(posDia, 'pix_avista', regras);
+  const pix = calcularTotalPagamento(posDia, 'pix_avista', regras, { valorPacoteBase: EXEMPLO, valorDescontoPacote: descontoDia, valorAdicionais: 0 });
+  const soma = regras.pixAvistaSomaDia === true;
+  const limitado = pix.baseDesconto != null && dia.pct + regras.pixAvistaPercentual > TETO;
   return <section className={styles.cartao} aria-labelledby="desc-t3">
     <h2 id="desc-t3">4. Como os descontos se somam</h2>
-    <p className={styles.muted}>Primeiro entra o desconto do dia da semana sobre o pacote. Depois, o desconto da forma de pagamento sobre o total. O cliente vê cada linha separada. Exemplo com Pix à vista:</p>
+    <p className={styles.muted}>{soma
+      ? 'O desconto do dia da semana e o do Pix à vista são calculados sobre o valor de tabela e somados. No Pix parcelado e no cartão, o desconto da forma entra depois, sobre o total.'
+      : 'Primeiro entra o desconto do dia da semana sobre o pacote. Depois, o desconto da forma de pagamento sobre o total.'} O cliente vê cada linha separada. Exemplo com Pix à vista:</p>
     <ul className={styles.lista}>
       <li><span>Pacote</span><span>{numeroParaMoeda(EXEMPLO)}</span></li>
       <li><span>Desconto do dia da semana {dia.pct > 0 ? `(${dia.pct}% sobre o pacote, ${rotuloDias(dia.dias)})` : <small>(nenhum)</small>}</span><span>{dia.pct > 0 ? `− ${numeroParaMoeda(descontoDia)}` : numeroParaMoeda(0)}</span></li>
       <li><span>Total da festa</span><span>{numeroParaMoeda(posDia)}</span></li>
-      <li><span>Desconto do Pix à vista ({regras.pixAvistaPercentual}% sobre o total)</span><span>− {numeroParaMoeda(pix.valorDesconto)}</span></li>
+      <li><span>Desconto do Pix à vista ({regras.pixAvistaPercentual}% {pix.baseDesconto != null ? 'sobre o valor de tabela' : 'sobre o total'}{limitado ? `, até o limite de ${TETO}%` : ''})</span><span>− {numeroParaMoeda(pix.valorDesconto)}</span></li>
       <li className={styles.total}><span>Cliente paga</span><span>{numeroParaMoeda(pix.total)}</span></li>
     </ul>
   </section>;

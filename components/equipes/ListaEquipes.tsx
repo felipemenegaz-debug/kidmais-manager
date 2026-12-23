@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { erroHumano } from '@/lib/festas/ux';
 import base from '@/components/festas/festa.module.css';
@@ -14,6 +14,7 @@ import styles from './equipes.module.css';
  * M02-F1c.2: com a regra de equipe do pacote, cada festa traz a equipe sugerida (só quantidades). Faltando vaga pela regra,
  * aparece o selo "Sugestão a aplicar" (também nas festas completas) e ela entra no filtro de pendências; o servidor
  * calcula isso antes do filtro e do teto de 300.
+ * M02-F1c.5: abaixo da lista, também quando ela está vazia, avisa quantas festas há depois do período e oferece esticar o "Até".
  */
 type Festa = {
   festaId: string; data: string | null; horaInicio: string | null; horaFim: string | null; estabelecimento: string | null; salao: string | null;
@@ -44,7 +45,9 @@ export function seloSugestao(f: Pick<Festa, 'situacao' | 'sugestao'>) {
 }
 /** Só falta o que depende de corrigir a folga: é alerta (laranja). Havendo o que criar, é sugestão (violeta), nada está errado. */
 export const soAjuste = (f: Pick<Festa, 'sugestao'>) => !f.sugestao?.faltam && !!f.sugestao?.ajustar;
-type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[] };
+/** Festas depois do fim do período: só quantas e a data da próxima. null (ou ausente) quando não há. */
+type Depois = { festas: number; proxima: string } | null;
+type Resposta = { periodo: { de: string; ate: string; ajustado: boolean }; limitada: boolean; festas: Festa[]; depois?: Depois };
 /** `podeTentar`: falso nos erros que repetir o pedido não resolve (400 de período e 403 de permissão). */
 type Lido = { chave: string; dados: Resposta | null; mensagem: string; podeTentar: boolean };
 
@@ -52,6 +55,22 @@ const MSG_SEM_ACESSO = 'Você não tem acesso para ver as equipes. Peça ajuda �
 const MSG_CORRIGIR_DATAS = 'Período inválido. Corrija as datas De e Até para ver as festas.';
 
 const diaBr = (d: string) => d.split('-').reverse().join('/');
+/** Teto do período no servidor (DIAS_MAXIMO em lib/equipe/lista-festas.ts; o teste confere que são iguais). */
+export const TETO_DIAS = 180;
+/**
+ * Aviso das festas depois do período. `ate`: data que o botão põe no "Até"; null quando a próxima passa do teto contado a partir
+ * do "De", e aí o texto pede para mudar as datas. Com o filtro ligado, diz que a conta é de todas as festas, não de pendências.
+ */
+export function avisoDepois(periodo: { de: string; ate: string }, depois: Depois | undefined, soIncompletas: boolean) {
+  if (!depois) return null;
+  const { festas, proxima } = depois;
+  const partes = [festas === 1 ? `Há 1 festa depois de ${diaBr(periodo.ate)}, em ${diaBr(proxima)}.`
+    : `Há ${festas} festas depois de ${diaBr(periodo.ate)}. A próxima é em ${diaBr(proxima)}.`];
+  if (soIncompletas) partes.push('Esta conta inclui todas as festas, não só as do filtro.');
+  const cabe = Date.parse(proxima + 'T12:00:00Z') - Date.parse(periodo.de + 'T12:00:00Z') <= TETO_DIAS * 86_400_000;
+  if (!cabe) partes.push(`Para ver essa festa, mude o De e o Até para perto dela: a lista mostra até ${TETO_DIAS} dias por vez.`);
+  return { texto: partes.join(' '), ate: cabe ? proxima : null };
+}
 function quando(f: Festa) {
   if (!f.data) return 'Data não informada';
   const semana = new Date(f.data + 'T12:00:00Z').toLocaleDateString('pt-BR', { weekday: 'short', timeZone: 'UTC' });
@@ -90,6 +109,8 @@ export default function ListaEquipes() {
   // Período que a lista está usando (o último que o servidor devolveu): preenche De e Até enquanto a pessoa não escolhe.
   const [usado, setUsado] = useState<{ de: string; ate: string } | null>(null);
 
+  const filtros = useRef<HTMLElement>(null);
+
   const q = new URLSearchParams();
   if (de) q.set('de', de);
   if (ate) q.set('ate', ate);
@@ -113,11 +134,16 @@ export default function ListaEquipes() {
   const mudarDe = (v: string) => { setDe(v); if (v && !ate && usado) setAte(usado.ate); };
   const mudarAte = (v: string) => { setAte(v); if (v && !de && usado) setDe(usado.de); };
 
+  const aviso = dados ? avisoDepois(dados.periodo, dados.depois, soIncompletas) : null;
+  // O botão some enquanto a lista recarrega: o foco vai para os filtros, onde o "Até" mudou, para o teclado não se perder.
+  const mostrarAte = (v: string) => { mudarAte(v); filtros.current?.focus(); };
+
   return <main className={base.page} data-pagina-equipes="">
     <h1>Equipes</h1>
     <p>Próximas festas e como está a equipe de cada uma. Abra uma festa para ver ou montar a equipe.</p>
+    <p><Link href="/admin/equipes/profissionais" data-link-profissionais="">Profissionais</Link>: quem trabalha nas suas festas e o acesso de cada pessoa ao aplicativo.</p>
     <p><Link href="/admin/equipes/regra" data-link-regra="">Regra de equipe por pacote</Link>: quantas pessoas de cada função cada pacote pede, por número de convidados.</p>
-    <section className={base.card} aria-label="Filtros">
+    <section ref={filtros} tabIndex={-1} className={base.card} aria-label="Filtros">
       <div className={styles.filtros}>
         <label>De
           <input type="date" value={de || usado?.de || ''} onChange={(e) => mudarDe(e.target.value)} />
@@ -161,5 +187,9 @@ export default function ListaEquipes() {
       </li>)}
     </ul>}
     {dados?.limitada && <p>Mostrando as primeiras 300 festas do período. Escolha um período menor para ver as demais.</p>}
+    {aviso && <div className={styles.depois} data-festas-depois="">
+      <p>{aviso.texto}</p>
+      {aviso.ate && <button type="button" onClick={() => mostrarAte(aviso.ate!)}>Mostrar até {diaBr(aviso.ate)}</button>}
+    </div>}
   </main>;
 }

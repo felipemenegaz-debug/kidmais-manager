@@ -207,7 +207,17 @@ const MODELOS = {
   "170": { banco: "kidmais_v1_modelo_170", ate: "170", sem: ["098"] },
   // Fornecedores da festa (172, LOCAL 21/12/2026): o inventário inteiro até a 172 (a suíte da migration parte do modelo 170).
   "172": { banco: "kidmais_v1_modelo_172", ate: "172", sem: ["098"] },
-  // Chamada em lote da equipe (175, LOCAL 22/12/2026): o inventário inteiro até a 175 (a suíte da migration parte do modelo 172).
+  // Aplicativo do freelancer (171, LOCAL 22/12/2026): o inventário inteiro até a 171 (a suíte da migration parte da 170).
+  "171": { banco: "kidmais_v1_modelo_171", ate: "171", sem: ["098"] },
+  // Pix à vista somado ao desconto do dia (177, LOCAL 22/12/2026): o inventário inteiro até a 177 (a suíte da migration parte do 171).
+  "177": { banco: "kidmais_v1_modelo_177", ate: "177", sem: ["098"] },
+  // Prazo de quitação do Pix parcelado (176, LOCAL 22/12/2026): o inventário inteiro até a 176 (a suíte da migration parte do modelo 177).
+  "176": { banco: "kidmais_v1_modelo_176", ate: "176", sem: ["098"] },
+  // Cadastro pelo aplicativo (178, LOCAL 22/12/2026): o inventário inteiro até a 178 (a suíte da migration parte da 176).
+  "178": { banco: "kidmais_v1_modelo_178", ate: "178", sem: ["098"] },
+  // Histórico e nota (180, LOCAL 22/12/2026): o inventário inteiro até a 180 (a suíte da migration parte da 178).
+  "180": { banco: "kidmais_v1_modelo_180", ate: "180", sem: ["098"] },
+  // Chamada em lote da equipe (175, LOCAL 22/12/2026): o inventário inteiro até a 175 (a suíte da migration parte do modelo 180).
   "175": { banco: "kidmais_v1_modelo_175", ate: "175", sem: ["098"] },
   "128": { banco: "kidmais_v1_modelo_128", ate: "128", sem: ["098"] },
   // B-14 (28/10/2026, HB-3, plano rev. 8.1 §3.8): um modelo por prefixo da promoção, com o CONJUNTO exato de migrations

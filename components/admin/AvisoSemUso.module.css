@@ -1,0 +1,19 @@
+/* Aviso de falta de uso (22/12/2026). Mesmo visual das janelas do painel (CancelarFechamento.module.css). */
+.aviso { box-sizing: border-box; margin: auto; width: min(26rem, calc(100% - 2rem)); max-height: 90dvh; overflow: auto; padding: 24px; color: var(--main-text); background: var(--main-bg); border: 1px solid var(--input-border); border-radius: 12px; font-family: var(--admin-font); }
+.aviso::backdrop { background: rgb(0 0 0 / 65%); }
+.conteudo { display: grid; gap: 16px; justify-items: center; text-align: center; }
+.aviso h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.aviso p { margin: 0; line-height: 1.6; color: var(--secondary-text); }
+.aviso p[role=alert] { color: var(--main-text); }
+.aviso .contagem { font-size: 32px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--lilac-accent); }
+.aviso button { min-width: 160px; min-height: 44px; padding: 12px 22px; border: 0; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; background: var(--emerald-accent); color: var(--main-bg); }
+.aviso button:hover { filter: brightness(1.1); }
+.aviso button[aria-disabled=true] { opacity: .5; cursor: wait; }
+.aviso button:focus-visible { outline: 3px solid #b798e3; outline-offset: 3px; }
+
+/* Encerrada: cobre a janela inteira com fundo opaco. */
+.aviso[data-encerrada=true] { inset: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; background: #090D1B; }
+.aviso[data-encerrada=true]::backdrop { background: #090D1B; }
+.aviso[data-encerrada=true] .conteudo { min-height: 100%; align-content: center; max-width: 26rem; margin: 0 auto; }
+.coberto body *:not(.aviso, .aviso *) { visibility: hidden !important; }
+.coberto .aviso, .coberto .aviso * { visibility: visible !important; }

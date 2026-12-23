@@ -9,6 +9,7 @@ import { duracaoAceita } from "../disponibilidade/services/horario.utils.ts";
 import { pacoteSemSalaoNaAgendaPorSalao } from "../agenda/salao-do-pacote.ts";
 import { AVISO_SALAO_DO_PACOTE_ORIGEM } from "../agenda/saloes-liberacao.ts";
 import { catalogoAusente, catalogoCompleto, catalogoRegra } from "../db/catalogo-regra-equipe.ts";
+import { efeitoDeApagarRevisao } from "../db/regra-do-pacote.ts";
 
 export class PacoteAdminError extends Error {
   readonly code: string;
@@ -623,9 +624,11 @@ const TABELAS_DO_PROPRIO_PACOTE = new Set([
 ]);
 
 /**
- * 169 (M02-F1c.1): a regra de equipe é configuração do próprio pacote (revisão concreta) e sai junto com ele. A exceção
- * à recusa de FK composta vale SÓ para esta FK conhecida, pelo nome (r2, P3-5 do Astra): outra FK composta em
- * equipe_regras, ou em qualquer tabela, continua bloqueando a exclusão.
+ * 169 (M02-F1c.1): a regra de equipe é configuração do pacote e não impede apagar a revisão que a guarda. M02-F1c.4: ela
+ * vale para todas as revisões; ao apagar uma revisão, a regra em vigor passa para a anterior, e a exclusão é recusada se
+ * outra regra passaria a valer no lugar dela. Só sai junto a regra sem uso ou a do pacote sem revisão anterior. A exceção à
+ * recusa de FK composta vale SÓ para esta FK conhecida, pelo nome (r2, P3-5 do Astra): outra FK composta em equipe_regras,
+ * ou em qualquer tabela, continua bloqueando a exclusão.
  */
 const FK_REGRA_EQUIPE = { tabela: "equipe_regras", nome: "kidmais169_regras_pacote_fk" } as const;
 type VinculoPacote = { tabela: string; coluna: string; composto: boolean; nome: string };
@@ -657,6 +660,8 @@ export async function propostasInstaladas(tx: DbExecutor) {
 }
 
 const MENSAGEM_PROPOSTA_PACOTE ="Este pacote está numa proposta de fechamento negociado já publicada. A proposta guarda o pacote e o preço que mostrou ao cliente, então ele não pode ser apagado.";
+
+const MENSAGEM_REGRA_EQUIPE_EM_VIGOR = "A regra de equipe em uso está neste pacote, e outra revisão dele guarda uma regra diferente. Apagar trocaria a equipe sugerida das festas, então ele continua guardado.";
 
 function mensagemDeUso(tabela: string) {
   // 151: versão publicada de proposta (fechamento negociado por link) guarda pacote e linha de preço de referência.
@@ -965,6 +970,11 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
     recusar("EM_USO", "Este pacote já entrou numa tabela de preços protegida. Ele não pode ser apagado.", 409);
   }
   const regraEquipe = await estadoRegraEquipe(tx, vinculos.rows);
+  // M02-F1c.4 r2 (P2-3 do Astra): decidido antes da auditoria e de qualquer remoção.
+  const efeitoRegra = regraEquipe === "COMPLETA" && atual.revisaoAnteriorId
+    ? await efeitoDeApagarRevisao(tx, ctx.empresaId, id, atual.revisaoAnteriorId)
+    : "SEM_EFEITO";
+  if (efeitoRegra === "TROCARIA") recusar("EM_USO", MENSAGEM_REGRA_EQUIPE_EM_VIGOR, 409);
   await registrarMutacao(tx, ctx, "PACOTE_EXCLUIDO", id, atual, null, ctx.motivo ?? "PACOTE_EXCLUIDO");
   await tx.query(
     `DELETE FROM tabela_preco_escopo_faixas f
@@ -981,6 +991,13 @@ export async function excluirPacoteArquivadoAdmin(tx: DbExecutor, id: string, ct
   await tx.query(`DELETE FROM regras_disponibilidade_pacote WHERE pacote_id = $1::uuid`, [id]);
   await tx.query(`DELETE FROM regras_desconto_pacote WHERE pacote_id = $1::uuid`, [id]);
   if (regraEquipe === "COMPLETA") {
+    // M02-F1c.4: a regra é do pacote e vale para todas as revisões. Apagar a última revisão (sem uso) não pode levar a regra das
+    // festas contratadas nas anteriores: ela passa para a revisão anterior, que continua guardada, com o mesmo id e a mesma
+    // revisão da regra. Uma regra que já não estava em vigor sai junto com a revisão apagada.
+    if (efeitoRegra === "TRANSFERIR") {
+      await tx.query(`UPDATE equipe_regras SET pacote_id = $3::uuid WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid`,
+        [id, ctx.empresaId, atual.revisaoAnteriorId]);
+    }
     await tx.query(`DELETE FROM equipe_regra_faixa_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_faixas WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
     await tx.query(`DELETE FROM equipe_regra_funcoes WHERE empresa_id = $2::uuid AND regra_id IN (SELECT id FROM equipe_regras WHERE pacote_id = $1::uuid AND empresa_id = $2::uuid)`, [id, ctx.empresaId]);
