@@ -80,27 +80,15 @@ export async function travarVagasDaFuncao(tx: DbExecutor, empresaId: string, fes
   return { vagas, ancora: vagas.find(v => v.id === ancoraId) ?? null };
 }
 
-/**
- * Mesmo turno com a precisão do banco (r3 do Astra, P1): os termos guardam o horário em milissegundos, então 22:00:00 e
- * 22:00:00.000001 dariam o mesmo hash. Dentro do grupo, só ficam as vagas com início e fim exatos iguais aos da referência
- * (a âncora, se estiver no grupo; senão a primeira por id).
- */
-function mesmoTurnoExato(grupo: VagaLinha[], referenciaId?: string) {
-  const ref = grupo.find(v => v.id === referenciaId) ?? [...grupo].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
-  if (!ref || ref.inicio_exato === undefined || ref.fim_exato === undefined) return grupo;
-  return grupo.filter(v => v.inicio_exato === ref.inicio_exato && v.fim_exato === ref.fim_exato);
-}
-
 /** Vagas do grupo: abertas, sem remarcação pendente e com o mesmo hash dos termos (com o valor e a compensação da oferta). */
-export function grupoDaOferta(vagas: VagaLinha[], ref: RefFesta, o: { termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null; vaga_id?: string }) {
-  return mesmoTurnoExato(vagas.filter(v => !v.encerrada_em && !mudancas(refDaVaga(v), ref).length
-    && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash), o.vaga_id);
+export function grupoDaOferta(vagas: VagaLinha[], ref: RefFesta, o: { termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }) {
+  return vagas.filter(v => !v.encerrada_em && !mudancas(refDaVaga(v), ref).length && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
 }
 
 /** Vagas do grupo da âncora (antes de existir oferta): abertas, sem remarcação pendente, com os termos sem valor da âncora. */
 function grupoDaAncora(vagas: VagaLinha[], ref: RefFesta, ancora: VagaLinha) {
   const alvo = semValor(ancora);
-  return mesmoTurnoExato(vagas.filter(v => !v.encerrada_em && !mudancas(refDaVaga(v), ref).length && semValor(v) === alvo), ancora.id);
+  return vagas.filter(v => !v.encerrada_em && !mudancas(refDaVaga(v), ref).length && semValor(v) === alvo);
 }
 
 /** Titulares vigentes (designação aberta) das vagas dadas: vaga → profissional. */
@@ -598,6 +586,21 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
   const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'));
+  // Estado, prazo e cadastro da espera relidos depois das travas de marcarMenores (r4 do Astra, P2), com o relógio do banco de
+  // agora: a primeira que venceu ou foi inativada durante a espera não aparece como a primeira, igual ao reabrir_espera.
+  const venceuNaEspera = new Set<string>();
+  const daEspera = ofertas.filter(o => o.estado === 'ESPERA');
+  if (daEspera.length) {
+    const relidas = new Map((await tx.query<{ id: string; estado: string; vencida: boolean; ativo: boolean }>(`SELECT o.id,o.estado,clock_timestamp()>=o.prazo AS vencida,coalesce(p.ativo,false) AS ativo
+      FROM festa_vaga_ofertas o LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+      WHERE o.empresa_id=$1::uuid AND o.id=ANY($2::uuid[])`, [empresaId, daEspera.map(o => o.id)])).rows.map(r => [r.id, r] as const));
+    for (const o of daEspera) {
+      const r = relidas.get(o.id);
+      if (!r) continue;
+      o.estado = r.estado; o.ativo = r.ativo;
+      if (r.vencida) venceuNaEspera.add(o.id);
+    }
+  }
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   // Vagas em que a pessoa de cada oferta é titular ou foi designada depois do convite (r6): a mesma regra de afastadaSql.
   const designadasDe = new Map<string, string[]>();
@@ -620,7 +623,7 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     const grupo = ancora ? grupoDaOferta(vagas, ref, lista.at(-1)!) : [];
     const livres = grupo.filter(v => !titulares.has(v.id)).length;
     // A espera também vence pelo prazo (r2, P2 do Astra).
-    const estado = (o: OfertaDaChamada) => ((o.estado === 'ABERTA' || o.estado === 'ESPERA') && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado);
+    const estado = (o: OfertaDaChamada) => ((o.estado === 'ABERTA' || o.estado === 'ESPERA') && (vencida(o.prazo, agora) || venceuNaEspera.has(o.id)) ? 'VENCIDA' : o.estado);
     const naFila = (o: OfertaDaChamada) => ({ ...o, encerrada_em: o.encerrada_em!, ordem_us: o.ordem_us! });
     const espera = ordemDaFila(lista.filter(o => estado(o) === 'ESPERA').map(naFila));
     // A fila é do grupo (todas as chamadas das vagas iguais), com a mesma regra do reabrir_espera (r2, P1 do Astra).

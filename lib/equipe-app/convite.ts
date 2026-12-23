@@ -72,10 +72,17 @@ export async function responderConvitePeloApp(raw: unknown, token: string | null
       throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
     }
     const v = await vinculoDoConvite(tx, s.pessoaId, s.id, i.ofertaId);
-    exigir(v, MSG_NAO_ENCONTRADO, 404);
+    if (!v) {
+      // A espera pelas tabelas da 181 pode ter sido longa: a sessão que acabou nesse tempo responde 401, não 404 (r4 do Astra, P2).
+      exigir(await lerSessaoApp(tx, token, { comBuffet: true }), MSG_SESSAO, 401);
+      throw new FestaError(MSG_NAO_ENCONTRADO, 404);
+    }
     const revalidar = async (t: DbExecutor) => {
       await travarPessoa(t, s.pessoaId);
-      const viva = (await t.query('SELECT 1 FROM equipe_app_sessoes WHERE id=$1::uuid AND pessoa_id=$2::uuid AND encerrada_em IS NULL AND expira_em>clock_timestamp() FOR UPDATE',
+      // Trava pela identidade e, depois dela, o vencimento conferido com o relógio do banco (r4 do Astra, P2): numa só consulta, o
+      // predicado avaliado antes da espera pela linha valeria mesmo que a sessão vencesse nesse meio-tempo.
+      await t.query('SELECT 1 FROM equipe_app_sessoes WHERE id=$1::uuid AND pessoa_id=$2::uuid FOR UPDATE', [s.id, s.pessoaId]);
+      const viva = (await t.query('SELECT 1 FROM equipe_app_sessoes WHERE id=$1::uuid AND pessoa_id=$2::uuid AND encerrada_em IS NULL AND expira_em>clock_timestamp()',
         [s.id, s.pessoaId])).rowCount;
       exigir(viva, MSG_SESSAO, 401);
       const ainda = await vinculoDoConvite(t, s.pessoaId, s.id, i.ofertaId);

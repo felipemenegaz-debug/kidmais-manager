@@ -109,8 +109,10 @@ async function conferir(tx: DbExecutor, o: OfertaPublica, buffet: string): Promi
   if (await temTitular(tx, o)) return nao;
   // Vaga guardada para quem foi reaberto da lista de espera (regra de Felipe, 22/12, r5): o convite individual vê vaga preenchida.
   if (await chamadaInstalada(tx) && await vagaGuardadaParaReaberta(tx, o.empresa_id, o.festa_id, v, ref)) return { ...nao, guardada: true };
-  const p = (await tx.query<{ nome: string; ativo: boolean }>('SELECT nome,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
-  if (!p?.ativo) return nao;
+  // Cadastro ativo decidido por quem chama, com a linha travada (r4 do Astra, P2): aqui só o nome, para a reativação confirmada
+  // durante a espera valer na própria resposta.
+  const p = (await tx.query<{ nome: string }>('SELECT nome FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
+  if (!p) return nao;
   return { ok: true, v, buffet, pessoa: p.nome };
 }
 
@@ -322,10 +324,11 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       if (ok.remarcada) { await encerrar(tx, o, MOTIVO_REMARCADA); return CONVITE_ENCERRADO; }
       return ok.guardada || (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
     }
+    // Cadastro inativo, pela linha travada (r4 do Astra, P2): convite encerrado, antes dos termos, como antes.
+    if (!p?.ativo) return CONVITE_ENCERRADO;
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
     const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
       origem: origemDo(canal), usuarioId: null };
-    if (!p?.ativo) return CONVITE_ENCERRADO;
     // 16 e 17 anos no turno da noite (B1b): o aceite não sai e nada grava; recusar continua valendo.
     // O prazo é conferido antes (r3 do Astra, P2): vencido durante a espera, vira VENCIDA com evento, e não "aviso de idade".
     if (i.acao === 'aceitar' && ok.ok && await menorNaVaga(tx, o, ok.v)) return (await vencerPropria(tx, o)) ? CONVITE_ENCERRADO : MENOR_NOTURNO;
@@ -407,6 +410,10 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     // durante a espera pelos cadastros vira VENCIDA com evento, e nada de ESPERA nem termos sai.
     if (await vencerPropria(tx, o)) return CONVITE_ENCERRADO;
     if (!ok.ok) return CONVITE_ENCERRADO;
+    // Cadastro inativo: convite encerrado, lido com a trava (pela conta, a de prender(); pelo link, FOR SHARE aqui).
+    const ativo = cadastros ? (cadastros as { id: string; ativo: boolean }[]).find(x => x.id === o.prestador_id)?.ativo
+      : (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR SHARE', [o.prestador_id, o.empresa_id])).rows[0]?.ativo;
+    if (!ativo) return CONVITE_ENCERRADO;
     if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
     // RECUSADA ou VENCIDA decidida com um só instante do banco no próprio UPDATE (r4, P2 do Astra).
@@ -461,9 +468,10 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     if (ok.remarcada) { await encerrar(tx, o, MOTIVO_REMARCADA); return CONVITE_ENCERRADO; }
     return CONVITE_ENCERRADO;
   }
+  // Cadastro inativo, pela linha travada (r4 do Astra, P2): convite encerrado, antes dos termos.
+  if (!(await prender()).find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
   if (o.termos_hash !== i.termos) return INDISPONIVEL;
   const livre = ok.livre;
-  if (!(await prender()).find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
   // 16 e 17 anos no turno da noite (B1b): nem escala nem lista de espera; recusar continua valendo.
   // Conferida na âncora e na vaga que vai ser ocupada (r3 do Astra, P1); o prazo vem antes do aviso (r3 do Astra, P2).
   if (i.acao === 'aceitar' && (await menorNaVaga(tx, o, ok.ancora) || (!!livre && livre.id !== ok.ancora.id && await menorNaVaga(tx, o, livre)))) {
@@ -525,8 +533,9 @@ async function conferirChamada(tx: DbExecutor, o: OfertaPublica) {
   if (!c || c.status === 'CANCELADO') return nao;
   const r = await conferirVagasDaChamada(tx, o, await refDaFesta(tx, c));
   if (!r.ok) return r;
-  const p = (await tx.query<{ nome: string; ativo: boolean }>('SELECT nome,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
-  if (!p?.ativo) return nao;
+  // Cadastro ativo decidido por quem chama, com a linha travada (r4 do Astra, P2).
+  const p = (await tx.query<{ nome: string }>('SELECT nome FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
+  if (!p) return nao;
   return { ...r, pessoa: p.nome };
 }
 

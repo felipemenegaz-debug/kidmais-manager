@@ -372,8 +372,8 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       await c3.query("UPDATE prestadores SET ativo = true WHERE id = $1::uuid", [id]);
     });
 
-    // Turno decidido com a precisão do banco (P1): a vaga que termina às 22:00:00.000001 não entra no grupo da âncora que termina às 22:00:00,
-    // então quem tem 17 anos não é escalado nela pela chamada aberta na âncora. Nem designação nem aceite nela.
+    // Idade conferida na vaga que seria ocupada (r3 do Astra, P1): a âncora termina às 22:00:00 (não é noite) e está ocupada; a outra
+    // vaga do grupo termina às 22:00:00.000001 (é noite). Quem tem 17 anos vê o aviso e não é escalado nela: nem designação nem aceite.
     const nina = await prestador("Nina Dezessete Sintética"), otto = await prestador("Otto Adulto Sintético");
     const fP1 = await festaFormal(A);
     const va1 = await novaVaga(fP1, "18:00", "22:00"), va2 = await novaVaga(fP1, "18:00", "22:00");
@@ -393,8 +393,10 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     });
     const antesVa2 = await foto(va2);
     const vistoNinaP1 = await publico({ acao: "ver", segredo: doConvite(chP1, nina).segredo! });
-    assert.equal(vistoNinaP1.cheia, true, "a vaga do microssegundo a mais não conta como livre");
-    assert.equal((await publico({ acao: "aceitar", segredo: doConvite(chP1, nina).segredo!, termos: vistoNinaP1.termos })).situacao, "ESPERA");
+    assert.equal(vistoNinaP1.cheia, false, JSON.stringify(vistoNinaP1));
+    assert.equal(vistoNinaP1.menorNoturno, true, "o aviso vale pela vaga que ela ocuparia");
+    assert.deepEqual(await publico({ acao: "aceitar", segredo: doConvite(chP1, nina).segredo!, termos: vistoNinaP1.termos }),
+      { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true });
     assert.deepEqual(await foto(va2), antesVa2, "nenhuma designação nem aceite na vaga da noite");
     assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE prestador_id = $1::uuid", [nina])).n), 0);
 
@@ -428,26 +430,47 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     assert.deepEqual(await verSol.p, pub.CONVITE_ENCERRADO, "chamada com o cadastro inativado na espera");
     assert.deepEqual(await foto(vC), antesSol, "sem LINK_ABERTO na chamada");
     await reativar(sol);
+    // Reativação confirmada enquanto o link espera a trava (r4 do Astra, P2): a própria resposta já mostra o convite aberto.
+    await emTx(async () => { await inativar(rui)(); });
+    const verRui2 = await travado(travarCadastro(rui), () => publico({ acao: "ver", segredo: oRui.segredo }), async () => {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE prestadores SET ativo = true WHERE id = $1::uuid", [rui]);
+    });
+    assert.equal((await verRui2.p).situacao, "ABERTA", "individual reativado na espera");
+    await emTx(async () => { await inativar(sol)(); });
+    const verSol2 = await travado(travarCadastro(sol), () => publico({ acao: "ver", segredo: doConvite(chSol, sol).segredo! }), async () => {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE prestadores SET ativo = true WHERE id = $1::uuid", [sol]);
+    });
+    assert.equal((await verSol2.p).situacao, "ABERTA", "chamada reativada na espera");
 
     // Fila relida depois das travas (P2): a primeira da espera vence enquanto o reabrir espera o cadastro dela; a segunda é reaberta.
-    const xis = await prestador("Xis Adulto Sintético"), alfa = await prestador("Alfa Adulta Sintética"), beto = await prestador("Beto Adulto Sintético");
+    const xis = await prestador("Xis Adulto Sintético"), alfa = await prestador("Alfa Adulta Sintética"), gama = await prestador("Gama Adulta Sintética"), beto = await prestador("Beto Adulto Sintético");
     const vF = await novaVaga(diurna, "08:00", "10:00");
-    const chF = await chamar(diurna, vF, [xis, alfa, beto]);
+    const chF = await chamar(diurna, vF, [xis, alfa, gama, beto]);
     assert.equal((await aceitarPeloLink(doConvite(chF, xis).segredo!)).situacao, "ACEITA");
-    assert.equal((await aceitarPeloLink(doConvite(chF, alfa).segredo!)).situacao, "ESPERA");
-    assert.equal((await aceitarPeloLink(doConvite(chF, beto).segredo!)).situacao, "ESPERA");
+    for (const p of [alfa, gama, beto]) assert.equal((await aceitarPeloLink(doConvite(chF, p).segredo!)).situacao, "ESPERA");
     await eqCmd(diurna, { acao: "remover_titular", vagaId: vF, revisao: await revisaoDa(vF), motivo: "Desistiu (sintético)" });
+    // Painel lido enquanto a primeira vence esperando o cadastro dela (r4 do Astra, P2): a primeira passa a ser a segunda.
     await prazoCurto(doConvite(chF, alfa).ofertaId);
-    const reabreBeto = await travado(travarCadastro(alfa),
+    const lidaF = await travado(travarCadastro(alfa), () => chamadaLida(diurna, chF.chamadaId), ateVencer(doConvite(chF, alfa).ofertaId));
+    const painelF = await lidaF.p;
+    assert.equal(painelF.primeiraDaEspera?.ofertaId, doConvite(chF, gama).ofertaId, JSON.stringify(painelF));
+    assert.match(String(painelF.aviso), /Gama/);
+    await prazoCurto(doConvite(chF, gama).ofertaId);
+    const reabreBeto = await travado(travarCadastro(gama),
       () => cmd(diurna, { acao: "reabrir_espera", vagaId: vF, ofertaId: doConvite(chF, beto).ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as Promise<R & { segredo?: string }>,
-      ateVencer(doConvite(chF, alfa).ofertaId));
+      ateVencer(doConvite(chF, gama).ofertaId));
     assert.match(String((await reabreBeto.p).segredo), /^[A-Za-z0-9_-]{43}$/, "a segunda é reaberta quando a primeira vence na espera");
 
     // Chamada da noite em lote com quem tem 17 anos e um adulto (P3): recusa com o nome e nada grava.
-    const vNL = await novaVaga(noturna, "20:00", "23:00");
-    const antesNL = await foto(vNL);
-    await assert.rejects(chamar(noturna, vNL, [bia, ana]), (e) => /Bia/.test((e as Error).message));
-    assert.deepEqual(await foto(vNL), antesNL);
+    const noiteL = await festaFormal(A);
+    const vNL = await novaVaga(noiteL, "20:00", "23:00");
+    const loteDe = async () => ({ ...(await foto(vNL)), ...(await um(`SELECT v.revisao, (SELECT count(*) FROM festa_vaga_reservas r WHERE r.vaga_id = v.id)::int AS reservas,
+      (SELECT count(*) FROM festa_vaga_ofertas o WHERE o.festa_id = v.festa_id)::int AS ofertas_festa FROM festa_vagas v WHERE v.id = $1::uuid`, [vNL])) });
+    const antesNL = await loteDe();
+    await assert.rejects(chamar(noiteL, vNL, [bia, ana]), comMensagem(msgPainel), "recusa nominal de menor no turno da noite");
+    assert.deepEqual(await loteDe(), antesNL);
 
     // Detecção da 181 por tabela de public (r1 do Astra, P2): CHECKs com os mesmos nomes em outro schema não contam.
     await c3.query("BEGIN");
@@ -600,14 +623,40 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oDuda.ofertaId]), { estado: "ABERTA" });
     // Convite ABERTO de outra pessoa com os termos certos (r3 do Astra, P3): o mesmo 404 do inexistente; oferta, escala, aceite e eventos iguais.
     {
-      const inexistente = await msg404(randomUUID(), tokenEva, "aceitar");
-      for (const acao of ["aceitar", "recusar"]) {
+      for (const acao of ["ver", "aceitar", "recusar"]) {
+        const inexistente = await msg404(randomUUID(), tokenEva, acao);
         const antes = { ...(await foto(vDia4)), ...(await um("SELECT estado, encerrada_em::text AS e FROM festa_vaga_ofertas WHERE id = $1::uuid", [oDuda.ofertaId])) };
         let pego: unknown[] | null = null;
-        try { await peloApp({ acao, ofertaId: oDuda.ofertaId, termos: termosDuda }, tokenEva); } catch (e) { pego = [(e as { status?: number }).status, (e as Error).message]; }
+        try { await peloApp(acao === "ver" ? { acao, ofertaId: oDuda.ofertaId } : { acao, ofertaId: oDuda.ofertaId, termos: termosDuda }, tokenEva); } catch (e) { pego = [(e as { status?: number }).status, (e as Error).message]; }
         assert.deepEqual(pego, inexistente, acao + " no convite aberto de outra pessoa");
         assert.deepEqual({ ...(await foto(vDia4)), ...(await um("SELECT estado, encerrada_em::text AS e FROM festa_vaga_ofertas WHERE id = $1::uuid", [oDuda.ofertaId])) }, antes);
       }
+    }
+    // Sessão encerrada enquanto a conta espera as tabelas da 181, num convite inexistente (r4 do Astra, P2): 401, não 404.
+    {
+      const r = await travado(() => c3.query("LOCK TABLE public.festa_vaga_aceites IN ACCESS EXCLUSIVE MODE"), () => peloApp({ acao: "ver", ofertaId: randomUUID() }, tokenDuda),
+        () => c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE encerrada_em IS NULL AND ${sessaoDuda}`, [duda]));
+      await assert.rejects(r.p, erro(401), "sessão encerrada na espera pela 181 com convite inexistente");
+      await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = NULL, motivo_fim = NULL WHERE ${sessaoDuda}`, [duda]);
+    }
+    // Sessão que vence enquanto o aceite espera a própria linha da sessão (r4 do Astra, P2): 401, sem escala, aceite nem evento.
+    {
+      const teo = await prestador("Téo Adulto Sintético");
+      const vT = await novaVaga(diurna, "15:00", "19:00");
+      const oTeo = await oferta(diurna, vT, await reservaAprovada(diurna, vT, teo));
+      const tokenTeo = await contaDoApp(teo, "Téo Adulto Sintético", "1990-10-10");
+      const sessaoTeo = "pessoa_id = (SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id = $1::uuid AND encerrado_em IS NULL)";
+      const termosTeo = (await peloApp({ acao: "ver", ofertaId: oTeo.ofertaId }, tokenTeo)).termos;
+      const antesT = await foto(vT);
+      await c3.query(`UPDATE equipe_app_sessoes SET expira_em = clock_timestamp() + interval '3 seconds' WHERE encerrada_em IS NULL AND ${sessaoTeo}`, [teo]);
+      const r = await travado(() => c3.query(`SELECT 1 FROM equipe_app_sessoes WHERE encerrada_em IS NULL AND ${sessaoTeo} FOR UPDATE`, [teo]),
+        () => peloApp({ acao: "aceitar", ofertaId: oTeo.ofertaId, termos: termosTeo }, tokenTeo),
+        async () => {
+          for (let k = 0; k < 100; k++) { if ((await um(`SELECT bool_and(clock_timestamp() >= expira_em) AS v FROM equipe_app_sessoes WHERE ${sessaoTeo}`, [teo])).v) return; await dormir(100); }
+          assert.fail("a sessão não venceu");
+        });
+      await assert.rejects(r.p, erro(401), "sessão vencida durante a espera pela própria linha");
+      assert.deepEqual(await foto(vT), antesT);
     }
     // Espera vencendo enquanto a conta espera o cadastro (r3 do Astra, P3): convite encerrado, VENCIDA com evento.
     {
