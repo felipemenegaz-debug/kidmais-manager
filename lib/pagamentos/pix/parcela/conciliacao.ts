@@ -32,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
 import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
-  decidirEncerrada, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
+  decidirEncerrada, identidadeDoFato, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
 
@@ -189,6 +189,28 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
   return novas.length > 0;
 }
 
+/** Linhas já resolvidas da cobrança: se o número sobe durante a consulta, a equipe conferiu no meio. */
+async function linhasResolvidas(tx: DbExecutor, c: Pick<LinhaCobrancaPix, 'id' | 'empresa_id'>) {
+  await escopoPix(tx, c.empresa_id);
+  return Number((await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'RESOLVIDO'`, [c.id])).rows[0].n);
+}
+
+/**
+ * CONFERIR da releitura (cobrança terminal, já travada): só entra o fato cuja identidade ainda não foi vista. Se a equipe
+ * resolveu uma linha desta cobrança depois que a consulta começou, o que a consulta trouxe já estava no provedor quando ela
+ * conferiu: fica como visto, sem abrir outra linha.
+ */
+async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencias: readonly string[], resolvidasAntes: number, log?: DepsPix['log']) {
+  const conferidaNoMeio = await linhasResolvidas(tx, c) > resolvidasAntes;
+  const vistas = new Set((await tx.query<{ valor: string }>(`SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'FATO'`, [c.id])).rows
+    .map((v) => identidadeDoFato(v.valor)));
+  const novas = evidencias.filter((e) => !vistas.has(identidadeDoFato(e)));
+  if (!conferidaNoMeio) return registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: novas }, log);
+  if (novas.length) await tx.query(`INSERT INTO pix_cobranca_vistos (empresa_id, cobranca_id, tipo, valor) SELECT $1::uuid, $2::uuid, 'FATO', v FROM unnest($3::text[]) AS u(v)
+                   ON CONFLICT DO NOTHING`, [c.empresa_id, c.id, novas.map(evidenciaCabe)]);
+  return false;
+}
+
 /** Guarda os ids do provedor descobertos para esta cobrança (fora do resumo): a leitura seguinte os consulta direto. */
 export async function guardarIds(tx: DbExecutor, c: LinhaCobrancaPix, ids: readonly string[]) {
   const novos = [...new Set(ids)].filter((id) => id !== c.id_externo && /^[A-Za-z0-9_-]{1,100}$/.test(id));
@@ -323,7 +345,7 @@ export function registroPronto(d: Extract<Decisao, { acao: 'PRONTO' }>, avisos: 
     pagamentoId: d.pagamento.id, valorCentavos: d.pagamento.valorCentavos, taxaCentavos: d.dados.taxaCentavos, pagoEm: d.pagamento.pagoEm!, avisos } };
 }
 
-async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, d: Decisao, ids: readonly string[], o: Observacao): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
+async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix, d: Decisao, ids: readonly string[], o: Observacao, resolvidas: number): Promise<ResultadoConciliacao | typeof NAO_FEITA | null> {
   switch (d.acao) {
     case 'ESPERAR': case 'INCONCLUSIVO':
       return 'AGUARDANDO';
@@ -364,7 +386,8 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
     }
     case 'CONFERIR': {
       const feito = await naMesma(deps, c, ids, async (tx, atual) => {
-        await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
+        if (ESTADOS_RELIDOS.has(atual.estado)) await registrarEncerrada(tx, atual, d.evidencias, resolvidas, deps.log);
+        else await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: d.evidencias }, deps.log);
         return true;
       });
       return feito ? 'CONFERIR' : null;
@@ -428,7 +451,7 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
     if (!c || !conexao || !(ESTADOS_LIDOS.has(c.estado) || ESTADOS_RELIDOS.has(c.estado))) return null;
     const fonte = await credencialDaConta(tx, conexao);
     if (ESTADOS_RELIDOS.has(c.estado) && fonte?.estado !== 'ATIVA') return null;
-    return { c, conhecidos: await idsConhecidos(tx, c), fonte };
+    return { c, conhecidos: await idsConhecidos(tx, c), fonte, resolvidas: await linhasResolvidas(tx, c) };
   });
   if (!lido) return 'SEM_ACAO';
   const { c } = lido;
@@ -440,7 +463,7 @@ export async function conciliarCobranca(deps: DepsPix, empresaId: string, cobran
   const d = ESTADOS_RELIDOS.has(c.estado) ? decidirEncerrada(observada(c), o) : decidir(observada(c), o, agora);
   // Sem provedor nada é registrado: a observação vazia nunca abre linha nem conclui.
   const ids = idsDaCobranca(c.id, o);
-  const r = provedor ? await aplicar(deps, c, provedor, d, ids, o) : 'AGUARDANDO';
+  const r = provedor ? await aplicar(deps, c, provedor, d, ids, o, lido.resolvidas) : 'AGUARDANDO';
   if (r === null) return 'SEM_ACAO'; // mudou no meio: a próxima rodada observa de novo
   const concluiu = Boolean(provedor) && completa(o) && d.acao !== 'INCONCLUSIVO' && r !== NAO_FEITA;
   if (d.acao !== 'LIGAR' && await fecharItem(deps, c, concluiu, ids, provedor ? { o, d } : null)) return 'CONFERIR';

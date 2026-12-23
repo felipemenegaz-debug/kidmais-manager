@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, identidadeDoFato, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -336,4 +336,17 @@ test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e leitur
   // Outra cobrança ainda em aberto ao lado do crédito não entra nas evidências (não reabriria por um fato sem novidade).
   const ladoAberto = decidirEncerrada(c('CANCELADA'), o(pg(), { busca: [pg(), pg({ id: 'pay_Q', status: 'PENDING' })] }));
   assert.deepEqual(ladoAberto, { acao: 'CONFERIR', evidencias: ['pay_P:RECEIVED:15000'] });
+});
+
+test('identidade do fato: a mesma devolução é uma só em qualquer status e fonte; outra devolução é nova', () => {
+  for (const f of ['p:REFUNDED:100:DEVOLUCAO_1', 'p:REFUNDED:100:DEVOLUCAO_1:DEVOLUCAO_NA_COBRANCA', 'p:REFUNDED:100:DEVOLUCAO_1:DEVOLUCAO_ILEGIVEL', 'p:REFUND_IN_PROGRESS:100',
+    'p:RECEIVED:100:DEVOLUCAO_1', 'p:RECEIVED:100:DEVOLUCAO_NA_COBRANCA', 'p:DEVOLUCAO_1']) assert.equal(identidadeDoFato(f), 'p:DEVOLUCAO_1', f);
+  assert.equal(identidadeDoFato('p:RECEIVED:100:DEVOLUCAO_2'), 'p:DEVOLUCAO_2');
+  assert.equal(identidadeDoFato('p:RECEIVED:100:DEVOLUCAO_ILEGIVEL'), 'p:RECEIVED:100');
+  for (const f of ['p:RECEIVED:100', 'p:CREDITO_SUMIU', 'AVISO:evt_1', 'LISTA_LONGA', 'p:CHARGEBACK_REQUESTED:100']) assert.equal(identidadeDoFato(f), f);
+  // Devolução mostrada numa cobrança em aberto: evidência própria (nunca uma lista vazia, que não abriria a linha).
+  const p: CobrancaProvedor = { id: 'pay_P', status: 'PENDING', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: null, referencia: NOSSA, vencimento: ONTEM,
+    pagoEm: null, pagoClienteEm: null, pagoProvedorEm: null, excluida: false, devolucoesVistas: 'SIM' };
+  assert.deepEqual(decidirEncerrada({ id: NOSSA, estado: 'CANCELADA', idExterno: 'pay_P', valorCentavos: VALOR, criadaEm: AGORA, temQr: true, vencimento: ONTEM },
+    { principal: p, busca: [{ ...p }], devolucao: new Map() }), { acao: 'CONFERIR', evidencias: ['pay_P:DEVOLUCAO_1'] });
 });

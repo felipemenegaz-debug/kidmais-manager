@@ -180,6 +180,18 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
 }
 
 /**
+ * Identidade de um fato já gravado, para a releitura não reabrir o que a equipe conferiu. A devolução é uma só por
+ * '<id>:DEVOLUCAO_<n>', qualquer que seja o status (em curso, concluída) e a fonte que a mostrou (lista, campo da cobrança,
+ * ilegível); só uma devolução a mais (n maior) é fato novo. O resto é o próprio texto.
+ */
+export function identidadeDoFato(fato: string) {
+  const [id, status = ''] = fato.split(':');
+  const n = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
+  const devolvido = n > 0 || fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status);
+  return devolvido ? `${id}:DEVOLUCAO_${Math.max(n, 1)}` : fato.replace(':DEVOLUCAO_ILEGIVEL', '');
+}
+
+/**
  * Releitura de cobrança encerrada do nosso lado (CANCELADA, EXPIRADA) ou já confirmada (PAGA): só NADA ou CONFERIR, nunca
  * PRONTO nem mudança na cobrança. Só com todas as fontes respondidas: aqui ninguém espera um clique, e meia leitura descreveria
  * a mesma devolução com outro texto e reabriria o que a equipe já conferiu; a próxima volta tenta de novo. Encerrada: qualquer
@@ -197,8 +209,11 @@ export function decidirEncerrada(c: CobrancaObservada, o: Observacao): Extract<D
     || versoes.some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !(emAberto(p.status) || confirmado(p)))
     || sumiu;
   if (!anormal) return { acao: 'NADA' };
-  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade.
-  return { acao: 'CONFERIR', evidencias: [...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []), ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))] };
+  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade. Devolução mostrada numa
+  // cobrança em aberto ganha evidência própria (o texto comum dela é "sem pagamento").
+  return { acao: 'CONFERIR', evidencias: [...new Set([...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []),
+    ...versoes.filter((p) => emAberto(p.status) && p.devolucoesVistas === 'SIM').map((p) => `${p.id}:DEVOLUCAO_1`),
+    ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))])] };
 }
 
 export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decisao {

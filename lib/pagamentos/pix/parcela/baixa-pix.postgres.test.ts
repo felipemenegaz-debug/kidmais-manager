@@ -677,6 +677,56 @@ test("releitura: aviso de devolução numa PAGA e a releitura entram na mesma li
   }
 });
 
+test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolução conferida antes de encerrar não volta; QR sem validade ou com crédito de outro id segue contado", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-rel-meio";
+    const { E, conexao } = await R.empresa(cred);
+    // Aviso publicado, consulta parada no Asaas, equipe resolve, só então a resposta chega.
+    const p = await R.pronta(E, cred);
+    ok(await R.clicar(E, p.linha));
+    R.sim.estornar(cred, p.externo, 40);
+    assert.equal((await R.avisar(conexao, "evt_rel_meio", "PAYMENT_REFUNDED", p.externo)).status, 200);
+    R.durante({ metodo: "GET", caminho: "/refunds", h: async () => {
+      const l = (await linhaAberta(R.db2, p.c.parcelas[0]))!;
+      ok(await jaConferi(R.deps2(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
+    } });
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await linhaAberta(R.db, p.c.parcelas[0]), null, "a resposta atrasada não abre outra");
+    await naVez(R.db, p.cob.id);
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await linhaAberta(R.db, p.c.parcelas[0]), null);
+    R.sim.estornar(cred, p.externo, 10);
+    await naVez(R.db, p.cob.id);
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_2/, "outra devolução avisa");
+    // Devolvida e conferida ainda ATIVA (o caso do ensaio): encerrada, a releitura descreve a mesma devolução de outro jeito.
+    const d = await R.pronta(E, cred);
+    R.sim.pagamentos(cred).find((x) => x.id === d.externo)!.status = "REFUND_IN_PROGRESS";
+    await conciliarCobranca(R.deps(), E.id, d.cob.id);
+    const ld = (await linhaAberta(R.db, d.c.parcelas[0]))!;
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: ld.id, revisao: ld.revisao }));
+    R.sim.estornar(cred, d.externo, 100);
+    await naVez(R.db, d.cob.id);
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await linhaAberta(R.db, d.c.parcelas[0]), null);
+    // QR sem validade informada (vale o vencimento) e crédito visto em OUTRO id da mesma referência: a cobrança segue pagável.
+    const q = await R.emitida(E);
+    await semGatilhos(R.db, "UPDATE parcela_cobrancas_pix SET expira_em = NULL WHERE id = $1::uuid", [q.cob.id]);
+    assert.equal((await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() })).cobrancasParaCancelar, 1);
+    await R.db.query("BEGIN");
+    await R.db.query("SELECT set_config('kidmais.pix_empresa', $1, true)", [E.id]);
+    await R.db.query("INSERT INTO pix_cobranca_vistos (empresa_id, cobranca_id, tipo, valor) VALUES ($1::uuid, $2::uuid, 'FATO', 'pay_outro:RECEIVED:10000')", [E.id, q.cob.id]);
+    await R.db.query("COMMIT");
+    await conectarProvedorPix(R.deps(), sessaoDe(E), E.id, { credencial: cred, provedor: "FALSO" }, { requestId: randomUUID() });
+    const e = await estadoConexaoPix(R.deps(), sessaoDe(E), E.id);
+    assert.deepEqual(e.ok && e.instalado && [e.conexao?.cobrancasAbertas, e.conexao?.cobrancasAntigas], [0, 1]);
+    assert.equal((await desconectarProvedorPix(R.deps(), sessaoDe(E), E.id, { requestId: randomUUID() })).cobrancasAntigas, 1);
+  } finally {
+    await R.fechar();
+  }
+});
+
 test("releitura: outra conta, período vencido e recebimento cancelado ficam fora; as abertas vêm antes e o provedor fora não abre nada", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {
