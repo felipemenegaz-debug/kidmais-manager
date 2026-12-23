@@ -141,6 +141,7 @@ test('C-3: recusa numa leitura posterior do painel financeiro tira os números d
 test('C-3: o painel financeiro existente comunica a recusa 409 da primeira leitura', async () => {
   const falhas: Array<[number, string]> = [];
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: false, erro: 'Posição financeira inconsistente.', codigo: 'POSICAO_INCONSISTENTE' }, { status: 409 }) },
     './financeiro.module.css': cssFalso,
@@ -159,6 +160,7 @@ test('C-3: falha de rede, resposta não-JSON (502 HTML) e falha em "Atualizar po
   const montarFin = (respostas: Array<'ok' | 'rede' | 'html'>) => {
     const falhas: Array<[number, string | undefined]> = [];
     const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
       '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => {
         const r = respostas.shift() ?? 'ok';
@@ -387,6 +389,7 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: consolidado ? [THEO.dez, THEO.jan] : [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
     original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: consolidado ? { id: 'cr', estado: 'ATIVO' } : null, forma: 'PIX_PARCELADO' };
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
     './financeiro.module.css': cssFalso,
@@ -419,6 +422,7 @@ for (const [caso, extra, avisa] of [
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
     original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: null, forma: 'PIX_PARCELADO' };
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel: { ...painel, ...extra }, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
     './financeiro.module.css': cssFalso,
@@ -444,6 +448,7 @@ test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitaçã
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
     original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: { id: 'cr', estado: 'ATIVO' }, forma: 'PIX_PARCELADO' };
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel: { ...painel, ...extra }, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
     './financeiro.module.css': cssFalso,
@@ -455,15 +460,9 @@ test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitaçã
   clicar(render(), 'Reprogramar cronograma');
   assert.deepEqual(propostos, [esperado], `${hoje}, ${dias}`);
   clicar(render(), 'Estornar recebimento');
-  const reprogramar = elementos(render()).find(e => e.props?.type === 'checkbox' && !e.props.checked);
-  (reprogramar!.props.onChange as (e: object) => void)({ target: { checked: true } });
-  assert.equal(elementos(render()).find(e => e.type === 'input' && e.props.type === 'date')?.props.value, esperado, `estorno: ${hoje}, ${dias}`);
-  if (dias === 30 && hoje === '2026-12-03') {
-    const campo = elementos(render()).find(e => e.type === 'input' && e.props.type === 'date')!;
-    const antes = elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).length;
-    (campo.props.onChange as (e: object) => void)({ target: { value: '2027-02-20' } });
-    assert.equal(elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).length, antes + 1, `estorno depois do prazo avisa: ${forma}`);
-  }
+  const estorno = elementos(render()).find(e => e.type === Filho)!;
+  assert.equal(estorno.props.vencimentoInicial, esperado, `estorno: ${hoje}, ${dias}`);
+  if (dias === 30 && hoje === '2026-12-03') assert.ok((estorno.props.avisoVencimento as (v: string) => unknown)('2027-02-20'), `estorno depois do prazo avisa: ${forma}`);
   t.mock.timers.reset();
   }
 });
