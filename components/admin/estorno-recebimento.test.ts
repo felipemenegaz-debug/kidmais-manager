@@ -4,6 +4,7 @@ import { achar, carregarComponente, cssFalso, elementos, texto, tique } from './
 import * as apresentacao from './financeiro-apresentacao.ts';
 import * as projecao from '../../lib/pagamentos/services/projecao-tratamento.ts';
 import * as prazoQuitacao from '../../lib/pagamentos/services/prazo-quitacao.ts';
+import * as contratoTela from './contrato-tela.ts';
 import type { PedidoEstorno } from './EstornoRecebimento.tsx';
 
 /** Estorno em um clique com confirmação: nada a digitar no caso comum. */
@@ -75,7 +76,7 @@ test('sem recebimento disponível: explica e não oferece estorno', () => {
 
 function Filho() { return null; }
 function financeiro(cronograma: boolean, respostas: Array<{ ok: boolean; codigo?: string; erro?: string }>, { forma = 'PIX_PARCELADO', parcelas = 1 } = {}) {
-  const rede = { cai: false }, falhas: number[] = [];
+  const rede = { cai: false }, falhas: unknown[][] = [];
   const base = { numero_versao: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 1000, condicaoPagamento: { forma } } } };
   const painel = { valorVigente: '100000', motivos: [], posicao: { obrigacao: '100000', recebido: '40000', estornado: '0', devolvido: '0', liquido: '40000', saldo: '60000', credito: '0', reservado: '0', disponivel: '0' },
     cobranca: { encerrada: false, saldoACobrar: '60000', acertoAdministrativoPendente: false }, futuro: Array.from({ length: parcelas }, (_, i) => ({ parcelaId: `p${i + 2}`, numero: i + 2, valorCentavos: String(60000 / parcelas), vencimento: '2027-01-10' })), pagamento: { id: 'pg', status: 'PARCIAL', valor_total_contratado: '1000.00' },
@@ -86,7 +87,7 @@ function financeiro(cronograma: boolean, respostas: Array<{ ok: boolean; codigo?
     '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao, '@/lib/pagamentos/services/projecao-tratamento': projecao,
     '@/lib/http/admin-fetch': { adminFetch: async (url: string, init?: RequestInit) => { if (init?.method !== 'POST' && rede.cai) throw Error('rede'); if (init?.method !== 'POST') return Response.json({ ok: true, data: { painel, papel: 'X' } }); enviados.push({ url, corpo: JSON.parse(String(init.body)) }); return Response.json(respostas.shift() ?? { ok: true, data: {} }); } },
   });
-  const onFalha = (s: number) => { falhas.push(s); };
+  const onFalha = (...a: unknown[]) => { falhas.push(a); };
   const render = () => tela.render('default', { contratoId: 'c1', onFalha });
   const abrir = async () => { render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique(); (achar(render(), 'button', 'Estornar recebimento').props.onClick as () => void)(); return elementos(render()).find(e => e.type === Filho)!.props.aoEstornar as (p: PedidoEstorno) => Promise<boolean>; };
   return { render, abrir, enviados, rede, falhas };
@@ -111,14 +112,26 @@ test('envio: falha mantém a mesma chave na repetição e mostra o erro', async 
   await enviar(pedido());
   assert.equal(f.enviados[0].corpo.chaveIdempotencia, f.enviados[1].corpo.chaveIdempotencia);
 });
-test('envio: gravou e a releitura caiu: diz que gravou, não desmonta e trava novos movimentos até atualizar', async () => {
+test('envio: gravou e a releitura caiu: a aba recebe a falha com o aviso de que gravou', async () => {
   const f = financeiro(false, []); const enviar = await f.abrir(); f.rede.cai = true;
   assert.equal(await enviar(pedido()), false);
-  assert.match(limpo(f.render()), /Estorno confirmado\. Não foi possível atualizar os valores/); assert.deepEqual(f.falhas, []);
-  const travado = (r: string) => achar(f.render(), 'button', r).props.disabled;
-  assert.equal(travado('Estornar recebimento'), true); assert.equal(travado('Registrar recebimento'), true);
-  f.rede.cai = false; (achar(f.render(), 'button', 'Atualizar posição').props.onClick as () => void)(); for (let i = 0; i < 6; i++) await tique();
-  assert.equal(travado('Estornar recebimento'), false); assert.equal(f.enviados.length, 1);
+  assert.deepEqual(f.falhas, [[0, undefined, 'Estorno confirmado.']]);
+  assert.match(limpo(f.render()), /Estorno confirmado\. Não foi possível atualizar os valores/);
+  // Atualizou e fez outro parcial igual: é um estorno novo, com chave nova.
+  f.rede.cai = false; (achar(f.render(), 'button', 'Atualizar posição').props.onClick as () => void)(); for (let n = 0; n < 6; n++) await tique();
+  await enviar(pedido()); assert.notEqual(f.enviados[0].corpo.chaveIdempotencia, f.enviados[1].corpo.chaveIdempotencia);
+});
+test('aba Pagamentos: releitura recusada (409) ou caída depois de gravar tira os valores e avisa até ler de novo', async () => {
+  const respostas: Array<Response | null> = [Response.json({ ok: true, data: { painel: { valorVigente: '100000', posicao: { obrigacao: '100000', liquido: '40000', saldo: '60000', credito: '0', reservado: '0' }, cobranca: { encerrada: false, saldoACobrar: '60000' }, futuro: [] } } })];
+  const tela = carregarComponente('components/admin/PagamentosResumo.tsx', { '@/lib/http/admin-fetch': { adminFetch: async () => { const r = respostas.shift(); if (!r) throw Error('rede'); return r; } },
+    '@/lib/pagamentos/futuro-ordem': { proximaParcelaEmAberto: () => undefined }, './FinanceiroContrato': { default: Filho }, './contrato-tela': contratoTela, './contratos-ux.module.css': cssFalso });
+  const render = () => tela.render('default', { contratoId: 'c1', temVigente: true });
+  const ler = async () => { render(); tela.efeitos(); for (let n = 0; n < 6; n++) await tique(); return render(); };
+  const falhar = elementos(await ler()).find(e => e.type === Filho)!.props.onFalha as (s: number, c?: string, g?: string) => void;
+  falhar(409, 'POSICAO_INCONSISTENTE', 'Estorno confirmado.');
+  assert.match(limpo(render()), /^Estorno confirmado\. Não repita o movimento/); assert.doesNotMatch(limpo(render()), /R\$/);
+  falhar(0, undefined, 'Estorno confirmado.');
+  (achar(render(), 'button', 'Tentar de novo').props.onClick as () => void)(); assert.match(limpo(await ler()), /^Estorno confirmado\./, 'nova falha mantém o aviso');
 });
 test('recebimento: dois envios idênticos continuam com a mesma chave', async () => {
   const f = financeiro(false, []); await f.abrir();

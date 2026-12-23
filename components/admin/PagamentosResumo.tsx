@@ -23,19 +23,22 @@ const data = (iso: string) => iso.split('-').reverse().join('/');
 export default function PagamentosResumo({ contratoId, temVigente, onReady }: { contratoId: string; temVigente: boolean; onReady?: () => void }) {
   const [painel, setPainel] = useState<PainelFinanceiro | null>(null);
   const [falha, setFalha] = useState<ReturnType<typeof erroPagamentos> | null>(null), [tentativa, setTentativa] = useState(0);
+  // Movimento gravado cuja releitura falhou: fica dito até os valores voltarem a ser lidos.
+  const [gravado, setGravado] = useState('');
   useEffect(() => {
     let ativo = true;
     adminFetch(`/api/admin/contratos/${contratoId}/financeiro`).then(async r => {
       const b = await r.json().catch(() => ({ ok: false }));
       if (!ativo) return;
-      if (r.ok && b.ok) setPainel(b.data.painel); else setFalha(erroPagamentos(r.status, b.codigo, temVigente));
+      if (r.ok && b.ok) { setPainel(b.data.painel); setGravado(''); } else setFalha(erroPagamentos(r.status, b.codigo, temVigente));
     }).catch(() => { if (ativo) setFalha(erroPagamentos(0, null, temVigente)); });
     return () => { ativo = false; };
   }, [contratoId, temVigente, tentativa]);
   const atualizar = useCallback((p: unknown) => setPainel(p as PainelFinanceiro), []);
   // Recusa numa leitura posterior (painel existente, inclusive a recarga depois de uma operação): os números saem.
-  const recusar = useCallback((status: number, codigo?: string) => { setPainel(null); setFalha(erroPagamentos(status, codigo, temVigente)); }, [temVigente]);
+  const recusar = useCallback((status: number, codigo?: string, movimento?: string) => { if (movimento) setGravado(movimento); setPainel(null); setFalha(erroPagamentos(status, codigo, temVigente)); }, [temVigente]);
   if (falha) return <div className={styles.notice} role="status" data-pagamentos={falha.tipo}>
+    {gravado && <p><strong>{gravado}</strong> Não repita o movimento: falta só atualizar os valores na tela.</p>}
     <p>{falha.texto}</p>
     {falha.tipo === 'TENTAR' && <button type="button" onClick={() => { setFalha(null); setTentativa(t => t + 1); }}>Tentar de novo</button>}
   </div>;
