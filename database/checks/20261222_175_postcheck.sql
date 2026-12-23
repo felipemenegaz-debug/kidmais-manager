@@ -55,11 +55,14 @@ BEGIN
      IS DISTINCT FROM '13ae615a1e6b1176e5c32d0733e2b19c' THEN
     RAISE EXCEPTION '175: função de remarcação divergente';
   END IF;
-  -- Os dois gatilhos da 168 que executam a remarcação: presentes, habilitados e apontando para a função (r3, P2 do Astra).
+  -- Os dois gatilhos da 168 que executam a remarcação: presentes, habilitados, apontando para a função e com a definição inteira
+  -- (evento, colunas e condição) igual à da 168 (r3; r7, P2 do Astra: um WHEN (false) com o mesmo nome passava na contagem).
   IF (SELECT count(*) FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')
         AND t.tgfoid = to_regprocedure('public.kidmais168_remarcacao_encerra_ofertas()')
-        AND ((t.tgname = 'kidmais168_fluxos_remarcacao' AND t.tgrelid = 'public.contrato_fluxos'::regclass)
-          OR (t.tgname = 'kidmais168_fechamentos_remarcacao' AND t.tgrelid = 'public.fechamentos'::regclass))) <> 2 THEN
+        AND ((t.tgname = 'kidmais168_fluxos_remarcacao' AND t.tgrelid = 'public.contrato_fluxos'::regclass
+            AND pg_get_triggerdef(t.oid) = 'CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public.contrato_fluxos FOR EACH ROW WHEN ((old.versao_vigente_id IS DISTINCT FROM new.versao_vigente_id)) EXECUTE FUNCTION kidmais168_remarcacao_encerra_ofertas()')
+          OR (t.tgname = 'kidmais168_fechamentos_remarcacao' AND t.tgrelid = 'public.fechamentos'::regclass
+            AND pg_get_triggerdef(t.oid) = 'CREATE TRIGGER kidmais168_fechamentos_remarcacao AFTER UPDATE OF estabelecimento_id, salao_id ON public.fechamentos FOR EACH ROW WHEN (((old.estabelecimento_id IS DISTINCT FROM new.estabelecimento_id) OR (old.salao_id IS DISTINCT FROM new.salao_id))) EXECUTE FUNCTION kidmais168_remarcacao_encerra_ofertas()'))) <> 2 THEN
     RAISE EXCEPTION '175: gatilhos de remarcação ausentes, desabilitados ou divergentes';
   END IF;
 END $$;

@@ -6,7 +6,7 @@ import { COLUNAS_VAGA, conflitos, nomeDe, nomesDasUnidades, refDaFesta, refDaVag
 import { hashSegredo, hashTermos, termosDaVaga, tokenConflito } from './convites-dominio';
 import { respostaPublicaSchema } from './convites-schema';
 import { chamadaInstalada, convitesInstalados, eventoConvite, vencerSePassou } from './convites-eventos';
-import { conferirVagasDaChamada, MOTIVO_REABERTO, vagaGuardadaParaReaberta } from './convites-chamada';
+import { conferirVagasDaChamada, MOTIVO_JA_ESCALADA, MOTIVO_REABERTO, vagaGuardadaParaReaberta } from './convites-chamada';
 
 /**
  * Página pública do convite (M02-F2): quem tem o link vê, aceita ou recusa. Sem sessão: a única credencial é a posse do
@@ -44,7 +44,7 @@ import { conferirVagasDaChamada, MOTIVO_REABERTO, vagaGuardadaParaReaberta } fro
  */
 
 export const INDISPONIVEL = { situacao: 'INDISPONIVEL' as const, mensagem: 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.' };
-export const MOTIVO_JA_ESCALADA = 'A pessoa foi escalada direto nesta função.';
+export { MOTIVO_JA_ESCALADA };
 export const VAGA_PREENCHIDA = { situacao: 'INDISPONIVEL' as const, mensagem: 'Esta vaga já foi preenchida.' };
 export const CONVITE_ENCERRADO = { situacao: 'INDISPONIVEL' as const, mensagem: 'Este convite não está mais disponível.' };
 export const NAO_CONFIRMADO = { situacao: 'NAO_CONFIRMADO' as const, mensagem: 'Não foi possível confirmar agora. Fale com o buffet que enviou o link.' };

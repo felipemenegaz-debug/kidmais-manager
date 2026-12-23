@@ -53,6 +53,7 @@ type Chm = { MSG_CHAMADA_INDISPONIVEL: string; MSG_PECA_GESTAO_VALOR: string; MS
   ordemDaFila<T extends { id: string; ordem_us: string }>(fila: T[]): T[];
   valorPadrao(e: { vaga: number | null; profissional: number | null; regra: number | null; gestao: number | null }): null | { valor: number; origem: string } };
 type Pub = { responderConvitePublico(raw: unknown): Promise<R & { situacao: string; termos?: string }>; CONVITE_ENCERRADO: R; VAGA_PREENCHIDA: R; MSG_ESPERA: string; MOTIVO_VAGA_OCUPADA_PELA_CHAMADA: string; MOTIVO_JA_ESCALADA: string; NAO_CONFIRMADO: R };
+type Msg = { mensagemPronta(m: R): string };
 type Eq = {
   comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>;
   comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }>;
@@ -108,6 +109,7 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
     const cv = exigirCjs(resolve(raiz, "lib/equipe/convites.ts")) as Conv;
     const chm = exigirCjs(resolve(raiz, "lib/equipe/convites-chamada.ts")) as Chm;
     const pub = exigirCjs(resolve(raiz, "lib/equipe/convites-publico.ts")) as Pub;
+    const msgm = exigirCjs(resolve(raiz, "lib/equipe/convites-mensagem.ts")) as Msg;
     const eq = exigirCjs(resolve(raiz, "lib/equipe/service.ts")) as Eq;
     const festas = exigirCjs(resolve(raiz, "lib/festas/service.ts")) as Festas;
     const planos = exigirCjs(resolve(raiz, "lib/assinatura/limites-usuarios.ts")) as Planos;
@@ -954,6 +956,96 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       // Prazo anunciado da chamada = o do primeiro convite, o mais cedo (r6, P3 do Astra).
       const prazos = (await c3.query<{ prazo: Date }>("SELECT prazo FROM festa_vaga_ofertas WHERE chamada_id = $1::uuid ORDER BY prazo", [r.chamadaId])).rows;
       assert.equal(new Date(r.prazo).getTime(), prazos[0].prazo.getTime());
+    });
+
+    await t.test("r7: afastamento só no grupo; designada e removida volta a ser chamada; link não é reemitido para quem foi escalado; prazo vencendo durante o reabrir", async () => {
+      // Escala em outro turno da mesma função não libera a vaga guardada (r7, P1 do Astra): o link antigo do Caio vai para a espera.
+      const p = await festaFormal(A);
+      const [m1, m2] = await grupo(p, 2, { valorCentavos: 15000 });
+      const tarde = await novaVaga(p, { valorCentavos: 15000, horaInicio: "20:00", horaFim: "22:00" });
+      const olga = await prestador("Olga R7 Sintética"), pia = await prestador("Pia R7 Sintética"), bia = await prestador("Bia R7 Sintética"), caio = await prestador("Caio R7 Sintético");
+      const r = await chamar(p, m1, [olga, pia, bia, caio]);
+      for (const x of [olga, pia]) assert.deepEqual(await aceitar(segredoDe(r, x)), { situacao: "ACEITA" });
+      const tCaio = await termosDe(segredoDe(r, caio));
+      assert.equal((await aceitar(segredoDe(r, bia))).situacao, "ESPERA");
+      const vOlga = (await titular(m1)) === olga ? m1 : m2;
+      await eqCmd(p, { acao: "remover_titular", vagaId: vOlga, revisao: await revisaoDa(vOlga), motivo: "Desistiu (sintético)" });
+      const reBia = await cmd(p, { acao: "reabrir_espera", vagaId: m1, ofertaId: r.convites.find((x) => x.prestadorId === bia)!.ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { segredo: string; ofertaId: string; prazo: string; nome: string };
+      segredos.push(reBia.segredo);
+      await eqCmd(p, { acao: "designar", vagaId: tarde, revisao: await revisaoDa(tarde), prestadorId: bia, confirmarAvisos: true });
+      assert.equal((await chamadaLida(p, r.chamadaId)).aguardandoResposta, 1);
+      // O link antigo do Caio, aceito agora, vai para a espera atrás da Bia; a vaga continua guardada.
+      assert.equal((await publico({ acao: "aceitar", segredo: segredoDe(r, caio), termos: tCaio })).situacao, "ESPERA");
+      assert.equal((await chamadaLida(p, r.chamadaId)).aguardandoResposta, 1);
+      assert.equal(await titular(vOlga), undefined);
+      // A Bia aceita a reabertura e ocupa a vaga da manhã.
+      assert.deepEqual(await aceitar(reBia.segredo), { situacao: "ACEITA" });
+      assert.equal(await titular(vOlga), bia);
+      // Mensagem pronta do novo convite: a resposta do reabrir traz o que a tela precisa (nome, prazo, segredo), como criar_oferta e
+      // gerar_link; a tela monta o link com o endereço dela e a mensagem (o servidor não conhece o endereço público nem envia nada).
+      const vagaM = (await ler(p)).vagas.find((x) => x.vagaId === m1)! as unknown as R & { funcao: string; inicio: string; fim: string };
+      const link = "https://exemplo.test/convite#" + reBia.segredo;
+      const texto = msgm.mensagemPronta({ nome: reBia.nome, buffet: "Buffet Sintético", funcao: vagaM.funcao ?? "Monitor", inicio: vagaM.inicio ?? p.data + "T15:00", fim: vagaM.fim ?? p.data + "T19:00", prazo: reBia.prazo, link });
+      assert.ok(texto.includes(link));
+      assert.match(texto, /responda até \d{2}\/\d{2} às \d{2}:\d{2}/);
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE dados::text LIKE $1", ["%" + reBia.segredo + "%"])).n), 0);
+
+      // Designada direto e removida: o convite antigo é encerrado pela próxima chamada e ela pode ser chamada de novo (r7, P2 do Astra).
+      const e = await festaFormal(A);
+      const [e1] = await grupo(e, 1, { valorCentavos: 15000 });
+      const ot = await prestador("Oto R7 Sintético"), eva = await prestador("Eva R7 Sintética");
+      const re = await chamar(e, e1, [ot, eva]);
+      const oEva = re.convites.find((x) => x.prestadorId === eva)!.ofertaId;
+      await eqCmd(e, { acao: "designar", vagaId: e1, revisao: await revisaoDa(e1), prestadorId: eva, confirmarAvisos: true });
+      assert.equal((await chamadaLida(e, re.chamadaId)).convites.find((x) => x.ofertaId === oEva)!.escaladaDireto, true);
+      await eqCmd(e, { acao: "remover_titular", vagaId: e1, revisao: await revisaoDa(e1), motivo: "Não pôde (sintético)" });
+      assert.equal(await estado(oEva), "ABERTA");
+      const de = await chamar(e, e1, [eva]);
+      assert.equal(de.convites.length, 1);
+      assert.equal(await estado(oEva), "REVOGADA");
+      const fimEva = await um("SELECT motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oEva]);
+      assert.equal(fimEva.motivo_fim, pub.MOTIVO_JA_ESCALADA);
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_REVOGADA'", [oEva])).n), 1);
+
+      // gerar_link de um convite de chamada de quem foi escalado direto: não sai segredo; o convite é encerrado com o motivo.
+      const g = await festaFormal(A);
+      const [g1] = await grupo(g, 1, { valorCentavos: 15000 });
+      const ana = await prestador("Ana Link R7 Sintética"), leo = await prestador("Leo Link R7 Sintético");
+      const rg = await chamar(g, g1, [ana, leo]);
+      const oAna = rg.convites.find((x) => x.prestadorId === ana)!.ofertaId;
+      await eqCmd(g, { acao: "designar", vagaId: g1, revisao: await revisaoDa(g1), prestadorId: ana, confirmarAvisos: true });
+      const gl = await cmd(g, { acao: "gerar_link", vagaId: g1, ofertaId: oAna });
+      assert.deepEqual(gl, { vagaId: g1, ofertaId: oAna, encerrada: true, motivo: pub.MOTIVO_JA_ESCALADA });
+      assert.equal(await estado(oAna), "REVOGADA");
+      // O convite do Leo, que não foi escalado, continua reemitindo.
+      const gLeo = await cmd(g, { acao: "gerar_link", vagaId: g1, ofertaId: rg.convites.find((x) => x.prestadorId === leo)!.ofertaId }) as R & { segredo: string };
+      assert.match(gLeo.segredo, /^[A-Za-z0-9_-]{43}$/);
+      segredos.push(gLeo.segredo);
+
+      // Prazo do alvo vencendo durante a varredura com o grupo cheio (r7, P2 do Astra): vence com a chave, sem 409.
+      const h = await festaFormal(A);
+      const [h1] = await grupo(h, 1, { valorCentavos: 15000 });
+      const ivo = await prestador("Ivo R7 Sintético"), jade = await prestador("Jade R7 Sintética"), kim = await prestador("Kim R7 Sintético");
+      const rh = await chamar(h, h1, [ivo, jade, kim]);
+      await aceitar(segredoDe(rh, ivo));
+      assert.equal((await aceitar(segredoDe(rh, jade))).situacao, "ESPERA");
+      const oJade = rh.convites.find((x) => x.prestadorId === jade)!.ofertaId, oKim = rh.convites.find((x) => x.prestadorId === kim)!.ofertaId;
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [oKim]);
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() + interval '500 milliseconds' WHERE id = $1::uuid", [oJade]);
+      // Barreira: a oferta vencida do Kim fica travada noutra conexão; a varredura do reabrir espera por ela enquanto o prazo da Jade passa.
+      await c3.query("BEGIN");
+      await c3.query("SELECT 1 FROM festa_vaga_ofertas WHERE id = $1::uuid FOR UPDATE", [oKim]);
+      const chave = randomUUID();
+      const corpo = { acao: "reabrir_espera", chave, vagaId: h1, ofertaId: oJade, prazoMinutos: 120, confirmarAvisos: true };
+      const emCurso = cmd(h, corpo);
+      await new Promise((ok) => setTimeout(ok, 900));
+      await c3.query("COMMIT");
+      const esperado = { vagaId: h1, ofertaId: oJade, encerrada: true, motivo: "Prazo encerrado" };
+      assert.deepEqual(await emCurso, esperado);
+      assert.equal(await estado(oJade), "VENCIDA");
+      assert.deepEqual(await cmd(h, corpo), { ...esperado, repetido: true });
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [oJade])).n), 1);
+      assert.equal(await estado(oKim), "VENCIDA");
     });
 
     await t.test("equipe da última festa: nomes por função das escalas vigentes, sem valores nem telefones", async () => {

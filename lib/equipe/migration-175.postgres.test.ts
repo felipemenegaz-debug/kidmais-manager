@@ -114,6 +114,9 @@ test("175: postcheck recusa a 175 alterada; precheck e up recusam base sem a 168
     [POS, "", "ALTER TABLE public.contrato_fluxos DISABLE TRIGGER kidmais168_fluxos_remarcacao", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
     [POS, "", "ALTER TABLE public.fechamentos DISABLE TRIGGER kidmais168_fechamentos_remarcacao", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
     [POS, "", "DROP TRIGGER kidmais168_fechamentos_remarcacao ON public.fechamentos", /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
+    // Mesmo nome, tabela e função, mas com uma condição que nunca dispara (r7, P2 do Astra).
+    [POS, "", "DROP TRIGGER kidmais168_fluxos_remarcacao ON public.contrato_fluxos; CREATE TRIGGER kidmais168_fluxos_remarcacao AFTER UPDATE OF versao_vigente_id ON public.contrato_fluxos FOR EACH ROW WHEN (false) EXECUTE FUNCTION public.kidmais168_remarcacao_encerra_ofertas()",
+      /gatilhos de remarcação ausentes, desabilitados ou divergentes/],
     [PRE, CONFIRMA + corpo(DOWN), "DROP FUNCTION public.kidmais168_remarcacao_encerra_ofertas() CASCADE", /175: função kidmais168_remarcacao_encerra_ofertas da 168 ausente/],
   ];
   for (const [check, preparo, mutacao, re] of casos) {

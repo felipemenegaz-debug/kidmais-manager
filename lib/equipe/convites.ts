@@ -52,7 +52,8 @@ const localDoBanco = (t: string | Date | null) => t === null ? null : localSaoPa
 
 export { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou, type EventoConvite } from './convites-eventos';
 import { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
-import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MSG_CHAMADA_INDISPONIVEL, MSG_REABERTA_AGUARDANDO, primeiroNome, reabrirEspera, vagaGuardadaParaReaberta } from './convites-chamada';
+import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MOTIVO_JA_ESCALADA, MSG_CHAMADA_INDISPONIVEL, MSG_REABERTA_AGUARDANDO, ofertaAfastada, primeiroNome, reabrirEspera,
+  vagaGuardadaParaReaberta, vagasGuardadas } from './convites-chamada';
 
 async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string) {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:equipe-convite:' || $1::text || ':' || $2::text, 0))", [empresaId, chave]);
@@ -265,6 +266,15 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
   exigir(o.estado === 'ABERTA' || (i.acao === 'revogar_oferta' && o.estado === 'ESPERA' && !!o.chamada_id), MSG_CONVITE_FECHADO);
   const daOferta = { reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id };
   if (i.acao === 'gerar_link') {
+    // Convite de chamada de quem foi designado direto no grupo depois do convite (r7, P2 do Astra): o link não é reemitido; o
+    // convite é encerrado com o motivo, como faria a página pública ao ser aberta.
+    if (o.chamada_id && await ofertaAfastada(tx, empresaId, festaId, v.funcao, o, ref)) {
+      const em = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='REVOGADA',encerrada_em=agora.t,motivo_fim=$3
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.encerrada_em::text AS em`, [o.id, empresaId, MOTIVO_JA_ESCALADA])).rows[0].em;
+      const resultado = { vagaId: v.id, ofertaId: o.id, encerrada: true, motivo: MOTIVO_JA_ESCALADA };
+      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: MOTIVO_JA_ESCALADA, resultado }, criadoEm: em });
+      return { resultado };
+    }
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
     // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.
@@ -386,8 +396,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     [empresaId, ids])).rows.map(x => [x.oferta_id, x.motivo_fim] as const) : []);
     const unidades = await nomesDasUnidades(tx, empresaId, [], vagas);
     // Vagas livres guardadas para uma reabertura da espera (r6): sem próxima reserva a indicar, como com a chamada aberta.
-    const guardadas = new Set<string>();
-    if (await chamadaInstalada(tx)) for (const v of vagas) if (await vagaGuardadaParaReaberta(tx, empresaId, festaId, v, ref)) guardadas.add(v.id);
+    const guardadas = await chamadaInstalada(tx) ? await vagasGuardadas(tx, empresaId, vagas, ref) : new Set<string>();
     // Reservas cuja última aprovação foi apagada pela mudança de termos da vaga (gatilho da 168, r3).
     const invalidadas = new Set(reservas.length ? (await tx.query<{ reserva_id: string; tipo: string }>(`SELECT DISTINCT ON (reserva_id) reserva_id,tipo FROM festa_equipe_convite_eventos
       WHERE empresa_id=$1::uuid AND reserva_id=ANY($2::uuid[]) AND tipo IN ('RESERVA_APROVADA','APROVACAO_INVALIDADA') ORDER BY reserva_id,criado_em DESC,id`,
