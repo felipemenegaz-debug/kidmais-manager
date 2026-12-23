@@ -12,12 +12,17 @@ const TRACO = {
 export function Icone({ nome }: { nome: keyof typeof TRACO }) {
   return <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{TRACO[nome]}</svg>;
 }
-export function Topo({ titulo, sub, voltar }: { titulo: string; sub?: string; voltar?: () => void }) {
+/** Botão de reler, no topo. A hora aparece ao lado depois de uma leitura pedida pela pessoa. */
+export function Atualizar({ lendo, lidoAs, aoTocar }: { lendo: boolean; lidoAs: string; aoTocar: () => void }) {
+  return <div className={e.atualizar}><span className={e.nota} role="status">{lidoAs && `Atualizado às ${lidoAs}`}</span>
+    <button type="button" className={e.voltar} aria-disabled={lendo} onClick={() => { if (!lendo) aoTocar(); }}>{lendo ? 'Atualizando…' : 'Atualizar'}</button></div>;
+}
+export function Topo({ titulo, sub, voltar, acao }: { titulo: string; sub?: string; voltar?: () => void; acao?: ReactNode }) {
   return <header className={e.topo}>
     <div className={e.marca}>{voltar
       ? <button type="button" className={e.voltar} onClick={voltar}><Icone nome="volta" />Voltar</button>
       // eslint-disable-next-line @next/next/no-img-element -- imagem local pequena, já no tamanho de uso
-      : <img src="/assets/iafest/logotipo-painel.png" alt="iA.Fest" />}</div>
+      : <img src="/assets/iafest/logotipo-painel.png" alt="iA.Fest" />}{acao}</div>
     <h1 tabIndex={-1}>{titulo}</h1>{sub && <p className={e.sub}>{sub}</p>}
   </header>;
 }

@@ -1,5 +1,5 @@
 'use client';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
@@ -14,9 +14,9 @@ import { ColarLink } from './Entrada';
 
 const prazo = (p: string) => `Responda até ${p.slice(8, 10)}/${p.slice(5, 7)}, ${hora(p)}`;
 
-export function Convites({ d, abrir }: { d: DadosDoApp; abrir: (c: ConviteDoApp | EscalaDoApp) => void }) {
+export function Convites({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: ConviteDoApp | EscalaDoApp) => void; acao: ReactNode }) {
   const n = d.convites.length, proxima = d.agenda[0];
-  return <><Topo titulo={'Oi, ' + d.primeiroNome} sub={n ? `Você tem ${n === 1 ? '1 convite' : n + ' convites'} para responder.` : 'Nenhum convite esperando resposta.'} />
+  return <><Topo titulo={'Oi, ' + d.primeiroNome} sub={n ? `Você tem ${n === 1 ? '1 convite' : n + ' convites'} para responder.` : 'Nenhum convite esperando resposta.'} acao={acao} />
     <main className={e.corpo}>
       {d.convites.map(c => <section key={c.id} className={e.card}>
         <div className={e.entre}><h2>Convite novo</h2><span className={e.chip}>{prazo(c.prazo)}</span></div>
@@ -34,8 +34,8 @@ function Festa({ f }: { f: EscalaDoApp }) {
     <span className={`${e.chip} ${f.mudou ? e.alerta : e.ok}`}>{f.mudou ? 'Horário em revisão' : 'Na sua agenda'}</span></div>;
 }
 
-export function Agenda({ d, abrir }: { d: DadosDoApp; abrir: (c: EscalaDoApp) => void }) {
-  return <><Topo titulo="Sua agenda" sub={d.agenda.length ? 'As festas em que você está na equipe.' : 'Nenhuma festa marcada por enquanto.'} />
+export function Agenda({ d, abrir, acao }: { d: DadosDoApp; abrir: (c: EscalaDoApp) => void; acao: ReactNode }) {
+  return <><Topo titulo="Sua agenda" sub={d.agenda.length ? 'As festas em que você está na equipe.' : 'Nenhuma festa marcada por enquanto.'} acao={acao} />
     <main className={e.corpo}>
       {d.agenda.map(f => <section key={f.id} className={e.card}><Festa f={f} /><button type="button" className={e.secundario} onClick={() => abrir(f)}>Ver detalhes</button></section>)}
       {!d.agenda.length && <section className={e.card}><h2>Agenda livre</h2><p>Quando você entrar na equipe de uma festa, ela aparece aqui com o horário, o lugar e o valor.</p></section>}

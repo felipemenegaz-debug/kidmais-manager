@@ -19,6 +19,7 @@ import { letras, MSG_MENOR_DE_16 } from './textos';
  * - O pedido não cria conta nem acesso. A entrada continua sendo o link pessoal da F5a, que nasce na aprovação.
  * - A resposta de "enviar" é a mesma para pedido novo e repetido: não diz se aquele telefone já é conhecido do buffet.
  * - Aprovar com telefone já cadastrado no buffet exige dizer qual cadastro usar: nada é juntado sozinho.
+ * - Cadastro inativo só é usado com `reativar`: volta a ativo na mesma transação da aprovação, com o evento no histórico.
  * - Decidido o pedido, os dados pessoais saem dele (o cadastro do profissional passa a valer; recusado, não fica nada). Só o nascimento
  *   aprovado espera a pessoa entrar: quem foi aprovado com 17 anos não cria conta de adulto.
  * Travas: empresa/sessão (abrir) → profissional → pedido → link.
@@ -132,12 +133,17 @@ export async function comandarCadastros(raw: unknown, ctx: Contexto) {
       if (i.acao === 'aprovar') {
         if (i.cadastroId) {
           exigir(usado && semDdi(usado.telefone) === p.telefone, 'O cadastro escolhido mudou. Confira de novo.');
-          exigir(usado.ativo, 'Este cadastro está inativo. Reative antes de aprovar.');
+          exigir(usado.ativo || i.reativar, 'Este cadastro está inativo. Confira de novo e use Reativar e aprovar.');
           // Quem já usa o aplicativo: o link abre a conta dela, então o pedido só vale com o celular e o nascimento que a conta tem hoje.
           const dono = await donoPreso(tx, empresaId, usado.id);
           exigir(!dono || (semDdi(dono.telefone) === p.telefone && dono.nascimento === p.nascimento),
             'Este cadastro já usa o aplicativo com outros dados. Confirme com a pessoa e gere o link pela ficha dela. Depois recuse este pedido.');
           jaUsa = !!dono;
+          if (!usado.ativo) {
+            const r = (await tx.query<{ revisao: number }>('UPDATE prestadores SET ativo=true,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1::uuid AND empresa_id=$2::uuid RETURNING revisao', [usado.id, empresaId])).rows[0];
+            await tx.query(`INSERT INTO festa_equipe_eventos(empresa_id,prestador_id,tipo,usuario_id,dados) VALUES($1,$2,'PRESTADOR_ATUALIZADO',$3,$4::jsonb)`,
+              [empresaId, usado.id, usuarioId, JSON.stringify({ antes: { ativo: false }, depois: { ativo: true }, origem: 'PEDIDO_DO_APLICATIVO', resultado: { prestadorId: usado.id, revisao: r.revisao } })]);
+          }
         } else {
           const igual = (await tx.query("SELECT 1 FROM prestadores WHERE empresa_id=$1::uuid AND tipo='PESSOA' AND " + TELEFONE_SEM_DDI + "=$2 LIMIT 1", [empresaId, p.telefone])).rowCount;
           exigir(!igual || i.criarOutro, 'Já existe um cadastro com este telefone. Escolha qual usar.');

@@ -206,6 +206,26 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     assert.equal(de.prestadorId, ap.prestadorId);
     assert.equal((await um("SELECT count(*)::int AS n FROM prestadores WHERE empresa_id=$1 AND telefone=ANY($2::text[])", [A, [tel, "55" + tel]])).n, 1);
     assert.equal((await um("SELECT count(*)::int AS n FROM equipe_app_links WHERE prestador_id=$1 AND encerrado_em IS NULL", [ap.prestadorId])).n, 1, "um link vivo");
+    // Cadastro inativo: só com `reativar`, na mesma transação; recusado por outro motivo, continua inativo.
+    const cadastroDele = () => um("SELECT ativo,revisao FROM prestadores WHERE id=$1", [ap.prestadorId]);
+    await um("UPDATE prestadores SET ativo=false WHERE id=$1", [ap.prestadorId]);
+    const antesDele = await cadastroDele();
+    await ped.pedirCadastro(pedido(codigo));
+    const volta = (await ped.consultarCadastros(gA())).pedidos.find(p => p.telefone === tel)!, reativar = { acao: "aprovar", pedidoId: volta.id, cadastroId: ap.prestadorId, reativar: true };
+    assert.deepEqual(volta.cadastros.map(c => [c.id, c.ativo]), [[ap.prestadorId, false]]);
+    await assert.rejects(ped.comandarCadastros({ ...reativar, reativar: false }, gA()), erro(409, /inativo/));
+    await assert.rejects(ped.comandarCadastros(reativar, opA()), erro(403));
+    await assert.rejects(ped.comandarCadastros(reativar, gB()), erro(404), "outra empresa não reativa");
+    await um("UPDATE equipe_pessoas SET nascimento='1995-03-13' WHERE cpf=$1", [d.join("")]);
+    await assert.rejects(ped.comandarCadastros(reativar, gA()), erro(409, /outros dados/));
+    await um("UPDATE equipe_pessoas SET nascimento='1995-03-12' WHERE cpf=$1", [d.join("")]);
+    assert.deepEqual(await cadastroDele(), antesDele, "recusa não reativa");
+    const re = (await ped.comandarCadastros(reativar, gA())).aprovado!;
+    assert.equal(re.prestadorId, ap.prestadorId);
+    assert.deepEqual(await cadastroDele(), { ativo: true, revisao: antesDele.revisao + 1 });
+    const evs = (await c3.query("SELECT dados FROM festa_equipe_eventos WHERE prestador_id=$1 AND tipo='PRESTADOR_ATUALIZADO'", [ap.prestadorId])).rows;
+    assert.deepEqual(evs.map(x => [x.dados.antes, x.dados.depois, x.dados.origem]), [[{ ativo: false }, { ativo: true }, "PEDIDO_DO_APLICATIVO"]]);
+    assert.equal((await um("SELECT count(*)::int AS n FROM prestadores WHERE empresa_id=$1 AND telefone=ANY($2::text[])", [A, [tel, "55" + tel]])).n, 1, "ninguém repetido");
     // Última vaga da fila: dois envios juntos, só um entra.
     const cheios = (await um("SELECT count(*)::int AS n FROM equipe_cadastro_pedidos WHERE empresa_id=$1 AND estado='PENDENTE'", [A])).n;
     await um("INSERT INTO equipe_cadastro_pedidos(empresa_id,nome,telefone,nascimento,funcoes,privacidade_versao) SELECT $1,'Fila Sintética','62'||lpad(g::text,9,'0'),'1990-01-01','{Monitor}','v1' FROM generate_series(1,$2::int) g", [A, 199 - cheios]);
@@ -241,7 +261,7 @@ test("M02-F5b: código, pedido, aprovação e endereço pelos serviços reais", 
     } finally { Date.now = relogio; }
     assert.equal(await chamar({ acao: "ver", codigo: codigoB }), 200, "o buffet B segue aberto");
     const saida = log.join("\n");
-    for (const x of [tel, outro, ap.segredo, de.segredo, "Marina", d.join("")]) assert.ok(!saida.includes(x), "nada pessoal no log");
+    for (const x of [tel, outro, ap.segredo, de.segredo, re.segredo, "Marina", d.join("")]) assert.ok(!saida.includes(x), "nada pessoal no log");
   } finally {
     Object.assign(console, originais);
     for (const c of [c3, c2, c1]) await encerrarDescartavel(c);
