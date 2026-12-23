@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, fatosDosAvisos, fatosNovos, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
+import { buscaDaCobranca, dadosDoCredito, decidir, decidirEncerrada, fatosNovos, idsDaCobranca, type CobrancaObservada, type Observacao } from './decisao.ts';
 import type { CobrancaProvedor } from '../provedor/contrato.ts';
 
 const AGORA = new Date('2026-12-17T15:00:00.000Z');
@@ -340,8 +340,16 @@ test('releitura das encerradas e pagas: só NADA ou CONFERIR; em aberto e leitur
 
 test('fatos novos: a mesma devolução é uma só em qualquer status e fonte; contagem maior, disputa e o resto são novos', () => {
   const descricoes = ['p:REFUNDED:100:DEVOLUCAO_1', 'p:REFUNDED:100:DEVOLUCAO_1:DEVOLUCAO_NA_COBRANCA', 'p:REFUNDED:100:DEVOLUCAO_1:DEVOLUCAO_ILEGIVEL', 'p:REFUND_IN_PROGRESS:100',
-    'p:RECEIVED:100:DEVOLUCAO_1', 'p:RECEIVED:100:DEVOLUCAO_NA_COBRANCA', 'p:DEVOLUCAO_1'];
+    'p:RECEIVED:100:DEVOLUCAO_1', 'p:RECEIVED:100:DEVOLUCAO_NA_COBRANCA'];
   for (const visto of descricoes) assert.deepEqual(fatosNovos(descricoes, [visto]), [], visto);
+  for (const visto of descricoes) assert.deepEqual(fatosNovos(['p:DEVOLUCAO_1'], [visto]), [], visto);
+  // Devolução já conferida não cala mudança no próprio pagamento: valor, apagada, crédito que só agora entrou.
+  for (const [antes, agora] of [['p:RECEIVED:100:DEVOLUCAO_1', 'p:RECEIVED:90:DEVOLUCAO_1'], ['p:RECEIVED:100:DEVOLUCAO_1', 'p:RECEIVED:100:EXCLUIDA:DEVOLUCAO_1'],
+    ['p:CONFIRMED:100:DEVOLUCAO_1', 'p:RECEIVED:100:DEVOLUCAO_1'], ['p:DEVOLUCAO_1', 'p:RECEIVED:100:DEVOLUCAO_1'], ['p:CHARGEBACK_REQUESTED:100', 'p:CHARGEBACK_REQUESTED:90']]) {
+    assert.deepEqual(fatosNovos([agora], [antes]), [agora], agora);
+    assert.deepEqual(fatosNovos([agora], [antes, agora]), []);
+  }
+  assert.deepEqual(fatosNovos(['p:RECEIVED:100'], ['p:RECEIVED:100:DEVOLUCAO_1']), []);
   // Contagem 2, depois 1, depois 3: só a 3 avisa.
   assert.deepEqual(fatosNovos(['p:RECEIVED:100:DEVOLUCAO_1'], ['p:RECEIVED:100:DEVOLUCAO_2']), []);
   assert.deepEqual(fatosNovos(['p:RECEIVED:100:DEVOLUCAO_3'], ['p:RECEIVED:100:DEVOLUCAO_2']), ['p:RECEIVED:100:DEVOLUCAO_3']);
@@ -352,9 +360,6 @@ test('fatos novos: a mesma devolução é uma só em qualquer status e fonte; co
   assert.deepEqual(fatosNovos(['p:CHARGEBACK_DISPUTE:100:DEVOLUCAO_2'], [disputa]), []);
   assert.deepEqual(fatosNovos(['p:RECEIVED:100:DEVOLUCAO_ILEGIVEL'], ['p:RECEIVED:100']), []);
   for (const f of ['p:RECEIVED:101', 'p:CREDITO_SUMIU', 'LISTA_LONGA']) assert.deepEqual(fatosNovos([f], ['p:RECEIVED:100']), [f]);
-  // Avisos conferidos: uma devolução por aviso; o recebimento só no valor da cobrança; aviso sem pagamento ou de outro tipo, nada.
-  assert.deepEqual(fatosDosAvisos([{ tipo: 'PAYMENT_PARTIALLY_REFUNDED', pagamento: 'p' }, { tipo: 'PAYMENT_REFUNDED', pagamento: 'p' }, { tipo: 'PAYMENT_RECEIVED', pagamento: 'q' },
-    { tipo: 'PAYMENT_REFUND_IN_PROGRESS', pagamento: 'p' }, { tipo: 'PAYMENT_REFUNDED', pagamento: null }], 100), ['q:RECEIVED:100', 'p:DEVOLUCAO_2']);
   // Devolução mostrada numa cobrança em aberto: evidência própria (nunca uma lista vazia, que não abriria a linha).
   const p: CobrancaProvedor = { id: 'pay_P', status: 'PENDING', billingType: 'PIX', valorCentavos: VALOR, liquidoCentavos: null, referencia: NOSSA, vencimento: ONTEM,
     pagoEm: null, pagoClienteEm: null, pagoProvedorEm: null, excluida: false, devolucoesVistas: 'SIM' };

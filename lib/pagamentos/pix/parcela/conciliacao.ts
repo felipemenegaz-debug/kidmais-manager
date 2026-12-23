@@ -32,7 +32,7 @@ import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../pr
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
 import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
-  decidirEncerrada, fatosDosAvisos, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
+  decidirEncerrada, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
 
 export { CRIANDO_PARADO_MS, PRAZO_SEM_CONCLUSAO_MS };
 
@@ -190,20 +190,16 @@ export async function registrarLinha(tx: DbExecutor, c: Pick<LinhaCobrancaPix, '
 }
 
 /**
- * CONFERIR da releitura (cobrança terminal, já travada): só entra o que a equipe ainda não viu (fatosNovos), contra os fatos
- * gravados e, sem linha aberta, contra o que os avisos já conferidos contaram. Nada depende da hora do clique: uma devolução
- * a mais avisa mesmo se a equipe conferiu a anterior durante a consulta. Com linha aberta, os avisos não descontam nada: o
- * que a leitura achou completa a linha. Sem novidade ainda passa por registrarLinha (um PRONTO aberto desce).
+ * CONFERIR da releitura (cobrança terminal, já travada): só entra o que a equipe ainda não viu (fatosNovos). Nada depende da
+ * hora do clique: uma devolução a mais avisa mesmo se a equipe conferiu a anterior durante a consulta. Sem novidade ainda
+ * passa por registrarLinha (um PRONTO aberto desce).
+ * Limite aceito: o aviso do provedor não diz o que houve (valor, quantas devoluções), então não desconta nada; conferido
+ * antes de a releitura rodar, o mesmo acontecimento abre UMA linha a mais, já com os detalhes. Na dúvida, avisa.
  */
 async function registrarEncerrada(tx: DbExecutor, c: LinhaCobrancaPix, evidencias: readonly string[], log?: DepsPix['log']) {
   await escopoPix(tx, c.empresa_id);
   const vistos = (await tx.query<{ valor: string }>(`SELECT valor FROM pix_cobranca_vistos WHERE cobranca_id = $1::uuid AND tipo = 'FATO'`, [c.id])).rows.map((v) => v.valor);
-  const aberta = (await tx.query(`SELECT 1 FROM pix_a_conferir WHERE cobranca_id = $1::uuid AND estado = 'ABERTO'`, [c.id])).rows.length > 0;
-  const avisos = aberta ? [] : (await tx.query<{ tipo: string | null; pagamento: string | null }>(
-    `SELECT e.tipo, e.pagamento_externo_id AS pagamento FROM pix_provedor_eventos e ${DA_CONTA_DA_COBRANCA}
-      WHERE e.empresa_id = $1::uuid AND 'AVISO:' || e.evento_id = ANY($2::text[])`,
-    [c.empresa_id, vistos.filter((v) => v.startsWith('AVISO:')), c.conexao_id])).rows;
-  return registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: fatosNovos(evidencias, [...vistos, ...fatosDosAvisos(avisos, Number(c.valor_centavos))]) }, log);
+  return registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: fatosNovos(evidencias, vistos) }, log);
 }
 
 /** Guarda os ids do provedor descobertos para esta cobrança (fora do resumo): a leitura seguinte os consulta direto. */

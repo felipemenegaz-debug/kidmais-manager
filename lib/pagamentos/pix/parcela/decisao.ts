@@ -183,14 +183,16 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
  * O que a equipe já viu desta cobrança, para a releitura não reabrir o que ela conferiu nem esconder o que é novo:
  * - devolução: vale a MAIOR contagem já vista por pagamento, qualquer que seja o status e a fonte; só uma contagem maior é nova;
  * - disputa: fato à parte, mesmo num pagamento já devolvido em parte;
- * - o resto: o próprio texto (o marcador ilegível não descreve nada).
+ * - o pagamento em si (valor, apagada, não Pix, outra referência, ainda só confirmado): comparado sempre, com ou sem devolução;
+ * - o resto: o próprio texto, sem os marcadores de devolução (o ilegível não descreve nada).
  */
 function lerFato(fato: string) {
-  const [id, status = ''] = fato.split(':');
+  const texto = fato.replace(/:DEVOLUCAO_(\d+|NA_COBRANCA|ILEGIVEL)/g, '');
+  const [id, status = '', ...resto] = texto.split(':');
   const contagem = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
   const devolucoes = contagem || (fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status) ? 1 : 0);
-  const disputa = status.includes('CHARGEBACK');
-  return { id, devolucoes, disputa, texto: devolucoes || disputa ? null : fato.replace(':DEVOLUCAO_ILEGIVEL', '') };
+  const pagamento = resto.length ? [...(status === 'CONFIRMED' ? [status] : []), ...resto].join(':') : null;
+  return { id, texto, devolucoes, disputa: status.includes('CHARGEBACK'), pagamento };
 }
 
 export function fatosNovos(evidencias: readonly string[], vistos: readonly string[]) {
@@ -198,24 +200,10 @@ export function fatosNovos(evidencias: readonly string[], vistos: readonly strin
   return evidencias.filter((e) => {
     const f = lerFato(e);
     const doId = antes.filter((a) => a.id === f.id);
+    if (!f.devolucoes && !f.disputa) return !antes.some((a) => a.texto === f.texto);
     return f.devolucoes > Math.max(0, ...doId.map((a) => a.devolucoes)) || (f.disputa && !doId.some((a) => a.disputa))
-      || (f.texto !== null && !antes.some((a) => a.texto === f.texto));
+      || (f.pagamento !== null && !doId.some((a) => a.pagamento === f.pagamento));
   });
-}
-
-/**
- * O que os avisos do provedor já contaram à equipe, no formato dos fatos: cada aviso de devolução é uma devolução; o de
- * recebimento é o crédito no valor da cobrança (valor diferente continua sendo novidade). Outros avisos não dizem o que houve.
- */
-export function fatosDosAvisos(avisos: readonly { tipo: string | null; pagamento: string | null }[], valorCentavos: number) {
-  const devolucoes = new Map<string, number>();
-  const fatos: string[] = [];
-  for (const { tipo, pagamento } of avisos) {
-    if (!pagamento) continue;
-    if (tipo === 'PAYMENT_REFUNDED' || tipo === 'PAYMENT_PARTIALLY_REFUNDED') devolucoes.set(pagamento, (devolucoes.get(pagamento) ?? 0) + 1);
-    if (tipo === 'PAYMENT_RECEIVED') fatos.push(`${pagamento}:RECEIVED:${valorCentavos}`);
-  }
-  return [...fatos, ...[...devolucoes].map(([id, n]) => `${id}:DEVOLUCAO_${n}`)];
 }
 
 /**

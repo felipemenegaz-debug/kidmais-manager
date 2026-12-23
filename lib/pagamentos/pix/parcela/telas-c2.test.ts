@@ -306,6 +306,9 @@ test('releitura: frases da cobrança encerrada e da já confirmada, e o aviso de
   assert.match(motivoParaConferir(['AVISO:evt_1', 'pay_1:RECEIVED:10000'], 'CANCELADA'), /^Entrou um Pix numa cobrança antiga/);
   assert.match(motivoParaConferir(['pay_1:CONFIRMED:10000'], 'CANCELADA'), /^O Asaas mostra um pagamento numa cobrança antiga/);
   assert.match(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'PAGA'), /mostra algo diferente/);
+  assert.match(motivoParaConferir(['pay_1:CHARGEBACK_REQUESTED:10000:DEVOLUCAO_1'], 'PAGA'), /em disputa.*devolução já está registrada/);
+  assert.doesNotMatch(motivoParaConferir(['pay_1:CHARGEBACK_DISPUTE:10000'], 'PAGA'), /devolução/);
+  assert.match(motivoParaConferir(['pay_1:AWAITING_CHARGEBACK_REVERSAL:10000:DEVOLUCAO_1'], 'CANCELADA'), /em disputa/);
   assert.doesNotMatch(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'ATIVA'), /devolução/);
   assert.match(motivoParaConferir(['AVISO:evt_1'], 'CANCELADA'), /^O iA\.Fest não conseguiu concluir sozinho/);
 });

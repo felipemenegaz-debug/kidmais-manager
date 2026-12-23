@@ -677,12 +677,13 @@ test("releitura: aviso de devolução numa PAGA e a releitura entram na mesma li
   }
 });
 
-test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolução conferida antes de encerrar não volta; QR sem validade ou com crédito de outro id segue contado", { skip: !opt(), timeout: 300_000 }, async () => {
+test("releitura: 'Já conferi' no meio da consulta não esconde o que é novo e o já visto não volta; devolução conferida antes de encerrar não volta; QR sem validade ou com crédito de outro id segue contado", { skip: !opt(), timeout: 300_000 }, async () => {
   const R = await abrirReal();
   try {
     const cred = "cred-rel-meio";
     const { E, conexao } = await R.empresa(cred);
-    // Aviso publicado, consulta parada no Asaas, equipe resolve, só então a resposta chega.
+    // Aviso publicado, consulta parada no Asaas, equipe resolve, só então a resposta chega: UMA linha a mais, com os detalhes
+    // que o aviso não trazia (limite aceito); conferida, não volta.
     const p = await R.pronta(E, cred);
     ok(await R.clicar(E, p.linha));
     R.sim.estornar(cred, p.externo, 40);
@@ -692,7 +693,9 @@ test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolu
       ok(await jaConferi(R.deps2(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
     } });
     await conciliarEmpresa(R.deps(), E.id);
-    assert.equal(await linhaAberta(R.db, p.c.parcelas[0]), null, "a resposta atrasada não abre outra");
+    const lp = (await linhaAberta(R.db, p.c.parcelas[0]))!;
+    assert.match(lp.evidencias.join(), /DEVOLUCAO_1/);
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: lp.id, revisao: lp.revisao }));
     await naVez(R.db, p.cob.id);
     await conciliarEmpresa(R.deps(), E.id);
     assert.equal(await linhaAberta(R.db, p.c.parcelas[0]), null);
@@ -709,7 +712,7 @@ test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolu
     } });
     await conciliarEmpresa(R.deps(), E.id);
     assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_3/, "conferir a anterior não esconde a nova");
-    // Aviso publicado e conferido ANTES de a releitura começar: a mesma devolução não abre outra linha.
+    // Limite aceito: aviso conferido ANTES de a releitura começar abre uma linha a mais, com os detalhes; conferida, não volta.
     const a = await R.pronta(E, cred);
     ok(await R.clicar(E, a.linha));
     R.sim.estornar(cred, a.externo, 40);
@@ -717,6 +720,11 @@ test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolu
     await processarEventosPendentes(R.deps(), E.id);
     const la = (await linhaAberta(R.db, a.c.parcelas[0]))!;
     ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: la.id, revisao: la.revisao }));
+    await conciliarEmpresa(R.deps(), E.id);
+    const la2 = (await linhaAberta(R.db, a.c.parcelas[0]))!;
+    assert.match(la2.evidencias.join(), /DEVOLUCAO_1/);
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: la2.id, revisao: la2.revisao }));
+    await naVez(R.db, a.cob.id);
     await conciliarEmpresa(R.deps(), E.id);
     assert.equal(await linhaAberta(R.db, a.c.parcelas[0]), null);
     R.sim.estornar(cred, a.externo, 10);

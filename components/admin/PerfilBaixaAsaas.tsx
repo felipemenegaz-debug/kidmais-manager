@@ -24,7 +24,7 @@ function avisoPagaveis(abertas: number, antigas: number, depois: boolean) {
   if (antigas === 1) partes.push('1 cobrança antiga, já encerrada aqui, ainda pode estar aberta no Asaas.');
   if (antigas > 1) partes.push(`${antigas} cobranças antigas, já encerradas aqui, ainda podem estar abertas no Asaas.`);
   if (!partes.length) return '';
-  return `${partes.join(' ')} Com a conta desconectada, o iA.Fest não vê esses pagamentos; ao reconectar a mesma conta, ele procura os dos últimos 100 dias e avisa. Depois disso, confira no Asaas. Para que ninguém pague, cancele no Asaas.`;
+  return `${partes.join(' ')} Com a conta desconectada, o iA.Fest não vê esses pagamentos; ao reconectar a mesma conta, ele volta a consultar as cobranças que ainda acompanha (100 dias desde a última novidade de cada uma) e avisa. As mais antigas, confira no Asaas. Para que ninguém pague, cancele no Asaas.`;
 }
 
 async function buscar(): Promise<{ estado: Estado } | { erro: string; falha?: boolean }> {

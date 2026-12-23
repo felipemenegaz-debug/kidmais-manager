@@ -6,7 +6,9 @@
 const GENERICA: [RegExp, string] = [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'];
 // Só devolução de fato: o marcador DEVOLUCAO_ILEGIVEL quer dizer que o campo não pôde ser lido.
 const DEVOLVIDO = /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/;
+const DISPUTA = /:[A-Z_]*CHARGEBACK/;
 const REGRAS: Array<[RegExp, string]> = [
+  [DISPUTA, 'O Asaas mostra que este pagamento está em disputa.'],
   [DEVOLVIDO, 'O Asaas mostra uma devolução neste pagamento.'],
   [/EXCLUIDA/, 'A cobrança aparece como apagada no Asaas.'],
   [/NAO_PIX/, 'Este pagamento não foi feito por Pix.'],
@@ -19,6 +21,9 @@ const REGRAS: Array<[RegExp, string]> = [
 export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado?: string): string {
   const texto = evidencias.join('\n');
   if (cobrancaEstado === 'PAGA') {
+    if (DISPUTA.test(texto)) {
+      return `Este Pix já foi confirmado aqui, mas o Asaas mostra que ele está em disputa. Veja a disputa no Asaas${DEVOLVIDO.test(texto) ? ' e confira se a devolução já está registrada na parcela' : ''}.`;
+    }
     return DEVOLVIDO.test(texto)
       ? 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.'
       : 'Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente. Veja no Asaas.';
