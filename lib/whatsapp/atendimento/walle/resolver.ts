@@ -1454,7 +1454,8 @@ export async function resolverWallE(entrada: { texto: string; entendimento: Ente
   const duvidaDeCondicao = (preVenda || (!!s?.pagamentoAcao && !pedidoDePagamento && CONDICAO_DE_PAGAMENTO.test(tPag) && !PAGAMENTO_PESSOAL.test(tPag)
     && !OCORRENCIA_DE_PAGAMENTO.test(tPag) && !FATO_DE_PAGAMENTO.test(tPag))) && !entendimento.intencoes.some((i) => i.tipo === 'CONTRATO_PROPRIO');
   // A pergunta cadastrada que respondeu precisa ser de pagamento ("aceitam cartão? tem estacionamento?" não fica só no estacionamento).
-  const condicaoCadastrada = duvidaDeCondicao && respostaAprovadaDePagamento(entendimento, catalogos);
+  // Astra r1 (23/12/2026): a pergunta cadastrada igual ("Tem desconto à vista?") basta, mesmo sem citar um meio de pagamento.
+  const condicaoCadastrada = duvidaDeCondicao && (respostaAprovadaDePagamento(entendimento, catalogos) || (descontoPorForma && perguntaCadastradaIgual(e)));
   // 07/12/2026 (decisão de Felipe): sem resposta cadastrada, a dúvida de condição é respondida pelas regras da empresa
   // (Descontos e formas de pagamento) e o Wall-e segue o atendimento, sem passar à equipe. A resposta cadastrada continua
   // valendo antes; pedido ou aviso do próprio pagamento continua com a equipe.
