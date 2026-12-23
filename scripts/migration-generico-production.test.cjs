@@ -70,7 +70,7 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       // 125: a sucessora de trecho (160) ausente no cenário base; o teste próprio cobre presente e parcial.
       const tr = g.SUCESSORA_DE_TRECHO[id];
       if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, trecho)]};
-      if (tr && trecho && sql === corpos.postcheck.split(tr.de).join(tr.para)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
+      if (tr && trecho && sql === g.aplicarTrechos(corpos.postcheck, tr, id)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
       if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
@@ -93,7 +93,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -145,7 +145,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -329,7 +329,7 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167']);
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167', '175']);
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -378,6 +378,33 @@ test('167 com a sucessora de trecho 170 (P2-5 do Astra, M02-F1c.2 r2): presente 
   const reg = require('./registro-migrations-banco.cjs');
   const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '167', g.carregar(raiz, '167'));
   assert.equal(r.via, '170'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
+});
+
+test('175 com a sucessora de trecho 181 (B1b r1, P2 do Astra): presente = os dois hashes de restrições da 181; ausente = histórico; parcial = recusa; registro delega igual', async () => {
+  const t = g.SUCESSORA_DE_TRECHO['175'];
+  assert.equal(t.via, '181'); assert.equal(g.trechosDe(t).length, 2);
+  const raiz = path.resolve(__dirname, '..');
+  const pos175 = g.carregar(raiz, '175').postcheck, pos181 = g.carregar(raiz, '181').postcheck;
+  const tabelas = ['festa_vaga_aceites', 'festa_equipe_convite_eventos'];
+  g.trechosDe(t).forEach(({de, para}, k) => {
+    assert.equal(pos175.split(de).length, 2); assert.equal(pos181.split(para).length, 2);
+    // Cada trecho é a prova do conjunto de restrições da tabela certa, nas duas pontas.
+    assert.match(pos175.slice(pos175.indexOf(de)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .175: restrições de ' + tabelas[k] + ' divergentes'));
+    assert.match(pos181.slice(pos181.indexOf(para)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .181: restrições de ' + tabelas[k] + ' divergentes'));
+  });
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-181 \*\//); return linhaEstado('181', sit === 'presente'); };
+  const com = await g.corposVigentes(linhaDe('presente'), raiz, '175');
+  assert.equal(com.via, '181');
+  let volta = com.corpos.postcheck;
+  for (const {de, para} of g.trechosDe(t)) volta = volta.replace(para, de);
+  assert.equal(volta, pos175, 'o resto das provas da 175 continua igual');
+  const sem = await g.corposVigentes(linhaDe('ausente'), raiz, '175');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos175);
+  const parcial = await g.corposVigentes(async () => linhaEstado('181', false, false, {origem: () => false}), raiz, '175');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 181 /);
+  const reg = require('./registro-migrations-banco.cjs');
+  const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '175', g.carregar(raiz, '175'));
+  assert.equal(r.via, '181'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {
@@ -437,7 +464,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -1074,6 +1101,25 @@ test('176: prazo de quitação do Pix: tabela nova e coluna anulável em contrat
   // A coluna nasce sem NOT NULL e sem DEFAULT: contrato existente continua nulo.
   assert.deepEqual(semBlocos.match(/^ALTER TABLE.*$/gm), ['ALTER TABLE public.contrato_versoes ADD COLUMN prazo_quitacao_pix_dias integer;',
     'ALTER TABLE public.contrato_versoes ADD CONSTRAINT kidmais176_versoes_prazo_check CHECK (prazo_quitacao_pix_dias BETWEEN 0 AND 30);']);
+});
+
+test('181: só os dois CHECKs de origem da 168 trocados por versões kidmais181_* com SESSAO_APP; a origem é a da 168; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['181'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['kidmais181_aceites_origem_check', 'kidmais181_eventos_origem_check']);
+  const da168 = ['kidmais168_aceites_origem_check', 'kidmais168_eventos_origem_check'];
+  assert.deepEqual(d.removidos.map(([nome]) => nome), da168); assert.deepEqual(d.origem.map(([nome]) => nome), da168);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema],
+    [['festa_vaga_aceites', 'festa_equipe_convite_eventos'], [], [], false]);
+  assert.match(d.escopo, /nenhuma coluna, índice, função, gatilho ou linha muda/); assert.match(d.escopo, /503/); assert.match(d.escopo, /SESSAO_APP/);
+  const n = d.criados.length, r = d.removidos.length;
+  const linha = (c, rr, o) => Object.fromEntries([...Array.from({length: n}, (_, i) => ['c' + i, c]), ...Array.from({length: r}, (_, i) => ['r' + i, rr]), ...Array.from({length: r}, (_, i) => ['o' + i, o])]);
+  assert.equal(g.lerEstado('181', linha(false, true, true)).situacao, 'ausente');
+  assert.equal(g.lerEstado('181', linha(true, false, false)).situacao, 'presente');
+  assert.equal(g.lerEstado('181', linha(false, false, false)).situacao, 'parcial');
+  assert.equal(g.lerEstado('181', {...linha(true, false, false), r0: true}).situacao, 'parcial');
+  const {migration} = g.carregar(raiz, '181');
+  assert.doesNotMatch(migration, /REFERENCES|CREATE (?:TABLE|INDEX|UNIQUE|FUNCTION|OR REPLACE|TRIGGER)/);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE)\b/im);
 });
 
 test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índices, uma função e um gatilho); a origem é a da 168; nenhuma linha muda', () => {

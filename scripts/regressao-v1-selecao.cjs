@@ -497,6 +497,10 @@ const ESTADO_POSTGRES = {
   // (sem ela), prova o 503 de chamar pessoas e reabrir a espera, com o caminho antigo dos convites intacto.
   "lib/equipe/migration-175.postgres.test.ts": { descartavel: "180" },
   "lib/equipe/chamada.postgres.test.ts": { descartavel: "175", tambem: ["172", "168"] },
+  // Tela B B1b (23/12): a 181 exige a 168 e a 171 e chegou depois da 175. O convite pela conta do app roda com a 181 e, na 175
+  // (sem ela), prova o 503 do app com o link e a trava de 16 e 17 anos intactos.
+  "lib/equipe-app/migration-181.postgres.test.ts": { descartavel: "175" },
+  "lib/equipe-app/convite.postgres.test.ts": { descartavel: "181", tambem: ["175"] },
   // 16/12/2026 (LOCAL): contrato com assinaturas (164): ciclo da migration sobre a 162; o aceite real grava o arquivo único na 164 e
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162" },

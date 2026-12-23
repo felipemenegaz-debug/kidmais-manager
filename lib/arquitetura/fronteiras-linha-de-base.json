@@ -196,6 +196,7 @@
     "equipe -> config",
     "equipe -> contratos",
     "equipe -> db",
+    "equipe -> equipe-app",
     "equipe -> festas",
     "equipe -> http",
     "equipe -> log",

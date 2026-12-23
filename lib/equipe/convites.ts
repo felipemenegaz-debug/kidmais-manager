@@ -13,6 +13,7 @@ import {
 } from './service';
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import { hashTermos, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
@@ -237,6 +238,8 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
     const cadastro = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [r.prestador_id, empresaId])).rows[0];
     exigir(cadastro?.ativo === true, 'Profissional inativo: reative o cadastro antes de convidar.');
+    // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: r.prestador_id, vagaId: v.id })), mensagemMenorNoturnoPainel(r.nome));
     const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id, true);
     const atuais = avisos.flatMap(x => x.conflitoVisto ? [x.conflitoVisto] : []);
     // Mais de 50 escalas no horário: recusa clara (a oferta guarda até 50; nunca um recorte silencioso).
@@ -279,6 +282,25 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
       await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: MOTIVO_JA_ESCALADA, resultado }, criadoEm: em });
       return { resultado };
     }
+    // Vencimento gravado com a chave do comando (o mesmo de sempre): só sobre a ABERTA e, com soPassado, só se o prazo já passou
+    // pelo relógio do banco no próprio UPDATE.
+    const vencer = async (soPassado: boolean) => {
+      const em = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+        UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA'${soPassado ? ' AND agora.t>=x.prazo' : ''} RETURNING x.encerrada_em::text AS em`,
+      [o.id, empresaId])).rows[0]?.em;
+      if (soPassado && !em) return null;
+      const resultado = { vagaId: v.id, ofertaId: o.id, vencida: true };
+      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_VENCIDA', dados: { nome: o.nome, motivo: 'Prazo encerrado', resultado }, criadoEm: em ?? null });
+      return { resultado };
+    };
+    // 16 e 17 anos no turno da noite (r1 do Astra, P2): o link não é reemitido. Cadastro travado depois da oferta (vaga → oferta →
+    // prestador). Com ele travado, o prazo é conferido pelo banco antes da idade (r2 do Astra, P2): oferta vencida vira VENCIDA com
+    // a chave, como sempre; no prazo, a idade decide e a recusa não grava nada.
+    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId]);
+    const vencida = await vencer(true);
+    if (vencida) return vencida;
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, vagaId: v.id })), mensagemMenorNoturnoPainel(o.nome));
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
     // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.
@@ -287,14 +309,7 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
       UPDATE festa_vaga_ofertas x SET token_hash=$3,emissoes=x.emissoes+1,link_emitido_em=agora.t,link_aberto_em=NULL
       FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' AND agora.t<x.prazo RETURNING x.link_emitido_em::text AS em`,
     [o.id, empresaId, tokenHash])).rows[0]?.em;
-    if (!trocou) {
-      const em = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
-        UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
-        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.encerrada_em::text AS em`, [o.id, empresaId])).rows[0]?.em ?? null;
-      const resultado = { vagaId: v.id, ofertaId: o.id, vencida: true };
-      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_VENCIDA', dados: { nome: o.nome, motivo: 'Prazo encerrado', resultado }, criadoEm: em });
-      return { resultado };
-    }
+    if (!trocou) return (await vencer(false))!;
     const resultado = { vagaId: v.id, ofertaId: o.id, prazo: new Date(o.prazo).toISOString() };
     await eventoConvite(tx, { ...base, ...daOferta, tipo: 'LINK_GERADO', dados: { nome: o.nome, emissao: o.emissoes + 1, resultado }, criadoEm: trocou });
     return { resultado, segredo };

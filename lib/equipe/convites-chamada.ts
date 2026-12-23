@@ -6,6 +6,7 @@ import { exigir, FestaError } from '../festas/domain';
 import type { Contrato } from '../festas/repository';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import { dataValida, horaValida, instanteSaoPaulo, localSaoPaulo, mudancas, refDoSnapshot, type RefFesta } from './domain';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel, vagasNoturnas } from './menor-noturno';
 import { avisosDoTurno, COLUNAS_VAGA, EquipeAvisos, local, MSG_REVISAR, MSG_TELA_ANTIGA_VAGA, refDaVaga, type Aviso, type VagaLinha } from './service';
 import { hashTermos, novoSegredo, termosDaVaga, vencida } from './convites-dominio';
 import { eventoConvite, LIMITE_CONFLITOS, MOTIVO_JA_ESCALADA, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
@@ -113,8 +114,29 @@ export function vagaLivre(grupo: VagaLinha[], titulares: Map<string, string>, an
 export const afastadaSql = (p: string) => 'EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=o.empresa_id AND d.vaga_id=ANY(' + p + '::uuid[]) AND d.prestador_id=o.prestador_id'
   + ' AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))';
 
-type NaFila = { id: string; vaga_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
-  encerrada_em: Date | string; ordem_us: string; reserva_ok: boolean; ativo: boolean; escalada?: boolean };
+type NaFila = { id: string; vaga_id: string; prestador_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
+  encerrada_em: Date | string; ordem_us: string; reserva_ok: boolean; ativo: boolean; escalada?: boolean; menorNoturno?: boolean };
+
+/**
+ * Marca quem tem 16 ou 17 anos e está na fila de um turno da noite (r1 do Astra, P2): não pode ser chamado, então não é a
+ * primeira e não segura a fila de quem pode. Segue na espera (o buffet vê na lista); a regra é a mesma do reabrir_espera.
+ * Os cadastros que decidem a prioridade (os da fila em vaga da noite e o alvo do comando, se houver) são travados juntos, em
+ * ordem de id, antes da primeira leitura de idade (r2 do Astra, P2): um vínculo de menor em andamento é esperado, não lido velho.
+ * O alvo fica FOR UPDATE (o comando vai gravar por ele); os demais, FOR SHARE. Desde a r3 do Astra (P2) todos os cadastros da fila
+ * são travados, não só os da noite: quem chama relê prazo e cadastro ativo depois desta espera.
+ */
+async function marcarMenores<T extends Pick<NaFila, 'vaga_id' | 'prestador_id'>>(tx: DbExecutor, empresaId: string, fila: T[], alvo?: string) {
+  const noite = await vagasNoturnas(tx, empresaId, [...new Set(fila.map(o => o.vaga_id))]);
+  const daNoite = fila.filter(o => noite.has(o.vaga_id));
+  for (const id of [...new Set([...fila.map(o => o.prestador_id), ...(alvo ? [alvo] : [])])].sort()) {
+    await tx.query(`SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR ${id === alvo ? 'UPDATE' : 'SHARE'}`, [id, empresaId]);
+  }
+  const ids = new Set<string>();
+  for (const o of daNoite) {
+    if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, vagaId: o.vaga_id })) ids.add(o.vaga_id + '|' + o.prestador_id);
+  }
+  return (o: Pick<NaFila, 'vaga_id' | 'prestador_id'>) => ids.has(o.vaga_id + '|' + o.prestador_id);
+}
 
 /** Termos da oferta ainda valem na vaga dela (aberta, sem remarcação pendente, mesmo hash). */
 function termosValem(vagas: VagaLinha[], ref: RefFesta, o: Pick<NaFila, 'vaga_id' | 'termos_hash' | 'valor_centavos' | 'compensacao_centavos'>) {
@@ -133,19 +155,26 @@ export function ordemDaFila<T extends { id: string; ordem_us: string }>(fila: T[
  */
 export function primeiraDaFila<T extends NaFila>(fila: T[], vagas: VagaLinha[], ref: RefFesta) {
   // Quem já foi designado direto numa vaga do grupo não é a primeira (r4, P2 do Astra): continua escalado, não volta pela espera.
-  return ordemDaFila(fila).find(o => o.reserva_ok && o.ativo && !o.escalada && termosValem(vagas, ref, o)) ?? null;
+  return ordemDaFila(fila).find(o => o.reserva_ok && o.ativo && !o.escalada && !o.menorNoturno && termosValem(vagas, ref, o)) ?? null;
 }
 
 /** ESPERA no prazo das vagas dadas, travadas por id (as vencidas já foram encerradas por quem chama). */
-async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[]) {
+async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[], alvo?: string) {
   if (!vagaIds.length) return [];
-  return (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
+  const fila = (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.prestador_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
       (extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok,coalesce(p.ativo,false) AS ativo,
       ${afastadaSql('$2')} AS escalada
     FROM festa_vaga_ofertas o LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
       LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
     WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.estado='ESPERA' AND clock_timestamp()<o.prazo ORDER BY o.id FOR UPDATE OF o`,
   [empresaId, vagaIds])).rows;
+  const menor = await marcarMenores(tx, empresaId, fila, alvo);
+  // Prazo e cadastro ativo relidos depois da espera pelos cadastros (r3 do Astra, P2), com o relógio do banco de agora: a oferta
+  // que venceu durante a espera sai da fila e a prioridade fica com a próxima.
+  const agora = new Map((await tx.query<{ id: string; no_prazo: boolean; ativo: boolean }>(`SELECT o.id,clock_timestamp()<o.prazo AS no_prazo,coalesce(p.ativo,false) AS ativo
+    FROM festa_vaga_ofertas o LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+    WHERE o.empresa_id=$1::uuid AND o.id=ANY($2::uuid[]) AND o.estado='ESPERA'`, [empresaId, fila.map(o => o.id)])).rows.map(r => [r.id, r] as const));
+  return fila.filter(o => agora.get(o.id)?.no_prazo).map(o => ({ ...o, ativo: !!agora.get(o.id)?.ativo, menorNoturno: menor(o) }));
 }
 
 /** Reaberturas vivas no grupo dado (uma por vez, r6): as do grupo, com o afastamento avaliado no grupo de cada uma. */
@@ -360,6 +389,8 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
     exigir(p.ativo, `${p.nome} está com o cadastro inativo: reative antes de chamar.`);
     exigir(!vivas.has(p.id), `${p.nome} já foi chamada para esta função.`);
     exigir(!escalados.has(p.id), `${p.nome} já está escalada nesta função.`);
+    // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, vagaId: ancora.id })), mensagemMenorNoturnoPainel(p.nome));
   }
   // Valor de cada pessoa pela ordem decidida. A referência da regra só é lida se a vaga não tem valor.
   const regra = ancora.valor_centavos === null ? await valorDaRegra(tx, empresaId, c, ancora.funcao) : null;
@@ -481,15 +512,20 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   // Uma reabertura por vez no grupo (regra aprovada por Felipe, r6, P1 do Astra): com duas vivas, a Gestão encerrar uma vaga
   // deixava cada link descontando o outro e a prioridade se invertia.
   if (await reabertasVivas(tx, empresaId, vagas, ref, grupo.map(v => v.id))) return recusar(MSG_REABERTA_AGUARDANDO);
+  // Fila do grupo (ofertas travadas) e, junto, os cadastros que decidem a prioridade com o do alvo, em ordem de id (r2 do Astra,
+  // P2): a idade do alvo e a dos que estão na frente são lidas com todos eles já travados.
+  const fila = await filaDoGrupo(tx, empresaId, grupo.map(v => v.id), o.prestador_id);
   const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId])).rows[0];
   if (p?.ativo !== true) return recusar(`${o.nome} está com o cadastro inativo: reative antes de chamar.`);
+  // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
+  if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, vagaId: ancora.id })) return recusar(mensagemMenorNoturnoPainel(o.nome));
   const r = (await tx.query<{ id: string; termos_hash: string | null }>('SELECT id,termos_hash FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE',
     [o.reserva_id, empresaId])).rows[0];
   if (!r) return recusar('A reserva desta pessoa foi removida.');
   // Aprovação nova com outros termos depois do aceite (r2, P1 do Astra): a espera não volta com os termos antigos.
   if (r.termos_hash !== o.termos_hash) return encerrar(MOTIVO_TERMOS_DA_CHAMADA, true);
   // Só a primeira elegível da fila do grupo (r2, P1 do Astra), decidida com as vagas e as ofertas travadas.
-  const primeira = primeiraDaFila(await filaDoGrupo(tx, empresaId, grupo.map(v => v.id)), vagas, ref);
+  const primeira = primeiraDaFila(fila, vagas, ref);
   if (primeira?.id !== o.id) {
     // Prazo do alvo pode ter passado depois da varredura (r4, P2 do Astra): vence com a chave em vez de responder prioridade.
     const vencido = await vencerAlvo();
@@ -549,6 +585,22 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
       LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
+  const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'));
+  // Estado, prazo e cadastro da espera relidos depois das travas de marcarMenores (r4 do Astra, P2), com o relógio do banco de
+  // agora: a primeira que venceu ou foi inativada durante a espera não aparece como a primeira, igual ao reabrir_espera.
+  const venceuNaEspera = new Set<string>();
+  const daEspera = ofertas.filter(o => o.estado === 'ESPERA');
+  if (daEspera.length) {
+    const relidas = new Map((await tx.query<{ id: string; estado: string; vencida: boolean; ativo: boolean }>(`SELECT o.id,o.estado,clock_timestamp()>=o.prazo AS vencida,coalesce(p.ativo,false) AS ativo
+      FROM festa_vaga_ofertas o LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+      WHERE o.empresa_id=$1::uuid AND o.id=ANY($2::uuid[])`, [empresaId, daEspera.map(o => o.id)])).rows.map(r => [r.id, r] as const));
+    for (const o of daEspera) {
+      const r = relidas.get(o.id);
+      if (!r) continue;
+      o.estado = r.estado; o.ativo = r.ativo;
+      if (r.vencida) venceuNaEspera.add(o.id);
+    }
+  }
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   // Vagas em que a pessoa de cada oferta é titular ou foi designada depois do convite (r6): a mesma regra de afastadaSql.
   const designadasDe = new Map<string, string[]>();
@@ -571,13 +623,13 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     const grupo = ancora ? grupoDaOferta(vagas, ref, lista.at(-1)!) : [];
     const livres = grupo.filter(v => !titulares.has(v.id)).length;
     // A espera também vence pelo prazo (r2, P2 do Astra).
-    const estado = (o: OfertaDaChamada) => ((o.estado === 'ABERTA' || o.estado === 'ESPERA') && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado);
+    const estado = (o: OfertaDaChamada) => ((o.estado === 'ABERTA' || o.estado === 'ESPERA') && (vencida(o.prazo, agora) || venceuNaEspera.has(o.id)) ? 'VENCIDA' : o.estado);
     const naFila = (o: OfertaDaChamada) => ({ ...o, encerrada_em: o.encerrada_em!, ordem_us: o.ordem_us! });
     const espera = ordemDaFila(lista.filter(o => estado(o) === 'ESPERA').map(naFila));
     // A fila é do grupo (todas as chamadas das vagas iguais), com a mesma regra do reabrir_espera (r2, P1 do Astra).
     const idsDoGrupo = new Set(grupo.map(v => v.id));
     const afastada = (o: OfertaDaChamada) => (designadasDe.get(o.id) ?? []).some(id => idsDoGrupo.has(id));
-    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: afastada(o) })), vagas, ref);
+    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: afastada(o), menorNoturno: menor(o) })), vagas, ref);
     // Reabertura ainda aberta e no prazo segura uma vaga livre (r3, P1 do Astra): o painel desconta, como o reabrir_espera.
     const reaberta = (o: OfertaDaChamada) => estado(o) === 'ABERTA' && ofertas.some(x => x.id !== o.id && x.reserva_id === o.reserva_id && x.chamada_id === o.chamada_id
       && x.estado === 'REVOGADA' && x.motivo_fim === MOTIVO_REABERTO);

@@ -27,7 +27,8 @@ export async function chamadaInstalada(tx: DbExecutor) {
 
 export type EventoConvite = {
   empresaId: string; festaId: string; vagaId: string; reservaId?: string | null; ofertaId?: string | null; prestadorId?: string | null; tipo: string;
-  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SISTEMA'; usuarioId: string | null; chave?: string | null; payloadHash?: string | null;
+  /** SESSAO_APP: resposta pela conta do app (B1b), só com a 181. */
+  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SISTEMA' | 'SESSAO_APP'; usuarioId: string | null; chave?: string | null; payloadHash?: string | null;
   dados: Record<string, unknown>; valores?: Record<string, unknown> | null;
   /** Instante da transição que o evento registra (texto do banco, sem perder os microssegundos); sem ele, a hora da gravação. */
   criadoEm?: string | null;
