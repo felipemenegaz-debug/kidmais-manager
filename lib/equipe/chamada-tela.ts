@@ -79,9 +79,9 @@ const chaveDoTurno = (v: Pick<VagaDaLinha, 'funcao' | 'inicio' | 'fim' | 'tarefa
  * chamada até a revisão. O grupo de uma chamada vem das vagas que o servidor diz serem dela; na falta, da âncora.
  */
 const gruposDaLinha = (vagas: readonly VagaDaLinha[]) => new Map(vagas.map(v => [v.id, v.revisar ? `revisar|${v.id}` : chaveDoTurno(v)] as const));
-/** Turnos locais "AAAA-MM-DDTHH:MM[:SS]" que se sobrepõem; encostados não (como `conflita` em domain.ts). Segundos ignorados. */
+/** Turnos locais "AAAA-MM-DDTHH:MM[:SS]" que se sobrepõem; encostados não (como `conflita` em domain.ts). Sem segundos vale ":00". */
 const turnosSeSobrepoem = (a: Pick<VagaDaLinha, 'inicio' | 'fim'>, b: Pick<VagaDaLinha, 'inicio' | 'fim'>) => {
-  const m = (s: string) => s.slice(0, 16);
+  const m = (s: string) => (s.length === 16 ? `${s}:00` : s.slice(0, 19));
   return m(a.inicio) < m(b.fim) && m(b.inicio) < m(a.fim);
 };
 const grupoDaChamada = (c: Pick<ChamadaDaTela, 'vagaId' | 'vagas'>, grupos: ReadonlyMap<string, string>) => c.vagas.map(x => grupos.get(x)).find(Boolean) ?? grupos.get(c.vagaId) ?? null;

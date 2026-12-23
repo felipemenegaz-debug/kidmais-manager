@@ -94,6 +94,9 @@ test('r12 (Astra): turnos por grafia exata, vazios e bloqueios por turno, penden
     const [gs] = linhasPorFuncao([vaga(1), vaga(2, { ...noite, titular: { prestadorId: id(101), nome: 'Ana' } })], {});
     assert.equal(bloqueadosDaLinha(gs, null, id(1)).size, 0, `encostado: ${noite.inicio}`);
   }
+  // Sobreposição de 30 segundos conta (r1 do Astra, 23/12): chamada até 20:00:30, titular desde 20:00.
+  const [g30] = linhasPorFuncao([vaga(1, { fim: '2027-01-09T20:00:30' }), vaga(2, { inicio: '2027-01-09T20:00', fim: '2027-01-09T23:00', titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+  assert.ok(bloqueadosDaLinha(g30, null, id(1)).has(id(101)));
   // Titular num turno que se sobrepõe, com vaga a revisar: o horário pode estar velho, não bloqueia.
   const [gv] = linhasPorFuncao([vaga(1), vaga(2, { ...tarde, revisar: { mudou: ['data'] }, titular: { prestadorId: id(101), nome: 'Ana' } })], {});
   assert.equal(bloqueadosDaLinha(gv, null, id(1)).size, 0);
