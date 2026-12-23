@@ -79,6 +79,11 @@ const chaveDoTurno = (v: Pick<VagaDaLinha, 'funcao' | 'inicio' | 'fim' | 'tarefa
  * chamada até a revisão. O grupo de uma chamada vem das vagas que o servidor diz serem dela; na falta, da âncora.
  */
 const gruposDaLinha = (vagas: readonly VagaDaLinha[]) => new Map(vagas.map(v => [v.id, v.revisar ? `revisar|${v.id}` : chaveDoTurno(v)] as const));
+/** Turnos locais "AAAA-MM-DDTHH:MM[:SS]" que se sobrepõem; encostados não (como `conflita` em domain.ts). Segundos ignorados. */
+const turnosSeSobrepoem = (a: Pick<VagaDaLinha, 'inicio' | 'fim'>, b: Pick<VagaDaLinha, 'inicio' | 'fim'>) => {
+  const m = (s: string) => s.slice(0, 16);
+  return m(a.inicio) < m(b.fim) && m(b.inicio) < m(a.fim);
+};
 const grupoDaChamada = (c: Pick<ChamadaDaTela, 'vagaId' | 'vagas'>, grupos: ReadonlyMap<string, string>) => c.vagas.map(x => grupos.get(x)).find(Boolean) ?? grupos.get(c.vagaId) ?? null;
 
 /** As vagas abertas agrupadas por função (na ordem em que aparecem), com as etiquetas, os turnos livres e as chamadas da função. */
@@ -170,14 +175,17 @@ export function contagemDaLinha(l: Pick<LinhaDaFuncao, 'confirmados' | 'abertas'
 /**
  * Quem a linha ainda não pode chamar no turno da âncora: titular numa vaga do mesmo grupo ou com convite vivo (aguardando ou
  * na espera) nele, como o servidor confere (r12, P2 do Astra: titular de manhã pode ser chamada para a tarde). Sem âncora,
- * a função inteira.
+ * a função inteira. Também fica de fora quem já é titular desta função num turno que se sobrepõe ao da âncora (teste em
+ * staging, 23/12/2026): o servidor só avisaria o conflito. Vaga com turno a revisar não conta, porque o horário dela pode
+ * estar velho.
  */
 export function bloqueadosDaLinha(l: Pick<LinhaDaFuncao, 'vagas' | 'chamadas'>, individuais?: readonly ConviteIndividual[] | null, ancoraId?: string | null, soTitulares = false) {
   const grupos = gruposDaLinha(l.vagas);
   const alvo = ancoraId ? grupos.get(ancoraId) ?? null : null;
   const noAlvo = (g: string | null | undefined) => !!g && (alvo === null || g === alvo);
+  const ancora = ancoraId ? l.vagas.find(v => v.id === ancoraId) ?? null : null;
   const b = new Set<string>();
-  for (const v of l.vagas) if (v.titular && noAlvo(grupos.get(v.id))) b.add(v.titular.prestadorId);
+  for (const v of l.vagas) if (v.titular && (noAlvo(grupos.get(v.id)) || (ancora && !v.revisar && turnosSeSobrepoem(v, ancora)))) b.add(v.titular.prestadorId);
   // "Já combinei com ela" escala direto: o designar aceita quem tem convite e encerra o convite (r13, P2 do Astra).
   if (soTitulares) return b;
   for (const i of individuais ?? []) if (i.convite && noAlvo(grupos.get(i.vagaId))) b.add(i.convite.prestadorId);

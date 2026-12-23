@@ -84,10 +84,26 @@ test('r12 (Astra): turnos por grafia exata, vazios e bloqueios por turno, penden
   const manha = chamada([convite(2, 'ABERTA'), convite(3, 'ABERTA'), convite(4, 'ESPERA')], { vagaId: id(1), vagas: [id(1)] });
   const [g] = linhasPorFuncao(vagas, { chamadas: [manha] });
   assert.equal(g.vazios, 1, 'a vaga da tarde continua vazia');
-  // Ana é titular à tarde: bloqueada à tarde, livre de manhã; quem foi chamado de manhã fica livre para a tarde.
+  // Ana é titular à tarde: bloqueada à tarde; quem foi chamado de manhã (convite, sem titular) fica livre para a tarde.
   assert.deepEqual([...bloqueadosDaLinha(g, null, id(2))], [id(101)]);
-  assert.deepEqual([...bloqueadosDaLinha(g, null, id(1))].sort(), [id(102), id(103), id(104)].sort());
+  // Manhã (15h–20h) e tarde (19h–23h) se sobrepõem das 19h às 20h: Ana, titular à tarde, também fica de fora de manhã (23/12).
+  assert.deepEqual([...bloqueadosDaLinha(g, null, id(1))].sort(), [id(101), id(102), id(103), id(104)].sort());
   assert.equal(bloqueadosDaLinha(g, null).size, 4, 'sem âncora: a função inteira');
+  // Turnos separados ou encostados: titular num não fica de fora do outro (r12); segundos no horário não mudam a conta.
+  for (const noite of [{ inicio: '2027-01-09T20:00', fim: '2027-01-09T23:00' }, { inicio: '2027-01-09T20:00:00', fim: '2027-01-09T23:00:00' }]) {
+    const [gs] = linhasPorFuncao([vaga(1), vaga(2, { ...noite, titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+    assert.equal(bloqueadosDaLinha(gs, null, id(1)).size, 0, `encostado: ${noite.inicio}`);
+  }
+  // Titular num turno que se sobrepõe, com vaga a revisar: o horário pode estar velho, não bloqueia.
+  const [gv] = linhasPorFuncao([vaga(1), vaga(2, { ...tarde, revisar: { mudou: ['data'] }, titular: { prestadorId: id(101), nome: 'Ana' } })], {});
+  assert.equal(bloqueadosDaLinha(gv, null, id(1)).size, 0);
+  // Já combinei: titular num turno sobreposto também fica de fora.
+  assert.deepEqual([...bloqueadosDaLinha(g, null, id(1), true)], [id(101)]);
+  // O caso do teste em staging: confirmado das 17h às 21h, chamada para 16h30–21h30 da mesma função.
+  const [gx] = linhasPorFuncao([vaga(1, { inicio: '2027-03-06T16:30', fim: '2027-03-06T21:30' }),
+    vaga(2, { inicio: '2027-03-06T17:00', fim: '2027-03-06T21:00', titular: { prestadorId: id(101), nome: 'Claudio' } })], {});
+  assert.ok(bloqueadosDaLinha(gx, null, id(1)).has(id(101)));
+  assert.deepEqual(candidatosDaChamada('Garçom', [{ id: id(101), nome: 'Claudio', telefone: null, funcoes: ['Garçom'], ativo: true }], null, bloqueadosDaLinha(gx, null, id(1))).daFuncao, []);
   // Convite individual aberto (de antes da B2) aparece em Sem resposta, com o turno da vaga dele.
   const individuais = [{ vagaId: id(2), convite: { id: id(700), prestadorId: id(105), nome: 'Eva', prazo: '2027-01-08T18:00:00Z', telefone: '11988887777', linkAbertoEm: null } }];
   const [gi] = linhasPorFuncao(vagas, { chamadas: [manha], individuais });
