@@ -66,14 +66,33 @@ export const MOTIVO_JA_ESCALADA = 'A pessoa foi escalada direto nesta função.'
  * (as das demais ficam como estão) e quem chama já segura, em ordem de id, todas as vagas da função: as ofertas desta função só
  * mudam com essas vagas travadas, e os eventos só citam a pessoa, cujo cadastro quem chama já travou.
  */
-export async function encerrarChamadasDaPessoa(tx: DbExecutor, e: { empresaId: string; festaId: string; vaga: VagaTermos & { funcao: string };
-  prestadorId: string; usuarioId: string }) {
+type DaPessoa = { empresaId: string; festaId: string; vaga: VagaTermos & { funcao: string }; prestadorId: string };
+
+/**
+ * Convites de chamada ABERTA ou ESPERA da pessoa cujo grupo inclui a vaga dada: mesma festa e função, e os termos da vaga com
+ * o valor e a compensação da própria oferta dão o hash dela. Com noPrazo, só os que ainda não venceram pelo relógio do banco.
+ */
+async function chamadasDaPessoaNoGrupo(tx: DbExecutor, e: DaPessoa, noPrazo: boolean) {
   const linhas = (await tx.query<{ id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
     `SELECT o.id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos FROM festa_vaga_ofertas o
       JOIN festa_vagas w ON w.empresa_id=o.empresa_id AND w.id=o.vaga_id
     WHERE o.empresa_id=$1::uuid AND w.festa_id=$2::uuid AND w.funcao=$3 AND o.prestador_id=$4::uuid AND o.chamada_id IS NOT NULL
-      AND o.estado IN ('ABERTA','ESPERA') ORDER BY o.id`, [e.empresaId, e.festaId, e.vaga.funcao, e.prestadorId])).rows;
-  const ids = linhas.filter(o => hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
+      AND o.estado IN ('ABERTA','ESPERA') AND (NOT $5::boolean OR clock_timestamp()<o.prazo) ORDER BY o.id`,
+    [e.empresaId, e.festaId, e.vaga.funcao, e.prestadorId, noPrazo])).rows;
+  return linhas.filter(o => hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
+}
+
+/**
+ * Convite individual para quem já foi chamado no grupo (r9, P1 do Astra): com a chamada da pessoa viva numa vaga igual, um
+ * convite individual noutra vaga do grupo daria dois links para a mesma função; aceito o individual, se a pessoa saísse e essa
+ * vaga fosse encerrada, o link antigo da chamada voltaria a escalá-la. Quem chama já travou as vagas da função em ordem de id.
+ */
+export async function temChamadaNoGrupo(tx: DbExecutor, e: DaPessoa) {
+  return (await chamadasDaPessoaNoGrupo(tx, e, true)).length > 0;
+}
+
+export async function encerrarChamadasDaPessoa(tx: DbExecutor, e: DaPessoa & { usuarioId: string }) {
+  const ids = await chamadasDaPessoaNoGrupo(tx, e, false);
   if (!ids.length) return 0;
   const r = (await tx.query<{ id: string; vaga_id: string; reserva_id: string; estado: string; motivo_fim: string; em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t)

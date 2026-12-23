@@ -51,7 +51,7 @@ export const MSG_APROVACAO_MUDOU = 'A aprovação desta reserva mudou depois que
 const localDoBanco = (t: string | Date | null) => t === null ? null : localSaoPaulo(new Date(t));
 
 export { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou, type EventoConvite } from './convites-eventos';
-import { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
+import { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, temChamadaNoGrupo, vencerSePassou } from './convites-eventos';
 import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MOTIVO_JA_ESCALADA, MSG_CHAMADA_INDISPONIVEL, MSG_REABERTA_AGUARDANDO, ofertaAfastada, primeiroNome, reabrirEspera,
   vagaGuardadaParaReaberta, vagasGuardadas } from './convites-chamada';
 
@@ -225,6 +225,10 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     const naEspera = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND prestador_id=$3::uuid AND estado=\'ESPERA\'',
       [empresaId, v.id, r.prestador_id])).rowCount;
     exigir(!naEspera, MSG_ESTA_NA_ESPERA);
+    // Chamada viva da pessoa noutra vaga igual (r9, P1 do Astra): o convite individual não sai; o caminho é o convite da chamada.
+    // As vagas da função já estão travadas em ordem de id (comandarConvites), como em chamar_pessoas.
+    exigir(!(await chamadaInstalada(tx) && await temChamadaNoGrupo(tx, { empresaId, festaId, vaga: v, prestadorId: r.prestador_id })),
+      `${r.nome} já foi chamada para esta função.`);
     // Vaga guardada para a reabertura da espera em outra vaga do grupo (r6, P2 do Astra): o convite individual não sai, porque o
     // link já nasceria respondendo "Esta vaga já foi preenchida".
     exigir(!(await chamadaInstalada(tx) && await vagaGuardadaParaReaberta(tx, empresaId, festaId, v, ref)), MSG_REABERTA_AGUARDANDO);
@@ -350,9 +354,18 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
       await revalidarTenant(tx, tenant);
       return segredo ? { ...resultado, segredo } : resultado;
     }
+    // Convite individual com a 175 (r9, P1 do Astra): as vagas da função são travadas em ordem de id antes da vaga, como na
+    // chamada, porque o convite confere a chamada da pessoa nas vagas iguais. Sem a 175 e nos demais comandos, igual a antes.
+    const comChamada = i.acao === 'criar_oferta' && await chamadaInstalada(tx);
+    const funcaoLida = comChamada ? (await tx.query<{ funcao: string }>('SELECT funcao FROM festa_vagas WHERE id=$1::uuid AND empresa_id=$2::uuid AND festa_id=$3::uuid',
+      [i.vagaId, empresaId, festaId])).rows[0]?.funcao : undefined;
+    if (comChamada && funcaoLida !== undefined) await tx.query(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND (funcao=$3 OR id=$4::uuid)
+      ORDER BY id FOR UPDATE`, [empresaId, festaId, funcaoLida, i.vagaId]);
     const v = (await tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.id=$1::uuid AND v.empresa_id=$2::uuid AND v.festa_id=$3::uuid FOR UPDATE`,
       [i.vagaId, empresaId, festaId])).rows[0];
     exigir(v, 'Vaga não encontrada.', 404);
+    // A função mudou entre a leitura e a trava: o conjunto travado não é o da vaga.
+    if (comChamada) exigir(v.funcao === funcaoLida, MSG_TELA_ANTIGA_VAGA);
     exigir(!v.encerrada_em, 'Esta vaga foi encerrada.');
     const { resultado, segredo } = await executar({ tx, s, tenant, gestao, festaId, c, ref: await refDaFesta(tx, c), v, chave: i.chave, payloadHash }, i);
     await revalidarTenant(tx, tenant);

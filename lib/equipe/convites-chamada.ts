@@ -105,9 +105,10 @@ export function vagaLivre(grupo: VagaLinha[], titulares: Map<string, string>, an
 
 /**
  * Afastada da chamada (r6, P2 do Astra): a pessoa da oferta `o` é titular agora numa das vagas dadas (no parâmetro `p`) ou foi
- * designada numa delas depois do convite (mesmo que a escala já tenha terminado). A designação direta não grava nada nas ofertas
- * (mudar a ordem de travas do designar daria deadlock com a varredura dos convites); quem lê trata a oferta como fora da chamada:
- * não segura vaga como reabertura, não é a primeira da espera e o link encerra ao ser aberto.
+ * designada numa delas depois do convite (mesmo que a escala já tenha terminado). Desde a r8 a designação com a 175 trava as vagas
+ * da função em ordem de id e encerra na hora os convites de chamada da pessoa no grupo (encerrarChamadasDaPessoa); esta leitura
+ * fica como rede de segurança para ofertas de antes disso: não segura vaga como reabertura, não é a primeira da espera e o link
+ * encerra ao ser aberto.
  */
 export const afastadaSql = (p: string) => 'EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=o.empresa_id AND d.vaga_id=ANY(' + p + '::uuid[]) AND d.prestador_id=o.prestador_id'
   + ' AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))';

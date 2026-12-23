@@ -578,6 +578,8 @@ export async function comandarEquipe(festaId: string, raw: unknown, ctx: Context
     // (fechamento, contrato e fluxo, abaixo) e qualquer SQL nas tabelas da regra; a sessão e o vínculo já foram travados e
     // conferidos em abrir(). Sem os dois nada foi gravado por esse comando, então não há replay.
     if (i.acao === 'aplicar_sugestao') exigir(await sugestaoInstalada(tx), MSG_SUGESTAO_INDISPONIVEL, 503);
+    // Mais vagas iguais sem a 175 (r9, P3 do Astra): o 503 vem antes da conferência da versão da tela.
+    if (i.acao === 'mais_vagas') exigir(await chamadaInstalada(tx), MSG_CHAMADA_INDISPONIVEL, 503);
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     const pre = await festaNoTenant(tx, empresaId, festaId);
     exigir(pre, 'Festa não encontrada.', 404);

@@ -260,6 +260,10 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         // Mais vagas iguais também depende da 175 (r2, P2 do Astra): 503 e nenhuma vaga criada.
         await assert.rejects(eqCmd(p, { acao: "mais_vagas", vagaId: v1, revisao: await revisaoDa(v1), quantidade: 2, confirmarAvisos: true }), erro(503, chm.MSG_CHAMADA_INDISPONIVEL));
         assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vagas WHERE festa_id = $1::uuid", [p.festaId])).n), 1, "nenhuma vaga criada");
+        // Com a versão da tela desatualizada, o 503 vem antes do erro de versão (r9, P3 do Astra).
+        const rv1 = await revisaoDa(v1);
+        await assert.rejects(naTela(c1, () => eq.comandarEquipe(p.festaId, { chave: randomUUID(), versaoId: randomUUID(), acao: "mais_vagas", vagaId: v1,
+          revisao: rv1, quantidade: 2, confirmarAvisos: true }, gA.ctx())), erro(503, chm.MSG_CHAMADA_INDISPONIVEL));
         const ana = await prestador("Ana Sem175 Sintética");
         for (const corpo of [
           { acao: "chamar_pessoas", vagaId: v1, revisao: await revisaoDa(v1), pessoas: [ana], confirmarAvisos: true },
@@ -1032,6 +1036,22 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
       // A Noa, que não foi escalada, ainda pode aceitar a vaga A.
       assert.deepEqual(await aceitar(segredoDe(rb, noa)), { situacao: "ACEITA" });
       assert.equal(await titular(bA), noa);
+
+      // Convite individual para quem já foi chamado numa vaga igual (r9, P1 do Astra): recusado; para outra pessoa, sai.
+      const m = await festaFormal(A);
+      const [mA, mB] = await grupo(m, 2, { valorCentavos: 15000 });
+      const mel = await prestador("Mel R9 Sintética"), rex = await prestador("Rex R9 Sintético");
+      const rm = await chamar(m, mA, [mel]);
+      await assert.rejects(ofertaIndividual(m, mB, mel), erro(409, "Mel R9 Sintética já foi chamada para esta função."));
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_ofertas WHERE prestador_id = $1::uuid", [mel])).n), 1, "só o convite da chamada");
+      // A ordem inversa já era recusada: com o individual do Rex na vaga B, a chamada pela A não o inclui.
+      await ofertaIndividual(m, mB, rex);
+      await assert.rejects(chamar(m, mA, [rex]), erro(409, "Rex R9 Sintético já foi chamada para esta função."));
+      // Outra vaga igual sem convite: a chamada da Mel, vencida, não segura mais o individual dela.
+      const [mC] = await grupo(m, 1, { valorCentavos: 15000 });
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [rm.convites[0].ofertaId]);
+      const indMel = await ofertaIndividual(m, mC, mel);
+      assert.match(indMel.segredo, /^[A-Za-z0-9_-]{43}$/);
 
       // gerar_link depois da designação: o convite já está encerrado, não sai segredo novo.
       const g = await festaFormal(A);
