@@ -48,3 +48,8 @@ export function useInstalacao() {
   return useSyncExternalStore<Instalacao>(f => { instalacao.add(f); return () => { instalacao.delete(f); }; }, comoInstalar, () => 'nada');
 }
 export async function instalar() { const p = pedido; if (!p) return; pedido = null; await p.prompt().catch(() => undefined); instalacao.forEach(f => f()); }
+
+/** Registra a tela "Sem conexão" para a próxima abertura sem internet (lib/equipe-app/sem-internet.ts). Sem suporte, nada muda. */
+export function prepararSemInternet() {
+  if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/equipe-app/sw.js', { scope: '/equipe-app', updateViaCache: 'none' }).catch(() => undefined);
+}

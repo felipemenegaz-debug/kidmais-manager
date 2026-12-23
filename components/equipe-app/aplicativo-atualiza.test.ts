@@ -7,12 +7,13 @@ const convite = (id: string) => ({ id, buffet: 'Buffet Teste', funcao: 'Monitor'
 const dados = (convites: unknown[]) => ({ status: 200, corpo: { ok: true, data: { hoje: '2028-12-01', primeiroNome: 'Marina', convites, agenda: [], comHistorico: true } } });
 type Resposta = { status: number; corpo: unknown } | Error;
 
-async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: number): void; reset(): void } }; after(f: () => void): void }) {
+async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: number): void; reset(): void } }; after(f: () => void): void }, primeira: Resposta = dados([])) {
   const g = globalThis as Record<string, unknown>, antes = { document: g.document, window: g.window, fetch: g.fetch };
-  const e = { visivel: 'visible', leituras: 0, proxima: dados([]) as Resposta | Promise<Resposta>, segredo: null as string | null, conferencias: 0 };
-  const ouvintes = new Set<() => void>();
+  const e = { visivel: 'visible', leituras: 0, proxima: primeira as Resposta | Promise<Resposta>, segredo: null as string | null, conferencias: 0, preparos: 0 };
+  const ouvintes = new Set<() => void>(), daJanela = new Map<string, Set<() => void>>();
+  const janela = (n: string) => { if (!daJanela.has(n)) daJanela.set(n, new Set()); return daJanela.get(n)!; };
   g.document = { get visibilityState() { return e.visivel; }, addEventListener: (_t: string, f: () => void) => ouvintes.add(f), removeEventListener: (_t: string, f: () => void) => ouvintes.delete(f) };
-  g.window = { addEventListener() {}, removeEventListener() {}, scrollTo() {}, history: { state: null, back() {}, pushState() {} } };
+  g.window = { addEventListener: (n: string, f: () => void) => janela(n).add(f), removeEventListener: (n: string, f: () => void) => janela(n).delete(f), scrollTo() {}, history: { state: null, back() {}, pushState() {} } };
   g.fetch = async () => { e.leituras += 1; const r = await e.proxima; if (r instanceof Error) throw r; return { status: r.status, ok: r.status === 200, json: async () => r.corpo }; };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const Convites = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null;
@@ -20,7 +21,7 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   const c = carregarComponente('components/equipe-app/AppEquipe.tsx', {
     '@/components/acesso/token': { postarPublico: () => { e.conferencias += 1; return new Promise(() => {}); } }, '@/lib/equipe-app/textos': { MSG_LIGAR_PARCIAL: '' }, './AppEquipe.module.css': cssFalso,
     './Entrada': { Cadastro: Convites, ConfirmarEntrada: Convites, ENTRADA: '', Pronto: Convites, SemAcesso }, './Pedido': { PedirCadastro: Convites },
-    './navegador': { trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => null, useSegredo: () => e.segredo }, './Historico': { Historico: Convites }, './pecas': pecas,
+    './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => null, useSegredo: () => e.segredo }, './Historico': { Historico: Convites }, './pecas': pecas,
     './Telas': { Agenda, Convites, Detalhe, Perfil } });
   t.after(() => { c.desmontar(); t.mock.timers.reset(); Object.assign(g, antes); });
   const assentar = async () => { for (let k = 0; k < 4; k += 1) await new Promise(r => setImmediate(r)); };
@@ -29,7 +30,9 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   const passar = async (ms: number) => { t.mock.timers.tick(ms); await assentar(); return pintar(); };
   const idsDe = (a: unknown) => { const x = elementos(a).find(n => n.type === Convites); return x && (x.props.d as { convites: { id: string }[] }).convites.map(y => y.id); };
   const botao = (a: unknown) => { const acao = elementos(a).find(n => n.type === Convites)!.props.acao as Elemento; return (acao.type as (p: object) => unknown)(acao.props); };
-  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso };
+  const conexao = async (n: 'online' | 'offline') => { for (const f of [...janela(n)]) f(); t.mock.timers.tick(0); await assentar(); return pintar(); };
+  const semLeitura = (a: unknown) => texto(elementos(a).find(n => n.type === 'p' && n.props.className === 'semLeitura'));
+  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, conexao, semLeitura };
 }
 
 test('convite novo aparece em um minuto com o aplicativo aberto, e o menu mostra quantos esperam', async (t) => {
@@ -61,7 +64,9 @@ test('Atualizar relê na hora, não repete enquanto lê e mostra a hora só quan
   assert.deepEqual(m.idsDe(a), ['c3']); assert.match(texto(m.botao(a)), /^Atualizado às \d{2}h\d{2}Atualizar$/);
   m.e.proxima = new Error('sem rede'); tocar(a); await m.assentar(); a = await m.pintar();
   assert.deepEqual(m.idsDe(a), ['c3'], 'sem rede, fica o que estava'); assert.equal(texto(m.botao(a)), 'Atualizar');
-  assert.ok(elementos(a).some(n => n.props.role === 'status' && /Não deu para atualizar agora/.test(texto(n))));
+  assert.match(m.semLeitura(a), /^Sem conexão\. Estes dados são das \d{2}h\d{2}\.$/);
+  m.e.proxima = { status: 500, corpo: null }; tocar(a); await m.assentar();
+  assert.match(m.semLeitura(await m.pintar()), /^Não deu para atualizar\. Estes dados são das \d{2}h\d{2}\.$/, 'falha do servidor não é chamada de falta de conexão');
 });
 
 test('acesso encerrado durante a espera tira da tela; com link na mão, a releitura não atropela a conferência', async (t) => {
@@ -73,4 +78,22 @@ test('acesso encerrado durante a espera tira da tela; com link na mão, a releit
   const a = await m.passar(60_000);
   assert.ok(elementos(a).some(n => n.type === m.SemAcesso)); const n = m.e.leituras;
   await m.passar(300_000); assert.equal(m.e.leituras, n, 'fora da conta, para de consultar');
+});
+
+test('caiu a conexão: avisa junto do menu, mantém os dados e relê sozinho quando ela volta', async (t) => {
+  const m = await montar(t as never); await m.pintar(); assert.equal(m.e.preparos, 1, 'a tela sem conexão fica pronta para a próxima abertura');
+  m.e.proxima = dados([convite('c4')]); await m.passar(60_000);
+  let a = await m.conexao('offline');
+  assert.deepEqual(m.idsDe(a), ['c4']); assert.match(m.semLeitura(a), /^Sem conexão\. Estes dados são das /); assert.equal(m.e.leituras, 2, 'sem conexão, avisar não consulta');
+  const rodape = elementos(a).find(n => n.props.className === 'rodape')!;
+  assert.ok(elementos(rodape).some(n => n.props.className === 'semLeitura') && elementos(rodape).some(n => n.type === 'nav'), 'o aviso fica no rodapé, e não empurra a tela');
+  m.e.proxima = dados([convite('c5')]); a = await m.conexao('online');
+  assert.deepEqual(m.idsDe(a), ['c5']); assert.equal(m.semLeitura(a), ''); assert.equal(m.e.leituras, 3);
+});
+
+test('não abriu por falta de conexão: tenta sozinho quando ela volta', async (t) => {
+  const m = await montar(t as never, new Error('sem rede'));
+  assert.match(texto(await m.pintar()), /Sem conexão\. Confira sua internet/);
+  m.e.proxima = dados([convite('c6')]); await m.conexao('online');
+  assert.deepEqual(m.idsDe(await m.passar(0)), ['c6']); assert.equal(m.e.leituras, 2);
 });

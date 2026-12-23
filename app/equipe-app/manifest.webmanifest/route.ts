@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Manifesto do aplicativo do freelancer. Fica aqui, e não em app/manifest.ts, para só estas páginas serem instaláveis (o site e o
- * painel não mudam). Sem service worker: nenhum dado pessoal fica guardado fora do servidor.
+ * painel não mudam). O service worker (sw.js) só mostra a tela "Sem conexão": nenhum dado pessoal fica guardado fora do servidor.
  */
 export const GET = rota("/equipe-app/manifest.webmanifest", async function GET() {
   if (!appLigado()) return desligada();
