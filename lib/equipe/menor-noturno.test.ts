@@ -27,6 +27,15 @@ test('turno longo de dia que entra na madrugada seguinte é noturno; 17h ou mais
   assert.equal(turno('2027-01-10', '22:00', '2027-01-11', '05:00'), true);
 });
 
+test('fronteira exata sem arredondar: segundos depois das 22h ou antes das 5h já são noite (r1 do Astra)', () => {
+  const em = (iso: string) => new Date(iso);
+  assert.equal(turnoNoturno(em('2027-01-10T20:00:00-03:00'), em('2027-01-10T22:00:00-03:00')), false);
+  assert.equal(turnoNoturno(em('2027-01-10T20:00:00-03:00'), em('2027-01-10T22:00:10-03:00')), true);
+  assert.equal(turnoNoturno(em('2027-01-10T20:00:00-03:00'), em('2027-01-10T22:00:00.001-03:00')), true);
+  assert.equal(turnoNoturno(em('2027-01-10T04:59:59-03:00'), em('2027-01-10T09:00:00-03:00')), true);
+  assert.equal(turnoNoturno(em('2027-01-10T05:00:00-03:00'), em('2027-01-10T09:00:00-03:00')), false);
+});
+
 test('turno vazio ou invertido não é noturno', () => {
   assert.equal(turno('2027-01-10', '23:00', '2027-01-10', '23:00'), false);
   assert.equal(turno('2027-01-10', '23:00', '2027-01-10', '20:00'), false);

@@ -550,6 +550,8 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const aceite = t ? await aceiteDaDesignacao(tx, empresaId, t.id) : null;
     const encerra = !!aceite && termosDoAceiteMudam(aceite, { funcao: v.funcao, tarefas: v.tarefas, inicio: turno.inicio, fim: turno.fim,
       ref_estabelecimento_id: ref.estabelecimentoId ?? null, ref_salao_id: ref.salaoId ?? null });
+    // Titular que continua na vaga e turno novo à noite (B1b, r1 do Astra): quem tem 16 ou 17 anos não fica escalado à noite.
+    if (t && !encerra) exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: t.prestador_id, inicio: turno.inicio, fim: turno.fim })), mensagemMenorNoturnoPainel(t.nome));
     const avisos = [...(encerra ? [avisoAceiteEncerra(t!.nome)] : []), ...await avisosDoTurno(tx, empresaId, turno, ref, encerra ? null : t?.prestador_id ?? null, v.id)];
     decidirAvisos(avisos, i.confirmarAvisos);
     await tx.query(`UPDATE festa_vagas SET inicio=$3,fim=$4,ref_versao_id=$5,ref_data=$6::date,ref_inicio=$7::time,ref_fim=$8::time,

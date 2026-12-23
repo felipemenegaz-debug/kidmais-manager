@@ -114,8 +114,21 @@ export function vagaLivre(grupo: VagaLinha[], titulares: Map<string, string>, an
 export const afastadaSql = (p: string) => 'EXISTS (SELECT 1 FROM festa_designacoes d WHERE d.empresa_id=o.empresa_id AND d.vaga_id=ANY(' + p + '::uuid[]) AND d.prestador_id=o.prestador_id'
   + ' AND (d.fim_vigencia IS NULL OR d.inicio_vigencia>=o.criado_em))';
 
-type NaFila = { id: string; vaga_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
-  encerrada_em: Date | string; ordem_us: string; reserva_ok: boolean; ativo: boolean; escalada?: boolean };
+type NaFila = { id: string; vaga_id: string; prestador_id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null;
+  encerrada_em: Date | string; ordem_us: string; reserva_ok: boolean; ativo: boolean; escalada?: boolean; menorNoturno?: boolean };
+
+/**
+ * Marca quem tem 16 ou 17 anos e está na fila de um turno da noite (r1 do Astra, P2): não pode ser chamado, então não é a
+ * primeira e não segura a fila de quem pode. Segue na espera (o buffet vê na lista); a regra é a mesma do reabrir_espera.
+ */
+async function marcarMenores<T extends Pick<NaFila, 'vaga_id' | 'prestador_id'>>(tx: DbExecutor, empresaId: string, fila: T[], vagas: VagaLinha[]) {
+  const ids = new Set<string>();
+  for (const o of fila) {
+    const v = vagas.find(x => x.id === o.vaga_id);
+    if (v && await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, inicio: new Date(v.inicio), fim: new Date(v.fim) })) ids.add(o.vaga_id + '|' + o.prestador_id);
+  }
+  return (o: Pick<NaFila, 'vaga_id' | 'prestador_id'>) => ids.has(o.vaga_id + '|' + o.prestador_id);
+}
 
 /** Termos da oferta ainda valem na vaga dela (aberta, sem remarcação pendente, mesmo hash). */
 function termosValem(vagas: VagaLinha[], ref: RefFesta, o: Pick<NaFila, 'vaga_id' | 'termos_hash' | 'valor_centavos' | 'compensacao_centavos'>) {
@@ -134,19 +147,21 @@ export function ordemDaFila<T extends { id: string; ordem_us: string }>(fila: T[
  */
 export function primeiraDaFila<T extends NaFila>(fila: T[], vagas: VagaLinha[], ref: RefFesta) {
   // Quem já foi designado direto numa vaga do grupo não é a primeira (r4, P2 do Astra): continua escalado, não volta pela espera.
-  return ordemDaFila(fila).find(o => o.reserva_ok && o.ativo && !o.escalada && termosValem(vagas, ref, o)) ?? null;
+  return ordemDaFila(fila).find(o => o.reserva_ok && o.ativo && !o.escalada && !o.menorNoturno && termosValem(vagas, ref, o)) ?? null;
 }
 
 /** ESPERA no prazo das vagas dadas, travadas por id (as vencidas já foram encerradas por quem chama). */
-async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[]) {
+async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[], vagas: VagaLinha[]) {
   if (!vagaIds.length) return [];
-  return (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
+  const fila = (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.prestador_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
       (extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok,coalesce(p.ativo,false) AS ativo,
       ${afastadaSql('$2')} AS escalada
     FROM festa_vaga_ofertas o LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
       LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
     WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.estado='ESPERA' AND clock_timestamp()<o.prazo ORDER BY o.id FOR UPDATE OF o`,
   [empresaId, vagaIds])).rows;
+  const menor = await marcarMenores(tx, empresaId, fila, vagas);
+  return fila.map(o => ({ ...o, menorNoturno: menor(o) }));
 }
 
 /** Reaberturas vivas no grupo dado (uma por vez, r6): as do grupo, com o afastamento avaliado no grupo de cada uma. */
@@ -494,7 +509,7 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   // Aprovação nova com outros termos depois do aceite (r2, P1 do Astra): a espera não volta com os termos antigos.
   if (r.termos_hash !== o.termos_hash) return encerrar(MOTIVO_TERMOS_DA_CHAMADA, true);
   // Só a primeira elegível da fila do grupo (r2, P1 do Astra), decidida com as vagas e as ofertas travadas.
-  const primeira = primeiraDaFila(await filaDoGrupo(tx, empresaId, grupo.map(v => v.id)), vagas, ref);
+  const primeira = primeiraDaFila(await filaDoGrupo(tx, empresaId, grupo.map(v => v.id), vagas), vagas, ref);
   if (primeira?.id !== o.id) {
     // Prazo do alvo pode ter passado depois da varredura (r4, P2 do Astra): vence com a chave em vez de responder prioridade.
     const vencido = await vencerAlvo();
@@ -554,6 +569,7 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
       LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
+  const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'), vagas);
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   // Vagas em que a pessoa de cada oferta é titular ou foi designada depois do convite (r6): a mesma regra de afastadaSql.
   const designadasDe = new Map<string, string[]>();
@@ -582,7 +598,7 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
     // A fila é do grupo (todas as chamadas das vagas iguais), com a mesma regra do reabrir_espera (r2, P1 do Astra).
     const idsDoGrupo = new Set(grupo.map(v => v.id));
     const afastada = (o: OfertaDaChamada) => (designadasDe.get(o.id) ?? []).some(id => idsDoGrupo.has(id));
-    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: afastada(o) })), vagas, ref);
+    const primeira = primeiraDaFila(ofertas.filter(o => estado(o) === 'ESPERA' && idsDoGrupo.has(o.vaga_id)).map(o => ({ ...naFila(o), escalada: afastada(o), menorNoturno: menor(o) })), vagas, ref);
     // Reabertura ainda aberta e no prazo segura uma vaga livre (r3, P1 do Astra): o painel desconta, como o reabrir_espera.
     const reaberta = (o: OfertaDaChamada) => estado(o) === 'ABERTA' && ofertas.some(x => x.id !== o.id && x.reserva_id === o.reserva_id && x.chamada_id === o.chamada_id
       && x.estado === 'REVOGADA' && x.motivo_fim === MOTIVO_REABERTO);

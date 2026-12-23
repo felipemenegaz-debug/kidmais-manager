@@ -1,6 +1,7 @@
 -- Somente leitura. Confere o que a 181 deixa: os dois CHECKs de origem novos (definição exata e validados), nenhum CHECK de origem
--- da 168 sobrando e nada mais kidmais181_* no banco. Depois da 181, o postcheck da 168 e o da 175 acusam divergência nas
--- restrições de festa_vaga_aceites e festa_equipe_convite_eventos: é esperado (como o da 168 depois da 175).
+-- da 168 sobrando, nada mais kidmais181_* no banco e o conjunto inteiro de restrições das duas tabelas (mesma conta do postcheck
+-- da 175). Com a 181 presente, o registro confere a 175 com esses dois hashes no lugar dos dela (SUCESSORA_DE_TRECHO '175' via
+-- '181' em scripts/migration-generico-production.cjs); o postcheck da 168 já divergia depois da 175.
 DO $$
 BEGIN
   SET LOCAL search_path = public, pg_catalog;
@@ -27,5 +28,15 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE 'kidmais181\_%')
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'kidmais181\_%') THEN
     RAISE EXCEPTION '181: objetos kidmais181_* divergentes';
+  END IF;
+  IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
+        FROM pg_constraint WHERE conrelid = 'public.festa_vaga_aceites'::regclass AND contype <> 'n')
+     IS DISTINCT FROM '29375c09a62767e092ce7ed5414387a9632b75899b3800712af6dab2392d24ce' THEN
+    RAISE EXCEPTION '181: restrições de festa_vaga_aceites divergentes';
+  END IF;
+  IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
+        FROM pg_constraint WHERE conrelid = 'public.festa_equipe_convite_eventos'::regclass AND contype <> 'n')
+     IS DISTINCT FROM '174d900c2bc4828d24521e72cf86763c25dd3b73e9d86db3ec6816d7206d1459' THEN
+    RAISE EXCEPTION '181: restrições de festa_equipe_convite_eventos divergentes';
   END IF;
 END $$;

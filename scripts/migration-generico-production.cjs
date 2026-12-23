@@ -690,10 +690,10 @@ const MIGRATIONS = Object.freeze({
     // a 175 é conferida só pelo registro.
     privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'],
       funcoes: ['kidmais168_remarcacao_encerra_ofertas()'], referenciadas: []}}),
-  '181': congelar({escopo: 'origem SESSAO_APP no convite da equipe (M02 tela B, B1b): troca, com nomes novos kidmais181_*, os dois CHECKs de origem da 168 (festa_vaga_aceites aceita POSSE_DO_LINK ou SESSAO_APP; festa_equipe_convite_eventos ganha SESSAO_APP sem usuario_id) por versões mais largas (toda linha existente continua válida); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vaga_aceites e festa_equipe_convite_eventos em SHARE ROW EXCLUSIVE só durante o ALTER, até o COMMIT; o código roda com e sem a 181 (sem ela, responder pelo aplicativo dá 503 e o link segue igual) e a rota fica atrás da chave do aplicativo; exige a 168 e a 171 e, no registro, segue a 175',
+  '181': congelar({escopo: 'origem SESSAO_APP no convite da equipe (M02 tela B, B1b): troca, com nomes novos kidmais181_*, os dois CHECKs de origem da 168 (festa_vaga_aceites aceita POSSE_DO_LINK ou SESSAO_APP; festa_equipe_convite_eventos ganha SESSAO_APP sem usuario_id) por versões mais largas (toda linha existente continua válida); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE (leituras também esperam) até o COMMIT; a operação é curta, sem reescrever linhas além da validação dos dois CHECKs; o código roda com e sem a 181 (sem ela, responder pelo aplicativo dá 503 e o link segue igual) e a rota fica atrás da chave do aplicativo; exige a 168 e a 171 e, no registro, segue a 175',
     arquivos: [['precheck', 'database/checks/20261223_181_precheck.sql', '913fe0a39d4c59a4e759f35dd004453103e7f86cb0d346c586171463fa5b511b'],
-      ['migration', 'database/migrations/20261223_181_equipe_convite_pela_conta.sql', '4bb5b55622a82b59c87a0546597d1f4ed96ca32e72d7755217d8c65b557a4e08'],
-      ['postcheck', 'database/checks/20261223_181_postcheck.sql', 'dfd5cec5470f41b84a9633262e51b3bdb6e184a3344cb75c00bd1115b2446924']],
+      ['migration', 'database/migrations/20261223_181_equipe_convite_pela_conta.sql', 'd32445ef13595ce02fd5d4e8b7f818d1f5fb78ae197ebd190056818c9508d7aa'],
+      ['postcheck', 'database/checks/20261223_181_postcheck.sql', '88505a4f54314020ed2761bf0d2dacf30cd04f994a33b464abddac5b0d38ba1e']],
     criados: [restricaoNaTabela('festa_vaga_aceites', 'kidmais181_aceites_origem_check'),
       restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais181_eventos_origem_check')],
     removidos: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),
@@ -820,7 +820,25 @@ const checkTipos = tipos => `'CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}
 const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de: checkTipos(TIPOS_125),
   para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])}),
 '167': Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
-  para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"})});
+  para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"}),
+// B1b r1 (P2 do Astra): a 181 troca os CHECKs de origem de festa_vaga_aceites e festa_equipe_convite_eventos; com a 181 PRESENTE os
+// dois sha256 de conjunto de restrições dessas tabelas no postcheck da 175 viram os do postcheck da 181 (dois trechos; as demais
+// provas da 175 continuam as históricas). Sem isso, --conferir-175 e a antecessora da 181 dariam DIVERGENCIA num banco íntegro.
+'175': Object.freeze({via: '181', trechos: Object.freeze([
+  Object.freeze({de: "'ce0a9b6b7799aa41250f11228f7942372a28e133e59ac3336c78a606f25cad10'", para: "'29375c09a62767e092ce7ed5414387a9632b75899b3800712af6dab2392d24ce'"}),
+  Object.freeze({de: "'5d000204354bbc24d62de92c2ae71ae73bfeee08c84e1468283027b871ba35f6'", para: "'174d900c2bc4828d24521e72cf86763c25dd3b73e9d86db3ec6816d7206d1459'"})])})});
+/** Trechos de uma sucessora de trecho: um par {de, para} (125, 167) ou a lista trechos (175). */
+const trechosDe = tr => tr.trechos ?? [{de: tr.de, para: tr.para}];
+/** Postcheck histórico do id com cada trecho trocado pelo da sucessora; cada trecho aparece uma única vez. */
+function aplicarTrechos(postcheck, tr, id) {
+  let pc = postcheck;
+  for (const {de, para} of trechosDe(tr)) {
+    const partes = pc.split(de);
+    assert.ok(partes.length === 2, 'TRECHO_DA_SUCESSORA_AUSENTE ' + id);
+    pc = partes.join(para);
+  }
+  return pc;
+}
 /**
  * Corpos vigentes do id: {corpos} (histórico) | {corpos, via} (resto + blocos das donas) | {falha}. `lerLinha(sql)` lê UMA linha de
  * sentinelas (só catálogo). O próprio id é PRESENTE (só se resolve com o id presente), sem leitura; cada outro membro é lido uma vez.
@@ -832,9 +850,7 @@ async function corposVigentes(lerLinha, raiz, id) {
     if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${tr.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
     const corpos = carregar(raiz, id);
     if (e.situacao !== 'presente') return {corpos};
-    const partes = corpos.postcheck.split(tr.de);
-    assert.ok(partes.length === 2, 'TRECHO_DA_SUCESSORA_AUSENTE ' + id);
-    return {corpos: {...corpos, postcheck: partes.join(tr.para)}, via: tr.via};
+    return {corpos: {...corpos, postcheck: aplicarTrechos(corpos.postcheck, tr, id)}, via: tr.via};
   }
   const suc = SUCESSORA_DE_POSTCHECK[id];
   if (suc) {
@@ -1260,6 +1276,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, trechosDe, aplicarTrechos, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, avaliarCheck147, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};

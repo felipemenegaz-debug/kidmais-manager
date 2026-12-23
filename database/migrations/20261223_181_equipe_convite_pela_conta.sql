@@ -35,7 +35,7 @@ BEGIN
   END IF;
 END $$;
 
-LOCK TABLE public.festa_vaga_aceites, public.festa_equipe_convite_eventos IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE public.festa_vaga_aceites, public.festa_equipe_convite_eventos IN ACCESS EXCLUSIVE MODE;
 
 DO $$
 BEGIN

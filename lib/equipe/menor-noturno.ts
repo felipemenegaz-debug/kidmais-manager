@@ -13,9 +13,10 @@ import { localSaoPaulo } from './domain.ts';
  * - Recusa nunca grava nada: o chamador responde antes de qualquer escrita.
  */
 
-const NOITE_COMECA = 22 * 60;
-const NOITE_TERMINA = 5 * 60;
-const DIA = 24 * 60;
+const MIN = 60_000;
+const NOITE_COMECA = 22 * 60 * MIN;
+const NOITE_TERMINA = 5 * 60 * MIN;
+const DIA = 24 * 60 * MIN;
 
 /** Minutos desde a meia-noite local (São Paulo) de um instante, e a data local "YYYY-MM-DD". */
 function localDe(instante: Date) {
@@ -23,11 +24,12 @@ function localDe(instante: Date) {
   return { data: texto.slice(0, 10), minutos: Number(texto.slice(11, 13)) * 60 + Number(texto.slice(14, 16)) };
 }
 
-/** true quando o turno [inicio, fim) tem algum minuto entre 22h e 5h no horário de São Paulo. */
+/** true quando o turno [inicio, fim) tem algum instante entre 22h e 5h no horário de São Paulo (sem arredondar: 22:00:10 já é noite). */
 export function turnoNoturno(inicio: Date, fim: Date): boolean {
-  const duracao = Math.round((fim.getTime() - inicio.getTime()) / 60000);
+  const duracao = fim.getTime() - inicio.getTime();
   if (!Number.isFinite(duracao) || duracao <= 0) return false;
-  const s = localDe(inicio).minutos;
+  // Fuso em minutos inteiros: os segundos e milissegundos do instante são os mesmos na hora local.
+  const s = localDe(inicio).minutos * MIN + (((inicio.getTime() % MIN) + MIN) % MIN);
   const e = s + duracao;
   // Janelas da noite contadas a partir da meia-noite do dia em que o turno começa: madrugada do dia, noite do dia e madrugada
   // seguinte, e assim por diante (um turno tem no máximo 24h, mas a conta vale para qualquer duração).

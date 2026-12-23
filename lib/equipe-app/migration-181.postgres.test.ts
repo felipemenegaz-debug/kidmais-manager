@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import type { Client } from "pg";
 import { conectarDescartavel, encerrarDescartavel } from "../comercial/postgres-descartavel.ts";
 
@@ -14,6 +15,10 @@ const opt = () => process.env.KIDMAIS_POSTGRES_DESCARTAVEL === "kidmais_pacotes_
 const ler = (f: string) => readFileSync(`database/${f}`, "utf8");
 const UP = ler("migrations/20261223_181_equipe_convite_pela_conta.sql"), DOWN = ler("rollback/20261223_181_equipe_convite_pela_conta_down.sql");
 const PRE = ler("checks/20261223_181_precheck.sql"), POS = ler("checks/20261223_181_postcheck.sql");
+const POS175 = ler("checks/20261222_175_postcheck.sql");
+const gen = createRequire(import.meta.url)("../../scripts/migration-generico-production.cjs");
+/** Postcheck da 175 como o registro confere com a 181 presente (sucessora de trecho: os dois hashes de restrições da 181). */
+const POS175_COM_181 = gen.aplicarTrechos(POS175, gen.SUCESSORA_DE_TRECHO["175"], "175") as string;
 const CONFIRMA = "SET kidmais.rollback_181 = 'remover-origem-app-sem-uso';";
 const corpo = (sql: string) => sql.replace(/^BEGIN[^;]*;/m, "").replace(/^COMMIT;/m, "");
 let a: Client, b: Client;
@@ -48,7 +53,12 @@ test("181: ciclo completo e recusas sem efeito; só os dois CHECKs de origem mud
   const dados = await linhas();
   await recusa(POS, /181: ausente/, "postcheck antes da 181");
   await recusa(CONFIRMA + DOWN, /a 181 não está aplicada/, "down sem a 181");
+  await a.query(POS175);
+  await recusa(POS175_COM_181, /175: restrições de festa_vaga_aceites divergentes/, "sem a 181, os hashes da 181 não valem para a 175");
   await a.query(PRE); await a.query(UP); await a.query(POS);
+  // Com a 181: o postcheck histórico da 175 acusa e o vigente (sucessora de trecho) passa, como o registro confere (r1 do Astra).
+  await recusa(POS175, /175: restrições de festa_vaga_aceites divergentes/, "postcheck histórico da 175 depois da 181");
+  await a.query(POS175_COM_181);
   const da181 = await catalogo();
   assert.deepEqual(await linhas(), dados, "a 181 não altera linhas");
   for (const k of ["colunas", "indices", "funcoes", "gatilhos"] as const) assert.deepEqual(da181[k], antes[k], `${k}: nada muda`);
@@ -71,18 +81,18 @@ test("181: ciclo completo e recusas sem efeito; só os dois CHECKs de origem mud
   assert.deepEqual(await catalogo(), da181, "up de novo reproduz a 181");
 });
 
-test("181: só as duas tabelas da 168 recebem trava forte durante a aplicação", { skip: !opt(), timeout: 300_000 }, async () => {
+test("181: só as duas tabelas da 168 recebem trava forte, e é ACCESS EXCLUSIVE (como diz o roteiro)", { skip: !opt(), timeout: 300_000 }, async () => {
   await a.query(CONFIRMA + DOWN);
   const pidA = Number((await a.query("SELECT pg_backend_pid() AS p")).rows[0].p);
   let fortes: string[] = [];
   try {
     await a.query("BEGIN");
     await a.query(corpo(UP));
-    const r = await b.query<{ t: string }>(`SELECT DISTINCT c.relname AS t FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+    const r = await b.query<{ t: string }>(`SELECT DISTINCT c.relname || ':' || l.mode AS t FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
       WHERE l.pid = $1 AND l.granted AND c.relkind = 'r' AND l.mode IN ('ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock') ORDER BY 1`, [pidA]);
     fortes = r.rows.map((x) => x.t);
   } finally { await a.query("ROLLBACK"); }
-  assert.deepEqual(fortes, ["festa_equipe_convite_eventos", "festa_vaga_aceites"], `travas fortes: ${fortes.join(", ")}`);
+  assert.deepEqual(fortes, ["festa_equipe_convite_eventos:AccessExclusiveLock", "festa_vaga_aceites:AccessExclusiveLock"], `travas fortes: ${fortes.join(", ")}`);
   await a.query(PRE); await a.query(UP); await a.query(POS);
 });
 

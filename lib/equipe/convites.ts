@@ -282,6 +282,10 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
       await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: MOTIVO_JA_ESCALADA, resultado }, criadoEm: em });
       return { resultado };
     }
+    // 16 e 17 anos no turno da noite (r1 do Astra, P2): o link não é reemitido. Cadastro travado depois da oferta (vaga → oferta →
+    // prestador), idade lida com ele travado, antes de trocar o segredo; nada grava.
+    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId]);
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, inicio: new Date(v.inicio), fim: new Date(v.fim) })), mensagemMenorNoturnoPainel(o.nome));
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
     // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.

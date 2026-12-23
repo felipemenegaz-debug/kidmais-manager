@@ -31,8 +31,11 @@ export const conviteDaContaSchema = z.discriminatedUnion('acao', [
 
 /** A 181 está no banco: os dois CHECKs de origem com SESSAO_APP. */
 export async function contaNoConviteInstalada(tx: DbExecutor) {
+  // Cada CHECK na sua tabela de public, validado (r1 do Astra): nome igual em outro schema não conta.
   return (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM pg_constraint
-    WHERE conname IN ('kidmais181_aceites_origem_check','kidmais181_eventos_origem_check')`)).rows[0]?.n === 2;
+    WHERE contype='c' AND convalidated AND (
+      (conname='kidmais181_aceites_origem_check' AND conrelid=to_regclass('public.festa_vaga_aceites'))
+      OR (conname='kidmais181_eventos_origem_check' AND conrelid=to_regclass('public.festa_equipe_convite_eventos')))`)).rows[0]?.n === 2;
 }
 
 /** Vínculo aberto nesta sessão, com empresa ativa e cadastro ativo, do cadastro dono do convite. */

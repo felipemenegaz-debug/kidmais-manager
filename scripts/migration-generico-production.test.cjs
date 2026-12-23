@@ -70,7 +70,7 @@ function clienteFalso(id, {situacao = 'ausente', identidade = ID_PROD, falharEm,
       // 125: a sucessora de trecho (160) ausente no cenário base; o teste próprio cobre presente e parcial.
       const tr = g.SUCESSORA_DE_TRECHO[id];
       if (tr && sql === g.sqlEstado(tr.via)) return {rows: [linhaEstado(tr.via, trecho)]};
-      if (tr && trecho && sql === corpos.postcheck.split(tr.de).join(tr.para)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
+      if (tr && trecho && sql === g.aplicarTrechos(corpos.postcheck, tr, id)) return [{rows: [], command: 'DO'}, {rows: [{banco: 'kidmais_production', aprovado: true}], command: 'SELECT'}];
       if (sql === g.sqlPrivilegios(id)) return {rows: [{...privilegios}]};
       if (sql === corpos.migration) { assert.ok(emTransacao && !ro, 'migration só na transação de escrita'); pendente = true; return [{rows: [], command: 'SET'}, {rows: [], command: 'CREATE'}]; }
       if (suc && sql === g.carregar(raiz, suc).postcheck) return [{rows: [], command: 'DO'}, {rows: [{aprovado: true}], command: 'SELECT'}];
@@ -329,7 +329,7 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167']);
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167', '175']);
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -378,6 +378,33 @@ test('167 com a sucessora de trecho 170 (P2-5 do Astra, M02-F1c.2 r2): presente 
   const reg = require('./registro-migrations-banco.cjs');
   const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '167', g.carregar(raiz, '167'));
   assert.equal(r.via, '170'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
+});
+
+test('175 com a sucessora de trecho 181 (B1b r1, P2 do Astra): presente = os dois hashes de restrições da 181; ausente = histórico; parcial = recusa; registro delega igual', async () => {
+  const t = g.SUCESSORA_DE_TRECHO['175'];
+  assert.equal(t.via, '181'); assert.equal(g.trechosDe(t).length, 2);
+  const raiz = path.resolve(__dirname, '..');
+  const pos175 = g.carregar(raiz, '175').postcheck, pos181 = g.carregar(raiz, '181').postcheck;
+  const tabelas = ['festa_vaga_aceites', 'festa_equipe_convite_eventos'];
+  g.trechosDe(t).forEach(({de, para}, k) => {
+    assert.equal(pos175.split(de).length, 2); assert.equal(pos181.split(para).length, 2);
+    // Cada trecho é a prova do conjunto de restrições da tabela certa, nas duas pontas.
+    assert.match(pos175.slice(pos175.indexOf(de)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .175: restrições de ' + tabelas[k] + ' divergentes'));
+    assert.match(pos181.slice(pos181.indexOf(para)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .181: restrições de ' + tabelas[k] + ' divergentes'));
+  });
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-181 \*\//); return linhaEstado('181', sit === 'presente'); };
+  const com = await g.corposVigentes(linhaDe('presente'), raiz, '175');
+  assert.equal(com.via, '181');
+  let volta = com.corpos.postcheck;
+  for (const {de, para} of g.trechosDe(t)) volta = volta.replace(para, de);
+  assert.equal(volta, pos175, 'o resto das provas da 175 continua igual');
+  const sem = await g.corposVigentes(linhaDe('ausente'), raiz, '175');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos175);
+  const parcial = await g.corposVigentes(async () => linhaEstado('181', false, false, {origem: () => false}), raiz, '175');
+  assert.match(parcial.falha, /^SUCESSORA_PARCIAL 181 /);
+  const reg = require('./registro-migrations-banco.cjs');
+  const r = await reg._teste.corposVigentes(linhaDe('presente'), raiz, '175', g.carregar(raiz, '175'));
+  assert.equal(r.via, '181'); assert.equal(r.corpos.postcheck, com.corpos.postcheck);
 });
 
 test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente = pelo postcheck da 148; tocada e não presente = recusa; intocada = a 126 decide', async () => {

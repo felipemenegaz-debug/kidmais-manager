@@ -208,6 +208,17 @@ async function confirmarQuem(tx: DbExecutor, canal: Canal) {
   if (canal.tipo === 'CONTA') await canal.revalidar(tx);
 }
 
+/**
+ * Cadastro travado logo depois da oferta (ordem do painel: vaga → oferta → prestador → pessoa) e, pela conta, sessão e vínculo
+ * conferidos de novo (r1 do Astra, P1): nada sai, nenhum estado volta e nada grava se o acesso acabou durante a espera (401).
+ * SHARE para quem só lê (ver: a idade não muda no meio da leitura); UPDATE para quem pode gravar (aceite e recusa).
+ */
+async function prenderQuem(tx: DbExecutor, o: OfertaPublica, canal: Canal, modo: 'SHARE' | 'UPDATE') {
+  const p = (await tx.query<{ ativo: boolean }>(`SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR ${modo}`, [o.prestador_id, o.empresa_id])).rows[0];
+  await confirmarQuem(tx, canal);
+  return p ?? null;
+}
+
 /** 16 ou 17 anos e turno da noite (só lê; quem chama decide se trava o cadastro antes). */
 const menorNaVaga = (tx: DbExecutor, o: OfertaPublica, v: { inicio: Date | string; fim: Date | string }) =>
   menorNoTurnoNoturno(tx, { empresaId: o.empresa_id, prestadorId: o.prestador_id, inicio: new Date(v.inicio), fim: new Date(v.fim) });
@@ -244,10 +255,12 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       if (!pre) return INDISPONIVEL;
       const buffet = await travarEmpresaAtiva(tx, pre);
       if (!buffet) return CONVITE_ENCERRADO;
-      if (pre.estado !== 'ABERTA') return fechado(tx, pre, 'ver');
+      // Pelo link, convite fechado responde já; pela conta, só depois de conferir a sessão com as travas (r1 do Astra, P1).
+      if (pre.estado !== 'ABERTA' && canal.tipo === 'LINK') return fechado(tx, pre, 'ver');
       const ok = await conferir(tx, pre, buffet);
       const o = await localizar(tx, canal, true);
       if (!mesmaOferta(o, pre)) return INDISPONIVEL;
+      await prenderQuem(tx, o, canal, 'SHARE');
       if (o.estado !== 'ABERTA') return fechado(tx, o, 'ver');
       // Um só instante do banco (r6, P2 do Astra), lido com a oferta já travada: é ele que autoriza mostrar os detalhes e é ele
       // que fica gravado na primeira abertura. Prazo que vence entre a trava e a gravação = convite vencido, nada sai e nada grava.
@@ -281,6 +294,9 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     const ok = await conferir(tx, pre, buffet);
     const o = await localizar(tx, canal, true);
     if (!mesmaOferta(o, pre)) return INDISPONIVEL;
+    // Profissional travado (mesma ordem da designação direta: vaga → profissional): dois aceites dele se enfileiram aqui. Antes de
+    // qualquer estado ou gravação, para a conta conferir a sessão primeiro (r1 do Astra, P1).
+    const p = await prenderQuem(tx, o, canal, 'UPDATE');
     if (o.estado !== 'ABERTA') return fechado(tx, o, i.acao, i.termos);
     if (o.vencida) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
     // Vaga guardada para uma reabertura da espera (decisão de Felipe na r10, P2 do Astra): a guarda só impede ocupar a vaga.
@@ -295,10 +311,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
     const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
       origem: origemDo(canal), usuarioId: null };
-    // Profissional travado (mesma ordem da designação direta: vaga → profissional): dois aceites dele se enfileiram aqui.
-    const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, o.empresa_id])).rows[0];
     if (!p?.ativo) return CONVITE_ENCERRADO;
-    await confirmarQuem(tx, canal);
     // 16 e 17 anos no turno da noite (B1b): o aceite não sai e nada grava; recusar continua valendo.
     if (i.acao === 'aceitar' && ok.ok && await menorNaVaga(tx, o, ok.v)) return MENOR_NOTURNO;
     // Um só relógio (r5): o prazo conferido e o encerramento gravado são o mesmo instante, repetido no evento.
@@ -354,6 +367,24 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   if (!mesmaOferta(o, pre)) return INDISPONIVEL;
   const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     origem: origemDo(canal), usuarioId: null };
+  // Travas dos profissionais (r4, P1 do Astra): com as vagas e as ofertas travadas, todos os profissionais que este aceite pode
+  // tocar (o dele e os dos convites abertos ou vencidos da vaga que vai ocupar, que podem virar REVOGADA ou VENCIDA com evento)
+  // são travados juntos, por id, antes de qualquer gravação. Dois aceites de festas diferentes com convites individuais cruzados
+  // pegam os mesmos cadastros na mesma ordem e se enfileiram, sem deadlock. Uma vez só por transação; depois, a conta confere a
+  // sessão. Pela conta, isso vem logo aqui, antes de qualquer estado, detalhe ou gravação (r1 do Astra, P1).
+  const livreDaVez = ok.ok ? ok.livre : null;
+  let cadastros: { id: string; ativo: boolean }[] | null = null;
+  const prender = async () => {
+    if (cadastros) return cadastros;
+    const daVaga = livreDaVez ? (await tx.query<{ prestador_id: string }>(`SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid
+      AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [o.empresa_id, livreDaVez.id])).rows.map(r => r.prestador_id) : [];
+    const travar = [...new Set([o.prestador_id, ...daVaga])].sort();
+    cadastros = (await tx.query<{ id: string; ativo: boolean }>('SELECT id,ativo FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE',
+      [o.empresa_id, travar])).rows;
+    await confirmarQuem(tx, canal);
+    return cadastros;
+  };
+  if (canal.tipo === 'CONTA') await prender();
   if (o.estado === 'ESPERA') {
     // Na fila: o prazo do convite vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. Festa cancelada ou
     // termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1; a remarcação já encerra pelo gatilho).
@@ -361,10 +392,6 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     if (!ok.ok) return CONVITE_ENCERRADO;
     if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
-    if (canal.tipo === 'CONTA') {
-      await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, o.empresa_id]);
-      await confirmarQuem(tx, canal);
-    }
     // RECUSADA ou VENCIDA decidida com um só instante do banco no próprio UPDATE (r4, P2 do Astra).
     const fim = (await tx.query<{ estado: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x
       SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'RECUSADA' END,encerrada_em=agora.t,
@@ -382,6 +409,8 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   // Já escalada direto numa vaga do grupo (r4, P2 do Astra): o link da chamada encerra com evento, também ao só abrir.
   if (!ok.ok && 'jaEscalada' in ok && ok.jaEscalada) { await encerrar(tx, o, MOTIVO_JA_ESCALADA); return CONVITE_ENCERRADO; }
   if (i.acao === 'ver') {
+    // Cadastro travado antes de ler a idade (r1 do Astra, P2): o aviso de menor não muda no meio da leitura.
+    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR SHARE', [o.prestador_id, o.empresa_id]);
     const agora = (await tx.query<{ t: string; no_prazo: boolean }>(`WITH agora AS (SELECT clock_timestamp() AS t)
       SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
     [o.id, o.token_hash])).rows[0];
@@ -415,17 +444,7 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   }
   if (o.termos_hash !== i.termos) return INDISPONIVEL;
   const livre = ok.livre;
-  // Travas dos profissionais (r4, P1 do Astra): com as vagas e as ofertas travadas, todos os profissionais que este aceite pode
-  // tocar (o dele e os dos convites abertos ou vencidos da vaga que vai ocupar, que podem virar REVOGADA ou VENCIDA com evento)
-  // são travados juntos, por id, antes de qualquer gravação. Dois aceites de festas diferentes com convites individuais cruzados
-  // pegam os mesmos cadastros na mesma ordem e se enfileiram, sem deadlock.
-  const daVaga = livre ? (await tx.query<{ prestador_id: string }>(`SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid
-    AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [o.empresa_id, livre.id])).rows.map(r => r.prestador_id) : [];
-  const travar = [...new Set([o.prestador_id, ...daVaga])].sort();
-  const cadastros = (await tx.query<{ id: string; ativo: boolean }>('SELECT id,ativo FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE',
-    [o.empresa_id, travar])).rows;
-  if (!cadastros.find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
-  await confirmarQuem(tx, canal);
+  if (!(await prender()).find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
   // 16 e 17 anos no turno da noite (B1b): nem escala nem lista de espera; recusar continua valendo.
   if (i.acao === 'aceitar' && await menorNaVaga(tx, o, ok.ancora)) return MENOR_NOTURNO;
   const transicao = async (estado: 'ACEITA' | 'RECUSADA' | 'ESPERA', motivo: string | null) => (await tx.query<{ em: string }>(

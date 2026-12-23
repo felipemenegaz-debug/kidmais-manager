@@ -28,7 +28,7 @@ BEGIN
 END $$;
 
 -- Mesma ordem de travas das tabelas da 168 (aceite → evento).
-LOCK TABLE public.festa_vaga_aceites, public.festa_equipe_convite_eventos IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE public.festa_vaga_aceites, public.festa_equipe_convite_eventos IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
