@@ -4,8 +4,10 @@
  * Nunca mostra o código cru; a primeira regra que casar vale.
  */
 const GENERICA: [RegExp, string] = [/SEM_CONCLUSAO|LISTA_LONGA|AVISADOS_DEMAIS|NAO_ENCONTRADA|AVISO:/, 'O iA.Fest não conseguiu concluir sozinho.'];
+// Só devolução de fato: o marcador DEVOLUCAO_ILEGIVEL quer dizer que o campo não pôde ser lido.
+const DEVOLVIDO = /:DEVOLUCAO_(\d|NA_COBRANCA)|:(REFUND|PARTIALLY_REFUNDED)/;
 const REGRAS: Array<[RegExp, string]> = [
-  [/DEVOLUCAO|REFUND/, 'O Asaas mostra uma devolução neste pagamento.'],
+  [DEVOLVIDO, 'O Asaas mostra uma devolução neste pagamento.'],
   [/EXCLUIDA/, 'A cobrança aparece como apagada no Asaas.'],
   [/NAO_PIX/, 'Este pagamento não foi feito por Pix.'],
   [/ID_DE_OUTRA_COBRANCA|OUTRA_REFERENCIA/, 'O pagamento aponta para outra cobrança.'],
@@ -17,7 +19,7 @@ const REGRAS: Array<[RegExp, string]> = [
 export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado?: string): string {
   const texto = evidencias.join('\n');
   if (cobrancaEstado === 'PAGA') {
-    return /DEVOLUCAO|REFUND/.test(texto)
+    return DEVOLVIDO.test(texto)
       ? 'Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução. Veja no Asaas e confira se o estorno já está registrado na parcela.'
       : 'Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente. Veja no Asaas.';
   }
@@ -25,7 +27,9 @@ export function motivoParaConferir(evidencias: readonly string[], cobrancaEstado
   // Só cede às regras específicas: o aviso que chegou junto (genérica) não esconde o que aconteceu.
   if ((!regra || regra === GENERICA) && (cobrancaEstado === 'CANCELADA' || cobrancaEstado === 'EXPIRADA')
       && /:(RECEIVED|CONFIRMED|RECEIVED_IN_CASH|DUNNING_RECEIVED):/.test(texto)) {
-    return 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.';
+    return texto.includes(':RECEIVED:')
+      ? 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.'
+      : 'O Asaas mostra um pagamento numa cobrança antiga, que já está encerrada aqui. Veja no Asaas se o dinheiro entrou antes de dar baixa.';
   }
   return `${regra ? regra[1] : 'O iA.Fest não conseguiu concluir sozinho.'} Veja no Asaas antes de dar baixa.`;
 }

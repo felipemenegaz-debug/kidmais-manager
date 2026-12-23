@@ -304,5 +304,8 @@ test('releitura: frases da cobrança encerrada e da já confirmada, e o aviso de
   assert.match(tela, /avisoPagaveis\(json\.data\?\.cobrancasAposentadas \?\? 0, json\.data\?\.cobrancasAntigas \?\? 0, true\)/);
   assert.match(tela, /avisoPagaveis\(conexao\?\.cobrancasAbertas \?\? 0, conexao\?\.cobrancasAntigas \?\? 0, false\)/);
   assert.match(motivoParaConferir(['AVISO:evt_1', 'pay_1:RECEIVED:10000'], 'CANCELADA'), /^Entrou um Pix numa cobrança antiga/);
+  assert.match(motivoParaConferir(['pay_1:CONFIRMED:10000'], 'CANCELADA'), /^O Asaas mostra um pagamento numa cobrança antiga/);
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'PAGA'), /mostra algo diferente/);
+  assert.doesNotMatch(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'ATIVA'), /devolução/);
   assert.match(motivoParaConferir(['AVISO:evt_1'], 'CANCELADA'), /^O iA\.Fest não conseguiu concluir sozinho/);
 });

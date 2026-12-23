@@ -123,9 +123,9 @@ export function completa(o: Observacao) {
     && versoesDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
 }
 
-/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404) ou '<status>:<valor>' com os sufixos que houver. */
+/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404), DEVOLUCAO_1 (em aberto, mas com devolução mostrada na própria cobrança) ou '<status>:<valor>' com os sufixos que houver. */
 export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined) {
-  if (emAberto(p.status)) return `${p.id}:SEM_PAGAMENTO`;
+  if (emAberto(p.status)) return p.devolucoesVistas === 'SIM' ? `${p.id}:DEVOLUCAO_1` : `${p.id}:SEM_PAGAMENTO`;
   return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}` : ''}`
     + `${p.devolucoesVistas === 'SIM' ? ':DEVOLUCAO_NA_COBRANCA' : ''}${p.devolucoesVistas === 'ILEGIVEL' ? ':DEVOLUCAO_ILEGIVEL' : ''}`
     + `${p.billingType !== 'PIX' ? ':NAO_PIX' : ''}${p.referencia !== referencia ? ':OUTRA_REFERENCIA' : ''}`;
@@ -180,15 +180,42 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
 }
 
 /**
- * Identidade de um fato já gravado, para a releitura não reabrir o que a equipe conferiu. A devolução é uma só por
- * '<id>:DEVOLUCAO_<n>', qualquer que seja o status (em curso, concluída) e a fonte que a mostrou (lista, campo da cobrança,
- * ilegível); só uma devolução a mais (n maior) é fato novo. O resto é o próprio texto.
+ * O que a equipe já viu desta cobrança, para a releitura não reabrir o que ela conferiu nem esconder o que é novo:
+ * - devolução: vale a MAIOR contagem já vista por pagamento, qualquer que seja o status e a fonte; só uma contagem maior é nova;
+ * - disputa: fato à parte, mesmo num pagamento já devolvido em parte;
+ * - o resto: o próprio texto (o marcador ilegível não descreve nada).
  */
-export function identidadeDoFato(fato: string) {
+function lerFato(fato: string) {
   const [id, status = ''] = fato.split(':');
-  const n = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
-  const devolvido = n > 0 || fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status);
-  return devolvido ? `${id}:DEVOLUCAO_${Math.max(n, 1)}` : fato.replace(':DEVOLUCAO_ILEGIVEL', '');
+  const contagem = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
+  const devolucoes = contagem || (fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status) ? 1 : 0);
+  const disputa = status.includes('CHARGEBACK');
+  return { id, devolucoes, disputa, texto: devolucoes || disputa ? null : fato.replace(':DEVOLUCAO_ILEGIVEL', '') };
+}
+
+export function fatosNovos(evidencias: readonly string[], vistos: readonly string[]) {
+  const antes = vistos.map(lerFato);
+  return evidencias.filter((e) => {
+    const f = lerFato(e);
+    const doId = antes.filter((a) => a.id === f.id);
+    return f.devolucoes > Math.max(0, ...doId.map((a) => a.devolucoes)) || (f.disputa && !doId.some((a) => a.disputa))
+      || (f.texto !== null && !antes.some((a) => a.texto === f.texto));
+  });
+}
+
+/**
+ * O que os avisos do provedor já contaram à equipe, no formato dos fatos: cada aviso de devolução é uma devolução; o de
+ * recebimento é o crédito no valor da cobrança (valor diferente continua sendo novidade). Outros avisos não dizem o que houve.
+ */
+export function fatosDosAvisos(avisos: readonly { tipo: string | null; pagamento: string | null }[], valorCentavos: number) {
+  const devolucoes = new Map<string, number>();
+  const fatos: string[] = [];
+  for (const { tipo, pagamento } of avisos) {
+    if (!pagamento) continue;
+    if (tipo === 'PAYMENT_REFUNDED' || tipo === 'PAYMENT_PARTIALLY_REFUNDED') devolucoes.set(pagamento, (devolucoes.get(pagamento) ?? 0) + 1);
+    if (tipo === 'PAYMENT_RECEIVED') fatos.push(`${pagamento}:RECEIVED:${valorCentavos}`);
+  }
+  return [...fatos, ...[...devolucoes].map(([id, n]) => `${id}:DEVOLUCAO_${n}`)];
 }
 
 /**
@@ -209,11 +236,8 @@ export function decidirEncerrada(c: CobrancaObservada, o: Observacao): Extract<D
     || versoes.some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !(emAberto(p.status) || confirmado(p)))
     || sumiu;
   if (!anormal) return { acao: 'NADA' };
-  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade. Devolução mostrada numa
-  // cobrança em aberto ganha evidência própria (o texto comum dela é "sem pagamento").
-  return { acao: 'CONFERIR', evidencias: [...new Set([...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []),
-    ...versoes.filter((p) => emAberto(p.status) && p.devolucoesVistas === 'SIM').map((p) => `${p.id}:DEVOLUCAO_1`),
-    ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))])] };
+  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade.
+  return { acao: 'CONFERIR', evidencias: [...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []), ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))] };
 }
 
 export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decisao {

@@ -700,6 +700,29 @@ test("releitura: 'Já conferi' no meio da consulta não abre outra linha; devolu
     await naVez(R.db, p.cob.id);
     await conciliarEmpresa(R.deps(), E.id);
     assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_2/, "outra devolução avisa");
+    // A equipe confere a segunda durante a consulta e a terceira acontece antes da resposta: a terceira avisa.
+    await naVez(R.db, p.cob.id);
+    R.durante({ metodo: "GET", caminho: "/refunds", h: async () => {
+      const l = (await linhaAberta(R.db2, p.c.parcelas[0]))!;
+      ok(await jaConferi(R.deps2(), sessaoDe(E), { linhaId: l.id, revisao: l.revisao }));
+      R.sim.estornar(cred, p.externo, 5);
+    } });
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.match((await linhaAberta(R.db, p.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_3/, "conferir a anterior não esconde a nova");
+    // Aviso publicado e conferido ANTES de a releitura começar: a mesma devolução não abre outra linha.
+    const a = await R.pronta(E, cred);
+    ok(await R.clicar(E, a.linha));
+    R.sim.estornar(cred, a.externo, 40);
+    assert.equal((await R.avisar(conexao, "evt_rel_antes", "PAYMENT_REFUNDED", a.externo)).status, 200);
+    await processarEventosPendentes(R.deps(), E.id);
+    const la = (await linhaAberta(R.db, a.c.parcelas[0]))!;
+    ok(await jaConferi(R.deps(), sessaoDe(E), { linhaId: la.id, revisao: la.revisao }));
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.equal(await linhaAberta(R.db, a.c.parcelas[0]), null);
+    R.sim.estornar(cred, a.externo, 10);
+    await naVez(R.db, a.cob.id);
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.match((await linhaAberta(R.db, a.c.parcelas[0]))!.evidencias.join(), /DEVOLUCAO_2/);
     // Devolvida e conferida ainda ATIVA (o caso do ensaio): encerrada, a releitura descreve a mesma devolução de outro jeito.
     const d = await R.pronta(E, cred);
     R.sim.pagamentos(cred).find((x) => x.id === d.externo)!.status = "REFUND_IN_PROGRESS";
