@@ -38,7 +38,7 @@ type Ctx = { token: string; requestId: string; userAgent: null; empresaSolicitad
 type R = Record<string, unknown>;
 type Resp = R & { situacao: string; termos?: string; mensagem?: string; menorNoturno?: boolean; aviso?: string };
 type Conv = { comandarConvites(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; consultarConvitesDaFesta(festaId: string, ctx: Ctx): Promise<{ vagas: Array<{ vagaId: string; revisao: number }> }> };
-type Pub = { responderConvitePublico(raw: unknown): Promise<Resp> };
+type Pub = { responderConvitePublico(raw: unknown): Promise<Resp>; CONVITE_ENCERRADO: Resp };
 type Eq = { comandarEquipe(festaId: string, raw: unknown, ctx: Ctx): Promise<R>; comandarPrestador(raw: unknown, ctx: Ctx): Promise<R & { prestadorId: string }> };
 type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string | null> };
 type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<{ sessao: null | { token: string } }> };
@@ -46,7 +46,9 @@ type Painel = { comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise
 type App = { responderConvitePeloApp(raw: unknown, token: string | null): Promise<Resp>; MSG_CONVITE_SO_PELO_LINK: string; contaNoConviteInstalada(tx: unknown): Promise<boolean> };
 type Chamada = { chamadaId: string; convites: Array<{ ofertaId: string; prestadorId: string; segredo?: string }> };
 type LidaChamada = { chamadaId: string; aviso: string | null; primeiraDaEspera: null | { ofertaId: string; nome: string } };
-type Noite = { MSG_MENOR_NOTURNO_PESSOA: string; mensagemMenorNoturnoPainel(nome: string): string };
+type Noite = { MSG_MENOR_NOTURNO_PESSOA: string; mensagemMenorNoturnoPainel(nome: string): string;
+  menorNoTurnoNoturno(tx: unknown, i: { empresaId: string; prestadorId: string } & ({ vagaId: string } | { inicio: Date; fim: Date })): Promise<boolean>;
+  vagasNoturnas(tx: unknown, empresaId: string, vagaIds: string[]): Promise<Set<string>> };
 
 const erro = (status: number, re?: RegExp) => (e: unknown) => (e as { status?: number }).status === status && (!re || re.test((e as Error).message));
 const comMensagem = (texto: string) => (e: unknown) => (e as Error).message === texto;
@@ -226,14 +228,50 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     await assert.rejects(eqCmd(diurna, { acao: "editar_vaga", vagaId: vDia3, revisao: await revisaoDa(vDia3), funcao: "Monitor", tarefas: "Recreação", data: diurna.data, horaInicio: "19:00", horaFim: "22:30", confirmarAvisos: true }),
       comMensagem(msgPainel), "turno do titular indo para a noite");
     // Revisar o turno (r1 do Astra, P1) com a Bia como titular também não leva o turno para a noite; nada grava.
-    const antesRevisao = await foto(vDia3);
+    const turnoDa = async (vagaId: string) => ({ ...(await foto(vagaId)), ...(await um(`SELECT v.inicio::text AS inicio, v.fim::text AS fim, v.revisao,
+      (SELECT string_agg(d.prestador_id::text || '@' || d.id::text, ',' ORDER BY d.id) FROM festa_designacoes d WHERE d.vaga_id = v.id AND d.fim_vigencia IS NULL) AS vigentes,
+      (SELECT count(*) FROM festa_equipe_eventos e WHERE e.vaga_id = v.id)::int AS historico FROM festa_vagas v WHERE v.id = $1::uuid`, [vagaId])) });
+    const antesRevisao = await turnoDa(vDia3);
+    assert.match(String(antesRevisao.vigentes), new RegExp(bia));
     await assert.rejects(eqCmd(diurna, { acao: "revisar_turno", vagaId: vDia3, revisao: await revisaoDa(vDia3), data: diurna.data, horaInicio: "19:00", horaFim: "22:30", confirmarAvisos: true }),
       comMensagem(msgPainel), "revisar_turno do titular indo para a noite");
-    assert.deepEqual(await foto(vDia3), antesRevisao);
+    assert.deepEqual(await turnoDa(vDia3), antesRevisao, "turno, revisão, titular e histórico iguais");
     // Reemitir o link da noite para a Bia (r1 do Astra, P2): recusado com a mensagem nominal; o link antigo continua o mesmo.
     const antesLink = await um("SELECT token_hash, emissoes FROM festa_vaga_ofertas WHERE id = $1::uuid", [oBia.ofertaId]);
     await assert.rejects(cmd(noturna, { acao: "gerar_link", vagaId: vNoite, ofertaId: oBia.ofertaId }), comMensagem(msgPainel), "gerar_link da noite para quem tem 17 anos");
     assert.deepEqual(await um("SELECT token_hash, emissoes FROM festa_vaga_ofertas WHERE id = $1::uuid", [oBia.ofertaId]), antesLink);
+
+    // Noite decidida no banco (r2 do Astra, P2): terminar às 22:00:00 não é noite; 22:00:00.000001 é, embora o Date do JS só veja 22h.
+    const vAte22 = await novaVaga(diurna, "18:00", "22:00");
+    const tx3 = executor(c3);
+    assert.equal(await noite.menorNoTurnoNoturno(tx3, { empresaId: A, prestadorId: bia, vagaId: vAte22 }), false, "até 22:00:00 em ponto");
+    assert.equal((await noite.vagasNoturnas(tx3, A, [vAte22, vNoite, vDia])).has(vAte22), false);
+    assert.deepEqual([...(await noite.vagasNoturnas(tx3, A, [vAte22, vNoite, vDia]))], [vNoite]);
+    assert.deepEqual([...(await noite.vagasNoturnas(tx3, B, [vNoite]))], [], "vaga de outro buffet não é lida");
+    await c3.query("BEGIN");
+    try {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [vAte22]);
+      const fimLido = (await um("SELECT fim FROM festa_vagas WHERE id = $1::uuid", [vAte22])).fim as Date;
+      assert.equal(await noite.menorNoTurnoNoturno(tx3, { empresaId: A, prestadorId: bia, inicio: new Date(fimLido.getTime() - 4 * 3_600_000), fim: fimLido }), false,
+        "o Date do JS perde o microssegundo");
+      assert.equal(await noite.menorNoTurnoNoturno(tx3, { empresaId: A, prestadorId: bia, vagaId: vAte22 }), true, "22:00:00.000001 pela vaga gravada");
+      assert.deepEqual([...(await noite.vagasNoturnas(tx3, A, [vAte22]))], [vAte22]);
+    } finally { await c3.query("ROLLBACK"); }
+    // gerar_link de convite já vencido de quem tem 17 anos (r2 do Astra, P2): vence com evento, como o de qualquer pessoa.
+    const lia = await prestador("Lia Dezessete Sintética");
+    const vNoite4 = await novaVaga(noturna, "20:00", "23:00");
+    const oLia = await oferta(noturna, vNoite4, await reservaAprovada(noturna, vNoite4, lia));
+    await contaDoApp(lia, "Lia Dezessete Sintética", "2010-01-01");
+    await emTx(async () => {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [oLia.ofertaId]);
+    });
+    const venceu = await cmd(noturna, { acao: "gerar_link", vagaId: vNoite4, ofertaId: oLia.ofertaId }) as R;
+    assert.equal(venceu.vencida, true, JSON.stringify(venceu));
+    assert.equal(venceu.segredo, undefined, "nenhum link novo");
+    assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oLia.ofertaId]), { estado: "VENCIDA", motivo_fim: "Prazo encerrado" });
+    assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [oLia.ofertaId])).n), 1);
 
     // ---------------------------------------------------------------- chamada da noite: menor não entra nem segura a fila
     // Grupo cheio: a Bia (idade já conhecida) não vai para a espera; nada grava.
@@ -262,6 +300,31 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     assert.deepEqual(await publico({ acao: "aceitar", segredo: oBia.segredo, termos: vistoBia.termos }),
       { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true }, "aceite da noite pelo link");
     assert.deepEqual(await foto(vNoite), antesBia, "o aceite recusado não grava nada");
+    // Leitura do link enquanto o vínculo de quem tem 17 anos é concluído (r2 do Astra, P3): o link espera o cadastro e lê a idade nova.
+    const mia = await prestador("Mia Dezessete Sintética");
+    const vNoite5 = await novaVaga(noturna, "20:00", "23:00");
+    const oMia = await oferta(noturna, vNoite5, await reservaAprovada(noturna, vNoite5, mia));
+    await contaDoApp(mia, "Mia Dezessete Sintética", "2010-01-01");
+    await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em = clock_timestamp(), motivo_fim = 'ENCERRADO_PELO_BUFFET' WHERE prestador_id = $1::uuid AND encerrado_em IS NULL", [mia]);
+    assert.equal((await publico({ acao: "ver", segredo: oMia.segredo })).menorNoturno, undefined, "sem vínculo aberto, idade desconhecida");
+    {
+      const pidLink = (c1 as unknown as { processID: number }).processID;
+      await c3.query("BEGIN");
+      await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [mia]);
+      const lendo = publico({ acao: "ver", segredo: oMia.segredo });
+      lendo.catch(() => undefined);
+      let esperando = false;
+      for (let k = 0; k < 200 && !esperando; k++) {
+        esperando = !!(await c3.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted", [pidLink])).rowCount;
+        if (!esperando) await new Promise((ok) => setTimeout(ok, 25));
+      }
+      assert.ok(esperando, "o link espera o cadastro travado");
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em = NULL, motivo_fim = NULL WHERE prestador_id = $1::uuid", [mia]);
+      await c3.query("COMMIT");
+      const lido = await lendo;
+      assert.equal(lido.menorNoturno, true, "a idade lida é a do vínculo concluído"); assert.equal(lido.aviso, noite.MSG_MENOR_NOTURNO_PESSOA);
+    }
     // De diurna o aviso não aparece.
     const vistoDia = await publico({ acao: "ver", segredo: oBiaDia.segredo });
     assert.equal(vistoDia.situacao, "ABERTA"); assert.equal(vistoDia.menorNoturno, undefined);
@@ -346,15 +409,40 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     assert.deepEqual(await um("SELECT origem, usuario_id FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_EM_ESPERA'", [oFabio]), { origem: "SESSAO_APP", usuario_id: null });
     assert.equal((await peloApp({ acao: "ver", ofertaId: oFabio }, tokenFabio)).situacao, "ESPERA");
     // Duas contas do mesmo buffet: o convite da outra pessoa responde o mesmo 404 de um convite inexistente.
-    const msg404 = async (ofertaId: string, token: string) => { try { await peloApp({ acao: "ver", ofertaId }, token); } catch (e) { return [(e as { status?: number }).status, (e as Error).message]; } return null; };
-    const inexistente = await msg404(randomUUID(), tokenEva);
-    assert.equal(inexistente?.[0], 404);
-    assert.deepEqual(await msg404(oFabio, tokenEva), inexistente);
-    assert.deepEqual(await msg404(oEva, tokenFabio), inexistente);
-    assert.deepEqual(await msg404(oEva, tokenAna), inexistente);
+    const msg404 = async (ofertaId: string, token: string, acao = "ver") => {
+      try { await peloApp(acao === "ver" ? { acao, ofertaId } : { acao, ofertaId, termos: "0".repeat(64) }, token); } catch (e) { return [(e as { status?: number }).status, (e as Error).message]; }
+      return null;
+    };
+    for (const acao of ["ver", "aceitar", "recusar"]) {
+      const inexistente = await msg404(randomUUID(), tokenEva, acao);
+      assert.equal(inexistente?.[0], 404, acao);
+      const antesEsp = await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oFabio]);
+      assert.deepEqual(await msg404(oFabio, tokenEva, acao), inexistente, acao);
+      assert.deepEqual(await msg404(oEva, tokenFabio, acao), inexistente, acao);
+      assert.deepEqual(await msg404(oEva, tokenAna, acao), inexistente, acao);
+      assert.deepEqual(await msg404(oAnaB.ofertaId, tokenEva, acao), inexistente, acao + " em outro buffet");
+      assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oFabio]), antesEsp, acao + ": nada gravado");
+    }
     const saiu = await peloApp({ acao: "recusar", ofertaId: oFabio, termos: vistoFabio.termos }, tokenFabio);
     assert.deepEqual(saiu, { situacao: "RECUSADA", saiuDaEspera: true });
     assert.deepEqual(await um("SELECT origem FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_RECUSADA'", [oFabio]), { origem: "SESSAO_APP" });
+
+    // Espera com o prazo vencido, pela conta (r2 do Astra, P2): convite encerrado e VENCIDA com evento, sem ESPERA nem termos.
+    const jo = await prestador("Jô Adulto Sintético"), ka = await prestador("Ká Adulta Sintética");
+    const tokenKa = await contaDoApp(ka, "Ká Adulta Sintética", "1994-08-08");
+    const vDG2 = await novaVaga(diurna, "09:00", "13:00");
+    const chDia2 = await chamar(diurna, vDG2, [jo, ka]);
+    assert.equal((await aceitarPeloLink(doConvite(chDia2, jo).segredo!)).situacao, "ACEITA");
+    const oKa = doConvite(chDia2, ka).ofertaId;
+    const vistoKa = await peloApp({ acao: "ver", ofertaId: oKa }, tokenKa);
+    assert.equal((await peloApp({ acao: "aceitar", ofertaId: oKa, termos: vistoKa.termos }, tokenKa)).situacao, "ESPERA");
+    await emTx(async () => {
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = clock_timestamp() - interval '1 second' WHERE id = $1::uuid", [oKa]);
+    });
+    assert.deepEqual(await peloApp({ acao: "ver", ofertaId: oKa }, tokenKa), pub.CONVITE_ENCERRADO, "espera vencida");
+    assert.deepEqual(await um("SELECT estado, motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [oKa]), { estado: "VENCIDA", motivo_fim: "Prazo encerrado" });
+    assert.deepEqual(await um("SELECT origem FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [oKa]), { origem: "SISTEMA" });
 
     // Sessão encerrada DURANTE a espera pelo cadastro (r1 do Astra, P1): 401, nada sai e nada grava, ao ver e ao aceitar.
     const duda = await prestador("Duda Adulta Sintética");
@@ -384,6 +472,34 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = NULL, motivo_fim = NULL WHERE ${sessaoDuda}`, [duda]);
     }
     assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oDuda.ofertaId]), { estado: "ABERTA" });
+
+    // Buffet suspenso e sessão encerrada enquanto a conta esperava a empresa (r2 do Astra, P2): 401, não "convite encerrado".
+    {
+      const pidTela2 = (c1 as unknown as { processID: number }).processID;
+      const sessaoAnaB = "pessoa_id = (SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id = $1::uuid AND encerrado_em IS NULL)";
+      const antesB = await foto(vB);
+      await c3.query("BEGIN");
+      await c3.query("SELECT 1 FROM empresas WHERE id = $1::uuid FOR UPDATE", [B]);
+      const pendente = peloApp({ acao: "ver", ofertaId: oAnaB.ofertaId }, tokenAnaB);
+      pendente.catch(() => undefined);
+      let esperando = false;
+      for (let k = 0; k < 200 && !esperando; k++) {
+        esperando = !!(await c3.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted", [pidTela2])).rowCount;
+        if (!esperando) await new Promise((ok) => setTimeout(ok, 25));
+      }
+      assert.ok(esperando, "a conta espera a empresa travada");
+      await c3.query("SET LOCAL session_replication_role = replica");
+      await c3.query("UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1::uuid", [B]);
+      await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE encerrada_em IS NULL AND ${sessaoAnaB}`, [anaB]);
+      await c3.query("COMMIT");
+      await assert.rejects(pendente, erro(401), "buffet suspenso com a sessão encerrada na espera");
+      assert.deepEqual(await foto(vB), antesB);
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [B]);
+        await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = NULL, motivo_fim = NULL WHERE ${sessaoAnaB}`, [anaB]);
+      });
+    }
 
     // Sessão encerrada: 401, mesmo para um convite que ela já viu.
     await c3.query("UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE pessoa_id = (SELECT pessoa_id FROM equipe_pessoa_vinculos WHERE prestador_id = $1::uuid AND encerrado_em IS NULL)", [bia]);

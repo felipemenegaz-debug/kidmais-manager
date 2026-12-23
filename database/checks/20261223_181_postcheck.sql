@@ -20,7 +20,9 @@ BEGIN
         AND pg_get_constraintdef(oid) = 'CHECK (((origem = ANY (ARRAY[''PAINEL''::text, ''POSSE_DO_LINK''::text, ''SISTEMA''::text, ''SESSAO_APP''::text])) AND ((origem <> ''PAINEL''::text) OR (usuario_id IS NOT NULL)) AND ((origem <> ALL (ARRAY[''POSSE_DO_LINK''::text, ''SESSAO_APP''::text])) OR (usuario_id IS NULL))))') <> 1 THEN
     RAISE EXCEPTION '181: CHECK de origem do histórico divergente';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('kidmais168_aceites_origem_check', 'kidmais168_eventos_origem_check')) THEN
+  -- Só nas duas tabelas de public (r2 do Astra, P2): um homônimo em outra tabela ou esquema não é sobra da 168.
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE (conname = 'kidmais168_aceites_origem_check' AND conrelid = 'public.festa_vaga_aceites'::regclass)
+       OR (conname = 'kidmais168_eventos_origem_check' AND conrelid = 'public.festa_equipe_convite_eventos'::regclass)) THEN
     RAISE EXCEPTION '181: CHECK de origem da 168 sobrando';
   END IF;
   IF (SELECT count(*) FROM pg_constraint WHERE conname LIKE 'kidmais181\_%') <> 2

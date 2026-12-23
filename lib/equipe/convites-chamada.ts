@@ -6,7 +6,7 @@ import { exigir, FestaError } from '../festas/domain';
 import type { Contrato } from '../festas/repository';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import { dataValida, horaValida, instanteSaoPaulo, localSaoPaulo, mudancas, refDoSnapshot, type RefFesta } from './domain';
-import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
+import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel, vagasNoturnas } from './menor-noturno';
 import { avisosDoTurno, COLUNAS_VAGA, EquipeAvisos, local, MSG_REVISAR, MSG_TELA_ANTIGA_VAGA, refDaVaga, type Aviso, type VagaLinha } from './service';
 import { hashTermos, novoSegredo, termosDaVaga, vencida } from './convites-dominio';
 import { eventoConvite, LIMITE_CONFLITOS, MOTIVO_JA_ESCALADA, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
@@ -120,12 +120,19 @@ type NaFila = { id: string; vaga_id: string; prestador_id: string; termos_hash: 
 /**
  * Marca quem tem 16 ou 17 anos e está na fila de um turno da noite (r1 do Astra, P2): não pode ser chamado, então não é a
  * primeira e não segura a fila de quem pode. Segue na espera (o buffet vê na lista); a regra é a mesma do reabrir_espera.
+ * Os cadastros que decidem a prioridade (os da fila em vaga da noite e o alvo do comando, se houver) são travados juntos, em
+ * ordem de id, antes da primeira leitura de idade (r2 do Astra, P2): um vínculo de menor em andamento é esperado, não lido velho.
+ * O alvo fica FOR UPDATE (o comando vai gravar por ele); os demais, FOR SHARE.
  */
-async function marcarMenores<T extends Pick<NaFila, 'vaga_id' | 'prestador_id'>>(tx: DbExecutor, empresaId: string, fila: T[], vagas: VagaLinha[]) {
+async function marcarMenores<T extends Pick<NaFila, 'vaga_id' | 'prestador_id'>>(tx: DbExecutor, empresaId: string, fila: T[], alvo?: string) {
+  const noite = await vagasNoturnas(tx, empresaId, [...new Set(fila.map(o => o.vaga_id))]);
+  const daNoite = fila.filter(o => noite.has(o.vaga_id));
+  for (const id of [...new Set([...daNoite.map(o => o.prestador_id), ...(alvo ? [alvo] : [])])].sort()) {
+    await tx.query(`SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR ${id === alvo ? 'UPDATE' : 'SHARE'}`, [id, empresaId]);
+  }
   const ids = new Set<string>();
-  for (const o of fila) {
-    const v = vagas.find(x => x.id === o.vaga_id);
-    if (v && await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, inicio: new Date(v.inicio), fim: new Date(v.fim) })) ids.add(o.vaga_id + '|' + o.prestador_id);
+  for (const o of daNoite) {
+    if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, vagaId: o.vaga_id })) ids.add(o.vaga_id + '|' + o.prestador_id);
   }
   return (o: Pick<NaFila, 'vaga_id' | 'prestador_id'>) => ids.has(o.vaga_id + '|' + o.prestador_id);
 }
@@ -151,7 +158,7 @@ export function primeiraDaFila<T extends NaFila>(fila: T[], vagas: VagaLinha[], 
 }
 
 /** ESPERA no prazo das vagas dadas, travadas por id (as vencidas já foram encerradas por quem chama). */
-async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[], vagas: VagaLinha[]) {
+async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[], alvo?: string) {
   if (!vagaIds.length) return [];
   const fila = (await tx.query<NaFila>(`SELECT o.id,o.vaga_id,o.prestador_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,o.encerrada_em,
       (extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok,coalesce(p.ativo,false) AS ativo,
@@ -160,7 +167,7 @@ async function filaDoGrupo(tx: DbExecutor, empresaId: string, vagaIds: string[],
       LEFT JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
     WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.estado='ESPERA' AND clock_timestamp()<o.prazo ORDER BY o.id FOR UPDATE OF o`,
   [empresaId, vagaIds])).rows;
-  const menor = await marcarMenores(tx, empresaId, fila, vagas);
+  const menor = await marcarMenores(tx, empresaId, fila, alvo);
   return fila.map(o => ({ ...o, menorNoturno: menor(o) }));
 }
 
@@ -377,7 +384,7 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
     exigir(!vivas.has(p.id), `${p.nome} já foi chamada para esta função.`);
     exigir(!escalados.has(p.id), `${p.nome} já está escalada nesta função.`);
     // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
-    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, inicio: new Date(ancora.inicio), fim: new Date(ancora.fim) })), mensagemMenorNoturnoPainel(p.nome));
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, vagaId: ancora.id })), mensagemMenorNoturnoPainel(p.nome));
   }
   // Valor de cada pessoa pela ordem decidida. A referência da regra só é lida se a vaga não tem valor.
   const regra = ancora.valor_centavos === null ? await valorDaRegra(tx, empresaId, c, ancora.funcao) : null;
@@ -499,17 +506,20 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
   // Uma reabertura por vez no grupo (regra aprovada por Felipe, r6, P1 do Astra): com duas vivas, a Gestão encerrar uma vaga
   // deixava cada link descontando o outro e a prioridade se invertia.
   if (await reabertasVivas(tx, empresaId, vagas, ref, grupo.map(v => v.id))) return recusar(MSG_REABERTA_AGUARDANDO);
+  // Fila do grupo (ofertas travadas) e, junto, os cadastros que decidem a prioridade com o do alvo, em ordem de id (r2 do Astra,
+  // P2): a idade do alvo e a dos que estão na frente são lidas com todos eles já travados.
+  const fila = await filaDoGrupo(tx, empresaId, grupo.map(v => v.id), o.prestador_id);
   const p = (await tx.query<{ ativo: boolean }>('SELECT ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR UPDATE', [o.prestador_id, empresaId])).rows[0];
   if (p?.ativo !== true) return recusar(`${o.nome} está com o cadastro inativo: reative antes de chamar.`);
   // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
-  if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, inicio: new Date(ancora.inicio), fim: new Date(ancora.fim) })) return recusar(mensagemMenorNoturnoPainel(o.nome));
+  if (await menorNoTurnoNoturno(tx, { empresaId, prestadorId: o.prestador_id, vagaId: ancora.id })) return recusar(mensagemMenorNoturnoPainel(o.nome));
   const r = (await tx.query<{ id: string; termos_hash: string | null }>('SELECT id,termos_hash FROM festa_vaga_reservas WHERE id=$1::uuid AND empresa_id=$2::uuid AND removida_em IS NULL FOR UPDATE',
     [o.reserva_id, empresaId])).rows[0];
   if (!r) return recusar('A reserva desta pessoa foi removida.');
   // Aprovação nova com outros termos depois do aceite (r2, P1 do Astra): a espera não volta com os termos antigos.
   if (r.termos_hash !== o.termos_hash) return encerrar(MOTIVO_TERMOS_DA_CHAMADA, true);
   // Só a primeira elegível da fila do grupo (r2, P1 do Astra), decidida com as vagas e as ofertas travadas.
-  const primeira = primeiraDaFila(await filaDoGrupo(tx, empresaId, grupo.map(v => v.id), vagas), vagas, ref);
+  const primeira = primeiraDaFila(fila, vagas, ref);
   if (primeira?.id !== o.id) {
     // Prazo do alvo pode ter passado depois da varredura (r4, P2 do Astra): vence com a chave em vez de responder prioridade.
     const vencido = await vencerAlvo();
@@ -569,7 +579,7 @@ export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId
       LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;
   if (!ofertas.length) return [];
-  const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'), vagas);
+  const menor = await marcarMenores(tx, empresaId, ofertas.filter(o => o.estado === 'ESPERA'));
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   // Vagas em que a pessoa de cada oferta é titular ou foi designada depois do convite (r6): a mesma regra de afastadaSql.
   const designadasDe = new Map<string, string[]>();

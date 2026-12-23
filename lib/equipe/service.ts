@@ -499,7 +499,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     exigir(p, 'Profissional não encontrado.', 404);
     exigir(p.ativo, 'Profissional inativo: reative o cadastro antes de escalar.');
     // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
-    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, inicio: turnoAtual.inicio, fim: turnoAtual.fim })), mensagemMenorNoturnoPainel(p.nome));
+    exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: p.id, vagaId: v.id })), mensagemMenorNoturnoPainel(p.nome));
     const atual = await titularAberto(a, v.id);
     exigir(!atual || atual.prestador_id !== p.id, 'Este profissional já é o titular da vaga.');
     if (atual) exigir(i.motivo.trim().length >= 3, 'Informe o motivo da troca.', 400);

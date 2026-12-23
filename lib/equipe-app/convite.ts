@@ -38,6 +38,20 @@ export async function contaNoConviteInstalada(tx: DbExecutor) {
       OR (conname='kidmais181_eventos_origem_check' AND conrelid=to_regclass('public.festa_equipe_convite_eventos')))`)).rows[0]?.n === 2;
 }
 
+/**
+ * A 181 vale até o fim desta transação (r2 do Astra, P2): as duas tabelas ficam em ROW EXCLUSIVE (o modo do próprio INSERT, na
+ * ordem aceite → evento) antes de ler os CHECKs. Um rollback da 181 (ACCESS EXCLUSIVE) que ainda não terminou espera este pedido;
+ * um que já terminou é visto aqui e a resposta é o 503 que manda usar o link, nunca um erro de integridade no INSERT.
+ */
+export async function contaNoConviteGarantida(tx: DbExecutor) {
+  const t = (await tx.query<{ a: string | null; e: string | null }>(`SELECT to_regclass('public.festa_vaga_aceites')::text AS a,
+    to_regclass('public.festa_equipe_convite_eventos')::text AS e`)).rows[0];
+  if (!t?.a || !t.e) return false;
+  await tx.query('LOCK TABLE public.festa_vaga_aceites IN ROW EXCLUSIVE MODE');
+  await tx.query('LOCK TABLE public.festa_equipe_convite_eventos IN ROW EXCLUSIVE MODE');
+  return contaNoConviteInstalada(tx);
+}
+
 /** Vínculo aberto nesta sessão, com empresa ativa e cadastro ativo, do cadastro dono do convite. */
 async function vinculoDoConvite(tx: DbExecutor, pessoaId: string, sessaoId: string, ofertaId: string) {
   return (await tx.query<{ empresa_id: string; prestador_id: string }>(`SELECT w.empresa_id,w.prestador_id FROM ${VINCULOS_DA_SESSAO}
@@ -51,7 +65,7 @@ export async function responderConvitePeloApp(raw: unknown, token: string | null
     exigir(await appInstalado(tx), MSG_SESSAO, 401);
     const s = await lerSessaoApp(tx, token, { comBuffet: true });
     exigir(s, MSG_SESSAO, 401);
-    if (!(await contaNoConviteInstalada(tx))) throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
+    if (!(await contaNoConviteGarantida(tx))) throw new FestaError(MSG_CONVITE_SO_PELO_LINK, 503);
     const v = await vinculoDoConvite(tx, s.pessoaId, s.id, i.ofertaId);
     exigir(v, MSG_NAO_ENCONTRADO, 404);
     const revalidar = async (t: DbExecutor) => {

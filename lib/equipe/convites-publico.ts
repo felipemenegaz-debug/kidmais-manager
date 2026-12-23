@@ -219,9 +219,21 @@ async function prenderQuem(tx: DbExecutor, o: OfertaPublica, canal: Canal, modo:
   return p ?? null;
 }
 
-/** 16 ou 17 anos e turno da noite (só lê; quem chama decide se trava o cadastro antes). */
-const menorNaVaga = (tx: DbExecutor, o: OfertaPublica, v: { inicio: Date | string; fim: Date | string }) =>
-  menorNoTurnoNoturno(tx, { empresaId: o.empresa_id, prestadorId: o.prestador_id, inicio: new Date(v.inicio), fim: new Date(v.fim) });
+/** 16 ou 17 anos e turno da noite, pelo turno gravado da vaga (só lê; quem chama decide se trava o cadastro antes). */
+const menorNaVaga = (tx: DbExecutor, o: OfertaPublica, v: { id: string }) =>
+  menorNoTurnoNoturno(tx, { empresaId: o.empresa_id, prestadorId: o.prestador_id, vagaId: v.id });
+
+/**
+ * Buffet inativo: convite encerrado. Pela conta, só depois de prender o cadastro e conferir sessão e vínculo (r2 do Astra, P2):
+ * a sessão que acabou durante a espera pela empresa responde 401, não "convite encerrado". Ordem: empresa → prestador → pessoa.
+ */
+async function semBuffet(tx: DbExecutor, pre: OfertaPublica, canal: Canal) {
+  if (canal.tipo === 'CONTA') {
+    await tx.query('SELECT 1 FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid FOR SHARE', [pre.prestador_id, pre.empresa_id]);
+    await confirmarQuem(tx, canal);
+  }
+  return CONVITE_ENCERRADO;
+}
 
 /** ver | aceitar | recusar. Devolve sempre um objeto com `situacao`. */
 export async function responderConvitePublico(raw: unknown) {
@@ -254,7 +266,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
       const pre = lote;
       if (!pre) return INDISPONIVEL;
       const buffet = await travarEmpresaAtiva(tx, pre);
-      if (!buffet) return CONVITE_ENCERRADO;
+      if (!buffet) return semBuffet(tx, pre, canal);
       // Pelo link, convite fechado responde já; pela conta, só depois de conferir a sessão com as travas (r1 do Astra, P1).
       if (pre.estado !== 'ABERTA' && canal.tipo === 'LINK') return fechado(tx, pre, 'ver');
       const ok = await conferir(tx, pre, buffet);
@@ -290,7 +302,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     if (!pre) return INDISPONIVEL;
     // aceitar | recusar: mesma ordem de travas do painel (criador → empresa → contrato → vaga → oferta → profissional).
     const buffet = await travarEmpresaAtiva(tx, pre);
-    if (!buffet) return CONVITE_ENCERRADO;
+    if (!buffet) return semBuffet(tx, pre, canal);
     const ok = await conferir(tx, pre, buffet);
     const o = await localizar(tx, canal, true);
     if (!mesmaOferta(o, pre)) return INDISPONIVEL;
@@ -361,7 +373,7 @@ type Resposta = Pedido;
  */
 async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: OfertaPublica) {
   const buffet = await travarEmpresaAtiva(tx, pre);
-  if (!buffet) return CONVITE_ENCERRADO;
+  if (!buffet) return semBuffet(tx, pre, canal);
   const ok = await conferirChamada(tx, pre);
   const o = await localizar(tx, canal, true);
   if (!mesmaOferta(o, pre)) return INDISPONIVEL;
@@ -388,7 +400,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   if (o.estado === 'ESPERA') {
     // Na fila: o prazo do convite vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. Festa cancelada ou
     // termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1; a remarcação já encerra pelo gatilho).
-    if (o.vencida) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
+    // Decidido pelo relógio do banco no próprio UPDATE, depois das travas e da sessão (r2 do Astra, P2): o prazo que venceu
+    // durante a espera pelos cadastros vira VENCIDA com evento, e nada de ESPERA nem termos sai.
+    if (await vencerPropria(tx, o)) return CONVITE_ENCERRADO;
     if (!ok.ok) return CONVITE_ENCERRADO;
     if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
     if (o.termos_hash !== i.termos) return INDISPONIVEL;

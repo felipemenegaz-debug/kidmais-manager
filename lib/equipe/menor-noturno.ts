@@ -10,6 +10,8 @@ import { localSaoPaulo } from './domain.ts';
  * - Quem tem 16 ou 17 anos na data em que o turno começa não recebe convite, não aceita e não é escalado direto nesse turno.
  * - Idade desconhecida (sem a 171, sem vínculo com a conta do app ou sem data de nascimento) não trava: o buffet decide.
  * - A idade é lida do vínculo da conta do app (lib/equipe-app/idade.ts) com o cadastro do profissional já travado pelo chamador.
+ * - Quem decide se o turno é da noite é o PostgreSQL, com a precisão do timestamptz (r2 do Astra, P2): um Date do JavaScript só
+ *   guarda milissegundos, e 22:00:00.000001 viraria 22h em ponto. turnoNoturno abaixo é a mesma regra para quem só tem a hora.
  * - Recusa nunca grava nada: o chamador responde antes de qualquer escrita.
  */
 
@@ -53,13 +55,39 @@ export function mensagemMenorNoturnoPainel(nome: string): string {
 /** Mensagem para a própria pessoa (link ou app): sem jargão, com o próximo passo. */
 export const MSG_MENOR_NOTURNO_PESSOA = 'Este turno passa das 22h ou começa antes das 5h, e quem tem menos de 18 anos não pode trabalhar nesse horário. Por isso não dá para aceitar este convite. Se quiser, fale com o buffet sobre outro turno.';
 
-export type EntradaMenorNoturno = { empresaId: string; prestadorId: string; inicio: Date; fim: Date };
+/** A vaga gravada (vagaId: lida no banco, com microssegundos) ou um turno novo vindo de data e hora (inicio e fim). */
+export type EntradaMenorNoturno = { empresaId: string; prestadorId: string } & ({ vagaId: string } | { inicio: Date; fim: Date });
+
+/** Regra da noite em SQL sobre s e e locais (timestamp de São Paulo): alguma janela [dia 22h, dia+1 5h) cruza [s, e). */
+const NOITE_SQL = `t.e>t.s AND EXISTS (SELECT 1 FROM generate_series(t.s::date::timestamp - interval '1 day', t.e::date::timestamp, interval '1 day') d(dia)
+  WHERE t.s < d.dia + interval '29 hours' AND d.dia + interval '22 hours' < t.e)`;
+const LOCAL_SQL = (col: string) => '(' + col + " AT TIME ZONE 'America/Sao_Paulo')";
+
+type TurnoNoBanco = { noturno: boolean; data: string };
+
+async function turnoNoBanco(tx: DbExecutor, i: EntradaMenorNoturno): Promise<TurnoNoBanco | null> {
+  if ('vagaId' in i) {
+    return (await tx.query<TurnoNoBanco>(`SELECT (${NOITE_SQL}) AS noturno,t.s::date::text AS data
+      FROM (SELECT ${LOCAL_SQL('v.inicio')} AS s,${LOCAL_SQL('v.fim')} AS e FROM festa_vagas v WHERE v.id=$1::uuid AND v.empresa_id=$2::uuid) t`,
+    [i.vagaId, i.empresaId])).rows[0] ?? null;
+  }
+  return (await tx.query<TurnoNoBanco>(`SELECT (${NOITE_SQL}) AS noturno,t.s::date::text AS data
+    FROM (SELECT ${LOCAL_SQL('$1::timestamptz')} AS s,${LOCAL_SQL('$2::timestamptz')} AS e) t`, [i.inicio.toISOString(), i.fim.toISOString()])).rows[0] ?? null;
+}
+
+/** Vagas (das dadas, desta empresa) cujo turno gravado é da noite, decidido no banco. */
+export async function vagasNoturnas(tx: DbExecutor, empresaId: string, vagaIds: string[]) {
+  if (!vagaIds.length) return new Set<string>();
+  return new Set((await tx.query<{ id: string }>(`SELECT t.id FROM (SELECT v.id,${LOCAL_SQL('v.inicio')} AS s,${LOCAL_SQL('v.fim')} AS e FROM festa_vagas v
+    WHERE v.empresa_id=$1::uuid AND v.id=ANY($2::uuid[])) t WHERE ${NOITE_SQL}`, [empresaId, vagaIds])).rows.map(r => r.id));
+}
 
 /**
  * true quando o profissional tem 16 ou 17 anos na data do turno e o turno é noturno. Só lê. O chamador já travou o cadastro do
  * profissional (prestadores FOR UPDATE), então a leitura do vínculo segue a ordem de travas do painel (prestador → pessoa).
  */
 export async function menorNoTurnoNoturno(tx: DbExecutor, i: EntradaMenorNoturno): Promise<boolean> {
-  if (!turnoNoturno(i.inicio, i.fim)) return false;
-  return (await faixaDeIdadeDoProfissional(tx, { empresaId: i.empresaId, prestadorId: i.prestadorId, naData: dataDoTurno(i.inicio) })) === 'MENOR_16_17';
+  const t = await turnoNoBanco(tx, i);
+  if (!t?.noturno) return false;
+  return (await faixaDeIdadeDoProfissional(tx, { empresaId: i.empresaId, prestadorId: i.prestadorId, naData: t.data })) === 'MENOR_16_17';
 }

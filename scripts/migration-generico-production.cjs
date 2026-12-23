@@ -693,7 +693,7 @@ const MIGRATIONS = Object.freeze({
   '181': congelar({escopo: 'origem SESSAO_APP no convite da equipe (M02 tela B, B1b): troca, com nomes novos kidmais181_*, os dois CHECKs de origem da 168 (festa_vaga_aceites aceita POSSE_DO_LINK ou SESSAO_APP; festa_equipe_convite_eventos ganha SESSAO_APP sem usuario_id) por versões mais largas (toda linha existente continua válida); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE (leituras também esperam) até o COMMIT; a operação é curta, sem reescrever linhas além da validação dos dois CHECKs; o código roda com e sem a 181 (sem ela, responder pelo aplicativo dá 503 e o link segue igual) e a rota fica atrás da chave do aplicativo; exige a 168 e a 171 e, no registro, segue a 175',
     arquivos: [['precheck', 'database/checks/20261223_181_precheck.sql', '913fe0a39d4c59a4e759f35dd004453103e7f86cb0d346c586171463fa5b511b'],
       ['migration', 'database/migrations/20261223_181_equipe_convite_pela_conta.sql', 'd32445ef13595ce02fd5d4e8b7f818d1f5fb78ae197ebd190056818c9508d7aa'],
-      ['postcheck', 'database/checks/20261223_181_postcheck.sql', '88505a4f54314020ed2761bf0d2dacf30cd04f994a33b464abddac5b0d38ba1e']],
+      ['postcheck', 'database/checks/20261223_181_postcheck.sql', '9ac826877a587549f4c0cf5e14f2beb4f1b091be564912b0306cd74f62fd9260']],
     criados: [restricaoNaTabela('festa_vaga_aceites', 'kidmais181_aceites_origem_check'),
       restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais181_eventos_origem_check')],
     removidos: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),

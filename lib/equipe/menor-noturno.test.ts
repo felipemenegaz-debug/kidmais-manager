@@ -46,10 +46,17 @@ test('a idade é medida na data local em que o turno começa', () => {
   assert.equal(dataDoTurno(sp('2027-01-11', '00:30')), '2027-01-11');
 });
 
-/** Executor falso: responde ao to_regclass da idade.ts e ao vínculo com a data de nascimento pedida. */
+/**
+ * Executor falso: o turno (que no banco real é decidido pelo PostgreSQL; o teste Postgres cobre os microssegundos) responde com a
+ * mesma regra em TS; depois o to_regclass da idade.ts e o vínculo com a data de nascimento pedida. `chamadas` guarda só as de idade.
+ */
 function executor(nascimento: string | null, chamadas: string[] = []): DbExecutor {
   return {
-    async query(sql: string) {
+    async query(sql: string, v: unknown[] = []) {
+      if (/generate_series/.test(sql)) {
+        const [i, f] = [new Date(String(v[0])), new Date(String(v[1]))];
+        return { rows: [{ noturno: turnoNoturno(i, f), data: dataDoTurno(i) }], rowCount: 1 };
+      }
       chamadas.push(sql);
       if (/to_regclass/.test(sql)) return { rows: [{ ok: true }], rowCount: 1 };
       return { rows: nascimento === null ? [] : [{ nascimento, hoje: '2027-01-10' }], rowCount: nascimento === null ? 0 : 1 };

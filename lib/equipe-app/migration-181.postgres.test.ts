@@ -119,6 +119,14 @@ test("181: postcheck recusa a 181 alterada; precheck e up recusam base sem a 168
       await assert.rejects(a.query(check === UP ? corpo(UP) : check), (e) => re.test((e as Error).message), mutacao);
     } finally { await a.query("ROLLBACK"); }
   }
+  // Homônimos da 168 em outro esquema não são sobra (r2 do Astra, P2): o postcheck olha só as duas tabelas de public.
+  await a.query("BEGIN");
+  try {
+    await a.query(`CREATE SCHEMA b1b_homonimo168;
+      CREATE TABLE b1b_homonimo168.festa_vaga_aceites (origem text, CONSTRAINT kidmais168_aceites_origem_check CHECK (origem IS NOT NULL));
+      CREATE TABLE b1b_homonimo168.festa_equipe_convite_eventos (origem text, CONSTRAINT kidmais168_eventos_origem_check CHECK (origem IS NOT NULL))`);
+    await a.query(POS);
+  } finally { await a.query("ROLLBACK"); }
   assert.deepEqual(await catalogo(), antes, "nada mudou");
 });
 
