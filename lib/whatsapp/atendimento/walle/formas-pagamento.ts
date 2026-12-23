@@ -50,6 +50,9 @@ export const textoDePagamento = (texto: string) => {
  * automática; nenhum relato de pagamento feito recebe resposta de venda.
  */
 const CORTESIA = /\b(?:oi+e?|ola|opa|bom dia|boa tarde|boa noite|(?:tudo (?:bem|bom|certo|tranquilo|joia)|como (?:vai|vao|estao|esta))(?: (?:com )?(?:voces|voce|vcs|vc|o senhor|a senhora))?|como (?:voces|voce|vcs|vc|o senhor|a senhora) (?:estao|esta|vao|vai)|(?:muito )?obrigad[oa]s?(?: (?:pela|pelo) (?:atencao|ajuda|retorno|informacao))?|(?:desde ja )?agradec\w*(?: (?:a|pela|pelo) (?:atencao|ajuda|retorno))?|desde ja|grat[oa]|por favor|pfv?|por gentileza|gostaria de saber|queria saber|quero saber|preciso saber|poderia(?: me)? (?:dizer|informar)|pode(?: me)? (?:dizer|informar)|me (?:diz|diga|informa|informe|fala|fale)|(?:so )?uma duvida|(?:so )?uma pergunta|pessoal|(?<!a )gente|moca|moco|amigo|amiga)\b/g;
+/** A mensagem sem acento, pontuação, saudação e cortesia. Astra r7: espaços juntados antes da cortesia ("boa  tarde") e de novo depois. */
+const semCortesia = (texto: string) => semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
+  .replace(/^(?:e ai |e |ai |entao |se )+/, '');
 const MEIO = '(?:pix|cartao(?: de (?:credito|debito))?|cartoes(?: de (?:credito|debito))?|credito|debito|boletos?|cheques?|transferencias?(?: bancarias?)?|depositos?|dinheiro|especie)';
 // Astra r10: artigo no plural também ("aceitam os cartões de crédito?").
 const ART = '(?:(?:no|na|nos|nas|com|em|via|pelo|pela|pelos|pelas|por) )?(?:o |a |os |as |um |uma )?';
@@ -104,11 +107,52 @@ const COBRANCA_COMO_OBJETO = new RegExp('\\b(?:pagar|parcelar|dividir|pago|parce
  * Pergunta indireta ("gostaria de saber se aceitam pix?") perde o "se" de introdução depois da cortesia.
  */
 export const consultaDeFormas = (texto: string) => {
-  // Astra r7: espaços juntados antes da cortesia ("boa  tarde") e de novo depois.
-  const t = semAcento(texto).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').replace(CORTESIA, ' ').replace(/\s+/g, ' ').trim()
-    .replace(/^(?:e ai |e |ai |entao |se )+/, '');
+  const t = semCortesia(texto);
   return !COBRANCA_COMO_OBJETO.test(t) && PERGUNTA_FECHADA.test(t);
 };
+
+// ---- Desconto por forma de pagamento (23/12/2026, produção: "Gostaria de saber se há descontos a depender da forma de
+// pagamento" ia à equipe como negociação). Mesmo modelo fechado: a MENSAGEM INTEIRA, sem saudação e cortesia, pergunta se
+// há ou qual é o desconto do Pix, do cartão, à vista, parcelado ou por forma de pagamento. Pedido de desconto (maior, com
+// valor, sem a forma), mensagem mista e meio que as regras não guardam (boleto, dinheiro, débito) seguem com a equipe.
+const DESCONTO = '(?:descontos?|descontinhos?)';
+const NA_FORMA = '(?:(?:no|na|em|com|via|por|pelo|para|pra|pro) )?(?:o |a )?';
+const FORMA_COM_REGRA = NA_FORMA + '(?:pagamentos? ' + NA_FORMA + ')?(?:(?:pix|cartao(?: de credito)?|cartoes(?: de credito)?|credito)(?: a vista| parcelado)?|a vista(?: (?:no|com|via|em) (?:pix|cartao(?: de credito)?))?|parcelado)';
+const FORMAS_COM_REGRA = FORMA_COM_REGRA + '(?: (?:ou|e) ' + FORMA_COM_REGRA + ')*';
+// O "se" do começo da mensagem já saiu na cortesia ("se eu pagar no pix…").
+const PAGANDO = '(?:(?:pagando|pagar|para pagar|pra pagar|(?:para |pra )?quem paga|(?:(?:se|quando) )?(?:eu |a gente )?(?:pagar|for)) )?';
+const POR_FORMA = '(?:(?:a depender|dependendo|depende|conforme|segundo|de acordo com|por|pela|pelas|para|pra|em|de|na|nas) )?(?:(?:da|das|de|do|a|as|com|cada|qualquer) ){0,2}(?:formas?|meios?|modos?|condicao|condicoes) de (?:pagamento|pagar)';
+const ALVO = '(?:' + PAGANDO + FORMAS_COM_REGRA + '|' + POR_FORMA + ')';
+// "Faz/dá UM desconto no Pix?" é pedido, não pergunta sobre a regra: fazer e dar só sem o artigo.
+const HA_DESCONTO = '(?:' + VOCES + '(?:(?:tem|ha|existem?|teria|oferecem?|possuem?) (?:algum |alguns |um |o )?|(?:dao|da|fazem|faz) (?:algum )?)|algum )?' + DESCONTO;
+const QUAL_DESCONTO = '(?:tem )?(?:qual|quais|quanto|de quanto|quantos por cento)(?: (?:e|sao|seria|seriam|fica))?(?: (?:tem|ha|' + VOCES + '(?:dao|da|oferecem?|tem)))?(?: (?:o|os|a|de))?(?: (?:valor|percentual|porcentagem) d[oe])? '
+  + DESCONTO + '(?: (?:' + VOCES + '(?:dao|da|oferecem?|tem)))?';
+const MAIS_BARATO_NA_FORMA = '(?:fica|sai|e) mais (?:barato|em conta)';
+const DESCONTO_POR_FORMA = new RegExp('^(?:' + [
+  '(?:' + HA_DESCONTO + '|' + QUAL_DESCONTO + '|' + MAIS_BARATO_NA_FORMA + ') ' + ALVO,
+  '(?:o |os )?' + DESCONTO + ' (?:mudam?|variam?|dependem?|e diferente) ' + POR_FORMA,
+  ALVO + ' (?:' + HA_DESCONTO + '|' + QUAL_DESCONTO + '|' + MAIS_BARATO_NA_FORMA + ')',
+].join('|') + ')(?: (?:ai|voces|com voces|de voces))?$');
+/** Pergunta fechada sobre o desconto de cada forma de pagamento (ver acima). */
+export const consultaDeDescontoPorForma = (texto: string) => DESCONTO_POR_FORMA.test(semCortesia(texto));
+
+/**
+ * Resposta pelas regras da empresa; null quando nenhuma forma tem desconto configurado (0% também é o valor de quem ainda
+ * não preencheu a tela: nada é negado ao cliente, a equipe responde).
+ */
+export function textoDescontoPorForma(regras: RegrasPagamento): string | null {
+  const formas = [
+    { nome: 'no Pix à vista', percentual: regras.pixAvistaPercentual },
+    { nome: 'no Pix parcelado', percentual: regras.pixParceladoPercentual },
+    { nome: `no ${cartao(regras.cartaoRotulo)}`, percentual: regras.cartaoPercentual ?? 0 },
+  ];
+  const lista = (itens: string[]) => (itens.length > 1 ? `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}` : itens[0]);
+  const com = formas.filter((f) => f.percentual > 0).map((f) => `${f.percentual}% ${f.nome}`);
+  const sem = formas.filter((f) => !(f.percentual > 0)).map((f) => f.nome);
+  if (!com.length) return null;
+  const semDesconto = sem.length ? ` ${lista(sem).replace(/^n/, 'N')} não há desconto.` : '';
+  return `O desconto depende da forma de pagamento: ${lista(com)}.${semDesconto} As demais condições ficam definidas na contratação.`;
+}
 /**
  * 07/12/2026: meio como FORMA aceita ("aceitam pix?", "aceitam depósito?", "posso pagar com cartão?", "dá pra pagar no
  * pix?") é dúvida de pré-venda, não pedido de pagamento: a frase vira "forma de pagamento" antes das conferências de
