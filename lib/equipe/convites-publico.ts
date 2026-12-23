@@ -5,7 +5,8 @@ import { localSaoPaulo, mudancas } from './domain';
 import { COLUNAS_VAGA, conflitos, nomeDe, nomesDasUnidades, refDaFesta, refDaVaga, type VagaLinha } from './service';
 import { hashSegredo, hashTermos, termosDaVaga, tokenConflito } from './convites-dominio';
 import { respostaPublicaSchema } from './convites-schema';
-import { convitesInstalados, eventoConvite, vencerSePassou } from './convites';
+import { chamadaInstalada, convitesInstalados, eventoConvite, vencerSePassou } from './convites-eventos';
+import { conferirVagasDaChamada, MOTIVO_JA_ESCALADA, MOTIVO_REABERTO, vagaGuardadaParaReaberta } from './convites-chamada';
 
 /**
  * Página pública do convite (M02-F2): quem tem o link vê, aceita ou recusa. Sem sessão: a única credencial é a posse do
@@ -43,21 +44,28 @@ import { convitesInstalados, eventoConvite, vencerSePassou } from './convites';
  */
 
 export const INDISPONIVEL = { situacao: 'INDISPONIVEL' as const, mensagem: 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.' };
+export { MOTIVO_JA_ESCALADA };
 export const VAGA_PREENCHIDA = { situacao: 'INDISPONIVEL' as const, mensagem: 'Esta vaga já foi preenchida.' };
 export const CONVITE_ENCERRADO = { situacao: 'INDISPONIVEL' as const, mensagem: 'Este convite não está mais disponível.' };
 export const NAO_CONFIRMADO = { situacao: 'NAO_CONFIRMADO' as const, mensagem: 'Não foi possível confirmar agora. Fale com o buffet que enviou o link.' };
 export const MOTIVO_REMARCADA = 'A festa foi remarcada ou mudou de unidade ou salão.';
+export const MSG_ESPERA = 'A vaga já foi preenchida: você ficou na lista de espera. Se abrir uma vaga, o buffet manda um convite novo.';
+export const MOTIVO_SAIU_DA_ESPERA = 'Saiu da lista de espera';
+export const MOTIVO_VAGA_OCUPADA_PELA_CHAMADA = 'A vaga foi ocupada por quem aceitou a chamada.';
 
 type OfertaPublica = {
   id: string; empresa_id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string;
   token_hash: string; valor_centavos: number | null; compensacao_centavos: number | null; prazo: Date; estado: string; criado_por: string;
   link_aberto_em: string | null; link_emitido_em: string; vencida: boolean; termos: Record<string, unknown>; conflitos_autorizados: string[];
+  /** Chamada em lote (175), lida por to_jsonb: a mesma consulta serve com e sem a migration. */
+  chamada_id: string | null;
+  motivo_fim: string | null;
 };
 const COLUNAS = `o.id,o.empresa_id,o.festa_id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.token_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.criado_por,o.link_aberto_em::text AS link_aberto_em,o.link_emitido_em::text AS link_emitido_em,
-  clock_timestamp()>=o.prazo AS vencida,o.termos,o.conflitos_autorizados::text[] AS conflitos_autorizados`;
+  clock_timestamp()>=o.prazo AS vencida,o.motivo_fim,o.termos,o.conflitos_autorizados::text[] AS conflitos_autorizados,to_jsonb(o)->>'chamada_id' AS chamada_id`;
 
-type Conferida = { ok: true; v: VagaLinha; buffet: string; pessoa: string } | { ok: false; remarcada: boolean };
+type Conferida = { ok: true; v: VagaLinha; buffet: string; pessoa: string } | { ok: false; remarcada: boolean; guardada?: boolean };
 
 /**
  * Primeira trava de ver, aceitar e recusar (r5). Devolve o nome do buffet se a empresa está ATIVA com a trava; senão null.
@@ -91,6 +99,8 @@ async function conferir(tx: DbExecutor, o: OfertaPublica, buffet: string): Promi
   if (mudancas(refDaVaga(v), ref).length) return { ok: false, remarcada: true };
   if (hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) !== o.termos_hash) return nao;
   if (await temTitular(tx, o)) return nao;
+  // Vaga guardada para quem foi reaberto da lista de espera (regra de Felipe, 22/12, r5): o convite individual vê vaga preenchida.
+  if (await chamadaInstalada(tx) && await vagaGuardadaParaReaberta(tx, o.empresa_id, o.festa_id, v, ref)) return { ...nao, guardada: true };
   const p = (await tx.query<{ nome: string; ativo: boolean }>('SELECT nome,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
   if (!p?.ativo) return nao;
   return { ok: true, v, buffet, pessoa: p.nome };
@@ -118,7 +128,8 @@ async function ofertaDoSegredo(tx: DbExecutor, tokenHash: string, travar: boolea
 async function aceiteVigente(tx: DbExecutor, o: OfertaPublica) {
   return !!(await tx.query(`SELECT 1 FROM festa_vaga_aceites a
     JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id AND d.vaga_id=a.vaga_id AND d.fim_vigencia IS NULL ${ESCALA_VALE}
-    WHERE a.oferta_id=$1::uuid AND a.empresa_id=$2::uuid AND a.vaga_id=$3::uuid`, [o.id, o.empresa_id, o.vaga_id])).rowCount;
+    WHERE a.oferta_id=$1::uuid AND a.empresa_id=$2::uuid`, [o.id, o.empresa_id])).rowCount;
+  // Tela B: o aceite de chamada pode estar em outra vaga do grupo (não na âncora da oferta); o da F2 está sempre na vaga da oferta.
 }
 
 /** Resposta para o segredo válido de um convite que já não está aberto (ou não vale mais). */
@@ -138,6 +149,30 @@ async function encerrar(tx: DbExecutor, o: OfertaPublica, motivo: string) {
     tipo: r.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: r.motivo_fim }, criadoEm: r.em });
 }
 
+/**
+ * Conflito novo no aceite: a resposta depende do PRÓPRIO convite (tela B r2, P2 do Astra), não de quantos convites da vaga
+ * venceram agora (com a 175 a vaga pode ter vários). Vencido pelo relógio do banco, vira VENCIDA com evento e a resposta é
+ * convite encerrado; no prazo, "não confirmado" e o convite segue aberto.
+ */
+/** Vence só a oferta do link (ABERTA ou ESPERA com prazo passado), com evento; nunca as de outras pessoas (r6, P1 do Astra). */
+async function vencerPropria(tx: DbExecutor, o: OfertaPublica) {
+  const v = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+    UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado' FROM agora
+    WHERE x.id=$1::uuid AND x.empresa_id=$2::uuid AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo RETURNING x.encerrada_em::text AS em`, [o.id, o.empresa_id])).rows[0];
+  if (!v) return false;
+  await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
+    tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: v.em });
+  return true;
+}
+
+async function respostaAoConflito(tx: DbExecutor, o: OfertaPublica) {
+  // Só a oferta respondida (r6, P1 do Astra): varrer a vaga gravaria eventos de ofertas vencidas de outras pessoas, cujo cadastro
+  // outro aceite pode estar segurando (deadlock entre festas). As demais vencem na próxima varredura do painel ou do próprio link.
+  if (await vencerPropria(tx, o)) return CONVITE_ENCERRADO;
+  const atual = (await tx.query<{ estado: string }>('SELECT estado FROM festa_vaga_ofertas WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.id, o.empresa_id])).rows[0];
+  return atual?.estado === 'ABERTA' ? NAO_CONFIRMADO : CONVITE_ENCERRADO;
+}
+
 /** A oferta travada é a mesma que o segredo apontou antes das travas (id, empresa e criador): senão, nada. */
 const mesmaOferta = (o: OfertaPublica | null, pre: OfertaPublica): o is OfertaPublica =>
   !!o && o.id === pre.id && o.empresa_id === pre.empresa_id && o.criado_por === pre.criado_por;
@@ -150,11 +185,14 @@ export async function responderConvitePublico(raw: unknown) {
   const tokenHash = hashSegredo(i.segredo);
   return withTransaction(async tx => {
     if (!(await convitesInstalados(tx))) return INDISPONIVEL;
+    // Tela B: convite de chamada em lote segue o caminho próprio (vagas da função travadas por id); o da F2 segue igual.
+    const lote = await ofertaDoSegredo(tx, tokenHash, false);
+    if (lote?.chamada_id) return responderChamada(tx, i, tokenHash, lote);
     if (i.acao === 'ver') {
       // Mesma ordem de travas do painel e do aceite (contrato → vaga → oferta): revogação, remarcação, aceite ou recusa em
       // paralelo esperam (ou já valeram) e os detalhes só saem se o convite vale com as travas. Travar a oferta antes da vaga
       // dava deadlock: o evento LINK_ABERTO pede FOR KEY SHARE na vaga (chave estrangeira) que o painel já segura (r2).
-      const pre = await ofertaDoSegredo(tx, tokenHash, false);
+      const pre = lote;
       if (!pre) return INDISPONIVEL;
       const buffet = await travarEmpresaAtiva(tx, pre);
       if (!buffet) return CONVITE_ENCERRADO;
@@ -169,7 +207,7 @@ export async function responderConvitePublico(raw: unknown) {
         SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
       [o.id, tokenHash])).rows[0];
       if (!agora?.no_prazo) return fechado(tx, o, 'ver');
-      if (!ok.ok) return (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
+      if (!ok.ok) return ok.guardada || (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
       // Abertura registrada uma vez por emissão do link (a ação é explícita: botão na página); releitura da mesma emissão não
       // grava de novo. O UPDATE confere o prazo com o mesmo instante, que também vai para o evento.
       const marcou = (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
@@ -185,7 +223,7 @@ export async function responderConvitePublico(raw: unknown) {
         valorCentavos: o.valor_centavos, compensacaoCentavos: o.compensacao_centavos, prazo: localSaoPaulo(new Date(o.prazo)), termos: o.termos_hash,
       };
     }
-    const pre = await ofertaDoSegredo(tx, tokenHash, false);
+    const pre = lote;
     if (!pre) return INDISPONIVEL;
     // aceitar | recusar: mesma ordem de travas do painel (criador → empresa → contrato → vaga → oferta → profissional).
     const buffet = await travarEmpresaAtiva(tx, pre);
@@ -195,10 +233,14 @@ export async function responderConvitePublico(raw: unknown) {
     if (!mesmaOferta(o, pre)) return INDISPONIVEL;
     if (o.estado !== 'ABERTA') return fechado(tx, o, i.acao, i.termos);
     if (o.vencida) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
-    if (!ok.ok) {
+    // Vaga guardada para uma reabertura da espera (decisão de Felipe na r10, P2 do Astra): a guarda só impede ocupar a vaga.
+    // A recusa com segredo, termos e prazo válidos grava RECUSADA; sem isso o convite ficaria aberto e voltaria a valer quando
+    // a reabertura vencesse.
+    const recusaNaGuardada = !ok.ok && !!ok.guardada && i.acao === 'recusar';
+    if (!ok.ok && !recusaNaGuardada) {
       // Remarcada (ou mudou de unidade) e ainda aberta: encerra de vez aqui também, com evento (a volta ao horário não a reabre).
       if (ok.remarcada) { await encerrar(tx, o, MOTIVO_REMARCADA); return CONVITE_ENCERRADO; }
-      return (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
+      return ok.guardada || (await temTitular(tx, o)) ? VAGA_PREENCHIDA : CONVITE_ENCERRADO;
     }
     if (o.termos_hash !== i.termos) return INDISPONIVEL;
     const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
@@ -217,6 +259,7 @@ export async function responderConvitePublico(raw: unknown) {
       await eventoConvite(tx, { ...ev, tipo: 'OFERTA_RECUSADA', dados: {}, criadoEm: em });
       return { situacao: 'RECUSADA' as const };
     }
+    if (!ok.ok) return VAGA_PREENCHIDA;
     // Conflito com outra escala da mesma empresa: só os confirmados pelo buffet ao convidar passam; conflito novo não aceita
     // sozinho (quem decide é o buffet) e o convite segue aberto. Confirmado = mesma designação E mesmo intervalo que o buffet
     // viu (r5, P2 do Astra): a escala confirmada que mudou de horário depois do convite é conflito novo.
@@ -226,7 +269,7 @@ export async function responderConvitePublico(raw: unknown) {
     // r7 (P2 do Astra): o prazo pode ter vencido durante a espera pelo profissional ou pela leitura dos conflitos. Antes de
     // responder "não confirmado" (que deixa o convite aberto), o relógio do banco é conferido de novo: vencido, a oferta vira
     // VENCIDA com o evento na mesma transação e a resposta é a de convite encerrado, igual à que o painel já mostraria.
-    if (novos.length) return (await vencerSePassou(tx, o.empresa_id, o.vaga_id)) ? CONVITE_ENCERRADO : NAO_CONFIRMADO;
+    if (novos.length) return respostaAoConflito(tx, o);
     const em = await transicao('ACEITA', null);
     if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
     // O instante da transição (o que valeu contra o prazo) é o do aceite imutável, do início da escala, da vaga e do evento
@@ -240,4 +283,154 @@ export async function responderConvitePublico(raw: unknown) {
     await eventoConvite(tx, { ...ev, tipo: 'OFERTA_ACEITA', dados: { designacaoId: d.id }, valores: { valor: o.valor_centavos, compensacao: o.compensacao_centavos }, criadoEm: em });
     return { situacao: 'ACEITA' as const };
   });
+}
+
+type Resposta = ReturnType<typeof respostaPublicaSchema.parse>;
+
+/**
+ * Convite de chamada em lote (tela B, 175). Ordem de travas: criador (KEY SHARE) → empresa (SHARE) → configuração → fechamento →
+ * contrato → fluxo → vagas da função na festa por id (FOR UPDATE, âncora incluída) → oferta → profissional → designação →
+ * aceite → evento; a mesma do painel da chamada. O aceite ocupa a âncora se estiver livre, senão a primeira vaga livre do grupo;
+ * com o grupo cheio, a oferta vai para a ESPERA (encerrada_em = hora do aceite, ordem da fila; o prazo do convite continua valendo).
+ */
+async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, pre: OfertaPublica) {
+  const buffet = await travarEmpresaAtiva(tx, pre);
+  if (!buffet) return CONVITE_ENCERRADO;
+  const ok = await conferirChamada(tx, pre);
+  const o = await ofertaDoSegredo(tx, tokenHash, true);
+  if (!mesmaOferta(o, pre)) return INDISPONIVEL;
+  const ev = { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
+    origem: 'POSSE_DO_LINK' as const, usuarioId: null };
+  if (o.estado === 'ESPERA') {
+    // Na fila: o prazo do convite vale também na espera (r2, P2 do Astra): passou, vira VENCIDA com evento. Festa cancelada ou
+    // termos mudados = convite encerrado (sem gravar; quem encerra é o painel ou a F1; a remarcação já encerra pelo gatilho).
+    if (o.vencida) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
+    if (!ok.ok) return CONVITE_ENCERRADO;
+    if (i.acao !== 'recusar') return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
+    if (o.termos_hash !== i.termos) return INDISPONIVEL;
+    // RECUSADA ou VENCIDA decidida com um só instante do banco no próprio UPDATE (r4, P2 do Astra).
+    const fim = (await tx.query<{ estado: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x
+      SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'RECUSADA' END,encerrada_em=agora.t,
+        motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
+      FROM agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ESPERA' RETURNING x.estado,x.encerrada_em::text AS em`, [o.id, tokenHash, MOTIVO_SAIU_DA_ESPERA])).rows[0];
+    if (!fim) return CONVITE_ENCERRADO;
+    if (fim.estado === 'VENCIDA') {
+      await eventoConvite(tx, { ...ev, origem: 'SISTEMA', tipo: 'OFERTA_VENCIDA', dados: { motivo: 'Prazo encerrado' }, criadoEm: fim.em });
+      return CONVITE_ENCERRADO;
+    }
+    await eventoConvite(tx, { ...ev, tipo: 'OFERTA_RECUSADA', dados: { motivo: MOTIVO_SAIU_DA_ESPERA }, criadoEm: fim.em });
+    return { situacao: 'RECUSADA' as const, saiuDaEspera: true };
+  }
+  if (o.estado !== 'ABERTA') return fechadoChamada(tx, o, i);
+  // Já escalada direto numa vaga do grupo (r4, P2 do Astra): o link da chamada encerra com evento, também ao só abrir.
+  if (!ok.ok && 'jaEscalada' in ok && ok.jaEscalada) { await encerrar(tx, o, MOTIVO_JA_ESCALADA); return CONVITE_ENCERRADO; }
+  if (i.acao === 'ver') {
+    const agora = (await tx.query<{ t: string; no_prazo: boolean }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+      SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
+    [o.id, tokenHash])).rows[0];
+    // Prazo passado: grava o vencimento da própria oferta com evento ao abrir (r8, P2 do Astra), como já fazia com a ESPERA.
+    if (!agora?.no_prazo) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
+    if (!ok.ok) return CONVITE_ENCERRADO;
+    const marcou = (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
+      WHERE id=$1 AND token_hash=$2 AND estado='ABERTA' AND $3::timestamptz<prazo AND (link_aberto_em IS NULL OR link_aberto_em<link_emitido_em)
+      RETURNING link_aberto_em::text AS em`, [o.id, tokenHash, agora.t])).rows[0]?.em;
+    if (marcou) await eventoConvite(tx, { ...ev, tipo: 'LINK_ABERTO', dados: {}, criadoEm: marcou });
+    const v = ok.ancora;
+    // Convite reaberto da lista de espera: a oferta anterior da mesma reserva e chamada foi revogada com esse motivo.
+    const reaberto = !!(await tx.query(`SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND id<>$3::uuid
+      AND to_jsonb(festa_vaga_ofertas)->>'chamada_id'=$4 AND estado='REVOGADA' AND motivo_fim=$5 LIMIT 1`, [o.empresa_id, o.reserva_id, o.id, o.chamada_id, MOTIVO_REABERTO])).rowCount;
+    const unidades = await nomesDasUnidades(tx, o.empresa_id, [v.ref_estabelecimento_id, v.ref_salao_id]);
+    return {
+      situacao: 'ABERTA' as const, buffet, nome: primeiroNome(ok.pessoa), funcao: v.funcao, tarefas: v.tarefas ?? '',
+      inicio: localSaoPaulo(new Date(v.inicio)), fim: localSaoPaulo(new Date(v.fim)),
+      local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
+      valorCentavos: o.valor_centavos, compensacaoCentavos: o.compensacao_centavos, prazo: localSaoPaulo(new Date(o.prazo)), termos: o.termos_hash,
+      // Chamada: as vagas podem já estar preenchidas; quem aceitar assim entra na lista de espera.
+      chamada: true, cheia: !ok.livre, reaberto,
+    };
+  }
+  if (o.vencida) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
+  if (!ok.ok) {
+    if (ok.remarcada) { await encerrar(tx, o, MOTIVO_REMARCADA); return CONVITE_ENCERRADO; }
+    return CONVITE_ENCERRADO;
+  }
+  if (o.termos_hash !== i.termos) return INDISPONIVEL;
+  const livre = ok.livre;
+  // Travas dos profissionais (r4, P1 do Astra): com as vagas e as ofertas travadas, todos os profissionais que este aceite pode
+  // tocar (o dele e os dos convites abertos ou vencidos da vaga que vai ocupar, que podem virar REVOGADA ou VENCIDA com evento)
+  // são travados juntos, por id, antes de qualquer gravação. Dois aceites de festas diferentes com convites individuais cruzados
+  // pegam os mesmos cadastros na mesma ordem e se enfileiram, sem deadlock.
+  const daVaga = livre ? (await tx.query<{ prestador_id: string }>(`SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid
+    AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [o.empresa_id, livre.id])).rows.map(r => r.prestador_id) : [];
+  const travar = [...new Set([o.prestador_id, ...daVaga])].sort();
+  const cadastros = (await tx.query<{ id: string; ativo: boolean }>('SELECT id,ativo FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE',
+    [o.empresa_id, travar])).rows;
+  if (!cadastros.find(x => x.id === o.prestador_id)?.ativo) return CONVITE_ENCERRADO;
+  const transicao = async (estado: 'ACEITA' | 'RECUSADA' | 'ESPERA', motivo: string | null) => (await tx.query<{ em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado=$3,encerrada_em=agora.t,motivo_fim=$4
+      FROM agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA' AND agora.t<x.prazo RETURNING x.encerrada_em::text AS em`,
+    [o.id, tokenHash, estado, motivo])).rows[0]?.em ?? null;
+  if (i.acao === 'recusar') {
+    const em = await transicao('RECUSADA', 'Recusado por quem recebeu o convite');
+    if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
+    await eventoConvite(tx, { ...ev, tipo: 'OFERTA_RECUSADA', dados: {}, criadoEm: em });
+    return { situacao: 'RECUSADA' as const };
+  }
+  if (!livre) {
+    // Grupo cheio: lista de espera. Sem conferir conflitos (ninguém é escalado agora; o convite novo da reabertura confere).
+    const em = await transicao('ESPERA', null);
+    if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
+    await eventoConvite(tx, { ...ev, tipo: 'OFERTA_EM_ESPERA', dados: {}, criadoEm: em });
+    return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
+  }
+  const autorizados = new Set(o.conflitos_autorizados);
+  const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(livre.inicio), fim: new Date(livre.fim) }, livre.id))
+    .filter(c => !autorizados.has(tokenConflito(c)));
+  if (novos.length) return respostaAoConflito(tx, o);
+  const em = await transicao('ACEITA', null);
+  if (!em) { await encerrar(tx, o, 'Prazo encerrado'); return CONVITE_ENCERRADO; }
+  const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por,inicio_vigencia)
+    VALUES($1,$2,$3,$4,false,$5,$6::timestamptz) RETURNING id`, [o.empresa_id, livre.id, o.prestador_id, o.valor_centavos, o.criado_por, em])).rows[0];
+  await tx.query(`INSERT INTO festa_vaga_aceites(empresa_id,festa_id,vaga_id,oferta_id,prestador_id,designacao_id,termos,termos_hash,valor_centavos,compensacao_centavos,origem,aceito_em)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,'POSSE_DO_LINK',$11::timestamptz)`,
+  [o.empresa_id, o.festa_id, livre.id, o.id, o.prestador_id, d.id, JSON.stringify(o.termos), o.termos_hash, o.valor_centavos, o.compensacao_centavos, em]);
+  await tx.query('UPDATE festa_vagas SET revisao=revisao+1,atualizado_em=$3::timestamptz WHERE id=$1 AND empresa_id=$2', [livre.id, o.empresa_id, em]);
+  await eventoConvite(tx, { ...ev, tipo: 'OFERTA_ACEITA', dados: { designacaoId: d.id, vagaOcupada: livre.id }, valores: { valor: o.valor_centavos, compensacao: o.compensacao_centavos }, criadoEm: em });
+  // Convite individual (F2) aberto na vaga que a chamada acabou de ocupar (r3, P1 do Astra): encerra junto, com evento, para não
+  // ficar ABERTO com a revisão antiga e bloquear um convite novo. Os convites de chamada seguem (podem ocupar outra vaga ou esperar).
+  await vencerSePassou(tx, o.empresa_id, livre.id);
+  const individuais = (await tx.query<{ id: string; reserva_id: string; prestador_id: string }>(`SELECT id,reserva_id,prestador_id FROM festa_vaga_ofertas
+    WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND estado='ABERTA' AND chamada_id IS NULL ORDER BY id FOR UPDATE`, [o.empresa_id, livre.id])).rows;
+  for (const x of individuais) {
+    await tx.query(`UPDATE festa_vaga_ofertas SET estado='REVOGADA',encerrada_em=$3::timestamptz,motivo_fim=$4 WHERE id=$1 AND empresa_id=$2 AND estado='ABERTA'`,
+      [x.id, o.empresa_id, em, MOTIVO_VAGA_OCUPADA_PELA_CHAMADA]);
+    await eventoConvite(tx, { empresaId: o.empresa_id, festaId: o.festa_id, vagaId: livre.id, reservaId: x.reserva_id, ofertaId: x.id, prestadorId: x.prestador_id,
+      origem: 'SISTEMA', usuarioId: null, tipo: 'OFERTA_REVOGADA', dados: { motivo: MOTIVO_VAGA_OCUPADA_PELA_CHAMADA, ofertaDaChamada: o.id }, criadoEm: em });
+  }
+  return { situacao: 'ACEITA' as const };
+}
+
+/** Festa → contrato (travas) → vagas da função; devolve a âncora e a vaga livre (null = cheia) ou o motivo de não valer. */
+async function conferirChamada(tx: DbExecutor, o: OfertaPublica) {
+  const nao = { ok: false as const, remarcada: false };
+  const f = (await tx.query<{ contrato_id: string; invalidada_em: string | null }>(
+    `SELECT f.contrato_id,f.invalidada_em::text FROM festas f JOIN contratos co ON co.id=f.contrato_id
+       JOIN fechamentos fe ON fe.id=co.fechamento_id WHERE f.id=$1::uuid AND fe.empresa_id=$2::uuid`,
+    [o.festa_id, o.empresa_id])).rows[0];
+  if (!f || f.invalidada_em) return nao;
+  const c = await contratoDaFesta(tx, f.contrato_id, true);
+  if (!c || c.status === 'CANCELADO') return nao;
+  const r = await conferirVagasDaChamada(tx, o, await refDaFesta(tx, c));
+  if (!r.ok) return r;
+  const p = (await tx.query<{ nome: string; ativo: boolean }>('SELECT nome,ativo FROM prestadores WHERE id=$1::uuid AND empresa_id=$2::uuid', [o.prestador_id, o.empresa_id])).rows[0];
+  if (!p?.ativo) return nao;
+  return { ...r, pessoa: p.nome };
+}
+
+/** Convite de chamada que não está aberto nem na espera: aceite vigente, recusa repetida ou encerrado. */
+async function fechadoChamada(tx: DbExecutor, o: OfertaPublica, i: Resposta) {
+  if (o.estado === 'ACEITA' && i.acao !== 'recusar' && (i.acao === 'ver' || o.termos_hash === i.termos) && await aceiteVigente(tx, o)) return { situacao: 'ACEITA' as const };
+  // Saiu da lista de espera (Fable r4, P3): o link reaberto depois continua dizendo isso, sem dado de terceiros.
+  if (o.estado === 'RECUSADA' && i.acao !== 'aceitar') return { situacao: 'RECUSADA' as const, ...(o.motivo_fim === MOTIVO_SAIU_DA_ESPERA ? { saiuDaEspera: true } : {}) };
+  return CONVITE_ENCERRADO;
 }

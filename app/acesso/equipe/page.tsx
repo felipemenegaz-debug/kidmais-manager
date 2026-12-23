@@ -15,8 +15,12 @@ import { textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 type Aberta = {
   situacao: 'ABERTA'; buffet: string; nome: string; funcao: string; tarefas: string; inicio: string; fim: string;
   local: { estabelecimento: string | null; salao: string | null }; valorCentavos: number | null; compensacaoCentavos: number | null; prazo: string; termos: string;
+  /** Tela B (chamada em lote): vagas já preenchidas (quem aceita entra na espera) e convite reaberto da lista de espera. */
+  chamada?: boolean; cheia?: boolean; reaberto?: boolean;
 };
-type Resposta = Aberta | { situacao: 'INDISPONIVEL' | 'NAO_CONFIRMADO'; mensagem: string } | { situacao: 'ACEITA' | 'RECUSADA' };
+/** Lista de espera da chamada: aceitou depois de as vagas serem preenchidas; pode sair da lista (recusar). */
+type Espera = { situacao: 'ESPERA'; mensagem: string; termos: string };
+type Resposta = Aberta | Espera | { situacao: 'INDISPONIVEL' | 'NAO_CONFIRMADO'; mensagem: string } | { situacao: 'ACEITA' } | { situacao: 'RECUSADA'; saiuDaEspera?: boolean };
 
 const INDISPONIVEL = 'Este convite não está disponível. Se precisar, fale com o buffet que enviou o link.';
 const URL_API = '/api/acesso/equipe';
@@ -25,12 +29,15 @@ const DT = { fontSize: '0.85em', opacity: 0.75, marginTop: 10 } as const;
 const DD = { fontWeight: 600, margin: '2px 0 0' } as const;
 const dataHora = (l: string) => `${l.slice(8, 10)}/${l.slice(5, 7)}/${l.slice(0, 4)} às ${l.slice(11, 16)}`;
 
+const SAIU_DA_ESPERA = 'Você saiu da lista de espera. Obrigado por avisar.';
+
 /** Texto curto para a região viva (o resultado também aparece na tela). */
 function anuncio(r: Resposta | null) {
   if (!r) return '';
   if (r.situacao === 'ABERTA') return 'Detalhes do convite abertos.';
   if (r.situacao === 'ACEITA') return 'Convite aceito.';
-  if (r.situacao === 'RECUSADA') return 'Convite recusado.';
+  if (r.situacao === 'RECUSADA') return r.saiuDaEspera ? SAIU_DA_ESPERA : 'Convite recusado.';
+  if (r.situacao === 'ESPERA') return 'Você ficou na lista de espera.';
   return 'mensagem' in r ? r.mensagem : '';
 }
 
@@ -41,13 +48,17 @@ export default function ConviteEquipe() {
   const [ocupado, setOcupado] = useState(false);
   const [confirmarRecusa, setConfirmarRecusa] = useState(false);
   const tituloRef = useRef<HTMLHeadingElement | null>(null);
+  const esperaRef = useRef<HTMLHeadingElement | null>(null);
   const aberta = r?.situacao === 'ABERTA';
+  const naEspera = r?.situacao === 'ESPERA';
   useEffect(() => { if (aberta) tituloRef.current?.focus(); }, [aberta]);
+  // Ao entrar na lista de espera, o foco vai para o título da seção (a tela troca inteira).
+  useEffect(() => { if (naEspera) esperaRef.current?.focus(); }, [naEspera]);
 
   async function pedir(acao: 'ver' | 'aceitar' | 'recusar') {
     if (!segredo || ocupado) return;
     setOcupado(true); setErro('');
-    const termos = r && r.situacao === 'ABERTA' ? r.termos : undefined;
+    const termos = r && (r.situacao === 'ABERTA' || r.situacao === 'ESPERA') ? r.termos : undefined;
     const res = await postarPublico<Resposta>(URL_API, acao === 'ver' ? { acao, segredo } : { acao, segredo, termos });
     setOcupado(false);
     if (res.ok) { setR(res.data); setConfirmarRecusa(false); }
@@ -67,6 +78,7 @@ export default function ConviteEquipe() {
     </>}
     {r?.situacao === 'ABERTA' && <section aria-labelledby="convite-detalhes">
       <h3 id="convite-detalhes" ref={tituloRef} tabIndex={-1}>Detalhes do convite</h3>
+      {r.reaberto && !r.cheia && <p role="note"><strong>Convite reaberto:</strong> abriu uma vaga e você estava em primeiro na lista de espera.</p>}
       <p>Olá, {r.nome}! <b>{r.buffet}</b> convida você:</p>
       <dl>
         <dt style={DT}>Função</dt><dd style={DD}>{r.funcao}</dd>
@@ -77,8 +89,11 @@ export default function ConviteEquipe() {
         <dt style={DT}>Se o buffet dispensar você depois do aceite</dt><dd style={DD}>{textoCompensacao(r.compensacaoCentavos)}</dd>
         <dt style={DT}>Responda até</dt><dd style={DD}>{dataHora(r.prazo)}</dd>
       </dl>
+      {r.cheia && <p role="note">{r.reaberto
+        ? 'A vaga que tinha aberto já foi preenchida. Se aceitar, você volta para a lista de espera; se uma vaga abrir antes, você já fica confirmado(a).'
+        : 'As vagas já foram preenchidas. Se aceitar, você entra na lista de espera; se uma vaga abrir antes, você já fica confirmado(a).'}</p>}
       {!confirmarRecusa ? <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        <button type="button" disabled={ocupado} onClick={() => pedir('aceitar')}>{ocupado ? 'Enviando…' : 'Aceitar'}</button>
+        <button type="button" disabled={ocupado} onClick={() => pedir('aceitar')}>{ocupado ? 'Enviando…' : r.cheia ? 'Aceitar e entrar na lista de espera' : 'Aceitar'}</button>
         <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(true)}>Recusar</button>
       </p> : <>
         {/* A pergunta fica na própria linha, acima dos botões, também em 360 px. */}
@@ -90,7 +105,18 @@ export default function ConviteEquipe() {
       </>}
     </section>}
     {r?.situacao === 'ACEITA' && <p role="status">Pronto! Você aceitou o convite. O buffet já vê sua confirmação.</p>}
-    {r?.situacao === 'RECUSADA' && <p role="status">Convite recusado. Obrigado por responder.</p>}
+    {r?.situacao === 'RECUSADA' && <p role="status">{r.saiuDaEspera ? SAIU_DA_ESPERA : 'Convite recusado. Obrigado por responder.'}</p>}
+    {r?.situacao === 'ESPERA' && <section aria-labelledby="convite-espera">
+      <h3 id="convite-espera" ref={esperaRef} tabIndex={-1}>Lista de espera</h3>
+      <p role="status">{r.mensagem}</p>
+      {!confirmarRecusa ? <p><button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(true)}>Sair da lista de espera</button></p> : <>
+        <p><strong>Sair da lista de espera?</strong></p>
+        <p style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <button type="button" disabled={ocupado} onClick={() => pedir('recusar')}>Sim, sair</button>
+          <button type="button" disabled={ocupado} onClick={() => setConfirmarRecusa(false)}>Voltar</button>
+        </p>
+      </>}
+    </section>}
     {(r?.situacao === 'INDISPONIVEL' || r?.situacao === 'NAO_CONFIRMADO') && <p role="alert">{r.mensagem}</p>}
   </main>;
 }

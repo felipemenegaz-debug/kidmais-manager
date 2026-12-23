@@ -43,45 +43,17 @@ export const MSG_NAO_APROVADA = 'Esta reserva ainda não foi aprovada pela Gest�
 export const MSG_CONVITE_FECHADO = 'Este convite não está mais aberto.';
 export const MSG_CONVITES_INDISPONIVEIS = 'Reservas e convites ainda não estão disponíveis.';
 export const MOTIVO_NOVA_APROVACAO = 'A Gestão aprovou novos termos para esta reserva.';
+export const MOTIVO_RESERVA_REMOVIDA = 'A reserva foi removida.';
+export const MSG_ESTA_NA_ESPERA = 'Esta pessoa está na lista de espera desta vaga: reabra o convite dela pela lista de espera.';
 export const MSG_APROVACAO_MUDOU = 'A aprovação desta reserva mudou depois que a tela foi aberta. Atualize a tela e confira os termos.';
-export const MSG_CONFLITOS_DEMAIS = 'O profissional tem mais de 50 escalas no mesmo horário. Resolva essas escalas na equipe antes de convidar.';
-export const LIMITE_CONFLITOS = 50;
 
 /** Hora gravada pelo banco (timestamptz em texto ou Date) como horário local de São Paulo, "AAAA-MM-DDTHH:MM". */
 const localDoBanco = (t: string | Date | null) => t === null ? null : localSaoPaulo(new Date(t));
 
-export async function convitesInstalados(tx: DbExecutor) {
-  return (await tx.query<{ ok: boolean }>(`SELECT to_regclass('public.festa_vaga_reservas') IS NOT NULL AND to_regclass('public.festa_vaga_ofertas') IS NOT NULL
-    AND to_regclass('public.festa_vaga_aceites') IS NOT NULL AND to_regclass('public.festa_equipe_convite_eventos') IS NOT NULL AS ok`)).rows[0]?.ok === true;
-}
-
-type EventoConvite = {
-  empresaId: string; festaId: string; vagaId: string; reservaId?: string | null; ofertaId?: string | null; prestadorId?: string | null; tipo: string;
-  origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SISTEMA'; usuarioId: string | null; chave?: string | null; payloadHash?: string | null;
-  dados: Record<string, unknown>; valores?: Record<string, unknown> | null;
-  /** Instante da transição que o evento registra (texto do banco, sem perder os microssegundos); sem ele, a hora da gravação. */
-  criadoEm?: string | null;
-};
-
-/** Evento do histórico dos convites. `dados` nunca leva valor nem segredo; valores só em `valores` (lidos só pela Gestão). */
-export async function eventoConvite(tx: DbExecutor, e: EventoConvite) {
-  await tx.query(`INSERT INTO festa_equipe_convite_eventos(empresa_id,festa_id,vaga_id,reserva_id,oferta_id,prestador_id,tipo,origem,usuario_id,chave_idempotencia,payload_hash,dados,valores,criado_em)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,COALESCE($14::timestamptz,clock_timestamp()))`,
-  [e.empresaId, e.festaId, e.vagaId, e.reservaId ?? null, e.ofertaId ?? null, e.prestadorId ?? null, e.tipo, e.origem, e.usuarioId, e.chave ?? null,
-    e.payloadHash ?? null, JSON.stringify(e.dados), e.valores ? JSON.stringify(e.valores) : null, e.criadoEm ?? null]);
-}
-
-/** Oferta ABERTA com prazo passado vira VENCIDA (com evento) — chamado com a vaga travada, antes de decidir qualquer coisa. Um só relógio (r5). */
-export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: string) {
-  const r = (await tx.query<{ id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
-    `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
-      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=$2::uuid AND x.estado='ABERTA' AND agora.t>=x.prazo
-      RETURNING x.id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`,
-    [empresaId, vagaId])).rows;
-  for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
-    tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
-  return r.length;
-}
+export { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou, type EventoConvite } from './convites-eventos';
+import { chamadaInstalada, convitesInstalados, eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, temChamadaNoGrupo, vencerSePassou } from './convites-eventos';
+import { chamadasDaFesta, chamarPessoas, equipeDaUltimaFesta, MOTIVO_JA_ESCALADA, MSG_CHAMADA_INDISPONIVEL, MSG_REABERTA_AGUARDANDO, ofertaAfastada, primeiroNome, reabrirEspera,
+  vagaGuardadaParaReaberta, vagasGuardadas } from './convites-chamada';
 
 async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string) {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:equipe-convite:' || $1::text || ':' || $2::text, 0))", [empresaId, chave]);
@@ -90,7 +62,15 @@ async function repeticao(tx: DbExecutor, empresaId: string, chave: string, paylo
   if (!e) return null;
   exigir(e.payload_hash === payloadHash && e.usuario_id === s.usuario_id && e.festa_id === festaId, 'Chave já utilizada com outro comando.');
   // A repetição nunca devolve o segredo do link (ele não é gravado): a tela oferece "Gerar link novo".
-  return { ...((e.dados.resultado ?? {}) as Record<string, unknown>), repetido: true };
+  const r: Record<string, unknown> = { ...((e.dados.resultado ?? {}) as Record<string, unknown>), repetido: true };
+  // Recibo da chamada guarda só ids (r4, P3 do Astra): os primeiros nomes vêm do OFERTA_CRIADA de cada oferta, o nome da emissão.
+  if (Array.isArray(r.convites)) {
+    const lista = r.convites as Array<{ ofertaId: string; prestadorId: string }>;
+    const nomes = new Map((await tx.query<{ oferta_id: string; nome: string | null }>(`SELECT oferta_id,dados->>'nome' AS nome FROM festa_equipe_convite_eventos
+      WHERE empresa_id=$1::uuid AND oferta_id=ANY($2::uuid[]) AND tipo='OFERTA_CRIADA'`, [empresaId, lista.map(x => x.ofertaId)])).rows.map(x => [x.oferta_id, x.nome ?? ''] as const));
+    r.convites = lista.map(x => ({ ...x, nome: primeiroNome(nomes.get(x.ofertaId) ?? '') }));
+  }
+  return r;
 }
 
 type ReservaLinha = {
@@ -104,10 +84,12 @@ type OfertaLinha = {
   id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string; valor_centavos: number | null;
   compensacao_centavos: number | null; prazo: Date; estado: EstadoOferta; emissoes: number; link_emitido_em: string; link_aberto_em: string | null;
   encerrada_em: Date | null; motivo_fim: string | null; criado_em: Date; nome: string; telefone: string | null;
+  /** Chamada em lote (175); lida por to_jsonb para a mesma consulta servir sem a migration. */
+  chamada_id: string | null;
 };
 const COLUNAS_OFERTA = `o.id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.emissoes,o.link_emitido_em::text AS link_emitido_em,
-  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em,o.motivo_fim,o.criado_em,p.nome,p.telefone`;
+  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em,o.motivo_fim,o.criado_em,p.nome,p.telefone,to_jsonb(o)->>'chamada_id' AS chamada_id`;
 
 async function reservasAtivas(tx: DbExecutor, empresaId: string, vagaIds: string[], lock = false) {
   if (!vagaIds.length) return [];
@@ -125,7 +107,7 @@ const listaDe = (rs: ReservaLinha[]) => versaoDaLista(rs);
 
 type AmbitoConvite = { tx: DbExecutor; s: SessaoAdmin; tenant: TenantComprovado; gestao: boolean; festaId: string; c: Contrato; ref: RefFesta; v: VagaLinha; chave: string; payloadHash: string };
 
-async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultado: Record<string, unknown>; segredo?: string }> {
+async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'chamar_pessoas' | 'reabrir_espera' }>): Promise<{ resultado: Record<string, unknown>; segredo?: string }> {
   const { tx, s, tenant, gestao, festaId, ref, v, chave, payloadHash } = a;
   const empresaId = tenant.empresaComprovada;
   const base = { empresaId, festaId, vagaId: v.id, origem: 'PAINEL' as const, usuarioId: s.usuario_id, chave, payloadHash };
@@ -169,6 +151,14 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     exigir(r, 'Reserva não encontrada.', 404);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, r.id])).rowCount;
     exigir(!aberta, 'Esta reserva tem convite aguardando resposta: revogue o convite antes de remover.');
+    // Lista de espera da chamada (175) desta reserva: sai junto, com evento (r2, P2 do Astra). Vencida pelo prazo vira VENCIDA.
+    const esperas = (await tx.query<{ id: string; estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
+      UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,encerrada_em=agora.t,
+        motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.reserva_id=$2::uuid AND x.estado='ESPERA' RETURNING x.id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
+    [empresaId, r.id, MOTIVO_RESERVA_REMOVIDA])).rows;
+    for (const o of esperas) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
+      tipo: o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: o.motivo_fim }, criadoEm: o.em });
     // Um só relógio (r5): a remoção gravada é o instante do evento.
     const removida = (await tx.query<{ em: string }>('UPDATE festa_vaga_reservas SET removida_em=clock_timestamp(),removida_por=$3 WHERE id=$1 AND empresa_id=$2 RETURNING removida_em::text AS em',
       [r.id, empresaId, s.usuario_id])).rows[0]?.em ?? null;
@@ -189,14 +179,14 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     const termos = termosDaVaga(v, i.valorCentavos, i.compensacaoCentavos);
     const termosHash = hashTermos(termos);
     // Nova aprovação com termos diferentes revoga o convite aberto desta reserva na mesma transação (r2, decisão 8): a tela
-    // aberta antes da nova aprovação não aceita os termos antigos.
+    // aberta antes da nova aprovação não aceita os termos antigos. A lista de espera da chamada também (tela B r2, P1 do Astra).
     const abertas = (await tx.query<{ id: string; termos_hash: string }>(`SELECT id,termos_hash FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND reserva_id=$2::uuid
-      AND estado='ABERTA' FOR UPDATE`, [empresaId, r.id])).rows;
+      AND estado IN ('ABERTA','ESPERA') ORDER BY id FOR UPDATE`, [empresaId, r.id])).rows;
     for (const o of abertas) if (o.termos_hash !== termosHash) {
       const fim = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
         UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
           encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
-        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado IN ('ABERTA','ESPERA') RETURNING x.estado,x.motivo_fim,x.encerrada_em::text AS em`,
       [o.id, empresaId, MOTIVO_NOVA_APROVACAO])).rows[0];
       if (fim) await eventoConvite(tx, { empresaId, festaId, vagaId: v.id, reservaId: r.id, ofertaId: o.id, prestadorId: r.prestador_id,
         tipo: fim.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: s.usuario_id, dados: { nome: r.nome, motivo: fim.motivo_fim },
@@ -231,6 +221,17 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     if (termosHash !== r.termos_hash) throw new FestaError(MSG_TERMOS_MUDARAM, 409);
     const aberta = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND estado=\'ABERTA\'', [empresaId, v.id])).rowCount;
     exigir(!aberta, MSG_JA_HA_CONVITE);
+    // Na lista de espera desta vaga (175): um convite vivo por vaga e pessoa; o caminho é reabrir pela espera (r2, P2 do Astra).
+    const naEspera = (await tx.query('SELECT 1 FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=$2::uuid AND prestador_id=$3::uuid AND estado=\'ESPERA\'',
+      [empresaId, v.id, r.prestador_id])).rowCount;
+    exigir(!naEspera, MSG_ESTA_NA_ESPERA);
+    // Chamada viva da pessoa noutra vaga igual (r9, P1 do Astra): o convite individual não sai; o caminho é o convite da chamada.
+    // As vagas da função já estão travadas em ordem de id (comandarConvites), como em chamar_pessoas.
+    exigir(!(await chamadaInstalada(tx) && await temChamadaNoGrupo(tx, { empresaId, festaId, vaga: v, prestadorId: r.prestador_id })),
+      `${r.nome} já foi chamada para esta função.`);
+    // Vaga guardada para a reabertura da espera em outra vaga do grupo (r6, P2 do Astra): o convite individual não sai, porque o
+    // link já nasceria respondendo "Esta vaga já foi preenchida".
+    exigir(!(await chamadaInstalada(tx) && await vagaGuardadaParaReaberta(tx, empresaId, festaId, v, ref)), MSG_REABERTA_AGUARDANDO);
     const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
     // Profissional travado (a escala da F1 e o aceite travam o mesmo cadastro): os conflitos lidos agora não mudam até o fim.
     // O "ativo" que vale é o lido com o cadastro travado (r4, P2 do Astra): inativação em paralelo que grava antes = nada gravado aqui.
@@ -265,9 +266,19 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
   const o = (await tx.query<OfertaLinha>(`SELECT ${COLUNAS_OFERTA} FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
     WHERE o.id=$1::uuid AND o.empresa_id=$2::uuid AND o.vaga_id=$3::uuid FOR UPDATE OF o`, [i.ofertaId, empresaId, v.id])).rows[0];
   exigir(o, 'Convite não encontrado.', 404);
-  exigir(o.estado === 'ABERTA', MSG_CONVITE_FECHADO);
+  // Tela B: quem está na lista de espera de uma chamada pode ser tirado dela (revogar); link só de convite aberto.
+  exigir(o.estado === 'ABERTA' || (i.acao === 'revogar_oferta' && o.estado === 'ESPERA' && !!o.chamada_id), MSG_CONVITE_FECHADO);
   const daOferta = { reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id };
   if (i.acao === 'gerar_link') {
+    // Convite de chamada de quem foi designado direto no grupo depois do convite (r7, P2 do Astra): o link não é reemitido; o
+    // convite é encerrado com o motivo, como faria a página pública ao ser aberta.
+    if (o.chamada_id && await ofertaAfastada(tx, empresaId, festaId, v.funcao, o, ref)) {
+      const em = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='REVOGADA',encerrada_em=agora.t,motivo_fim=$3
+        FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ABERTA' RETURNING x.encerrada_em::text AS em`, [o.id, empresaId, MOTIVO_JA_ESCALADA])).rows[0].em;
+      const resultado = { vagaId: v.id, ofertaId: o.id, encerrada: true, motivo: MOTIVO_JA_ESCALADA };
+      await eventoConvite(tx, { ...base, ...daOferta, tipo: 'OFERTA_REVOGADA', dados: { nome: o.nome, motivo: MOTIVO_JA_ESCALADA, resultado }, criadoEm: em });
+      return { resultado };
+    }
     // Reemissão: mesma oferta, mesmo prazo e mesmos termos; o segredo muda e o link anterior (e a tela aberta com ele) morre.
     const { segredo, hash: tokenHash } = novoSegredo();
     // A abertura registrada era do link anterior: volta a "não aberto" até a pessoa abrir o link novo.
@@ -288,11 +299,11 @@ async function executar(a: AmbitoConvite, i: ComandoConvite): Promise<{ resultad
     await eventoConvite(tx, { ...base, ...daOferta, tipo: 'LINK_GERADO', dados: { nome: o.nome, emissao: o.emissoes + 1, resultado }, criadoEm: trocou });
     return { resultado, segredo };
   }
-  // Um só relógio para estado, data e motivo.
+  // Um só relógio para estado, data e motivo. A ESPERA vencida também vira VENCIDA, não revogada (r3, P2 do Astra).
   const fim = (await tx.query<{ estado: string; motivo_fim: string; em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t)
     UPDATE festa_vaga_ofertas o SET estado=CASE WHEN agora.t>=o.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,
       encerrada_em=agora.t,motivo_fim=CASE WHEN agora.t>=o.prazo THEN 'Prazo encerrado' ELSE $3 END
-    FROM agora WHERE o.id=$1 AND o.empresa_id=$2 AND o.estado='ABERTA' RETURNING o.estado,o.motivo_fim,o.encerrada_em::text AS em`, [o.id, empresaId, i.motivo])).rows[0];
+    FROM agora WHERE o.id=$1 AND o.empresa_id=$2 AND o.estado IN ('ABERTA','ESPERA') RETURNING o.estado,o.motivo_fim,o.encerrada_em::text AS em`, [o.id, empresaId, i.motivo])).rows[0];
   exigir(fim, MSG_CONVITE_FECHADO);
   const vencidaAgora = fim.estado === 'VENCIDA';
   const resultado = vencidaAgora ? { vagaId: v.id, ofertaId: o.id, vencida: true } : { vagaId: v.id, ofertaId: o.id };
@@ -307,6 +318,9 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
   return withTransaction(async tx => {
     const { s, tenant } = await abrir(tx, ctx, true);
     exigir(await convitesInstalados(tx), MSG_CONVITES_INDISPONIVEIS, 503);
+    const emLote = i.acao === 'chamar_pessoas' || i.acao === 'reabrir_espera';
+    // Tela B: sem a 175 os comandos da chamada em lote respondem 503; os da F2 seguem iguais.
+    if (emLote) exigir(await chamadaInstalada(tx), MSG_CHAMADA_INDISPONIVEL, 503);
     await autorizar(tx, tenant, 'FESTA_OPERAR');
     const empresaId = tenant.empresaComprovada, gestao = veValores(tenant.papelAtual);
     // D-EF-2: reservas e convites só no Profissional e no Premium, conferido aqui (o Essencial segue com a F1). Revogar o
@@ -324,11 +338,34 @@ export async function comandarConvites(festaId: string, raw: unknown, ctx: Conte
     exigir(c.versao_id === i.versaoId, MSG_TELA_ANTIGA_FESTA);
     exigir(!f.invalidada_em, 'Esta Festa foi removida e permanece somente para consulta.');
     exigir(c.status !== 'CANCELADO', 'Contratação cancelada: Festa disponível somente para consulta.');
-    const mandaValor = i.acao === 'aprovar_reserva' || (i.acao === 'criar_oferta' && (i.valorCentavos !== undefined || i.compensacaoCentavos !== undefined));
+    const mandaValor = i.acao === 'aprovar_reserva' || (i.acao === 'criar_oferta' && (i.valorCentavos !== undefined || i.compensacaoCentavos !== undefined))
+      || (i.acao === 'chamar_pessoas' && i.valorCentavos !== undefined);
     if (!gestao && mandaValor) throw new FestaError(MSG_SO_GESTAO_VALOR, 403);
+    if (i.acao === 'chamar_pessoas' || i.acao === 'reabrir_espera') {
+      // Chamada em lote: trava as vagas da função (por id, âncora incluída) dentro do executor, não só a âncora.
+      const a = { tx, s, tenant, gestao, festaId, c, ref: await refDaFesta(tx, c), chave: i.chave, payloadHash };
+      if (i.acao === 'chamar_pessoas') {
+        const { resultado, segredos } = await chamarPessoas(a, i);
+        await revalidarTenant(tx, tenant);
+        const convites = (resultado.convites as Array<{ ofertaId: string }>).map(x => ({ ...x, segredo: segredos[x.ofertaId] }));
+        return { ...resultado, convites };
+      }
+      const { resultado, segredo } = await reabrirEspera(a, i);
+      await revalidarTenant(tx, tenant);
+      return segredo ? { ...resultado, segredo } : resultado;
+    }
+    // Convite individual com a 175 (r9, P1 do Astra): as vagas da função são travadas em ordem de id antes da vaga, como na
+    // chamada, porque o convite confere a chamada da pessoa nas vagas iguais. Sem a 175 e nos demais comandos, igual a antes.
+    const comChamada = i.acao === 'criar_oferta' && await chamadaInstalada(tx);
+    const funcaoLida = comChamada ? (await tx.query<{ funcao: string }>('SELECT funcao FROM festa_vagas WHERE id=$1::uuid AND empresa_id=$2::uuid AND festa_id=$3::uuid',
+      [i.vagaId, empresaId, festaId])).rows[0]?.funcao : undefined;
+    if (comChamada && funcaoLida !== undefined) await tx.query(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND (funcao=$3 OR id=$4::uuid)
+      ORDER BY id FOR UPDATE`, [empresaId, festaId, funcaoLida, i.vagaId]);
     const v = (await tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.id=$1::uuid AND v.empresa_id=$2::uuid AND v.festa_id=$3::uuid FOR UPDATE`,
       [i.vagaId, empresaId, festaId])).rows[0];
     exigir(v, 'Vaga não encontrada.', 404);
+    // A função mudou entre a leitura e a trava: o conjunto travado não é o da vaga.
+    if (comChamada) exigir(v.funcao === funcaoLida, MSG_TELA_ANTIGA_VAGA);
     exigir(!v.encerrada_em, 'Esta vaga foi encerrada.');
     const { resultado, segredo } = await executar({ tx, s, tenant, gestao, festaId, c, ref: await refDaFesta(tx, c), v, chave: i.chave, payloadHash }, i);
     await revalidarTenant(tx, tenant);
@@ -371,6 +408,8 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       JOIN festa_designacoes d ON d.empresa_id=a.empresa_id AND d.id=a.designacao_id WHERE a.empresa_id=$1::uuid AND a.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NOT NULL`,
     [empresaId, ids])).rows.map(x => [x.oferta_id, x.motivo_fim] as const) : []);
     const unidades = await nomesDasUnidades(tx, empresaId, [], vagas);
+    // Vagas livres guardadas para uma reabertura da espera (r6): sem próxima reserva a indicar, como com a chamada aberta.
+    const guardadas = await chamadaInstalada(tx) ? await vagasGuardadas(tx, empresaId, vagas, ref) : new Set<string>();
     // Reservas cuja última aprovação foi apagada pela mudança de termos da vaga (gatilho da 168, r3).
     const invalidadas = new Set(reservas.length ? (await tx.query<{ reserva_id: string; tipo: string }>(`SELECT DISTINCT ON (reserva_id) reserva_id,tipo FROM festa_equipe_convite_eventos
       WHERE empresa_id=$1::uuid AND reserva_id=ANY($2::uuid[]) AND tipo IN ('RESERVA_APROVADA','APROVACAO_INVALIDADA') ORDER BY reserva_id,criado_em DESC,id`,
@@ -378,7 +417,8 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     const valores = <T extends object>(x: T) => (gestao ? x : {});
     const opera = caps.includes('FESTA_OPERAR') && c.status !== 'CANCELADO' && !f.invalidada_em;
     const saida = vagas.map(v => {
-      const daVaga = ofertas.filter(o => o.vaga_id === v.id);
+      // Convites de chamada em lote ficam no bloco `chamadas` (servem a várias vagas); a vaga mostra só os da F2.
+      const daVaga = ofertas.filter(o => o.vaga_id === v.id && !o.chamada_id);
       const ultima = daVaga.at(-1) ?? null;
       const t = titulares.find(x => x.vaga_id === v.id) ?? null;
       const encerrada = !!v.encerrada_em;
@@ -387,10 +427,23 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const rs = daLista.map(r => ({ r, valem: termosValem(v, r) }));
       // Aceite que deixou de valer porque os termos mudaram: a mesma pessoa pode ser convidada de novo (não conta como "já ofertada").
       const termosMudaram = (o: OfertaLinha) => o.estado === 'ACEITA' && aceitesEncerrados.get(o.id) === MOTIVO_TERMOS_MUDARAM;
-      const ofertados = new Set(daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id));
+      // Convites de chamada vivos presos a esta vaga (r3, P2 do Astra): quem foi chamado conta como já convidado, e com um deles
+      // ABERTO o convite individual não sai (criar_oferta recusa), então não há próxima a indicar.
+      const daChamadaVivas = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora));
+      const chamadaAberta = daChamadaVivas.some(o => o.estado === 'ABERTA') || guardadas.has(v.id);
+      // Quem já foi chamado por esta vaga conta como já convidado em qualquer desfecho (r6, P2 do Astra: quem recusou a chamada não
+      // volta como próxima reserva), como nos convites individuais; aceite que caiu porque os termos mudaram fica de fora.
+      const daChamada = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && !termosMudaram(o));
+      const ofertados = new Set([...daVaga.filter(o => !termosMudaram(o)).map(o => o.prestador_id), ...daChamada.map(o => o.prestador_id)]);
       const reconvidar = !t && !encerrada && !!ultima && termosMudaram(ultima);
-      const prox = (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
-        ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), ofertados) : null;
+      // Quem tem chamada viva noutra vaga igual (r10, P2 do Astra) não é indicado como próxima: criar_oferta recusa pela mesma
+      // regra (temChamadaNoGrupo: mesma função e os termos desta vaga com o valor e a compensação da própria oferta dão o hash
+      // dela, no prazo). Quem vem atrás na lista passa a ser indicado; vencida a chamada, a pessoa volta a contar.
+      const chamadasNoGrupo = ofertas.filter(o => o.vaga_id !== v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora)
+        && vagas.find(w => w.id === o.vaga_id)?.funcao === v.funcao && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
+      const naoIndicar = new Set([...ofertados, ...chamadasNoGrupo.map(o => o.prestador_id)]);
+      const prox = !chamadaAberta && (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
+        ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), naoIndicar) : null;
       const proxNome = prox ? rs.find(x => x.r.id === prox.id)!.r.nome : null;
       const pendente = !encerrada && mudancas(refDaVaga(v), ref).length > 0;
       const aberta = ultima && ultima.estado === 'ABERTA' && !vencida(ultima.prazo, agora) ? ultima : null;
@@ -398,7 +451,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
         termosMudaramDepoisDoAceite: reconvidar,
-        oQueFazer: oQueFazer(sit, { noPlano, gestao, opera, pendente, reconvidar, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
+        oQueFazer: oQueFazer(sit, { noPlano, gestao, opera, pendente, reconvidar, chamada: chamadaAberta && !t, proxima: proxNome, aprovadas: rs.filter(x => x.r.aprovada_em && x.valem).length, reservas: rs.length,
           prazo: aberta ? diaEHora(new Date(aberta.prazo)) : null }),
         reservas: rs.map(({ r, valem }) => ({
           id: r.id, prestadorId: r.prestador_id, nome: r.nome, telefone: r.telefone, ordem: r.ordem, ativo: r.ativo,
@@ -414,7 +467,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
           ...valores({ valorCentavos: aberta.valor_centavos, compensacaoCentavos: aberta.compensacao_centavos }),
         } : null,
         historico: daVaga.map(o => ({
-          id: o.id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
+          id: o.id, prestadorId: o.prestador_id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
           // Aceito cuja escala terminou: "aceito, deixou de valer" com o motivo do fim (o aceite e os termos aceitos continuam guardados).
           estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? 'ACEITE_ENCERRADO' : o.estado,
           prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? aceitesEncerrados.get(o.id) ?? null : o.motivo_fim,
@@ -426,8 +479,12 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       `SELECT e.tipo,e.origem,e.criado_em,u.nome AS usuario,e.vaga_id,e.dados,e.valores FROM festa_equipe_convite_eventos e LEFT JOIN usuarios_administrativos u ON u.id=e.usuario_id
         WHERE e.empresa_id=$1::uuid AND e.festa_id=$2::uuid ORDER BY e.criado_em,e.id`, [empresaId, festaId])).rows
       .map(e => { const { resultado: _r, ...dados } = e.dados; void _r; return { tipo: e.tipo, origem: e.origem, em: localDoBanco(e.criado_em)!, usuario: e.usuario, vagaId: e.vaga_id, dados, ...(gestao ? { valores: e.valores } : {}) }; });
+    // Tela B: chamadas em lote (só com a 175) e a equipe da última festa (nomes por função, para chamar de novo).
+    const chamadaPronta = await chamadaInstalada(tx);
+    const chamadas = chamadaPronta ? await chamadasDaFesta(tx, empresaId, festaId, vagas, ref, agora, gestao) : [];
+    const ultimaFesta = await equipeDaUltimaFesta(tx, empresaId, festaId, ref);
     await revalidarTenant(tx, tenant);
     return { festaId, instalado: true, convitesNoPlano: noPlano, veValores: gestao, podeOperar: opera,
-      buffet, vagas: saida, eventos };
+      buffet, vagas: saida, eventos, chamadaInstalada: chamadaPronta, chamadas, ultimaFesta };
   });
 }
