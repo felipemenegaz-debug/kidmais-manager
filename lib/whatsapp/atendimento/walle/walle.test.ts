@@ -4548,7 +4548,8 @@ test('desconto por forma de pagamento: responde pelas regras da empresa sem pass
     'Tem desconto no pix?', 'vcs tem desconto no Pix?', 'tem algum desconto no pix à vista?', 'e no pix tem desconto?', 'Pagando no pix tem desconto?', 'se eu pagar no pix tem desconto?',
     'Tem desconto à vista?', 'tem desconto para pagamento à vista?', 'Qual o desconto para pagamento à vista?', 'qual é o desconto no pix?', 'quanto de desconto no pix?', 'de quanto é o desconto à vista?',
     'pagamento à vista tem desconto?', 'à vista tem desconto?', 'desconto no pix?', 'tem desconto no cartão?', 'tem desconto no pix ou no cartão?', 'pagando no pix fica mais barato?', 'no pix sai mais barato?',
-    'no pix tem quanto de desconto?', 'qual a porcentagem de desconto no pix?', 'tem desconto no pagamento à vista no pix?', 'o desconto muda conforme a forma de pagamento?', 'quanto vocês dão de desconto no pix?', 'tem desconto pra quem paga à vista?']) {
+    'no pix tem quanto de desconto?', 'qual a porcentagem de desconto no pix?', 'tem desconto no pagamento à vista no pix?', 'o desconto muda conforme a forma de pagamento?', 'quanto vocês dão de desconto no pix?', 'tem desconto pra quem paga à vista?',
+    'se eu pagar no cartão tem desconto?', 'pagando no cartão de crédito à vista tem desconto?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.match(texto(r), DESCONTOS, t);
     assert.doesNotMatch(texto(r), /decididos pela equipe|de uma festa|Vou passar|combinadas com a equipe/, t);
@@ -4559,7 +4560,9 @@ test('desconto por forma de pagamento: responde pelas regras da empresa sem pass
   // a equipe, sem os percentuais. Meio que as regras não guardam (boleto, dinheiro, débito) também.
   for (const t of ['tem desconto?', 'faz um desconto?', 'consegue um desconto melhor no pix?', 'tem mais desconto no pix?', 'faz um desconto no pix?', 'dá 15% de desconto no pix?', 'tem desconto maior à vista?',
     'se eu fechar hoje tem desconto no pix?', 'tem desconto no pix? faz por 5 mil?', 'tem desconto no pix que fiz ontem?', 'paguei no pix, cadê o desconto?', 'não veio o desconto do pix', 'tem desconto no boleto?',
-    'tem desconto em dinheiro?', 'tem desconto no cartão de débito?', 'tem desconto no pix? me passa a chave', 'além do desconto no pix, tem outro desconto?', 'tem desconto pra pagar o sinal no pix?', 'consegue parcelar em 10 sem juros?']) {
+    'tem desconto em dinheiro?', 'tem desconto no cartão de débito?', 'tem desconto no pix? me passa a chave', 'além do desconto no pix, tem outro desconto?', 'tem desconto pra pagar o sinal no pix?', 'consegue parcelar em 10 sem juros?',
+    // Astra r1: "+" é "mais"; "pagar o cartão" é a fatura a quitar.
+    'Tem + desconto no Pix?', 'Se eu pagar o cartão de crédito à vista tem desconto?', 'pagando o cartão tem desconto?', 'tem desconto pra quem paga o cartão à vista?']) {
     const r = (await conversaCom(catReg, config, [t])).ultima;
     assert.ok(!pelasRegras(r), `${t}: ${texto(r)}`);
     assert.ok(r.passagem, `${t}: ${texto(r)}`);
@@ -4581,12 +4584,13 @@ test('desconto por forma de pagamento: responde pelas regras da empresa sem pass
     assert.match(texto(r), /Descontos e condições especiais são decididos pela equipe/);
   }
   // A resposta aprovada da empresa para a mesma pergunta continua vencendo, sem a equipe.
-  const pergunta = 'Tem desconto no Pix?';
-  const cfgFaq: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'descpix', pergunta, resposta: 'No Pix à vista o desconto é de 10%.' }] };
-  const aprovada = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'descpix', pergunta }] }, cfgFaq, [pergunta])).ultima;
-  assert.match(texto(aprovada), /No Pix à vista o desconto é de 10%\./);
-  assert.doesNotMatch(texto(aprovada), /O desconto depende|decididos pela equipe|de uma festa/);
-  assert.ok(!aprovada.passagem, aprovada.passagem?.motivo);
+  for (const pergunta of ['Tem desconto no Pix?', 'Tem desconto à vista?', 'Tem desconto por forma de pagamento?']) {
+    const cfgFaq: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'descpix', pergunta, resposta: 'No Pix à vista o desconto é de 10%.' }] };
+    const aprovada = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'descpix', pergunta }] }, cfgFaq, [pergunta])).ultima;
+    assert.match(texto(aprovada), /No Pix à vista o desconto é de 10%\./);
+    assert.doesNotMatch(texto(aprovada), /O desconto depende|decididos pela equipe|de uma festa/);
+    assert.ok(!aprovada.passagem, `${pergunta}: ${aprovada.passagem?.motivo}`);
+  }
   // A classificação do modelo (negociação, pagamento do contrato) não acrescenta resposta nem passagem.
   const t = 'Gostaria de saber se há descontos a depender da forma de pagamento';
   const base = entenderPorRegras(t, catReg);

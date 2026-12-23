@@ -133,8 +133,14 @@ const DESCONTO_POR_FORMA = new RegExp('^(?:' + [
   '(?:o |os )?' + DESCONTO + ' (?:mudam?|variam?|dependem?|e diferente) ' + POR_FORMA,
   ALVO + ' (?:' + HA_DESCONTO + '|' + QUAL_DESCONTO + '|' + MAIS_BARATO_NA_FORMA + ')',
 ].join('|') + ')(?: (?:ai|voces|com voces|de voces))?$');
+// Astra r1: "se eu pagar O cartão tem desconto?" fala da fatura a quitar; "pagar NO cartão" é a forma (ver COBRANCA_COMO_OBJETO).
+const PAGAR_O_MEIO = new RegExp('\\bpag(?:ar|ando|a) (?:o|a|os|as|um|uma) ' + MEIO + '\\b');
 /** Pergunta fechada sobre o desconto de cada forma de pagamento (ver acima). */
-export const consultaDeDescontoPorForma = (texto: string) => DESCONTO_POR_FORMA.test(semCortesia(texto));
+export const consultaDeDescontoPorForma = (texto: string) => {
+  // Astra r1: "tem + desconto no pix?" pede mais desconto; o sinal não pode sumir com a pontuação.
+  const t = semCortesia(texto.replace(/\+/g, ' mais '));
+  return !PAGAR_O_MEIO.test(t) && DESCONTO_POR_FORMA.test(t);
+};
 
 /**
  * Resposta pelas regras da empresa; null quando nenhuma forma tem desconto configurado (0% também é o valor de quem ainda

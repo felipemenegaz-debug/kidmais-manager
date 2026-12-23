@@ -3030,7 +3030,8 @@ para a equipe. A frase não estava na lista fechada de perguntas de pagamento, e
   `REGRAS_PAGAMENTO`), e o Wall-e continua o atendimento. Exemplo: "O desconto depende da forma de pagamento: 10% no Pix à
   vista e 3% no Pix parcelado. No cartão de crédito (Cielo) não há desconto. As demais condições ficam definidas na
   contratação."
-- Continuam com a equipe: pedido de desconto (maior, com valor, "faz um desconto no pix?"), "tem desconto?" sem a forma,
+- Continuam com a equipe: pedido de desconto (maior, com valor, "faz um desconto no pix?"; sem o "um", "faz desconto no
+  pix?" é pergunta sobre a regra), "tem desconto?" sem a forma, "pagar o cartão" (a fatura, não a forma),
   mensagem com outro assunto, meio que as regras não guardam (boleto, dinheiro, débito), pagamento já feito, alergia,
   reclamação e festa já contratada.
 - Empresa sem nenhum percentual configurado: o Wall-e não nega o desconto; a equipe responde, como antes.
