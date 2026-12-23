@@ -81,6 +81,7 @@ export default function Profissionais() {
     }).catch(() => ({ dados: null, erro: SEM_CONEXAO })).then(r => { if (vale) setLido({ chave, ...r }); });
     return () => { vale = false; };
   }, [filtro, chave]);
+  const semAcesso = useCallback((id: string) => setUsam(u => u.filter(x => x !== id)), []);
   const reler = useCallback(() => setVez(n => n + 1), []);
   // Enquanto relê, a lista anterior fica na tela: fechar o cartão aberto perderia o link recém-gerado.
   const dados = lido?.dados ?? null, atual = lido?.chave === chave;
@@ -116,7 +117,7 @@ export default function Profissionais() {
             {dados.veValores && <p>Valor padrão: {p.valorPadraoCentavos == null ? 'não informado' : reais(p.valorPadraoCentavos)}</p>}
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}
           </>}
-          {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} />}
+          {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} aoEncerrar={semAcesso} />}
           {/* Fornecedor sem festa como pessoa não tem histórico, e a seção some sozinha. */}
           <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />
         </div>}

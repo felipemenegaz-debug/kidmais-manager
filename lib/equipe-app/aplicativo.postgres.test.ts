@@ -359,7 +359,11 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       const sessaoB = (await cadastrar(await emitir(b, gB))).sessao!.token, sA = await emitir(a);
       await entrar({ acao: "entrar", segredo: sA, como: "LIGAR" }, sessaoB);
       const sessaoA = (await entrar({ acao: "entrar", segredo: sA, como: "ENTRAR" })).sessao!.token;
+      const fimNaFicha = async (id: string, quem: typeof gA) => ((await painel.consultarAcessoAoApp(id, quem.ctx())) as R).encerradoEm;
+      assert.equal(await fimNaFicha(a, gA), null, "com acesso aberto não há encerramento a mostrar");
       const r = await painel.comandarAcessoAoApp(a, { acao: "encerrar" }, opA.ctx());
+      assert.match(String(r.encerradoEm), /^\d{4}-\d\d-\d\dT\d\d:\d\d/, "a ficha diz quando fechou");
+      assert.deepEqual([await fimNaFicha(a, gA), await fimNaFicha(b, gB), await fimNaFicha(await prestador("Nunca Entrou"), gA)], [r.encerradoEm, null, null], "só o buffet que encerrou, e nunca para quem não entrou");
       assert.deepEqual([r.entrouEm, r.link, r.podeEncerrar, "segredo" in r], [null, null, false, false]);
       await assert.rejects(leitura.consultarApp(sessaoA), erro(401));
       assert.deepEqual((await leitura.consultarApp(sessaoB)).dados.buffets.map((x) => x.nome), [nomeB]);
@@ -367,6 +371,7 @@ test("M02-F5a: link, cadastro, sessão, leitura e painel do aplicativo pelos ser
       assert.equal((await ver(novo, sessaoB)).situacao, "LIGAR");
       await entrar({ acao: "entrar", segredo: novo, como: "LIGAR" }, sessaoB);
       const fresca = (await entrar({ acao: "entrar", segredo: novo, como: "ENTRAR" })).sessao!.token;
+      assert.equal(await fimNaFicha(a, gA), null, "voltou: o encerramento antigo some");
       assert.deepEqual((await leitura.consultarApp(fresca)).dados.buffets.map((x) => x.nome), [nomeA]);
       // Encerra e refaz o vínculo por outro aparelho da mesma pessoa: a sessão antiga, que tinha aberto o A, só volta a ver o A abrindo o link nela.
       const outroAparelho = (await entrar({ acao: "entrar", segredo: await emitir(b, gB), como: "ENTRAR" })).sessao!.token;

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
+import { telefoneBr } from '@/lib/equipe-app/codigo';
 import { hora, lugar, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
 import { ENDERECO_VAZIO, textoEndereco } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
@@ -91,7 +92,7 @@ export function Perfil({ d, versoes, atualizar, aoSair }: { d: DadosDoApp; verso
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
         : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p><p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p></section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
-          <Dado nome="Celular">{d.pessoa.telefone}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>{d.pessoa.comEndereco && <Dado nome="Endereço">{d.pessoa.endereco ? textoEndereco(d.pessoa.endereco) : 'Ainda não informado.'}</Dado>}
+          <Dado nome="Celular">{telefoneBr(d.pessoa.telefone)}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>{d.pessoa.comEndereco && <Dado nome="Endereço">{d.pessoa.endereco ? textoEndereco(d.pessoa.endereco) : 'Ainda não informado.'}</Dado>}
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>
           <button type="button" className={e.secundario} onClick={() => { setCerto(''); setF({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' }); setEndereco(d.pessoa.endereco ?? ENDERECO_VAZIO); setEditando(true); }}>Corrigir meus dados</button>
           <p className={e.nota}>Para corrigir CPF ou nascimento, ou para excluir sua conta, escreva para contato@demerzellabs.com.br.</p></section>}
