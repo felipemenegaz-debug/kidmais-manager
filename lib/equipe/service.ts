@@ -16,7 +16,7 @@ import {
 import { comandoEquipeSchema, prestadorSchema, type ComandoEquipe } from './schema';
 import { diaEHora } from './convites-mensagem';
 import { tokenConflito } from './convites-dominio';
-import { chamadaInstalada, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
+import { chamadaInstalada, encerrarChamadasDaPessoa, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import {
@@ -444,7 +444,16 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
   }
   if (i.acao === 'aplicar_sugestao') return aplicarSugestao(a, i);
   if (i.acao === 'mais_vagas') return maisVagas(a, i);
+  // Designar com a 175 (r8, P1 do Astra): as vagas da função são travadas em ordem de id antes da vaga, como na chamada, porque
+  // a designação encerra os convites de chamada da pessoa nas vagas do grupo (encerrarChamadasDaPessoa). Sem a 175, igual a antes.
+  const comChamada = i.acao === 'designar' && await chamadaInstalada(tx);
+  const funcaoLida = comChamada ? (await tx.query<{ funcao: string }>('SELECT funcao FROM festa_vagas WHERE id=$1::uuid AND empresa_id=$2::uuid AND festa_id=$3::uuid',
+    [i.vagaId, empresaId, festaId])).rows[0]?.funcao : undefined;
+  if (comChamada && funcaoLida !== undefined) await tx.query(`SELECT id FROM festa_vagas WHERE empresa_id=$1::uuid AND festa_id=$2::uuid AND (funcao=$3 OR id=$4::uuid)
+    ORDER BY id FOR UPDATE`, [empresaId, festaId, funcaoLida, i.vagaId]);
   const v = await vagaTravada(a, i.vagaId, i.revisao);
+  // A função mudou entre a leitura e a trava: o conjunto travado não é o da vaga (a revisão já recusaria; conferido à parte).
+  if (comChamada) exigir(v.funcao === funcaoLida, MSG_TELA_ANTIGA_VAGA);
   // M02-F2: mudança da vaga por fora do convite revoga a oferta aberta na mesma transação (se a ação falhar, nada muda).
   const revoga = REVOGA_OFERTA[i.acao];
   if (revoga && i.acao !== 'editar_vaga') await revogarOfertasAbertas(tx, { empresaId, vagaIds: [v.id], motivo: revoga, usuarioId: s.usuario_id, manterChamadas: i.acao === 'designar' });
@@ -498,6 +507,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por)
       VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [empresaId, v.id, p.id, valor, !gestao, s.usuario_id])).rows[0];
     await subirRevisao(a, v.id);
+    if (comChamada) await encerrarChamadasDaPessoa(tx, { empresaId, festaId, vaga: v, prestadorId: p.id, usuarioId: s.usuario_id });
     const resultado = { vagaId: v.id, designacaoId: d.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: p.id, tipo: atual ? 'TITULAR_TROCADO' : 'TITULAR_DESIGNADO', dados: {
       de: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, para: { prestadorId: p.id, nome: p.nome },

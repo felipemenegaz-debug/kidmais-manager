@@ -8,7 +8,7 @@ import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
 import { dataValida, horaValida, instanteSaoPaulo, localSaoPaulo, mudancas, refDoSnapshot, type RefFesta } from './domain';
 import { avisosDoTurno, COLUNAS_VAGA, EquipeAvisos, local, MSG_REVISAR, MSG_TELA_ANTIGA_VAGA, refDaVaga, type Aviso, type VagaLinha } from './service';
 import { hashTermos, novoSegredo, termosDaVaga, vencida } from './convites-dominio';
-import { eventoConvite, LIMITE_CONFLITOS, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
+import { eventoConvite, LIMITE_CONFLITOS, MOTIVO_JA_ESCALADA, MSG_CONFLITOS_DEMAIS, vencerSePassou } from './convites-eventos';
 import { entradaDoSnapshot } from './sugestao';
 import { normalizarChave } from './regra-calculo';
 
@@ -46,7 +46,7 @@ export const MSG_NAO_E_A_PRIMEIRA = 'Outra pessoa está antes na lista de espera
 export const MSG_REABERTA_AGUARDANDO = 'A vaga que abriu já foi oferecida a quem estava antes na espera. Aguarde a resposta ou o fim do prazo.';
 export const MOTIVO_REABERTO = 'Convite reaberto';
 export const MOTIVO_SAIU_DA_ESPERA = 'Saiu da lista de espera';
-export const MOTIVO_JA_ESCALADA = 'A pessoa foi escalada direto nesta função.';
+export { MOTIVO_JA_ESCALADA };
 export const MOTIVO_TERMOS_DA_CHAMADA = 'Os termos da vaga mudaram depois da chamada.';
 export const MOTIVO_REMARCADA_CHAMADA = 'A festa foi remarcada ou mudou de unidade ou salão.';
 export const LIMITE_PESSOAS = 20;
@@ -495,8 +495,20 @@ export async function reabrirEspera(a: AmbitoChamada, i: ReabrirEspera): Promise
     if (vencido) return vencido;
     throw new FestaError(MSG_NAO_E_A_PRIMEIRA, 409);
   }
-  const { avisos, porPessoa } = await avisosDaChamada(tx, empresaId, ancora, ref, [{ id: o.prestador_id, nome: o.nome }]);
-  decidir(avisos, i.confirmarAvisos, i.conflitosVistos);
+  // Avisos que pedem confirmação (ou conflitos demais) também conferem antes o prazo do alvo (r8, P2 do Astra): se ele passou
+  // durante os avisos, a resposta é o vencimento gravado com a chave, não os avisos com rollback.
+  let avisosDoAlvo: Awaited<ReturnType<typeof avisosDaChamada>>;
+  try {
+    avisosDoAlvo = await avisosDaChamada(tx, empresaId, ancora, ref, [{ id: o.prestador_id, nome: o.nome }]);
+    decidir(avisosDoAlvo.avisos, i.confirmarAvisos, i.conflitosVistos);
+  } catch (erro) {
+    if (erro instanceof EquipeAvisos || erro instanceof FestaError) {
+      const vencido = await vencerAlvo();
+      if (vencido) return vencido;
+    }
+    throw erro;
+  }
+  const { avisos, porPessoa } = avisosDoAlvo;
   // Prazo e reabertura decididos no mesmo instante do banco (r3, P2 do Astra): passou entre as conferências, vence e não reabre.
   const fim = (await tx.query<{ em: string }>(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='REVOGADA',encerrada_em=agora.t,motivo_fim=$3
     FROM agora WHERE x.id=$1 AND x.empresa_id=$2 AND x.estado='ESPERA' AND agora.t<x.prazo RETURNING x.encerrada_em::text AS em`, [o.id, empresaId, MOTIVO_REABERTO])).rows[0]?.em;
@@ -605,15 +617,15 @@ export async function equipeDaUltimaFesta(tx: DbExecutor, empresaId: string, fes
   const PAGINA = 60;
   let ultima: { festa_id: string; inicio: Date; dia: string } | undefined;
   for (let pagina = 0; ; pagina++) {
-    const candidatas = (await tx.query<{ festa_id: string; snapshot: unknown; dia: string }>(`SELECT DISTINCT f.id AS festa_id,ver.snapshot,left(ver.snapshot->'evento'->>'data',10) AS dia
-        FROM festa_designacoes d
-        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
-        JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
+    // A festa anterior é escolhida entre as festas da empresa (r8, P2 do Astra), com ou sem equipe: partir das designações
+    // vigentes pulava uma festa sem ninguém escalado e devolvia a equipe de uma festa mais antiga. Sem equipe, a lista sai vazia.
+    const candidatas = (await tx.query<{ festa_id: string; snapshot: unknown; dia: string }>(`SELECT f.id AS festa_id,ver.snapshot,left(ver.snapshot->'evento'->>'data',10) AS dia
+        FROM festas f
         JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
-        JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=d.empresa_id
+        JOIN fechamentos fe ON fe.id=co.fechamento_id AND fe.empresa_id=$1::uuid
         JOIN contrato_fluxos fl ON fl.contrato_id=co.id
         JOIN contrato_versoes ver ON ver.id=fl.versao_vigente_id
-      WHERE d.empresa_id=$1::uuid AND d.fim_vigencia IS NULL AND v.festa_id<>$2::uuid
+      WHERE f.invalidada_em IS NULL AND f.id<>$2::uuid
         AND left(ver.snapshot->'evento'->>'data',10)<=$3 ORDER BY dia DESC,f.id LIMIT $4 OFFSET $5`,
     [empresaId, festaId, localSaoPaulo(limite).slice(0, 10), PAGINA, pagina * PAGINA])).rows;
     for (const c of candidatas) {

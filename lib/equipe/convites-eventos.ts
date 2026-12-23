@@ -1,4 +1,5 @@
 import type { DbExecutor } from '../db/contracts';
+import { hashTermos, termosDaVaga, type VagaTermos } from './convites-dominio';
 
 export const MSG_CONFLITOS_DEMAIS = 'O profissional tem mais de 50 escalas no mesmo horário. Resolva essas escalas na equipe antes de convidar.';
 export const LIMITE_CONFLITOS = 50;
@@ -52,4 +53,36 @@ export async function vencerSePassou(tx: DbExecutor, empresaId: string, vagaId: 
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
   return r.map(o => o.id);
+}
+
+export const MOTIVO_JA_ESCALADA = 'A pessoa foi escalada direto nesta função.';
+
+/**
+ * Designação direta (r8, P1 do Astra, decisão de Felipe em 23/12/2026: "Pode"): os convites de chamada ABERTA ou ESPERA da
+ * pessoa escalada cujo grupo inclui a vaga da designação são encerrados na mesma transação, com evento (VENCIDA se o prazo já
+ * passou, senão REVOGADA com MOTIVO_JA_ESCALADA). Antes só a leitura tirava a pessoa da chamada, e encerrar depois a vaga da
+ * designação apagava esse efeito. Grupo = mesmos termos (função, tarefas, turno e unidade) com o valor e a compensação da
+ * própria oferta: a vaga da designação já foi conferida aberta e sem remarcação pendente. Só as ofertas da própria pessoa
+ * (as das demais ficam como estão) e quem chama já segura, em ordem de id, todas as vagas da função: as ofertas desta função só
+ * mudam com essas vagas travadas, e os eventos só citam a pessoa, cujo cadastro quem chama já travou.
+ */
+export async function encerrarChamadasDaPessoa(tx: DbExecutor, e: { empresaId: string; festaId: string; vaga: VagaTermos & { funcao: string };
+  prestadorId: string; usuarioId: string }) {
+  const linhas = (await tx.query<{ id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
+    `SELECT o.id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos FROM festa_vaga_ofertas o
+      JOIN festa_vagas w ON w.empresa_id=o.empresa_id AND w.id=o.vaga_id
+    WHERE o.empresa_id=$1::uuid AND w.festa_id=$2::uuid AND w.funcao=$3 AND o.prestador_id=$4::uuid AND o.chamada_id IS NOT NULL
+      AND o.estado IN ('ABERTA','ESPERA') ORDER BY o.id`, [e.empresaId, e.festaId, e.vaga.funcao, e.prestadorId])).rows;
+  const ids = linhas.filter(o => hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
+  if (!ids.length) return 0;
+  const r = (await tx.query<{ id: string; vaga_id: string; reserva_id: string; estado: string; motivo_fim: string; em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t)
+     UPDATE festa_vaga_ofertas x SET estado=CASE WHEN agora.t>=x.prazo THEN 'VENCIDA' ELSE 'REVOGADA' END,encerrada_em=agora.t,
+        motivo_fim=CASE WHEN agora.t>=x.prazo THEN 'Prazo encerrado' ELSE $3 END
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.id=ANY($2::uuid[]) AND x.estado IN ('ABERTA','ESPERA')
+      RETURNING x.id,x.vaga_id,x.reserva_id,x.estado,x.motivo_fim,x.encerrada_em::text AS em`, [e.empresaId, ids, MOTIVO_JA_ESCALADA])).rows;
+  for (const o of r) await eventoConvite(tx, { empresaId: e.empresaId, festaId: e.festaId, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id,
+    prestadorId: e.prestadorId, tipo: o.estado === 'VENCIDA' ? 'OFERTA_VENCIDA' : 'OFERTA_REVOGADA', origem: 'PAINEL', usuarioId: e.usuarioId,
+    dados: { motivo: o.motivo_fim }, criadoEm: o.em });
+  return r.length;
 }

@@ -323,7 +323,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, tokenHash: string, 
     const agora = (await tx.query<{ t: string; no_prazo: boolean }>(`WITH agora AS (SELECT clock_timestamp() AS t)
       SELECT agora.t::text AS t,agora.t<x.prazo AS no_prazo FROM festa_vaga_ofertas x,agora WHERE x.id=$1 AND x.token_hash=$2 AND x.estado='ABERTA'`,
     [o.id, tokenHash])).rows[0];
-    if (!agora?.no_prazo || !ok.ok) return CONVITE_ENCERRADO;
+    // Prazo passado: grava o vencimento da própria oferta com evento ao abrir (r8, P2 do Astra), como já fazia com a ESPERA.
+    if (!agora?.no_prazo) { await vencerPropria(tx, o); return CONVITE_ENCERRADO; }
+    if (!ok.ok) return CONVITE_ENCERRADO;
     const marcou = (await tx.query<{ em: string }>(`UPDATE festa_vaga_ofertas SET link_aberto_em=$3::timestamptz
       WHERE id=$1 AND token_hash=$2 AND estado='ABERTA' AND $3::timestamptz<prazo AND (link_aberto_em IS NULL OR link_aberto_em<link_emitido_em)
       RETURNING link_aberto_em::text AS em`, [o.id, tokenHash, agora.t])).rows[0]?.em;
