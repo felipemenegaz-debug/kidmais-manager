@@ -275,7 +275,7 @@ test('rota do provedor, handler real: simulador só por configuração do servid
       'pagamentos/pix/parcela/banco': { depsPadrao: () => ({ env }) }, 'pagamentos/pix/parcela/log': {}, 'log/rota': { rota: (_: string, f: unknown) => f },
       'pagamentos/pix/parcela/conexao': {
         conectarProvedorPix: async (...a: unknown[]) => { chamadas.push(['conectar', a[3]]); return { ambiente: 'LOCAL', codigoWebhook: 'nao-pode-sair', tokenWebhook: 'nao-pode-sair' }; },
-        desconectarProvedorPix: async (...a: unknown[]) => { chamadas.push(['desconectar', a[4]]); return { cobrancasParaCancelar: 0 }; },
+        desconectarProvedorPix: async (...a: unknown[]) => { chamadas.push(['desconectar', a[4]]); return { cobrancasParaCancelar: 0, cobrancasAntigas: 0 }; },
       },
     }) as unknown as { POST: (r: unknown) => Promise<Response> };
     const r = await POST({ json: async () => corpo, nextUrl: new URL('https://x.test/') });
@@ -292,4 +292,23 @@ test('rota do provedor, handler real: simulador só por configuração do servid
   assert.equal(chamadas.length, 3);
   await rodar({}, { acao: 'desconectar', versao: 2 });
   assert.deepEqual(chamadas[3], ['desconectar', 2]);
+});
+
+test('releitura: frases da cobrança encerrada e da já confirmada, e o aviso de cobranças em aberto ao desconectar', () => {
+  assert.equal(motivoParaConferir(['pay_1:RECEIVED:10000'], 'CANCELADA'), 'Entrou um Pix numa cobrança antiga, que já está encerrada aqui. Veja no Asaas antes de dar baixa.');
+  assert.match(motivoParaConferir(['pay_1:REFUNDED:10000:DEVOLUCAO_1'], 'CANCELADA'), /^O Asaas mostra uma devolução/);
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:10000'], 'ATIVA'), /^O iA\.Fest não conseguiu concluir sozinho/);
+  assert.match(motivoParaConferir(['pay_1:REFUND_IN_PROGRESS:10000'], 'PAGA'), /^Este Pix já foi confirmado aqui, mas o Asaas mostra uma devolução/);
+  assert.match(motivoParaConferir(['pay_1:SEM_PAGAMENTO'], 'PAGA'), /^Este Pix já foi confirmado aqui, mas o Asaas mostra algo diferente/);
+  const tela = readFileSync(new URL('../../../../components/admin/PerfilBaixaAsaas.tsx', import.meta.url), 'utf8');
+  assert.match(tela, /avisoPagaveis\(json\.data\?\.cobrancasAposentadas \?\? 0, json\.data\?\.cobrancasAntigas \?\? 0, true\)/);
+  assert.match(tela, /avisoPagaveis\(conexao\?\.cobrancasAbertas \?\? 0, conexao\?\.cobrancasAntigas \?\? 0, false\)/);
+  assert.match(motivoParaConferir(['AVISO:evt_1', 'pay_1:RECEIVED:10000'], 'CANCELADA'), /^Entrou um Pix numa cobrança antiga/);
+  assert.match(motivoParaConferir(['pay_1:CONFIRMED:10000'], 'CANCELADA'), /^O Asaas mostra um pagamento numa cobrança antiga/);
+  assert.match(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'PAGA'), /mostra algo diferente/);
+  assert.match(motivoParaConferir(['pay_1:CHARGEBACK_REQUESTED:10000:DEVOLUCAO_1'], 'PAGA'), /em disputa.*devolução já está registrada/);
+  assert.doesNotMatch(motivoParaConferir(['pay_1:CHARGEBACK_DISPUTE:10000'], 'PAGA'), /devolução/);
+  assert.match(motivoParaConferir(['pay_1:AWAITING_CHARGEBACK_REVERSAL:10000:DEVOLUCAO_1'], 'CANCELADA'), /em disputa/);
+  assert.doesNotMatch(motivoParaConferir(['pay_1:RECEIVED:9000:DEVOLUCAO_ILEGIVEL'], 'ATIVA'), /devolução/);
+  assert.match(motivoParaConferir(['AVISO:evt_1'], 'CANCELADA'), /^O iA\.Fest não conseguiu concluir sozinho/);
 });

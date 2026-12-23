@@ -5,8 +5,9 @@
  * - O código e o token do webhook são devolvidos UMA vez; o banco guarda só o hash.
  * - Desconectar não apaga nada: aposenta do nosso lado as cobranças abertas (CANCELADA, sem DELETE no provedor) e encerra a
  *   emissão. A credencial fica até não haver cobrança lida pela rotina nem aviso pendente na conta (apagarCredenciaisDrenadas).
- * - Limite aceito (L-B): cobrança terminal (aposentada, PAGA, FALHOU) não é relida nem segura a credencial; aviso do provedor
- *   sobre ela abre CONFERIR sem consulta. Buffet que desconecta e não reconecta deixa de ser acompanhado no provedor.
+ * - Cobrança terminal (aposentada, PAGA, FALHOU) não segura a credencial; aviso do provedor sobre ela abre CONFERIR sem
+ *   consulta. Com a mesma conta conectada, a rotina relê as terminais por um período (conciliacao.ts). Limite aceito: buffet
+ *   que desconecta e não reconecta a mesma conta deixa de ser acompanhado no provedor; a tela diz quantas ficaram em aberto.
  *
  * Ordem única de travas (ninguém inverte): agenda/empresa → fechamento → pagamento → CONEXÃO → cobrança → evento.
  * - emissão: pagamento → conexão FOR SHARE (revalida ATIVA depois da espera) → cobrança; segura até o COMMIT da reserva;
@@ -29,7 +30,8 @@ import { ambienteDaChave, ambientePermitido, criarProvedorAsaas } from '../prove
 import { ProvedorPixError, type AmbienteProvedor, type ProvedorCodigo, type ProvedorPix } from '../provedor/contrato.ts';
 import { cifrarCredencialPix, decifrarCredencialPix } from '../provedor/credencial.ts';
 import { falsoPermitido, simuladorLocal } from '../provedor/falso.ts';
-import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
+import { escopoPix, hojeBrasilia, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
+import { STATUS_CREDITO } from './decisao.ts';
 import { acessoComercialPermite, exigirReautenticacaoNaTransacao, exigirSessaoIdentificada, noTenantComSessaoVigente, quemAgeAindaPode } from './autorizacao.ts';
 
 /** Texto curto da recusa comercial (o detalhe da situação fica na tela de Assinatura). */
@@ -156,17 +158,38 @@ export async function conectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin, em
   return { conexaoId, codigoWebhook: codigo, tokenWebhook: token, ambiente };
 }
 
+/**
+ * Cobranças que a família talvez ainda consiga pagar no Asaas (nada é cancelado lá). abertas: as que o desconectar encerra.
+ * antigas: já encerradas aqui, da mesma conta (qualquer versão), com QR entregue e ainda válido (mesma regra de
+ * qrVencido) e sem crédito visto no próprio id; a excluída no provedor não conta. O banco não sabe se o buffet as cancelou no Asaas: a tela diz que "podem" estar abertas.
+ */
+async function cobrancasPagaveis(tx: DbExecutor, empresaId: string, conexaoId: string, agora: Date) {
+  const r = (await tx.query<{ abertas: number; antigas: number }>(
+    `SELECT count(*) FILTER (WHERE c.estado IN ('CRIANDO', 'INCERTA', 'ATIVA'))::int AS abertas,
+            count(*) FILTER (WHERE c.estado IN ('CANCELADA', 'EXPIRADA') AND c.motivo_cancelamento <> 'EXCLUIDA_NO_PROVEDOR' AND c.copia_e_cola IS NOT NULL
+              AND coalesce(c.expira_em > $3::timestamptz, c.vencimento >= $4::date)
+              AND NOT EXISTS (SELECT 1 FROM pix_cobranca_vistos f WHERE f.cobranca_id = c.id AND f.tipo = 'FATO' AND split_part(f.valor, ':', 1) = c.id_externo
+                               AND split_part(f.valor, ':', 2) = ANY($5::text[])))::int AS antigas
+       FROM empresa_pix_provedor a
+       JOIN empresa_pix_provedor d ON d.empresa_id = a.empresa_id AND d.provedor = a.provedor AND d.ambiente = a.ambiente AND d.conta_id = a.conta_id
+       JOIN parcela_cobrancas_pix c ON c.empresa_id = d.empresa_id AND c.conexao_id = d.id
+      WHERE a.empresa_id = $1::uuid AND a.id = $2::uuid`, [empresaId, conexaoId, agora.toISOString(), hojeBrasilia(agora), [...STATUS_CREDITO]])).rows[0];
+  return { abertas: Number(r.abertas), antigas: Number(r.antigas) };
+}
+
 export type EstadoConexaoPix =
   | { ok: true; instalado: false; podeGerir: boolean }
   | { ok: true; instalado: true; podeGerir: boolean; podeConectar: boolean; emissaoLigada: boolean; conexao: null | {
-      versao: number; comErro: boolean; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null } }
+      versao: number; comErro: boolean; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; conectadaEm: string; conectadaPor: string | null; pixAConfirmar: number | null;
+      /** Só para quem pode desconectar: em aberto aqui e, à parte, já encerradas aqui que ainda podem estar abertas no Asaas. */
+      cobrancasAbertas: number | null; cobrancasAntigas: number | null } }
   | { ok: false; motivo: 'ASSINATURA_NECESSARIA' };
 
 /**
  * C2: estado da conexão para a tela do Perfil. Lê SÓ colunas sem segredo (nunca COLUNAS_CONEXAO, credencial ou hash do
  * webhook). Qualquer vínculo ativo lê (como a chave Pix estática); a contagem da lista só vai para quem lê o Financeiro;
  * podeGerir = Gestão (desconectar); podeConectar = Gestão com acesso COMPLETO. Mesmas checagens de sessão das ações
- * (identificada e vigente). Em BLOQUEADO só a Gestão lê, e só o mínimo para desconectar (sem nome nem contagem).
+ * (identificada e vigente). Em BLOQUEADO só a Gestão lê, e só o mínimo para desconectar (sem nome nem contagem da lista; a das cobranças que seguem pagáveis vai).
  * Conexão COM_ERRO também aparece (ela segura a vaga da empresa e precisa do desconectar). `versao` volta no pedido de
  * desconexão. emissaoLigada: a família já paga pela cobrança do Asaas? (PIX_PARCELA_PROVEDOR_ENABLED)
  */
@@ -180,15 +203,16 @@ export async function estadoConexaoPix(deps: DepsPix, sessao: SessaoAdmin, empre
     const empresaId = tenant.empresaComprovada;
     await escopoPix(t, empresaId);
     const base = { ok: true, instalado: true, podeGerir, podeConectar: podeGerir && await acessoComercialPermite(t, tenant, 'POST'), emissaoLigada: flagLigada('PIX_PARCELA_PROVEDOR_ENABLED', deps.env) } as const;
-    const linha = (await t.query<{ versao: number; estado: string; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; criado: string; por: string | null }>(
-      `SELECT c.versao, c.estado, c.provedor, c.ambiente, to_char(c.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS criado, u.nome AS por
+    const linha = (await t.query<{ id: string; versao: number; estado: string; provedor: ProvedorCodigo; ambiente: AmbienteProvedor; criado: string; por: string | null }>(
+      `SELECT c.id::text, c.versao, c.estado, c.provedor, c.ambiente, to_char(c.criado_em AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS criado, u.nome AS por
          FROM empresa_pix_provedor c LEFT JOIN usuarios_administrativos u ON u.id = c.criado_por
         WHERE c.empresa_id = $1::uuid AND c.estado <> 'DESCONECTADA'`, [empresaId])).rows[0];
     if (!linha) return { ...base, conexao: null };
     const pixAConfirmar = podeLer && podeLerFinanceiro(tenant) ? Number((await t.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM pix_a_conferir WHERE empresa_id = $1::uuid AND estado = 'ABERTO'`, [empresaId])).rows[0].n) : null;
+    const pagaveis = podeGerir ? await cobrancasPagaveis(t, empresaId, linha.id, deps.agora()) : null;
     return { ...base, conexao: { versao: Number(linha.versao), comErro: linha.estado === 'COM_ERRO', provedor: linha.provedor, ambiente: linha.ambiente, conectadaEm: linha.criado,
-      conectadaPor: podeLer ? linha.por : null, pixAConfirmar } };
+      conectadaPor: podeLer ? linha.por : null, pixAConfirmar, cobrancasAbertas: pagaveis?.abertas ?? null, cobrancasAntigas: pagaveis?.antigas ?? null } };
   }));
 }
 
@@ -237,6 +261,7 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
     await t.query(
       `UPDATE empresa_pix_provedor SET estado = 'DESCONECTADA', desconectado_por = $2::uuid, desconectado_em = clock_timestamp() WHERE id = $1::uuid`,
       [conexao.id, sessao.usuario_id]);
+    const { antigas } = await cobrancasPagaveis(t, empresaId, conexao.id, deps.agora());
     const marcadas = (await t.query(
       `UPDATE parcela_cobrancas_pix SET estado = 'CANCELADA', motivo_cancelamento = coalesce(motivo_cancelamento, 'DESCONECTADA')
         WHERE conexao_id = $1::uuid AND estado IN ('CRIANDO', 'INCERTA', 'ATIVA')`, [conexao.id])).rowCount ?? 0;
@@ -245,7 +270,7 @@ export async function desconectarProvedorPix(deps: DepsPix, sessao: SessaoAdmin,
       dadosAntes: { estado: conexao.estado }, dadosDepois: { estado: 'DESCONECTADA', cobrancasParaCancelar: marcadas },
       origem: 'ADMIN_PIX', requestId: ctx.requestId, ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null,
     }, t);
-    return { conexaoId: conexao.id, cobrancasParaCancelar: marcadas };
+    return { conexaoId: conexao.id, cobrancasParaCancelar: marcadas, cobrancasAntigas: antigas };
   }));
 }
 

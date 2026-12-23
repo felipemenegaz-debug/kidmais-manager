@@ -45,7 +45,7 @@ export type Observacao = {
 export type DadosCredito = { taxaCentavos: number; recebidoEm: string };
 
 /**
- * Só CRIANDO, INCERTA e ATIVA são lidas (desenho reduzido). APOSENTAR: a ATIVA excluída no provedor (ou ausente na leitura
+ * decidir: só CRIANDO, INCERTA e ATIVA (as encerradas usam decidirEncerrada). APOSENTAR: a ATIVA excluída no provedor (ou ausente na leitura
  * completa) é aposentada do nosso lado. LIGAR: grava o id achado pela referência (CRIANDO ou INCERTA). PRONTO: o crédito
  * exato e os dados para a sugestão da linha.
  */
@@ -123,9 +123,9 @@ export function completa(o: Observacao) {
     && versoesDe(o).every((p) => !STATUS_CREDITO.has(p.status) || typeof o.devolucao.get(p.id) === 'number');
 }
 
-/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404) ou '<status>:<valor>' com os sufixos que houver. */
+/** '<id>:<situação>': SEM_PAGAMENTO (pendente, vencida, 404), DEVOLUCAO_1 (em aberto, mas com devolução mostrada na própria cobrança) ou '<status>:<valor>' com os sufixos que houver. */
 export function evidenciaDe(p: CobrancaProvedor, referencia: string, devolucao: number | 'FALHOU' | undefined) {
-  if (emAberto(p.status)) return `${p.id}:SEM_PAGAMENTO`;
+  if (emAberto(p.status)) return p.devolucoesVistas === 'SIM' ? `${p.id}:DEVOLUCAO_1` : `${p.id}:SEM_PAGAMENTO`;
   return `${p.id}:${p.status}:${p.valorCentavos}${p.excluida ? ':EXCLUIDA' : ''}${typeof devolucao === 'number' && devolucao > 0 ? `:DEVOLUCAO_${devolucao}` : ''}`
     + `${p.devolucoesVistas === 'SIM' ? ':DEVOLUCAO_NA_COBRANCA' : ''}${p.devolucoesVistas === 'ILEGIVEL' ? ':DEVOLUCAO_ILEGIVEL' : ''}`
     + `${p.billingType !== 'PIX' ? ':NAO_PIX' : ''}${p.referencia !== referencia ? ':OUTRA_REFERENCIA' : ''}`;
@@ -173,10 +173,59 @@ function cabeNoNormal(c: CobrancaObservada, p: CobrancaProvedor) {
       return exato && !p.excluida && ['PENDING', 'OVERDUE', 'CONFIRMED', 'RECEIVED'].includes(p.status);
     case 'ATIVA':
       return principal && (emAberto(p.status) || (!p.excluida && (p.status === 'RECEIVED' || p.status === 'CONFIRMED')));
-    // Os demais estados não são lidos pela rotina; o clique numa cobrança que deixou de ser ATIVA recusa antes de gravar.
+    // Os demais estados têm regra própria na rotina (decidirEncerrada); o clique numa cobrança que deixou de ser ATIVA recusa antes de gravar.
     default:
       return false;
   }
+}
+
+/**
+ * O que a equipe já viu desta cobrança, para a releitura não reabrir o que ela conferiu nem esconder o que é novo:
+ * - devolução: vale a MAIOR contagem já vista por pagamento, qualquer que seja o status e a fonte; só uma contagem maior é nova;
+ * - disputa: fato à parte, mesmo num pagamento já devolvido em parte;
+ * - o pagamento em si (valor, apagada, não Pix, outra referência, ainda só confirmado): comparado sempre, com ou sem devolução;
+ * - o resto: o próprio texto, sem os marcadores de devolução (o ilegível não descreve nada).
+ */
+function lerFato(fato: string) {
+  const texto = fato.replace(/:DEVOLUCAO_(\d+|NA_COBRANCA|ILEGIVEL)/g, '');
+  const [id, status = '', ...resto] = texto.split(':');
+  const contagem = Number(/:DEVOLUCAO_(\d+)/.exec(fato)?.[1] ?? 0);
+  const devolucoes = contagem || (fato.includes(':DEVOLUCAO_NA_COBRANCA') || /^(REFUND|PARTIALLY_REFUNDED)/.test(status) ? 1 : 0);
+  const pagamento = resto.length ? [...(status === 'CONFIRMED' ? [status] : []), ...resto].join(':') : null;
+  return { id, texto, devolucoes, disputa: status.includes('CHARGEBACK'), pagamento };
+}
+
+export function fatosNovos(evidencias: readonly string[], vistos: readonly string[]) {
+  const antes = vistos.map(lerFato);
+  return evidencias.filter((e) => {
+    const f = lerFato(e);
+    const doId = antes.filter((a) => a.id === f.id);
+    if (!f.devolucoes && !f.disputa) return !antes.some((a) => a.texto === f.texto);
+    return f.devolucoes > Math.max(0, ...doId.map((a) => a.devolucoes)) || (f.disputa && !doId.some((a) => a.disputa))
+      || (f.pagamento !== null && !doId.some((a) => a.pagamento === f.pagamento));
+  });
+}
+
+/**
+ * Releitura de cobrança encerrada do nosso lado (CANCELADA, EXPIRADA) ou já confirmada (PAGA): só NADA ou CONFERIR, nunca
+ * PRONTO nem mudança na cobrança. Só com todas as fontes respondidas: aqui ninguém espera um clique, e meia leitura descreveria
+ * a mesma devolução com outro texto e reabriria o que a equipe já conferiu; a próxima volta tenta de novo. Encerrada: qualquer
+ * coisa além de "em aberto" (crédito, devolução, disputa, situação desconhecida). PAGA: o mesmo, menos o próprio crédito
+ * confirmado, e também o sumiço desse crédito (CREDITO_SUMIU).
+ */
+export function decidirEncerrada(c: CobrancaObservada, o: Observacao): Extract<Decisao, { acao: 'NADA' | 'CONFERIR' }> {
+  const confirmado = (p: CobrancaProvedor) => c.estado === 'PAGA' && p.id === c.idExterno && p.status === 'RECEIVED' && !p.excluida
+    && p.referencia === c.id && p.billingType === 'PIX' && p.valorCentavos === c.valorCentavos;
+  if (!completa(o)) return { acao: 'NADA' };
+  const versoes = versoesDe(o);
+  // O crédito confirmado não está mais lá: 404 ou de volta a "em aberto" (devolvido ou disputado já é evidência própria).
+  const sumiu = c.estado === 'PAGA' && !versoes.some((p) => p.id === c.idExterno && !emAberto(p.status));
+  const anormal = o.busca === 'LISTA_LONGA' || Boolean(o.avisadosDemais)
+    || versoes.some((p) => comDevolucao(o, p.id) || p.devolucoesVistas === 'SIM' || !(emAberto(p.status) || confirmado(p)))
+    || sumiu;
+  if (!anormal) return { acao: 'NADA' };
+  // "Sem pagamento" de uma cobrança em aberto ao lado não entra: seria um fato novo sem novidade.
+  return { acao: 'CONFERIR', evidencias: [...(sumiu ? [`${c.idExterno}:CREDITO_SUMIU`] : []), ...evidenciasDe(c, o).filter((e) => !e.endsWith(':SEM_PAGAMENTO'))] };
 }
 
 export function decidir(c: CobrancaObservada, o: Observacao, agora: Date): Decisao {

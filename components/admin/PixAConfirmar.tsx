@@ -12,7 +12,7 @@ export type LinhaPix = {
   linhaId: string; revisao: number; tipo: 'PRONTO' | 'CONFERIR';
   parcelaId: string; numeroParcela: number; totalParcelas: number;
   cliente: string; festa: string; dataEvento: string | null;
-  valorCentavos: number; vencimento: string; evidencias: string[];
+  valorCentavos: number; vencimento: string; evidencias: string[]; cobrancaEstado: string;
   sugestao: { valorCentavos: number; taxaCentavos: number; pagoEm: string } | null;
 };
 type Acao = 'confirmar' | 'ja-conferi';
@@ -159,14 +159,16 @@ export function PixAConfirmar({ selecionada, aoSelecionar, aoMudar, aoLinhas }: 
     {aviso && <p className={styles.sucesso} role="status">{aviso}</p>}
     {linhas.length > 0 && <section className={styles.pixFaixa} aria-labelledby="pix-a-confirmar-titulo">
       <h2 id="pix-a-confirmar-titulo">Pix a confirmar ({linhas.length}{mais ? '+' : ''})</h2>
-      <p className={styles.vazio}>O Asaas avisou que estes Pix entraram. Confira e confirme para dar baixa na parcela.</p>
+      <p className={styles.vazio}>{linhas.every((l) => l.tipo === 'PRONTO')
+        ? 'O Asaas avisou que estes Pix entraram. Confira e confirme para dar baixa na parcela.'
+        : 'O Asaas mostrou movimento nestes Pix. Confirme os que estão prontos e confira os outros no Asaas.'}</p>
       <ul className={styles.pixLista}>{linhas.map((l) => <li key={l.linhaId} data-tipo={l.tipo}>
         <div className={styles.pixQuem}>
           <strong>{l.cliente}</strong>
           <span>{identificacao(l)}</span>
           <em className={styles.pixSelo} data-tipo={l.tipo}>{l.tipo === 'PRONTO' ? 'Pronto para confirmar' : 'Precisa conferir'}</em>
         </div>
-        {l.tipo === 'CONFERIR' && <p className={styles.pixMotivo}>{motivoParaConferir(l.evidencias)}</p>}
+        {l.tipo === 'CONFERIR' && <p className={styles.pixMotivo}>{motivoParaConferir(l.evidencias, l.cobrancaEstado)}</p>}
         <div className={styles.pixValor}>
           {l.tipo === 'PRONTO' && l.sugestao
             ? <><strong>{reaisDe(l.sugestao.valorCentavos)}</strong><span>Pago em {diaCurto(l.sugestao.pagoEm)} · tarifa {reaisDe(l.sugestao.taxaCentavos)} · líquido {reaisDe(l.sugestao.valorCentavos - l.sugestao.taxaCentavos)}</span></>

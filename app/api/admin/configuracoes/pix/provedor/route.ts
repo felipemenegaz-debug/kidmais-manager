@@ -47,7 +47,7 @@ export const POST = rota("/api/admin/configuracoes/pix/provedor", async function
     const deps = depsPadrao({ log: registrarEventoPixParcela });
     if (lido.data.acao === "desconectar") {
       const r = await desconectarProvedorPix(deps, sessao, empresa, ctx, lido.data.versao);
-      return jsonNoStore({ ok: true, data: { desconectada: true, cobrancasAposentadas: r.cobrancasParaCancelar } });
+      return jsonNoStore({ ok: true, data: { desconectada: true, cobrancasAposentadas: r.cobrancasParaCancelar, cobrancasAntigas: r.cobrancasAntigas } });
     }
     // Ensaio local: o simulador só entra por configuração explícita do servidor (nunca pelo pedido nem num deploy).
     const provedor = simuladorEscolhido(deps.env) ? "FALSO" as const : "ASAAS" as const;
