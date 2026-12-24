@@ -141,6 +141,8 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
   // Rede fora da transação.
   let criada: CobrancaProvedor | null = null;
   let qr: QrCodeProvedor | null = null;
+  // Cobrança devolvida em nome de outro cliente (`customer` diferente do enviado): nenhum QR sai e a equipe confere.
+  let deOutroCliente = false;
   let falha: 'FALHOU' | 'INCERTA' | null = null;
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   // r26 P2: ou a situação comercial deixou de permitir emitir (EMISSAO_SUSPENSA) antes do POST /payments.
@@ -203,8 +205,10 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     if (!agora.conexao) { parada = agora.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
     postIniciado = true;
     criada = await provedor.criarCobranca({ cliente, valorCentavos: preparada.valorCentavos, vencimento: preparada.vencimento, descricao: `Parcela ${preparada.numero}`, referencia: preparada.cobrancaId });
+    // `customer` ausente na resposta segue aceito (campo omitido); presente e diferente = divergência.
+    deOutroCliente = criada.cliente !== undefined && criada.cliente !== cliente;
     // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
-    if (pagavelComoPix(criada)) {
+    if (!deOutroCliente && pagavelComoPix(criada)) {
       try {
         qr = await provedor.qrCode(criada.id, preparada.valorCentavos);
       } catch {
@@ -245,11 +249,11 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
       return { ok: false, motivo: falha === 'FALHOU' ? (falhaLocal ? 'PIX_INDISPONIVEL' : 'PROVEDOR_RECUSOU') : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
-    if (!pagavelComoPix(criada!)) {
-      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta, nenhum QR sai e a
+    if (deOutroCliente || !pagavelComoPix(criada!)) {
+      // Voltou com a nossa referência sem poder ser paga como Pix, ou em nome de outro cliente: grava o id, aposenta, nenhum QR sai e a
       // equipe recebe a linha CONFERIR.
-      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = 'NAO_PAGAVEL_COMO_PIX' WHERE id = $1::uuid`,
-        [atual.id, criada!.id]);
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = $3 WHERE id = $1::uuid`,
+        [atual.id, criada!.id, deOutroCliente ? 'CLIENTE_DIVERGENTE' : 'NAO_PAGAVEL_COMO_PIX']);
       const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
       await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada!, c.id, undefined)] }, deps.log);
       deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });

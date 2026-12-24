@@ -492,7 +492,7 @@ test("parcela de contrato aparece só na empresa dona e a baixa parcial respeita
     assert.deepEqual([semSaldo.saldoInicialCentavos, semSaldo.saldoFinalCentavos, semSaldo.motivoSaldo], [null, null, "SEM_ABERTURA"]);
     assert.equal(semSaldo.movimentoPeriodoCentavos, -1000);
     const temAbertura = (await db.query<{ ok: boolean }>("SELECT to_regclass('public.financeiro_aberturas') IS NOT NULL AS ok")).rows[0]?.ok;
-    assert.equal(temAbertura, process.env.KIDMAIS_POSTGRES_MODELO === "121", "a 121 existe só no modelo 121");
+    assert.equal(temAbertura, ["121", "166"].includes(process.env.KIDMAIS_POSTGRES_MODELO ?? ""), "a 121 existe só nos modelos 121 e 166 (que a contém)");
     if (temAbertura) {
       await db.query(
         `INSERT INTO financeiro_aberturas (empresa_id, versao, data_base, saldo, justificativa, conjunto_hash, chave_idempotencia, criado_por)

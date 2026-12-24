@@ -3495,3 +3495,60 @@ test("166 C2 r4: GET e POST do Pix da família não cruzam travas com a revogaç
     await R.fechar();
   }
 });
+
+test("cobrança devolvida em nome de outro cliente: nenhum QR sai, a cobrança é aposentada com o id e a equipe confere; a parcela fica bloqueada", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-cliente-divergente");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    R.sim.proximaCriacao({ customer: "cus_de_outra_pessoa" });
+    const buscasDeQr = () => R.sim.chamadas.filter((x) => x.caminho.endsWith("/pixQrCode")).length;
+    const qrAntes = buscasDeQr();
+    const r = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+    assert.equal(r.ok, false);
+    assert.equal((r as { motivo: string }).motivo, "PIX_EM_CONFERENCIA");
+    assert.equal(buscasDeQr(), qrAntes, "o QR nem é buscado");
+    const guardada = async () => (await R.db.query<{ estado: string; motivo: string; externo: string | null; qr: string | null }>(
+      `SELECT estado, motivo_cancelamento AS motivo, id_externo AS externo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
+    const [g] = await guardada();
+    assert.equal(g.estado, "CANCELADA");
+    assert.equal(g.motivo, "CLIENTE_DIVERGENTE");
+    assert.ok(g.externo, "o id do provedor fica gravado");
+    assert.equal(g.qr, null);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR");
+    // A conciliação que reencontra a cobrança não a reabre nem grava QR; a parcela segue bloqueada, sem novo POST.
+    const posts = postsDeCobranca(R.sim);
+    await conciliarEmpresa(R.deps(), E.id);
+    assert.deepEqual(await guardada(), [g]);
+    assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_CONFERENCIA" });
+    assert.equal(postsDeCobranca(R.sim), posts);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("ciclo com reservas vencidas: a visita sem trabalho solta a reserva, e a outra vencida com cobrança em aberto recebe a vez no ciclo seguinte (lote 1)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E: vazia } = await R.empresa("cred-vencida-vazia");
+    const { E: comPix } = await R.empresa("cred-vencida-com-pix");
+    await R.emitida(comPix);
+    // Só estas duas entre as vencidas; as demais ficam com reserva viva (fora da seleção).
+    await R.db.query(`UPDATE pix_conciliacao_rodadas SET dono = gen_random_uuid(), reservada_ate = clock_timestamp() + interval '1 hour'`);
+    const vencer = (id: string, minutos: number) => R.db.query(
+      `UPDATE pix_conciliacao_rodadas SET reservada_ate = clock_timestamp() - make_interval(mins => $2), concluida_em = NULL WHERE empresa_id = $1::uuid`, [id, minutos]);
+    await vencer(vazia.id, 20);
+    await vencer(comPix.id, 10);
+    const linha = async (id: string) => (await R.db.query<{ dono: string | null; ate: Date | null; fim: Date | null }>(
+      `SELECT dono::text, reservada_ate AS ate, concluida_em AS fim FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid`, [id])).rows[0];
+    assert.equal(await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, 1), 0, "a mais antiga não tem trabalho");
+    const solta = await linha(vazia.id);
+    assert.equal(solta.dono, null, "reserva vencida solta");
+    assert.equal(solta.ate, null);
+    assert.ok(solta.fim, "vai para o fim do rodízio");
+    assert.equal(await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, 1), 1, "a vencida com cobrança recebe a vez");
+    assert.ok((await linha(comPix.id)).fim);
+  } finally {
+    await R.fechar();
+  }
+});
