@@ -774,6 +774,83 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       await assert.rejects(exportar(opA.u, "ADMINISTRATIVO", A), /PAPEL_NAO_AUTORIZADO|Gestão/);
     });
 
+    // ---------------------------------------------------------------- Remoção dos dados a pedido (D-EF-8)
+    await t.test("remoção a pedido: quem nunca trabalhou perde tudo; quem trabalhou mantém só o nome do pagamento; histórico sem nome nem motivo escrito", async () => {
+      const rem = exigirCjs(resolve(raiz, "lib/equipe/remocao-dados.ts")) as { consultarRemocao(id: string, ctx: Ctx): Promise<{ revisao: number; nomeFicaAte: string | null; impede: string | null }>; removerDados(id: string, raw: unknown, ctx: Ctx): Promise<R> };
+      const previa = (id: string, g = gA) => naTela(c1, () => rem.consultarRemocao(id, g.ctx()));
+      const remover = (id: string, corpo: R, g = gA, c = c1) => naTela(c, () => rem.removerDados(id, { chave: randomUUID(), ...corpo }, g.ctx()));
+      const visto = async (id: string) => { const { impede: _i, ...x } = await previa(id); void _i; return x; };
+      const cadastro = (id: string) => um("SELECT nome,telefone,funcoes,valor_padrao_centavos AS valor,ativo FROM prestadores WHERE id=$1::uuid", [id]);
+      const rastro = async (nome: string) => Number((await um(`SELECT (SELECT count(*) FROM festa_equipe_eventos WHERE dados::text LIKE '%'||$1||'%') + (SELECT count(*) FROM festa_designacoes WHERE motivo_fim LIKE '%'||$1||'%')
+        + (SELECT count(*) FROM festa_vagas WHERE encerrada_motivo LIKE '%'||$1||'%') AS n`, [nome])).n);
+      const p = await festaFormal(A), completo = { telefone: "(61) 90000-7001", funcoes: ["Monitor"], valorPadraoCentavos: 17000 };
+      const zeca = (await novoPrestador({ nome: "Zeca Removível Sintético", ...completo })).prestadorId, rui = (await novoPrestador({ nome: "Rui Removível Sintético", ...completo })).prestadorId, lia = (await novoPrestador({ nome: "Lia Fica Sintética", ...completo })).prestadorId;
+      const nova = async () => (await cmd(p.festaId, { acao: "criar_vaga", versaoId: p.versao, funcao: "Monitor", data: p.data, horaInicio: "15:00", horaFim: "19:00" }) as { vagaId: string }).vagaId;
+      const rev = async (id: string) => vaga(await ler(p.festaId), id).revisao;
+      const designar = async (id: string, quem: string, motivo = "") => cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId: id, revisao: await rev(id), prestadorId: quem, motivo, confirmarAvisos: true });
+      const v1 = await nova(), v2 = await nova();
+      await designar(v1, zeca);
+      assert.match((await previa(zeca)).impede!, /ainda está escalada/);
+      await assert.rejects(remover(zeca, await visto(zeca)), erro(409, /ainda está escalada/));
+      // Saiu antes da festa, com motivo escrito à mão: nunca trabalhou. A vaga 2 foi encerrada com outro motivo sobre ele.
+      await designar(v1, lia, "Zeca Removível Sintético ficou doente");
+      await designar(v2, zeca);
+      await cmd(p.festaId, { acao: "encerrar_vaga", versaoId: p.versao, vagaId: v2, revisao: await rev(v2), motivo: "Zeca Removível Sintético desistiu" });
+      assert.ok(await rastro("Zeca Removível") >= 5, "o conferidor enxerga o nome antes");
+
+      // Só a Gestão desta empresa; tela antiga e situação diferente recusam sem mudar nada.
+      await assert.rejects(previa(zeca, opA), erro(403, /Somente a Gestão/));
+      await assert.rejects(remover(zeca, await visto(zeca), opA), erro(403, /Somente a Gestão/));
+      await assert.rejects(remover(zeca, await visto(zeca), gB), erro(404));
+      await assert.rejects(remover(zeca, { revisao: 99, nomeFicaAte: null }), erro(409, /alterado por outra operação/));
+      await assert.rejects(remover(zeca, { revisao: 1, nomeFicaAte: "2031-01-01" }), erro(409, /situação desta pessoa mudou/));
+      assert.equal((await cadastro(zeca)).nome, "Zeca Removível Sintético");
+
+      const corpo = { ...await visto(zeca), chave: randomUUID() };
+      assert.equal(corpo.nomeFicaAte, null);
+      const feito = await remover(zeca, corpo);
+      assert.deepEqual(await remover(zeca, corpo), feito, "a repetição devolve o mesmo resultado");
+      assert.deepEqual(await cadastro(zeca), { nome: "Profissional removido", telefone: null, funcoes: [], valor: null, ativo: false });
+      assert.equal(await rastro("Zeca Removível"), 0, "nenhum nome nos eventos nem nos motivos");
+      const e = await ler(p.festaId);
+      assert.equal(vaga(e, v1).titular?.nome, "Lia Fica Sintética");
+      assert.deepEqual(vaga(e, v1).historico.map((h) => h.motivoFim), ["Texto removido a pedido do profissional.", null]);
+      assert.ok(JSON.stringify(e.eventos).includes("Lia Fica Sintética"), "o nome da outra pessoa continua");
+      // O cadastro não volta: editar e remover de novo recusam; a lista marca.
+      await assert.rejects(naTela(c1, () => eq.comandarPrestador({ acao: "editar", chave: randomUUID(), id: zeca, revisao: 2, tipo: "PESSOA", nome: "Zeca", funcoes: [], ativo: true }, gA.ctx())), erro(409, /já foram removidos/));
+      await assert.rejects(remover(zeca, { revisao: 2, nomeFicaAte: null }), erro(409, /já foram removidos/));
+      const lista = (await naTela(c1, () => eq.consultarPrestadores(gA.ctx(), { incluirInativos: true }))).prestadores;
+      assert.deepEqual([zeca, lia].map((id) => lista.find((x) => x.id === id)?.dadosRemovidos), [true, undefined]);
+
+      // Rui trabalhou há 10 dias: telefone, funções e valor padrão saem; nome, escala e valor combinado ficam por 5 anos.
+      const v3 = await nova(); await designar(v3, rui);
+      await c3.query("UPDATE festa_vagas SET inicio=clock_timestamp()-interval '10 days',fim=clock_timestamp()-interval '10 days'+interval '4 hours' WHERE id=$1::uuid", [v3]);
+      const ate = (await um("SELECT to_char(fim AT TIME ZONE 'America/Sao_Paulo'+interval '5 years','YYYY-MM-DD') AS d FROM festa_vagas WHERE id=$1::uuid", [v3])).d;
+      assert.deepEqual(await visto(rui), { revisao: 1, nomeFicaAte: ate });
+      await remover(rui, await visto(rui));
+      assert.deepEqual(await cadastro(rui), { nome: "Rui Removível Sintético", telefone: null, funcoes: [], valor: null, ativo: false });
+      assert.equal(await rastro("Rui Removível"), 0, "o nome fica só no cadastro");
+      const t3 = vaga(await ler(p.festaId), v3).titular!;
+      assert.deepEqual([t3.nome, t3.valorCentavos], ["Rui Removível Sintético", 17000], "o registro do pagamento continua");
+      // Trabalhou há mais de 5 anos: nada a comprovar, o nome sai.
+      const eva = (await novoPrestador({ nome: "Eva Antiga Sintética" })).prestadorId, v4 = await nova(); await designar(v4, eva);
+      await c3.query("UPDATE festa_vagas SET inicio=clock_timestamp()-interval '6 years',fim=clock_timestamp()-interval '6 years'+interval '4 hours' WHERE id=$1::uuid", [v4]);
+      assert.equal((await visto(eva)).nomeFicaAte, null);
+
+      // Escalar e remover ao mesmo tempo: quem chega primeiro vale e o outro recusa; nunca escalada com dados removidos.
+      const ivo = (await novoPrestador({ nome: "Ivo Corrida Sintético" })).prestadorId, v5 = await nova(), r5 = await rev(v5), vi = await visto(ivo);
+      const [p1, p2, p3] = [await pid(c1), await pid(c2), await pid(c3)];
+      await c3.query("BEGIN"); await c3.query("SELECT 1 FROM prestadores WHERE id=$1::uuid FOR UPDATE", [ivo]);
+      const escala = cmd(p.festaId, { acao: "designar", versaoId: p.versao, vagaId: v5, revisao: r5, prestadorId: ivo, confirmarAvisos: true }); escala.catch(() => undefined);
+      await esperarBloqueio(c3, p1, p3);
+      const remocao = remover(ivo, vi, gA2, c2); remocao.catch(() => undefined);
+      await esperarBloqueio(c3, p2, p1);
+      await c3.query("COMMIT");
+      await escala;
+      await assert.rejects(remocao, erro(409, /ainda está escalada/));
+      assert.deepEqual(await cadastro(ivo).then((x) => [x.nome, x.ativo]), ["Ivo Corrida Sintético", true]);
+    });
+
     // ---------------------------------------------------------------- Planos
     await t.test("planos: Essencial cadastra e escala; histórico visível após mudar de plano; nenhum erro genérico", async () => {
       const E = await emTx(() => empresa(c3, "Buffet Equipe Essencial sintético"));

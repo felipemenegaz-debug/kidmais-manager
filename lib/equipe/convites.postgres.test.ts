@@ -1390,6 +1390,35 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), pub.CONVITE_ENCERRADO);
     });
 
+    await t.test("D-EF-8: remover os dados revoga o convite aberto, retira da lista e tira o nome do histórico; aceite com compensação mantém o nome do pagamento", async () => {
+      const rem = exigirCjs(resolve(raiz, "lib/equipe/remocao-dados.ts")) as { consultarRemocao(id: string, ctx: ReturnType<P["ctx"]>): Promise<{ revisao: number; nomeFicaAte: string | null }>; removerDados(id: string, raw: unknown, ctx: ReturnType<P["ctx"]>): Promise<R> };
+      const remover = async (id: string) => {
+        const { revisao, nomeFicaAte } = await naTela(c1, () => rem.consultarRemocao(id, gA.ctx()));
+        return naTela(c1, () => rem.removerDados(id, { chave: randomUUID(), revisao, nomeFicaAte }, gA.ctx()));
+      };
+      const rastro = async (nome: string) => Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE dados::text LIKE '%'||$1||'%'", [nome])).n);
+      const p = await festaFormal(A), v = await novaVaga(p), v2 = await novaVaga(p);
+      const gil = await prestador("Gil Convidado Sintético", gA, "61900007002"), noe = await prestador("Noé Fica Sintético");
+      const o = await oferta(p, v, await reservaAprovada(p, v, gil));
+      await cmd(p, { acao: "adicionar_reserva", vagaId: v, prestadorId: noe }); await cmd(p, { acao: "adicionar_reserva", vagaId: v2, prestadorId: gil });
+      assert.ok(await rastro("Gil Convidado") > 0);
+      assert.equal((await remover(gil)).nomeFicaAte, null);
+      assert.equal(await estado(o.ofertaId), "REVOGADA");
+      assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), pub.CONVITE_ENCERRADO);
+      assert.equal(await rastro("Gil Convidado"), 0); assert.ok(await rastro("Noé Fica") > 0);
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_reservas WHERE prestador_id = $1::uuid AND removida_em IS NULL", [gil])).n), 0, "fora das listas");
+      assert.ok(!JSON.stringify(await ler(p)).includes("Gil Convidado"));
+      // Aceitou com compensação combinada e saiu antes da festa: o nome fica para comprovar o que for devido.
+      const p2 = await festaFormal(A), v3 = await novaVaga(p2), rita = await prestador("Rita Compensada Sintética"), o3 = await oferta(p2, v3, await reservaAprovada(p2, v3, rita));
+      assert.equal((await publico({ acao: "aceitar", segredo: o3.segredo, termos: await termosDe(o3.segredo) })).situacao, "ACEITA");
+      await assert.rejects(remover(rita), erro(409, /ainda está escalada/));
+      await eqCmd(p2, { acao: "remover_titular", vagaId: v3, revisao: (await vagaC(p2, v3)).revisao, motivo: "Festa menor" });
+      const r = await remover(rita);
+      assert.match(String(r.nomeFicaAte), /^20\d\d-\d\d-\d\d$/);
+      assert.equal((await um("SELECT nome FROM prestadores WHERE id = $1::uuid", [rita])).nome, "Rita Compensada Sintética");
+      assert.equal(await aceites(v3), 1, "o aceite imutável continua");
+    });
+
     await t.test("r4: FK composta do aceite com duas conexões: designação trocada em outra transação faz o aceite esperar e ser recusado; fim da vigência continua permitido", async () => {
       const p = await festaFormal(A);
       const vagaId = await novaVaga(p);

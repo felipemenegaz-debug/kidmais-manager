@@ -18,6 +18,7 @@ import { diaEHora } from './convites-mensagem';
 import { tokenConflito } from './convites-dominio';
 import { chamadaInstalada, encerrarChamadasDaPessoa, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
+import { dadosJaRemovidos, MSG_JA_REMOVIDO, SQL_DADOS_REMOVIDOS } from './remocao-marcador';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import {
@@ -145,7 +146,7 @@ export async function avisosDoTurno(tx: DbExecutor, empresaId: string, turno: In
 }
 export function decidirAvisos(avisos: Aviso[], confirmado: boolean) { if (avisos.length && !confirmado) throw new EquipeAvisos(avisos); }
 
-async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
+export async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | null; vagaId?: string | null; prestadorId?: string | null; tipo: string;
   usuarioId: string; chave?: string | null; payloadHash?: string | null; dados: Record<string, unknown>; valores?: Record<string, unknown> | null }) {
   await tx.query(`INSERT INTO festa_equipe_eventos(empresa_id,festa_id,vaga_id,prestador_id,tipo,usuario_id,chave_idempotencia,payload_hash,dados,valores)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)`,
@@ -154,7 +155,7 @@ async function evento(tx: DbExecutor, e: { empresaId: string; festaId: string | 
 }
 
 /** Repetição: mesma chave na mesma empresa, mesmo comando e mesmo usuário devolve o resultado gravado; senão recusa. */
-async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string | null) {
+export async function repeticao(tx: DbExecutor, empresaId: string, chave: string, payloadHash: string, s: SessaoAdmin, festaId: string | null) {
   // Mesma chave em paralelo: a segunda espera a primeira e devolve o resultado dela (nunca 23505).
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('kidmais:equipe:' || $1::text || ':' || $2::text, 0))", [empresaId, chave]);
   const e = (await tx.query<{ payload_hash: string; usuario_id: string; festa_id: string | null; dados: { resultado?: unknown } }>(
@@ -627,12 +628,12 @@ export async function consultarPrestadores(ctx: Contexto, filtro: { busca?: stri
     const gestao = veValores(tenant.papelAtual);
     const busca = (filtro.busca ?? '').trim().slice(0, 60);
     const digitos = busca.replace(/\D+/g, '');
-    const linhas = (await tx.query<PrestadorLinha>(`SELECT ${COLUNAS_PRESTADOR} FROM prestadores p
+    const linhas = (await tx.query<PrestadorLinha & { removido: boolean }>(`SELECT ${COLUNAS_PRESTADOR},(NOT p.ativo AND ${SQL_DADOS_REMOVIDOS}) AS removido FROM prestadores p
       WHERE p.empresa_id=$1::uuid AND ($2::boolean OR p.ativo)
         AND ($3::text='' OR p.nome ILIKE '%'||$3||'%' OR EXISTS(SELECT 1 FROM unnest(p.funcoes) f WHERE f ILIKE '%'||$3||'%') OR ($4::text<>'' AND p.telefone LIKE '%'||$4||'%'))
       ORDER BY p.ativo DESC,p.nome,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos])).rows;
     await revalidarTenant(tx, tenant);
-    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => prestadorSaida(p, gestao)) };
+    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => ({ ...prestadorSaida(p, gestao), ...(p.removido ? { dadosRemovidos: true } : {}) })) };
   });
 }
 
@@ -663,6 +664,8 @@ export async function comandarPrestador(raw: unknown, ctx: Contexto) {
     const antes = (await tx.query<PrestadorLinha>(`SELECT ${COLUNAS_PRESTADOR} FROM prestadores p WHERE p.id=$1::uuid AND p.empresa_id=$2::uuid FOR UPDATE`, [i.id, empresaId])).rows[0];
     exigir(antes, 'Profissional não encontrado.', 404);
     exigir(antes.revisao === i.revisao, MSG_TELA_ANTIGA_PRESTADOR);
+    // Dados removidos a pedido (D-EF-8): o cadastro não volta. A mesma pessoa entra com um cadastro novo.
+    exigir(antes.ativo || !(await dadosJaRemovidos(tx, empresaId, antes.id)), MSG_JA_REMOVIDO);
     const mudaValor = gestao && i.valorPadraoCentavos !== undefined;
     // Só o cadastro muda: designações já feitas guardam o próprio valor e nunca são tocadas aqui.
     const p = (await tx.query<{ revisao: number }>(`UPDATE prestadores SET tipo=$3,nome=$4,telefone=$5,funcoes=$6::text[],ativo=$7,

@@ -2,7 +2,7 @@
 
 **Estado (03/11/2026): procedimento LOCAL, documental, não publicado.** Responsável: Felipe Menegaz, encarregado da Demerzel Labs. Enquanto as rotinas automáticas não existirem, os textos prometem que os prazos são controlados "por procedimento operacional da Demerzel Labs, com registro das eliminações realizadas" (Aviso, "Armazenamento, segurança e retenção"; Termos, "Depois do teste ou da assinatura"). Este calendário é esse procedimento.
 
-Fonte de verdade: tabela de retenção do Aviso `2026-12-16-privacidade` e prazos dos Termos `2026-12-10-termos` e do DPA `2026-12-10-dpa`, em `lib/cadastro/documentos-legais.ts`. Se este calendário divergir dos textos, valem os textos. Nenhum prazo autoriza guardar todos os dados pelo maior prazo.
+Fonte de verdade: tabela de retenção do Aviso `2026-12-24-privacidade` e prazos dos Termos `2026-12-10-termos` e do DPA `2026-12-10-dpa`, em `lib/cadastro/documentos-legais.ts`. Se este calendário divergir dos textos, valem os textos. Nenhum prazo autoriza guardar todos os dados pelo maior prazo.
 
 Índice: [INDICE.md](INDICE.md). Toda eliminação vai para `Registro de copias e eliminacoes LGPD`, sem dados pessoais.
 
@@ -24,6 +24,7 @@ Fonte de verdade: tabela de retenção do Aviso `2026-12-16-privacidade` e prazo
 | Contato de interessado que nunca contratou | **2 anos** sem contato | Demerzel Labs (anonimização) | **Não**: procedimento (seção 2, item 8) |
 | Nome e nascimento da criança para lembrete de aniversário; autorização do lembrete e o registro dela (`aniversario_lembrete_autorizacoes`, migration 160) | Só com autorização do contratante na área da família; o uso para contato fica no prazo do contato para campanhas. A autorização, mesmo encerrada, segue a guarda do cadastro do cliente. O sistema só registra a escolha; **não envia lembrete** | Demerzel Labs (anonimização, junto com o cadastro do cliente) | **Não**: procedimento (seção 2, item 8) |
 | Registro de quem saiu das campanhas (telefone ou e-mail e data) | Enquanto durar a assinatura do buffet, sem o resto do cadastro | — | Hoje ligado ao cadastro do cliente (e, no WhatsApp, ao número do PARAR); marca por telefone/e-mail **a implementar** antes de ligar o envio de campanhas. Na anonimização, manter o registro |
+| Profissionais que trabalham nas festas (`prestadores`, escalas, convites e valores; D-EF-8) | **5 anos** da última festa trabalhada no buffet; quem nunca trabalhou, **12 meses** do último convite ou, sem convite, do cadastro; depois sai a identificação. Pedido da pessoa antecipa: a Gestão usa “Remover dados a pedido” na ficha; de quem já trabalhou, o nome fica até o fim dos 5 anos, só para comprovar o pagamento | Gestão do buffet (pedido); Demerzel Labs (fim do prazo) | Pedido: **sim**, na ficha. Fim do prazo: **não**, rotina a criar antes do primeiro vencimento |
 | Conversas e mídias do WhatsApp | Prazo **configurado pela empresa** (1 dia a 10 anos); padrão **recomendado: 12 meses sem atividade**. **Sem prazo configurado, não há eliminação automática** | Rotina de retenção, para empresas com prazo | Rotina existe; agendamento a conferir |
 | Identificadores técnicos protegidos das conversas excluídas | **30 dias** após a exclusão, para impedir recriação por reentrega | Rotina de retenção | Sim, junto com a retenção |
 | Registro de "não contatar" | Mantido para respeitar a oposição, sem a conversa | — | — |

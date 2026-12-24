@@ -13,13 +13,14 @@ import { notaEscrita } from '@/lib/equipe-app/historico-texto';
 import { Placar } from '@/components/equipe-app/ItemHistorico';
 import HistoricoProfissional from './HistoricoProfissional';
 import PedidosDeCadastro from './PedidosDeCadastro';
+import RemoverDados from './RemoverDados';
 import styles from './profissionais.module.css';
 
 /**
  * Profissionais (M02-F5b): quem trabalha nas festas. Mesmo cadastro da aba Equipe da festa (GET e POST /api/admin/equipe/prestadores).
  * Aberta uma pessoa, aparecem os dados e o acesso dela ao aplicativo. Pedidos feitos pelo aplicativo ficam no topo, só para a Gestão.
  */
-type Profissional = { id: string; tipo: 'PESSOA' | 'FORNECEDOR'; nome: string; telefone: string | null; funcoes: string[]; ativo: boolean; revisao: number; valorPadraoCentavos?: number | null };
+type Profissional = { id: string; tipo: 'PESSOA' | 'FORNECEDOR'; nome: string; telefone: string | null; funcoes: string[]; ativo: boolean; revisao: number; valorPadraoCentavos?: number | null; dadosRemovidos?: boolean };
 type Resposta = { podeOperar: boolean; veValores: boolean; prestadores: Profissional[] };
 type Lido = { chave: string; dados: Resposta | null; erro: string };
 const ROTA = '/api/admin/equipe/prestadores';
@@ -108,18 +109,19 @@ export default function Profissionais() {
       const abertoEste = aberto === p.id;
       return <li key={p.id} className={styles.item} data-aberto={abertoEste || undefined}>
         <button type="button" className={styles.linha} aria-expanded={abertoEste} onClick={() => { setAberto(abertoEste ? null : p.id); setForm(null); setAviso(''); }}>
-          <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.funcoes.join(', ') || 'Função não informada'}</span></span>
-          <span className={styles.lado}>{notaDaPessoa(p.id) !== undefined && <span className={styles.selo}>Nota {notaEscrita(notaDaPessoa(p.id)!)}</span>}{comNotas?.esperandoResposta.includes(p.id) && <span className={`${styles.selo} ${styles.ruim}`}>Contestação para responder</span>}{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>Inativo</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
+          <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.dadosRemovidos ? 'Removido a pedido da pessoa' : p.funcoes.join(', ') || 'Função não informada'}</span></span>
+          <span className={styles.lado}>{notaDaPessoa(p.id) !== undefined && <span className={styles.selo}>Nota {notaEscrita(notaDaPessoa(p.id)!)}</span>}{comNotas?.esperandoResposta.includes(p.id) && <span className={`${styles.selo} ${styles.ruim}`}>Contestação para responder</span>}{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>{p.dadosRemovidos ? 'Dados removidos' : 'Inativo'}</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
         </button>
         {abertoEste && <div className={styles.ficha}>
-          {form === p.id ? <Formulario key={p.revisao} p={p} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /> : <>
+          {p.dadosRemovidos ? <p>Dados removidos a pedido da pessoa. Se ela voltar a trabalhar com você, faça um cadastro novo.</p> : form === p.id ? <Formulario key={p.revisao} p={p} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /> : <>
             <p>Telefone: {p.telefone ? telefoneBr(p.telefone) : 'não informado'}</p>
             {dados.veValores && <p>Valor padrão: {p.valorPadraoCentavos == null ? 'não informado' : reais(p.valorPadraoCentavos)}</p>}
             {dados.podeOperar && <button type="button" className={styles.leve} onClick={() => setForm(p.id)}>Alterar dados</button>}
           </>}
-          {p.tipo === 'PESSOA' && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} aoEncerrar={semAcesso} />}
+          {p.tipo === 'PESSOA' && !p.dadosRemovidos && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} aoEncerrar={semAcesso} />}
           {/* Fornecedor sem festa como pessoa não tem histórico, e a seção some sozinha. */}
           <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />
+          {dados.podeOperar && dados.veValores && !p.dadosRemovidos && form !== p.id && <RemoverDados key={p.revisao} prestadorId={p.id} nome={p.nome} aoRemover={salvo} />}
         </div>}
       </li>;
     })}</ul>}

@@ -33,5 +33,7 @@
 .bom{border-color:#5DE3B0;color:#5DE3B0}
 .ruim{border-color:#FF9A66;color:#FF9A66}
 .valor{font-size:28px;font-weight:800}
+.acoes .remover.remover.remover{border-color:#FF9A66;color:#FF9A66}
+.festa h3,.festa p{margin:0}
 .ficha summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 @media(max-width:600px){.item .linha.linha.linha{grid-template-columns:minmax(0,1fr);padding:16px}.lado{justify-content:flex-start}.ficha{padding:0 16px 16px}}

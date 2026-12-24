@@ -11,7 +11,7 @@ import { flagLigada } from "../config/ler.ts";
  */
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const fonte = (p: string) => readFileSync(resolve(raiz, p), "utf8");
-const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts", "app/api/admin/equipe/regras/route.ts"];
+const ROTAS = ["app/api/admin/equipe/prestadores/route.ts", "app/api/admin/equipe/prestadores/[prestadorId]/remover-dados/route.ts", "app/api/admin/festas/[festaId]/equipe/route.ts", "app/api/admin/festas/[festaId]/equipe/convites/route.ts", "app/api/admin/equipe/regras/route.ts"];
 const PUBLICA = "app/api/acesso/equipe/route.ts";
 
 test("EQUIPE_ENABLED: desligada sem a variável; só \"true\" liga", () => {

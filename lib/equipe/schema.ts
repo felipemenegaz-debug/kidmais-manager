@@ -31,6 +31,10 @@ export const prestadorSchema = z.discriminatedUnion('acao', [
 ]);
 export type ComandoPrestador = z.infer<typeof prestadorSchema>;
 
+/** Remoção dos dados a pedido (D-EF-8): leva a revisão e o prazo do nome vistos na tela; se mudaram, recusa. */
+export const prestadorIdSchema = uuid;
+export const remocaoSchema = z.object({ chave: uuid, revisao: z.number().int().min(1), nomeFicaAte: z.string().refine(dataValida, 'Data inválida.').nullable() }).strict();
+
 const base = { chave: uuid, versaoId: uuid };
 const daVaga = { ...base, vagaId: uuid, revisao: z.number().int().min(1) };
 const turno = { data, horaInicio: hora, horaFim: hora, confirmarAvisos: z.boolean().default(false) };

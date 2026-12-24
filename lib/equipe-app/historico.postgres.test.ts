@@ -369,6 +369,21 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     // Encerrado o acesso pelo buffet, o histórico do aplicativo fecha junto.
     await painel.comandarAcessoAoApp(ana, { acao: "encerrar" }, gA.ctx());
     await assert.rejects(doApp(), erro(401));
+
+    // D-EF-8: com link ou acesso aberto, a remoção recusa; encerrado, os textos escritos sobre a pessoa saem e o tipo do registro fica.
+    const rem = usar<{ consultarRemocao(id: string, ctx: Ctx): Promise<{ revisao: number; nomeFicaAte: string | null; impede: string | null }>; removerDados(id: string, raw: unknown, ctx: Ctx): Promise<R> }>("lib/equipe/remocao-dados.ts");
+    const remover = async () => { const { revisao, nomeFicaAte } = await rem.consultarRemocao(ana, gA.ctx()); return rem.removerDados(ana, { chave: randomUUID(), revisao, nomeFicaAte }, gA.ctx()); };
+    await c3.query("UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim='Teste' WHERE prestador_id=$1 AND fim_vigencia IS NULL AND vaga_id IN (SELECT id FROM festa_vagas WHERE fim>clock_timestamp())", [ana]);
+    await painel.comandarAcessoAoApp(ana, { acao: "emitir" }, gA.ctx());
+    await assert.rejects(remover(), erro(409, /ainda tem acesso ao aplicativo/));
+    await painel.comandarAcessoAoApp(ana, { acao: "encerrar" }, gA.ctx());
+    const textos = () => um(`SELECT count(*)::int AS fatos, count(*) FILTER (WHERE observacao IS NOT NULL OR (contestacao IS NOT NULL AND contestacao NOT LIKE 'Texto removido%') OR (resposta IS NOT NULL AND resposta NOT LIKE 'Texto removido%'))::int AS com_texto,
+      (SELECT count(*)::int FROM equipe_escala_fato_eventos e JOIN equipe_escala_fatos f USING (designacao_id) WHERE f.prestador_id=$1 AND e.texto IS NOT NULL) AS eventos FROM equipe_escala_fatos WHERE prestador_id=$1`, [ana]);
+    const antes = await textos(); assert.ok(antes.eventos > 0, "havia texto escrito");
+    assert.ok((await remover()).nomeFicaAte, "trabalhou: o nome fica no registro do pagamento");
+    assert.deepEqual(await textos(), { fatos: antes.fatos, com_texto: 0, eventos: 0 });
+    assert.equal((await um("SELECT count(*)::int AS n FROM equipe_pessoas WHERE nome='Ana Souza Sintética'")).n, 1, "a conta da própria pessoa não é do buffet");
+    assert.equal((await rem.consultarRemocao(ana, gA.ctx())).impede?.includes("já foram removidos"), true);
   } finally {
     await c3.query("ROLLBACK").catch(() => undefined);
     for (const c of [c3, c2, c1]) await encerrarDescartavel(c);

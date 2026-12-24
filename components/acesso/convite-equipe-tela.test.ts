@@ -19,6 +19,7 @@ const ABERTA = {
 function montar(respostas: Resposta[]) {
   const chamadas: Array<Record<string, unknown>> = [];
   const t = carregarComponente('app/acesso/equipe/page.tsx', {
+    'next/link': { default: 'a' },
     '@/components/admin/admin.module.css': cssFalso,
     '@/lib/equipe/convites-mensagem': mensagem,
     '@/components/acesso/token': {
@@ -39,6 +40,8 @@ test('abrir a página não chama o servidor; "Ver convite" faz o POST ver e most
   assert.match(texto(a), /Você recebeu um convite para trabalhar em uma festa/);
   assert.doesNotMatch(texto(a), /Buffet Sintético|Monitor|180/, 'sem detalhes antes de "Ver convite"');
   assert.ok(viva(a), 'região viva presente desde a entrada');
+  const aviso = elementos(a).find(e => e.props.href === '/privacidade#profissionais');
+  assert.equal(aviso && texto(aviso), 'Veja como cuidamos dos seus dados', 'D-EF-8: o aviso de privacidade aparece antes de ver o convite');
 
   await (botao(a, 'Ver convite')!.props.onClick as () => Promise<void>)();
   assert.deepEqual(m.chamadas, [{ acao: 'ver', segredo: 'T'.repeat(43) }]);
