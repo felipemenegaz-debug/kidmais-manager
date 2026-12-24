@@ -20,15 +20,13 @@
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { flagLigada } from '../../../config/ler';
-import { documentoDoSnapshot } from '../../../identidade/documento';
-import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
-import { idDeOutraCobranca, registrarLinha, travarCobranca } from './conciliacao.ts';
+import { guardarIds, idDeOutraCobranca, registrarLinha, travarCobranca } from './conciliacao.ts';
 import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
-import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
+import { cadeiaDaParcela, contratanteDoPix, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
 import { empresaPodeEmitir } from './autorizacao.ts';
 
@@ -125,9 +123,7 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     }
     // Contratante da versão financeiramente reconhecida (sob a trava do pagamento), nunca o cadastro atual do cliente.
     // Troca de contratante com o QR aberto não cancela: o Pix paga a parcela do pagamento, e a baixa revalida saldo e vencimento.
-    const contratante = (await lerPosicaoFinanceira(tx, cadeia.contrato_id)).reconhecida.snapshot.contratante;
-    const documento = contratante ? documentoDoSnapshot(contratante) : null;
-    const nome = contratante?.tipoPessoa === 'PJ' ? contratante.razaoSocial || contratante.nomeFantasia || contratante.nomeCompleto : contratante?.nomeCompleto;
+    const { nome, documento } = await contratanteDoPix(tx, cadeia.contrato_id);
     if (!nome?.trim() || !documento) return { tipo: 'pronta', resultado: { ok: false, motivo: 'CONTRATANTE_SEM_DOCUMENTO' } };
     const vencimento = titulo.vencimento < hoje ? hoje : titulo.vencimento;
     const id = (await tx.query<{ id: string }>(
@@ -244,13 +240,19 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
       // cliente. Aposenta e abre CONFERIR na mesma transação; o QR que ela tenha gravado deixa de ser entregue.
       await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = coalesce(id_externo, $2), estado = 'CANCELADA', motivo_cancelamento = 'CLIENTE_DIVERGENTE' WHERE id = $1::uuid`, [atual.id, criada.id]);
       const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+      // Id diferente do que a conciliação ligou: fica guardado, para a releitura consultá-lo direto.
+      await guardarIds(tx, c, [criada.id]);
       await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada, c.id, undefined)] }, deps.log);
       deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
       return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
     }
     if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) {
       // Saiu de CRIANDO durante o POST (a conciliação agiu): grava o id se ainda não houver; nenhum QR sai.
-      if (atual && criada && !colide) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+      // Já com outro id: o deste POST fica entre os ids conhecidos da cobrança, que a leitura consulta direto.
+      if (atual && criada && !colide) {
+        await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+        await guardarIds(tx, await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id), [criada.id]);
+      }
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
     }
     if (colide) falha = 'INCERTA';
