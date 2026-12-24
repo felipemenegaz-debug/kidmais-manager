@@ -395,7 +395,8 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       // Quem só opera: nenhum valor na leitura (reservas, convite, histórico, eventos).
       const op = await ler(p, opA);
       assert.equal(op.veValores, false);
-      assert.ok(!JSON.stringify(op).includes("18000") && !JSON.stringify(op).includes("5000"), "operador não recebe valor");
+      // Só como número do JSON: "5000" solto aparece por acaso em ids e horários.
+      assert.doesNotMatch(JSON.stringify(op), /:(?:18000|5000)[,}\]]/, "operador não recebe valor");
       assert.ok(JSON.stringify(await ler(p)).includes("18000"), "a Gestão recebe o valor");
       // Depois do aceite o link só confirma o aceite (sem detalhes) enquanto a escala dele vale.
       assert.deepEqual(await publico({ acao: "ver", segredo: o.segredo }), { situacao: "ACEITA" });
@@ -1399,8 +1400,10 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       const rastro = async (nome: string) => Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE dados::text LIKE '%'||$1||'%'", [nome])).n);
       const p = await festaFormal(A), v = await novaVaga(p), v2 = await novaVaga(p);
       const gil = await prestador("Gil Convidado Sintético", gA, "61900007002"), noe = await prestador("Noé Fica Sintético");
-      const o = await oferta(p, v, await reservaAprovada(p, v, gil));
-      await cmd(p, { acao: "adicionar_reserva", vagaId: v, prestadorId: noe }); await cmd(p, { acao: "adicionar_reserva", vagaId: v2, prestadorId: gil });
+      const antes = await oferta(p, v, await reservaAprovada(p, v, gil));
+      await cmd(p, { acao: "revogar_oferta", vagaId: v, ofertaId: antes.ofertaId, motivo: "Gil Convidado Sintético pediu para sair" });
+      const o = await oferta(p, v2, await reservaAprovada(p, v2, gil));
+      await cmd(p, { acao: "adicionar_reserva", vagaId: v, prestadorId: noe }); 
       assert.ok(await rastro("Gil Convidado") > 0);
       assert.equal((await remover(gil)).nomeFicaAte, null);
       assert.equal(await estado(o.ofertaId), "REVOGADA");
@@ -1408,6 +1411,7 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.equal(await rastro("Gil Convidado"), 0); assert.ok(await rastro("Noé Fica") > 0);
       assert.equal(Number((await um("SELECT count(*) AS n FROM festa_vaga_reservas WHERE prestador_id = $1::uuid AND removida_em IS NULL", [gil])).n), 0, "fora das listas");
       assert.ok(!JSON.stringify(await ler(p)).includes("Gil Convidado"));
+      assert.equal((await um("SELECT motivo_fim FROM festa_vaga_ofertas WHERE id = $1::uuid", [antes.ofertaId])).motivo_fim, "Texto removido a pedido do profissional.");
       // Aceitou com compensação combinada e saiu antes da festa: o nome fica para comprovar o que for devido.
       const p2 = await festaFormal(A), v3 = await novaVaga(p2), rita = await prestador("Rita Compensada Sintética"), o3 = await oferta(p2, v3, await reservaAprovada(p2, v3, rita));
       assert.equal((await publico({ acao: "aceitar", segredo: o3.segredo, termos: await termosDe(o3.segredo) })).situacao, "ACEITA");
@@ -1419,6 +1423,7 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
       assert.equal((await remover(rita)).nomeFicaAte, doAceite);
       assert.equal((await um("SELECT nome FROM prestadores WHERE id = $1::uuid", [rita])).nome, "Rita Compensada Sintética");
       assert.equal(await aceites(v3), 1, "o aceite imutável continua");
+      assert.ok(!JSON.stringify(await ler(p2)).includes("Rita Compensada"), "o histórico dos convites não traz o nome guardado para o pagamento");
     });
 
     await t.test("r4: FK composta do aceite com duas conexões: designação trocada em outra transação faz o aceite esperar e ser recusado; fim da vigência continua permitido", async () => {

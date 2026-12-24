@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DbExecutor } from '../db/contracts';
 import type { SessaoAdmin } from '../autenticacao/service';
 import type { TenantComprovado } from '../saas/provar-tenant';
+import { SQL_NOME_NO_HISTORICO } from './remocao-marcador';
 import { exigir, FestaError } from '../festas/domain';
 import type { Contrato } from '../festas/repository';
 import { catalogoCompleto, catalogoRegra } from '../db/catalogo-regra-equipe';
@@ -580,7 +581,7 @@ type OfertaDaChamada = { id: string; vaga_id: string; prestador_id: string; cham
 export async function chamadasDaFesta(tx: DbExecutor, empresaId: string, festaId: string, vagas: VagaLinha[], ref: RefFesta, agora: Date, gestao: boolean) {
   const ofertas = (await tx.query<OfertaDaChamada>(`SELECT o.id,o.vaga_id,o.prestador_id,o.chamada_id::text AS chamada_id,o.estado,o.prazo,o.encerrada_em,o.motivo_fim,
       o.link_aberto_em::text AS link_aberto_em,o.emissoes,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos,
-      p.nome,p.telefone,o.criado_em,p.ativo,o.reserva_id,(extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok
+      ${SQL_NOME_NO_HISTORICO},p.telefone,o.criado_em,p.ativo,o.reserva_id,(extract(epoch FROM o.encerrada_em)*1000000)::bigint::text AS ordem_us,(r.id IS NOT NULL AND r.removida_em IS NULL AND r.termos_hash IS NOT DISTINCT FROM o.termos_hash) AS reserva_ok
     FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
       LEFT JOIN festa_vaga_reservas r ON r.empresa_id=o.empresa_id AND r.id=o.reserva_id
     WHERE o.empresa_id=$1::uuid AND o.festa_id=$2::uuid AND o.chamada_id IS NOT NULL ORDER BY o.criado_em,o.id`, [empresaId, festaId])).rows;

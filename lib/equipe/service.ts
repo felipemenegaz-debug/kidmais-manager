@@ -19,7 +19,7 @@ import { tokenConflito } from './convites-dominio';
 import { chamadaInstalada, encerrarChamadasDaPessoa, MSG_CHAMADA_INDISPONIVEL } from './convites-eventos';
 import { aceiteDaDesignacao, encerrarAceite, MOTIVO_TERMOS_MUDARAM, revogarOfertasDoPrestador, termosDoAceiteMudam } from './aceite-vigencia';
 import { dadosJaRemovidos, MSG_JA_REMOVIDO, SQL_DADOS_REMOVIDOS } from './remocao-marcador';
-import { NOME_REMOVIDO } from './remocao-dados-regra';
+import { MOTIVO_REMOVIDO, NOME_REMOVIDO } from './remocao-dados-regra';
 import { regrasDosPacotes, sugestaoInstalada } from './sugestao.service';
 import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
 import {
@@ -109,11 +109,11 @@ export async function refDaFesta(tx: DbExecutor, c: Contrato): Promise<RefFesta>
 type DesignacaoLinha = {
   id: string; vaga_id: string; prestador_id: string; nome: string; tipo: string; valor_centavos: number | null; valor_a_confirmar: boolean;
   inicio_vigencia: string; fim_vigencia: string | null; motivo_fim: string | null;
-  /** Só em titularAberto: os dados desta pessoa foram removidos a pedido (D-EF-8). */
+  /** Os dados desta pessoa foram removidos a pedido (D-EF-8). */
   removido?: boolean;
 };
 const COLUNAS_DESIGNACAO = `d.id,d.vaga_id,d.prestador_id,p.nome,p.tipo,d.valor_centavos::int AS valor_centavos,d.valor_a_confirmar,
-  d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim`;
+  d.inicio_vigencia::text AS inicio_vigencia,d.fim_vigencia::text AS fim_vigencia,d.motivo_fim,(NOT p.ativo AND ${SQL_DADOS_REMOVIDOS}) AS removido`;
 
 export const local = (d: Date) => localSaoPaulo(new Date(d));
 
@@ -206,7 +206,9 @@ export async function consultarEquipeDaFesta(festaId: string, ctx: Contexto) {
     const unidades = await nomesDasUnidades(tx, empresaId, [ref.estabelecimentoId, ref.salaoId], vagas);
     const designacoes = ids.length ? (await tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d
       JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
-      WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) ORDER BY d.inicio_vigencia,d.id`, [empresaId, ids])).rows : [];
+      WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) ORDER BY d.inicio_vigencia,d.id`, [empresaId, ids])).rows
+      // Dados removidos a pedido: o nome guardado é do registro do pagamento, que só a Gestão consulta.
+      .map(d => !gestao && d.removido ? { ...d, nome: NOME_REMOVIDO } : d) : [];
     const saida = [];
     for (const v of vagas) {
       const turno = { inicio: new Date(v.inicio), fim: new Date(v.fim) };
@@ -299,10 +301,12 @@ async function vagaTravada(a: Ambito, vagaId: string, revisao: number) {
 }
 /** O nome daqui vai para eventos e mensagens: de quem teve os dados removidos, sai o nome trocado (o do cadastro é só do pagamento). */
 async function titularAberto(a: Ambito, vagaId: string) {
-  const t = (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO},${SQL_DADOS_REMOVIDOS} AS removido FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
+  const t = (await a.tx.query<DesignacaoLinha>(`SELECT ${COLUNAS_DESIGNACAO} FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
     WHERE d.empresa_id=$1::uuid AND d.vaga_id=$2::uuid AND d.fim_vigencia IS NULL FOR UPDATE OF d`, [a.tenant.empresaComprovada, vagaId])).rows[0] ?? null;
   return t?.removido ? { ...t, nome: NOME_REMOVIDO } : t;
 }
+/** Texto livre sobre quem já teve os dados removidos não é gravado: a frase poderia trazer o nome de volta, e não haveria outra remoção. */
+const motivoDaSaida = (t: DesignacaoLinha | null, motivo: string) => t?.removido ? MOTIVO_REMOVIDO : motivo;
 /** Quem teve os dados removidos não volta à escala: a vaga dele não vai para um turno que ainda não terminou. */
 function exigirTitularComDados(t: DesignacaoLinha | null, turno: Intervalo) {
   exigir(!t?.removido || turno.fim.getTime() <= Date.now(), 'Os dados do titular desta vaga foram removidos a pedido. Troque ou retire o titular antes de mudar o horário.');
@@ -520,7 +524,7 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     // depois não altera esta designação). Quem só opera: valor desconhecido, "a confirmar pela Gestão".
     const valor = gestao ? (i.valorCentavos !== undefined ? i.valorCentavos : (v.valor_centavos ?? p.valor_padrao_centavos ?? null)) : null;
     if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2',
-      [atual.id, empresaId, i.motivo.trim(), s.usuario_id]);
+      [atual.id, empresaId, motivoDaSaida(atual, i.motivo.trim()), s.usuario_id]);
     const d = (await tx.query<{ id: string }>(`INSERT INTO festa_designacoes(empresa_id,vaga_id,prestador_id,valor_centavos,valor_a_confirmar,criada_por)
       VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [empresaId, v.id, p.id, valor, !gestao, s.usuario_id])).rows[0];
     await subirRevisao(a, v.id);
@@ -528,17 +532,17 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
     const resultado = { vagaId: v.id, designacaoId: d.id };
     await evento(tx, { ...base, vagaId: v.id, prestadorId: p.id, tipo: atual ? 'TITULAR_TROCADO' : 'TITULAR_DESIGNADO', dados: {
       de: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, para: { prestadorId: p.id, nome: p.nome },
-      motivo: atual ? i.motivo.trim() : null, aConfirmar: !gestao, avisos: avisos.map(x => x.tipo), resultado,
+      motivo: atual ? motivoDaSaida(atual, i.motivo.trim()) : null, aConfirmar: !gestao, avisos: avisos.map(x => x.tipo), resultado,
     }, valores: { anterior: atual ? (atual.valor_a_confirmar ? null : atual.valor_centavos) : null, novo: valor } });
     return resultado;
   }
   if (i.acao === 'remover_titular') {
     const atual = await titularAberto(a, v.id);
     exigir(atual, 'A vaga não tem titular.');
-    await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
+    await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, motivoDaSaida(atual, i.motivo), s.usuario_id]);
     await subirRevisao(a, v.id);
     const resultado = { vagaId: v.id };
-    await evento(tx, { ...base, vagaId: v.id, prestadorId: atual.prestador_id, tipo: 'TITULAR_REMOVIDO', dados: { de: { prestadorId: atual.prestador_id, nome: atual.nome }, motivo: i.motivo, resultado },
+    await evento(tx, { ...base, vagaId: v.id, prestadorId: atual.prestador_id, tipo: 'TITULAR_REMOVIDO', dados: { de: { prestadorId: atual.prestador_id, nome: atual.nome }, motivo: motivoDaSaida(atual, i.motivo), resultado },
       valores: { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } });
     return resultado;
   }
@@ -580,11 +584,11 @@ async function executar(a: Ambito, i: ComandoEquipe): Promise<Record<string, unk
   }
   // encerrar_vaga
   const atual = await titularAberto(a, v.id);
-  if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, i.motivo, s.usuario_id]);
+  if (atual) await tx.query('UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim=$3,encerrada_por=$4 WHERE id=$1 AND empresa_id=$2', [atual.id, empresaId, motivoDaSaida(atual, i.motivo), s.usuario_id]);
   await tx.query(`WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vagas x SET encerrada_em=agora.t,encerrada_motivo=$3,revisao=x.revisao+1,atualizado_em=agora.t
-    FROM agora WHERE x.id=$1 AND x.empresa_id=$2`, [v.id, empresaId, i.motivo]);
+    FROM agora WHERE x.id=$1 AND x.empresa_id=$2`, [v.id, empresaId, motivoDaSaida(atual, i.motivo)]);
   const resultado = { vagaId: v.id };
-  await evento(tx, { ...base, vagaId: v.id, prestadorId: atual?.prestador_id ?? null, tipo: 'VAGA_ENCERRADA', dados: { motivo: i.motivo, titular: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, resultado },
+  await evento(tx, { ...base, vagaId: v.id, prestadorId: atual?.prestador_id ?? null, tipo: 'VAGA_ENCERRADA', dados: { motivo: motivoDaSaida(atual, i.motivo), titular: atual ? { prestadorId: atual.prestador_id, nome: atual.nome } : null, resultado },
     valores: atual ? { anterior: atual.valor_a_confirmar ? null : atual.valor_centavos } : null });
   return resultado;
 }
@@ -641,10 +645,10 @@ export async function consultarPrestadores(ctx: Contexto, filtro: { busca?: stri
     const digitos = busca.replace(/\D+/g, '');
     const linhas = (await tx.query<PrestadorLinha & { removido: boolean }>(`SELECT ${COLUNAS_PRESTADOR},(NOT p.ativo AND ${SQL_DADOS_REMOVIDOS}) AS removido FROM prestadores p
       WHERE p.empresa_id=$1::uuid AND ($2::boolean OR p.ativo)
-        AND ($3::text='' OR p.nome ILIKE '%'||$3||'%' OR EXISTS(SELECT 1 FROM unnest(p.funcoes) f WHERE f ILIKE '%'||$3||'%') OR ($4::text<>'' AND p.telefone LIKE '%'||$4||'%'))
-      ORDER BY p.ativo DESC,p.nome,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos])).rows;
+        AND ($3::text='' OR (p.nome ILIKE '%'||$3||'%' AND ($5::boolean OR p.ativo OR NOT ${SQL_DADOS_REMOVIDOS})) OR EXISTS(SELECT 1 FROM unnest(p.funcoes) f WHERE f ILIKE '%'||$3||'%') OR ($4::text<>'' AND p.telefone LIKE '%'||$4||'%'))
+      ORDER BY p.ativo DESC,p.nome,p.id LIMIT 200`, [tenant.empresaComprovada, !!filtro.incluirInativos, busca.replace(/[%_\\]/g, ''), digitos, gestao])).rows;
     await revalidarTenant(tx, tenant);
-    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => ({ ...prestadorSaida(p, gestao), ...(p.removido ? { dadosRemovidos: true } : {}) })) };
+    return { total: linhas.length, podeOperar: caps.includes('FESTA_OPERAR'), veValores: gestao, prestadores: linhas.map(p => ({ ...prestadorSaida(p, gestao), ...(p.removido ? { dadosRemovidos: true, ...(gestao ? {} : { nome: NOME_REMOVIDO }) } : {}) })) };
   });
 }
 
