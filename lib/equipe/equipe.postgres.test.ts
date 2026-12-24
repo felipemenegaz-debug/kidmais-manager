@@ -835,7 +835,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
 
       // Turno dela já terminou, mas a festa não: ainda está escalada.
       const passado = async (id: string, quem: string, antes: string) => {
-        await c3.query("UPDATE festa_vagas SET inicio=clock_timestamp()-$2::interval,fim=clock_timestamp()-$2::interval+interval '4 hours' WHERE id=$1::uuid", [id, antes]);
+        await c3.query("UPDATE festa_vagas SET inicio=date_trunc('minute',clock_timestamp()-$2::interval),fim=date_trunc('minute',clock_timestamp()-$2::interval)+interval '4 hours' WHERE id=$1::uuid", [id, antes]);
         await c3.query("UPDATE festa_designacoes SET inicio_vigencia=clock_timestamp()-$3::interval-interval '3 days' WHERE vaga_id=$1::uuid AND prestador_id=$2::uuid", [id, quem, antes]);
       };
       const v7 = await nova(); const tom = (await novoPrestador({ nome: "Tom Turno Curto Sintético" })).prestadorId; await designar(v7, tom); await passado(v7, tom, "10 days");
@@ -922,7 +922,7 @@ test("M02-F1: equipe da festa pelo serviço real (aceite e casos negativos)", { 
       const vs = (await cmd(sem.festaId, { acao: "criar_vaga", versaoId: sem.versao, funcao: "Monitor", data: hoje, horaInicio: "08:00", horaFim: "10:00", confirmarAvisos: true }) as { vagaId: string }).vagaId;
       const gui = (await novoPrestador({ nome: "Gui Sem Horário Sintético" })).prestadorId;
       await cmd(sem.festaId, { acao: "designar", versaoId: sem.versao, vagaId: vs, revisao: vaga(await ler(sem.festaId), vs).revisao, prestadorId: gui, confirmarAvisos: true });
-      await c3.query("UPDATE festa_vagas SET inicio=clock_timestamp()-interval '2 hours',fim=clock_timestamp()-interval '1 minute' WHERE id=$1::uuid", [vs]);
+      await c3.query("UPDATE festa_vagas SET inicio=date_trunc('minute',clock_timestamp()-interval '2 hours'),fim=date_trunc('minute',clock_timestamp()-interval '1 minute') WHERE id=$1::uuid", [vs]);
       assert.match((await previa(gui)).impede!, /ainda está escalada/);
 
       // Trabalhou, saiu da escala e a vaga foi para o futuro: o prazo é o do turno em que trabalhou.

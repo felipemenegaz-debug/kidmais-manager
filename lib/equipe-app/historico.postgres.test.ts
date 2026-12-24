@@ -131,7 +131,7 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     const turnos = new Map<string, string>(), comTurno = (raw: R): R => raw.acao === "registrar" ? { turno: turnos.get(raw.escalaId as string), ...raw } : raw;
     // Turno a partir de agora, em ms; `saiu`: quando saiu da escala. A pessoa entrou 30 dias antes do turno.
     const escala = async (p: string, f: typeof fA, inicio: number, saiu: number | null = null, entrou = Math.min(inicio, 0) - 30 * D) => emTx(async () => {
-      const comeca = new Date(Date.now() + inicio);
+      const comeca = new Date(Math.floor((Date.now() + inicio) / 60_000) * 60_000); // minuto cheio, como a 182 exige
       const u = await um("SELECT estabelecimento_id AS e, salao_id AS s FROM fechamentos WHERE id=$1", [f.f]);
       const v = (await um(`INSERT INTO festa_vagas (empresa_id, festa_id, funcao, inicio, fim, ref_versao_id, ref_data, ref_inicio, ref_fim, ref_estabelecimento_id, ref_salao_id, criado_por)
         VALUES ($1, $2, 'Monitor', $3, $4, $5, $6, '15:00', '19:00', $7, $8, $9) RETURNING id`, [f.empresa, f.festaId, comeca, new Date(comeca.getTime() + 5 * H), f.versao, f.data, u.e, u.s, donos.get(f.empresa)])).id;

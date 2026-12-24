@@ -455,7 +455,7 @@ const ESTADO_POSTGRES = {
   "lib/festas/migration-165.postgres.test.ts": { descartavel: "163", tambem: ["164"] },
   // M02-F1 (17/12): a 167 nasce sobre a 165 (a 166 é de outra frente); a suíte da equipe roda já com a 167.
   "lib/equipe/migration-167.postgres.test.ts": { descartavel: "165" },
-  "lib/equipe/equipe.postgres.test.ts": { descartavel: "167", tambem: ["168", "170"] },
+  "lib/equipe/equipe.postgres.test.ts": { descartavel: "167", tambem: ["168", "170", "182"] },
   // M02-F1 rodada 1 (18/12): prova 3 pelos fluxos reais (importação, remarcação, cancelamento), sem replica; no 165 (sem a 167) só a prova 1.
   "lib/equipe/equipe-fluxos-reais.postgres.test.ts": { descartavel: "167", tambem: ["165"] },
   // M02-F1 QA r2 (18/12): retomada em concorrência real (leitura × exportação × comando × cancelamento); só existe com a 167.
@@ -492,7 +492,7 @@ const ESTADO_POSTGRES = {
   "lib/equipe-app/pedidos.postgres.test.ts": { descartavel: "178", tambem: ["171"] },
   // A 180 exige a 168 e a 171. O histórico roda na 180 e, no 178, prova "indisponível" sem SQL nas tabelas novas.
   "lib/equipe-app/migration-180.postgres.test.ts": { descartavel: "178" },
-  "lib/equipe-app/historico.postgres.test.ts": { descartavel: "180", tambem: ["178"] },
+  "lib/equipe-app/historico.postgres.test.ts": { descartavel: "180", tambem: ["178", "182"] },
   // Tela B (22/12): a 175 chegou depois da 180 (ordem de chegada; exige só a 168). A chamada em lote roda com a 175 e, na 172 e na 168
   // (sem ela), prova o 503 de chamar pessoas e reabrir a espera, com o caminho antigo dos convites intacto.
   "lib/equipe/migration-175.postgres.test.ts": { descartavel: "180" },

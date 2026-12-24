@@ -109,8 +109,9 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // cria uma coluna com padrão falso em empresa_regras_pagamento.
 // A 176 (prazo de quitação do Pix parcelado, D-BX-5) segue a 177 só por ordem de aplicação: cria uma tabela e uma coluna anulável em
 // contrato_versoes, sem depender da 177 nem da equipe.
-// A 178 (cadastro do freelancer pelo aplicativo, M02-F5b) exige a 167 e a 171 (conferidas pelo precheck) e segue a 176 só por ordem de
-// chegada, sem portão: cria três tabelas novas vazias.
+// A 178 (cadastro do freelancer pelo aplicativo, M02-F5b) exige a 167 e a 171 (conferidas pelo precheck) e tem a 171 como antecessora, sem
+// portão: cria três tabelas novas vazias. Seguia a 176 só por ordem de chegada; não depende dela, e em production a 176 (prazo de quitação
+// do Pix parcelado) é decisão própria, que não pode segurar a equipe.
 // A 180 (histórico e nota do freelancer, M02-F5b) exige a 168 e a 171 (conferidas pelo precheck) e segue a 178 por ordem de chegada, sem portão.
 // A 175 (chamada em lote da equipe, tela B) exige a 168 (conferida pelo precheck) e segue a 180 só por ordem de chegada, sem portão:
 // só troca restrições e índices das tabelas da 168 e cria uma função e um gatilho (escopo e travas no gerador).
@@ -118,7 +119,7 @@ const ORDEM = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '1
 // chegada, sem portão: só troca os dois CHECKs de origem da 168 por versões mais largas (escopo e travas no gerador).
 // A 182 (horário da vaga em minuto cheio, tela B B1b-2) exige a 167 (conferida pelo precheck) e segue a 181 só por ordem de
 // chegada, sem portão: só acrescenta um CHECK em festa_vagas (escopo e travas no gerador).
-const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177', '178': '176', '180': '178', '175': '180', '181': '175', '182': '181'});
+const ANTECESSORA = Object.freeze({'130': '129', '131': '130', '132': '131', '133': '131', '134': '133', '135': '134', '136': '134', '138': '136', '139': '138', '140': '139', '143': '136', '144': '143', '145': '136', '147': '145', '149': '145', '150': '140', '148': '150', '151': '148', '152': '151', '153': '152', '146': '150', '154': '153', '155': '146', '156': '154', '157': '155', '158': '157', '159': '158', '160': '159', '161': '160', '162': '160', '163': '160', '164': '162', '165': '163', '167': '165', '168': '167', '169': '168', '166': '169', '170': '166', '172': '170', '171': '172', '173': '171', '177': '173', '176': '177', '178': '171', '180': '178', '175': '180', '181': '175', '182': '181'});
 /**
  * PORTÃO DE DEPLOY (Astra r4/r5 da 3b): a migration recusa sem a declaração na MESMA sessão. O operador só passa --portao-<id> depois de
  * conferir o procedimento do vault (código novo LIVE no web E no worker, nenhum gravador antigo vivo) e escreve ali o registro dessa
