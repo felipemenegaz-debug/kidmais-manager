@@ -4,7 +4,7 @@ import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
 import { telefoneBr } from '@/lib/equipe-app/codigo';
-import { hora, lugar, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
+import { hora, lugar, MSG_EXCLUIR_PARCIAL, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
 import { ENDERECO_VAZIO, textoEndereco } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
 import type { Versoes } from './Entrada';
@@ -91,7 +91,7 @@ export function Perfil({ d, versoes, atualizar, aoSair, aoExcluir }: { d: DadosD
           <p className={e.nota}>A Gestão do buffet vê seu celular e seu endereço. Ela não vê seu CPF nem sua data de nascimento.</p></>}
         <button className={e.botao} disabled={enviando}>Salvar</button>
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
-        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p><p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p></section>
+        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p>{d.pessoa.podeExcluir === false && <p>{MSG_EXCLUIR_PARCIAL}</p>}{d.pessoa.podeExcluir === undefined && <p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p>}</section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
           <Dado nome="Celular">{telefoneBr(d.pessoa.telefone)}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>{d.pessoa.comEndereco && <Dado nome="Endereço">{d.pessoa.endereco ? textoEndereco(d.pessoa.endereco) : 'Ainda não informado.'}</Dado>}
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>

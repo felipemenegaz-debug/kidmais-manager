@@ -72,7 +72,7 @@ export async function exigirSessaoApp(tx: DbExecutor, token: string | null | und
 
 export type EventoApp = {
   tipo: 'LINK_EMITIDO' | 'LINK_ENCERRADO' | 'LINK_ATIVADO' | 'CADASTRO_CRIADO' | 'VINCULO_CRIADO' | 'VINCULO_ENCERRADO' | 'SESSAO_ENCERRADA' | 'DADOS_ATUALIZADOS'
-    /** Só com a 183. */ | 'CONTA_EXCLUIDA' | 'REMOCAO_PEDIDA';
+    /** Só com a 183. */ | 'CONTA_EXCLUIDA' | 'REMOCAO_PEDIDA' | 'EXCLUSAO_RECUSADA';
   origem: 'PAINEL' | 'POSSE_DO_LINK' | 'SESSAO_APP'; empresaId?: string | null; prestadorId?: string | null; pessoaId?: string | null; linkId?: string | null;
   sessaoId?: string | null; usuarioId?: string | null; dados?: Record<string, unknown>;
 };

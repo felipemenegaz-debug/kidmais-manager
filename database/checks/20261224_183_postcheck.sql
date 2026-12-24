@@ -31,7 +31,7 @@ BEGIN
   END IF;
   IF (SELECT encode(sha256(convert_to(string_agg(conname || '|' || pg_get_constraintdef(oid) || '|' || convalidated, E'\n' ORDER BY conname), 'UTF8')), 'hex')
         FROM pg_constraint WHERE conrelid = 'public.equipe_app_eventos'::regclass AND contype <> 'n')
-     IS DISTINCT FROM 'cd6be56454ff512a583526420cbe2465b1f34b23146721e4040059684df243c5' THEN
+     IS DISTINCT FROM 'f5fe99bf4fd4036b92b4c9d2225da6c2ac7a7e68236fb0e95c4e43cdb8629a3f' THEN
     RAISE EXCEPTION '183: restrições de equipe_app_eventos divergentes';
   END IF;
   IF (SELECT count(*) FROM pg_constraint WHERE conname LIKE 'kidmais183\_%') <> 3

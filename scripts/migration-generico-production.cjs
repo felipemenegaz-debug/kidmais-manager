@@ -721,14 +721,14 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: false, alteradas: ['festa_vagas'], funcoes: [], referenciadas: []}}),
   '183': congelar({escopo: 'excluir a própria conta no aplicativo do freelancer (M02-F5b, melhoria 4): em equipe_pessoas, cpf, nome, email, telefone e nascimento passam a aceitar nulo (só na conta excluída, pelo CHECK kidmais183_pessoas_exclusao_check) e entram as colunas excluida_em e menor_na_exclusao, nulas; os CHECKs de motivo de equipe_app_links e de tipo de equipe_app_eventos da 171 são trocados, com nomes novos kidmais183_*, por versões mais largas (toda linha existente continua válida); nenhuma linha, índice, função ou gatilho muda; trava as três tabelas em ACCESS EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 183 (sem ela, o Perfil mantém o pedido por e-mail e excluir responde 503); exige a 171 e a 181 e, no registro, segue a 182',
     arquivos: [['precheck', 'database/checks/20261224_183_precheck.sql', '7ac42d769cb695ab0cd75ac5ef29fc49112348e05a31599c59d247fd451a6f5d'],
-      ['migration', 'database/migrations/20261224_183_equipe_app_excluir_conta.sql', 'b3f238da848e8f2c1ed6d18c3443538103cbea411ae4d45df50a6209c3f20032'],
-      ['postcheck', 'database/checks/20261224_183_postcheck.sql', '8956b7d974d525b2c1b08723fbc19501b534958286cb9cbbc840723f6f8ef035']],
+      ['migration', 'database/migrations/20261224_183_equipe_app_excluir_conta.sql', '686fbe42e05d4dedb60eb63453a9590b164df93fa6e3eedf4c4f5259d0d72b9a'],
+      ['postcheck', 'database/checks/20261224_183_postcheck.sql', 'd4b40a2ac965333b828acae461449f7b27a858962cf71391cfac29a6f64d5436']],
     // Cada CHECK pelo nome e pela definição exata validada: nome certo com outra definição (ou NOT VALID) é parcial, e a sucessora de
     // trecho da 171 recusa (SUCESSORA_PARCIAL 183).
     criados: [coluna('equipe_pessoas', 'excluida_em'), coluna('equipe_pessoas', 'menor_na_exclusao'),
       restricaoExata('equipe_pessoas', 'kidmais183_pessoas_exclusao_check', '7d21acb02418e61967b3d06b83922f4a16349cd560528cbc51a2e34fe36f211e'),
       restricaoExata('equipe_app_links', 'kidmais183_links_motivo_check', 'd494c40794234fc2fd574f60ea56a5cef96210588909734c612a88c1d7b2f990'),
-      restricaoExata('equipe_app_eventos', 'kidmais183_eventos_tipo_check', '9b14eae5acb830075c78001aea7910d5865bebe75c9b2c6eb40c557ee0240f68')],
+      restricaoExata('equipe_app_eventos', 'kidmais183_eventos_tipo_check', '2a9e955e1c6114c015d0783e26c0ec502b8ca5a1f17d5e198754c5139d1c2787')],
     removidos: [restricaoNaTabela('equipe_app_links', 'kidmais171_links_motivo_check'),
       restricaoNaTabela('equipe_app_eventos', 'kidmais171_eventos_tipo_check')],
     origem: [restricaoNaTabela('equipe_app_links', 'kidmais171_links_motivo_check'),
@@ -871,7 +871,7 @@ const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de:
   Object.freeze({de: "'25c38106477651b86d9bf3e60923fea5865f6f9e2aceee987f98e7bd02be2716'", para: "'0154ffe69ccebe0d24c9bceb5929f810b52ab86b098c930017b620e255a19274'"}),
   Object.freeze({de: "'44ba3455ef758db9b55a253d8d2607bf2dce44092b6d634049261041cc4f1eaf'", para: "'11848d8d045c3d0d995f73c36113b317fe269fdc95590f4de1557ce9a7e1c902'"}),
   Object.freeze({de: "'d319a7b06b68724ecfeac16daa788321b793460487831906a9404786506b5d4a'", para: "'203523971a4741a8527b70894e179394703d8b89b8209b24e969f9d46c9580a0'"}),
-  Object.freeze({de: "'d6dcfbe4019ff45f90f4f0a5337d7ffe52406b8b530da15bd1bc072c6608ba0f'", para: "'cd6be56454ff512a583526420cbe2465b1f34b23146721e4040059684df243c5'"})])})});
+  Object.freeze({de: "'d6dcfbe4019ff45f90f4f0a5337d7ffe52406b8b530da15bd1bc072c6608ba0f'", para: "'f5fe99bf4fd4036b92b4c9d2225da6c2ac7a7e68236fb0e95c4e43cdb8629a3f'"})])})});
 /** Sucessoras de trecho de um id: uma entrada {via, ...} (125, 175) ou a lista delas, cada uma com a própria via (167: 170 e 182). */
 const sucessorasDeTrecho = tr => (Array.isArray(tr) ? tr : [tr]);
 /** Trechos de uma sucessora de trecho: um par {de, para} (125, cada uma da 167) ou a lista trechos (175); de uma lista, os de todas. */

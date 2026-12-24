@@ -51,11 +51,11 @@ export function ExcluirConta({ hoje, comResponsavel, aoExcluir, aoPerderAcesso }
 
   return <form className={e.aviso} onSubmit={excluir}><h2 ref={titulo} tabIndex={-1}>Excluir sua conta</h2>
     <p>Não dá para desfazer.</p>
-    <p><strong>Sai agora:</strong> seu CPF, data de nascimento, e-mail, celular e endereço da conta{comResponsavel ? ', e os dados de quem é responsável por você' : ''}. Você sai do aplicativo em todos os aparelhos.</p>
-    {previa.convites > 0 && <p>{previa.convites === 1 ? 'Seu convite sem resposta é cancelado.' : `Seus ${previa.convites} convites sem resposta são cancelados.`}</p>}
-    <p><strong>Fica com o buffet:</strong> o cadastro que ele tem de você, com nome e telefone, e o registro das festas, dos valores e da nota.</p>
+    <p><strong>Sai agora:</strong> da conta, seu nome, CPF, data de nascimento, e-mail, celular e endereço{comResponsavel ? ', e os dados de quem é responsável por você' : ''}. Você sai do aplicativo em todos os aparelhos. Fica só um registro da conta, sem esses dados.</p>
+    {previa.convites.length > 0 && <p>{previa.convites.length === 1 ? 'Seu convite sem resposta é cancelado.' : `Seus ${previa.convites.length} convites sem resposta são cancelados.`}</p>}
+    <p><strong>Fica com o buffet:</strong> o cadastro que ele tem de você, com nome e telefone, e o registro das festas, dos valores e da nota. Se você está na lista de espera de uma festa, continua nela.{comResponsavel ? ' A regra que proíbe trabalhar entre 22h e 5h continua valendo por até 2 anos.' : ''}</p>
     <label className={e.marcar}><input type="checkbox" checked={pedir} onChange={ev => setPedir(ev.target.checked)} /><span>Pedir aos buffets que removam meu cadastro</span></label>
-    <p className={e.nota}>O pedido vai para todos os buffets em que você já usou o aplicativo. Cada um decide e pode guardar o registro dos pagamentos por até 5 anos.</p>
+    <p className={e.nota}>O pedido vai para todos os buffets em que você já usou o aplicativo. Cada um recebe o pedido e responde por ele. O registro dos pagamentos pode ficar guardado por até 5 anos.</p>
     <Campo nome="Para confirmar, informe sua data de nascimento" id="excluir-nascimento" type="date" min="1900-01-01" max={hoje} required value={nascimento} onChange={ev => { setNascimento(ev.target.value); setErro(''); }} aria-invalid={!!erro} aria-describedby={erro ? 'erro-excluir' : undefined} />
     {erro && <p className={e.erro} role="alert" id="erro-excluir">{erro}</p>}
     <button className={e.perigo} disabled={ocupado}>{ocupado ? 'Excluindo…' : 'Excluir minha conta'}</button>

@@ -10,7 +10,8 @@
 --      kidmais183_pessoas_exclusao_check: ou a conta está inteira, ou está excluída e sem nenhum dado pessoal). Colunas novas:
 --      excluida_em (quando) e menor_na_exclusao (se tinha menos de 18 anos ao excluir; sem data).
 --   2. equipe_app_links: o motivo do fim ganha EXCLUSAO_A_PEDIDO (vínculos e sessões já tinham, desde a 171).
---   3. equipe_app_eventos: tipos novos CONTA_EXCLUIDA (da pessoa) e REMOCAO_PEDIDA (o pedido ao buffet para remover o cadastro).
+--   3. equipe_app_eventos: tipos novos CONTA_EXCLUIDA (da pessoa), REMOCAO_PEDIDA (o pedido ao buffet para remover o
+--      cadastro) e EXCLUSAO_RECUSADA (data de nascimento errada; é por ele que se contam as 10 tentativas por dia).
 -- Os dois CHECKs trocados são MAIS LARGOS que os da 171, e toda linha existente continua válida (validada no próprio ADD). Nenhuma linha
 -- muda; nenhuma função, gatilho ou índice muda. Os demais CHECKs da 171 seguem valendo para a conta inteira (com nulo, passam).
 --
@@ -70,6 +71,6 @@ ALTER TABLE public.equipe_app_links
 ALTER TABLE public.equipe_app_eventos
   DROP CONSTRAINT kidmais171_eventos_tipo_check,
   ADD CONSTRAINT kidmais183_eventos_tipo_check CHECK (tipo IN ('LINK_EMITIDO', 'LINK_ENCERRADO', 'LINK_ATIVADO', 'CADASTRO_CRIADO', 'VINCULO_CRIADO',
-    'VINCULO_ENCERRADO', 'SESSAO_ENCERRADA', 'DADOS_ATUALIZADOS', 'CONTA_EXCLUIDA', 'REMOCAO_PEDIDA'));
+    'VINCULO_ENCERRADO', 'SESSAO_ENCERRADA', 'DADOS_ATUALIZADOS', 'CONTA_EXCLUIDA', 'REMOCAO_PEDIDA', 'EXCLUSAO_RECUSADA'));
 
 COMMIT;

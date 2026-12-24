@@ -86,8 +86,13 @@ test("183: ciclo, conta inteira ou vazia, recusas sem efeito e down de volta à 
   await a.query("DELETE FROM equipe_pessoas WHERE id = $1", [id]);
 
   const outra = await conta();
-  await a.query("SET quote_all_identifiers = on");
-  try { await a.query(CONFIRMA + DOWN); } finally { await a.query("RESET quote_all_identifiers"); }
+  // Só uma tentativa com a data errada já impede a volta: o evento não cabe no CHECK da 171.
+  await a.query("INSERT INTO equipe_app_eventos (pessoa_id, tipo, origem) VALUES ($1, 'EXCLUSAO_RECUSADA', 'SESSAO_APP')", [outra]);
+  await recusa(CONFIRMA + DOWN, /tentativa de excluir/, "down com tentativa registrada");
+  await a.query("DELETE FROM equipe_app_eventos WHERE pessoa_id = $1", [outra]);
+  // Sessão com outros estilos de texto: o down fixa os dele e reconhece a 183 íntegra.
+  await a.query(`SET quote_all_identifiers = on; SET "IntervalStyle" = 'iso_8601'; SET "DateStyle" = 'German'; SET "TimeZone" = 'America/Sao_Paulo'`);
+  try { await a.query(CONFIRMA + DOWN); } finally { await a.query(`RESET quote_all_identifiers; RESET "IntervalStyle"; RESET "DateStyle"; RESET "TimeZone"`); }
   assert.deepEqual(await catalogo(), antes, "down volta ao catálogo exato da 182");
   await a.query(POS171);
   await a.query(PRE); await a.query(UP); await a.query(POS);

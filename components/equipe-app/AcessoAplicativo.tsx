@@ -51,7 +51,7 @@ function Cartao({ prestadorId, nome, aoEncerrar }: Props) {
   return <section className={e.caixa} aria-label="Acesso ao aplicativo">
     <h3>Aplicativo da equipe</h3>
     <p>{d.entrouEm ? `${nome} usa o aplicativo desde ${diaEHora(d.entrouEm)}.` : l?.vale ? `O link gerado ainda não foi usado. Vale até ${diaEHora(l.expiraEm)}.` : l ? 'O último link venceu sem uso. Gere um novo.' : d.contaExcluidaEm ? `${nome} excluiu a conta do aplicativo em ${diaEHora(d.contaExcluidaEm)}. O cadastro continua aqui.` : d.encerradoEm ? `O acesso de ${nome} foi encerrado em ${diaEHora(d.encerradoEm)}.` : `${nome} ainda não tem acesso ao aplicativo.`}</p>
-    {d.remocaoPedidaEm && <div className={e.menor}><p>Em {diaEHora(d.remocaoPedidaEm)}, {nome} pediu para você remover este cadastro. Para atender, use “Remover dados a pedido”, no fim desta ficha.</p></div>}
+    {d.remocaoPedidaEm && <div className={e.menor}><p>Em {diaEHora(d.remocaoPedidaEm)}, {nome} pediu para você remover este cadastro. Para atender, use “Remover dados a pedido”, no fim desta ficha. Este aviso fica aqui até a remoção.</p></div>}
     {d.contato && <p>Contato que {nome} informou: {telefoneBr(d.contato.telefone)}.{d.contato.endereco ? ` Endereço: ${d.contato.endereco}.` : ' Endereço ainda não informado.'}</p>}
     {d.menorDeIdade && <div className={e.menor}><p>{d.contaExcluidaEm ? `${nome} tinha menos de 18 anos quando excluiu a conta.` : `${nome} tem menos de 18 anos.`} Não pode trabalhar entre 22h e 5h. Também não deve servir bebida alcoólica.{d.contaExcluidaEm ? ' Sem a data de nascimento, este aviso fica por 2 anos depois da exclusão da conta.' : ''}</p>
       {d.responsavel && <p>Responsável: {d.responsavel.nome}, {d.responsavel.telefone}.</p>}</div>}
