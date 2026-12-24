@@ -49,16 +49,26 @@ async function escalasDaPessoa(tx: DbExecutor, empresaId: string, prestadorId: s
 }
 const instante = (d: Date | null) => d && new Date(d);
 
-async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string): Promise<Situacao> {
-  const v = [empresaId, prestadorId], agora = new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
-  // Escalada: enquanto o turno dela OU a festa não terminou (quem sai mais cedo ainda está na festa em andamento).
-  const abertas = (await tx.query<{ fim: Date; evento: { data?: string } | null }>(`SELECT v.fim,cv.snapshot->'evento' AS evento FROM festa_designacoes d
+const agoraDoBanco = async (tx: DbExecutor) => new Date((await tx.query<{ t: Date }>('SELECT clock_timestamp() AS t')).rows[0].t);
+
+/**
+ * Escalas em que a pessoa ainda está: enquanto o turno dela OU a festa não terminou (quem sai mais cedo ainda está na festa em andamento).
+ * Vale também para a pessoa excluir a própria conta (lib/equipe-app/exclusao.ts).
+ */
+export async function escalasNaoTerminadas(tx: DbExecutor, empresaId: string, prestadorId: string, agora?: Date) {
+  const instanteAgora = agora ?? await agoraDoBanco(tx);
+  const abertas = (await tx.query<{ funcao: string; inicio: Date; fim: Date; evento: { data?: string } | null }>(`SELECT v.funcao,v.inicio,v.fim,cv.snapshot->'evento' AS evento FROM festa_designacoes d
       JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
       JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL
       JOIN contratos co ON co.id=f.contrato_id AND co.status<>'CANCELADO'
       LEFT JOIN contrato_fluxos cf ON cf.contrato_id=co.id LEFT JOIN contrato_versoes cv ON cv.id=cf.versao_vigente_id
-    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL`, v)).rows;
-  const escalado = abertas.some(e => escalaNaoTerminou(new Date(e.fim), e.evento, agora));
+    WHERE d.empresa_id=$1::uuid AND d.prestador_id=$2::uuid AND d.fim_vigencia IS NULL`, [empresaId, prestadorId])).rows;
+  return abertas.filter(e => escalaNaoTerminou(new Date(e.fim), e.evento, instanteAgora)).map(e => ({ funcao: e.funcao, inicio: new Date(e.inicio), fim: new Date(e.fim) }));
+}
+
+async function situacao(tx: DbExecutor, empresaId: string, prestadorId: string): Promise<Situacao> {
+  const v = [empresaId, prestadorId], agora = await agoraDoBanco(tx);
+  const escalado = (await escalasNaoTerminadas(tx, empresaId, prestadorId, agora)).length > 0;
   const fins = (await escalasDaPessoa(tx, empresaId, prestadorId)).map(e => ({
     inicio: new Date(e.inicio), fim: new Date(e.fim), entrouEm: new Date(e.entrou_em), saiuEm: instante(e.saiu_em), canceladaEm: instante(e.cancelada_em),
     comValor: e.com_valor, tipo: e.tipo, avisadoEm: instante(e.avisado_em), contestado: e.contestado,

@@ -94,7 +94,7 @@ const marcador = (dir, id) => JSON.parse(fs.readFileSync(path.join(dir, g.marcad
 
 test('lista fechada: só 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128 (130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153, 146, 154 e 156 só definidas, pelo registro), na ordem do inventário; hash LF fixado dos 3 SQL de cada uma; nenhum down', async () => {
   assert.deepEqual([...g.IDS], ['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
-  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
+  assert.deepEqual([...g.SO_PELO_REGISTRO], ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']);
   assert.deepEqual(Object.keys(g.MIGRATIONS).sort(), [...g.IDS, ...g.SO_PELO_REGISTRO].sort());
   for (const id of [...g.IDS, ...g.SO_PELO_REGISTRO]) {
     const d = g.MIGRATIONS[id];
@@ -146,7 +146,7 @@ test('sentinelas do estado: cada nome vem do precheck da própria migration; est
   // 115: índice novo ausente = ausente (com ou sem o da 054); novo presente e o da 054 ainda presente = intermediário
   // aplicável (a subida é idempotente e o precheck decide); novo presente sem o da 054 = presente.
   assert.equal(g.MIGRATIONS['115'].idempotente, true);
-  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
+  for (const id of ['120', '121', '110', '111', '123', '124', '125', '126', '127', '128', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']) assert.notEqual(g.MIGRATIONS[id].idempotente, true);
   assert.equal(g.lerEstado('115', {c0: false, r0: true}).situacao, 'ausente'); assert.equal(g.lerEstado('115', {c0: false, r0: false}).situacao, 'ausente');
   const meio = g.lerEstado('115', {c0: true, r0: true});
   assert.equal(meio.situacao, 'parcial'); assert.deepEqual(meio.divergencias, ['sobra fechamentos_054_empresa_idx']);
@@ -330,8 +330,8 @@ test('154: sucessora de postcheck da 153 (153 → 154; as cadeias de corpo por o
 });
 
 test('125 com a sucessora de trecho 160 (Astra r1 da fidelidade 3b): presente = postcheck da 125 com o CHECK da 160; ausente = histórico; parcial = recusa', async () => {
-  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO), ['125', '167', '175']);
-  assert.ok(!Array.isArray(g.SUCESSORA_DE_TRECHO['125']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['175']), 'só a 167 tem mais de uma via');
+  assert.deepEqual(Object.keys(g.SUCESSORA_DE_TRECHO).sort(), ['125', '167', '171', '175']);
+  assert.ok(!Array.isArray(g.SUCESSORA_DE_TRECHO['125']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['171']) && !Array.isArray(g.SUCESSORA_DE_TRECHO['175']), 'só a 167 tem mais de uma via');
   const t = g.SUCESSORA_DE_TRECHO['125'];
   assert.equal(t.via, '160');
   const raiz = path.resolve(__dirname, '..');
@@ -500,7 +500,7 @@ test('126 com a sucessora de estado 148 (P2-2 do Astra r1 do recorte): presente 
 
 test('130 a 136, 138 a 140, 143 a 145, 147, 149, 150, 148, 151, 152, 153 e 146: APLICAR recusado com ID_PELO_REGISTRO antes de qualquer conexão (modo, executar e aplicarNoCliente); MIGRATIONS preservadas', async () => {
   const Proibido = class { constructor() { assert.fail('não pode conectar'); } };
-  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']) {
+  for (const id of ['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182', '183']) {
     assert.throws(() => g.modo(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR']), new RegExp('ID_PELO_REGISTRO ' + id + ': aplicar só por scripts/registro-migrations-banco.cjs'));
     await assert.rejects(g.principal(['--aplicar-autorizado', id, '--backup', 'dump 2026-11-21T03:00Z PITR'], ENV_PROD, {Client: Proibido}), new RegExp('ID_PELO_REGISTRO ' + id));
     await assert.rejects(g.executar({env: ENV_PROD, id, backup: 'dump 2026-11-21T03:00Z PITR', Client: Proibido, disco: () => assert.fail('não pode olhar o disco')}), /ID_PELO_REGISTRO/);
@@ -1176,6 +1176,38 @@ test('182: só o CHECK de minuto cheio em festa_vagas (nome e definição exata 
   assert.equal(parcial.situacao, 'parcial'); assert.deepEqual(parcial.divergencias, ['falta kidmais182_vagas_minuto_check (definição exata, validada)']);
   assert.doesNotMatch(migration, /REFERENCES|CREATE (?:TABLE|INDEX|UNIQUE|FUNCTION|OR REPLACE|TRIGGER)|DROP /);
   assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE)\b/im);
+});
+
+test('183: colunas e CHECKs do aplicativo do freelancer; nome certo com outra definição é parcial; nenhuma linha muda', () => {
+  const d = g.MIGRATIONS['183'];
+  assert.deepEqual(d.criados.map(([nome]) => nome), ['equipe_pessoas.excluida_em', 'equipe_pessoas.menor_na_exclusao', ...['kidmais183_pessoas_exclusao_check',
+    'kidmais183_links_motivo_check', 'kidmais183_eventos_tipo_check'].map(c => c + ' (definição exata, validada)')]);
+  assert.deepEqual([d.removidos.length, d.origem.length, d.proibidos.length], [2, 2, 0]);
+  assert.deepEqual([[...d.privilegios.alteradas], d.privilegios.funcoes, d.privilegios.referenciadas, d.privilegios.criaNoSchema], [['equipe_app_links', 'equipe_pessoas', 'equipe_app_eventos'], [], [], false]);
+  const {migration} = g.carregar(path.resolve(__dirname, '..'), '183');
+  assert.equal(g.lerEstado('183', linhaEstado('183', false)).situacao, 'ausente'); assert.equal(g.lerEstado('183', linhaEstado('183', true)).situacao, 'presente');
+  const parcial = g.lerEstado('183', linhaEstado('183', i => i !== 4));
+  assert.equal(parcial.situacao, 'parcial'); assert.deepEqual(parcial.divergencias, ['falta kidmais183_eventos_tipo_check (definição exata, validada)']);
+  assert.doesNotMatch(migration.replace(/DO \$\$[\s\S]*?\$\$;/g, ''), /^\s*(?:INSERT|UPDATE|DELETE|TRUNCATE|GRANT|REVOKE|CREATE)\b/im);
+});
+
+test('171 com a sucessora de trecho 183: presente = os quatro hashes da 183, cada um na prova certa; ausente = histórico; parcial = recusa', async () => {
+  const t = g.SUCESSORA_DE_TRECHO['171'];
+  assert.equal(t.via, '183'); assert.equal(g.trechosDe(t).length, 4);
+  const pos171 = g.carregar(path.resolve(__dirname, '..'), '171').postcheck, pos183 = g.carregar(path.resolve(__dirname, '..'), '183').postcheck;
+  const provas = ['colunas de equipe_pessoas', 'restrições de equipe_pessoas', 'restrições de equipe_app_links', 'restrições de equipe_app_eventos'];
+  g.trechosDe(t).forEach(({de, para}, k) => {
+    for (const [pos, hash, id] of [[pos171, de, '171'], [pos183, para, '183']]) {
+      assert.equal(pos.split(hash).length, 2); assert.match(pos.slice(pos.indexOf(hash)), new RegExp('^[^\\n]*\\n\\s*RAISE EXCEPTION .' + id + ': ' + provas[k] + ' divergentes'));
+    }
+  });
+  const linhaDe = sit => async sql => { assert.match(sql, /^\/\* estado-183 \*\//); return linhaEstado('183', sit); };
+  const com = await g.corposVigentes(linhaDe(true), path.resolve(__dirname, '..'), '171');
+  assert.equal(com.via, '183');
+  assert.equal(g.trechosDe(t).reduce((acc, {de, para}) => acc.replace(para, de), com.corpos.postcheck), pos171, 'o resto das provas da 171 continua igual');
+  const sem = await g.corposVigentes(linhaDe(false), path.resolve(__dirname, '..'), '171');
+  assert.equal(sem.via, undefined); assert.equal(sem.corpos.postcheck, pos171);
+  assert.match((await g.corposVigentes(linhaDe(i => i !== 2), path.resolve(__dirname, '..'), '171')).falha, /^SUCESSORA_PARCIAL 183 /);
 });
 
 test('175: chamada em lote nas três tabelas da 168 (coluna, restrições, índices, uma função e um gatilho); a origem é a da 168; nenhuma linha muda', () => {

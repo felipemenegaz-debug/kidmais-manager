@@ -4,9 +4,9 @@
  * Versão dos termos do aplicativo (app/equipe-app/termos). Vai para equipe_pessoas.termos_versao no cadastro: mudou o texto, muda
  * a versão. Texto ainda NÃO aprovado por Felipe: a chave EQUIPE_APP_ENABLED só pode ser ligada para o público depois disso.
  */
-export const TERMOS_APP_VERSAO = '2026-12-22-minuta6';
+export const TERMOS_APP_VERSAO = '2026-12-25-minuta7';
 /** Versões dos termos que dizem que a Gestão vê celular e endereço. Conta que aceitou texto anterior não mostra esses dados ao buffet. */
-export const TERMOS_COM_CONTATO: readonly string[] = ['2026-12-22-minuta5', '2026-12-22-minuta6'];
+export const TERMOS_COM_CONTATO: readonly string[] = ['2026-12-22-minuta5', '2026-12-22-minuta6', '2026-12-25-minuta7'];
 
 /** Tamanho em caracteres, como o char_length do banco (length do JavaScript conta alguns em dobro). */
 export const letras = (v: string) => [...v].length;
@@ -38,6 +38,8 @@ export const MSG_MENOR_DE_16 = 'Para trabalhar em festas pelo aplicativo é prec
 export const MSG_RESPONSAVEL = 'Como você ainda não fez 18 anos, precisamos do nome e do telefone de quem é responsável por você, e da autorização dessa pessoa.';
 export const MSG_PARCIAL = 'Seu contato só aparece e só muda num aparelho com todos os seus buffets abertos. Abra aqui o link de cada um.';
 export const MSG_LIGAR_PARCIAL = 'Para juntar um buffet novo, abra o link dele no aparelho em que você já usa todos os seus buffets. Se não tiver mais esse aparelho, abra aqui primeiro o link de cada um. Não conseguiu? Escreva para contato@demerzellabs.com.br.';
+export const MSG_EXCLUIR_PARCIAL = 'Para excluir a conta, use um aparelho com todos os seus buffets abertos. Não conseguiu? Escreva para contato@demerzellabs.com.br.';
+export const MSG_EXCLUIR_INDISPONIVEL = 'Por enquanto, para excluir sua conta, escreva para contato@demerzellabs.com.br.';
 export const MSG_SESSAO = 'Seu acesso neste aparelho terminou. Peça um link novo ao buffet.';
 
 const DIAS = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];

@@ -16,12 +16,12 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   g.window = { addEventListener: (n: string, f: () => void) => janela(n).add(f), removeEventListener: (n: string, f: () => void) => janela(n).delete(f), scrollTo() {}, history: { state: null, back() {}, pushState() {} } };
   g.fetch = async (_u: string, o: { signal: AbortSignal }) => { e.leituras += 1; const r = await Promise.race([e.proxima, new Promise<Error>(f => o.signal.addEventListener('abort', () => f(new Error('corte'))))]); if (r instanceof Error) throw r; return { status: r.status, ok: r.status === 200, json: async () => r.corpo }; };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const Convites = () => null, Historico = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null;
+  const Convites = () => null, Historico = () => null, Agenda = () => null, Perfil = () => null, Detalhe = () => null, SemAcesso = () => null, ContaExcluida = () => null;
   const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
   const c = carregarComponente('components/equipe-app/AppEquipe.tsx', {
     '@/components/acesso/token': { postarPublico: () => { e.conferencias += 1; return new Promise(() => {}); } }, '@/lib/equipe-app/textos': { MSG_LIGAR_PARCIAL: '' }, './AppEquipe.module.css': cssFalso,
     './Entrada': { Cadastro: Convites, ConfirmarEntrada: Convites, ENTRADA: '', Pronto: Convites, SemAcesso }, './Pedido': { PedirCadastro: Convites },
-    './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => e.codigo, useSegredo: () => e.segredo }, './Historico': { Historico }, './pecas': pecas,
+    './navegador': { prepararSemInternet: () => { e.preparos += 1; }, trocarCodigo() {}, trocarSegredo() {}, useCodigo: () => e.codigo, useSegredo: () => e.segredo }, './Historico': { Historico }, './ExcluirConta': { ContaExcluida }, './pecas': pecas,
     './Telas': { Agenda, Convites, Detalhe, Perfil } });
   t.after(() => { c.desmontar(); t.mock.timers.reset(); Object.assign(g, antes); });
   const assentar = async () => { for (let k = 0; k < 4; k += 1) await new Promise(r => setImmediate(r)); };
@@ -32,7 +32,7 @@ async function montar(t: { mock: { timers: { enable(o: object): void; tick(ms: n
   const botao = (a: unknown) => { const acao = elementos(a).find(n => n.type === Convites)!.props.acao as Elemento; return (acao.type as (p: object) => unknown)(acao.props); };
   const conexao = async (n: 'online' | 'offline') => { for (const f of [...janela(n)]) f(); t.mock.timers.tick(0); await assentar(); return pintar(); };
   const semLeitura = (a: unknown) => texto(elementos(a).find(n => n.type === 'p' && n.props.className === 'semLeitura'));
-  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, Historico, conexao, semLeitura };
+  return { e, c, pintar, passar, assentar, idsDe, botao, ouvintes, SemAcesso, Historico, Perfil, ContaExcluida, conexao, semLeitura };
 }
 
 test('convite novo aparece em um minuto com o aplicativo aberto, e o menu mostra quantos esperam', async (t) => {
@@ -125,6 +125,14 @@ test('no Histórico, o aviso não dá a hora de outra leitura, e a volta da cone
   const antes = hist(a).props.voltas as number; assert.equal((hist(await m.passar(60_000))).props.voltas, antes, 'releitura comum não recarrega o histórico');
   a = await m.conexao('offline'); assert.equal(m.semLeitura(a), 'Sem conexão. O que aparece aqui pode ter mudado.');
   assert.equal(hist(await m.conexao('online')).props.voltas, antes + 1);
+});
+
+test('conta excluída no Perfil: mostra a despedida e para de consultar', async (t) => {
+  const m = await montar(t as never); let a = await m.pintar();
+  (elementos(elementos(a).find(n => n.type === 'nav')).find(n => n.type === 'button' && /Perfil/.test(texto(n)))!.props.onClick as () => void)(); a = await m.pintar();
+  (elementos(a).find(n => n.type === m.Perfil)!.props.aoExcluir as () => void)(); a = await m.pintar();
+  assert.ok(elementos(a).some(n => n.type === m.ContaExcluida)); assert.ok(!elementos(a).some(n => n.type === 'nav'));
+  const n = m.e.leituras; await m.passar(300_000); assert.equal(m.e.leituras, n);
 });
 
 test('queda no meio da resposta conta como falta de conexão', async (t) => {

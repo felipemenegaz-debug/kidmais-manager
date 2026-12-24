@@ -4,11 +4,12 @@ import { postarPublico } from '@/components/acesso/token';
 import { diaEHora, textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
 import type { ConviteDoApp, DadosDoApp, EscalaDoApp } from '@/lib/equipe-app/leitura';
 import { telefoneBr } from '@/lib/equipe-app/codigo';
-import { hora, lugar, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
+import { hora, lugar, MSG_EXCLUIR_PARCIAL, MSG_PARCIAL, quando } from '@/lib/equipe-app/textos';
 import { ENDERECO_VAZIO, textoEndereco } from '@/lib/equipe-app/endereco-texto';
 import e from './AppEquipe.module.css';
 import type { Versoes } from './Entrada';
 import { CamposEndereco } from './CamposEndereco';
+import { ExcluirConta } from './ExcluirConta';
 import { Campo, Dado, Topo } from './pecas';
 import { ColarLink } from './Entrada';
 
@@ -59,7 +60,7 @@ export function Detalhe({ f, voltar }: { f: ConviteDoApp | EscalaDoApp; voltar: 
     </main></>;
 }
 
-export function Perfil({ d, versoes, atualizar, aoSair }: { d: DadosDoApp; versoes: Versoes; atualizar: () => void; aoSair: () => void }) {
+export function Perfil({ d, versoes, atualizar, aoSair, aoExcluir }: { d: DadosDoApp; versoes: Versoes; atualizar: () => void; aoSair: () => void; aoExcluir: () => void }) {
   const [editando, setEditando] = useState(false), [f, setF] = useState({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' });
   const [endereco, setEndereco] = useState(d.pessoa.endereco ?? ENDERECO_VAZIO);
   const [enviando, setEnviando] = useState(false), [erro, setErro] = useState(''), [certo, setCerto] = useState('');
@@ -90,17 +91,18 @@ export function Perfil({ d, versoes, atualizar, aoSair }: { d: DadosDoApp; verso
           <p className={e.nota}>A Gestão do buffet vê seu celular e seu endereço. Ela não vê seu CPF nem sua data de nascimento.</p></>}
         <button className={e.botao} disabled={enviando}>Salvar</button>
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => setEditando(false)}>Cancelar</button></form>
-        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p><p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p></section>
+        : d.pessoa.parcial ? <section className={e.card}><h2>Seus dados</h2><p>{MSG_PARCIAL}</p>{d.pessoa.podeExcluir === false && <p>{MSG_EXCLUIR_PARCIAL}</p>}{d.pessoa.podeExcluir === undefined && <p className={e.nota}>Não conseguiu? Escreva para contato@demerzellabs.com.br.</p>}</section>
         : <section className={e.card}><h2>Seus dados</h2><dl className={e.lista}>
           <Dado nome="Celular">{telefoneBr(d.pessoa.telefone)}</Dado><Dado nome="E-mail">{d.pessoa.email}</Dado>{d.pessoa.comEndereco && <Dado nome="Endereço">{d.pessoa.endereco ? textoEndereco(d.pessoa.endereco) : 'Ainda não informado.'}</Dado>}
           {d.pessoa.menorDeIdade && d.pessoa.responsavel && <Dado nome="Quem é responsável por você">{d.pessoa.responsavel}</Dado>}</dl>
           <button type="button" className={e.secundario} onClick={() => { setCerto(''); setF({ nome: d.pessoa.nome, email: d.pessoa.email ?? '', telefone: d.pessoa.telefone ?? '' }); setEndereco(d.pessoa.endereco ?? ENDERECO_VAZIO); setEditando(true); }}>Corrigir meus dados</button>
-          <p className={e.nota}>Para corrigir CPF ou nascimento, ou para excluir sua conta, escreva para contato@demerzellabs.com.br.</p></section>}
+          <p className={e.nota}>Para corrigir CPF ou nascimento{d.pessoa.podeExcluir ? '' : ', ou para excluir sua conta'}, escreva para contato@demerzellabs.com.br.</p></section>}
       <ColarLink />
       <section className={e.card}><h2>Aparelhos com seu acesso</h2><dl className={e.lista}>{d.aparelhos.map((a, i) => <Dado key={i} nome={a.este ? 'Este aparelho' : 'Outro aparelho'}>Entrou em {diaEHora(a.desde)}</Dado>)}</dl>
         {outros.length > 0 && <button type="button" className={e.secundario} disabled={enviando} onClick={() => void mandar('/equipe-app/api/sair', { outros: true }, () => { setCerto('Os outros aparelhos saíram da sua conta.'); atualizar(); })}>Sair dos outros aparelhos</button>}
         <button type="button" className={e.discreto} disabled={enviando} onClick={() => void mandar('/equipe-app/api/sair', {}, aoSair)}>Sair deste aparelho</button>
         <p className={e.nota}>Aparelho que também abre outro buffet não aparece aqui. Para entrar de novo você vai precisar de um link novo do buffet.</p></section>
+      {d.pessoa.podeExcluir && <ExcluirConta hoje={d.hoje} comResponsavel={!!d.pessoa.responsavel} aoExcluir={aoExcluir} aoPerderAcesso={atualizar} />}
       <p className={e.nota}><a href="/equipe-app/termos">Termos do aplicativo</a> · <a href="/privacidade" target="_blank" rel="noopener">Aviso de privacidade</a></p>
     </main></>;
 }

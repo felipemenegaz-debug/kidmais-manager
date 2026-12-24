@@ -13,6 +13,8 @@ import type { DbExecutor } from '../db/contracts.ts';
  *   ou quando não há data válida. DESCONHECIDA não trava nem avisa (o buffet já cadastra hoje sem idade).
  * - Nunca lança por falta da 171 e não pega trava nova: só lê, sob a trava do profissional (prestadores) que o chamador já
  *   segura na ordem da F2. Erro de banco de verdade (conexão, permissão) continua subindo.
+ * - Conta excluída pela pessoa (183): o nascimento saiu. Quem tinha 16 ou 17 anos ao excluir continua MENOR_16_17 por até 2 anos, o
+ *   tempo máximo até completar 18; depois, ou se já era maior, DESCONHECIDA. Vale só enquanto ninguém entrou de novo por este cadastro.
  * - Quem ainda não tinha 16 na data pedida (só acontece com data anterior ao cadastro) sai MENOR_16_17: a faixa mais
  *   restrita que o contrato oferece, nunca MAIOR.
  */
@@ -68,13 +70,19 @@ export async function faixaDeIdadeDoProfissional(tx: DbExecutor, i: EntradaFaixa
   const tem171 = (await tx.query<{ ok: boolean }>(
     "SELECT to_regclass('public.equipe_pessoa_vinculos') IS NOT NULL AND to_regclass('public.equipe_pessoas') IS NOT NULL AS ok")).rows[0]?.ok === true;
   if (!tem171) return 'DESCONHECIDA';
-  const linha = (await tx.query<{ nascimento: string | null; hoje: string }>(
-    `SELECT to_char(p.nascimento, 'YYYY-MM-DD') AS nascimento,
+  // O último vínculo do cadastro (o aberto, se houver). to_jsonb lê as colunas da 183 sem exigir que ela exista.
+  const linha = (await tx.query<{ nascimento: string | null; menor_ate?: string | null; hoje: string }>(
+    `SELECT CASE WHEN v.encerrado_em IS NULL THEN to_char(p.nascimento, 'YYYY-MM-DD') END AS nascimento,
+            CASE WHEN v.motivo_fim = 'EXCLUSAO_A_PEDIDO' AND to_jsonb(p)->>'menor_na_exclusao' = 'true'
+                 THEN to_char((v.encerrado_em AT TIME ZONE 'America/Sao_Paulo') + interval '2 years', 'YYYY-MM-DD') END AS menor_ate,
             to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS hoje
        FROM public.equipe_pessoa_vinculos v
        JOIN public.equipe_pessoas p ON p.id = v.pessoa_id
-      WHERE v.empresa_id = $1::uuid AND v.prestador_id = $2::uuid AND v.encerrado_em IS NULL`,
+      WHERE v.empresa_id = $1::uuid AND v.prestador_id = $2::uuid
+      ORDER BY (v.encerrado_em IS NULL) DESC, v.encerrado_em DESC, v.id LIMIT 1`,
     [i.empresaId, i.prestadorId])).rows[0];
   if (!linha) return 'DESCONHECIDA';
-  return faixaEm(linha.nascimento, i.naData ?? linha.hoje);
+  const naData = i.naData ?? linha.hoje;
+  if (linha.menor_ate) return naData < linha.menor_ate ? 'MENOR_16_17' : 'DESCONHECIDA';
+  return faixaEm(linha.nascimento, naData);
 }

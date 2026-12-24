@@ -7,6 +7,7 @@ import e from './AppEquipe.module.css';
 import { Cadastro, ConfirmarEntrada, ENTRADA, Pronto, SemAcesso, type Situacao, type Versoes } from './Entrada';
 import { PedirCadastro } from './Pedido';
 import { prepararSemInternet, trocarCodigo, trocarSegredo, useCodigo, useSegredo } from './navegador';
+import { ContaExcluida } from './ExcluirConta';
 import { Historico } from './Historico';
 import { Atualizar, Icone, Topo } from './pecas';
 import { Agenda, Convites, Detalhe, Perfil } from './Telas';
@@ -16,7 +17,7 @@ import { Agenda, Convites, Detalhe, Perfil } from './Telas';
  * do servidor a cada abertura; nada fica guardado no aparelho além do cookie da sessão.
  */
 type Tela = { t: 'carregando' } | { t: 'fora'; mensagem?: string } | { t: 'falha'; mensagem: string; segredo: string | null; semResposta?: boolean }
-  | { t: 'link'; s: Situacao; segredo: string } | { t: 'pronto'; d: DadosDoApp } | { t: 'dentro'; d: DadosDoApp };
+  | { t: 'link'; s: Situacao; segredo: string } | { t: 'excluida' } | { t: 'pronto'; d: DadosDoApp } | { t: 'dentro'; d: DadosDoApp };
 type Aba = 'convites' | 'agenda' | 'historico' | 'perfil';
 const ABAS = [['convites', 'Convites', 'convite'], ['agenda', 'Agenda', 'agenda'], ['historico', 'Histórico', 'historico'], ['perfil', 'Perfil', 'perfil']] as const;
 
@@ -148,6 +149,7 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
   let conteudo;
   if (codigo && tela.t !== 'link') conteudo = <PedirCadastro key={codigo} codigo={codigo} hoje={hoje} privacidadeVersao={versoes.privacidadeVersao} aoVoltar={() => trocarCodigo(null)} />;
   else if (tela.t === 'carregando') conteudo = <><Topo titulo="Abrindo…" /><main className={e.corpo} aria-busy="true"><p className={e.sub}>Só um instante.</p></main></>;
+  else if (tela.t === 'excluida') conteudo = <ContaExcluida />;
   else if (tela.t === 'fora') conteudo = <SemAcesso mensagem={tela.mensagem} aoPedir={trocarCodigo} />;
   else if (tela.t === 'falha') conteudo = <><Topo titulo="Não deu para abrir" /><main className={e.corpo}><p className={e.erro} role="alert">{tela.mensagem}</p>
     <button type="button" className={e.botao} onClick={() => tentar(tela.segredo)}>Tentar de novo</button></main></>;
@@ -165,7 +167,8 @@ export default function AppEquipe({ hoje, versoes }: { hoje: string; versoes: Ve
     {aberto ? <Detalhe f={aberto} voltar={() => { if (noDetalhe(window.history.state)) window.history.back(); else setAbertoId(null); }} />
       : aba === 'convites' ? <Convites d={tela.d} abrir={abrirDetalhe} acao={acao} /> : aba === 'agenda' ? <Agenda d={tela.d} abrir={abrirDetalhe} acao={acao} />
         : aba === 'historico' && tela.d.comHistorico ? <Historico aoPerderAcesso={perdeuAcesso} voltas={voltas} />
-        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }} />}
+        : <Perfil d={tela.d} versoes={versoes} atualizar={() => void abrir('reler')} aoSair={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'fora' }); }}
+          aoExcluir={() => { vez.current++; trocarSegredo(null); setAba('convites'); setTela({ t: 'excluida' }); }} />}
     <div className={e.rodape}><div role="status">{aviso && <p className={e.semLeitura}>{aviso.motivo} {aba === 'historico' && !aberto ? 'O que aparece aqui pode ter mudado.' : aviso.hora}</p>}</div>
     <nav className={e.menu} aria-label="Menu do aplicativo">{ABAS.filter(([id]) => id !== 'historico' || tela.d.comHistorico).map(([id, nome, icone]) => <button key={id} type="button" aria-current={aba === id ? 'page' : undefined} onClick={() => { setAba(id); setAbertoId(null); setLidoAs(''); }}><Icone nome={icone} />{nome}{id === 'convites' && n > 0 && <span className={e.contagem}><span aria-hidden="true">{n}</span><span className={e.soLeitor}>, {n} para responder</span></span>}</button>)}</nav></div>
     <p className={e.soLeitor} role="status">{n > 0 ? `${n === 1 ? '1 convite' : n + ' convites'} para responder.` : ''}</p>
