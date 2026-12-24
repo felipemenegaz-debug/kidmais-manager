@@ -131,7 +131,7 @@ export default function Profissionais({ comAplicativo = false, pessoaInicial = n
           {p.tipo === 'PESSOA' && !p.dadosRemovidos && <AcessoAplicativo key={`${p.id}:${p.ativo}`} prestadorId={p.id} nome={p.nome} aoEncerrar={semAcesso} />}
           {/* Fornecedor sem festa como pessoa não tem histórico, e a seção some sozinha. */}
           <HistoricoProfissional prestadorId={p.id} aoMudar={mudouNota} />
-          {dados.podeOperar && dados.veValores && !p.dadosRemovidos && form !== p.id && <RemoverDados key={p.revisao} prestadorId={p.id} nome={p.nome} aoRemover={salvo} />}
+          {dados.podeOperar && dados.veValores && !p.dadosRemovidos && form !== p.id && <RemoverDados key={p.revisao} prestadorId={p.id} nome={p.nome} aoRemover={t => { setAberto(null); salvo(t); }} />}
         </div>}
       </li>;
     })}</ul>}

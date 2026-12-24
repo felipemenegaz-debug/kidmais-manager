@@ -7,6 +7,8 @@
 .item{min-width:0;border:1px solid var(--border-navy, var(--input-border));border-radius:var(--admin-card-radius, 14px);background:var(--card-bg)}
 .item[data-aberto]{border-color:var(--lilac-accent)}
 .item .linha.linha.linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;align-items:center;width:100%;margin:0;padding:18px 20px;border:0;border-radius:inherit;background:none;box-shadow:none;color:var(--main-text, inherit);font:inherit;text-align:left;cursor:pointer}
+/* No celular o botão de menu é fixo no alto: a ficha aberta pelo atalho da festa para abaixo dele. */
+.item .linha.linha.linha{scroll-margin-top:72px}
 .item .linha.linha.linha:focus-visible{outline:3px solid #ba6600;outline-offset:3px}
 .nome{display:block;font-size:16px;font-weight:700;overflow-wrap:anywhere}
 .detalhe{display:block;color:var(--secondary-text);overflow-wrap:anywhere}

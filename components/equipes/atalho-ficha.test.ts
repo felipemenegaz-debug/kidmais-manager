@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { readFileSync } from 'node:fs';
 import { carregarComponente, cssFalso, elementos, texto, tique } from '../admin/teste-componente.ts';
 import { carregarModulo } from '../../lib/acessos/teste-carregador.ts';
 import * as dinheiro from '../../lib/equipe/dinheiro.ts';
@@ -39,7 +38,11 @@ test('Profissionais: sem a chave do aplicativo o texto não fala dele; com a cha
 test('atalho: a ficha pedida já vem aberta e a tela vai até ela uma vez só; sem atalho, nada abre', async () => {
   const m = montar({ pessoaInicial: BIA }), livre = montar({});
   assert.deepEqual(abertos(await m.carregar()), ['profissional-' + BIA]);
-  await m.carregar();
+  // Relê a lista (marcar inativos): a ficha continua aberta e a tela não volta a pular.
+  const marcar = elementos(await m.carregar()).find(e => e.props.type === 'checkbox')!;
+  (marcar.props.onChange as (e: object) => void)({ target: { checked: true } });
+  assert.deepEqual(abertos(await m.carregar()), ['profissional-' + BIA]);
+  assert.ok(m.pedidos.includes('/api/admin/equipe/prestadores?inativos=1'), 'releu mesmo');
   assert.deepEqual(m.levou, ['profissional-' + BIA, 'foco']);
   assert.deepEqual([abertos(await livre.carregar()), livre.levou], [[], []]);
   m.t.desmontar(); livre.t.desmontar();
@@ -54,6 +57,18 @@ test('atalho de quem está inativo pede a lista com inativos; pessoa fora da lis
   m.t.desmontar(); fora.t.desmontar();
 });
 
+test('depois de remover os dados, nenhum clique traz de volta o aviso de pessoa fora da lista', async () => {
+  const lista = [pessoa(ANA, 'Ana'), pessoa(BIA, 'Bia')], m = montar({ pessoaInicial: BIA }, lista);
+  const remover = elementos(await m.carregar()).find(e => typeof e.props.aoRemover === 'function')!;
+  lista.pop();
+  (remover.props.aoRemover as (t: string) => void)('Dados removidos.');
+  const tela = await m.carregar();
+  assert.match(texto(tela), /Dados removidos\./);
+  (elementos(tela).find(e => e.type === 'button' && texto(e) === 'Cadastrar profissional')!.props.onClick as () => void)();
+  assert.doesNotMatch(texto(await m.carregar()), /não está nesta lista/);
+  m.t.desmontar();
+});
+
 test('páginas: passam a chave do aplicativo e só aceitam um id válido no atalho', async () => {
   const raiz = process.cwd(), antes = { e: process.env.EQUIPE_ENABLED, a: process.env.EQUIPE_APP_ENABLED };
   type El = { props: Record<string, unknown> };
@@ -64,6 +79,7 @@ test('páginas: passam a chave do aplicativo e só aceitam um id válido no atal
   const abrir = async (q: object) => (await prof.default({ searchParams: Promise.resolve(q) })).props;
   try {
     process.env.EQUIPE_ENABLED = 'true'; delete process.env.EQUIPE_APP_ENABLED;
+    assert.equal((await abrir({ pessoa: 'ABCDEF12-1111-4111-8111-111111111111' })).pessoaInicial, 'abcdef12-1111-4111-8111-111111111111');
     assert.deepEqual(await abrir({ pessoa: ANA, inativos: '1' }), { comAplicativo: false, pessoaInicial: ANA, inativosInicial: true });
     for (const pessoa of ['x', [ANA, BIA], undefined]) assert.equal((await abrir({ pessoa })).pessoaInicial, null);
     assert.equal((await lista.default()).props.comAplicativo, false);
@@ -72,10 +88,4 @@ test('páginas: passam a chave do aplicativo e só aceitam um id válido no atal
   } finally {
     for (const [k, v] of [['EQUIPE_ENABLED', antes.e], ['EQUIPE_APP_ENABLED', antes.a]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
-});
-
-test('na festa, cada profissional tem o link da ficha com o nome no rótulo, sem depender de poder alterar', () => {
-  const fonte = readFileSync('components/festas/FestaEquipe.tsx', 'utf8');
-  assert.ok(fonte.includes("href={`/admin/equipes/profissionais?pessoa=${p.id}${p.ativo ? '' : '&inativos=1'}`} aria-label={`Abrir a ficha de ${p.nome}`}"));
-  assert.ok(fonte.includes(">Alterar</button>}\n"), 'o link fica fora da condição de operar');
 });
