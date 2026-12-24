@@ -10,6 +10,11 @@ import { perfilDoTenantOuNulo } from '../../perfil/tenant.ts';
 import {
     mascararChavePix, montarBrCodeEstatico, normalizarChavePix, qrSvg, textoBrCode, TIPOS_CHAVE_PIX, txidDaParcela, type TipoChavePix,
 } from './brcode.ts';
+import { bloqueioPixDaParcela } from './parcela/bloqueio.ts';
+import { cadeiaDaParcela } from './parcela/elegibilidade.ts';
+
+/** Linha aberta na lista da parcela (166): a família vê só este aviso, sem nenhum QR. */
+export const MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR = 'Recebemos seu Pix. O buffet está confirmando.';
 
 /**
  * Chave Pix da própria empresa (066) e Pix "copia e cola" / QR estático das parcelas das festas.
@@ -175,6 +180,8 @@ export async function pixDaParcela(tx: DbExecutor, tenant: TenantComprovado, par
     const config = await linhaDaEmpresa(tx, tenant.empresaComprovada);
     if (!config)
         erro('PIX_NAO_CONFIGURADO', 'Cadastre a chave Pix da empresa em Configurações → Perfil da empresa → Recebimento por Pix.', 409);
+    // 166: o bloqueio trava o pagamento (FOR SHARE) até o fim: emissão e baixa não mudam nada até o saldo ser lido.
+    const bloqueio = await bloqueioPixDaParcela(tx, tenant.empresaComprovada, parcelaId);
     const parcela = (await listarRecebiveis(tx, tenant.empresaComprovada, hoje))
         .find((r) => r.id === parcelaId && r.origem === 'CONTRATO');
     // Parcela de outra empresa, entrada manual ou inexistente: mesma resposta.
@@ -182,6 +189,11 @@ export async function pixDaParcela(tx: DbExecutor, tenant: TenantComprovado, par
         erro('PARCELA_NAO_ENCONTRADA', 'Parcela não encontrada.', 404);
     if (semSaldo(parcela))
         erro('PARCELA_SEM_SALDO', 'Esta parcela não tem saldo em aberto.', 409);
+    // 166: com Pix dinâmico aberto ou crédito a conferir, o QR estático (outro QR pagável) não aparece.
+    if (bloqueio === 'PIX_RECEBIDO_A_CONFIRMAR')
+        erro('PIX_RECEBIDO_A_CONFIRMAR', 'Há um Pix recebido nesta parcela aguardando a confirmação da equipe.', 409);
+    if (bloqueio !== 'LIVRE')
+        erro('PIX_EM_ANDAMENTO', 'Esta parcela tem uma cobrança Pix em andamento. Aguarde a confirmação do pagamento.', 409);
     return { ...await pixDoRecebivel(tx, tenant.empresaComprovada, config, parcela), parcela: { id: parcela.id, numero: parcela.parcela, vencimento: parcela.vencimento, cliente: parcela.cliente } };
 }
 
@@ -208,7 +220,8 @@ function semSaldo(parcela: Recebivel) {
 
 export type PixDaFamilia =
     | { ok: true; copiaECola: string; qrSvg: string; valorCentavos: number; parcela: { numero: number; vencimento: string }; recebedor: { nome: string; tipoChave: TipoChavePix; chaveMascarada: string } }
-    | { ok: false; motivo: 'PIX_INDISPONIVEL' | 'PIX_NAO_CONFIGURADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO' };
+    | { ok: false; motivo: 'PIX_INDISPONIVEL' | 'PIX_NAO_CONFIGURADO' | 'PARCELA_NAO_ENCONTRADA' | 'PARCELA_SEM_SALDO' | 'PIX_EM_ANDAMENTO' }
+    | { ok: false; motivo: 'PIX_RECEBIDO_A_CONFIRMAR'; mensagem: string };
 
 /**
  * Pix de uma parcela para a área da família (123/F2). Empresa e contrato vêm da SESSÃO da área, nunca do pedido; a
@@ -220,11 +233,23 @@ export async function pixDaParcelaDoContrato(tx: DbExecutor, empresaId: string, 
     if (!lida.success) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
     const parcelaId = lida.data.toLowerCase();
     if (!await pixInstalado(tx)) return { ok: false, motivo: 'PIX_INDISPONIVEL' };
-    const config = await linhaDaEmpresa(tx, empresaId);
-    if (!config) return { ok: false, motivo: 'PIX_NAO_CONFIGURADO' };
+    // 166: mesmo bloqueio da entrada do painel (nunca dois QRs pagáveis), sob a trava do pagamento.
+    // r16 P1 (G4): o bloqueio só é lido para parcela do contrato da sessão. Parcela de outro contrato (do mesmo buffet ou
+    // não) ou inexistente vale LIVRE aqui, então segue o mesmo caminho e recebe a mesma resposta, sem revelar se há
+    // cobrança ou linha aberta nela. Cobrança e linha só existem para pagamento_parcelas (FK), que é o que a cadeia acha.
+    const cadeia = await cadeiaDaParcela(tx, empresaId, parcelaId);
+    const doContrato = !!cadeia && cadeia.contrato_id.toLowerCase() === contratoId.toLowerCase();
+    const bloqueio = doContrato ? await bloqueioPixDaParcela(tx, empresaId, parcelaId) : 'LIVRE';
+    // r15 P3: LIVRE (inclusive sem a 166) segue a ordem da base: sem a chave estática, PIX_NAO_CONFIGURADO antes de procurar a
+    // parcela. Com bloqueio, o pertencimento ao contrato vem antes do aviso, que chega à família mesmo sem a chave estática
+    // (o buffet pode receber só pela cobrança).
+    const config = bloqueio === 'LIVRE' ? await linhaDaEmpresa(tx, empresaId) : null;
+    if (bloqueio === 'LIVRE' && !config) return { ok: false, motivo: 'PIX_NAO_CONFIGURADO' };
     const parcela = (await listarRecebiveisDoContrato(tx, empresaId, contratoId, hoje)).find((r) => r.id === parcelaId);
     if (!parcela) return { ok: false, motivo: 'PARCELA_NAO_ENCONTRADA' };
     if (semSaldo(parcela)) return { ok: false, motivo: 'PARCELA_SEM_SALDO' };
+    if (bloqueio === 'PIX_RECEBIDO_A_CONFIRMAR') return { ok: false, motivo: 'PIX_RECEBIDO_A_CONFIRMAR', mensagem: MENSAGEM_PIX_RECEBIDO_A_CONFIRMAR };
+    if (bloqueio !== 'LIVRE' || !config) return { ok: false, motivo: 'PIX_EM_ANDAMENTO' };
     const pix = await pixDoRecebivel(tx, empresaId, config, parcela);
     return {
         ok: true, copiaECola: pix.copiaECola, qrSvg: pix.qrSvg, valorCentavos: pix.valorCentavos,

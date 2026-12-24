@@ -7,6 +7,7 @@ import { aplicarConsultaCep, cepCompleto, type PedidoCep } from '@/lib/perfil/co
 import { agruparComparacao, aposAplicar, aposCarga, aposConflito, aposDigitacao, aposOperacao, cadastrosIguais, confirmarRevisao, devePreencherNaRetentativa, estadoFluxoInicial, identidadeDoConflito, linhasAntesDepois, pedidoRascunho, podeAplicar, resolverCarregamento, revisaoAindaConfere, type CapacidadesTela, type EstadoFluxo } from '@/lib/perfil/tela-cadastro';
 import { AdminIcon } from './AdminIcon';
 import { PerfilRecebimentoPix } from './PerfilRecebimentoPix';
+import { PerfilBaixaAsaas } from './PerfilBaixaAsaas';
 import { iniciaisEmpresa } from './LogoEmpresa';
 import styles from './perfil-empresa.module.css';
 import { erroArquivoLogo, LOGO_MAX_UPLOAD_MB } from '@/lib/perfil/logo-limites';
@@ -585,6 +586,7 @@ export default function PerfilEmpresa() {
             </fieldset>
             {/* 066: salva na hora, com senha; não faz parte do rascunho do Perfil. */}
             <PerfilRecebimentoPix />
+            <PerfilBaixaAsaas />
             <p className={styles.regraCampos}>O rascunho pode ficar incompleto. O asterisco indica o que é exigido ao aplicar.</p>
             </div>
             <aside className={styles.lateral} aria-label="Marca e histórico">

@@ -1,6 +1,16 @@
 import type { DbExecutor } from '../../db/contracts';
 import { naTransacao } from './transacao';
 import { lerPosicaoFinanceira, serializarFinanceiro } from '../repositories/alteracao-financeira.repository';
+import { lerPrazoQuitacaoDaVersao } from '../../contratos/repositories';
+
+export type RegraQuitacaoDaVersao={dias:number;assinatura:string|null}|null;
+/** Prazo gravado na versão e a data civil (São Paulo) da assinatura dela; null = não é Pix parcelado ou não tem a regra. */
+async function regraQuitacaoDaVersao(versao:{id:string;snapshot:{comercial:{condicaoPagamento?:{forma?:unknown}|null;formaPagamentoPretendida?:unknown}}},tx:DbExecutor):Promise<RegraQuitacaoDaVersao>{
+ if((versao.snapshot.comercial.condicaoPagamento?.forma??versao.snapshot.comercial.formaPagamentoPretendida)!=='PIX_PARCELADO')return null;
+ const dias=await lerPrazoQuitacaoDaVersao(versao.id,tx);
+ if(dias===null)return null;
+ return{dias,assinatura:(await tx.query<{d:string|null}>("SELECT (assinado_em AT TIME ZONE 'America/Sao_Paulo')::date::text AS d FROM contrato_versoes WHERE id=$1::uuid",[versao.id])).rows[0]?.d??null};
+}
 
 export async function consultarPainelFinanceiro(contratoId:string,executor?:DbExecutor){return naTransacao(executor,async tx=>{
  const p=await lerPosicaoFinanceira(tx,contratoId);
@@ -19,5 +29,9 @@ export async function consultarPainelFinanceiro(contratoId:string,executor?:DbEx
  }
  timeline.sort((a,b)=>(a.instante??'').localeCompare(b.instante??'')||a.id.localeCompare(b.id));
  const pendencias=p.pendencias.map(pend=>{const ts=p.tratamentos.filter(t=>t.pendencia_id===pend.id);return{...pend,situacao:p.ajustes.some(a=>a.versao_reconhecida_id===pend.versao_nova_id)?'RESOLVIDA':pend.versao_nova_id!==p.vigente.id?'SUPERADA':ts.some(t=>t.estado==='EM_TRATAMENTO')?'EM_TRATAMENTO':p.motivos.length?'PENDENTE':'SEM_IMPACTO',tentativas:ts};});
- return serializarFinanceiro({...p,pendencias,origens,provas,timeline});
+ // D-BX-5: só para a tela; não entra na posição nem no hash dela. Uma regra por versão: entre a assinatura de uma versão nova e o
+ // reconhecimento no Financeiro, o estorno e a reprogramação seguem a reconhecida, e o tratamento segue a vigente.
+ const prazoReconhecida=await regraQuitacaoDaVersao(p.reconhecida,tx);
+ const prazoQuitacao={reconhecida:prazoReconhecida,vigente:p.vigente.id===p.reconhecida.id?prazoReconhecida:await regraQuitacaoDaVersao(p.vigente,tx)};
+ return serializarFinanceiro({...p,pendencias,origens,provas,timeline,prazoQuitacao});
 });}

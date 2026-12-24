@@ -4,6 +4,7 @@ import { carregarComponente, cssFalso, elementos, type Elemento } from './teste-
 import * as calculos from '../../lib/financeiro/calculos.ts';
 import * as submissao from '../../lib/financeiro/submissao.ts';
 import * as apresentacao from './financeiro-apresentacao.ts';
+import * as pixEstado from './pix-a-confirmar-estado.ts';
 
 test('contato abre o cadastro em desktop e mobile, sem acionar a baixa; entrada avulsa sem contato não tem link', () => {
   const Link = function Link() {};
@@ -16,6 +17,8 @@ test('contato abre o cadastro em desktop e mobile, sem acionar a baixa; entrada 
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': apresentacao,
     './PixParcela': { PixParcela: 'div' },
+    './PixAConfirmar': { PixAConfirmar: 'div' },
+    './pix-a-confirmar-estado': pixEstado,
   });
   const clienteId = '11111111-1111-4111-8111-111111111111';
   const arvore = tela.render('default', { tela: 'receber', amostra: { recebiveis: [

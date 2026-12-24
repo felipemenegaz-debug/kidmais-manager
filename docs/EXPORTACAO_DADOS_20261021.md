@@ -612,3 +612,12 @@ A pendência acima de carregar cada PDF inteiro foi tratada localmente com bloco
   `pix_avista_soma_dia` (a escolha do buffet; não é segredo). Nenhuma entidade nova. Retrato das colunas:
   `lib/exportacao/colunas-esperadas-177-recorte.json`.
 - **Sem a 177**, a coluna simplesmente não sai; nada mais muda.
+
+## Pix das parcelas (166) e prazo de quitação (176)
+
+- **A 166** não acrescenta entidade ao pacote: as sete tabelas são controle técnico ou credencial (`FORA_DO_ESCOPO`). O
+  recebimento confirmado sai como recebimento.
+- **Com a 176 no banco**, 1 entidade a mais no grupo Catálogo: `catalogo/pix_prazo_quitacao` (`empresa_pix_prazo_quitacao`:
+  dias antes da festa) e a coluna `prazo_quitacao_pix_dias` em `contrato_versoes`. Nenhuma é segredo nem dado pessoal. Retrato
+  das colunas em production: `lib/exportacao/colunas-esperadas-176-recorte.json`.
+- **Sem a 176**, a entidade aparece em `entidadesAusentes` no `MANIFESTO.json`.

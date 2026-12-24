@@ -5,6 +5,7 @@ import { ClienteServiceError } from '../clientes/services/errors';
 import { registrarAuditoria } from '../clientes/repositories/auditoria.repository';
 import { conferirSenha, hashToken } from './senha';
 import { chaveDaOrigem } from '../http/origem-cliente';
+import { PREDICADO_SESSAO_VIGENTE } from './vigencia';
 export type Papel = 'ADMINISTRATIVO' | 'REPRESENTANTE_AUTORIZADO';
 export type SessaoAdmin = {
     id: string;
@@ -29,8 +30,7 @@ export async function consultarSessao(token: string, tx: DbExecutor = db(), lock
     clock_timestamp()::text AS consultado_em, to_jsonb(s)->>'empresa_ativa_id' AS empresa_ativa_id,
     (to_jsonb(s) ? 'empresa_ativa_id') AS selecao_instalada
     FROM sessoes_administrativas s JOIN usuarios_administrativos u ON u.id=s.usuario_id
-    WHERE s.token_hash=$1 AND s.revogado_em IS NULL AND u.ativo AND s.expira_em>clock_timestamp()
-    AND s.ultima_atividade_em>clock_timestamp()-interval '30 minutes' AND s.autenticado_em>=u.senha_alterada_em
+    WHERE s.token_hash=$1 AND ${PREDICADO_SESSAO_VIGENTE}
     ${lock ? 'FOR UPDATE OF u,s' : ''}`, [hashToken(token)]);
     const linha = result.rows[0];
     if (!linha)

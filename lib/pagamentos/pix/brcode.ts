@@ -105,6 +105,92 @@ export function crc16(texto: string) {
     return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
+/** Campos TLV do EMV (id de 2 dígitos, tamanho de 2 dígitos, valor); truncado, tamanho zero ou id repetido = null. */
+function lerTlv(texto: string): Map<string, string> | null {
+    const campos = new Map<string, string>();
+    let i = 0;
+    while (i < texto.length) {
+        const cabecalho = texto.slice(i, i + 4);
+        if (!/^\d{4}$/.test(cabecalho)) return null;
+        const id = cabecalho.slice(0, 2), tamanho = Number(cabecalho.slice(2));
+        const valor = texto.slice(i + 4, i + 4 + tamanho);
+        if (tamanho === 0 || valor.length !== tamanho || campos.has(id)) return null;
+        campos.set(id, valor);
+        i += 4 + tamanho;
+    }
+    return campos;
+}
+
+const VALOR_BRCODE = /^(0|[1-9]\d{0,9})(?:\.(\d{1,2}))?$/;
+
+/**
+ * Forma da localização do Pix dinâmico (26/25): host e caminho, SEM esquema (o pagador acrescenta https://), só caracteres
+ * de URL sem reserva (letras, dígitos, "-", ".", "_", "~", "/", "%"), até 77 caracteres (o que cabe no campo 26 de 99 junto
+ * com o GUI). Host com dois rótulos ou mais, sem ponto final, e o último começando por letra (r17 P2: um último rótulo
+ * numérico ou "0x.." faz o host ser lido como IPv4 e reescrito). Porta sem zero à esquerda. Grupos: host, porta, caminho.
+ */
+const LOCALIZACAO_PIX = /^(?=.{5,77}$)((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?::([1-9]\d{0,4}))?(\/[A-Za-z0-9\-._~/%]+)$/;
+
+/**
+ * r17 P2: a localização tem de ser uma URL https válida que o pagador abre COMO ESTÁ ESCRITA. Além da forma: nenhum rótulo
+ * IDN/reservado ("ab--"), porta de 1 a 65535, "%" só em sequência percentual válida, nenhum segmento vazio no meio do caminho ("//") nem "." / ".." (também
+ * codificados como %2e), e `new URL("https://" + localização)` tem de construir com protocolo https:, sem usuário, senha,
+ * consulta nem fragmento, com o mesmo host (a URL só passa o host para minúsculas, o que não muda o destino), a mesma porta
+ * (443 é a padrão do https e some na URL) e o mesmo caminho. Qualquer reescrita do construtor = recusado.
+ */
+export function localizacaoPixValida(localizacao: string): boolean {
+    const m = LOCALIZACAO_PIX.exec(localizacao);
+    if (!m) return false;
+    const [, host, porta, caminho] = m;
+    // Rótulo com "--" na 3ª e 4ª posição (IDN "xn--" e reservados): leitores estritos recusam ou reescrevem; nenhum QR de
+    // cobrança precisa disso.
+    if (/(?:^|\.)[A-Za-z0-9]{2}--/.test(host)) return false;
+    if (porta !== undefined && Number(porta) > 65535) return false;
+    if (/%(?![0-9A-Fa-f]{2})/.test(caminho)) return false;
+    const segmentos = caminho.slice(1).split('/');
+    if (segmentos.some((s, i) => (s === '' && i < segmentos.length - 1) || /^(?:\.|%2e){1,2}$/i.test(s))) return false;
+    let url: URL;
+    try {
+        url = new URL('https://' + localizacao);
+    } catch {
+        return false;
+    }
+    return url.protocol === 'https:' && url.username === '' && url.password === '' && url.search === '' && url.hash === ''
+        && url.hostname === host.toLowerCase() && url.port === (porta === undefined || porta === '443' ? '' : porta)
+        && url.pathname === caminho;
+}
+
+/**
+ * BR Code da COBRANÇA devolvido pelo provedor (r15 P2, r16 P2), conferido ANTES de gravar ou entregar: estrutura TLV do EMV
+ * inteira (sem sobra nem campo truncado), 00 = "01" primeiro, 01 (se vier) = "12", 26 no formato DINÂMICO (GUI
+ * br.gov.bcb.pix e a localização em 25, sem chave em 01: um Pix estático pela chave pagaria sem liquidar a cobrança), 52
+ * com 4 dígitos, 53 = 986, 58 = BR, 59 (até 25) e 60 (até 15), e 63 por último com 4 hex iguais ao CRC16 de tudo antes
+ * dele (inclusive "6304"). O valor (54) não é exigido; se vier, tem de ser o emitido (`valorCentavos`). Não serve para o
+ * QR estático do buffet (montarBrCodeEstatico), que não passa por aqui.
+ */
+export function brCodeValido(payload: string, valorCentavos: number): boolean {
+    if (!/^[\x20-\x7e]+$/.test(payload)) return false;
+    const campos = lerTlv(payload);
+    if (!campos) return false;
+    const ids = [...campos.keys()];
+    if (ids[0] !== '00' || campos.get('00') !== '01') return false;
+    const crc = campos.get('63');
+    if (ids[ids.length - 1] !== '63' || !crc || !/^[0-9A-Fa-f]{4}$/.test(crc)) return false;
+    if (crc16(payload.slice(0, -4)) !== crc.toUpperCase()) return false;
+    const conta = lerTlv(campos.get('26') ?? '');
+    if (campos.has('01') && campos.get('01') !== '12') return false;
+    if (!conta || conta.get('00')?.toLowerCase() !== 'br.gov.bcb.pix' || conta.has('01') || !localizacaoPixValida(conta.get('25') ?? '')) return false;
+    if (!/^\d{4}$/.test(campos.get('52') ?? '') || campos.get('53') !== '986' || campos.get('58') !== 'BR') return false;
+    const nome = campos.get('59'), cidade = campos.get('60');
+    if (!nome || nome.length > 25 || !cidade || cidade.length > 15) return false;
+    const valor = campos.get('54');
+    if (valor !== undefined) {
+        const m = VALOR_BRCODE.exec(valor);
+        if (!m || Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) !== valorCentavos) return false;
+    }
+    return true;
+}
+
 export type DadosBrCode = {
     chave: string;
     nomeRecebedor: string;

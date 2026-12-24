@@ -100,7 +100,7 @@ const ESTADO_POSTGRES = {
   "lib/disponibilidade/agenda-062.postgres.test.ts": { descartavel: "atual" },
   "lib/fechamentos/migration-054.postgres.test.ts": { descartavel: "053", alvo054: true },
   "lib/financeiro/baixa.postgres.test.ts": { descartavel: "atual" },
-  "lib/financeiro/financeiro.postgres.test.ts": { descartavel: "atual", tambem: ["121"] },
+  "lib/financeiro/financeiro.postgres.test.ts": { descartavel: "atual", tambem: ["121", "166"] },
   // P2 fase B: concorrência do escritor (liquidação, reversão, abertura); precisa das tabelas da 120 e da 121.
   "lib/financeiro/escritor-p2.postgres.test.ts": { descartavel: "121" },
   // Sinal da pré-reserva como previsto no Fluxo de caixa: precisa da 130 (recebimentos e situações) e do financeiro.
@@ -141,10 +141,10 @@ const ESTADO_POSTGRES = {
   // Fatia 10a (Testar o Wall-e): porta real em modo sem efeito; assinatura de todas as tabelas antes e depois.
   "lib/whatsapp/atendimento/walle/walle-testar.postgres.test.ts": { descartavel: "atual" },
   "lib/whatsapp/atendimento/walle/agenda-escopo.postgres.test.ts": { descartavel: "063", tambem: ["094"] },
-  "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "094"] },
+  "lib/pagamentos/estorno-completo.postgres.test.ts": { descartavel: "atual", tambem: ["061", "062", "094", "166"] },
   "lib/pagamentos/gates-c2.postgres.test.ts": { descartavel: "atual" },
   // Plano financeiro automático na assinatura (07/12/2026, LOCAL): OTP e papel (124), como a suíte do papel; também no 131 (pré-reserva).
-  "lib/pagamentos/plano-automatico.postgres.test.ts": { descartavel: "124", tambem: ["131"] },
+  "lib/pagamentos/plano-automatico.postgres.test.ts": { descartavel: "124", tambem: ["131", "166"] },
   "lib/saas/hg6-kidmais.postgres.test.ts": { descartavel: "045-sem-040" },
   "lib/saas/hg8-catalogo.postgres.test.ts": { descartavel: "atual" },
   "lib/saas/migration-056.postgres.test.ts": { descartavel: "atual" },
@@ -347,8 +347,8 @@ const ESTADO_POSTGRES = {
   // 12/11/2026 (LOCAL): reserva por e-mail do código OTP contra as CHECKs da 008/010 (sem migration), corridas reais do botão.
   "lib/identidade/reserva-email.postgres.test.ts": { descartavel: "112" },
   // 14/11/2026 (LOCAL): área "Minha festa" F1 (123): entrada, recusas, limites, sair, painel do buffet e travas do banco.
-  "lib/area-familia/area-familia.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161", "165-sem-161", "165-161-depois"] },
-  "lib/area-familia/leitura.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161"] },
+  "lib/area-familia/area-familia.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161", "165-sem-161", "165-161-depois", "166"] },
+  "lib/area-familia/leitura.postgres.test.ts": { descartavel: "123", tambem: ["125", "160", "161", "166"] },
   // 15/11/2026 (LOCAL): área "Minha festa" F3 (125): ações da família e do painel, travas do banco, down com dados e ciclo.
   "lib/area-familia/acoes.postgres.test.ts": { descartavel: "125", tambem: ["123", "160", "161"] },
   "lib/area-familia/migration-125.postgres.test.ts": { descartavel: "125" },
@@ -438,7 +438,7 @@ const ESTADO_POSTGRES = {
   // 11/12/2026: modelo 146 -> 158 (inventário inteiro): o mapa já classifica ia_eliminacoes (157, #772) e falhava no 146.
   // 13/12/2026 (Astra r3 da fidelidade 3b): modelo 158 -> 160: o mapa classifica a tabela das autorizações do lembrete.
   // 14/12/2026 (161 e 162): o modelo 162 tem as duas; no 160 a suíte espera exatamente as colunas das tabelas das duas a menos.
-  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "165-sem-161", "165-161-depois", "165-161-164-depois", "177", "177-ordem-production"] },
+  "lib/guarda/mapa-dados.postgres.test.ts": { descartavel: "162", tambem: ["160", "161", "165-sem-161", "165-161-depois", "165-161-164-depois", "177", "177-ordem-production", "166", "176"] },
   // 14/12/2026 (LOCAL): atribuição de anúncios (162): ciclo da migration sobre a 160 e o comportamento sobre a 162.
   "lib/marketing/migration-162.postgres.test.ts": { descartavel: "160" },
   "lib/marketing/canais.postgres.test.ts": { descartavel: "162" },
@@ -453,12 +453,20 @@ const ESTADO_POSTGRES = {
   // segue como antes na 162 (código novo sobre schema anterior).
   "lib/contratos/migration-164.postgres.test.ts": { descartavel: "162", tambem: ["165-161-depois"] },
   "lib/contratos/services/contrato-com-assinaturas.postgres.test.ts": { descartavel: "164", tambem: ["162", "165-161-depois", "165-161-164-depois"] },
+  // 24/12/2026 (recorte do Pix das festas): a 166 nasce no banco de production de hoje (177 e 173 depois da 161 e da 164) e também na 165.
+  "lib/pagamentos/pix/parcela/migration-166.postgres.test.ts": { descartavel: "177-ordem-production", tambem: ["165"] },
+  "lib/pagamentos/pix/parcela/baixa-pix.postgres.test.ts": { descartavel: "166" },
+  // Com a 166 os gatilhos entram nas tabelas financeiras de todas as empresas, mesmo sem conexão: financeiro, estorno, plano automático e
+  // área da família rodam também no modelo 166 (entradas próprias, acima e abaixo).
+  // A 176 fica fora do piloto: o comportamento roda com ela e sem ela, antes e depois da 166 (limite no dia da festa).
+  "lib/pagamentos/pix/migration-176.postgres.test.ts": { descartavel: "166" },
+  "lib/pagamentos/pix/prazo-quitacao.postgres.test.ts": { descartavel: "176", tambem: ["166", "177-ordem-production"] },
   // 12/12/2026 (LOCAL): cliente recorrente (subfatia 3a), só leitura: assinado, cancelado, mescla, outra empresa, importada.
   "lib/clientes/festas-contratadas.postgres.test.ts": { descartavel: "158" },
   // 05/12/2026 (LOCAL): 151 fechamento negociado (dados): CHECKs, FKs, imutabilidade, isolamento e ciclo down/up.
   "lib/fechamentos/migration-151.postgres.test.ts": { descartavel: "151" },
   // 05/12/2026 (LOCAL): Etapa 2 do fechamento negociado: serviço do painel (preparar, publicar, revisar, link, cancelar).
-  "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151" },
+  "lib/fechamentos/propostas/servico-admin.postgres.test.ts": { descartavel: "151", tambem: ["176"], modelosExtras: ["151"] },
   "lib/fechamentos/propostas/servico-publico.postgres.test.ts": { descartavel: "153", modelosExtras: ["151"] },
   // 05/12/2026 (LOCAL): Etapa 5: revisão da proposta concluída (travas, situação do pedido, corridas).
   "lib/fechamentos/propostas/servico-pos-conclusao.postgres.test.ts": { descartavel: "151" },
@@ -525,7 +533,7 @@ const ESTADO_POSTGRES = {
   // o inventário inteiro vai até a 098 (retrato com combinado e membros).
   // 28/10/2026 (retomada 098): também no modelo 108 (cadeia até a 106 + 107 + 108, sem a 098 histórica), com o retrato
   // colunas-esperadas-108.json e o pacote dos salões combinados (membros uuid[] em array JSON).
-  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "165-sem-161", "165-161-depois", "165-161-164-depois", "177", "177-ordem-production"] },
+  "lib/exportacao/exportacao.postgres.test.ts": { descartavel: "098", tambem: ["103", "108", "109", "114", "110", "111", "115", "143", "151", "146", "146-recorte", "153", "154", "155", "155-recorte", "156", "160", "161", "162", "164", "165-sem-161", "165-161-depois", "165-161-164-depois", "177", "177-ordem-production", "166", "176"] },
   // Revisão independente de 21/10 incorporada (P2-4) + provas da rodada 2: 3 empresas, guarda adversarial, fotografia RR,
   // FK no catálogo, inventário em execução, limite de uso e auditoria das recusas.
   "lib/exportacao/exportacao-adversarial.postgres.test.ts": { descartavel: "098" },

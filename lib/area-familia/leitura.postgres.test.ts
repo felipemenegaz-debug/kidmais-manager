@@ -179,8 +179,12 @@ test("F2: contratante e segundo responsável leem o mesmo — festa, só as parc
     assert.ok(d1.pagamentos.proxima, "há próxima parcela");
 
     const tipos = d1.documentos.map((d) => d.tipo);
-    assert.deepEqual(tipos.slice(0, 2), ["contrato", "resumo"]);
-    assert.ok(tipos.filter((x) => x === "comprovante").length >= 1, "comprovante da assinatura eletrônica");
+    // Com a 164 no banco, o contrato com assinaturas vem primeiro; o resto continua igual.
+    const com164 = (await a.query("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'contrato_documentos' AND column_name = 'documento_origem_id'")).rows.length > 0;
+    const primeiros = com164 ? ["contrato-com-assinaturas", "contrato", "resumo"] : ["contrato", "resumo"];
+    const comprovantes = tipos.filter((x) => x === "comprovante");
+    assert.ok(comprovantes.length >= 1, "comprovante da assinatura eletrônica");
+    assert.deepEqual(tipos, [...primeiros, ...comprovantes], "lista inteira, na ordem, sem documento a mais");
 
     const texto = JSON.stringify(d1);
     for (const proibido of [f.cpf, cpf2, "11999998888", "21988887777", "Rua Sintética", "example.invalid", "Maria Contratante", "Maria Sintética"]) {
