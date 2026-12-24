@@ -4536,6 +4536,71 @@ test('formas de pagamento na pré-venda: resposta cadastrada sem passar; sem ela
   }
 });
 
+// Produção 23/12/2026 (cliente real, antes de contratar): "Gostaria de saber se há descontos a depender da forma de
+// pagamento" ia à equipe como pagamento e negociação, com os percentuais configurados na empresa.
+test('desconto por forma de pagamento: responde pelas regras da empresa sem passar; desconto maior, genérico ou misto com a equipe', async () => {
+  const regras = { pixAvistaPercentual: 10, pixParceladoPercentual: 3, cartaoRotulo: 'Cielo', descontoDiaUtil: true };
+  const catReg: Catalogos = { ...catalogos, pagamento: regras };
+  const DESCONTOS = /O desconto depende da forma de pagamento: 10% no Pix à vista e 3% no Pix parcelado\. No cartão de crédito \(Cielo\) não há desconto\. As demais condições ficam definidas na contratação\./;
+  const pelasRegras = (r: ResultadoWallE) => r.saidas.some((s) => s.fontes.some((f) => f.tipo === 'REGRAS_PAGAMENTO'));
+  for (const t of ['Gostaria de saber se há descontos a depender da forma de pagamento', 'Oi, bom dia! Gostaria de saber se há descontos a depender da forma de pagamento?',
+    'tem desconto dependendo da forma de pagamento?', 'vocês dão desconto conforme a forma de pagamento?', 'qual o desconto por forma de pagamento?', 'Quais os descontos para cada forma de pagamento?',
+    'Tem desconto no pix?', 'vcs tem desconto no Pix?', 'tem algum desconto no pix à vista?', 'e no pix tem desconto?', 'Pagando no pix tem desconto?', 'se eu pagar no pix tem desconto?',
+    'Tem desconto à vista?', 'tem desconto para pagamento à vista?', 'Qual o desconto para pagamento à vista?', 'qual é o desconto no pix?', 'quanto de desconto no pix?', 'de quanto é o desconto à vista?',
+    'pagamento à vista tem desconto?', 'à vista tem desconto?', 'desconto no pix?', 'tem desconto no cartão?', 'tem desconto no pix ou no cartão?', 'pagando no pix fica mais barato?', 'no pix sai mais barato?',
+    'no pix tem quanto de desconto?', 'qual a porcentagem de desconto no pix?', 'tem desconto no pagamento à vista no pix?', 'o desconto muda conforme a forma de pagamento?', 'quanto vocês dão de desconto no pix?', 'tem desconto pra quem paga à vista?',
+    'se eu pagar no cartão tem desconto?', 'Se eu pagar a crédito tem desconto?', 'pagando no cartão de crédito à vista tem desconto?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.match(texto(r), DESCONTOS, t);
+    assert.doesNotMatch(texto(r), /decididos pela equipe|de uma festa|Vou passar|combinadas com a equipe/, t);
+    assert.ok(!r.passagem, `${t}: ${r.passagem?.motivo}`);
+    assert.ok(pelasRegras(r), t);
+  }
+  // Pedido de desconto (maior, em valor, sem forma de pagamento), condição especial, mensagem mista ou pagamento já feito:
+  // a equipe, sem os percentuais. Meio que as regras não guardam (boleto, dinheiro, débito) também.
+  for (const t of ['tem desconto?', 'faz um desconto?', 'consegue um desconto melhor no pix?', 'tem mais desconto no pix?', 'faz um desconto no pix?', 'dá 15% de desconto no pix?', 'tem desconto maior à vista?',
+    'se eu fechar hoje tem desconto no pix?', 'tem desconto no pix? faz por 5 mil?', 'tem desconto no pix que fiz ontem?', 'paguei no pix, cadê o desconto?', 'não veio o desconto do pix', 'tem desconto no boleto?',
+    'tem desconto em dinheiro?', 'tem desconto no cartão de débito?', 'tem desconto no pix? me passa a chave', 'além do desconto no pix, tem outro desconto?', 'tem desconto pra pagar o sinal no pix?', 'consegue parcelar em 10 sem juros?',
+    // Astra r1: "+" é "mais"; "pagar o cartão" é a fatura a quitar.
+    'Tem + desconto no Pix?', 'Tem ➕ desconto no Pix?', 'tem ＋ desconto à vista?', 'Se eu pagar o cartão de crédito à vista tem desconto?', 'pagando o cartão tem desconto?', 'tem desconto pra quem paga o cartão à vista?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!pelasRegras(r), `${t}: ${texto(r)}`);
+    assert.ok(r.passagem, `${t}: ${texto(r)}`);
+  }
+  // Alergia, reclamação ou festa contratada junto: a equipe, sem condição comercial.
+  for (const t of ['Meu filho tem alergia a leite. Tem desconto no pix?', 'A festa foi péssima. Tem desconto no pix?', 'Já fechei a festa com vocês, tem desconto no pix?']) {
+    const r = (await conversaCom(catReg, config, [t])).ultima;
+    assert.ok(!pelasRegras(r), `${t}: ${texto(r)}`);
+    assert.ok(r.passagem, t);
+  }
+  // Só uma forma com desconto, só a outra e cartão sem marca.
+  const com = async (pagamento: Catalogos['pagamento'], t = 'tem desconto no pix?') => (await conversaCom({ ...catalogos, pagamento }, config, [t])).ultima;
+  assert.match(texto(await com({ ...regras, pixParceladoPercentual: 0, cartaoRotulo: 'Cartão de crédito' })), /forma de pagamento: 10% no Pix à vista\. No Pix parcelado e no cartão de crédito não há desconto\./);
+  assert.match(texto(await com({ ...regras, pixAvistaPercentual: 0 })), /forma de pagamento: 3% no Pix parcelado\. No Pix à vista e no cartão de crédito \(Cielo\) não há desconto\./);
+  // Empresa sem nenhum desconto configurado ou sem as regras: nada é afirmado, a equipe responde como antes.
+  for (const pagamento of [{ pixAvistaPercentual: 0, pixParceladoPercentual: 0, cartaoRotulo: 'Cartão de crédito', descontoDiaUtil: false }, undefined]) {
+    const r = await com(pagamento);
+    assert.ok(!pelasRegras(r) && r.passagem, texto(r));
+    assert.match(texto(r), /Descontos e condições especiais são decididos pela equipe/);
+  }
+  // A resposta aprovada da empresa para a mesma pergunta continua vencendo, sem a equipe.
+  for (const pergunta of ['Tem desconto no Pix?', 'Tem desconto à vista?', 'Tem desconto por forma de pagamento?']) {
+    const cfgFaq: ConfiguracaoAtendimento = { ...config, perguntas: [...config.perguntas, { id: 'descpix', pergunta, resposta: 'No Pix à vista o desconto é de 10%.' }] };
+    const aprovada = (await conversaCom({ ...catReg, perguntas: [...catReg.perguntas, { id: 'descpix', pergunta }] }, cfgFaq, [pergunta])).ultima;
+    assert.match(texto(aprovada), /No Pix à vista o desconto é de 10%\./);
+    assert.doesNotMatch(texto(aprovada), /O desconto depende|decididos pela equipe|de uma festa/);
+    assert.ok(!aprovada.passagem, `${pergunta}: ${aprovada.passagem?.motivo}`);
+  }
+  // A classificação do modelo (negociação, pagamento do contrato) não acrescenta resposta nem passagem.
+  const t = 'Gostaria de saber se há descontos a depender da forma de pagamento';
+  const base = entenderPorRegras(t, catReg);
+  for (const intencoes of [[{ tipo: 'NEGOCIACAO', trecho: t }], [{ tipo: 'CONTRATO', trecho: t, tema: 'PAGAMENTO' }, { tipo: 'NEGOCIACAO', trecho: t, soModelo: true }], [{ tipo: 'DUVIDA', trecho: t, perguntaId: null }]] as Intencao[][]) {
+    const r = await resolverWallE({ texto: t, entendimento: { ...base, intencoes }, contexto: {}, config, catalogos: catReg, agora: `${HOJE}T15:00:00.000Z` }, fontesFake().fontes);
+    assert.match(texto(r), DESCONTOS);
+    assert.ok(!r.passagem, r.passagem?.motivo);
+  }
+});
+
 // 07/12/2026 (decisão de Felipe): com as regras de pagamento da empresa no catálogo, a dúvida de condição é respondida por
 // elas e o Wall-e segue o atendimento (sem passar). Resposta cadastrada continua antes; pedido ou aviso, com a equipe.
 test('formas de pagamento pelas regras da empresa: responde sem passar; cadastrada antes; pedido ou aviso com a equipe', async () => {
