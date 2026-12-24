@@ -239,6 +239,15 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     // Id devolvido já gravado em outra cobrança da mesma conexão (r13 vizinho b): nunca grava (a restrição única desfaria a
     // transação); a reserva fica INCERTA e a conciliação a leva à equipe (CONFERIR, "Já conferi" a libera).
     const colide = Boolean(atual && criada) && await idDeOutraCobranca(tx, { id: atual.id, empresa_id: empresaId, conexao_id: atual.conexao_id }, criada!.id);
+    if (atual?.estado === 'ATIVA' && criada && deOutroCliente && !colide) {
+      // A conciliação achou a cobrança pela referência e a ativou durante a emissão: só aqui se sabe que ela é de outro
+      // cliente. Aposenta e abre CONFERIR na mesma transação; o QR que ela tenha gravado deixa de ser entregue.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = coalesce(id_externo, $2), estado = 'CANCELADA', motivo_cancelamento = 'CLIENTE_DIVERGENTE' WHERE id = $1::uuid`, [atual.id, criada.id]);
+      const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+      await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada, c.id, undefined)] }, deps.log);
+      deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
+      return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
+    }
     if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) {
       // Saiu de CRIANDO durante o POST (a conciliação agiu): grava o id se ainda não houver; nenhum QR sai.
       if (atual && criada && !colide) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
