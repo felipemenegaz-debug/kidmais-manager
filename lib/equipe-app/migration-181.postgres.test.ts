@@ -161,3 +161,28 @@ test("181: regras de origem no banco; com resposta pelo aplicativo ou tentativa 
   } finally { await a.query("ROLLBACK"); }
   await a.query(POS);
 });
+
+test("181: CHECKs homônimos da 168 em outro esquema ficam intactos em precheck, up, postcheck e down", { skip: !opt(), timeout: 300_000 }, async () => {
+  // r5 do Astra na B1b, P3 7: os homônimos nascem no modelo 175 (antes da 181) e atravessam o ciclo inteiro; uma busca pelos nomes
+  // antigos fora de public no precheck, no up ou no down recusaria ou apagaria o objeto errado.
+  await a.query(CONFIRMA + DOWN);
+  await a.query(`CREATE SCHEMA b1b2_homonimo168;
+    CREATE TABLE b1b2_homonimo168.festa_vaga_aceites (origem text, CONSTRAINT kidmais168_aceites_origem_check CHECK (origem IS NOT NULL));
+    CREATE TABLE b1b2_homonimo168.festa_equipe_convite_eventos (origem text, CONSTRAINT kidmais168_eventos_origem_check CHECK (origem IS NOT NULL))`);
+  const homonimos = async () => (await a.query<{ x: string }>(`SELECT conrelid::regclass::text || '.' || conname || ':' || pg_get_constraintdef(oid) || ':' || convalidated AS x
+    FROM pg_constraint WHERE connamespace = 'b1b2_homonimo168'::regnamespace ORDER BY 1`)).rows.map((r) => r.x);
+  try {
+    const antes = await homonimos();
+    assert.equal(antes.length, 2);
+    await a.query(PRE); assert.deepEqual(await homonimos(), antes, "precheck");
+    await a.query(UP); assert.deepEqual(await homonimos(), antes, "up");
+    await a.query(POS); assert.deepEqual(await homonimos(), antes, "postcheck");
+    await a.query(CONFIRMA + DOWN); assert.deepEqual(await homonimos(), antes, "down");
+    await a.query(PRE); await a.query(UP); await a.query(POS);
+    assert.deepEqual(await homonimos(), antes, "up de novo");
+  } finally {
+    await a.query("ROLLBACK").catch(() => undefined);
+    await a.query("DROP SCHEMA IF EXISTS b1b2_homonimo168 CASCADE");
+  }
+  await a.query(POS);
+});

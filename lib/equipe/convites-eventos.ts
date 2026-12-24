@@ -1,5 +1,5 @@
 import type { DbExecutor } from '../db/contracts';
-import { hashTermos, termosDaVaga, type VagaTermos } from './convites-dominio';
+import { hashTermos, mesmoTurnoExato, termosDaVaga, type TurnoExato, type VagaTermos } from './convites-dominio';
 
 export const MSG_CONFLITOS_DEMAIS = 'O profissional tem mais de 50 escalas no mesmo horário. Resolva essas escalas na equipe antes de convidar.';
 export const LIMITE_CONFLITOS = 50;
@@ -67,20 +67,23 @@ export const MOTIVO_JA_ESCALADA = 'A pessoa foi escalada direto nesta função.'
  * (as das demais ficam como estão) e quem chama já segura, em ordem de id, todas as vagas da função: as ofertas desta função só
  * mudam com essas vagas travadas, e os eventos só citam a pessoa, cujo cadastro quem chama já travou.
  */
-type DaPessoa = { empresaId: string; festaId: string; vaga: VagaTermos & { funcao: string }; prestadorId: string };
+type DaPessoa = { empresaId: string; festaId: string; vaga: VagaTermos & TurnoExato & { funcao: string }; prestadorId: string };
 
 /**
  * Convites de chamada ABERTA ou ESPERA da pessoa cujo grupo inclui a vaga dada: mesma festa e função, e os termos da vaga com
  * o valor e a compensação da própria oferta dão o hash dela. Com noPrazo, só os que ainda não venceram pelo relógio do banco.
+ * Desde a B1b-2 (P2 do Astra) também o turno exato: a vaga da oferta e a dada são a mesma ou têm início e fim iguais até o microssegundo.
  */
 async function chamadasDaPessoaNoGrupo(tx: DbExecutor, e: DaPessoa, noPrazo: boolean) {
-  const linhas = (await tx.query<{ id: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
-    `SELECT o.id,o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos FROM festa_vaga_ofertas o
+  const linhas = (await tx.query<{ id: string; vaga_id: string; inicio_us: string; fim_us: string; termos_hash: string; valor_centavos: number | null; compensacao_centavos: number | null }>(
+    `SELECT o.id,o.vaga_id,(extract(epoch FROM w.inicio)*1000000)::bigint::text AS inicio_us,(extract(epoch FROM w.fim)*1000000)::bigint::text AS fim_us,
+      o.termos_hash,o.valor_centavos::int AS valor_centavos,o.compensacao_centavos::int AS compensacao_centavos FROM festa_vaga_ofertas o
       JOIN festa_vagas w ON w.empresa_id=o.empresa_id AND w.id=o.vaga_id
     WHERE o.empresa_id=$1::uuid AND w.festa_id=$2::uuid AND w.funcao=$3 AND o.prestador_id=$4::uuid AND o.chamada_id IS NOT NULL
       AND o.estado IN ('ABERTA','ESPERA') AND (NOT $5::boolean OR clock_timestamp()<o.prazo) ORDER BY o.id`,
     [e.empresaId, e.festaId, e.vaga.funcao, e.prestadorId, noPrazo])).rows;
-  return linhas.filter(o => hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
+  return linhas.filter(o => mesmoTurnoExato(e.vaga, { id: o.vaga_id, inicio_us: o.inicio_us, fim_us: o.fim_us })
+    && hashTermos(termosDaVaga(e.vaga, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash).map(o => o.id);
 }
 
 /**

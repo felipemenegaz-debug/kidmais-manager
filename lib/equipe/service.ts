@@ -93,10 +93,18 @@ export type VagaLinha = {
   id: string; festa_id: string; funcao: string; tarefas: string | null; inicio: Date; fim: Date; valor_centavos: number | null; revisao: number;
   ref_versao_id: string; ref_data: string; ref_inicio: string | null; ref_fim: string | null; encerrada_em: string | null; encerrada_motivo: string | null;
   ref_estabelecimento_id: string | null; ref_salao_id: string | null;
+  /**
+   * Início e fim em microssegundos, lidos pelo banco (B1b-2, decisão de Felipe em 24/12/2026): o JavaScript só enxerga milissegundos,
+   * então 22:00:00 e 22:00:00.000001 dão o mesmo hash de termos. Duas vagas só se juntam num grupo com início e fim iguais até o
+   * microssegundo (r2, P2 do Astra); sem a leitura, cada vaga é um grupo só dela (fail-closed). A 182 exige o minuto cheio no banco.
+   */
+  inicio_us?: string;
+  fim_us?: string;
 };
 export const COLUNAS_VAGA = `v.id,v.festa_id,v.funcao,v.tarefas,v.inicio,v.fim,v.valor_centavos::int AS valor_centavos,v.revisao,v.ref_versao_id,
   v.ref_data::text AS ref_data,to_char(v.ref_inicio,'HH24:MI') AS ref_inicio,to_char(v.ref_fim,'HH24:MI') AS ref_fim,
-  v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id`;
+  v.encerrada_em::text AS encerrada_em,v.encerrada_motivo,v.ref_estabelecimento_id,v.ref_salao_id,
+  (extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us,(extract(epoch FROM v.fim)*1000000)::bigint::text AS fim_us`;
 export const refDaVaga = (v: VagaLinha): RefVaga => ({ data: v.ref_data, inicio: v.ref_inicio, fim: v.ref_fim, estabelecimentoId: v.ref_estabelecimento_id, salaoId: v.ref_salao_id });
 
 /** Horário (snapshot da versão vigente) e unidade (estabelecimento e salão do fechamento) da festa, para a referência do turno (C7). */
@@ -355,15 +363,16 @@ const REVOGA_OFERTA: Partial<Record<ComandoEquipe['acao'], string>> = {
  * cada vaga tem o seu evento SEM a chave do lote (UNIQUE empresa_id+chave_idempotencia): a chave fica só no recibo.
  */
 async function inserirVaga(a: Ambito, v: { funcao: string; tarefas: string; turno: Intervalo; valor: number | null; avisos: Aviso[];
-  chave: string | null; payloadHash: string | null; origem?: 'SUGESTAO' | 'MAIS_VAGAS'; resultado?: Record<string, unknown> }) {
+  chave: string | null; payloadHash: string | null; origem?: 'SUGESTAO' | 'MAIS_VAGAS'; resultado?: Record<string, unknown>; turnoDe?: string }) {
   const { tx, s, tenant, festaId, c, ref } = a;
   const empresaId = tenant.empresaComprovada;
   exigirRefComData(ref);
   const r = (await tx.query<{ id: string }>(`INSERT INTO festa_vagas(empresa_id,festa_id,funcao,tarefas,inicio,fim,valor_centavos,ref_versao_id,ref_data,ref_inicio,ref_fim,
       ref_estabelecimento_id,ref_salao_id,criado_por)
-    VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9::date,$10::time,$11::time,$12,$13,$14) RETURNING id`,
+    VALUES($1,$2,$3,NULLIF($4,''),coalesce((SELECT m.inicio FROM festa_vagas m WHERE m.id=$15::uuid AND m.empresa_id=$1::uuid),$5::timestamptz),
+      coalesce((SELECT m.fim FROM festa_vagas m WHERE m.id=$15::uuid AND m.empresa_id=$1::uuid),$6::timestamptz),$7,$8,$9::date,$10::time,$11::time,$12,$13,$14) RETURNING id`,
   [empresaId, festaId, v.funcao, v.tarefas, v.turno.inicio, v.turno.fim, v.valor, c.versao_id, ref.data, ref.inicio, ref.fim,
-    ref.estabelecimentoId ?? null, ref.salaoId ?? null, s.usuario_id])).rows[0];
+    ref.estabelecimentoId ?? null, ref.salaoId ?? null, s.usuario_id, v.turnoDe ?? null])).rows[0];
   const resultado = v.resultado ? { ...v.resultado, vagaIds: [...((v.resultado.vagaIds as string[] | undefined) ?? []), r.id] } : { vagaId: r.id };
   await evento(tx, { empresaId, festaId, usuarioId: s.usuario_id, chave: v.chave, payloadHash: v.payloadHash, vagaId: r.id, tipo: 'VAGA_CRIADA',
     dados: { funcao: v.funcao, turno: turnoJson(v.turno), avisos: v.avisos.map(x => x.tipo), ...(v.origem ? { origem: v.origem } : {}), resultado },
@@ -439,7 +448,9 @@ async function maisVagas(a: Ambito, i: Extract<ComandoEquipe, { acao: 'mais_vaga
   const vagaIds: string[] = [];
   for (let n = 0; n < i.quantidade; n++) {
     const ultima = n === i.quantidade - 1;
-    vagaIds.push(await inserirVaga(a, { funcao: v.funcao, tarefas: v.tarefas ?? '', turno, valor: v.valor_centavos, avisos, origem: 'MAIS_VAGAS',
+    // Início e fim copiados da linha da vaga modelo no banco (B1b-2 r3, P2 do Astra): sem a 182, um modelo às 22:00:00.000001
+    // gera cópias no mesmo instante exato e elas ficam no grupo dele.
+    vagaIds.push(await inserirVaga(a, { funcao: v.funcao, tarefas: v.tarefas ?? '', turno, valor: v.valor_centavos, avisos, origem: 'MAIS_VAGAS', turnoDe: v.id,
       chave: ultima ? chave : null, payloadHash: ultima ? payloadHash : null, ...(ultima ? { resultado: { modelo: v.id, criadas: i.quantidade, vagaIds: [...vagaIds] } } : {}) }));
   }
   return { modelo: v.id, criadas: vagaIds.length, vagaIds };
