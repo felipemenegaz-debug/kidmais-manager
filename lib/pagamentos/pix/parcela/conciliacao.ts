@@ -30,6 +30,7 @@ import type { DbExecutor } from '../../../db/contracts';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { ProvedorPixError, type CobrancaProvedor, type ProvedorPix } from '../provedor/contrato.ts';
 import { apagarCredenciaisDrenadas, conexaoPorId, credencialDaConta, provedorDaConexao, type LinhaConexao } from './conexao.ts';
+import { cadeiaDaParcela, contratanteDoPix } from './elegibilidade.ts';
 import { escopoPix, pixProvedorInstalado, sha256, type DepsPix } from './banco.ts';
 import { buscaDaCobranca, completa, CRIANDO_PARADO_MS, decidir, evidenciasDe, idsDaCobranca, pagamentosDe, PRAZO_SEM_CONCLUSAO_MS, STATUS_CREDITO, versoesDe,
   decidirEncerrada, fatosNovos, type CobrancaObservada, type Decisao, type Observacao } from './decisao.ts';
@@ -384,6 +385,26 @@ async function aplicar(deps: DepsPix, c: LinhaCobrancaPix, provedor: ProvedorPix
       return feito ? 'CONFERIR' : null;
     }
     case 'BUSCAR_QR': {
+      // Antes de existir QR: a cobrança recuperada tem de ser do contratante. A emissão pode ainda estar esperando a resposta
+      // do POST (ou tê-la perdido), então só aqui dá para conferir. `customer` ausente segue aceito, como na emissão.
+      const cliente = typeof o.principal === 'object' && o.principal !== null ? o.principal.cliente : undefined;
+      if (cliente !== undefined) {
+        const documento = await deps.transacao(async (tx) => {
+          const cadeia = await cadeiaDaParcela(tx, c.empresa_id, c.parcela_id);
+          return cadeia ? (await contratanteDoPix(tx, cadeia.contrato_id)).documento : null;
+        });
+        const doContratante = documento ? await provedor.clienteTemDocumento(cliente, documento.valor).catch(() => null) : null;
+        if (doContratante === null) return NAO_FEITA; // sem prova, sem QR; persistindo, vira CONFERIR pelo prazo
+        if (!doContratante) {
+          const feito = await naMesma(deps, c, ids, async (tx, atual) => {
+            if (atual.copia_e_cola) return null; // a emissão já provou o cliente e gravou o QR
+            await tx.query(`UPDATE parcela_cobrancas_pix SET estado = 'CANCELADA', motivo_cancelamento = 'CLIENTE_DIVERGENTE' WHERE id = $1::uuid AND estado = 'ATIVA'`, [atual.id]);
+            await registrarLinha(tx, atual, { tipo: 'CONFERIR', evidencias: evidenciasDe(observada(c), o) }, deps.log);
+            return true;
+          });
+          return feito ? 'CONFERIR' : null;
+        }
+      }
       const qr = await provedor.qrCode(c.id_externo!, Number(c.valor_centavos)).catch(() => null);
       if (!qr) return NAO_FEITA;
       await naMesma(deps, c, ids, (tx, atual) => tx.query(
@@ -723,10 +744,11 @@ export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODAD
       const tem = await deps.transacao(async (tx) => {
         await escopoPix(tx, empresa);
         const achou = (await tx.query(CHECAGEM_DE_TRABALHO, [empresa])).rows.length > 0;
-        // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada).
+        // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada). Reserva VENCIDA
+        // é solta junto: presa, a empresa seguiria entre as vencidas mais antigas e tomaria o lote delas em todo ciclo.
         if (!achou) await tx.query(
           `INSERT INTO pix_conciliacao_rodadas (empresa_id, concluida_em) VALUES ($1::uuid, clock_timestamp())
-           ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = clock_timestamp()
+           ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = clock_timestamp(), dono = NULL, reservada_ate = NULL
             WHERE pix_conciliacao_rodadas.dono IS NULL OR pix_conciliacao_rodadas.reservada_ate < clock_timestamp()`, [empresa]);
         return achou;
       });

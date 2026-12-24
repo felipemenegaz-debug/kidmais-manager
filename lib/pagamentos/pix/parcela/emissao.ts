@@ -20,15 +20,13 @@
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { flagLigada } from '../../../config/ler';
-import { documentoDoSnapshot } from '../../../identidade/documento';
-import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 import { travarPagamentoParaPix } from '../../services/pagamento.service';
 import { qrSvg } from '../brcode.ts';
 import { pagavelComoPix, ProvedorPixError, UUID_PIX, type CobrancaProvedor, type QrCodeProvedor } from '../provedor/contrato.ts';
-import { idDeOutraCobranca, registrarLinha, travarCobranca } from './conciliacao.ts';
+import { guardarIds, idDeOutraCobranca, registrarLinha, travarCobranca } from './conciliacao.ts';
 import { evidenciaDe } from './decisao.ts';
 import { conexaoAtiva, conexaoPorId, provedorDaConexao } from './conexao.ts';
-import { cadeiaDaParcela, tituloElegivel } from './elegibilidade.ts';
+import { cadeiaDaParcela, contratanteDoPix, tituloElegivel } from './elegibilidade.ts';
 import { escopoPix, hojeBrasilia, pixProvedorInstalado, qrVencido, type DepsPix } from './banco.ts';
 import { empresaPodeEmitir } from './autorizacao.ts';
 
@@ -125,9 +123,7 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     }
     // Contratante da versão financeiramente reconhecida (sob a trava do pagamento), nunca o cadastro atual do cliente.
     // Troca de contratante com o QR aberto não cancela: o Pix paga a parcela do pagamento, e a baixa revalida saldo e vencimento.
-    const contratante = (await lerPosicaoFinanceira(tx, cadeia.contrato_id)).reconhecida.snapshot.contratante;
-    const documento = contratante ? documentoDoSnapshot(contratante) : null;
-    const nome = contratante?.tipoPessoa === 'PJ' ? contratante.razaoSocial || contratante.nomeFantasia || contratante.nomeCompleto : contratante?.nomeCompleto;
+    const { nome, documento } = await contratanteDoPix(tx, cadeia.contrato_id);
     if (!nome?.trim() || !documento) return { tipo: 'pronta', resultado: { ok: false, motivo: 'CONTRATANTE_SEM_DOCUMENTO' } };
     const vencimento = titulo.vencimento < hoje ? hoje : titulo.vencimento;
     const id = (await tx.query<{ id: string }>(
@@ -141,6 +137,8 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
   // Rede fora da transação.
   let criada: CobrancaProvedor | null = null;
   let qr: QrCodeProvedor | null = null;
+  // Cobrança devolvida em nome de outro cliente (`customer` diferente do enviado): nenhum QR sai e a equipe confere.
+  let deOutroCliente = false;
   let falha: 'FALHOU' | 'INCERTA' | null = null;
   // r20 P2: a reserva deixou de valer antes de qualquer envio (desconexão ou a reserva saiu de CRIANDO): nada saiu ao provedor.
   // r26 P2: ou a situação comercial deixou de permitir emitir (EMISSAO_SUSPENSA) antes do POST /payments.
@@ -203,8 +201,10 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     if (!agora.conexao) { parada = agora.parada ?? 'PIX_NAO_CONECTADO'; throw new ProvedorPixError('NAO_ENVIADO'); }
     postIniciado = true;
     criada = await provedor.criarCobranca({ cliente, valorCentavos: preparada.valorCentavos, vencimento: preparada.vencimento, descricao: `Parcela ${preparada.numero}`, referencia: preparada.cobrancaId });
+    // `customer` ausente na resposta segue aceito (campo omitido); presente e diferente = divergência.
+    deOutroCliente = criada.cliente !== undefined && criada.cliente !== cliente;
     // Só a cobrança que a família pode pagar como Pix (forma PIX, não excluída, em aberto) recebe QR.
-    if (pagavelComoPix(criada)) {
+    if (!deOutroCliente && pagavelComoPix(criada)) {
       try {
         qr = await provedor.qrCode(criada.id, preparada.valorCentavos);
       } catch {
@@ -235,9 +235,30 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
     // Id devolvido já gravado em outra cobrança da mesma conexão (r13 vizinho b): nunca grava (a restrição única desfaria a
     // transação); a reserva fica INCERTA e a conciliação a leva à equipe (CONFERIR, "Já conferi" a libera).
     const colide = Boolean(atual && criada) && await idDeOutraCobranca(tx, { id: atual.id, empresa_id: empresaId, conexao_id: atual.conexao_id }, criada!.id);
+    if (atual?.estado === 'ATIVA' && criada && deOutroCliente && !colide) {
+      // A conciliação achou a cobrança pela referência e a ativou durante a emissão: só aqui se sabe que ela é de outro
+      // cliente. Aposenta e abre CONFERIR na mesma transação; o QR que ela tenha gravado deixa de ser entregue.
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = coalesce(id_externo, $2), estado = 'CANCELADA', motivo_cancelamento = 'CLIENTE_DIVERGENTE' WHERE id = $1::uuid`, [atual.id, criada.id]);
+      const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+      // Id diferente do que a conciliação ligou: fica guardado, para a releitura consultá-lo direto.
+      await guardarIds(tx, c, [criada.id]);
+      await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada, c.id, undefined)] }, deps.log);
+      deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });
+      return { ok: false, motivo: 'PIX_EM_CONFERENCIA', cobrancaId: atual.id } as ResultadoEmissao;
+    }
     if (!atual || (atual.estado !== 'CRIANDO' && atual.estado !== 'INCERTA')) {
       // Saiu de CRIANDO durante o POST (a conciliação agiu): grava o id se ainda não houver; nenhum QR sai.
-      if (atual && criada && !colide) await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+      // Já com outro id: o deste POST fica entre os ids conhecidos da cobrança, que a leitura consulta direto.
+      if (atual && criada && !colide) {
+        await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
+        const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+        if (c.id_externo !== criada.id) {
+          // Dois ids para um pedido só: a equipe confere, na mesma transação. Uma conciliação que observou antes deste id não
+          // publica PRONTO por cima (linha CONFERIR não sobe).
+          await guardarIds(tx, c, [criada.id]);
+          await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada, c.id, undefined)] }, deps.log);
+        }
+      }
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
     }
     if (colide) falha = 'INCERTA';
@@ -245,11 +266,11 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
       if (atual.estado === 'CRIANDO') await tx.query(`UPDATE parcela_cobrancas_pix SET estado = $2 WHERE id = $1::uuid`, [atual.id, falha]);
       return { ok: false, motivo: falha === 'FALHOU' ? (falhaLocal ? 'PIX_INDISPONIVEL' : 'PROVEDOR_RECUSOU') : 'PIX_EM_ANDAMENTO', cobrancaId: atual.id } as ResultadoEmissao;
     }
-    if (!pagavelComoPix(criada!)) {
-      // Voltou com a nossa referência sem poder ser paga como Pix: grava o id, aposenta, nenhum QR sai e a
+    if (deOutroCliente || !pagavelComoPix(criada!)) {
+      // Voltou com a nossa referência sem poder ser paga como Pix, ou em nome de outro cliente: grava o id, aposenta, nenhum QR sai e a
       // equipe recebe a linha CONFERIR.
-      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = 'NAO_PAGAVEL_COMO_PIX' WHERE id = $1::uuid`,
-        [atual.id, criada!.id]);
+      await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2, estado = 'CANCELADA', motivo_cancelamento = $3 WHERE id = $1::uuid`,
+        [atual.id, criada!.id, deOutroCliente ? 'CLIENTE_DIVERGENTE' : 'NAO_PAGAVEL_COMO_PIX']);
       const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
       await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada!, c.id, undefined)] }, deps.log);
       deps.log?.('pix_parcela_emissao_divergente', { cobrancaId: atual.id });

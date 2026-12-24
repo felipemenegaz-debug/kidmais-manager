@@ -126,6 +126,9 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
   // Fora do Perfil: só para a Gestão sem acesso COMPLETO e com conta conectada (ou o resultado de ter desconectado).
   if (soDesconectar && !sucesso && !(erro && (estado || falhaLeitura)) && !(podeGerir && !podeConectar && conexao)) return null;
 
+  // Sem a 166 no ambiente o recurso não existe para o buffet: nenhum cartão (como o prazo de quitação sem a 176).
+  if (estado && !estado.instalado) return null;
+
   return <section className={soDesconectar ? `${styles.card} ${styles.asaasAvulso}` : styles.card} id="baixa-asaas" aria-labelledby="baixa-asaas-titulo">
     <h2 className={styles.titulo} id="baixa-asaas-titulo">
       <AdminIcon name="contact" size={12} />Baixa automática pelo Asaas
@@ -135,7 +138,6 @@ export function PerfilBaixaAsaas({ soDesconectar = false }: { soDesconectar?: bo
       <button type="button" className={styles.secundario} onClick={() => { setErro(''); void buscar().then(aplicar); }}>Tentar novamente</button>
     </div>}
     {!estado && !erro && <p className={styles.pixResumo} role="status">Carregando.</p>}
-    {estado && !estado.instalado && <p className={styles.pixResumo}>A baixa automática pelo Asaas ainda não está disponível neste ambiente.</p>}
 
     {estado?.instalado && !conexao && !soDesconectar && etapa === 'editar' && <>
       <p className={styles.pixResumo}>

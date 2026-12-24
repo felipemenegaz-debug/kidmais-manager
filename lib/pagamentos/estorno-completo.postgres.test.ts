@@ -72,6 +72,9 @@ async function ator(db: Client, empresaId: string) {
 /** Empresa ativa → pacote/tabela/preço → cliente → fechamento → contrato ASSINADO + versão ASSINADA vigente → pagamento/plano/parcela. */
 async function cadeiaAssinada(db: Client) {
   const empresa = await id(db, `INSERT INTO empresas (codigo, nome, status) VALUES ($1, 'Empresa E4', 'PROVISIONAMENTO') RETURNING id`, [cod()]);
+  // Como a entrada real (travarConfiguracaoAgenda): com a 114 (modelo 166), os gatilhos da 019 exigem a trava da configuração
+  // da agenda na transação (KD114). Vale até o ROLLBACK; sem a 114, não muda nada.
+  await db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('kidmais:agenda-config:' || $1::text, 0))", [empresa]);
   await db.query(`UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid`, [empresa]);
   const pacote = await id(db, `INSERT INTO pacotes (empresa_id, codigo, nome, ordem_exibicao, ativo, vigente) VALUES ($1::uuid, $2, 'Festa E4', 1, true, true) RETURNING id`, [empresa, cod().toUpperCase()]);
   const tabela = await id(db, `INSERT INTO tabelas_preco (codigo, nome, vigencia_inicio, ativa, empresa_id) VALUES ($1, 'Tabela E4', '2026-01-01', false, $2::uuid) RETURNING id`, [cod(), empresa]);

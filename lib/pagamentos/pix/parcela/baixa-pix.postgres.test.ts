@@ -3495,3 +3495,210 @@ test("166 C2 r4: GET e POST do Pix da família não cruzam travas com a revogaç
     await R.fechar();
   }
 });
+
+test("cobrança devolvida em nome de outro cliente: nenhum QR sai, a cobrança é aposentada com o id e a equipe confere; a parcela fica bloqueada", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-cliente-divergente");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    R.sim.proximaCriacao({ customer: "cus_de_outra_pessoa" });
+    const buscasDeQr = () => R.sim.chamadas.filter((x) => x.caminho.endsWith("/pixQrCode")).length;
+    const qrAntes = buscasDeQr();
+    const r = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+    assert.equal(r.ok, false);
+    assert.equal((r as { motivo: string }).motivo, "PIX_EM_CONFERENCIA");
+    assert.equal(buscasDeQr(), qrAntes, "o QR nem é buscado");
+    const guardada = async () => (await R.db.query<{ id: string; estado: string; motivo: string; externo: string | null; qr: string | null }>(
+      `SELECT id::text, estado, motivo_cancelamento AS motivo, id_externo AS externo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
+    const [g] = await guardada();
+    assert.equal(g.estado, "CANCELADA");
+    assert.equal(g.motivo, "CLIENTE_DIVERGENTE");
+    assert.ok(g.externo, "o id do provedor fica gravado");
+    assert.equal(g.qr, null);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR");
+    // A conciliação que reencontra a cobrança não a reabre nem grava QR; a parcela segue bloqueada, sem novo POST.
+    const posts = postsDeCobranca(R.sim);
+    const buscas = () => R.sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho.startsWith("/payments?externalReference=")).length;
+    const buscasAntes = buscas();
+    await naVez(R.db, g.id);
+    await conciliarCobranca(R.deps(), E.id, g.id);
+    assert.ok(buscas() > buscasAntes, "a conciliação reencontrou a cobrança pela referência");
+    assert.equal(buscasDeQr(), qrAntes, "sem buscar o QR");
+    assert.deepEqual(await guardada(), [g]);
+    assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_CONFERENCIA" });
+    assert.equal(postsDeCobranca(R.sim), posts);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("ciclo com reservas vencidas: a visita sem trabalho solta a reserva, e a outra vencida com cobrança em aberto recebe a vez no ciclo seguinte (lote 1)", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E: vazia } = await R.empresa("cred-vencida-vazia");
+    const { E: comPix } = await R.empresa("cred-vencida-com-pix");
+    await R.emitida(comPix);
+    // Só estas duas entre as vencidas; as demais ficam com reserva viva (fora da seleção).
+    await R.db.query(`UPDATE pix_conciliacao_rodadas SET dono = gen_random_uuid(), reservada_ate = clock_timestamp() + interval '1 hour'`);
+    const vencer = (id: string, minutos: number) => R.db.query(
+      `UPDATE pix_conciliacao_rodadas SET reservada_ate = clock_timestamp() - make_interval(mins => $2), concluida_em = NULL WHERE empresa_id = $1::uuid`, [id, minutos]);
+    await vencer(vazia.id, 20);
+    await vencer(comPix.id, 10);
+    const linha = async (id: string) => (await R.db.query<{ dono: string | null; ate: Date | null; fim: Date | null }>(
+      `SELECT dono::text, reservada_ate AS ate, concluida_em AS fim FROM pix_conciliacao_rodadas WHERE empresa_id = $1::uuid`, [id])).rows[0];
+    assert.equal(await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, 1), 0, "a mais antiga não tem trabalho");
+    const solta = await linha(vazia.id);
+    assert.equal(solta.dono, null, "reserva vencida solta");
+    assert.equal(solta.ate, null);
+    assert.ok(solta.fim, "vai para o fim do rodízio");
+    assert.equal(await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, 1), 1, "a vencida com cobrança recebe a vez");
+    assert.ok((await linha(comPix.id)).fim);
+  } finally {
+    await R.fechar();
+  }
+});
+
+/** Emissão com a conciliação agindo entre a criação no provedor e a resposta do POST (a reserva já passou do prazo de CRIANDO parado). */
+function comConciliacaoNoPost(R: Awaited<ReturnType<typeof abrirReal>>, E: Empresa, parcela: string, depois: (cobranca: string, resposta: Response) => Promise<Response>) {
+  return (async (url: string, init: RequestInit) => {
+    const resposta = await R.sim.fetch(url, init);
+    if (init.method !== "POST" || !new URL(url).pathname.endsWith("/payments")) return resposta;
+    const id = (await cobrancas(R.db, parcela))[0].id;
+    await semGatilhos(R.db2, "UPDATE parcela_cobrancas_pix SET criado_em = now() - interval '10 minutes' WHERE id = $1::uuid", [id]);
+    await conciliarCobranca(R.deps(), E.id, id);
+    return depois(id, resposta);
+  }) as typeof R.sim.fetch;
+}
+const JSON_POST = { "content-type": "application/json" };
+
+test("cliente divergente com a conciliação no meio: o QR nunca é gravado; a chamada feita antes da resposta do POST e a seguinte não o recebem", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-cliente-divergente-corrida";
+    const { E } = await R.empresa(cred);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const outro = (await (await R.sim.fetch("https://asaas-simulado.invalid/v3/customers", { method: "POST", redirect: "error",
+      headers: { access_token: cred, ...JSON_POST }, body: JSON.stringify({ name: "Outra Pessoa", cpfCnpj: "11144477735" }) })).json() as { id: string }).id;
+    R.sim.proximaCriacao({ customer: outro });
+    const buscasDeQr = () => R.sim.chamadas.filter((x) => x.caminho.endsWith("/pixQrCode")).length;
+    const qrAntes = buscasDeQr();
+    let noMeio: unknown;
+    const fetch = comConciliacaoNoPost(R, E, c.parcelas[0], async (_id, resposta) => {
+      noMeio = await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]);
+      return resposta;
+    });
+    const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
+    assert.deepEqual(noMeio, { ok: false, motivo: "PIX_EM_CONFERENCIA" }, "a chamada simultânea não recebe o QR");
+    assert.equal(r.ok, false);
+    assert.equal(buscasDeQr(), qrAntes, "nenhuma busca de QR");
+    const g = (await R.db.query<{ estado: string; motivo: string; qr: string | null }>(
+      `SELECT estado, motivo_cancelamento AS motivo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
+    assert.deepEqual(g, [{ estado: "CANCELADA", motivo: "CLIENTE_DIVERGENTE", qr: null }]);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR");
+    const posts = postsDeCobranca(R.sim);
+    assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_CONFERENCIA" });
+    assert.equal(postsDeCobranca(R.sim), posts);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("cliente certo recuperado pela conciliação ganha o QR; cliente que o provedor não confirma fica sem QR e sem linha", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-cliente-recuperado");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }]);
+    const recuperar = async (parcela: string) => {
+      R.sim.proxima("PERDER_RESPOSTA", { metodo: "POST", caminho: /^\/payments$/ });
+      assert.equal((await emitirPixDaParcela(R.deps(), E.id, parcela)).ok, false);
+      const id = (await cobrancas(R.db, parcela))[0].id;
+      await conciliarCobranca(R.deps(), E.id, id);
+      return (await R.db.query<{ estado: string; qr: boolean }>(`SELECT estado, copia_e_cola IS NOT NULL AS qr FROM parcela_cobrancas_pix WHERE id = $1::uuid`, [id])).rows[0];
+    };
+    assert.deepEqual(await recuperar(c.parcelas[0]), { estado: "ATIVA", qr: true });
+    R.sim.proximaCriacao({ customer: "cus_que_nao_existe" });
+    assert.deepEqual(await recuperar(c.parcelas[1]), { estado: "ATIVA", qr: false });
+    assert.equal(await linhaAberta(R.db, c.parcelas[1]), null);
+    assert.equal((await emitirPixDaParcela(R.deps(), E.id, c.parcelas[1])).ok, false);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("POST que volta com outro id depois de a conciliação ligar o primeiro: o segundo fica guardado e o crédito nele aparece mesmo fora da busca pela referência", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-segundo-id";
+    const { E } = await R.empresa(cred);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }, { valor: 100, vencimento: FUTURO }]);
+    for (const [parcela, customer] of [[c.parcelas[0], "cus_de_outra_pessoa"], [c.parcelas[1], null]] as const) {
+      let b = "";
+      const fetch = comConciliacaoNoPost(R, E, parcela, async (id, resposta) => {
+        const a = (await resposta.clone().json()) as { customer: string };
+        const segunda = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", { method: "POST", redirect: "error", headers: { access_token: cred, ...JSON_POST },
+          body: JSON.stringify({ customer: customer ?? a.customer, billingType: "PIX", value: 100, dueDate: FUTURO, externalReference: id }) });
+        b = ((await segunda.clone().json()) as { id: string }).id;
+        return segunda;
+      });
+      assert.equal((await emitirPixDaParcela(R.deps({ fetch }), E.id, parcela)).ok, false);
+      const cob = (await cobrancas(R.db, parcela))[0];
+      assert.notEqual(cob.id_externo, b, "o id ligado pela conciliação é preservado");
+      assert.ok((await vistosId(R.db, cob.id)).includes(b), "o segundo id fica guardado");
+      // A busca pela referência deixa de trazer B; a consulta direta mostra o crédito.
+      R.sim.pagar(cred, b, { liquido: 98.5 });
+      const semB = (async (url: string, init: RequestInit) => {
+        const resposta = await R.sim.fetch(url, init);
+        if (!new URL(url).searchParams.has("externalReference")) return resposta;
+        const corpo = (await resposta.json()) as { data: { id: string }[]; totalCount: number };
+        const data = corpo.data.filter((x) => x.id !== b);
+        return new Response(JSON.stringify({ ...corpo, data, totalCount: data.length }), { status: 200, headers: JSON_POST });
+      }) as typeof R.sim.fetch;
+      if (cob.estado === "CANCELADA") await naVez(R.db, cob.id);
+      assert.equal(await conciliarCobranca(R.deps({ fetch: semB }), E.id, cob.id), "CONFERIR");
+      assert.ok((await linhaAberta(R.db, parcela))!.evidencias.some((x) => x.startsWith(b + ":") && x.includes("RECEIVED")), "o crédito em B aparece para a equipe");
+    }
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("segundo id chega enquanto a conciliação já viu o crédito no primeiro: a linha fica CONFERIR, nunca PRONTO", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-segundo-id-corrida";
+    const { E } = await R.empresa(cred);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    let observou = () => {};
+    const observada = new Promise<void>((r) => { observou = r; });
+    let liberar = () => {};
+    const portao = new Promise<void>((r) => { liberar = r; });
+    let conciliacao: Promise<string> = Promise.resolve("");
+    let b = "";
+    const fetch = comConciliacaoNoPost(R, E, c.parcelas[0], async (id, resposta) => {
+      const a = (await resposta.clone().json()) as { id: string; customer: string };
+      R.sim.pagar(cred, a.id, { liquido: 98.5 });
+      // Vê o crédito em A e só A na busca; para na última leitura (devoluções), fora de transação.
+      const pausada = (async (url: string, init: RequestInit) => {
+        const r = await R.sim.fetch(url, init);
+        if (new URL(url).pathname.endsWith("/refunds")) { observou(); await portao; }
+        return r;
+      }) as typeof R.sim.fetch;
+      conciliacao = conciliarCobranca(R.deps2({ fetch: pausada }), E.id, id);
+      await observada;
+      const segunda = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", { method: "POST", redirect: "error", headers: { access_token: cred, ...JSON_POST },
+        body: JSON.stringify({ customer: a.customer, billingType: "PIX", value: 100, dueDate: FUTURO, externalReference: id }) });
+      b = ((await segunda.clone().json()) as { id: string }).id;
+      return segunda;
+    });
+    assert.equal((await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0])).ok, false);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR", "a emissão já abriu a linha");
+    liberar();
+    await conciliacao;
+    const l = (await linhaAberta(R.db, c.parcelas[0]))!;
+    assert.equal(l.tipo, "CONFERIR", "a observação incompleta não vira PRONTO");
+    assert.ok(l.evidencias.some((x) => x.startsWith(b + ":")), "o segundo id está na linha");
+    assert.deepEqual(await recebimentos(R.db, c.pagamento), []);
+  } finally {
+    await R.fechar();
+  }
+});

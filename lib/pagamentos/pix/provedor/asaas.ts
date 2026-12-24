@@ -601,6 +601,11 @@ export function criarProvedorAsaas(opcoes: { ambiente: AmbienteProvedor; credenc
       if (criado.classe === 'SEM_DOCUMENTO' && await consultar(criado.id)) return criado.id;
       throw new ProvedorPixError('INCERTO');
     },
+    async clienteTemDocumento(cliente, cpfCnpj) {
+      const k = classificarClientePix(await chamar('GET', `/customers/${id(cliente)}`), cpfCnpj.replace(/\D/g, ''));
+      if (k.id !== cliente || (k.classe !== 'CERTO' && k.classe !== 'OUTRO')) throw new ProvedorPixError('INCERTO');
+      return k.classe === 'CERTO';
+    },
     async criarCobranca({ cliente, valorCentavos, vencimento, descricao, referencia }) {
       if (!Number.isSafeInteger(valorCentavos) || valorCentavos <= 0 || !DATA.test(vencimento)) throw new ProvedorPixError('NAO_ENVIADO');
       const r = lerCobranca(await chamar('POST', '/payments', {
