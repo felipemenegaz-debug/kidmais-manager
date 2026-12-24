@@ -106,6 +106,8 @@ test('tela do Perfil: chave do Asaas como senha, apagada depois do envio; só Ge
   assert.match(tela, /Conferência automática/);
   assert.doesNotMatch(tela, /localStorage|sessionStorage|console\./);
   assert.match(ler('components/admin/PerfilEmpresa.tsx'), /<PerfilBaixaAsaas \/>/);
+  // Sem a 166 no ambiente: nenhum cartão, em vez de um texto técnico para todos os buffets.
+  assert.match(tela, /if \(estado && !estado\.instalado\) return null;/);
 });
 
 test('tela do Financeiro: faixa só com linhas, confirmação de um passo e selo na tabela', () => {

@@ -723,10 +723,11 @@ export async function cicloPixParcelas(deps: DepsPix, prazoTotalMs = PRAZO_RODAD
       const tem = await deps.transacao(async (tx) => {
         await escopoPix(tx, empresa);
         const achou = (await tx.query(CHECAGEM_DE_TRABALHO, [empresa])).rows.length > 0;
-        // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada).
+        // Nada a ler: vai para o fim do rodízio (a reserva de uma rodada viva de outro processo não é tocada). Reserva VENCIDA
+        // é solta junto: presa, a empresa seguiria entre as vencidas mais antigas e tomaria o lote delas em todo ciclo.
         if (!achou) await tx.query(
           `INSERT INTO pix_conciliacao_rodadas (empresa_id, concluida_em) VALUES ($1::uuid, clock_timestamp())
-           ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = clock_timestamp()
+           ON CONFLICT (empresa_id) DO UPDATE SET concluida_em = clock_timestamp(), dono = NULL, reservada_ate = NULL
             WHERE pix_conciliacao_rodadas.dono IS NULL OR pix_conciliacao_rodadas.reservada_ate < clock_timestamp()`, [empresa]);
         return achou;
       });
