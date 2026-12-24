@@ -378,7 +378,8 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
   const { vagas, ancora } = await vagasTravadasDoPainel(tx, empresaId, festaId, i.vagaId);
   exigir(ancora.revisao === i.revisao, MSG_TELA_ANTIGA_VAGA);
   exigir(!mudancas(refDaVaga(ancora), ref).length, MSG_REVISAR);
-  for (const v of vagas) await vencerSePassou(tx, empresaId, v.id);
+  // Sem varrer aqui os vencimentos da função inteira (r1 da B1b-3): os eventos citariam cadastros de terceiros, ainda não travados.
+  // As ofertas das pessoas chamadas vencem abaixo, depois da trava dos cadastros; as dos demais ficam para quem trava o cadastro deles.
   // Quem foi designado direto depois de um convite de chamada e depois saiu da escala pode ser chamado de novo (r7, P2 do Astra).
   await encerrarAfastadas(tx, empresaId, vagas, ref);
   const grupo = grupoDaAncora(vagas, ref, ancora);
@@ -395,10 +396,16 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
     `SELECT id,nome,ativo,valor_padrao_centavos::int AS valor_padrao_centavos FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
     [empresaId, ids])).rows;
   exigir(pessoas.length === ids.length, 'Profissional não encontrado.', 404);
-  // Prazo relido pelo relógio do banco depois da espera pelos cadastros (B1b-3, P2 do Astra na r4 da B1b-2): a oferta anterior que
-  // venceu nessa espera vira VENCIDA com evento e a duplicidade é decidida só pelas ofertas ainda vigentes. As ofertas do grupo já
-  // estão travadas: nenhuma trava nova antes dos cadastros.
-  for (const v of grupo) await vencerSePassou(tx, empresaId, v.id);
+  // Prazo relido pelo relógio do banco depois da espera pelos cadastros (B1b-3, P2 do Astra na r4 da B1b-2): num só instante e num
+  // só comando para o grupo inteiro (r1 da B1b-3), as ofertas das pessoas chamadas que venceram nessa espera viram VENCIDA com
+  // evento, e a duplicidade é decidida pelas que seguem vigentes nesse instante. Só as das pessoas chamadas: os eventos citam só
+  // cadastros já travados acima, e as ofertas de terceiros ficam para quem trava o cadastro deles. As ofertas já estão travadas.
+  const vencidas = (await tx.query<{ id: string; vaga_id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
+    `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=ANY($2::uuid[]) AND x.prestador_id=ANY($3::uuid[]) AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo
+      RETURNING x.id,x.vaga_id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`, [empresaId, grupo.map(v => v.id), ids])).rows;
+  for (const o of vencidas.sort((x, y) => x.id.localeCompare(y.id))) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id,
+    ofertaId: o.id, prestadorId: o.prestador_id, tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
   const vivas = new Set((await tx.query<{ prestador_id: string }>(vivasDoGrupo, [empresaId, grupo.map(v => v.id)])).rows.map(r => r.prestador_id));
   const escalados = new Set(grupo.flatMap(v => titulares.get(v.id) ?? []));
   for (const p of pessoas) {
