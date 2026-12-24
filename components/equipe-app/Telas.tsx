@@ -82,7 +82,8 @@ export function Perfil({ d, versoes, atualizar, aoSair, aoExcluir }: { d: DadosD
         {d.buffets.length ? <dl className={e.lista}>{d.buffets.map((b, i) => <Dado key={i} nome={b.funcoes.join(', ') || 'Equipe'}>{b.nome}</Dado>)}</dl> : <p>Nenhum buffet aberto neste aparelho.</p>}
         <p className={e.nota}>Trabalha com outro buffet no iA.Fest? Abra neste aparelho o link que ele mandou. Um buffet não vê os outros.</p></section>
       {d.pessoa.aceiteNovo && !d.pessoa.parcial && <form className={e.card} onSubmit={aceitar}><h2>Os termos mudaram</h2>
-        <p>Os termos novos explicam o histórico das festas e a nota. Eles também permitem que a Gestão de cada buffet com que você trabalha veja o celular e o endereço que você informar aqui.</p>
+        <p>Os termos novos explicam como excluir a conta, o que sai e o que fica com cada buffet. Também explicam o histórico das festas e a nota.</p>
+        {!d.pessoa.contatoAutorizado && <p>Ao aceitar, você permite que a Gestão de cada buffet com que você trabalha veja o celular e o endereço que você informar aqui.</p>}
         <label className={e.marcar}><input type="checkbox" required checked={aceite} onChange={ev => setAceite(ev.target.checked)} /><span>Li e aceito os <a href="/equipe-app/termos" target="_blank" rel="noopener">termos do aplicativo</a> e o <a href="/privacidade" target="_blank" rel="noopener">aviso de privacidade</a>.</span></label>
         <button className={e.botao} disabled={enviando}>Aceitar</button></form>}
       {editando && !d.pessoa.parcial ? <form className={e.card} onSubmit={salvar}><h2>Corrigir meus dados</h2>
