@@ -412,8 +412,8 @@ test('135: portão de deploy obrigatório no argumento (sem ele recusa antes de 
   assert.equal(r.ANTECESSORA['176'], '177'); assert.equal(r.PORTOES['176'], undefined); assert.equal(r.ORDEM.at(-6), '176');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-176-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-176-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '176', backup: B[1]});
-  // A 178 (cadastro pelo aplicativo, M02-F5b) segue a 176, sem portão.
-  assert.equal(r.ANTECESSORA['178'], '176'); assert.equal(r.PORTOES['178'], undefined); assert.equal(r.ORDEM.at(-5), '178');
+  // A 178 (cadastro pelo aplicativo, M02-F5b) tem a 171 como antecessora (não depende da 176), sem portão.
+  assert.equal(r.ANTECESSORA['178'], '171'); assert.equal(r.PORTOES['178'], undefined); assert.equal(r.ORDEM.at(-5), '178');
   assert.match(recusa(['--ambiente', 'staging', '--aplicar-178-autorizado']), /BACKUP_OBRIGATORIO/);
   assert.deepEqual(r.modo(['--ambiente', 'staging', '--aplicar-178-autorizado', ...B]), {ambiente: 'staging', modo: 'aplicar', id: '178', backup: B[1]});
   // A 180 (histórico e nota, M02-F5b) exige a 168 e a 171 e segue a 178, sem portão.

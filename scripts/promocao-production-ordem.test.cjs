@@ -451,11 +451,11 @@ test('176 segue a 177 no registro, sem portão: tabela nova do prazo e coluna an
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('176')));
 });
 
-test('178 segue a 176 no registro e exige a 171: sem portão, só cria as três tabelas do cadastro pelo aplicativo', () => {
+test('178 tem a 171 como antecessora no registro e não depende da 176: sem portão, só cria as três tabelas do cadastro pelo aplicativo', () => {
   const p = o.ORDEM.at(-5);
   assert.deepEqual([p.id, p.situacao, p.aplicador, p.registro, p.migrations], ['178', 'PELO_REGISTRO', null, o.REGISTRO, ['178']]);
   for (const t of ['equipe_cadastro_codigos', 'equipe_cadastro_pedidos', 'equipe_pessoa_enderecos']) assert.ok(p.escopo.includes(t), t);
-  assert.match(p.escopo, /exige a 167 e a 171 e, no registro, a 176/); assert.match(p.escopo, /nenhuma linha existente muda/); assert.doesNotMatch(p.escopo, /--portao/);
+  assert.match(p.escopo, /exige a 167 e a 171, e não a 176/); assert.match(p.escopo, /nenhuma linha existente muda/); assert.doesNotMatch(p.escopo, /--portao/);
   assert.ok(!o.PASSOS.some(passo => passo.migrations.includes('178')));
 });
 
