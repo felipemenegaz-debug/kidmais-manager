@@ -3508,8 +3508,8 @@ test("cobrança devolvida em nome de outro cliente: nenhum QR sai, a cobrança �
     assert.equal(r.ok, false);
     assert.equal((r as { motivo: string }).motivo, "PIX_EM_CONFERENCIA");
     assert.equal(buscasDeQr(), qrAntes, "o QR nem é buscado");
-    const guardada = async () => (await R.db.query<{ estado: string; motivo: string; externo: string | null; qr: string | null }>(
-      `SELECT estado, motivo_cancelamento AS motivo, id_externo AS externo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
+    const guardada = async () => (await R.db.query<{ id: string; estado: string; motivo: string; externo: string | null; qr: string | null }>(
+      `SELECT id::text, estado, motivo_cancelamento AS motivo, id_externo AS externo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
     const [g] = await guardada();
     assert.equal(g.estado, "CANCELADA");
     assert.equal(g.motivo, "CLIENTE_DIVERGENTE");
@@ -3518,7 +3518,12 @@ test("cobrança devolvida em nome de outro cliente: nenhum QR sai, a cobrança �
     assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR");
     // A conciliação que reencontra a cobrança não a reabre nem grava QR; a parcela segue bloqueada, sem novo POST.
     const posts = postsDeCobranca(R.sim);
-    await conciliarEmpresa(R.deps(), E.id);
+    const buscas = () => R.sim.chamadas.filter((x) => x.metodo === "GET" && x.caminho.startsWith("/payments?externalReference=")).length;
+    const buscasAntes = buscas();
+    await naVez(R.db, g.id);
+    await conciliarCobranca(R.deps(), E.id, g.id);
+    assert.ok(buscas() > buscasAntes, "a conciliação reencontrou a cobrança pela referência");
+    assert.equal(buscasDeQr(), qrAntes, "sem buscar o QR");
     assert.deepEqual(await guardada(), [g]);
     assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_CONFERENCIA" });
     assert.equal(postsDeCobranca(R.sim), posts);
@@ -3548,6 +3553,42 @@ test("ciclo com reservas vencidas: a visita sem trabalho solta a reserva, e a ou
     assert.ok(solta.fim, "vai para o fim do rodízio");
     assert.equal(await cicloPixParcelas(R.deps(), 10 * 60_000, 45_000, 1), 1, "a vencida com cobrança recebe a vez");
     assert.ok((await linha(comPix.id)).fim);
+  } finally {
+    await R.fechar();
+  }
+});
+
+test("cliente divergente com a conciliação no meio: ela ativa a cobrança e grava o QR antes do fim da emissão; a emissão aposenta, abre CONFERIR e a segunda chamada não entrega o QR", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const { E } = await R.empresa("cred-cliente-divergente-corrida");
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    const guardada = async () => (await R.db.query<{ id: string; estado: string; motivo: string | null; externo: string | null; qr: string | null }>(
+      `SELECT id::text, estado, motivo_cancelamento AS motivo, id_externo AS externo, copia_e_cola AS qr FROM parcela_cobrancas_pix WHERE parcela_id = $1::uuid`, [c.parcelas[0]])).rows;
+    R.sim.proximaCriacao({ customer: "cus_de_outra_pessoa" });
+    let noMeio: Awaited<ReturnType<typeof guardada>> = [];
+    const fetch = async (url: string, init: RequestInit) => {
+      const resposta = await R.sim.fetch(url, init);
+      if (init.method === "POST" && new URL(url).pathname.endsWith("/payments")) {
+        // A reserva já passou do prazo de CRIANDO parado: a conciliação a localiza pela referência antes do fim da emissão.
+        const [reserva] = await guardada();
+        await semGatilhos(R.db2, "UPDATE parcela_cobrancas_pix SET criado_em = now() - interval '10 minutes' WHERE id = $1::uuid", [reserva.id]);
+        await conciliarCobranca(R.deps(), E.id, reserva.id);
+        noMeio = await guardada();
+      }
+      return resposta;
+    };
+    const r = await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0]);
+    assert.equal(noMeio[0].estado, "ATIVA", "a conciliação ativou durante a emissão");
+    assert.ok(noMeio[0].qr, "e gravou o QR");
+    assert.equal(r.ok, false);
+    assert.equal((r as { motivo: string }).motivo, "PIX_EM_CONFERENCIA");
+    const [g] = await guardada();
+    assert.deepEqual([g.estado, g.motivo, g.externo], ["CANCELADA", "CLIENTE_DIVERGENTE", noMeio[0].externo]);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR");
+    const posts = postsDeCobranca(R.sim);
+    assert.deepEqual(await emitirPixDaParcela(R.deps(), E.id, c.parcelas[0]), { ok: false, motivo: "PIX_EM_CONFERENCIA" });
+    assert.equal(postsDeCobranca(R.sim), posts);
   } finally {
     await R.fechar();
   }
