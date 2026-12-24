@@ -32,7 +32,7 @@ WITH conhecidos(documento, versao, hash) AS (VALUES
   ('TERMOS_USO', '2026-12-01-termos', 'a67c15e1e24956ec9e10208e9e0f7e2f206bebf6f3616192695835c95bb27077'),
   ('TERMOS_USO', '2026-12-02-termos', '524847fa7e3c44968ed7b089a31f0cec57b35d9a2a752225ec32c1737c46cc31'),
   ('TERMOS_USO', '2026-12-10-termos', 'eb580bd46488805e263df153854ea0fb116503e2f4ae7f7f18edf30323961545'),
-  ('PRIVACIDADE', '2026-12-24-privacidade', 'e4f44b41af73692f6dc4d2175dd2b9faa23eaf0665d8aeeb23715ba0820630a8'),
+  ('PRIVACIDADE', '2026-12-24-privacidade', '7f80965f8ba0742c077634a31e98e9617ded6655c0e96a4f5544ed3e14c98f28'),
   ('DPA', '2026-12-10-dpa', '772ba791fb6cc760738a56e0a09bcd617c576c7685a291387a386ba03d506aca')
 ), usados AS (
   SELECT 'ACEITE'::text AS origem, documento, versao, hash_conteudo::text AS hash FROM aceites_documentos_legais
