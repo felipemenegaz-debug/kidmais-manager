@@ -43,11 +43,11 @@ export function ExcluirConta({ hoje, comResponsavel, aoExcluir, aoPerderAcesso }
     {erro && <p className={e.erro} role="alert">{erro}</p>}
     <button ref={abrir} type="button" className={e.secundario} disabled={ocupado} onClick={() => void conferir()}>{ocupado ? 'Conferindo…' : 'Excluir minha conta'}</button></section>;
 
-  const nFestas = previa.festas.length + (previa.outraFesta ? 1 : 0);
-  if (nFestas) return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>Você ainda tem festa marcada</h2>
-    <p>Para excluir a conta agora, peça ao buffet para tirar você {nFestas === 1 ? 'desta festa' : 'destas festas'}. Ou volte aqui depois que {nFestas === 1 ? 'ela terminar' : 'elas terminarem'}.</p>
+  const uma = previa.festas.length === 1 && !previa.outraFesta;
+  if (previa.festas.length || previa.outraFesta) return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>Você ainda tem festa marcada</h2>
+    {previa.festas.length > 0 && <p>Para excluir a conta agora, peça ao buffet para tirar você {uma ? 'desta festa' : 'destas festas'}. Ou volte aqui depois que {uma ? 'ela terminar' : 'elas terminarem'}.</p>}
     {previa.festas.length > 0 && <ul className={e.registros}>{previa.festas.map((f, i) => <li key={i} className={e.registro}><div><p className={e.forte}>{f.funcao}, {f.buffet}</p><p className={e.nota}>{quando(f.inicio, f.fim)}</p></div></li>)}</ul>}
-    {previa.outraFesta && <p>{previa.festas.length ? 'Também há festa marcada' : 'A festa é'} com um buffet que não aparece no aplicativo agora. Fale direto com ele.</p>}
+    {previa.outraFesta && <p>{previa.festas.length ? 'Você também tem' : 'Você tem'} festa marcada com um buffet que não aparece no aplicativo agora. Fale direto com ele para sair da equipe, ou volte aqui depois da festa. Não conseguiu? Escreva para contato@demerzellabs.com.br.</p>}
     {erro && <p className={e.erro} role="alert">{erro}</p>}
     <button type="button" className={e.secundario} onClick={desistir}>Entendi</button></section>;
 

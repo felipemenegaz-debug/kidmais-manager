@@ -291,10 +291,12 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
 
     // Buffet suspenso: o aplicativo já não o mostra, e a prévia também não. Festa dele impede, sem dizer qual.
     await um("UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1::uuid", [B]);
-    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: false, convites: 1, vistos: ref(oA.ofertaId) });
+    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: false, convites: 1, vistos });
+    // Convite que o B mandou depois da prévia, antes de ser suspenso: a pessoa não o viu, então confere de novo e ele não é cancelado.
+    await recusa(pAna, () => excluir(tokenAna, { vistos: ref(oA.ofertaId) }), 409, /mudou/);
     const escalaB = (await um("INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, valor_centavos, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 18000, $4::uuid) RETURNING id", [B, vB, anaB, gB.u])).id;
-    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: true, convites: 1, vistos: ref(oA.ofertaId) });
-    await recusa(pAna, () => excluir(tokenAna, { vistos: ref(oA.ofertaId) }), 409, /festa que não terminou/);
+    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: true, convites: 1, vistos });
+    await recusa(pAna, () => excluir(tokenAna, { vistos }), 409, /festa que não terminou/);
     await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("DELETE FROM festa_designacoes WHERE id = $1::uuid", [escalaB]); });
     await um("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [B]);
 

@@ -70,7 +70,7 @@ async function convitesAbertos(tx: DbExecutor, abertas: Ficha[]) {
   return (await tx.query<{ id: string }>(`SELECT o.id FROM festa_vaga_ofertas o JOIN unnest($1::uuid[],$2::uuid[]) f(empresa_id,prestador_id)
     ON f.empresa_id=o.empresa_id AND f.prestador_id=o.prestador_id WHERE o.estado='ABERTA' AND o.prazo>clock_timestamp() ORDER BY o.id`, pares(abertas))).rows.map(o => o.id);
 }
-/** Os convites que a pessoa viu, num código de tamanho fixo: serve para conferir na confirmação, com um convite ou com mil. */
+/** Todos os convites que a exclusão cancelaria, também os de buffet que o aplicativo não mostra, num código de tamanho fixo: serve para conferir na confirmação, com um convite ou com mil. */
 const referencia = (ids: string[]) => createHash('sha256').update([...ids].sort().join()).digest('hex');
 async function exigirInteira(tx: DbExecutor, pessoaId: string, sessaoId: string) {
   exigir((await tx.query<{ inteira: boolean }>(`SELECT ${CONTA_INTEIRA} AS inteira`, [pessoaId, sessaoId])).rows[0].inteira, MSG_EXCLUIR_PARCIAL, 403);
@@ -87,9 +87,9 @@ async function previa(token: string | null): Promise<PreviaDaExclusao> {
     exigir(await exclusaoInstalada(tx), MSG_EXCLUIR_INDISPONIVEL, 503);
     await exigirInteira(tx, s.pessoaId, s.id);
     const abertas = (await fichasDaPessoa(tx, s.pessoaId)).filter(f => f.aberta);
-    const visiveis = abertas.filter(f => f.visivel), convites = await convitesAbertos(tx, visiveis);
+    const visiveis = abertas.filter(f => f.visivel);
     return { festas: await festasMarcadas(tx, visiveis), outraFesta: (await festasMarcadas(tx, abertas.filter(f => !f.visivel))).length > 0,
-      convites: convites.length, vistos: referencia(convites) };
+      convites: (await convitesAbertos(tx, visiveis)).length, vistos: referencia(await convitesAbertos(tx, abertas)) };
   });
 }
 
@@ -140,7 +140,7 @@ async function excluir(i: Pedido, token: string | null) {
     exigir(!i.pedirRemocao || agora.every(f => alvo.some(a => a.prestador_id === f.prestador_id)), MSG_MUDOU);
     exigir(!(await festasMarcadas(tx, abertas)).length, MSG_TEM_FESTA);
     // Os convites têm de ser os da prévia: chegou, venceu ou saiu algum, a pessoa confere antes. Em vaga que não foi presa, também.
-    exigir(referencia(await convitesAbertos(tx, agora.filter(f => f.aberta && f.visivel))) === i.vistos, MSG_MUDOU);
+    exigir(referencia(await convitesAbertos(tx, abertas)) === i.vistos, MSG_MUDOU);
     exigir(!comConvites || !(await tx.query(`SELECT 1 FROM festa_vaga_ofertas o JOIN unnest($1::uuid[],$2::uuid[]) f(empresa_id,prestador_id) ON f.empresa_id=o.empresa_id AND f.prestador_id=o.prestador_id
       WHERE o.estado='ABERTA' AND NOT o.vaga_id=ANY($3::uuid[]) LIMIT 1`, [...pares(abertas), vagas])).rowCount, MSG_MUDOU);
 

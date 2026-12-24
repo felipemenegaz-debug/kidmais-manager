@@ -41,7 +41,7 @@ test('festa marcada: mostra qual é e não oferece a exclusão', async () => {
 test('festa com buffet que o aplicativo não mostra: impede sem dizer qual é', async () => {
   const m = montar([previa(0, [], true)]);
   await m.clicar('Excluir minha conta');
-  assert.match(m.ler(), /A festa é com um buffet que não aparece no aplicativo agora/); assert.ok(!elementos(m.tela()).some(e => e.type === 'form' || e.type === 'ul'));
+  assert.match(m.ler(), /Você tem festa marcada com um buffet que não aparece no aplicativo agora/); assert.match(m.ler(), /contato@demerzellabs/); assert.doesNotMatch(m.ler(), /desta/); assert.ok(!elementos(m.tela()).some(e => e.type === 'form' || e.type === 'ul'));
 });
 
 test('data errada fica no formulário; situação mudou lê a prévia de novo; sem sessão, avisa o aplicativo', async () => {
