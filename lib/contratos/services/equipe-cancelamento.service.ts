@@ -1,6 +1,7 @@
 import type { DbExecutor } from '../../db/contracts.ts';
 import { flagLigada, type Ambiente } from '../../config/ler.ts';
 import { revogarOfertasAbertas } from './equipe-ofertas-invalidar.ts';
+import { MOTIVO_CANCELADA_REMOVIDO, PREFIXO_CANCELADA, SQL_DADOS_REMOVIDOS } from './equipe-dados-removidos.ts';
 
 /**
  * Equipe da festa vista de fora do módulo da equipe (M02-F1): cancelamento, remoção da festa e retomada.
@@ -58,9 +59,12 @@ async function encerrar(tx: DbExecutor, empresaId: string, vagas: VagaAberta[], 
  */
 export async function encerrarEquipeDoContrato(tx: DbExecutor, empresaId: string, contratoId: string, usuarioId: string, motivo: string) {
   if (!(await equipeAtiva(tx))) return { vagas: 0, designacoes: 0 };
-  const texto = ('Contratação cancelada: ' + motivo.trim()).slice(0, 300);
   const vagas = (await tx.query<VagaAberta>(`SELECT v.id,v.festa_id FROM festa_vagas v JOIN festas f ON f.id=v.festa_id
     WHERE f.contrato_id=$1::uuid AND v.empresa_id=$2::uuid AND v.encerrada_em IS NULL ORDER BY v.id FOR UPDATE OF v`, [contratoId, empresaId])).rows;
+  // Titular com os dados removidos a pedido (D-EF-8) numa festa passada: o motivo livre fica só no contrato, sem voltar para a equipe.
+  const comRemovido = vagas.length > 0 && (await tx.query<{ ok: boolean }>(`SELECT EXISTS(SELECT 1 FROM festa_designacoes d JOIN prestadores p ON p.empresa_id=d.empresa_id AND p.id=d.prestador_id
+    WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NULL AND NOT p.ativo AND ${SQL_DADOS_REMOVIDOS}) AS ok`, [empresaId, vagas.map(v => v.id)])).rows[0]?.ok === true;
+  const texto = comRemovido ? MOTIVO_CANCELADA_REMOVIDO : (PREFIXO_CANCELADA + motivo.trim()).slice(0, 300);
   return encerrar(tx, empresaId, vagas, usuarioId, usuarioId, texto, 'EQUIPE_ENCERRADA_CANCELAMENTO', () => ({}));
 }
 

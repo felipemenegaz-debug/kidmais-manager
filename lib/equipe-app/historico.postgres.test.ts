@@ -366,9 +366,39 @@ test("M02-F5b: histórico, registro, contestação e nota pelos serviços reais"
     const fim = (await Promise.all(duas)).sort();
     assert.equal(fim.filter((x) => x === "ok").length, 1); assert.match(fim.find((x) => x !== "ok")!, /mudou enquanto a tela/);
 
+    // D-EF-8: com acesso vivo ao aplicativo, a remoção recusa.
+    const rem = usar<{ consultarRemocao(id: string, ctx: Ctx): Promise<{ revisao: number; nomeFicaAte: string | null; impede: string | null }>; removerDados(id: string, raw: unknown, ctx: Ctx): Promise<R> }>("lib/equipe/remocao-dados.ts");
+    const remover = async () => { const { revisao, nomeFicaAte } = await rem.consultarRemocao(ana, gA.ctx()); return rem.removerDados(ana, { chave: randomUUID(), revisao, nomeFicaAte }, gA.ctx()); };
+    await c3.query("UPDATE festa_designacoes SET fim_vigencia=clock_timestamp(),motivo_fim='Teste' WHERE prestador_id=$1 AND fim_vigencia IS NULL", [ana]);
+    await assert.rejects(remover(), erro(409, /ainda tem acesso ao aplicativo/));
+
     // Encerrado o acesso pelo buffet, o histórico do aplicativo fecha junto.
     await painel.comandarAcessoAoApp(ana, { acao: "encerrar" }, gA.ctx());
     await assert.rejects(doApp(), erro(401));
+
+    // Quem só tem falta registrada não trabalhou; contestada e sem resposta, o registro fica.
+    const davi = await prestador(A, "Davi Faltou Sintético"), faltou = await escala(davi, fA, -7 * D), prazo = async () => (await rem.consultarRemocao(davi, gA.ctx())).nomeFicaAte;
+    assert.ok(await prazo());
+    await cmd({ acao: "registrar", escalaId: faltou, revisao: 0, tipo: "FALTA_SEM_AVISO" }, davi);
+    assert.equal(await prazo(), null);
+    await c3.query("UPDATE equipe_escala_fatos SET contestado_em=now(), contestacao='Eu fui' WHERE designacao_id=$1", [faltou]);
+    assert.ok(await prazo());
+
+    // Link ainda não usado é encerrado junto; os textos escritos sobre a pessoa saem e o tipo do registro fica.
+    await painel.comandarAcessoAoApp(ana, { acao: "emitir" }, gA.ctx());
+    const textos = () => um(`SELECT count(*)::int AS fatos, count(*) FILTER (WHERE observacao IS NOT NULL OR (contestacao IS NOT NULL AND contestacao NOT LIKE 'Texto removido%') OR (resposta IS NOT NULL AND resposta NOT LIKE 'Texto removido%'))::int AS com_texto,
+      (SELECT count(*)::int FROM equipe_escala_fato_eventos e JOIN equipe_escala_fatos f USING (designacao_id) WHERE f.prestador_id=$1 AND e.texto IS NOT NULL) AS eventos FROM equipe_escala_fatos WHERE prestador_id=$1`, [ana]);
+    const antes = await textos(); assert.ok(antes.eventos > 0, "havia texto escrito");
+    assert.ok((await remover()).nomeFicaAte, "trabalhou: o nome fica no registro do pagamento");
+    assert.deepEqual(await textos(), { fatos: antes.fatos, com_texto: 0, eventos: 0 });
+    assert.deepEqual(await um("SELECT count(*) FILTER (WHERE encerrado_em IS NULL)::int AS abertos, (SELECT count(*)::int FROM equipe_app_eventos e WHERE e.link_id=(SELECT id FROM equipe_app_links WHERE prestador_id=$1 ORDER BY emitido_em DESC LIMIT 1) AND e.tipo='LINK_ENCERRADO') AS evento FROM equipe_app_links WHERE prestador_id=$1", [ana]), { abertos: 0, evento: 1 });
+    // Tela aberta antes da remoção não repõe texto: a ficha fica só para consulta.
+    const ficha = await h.consultarHistorico(ana, gA.ctx()), dela2 = ficha.escalas.find((x) => x.registro)!;
+    assert.equal(ficha.podeOperar, false);
+    await assert.rejects(cmd({ acao: "registrar", escalaId: dela2.id, revisao: dela2.revisao, tipo: "CUMPRIU", texto: "Texto antigo" }), erro(409, /já foram removidos/));
+    assert.equal((await textos()).com_texto, 0);
+    assert.equal((await um("SELECT count(*)::int AS n FROM equipe_pessoas WHERE nome='Ana Souza Sintética'")).n, 1, "a conta da própria pessoa não é do buffet");
+    assert.equal((await rem.consultarRemocao(ana, gA.ctx())).impede?.includes("já foram removidos"), true);
   } finally {
     await c3.query("ROLLBACK").catch(() => undefined);
     for (const c of [c3, c2, c1]) await encerrarDescartavel(c);

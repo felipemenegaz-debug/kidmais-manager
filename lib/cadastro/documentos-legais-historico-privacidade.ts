@@ -4,6 +4,7 @@ import { VERSOES_PRIVACIDADE_DEZEMBRO } from './documentos-legais-historico-priv
 import { VERSOES_PRIVACIDADE_1210 } from './documentos-legais-historico-privacidade-1210.ts';
 import { VERSOES_PRIVACIDADE_1211 } from './documentos-legais-historico-privacidade-1211.ts';
 import { VERSOES_PRIVACIDADE_1213 } from './documentos-legais-historico-privacidade-1213.ts';
+import { VERSOES_PRIVACIDADE_1216 } from './documentos-legais-historico-privacidade-1216.ts';
 const ANTERIORES: readonly VersaoPublicada[] = [
  {
   "documento": "PRIVACIDADE",
@@ -66,5 +67,6 @@ const ANTERIORES: readonly VersaoPublicada[] = [
 // As versões 2026-12-02 e 2026-12-07 ficam em -privacidade-dezembro (10/12/2026: este arquivo passou do teto do B-14) e a
 // 2026-12-10 em -privacidade-1210 (11/12/2026, substituída pela 2026-12-11) e a 2026-12-11 em -privacidade-1211 (13/12/2026,
 // substituída pela 2026-12-13, fidelidade 3b) e a 2026-12-13 em -privacidade-1213 (16/12/2026, substituída pela 2026-12-16,
-// link do cliente na área da família).
-export const VERSOES_PRIVACIDADE: readonly VersaoPublicada[] = [...ANTERIORES, ...VERSOES_PRIVACIDADE_DEZEMBRO, ...VERSOES_PRIVACIDADE_1210, ...VERSOES_PRIVACIDADE_1211, ...VERSOES_PRIVACIDADE_1213];
+// link do cliente na área da família) e a 2026-12-16 em -privacidade-1216 (24/12/2026, substituída pela 2026-12-24,
+// profissionais que trabalham nas festas).
+export const VERSOES_PRIVACIDADE: readonly VersaoPublicada[] = [...ANTERIORES, ...VERSOES_PRIVACIDADE_DEZEMBRO, ...VERSOES_PRIVACIDADE_1210, ...VERSOES_PRIVACIDADE_1211, ...VERSOES_PRIVACIDADE_1213, ...VERSOES_PRIVACIDADE_1216];

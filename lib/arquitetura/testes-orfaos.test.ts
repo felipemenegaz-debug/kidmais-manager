@@ -188,7 +188,10 @@ test("autoteste (P1 r1): só a invocação do node executa; citar o caminho em o
 
 test("autoteste (P2 r1): a cobertura do check estático vem das etapas que executam teste, não da seleção", real, () => {
   const semUnitaria = entrada.etapasDoCheckEstatico.filter((e) => !(e.argumentos.includes("--test") && e.argumentos.some((a) => a.startsWith("lib/"))));
-  assert.equal(semUnitaria.length, entrada.etapasDoCheckEstatico.length - 1, "etapa unitária não identificada");
+  // No Windows a lista vai em lotes ("Testes unitários V1 (1 de 2)"); no CI é uma etapa só.
+  const unitarias = entrada.etapasDoCheckEstatico.filter((e) => e.nome.startsWith("Testes unitários V1"));
+  assert.ok(unitarias.length >= 1);
+  assert.equal(semUnitaria.length, entrada.etapasDoCheckEstatico.length - unitarias.length, "etapa unitária não identificada");
   const inv = inventariar({ ...entrada, etapasDoCheckEstatico: semUnitaria });
   assert.ok(inv.orfaos.length >= inventario.orfaos.length + 600, `sem a etapa unitária só ${inv.orfaos.length} órfãos`);
   assert.ok(inv.orfaos.includes("lib/arquitetura/testes-orfaos.test.ts"));

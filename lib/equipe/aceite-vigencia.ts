@@ -19,7 +19,7 @@ import { hashTermos, termosDaVaga, type VagaTermos } from './convites-dominio';
 export const MOTIVO_TERMOS_MUDARAM = 'Os termos da vaga mudaram depois do aceite.';
 export const MOTIVO_PRESTADOR_INATIVADO = 'O profissional foi inativado.';
 
-async function aceitesInstalados(tx: DbExecutor) {
+export async function aceitesInstalados(tx: DbExecutor) {
   return (await tx.query<{ ok: boolean }>("SELECT to_regclass('public.festa_vaga_aceites') IS NOT NULL AND to_regclass('public.festa_equipe_convite_eventos') IS NOT NULL AS ok")).rows[0]?.ok === true;
 }
 

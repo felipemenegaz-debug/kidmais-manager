@@ -142,7 +142,8 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_membership_capacidades: { EMPRESA: "capacidade motivo motivo_revogacao" },
   festa_pendencias: { CONTRATO: "descricao", SEM_DADO_PESSOAL: "categoria estado natureza prioridade" },
   festa_pendencias_familia: { CONTRATO: "texto" },
-  // 167 (equipe da festa): profissionais são do buffet; tarefas acompanham a festa; motivos e valores são histórico.
+  // 167 (equipe da festa): a remoção a pedido do profissional (D-EF-8) é lib/equipe/remocao-dados.ts, fora da guarda dos clientes.
+  // Profissionais são do buffet; tarefas acompanham a festa; motivos e valores são histórico.
   prestadores: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "tipo" },
   festa_vagas: { CONTRATO: "tarefas", HISTORICO: "encerrada_motivo", SEM_DADO_PESSOAL: "funcao" },
   festa_designacoes: { HISTORICO: "motivo_fim" },

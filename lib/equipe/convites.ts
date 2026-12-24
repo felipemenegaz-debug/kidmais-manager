@@ -1,6 +1,7 @@
 import { withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
 import type { SessaoAdmin } from '../autenticacao/service';
+import { SQL_NOME_NO_HISTORICO } from './remocao-marcador';
 import { revalidarTenant, type TenantComprovado } from '../saas/provar-tenant';
 import { exigir, FestaError } from '../festas/domain';
 import { contrato as contratoDaFesta, type Contrato } from '../festas/repository';
@@ -79,7 +80,7 @@ type ReservaLinha = {
   aprovada_em: string | null; aprovacao_id: string | null; nome: string; telefone: string | null; ativo: boolean;
 };
 const COLUNAS_RESERVA = `r.id,r.vaga_id,r.prestador_id,r.ordem,r.termos_hash,r.valor_centavos::int AS valor_centavos,r.compensacao_centavos::int AS compensacao_centavos,
-  r.aprovada_em::text AS aprovada_em,r.aprovacao_id::text AS aprovacao_id,p.nome,p.telefone,p.ativo`;
+  r.aprovada_em::text AS aprovada_em,r.aprovacao_id::text AS aprovacao_id,${SQL_NOME_NO_HISTORICO},p.telefone,p.ativo`;
 
 type OfertaLinha = {
   id: string; vaga_id: string; reserva_id: string; prestador_id: string; vaga_revisao: number; termos_hash: string; valor_centavos: number | null;
@@ -90,7 +91,7 @@ type OfertaLinha = {
 };
 const COLUNAS_OFERTA = `o.id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.emissoes,o.link_emitido_em::text AS link_emitido_em,
-  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em,o.motivo_fim,o.criado_em,p.nome,p.telefone,to_jsonb(o)->>'chamada_id' AS chamada_id`;
+  o.link_aberto_em::text AS link_aberto_em,o.encerrada_em,o.motivo_fim,o.criado_em,${SQL_NOME_NO_HISTORICO},p.telefone,to_jsonb(o)->>'chamada_id' AS chamada_id`;
 
 async function reservasAtivas(tx: DbExecutor, empresaId: string, vagaIds: string[], lock = false) {
   if (!vagaIds.length) return [];

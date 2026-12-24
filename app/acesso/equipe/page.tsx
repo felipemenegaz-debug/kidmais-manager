@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import admin from '@/components/admin/admin.module.css';
 import { postarPublico, useTokenDoFragmento } from '@/components/acesso/token';
@@ -9,6 +10,7 @@ import { textoCompensacao, textoValor } from '@/lib/equipe/convites-mensagem';
  * detalhes (buffet, função, tarefas, turno, local, valor, prazo e compensação) só aparecem depois de tocar em "Ver
  * convite", e aceitar e recusar são botões próprios. Link errado ou antigo mostra a mensagem genérica; convite que já não
  * vale mostra a mensagem simples do servidor (vaga preenchida ou convite encerrado), sem dado de terceiros.
+ * O rodapé diz quem usa os dados da pessoa e leva ao aviso de privacidade (D-EF-8), em qualquer estado do convite.
  * Acessibilidade: uma região aria-live fixa anuncia cada resultado; depois de "Ver convite" o foco vai ao título dos detalhes.
  */
 
@@ -118,5 +120,6 @@ export default function ConviteEquipe() {
       </>}
     </section>}
     {(r?.situacao === 'INDISPONIVEL' || r?.situacao === 'NAO_CONFIRMADO') && <p role="alert">{r.mensagem}</p>}
+    <p style={{ marginTop: 24, fontSize: '0.9em' }}>O buffet usa seu nome e telefone para convidar, montar a escala e pagar. <Link href="/privacidade#profissionais" target="_blank" rel="noopener noreferrer">Veja como cuidamos dos seus dados</Link>.</p>
   </main>;
 }
