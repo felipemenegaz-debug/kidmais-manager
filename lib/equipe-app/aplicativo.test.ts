@@ -13,7 +13,7 @@ test('chave: só liga com as duas em "true"; desligada, páginas, rotas, ícones
   assert.equal(appLigado({ EQUIPE_ENABLED: 'true' }), false);
   const ligado = { EQUIPE_ENABLED: 'true', EQUIPE_APP_ENABLED: 'true' }, soEquipe = { EQUIPE_ENABLED: 'true' };
   assert.equal(appLigado(ligado), true);
-  for (const p of ['/equipe-app', '/equipe-app/', '/equipe-app/termos', '/equipe-app/api/entrada', '/equipe-app/manifest.webmanifest', '/equipe-app/icone-192.png', '/api/admin/equipe/prestadores/abc/aplicativo', '/api/admin/equipe/cadastros', '/equipe-app/api/pedido']) {
+  for (const p of ['/equipe-app', '/equipe-app/', '/equipe-app/termos', '/equipe-app/api/entrada', '/equipe-app/manifest.webmanifest', '/equipe-app/sw.js', '/equipe-app/icone-192.png', '/api/admin/equipe/prestadores/abc/aplicativo', '/api/admin/equipe/cadastros', '/equipe-app/api/pedido']) {
     assert.equal(equipeDesligadaNoCaminho(p, soEquipe), true, p);
     assert.equal(equipeDesligadaNoCaminho(p, ligado), false, p);
   }
