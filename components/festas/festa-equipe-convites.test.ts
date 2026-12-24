@@ -1392,3 +1392,15 @@ test('B2: linha por função, sem os botões da tela A; chamar_pessoas vira fila
   assert.equal(botao(a, 'Chamar pessoas: Garçom'), undefined);
   assert.ok(botao(a, 'Nova vaga'));
 });
+
+test('atalho para a ficha: outra aba, com o nome no rótulo, também para quem só consulta', async () => {
+  const p = (id: string, nome: string, ativo: boolean) => ({ id, tipo: 'PESSOA', nome, telefone: null, funcoes: ['Monitor'], ativo, revisao: 1 });
+  for (const podeOperar of [true, false]) {
+    const m = montar(() => convites(false), [], { ...equipe, podeOperar }, [p('p1', 'Ana Souza', true), p('p2', 'Bia Lima', false)]);
+    const links = elementos(await pronto(m)).filter(e => e.props['data-link-ficha'] === '').map(e => [e.props.href, e.props.target, e.props['aria-label'], texto(e)]);
+    assert.deepEqual(links, [
+      ['/admin/equipes/profissionais?pessoa=p1', '_blank', 'Abrir a ficha de Ana Souza em outra aba', 'Abrir a ficha'],
+      ['/admin/equipes/profissionais?pessoa=p2&inativos=1', '_blank', 'Abrir a ficha de Bia Lima em outra aba', 'Abrir a ficha'],
+    ]);
+  }
+});

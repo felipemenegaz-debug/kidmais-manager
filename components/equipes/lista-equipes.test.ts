@@ -86,3 +86,9 @@ test('estilo do aviso: quebra em tela estreita e não usa o laranja de alerta', 
   assert.match(regra, /flex-wrap:wrap/);
   assert.doesNotMatch(regra, /#FF7A3D|#ba6600|#945000/i);
 });
+
+test('sem a chave do aplicativo a página Equipes não fala dele; com a chave, fala', async () => {
+  const { t, carregar } = montar(null, [FESTA]);
+  assert.doesNotMatch(texto(await carregar()), /aplicativo/i);
+  assert.match(texto(t.render('default', { comAplicativo: true })), /acesso de cada pessoa ao aplicativo/);
+});

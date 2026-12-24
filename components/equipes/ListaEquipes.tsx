@@ -100,7 +100,8 @@ async function ler(chave: string): Promise<Omit<Lido, 'chave'>> {
   }
 }
 
-export default function ListaEquipes() {
+/** comAplicativo: a chave do aplicativo do freelancer está ligada; sem ela, o texto não fala de um acesso que não existe. */
+export default function ListaEquipes({ comAplicativo = false }: { comAplicativo?: boolean }) {
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   const [soIncompletas, setSoIncompletas] = useState(false);
@@ -141,7 +142,7 @@ export default function ListaEquipes() {
   return <main className={base.page} data-pagina-equipes="">
     <h1>Equipes</h1>
     <p>Próximas festas e como está a equipe de cada uma. Abra uma festa para ver ou montar a equipe.</p>
-    <p><Link href="/admin/equipes/profissionais" data-link-profissionais="">Profissionais</Link>: quem trabalha nas suas festas e o acesso de cada pessoa ao aplicativo.</p>
+    <p><Link href="/admin/equipes/profissionais" data-link-profissionais="">Profissionais</Link>{': '}{comAplicativo ? 'quem trabalha nas suas festas e o acesso de cada pessoa ao aplicativo.' : 'quem trabalha nas suas festas e os dados de cada pessoa.'}</p>
     <p><Link href="/admin/equipes/regra" data-link-regra="">Regra de equipe por pacote</Link>: quantas pessoas de cada função cada pacote pede, por número de convidados.</p>
     <section ref={filtros} tabIndex={-1} className={base.card} aria-label="Filtros">
       <div className={styles.filtros}>
