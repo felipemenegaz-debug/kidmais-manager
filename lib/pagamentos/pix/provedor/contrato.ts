@@ -49,6 +49,8 @@ export interface ProvedorPix {
    * quem chama passa a conferência curta (conexão ATIVA, reserva CRIANDO) sem transação aberta durante a rede.
    */
   garantirCliente(dados: { nome: string; cpfCnpj: string; antesDeCriar?: () => Promise<boolean> }): Promise<string>;
+  /** O cliente é o deste CPF/CNPJ? Não = false; apagado, sem documento legível, outro id ou sem resposta = INCERTO. Só GET. */
+  clienteTemDocumento(cliente: string, cpfCnpj: string): Promise<boolean>;
   criarCobranca(dados: { cliente: string; valorCentavos: number; vencimento: string; descricao: string; referencia: string }): Promise<CobrancaProvedor>;
   /** QR da cobrança; `valorCentavos` é o emitido (o campo 54 do BR Code, se vier, tem de ser ele). BR Code inválido = INCERTO. */
   qrCode(id: string, valorCentavos: number): Promise<QrCodeProvedor>;

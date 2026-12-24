@@ -4,6 +4,8 @@
  */
 import type { DbExecutor } from '../../../db/contracts';
 import { listarRecebiveisDoContrato, type Recebivel } from '../../../financeiro/servico.ts';
+import { documentoDoSnapshot } from '../../../identidade/documento';
+import { lerPosicaoFinanceira } from '../../repositories/alteracao-financeira.repository';
 
 export type CadeiaParcela = { parcela_id: string; plano_id: string; pagamento_id: string; contrato_id: string; numero: number };
 
@@ -29,4 +31,12 @@ export async function tituloElegivel(tx: DbExecutor, empresaId: string, cadeia: 
   const r = (await listarRecebiveisDoContrato(tx, empresaId, cadeia.contrato_id, hoje))
     .find((t) => t.id === cadeia.parcela_id && t.pagamentoId === cadeia.pagamento_id && t.origem !== 'ENTRADA_MANUAL');
   return r && !semSaldo(r) ? r : null;
+}
+
+/** Nome e documento do contratante da versão financeiramente reconhecida, nunca o cadastro atual do cliente. */
+export async function contratanteDoPix(tx: DbExecutor, contratoId: string) {
+  const contratante = (await lerPosicaoFinanceira(tx, contratoId)).reconhecida.snapshot.contratante;
+  const documento = contratante ? documentoDoSnapshot(contratante) : null;
+  const nome = contratante?.tipoPessoa === 'PJ' ? contratante.razaoSocial || contratante.nomeFantasia || contratante.nomeCompleto : contratante?.nomeCompleto;
+  return { nome, documento };
 }
