@@ -251,7 +251,13 @@ async function emitirUmaVez(deps: DepsPix, empresaId: string, parcelaId: string,
       // Já com outro id: o deste POST fica entre os ids conhecidos da cobrança, que a leitura consulta direto.
       if (atual && criada && !colide) {
         await tx.query(`UPDATE parcela_cobrancas_pix SET id_externo = $2 WHERE id = $1::uuid AND id_externo IS NULL`, [atual.id, criada.id]);
-        await guardarIds(tx, await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id), [criada.id]);
+        const c = await travarCobranca(tx, empresaId, preparada.pagamentoId, atual.id);
+        if (c.id_externo !== criada.id) {
+          // Dois ids para um pedido só: a equipe confere, na mesma transação. Uma conciliação que observou antes deste id não
+          // publica PRONTO por cima (linha CONFERIR não sobe).
+          await guardarIds(tx, c, [criada.id]);
+          await registrarLinha(tx, c, { tipo: 'CONFERIR', evidencias: [evidenciaDe(criada, c.id, undefined)] }, deps.log);
+        }
       }
       return { ok: false, motivo: 'PIX_EM_ANDAMENTO', cobrancaId: preparada.cobrancaId } as ResultadoEmissao;
     }
