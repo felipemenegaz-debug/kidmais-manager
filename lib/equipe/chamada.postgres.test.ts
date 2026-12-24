@@ -1522,7 +1522,8 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         assert.notEqual(lida.aviso, null);
       }
       // O prazo da reabertura passa enquanto o painel monta a resposta (r3, P2 do Astra): chamadas, vagas e guardas retratam o mesmo
-      // instante, lido uma vez depois das travas. A espera é forçada na segunda leitura do relógio do banco.
+      // instante, lido uma vez depois das travas. A espera é forçada na primeira consulta de reservas depois de chamadasDaFesta (B1b-3,
+      // P3 do Astra na r4 da B1b-2): a reabertura estava viva no instante capturado, e a resposta inteira a mostra viva.
       {
         const p = await festaFormal(A);
         const [v] = await grupo(p, 1, { valorCentavos: 15000 });
@@ -1542,18 +1543,136 @@ test("Tela B (175): chamada em lote, primeiro aceite fica, lista de espera", { s
         let dormiu = false, relogios = 0;
         (c1 as unknown as { query: unknown }).query = async (...args: unknown[]) => {
           const sql = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string } | undefined)?.text;
-          if (!dormiu && sql === "SELECT clock_timestamp() AS agora" && ++relogios === 2) { dormiu = true; await prazoPassou(re.ofertaId, true); }
+          if (sql === "SELECT clock_timestamp()::text AS agora") relogios++;
+          if (!dormiu && relogios >= 2 && sql?.includes("FROM festa_vaga_reservas r JOIN prestadores p")) { dormiu = true; await prazoPassou(re.ofertaId, true); }
           return (original as (...a: unknown[]) => unknown).apply(c1, args);
         };
         let painel: Awaited<ReturnType<typeof ler>>;
         try { painel = await ler(p); } finally { c1.query = original; }
-        assert.ok(dormiu, "o painel passou pela espera");
+        assert.ok(dormiu, "o painel passou pela espera depois das chamadas");
         const lida = painel.chamadas!.find((x) => x.chamadaId === r.chamadaId)!;
         const vaga = painel.vagas.find((x) => x.vagaId === v)!;
-        assert.equal(lida.convites.find((x) => x.ofertaId === re.ofertaId)?.estado, "VENCIDA", "a chamada vê a reaberta vencida");
-        assert.equal(lida.aguardandoResposta, 0);
-        assert.equal((vaga.proxima as { nome?: string } | null)?.nome, "Duda Item5b Sintética", "e a vaga, no mesmo instante, já indica a próxima");
-        assert.notEqual(vaga.oQueFazer, "Chamada em andamento: acompanhe as respostas na chamada desta função.");
+        assert.equal(lida.convites.find((x) => x.ofertaId === re.ofertaId)?.estado, "ABERTA", "no instante capturado a reaberta estava no prazo");
+        assert.equal(lida.aguardandoResposta, 1);
+        assert.equal(lida.espera.find((x) => x.nome.startsWith("Caio"))?.podeReabrir, false, JSON.stringify(lida.espera));
+        assert.equal(vaga.proxima, null, "a vaga, no mesmo instante, segue guardada e sem próxima");
+      }
+      // Prazo um microssegundo depois do instante capturado (B1b-3, P3 do Astra na r4 da B1b-2): o painel compara no banco, sem
+      // truncar em milissegundos, e mostra a reaberta no prazo em chamadas, vagas e guardas.
+      {
+        const p = await festaFormal(A);
+        const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+        const olga = await prestador("Olga Item5c Sintética"), bia = await prestador("Bia Item5c Sintética"), caio = await prestador("Caio Item5c Sintético");
+        const r = await chamar(p, v, [olga, bia, caio]);
+        assert.deepEqual(await aceitar(segredoDe(r, olga)), { situacao: "ACEITA" });
+        assert.equal((await aceitar(segredoDe(r, bia))).situacao, "ESPERA");
+        assert.equal((await aceitar(segredoDe(r, caio))).situacao, "ESPERA");
+        await eqCmd(p, { acao: "remover_titular", vagaId: v, revisao: await revisaoDa(v), motivo: "Desistiu (sintético)" });
+        const duda = await prestador("Duda Item5c Sintética");
+        const { reservaId } = await cmd(p, { acao: "adicionar_reserva", vagaId: v, lista: (await ler(p)).vagas.find((x) => x.vagaId === v)!.lista, revisao: await revisaoDa(v), prestadorId: duda }) as { reservaId: string };
+        await cmd(p, { acao: "aprovar_reserva", vagaId: v, lista: (await ler(p)).vagas.find((x) => x.vagaId === v)!.lista, revisao: await revisaoDa(v), reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+        const re = await cmd(p, { acao: "reabrir_espera", vagaId: v, ofertaId: r.convites.find((x) => x.prestadorId === bia)!.ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+        segredos.push(re.segredo);
+        const original = c1.query;
+        let relogios = 0, instante = "";
+        (c1 as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+          const sql = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+          const res = await (original as (...a: unknown[]) => Promise<{ rows: Array<{ agora?: string }> }>).apply(c1, args);
+          if (sql === "SELECT clock_timestamp()::text AS agora" && ++relogios === 2) {
+            instante = res.rows[0].agora!;
+            await emTx(async () => {
+              await c3.query("SET LOCAL session_replication_role = replica");
+              await c3.query("UPDATE festa_vaga_ofertas SET criado_em = clock_timestamp() - interval '2 hours', prazo = $2::timestamptz + interval '1 microsecond' WHERE id = $1::uuid", [re.ofertaId, instante]);
+            });
+          }
+          return res;
+        };
+        let painel: Awaited<ReturnType<typeof ler>>;
+        try { painel = await ler(p); } finally { c1.query = original; }
+        assert.ok(instante, "o painel leu o instante único");
+        const lida = painel.chamadas!.find((x) => x.chamadaId === r.chamadaId)!;
+        const vaga = painel.vagas.find((x) => x.vagaId === v)!;
+        assert.equal(lida.convites.find((x) => x.ofertaId === re.ofertaId)?.estado, "ABERTA", "prazo um microssegundo depois do instante: no prazo");
+        assert.equal(lida.aguardandoResposta, 1);
+        assert.equal(lida.espera.find((x) => x.nome.startsWith("Caio"))?.podeReabrir, false, JSON.stringify(lida.espera));
+        assert.equal(vaga.proxima, null, "a guarda vale no mesmo instante");
+      }
+    });
+
+    await t.test("B1b-3 P2-1: a chamada anterior vence enquanto a nova chamada espera o cadastro", async () => {
+      // Sem a correção, o conjunto das chamadas vivas era montado antes da espera e recusava com "já foi chamada para esta função".
+      const p = await festaFormal(A);
+      const [v] = await grupo(p, 1, { valorCentavos: 15000 });
+      const lua = await prestador("Lua B1b3 Sintética");
+      const r1 = await chamar(p, v, [lua]);
+      const o1 = r1.convites[0].ofertaId;
+      await prazoCurto(o1);
+      const rev = await revisaoDa(v);
+      const r2 = await venceDurante(lua, o1, () => cmd(p, { acao: "chamar_pessoas", vagaId: v, revisao: rev, pessoas: [lua], prazoMinutos: 120, confirmarAvisos: true })) as unknown as Chamada;
+      for (const x of r2.convites) if (x.segredo) segredos.push(x.segredo);
+      assert.equal(r2.convites.length, 1);
+      assert.equal(await estado(o1), "VENCIDA", "a anterior vira VENCIDA na mesma transação");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [o1])).n), 1);
+      assert.equal(await estado(r2.convites[0].ofertaId), "ABERTA");
+    });
+
+    await t.test("B1b-3 P2-3: escala que começa no último microssegundo do turno é conflito na emissão e no aceite", async () => {
+      const com182 = !!(await um("SELECT 1 AS ok FROM pg_constraint WHERE conname = 'kidmais182_vagas_minuto_check' AND conrelid = 'public.festa_vagas'::regclass"));
+      const microssegundo = (vagaId: string) => emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [vagaId]);
+      });
+      const turno = { valorCentavos: 15000, horaInicio: "18:00", horaFim: "22:00" };
+      const depois = { funcao: "Garçom", valorCentavos: 15000, horaInicio: "22:00", horaFim: "23:00" };
+      if (com182) {
+        // Com a 182 o fim fracionário não chega ao banco.
+        const p0 = await festaFormal(A);
+        await assert.rejects(microssegundo(await novaVaga(p0, turno)), (e: unknown) => (e as { code?: string }).code === "23514");
+        return;
+      }
+      const temConflito = (x: unknown) => Array.isArray((x as { avisos?: unknown }).avisos) && ((x as { avisos: Array<{ tipo?: string }> }).avisos).some((a) => a.tipo === "CONFLITO");
+      const designar = async (p: Festa, vagaId: string, prestadorId: string) => eqCmd(p, { acao: "designar", vagaId, revisao: await revisaoDa(vagaId), prestadorId, confirmarAvisos: true });
+      // Aceite da chamada: a escala das 22:00:00 entrou depois da emissão.
+      {
+        const p = await festaFormal(A);
+        const w = await novaVaga(p, turno);
+        await microssegundo(w);
+        const x = await novaVaga(p, depois);
+        const kai = await prestador("Kai P23 Sintético");
+        const r = await chamar(p, w, [kai]);
+        await designar(p, x, kai);
+        assert.deepEqual(await aceitar(segredoDe(r, kai)), pub.NAO_CONFIRMADO, "conflito novo: não confirma");
+        assert.equal(await estado(r.convites[0].ofertaId), "ABERTA");
+        assert.equal(await titular(w), undefined);
+      }
+      // Aceite do convite individual.
+      {
+        const q = await festaFormal(A);
+        const w = await novaVaga(q, turno);
+        await microssegundo(w);
+        const x = await novaVaga(q, depois);
+        const leo = await prestador("Leo P23 Sintético");
+        const ind = await ofertaIndividual(q, w, leo);
+        await designar(q, x, leo);
+        assert.deepEqual(await aceitar(ind.segredo), pub.NAO_CONFIRMADO, "conflito novo no individual: não confirma");
+        assert.equal(await estado(ind.ofertaId), "ABERTA");
+        assert.equal(await titular(w), undefined);
+      }
+      // Emissão (chamada e convite individual): a escala das 22:00:00 já existe e aparece como conflito.
+      {
+        const s = await festaFormal(A);
+        const w = await novaVaga(s, turno);
+        await microssegundo(w);
+        const x = await novaVaga(s, depois), x2 = await novaVaga(s, depois);
+        const mia = await prestador("Mia P23 Sintética"), nico = await prestador("Nico P23 Sintético");
+        await designar(s, x, mia);
+        await designar(s, x2, nico);
+        await assert.rejects(cmd(s, { acao: "chamar_pessoas", vagaId: w, revisao: await revisaoDa(w), pessoas: [mia], prazoMinutos: 120, confirmarAvisos: false }), temConflito);
+        const lista = (await ler(s)).vagas.find((y) => y.vagaId === w)!.lista;
+        const { reservaId } = await cmd(s, { acao: "adicionar_reserva", vagaId: w, lista, revisao: await revisaoDa(w), prestadorId: nico }) as { reservaId: string };
+        await cmd(s, { acao: "aprovar_reserva", vagaId: w, lista: (await ler(s)).vagas.find((y) => y.vagaId === w)!.lista, revisao: await revisaoDa(w), reservaId, valorCentavos: 18000, compensacaoCentavos: 0 });
+        const aprovacao = (await um("SELECT aprovacao_id::text AS a FROM festa_vaga_reservas WHERE id = $1::uuid", [reservaId])).a;
+        await assert.rejects(cmd(s, { acao: "criar_oferta", vagaId: w, revisao: await revisaoDa(w), reservaId, aprovacao, prazoMinutos: 120, confirmarAvisos: false }), temConflito);
       }
     });
 

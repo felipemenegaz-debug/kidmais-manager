@@ -83,12 +83,13 @@ export type SituacaoVaga = 'ENCERRADA' | 'ACEITA' | 'COBERTA' | 'AGUARDANDO' | '
  * Situação da vaga no painel: titular por aceite = ACEITA; titular direto = COBERTA; oferta aberta no prazo = AGUARDANDO;
  * última oferta recusada ou vencida (inclusive aberta com prazo passado) = RECUSADA/VENCIDA; senão DESCOBERTA.
  */
-export function situacaoDaVaga(e: { encerrada: boolean; titular: boolean; titularPorAceite: boolean; ultima: { estado: EstadoOferta; prazo: Date | string } | null }, agora: Date): SituacaoVaga {
+export function situacaoDaVaga(e: { encerrada: boolean; titular: boolean; titularPorAceite: boolean; ultima: { estado: EstadoOferta; prazo: Date | string; vencida?: boolean } | null }, agora: Date): SituacaoVaga {
   if (e.encerrada) return 'ENCERRADA';
   if (e.titular) return e.titularPorAceite ? 'ACEITA' : 'COBERTA';
   const u = e.ultima;
   if (!u) return 'DESCOBERTA';
-  if (u.estado === 'ABERTA') return vencida(u.prazo, agora) ? 'VENCIDA' : 'AGUARDANDO';
+  // vencida dada: comparada no banco em microssegundos por quem chama (painel, B1b-3); sem ela, a conta em milissegundos.
+  if (u.estado === 'ABERTA') return (u.vencida ?? vencida(u.prazo, agora)) ? 'VENCIDA' : 'AGUARDANDO';
   if (u.estado === 'RECUSADA') return 'RECUSADA';
   if (u.estado === 'VENCIDA') return 'VENCIDA';
   return 'DESCOBERTA';

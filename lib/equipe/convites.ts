@@ -15,7 +15,7 @@ import {
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
 import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
-import { hashTermos, mesmoTurnoExato, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
+import { hashTermos, mesmoTurnoExato, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, versaoDaLista, type EstadoOferta } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
 /**
@@ -88,6 +88,8 @@ type OfertaLinha = {
   encerrada_em: Date | null; motivo_fim: string | null; criado_em: Date; nome: string; telefone: string | null;
   /** Chamada em lote (175); lida por to_jsonb para a mesma consulta servir sem a migration. */
   chamada_id: string | null;
+  /** Só no painel: prazo passado no instante único da leitura, comparado no banco em microssegundos (B1b-3). */
+  vencida_agora?: boolean;
 };
 const COLUNAS_OFERTA = `o.id,o.vaga_id,o.reserva_id,o.prestador_id,o.vaga_revisao,o.termos_hash,o.valor_centavos::int AS valor_centavos,
   o.compensacao_centavos::int AS compensacao_centavos,o.prazo,o.estado,o.emissoes,o.link_emitido_em::text AS link_emitido_em,
@@ -241,7 +243,7 @@ async function executar(a: AmbitoConvite, i: Exclude<ComandoConvite, { acao: 'ch
     exigir(cadastro?.ativo === true, 'Profissional inativo: reative o cadastro antes de convidar.');
     // Trava de 16 e 17 anos no turno da noite (B1b, regra de Felipe 22/12): lida com o cadastro já travado, antes de gravar.
     exigir(!(await menorNoTurnoNoturno(tx, { empresaId, prestadorId: r.prestador_id, vagaId: v.id })), mensagemMenorNoturnoPainel(r.nome));
-    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id, true);
+    const avisos = await avisosDoTurno(tx, empresaId, turno, ref, r.prestador_id, v.id, true, true);
     const atuais = avisos.flatMap(x => x.conflitoVisto ? [x.conflitoVisto] : []);
     // Mais de 50 escalas no horário: recusa clara (a oferta guarda até 50; nunca um recorte silencioso).
     if (atuais.length > LIMITE_CONFLITOS) throw new FestaError(MSG_CONFLITOS_DEMAIS, 409);
@@ -409,7 +411,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     if (!(await schemaInstalado(tx)) || !(await convitesInstalados(tx))) { await revalidarTenant(tx, tenant); return { festaId, instalado: false, convitesNoPlano: noPlano, vagas: [], eventos: [] }; }
     const c = await contratoDaFesta(tx, f.contrato_id);
     const ref = await refDaFesta(tx, c);
-    let agora = new Date((await tx.query<{ agora: Date }>('SELECT clock_timestamp() AS agora')).rows[0].agora);
+    let agora = (await tx.query<{ agora: string }>('SELECT clock_timestamp()::text AS agora')).rows[0].agora;
     const buffet = (await tx.query<{ nome: string }>('SELECT nome FROM empresas WHERE id=$1::uuid', [empresaId])).rows[0]?.nome ?? '';
     const vagas = (await tx.query<VagaLinha>(`SELECT ${COLUNAS_VAGA} FROM festa_vagas v WHERE v.empresa_id=$1::uuid AND v.festa_id=$2::uuid ORDER BY v.inicio,v.criado_em`,
       [empresaId, festaId])).rows;
@@ -422,8 +424,8 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
     agora = relogio.agora;
     const ids = vagas.map(v => v.id);
     const reservas = await reservasAtivas(tx, empresaId, ids);
-    const ofertas = ids.length ? (await tx.query<OfertaLinha>(`SELECT ${COLUNAS_OFERTA} FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
-      WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) ORDER BY o.criado_em,o.id`, [empresaId, ids])).rows : [];
+    const ofertas = ids.length ? (await tx.query<OfertaLinha>(`SELECT ${COLUNAS_OFERTA},$3::timestamptz>=o.prazo AS vencida_agora FROM festa_vaga_ofertas o JOIN prestadores p ON p.empresa_id=o.empresa_id AND p.id=o.prestador_id
+      WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) ORDER BY o.criado_em,o.id`, [empresaId, ids, agora])).rows : [];
     const titulares = ids.length ? (await tx.query<{ vaga_id: string; id: string; por_aceite: boolean }>(`SELECT d.vaga_id,d.id,EXISTS(SELECT 1 FROM festa_vaga_aceites a WHERE a.designacao_id=d.id) AS por_aceite
       FROM festa_designacoes d WHERE d.empresa_id=$1::uuid AND d.vaga_id=ANY($2::uuid[]) AND d.fim_vigencia IS NULL`, [empresaId, ids])).rows : [];
     // Aceites cuja escala já terminou (termos mudaram, titular removido, trocado ou vaga encerrada), com o motivo (r4, P1 do Astra).
@@ -445,14 +447,14 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       const ultima = daVaga.at(-1) ?? null;
       const t = titulares.find(x => x.vaga_id === v.id) ?? null;
       const encerrada = !!v.encerrada_em;
-      const sit = situacaoDaVaga({ encerrada, titular: !!t, titularPorAceite: !!t?.por_aceite, ultima: ultima ? { estado: ultima.estado, prazo: ultima.prazo } : null }, agora);
+      const sit = situacaoDaVaga({ encerrada, titular: !!t, titularPorAceite: !!t?.por_aceite, ultima: ultima ? { estado: ultima.estado, prazo: ultima.prazo, vencida: !!ultima.vencida_agora } : null }, new Date(0));
       const daLista = reservas.filter(r => r.vaga_id === v.id);
       const rs = daLista.map(r => ({ r, valem: termosValem(v, r) }));
       // Aceite que deixou de valer porque os termos mudaram: a mesma pessoa pode ser convidada de novo (não conta como "já ofertada").
       const termosMudaram = (o: OfertaLinha) => o.estado === 'ACEITA' && aceitesEncerrados.get(o.id) === MOTIVO_TERMOS_MUDARAM;
       // Convites de chamada vivos presos a esta vaga (r3, P2 do Astra): quem foi chamado conta como já convidado, e com um deles
       // ABERTO o convite individual não sai (criar_oferta recusa), então não há próxima a indicar.
-      const daChamadaVivas = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora));
+      const daChamadaVivas = ofertas.filter(o => o.vaga_id === v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !o.vencida_agora);
       const chamadaAberta = daChamadaVivas.some(o => o.estado === 'ABERTA') || guardadas.has(v.id);
       // Quem já foi chamado por esta vaga conta como já convidado em qualquer desfecho (r6, P2 do Astra: quem recusou a chamada não
       // volta como próxima reserva), como nos convites individuais; aceite que caiu porque os termos mudaram fica de fora.
@@ -462,14 +464,14 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       // Quem tem chamada viva noutra vaga igual (r10, P2 do Astra) não é indicado como próxima: criar_oferta recusa pela mesma
       // regra (temChamadaNoGrupo: mesma função e os termos desta vaga com o valor e a compensação da própria oferta dão o hash
       // dela, no prazo). Quem vem atrás na lista passa a ser indicado; vencida a chamada, a pessoa volta a contar.
-      const chamadasNoGrupo = ofertas.filter(o => o.vaga_id !== v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora)
+      const chamadasNoGrupo = ofertas.filter(o => o.vaga_id !== v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !o.vencida_agora
         && vagas.some(w => w.id === o.vaga_id && w.funcao === v.funcao && mesmoTurnoExato(w, v)) && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
       const naoIndicar = new Set([...ofertados, ...chamadasNoGrupo.map(o => o.prestador_id)]);
       const prox = !chamadaAberta && (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
         ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), naoIndicar) : null;
       const proxNome = prox ? rs.find(x => x.r.id === prox.id)!.r.nome : null;
       const pendente = !encerrada && mudancas(refDaVaga(v), ref).length > 0;
-      const aberta = ultima && ultima.estado === 'ABERTA' && !vencida(ultima.prazo, agora) ? ultima : null;
+      const aberta = ultima && ultima.estado === 'ABERTA' && !ultima.vencida_agora ? ultima : null;
       return {
         vagaId: v.id, revisao: v.revisao, lista: listaDe(daLista), funcao: v.funcao, inicio: local(v.inicio), fim: local(v.fim), encerrada, situacao: sit, revisarTurno: pendente,
         local: { estabelecimento: nomeDe(unidades, v.ref_estabelecimento_id), salao: nomeDe(unidades, v.ref_salao_id) },
@@ -492,7 +494,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
         historico: daVaga.map(o => ({
           id: o.id, prestadorId: o.prestador_id, nome: o.nome, criadoEm: localDoBanco(o.criado_em)!,
           // Aceito cuja escala terminou: "aceito, deixou de valer" com o motivo do fim (o aceite e os termos aceitos continuam guardados).
-          estado: o.estado === 'ABERTA' && vencida(o.prazo, agora) ? 'VENCIDA' : o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? 'ACEITE_ENCERRADO' : o.estado,
+          estado: o.estado === 'ABERTA' && o.vencida_agora ? 'VENCIDA' : o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? 'ACEITE_ENCERRADO' : o.estado,
           prazo: new Date(o.prazo).toISOString(), encerradaEm: localDoBanco(o.encerrada_em), motivoFim: o.estado === 'ACEITA' && aceitesEncerrados.has(o.id) ? aceitesEncerrados.get(o.id) ?? null : o.motivo_fim,
           ...valores({ valorCentavos: o.valor_centavos, compensacaoCentavos: o.compensacao_centavos }),
         })),

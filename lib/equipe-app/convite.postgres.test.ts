@@ -406,6 +406,27 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       assert.equal((await publico({ acao: "aceitar", segredo: doConvite(chP1, nina).segredo!, termos: vistoNinaP1.termos })).situacao, "ESPERA");
       assert.deepEqual(await foto(va2), antesVa2, "nenhuma designação nem aceite na vaga da noite");
       assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE prestador_id = $1::uuid", [nina])).n), 0);
+      // Reabrir com a âncora das 22:00:00 livre e de maior id (B1b-3, P3 do Astra na r4 da B1b-2): a vaga de menor id termina às
+      // 22:00:00.000001 e fica fora do grupo; a reabertura para quem tem 17 anos sai e o aceite ocupa a âncora (22:00:00 não é noite).
+      {
+        const fR = await festaFormal(A);
+        const [micro, ancora] = [await novaVaga(fR, "18:00", "22:00"), await novaVaga(fR, "18:00", "22:00")].sort();
+        await emTx(async () => {
+          await c3.query("SET LOCAL session_replication_role = replica");
+          await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [micro]);
+        });
+        const pia = await prestador("Pia Dezessete Sintética"), duo = await prestador("Duo Adulto Sintético");
+        await contaDoApp(pia, "Pia Dezessete Sintética", "2010-01-01");
+        const chR = await chamar(fR, ancora, [duo, pia]);
+        assert.equal((await aceitarPeloLink(doConvite(chR, duo).segredo!)).situacao, "ACEITA");
+        assert.equal((await aceitarPeloLink(doConvite(chR, pia).segredo!)).situacao, "ESPERA", "a vaga do microssegundo não é do grupo");
+        await eqCmd(fR, { acao: "remover_titular", vagaId: ancora, revisao: await revisaoDa(ancora), motivo: "Desistiu (sintético)" });
+        const antesMicro = await foto(micro);
+        const reR = await cmd(fR, { acao: "reabrir_espera", vagaId: ancora, ofertaId: doConvite(chR, pia).ofertaId, prazoMinutos: 120, confirmarAvisos: true }) as R & { ofertaId: string; segredo: string };
+        assert.equal((await aceitarPeloLink(reR.segredo)).situacao, "ACEITA");
+        assert.deepEqual(await um("SELECT vaga_id::text AS v FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [reR.ofertaId]), { v: ancora }, "o aceite ocupa a âncora diurna");
+        assert.deepEqual(await foto(micro), antesMicro, "nada na vaga da noite");
+      }
     }
 
     const termosNina = (await publico({ acao: "ver", segredo: oNina.segredo })).termos;
@@ -801,6 +822,36 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
         await c3.query("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [B]);
         await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = NULL, motivo_fim = NULL WHERE ${sessaoAnaB}`, [anaB]);
       });
+    }
+
+    // Convite de chamada já lido como vencido, ainda ABERTA no banco (B1b-3, P2 do Astra na r4 da B1b-2): o aceite pela conta trava
+    // só o próprio cadastro, não espera o de um terceiro com convite na vaga candidata, responde convite encerrado e grava um só evento.
+    {
+      const fV = await festaFormal(A);
+      const vV = await novaVaga(fV, "15:00", "19:00");
+      const gui = await prestador("Gui Vencido Sintético"), lia = await prestador("Lia Terceira Sintética");
+      const tokenGui = await contaDoApp(gui, "Gui Vencido Sintético", "1992-02-02");
+      const chV = await chamar(fV, vV, [gui, lia]);
+      const oGui = doConvite(chV, gui).ofertaId;
+      const vistoGui = await peloApp({ acao: "ver", ofertaId: oGui }, tokenGui);
+      assert.equal(vistoGui.situacao, "ABERTA");
+      await prazoCurto(oGui);
+      await ateVencer(oGui)();
+      assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oGui]), { estado: "ABERTA" }, "vencido só pelo relógio");
+      let pendente: ReturnType<typeof peloApp> | null = null;
+      let esperou = false;
+      await c3.query("BEGIN");
+      try {
+        await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [lia]);
+        pendente = peloApp({ acao: "aceitar", ofertaId: oGui, termos: vistoGui.termos }, tokenGui);
+        pendente.catch(() => undefined);
+        const marca = Symbol("esperou");
+        esperou = (await Promise.race([pendente, dormir(4000).then(() => marca)])) === marca;
+      } finally { await c3.query("ROLLBACK"); }
+      assert.equal(esperou, false, "o aceite vencido não espera o cadastro de terceiro");
+      assert.equal((await pendente!).situacao, pub.CONVITE_ENCERRADO.situacao);
+      assert.deepEqual(await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oGui]), { estado: "VENCIDA" });
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_equipe_convite_eventos WHERE oferta_id = $1::uuid AND tipo = 'OFERTA_VENCIDA'", [oGui])).n), 1);
     }
 
     // Sessão encerrada: 401, mesmo para um convite que ela já viu.
