@@ -179,7 +179,9 @@ test("F2: contratante e segundo responsável leem o mesmo — festa, só as parc
     assert.ok(d1.pagamentos.proxima, "há próxima parcela");
 
     const tipos = d1.documentos.map((d) => d.tipo);
-    assert.deepEqual(tipos.slice(0, 2), ["contrato", "resumo"]);
+    // O modelo 166 contém a 164: o contrato com assinaturas vem primeiro; o resto continua igual.
+    const primeiros = process.env.KIDMAIS_POSTGRES_MODELO === "166" ? ["contrato-com-assinaturas", "contrato", "resumo"] : ["contrato", "resumo"];
+    assert.deepEqual(tipos.slice(0, primeiros.length), primeiros);
     assert.ok(tipos.filter((x) => x === "comprovante").length >= 1, "comprovante da assinatura eletrônica");
 
     const texto = JSON.stringify(d1);
