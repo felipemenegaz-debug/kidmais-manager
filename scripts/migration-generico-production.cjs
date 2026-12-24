@@ -560,6 +560,26 @@ const MIGRATIONS = Object.freeze({
       ['postcheck', 'database/checks/20261222_173_postcheck.sql', '533078eccdd74b0f41487f3c6a5cb04c2c2574ac8c7cc6ed53383f6ed91abdfb']],
     criados: [tabela('whatsapp_revisoes_nome')],
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: []}}),
+  '166': congelar({escopo: 'Pix das parcelas pela conta Asaas do buffet, confirmado com um clique (C1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_cobranca_vistos e pix_conciliacao_rodadas (vazias, RLS forçada nas cinco de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos); pagamento_eventos não muda (sem ator SISTEMA); nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
+    arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'bfe727e738d7212f91cfeb9962abcc1d4e219b6b1b0793ffd9829c13c211906e'],
+      ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '5e49df6c0fe54b750c0b3ddc858d70a9b299704a8880e729dfde1d972027de19'],
+      ['postcheck', 'database/checks/20261216_166_postcheck.sql', '3f0dd07baf8d94694bfad8b871cf52b8dfd0e554354dcfd7a8e2822375635434']],
+    // Todos presentes = presente; nenhum = ausente; mistura = parcial.
+    criados: [tabela('empresa_pix_provedor'), tabela('pix_provedor_rotas'), tabela('parcela_cobrancas_pix'), tabela('pix_provedor_eventos'),
+      tabela('pix_a_conferir'), tabela('pix_conciliacao_rodadas'), tabela('pix_cobranca_vistos'),
+      funcao('kidmais166_alcance(uuid)'), funcao('kidmais166_empresa_da_cadeia(uuid,uuid,uuid)'), funcao('kidmais166_empresa_do_pagamento(uuid)'), funcao('kidmais166_conexao_imutavel()'), funcao('kidmais166_conexao_rota()'), funcao('kidmais166_cobranca_integra()'), funcao('kidmais166_conferir_integro()'), funcao('kidmais166_invalidar(uuid,uuid,text,text)'), funcao('kidmais166_gatilho_invalidar()'), funcao('kidmais166_vistos_imutaveis()'), funcao('kidmais166_rota_webhook(text)')],
+    // CREATE TABLE/FUNCTION no schema; gatilhos nas tabelas financeiras (posse); chaves para empresas,
+    // usuarios_administrativos, pagamentos, pagamento_planos, pagamento_parcelas e pagamento_recebimentos (REFERENCES). Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['pagamento_recebimento_alocacoes', 'pagamento_recebimentos', 'pagamento_estornos',
+      'pagamento_parcelas', 'pagamento_planos', 'pagamento_cronogramas', 'pagamento_ajustes_contratuais', 'pagamento_devolucoes', 'pagamentos', 'contratos'],
+      funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pagamentos', 'pagamento_planos', 'pagamento_parcelas', 'pagamento_recebimentos']}}),
+  '176': congelar({escopo: 'prazo de quitação do Pix parcelado (D-BX-5): tabela nova empresa_pix_prazo_quitacao (dias antes da festa por empresa, 0 a 30, sem linha = 7) e coluna nova anulável contrato_versoes.prazo_quitacao_pix_dias com CHECK (copiada só quando o contrato nasce; nula = limite no dia da festa); nenhuma linha muda; ACCESS EXCLUSIVE em contrato_versoes até o COMMIT; nenhum gatilho, função ou restrição existente muda; o código confere o catálogo a cada uso e funciona sem ela',
+    arquivos: [['precheck', 'database/checks/20261222_176_precheck.sql', 'f3b407883109e6426f53375cfa1f6f676c62000759b68c08c86f0da8e4d5c94c'],
+      ['migration', 'database/migrations/20261222_176_prazo_quitacao_pix.sql', '0ab69366501556209d78a981528a20f2ae8a941ebdef176d050e5d52ee36d66e'],
+      ['postcheck', 'database/checks/20261222_176_postcheck.sql', '8ebaa5638344cc2a781332fb0ca07033442af649b842a24cd4e603fa2e51088d']],
+    criados: [tabela('empresa_pix_prazo_quitacao'), coluna('contrato_versoes', 'prazo_quitacao_pix_dias')],
+    // CREATE TABLE no schema; ALTER TABLE em contrato_versoes (posse dela); REFERENCES nos alvos das duas FKs da tabela nova. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['contrato_versoes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -1010,7 +1030,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};

@@ -31,7 +31,16 @@ test("mapa dos dados pessoais cobre exatamente as colunas de texto/bytea/JSON/in
       "whatsapp_atendimento_origens.ctwa_clid", "whatsapp_atendimento_origens.identificadores", "whatsapp_atendimento_origens.tipo"];
     const com173 = (await c.query("SELECT to_regclass('public.whatsapp_revisoes_nome') IS NOT NULL AS ok")).rows[0].ok as boolean;
     const da173 = ["ambiente", "app_id", "decisao", "motivo", "nome", "numero", "waba_id"].map(c => "whatsapp_revisoes_nome." + c);
-    const esperadas = [...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com173 ? [] : da173)].sort();
+    // Sem a 166 (baixa automática do Pix das parcelas), as colunas de texto dela sobram.
+    const com166 = (await c.query("SELECT to_regclass('public.empresa_pix_provedor') IS NOT NULL AS ok")).rows[0].ok as boolean;
+    const da166 = ["empresa_pix_provedor.ambiente", "empresa_pix_provedor.conta_id", "empresa_pix_provedor.credencial_cifrada",
+      "empresa_pix_provedor.credencial_iv", "empresa_pix_provedor.credencial_tag", "empresa_pix_provedor.estado", "empresa_pix_provedor.provedor",
+      "empresa_pix_provedor.webhook_codigo_hash", "empresa_pix_provedor.webhook_externo_id", "empresa_pix_provedor.webhook_token_hash",
+      "parcela_cobrancas_pix.copia_e_cola", "parcela_cobrancas_pix.estado", "parcela_cobrancas_pix.id_externo", "parcela_cobrancas_pix.motivo_cancelamento",
+      "pix_a_conferir.estado", "pix_a_conferir.evidencias", "pix_a_conferir.resolucao", "pix_a_conferir.sugestao_pagamento_id", "pix_a_conferir.tipo",
+      "pix_cobranca_vistos.tipo", "pix_cobranca_vistos.valor", "pix_provedor_eventos.estado", "pix_provedor_eventos.evento_id",
+      "pix_provedor_eventos.pagamento_externo_id", "pix_provedor_eventos.provedor", "pix_provedor_eventos.tipo", "pix_provedor_rotas.codigo_hash"];
+    const esperadas = [...(com166 ? [] : da166), ...(com161 ? [] : da161), ...(com162 ? [] : da162), ...(com173 ? [] : da173)].sort();
     assert.deepEqual({ faltam, sobram: sobram.sort() }, { faltam: [], sobram: esperadas },
       `colunas fora do mapa (classifique em lib/guarda/mapa-dados.ts): ${JSON.stringify(faltam)}; citadas sem existir: ${JSON.stringify(sobram)}`);
   } finally { await encerrarDescartavel(c); }

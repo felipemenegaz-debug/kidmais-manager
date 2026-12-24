@@ -270,6 +270,8 @@ const BASE: readonly Entidade[] = [
     { arquivo: 'contratacao/pre_reserva_aceites', tabela: 'pre_reserva_aceites', grupo: 'Contratação', descricao: 'Política e recurso aceitos pelo titular do pedido.', onde: EMP, migracao: '130', excluir: { chave_pix: 'Identificador bancário do recebedor à época do aceite.' } },
     { arquivo: 'contratacao/pre_reserva_recebimentos', tabela: 'pre_reserva_recebimentos', grupo: 'Contratação', descricao: 'Movimentos do sinal e baixas manuais da empresa.', onde: EMP, migracao: '130', excluir: { end_to_end_id: 'Referência restrita à conciliação.', referencia_devolucao: 'Referência restrita à conciliação.' } },
     { arquivo: 'catalogo/pix_recebimento', tabela: 'empresa_pix_recebimento', grupo: 'Catálogo', descricao: 'Chave Pix de recebimento da empresa.', onde: EMP },
+    // 176: prazo de quitação do Pix parcelado (o número copiado para cada contrato vai em contrato_versoes).
+    { arquivo: 'catalogo/pix_prazo_quitacao', tabela: 'empresa_pix_prazo_quitacao', grupo: 'Catálogo', descricao: 'Dias antes da festa para quitar o Pix parcelado (contratos novos).', onde: EMP, migracao: '176' },
     { arquivo: 'catalogo/modelos_contrato', tabela: 'modelos_contrato_empresa', grupo: 'Catálogo', descricao: 'Modelos de contrato da empresa.', onde: EMP },
     { arquivo: 'catalogo/importacoes_comerciais', tabela: 'importacoes_comerciais', grupo: 'Catálogo', descricao: 'Importações de tabela de preços e modelo (arquivo: tamanho e SHA-256).', onde: EMP },
 
@@ -446,6 +448,14 @@ export const FORA_DO_ESCOPO: Readonly<Record<string, string>> = {
     marketing_whatsapp_protocolos: 'Protocolo temporário do clique no site (162; só o hash, vale 24 h, some no uso; os vencidos saem na rotina de retenção).',
     whatsapp_atendimento_status: 'Recibos técnicos de entrega do provedor.',
     whatsapp_revisoes_nome: 'Estado técnico da revisão pela Meta por aplicativo e número, inclusive linhas da plataforma sem empresa (173).',
+    // 166 (baixa automática do Pix das parcelas, L1, 16/12/2026): a baixa em si entra no pacote como recebimento (pagamento_recebimentos).
+    empresa_pix_provedor: 'Conexão da conta Asaas do buffet (credencial cifrada, hashes do código e do token do webhook); credencial, não dado da empresa.',
+    pix_provedor_rotas: 'Rota técnica do webhook (hash do código → conexão); sem dado da empresa.',
+    parcela_cobrancas_pix: 'Controle técnico das cobranças Pix no provedor (ids externos, estado, QR); o recebimento confirmado entra no pacote como recebimento.',
+    pix_provedor_eventos: 'Recibos técnicos dos avisos do provedor (só ids e estado do processamento).',
+    pix_a_conferir: 'Lista técnica da conferência Pix (PRONTO/CONFERIR, evidências e resolução); o dinheiro entra no pacote pelos recebimentos e estornos.',
+    pix_cobranca_vistos: 'Fatos e ids do provedor já vistos por cobrança Pix (só identificadores e status), para não avisar de novo.',
+    pix_conciliacao_rodadas: 'Controle técnico da rodada de conciliação Pix por empresa (reserva e rodízio; sem dado da empresa).',
     whatsapp_atendimento_eventos_excluidos: 'Lista técnica de eventos já excluídos (impede reprocessamento).',
     whatsapp_atendimento_retencao_execucoes: 'Execuções da rotina de retenção (todas as empresas).',
     whatsapp_atendimento_rodizio: 'Controle técnico da vez de cada empresa na fila do atendimento (117; só um contador).',

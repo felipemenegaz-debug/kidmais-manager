@@ -1,3 +1,4 @@
+import { propostaDeParcelas } from "../../components/admin/financeiro-apresentacao.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -1182,6 +1183,33 @@ test("Pix, pré-validação, confirmação do motor, MCP e CSV concordam em cada
       assert.equal(await codigoDe(baixaReal(id, a, 400)), "NAO_ENCONTRADO", "a baixa real também recusa A");
       await quitarPeloMotor("transferência", id, c.contrato, titulosB);
       assert.equal(await recebidoNoPeriodo(tx, id, "2026-03-01", "2026-03-31"), 60000, "a baixa de B entra na data dela, não em março");
+    }
+
+    // ------------------------------------------------ Estorno simplificado (23/12/2026): o recebimento está em A, fora do
+    // cronograma vigente (só B cobra). Sem vencimento, o motor recusa sem gravar; com ele, a tela manda a proposta de
+    // propostaDeParcelas: no cartão, B fica como está e nasce uma cobrança só do valor estornado; no Pix à vista, cobrança única na data confirmada.
+    for (const [forma, esperado] of [["CARTAO_CIELO", [["40000", "2026-12-10"], ["60000", "2026-12-08"]]], ["PIX_AVISTA", [["100000", "2026-12-08"]]]] as const) {
+      const id = await novaEmpresa();
+      const c = await contratoComFesta(db, id, atorA);
+      const a = await parcela(db, await plano(db, c.pagamento), 1, 1000, "2026-03-05");
+      const rec = await recebimento(db, c.pagamento, 600, "2026-03-05T00:00:00Z", [[a, 600]]);
+      const { pendencia } = await promoverVersao2(c, { valorFinalContrato: 1000, formaPagamentoPretendida: forma }, "Condição de pagamento");
+      await regularizar(c.contrato, pendencia, { modo: "REPROGRAMAR", parcelas: [{ valorCentavos: "40000", vencimento: "2026-12-10" }], credito: "NAO_SE_APLICA", justificativa: "Saldo em B" });
+      const antes = await lerPosicaoFinanceira(tx, c.contrato);
+      const estornar = (extra: Record<string, unknown>) => registrarEstornoPagamento(
+        { pagamentoId: c.pagamento, recebimentoId: rec, parcelaId: a, valor: 600, motivo: "Estorno do recebimento de 05/03/2026", chaveIdempotencia: randomUUID(), ...extra },
+        { usuarioId: atorA, token, origem: "PAGAMENTO_INTERNO_DEV", requestId: randomUUID() } as never);
+      assert.equal(await codigoDe(estornar({})), "ESTORNO_EXIGE_REPROGRAMACAO", forma);
+      assert.equal((await lerPosicaoFinanceira(tx, c.contrato)).posicaoHash, antes.posicaoHash, `${forma}: a recusa não grava nada`);
+      const futuro = antes.futuro.map(({ parcelaId, valorCentavos, vencimento }) => ({ parcelaId, valorCentavos, vencimento }));
+      await estornar({ reprogramacao: { posicaoHash: antes.posicaoHash, ...propostaDeParcelas("100000", forma === "PIX_AVISTA" ? [] : futuro, "2026-12-08", forma === "PIX_AVISTA"), credito: "NAO_SE_APLICA", decisaoContratante: "NAO_SE_APLICA", justificativa: "Estorno do recebimento de 05/03/2026" } });
+      await validar015Agora();
+      const depois = await lerPosicaoFinanceira(tx, c.contrato);
+      assert.deepEqual([depois.posicao.liquido, depois.posicao.saldo], [0n, 100000n], forma);
+      const ordenado = (l: ReadonlyArray<readonly [string, string]>) => [...l].map((x) => [...x]).sort((x, y) => x[1].localeCompare(y[1]));
+      assert.deepEqual(ordenado(depois.futuro.map((i) => [i.valorCentavos, i.vencimento] as const)), ordenado(esperado), forma);
+      if (forma === "CARTAO_CIELO") assert.ok(depois.futuro.some((i) => i.parcelaId === antes.futuro[0].parcelaId), "B é a mesma parcela");
+      await paridadeComMotor(tx, c.contrato, id);
     }
 
     // ------------------------------------------------ Cronograma misto (mesma montagem do teste das leituras gerenciais):

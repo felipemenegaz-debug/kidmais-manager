@@ -16,6 +16,7 @@ import {
   buscarContratoPorFechamentoId,
   buscarContratoPorId,
   buscarVersaoCorrente,
+  lerPrazoQuitacaoDaVersao,
   buscarVersaoPorId,
 } from "../../contratos/repositories";
 import {
@@ -81,7 +82,7 @@ import { PagamentoServiceError } from "./errors";
 import { exigirExecutorDoTenant, naTransacao } from "./transacao";
 import { fechamentoPertenceAoTenant, pagamentoPertenceAoTenant } from "../../contratos/services/contrato-tenant";
 import { exigirGestaoNoTenant, type TenantComprovado } from "../../saas/provar-tenant";
-import { sugerirParcelamentoPix } from './sugestao-pix';
+import { recusaVencimentoUnico, sugerirParcelamentoPix } from './sugestao-pix';
 import { validarCondicaoContratual } from './condicao-contratual';
 import { fluxoInicialDoPagamento } from './pagamento-historico';
 import { validarRepeticaoEstorno, validarRepeticaoRecebimento } from "./idempotencia";
@@ -99,13 +100,13 @@ import type {
 } from "./models";
 import { empresaDoFechamento, empresaDoPagamento, exigirTravaConfiguracao, travarConfiguracaoAgenda } from "../../agenda/trava-configuracao";
 
-function hojeBrasilia() {
+function hojeBrasilia(instante = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
+  }).formatToParts(instante);
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
@@ -387,10 +388,13 @@ async function criarPagamentoComTravas(
       if (!existente && pedido.confirmacao && pedido.confirmacao.dataReferencia !== hoje) {
         throw new PagamentoServiceError('SUGESTAO_PIX_DESATUALIZADA', 'A data de criação mudou. Solicite e confira uma nova sugestão.', 409);
       }
+      // D-BX-5: a exceção "prazo já passado" é decidida pela data da assinatura (no papel, a declarada, gravada em assinado_em).
       const sugestao = sugerirParcelamentoPix(valorContratoDaVersao(versao.snapshot), versao.snapshot.evento.data,
         pedido.confirmacao?.dataReferencia ?? hoje, {
           entrada: pedido.entrada, valorParcela: pedido.valorParcela, quantidadeParcelas: pedido.quantidadeParcelas,
-        });
+        }, await lerPrazoQuitacaoDaVersao(versao.id, tx), hojeBrasilia(new Date(versao.assinadoEm)));
+      const unico = recusaVencimentoUnico(sugestao);
+      if (unico) throw new PagamentoServiceError('SUGESTAO_PIX_INVALIDA', unico, 422);
       const hash = hashSnapshotContrato({ versaoId: versao.id, snapshotHash: versao.snapshotHash, sugestao });
       if (!pedido.confirmacao) return { sugestao: { ...sugestao, hash }, exigeConfirmacao: true };
       if (pedido.confirmacao.hash !== hash) {
@@ -1322,4 +1326,13 @@ export async function registrarComprovantePagamento(input: {
     );
     return { ...comprovante, reutilizado: false };
   });
+}
+
+/**
+ * 166 — trava do pagamento para a baixa automática do Pix, na ordem única: empresa/configuração da agenda →
+ * fechamento → pagamento. Quem mexe na cobrança Pix (parcela_cobrancas_pix) chama esta antes de travá-la.
+ */
+export async function travarPagamentoParaPix(tx: DbExecutor, empresaId: string, pagamentoId: string) {
+  if (!await pagamentoPertenceAoTenant(tx, empresaId, pagamentoId)) throw new PagamentoServiceError("PAGAMENTO_NAO_ENCONTRADO", "Pagamento não encontrado.", 404);
+  return bloquearPagamento(pagamentoId, tx);
 }

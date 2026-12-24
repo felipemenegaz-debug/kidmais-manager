@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { adminFetch, reautenticarSessao } from '@/lib/http/admin-fetch';
 import { AdminIcon } from './AdminIcon';
+import { PerfilPrazoQuitacaoPix } from './PerfilPrazoQuitacaoPix';
 import styles from './perfil-empresa.module.css';
 
 type Tipo = 'CPF' | 'CNPJ' | 'EMAIL' | 'TELEFONE' | 'ALEATORIA';
@@ -141,5 +142,6 @@ export function PerfilRecebimentoPix() {
     </>}
     {erro && <p className={styles.erro} role="alert">{erro}</p>}
     {sucesso && <p className={styles.sucesso} role="status">{sucesso}</p>}
+    <PerfilPrazoQuitacaoPix />
   </section>;
 }

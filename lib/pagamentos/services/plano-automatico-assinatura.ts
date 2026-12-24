@@ -1,7 +1,7 @@
 import { flagLigada } from '../../config/ler.ts';
 import type { DbExecutor } from '../../db/contracts';
 import { registrarAuditoria } from '../../clientes/repositories';
-import { buscarContratoPorFechamentoId, buscarVersaoCorrente } from '../../contratos/repositories';
+import { buscarContratoPorFechamentoId, buscarVersaoCorrente, lerPrazoQuitacaoDaVersao } from '../../contratos/repositories';
 import { buscarFechamentoPorId } from '../../fechamentos/repositories';
 import { buscarPagamentoPorFechamentoId } from '../repositories';
 import { dinheiroParaCentavos } from './financeiro-core';
@@ -75,7 +75,9 @@ export async function avaliarPlanoAutomatico(
   const dataFesta = versao.snapshot.evento.data;
   let totalCentavos = Number.NaN;
   try { totalCentavos = dinheiroParaCentavos(Number(comercial.valorFinalContrato), 'valorFinalContrato'); } catch { /* a derivação recusa com VALOR_INVALIDO */ }
-  const derivacao = derivarPlanoAutomatico({ forma, aprovada: comercial.condicaoPagamento?.aprovada ?? null, totalCentavos, dataReferencia, dataFesta });
+  // D-BX-5: o prazo é o gravado na versão quando o contrato nasceu, nunca a configuração de hoje. Só o Pix parcelado usa.
+  const prazoDias = forma === 'PIX_PARCELADO' ? await lerPrazoQuitacaoDaVersao(versao.id, tx) : null;
+  const derivacao = derivarPlanoAutomatico({ forma, aprovada: comercial.condicaoPagamento?.aprovada ?? null, totalCentavos, dataReferencia, dataFesta, prazoDias });
   return { elegivel: true, contratoId: contrato.id, versaoId: versao.id, clienteId, forma, totalCentavos, dataFesta, derivacao };
 }
 

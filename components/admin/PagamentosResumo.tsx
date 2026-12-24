@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { proximaParcelaEmAberto } from '@/lib/pagamentos/futuro-ordem';
 import FinanceiroContrato from './FinanceiroContrato';
@@ -23,22 +23,29 @@ const data = (iso: string) => iso.split('-').reverse().join('/');
 export default function PagamentosResumo({ contratoId, temVigente, onReady }: { contratoId: string; temVigente: boolean; onReady?: () => void }) {
   const [painel, setPainel] = useState<PainelFinanceiro | null>(null);
   const [falha, setFalha] = useState<ReturnType<typeof erroPagamentos> | null>(null), [tentativa, setTentativa] = useState(0);
+  // Movimento gravado cuja releitura falhou: fica dito até os valores voltarem a ser lidos.
+  const [gravado, setGravado] = useState('');
+  // Ficam aqui porque o painel sai da tela numa falha: repetir o mesmo recebimento depois continua com a mesma chave.
+  const chaves = useRef(new Map<string, string>());
   useEffect(() => {
     let ativo = true;
     adminFetch(`/api/admin/contratos/${contratoId}/financeiro`).then(async r => {
       const b = await r.json().catch(() => ({ ok: false }));
       if (!ativo) return;
-      if (r.ok && b.ok) setPainel(b.data.painel); else setFalha(erroPagamentos(r.status, b.codigo, temVigente));
+      if (r.ok && b.ok) { setPainel(b.data.painel); setGravado(''); } else setFalha(erroPagamentos(r.status, b.codigo, temVigente));
     }).catch(() => { if (ativo) setFalha(erroPagamentos(0, null, temVigente)); });
     return () => { ativo = false; };
   }, [contratoId, temVigente, tentativa]);
   const atualizar = useCallback((p: unknown) => setPainel(p as PainelFinanceiro), []);
   // Recusa numa leitura posterior (painel existente, inclusive a recarga depois de uma operação): os números saem.
-  const recusar = useCallback((status: number, codigo?: string) => { setPainel(null); setFalha(erroPagamentos(status, codigo, temVigente)); }, [temVigente]);
+  const recusar = useCallback((status: number, codigo?: string, movimento?: string) => { if (movimento) setGravado(movimento); setPainel(null); setFalha(erroPagamentos(status, codigo, temVigente)); }, [temVigente]);
+  const avisoGravado = gravado && <p><strong>{gravado}</strong> Não repita o movimento: falta só atualizar os valores na tela.</p>;
   if (falha) return <div className={styles.notice} role="status" data-pagamentos={falha.tipo}>
+    {avisoGravado}
     <p>{falha.texto}</p>
     {falha.tipo === 'TENTAR' && <button type="button" onClick={() => { setFalha(null); setTentativa(t => t + 1); }}>Tentar de novo</button>}
   </div>;
+  if (!painel && avisoGravado) return <div className={styles.notice} role="status" data-pagamentos="CARREGANDO">{avisoGravado}<p>Carregando pagamentos…</p></div>;
   if (!painel) return <p role="status" data-pagamentos="CARREGANDO">Carregando pagamentos…</p>;
   const { posicao, cobranca } = painel, obrigacao = BigInt(posicao.obrigacao), liquido = BigInt(posicao.liquido);
   const largura = obrigacao > 0n ? Math.min(100, Number((liquido * 100n) / obrigacao)) : liquido > 0n ? 100 : 0;
@@ -56,6 +63,6 @@ export default function PagamentosResumo({ contratoId, temVigente, onReady }: { 
     <p className={styles.discreto}>Recebido {moeda(posicao.liquido)} do valor reconhecido ({moeda(posicao.obrigacao)}).{proxima && !cobranca.encerrada ? ` Próxima parcela: ${moeda(proxima.valorCentavos)} em ${data(proxima.vencimento)}.` : ''}</p>
     {posicao.obrigacao !== painel.valorVigente && <p className={styles.notice}>Alteração financeira pendente de tratamento: o valor reconhecido ainda não acompanha o valor do contrato.</p>}
     {cobranca.acertoAdministrativoPendente && <p className={styles.notice}>Acerto administrativo pendente.</p>}
-    <FinanceiroContrato key={contratoId} contratoId={contratoId} onReady={onReady} onPainel={atualizar} onFalha={recusar} />
+    <FinanceiroContrato key={contratoId} contratoId={contratoId} onReady={onReady} onPainel={atualizar} onFalha={recusar} chavesGuardadas={chaves} />
   </>;
 }

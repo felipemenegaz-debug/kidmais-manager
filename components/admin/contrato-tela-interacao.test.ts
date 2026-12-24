@@ -7,6 +7,7 @@ import * as contratoTela from './contrato-tela.ts';
 import * as versaoReferencia from '../../lib/contratos/versao-referencia.ts';
 import * as assinaturaRepeticao from '../../lib/contratos/assinatura-repeticao.ts';
 import * as fonteDocumento from '../../lib/contratos/documento/fonte.ts';
+import * as prazoQuitacao from '../../lib/pagamentos/services/prazo-quitacao.ts';
 import * as futuroOrdem from '../../lib/pagamentos/futuro-ordem.ts';
 import * as revisarProposta from '../../lib/fechamentos/propostas/revisar-proposta.ts';
 
@@ -43,7 +44,7 @@ function montar(url: { q: string }, fetchFalso: (u: string, init?: RequestInit) 
     // 124: registro da assinatura do cliente em papel (componente filho, não expandido).
     './RegistrarPapelCliente': { default: Filho, LinhaPapelCliente: Filho },
     './EdicaoFesta': { default: Filho }, './CancelarContratoFesta': { default: Filho },
-    './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho },
+    './inteligencia/PerguntarKidmais': { ContextoKidmais: Filho }, './PagamentosResumo': { default: Filho }, './AvisoPixContrato': { default: Filho },
     './CriarPlanoFinanceiro': { default: Filho }, './criacao-financeira': { contextoCriacao: () => null },
     './ListaContratos': { default: Lista },
     './contrato-url': { ...contratoUrl, opcaoForaDaLista: () => null }, '@/lib/contratos/situacao-contrato': situacaoContrato,
@@ -140,6 +141,8 @@ test('C-3: recusa numa leitura posterior do painel financeiro tira os números d
 test('C-3: o painel financeiro existente comunica a recusa 409 da primeira leitura', async () => {
   const falhas: Array<[number, string]> = [];
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
+    '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: false, erro: 'Posição financeira inconsistente.', codigo: 'POSICAO_INCONSISTENTE' }, { status: 409 }) },
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': { propostaDeParcelas: () => [], origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
@@ -157,6 +160,8 @@ test('C-3: falha de rede, resposta não-JSON (502 HTML) e falha em "Atualizar po
   const montarFin = (respostas: Array<'ok' | 'rede' | 'html'>) => {
     const falhas: Array<[number, string | undefined]> = [];
     const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
+    '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
       '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => {
         const r = respostas.shift() ?? 'ok';
         if (r === 'rede') throw new TypeError('Failed to fetch');
@@ -384,6 +389,8 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
     cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: consolidado ? [THEO.dez, THEO.jan] : [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
     original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: consolidado ? { id: 'cr', estado: 'ATIVO' } : null, forma: 'PIX_PARCELADO' };
   const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
+    '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
     '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
     './financeiro.module.css': cssFalso,
     './financeiro-apresentacao': { propostaDeParcelas: () => [], origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
@@ -398,6 +405,66 @@ for (const consolidado of [false, true]) test(`Numeração (Theo, consolidado=${
   assert.equal(opcoes.length, 2, 'só as parcelas em aberto');
   assert.match(opcoes[0], /^Parcela 2 ·\s*2026-12-23 · R\$\s1\.200,00$/);
   assert.match(opcoes[1], /^Parcela 3 ·\s*2027-01-23 · R\$\s2\.000,00$/);
+});
+
+const regra = (dias: number | null, assinatura = '2026-12-01') => { const r = dias === null ? null : { dias, assinatura }; return { reconhecida: r, vigente: r }; };
+// D-BX-5: festa em 20/02/2027, última parcela em 23/01. Com 30 dias o prazo é 21/01 e a tela avisa; com 7 (13/02), não.
+for (const [caso, extra, avisa] of [
+  ['30 dias', { prazoQuitacao: regra(30) }, true], ['7 dias', { prazoQuitacao: regra(7) }, false],
+  ['prazo já passado na assinatura', { prazoQuitacao: regra(30, '2027-01-22') }, 'INFORMA'],
+  ['festa antecipada numa versão sem impacto financeiro', { prazoQuitacao: regra(7), vigente: { numero: 2, id: 'v2', snapshot: { evento: { data: '2027-01-25' }, comercial: { valorFinalContrato: 6315 } } } }, 'ANTECIPADA'],
+  ['festa adiada numa versão sem impacto financeiro', { prazoQuitacao: regra(30), vigente: { numero: 2, id: 'v2', snapshot: { evento: { data: '2027-03-20' }, comercial: { valorFinalContrato: 6315 } } } }, false],
+  ['contrato antigo', { prazoQuitacao: regra(null) }, false], ['Pix à vista', { forma: 'PIX_AVISTA', prazoQuitacao: regra(null) }, false],
+  ['cobrança encerrada', { prazoQuitacao: regra(30), cobranca: { encerrada: true, saldoACobrar: '0', acertoAdministrativoPendente: false } }, false],
+] as const) test(`D-BX-5: aviso de parcela depois do prazo no Financeiro do contrato: ${caso}`, async () => {
+  const base = { numero: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 6315 } } };
+  const painel = { valorVigente: '631500', motivos: [], posicao: { obrigacao: '631500', recebido: '311500', estornado: '0', devolvido: '0', liquido: '311500', saldo: '320000', credito: '0', reservado: '0', disponivel: '0' },
+    cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
+    original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: null, forma: 'PIX_PARCELADO' };
+  const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
+    '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel: { ...painel, ...extra }, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
+    './financeiro.module.css': cssFalso,
+    './financeiro-apresentacao': { propostaDeParcelas: () => [], origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
+    '@/lib/pagamentos/services/projecao-tratamento': { projetarTratamento: () => ({ delta: '0', saldo: '0', credito: '0' }), serializarEscolhaCredito: String },
+  });
+  const render = () => tela.render('default', { contratoId: ID });
+  render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique();
+  const avisos = elementos(render()).filter(e => e.props?.['data-aviso-prazo'] !== undefined).map(e => texto(e));
+  assert.equal(avisos.length, avisa ? 1 : 0);
+  if (avisa === 'INFORMA') { assert.match(avisos[0], /já tinha passado na assinatura/); assert.doesNotMatch(avisos[0], /confira/); }
+  else if (avisa === 'ANTECIPADA') assert.match(avisos[0], /prazo de quitação deste contrato \(18\/01\/2027\)/);
+  else if (avisa) assert.match(avisos[0], /^Uma parcela vence depois do prazo de quitação deste contrato \(21\/01\/2027\)/);
+});
+
+test('D-BX-5: na reprogramação, a parcela proposta nasce no prazo de quitação; sem a regra ou com o prazo passado, no dia da festa', async t => {
+  // A última linha é o intervalo entre a assinatura de uma versão nova (cartão) e o reconhecimento: vale a regra da reconhecida (Pix).
+  for (const [hoje, dias, esperado, forma = 'PIX_PARCELADO'] of [['2026-12-03', 30, '2027-01-21'], ['2027-01-21', 30, '2027-01-21'], ['2027-01-22', 30, '2027-02-20'], ['2026-12-03', null, '2027-02-20'], ['2026-12-03', 30, '2027-01-21', 'CARTAO_CIELO']] as [string, number | null, string, string?][]) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${hoje}T15:00:00Z`) });
+  const extra = { forma, prazoQuitacao: { ...regra(dias), ...(forma === 'CARTAO_CIELO' ? { vigente: null } : {}) } }, propostos: string[] = [];
+  const base = { numero: 1, id: 'v1', snapshot: { evento: { data: '2027-02-20' }, comercial: { valorFinalContrato: 6315 } } };
+  const painel = { valorVigente: '631500', motivos: [], posicao: { obrigacao: '631500', recebido: '311500', estornado: '0', devolvido: '0', liquido: '311500', saldo: '320000', credito: '0', reservado: '0', disponivel: '0' },
+    cobranca: { encerrada: false, saldoACobrar: '320000', acertoAdministrativoPendente: false }, futuro: [THEO.entrada, THEO.dez, THEO.jan], pagamento: { id: 'p', status: 'PARCIAL', valor_total_contratado: '6315.00' }, contrato: { id: ID, status: 'ASSINADO' },
+    original: base, vigente: base, reconhecida: base, posicaoHash: 'a'.repeat(64), parcelas: [], planos: [], recebimentos: [], estornos: [], devolucoes: [], reservas: [], ajustes: [], versoes: [], tratamentos: [], pendencias: [], origens: [], provas: [], timeline: [], excecoesHistoricas: [], itens: [], cronograma: { id: 'cr', estado: 'ATIVO' }, forma: 'PIX_PARCELADO' };
+  const tela = carregarComponente('components/admin/FinanceiroContrato.tsx', {
+    './EstornoRecebimento': { default: Filho },
+    '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao,
+    '@/lib/fechamentos/propostas/revisar-proposta': revisarProposta, '@/lib/http/admin-fetch': { adminFetch: async () => Response.json({ ok: true, data: { painel: { ...painel, ...extra }, papel: 'REPRESENTANTE_AUTORIZADO' } }) },
+    './financeiro.module.css': cssFalso,
+    './financeiro-apresentacao': { propostaDeParcelas: (_s: string, _f: unknown, vencimento: string) => { propostos.push(vencimento); return { modo: 'REPROGRAMAR', parcelas: [] }; }, origemApresentacao: String, dataApresentacao: String, textoHistorico: String },
+    '@/lib/pagamentos/services/projecao-tratamento': { projetarTratamento: () => ({ delta: '0', saldo: '320000', credito: '0', opcoes: ['NAO_SE_APLICA'] }), serializarEscolhaCredito: String },
+  });
+  const render = () => tela.render('default', { contratoId: ID });
+  render(); tela.efeitos(); for (let i = 0; i < 6; i++) await tique();
+  clicar(render(), 'Reprogramar cronograma');
+  assert.deepEqual(propostos, [esperado], `${hoje}, ${dias}`);
+  clicar(render(), 'Estornar recebimento');
+  const estorno = elementos(render()).find(e => e.type === Filho)!;
+  assert.equal(estorno.props.vencimentoInicial, esperado, `estorno: ${hoje}, ${dias}`);
+  if (dias === 30 && hoje === '2026-12-03') assert.ok((estorno.props.avisoVencimento as (v: string) => unknown)('2027-02-20'), `estorno depois do prazo avisa: ${forma}`);
+  t.mock.timers.reset();
+  }
 });
 
 test('assinatura: nova tentativa no mesmo documento repete a chave; outra versão, sem remontar a tela, envia chave nova', () => comJanela(async () => {

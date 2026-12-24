@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { adminFetch } from '@/lib/http/admin-fetch';
 import { condicaoDoPlano, erroCondicaoComercial, planoExplicito, pretensaoInicial, enviarPlanoInicial, type ContextoCriacao, type PedidoInicial, type SugestaoInicial } from './criacao-financeira';
 import type { PlanoPagamentoInput } from '@/lib/pagamentos/services/models';
+import { avisoPrazoVencido } from '@/lib/pagamentos/services/prazo-quitacao';
 import styles from './financeiro.module.css';
 
 const moeda = (valor: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(valor);
@@ -88,11 +89,14 @@ export default function CriarPlanoFinanceiro({ contexto, onCreated }: { contexto
           {revisao.sugestao?.contraproposta && <p role="status">Contraproposta: {revisao.sugestao.motivo} Máximo viável: {revisao.sugestao.quantidadeMaxima} parcelas do saldo. Valor mínimo aproximado: {moeda(revisao.sugestao.valorMinimoPorParcela)}. Confira antes de aceitar.</p>}
           <p>Valor contratual: {moeda(contexto.valor)} · Meio: {meio === 'PIX' ? 'PIX' : 'Cartão'} · Modalidade do plano: {revisao.plano.modalidade === 'AVISTA' ? 'À vista' : 'Parcelado'}</p>
           {revisao.sugestao && <p>Valor final: {moeda(revisao.sugestao.valorFinal)} · Entrada: {moeda(revisao.sugestao.entrada)} · Saldo parcelado: {moeda(revisao.sugestao.saldoParcelado)}</p>}
+          {revisao.sugestao?.prazoQuitacao && (revisao.sugestao.prazoQuitacao.prazoVencido || revisao.sugestao.prazoQuitacao.prazoPerdido
+            ? <p role="status" className={styles.avisoPrazo} data-aviso-prazo="">{avisoPrazoVencido(revisao.sugestao.prazoQuitacao)}</p>
+            : <p>Prazo de quitação deste contrato: até {revisao.sugestao.prazoQuitacao.dataLimite.split('-').reverse().join('/')}.</p>)}
           <p>{revisao.plano.parcelas.length} parcela(s), incluindo entrada quando houver.</p>
           <table><thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th></tr></thead><tbody>{revisao.plano.parcelas.map((p, i) => <tr key={i}><td>{i + 1}</td><td>{moeda(p.valor)}</td><td>{p.vencimento.split('-').reverse().join('/')}</td></tr>)}</tbody></table>
           <p>Total do plano: <strong>{moeda(revisao.plano.parcelas.reduce((s, p) => s + Math.round(p.valor * 100), 0) / 100)}</strong></p>
           <p>A confirmação registra somente o plano. Use Registrar recebimento após uma transação real.</p>
-          <button disabled={busy} onClick={() => executar(confirmar)}>Confirmar plano financeiro</button>
+          <button disabled={busy} onClick={() => executar(confirmar)}>{revisao.sugestao?.prazoQuitacao?.prazoPerdido ? 'Confirmar com vencimento depois do prazo' : 'Confirmar plano financeiro'}</button>
         </section>}
       </>}
     </>}

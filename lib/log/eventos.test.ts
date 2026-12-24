@@ -685,6 +685,7 @@ const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso
   ["app/b/[empresa]/minha-festa/api/documento/route.ts", "[Kidmais Área da família]", "falha ao abrir documento", "erro"],
   ["app/b/[empresa]/minha-festa/api/iniciar/route.ts", "[Kidmais Área da família]", "falha ao iniciar entrada", "erro"],
   ["app/b/[empresa]/minha-festa/api/pix/route.ts", "[Kidmais Área da família]", "falha ao montar Pix", "erro"],
+  ["app/b/[empresa]/minha-festa/api/pix/route.ts", "[Kidmais Área da família]", "falha ao gerar Pix da cobrança", "erro"],
   ["app/b/[empresa]/minha-festa/api/sair/route.ts", "[Kidmais Área da família]", "falha ao sair", "erro"],
   ["app/b/[empresa]/minha-festa/api/trocar/route.ts", "[Kidmais Área da família]", "falha ao trocar de festa", "erro"],
   ["app/b/[empresa]/minha-festa/page.tsx", "[Kidmais Área da família]", "falha ao listar as festas", "erro"],
@@ -720,9 +721,10 @@ const LOTE_6B2C: ReadonlyArray<readonly [string, string, string, "erro" | "aviso
 ];
 
 test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esperados, sem console no arquivo", () => {
-  assert.equal(LOTE_6B2C.length, 37);
+  // 38: as 37 do lote mais a falha do Pix pela cobrança do Asaas na área da família (C2, 21/12/2026).
+  assert.equal(LOTE_6B2C.length, 38);
   assert.equal(new Set(LOTE_6B2C.map(([a]) => a)).size, 21);
-  assert.equal(LOTE_6B2C.filter(([a]) => a.startsWith("app/b/") || a.startsWith("lib/area-familia/")).length, 13);
+  assert.equal(LOTE_6B2C.filter(([a]) => a.startsWith("app/b/") || a.startsWith("lib/area-familia/")).length, 14);
   const porArquivo = new Map<string, Array<readonly [string, string, string]>>();
   for (const [a, p, e, n] of LOTE_6B2C) porArquivo.set(a, [...(porArquivo.get(a) ?? []), [p, e, n]]);
   for (const [arquivo, esperado] of porArquivo) {
@@ -741,6 +743,8 @@ test("lote 6b-2c: as 37 linhas usam registrar com prefixo, evento e nível esper
   // Pares de outras frentes (fora do lote): fidelidade 3b, #836, lib/area-familia/acoes.ts; 162, atendimento/origem-chegada.ts; 164, lib/contratos/services/contrato-com-assinaturas.ts.
   for (const par of ["[Kidmais Área da família] falha ao ler o lembrete", "[Atendimento WhatsApp] origem da mensagem não aplicada",
     "[Kidmais contratos] contrato com assinaturas não gravado"]) pilotoOuAntes.add(par);
+  // 166 (Pix das parcelas): lib/pagamentos/pix/parcela/log.ts, ciclo-embutido.ts e a rota do aviso (conferidos pela regra do servidor inteiro).
+  for (const d of EVENTOS) if (d.prefixo === "[Pix parcelas]") pilotoOuAntes.add(`${d.prefixo} ${d.evento}`);
   // 6c-1: os dois pares do `[db]` são usados por lib/log/consulta-lenta.ts (conferido pela regra do servidor inteiro e por lib/log/consulta-lenta.test.ts).
   for (const par of ["[db] consulta lenta", "[db] espera por conexão"]) pilotoOuAntes.add(par);
   // 6b-2d: os pares do atendimento são conferidos pelo próprio lote (abaixo), com a mesma regra de nenhuma declaração sobrando.
@@ -784,7 +788,8 @@ test("lote 6b-2c: chamadas passam só valores das chaves declaradas (motivo de t
   assert.ok(devolucao.includes("registrar('[assinatura]', 'não gravado no pedido - fica para conferência manual', { erro: error }, 'erro');"));
   assert.ok(!/registrar\([^)]*oQue/.test(devolucao) && !devolucao.includes("oQue"));
   // As enumerações são exatamente os literais dos tipos de hoje.
-  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente"]);
+  assert.deepEqual([...MOTIVOS_AREA_FAMILIA_INDISPONIVEL], ["pepper da identidade ausente", "envio de código indisponível", "ações da família indisponíveis - migration 125 ausente", "troca de festa indisponível - migration 156 ausente",
+    "EMISSAO_DESLIGADA", "EMISSAO_SUSPENSA", "PIX_INDISPONIVEL", "PIX_NAO_CONECTADO", "PROVEDOR_RECUSOU"]);
   assert.deepEqual([...MOTIVOS_INTENCAO_COBRANCA], ["CRIACAO_RECUSADA", "CRIACAO_SEM_RESPOSTA"]);
   assert.deepEqual([...MOTIVOS_ENCERRAR_PENDENCIAS], ["COMPENSADA", "SUBSTITUIDA_POR_PENDENCIA"]);
   assert.equal(MOTIVOS_PENDENCIA_COBRANCA.length, 8);

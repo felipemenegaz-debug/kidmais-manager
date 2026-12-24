@@ -17,7 +17,9 @@ import { observacoesDasEscolhas } from "../../comercial/adicionais-escolhas.ts";
 import { ITEM_DE_ESCOLHA_SQL } from "../../comercial/itens-de-escolha.ts";
 import { lerRegrasPagamento, percentualDaForma, promocaoDaCondicao, REGRAS_LEGADAS, type PromocaoNaCondicao } from "../../comercial/regras-pagamento.ts";
 import type { CondicaoPix } from "../../comercial/condicao-pagamento.ts";
-import { sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.ts";
+import { recusaVencimentoUnico, sugerirParcelamentoPix } from "../../pagamentos/services/sugestao-pix.ts";
+import { prazoQuitacaoDaEmpresa } from "../../pagamentos/pix/prazo-quitacao-leitura.ts";
+import { avisoPrazoVencido, limiteQuitacaoPix } from "../../pagamentos/services/prazo-quitacao.ts";
 import { PagamentoServiceError } from "../../pagamentos/services/errors.ts";
 import { comporProposta, type Composicao } from "./composicao.ts";
 import { PropostaError } from "./erros.ts";
@@ -91,13 +93,13 @@ export function assinaturaCondicoes(c: ConteudoProposta): string {
 /**
  * Gravação presa à prévia (r3): as condições recalculadas sob as travas precisam ter a assinatura que a tela conferiu.
  * Diferente = 409 CONDICOES_MUDARAM com a prévia nova (para a tela mostrar e pedir nova confirmação), antes de qualquer
- * escrita.
+ * escrita. O aviso do prazo do Pix vai junto na prévia nova, fora do conteúdo e da assinatura.
  */
-export function conferirAssinaturaCondicoes(conteudo: ConteudoProposta, conferida: string) {
+export function conferirAssinaturaCondicoes(conteudo: ConteudoProposta, conferida: string, avisoPrazoPix: string | null) {
   const atual = assinaturaCondicoes(conteudo);
   if (atual === conferida) return;
   recusar("CONDICOES_MUDARAM", "As condições mudaram desde a prévia. Confira os valores novos e confirme de novo.", 409,
-    { previa: { horario: { situacao: "LIVRE", mensagem: null }, conteudo, assinaturaCondicoes: atual } });
+    { previa: { horario: { situacao: "LIVRE", mensagem: null }, conteudo, assinaturaCondicoes: atual, avisoPrazoPix } });
 }
 
 const centavosDe = (reais: number | string) => Math.round(Number(reais) * 100);
@@ -188,6 +190,8 @@ export type Resolvido = {
   pacoteId: string;
   tabelaPrecoId: string;
   precoPacoteId: string;
+  /** D-BX-5: o prazo de quitação já passou hoje e o limite do Pix parcelado voltou a ser o dia da festa. */
+  avisoPrazoPix: string | null;
   validaAte: string;
   motivo: string;
 };
@@ -236,16 +240,18 @@ async function composicaoDoPacote(tx: DbExecutor, pacoteId: string, empresaId: s
 
 /**
  * Condição de Pix parcelado contra o valor do contrato (R1 P2-4), pela regra do financeiro (sem duplicá-la): a mesma
- * `sugerirParcelamentoPix` que monta o plano depois da assinatura, com a data civil de hoje (Brasília) como referência.
+ * `sugerirParcelamentoPix` que monta o plano depois da assinatura, com a data civil de hoje (Brasília) como referência
+ * e o prazo de quitação que o contrato novo receberia agora (D-BX-5). Pedido com contrato não aceita revisão da proposta
+ * (situacao-pos-conclusao), então aqui nunca há versão de contrato a herdar.
  */
-function conferirCondicaoPix(condicao: CondicaoPix, valorContratoCentavos: number, dataFesta: string, hoje: string) {
+function conferirCondicaoPix(condicao: CondicaoPix, valorContratoCentavos: number, dataFesta: string, hoje: string, prazoDias: number | null) {
   let sugestao: ReturnType<typeof sugerirParcelamentoPix>;
   try {
     sugestao = sugerirParcelamentoPix(valorContratoCentavos / 100, dataFesta, hoje, {
       entrada: condicao.entradaCentavos === null ? null : condicao.entradaCentavos / 100,
       valorParcela: condicao.parcelaCentavos === null ? null : condicao.parcelaCentavos / 100,
       quantidadeParcelas: condicao.quantidadeParcelas,
-    });
+    }, prazoDias);
   } catch (erro) {
     if (erro instanceof PagamentoServiceError) recusar("CONDICAO_PIX_INVALIDA", erro.message, 409, { valorContratoCentavos });
     throw erro;
@@ -254,6 +260,9 @@ function conferirCondicaoPix(condicao: CondicaoPix, valorContratoCentavos: numbe
     recusar("CONDICAO_PIX_INVALIDA", sugestao.motivo ?? "A condição do Pix parcelado não cabe no valor do contrato.", 409,
       { valorContratoCentavos, quantidadeMaxima: sugestao.quantidadeMaxima });
   }
+  // Entrada igual ao total, sem saldo, segue aceita na proposta (decisão da R1); aqui só o saldo sem entrada em uma data.
+  const unico = sugestao.saldoParcelado > 0 ? recusaVencimentoUnico(sugestao) : null;
+  if (unico) recusar("CONDICAO_PIX_INVALIDA", unico, 409, { valorContratoCentavos, quantidadeMaxima: sugestao.quantidadeMaxima });
 }
 
 /**
@@ -423,7 +432,10 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
 
   // Condição do Pix parcelado (R1 P2-4): conferida contra o valor do CONTRATO (já com o desconto da forma) pela mesma
   // regra do financeiro (`sugerirParcelamentoPix`): entrada acima do total ou condição que viraria contraproposta = 409.
-  if (condicaoPix) conferirCondicaoPix(condicaoPix, composicao.valorContratoCentavos, entrada.data, validade.hoje);
+  const prazoDias = entrada.formaPagamento === "PIX_PARCELADO" ? await prazoQuitacaoDaEmpresa(tx, empresaId) : null;
+  if (condicaoPix) conferirCondicaoPix(condicaoPix, composicao.valorContratoCentavos, entrada.data, validade.hoje, prazoDias);
+  // Aviso só para a equipe, fora do conteúdo congelado (a cliente não vê e a assinatura das condições não muda).
+  const avisoPrazoPix = avisoPrazoVencido(limiteQuitacaoPix(entrada.data, validade.hoje, prazoDias));
 
   // Composição do pacote (R1 P2-2): categoria com menos opções distintas que o mínimo de escolhas não publica.
   const pacoteComposicao = await composicaoDoPacote(tx, pacote.id, empresaId);
@@ -456,7 +468,7 @@ export async function resolverProposta(tx: DbExecutor, empresaId: string, entrad
     referenciaEstrutural,
     validaAte: validade.normal,
   };
-  return { conteudo, estabelecimentoId, pacoteId: pacote.id, tabelaPrecoId, precoPacoteId: referencia.id, validaAte: validade.normal, motivo: entrada.motivoInterno };
+  return { conteudo, estabelecimentoId, pacoteId: pacote.id, tabelaPrecoId, precoPacoteId: referencia.id, avisoPrazoPix, validaAte: validade.normal, motivo: entrada.motivoInterno };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -704,7 +716,7 @@ async function publicar(tx: DbExecutor, tenant: TenantComprovado, propostaId: st
 
   const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
   // r3 (Astra r2 P1): o que é publicado é o que a Gestão conferiu na prévia (regra de pagamento, preços, salão), antes de gravar.
-  conferirAssinaturaCondicoes(r.conteudo, conferida);
+  conferirAssinaturaCondicoes(r.conteudo, conferida, r.avisoPrazoPix);
   const { versao, conteudoHash } = await gravarVersaoPublicada(tx, tenant, propostaId, proposta.versao_vigente_id, r, chaveHash, resumo);
 
   let token: string | null = null;
@@ -836,7 +848,7 @@ export async function previaNoTenant(tx: DbExecutor, tenant: Tenant, raw: unknow
   await exigirPropostasInstaladas(tx);
   try {
     const r = await resolverProposta(tx, tenant.empresaComprovada, entrada);
-    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo) };
+    return { horario: { situacao: "LIVRE" as const, mensagem: null }, conteudo: r.conteudo, assinaturaCondicoes: assinaturaCondicoes(r.conteudo), avisoPrazoPix: r.avisoPrazoPix };
   } catch (erro) {
     if (!isAvailabilityServiceError(erro) && !(erro instanceof PropostaError)) throw erro;
     if (!HORARIO_INDISPONIVEL.has(erro.code)) throw erro;

@@ -106,3 +106,15 @@ test('R4-P2-4: pacote já pago — saldo, pedido e devolução abertos com a emp
     assert.equal(decidirPaywall(bloqueado, 'POST', '/api/admin/creditos/devolucao/outra').permitido, false, 'só o caminho exato');
     assert.equal(rotaSemprePermitida('/api/admin/creditos'), false, 'não vira rota sempre permitida');
 });
+
+test('166 C2: ver e desconectar a conta do Asaas passam pela guarda com a empresa bloqueada ou em leitura; só o caminho exato', () => {
+    for (const nivel of [bloqueado, leitura])
+        for (const metodo of ['GET', 'POST'])
+            assert.equal(decidirPaywall(nivel, metodo, '/api/admin/configuracoes/pix/provedor').permitido, true, `${metodo} ${nivel.nivel}`);
+    assert.equal(decidirPaywall(bloqueado, 'POST', '/api/admin/configuracoes/pix').permitido, false, 'a chave Pix estática não entra');
+    assert.equal(decidirPaywall(bloqueado, 'POST', '/api/admin/financeiro/pix-a-confirmar').permitido, false, 'confirmar dinheiro não entra');
+    // O conectar usa o mesmo POST: a barreira dele é a do serviço, nas duas transações.
+    const conexao = readFileSync('lib/pagamentos/pix/parcela/conexao.ts', 'utf8');
+    const conectar = conexao.slice(conexao.indexOf('export async function conectarProvedorPix('), conexao.indexOf('export type EstadoConexaoPix'));
+    assert.equal(conectar.match(/if \(!await acessoComercialPermite\(t, \w+, 'POST'\)\) erro\('ASSINATURA_NECESSARIA'/g)?.length, 2);
+});

@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import * as core from './criacao-financeira.ts';
 import { sugerirParcelamentoPix } from '../../lib/pagamentos/services/sugestao-pix.ts';
+import * as prazoQuitacao from '../../lib/pagamentos/services/prazo-quitacao.ts';
 import { statusPagamentoPorLiquido, statusParcelaPorLiquido } from '../../lib/pagamentos/services/financeiro-core.ts';
 import type { ContratoSnapshotV1 } from '../../lib/contratos/repositories/models';
 
@@ -75,7 +76,7 @@ function tela(fetcher: typeof fetch, ctx: core.ContextoCriacao | null = contexto
     useRef: (initial: unknown) => { const i = cursor++; if (!(i in slots)) slots[i] = { current: initial }; return slots[i]; },
   };
   const deps: Record<string, unknown> = { react: hooks, 'react/jsx-runtime': jsx,
-    '@/lib/http/admin-fetch': { adminFetch: fetcher }, './criacao-financeira': core, './financeiro.module.css': { default: {} } };
+    '@/lib/http/admin-fetch': { adminFetch: fetcher }, './criacao-financeira': core, '@/lib/pagamentos/services/prazo-quitacao': prazoQuitacao, './financeiro.module.css': { default: {} } };
   const js = ts.transpileModule(readFileSync('components/admin/CriarPlanoFinanceiro.tsx', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -172,5 +173,13 @@ for (const forma of ['PIX_AVISTA', 'PIX_PARCELADO', 'CARTAO_CIELO', '', 'DESCONH
     assert.equal(campo('Modalidade').props.value, forma === 'PIX_AVISTA' ? 'À vista' : 'Parcelado');
     assert(!elementos(ui.render()).some(e => e.type === 'select'));
     if (forma === 'PIX_PARCELADO') assert.match(texto(ui.render()), /Entrada pretendida/);
+  }
+});
+test('D-BX-5: prazo que passou depois da assinatura avisa e muda o texto do botão; exceção normal mantém o botão', async () => {
+  for (const [assinatura, botao, aviso] of [['2027-01-10', 'Confirmar com vencimento depois do prazo', /passou depois da assinatura/], ['2027-01-14', 'Confirmar plano financeiro', /já passou\. O limite/]] as const) {
+    const sugestao = { ...sugerirParcelamentoPix(contexto.valor, '2027-01-20', '2027-01-14', { entrada: 10 }, 7, assinatura), hash: 'a'.repeat(64) };
+    const ui = tela(async () => Response.json({ ok: true, data: { sugestao, exigeConfirmacao: true } }), { ...contexto, forma: 'PIX_PARCELADO', dataFesta: '2027-01-20' });
+    await ui.click('Criar plano financeiro'); await ui.submit(); await new Promise(resolve => setImmediate(resolve));
+    assert(ui.find('button', botao)); assert.match(texto(ui.render()), aviso);
   }
 });

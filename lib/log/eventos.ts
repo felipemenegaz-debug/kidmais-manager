@@ -104,6 +104,12 @@ export const MOTIVOS_AREA_FAMILIA_INDISPONIVEL = [
   "envio de código indisponível",
   "ações da família indisponíveis - migration 125 ausente",
   "troca de festa indisponível - migration 156 ausente",
+  // C2: recusas 503 da emissão da cobrança Pix pela família.
+  "EMISSAO_DESLIGADA",
+  "EMISSAO_SUSPENSA",
+  "PIX_INDISPONIVEL",
+  "PIX_NAO_CONECTADO",
+  "PROVEDOR_RECUSOU",
 ] as const;
 
 // 6b-2c: enumerações tiradas dos tipos de hoje (uniões de literais no TypeScript), sem acrescentar nem tirar valor.
@@ -253,6 +259,20 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais Identidade API]", evento: "erro ao solicitar recuperação", chaves: SO_ERRO },
   { prefixo: "[Asaas webhook]", evento: "serviço respondeu", chaves: ["status"] },
   { prefixo: "[Asaas webhook]", evento: "falha ao registrar", chaves: SO_ERRO },
+  // Pix das parcelas pela conta Asaas do buffet (166): lib/pagamentos/pix/parcela/log.ts e app/api/integracoes/pix/asaas/[codigo].
+  { prefixo: "[Pix parcelas]", evento: "recebimento confirmado pela equipe", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "confirmação recusada - vai para conferir", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "emissão falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "pendência aberta - vai para conferir", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "ciclo falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "aviso falhou", chaves: ["codigo"] },
+  { prefixo: "[Pix parcelas]", evento: "empresa no limite de tempo da rodada", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "rodada anterior vencida", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "evento sem linha própria", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação embutida ligada", chaves: SEM_CHAVES },
+  { prefixo: "[Pix parcelas]", evento: "conciliação após aviso falhou", chaves: SO_ERRO },
+  { prefixo: "[Pix parcelas]", evento: "falha ao registrar aviso", chaves: SO_ERRO },
   { prefixo: "[Atendimento WhatsApp]", evento: "processador falhou", chaves: ["codigo", "erro"] },
   { prefixo: "[Atendimento WhatsApp]", evento: "retenção falhou", chaves: ["codigo"] },
   // Atribuição de anúncios (162): lib/whatsapp/atendimento/origem-chegada.ts.
@@ -269,6 +289,7 @@ export const EVENTOS: readonly DeclaracaoDeEvento[] = [
   { prefixo: "[Kidmais Área da família]", evento: "falha ao abrir documento", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao iniciar entrada", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao montar Pix", chaves: SO_ERRO },
+  { prefixo: "[Kidmais Área da família]", evento: "falha ao gerar Pix da cobrança", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao sair", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao trocar de festa", chaves: SO_ERRO },
   { prefixo: "[Kidmais Área da família]", evento: "falha ao listar as festas", chaves: SO_ERRO },

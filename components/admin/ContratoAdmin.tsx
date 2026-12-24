@@ -24,6 +24,7 @@ import CancelarContratoFesta from './CancelarContratoFesta';
 import { ContextoKidmais } from './inteligencia/PerguntarKidmais';
 import CriarPlanoFinanceiro from './CriarPlanoFinanceiro';
 import PagamentosResumo from './PagamentosResumo';
+import AvisoPixContrato from './AvisoPixContrato';
 import { contextoCriacao } from './criacao-financeira';
 import ListaContratos from './ListaContratos';
 import { FalhaContrato, MENSAGEM_LINK_INVALIDO, criarSequenciador, listaDaUrl, mensagemFalhaContrato, pedidoDaUrl, urlDaLista, urlDaSelecao, urlSemCliente, urlSemBuscaAntiga, urlComVersao, urlSemVersao, pdfAutoDaUrl, urlSemPdfAuto } from './contrato-url';
@@ -707,6 +708,7 @@ export default function ContratoAdmin() {
  <Comprovantes v={consultada} assinaturas={data.assinaturas.filter(s => s.contrato_versao_id === consultada.id)} docUrl={docUrl} papel={data.assinaturaPapel?.registros.find(r => r.versaoId === consultada.id)} />
  <DiferencasDaVersao versao={consultada} origem={data.versoes.find(x => x.id === consultada.origem_versao_id) ?? null} />
  </section>}
+ <AvisoPixContrato contratoId={cid} />
  <nav className={styles.tabs} role="tablist" aria-label="Conteúdo do contrato">{abas.map((item, indice) => <button key={item.id} type="button" role="tab" id={`aba-${item.id}`} aria-controls={`painel-${item.id}`} aria-selected={aba === item.id} tabIndex={aba === item.id ? 0 : -1} onClick={() => abrirAba(item.hash)} onKeyDown={e => { const alvo = e.key === 'ArrowRight' ? (indice + 1) % abas.length : e.key === 'ArrowLeft' ? (indice + abas.length - 1) % abas.length : e.key === 'Home' ? 0 : e.key === 'End' ? abas.length - 1 : null; if (alvo !== null) { e.preventDefault(); abrirAba(abas[alvo].hash); document.getElementById(`aba-${abas[alvo].id}`)?.focus(); } }}>{item.rotulo}</button>)}</nav>
  <section id="painel-geral" role="tabpanel" aria-labelledby="aba-geral" className={styles.panel} hidden={aba !== 'geral'}>
  <h2>A festa</h2><dl className={styles.dados}>

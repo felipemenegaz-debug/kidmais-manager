@@ -478,6 +478,7 @@
 
 .estadoPaga { background: #80f5c41a; color: var(--mint); }
 .estadoAberto { background: #b990ff1f; color: var(--lilac); }
+.estadoConfirmacao { background: #ffc56b1a; color: var(--amber); }
 .estadoVencida { background: #ffc56b1a; color: var(--amber); }
 .estadoFutura { background: #ffffff10; color: var(--muted); }
 .estadoCancelada { background: #ffffff0a; color: #7d88a3; text-decoration: line-through; }
