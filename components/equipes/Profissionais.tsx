@@ -60,9 +60,10 @@ function Formulario({ p, veValores, aoSalvar, aoCancelar }: { p: Profissional | 
   </form>;
 }
 
-export default function Profissionais() {
-  const [texto, setTexto] = useState(''), [busca, setBusca] = useState(''), [inativos, setInativos] = useState(false), [vez, setVez] = useState(0);
-  const [lido, setLido] = useState<Lido | null>(null), [aberto, setAberto] = useState<string | null>(null), [form, setForm] = useState<string | null>(null), [aviso, setAviso] = useState(''), [usam, setUsam] = useState<string[]>([]);
+type Props = { /** Chave do aplicativo do freelancer ligada; sem ela, o texto não fala dele. */ comAplicativo?: boolean; /** Ficha a abrir na chegada (atalho da festa). */ pessoaInicial?: string | null; inativosInicial?: boolean };
+export default function Profissionais({ comAplicativo = false, pessoaInicial = null, inativosInicial = false }: Props) {
+  const [texto, setTexto] = useState(''), [busca, setBusca] = useState(''), [inativos, setInativos] = useState(inativosInicial), [vez, setVez] = useState(0);
+  const [lido, setLido] = useState<Lido | null>(null), [aberto, setAberto] = useState<string | null>(pessoaInicial), [form, setForm] = useState<string | null>(null), [aviso, setAviso] = useState(''), [usam, setUsam] = useState<string[]>([]);
   const [notas, setNotas] = useState<Notas | null>(null), [vezNotas, setVezNotas] = useState(0);
   // As notas são complemento: sem elas (chave desligada, falha), a lista segue como está.
   useEffect(() => {
@@ -86,12 +87,20 @@ export default function Profissionais() {
   const reler = useCallback(() => setVez(n => n + 1), []);
   // Enquanto relê, a lista anterior fica na tela: fechar o cartão aberto perderia o link recém-gerado.
   const dados = lido?.dados ?? null, atual = lido?.chave === chave;
+  // Chegada pelo atalho da festa: leva a tela e o teclado até a ficha, uma vez só.
+  const chegada = useRef(pessoaInicial), semPessoa = !!pessoaInicial && aberto === pessoaInicial && !busca && !aviso && atual && !!dados && !dados.prestadores.some(p => p.id === pessoaInicial);
+  useEffect(() => {
+    if (!dados || !chegada.current) return;
+    const linha = document.getElementById(`profissional-${chegada.current}`);
+    chegada.current = null;
+    linha?.scrollIntoView({ block: 'start' }); linha?.focus({ preventScroll: true });
+  }, [dados]);
   const salvo = (t: string) => { setForm(null); setAviso(t); reler(); };
 
   return <main className={base.page} data-pagina-profissionais="">
     <p><Link href="/admin/equipes">Voltar para Equipes</Link></p>
     <h1>Profissionais</h1>
-    <p>Quem trabalha nas suas festas. Abra uma pessoa para ver os dados e dar acesso ao aplicativo.</p>
+    <p>Quem trabalha nas suas festas. {comAplicativo ? 'Abra uma pessoa para ver os dados e dar acesso ao aplicativo.' : 'Abra uma pessoa para ver os dados dela.'}</p>
     {aviso && <p className={base.success} role="status">{aviso}</p>}
     <PedidosDeCadastro aoMudar={reler} aoLer={setUsam} />
     {dados?.podeOperar && (form === 'novo' ? <section className={base.card}><h2>Cadastrar profissional</h2><Formulario p={null} veValores={dados.veValores} aoSalvar={salvo} aoCancelar={() => setForm(null)} /></section>
@@ -104,11 +113,12 @@ export default function Profissionais() {
     </section>
     {!lido && <p role="status">Carregando os profissionais…</p>}
     {atual && !dados && <div className={base.warning} role="alert"><p>{lido?.erro}</p><button type="button" onClick={reler}>Tentar de novo</button></div>}
-    {dados && !dados.prestadores.length && <p>{busca ? 'Ninguém encontrado com essa busca.' : 'Nenhum profissional cadastrado ainda.'}</p>}
+    {semPessoa && <p role="status">A pessoa que você abriu na festa não está nesta lista. Busque pelo nome ou marque Mostrar inativos.</p>}
+    {dados && !dados.prestadores.length && !semPessoa && <p>{busca ? 'Ninguém encontrado com essa busca.' : 'Nenhum profissional cadastrado ainda.'}</p>}
     {dados && <ul className={styles.lista} aria-busy={!atual}>{dados.prestadores.map(p => {
       const abertoEste = aberto === p.id;
       return <li key={p.id} className={styles.item} data-aberto={abertoEste || undefined}>
-        <button type="button" className={styles.linha} aria-expanded={abertoEste} onClick={() => { setAberto(abertoEste ? null : p.id); setForm(null); setAviso(''); }}>
+        <button type="button" id={`profissional-${p.id}`} className={styles.linha} aria-expanded={abertoEste} onClick={() => { setAberto(abertoEste ? null : p.id); setForm(null); setAviso(''); }}>
           <span><span className={styles.nome}>{p.nome}</span><span className={styles.detalhe}>{p.dadosRemovidos ? 'Removido a pedido da pessoa' : p.funcoes.join(', ') || 'Função não informada'}</span></span>
           <span className={styles.lado}>{notaDaPessoa(p.id) !== undefined && <span className={styles.selo}>Nota {notaEscrita(notaDaPessoa(p.id)!)}</span>}{comNotas?.esperandoResposta.includes(p.id) && <span className={`${styles.selo} ${styles.ruim}`}>Contestação para responder</span>}{p.tipo === 'FORNECEDOR' && <span className={styles.selo}>Fornecedor</span>}{usam.includes(p.id) && <span className={styles.selo}>Usa o aplicativo</span>}{!p.ativo && <span className={styles.selo}>{p.dadosRemovidos ? 'Dados removidos' : 'Inativo'}</span>}<span className={styles.detalhe}>{abertoEste ? 'Fechar' : 'Abrir'}</span></span>
         </button>

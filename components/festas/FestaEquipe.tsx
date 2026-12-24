@@ -1165,7 +1165,9 @@ export default function FestaEquipe({ festaId }: { festaId: string }) {
       <form onSubmit={buscar} className={styles.actions}><label>Buscar por nome, função ou telefone<input value={busca} onChange={e => setBusca(e.target.value)} /></label><button type="submit">Buscar</button></form>
       {prestadores.map(p => <div className={styles.row} key={p.id}><p><strong>{p.nome}</strong> · {p.tipo === 'PESSOA' ? 'Pessoa' : 'Fornecedor'}{p.ativo ? '' : ' · inativo'}</p>
         <p>{p.funcoes.join(', ') || 'Sem função'}{p.telefone ? ` · ${p.telefone}` : ''}{dados.veValores && p.valorPadraoCentavos != null ? ` · padrão ${reais(p.valorPadraoCentavos)}` : ''}</p>
-        {operar && <button type="button" onClick={() => abrir({ tipo: 'prestador', prestador: p })}>Alterar</button>}</div>)}
+        <div className={styles.actions}>{operar && <button type="button" onClick={() => abrir({ tipo: 'prestador', prestador: p })}>Alterar</button>}
+          <Link className={styles.button} href={`/admin/equipes/profissionais?pessoa=${p.id}${p.ativo ? '' : '&inativos=1'}`} aria-label={`Abrir a ficha de ${p.nome}`} data-link-ficha=""
+            onClick={e => { if (form && sujo.current && !window.confirm('Descartar o que foi digitado neste formulário?')) e.preventDefault(); }}>Abrir a ficha</Link></div></div>)}
     </details>
 
     <details className={styles.card}><summary>Histórico da equipe ({dados.eventos.length})</summary>
