@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { withTransacaoLeitura, withTransaction } from '../db/postgres';
 import type { DbExecutor } from '../db/contracts';
 import { exigir, FestaError } from '../festas/domain';
@@ -44,14 +45,15 @@ async function exclusaoGarantida(tx: DbExecutor) {
   return exclusaoInstalada(tx);
 }
 
-type Ficha = { empresa_id: string; prestador_id: string; buffet: string; aberta: boolean };
+/** `visivel`: o aplicativo mostra este buffet (empresa ativa e cadastro ativo), a mesma regra de VINCULOS_DA_SESSAO. */
+type Ficha = { empresa_id: string; prestador_id: string; buffet: string; aberta: boolean; visivel: boolean };
 /** Cadastros em que esta pessoa é a última que usou o aplicativo: com o acesso aberto ou já encerrado. */
 async function fichasDaPessoa(tx: DbExecutor, pessoaId: string) {
-  return (await tx.query<Ficha>(`SELECT u.empresa_id,u.prestador_id,e.nome AS buffet,u.aberta FROM (
+  return (await tx.query<Ficha>(`SELECT u.empresa_id,u.prestador_id,e.nome AS buffet,u.aberta,(e.status='ATIVA' AND p.ativo AND p.tipo='PESSOA') AS visivel FROM (
       SELECT DISTINCT ON (w.empresa_id,w.prestador_id) w.empresa_id,w.prestador_id,w.pessoa_id,w.encerrado_em IS NULL AS aberta FROM equipe_pessoa_vinculos w
       WHERE (w.empresa_id,w.prestador_id) IN (SELECT x.empresa_id,x.prestador_id FROM equipe_pessoa_vinculos x WHERE x.pessoa_id=$1::uuid)
       ORDER BY w.empresa_id,w.prestador_id,(w.encerrado_em IS NULL) DESC,w.encerrado_em DESC,w.id) u
-    JOIN empresas e ON e.id=u.empresa_id WHERE u.pessoa_id=$1::uuid ORDER BY e.nome,u.prestador_id`, [pessoaId])).rows;
+    JOIN empresas e ON e.id=u.empresa_id JOIN prestadores p ON p.empresa_id=u.empresa_id AND p.id=u.prestador_id WHERE u.pessoa_id=$1::uuid ORDER BY e.nome,u.prestador_id`, [pessoaId])).rows;
 }
 const pares = (fichas: Ficha[]) => [fichas.map(f => f.empresa_id), fichas.map(f => f.prestador_id)];
 
@@ -68,11 +70,14 @@ async function convitesAbertos(tx: DbExecutor, abertas: Ficha[]) {
   return (await tx.query<{ id: string }>(`SELECT o.id FROM festa_vaga_ofertas o JOIN unnest($1::uuid[],$2::uuid[]) f(empresa_id,prestador_id)
     ON f.empresa_id=o.empresa_id AND f.prestador_id=o.prestador_id WHERE o.estado='ABERTA' AND o.prazo>clock_timestamp() ORDER BY o.id`, pares(abertas))).rows.map(o => o.id);
 }
+/** Os convites que a pessoa viu, num código de tamanho fixo: serve para conferir na confirmação, com um convite ou com mil. */
+const referencia = (ids: string[]) => createHash('sha256').update([...ids].sort().join()).digest('hex');
 async function exigirInteira(tx: DbExecutor, pessoaId: string, sessaoId: string) {
   exigir((await tx.query<{ inteira: boolean }>(`SELECT ${CONTA_INTEIRA} AS inteira`, [pessoaId, sessaoId])).rows[0].inteira, MSG_EXCLUIR_PARCIAL, 403);
 }
 
-export type PreviaDaExclusao = { festas: { buffet: string; funcao: string; inicio: string; fim: string }[]; convites: string[] };
+/** `outraFesta`: há festa marcada com um buffet que o aplicativo não mostra agora (suspenso ou cadastro inativo); impede, sem dizer qual. */
+export type PreviaDaExclusao = { festas: { buffet: string; funcao: string; inicio: string; fim: string }[]; outraFesta: boolean; convites: number; vistos: string };
 
 /** Uma foto só do banco: a sessão que abre a conta inteira e o que ela vê saem do mesmo instante, sem mostrar um buffet ligado no meio. */
 async function previa(token: string | null): Promise<PreviaDaExclusao> {
@@ -82,18 +87,21 @@ async function previa(token: string | null): Promise<PreviaDaExclusao> {
     exigir(await exclusaoInstalada(tx), MSG_EXCLUIR_INDISPONIVEL, 503);
     await exigirInteira(tx, s.pessoaId, s.id);
     const abertas = (await fichasDaPessoa(tx, s.pessoaId)).filter(f => f.aberta);
-    return { festas: await festasMarcadas(tx, abertas), convites: await convitesAbertos(tx, abertas) };
+    const visiveis = abertas.filter(f => f.visivel), convites = await convitesAbertos(tx, visiveis);
+    return { festas: await festasMarcadas(tx, visiveis), outraFesta: (await festasMarcadas(tx, abertas.filter(f => !f.visivel))).length > 0,
+      convites: convites.length, vistos: referencia(convites) };
   });
 }
 
-/** Este aparelho já excluiu a conta: a resposta se perdeu na volta, ou outra confirmação dele terminou primeiro. */
-async function jaExcluida(tx: DbExecutor, token: string | null) {
-  return !!token && FORMATO_SEGREDO_APP.test(token) && !!(await tx.query('SELECT 1 FROM equipe_app_sessoes WHERE token_hash=$1 AND motivo_fim=$2', [hashSegredoApp(token), MOTIVO])).rowCount;
+/** Foi este aparelho que excluiu a conta, com esta mesma escolha: a resposta se perdeu na volta, ou outra confirmação dele terminou primeiro. */
+async function jaExcluida(tx: DbExecutor, token: string | null, pedirRemocao: boolean) {
+  return !!token && FORMATO_SEGREDO_APP.test(token) && !!(await tx.query(`SELECT 1 FROM equipe_app_sessoes x JOIN equipe_app_eventos v ON v.pessoa_id=x.pessoa_id AND v.sessao_id=x.id
+    AND v.tipo='CONTA_EXCLUIDA' AND (v.dados->>'pedirRemocao')=$3 WHERE x.token_hash=$1 AND x.motivo_fim=$2`, [hashSegredoApp(token), MOTIVO, String(pedirRemocao)])).rowCount;
 }
 /** Datas erradas por conta em 24 horas. Contadas no banco, com a pessoa presa: reiniciar o servidor não zera e duas ao mesmo tempo não passam. */
 const TENTATIVAS_POR_DIA = 10;
 
-type Pedido = { nascimento: string; convites: string[]; pedirRemocao: boolean };
+type Pedido = { nascimento: string; vistos: string; pedirRemocao: boolean };
 const EXCLUIDA = { excluida: true as const };
 
 async function excluir(i: Pedido, token: string | null) {
@@ -103,9 +111,11 @@ async function excluir(i: Pedido, token: string | null) {
     const instalada = await exclusaoGarantida(tx);
     // Lida depois da espera pelas tabelas: a sessão que acabou nesse tempo responde 401, ou o sucesso, se foi este aparelho que excluiu.
     const s = await lerSessaoApp(tx, token, { comBuffet: true });
-    if (!s && await jaExcluida(tx, token)) return EXCLUIDA;
+    if (!s && await jaExcluida(tx, token, i.pedirRemocao)) return EXCLUIDA;
     exigir(s, MSG_SESSAO, 401);
     exigir(instalada, MSG_EXCLUIR_INDISPONIVEL, 503);
+    // Antes de prender qualquer cadastro: aparelho com parte da conta não espera nem segura nada de buffet que não abre.
+    await exigirInteira(tx, s.pessoaId, s.id);
     // As já encerradas só recebem o pedido de remoção: convite ou mudança nelas não é assunto desta conta.
     const fichas = await fichasDaPessoa(tx, s.pessoaId), abertas = fichas.filter(f => f.aberta), alvo = i.pedirRemocao ? fichas : abertas, comConvites = await aceitesInstalados(tx);
     // Todas as vagas com convite sem resposta dela, de todos os buffets, numa ordem só.
@@ -121,14 +131,16 @@ async function excluir(i: Pedido, token: string | null) {
     await tx.query('SELECT 1 FROM equipe_app_sessoes WHERE pessoa_id=$1::uuid AND encerrada_em IS NULL ORDER BY id FOR UPDATE', [s.pessoaId]);
 
     // Com tudo preso, confere de novo. Outro aparelho pode ter excluído a conta, ou um buffet pode ter encerrado o acesso.
-    if (!await lerSessaoApp(tx, token, { comBuffet: true })) { if (await jaExcluida(tx, token)) return EXCLUIDA; throw new FestaError(MSG_SESSAO, 401); }
+    if (!await lerSessaoApp(tx, token, { comBuffet: true })) { if (await jaExcluida(tx, token, i.pedirRemocao)) return EXCLUIDA; throw new FestaError(MSG_SESSAO, 401); }
     await exigirInteira(tx, s.pessoaId, s.id);
     const retrato = (fs: Ficha[]) => JSON.stringify(fs.filter(f => f.aberta).map(f => [f.empresa_id, f.prestador_id]).sort());
     const agora = await fichasDaPessoa(tx, s.pessoaId);
     exigir(retrato(agora) === retrato(fichas), MSG_MUDOU);
+    // O pedido só vai para cadastro que está preso: um ligado e encerrado no meio faz conferir de novo.
+    exigir(!i.pedirRemocao || agora.every(f => alvo.some(a => a.prestador_id === f.prestador_id)), MSG_MUDOU);
     exigir(!(await festasMarcadas(tx, abertas)).length, MSG_TEM_FESTA);
-    // Convite que não estava na prévia: a pessoa confere antes. Em vaga que não foi presa, também.
-    exigir((await convitesAbertos(tx, abertas)).every(id => i.convites.includes(id)), MSG_MUDOU);
+    // Os convites têm de ser os da prévia: chegou, venceu ou saiu algum, a pessoa confere antes. Em vaga que não foi presa, também.
+    exigir(referencia(await convitesAbertos(tx, agora.filter(f => f.aberta && f.visivel))) === i.vistos, MSG_MUDOU);
     exigir(!comConvites || !(await tx.query(`SELECT 1 FROM festa_vaga_ofertas o JOIN unnest($1::uuid[],$2::uuid[]) f(empresa_id,prestador_id) ON f.empresa_id=o.empresa_id AND f.prestador_id=o.prestador_id
       WHERE o.estado='ABERTA' AND NOT o.vaga_id=ANY($3::uuid[]) LIMIT 1`, [...pares(abertas), vagas])).rowCount, MSG_MUDOU);
 
@@ -168,7 +180,7 @@ async function excluir(i: Pedido, token: string | null) {
     const idade = idadeEm(p.nascimento, p.hoje), menor = idade === null || idade < MAIORIDADE;
     await tx.query(`UPDATE equipe_pessoas SET cpf=NULL,nome=NULL,email=NULL,telefone=NULL,nascimento=NULL,responsavel_nome=NULL,responsavel_telefone=NULL,
       responsavel_autorizou_em=NULL,menor_na_exclusao=$2,excluida_em=agora.t,atualizado_em=agora.t FROM (SELECT clock_timestamp() AS t) agora WHERE id=$1::uuid`, [s.pessoaId, menor]);
-    await eventoApp(tx, { ...base, sessaoId: s.id, tipo: 'CONTA_EXCLUIDA' });
+    await eventoApp(tx, { ...base, sessaoId: s.id, tipo: 'CONTA_EXCLUIDA', dados: { pedirRemocao: i.pedirRemocao } });
     return EXCLUIDA;
   });
   exigir(feito, MSG_NASCIMENTO_DIFERENTE, 400);

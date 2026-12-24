@@ -79,6 +79,14 @@ test("183: ciclo, conta inteira ou vazia, recusas sem efeito e down de volta à 
   await a.query("ALTER TABLE equipe_app_links DROP CONSTRAINT kidmais183_links_motivo_check, ADD CONSTRAINT kidmais183_links_motivo_check CHECK (motivo_fim IN ('REEMITIDO', 'ENCERRADO_PELO_BUFFET', 'PROFISSIONAL_INATIVADO', 'EXCLUSAO_A_PEDIDO'))");
   assert.deepEqual(await catalogo(), depois);
 
+  // Objeto posterior sobre as colunas da 183: o down recusa e ele sobrevive.
+  for (const [cria, apaga] of [["CREATE INDEX posterior_183 ON equipe_pessoas (excluida_em)", "DROP INDEX posterior_183"],
+    ["CREATE STATISTICS posterior_183 ON excluida_em, menor_na_exclusao FROM equipe_pessoas", "DROP STATISTICS posterior_183"]]) {
+    await a.query(cria); const com = await catalogo();
+    await recusa(CONFIRMA + DOWN, /outro objeto usa as colunas da 183; nada removido/, cria);
+    assert.deepEqual(await catalogo(), com); await a.query(apaga);
+  }
+
   // Conta excluída: a linha fica sem dados e o down recusa (os dados não voltam).
   await a.query(`UPDATE equipe_pessoas SET ${VAZIA}, excluida_em = clock_timestamp(), atualizado_em = clock_timestamp(), menor_na_exclusao = false WHERE id = $1`, [id]);
   await recusa(CONFIRMA + DOWN, /183 rollback: já há conta excluída/, "down com conta excluída");

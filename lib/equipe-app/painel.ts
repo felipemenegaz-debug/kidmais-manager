@@ -12,6 +12,7 @@ import { semDdi } from './codigo';
 import { TERMOS_COM_CONTATO } from './textos';
 import { idSchema, painelSchema } from './schema';
 import { novoSegredoApp } from './segredo';
+import { dadosJaRemovidos } from '../equipe/remocao-marcador';
 import { abertoEm, appInstalado, eventoApp, travarPessoa, VINCULOS_DA_SESSAO } from './sessao';
 
 /**
@@ -32,7 +33,8 @@ async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gest
     FROM equipe_pessoa_vinculos w JOIN equipe_pessoas q ON q.id=w.pessoa_id WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid AND w.encerrado_em IS NULL`, [empresaId, p.id])).rows[0];
   // Sem ninguém agora: quando fechou o último acesso, para a ficha não dizer que a pessoa nunca entrou.
   const fim = v ? null : (await tx.query<{ em: Date | null }>('SELECT max(encerrado_em) AS em FROM equipe_pessoa_vinculos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid', [empresaId, p.id])).rows[0].em;
-  const excluida = fim && await exclusaoInstalada(tx) ? await contaExcluida(tx, empresaId, p.id, gestao) : null;
+  const com183 = (gestao || !!fim) && await exclusaoInstalada(tx), excluida = fim && com183 ? await contaExcluida(tx, empresaId, p.id) : null;
+  const pedido = gestao && com183 ? await remocaoPedida(tx, empresaId, p.id) : null;
   const menor = v || excluida?.em ? await faixaDeIdadeDoProfissional(tx, { empresaId, prestadorId: p.id }) === 'MENOR_16_17' : false;
   // Telefone e endereço que a própria pessoa informou: só a Gestão (M02-F5b, pedido de Felipe em 22/12/2026).
   const mostra = !!v && gestao && TERMOS_COM_CONTATO.includes(v.termos_versao);
@@ -40,21 +42,22 @@ async function situacao(tx: DbExecutor, empresaId: string, p: Profissional, gest
   return {
     contato: v && mostra ? { telefone: v.telefone, endereco: endereco && textoEndereco(endereco) } : null,
     disponivel: true as const, pessoa: p.tipo === 'PESSOA', ativo: p.ativo, podeGerar: gestao && podeOperar && p.ativo && p.tipo === 'PESSOA', podeEncerrar: podeOperar && !!(l || v),
-    entrouEm: v ? localSaoPaulo(new Date(v.criado_em)) : null, encerradoEm: fim && localSaoPaulo(new Date(fim)), contaExcluidaEm: excluida?.em ?? null, remocaoPedidaEm: excluida?.remocaoPedidaEm ?? null, menorDeIdade: menor,
+    entrouEm: v ? localSaoPaulo(new Date(v.criado_em)) : null, encerradoEm: fim && localSaoPaulo(new Date(fim)), contaExcluidaEm: excluida?.em ?? null, remocaoPedidaEm: pedido, menorDeIdade: menor,
     responsavel: menor && gestao && v?.responsavel_nome ? { nome: v.responsavel_nome, telefone: v.responsavel_telefone } : null,
     link: l ? { vale: l.vale, expiraEm: localSaoPaulo(new Date(l.expira_em)), ativacoes: l.ativacoes, ultimaAtivacaoEm: l.ultima_ativacao_em ? localSaoPaulo(new Date(l.ultima_ativacao_em)) : null } : null,
   };
 }
 
-/**
- * Quem usava este cadastro e saiu: quando a pessoa excluiu a conta e, só para a Gestão, quando ela pediu para o buffet remover o cadastro
- * (vale também para quem já tinha o acesso encerrado). Só é lido sem ninguém no aplicativo agora: quem voltou não tem pedido pendente.
- */
-async function contaExcluida(tx: DbExecutor, empresaId: string, prestadorId: string, gestao: boolean) {
-  const r = (await tx.query<{ em: Date | null; pedido: Date | null }>(`SELECT CASE WHEN w.motivo_fim='EXCLUSAO_A_PEDIDO' THEN w.encerrado_em END AS em,
-      (SELECT max(a.criado_em) FROM equipe_app_eventos a WHERE a.empresa_id=w.empresa_id AND a.prestador_id=w.prestador_id AND a.pessoa_id=w.pessoa_id AND a.tipo='REMOCAO_PEDIDA' AND a.criado_em>=w.criado_em) AS pedido
-    FROM equipe_pessoa_vinculos w WHERE w.empresa_id=$1::uuid AND w.prestador_id=$2::uuid ORDER BY w.encerrado_em DESC,w.id LIMIT 1`, [empresaId, prestadorId])).rows[0];
-  return { em: r?.em ? localSaoPaulo(new Date(r.em)) : null, remocaoPedidaEm: gestao && r?.pedido ? localSaoPaulo(new Date(r.pedido)) : null };
+/** Quem usava este cadastro e saiu: quando a pessoa excluiu a conta. Só é lido sem ninguém no aplicativo agora. */
+async function contaExcluida(tx: DbExecutor, empresaId: string, prestadorId: string) {
+  const r = (await tx.query<{ em: Date | null }>(`SELECT CASE WHEN motivo_fim='EXCLUSAO_A_PEDIDO' THEN encerrado_em END AS em FROM equipe_pessoa_vinculos
+    WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid ORDER BY encerrado_em DESC,id LIMIT 1`, [empresaId, prestadorId])).rows[0];
+  return { em: r?.em ? localSaoPaulo(new Date(r.em)) : null };
+}
+/** Pedido para remover o cadastro. É da ficha: vale para quem já tinha o acesso encerrado e continua se alguém voltar a usar o aplicativo com ela. Atendido, a ficha some da tela. */
+async function remocaoPedida(tx: DbExecutor, empresaId: string, prestadorId: string) {
+  const em = (await tx.query<{ em: Date | null }>("SELECT max(criado_em) AS em FROM equipe_app_eventos WHERE empresa_id=$1::uuid AND prestador_id=$2::uuid AND tipo='REMOCAO_PEDIDA'", [empresaId, prestadorId])).rows[0].em;
+  return em && !await dadosJaRemovidos(tx, empresaId, prestadorId) ? localSaoPaulo(new Date(em)) : null;
 }
 
 async function profissional(tx: DbExecutor, empresaId: string, id: string, travar: boolean) {

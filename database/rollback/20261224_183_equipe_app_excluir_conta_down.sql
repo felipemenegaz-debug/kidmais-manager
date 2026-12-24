@@ -46,6 +46,13 @@ BEGIN
      IS DISTINCT FROM 'f5fe99bf4fd4036b92b4c9d2225da6c2ac7a7e68236fb0e95c4e43cdb8629a3f' THEN
     RAISE EXCEPTION '183 rollback: restrições divergentes; nada removido';
   END IF;
+  -- Índice, estatística ou outro objeto posterior que use as duas colunas sairia junto com elas, sem aviso.
+  IF EXISTS (SELECT 1 FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+      WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = 'public.equipe_pessoas'::regclass AND a.attname IN ('excluida_em', 'menor_na_exclusao')
+        AND NOT (d.classid = 'pg_constraint'::regclass AND d.objid = (SELECT oid FROM pg_constraint
+          WHERE conrelid = 'public.equipe_pessoas'::regclass AND conname = 'kidmais183_pessoas_exclusao_check'))) THEN
+    RAISE EXCEPTION '183 rollback: outro objeto usa as colunas da 183; nada removido';
+  END IF;
   IF to_regclass('public.operacao_migration_tentativas') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM public.operacao_migration_tentativas WHERE migration = '183' AND arquivada_em IS NULL) THEN
       RAISE EXCEPTION '183 rollback: a 183 tem tentativa ativa no registro; use restauração (PITR)';

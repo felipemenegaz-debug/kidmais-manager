@@ -19,7 +19,7 @@ function montar(respostas: Resposta[], comResponsavel = false) {
   const enviar = async () => { (achar(e => e.type === 'form').props.onSubmit as (x: object) => void)({ preventDefault() {} }); await esperar(); };
   return { pedidos, fim, tela, clicar, nascer, marcar, enviar, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
 }
-const previa = (convites = 0, festas: unknown[] = []): Resposta => ({ ok: true, data: { convites: Array.from({ length: convites }, (_, k) => `o${k}`), festas } });
+const previa = (convites = 0, festas: unknown[] = [], outraFesta = false): Resposta => ({ ok: true, data: { convites, vistos: `v${convites}`, festas, outraFesta } });
 const festa = { buffet: 'Buffet A', funcao: 'Monitor', inicio: '2026-12-30T15:00', fim: '2026-12-30T19:00' };
 
 test('mostra o que sai e o que fica; envia a data, os convites vistos e o pedido de remoção', async () => {
@@ -27,7 +27,7 @@ test('mostra o que sai e o que fica; envia a data, os convites vistos e o pedido
   await m.clicar('Excluir minha conta');
   assert.match(m.ler(), /Não dá para desfazer/); assert.match(m.ler(), /Seus 2 convites sem resposta são cancelados/); assert.match(m.ler(), /Fica com o buffet/); assert.doesNotMatch(m.ler(), /responsável/);
   m.nascer('1990-05-10'); m.marcar(); await m.enviar();
-  assert.deepEqual(m.pedidos, [{ acao: 'previa' }, { acao: 'excluir', nascimento: '1990-05-10', convites: ['o0', 'o1'], pedirRemocao: true }]);
+  assert.deepEqual(m.pedidos, [{ acao: 'previa' }, { acao: 'excluir', nascimento: '1990-05-10', vistos: 'v2', pedirRemocao: true }]);
   assert.deepEqual(m.fim, ['excluiu']);
 });
 
@@ -38,10 +38,16 @@ test('festa marcada: mostra qual é e não oferece a exclusão', async () => {
   assert.ok(!elementos(m.tela()).some(e => e.type === 'form')); await m.clicar('Entendi'); assert.equal(m.pedidos.length, 1);
 });
 
+test('festa com buffet que o aplicativo não mostra: impede sem dizer qual é', async () => {
+  const m = montar([previa(0, [], true)]);
+  await m.clicar('Excluir minha conta');
+  assert.match(m.ler(), /A festa é com um buffet que não aparece no aplicativo agora/); assert.ok(!elementos(m.tela()).some(e => e.type === 'form' || e.type === 'ul'));
+});
+
 test('data errada fica no formulário; situação mudou lê a prévia de novo; sem sessão, avisa o aplicativo', async () => {
   const m = montar([previa(), { ok: false, status: 400, erro: 'A data não confere.' }, { ok: false, status: 409, erro: 'Algo mudou.' }, previa(1), { ok: false, status: 401, erro: 'x' }], true);
   await m.clicar('Excluir minha conta'); assert.match(m.ler(), /responsável por você/); assert.match(m.ler(), /22h e 5h continua valendo por até 2 anos/);
   m.nascer('1990-05-11'); await m.enviar(); assert.deepEqual(m.alerta(), ['A data não confere.']); assert.deepEqual(m.fim, []);
   await m.enviar(); assert.deepEqual(m.alerta(), ['Algo mudou.']); assert.match(m.ler(), /Seu convite sem resposta é cancelado/);
-  await m.enviar(); assert.deepEqual(m.pedidos.at(-1)!.convites, ['o0']); assert.deepEqual(m.fim, ['sem acesso']);
+  await m.enviar(); assert.equal(m.pedidos.at(-1)!.vistos, 'v1'); assert.deepEqual(m.fim, ['sem acesso']);
 });

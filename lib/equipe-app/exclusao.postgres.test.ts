@@ -41,7 +41,7 @@ type Planos = { planoConfirmado(tx: unknown, empresaId: string): Promise<string 
 type Conta = { entrarNoApp(raw: unknown, token: string | null): Promise<{ sessao: null | { token: string } }>; sairDoApp(raw: unknown, token: string | null): Promise<{ encerradas: number }> };
 type Painel = { consultarAcessoAoApp(id: string, ctx: Ctx): Promise<R>; comandarAcessoAoApp(id: string, raw: unknown, ctx: Ctx): Promise<R & { segredo?: string }> };
 type Leitura = { consultarApp(token: string | null): Promise<{ dados: { pessoa: R } }> };
-type Previa = { festas: { buffet: string; funcao: string; inicio: string; fim: string }[]; convites: string[] };
+type Previa = { festas: { buffet: string; funcao: string; inicio: string; fim: string }[]; outraFesta: boolean; convites: number; vistos: string };
 type Exc = { comandarConta(raw: unknown, token: string | null): Promise<unknown> };
 type Pub = { responderConvitePublico(raw: unknown): Promise<R> };
 type Remocao = { consultarRemocao(id: string, ctx: Ctx): Promise<{ impede: string | null }> };
@@ -80,7 +80,7 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     assert.equal(com183, process.env.KIDMAIS_POSTGRES_MODELO === "183", "o banco é o do modelo pedido");
 
     // ---------------------------------------------------------------- fixtures
-        const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
+    const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
       VALUES ($1, $2, $3, 'REPRESENTANTE_AUTORIZADO', true) RETURNING id::text AS id`, [`${cod("u")}@excluir.test`, nome, SENHA_FALSA])).rows[0].id;
     async function pessoa(e: string, papel: "REPRESENTANTE_AUTORIZADO" | "ADMINISTRATIVO", caps: string[], nome: string) {
       return emTx(async () => {
@@ -103,9 +103,11 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     const opA = await pessoa(A, "ADMINISTRATIVO", ["FESTA_CONSULTAR", "FESTA_OPERAR"], "Operação A");
     type P = typeof gA;
 
+    // A data é a do banco, em São Paulo: o relógio de quem roda o teste não muda a idade nem a festa.
+    const hojeNoBanco = new Date(`${(await um("SELECT to_char(clock_timestamp() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS d")).d}T12:00:00Z`).getTime();
     let dia = 0, tel = 0;
     const bases = new Map<string, Awaited<ReturnType<typeof comercial>>>([[A, baseA], [B, baseB]]), donos = new Map<string, string>([[A, gA.u], [B, gB.u]]);
-    const dataUnica = () => new Date(Date.now() + (200 + ++dia) * 86_400_000).toISOString().slice(0, 10);
+    const dataUnica = () => new Date(hojeNoBanco + (200 + ++dia) * 86_400_000).toISOString().slice(0, 10);
     const snapshotDe = (f: string, data: string, ini: string, fim: string) => ({ comercial: { valorFinalContrato: 4500 }, evento: { data, horarioInicio: ini, horarioFim: fim, convidados: 50,
       pacote: { codigo: "COMPLETA", nome: "Completa sintética" } }, contratacao: { buffet: {}, adicionais: [] }, fechamento: { id: f } });
     async function festaFormal(e: string, data = dataUnica()) {
@@ -183,8 +185,10 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     const ligar = async (p: string, token: string, g: P) => { await conta.entrarNoApp({ acao: "entrar", segredo: await emitir(p, g), como: "LIGAR" }, token); };
     const pessoaDe = async (p: string) => (await um("SELECT pessoa_id::text AS id FROM equipe_pessoa_vinculos WHERE prestador_id = $1::uuid ORDER BY criado_em DESC LIMIT 1", [p])).id as string;
     const previa = (token: string | null) => naTela(c1, () => exc.comandarConta({ acao: "previa" }, token)) as Promise<Previa>;
-    const excluir = (token: string | null, corpo: R = {}, c: Client = c1) => naTela(c, () => exc.comandarConta({ acao: "excluir", nascimento: "1990-05-10", convites: [], pedirRemocao: false, ...corpo }, token));
-    const anosAtras = (n: number, dias: number) => { const d = new Date(Date.now() - dias * 86_400_000); d.setUTCFullYear(d.getUTCFullYear() - n); return d.toISOString().slice(0, 10); };
+    /** O código dos convites vistos, como o servidor o calcula. */
+    const ref = (...ids: string[]) => createHash("sha256").update([...ids].sort().join()).digest("hex");
+    const excluir = (token: string | null, corpo: R = {}, c: Client = c1) => naTela(c, () => exc.comandarConta({ acao: "excluir", nascimento: "1990-05-10", vistos: ref(), pedirRemocao: false, ...corpo }, token));
+    const anosAtras = (n: number, dias: number) => { const d = new Date(hojeNoBanco - dias * 86_400_000); d.setUTCFullYear(d.getUTCFullYear() - n); return d.toISOString().slice(0, 10); };
     const nascimentoBia = anosAtras(16, 100);
     /** Tudo o que a exclusão mexe: recusada, nada pode mudar. */
     const retrato = async (pessoaId: string) => um(`SELECT to_jsonb(p) - 'atualizado_em' AS pessoa,
@@ -221,6 +225,9 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     assert.equal((await leitura.consultarApp(tokenParcial)).dados.pessoa.podeExcluir, false);
     await recusa(pAna, () => previa(tokenParcial), 403);
     await recusa(pAna, () => excluir(tokenParcial), 403);
+    // A recusa do aparelho parcial não espera cadastro preso por ninguém.
+    await c3.query("BEGIN"); await c3.query("SELECT 1 FROM prestadores WHERE id = ANY($1::uuid[]) FOR UPDATE", [[ana, anaB]]);
+    await c1.query("SET lock_timeout = '1s'"); await assert.rejects(excluir(tokenParcial, { pedirRemocao: true }), erro(403)); await c1.query("RESET lock_timeout"); await c3.query("COMMIT");
     await assert.rejects(previa(null), erro(401)); await assert.rejects(excluir(null), erro(401)); await assert.rejects(excluir("x".repeat(43)), erro(401));
 
     // Festa marcada que não terminou: a prévia mostra e a exclusão recusa.
@@ -233,21 +240,21 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
 
     // Convites sem resposta nos dois buffets; o que chegou depois da prévia faz conferir de novo.
     const oA = await oferta(diurna, vDia, await reservaAprovada(diurna, vDia, ana));
-    assert.deepEqual([(await previa(tokenAna)).festas, (await previa(tokenAna)).convites], [[], [oA.ofertaId]]);
+    assert.deepEqual([(await previa(tokenAna)).festas, (await previa(tokenAna)).vistos], [[], ref(oA.ofertaId)]);
     const oB = await oferta(doB, vB, await reservaAprovada(doB, vB, anaB, gB), gB);
-    await recusa(pAna, () => excluir(tokenAna, { convites: [oA.ofertaId] }), 409, /mudou/);
+    await recusa(pAna, () => excluir(tokenAna, { vistos: ref(oA.ofertaId) }), 409, /mudou/);
     // A mesma quantidade não basta: tem de ser os convites que ela viu.
-    await recusa(pAna, () => excluir(tokenAna, { convites: [oA.ofertaId, randomUUID()] }), 409, /mudou/);
-    const vistos = (await previa(tokenAna)).convites; assert.deepEqual([...vistos].sort(), [oA.ofertaId, oB.ofertaId].sort());
+    await recusa(pAna, () => excluir(tokenAna, { vistos: ref(oA.ofertaId, randomUUID()) }), 409, /mudou/);
+    const { vistos, convites } = await previa(tokenAna); assert.deepEqual([vistos, convites], [ref(oA.ofertaId, oB.ofertaId), 2]);
 
     // Confirmação: data impossível nem conta; dez erradas em 24 horas param até a certa.
-    for (const nascimento of ["10/05/1990", "1990-02-31", ""]) await recusa(pAna, () => excluir(tokenAna, { convites: vistos, nascimento }), 400, /nascimento/);
+    for (const nascimento of ["10/05/1990", "1990-02-31", ""]) await recusa(pAna, () => excluir(tokenAna, { vistos, nascimento }), 400, /nascimento/);
     const semEventos = async () => { const { eventos, ...resto } = await retrato(pAna); return { eventos: eventos as number, resto }; };
     const antesDasErradas = await semEventos();
-    for (let k = 0; k < 10; k++) await assert.rejects(excluir(tokenAna, { convites: vistos, nascimento: "1990-05-11" }), erro(400, /nascimento/));
+    for (let k = 0; k < 10; k++) await assert.rejects(excluir(tokenAna, { vistos, nascimento: "1990-05-11" }), erro(400, /nascimento/));
     const depoisDasErradas = await semEventos();
     assert.deepEqual(depoisDasErradas.resto, antesDasErradas.resto); assert.equal(depoisDasErradas.eventos, antesDasErradas.eventos + 10, "a tentativa fica gravada, e só ela");
-    await recusa(pAna, () => excluir(tokenAna, { convites: vistos }), 429);
+    await recusa(pAna, () => excluir(tokenAna, { vistos }), 429);
     await c3.query("UPDATE equipe_app_eventos SET criado_em = criado_em - interval '25 hours' WHERE pessoa_id = $1::uuid AND tipo = 'EXCLUSAO_RECUSADA'", [pAna]);
 
     // Lista de espera: já respondeu, não é convite sem resposta e continua valendo depois da exclusão.
@@ -256,13 +263,13 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     for (const p of [zeca, ana]) { const { segredo } = chamada.convites.find((x) => x.prestadorId === p)!; await publico({ acao: "aceitar", segredo, termos: (await publico({ acao: "ver", segredo })).termos }); }
     const oEspera = chamada.convites.find((x) => x.prestadorId === ana)!;
     assert.equal((await um("SELECT estado FROM festa_vaga_ofertas WHERE id = $1::uuid", [oEspera.ofertaId])).estado, "ESPERA");
-    assert.equal((await previa(tokenAna)).convites.length, 2);
+    assert.equal((await previa(tokenAna)).convites, 2);
 
     // Corrida: enquanto a exclusão espera o cadastro, o buffet escala a pessoa. A festa nova é vista e nada sai.
     {
       await c3.query("BEGIN"); await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [ana]);
       const antes = await um("SELECT count(*)::int AS n FROM equipe_app_eventos WHERE pessoa_id = $1::uuid", [pAna]);
-      const p = excluir(tokenAna, { convites: vistos }); p.catch(() => undefined);
+      const p = excluir(tokenAna, { vistos }); p.catch(() => undefined);
       await esperar(c1);
       await c3.query(`INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, valor_centavos, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 18000, $4::uuid)`, [A, vDia2, ana, gA.u]);
       await c3.query("COMMIT");
@@ -275,17 +282,32 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     {
       await c3.query("BEGIN");
       const x = (await c3.query("UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE token_hash = $1 RETURNING id", [createHash("sha256").update(tokenParcial).digest("hex")])).rows[0].id;
-      const p = excluir(tokenAna, { convites: [] }); p.catch(() => undefined);
+      const p = excluir(tokenAna, { vistos: ref() }); p.catch(() => undefined);
       await esperar(c1);
       await c3.query("INSERT INTO equipe_app_eventos (pessoa_id, sessao_id, tipo, origem) VALUES ($1::uuid, $2::uuid, 'SESSAO_ENCERRADA', 'SESSAO_APP')", [pAna, x]);
       await c3.query("COMMIT");
       await assert.rejects(p, erro(409, /mudou/), "sem impasse; recusa só porque o corpo não traz os convites");
     }
 
+    // Buffet suspenso: o aplicativo já não o mostra, e a prévia também não. Festa dele impede, sem dizer qual.
+    await um("UPDATE empresas SET status = 'SUSPENSA' WHERE id = $1::uuid", [B]);
+    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: false, convites: 1, vistos: ref(oA.ofertaId) });
+    const escalaB = (await um("INSERT INTO festa_designacoes (empresa_id, vaga_id, prestador_id, valor_centavos, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 18000, $4::uuid) RETURNING id", [B, vB, anaB, gB.u])).id;
+    assert.deepEqual(await previa(tokenAna), { festas: [], outraFesta: true, convites: 1, vistos: ref(oA.ofertaId) });
+    await recusa(pAna, () => excluir(tokenAna, { vistos: ref(oA.ofertaId) }), 409, /festa que não terminou/);
+    await emTx(async () => { await c3.query("SET LOCAL session_replication_role = replica"); await c3.query("DELETE FROM festa_designacoes WHERE id = $1::uuid", [escalaB]); });
+    await um("UPDATE empresas SET status = 'ATIVA' WHERE id = $1::uuid", [B]);
+
+    // Segundo aparelho com a conta inteira, para depois da exclusão.
+    const tokenDois = (await conta.entrarNoApp({ acao: "entrar", segredo: await emitir(ana), como: "ENTRAR" }, null)).sessao!.token;
+    await conta.entrarNoApp({ acao: "entrar", segredo: await emitir(anaB, gB), como: "ENTRAR" }, tokenDois);
+
     // Duas confirmações do mesmo aparelho ao mesmo tempo: uma exclusão só, e as duas respondem que deu certo.
-    const [r1, r2] = await Promise.all([excluir(tokenAna, { convites: vistos, pedirRemocao: true }), excluir(tokenAna, { convites: vistos, pedirRemocao: true }, c4)]);
+    const [r1, r2] = await Promise.all([excluir(tokenAna, { vistos, pedirRemocao: true }), excluir(tokenAna, { vistos, pedirRemocao: true }, c4)]);
     assert.deepEqual([r1, r2], [{ excluida: true }, { excluida: true }]);
-    assert.deepEqual(await excluir(tokenAna, { convites: vistos }), { excluida: true }, "repetir depois da resposta perdida");
+    assert.deepEqual(await excluir(tokenAna, { vistos, pedirRemocao: true }), { excluida: true }, "repetir depois da resposta perdida");
+    // Sucesso só para a repetição do que foi feito: outra escolha, ou outro aparelho da conta, não ouve que deu certo.
+    await assert.rejects(excluir(tokenAna, { vistos }), erro(401)); await assert.rejects(excluir(tokenDois, { vistos, pedirRemocao: true }), erro(401));
     const depois = await retrato(pAna), linha = depois.pessoa as R;
     for (const k of ["cpf", "nome", "email", "telefone", "nascimento", "responsavel_nome", "responsavel_telefone", "responsavel_autorizou_em"]) assert.equal(linha[k], null, k);
     assert.ok(linha.excluida_em); assert.equal(linha.menor_na_exclusao, false);
@@ -310,10 +332,10 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     assert.equal(daGestao.menorDeIdade, false); assert.equal((await um("SELECT nome FROM prestadores WHERE id = $1::uuid", [ana])).nome, "Ana Adulta Sintética");
     assert.equal((await naTela(c1, () => remocao.consultarRemocao(ana, gA.ctx()))).impede, null);
 
-    // Mesmo CPF: conta nova, sem o que saiu, e o pedido antigo deixa de aparecer.
+    // Mesmo CPF: conta nova, sem o que saiu. O pedido é da ficha e continua até a Gestão atender.
     await cadastrar(ana, "Ana de Volta Sintética", cpfAna, "1990-05-10");
     assert.notEqual(await pessoaDe(ana), pAna);
-    const voltou = await acesso(ana, gA); assert.deepEqual([voltou.contaExcluidaEm, voltou.remocaoPedidaEm], [null, null]);
+    const voltou = await acesso(ana, gA); assert.deepEqual([voltou.contaExcluidaEm, voltou.remocaoPedidaEm], [null, daGestao.remocaoPedidaEm]); assert.equal((await acesso(ana, opA)).remocaoPedidaEm, null);
 
     // 16 anos: excluída a conta, a noite continua travada e a ficha avisa. Sem pedido de remoção, nada aparece.
     const tokenBia = await cadastrar(bia, "Bia Dezesseis Sintética", cpf(), nascimentoBia), noite = vNoite;
@@ -343,12 +365,19 @@ test("Excluir a própria conta do aplicativo: prévia, recusas, o que sai, o que
     await cadastrar(dora, "Dora Volta Sintética", cpfDora, "1990-05-10");
     assert.equal(await pessoaDe(dora), pDora);
 
+    // Buffet ligado e encerrado no meio da exclusão: o cadastro dele não está preso, então o pedido não sai antes de conferir de novo.
+    const gil = await prestador("Gil Sintético"), gilB = await prestador("Gil no B", gB), tokenGil = await cadastrar(gil, "Gil Sintético", cpf(), "1990-05-10"), segredoGilB = await emitir(gilB, gB);
+    gancho = { quando: /DISTINCT ON \(w\.empresa_id/, fazer: async () => { await naTela(c4, () => conta.entrarNoApp({ acao: "entrar", segredo: segredoGilB, como: "LIGAR" }, tokenGil)); await naTela(c4, () => painel.comandarAcessoAoApp(gilB, { acao: "encerrar" }, gB.ctx())); } };
+    await assert.rejects(excluir(tokenGil, { pedirRemocao: true }), erro(409, /mudou/)); assert.equal(gancho, null);
+    assert.deepEqual(await excluir(tokenGil, { pedirRemocao: true }), { excluida: true });
+    assert.ok((await acesso(gilB, gB)).remocaoPedidaEm);
+
     // Outro buffet ligado à conta, por outro aparelho, no meio da prévia: este aparelho vê só o que já abria.
     const eva = await prestador("Eva Sintética"), evaB = await prestador("Eva no B", gB), tokenEva = await cadastrar(eva, "Eva Sintética", cpf(), "1990-05-10");
     const outroAparelho = (await conta.entrarNoApp({ acao: "entrar", segredo: await emitir(eva), como: "ENTRAR" }, null)).sessao!.token, segredoB = await emitir(evaB, gB);
     await eqCmd(doB, { acao: "designar", vagaId: vB, revisao: await revisaoDa(vB), prestadorId: evaB, confirmarAvisos: true }, gB);
     gancho = { quando: /AS inteira/, fazer: () => naTela(c4, () => conta.entrarNoApp({ acao: "entrar", segredo: segredoB, como: "LIGAR" }, outroAparelho)) };
-    assert.deepEqual(await previa(tokenEva), { festas: [], convites: [] }); assert.equal(gancho, null);
+    assert.deepEqual(await previa(tokenEva), { festas: [], outraFesta: false, convites: 0, vistos: ref() }); assert.equal(gancho, null);
     await assert.rejects(previa(tokenEva), erro(403));
   } finally {
     await encerrarDescartavel(c1); await encerrarDescartavel(c3); await encerrarDescartavel(c4);

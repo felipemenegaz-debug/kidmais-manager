@@ -29,7 +29,7 @@ export function ExcluirConta({ hoje, comResponsavel, aoExcluir, aoPerderAcesso }
     ev.preventDefault();
     if (!previa) return;
     setOcupado(true); setErro('');
-    const r = await postarPublico(URL_CONTA, { acao: 'excluir', nascimento, convites: previa.convites, pedirRemocao: pedir });
+    const r = await postarPublico(URL_CONTA, { acao: 'excluir', nascimento, vistos: previa.vistos, pedirRemocao: pedir });
     if (r.ok) return aoExcluir();
     if (r.status === 401) return aoPerderAcesso();
     // A situação mudou com a prévia aberta (festa ou convite novo): a tela lê de novo, para a pessoa conferir antes de repetir.
@@ -43,16 +43,18 @@ export function ExcluirConta({ hoje, comResponsavel, aoExcluir, aoPerderAcesso }
     {erro && <p className={e.erro} role="alert">{erro}</p>}
     <button ref={abrir} type="button" className={e.secundario} disabled={ocupado} onClick={() => void conferir()}>{ocupado ? 'Conferindo…' : 'Excluir minha conta'}</button></section>;
 
-  if (previa.festas.length) return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>Você ainda tem festa marcada</h2>
-    <p>Para excluir a conta agora, peça ao buffet para tirar você {previa.festas.length === 1 ? 'desta festa' : 'destas festas'}. Ou volte aqui depois que {previa.festas.length === 1 ? 'ela terminar' : 'elas terminarem'}.</p>
-    <ul className={e.registros}>{previa.festas.map((f, i) => <li key={i} className={e.registro}><div><p className={e.forte}>{f.funcao}, {f.buffet}</p><p className={e.nota}>{quando(f.inicio, f.fim)}</p></div></li>)}</ul>
+  const nFestas = previa.festas.length + (previa.outraFesta ? 1 : 0);
+  if (nFestas) return <section className={e.aviso}><h2 ref={titulo} tabIndex={-1}>Você ainda tem festa marcada</h2>
+    <p>Para excluir a conta agora, peça ao buffet para tirar você {nFestas === 1 ? 'desta festa' : 'destas festas'}. Ou volte aqui depois que {nFestas === 1 ? 'ela terminar' : 'elas terminarem'}.</p>
+    {previa.festas.length > 0 && <ul className={e.registros}>{previa.festas.map((f, i) => <li key={i} className={e.registro}><div><p className={e.forte}>{f.funcao}, {f.buffet}</p><p className={e.nota}>{quando(f.inicio, f.fim)}</p></div></li>)}</ul>}
+    {previa.outraFesta && <p>{previa.festas.length ? 'Também há festa marcada' : 'A festa é'} com um buffet que não aparece no aplicativo agora. Fale direto com ele.</p>}
     {erro && <p className={e.erro} role="alert">{erro}</p>}
     <button type="button" className={e.secundario} onClick={desistir}>Entendi</button></section>;
 
   return <form className={e.aviso} onSubmit={excluir}><h2 ref={titulo} tabIndex={-1}>Excluir sua conta</h2>
     <p>Não dá para desfazer.</p>
     <p><strong>Sai agora:</strong> da conta, seu nome, CPF, data de nascimento, e-mail, celular e endereço{comResponsavel ? ', e os dados de quem é responsável por você' : ''}. Você sai do aplicativo em todos os aparelhos. Fica só um registro da conta, sem esses dados.</p>
-    {previa.convites.length > 0 && <p>{previa.convites.length === 1 ? 'Seu convite sem resposta é cancelado.' : `Seus ${previa.convites.length} convites sem resposta são cancelados.`}</p>}
+    {previa.convites > 0 && <p>{previa.convites === 1 ? 'Seu convite sem resposta é cancelado.' : `Seus ${previa.convites} convites sem resposta são cancelados.`}</p>}
     <p><strong>Fica com o buffet:</strong> o cadastro que ele tem de você, com nome e telefone, e o registro das festas, dos valores e da nota. Se você está na lista de espera de uma festa, continua nela.{comResponsavel ? ' A regra que proíbe trabalhar entre 22h e 5h continua valendo por até 2 anos.' : ''}</p>
     <label className={e.marcar}><input type="checkbox" checked={pedir} onChange={ev => setPedir(ev.target.checked)} /><span>Pedir aos buffets que removam meu cadastro</span></label>
     <p className={e.nota}>O pedido vai para todos os buffets em que você já usou o aplicativo. Cada um recebe o pedido e responde por ele. O registro dos pagamentos pode ficar guardado por até 5 anos.</p>
