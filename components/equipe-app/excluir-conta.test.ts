@@ -59,7 +59,8 @@ test('cartão dos termos novos: fala da exclusão; o contato só é pedido a que
     '@/lib/equipe-app/endereco-texto': { ENDERECO_VAZIO: {}, textoEndereco: nada }, './AppEquipe.module.css': cssFalso, './Entrada': { ColarLink: nada }, './CamposEndereco': { CamposEndereco: nada }, './ExcluirConta': { ExcluirConta: nada }, './pecas': pecas });
   const ler = (pessoa: object) => texto(c.render('Perfil', { d: { hoje: '2026-12-24', pessoa: { nome: 'Ana Teste', email: 'ana@app.test', telefone: '61900000000', menorDeIdade: false, responsavel: null, parcial: false, ...pessoa }, buffets: [], aparelhos: [] }, versoes: {}, atualizar: nada, aoSair: nada, aoExcluir: nada }));
   const jaAutorizou = ler({ aceiteNovo: true, comEndereco: true, contatoAutorizado: true });
-  assert.match(jaAutorizou, /Os termos novos explicam como excluir a conta/); assert.doesNotMatch(jaAutorizou, /Ao aceitar, você permite/);
+  assert.match(jaAutorizou, /como excluir a conta, o que sai e o que fica com cada buffet/); assert.doesNotMatch(jaAutorizou, /Ao aceitar, você permite/);
   assert.match(ler({ aceiteNovo: true, comEndereco: true, contatoAutorizado: false }), /Ao aceitar, você permite que a Gestão .* veja o celular e o endereço/);
   assert.doesNotMatch(ler({ comEndereco: true, contatoAutorizado: true }), /Os termos mudaram/);
+  assert.match(ler({ aceiteNovo: true }), /Ao aceitar, você permite/); assert.doesNotMatch(ler({ aceiteNovo: true, parcial: true }), /Os termos mudaram/);
 });
