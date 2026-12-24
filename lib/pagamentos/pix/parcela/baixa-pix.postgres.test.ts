@@ -3661,3 +3661,44 @@ test("POST que volta com outro id depois de a conciliação ligar o primeiro: o 
     await R.fechar();
   }
 });
+
+test("segundo id chega enquanto a conciliação já viu o crédito no primeiro: a linha fica CONFERIR, nunca PRONTO", { skip: !opt(), timeout: 300_000 }, async () => {
+  const R = await abrirReal();
+  try {
+    const cred = "cred-segundo-id-corrida";
+    const { E } = await R.empresa(cred);
+    const c = await R.contratoReal(E, [{ valor: 100, vencimento: FUTURO }]);
+    let observou = () => {};
+    const observada = new Promise<void>((r) => { observou = r; });
+    let liberar = () => {};
+    const portao = new Promise<void>((r) => { liberar = r; });
+    let conciliacao: Promise<string> = Promise.resolve("");
+    let b = "";
+    const fetch = comConciliacaoNoPost(R, E, c.parcelas[0], async (id, resposta) => {
+      const a = (await resposta.clone().json()) as { id: string; customer: string };
+      R.sim.pagar(cred, a.id, { liquido: 98.5 });
+      // Vê o crédito em A e só A na busca; para na última leitura (devoluções), fora de transação.
+      const pausada = (async (url: string, init: RequestInit) => {
+        const r = await R.sim.fetch(url, init);
+        if (new URL(url).pathname.endsWith("/refunds")) { observou(); await portao; }
+        return r;
+      }) as typeof R.sim.fetch;
+      conciliacao = conciliarCobranca(R.deps2({ fetch: pausada }), E.id, id);
+      await observada;
+      const segunda = await R.sim.fetch("https://asaas-simulado.invalid/v3/payments", { method: "POST", redirect: "error", headers: { access_token: cred, ...JSON_POST },
+        body: JSON.stringify({ customer: a.customer, billingType: "PIX", value: 100, dueDate: FUTURO, externalReference: id }) });
+      b = ((await segunda.clone().json()) as { id: string }).id;
+      return segunda;
+    });
+    assert.equal((await emitirPixDaParcela(R.deps({ fetch }), E.id, c.parcelas[0])).ok, false);
+    assert.equal((await linhaAberta(R.db, c.parcelas[0]))?.tipo, "CONFERIR", "a emissão já abriu a linha");
+    liberar();
+    await conciliacao;
+    const l = (await linhaAberta(R.db, c.parcelas[0]))!;
+    assert.equal(l.tipo, "CONFERIR", "a observação incompleta não vira PRONTO");
+    assert.ok(l.evidencias.some((x) => x.startsWith(b + ":")), "o segundo id está na linha");
+    assert.deepEqual(await recebimentos(R.db, c.pagamento), []);
+  } finally {
+    await R.fechar();
+  }
+});
