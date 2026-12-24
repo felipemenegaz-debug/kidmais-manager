@@ -102,9 +102,9 @@ test("M02-F2: reservas, convites e página pública pelos serviços reais", { sk
     const recursos = exigirCjs(resolve(raiz, "lib/assinatura/recursos-plano.ts")) as Recursos;
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
-    const dom = exigirCjs(resolve(raiz, "lib/equipe/convites-dominio.ts")) as { tokenConflito(c: { designacao_id: string; inicio: Date; fim: Date }): string };
+    const dom = exigirCjs(resolve(raiz, "lib/equipe/convites-dominio.ts")) as { tokenConflito(c: { designacao_id: string; inicio: Date; fim: Date; inicio_us?: string; fim_us?: string }): string };
     /** Conflito como a tela mostra (r5): designação e intervalo atuais dela. */
-    const tok = async (d: string) => dom.tokenConflito({ designacao_id: d, ...(await um("SELECT v.inicio, v.fim FROM festa_designacoes d JOIN festa_vagas v ON v.id = d.vaga_id WHERE d.id = $1::uuid", [d])) });
+    const tok = async (d: string) => dom.tokenConflito({ designacao_id: d, ...(await um("SELECT v.inicio, v.fim, (extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us, (extract(epoch FROM v.fim)*1000000)::bigint::text AS fim_us FROM festa_designacoes d JOIN festa_vagas v ON v.id = d.vaga_id WHERE d.id = $1::uuid", [d])) });
     const instalada = (await um("SELECT to_regclass('public.festa_vaga_ofertas') IS NOT NULL AS ok")).ok as boolean;
 
     // ---------------------------------------------------------------- fixtures

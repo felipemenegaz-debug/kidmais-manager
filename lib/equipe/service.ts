@@ -143,10 +143,10 @@ export type TurnoDosConflitos = Intervalo | { vagaId: string };
  */
 export async function conflitos(tx: DbExecutor, empresaId: string, prestadorId: string, turno: TurnoDosConflitos, excetoVagaId: string | null) {
   const vagaId = 'vagaId' in turno ? turno.vagaId : null;
-  return (await tx.query<{ designacao_id: string; festa_id: string; inicio: Date; fim: Date; inicio_us: string; fim_us: string; funcao: string }>(
+  return (await tx.query<{ designacao_id: string; vaga_id: string; festa_id: string; inicio: Date; fim: Date; inicio_us: string; fim_us: string; funcao: string }>(
     `WITH alvo AS (SELECT $4::timestamptz AS inicio,$5::timestamptz AS fim WHERE $6::uuid IS NULL
         UNION ALL SELECT a.inicio,a.fim FROM festa_vagas a WHERE $6::uuid IS NOT NULL AND a.empresa_id=$1::uuid AND a.id=$6::uuid)
-     SELECT d.id AS designacao_id,v.festa_id,v.inicio,v.fim,(extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us,
+     SELECT d.id AS designacao_id,v.id AS vaga_id,v.festa_id,v.inicio,v.fim,(extract(epoch FROM v.inicio)*1000000)::bigint::text AS inicio_us,
        (extract(epoch FROM v.fim)*1000000)::bigint::text AS fim_us,v.funcao FROM festa_designacoes d
        JOIN festa_vagas v ON v.empresa_id=d.empresa_id AND v.id=d.vaga_id AND v.encerrada_em IS NULL
        JOIN festas f ON f.id=v.festa_id AND f.invalidada_em IS NULL

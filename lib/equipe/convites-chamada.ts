@@ -268,18 +268,22 @@ export async function livresParaAceite(tx: DbExecutor, empresaId: string, vagas:
  * r8 o designar com a 175 encerra esses convites na própria transação (encerrarChamadasDaPessoa, com as vagas da função travadas
  * em ordem de id); esta limpeza fica como rede de segurança para convites de antes disso.
  */
-export async function encerrarAfastadas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta, exceto: string | null = null) {
+export async function encerrarAfastadas(tx: DbExecutor, empresaId: string, vagas: VagaLinha[], ref: RefFesta, exceto: string | null = null,
+  opc: { pessoas?: string[]; em?: string } = {}) {
+  // opc.pessoas: só as ofertas dessas pessoas (chamar_pessoas, r2 da B1b-3: os eventos citam só cadastros já travados). opc.em: só as
+  // que seguem no prazo nesse instante; as vencidas já viraram VENCIDA nele, e o vencimento tem precedência sobre a revogação.
   if (!vagas.length) return [];
   const linhas = (await tx.query<ComDesignadas>(`SELECT o.id,o.vaga_id,o.termos_hash,o.valor_centavos::int AS valor_centavos,
       o.compensacao_centavos::int AS compensacao_centavos,${DESIGNADAS_SQL('o')}
     FROM festa_vaga_ofertas o WHERE o.empresa_id=$1::uuid AND o.vaga_id=ANY($2::uuid[]) AND o.chamada_id IS NOT NULL AND o.estado IN ('ABERTA','ESPERA')
-      AND ($3::uuid IS NULL OR o.id<>$3::uuid) ORDER BY o.id`, [empresaId, vagas.map(v => v.id), exceto])).rows;
+      AND ($3::uuid IS NULL OR o.id<>$3::uuid) AND ($4::uuid[] IS NULL OR o.prestador_id=ANY($4::uuid[])) ORDER BY o.id`,
+    [empresaId, vagas.map(v => v.id), exceto, opc.pessoas ?? null])).rows;
   const ids = linhas.filter(o => afastadaNoGrupo(vagas, ref, o)).map(o => o.id);
   if (!ids.length) return [];
   const r = (await tx.query<{ id: string; festa_id: string; vaga_id: string; reserva_id: string; prestador_id: string; em: string }>(
     `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='REVOGADA',encerrada_em=agora.t,motivo_fim=$3
-      FROM agora WHERE x.empresa_id=$1::uuid AND x.id=ANY($2::uuid[]) AND x.estado IN ('ABERTA','ESPERA')
-      RETURNING x.id,x.festa_id,x.vaga_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`, [empresaId, ids, MOTIVO_JA_ESCALADA])).rows;
+      FROM agora WHERE x.empresa_id=$1::uuid AND x.id=ANY($2::uuid[]) AND x.estado IN ('ABERTA','ESPERA') AND ($4::timestamptz IS NULL OR $4::timestamptz<x.prazo)
+      RETURNING x.id,x.festa_id,x.vaga_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`, [empresaId, ids, MOTIVO_JA_ESCALADA, opc.em ?? null])).rows;
   for (const o of r) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id, ofertaId: o.id, prestadorId: o.prestador_id,
     tipo: 'OFERTA_REVOGADA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: MOTIVO_JA_ESCALADA }, criadoEm: o.em });
   return r.map(o => o.id);
@@ -378,34 +382,38 @@ export async function chamarPessoas(a: AmbitoChamada, i: ChamarPessoas): Promise
   const { vagas, ancora } = await vagasTravadasDoPainel(tx, empresaId, festaId, i.vagaId);
   exigir(ancora.revisao === i.revisao, MSG_TELA_ANTIGA_VAGA);
   exigir(!mudancas(refDaVaga(ancora), ref).length, MSG_REVISAR);
-  // Sem varrer aqui os vencimentos da função inteira (r1 da B1b-3): os eventos citariam cadastros de terceiros, ainda não travados.
-  // As ofertas das pessoas chamadas vencem abaixo, depois da trava dos cadastros; as dos demais ficam para quem trava o cadastro deles.
-  // Quem foi designado direto depois de um convite de chamada e depois saiu da escala pode ser chamado de novo (r7, P2 do Astra).
-  await encerrarAfastadas(tx, empresaId, vagas, ref);
+  // Nada de terceiros antes da trava dos cadastros (r1 e r2 da B1b-3): nem a varredura de vencimentos da função inteira, nem a
+  // limpeza das afastadas, porque os eventos citariam cadastros ainda não travados. Ambas valem só para as pessoas chamadas, abaixo.
   const grupo = grupoDaAncora(vagas, ref, ancora);
   const titulares = await titularesDe(tx, empresaId, vagas.map(v => v.id));
   exigir(grupo.some(v => !titulares.has(v.id)), MSG_SEM_VAGA_LIVRE);
-  // Convites vivos (ABERTA ou ESPERA no prazo) das vagas iguais (r2, P2 do Astra: só o grupo, não a função inteira): a mesma
-  // pessoa não é chamada duas vezes para o mesmo grupo.
-  // As ofertas são travadas aqui, antes dos cadastros (ordem de travas: vagas → ofertas → profissionais).
-  const vivasDoGrupo = `SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND estado IN ('ABERTA','ESPERA') ORDER BY id`;
-  await tx.query(`${vivasDoGrupo} FOR UPDATE`, [empresaId, grupo.map(v => v.id)]);
   const ids = [...new Set(i.pessoas)].sort();
   exigir(ids.length === i.pessoas.length, 'A mesma pessoa aparece duas vezes na chamada.', 400);
+  // Convites vivos (ABERTA ou ESPERA no prazo) das vagas iguais (r2, P2 do Astra: só o grupo, não a função inteira): a mesma
+  // pessoa não é chamada duas vezes para o mesmo grupo.
+  // As ofertas são travadas aqui, antes dos cadastros (ordem de travas: vagas → ofertas → profissionais): as vivas do grupo e as das
+  // pessoas chamadas nas vagas da função (vencimento e afastadas abaixo), num só comando em ordem de id.
+  const vivasDoGrupo = `SELECT prestador_id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND vaga_id=ANY($2::uuid[]) AND estado IN ('ABERTA','ESPERA') ORDER BY id`;
+  await tx.query(`SELECT id FROM festa_vaga_ofertas WHERE empresa_id=$1::uuid AND estado IN ('ABERTA','ESPERA')
+      AND (vaga_id=ANY($2::uuid[]) OR (vaga_id=ANY($3::uuid[]) AND prestador_id=ANY($4::uuid[]))) ORDER BY id FOR UPDATE`,
+    [empresaId, grupo.map(v => v.id), vagas.map(v => v.id), ids]);
   const pessoas = (await tx.query<{ id: string; nome: string; ativo: boolean; valor_padrao_centavos: number | null }>(
     `SELECT id,nome,ativo,valor_padrao_centavos::int AS valor_padrao_centavos FROM prestadores WHERE empresa_id=$1::uuid AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE`,
     [empresaId, ids])).rows;
   exigir(pessoas.length === ids.length, 'Profissional não encontrado.', 404);
   // Prazo relido pelo relógio do banco depois da espera pelos cadastros (B1b-3, P2 do Astra na r4 da B1b-2): num só instante e num
-  // só comando para o grupo inteiro (r1 da B1b-3), as ofertas das pessoas chamadas que venceram nessa espera viram VENCIDA com
-  // evento, e a duplicidade é decidida pelas que seguem vigentes nesse instante. Só as das pessoas chamadas: os eventos citam só
-  // cadastros já travados acima, e as ofertas de terceiros ficam para quem trava o cadastro deles. As ofertas já estão travadas.
+  // só comando (r1 da B1b-3), as ofertas das pessoas chamadas nas vagas da função que venceram viram VENCIDA com evento; depois, no
+  // mesmo instante, as afastadas dessas pessoas ainda no prazo são revogadas (r2: o vencimento tem precedência), e a duplicidade é
+  // decidida pelas que seguem vigentes. Só as das pessoas chamadas: as ofertas de terceiros ficam para quem trava o cadastro deles.
+  const agora = (await tx.query<{ t: string }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
   const vencidas = (await tx.query<{ id: string; vaga_id: string; festa_id: string; reserva_id: string; prestador_id: string; em: string }>(
-    `WITH agora AS (SELECT clock_timestamp() AS t) UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=agora.t,motivo_fim='Prazo encerrado'
-      FROM agora WHERE x.empresa_id=$1::uuid AND x.vaga_id=ANY($2::uuid[]) AND x.prestador_id=ANY($3::uuid[]) AND x.estado IN ('ABERTA','ESPERA') AND agora.t>=x.prazo
-      RETURNING x.id,x.vaga_id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`, [empresaId, grupo.map(v => v.id), ids])).rows;
+    `UPDATE festa_vaga_ofertas x SET estado='VENCIDA',encerrada_em=$4::timestamptz,motivo_fim='Prazo encerrado'
+      WHERE x.empresa_id=$1::uuid AND x.vaga_id=ANY($2::uuid[]) AND x.prestador_id=ANY($3::uuid[]) AND x.estado IN ('ABERTA','ESPERA') AND $4::timestamptz>=x.prazo
+      RETURNING x.id,x.vaga_id,x.festa_id,x.reserva_id,x.prestador_id,x.encerrada_em::text AS em`, [empresaId, vagas.map(v => v.id), ids, agora])).rows;
   for (const o of vencidas.sort((x, y) => x.id.localeCompare(y.id))) await eventoConvite(tx, { empresaId, festaId: o.festa_id, vagaId: o.vaga_id, reservaId: o.reserva_id,
     ofertaId: o.id, prestadorId: o.prestador_id, tipo: 'OFERTA_VENCIDA', origem: 'SISTEMA', usuarioId: null, dados: { motivo: 'Prazo encerrado' }, criadoEm: o.em });
+  // Quem foi designado direto depois de um convite de chamada e depois saiu da escala pode ser chamado de novo (r7, P2 do Astra).
+  await encerrarAfastadas(tx, empresaId, vagas, ref, null, { pessoas: ids, em: agora });
   const vivas = new Set((await tx.query<{ prestador_id: string }>(vivasDoGrupo, [empresaId, grupo.map(v => v.id)])).rows.map(r => r.prestador_id));
   const escalados = new Set(grupo.flatMap(v => titulares.get(v.id) ?? []));
   for (const p of pessoas) {
