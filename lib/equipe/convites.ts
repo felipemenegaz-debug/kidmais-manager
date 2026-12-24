@@ -14,7 +14,7 @@ import {
 import { diaEHora } from './convites-mensagem';
 import { MOTIVO_TERMOS_MUDARAM } from './aceite-vigencia';
 import { menorNoTurnoNoturno, mensagemMenorNoturnoPainel } from './menor-noturno';
-import { hashTermos, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
+import { hashTermos, mesmoTurnoExato, novoSegredo, oQueFazer, ordemValida, proximaReserva, situacaoDaVaga, termosDaVaga, vencida, versaoDaLista, type EstadoOferta } from './convites-dominio';
 import { comandoConviteSchema, type ComandoConvite } from './convites-schema';
 
 /**
@@ -455,7 +455,7 @@ export async function consultarConvitesDaFesta(festaId: string, ctx: Contexto) {
       // regra (temChamadaNoGrupo: mesma função e os termos desta vaga com o valor e a compensação da própria oferta dão o hash
       // dela, no prazo). Quem vem atrás na lista passa a ser indicado; vencida a chamada, a pessoa volta a contar.
       const chamadasNoGrupo = ofertas.filter(o => o.vaga_id !== v.id && !!o.chamada_id && (o.estado === 'ABERTA' || o.estado === 'ESPERA') && !vencida(o.prazo, agora)
-        && vagas.find(w => w.id === o.vaga_id)?.funcao === v.funcao && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
+        && vagas.some(w => w.id === o.vaga_id && w.funcao === v.funcao && mesmoTurnoExato(w, v)) && hashTermos(termosDaVaga(v, o.valor_centavos, o.compensacao_centavos)) === o.termos_hash);
       const naoIndicar = new Set([...ofertados, ...chamadasNoGrupo.map(o => o.prestador_id)]);
       const prox = !chamadaAberta && (sit === 'RECUSADA' || sit === 'VENCIDA' || sit === 'DESCOBERTA')
         ? proximaReserva(rs.map(({ r, valem }) => ({ id: r.id, prestadorId: r.prestador_id, ordem: r.ordem, aprovada: !!r.aprovada_em, termosValem: valem, ativo: r.ativo })), naoIndicar) : null;

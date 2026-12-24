@@ -75,6 +75,7 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     const emTx = porTransacao(c3);
     const um = async (sql: string, v: unknown[] = []) => (await c3.query(sql, v)).rows[0];
     const com181 = Number((await um("SELECT count(*) AS n FROM pg_constraint WHERE conname IN ('kidmais181_aceites_origem_check', 'kidmais181_eventos_origem_check')")).n) === 2;
+    const com182 = Number((await um("SELECT count(*) AS n FROM pg_constraint WHERE conname = 'kidmais182_vagas_minuto_check' AND conrelid = 'public.festa_vagas'::regclass")).n) === 1;
 
     // ---------------------------------------------------------------- fixtures
         const identidade = async (nome: string) => (await c3.query<{ id: string }>(`INSERT INTO usuarios_administrativos (email, nome, senha_hash, papel, ativo)
@@ -248,8 +249,11 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     assert.equal((await noite.vagasNoturnas(tx3, A, [vAte22, vNoite, vDia])).has(vAte22), false);
     assert.deepEqual([...(await noite.vagasNoturnas(tx3, A, [vAte22, vNoite, vDia]))], [vNoite]);
     assert.deepEqual([...(await noite.vagasNoturnas(tx3, B, [vNoite]))], [], "vaga de outro buffet não é lida");
-    await c3.query("BEGIN");
-    try {
+    // Com a 182 o banco recusa esse horário (minuto cheio); sem ela, a noite segue decidida pela vaga gravada.
+    if (com182) await assert.rejects(c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [vAte22]),
+      (e) => (e as { code?: string }).code === "23514", "a 182 recusa 22:00:00.000001");
+    else await c3.query("BEGIN");
+    if (!com182) try {
       await c3.query("SET LOCAL session_replication_role = replica");
       await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [vAte22]);
       const fimLido = (await um("SELECT fim FROM festa_vagas WHERE id = $1::uuid", [vAte22])).fim as Date;
@@ -387,18 +391,22 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     await contaDoApp(nina, "Nina Dezessete Sintética", "2010-01-01");
     assert.equal((await aceitarPeloLink(doConvite(chP1, otto).segredo!)).situacao, "ACEITA");
     assert.deepEqual(await um("SELECT vaga_id::text AS v FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [doConvite(chP1, otto).ofertaId]), { v: va1 });
-    await emTx(async () => {
-      await c3.query("SET LOCAL session_replication_role = replica");
-      await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [va2]);
-    });
-    const antesVa2 = await foto(va2);
-    const vistoNinaP1 = await publico({ acao: "ver", segredo: doConvite(chP1, nina).segredo! });
-    assert.equal(vistoNinaP1.cheia, false, JSON.stringify(vistoNinaP1));
-    assert.equal(vistoNinaP1.menorNoturno, true, "o aviso vale pela vaga que ela ocuparia");
-    assert.deepEqual(await publico({ acao: "aceitar", segredo: doConvite(chP1, nina).segredo!, termos: vistoNinaP1.termos }),
-      { situacao: "INDISPONIVEL", mensagem: noite.MSG_MENOR_NOTURNO_PESSOA, menorNoturno: true });
-    assert.deepEqual(await foto(va2), antesVa2, "nenhuma designação nem aceite na vaga da noite");
-    assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE prestador_id = $1::uuid", [nina])).n), 0);
+    // B1b-2 (decisão de Felipe em 24/12/2026, migration 182): 22:00:00 e 22:00:00.000001 são turnos diferentes. Sem a 182, a vaga do
+    // microssegundo fica fora do grupo da chamada: com a âncora ocupada o grupo está cheio, a Nina vai para a espera e nada é gravado
+    // na vaga da noite (22:00:00 em ponto não é noite, então sem aviso). Com a 182 esse horário nem chega ao banco.
+    if (!com182) {
+      await emTx(async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE festa_vagas SET fim = fim + interval '1 microsecond' WHERE id = $1::uuid", [va2]);
+      });
+      const antesVa2 = await foto(va2);
+      const vistoNinaP1 = await publico({ acao: "ver", segredo: doConvite(chP1, nina).segredo! });
+      assert.equal(vistoNinaP1.cheia, true, JSON.stringify(vistoNinaP1));
+      assert.equal(vistoNinaP1.menorNoturno, undefined, "a vaga do grupo termina às 22:00:00");
+      assert.equal((await publico({ acao: "aceitar", segredo: doConvite(chP1, nina).segredo!, termos: vistoNinaP1.termos })).situacao, "ESPERA");
+      assert.deepEqual(await foto(va2), antesVa2, "nenhuma designação nem aceite na vaga da noite");
+      assert.equal(Number((await um("SELECT count(*) AS n FROM festa_designacoes WHERE prestador_id = $1::uuid", [nina])).n), 0);
+    }
 
     const termosNina = (await publico({ acao: "ver", segredo: oNina.segredo })).termos;
     await prazoCurto(oNina.ofertaId);
@@ -443,6 +451,28 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
       await c3.query("UPDATE prestadores SET ativo = true WHERE id = $1::uuid", [sol]);
     });
     assert.equal((await verSol2.p).situacao, "ABERTA", "chamada reativada na espera");
+    // Vínculo de quem tem 17 anos confirmado enquanto o link de uma chamada ABERTA da noite espera o cadastro (r5 do Astra na B1b,
+    // P3 8): a própria resposta pendente já traz o aviso de idade.
+    {
+      const zoe = await prestador("Zoe Dezessete Sintética");
+      const noiteZ = await festaFormal(A);
+      const vZ = await novaVaga(noiteZ, "20:00", "23:00");
+      const chZ = await chamar(noiteZ, vZ, [zoe]);
+      await contaDoApp(zoe, "Zoe Dezessete Sintética", "2010-01-01");
+      await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em = clock_timestamp(), motivo_fim = 'ENCERRADO_PELO_BUFFET' WHERE prestador_id = $1::uuid AND encerrado_em IS NULL", [zoe]);
+      const segZ = doConvite(chZ, zoe).segredo!;
+      const semVinculo = await publico({ acao: "ver", segredo: segZ });
+      assert.equal(semVinculo.situacao, "ABERTA");
+      assert.equal(semVinculo.menorNoturno, undefined, "sem vínculo aberto, idade desconhecida");
+      const verZ = await travado(travarCadastro(zoe), () => publico({ acao: "ver", segredo: segZ }), async () => {
+        await c3.query("SET LOCAL session_replication_role = replica");
+        await c3.query("UPDATE equipe_pessoa_vinculos SET encerrado_em = NULL, motivo_fim = NULL WHERE prestador_id = $1::uuid", [zoe]);
+      });
+      const lidoZ = await verZ.p;
+      assert.equal(lidoZ.situacao, "ABERTA");
+      assert.equal(lidoZ.menorNoturno, true, "a idade lida é a do vínculo confirmado na espera");
+      assert.equal(lidoZ.aviso, noite.MSG_MENOR_NOTURNO_PESSOA);
+    }
 
     // Fila relida depois das travas (P2): a primeira da espera vence enquanto o reabrir espera o cadastro dela; a segunda é reaberta.
     const xis = await prestador("Xis Adulto Sintético"), alfa = await prestador("Alfa Adulta Sintética"), gama = await prestador("Gama Adulta Sintética"), beto = await prestador("Beto Adulto Sintético");
@@ -502,6 +532,60 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
     }
 
     // ---------------------------------------------------------------- com a 181: o convite pela conta do app
+    // Primeiro aceite real pelo app disputando o rollback da 181, com conexões independentes, nas duas ordens (r5 do Astra na B1b,
+    // P3 6). Ainda não há nenhuma resposta SESSAO_APP gravada neste ponto da suíte.
+    {
+      const sql181 = (f: string) => readFileSync(resolve(raiz, "database", f), "utf8");
+      const DOWN181 = sql181("rollback/20261223_181_equipe_convite_pela_conta_down.sql");
+      const CONFIRMA181 = "SET kidmais.rollback_181 = 'remover-origem-app-sem-uso';";
+      const sessaoApp = async () => Number((await um(`SELECT (SELECT count(*) FROM festa_vaga_aceites WHERE origem = 'SESSAO_APP') + (SELECT count(*) FROM festa_equipe_convite_eventos WHERE origem = 'SESSAO_APP') AS n`)).n);
+      assert.equal(await sessaoApp(), 0);
+      const uma = await prestador("Uma Adulta Sintética");
+      const vU = await novaVaga(diurna, "15:00", "19:00");
+      const oUma = await oferta(diurna, vU, await reservaAprovada(diurna, vU, uma));
+      const tokenUma = await contaDoApp(uma, "Uma Adulta Sintética", "1991-01-01");
+      const termosUma = (await peloApp({ acao: "ver", ofertaId: oUma.ofertaId }, tokenUma)).termos;
+      // DOWN primeiro: o aceite espera o rollback terminar e responde 503 (usar o link), sem gravar nada.
+      const antesU = await foto(vU);
+      const corpoDown = CONFIRMA181 + DOWN181.replace(/^BEGIN[^;]*;/m, "").replace(/^COMMIT;/m, "");
+      const r = await travado(() => c3.query(corpoDown), () => peloApp({ acao: "aceitar", ofertaId: oUma.ofertaId, termos: termosUma }, tokenUma), async () => undefined);
+      await assert.rejects(r.p, erro(503, new RegExp(app.MSG_CONVITE_SO_PELO_LINK)), "aceite depois do rollback da 181");
+      assert.deepEqual(await foto(vU), antesU, "nada gravado");
+      assert.equal(await app.contaNoConviteInstalada(c3), false);
+      await c3.query(sql181("checks/20261223_181_precheck.sql"));
+      await c3.query(sql181("migrations/20261223_181_equipe_convite_pela_conta.sql"));
+      await c3.query(sql181("checks/20261223_181_postcheck.sql"));
+      // Aceite primeiro: o rollback espera o aceite terminar, vê a resposta SESSAO_APP e recusa; o aceite fica.
+      const c4 = await conectarDescartavel({ travar: false });
+      try {
+        const pid4 = (c4 as unknown as { processID: number }).processID;
+        await c3.query("BEGIN");
+        let aceite: Promise<Resp>, down: Promise<unknown>;
+        try {
+          await c3.query("SELECT 1 FROM prestadores WHERE id = $1::uuid FOR UPDATE", [uma]);
+          aceite = peloApp({ acao: "aceitar", ofertaId: oUma.ofertaId, termos: termosUma }, tokenUma); aceite.catch(() => undefined);
+          let esperando = false;
+          for (let k = 0; k < 200 && !esperando; k++) {
+            esperando = !!(await c3.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted", [pidC1])).rowCount;
+            if (!esperando) await dormir(25);
+          }
+          assert.ok(esperando, "o aceite espera o cadastro com as tabelas da 168 já travadas");
+          down = c4.query(CONFIRMA181 + DOWN181); down.catch(() => undefined);
+          let downEsperando = false;
+          for (let k = 0; k < 120 && !downEsperando; k++) {
+            downEsperando = !!(await c3.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted", [pid4])).rowCount;
+            if (!downEsperando) await dormir(25);
+          }
+          assert.ok(downEsperando, "o rollback espera o aceite");
+          await c3.query("COMMIT");
+        } catch (e) { await c3.query("ROLLBACK").catch(() => undefined); throw e; }
+        assert.equal((await aceite).situacao, "ACEITA");
+        await assert.rejects(down, /já há respostas pelo aplicativo/, "rollback recusado por uso");
+        await c4.query("ROLLBACK");
+      } finally { await encerrarDescartavel(c4); }
+      assert.deepEqual(await um("SELECT origem FROM festa_vaga_aceites WHERE oferta_id = $1::uuid", [oUma.ofertaId]), { origem: "SESSAO_APP" });
+      assert.equal(await app.contaNoConviteInstalada(c3), true, "a 181 continua aplicada");
+    }
     // Sem sessão, sessão de outra pessoa, convite de outro buffet ou inexistente: nada vaza.
     await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, null), erro(401));
     await assert.rejects(peloApp({ acao: "ver", ofertaId: oAna.ofertaId }, randomBytes(32).toString("base64url")), erro(401));
@@ -638,6 +722,22 @@ test("B1b: convite pela conta do aplicativo e trava de 16 e 17 anos no turno da 
         () => c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = clock_timestamp(), motivo_fim = 'SAIU' WHERE encerrada_em IS NULL AND ${sessaoDuda}`, [duda]));
       await assert.rejects(r.p, erro(401), "sessão encerrada na espera pela 181 com convite inexistente");
       await c3.query(`UPDATE equipe_app_sessoes SET encerrada_em = NULL, motivo_fim = NULL WHERE ${sessaoDuda}`, [duda]);
+    }
+    // Sessão que vence sozinha enquanto a conta espera as tabelas da 181, num convite inexistente (r5 do Astra na B1b, P3 9): o prazo
+    // é conferido pelo relógio de depois da espera, não pelo início da transação. Nada muda na linha da sessão durante a espera.
+    {
+      const linhaDuda = async () => (await c3.query(`SELECT to_jsonb(s) AS l FROM equipe_app_sessoes s WHERE encerrada_em IS NULL AND ${sessaoDuda} ORDER BY 1::text`, [duda])).rows.map((x) => x.l);
+      await c3.query(`UPDATE equipe_app_sessoes SET expira_em = clock_timestamp() + interval '3 seconds' WHERE encerrada_em IS NULL AND ${sessaoDuda}`, [duda]);
+      const antesSessao = await linhaDuda();
+      assert.equal(antesSessao.length, 1);
+      const r = await travado(() => c3.query("LOCK TABLE public.festa_vaga_aceites IN ACCESS EXCLUSIVE MODE"), () => peloApp({ acao: "ver", ofertaId: randomUUID() }, tokenDuda),
+        async () => {
+          for (let k = 0; k < 100; k++) { if ((await um(`SELECT bool_and(clock_timestamp() >= expira_em) AS v FROM equipe_app_sessoes WHERE encerrada_em IS NULL AND ${sessaoDuda}`, [duda])).v) return; await dormir(100); }
+          assert.fail("a sessão não venceu");
+        });
+      await assert.rejects(r.p, erro(401), "sessão vencida na espera pela 181 com convite inexistente");
+      assert.deepEqual(await linhaDuda(), antesSessao, "a linha da sessão segue igual");
+      await c3.query(`UPDATE equipe_app_sessoes SET expira_em = clock_timestamp() + interval '8 hours' WHERE encerrada_em IS NULL AND ${sessaoDuda}`, [duda]);
     }
     // Sessão que vence enquanto o aceite espera a própria linha da sessão (r4 do Astra, P2): 401, sem escala, aceite nem evento.
     {

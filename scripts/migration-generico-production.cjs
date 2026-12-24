@@ -82,6 +82,8 @@ const TIPOS_EVENTOS_167 = ['PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRI
   'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'];
 const defTiposEventos = tipos => `CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))`;
 const tiposEventosEquipe = (rotulo, tipos, semTabelaConfere = false) => [rotulo, `${semTabelaConfere ? "to_regclass('public.festa_equipe_eventos') IS NULL OR " : ''}EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
+/** Definição exata do CHECK da 182 como o banco devolve (a mesma do postcheck da 182). */
+const DEF_MINUTO_182 = 'CHECK (((mod(((EXTRACT(epoch FROM inicio) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0) AND (mod(((EXTRACT(epoch FROM fim) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0)))';
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   proibidos: Object.freeze(o.proibidos ?? []), origem: Object.freeze(o.origem ?? []),
@@ -703,6 +705,18 @@ const MIGRATIONS = Object.freeze({
     // ALTER TABLE nas duas tabelas da 168 pede a posse delas; nada é criado no schema. Nenhuma linha muda. Sem GRANT. Os postchecks
     // da 168 e da 175 acusam divergência nas restrições dessas tabelas depois da 181: a 181 é conferida só pelo registro.
     privilegios: {criaNoSchema: false, alteradas: ['festa_vaga_aceites', 'festa_equipe_convite_eventos'], funcoes: [], referenciadas: []}}),
+  '182': congelar({escopo: 'horário da vaga da equipe em minuto cheio (M02 tela B, B1b-2): acrescenta só o CHECK validado kidmais182_vagas_minuto_check em festa_vagas (inicio e fim com segundos e microssegundos zerados); recusa, sem corrigir nada, se houver vaga fora do minuto cheio (corrigir é decisão de Felipe); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vagas em ACCESS EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 182 (sem ela, uma vaga fora do minuto cheio forma grupo só com ela mesma); exige a 167 e, no registro, segue a 181',
+    arquivos: [['precheck', 'database/checks/20261224_182_precheck.sql', '837c8d0bf06e6f6dca9e06a810f3ac8844739e1578855d0cb54916d185803cf7'],
+      ['migration', 'database/migrations/20261224_182_equipe_vaga_minuto_exato.sql', '4671db04d12f766eabefa18412594b1a4c0a8fa91f3a190e6f1ba5b2016757f8'],
+      ['postcheck', 'database/checks/20261224_182_postcheck.sql', '6e135b21af131a02ba9a05b9e96aa31dad57b1ea2451ed36a3949f0906bfa9c9']],
+    // Dois sentinelas: o nome e a definição exata validada (a do postcheck). Com um só, a 182 nunca leria parcial; assim um CHECK
+    // com o nome certo e outra definição (ou NOT VALID) é parcial e a sucessora de trecho da 167 recusa (SUCESSORA_PARCIAL 182).
+    criados: [restricaoNaTabela('festa_vagas', 'kidmais182_vagas_minuto_check'),
+      ['kidmais182_vagas_minuto_check (definição exata, validada)', `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_vagas') AND conname = 'kidmais182_vagas_minuto_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${DEF_MINUTO_182}')`]],
+    // ALTER TABLE em festa_vagas (da 167) pede a posse dela; nada é criado no schema. Nenhuma linha muda. Sem GRANT. O postcheck da
+    // 167 confere o sha256 do conjunto de restrições de festa_vagas: com a 182 presente vale o hash do postcheck da 182
+    // (SUCESSORA_DE_TRECHO '167', trecho da 182).
+    privilegios: {criaNoSchema: false, alteradas: ['festa_vagas'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -817,19 +831,26 @@ const checkTipos = tipos => `'CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}
 // M02-F1c.2 r2 (P2-5 do Astra): a 170 troca, com o MESMO nome, o CHECK de tipos de festa_equipe_eventos da 167; com a 170 PRESENTE
 // o sha256 do conjunto de restrições dessa tabela no postcheck da 167 vira o do postcheck da 170 (as demais provas da 167, inclusive
 // as outras tabelas e restrições, continuam as históricas e seguem detectando alteração indevida).
+// B1b-2 (24/12/2026): a 182 acrescenta o CHECK kidmais182_vagas_minuto_check em festa_vagas; com a 182 PRESENTE o sha256 do conjunto
+// de restrições de festa_vagas no postcheck da 167 vira o do postcheck da 182. A 167 tem então DUAS sucessoras de trecho, cada uma com
+// o próprio trecho e a própria via (uma lista): cada trecho só entra com a SUA via presente; qualquer via parcial = SUCESSORA_PARCIAL.
 const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de: checkTipos(TIPOS_125),
   para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])}),
-'167': Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
+'167': Object.freeze([Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
   para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"}),
+  Object.freeze({via: '182', de: "'271912e014b74f6b9cb494b3b9d75a194af6a372c31c22f246b21291adf3d52d'",
+    para: "'23186474f3bae36d4f8b40204a0a150bf3643227cc46543ec485ee504a1ebabf'"})]),
 // B1b r1 (P2 do Astra): a 181 troca os CHECKs de origem de festa_vaga_aceites e festa_equipe_convite_eventos; com a 181 PRESENTE os
 // dois sha256 de conjunto de restrições dessas tabelas no postcheck da 175 viram os do postcheck da 181 (dois trechos; as demais
 // provas da 175 continuam as históricas). Sem isso, --conferir-175 e a antecessora da 181 dariam DIVERGENCIA num banco íntegro.
 '175': Object.freeze({via: '181', trechos: Object.freeze([
   Object.freeze({de: "'ce0a9b6b7799aa41250f11228f7942372a28e133e59ac3336c78a606f25cad10'", para: "'29375c09a62767e092ce7ed5414387a9632b75899b3800712af6dab2392d24ce'"}),
   Object.freeze({de: "'5d000204354bbc24d62de92c2ae71ae73bfeee08c84e1468283027b871ba35f6'", para: "'174d900c2bc4828d24521e72cf86763c25dd3b73e9d86db3ec6816d7206d1459'"})])})});
-/** Trechos de uma sucessora de trecho: um par {de, para} (125, 167) ou a lista trechos (175). */
-const trechosDe = tr => tr.trechos ?? [{de: tr.de, para: tr.para}];
-/** Postcheck histórico do id com cada trecho trocado pelo da sucessora; cada trecho aparece uma única vez. */
+/** Sucessoras de trecho de um id: uma entrada {via, ...} (125, 175) ou a lista delas, cada uma com a própria via (167: 170 e 182). */
+const sucessorasDeTrecho = tr => (Array.isArray(tr) ? tr : [tr]);
+/** Trechos de uma sucessora de trecho: um par {de, para} (125, cada uma da 167) ou a lista trechos (175); de uma lista, os de todas. */
+const trechosDe = tr => (Array.isArray(tr) ? tr.flatMap(trechosDe) : tr.trechos ?? [{de: tr.de, para: tr.para}]);
+/** Postcheck histórico do id com cada trecho trocado pelo da sucessora (ou das sucessoras, numa lista); cada trecho aparece uma única vez. */
 function aplicarTrechos(postcheck, tr, id) {
   let pc = postcheck;
   for (const {de, para} of trechosDe(tr)) {
@@ -846,11 +867,17 @@ function aplicarTrechos(postcheck, tr, id) {
 async function corposVigentes(lerLinha, raiz, id) {
   const tr = SUCESSORA_DE_TRECHO[id];
   if (tr) {
-    const e = lerEstado(tr.via, await lerLinha(sqlEstado(tr.via)));
-    if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${tr.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+    // Cada via é lida uma vez, todas antes de decidir: qualquer uma parcial recusa; só os trechos das vias PRESENTES entram.
+    const sucs = sucessorasDeTrecho(tr), presentes = [];
+    assert.ok(new Set(sucs.map(s => s.via)).size === sucs.length, 'VIA_REPETIDA ' + id);
+    for (const s of sucs) {
+      const e = lerEstado(s.via, await lerLinha(sqlEstado(s.via)));
+      if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${s.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+      if (e.situacao === 'presente') presentes.push(s);
+    }
     const corpos = carregar(raiz, id);
-    if (e.situacao !== 'presente') return {corpos};
-    return {corpos: {...corpos, postcheck: aplicarTrechos(corpos.postcheck, tr, id)}, via: tr.via};
+    if (presentes.length === 0) return {corpos};
+    return {corpos: {...corpos, postcheck: aplicarTrechos(corpos.postcheck, presentes, id)}, via: presentes.map(s => s.via).join(',')};
   }
   const suc = SUCESSORA_DE_POSTCHECK[id];
   if (suc) {
@@ -1174,7 +1201,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
@@ -1276,6 +1303,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, trechosDe, aplicarTrechos, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, sucessorasDeTrecho, trechosDe, aplicarTrechos, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, avaliarCheck147, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};
