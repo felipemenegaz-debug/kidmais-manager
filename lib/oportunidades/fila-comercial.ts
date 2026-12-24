@@ -7,7 +7,7 @@ import { SQL_MENSAGEM_PROPOSTA, SQL_SAIDA_DA_EQUIPE, sqlSaidaResponde } from './
 /*
  * Regra da fila comercial. `dataPrometida`, `promessaVigente` e `classificar` são a referência legível da regra; a leitura
  * usa a mesma regra em SQL (sqlDataPrometida, sqlPromessaVigente, sqlSituacoes/sqlMotivo, sqlFilaDoItem e sqlDataDoItem), para classificar, ordenar, contar e
- * paginar no banco. Um teste de paridade compara as duas sobre uma matriz de casos (fila-comercial-sequencias.test-apoio.ts).
+ * paginar no banco. Um teste de paridade compara as duas sobre uma matriz de casos (o apoio fila-comercial-sequencias, ao lado deste arquivo).
  */
 
 // Só compromissos afirmativos com data explícita. A data da festa e perguntas sobre disponibilidade não são retornos.

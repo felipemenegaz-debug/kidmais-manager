@@ -9,7 +9,7 @@ import { dominioFormalizacao, DO_CONTRATO, SITUACOES, type Festa } from "../../s
 import { estruturaFesta019Sql } from "./estrutura-019.ts";
 
 /**
- * 163 (ocupação por festa) no PostgreSQL DESCARTÁVEL, sobre a 160 (sem a 162) e sobre a 162:
+ * 163 (ocupação por festa) no PostgreSQL DESCARTÁVEL, sobre a 160 (sem a 161 e a 162, como em production) e sobre a 162:
  * 1) ciclo: recusa sem o portão, com corpo divergente, com outra função da Festa fora do conjunto 124 e ao reaplicar; só o corpo de
  *    kidmais019_ocupa muda (mesmo OID, atributos, dono e privilégios) e o down repõe o da 019. O módulo Festa deste código vale
  *    antes, depois e após o down; o de um build SEM o conjunto 163 não vale depois (a razão do portão de deploy);

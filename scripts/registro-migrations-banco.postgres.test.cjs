@@ -1460,17 +1460,6 @@ test('154: exige a 153; aplica e repete; 153 vigente pela 154 no registro e no g
   assert.equal((await sql(b, "SELECT to_regprocedure('public.kidmais154_promocao_sem_sobreposicao()') IS NOT NULL f")).rows[0].f, true, 'nada mudou');
 });
 
-// Recorte de production (10/12/2026, Astra r1 P3): a sequência real de production no mesmo catálogo, pelo registro.
-test('ordem de production 152 → 146 → 153 → 154 → 155 no mesmo banco: todas aplicam e a conferência conjunta passa', {skip: pular}, async () => {
-  const b = await comRegistro();
-  await ate140(b);
-  for (const id of ['145', '147', '150', '148', '151', '152', '146', '153', '154', '155']) {
-    ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
-  }
-  ok(await rodar(b, ['--conferir-registro', '--ids', '152,146,153,154,155']),
-    /POSTCHECK 152 PASS[\s\S]*POSTCHECK 146 PASS[\s\S]*POSTCHECK 153 PASS \(vigente 154\)[\s\S]*POSTCHECK 154 PASS\n[\s\S]*POSTCHECK 155 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
-});
-
 test('156 (área da família, várias festas): exige a 154; aplica pelo registro sem PRIVILEGIO_INSUFICIENTE e repete; 123 e 125 seguem PASS pelos próprios pós; genérico confere; parcial; down recusa com a tentativa ativa', {skip: pular}, async () => {
   const b = await comRegistro();
   await ate140(b);
@@ -1521,7 +1510,7 @@ test('146 (reserva ao liberar, F4a): exige a 150; aplica pelo registro; 131, 133
   ok(await rodar(b, aplicar146), /ANTECESSORA_PENDENTE 150 sem linha/, 3);
   assert.equal(await reserva(), null, 'antecessora pendente: nenhuma DDL');
   await assert.rejects(gen.aplicarNoCliente({query: () => assert.fail('não pode enviar SQL')}, {id: '146', raiz}), /ID_PELO_REGISTRO 146/);
-  for (const id of ['145', '147', '150', '148', '151', '152']) ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
+  for (const id of ['145', '147', '150', '148', '151', '152', '153']) ok(await rodar(b, [`--aplicar-${id}-autorizado`, '--backup', BACKUP]), new RegExp('APLICADA_POSTCHECK_PASS ' + id));
   // Sem a 146: 133 pela 139, 139 pela 150, 131 e 150 pelo histórico.
   ok(await rodar(b, ['--conferir-registro', '--ids', '131,133,139,150']), /POSTCHECK 131 PASS\n[\s\S]*POSTCHECK 133 PASS \(vigente 139\)[\s\S]*POSTCHECK 139 PASS \(vigente 150\)[\s\S]*POSTCHECK 150 PASS\n[\s\S]*DIAGNOSTICO_CODIGO 0/);
   ok(await rodar(b, ['--conferir-146']), /PRONTA_PARA_APLICAR 146/);

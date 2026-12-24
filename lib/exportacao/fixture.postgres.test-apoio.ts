@@ -41,32 +41,44 @@ export const RETRATO_143 = "lib/exportacao/colunas-esperadas-143.json";
 // Fechamento negociado (151): modelo 151 = cadeia até a 151 sem a 098, reconhecido pela tabela propostas_fechamento; o
 // retrato traz as 4 tabelas da proposta (sem token_hash nem chave_conclusao) e base_preco/proposta_* em fechamentos.
 export const RETRATO_151 = "lib/exportacao/colunas-esperadas-151.json";
-// Reserva do horário ao liberar (146, F4a): modelo 146 = cadeia até a 152 + 146, reconhecido pela tabela
-// contrato_reservas_horario; o retrato é o da 151 mais o histórico das reservas (a tabela de controle fica fora do escopo).
+// Promoções de pagamento (153): modelo 153 = modelo 151 + 152 + 153, reconhecido pela tabela empresa_promocoes_pagamento;
+// o retrato é o da 151 com a tabela nova (sem segredo: nome, período, percentuais e situação).
+export const RETRATO_153 = "lib/exportacao/colunas-esperadas-153.json";
+// Reserva do horário ao liberar (146, F4a): modelo 146 = cadeia até a 153 + 146, reconhecido pela tabela
+// contrato_reservas_horario; o retrato é o da 153 mais o histórico das reservas (a tabela de controle fica fora do escopo).
 export const RETRATO_146 = "lib/exportacao/colunas-esperadas-146.json";
 // Página embutida (155): modelo 155 = modelo 154 + 155, reconhecido pela tabela pagina_embutida_origens com propostas_fechamento;
 // o retrato é o da 154 com a tabela nova (sem segredo: posição, origem e data).
 export const RETRATO_155 = "lib/exportacao/colunas-esperadas-155.json";
 /** 157 (eliminação dos documentos lidos): ia_eliminacoes e as marcas de eliminação; vale também nos modelos 160 e 161. */
 export const RETRATO_157 = "lib/exportacao/colunas-esperadas-157.json";
-/** 162 (atribuição de anúncios): inventário inteiro até a 160 com whatsapp_atendimento_origens, sem os identificadores de clique (ctwa_clid e identificadores). */
+/** 162 (atribuição de anúncios): o da 157 com whatsapp_atendimento_origens, sem os identificadores de clique (ctwa_clid e identificadores). */
 export const RETRATO_162 = "lib/exportacao/colunas-esperadas-162.json";
 /** 164 (contrato com assinaturas): o da 162 com contrato_documentos.documento_origem_id. */
 export const RETRATO_164 = "lib/exportacao/colunas-esperadas-164.json";
-/** 177 em production (sem a equipe e os fornecedores): o da 164 com empresa_regras_pagamento.pix_avista_soma_dia. */
-export const RETRATO_177_RECORTE = "lib/exportacao/colunas-esperadas-177-recorte.json";
-/** 176 em production (sem a equipe e os fornecedores): o do recorte da 177 com empresa_pix_prazo_quitacao e contrato_versoes.prazo_quitacao_pix_dias. A 166 não entra no pacote. */
-export const RETRATO_176_RECORTE = "lib/exportacao/colunas-esperadas-176-recorte.json";
+/** 167 (equipe da festa): o da 164 com prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos. */
+export const RETRATO_167 = "lib/exportacao/colunas-esperadas-167.json";
+/** 168 (convites da equipe): o da 167 com festa_vaga_reservas, festa_vaga_ofertas (sem token_hash), festa_vaga_aceites e festa_equipe_convite_eventos. */
+export const RETRATO_168 = "lib/exportacao/colunas-esperadas-168.json";
+/** 169 (regra de equipe por pacote): o da 168 com equipe_regras, equipe_regra_faixas, equipe_regra_funcoes e equipe_regra_faixa_funcoes. */
+export const RETRATO_169 = "lib/exportacao/colunas-esperadas-169.json";
+/** 172 (fornecedores da festa): o da 169 com fornecedores, festa_fornecimentos e fornecedor_eventos. */
+export const RETRATO_172 = "lib/exportacao/colunas-esperadas-172.json";
+/** 177 (opção de somar o Pix ao desconto do dia): o da 172 com empresa_regras_pagamento.pix_avista_soma_dia. */
+export const RETRATO_177 = "lib/exportacao/colunas-esperadas-177.json";
+/** 176 (prazo de quitação do Pix): o da 177 com empresa_pix_prazo_quitacao e contrato_versoes.prazo_quitacao_pix_dias. */
+export const RETRATO_176 = "lib/exportacao/colunas-esperadas-176.json";
+/** 180 (histórico e nota do freelancer): o da 176 com equipe_escala_fatos e equipe_escala_fato_eventos (sem pessoa_id). */
+export const RETRATO_180 = "lib/exportacao/colunas-esperadas-180.json";
+/** 175 (chamada em lote da equipe): o da 180 com festa_vaga_ofertas.chamada_id (uuid, sem dado pessoal). */
+export const RETRATO_175 = "lib/exportacao/colunas-esperadas-175.json";
 // Recorte de production com a 155: o retrato do recorte da 146 com a tabela nova (reconhecido sem propostas_fechamento).
 export const RETRATO_155_RECORTE = "lib/exportacao/colunas-esperadas-155-recorte.json";
-// Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151 e 152; reconhecido pela tabela das reservas SEM
+// Recorte de production da 146 (f4a-r1 P2-14): 150 + 146 sem 147, 148, 151, 152 e 153; reconhecido pela tabela das reservas SEM
 // propostas_fechamento. Retrato próprio: sem as tabelas da 147/151 e sem as colunas que elas põem em tabelas antigas.
 export const RETRATO_146_RECORTE = "lib/exportacao/colunas-esperadas-146-recorte.json";
-// Promoções de pagamento (153): em production a 153 vem depois da 146, então o modelo 153 = cadeia até a 146 + 153, reconhecido
-// pela tabela empresa_promocoes_pagamento; o retrato é o da 146 com a tabela nova (sem segredo: nome, período, percentuais e situação).
-export const RETRATO_153 = "lib/exportacao/colunas-esperadas-153.json";
-// Promoção no pacote (154): modelo 154 = modelo 153 + 154 (a cadeia inteira), reconhecido pela coluna empresa_promocoes_pagamento.pacote_percentual (a
-// 154 não cria tabela); o retrato é o da 153 com pacote_percentual, dias_semana e base no fim da tabela de promoções (sem segredo), e fechamento_revisoes.desconto_titulo.
+// Promoção no pacote (154): modelo 154 = modelo 146 + 154 (a cadeia inteira), reconhecido pela coluna empresa_promocoes_pagamento.pacote_percentual (a
+// 154 não cria tabela); o retrato é o da 146 com pacote_percentual, dias_semana e base no fim da tabela de promoções (sem segredo), e fechamento_revisoes.desconto_titulo.
 export const RETRATO_154 = "lib/exportacao/colunas-esperadas-154.json";
 
 export function transacaoDo(c: Client): Transacao {

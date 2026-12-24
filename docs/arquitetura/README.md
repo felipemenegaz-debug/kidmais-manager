@@ -296,10 +296,16 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   - job `b23-bases`: refaz a prova funcional das bases antigas e compara com `docs/evidencias/b23-bases-antigas`.
 - [.github/workflows/postgres.yml](../../.github/workflows/postgres.yml): os `*.postgres.test.ts` num PostgreSQL 18
   descartável, em 6 partes, todo dia às 06:00 UTC sobre `staging`, por disparo manual ou em push que muda o próprio gate.
-  Não roda em PR. Plano em [docs/CI_POSTGRES.md](../CI_POSTGRES.md).
+  Em PR para `staging`, `main` e `production`, roda só os testes que o diff alcança
+  ([lib/arquitetura/testes-afetados.ts](../../lib/arquitetura/testes-afetados.ts)), de nenhum (check `postgres-pr` verde
+  em segundos) até a rodada completa, num job paralelo ao `ci`. Plano em [docs/CI_POSTGRES.md](../CI_POSTGRES.md),
+  seção 14.
 - Testes de arquitetura, dentro do `check:v1:static`: [fronteiras.test.ts](../../lib/arquitetura/fronteiras.test.ts)
-  (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota),
-  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
+  (imports entre módulos), [guarda-rotas.test.ts](../../lib/arquitetura/guarda-rotas.test.ts) (guarda em toda rota) e
+  [flags.test.ts](../../lib/arquitetura/flags.test.ts) (variáveis de ambiente) e
+  [testes-afetados.test.ts](../../lib/arquitetura/testes-afetados.test.ts) (seletor dos testes com banco na PR) e
+  [testes-orfaos.test.ts](../../lib/arquitetura/testes-orfaos.test.ts) (todo arquivo de teste é executado por algum
+  comando: `check:v1:static`, `postgres.yml` ou um passo do `ci.yml`), [erros-no-log.test.ts](../../lib/arquitetura/erros-no-log.test.ts)
   (erro cru no log, seção 9), [console-no-servidor.test.ts](../../lib/arquitetura/console-no-servidor.test.ts)
   (`console.*` no servidor) e [leituras-sem-trava.test.ts](../../lib/arquitetura/leituras-sem-trava.test.ts) (quem pode usar
   `withTenantLeitura`, seção 4). A IA tem ainda o seu
@@ -317,13 +323,20 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   locais de `lib`) ficam em `excecoes` do JSON, com motivo; o gerador as copia sem mudar. Em 12/12: 191 acessos em
   113 arquivos (error 111, warn 55, info 17, log 8), 172 em 104 arquivos na base e 19 nas 9 exceções. Em 13/12,
   depois do piloto da 6b-2b (seção 9): 158 acessos (error 78, warn 55, info 17, log 8), 139 em 77 arquivos na base e
-  os mesmos 19 nas 9 exceções. Esses números são de staging; no recorte de production de 15/12 são 116 acessos, 102 em
-  56 arquivos na base e 14 em 8 exceções (o gerador de testes órfãos não faz parte do recorte). Em 17/12, no recorte da 6b-2d: 81 em
-  50 arquivos na base; depois da 6b-2e-1: 75 em 47; depois da 6b-2e-2: 69 em 44.
+  os mesmos 19 nas 9 exceções. Em 17/12, depois da 6b-2d: 81 em 50 arquivos na base; depois da 6b-2e-1: 75 em 47; depois da 6b-2e-2: 69 em 44.
 - Tabela de eventos do logger (6b-2b, 13/12/2026): [lib/log/eventos.test.ts](../../lib/log/eventos.test.ts) reprova
   chamada `registrar(prefixo, evento, ...)` em `app/api` com prefixo ou evento que não seja literal, ou com par que não
   esteja em `EVENTOS` de [lib/log/eventos.ts](../../lib/log/eventos.ts), e confere as 33 linhas do piloto (arquivo,
   prefixo e evento, sem `console` nesses arquivos).
+- Testes órfãos (fatia 7c, 11/12/2026): o inventário sai de
+  `node --experimental-strip-types lib/arquitetura/testes-orfaos-gerar.ts --inventario` (cada teste e quem o executa).
+  Dos 61 que nenhum comando rodava, 26 passaram a rodar no `ci.yml` (um deles consertado; o `registro-migrations-banco.test.cjs`
+  voltou depois do conserto do script, abaixo). Os 35 que ficaram fora estão na
+  [linha de base](../../lib/arquitetura/testes-orfaos-linha-de-base.json), com classe e motivo: 27 testam script de uso
+  único já executado (C), 3 precisam de PostgreSQL descartável (D) e 5 precisam de navegador ou ambiente real (E). A
+  classe F (falha por defeito do script testado) está vazia. A lista só diminui: `--gravar` recusa órfão novo. Só conta como execução o arquivo passado ao node (`node --test`, direto ou
+  por `npm run`); a lista de arquivos vem do `git ls-files`. Tabela dos 61, resultados e o que não foi verificado:
+  [CI_TESTES_ORFAOS_20261211.md](../CI_TESTES_ORFAOS_20261211.md).
 
 ## 9. Riscos conhecidos e dívida
 
@@ -331,7 +344,7 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   processo web carrega filas, imagem, convite por IA e rotas longas. Há estado em memória que não se divide entre
   instâncias (por exemplo, o limitador do canal MCP e o registro das gerações de convite em curso).
 - **Bloco cíclico de 32 módulos** de `lib/`, congelado na linha de base de `fronteiras`.
-- **164 arquivos leem `process.env` direto** (linha de base de `flags`); 51 flags do registro ainda são lidas direto, fora do leitor único (`flagsLidasDireto`).
+- **163 arquivos leem `process.env` direto** (linha de base de `flags`); não há leitura única nem validação na subida.
 - **Isolamento à mão**: filtro de `empresa_id` em cada consulta, sem RLS geral (seção 4).
 - **Observabilidade só de erros, ainda sem estrutura**: o registro é por `console`, sem biblioteca de log. Desde a 6a-1
   (11/12/2026) o NOSSO código manda o erro para o log só por funis explícitos, todos pelo sanitizador único
@@ -559,7 +572,14 @@ assinatura quando o deploy indica production ou o ambiente não é reconhecido.
   de imports permitidos de `lib/inteligencia` (`arquitetura.test.ts`) ganhou `registrar`, `ROTULOS_LEITURA_DOCUMENTO` e
   `TAMANHO_MAXIMO_FALHA`. Catraca do `console.*`: de 75 acessos em 47 arquivos para 69 em 44.
 - **Sem schema consolidado** do banco (seção 7).
-- **Testes com Postgres só à noite**, depois do merge (seção 8).
+- **Testes com Postgres na PR por seleção**, não a rodada inteira (seção 8): a seleção segue imports e caminhos lidos
+  como texto, e tem buracos conhecidos (docs/CI_POSTGRES.md, seção 14.5). A rodada completa continua à noite.
+- **35 testes fora de qualquer comando**, listados com motivo na linha de base de `testes-orfaos` (seção 8). Os 27 de
+  uso único (C) esperam decisão de Felipe sobre apagar. Os 3 de PostgreSQL (`scripts/registro-migrations-banco.*`) são
+  `.cjs` em `scripts/` e o executor do `postgres.yml` só varre `.ts` em `app/`, `components/` e `lib/`. O teste sem banco
+  do mesmo script (antes F, cancelado no Node 22) voltou ao `ci.yml` em 11/12: os prazos do script deixaram de usar
+  `unref` e o CLI ganhou uma rede de segurança que nunca sai 0 sem resultado
+  ([CI_TESTES_ORFAOS_20261211.md](../CI_TESTES_ORFAOS_20261211.md), classe F).
 
 ## 10. Onde achar o resto
 

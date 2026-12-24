@@ -9,7 +9,7 @@ import { provarTenantParaExportacao, empresasSuspensasExportaveis } from "./guar
 import { ENTIDADES, FORA_DO_ESCOPO, SEGREDO } from "./entidades.ts";
 import { lerZip } from "./zip.ts";
 import type { Client } from "pg";
-import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, RETRATO_164, RETRATO_176_RECORTE, RETRATO_177_RECORTE, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
+import { abrir, lido, cod, id, lerCsv, montarEmpresaCom, opt, RETRATO, RETRATO_102, RETRATO_108, RETRATO_109, RETRATO_110, RETRATO_111, RETRATO_143, RETRATO_146, RETRATO_146_RECORTE, RETRATO_151, RETRATO_153, RETRATO_154, RETRATO_155, RETRATO_155_RECORTE, RETRATO_157, RETRATO_162, RETRATO_164, RETRATO_167, RETRATO_168, RETRATO_169, RETRATO_172, RETRATO_176, RETRATO_177, RETRATO_180, RETRATO_175, SENHA_FALSA, sessaoDe, sha, transacaoAninhada, transacaoDo, type CriarIdentidade } from "./fixture.postgres.test-apoio.ts";
 
 /** Identidade sintética da suíte (senha em formato válido que não autentica). */
 const criarIdentidade: CriarIdentidade = (db, email, nome) =>
@@ -151,10 +151,10 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     // já eram exportadas e não tinham modelo nesta suíte); sem ela, a escolha anterior fica idêntica.
     const tem143 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.configuracao_agenda') AND attname = 'tolerancia_inicio_depois_minutos' AND NOT attisdropped")).rowCount === 1;
     // A 151 cria propostas_fechamento e é detectada antes da 143 (o modelo 151 também tem a coluna da 143).
-    // A 146 (F4a) cria contrato_reservas_horario e é detectada antes da 151 (o modelo 146 vem depois da 152); sem
-    // propostas_fechamento é o recorte de production (150 + 146 sem 147/148/151/152), com retrato próprio (f4a-r1 P2-14).
-    // A 153 cria empresa_promocoes_pagamento e, em production, vem depois da 146: é detectada antes dela (o modelo 153 traz a 146).
-    // A 154 não cria tabela: é reconhecida pela coluna empresa_promocoes_pagamento.pacote_percentual e detectada antes da 153.
+    // A 146 (F4a) cria contrato_reservas_horario e é detectada antes da 153 e da 151 (o modelo 146 vem depois da 153); sem
+    // propostas_fechamento é o recorte de production (150 + 146 sem 147/148/151/152/153), com retrato próprio (f4a-r1 P2-14).
+    // A 153 cria empresa_promocoes_pagamento e é detectada antes da 151 (o modelo 153 também tem as tabelas da 151).
+    // A 154 não cria tabela: é reconhecida pela coluna empresa_promocoes_pagamento.pacote_percentual e detectada antes da 146 e da 153 (o modelo 154 traz a 146).
     const tem154 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.empresa_promocoes_pagamento') AND attname = 'pacote_percentual' AND NOT attisdropped")).rowCount === 1;
     // A 155 cria tabela (pagina_embutida_origens) e é detectada antes de tudo: o modelo 155 traz a 154; o recorte da 155 não.
     // A 157 cria ia_eliminacoes e as marcas de eliminação nas tabelas da importação: detectada antes da 155. Vale também nos
@@ -164,7 +164,9 @@ test("exportação: completude do inventário e retrato das colunas no schema 09
     const tem164 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.contrato_documentos') AND attname = 'documento_origem_id' AND NOT attisdropped")).rowCount === 1;
     // A 177 não cria tabela: é reconhecida pela coluna empresa_regras_pagamento.pix_avista_soma_dia e detectada antes das demais, menos a 176, que vem depois dela e tem tabela própria.
     const tem177 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.empresa_regras_pagamento') AND attname = 'pix_avista_soma_dia' AND NOT attisdropped")).rowCount === 1;
-    const retrato = tabelas.includes("empresa_pix_prazo_quitacao") ? RETRATO_176_RECORTE : tem177 ? RETRATO_177_RECORTE : tem164 ? RETRATO_164 : tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("ia_eliminacoes") ? RETRATO_157 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
+    // A 175 não cria tabela: é reconhecida pela coluna festa_vaga_ofertas.chamada_id e detectada antes de todas (o modelo 175 traz a 180).
+    const tem175 = (await c.query("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.festa_vaga_ofertas') AND attname = 'chamada_id' AND NOT attisdropped")).rowCount === 1;
+    const retrato = tem175 ? RETRATO_175 : tabelas.includes("equipe_escala_fatos") ? RETRATO_180 : tabelas.includes("empresa_pix_prazo_quitacao") ? RETRATO_176 : tem177 ? RETRATO_177 : tabelas.includes("fornecedores") ? RETRATO_172 : tabelas.includes("equipe_regras") ? RETRATO_169 : tabelas.includes("festa_vaga_ofertas") ? RETRATO_168 : tabelas.includes("prestadores") ? RETRATO_167 : tem164 ? RETRATO_164 : tabelas.includes("whatsapp_atendimento_origens") ? RETRATO_162 : tabelas.includes("ia_eliminacoes") ? RETRATO_157 : tabelas.includes("pagina_embutida_origens") ? (tabelas.includes("propostas_fechamento") ? RETRATO_155 : RETRATO_155_RECORTE) : tem154 ? RETRATO_154 : tabelas.includes("contrato_reservas_horario") ? (tabelas.includes("propostas_fechamento") ? RETRATO_146 : RETRATO_146_RECORTE) : tabelas.includes("empresa_promocoes_pagamento") ? RETRATO_153 : tabelas.includes("propostas_fechamento") ? RETRATO_151 : tem143 ? RETRATO_143 : tabelas.includes("satisfacao_links_avaliacao") ? RETRATO_111 : tabelas.includes("satisfacao_envios") ? RETRATO_110 : tem109 ? RETRATO_109 : tabelas.includes("kidmais107_reparos") ? RETRATO_108 : tabelas.includes("agenda_salao_fotos") ? RETRATO_102 : RETRATO;
     if (process.env.KIDMAIS_EXPORTACAO_ATUALIZAR_RETRATO === "1") writeFileSync(retrato, `${JSON.stringify(colunas, null, 2)}\n`);
     assert.deepEqual(colunas, JSON.parse(readFileSync(retrato, "utf8")), "colunas exportadas mudaram: revise segredos e atualize o retrato");
     // Só as entidades de migrations posteriores à 089 ficam ausentes, com o motivo no manifesto.

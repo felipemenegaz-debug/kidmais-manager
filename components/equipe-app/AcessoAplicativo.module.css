@@ -1,0 +1,12 @@
+/* Acesso ao aplicativo na ficha do profissional. Usa as cores do painel, com reserva para fora dele. */
+.caixa { display:flex; flex-direction:column; gap:12px; min-width:0; padding:18px; border:1px solid var(--border-navy,#2b3553); border-radius:20px; color:var(--km-text,#F5F7FC); }
+.caixa h3 { margin:0; font-size:16px; font-weight:800; color:var(--lilac-accent,#C9B6FF); }
+.caixa p { margin:0; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.nota { color:#B8C2D8; }
+.menor { padding:12px 14px; border-left:3px solid var(--km-orange,#FF9A66); background:rgba(255,122,61,.08); }
+.mensagem { padding:12px 14px; border-radius:12px; background:rgba(255,255,255,.05); white-space:pre-line; }
+.erro { color:#FFB08A; }
+.acoes { display:flex; flex-wrap:wrap; gap:10px; }
+.acoes button,.acoes a { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 16px; border-radius:10px; border:1px solid rgba(184,194,216,.45); background:#1B2238; color:#F5F7FC; font-size:14px; font-weight:600; line-height:1.25; font-family:inherit; text-decoration:none; cursor:pointer; }
+.acoes .principal { border-color:transparent; background:linear-gradient(135deg,#2563EB,#7C3AED); color:#fff; }
+.acoes button:disabled { opacity:.6; cursor:default; }

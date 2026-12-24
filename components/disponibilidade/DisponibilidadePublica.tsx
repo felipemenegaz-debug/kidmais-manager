@@ -20,8 +20,8 @@ import type {
 } from "@/lib/disponibilidade/services/models";
 import type { DescontosEmpresaPublicos } from "@/lib/comercial/descontos-dia";
 import { avisoDescontoAgenda, descontoDoDia, promocoesNaLegenda } from "./desconto-tela";
-import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import { promocoesPublicasDoJson, type PromocoesPublicas } from "@/lib/comercial/promocoes-pacote";
+import { agendarConsulta, esperaDaConsulta, mensagemDoServidor, mudaDeMes, type ChaveConsulta } from "./consulta-adiada";
 import styles from "./DisponibilidadePublica.module.css";
 import UmamiPublico from "@/components/analytics/UmamiPublico";
 import { registrarEventoPublico, EMPRESA_GLOBAL } from "@/lib/analytics/umami-publico";

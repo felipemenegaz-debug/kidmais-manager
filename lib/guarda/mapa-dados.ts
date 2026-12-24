@@ -142,8 +142,44 @@ const BRUTO: Record<string, Partial<Record<Classe, string>>> = {
   festa_membership_capacidades: { EMPRESA: "capacidade motivo motivo_revogacao" },
   festa_pendencias: { CONTRATO: "descricao", SEM_DADO_PESSOAL: "categoria estado natureza prioridade" },
   festa_pendencias_familia: { CONTRATO: "texto" },
-  // 166 (baixa automática do Pix): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids
-  // externos, estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).
+  // 167 (equipe da festa): a remoção a pedido do profissional (D-EF-8) é lib/equipe/remocao-dados.ts, fora da guarda dos clientes.
+  // Profissionais são do buffet; tarefas acompanham a festa; motivos e valores são histórico.
+  prestadores: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "tipo" },
+  festa_vagas: { CONTRATO: "tarefas", HISTORICO: "encerrada_motivo", SEM_DADO_PESSOAL: "funcao" },
+  festa_designacoes: { HISTORICO: "motivo_fim" },
+  festa_equipe_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
+  // 168 (convites da equipe): termos e eventos são histórico da contratação do profissional; hashes e estados são técnicos. Os
+  // conflitos confirmados (id da escala + intervalo de trabalho do profissional da oferta, r5) são histórico da oferta (r6, P2 do Astra).
+  festa_vaga_reservas: { SEM_DADO_PESSOAL: "termos_hash" },
+  festa_vaga_ofertas: { HISTORICO: "termos motivo_fim conflitos_autorizados", SEM_DADO_PESSOAL: "estado termos_hash token_hash" },
+  festa_vaga_aceites: { HISTORICO: "termos", SEM_DADO_PESSOAL: "origem termos_hash" },
+  festa_equipe_convite_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "origem payload_hash tipo" },
+  // 169 (regra de equipe por pacote): chave e rótulo da função são configuração do buffet, sem dado de pessoa.
+  equipe_regra_funcoes: { EMPRESA: "chave rotulo" },
+  // 172 (fornecedores da festa): o cadastro do fornecedor é contato comercial do buffet; item e observação acompanham a festa;
+  // dados e valores dos eventos são histórico; tipo, hash e situação são técnicos.
+  fornecedores: { EMPRESA: "nome servicos telefone email observacoes" },
+  festa_fornecimentos: { CONTRATO: "item observacao", SEM_DADO_PESSOAL: "situacao" },
+  fornecedor_eventos: { HISTORICO: "dados valores", SEM_DADO_PESSOAL: "payload_hash tipo" },
+  // 171 (aplicativo do freelancer): a pessoa da equipe e o responsável dela (16 e 17 anos) não são clientes do buffet; como o
+  // cadastro do profissional da 167, ficam fora da guarda dos clientes (a exclusão a pedido do profissional é fluxo próprio,
+  // marcado nos vínculos e nas sessões). Hashes, versões, tipos, origens e motivos são técnicos; `dados` do histórico nunca leva
+  // CPF, nascimento nem segredo (comentário da 171) e acompanha a pessoa.
+  equipe_pessoas: { EMPRESA: "cpf nome email telefone responsavel_nome responsavel_telefone", SEM_DADO_PESSOAL: "privacidade_versao termos_versao" },
+  equipe_app_links: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_pessoa_vinculos: { SEM_DADO_PESSOAL: "motivo_fim" },
+  equipe_app_sessoes: { SEM_DADO_PESSOAL: "token_hash motivo_fim" },
+  equipe_app_eventos: { EMPRESA: "dados", SEM_DADO_PESSOAL: "tipo origem" },
+  // 180 (histórico e nota): observação e contestação são texto livre sobre a pessoa; o registro é do buffet.
+  equipe_escala_fatos: { HISTORICO: "observacao contestacao resposta", SEM_DADO_PESSOAL: "tipo lado" },
+  equipe_escala_fato_eventos: { HISTORICO: "texto", SEM_DADO_PESSOAL: "acao lado tipo" },
+  // 178 (cadastro pelo aplicativo): pedido (apagado na decisão) e endereço são da pessoa da equipe, não de cliente do buffet.
+  equipe_cadastro_codigos: { SEM_DADO_PESSOAL: "codigo" },
+  equipe_cadastro_pedidos: { EMPRESA: "nome telefone funcoes", SEM_DADO_PESSOAL: "estado privacidade_versao" },
+  equipe_pessoa_enderecos: { EMPRESA: "cep logradouro numero complemento bairro cidade uf" },
+  // 166 (baixa automática do Pix, classificada em 21/12/2026, quando o modelo 170 passou a incluir a 166 pela ordem de
+  // chegada): conta e credencial do provedor são do buffet; o copia e cola leva o recebedor (o buffet). Ids externos,
+  // estados, códigos, hashes, evidências e vistos são só identificadores, status e valores (comentários da própria 166).
   empresa_pix_provedor: { EMPRESA: "conta_id credencial_cifrada credencial_iv credencial_tag", SEM_DADO_PESSOAL: "ambiente estado provedor webhook_codigo_hash webhook_externo_id webhook_token_hash" },
   pix_provedor_rotas: { SEM_DADO_PESSOAL: "codigo_hash" },
   parcela_cobrancas_pix: { EMPRESA: "copia_e_cola", SEM_DADO_PESSOAL: "estado id_externo motivo_cancelamento" },

@@ -15,6 +15,9 @@ import { bloqueioAplica, mesmoRecurso, type EscopoAgenda } from "./escopo.ts";
  * comparados com mesmoRecurso e bloqueioAplica, com `emRegime` = kidmais139_em_regime da empresa comum aos dois lados
  * (nula quando não há empresa comum: a função devolve falso). Inclui a simetria de mesmo_recurso e a empresa nula de um lado.
  * Antes do regime, a mesma matriz com A fora dele (emRegime falso em toda casa).
+ * D1 P2 (03/12/2026): a suíte aplica também a 150 (pré, migration, pós) e o espelho do bloqueio recebe o principal_id do
+ * regime da empresa comum (nulo fora dele), como o predicado da 150. Com A no regime e principal U1, a casa (A,U1)x(A,nula)
+ * de bloqueio_aplica passa a valer (o bloqueio "só esta" da principal) e (A,U2)x(A,nula) segue falsa.
  */
 const ler = (f: string) => readFileSync(f, "utf8");
 const BASE = [
@@ -23,6 +26,7 @@ const BASE = [
   "database/checks/20261130_139_precheck.sql", "database/migrations/20261130_139_unidades_regime.sql", "database/checks/20261130_139_postcheck.sql",
   "database/checks/20261130_140_precheck.sql", "database/migrations/20261130_140_unidades_composicao.sql", "database/checks/20261130_140_postcheck.sql",
 ].map(ler);
+const D150 = ["database/checks/20261203_150_precheck.sql", "database/migrations/20261203_150_bloqueio_so_principal.sql", "database/checks/20261203_150_postcheck.sql"].map(ler);
 
 async function comTransacao(corpo: (a: Client) => Promise<void>) {
   const a = await conectarDescartavel();
@@ -37,7 +41,7 @@ async function comTransacao(corpo: (a: Client) => Promise<void>) {
 async function instalarBase(a: Client) {
   await a.query("SET CONSTRAINTS ALL IMMEDIATE");
   await a.query("SET CONSTRAINTS ALL DEFERRED");
-  for (const sql of BASE) await a.query(semTransacaoExplicita(sql));
+  for (const sql of [...BASE, ...D150]) await a.query(semTransacaoExplicita(sql));
 }
 /** Seção 6.2, item 1: só o dono desliga a guarda, insere e religa; tgenabled conferido antes de qualquer asserção. */
 async function entrarNoRegime(a: Client, empresa: string, principal: string, b: string, ator: string) {
@@ -73,19 +77,21 @@ async function conferirMatriz(a: Client, casas: Casa[]) {
       `SELECT public.kidmais062_mesmo_recurso($1::uuid, $2::uuid, $3::uuid, $4::uuid) AS mesmo,
               public.kidmais062_mesmo_recurso($3::uuid, $4::uuid, $1::uuid, $2::uuid) AS mesmo_inverso,
               public.kidmais062_bloqueio_aplica($1::uuid, $2::uuid, $3::uuid, $4::uuid) AS aplica,
-              public.kidmais139_em_regime($5::uuid) AS em_regime`,
+              public.kidmais139_em_regime($5::uuid) AS em_regime,
+              (SELECT r.principal_id::text FROM empresa_unidades_regime r WHERE r.empresa_id = $5::uuid) AS principal`,
       [x.empresaId, x.estabelecimentoId, y.empresaId, y.estabelecimentoId, comum],
-    )).rows[0] as { mesmo: boolean; mesmo_inverso: boolean; aplica: boolean; em_regime: boolean };
+    )).rows[0] as { mesmo: boolean; mesmo_inverso: boolean; aplica: boolean; em_regime: boolean; principal: string | null };
     assert.equal(typeof r.mesmo, "boolean", `${nome}: mesmo_recurso nunca nulo`);
     assert.equal(typeof r.aplica, "boolean", `${nome}: bloqueio_aplica nunca nulo`);
     const emRegime = r.em_regime;
     assert.equal(r.mesmo, mesmoRecurso(x, y, emRegime), `mesmo_recurso${nome} emRegime=${emRegime}`);
     assert.equal(r.mesmo_inverso, mesmoRecurso(y, x, emRegime), `mesmo_recurso inverso${nome} emRegime=${emRegime}`);
     assert.equal(r.mesmo, r.mesmo_inverso, `simetria de mesmo_recurso no banco${nome}`);
-    assert.equal(r.aplica, bloqueioAplica(x, y, emRegime), `bloqueio_aplica${nome} emRegime=${emRegime}`);
+    assert.equal(r.principal !== null, emRegime, `${nome}: principal lido só no regime`);
+    assert.equal(r.aplica, bloqueioAplica(x, y, r.principal), `bloqueio_aplica${nome} principal=${r.principal}`);
     if (emRegime) {
       comRegime++;
-      if (mesmoRecurso(x, y, false) !== r.mesmo || bloqueioAplica(x, y, false) !== r.aplica) mudaramNoRegime++;
+      if (mesmoRecurso(x, y, false) !== r.mesmo || bloqueioAplica(x, y, null) !== r.aplica) mudaramNoRegime++;
     }
   }
   return { casas: casas.length, comRegime, mudaramNoRegime };
@@ -113,10 +119,12 @@ test("U2r passo 6: espelhos TS da 139 contra kidmais062_mesmo_recurso e kidmais0
       [A.empresa, C.empresa])).rows[0];
     assert.deepEqual(regime, { a: true, c: false, nula: false }, "A no regime, C fora, empresa nula = falso");
 
-    // No regime: as 9 casas A×A leem o regime; 4 delas mudam (uma unidade nula e a outra não; em bloqueio_aplica, só as 2
-    // com o alvo nulo, que já estão entre as 4 de mesmo_recurso).
+    // No regime: as 9 casas A×A leem o regime; 4 delas mudam (uma unidade nula e a outra não; em bloqueio_aplica, com a 150,
+    // só (A,U2)x(A,nula), que já está entre as 4 de mesmo_recurso).
     const depois = await conferirMatriz(a, casas);
     assert.deepEqual(depois, { casas: 81, comRegime: 9, mudaramNoRegime: 4 });
+    const casa = async (bu: string) => (await a.query("SELECT public.kidmais062_bloqueio_aplica($1::uuid, $2::uuid, $1::uuid, NULL) AS v", [A.empresa, bu])).rows[0].v as boolean;
+    assert.deepEqual([await casa(U1), await casa(U2)], [true, false], "150: o da principal alcança a vista da principal; o de B não");
     assert.equal((await a.query("SELECT tgenabled FROM pg_trigger WHERE tgname = 'kidmais_139_guarda'")).rows[0].tgenabled, "O", "guarda segue ligada no fim");
   });
 });

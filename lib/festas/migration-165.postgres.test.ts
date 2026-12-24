@@ -9,7 +9,7 @@ import { dominioFormalizacao, DO_CONTRATO, SITUACOES, type Festa } from "../../s
 import { estruturaFesta019Sql } from "./estrutura-019.ts";
 
 /**
- * 165 (ordem fixa das junções nas três funções da formalização) no PostgreSQL DESCARTÁVEL, sobre a 163:
+ * 165 (ordem fixa das junções nas três funções da formalização) no PostgreSQL DESCARTÁVEL, sobre a 163 (sem a 164) e sobre a 164:
  * 1) ciclo: recusa corpo ou configuração divergente em cada uma das três, sobrecarga, estado parcial e reaplicar; só a configuração
  *    muda (mesmo corpo, OID, dono e privilégios), e o down repõe as definições anteriores byte a byte. Módulo Festa válido sempre;
  * 2) verificadores: todo check do inventário e do registro dá o mesmo resultado antes e depois da 165;

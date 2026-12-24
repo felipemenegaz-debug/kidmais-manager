@@ -124,6 +124,8 @@ function ambiente(o: Opcoes = {}) {
       contrato: async (_t: unknown, id: string, lock: boolean) => { log.push(`contrato(${id},${lock})`); return { id, versao_id: VERSAO, status: "ASSINADO", snapshot: { evento: { convidados: 10 } } }; },
     },
     "../contratos/services/cancelamento.service": { cancelarContratacaoDaFesta: async () => undefined },
+    // M02-F1 (C6): vaga ou designação trava a remoção; coberto com banco em lib/equipe/equipe.postgres.test.ts.
+    "../contratos/services/equipe-cancelamento.service": { festaTemEscala: async () => false },
     // Rev. 3: trava de entrada da configuração da agenda (só cancelar_contratacao a toma).
     "../agenda/trava-configuracao": { travarConfiguracaoAgenda: async (_t: unknown, empresa: string, o: { modo: string; linha: string }) => { log.push(`travarConfiguracaoAgenda(${empresa},${o.modo},${o.linha})`); } },
     "../clientes/repositories/auditoria.repository": { registrarAuditoria: async () => { escritas.push("auditoria"); } },

@@ -20,9 +20,6 @@ const PORTAO = "SET kidmais.portao_161 = 'codigo-com-inventario-161-live'";
 const DOWN = readFileSync("database/rollback/20261214_161_area_familia_link_cliente_down.sql", "utf8");
 const PRE = readFileSync("database/checks/20261214_161_precheck.sql", "utf8");
 const POS = readFileSync("database/checks/20261214_161_postcheck.sql", "utf8");
-// Em production a 161 entra depois da 162, da 163 e da 165: com elas no banco (modelo 165-sem-161), os pós-checks delas valem
-// antes e depois da 161.
-const POS_DEPOIS = ["20261215_162", "20261216_163", "20261216_165"].map((n) => readFileSync(`database/checks/${n}_postcheck.sql`, "utf8"));
 const CONFIRMA_SO = "SET kidmais.rollback_161 = 'remover-link-cliente-vazio';";
 const CONFIRMA = `${CONFIRMA_SO} SET kidmais.rollback_161_codigo = 'codigo-161-live-ate-vencer';`;
 const semTransacao = (sql: string) => sql.replace(/^BEGIN( ISOLATION LEVEL READ COMMITTED)?;\s*$/m, "").replace(/^COMMIT;\s*$/m, "");
@@ -39,10 +36,6 @@ test.before(async () => {
   await a.query(PORTAO);
   com160 = (await a.query("SELECT to_regclass('public.aniversario_lembrete_autorizacoes') IS NOT NULL AS ok")).rows[0].ok;
 });
-const com165 = async () => (await a.query("SELECT to_regclass('public.whatsapp_atendimento_origens') IS NOT NULL AS ok")).rows[0].ok as boolean;
-async function conferirPosteriores() {
-  if (await com165()) for (const sql of POS_DEPOIS) await a.query(sql);
-}
 test.after(async () => { for (const c of [a, b]) if (c) await encerrarDescartavel(c); });
 
 const instalada = async () => (await a.query(`SELECT to_regclass('${L}') IS NOT NULL AS ok`)).rows[0].ok as boolean;
@@ -72,7 +65,6 @@ async function recusaEmTx(preparo: string, sql: string, re: RegExp, rotulo: stri
 test("161: ciclo — precheck → up → postcheck; repetidos recusam; down confirmado volta ao catálogo da 160; up reproduz", { skip: !opt(), timeout: 300_000 }, async (t) => {
   if (!com160) return t.skip("modelo sem a 160");
   if (await instalada()) await a.query(CONFIRMA + DOWN);
-  await conferirPosteriores();
   const da160 = await catalogo();
   assert.equal(await assinaturaFesta(), assinaturaEstruturaFestaCom160, "antes: a estrutura de Festa com a 160");
   await a.query("RESET kidmais.portao_161");
@@ -82,7 +74,6 @@ test("161: ciclo — precheck → up → postcheck; repetidos recusam; down conf
   await a.query(PRE);
   await a.query(UP);
   await a.query(POS);
-  await conferirPosteriores();
   const da161 = await catalogo();
   assert.equal(da161.gatilhos.length, da160.gatilhos.length + 6);
   assert.equal(da161.funcoes.length, da160.funcoes.length + 6);
@@ -100,7 +91,6 @@ test("161: ciclo — precheck → up → postcheck; repetidos recusam; down conf
 
   await a.query(CONFIRMA + DOWN);
   assert.deepEqual(await catalogo(), da160, "o down volta ao catálogo da 160");
-  await conferirPosteriores();
   await a.query(PRE);
   await a.query(UP);
   await a.query(POS);

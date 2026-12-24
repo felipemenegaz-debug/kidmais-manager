@@ -89,6 +89,8 @@ function ambiente(recebimentos: Row[] = [], consolidado = false, falha = '') {
     '../../fechamentos/repositories/revisao.repository': {}, '../../fechamentos/services/revisao-operacional.service': {},
     '../../clientes/repositories/auditoria.repository': audit, '../../clientes/repositories/historico.repository': history,
     '../../festas/domain': domain,
+    // M02-F1: a equipe da festa é encerrada no mesmo tx (coberto com banco em lib/equipe/equipe.postgres.test.ts).
+    './equipe-cancelamento.service': { encerrarEquipeDoContrato: async () => ({ vagas: 0, designacoes: 0 }) },
   });
   const sessao = { usuario_id: 'admin', nome: 'Ficticio', papel: 'REPRESENTANTE_AUTORIZADO' };
   const festa = carregar('lib/festas/service.ts', {
@@ -99,6 +101,8 @@ function ambiente(recebimentos: Row[] = [], consolidado = false, falha = '') {
     './schema': { comandoSchema: { parse: (v: unknown) => v } },
     './repository': { contrato: async () => structuredClone(state.contrato) },
     '../contratos/services/cancelamento.service': contrato,
+    // M02-F1 (C6): vaga ou designação trava a remoção; coberto com banco em lib/equipe/equipe.postgres.test.ts.
+    '../contratos/services/equipe-cancelamento.service': { festaTemEscala: async () => false },
     '../agenda/trava-configuracao': travaConfiguracao,
     '../clientes/repositories/auditoria.repository': audit,
     '../pagamentos/services/financeiro-consulta.service': {},

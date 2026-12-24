@@ -72,6 +72,18 @@ const DEF_RASCUNHO_148 = '(length(rascunho_followup) <= 1000)';
 const checkEmVigor = (t, c, expr) => [c, `EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.${t}') AND c.conname = '${c}' AND c.contype = 'c' ` +
   `AND coalesce((to_jsonb(c) ->> 'conenforced')::boolean, true) AND pg_get_expr(c.conbin, c.conrelid) = '${expr}')`];
 const escopoComOportunidades = t => checkEmVigor(t, `${t}_escopos_check`, DEF_ESCOPOS_148);
+/**
+ * Sentinela da 170: o CHECK kidmais167_eventos_tipo_check com a definição EXATA (CHECK e validado). O nome existe desde a 167; a 170 o
+ * troca com o mesmo nome acrescentando SUGESTAO_APLICADA. criados = a lista da 170; origem = a lista exata da 167 (sem nada criado, a
+ * origem fora do formato vira parcial). r2 (P1 do QA): banco sem a 167 (sem festa_equipe_eventos, como production hoje) = origem
+ * conferida e a 170 AUSENTE, como a 168 e a 169 sem a 167 (antecessora pendente no registro); a 167 presente com outra lista = parcial.
+ */
+const TIPOS_EVENTOS_167 = ['PRESTADOR_CRIADO', 'PRESTADOR_ATUALIZADO', 'VAGA_CRIADA', 'VAGA_ATUALIZADA', 'VAGA_ENCERRADA', 'TITULAR_DESIGNADO', 'TITULAR_TROCADO',
+  'TITULAR_REMOVIDO', 'VALOR_CONFIRMADO', 'TURNO_REVISADO', 'EQUIPE_ENCERRADA_CANCELAMENTO', 'EQUIPE_ENCERRADA_FESTA_REMOVIDA'];
+const defTiposEventos = tipos => `CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))`;
+const tiposEventosEquipe = (rotulo, tipos, semTabelaConfere = false) => [rotulo, `${semTabelaConfere ? "to_regclass('public.festa_equipe_eventos') IS NULL OR " : ''}EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_equipe_eventos') AND conname = 'kidmais167_eventos_tipo_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${defTiposEventos(tipos)}')`];
+/** Definição exata do CHECK da 182 como o banco devolve (a mesma do postcheck da 182). */
+const DEF_MINUTO_182 = 'CHECK (((mod(((EXTRACT(epoch FROM inicio) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0) AND (mod(((EXTRACT(epoch FROM fim) * (1000000)::numeric))::bigint, (60000000)::bigint) = 0)))';
 const coluna = (t, c) => [`${t}.${c}`, `EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '${t}' AND column_name = '${c}')`];
 const congelar = o => Object.freeze({...o, arquivos: Object.freeze(o.arquivos.map(a => Object.freeze(a))), criados: Object.freeze(o.criados), removidos: Object.freeze(o.removidos ?? []),
   proibidos: Object.freeze(o.proibidos ?? []), origem: Object.freeze(o.origem ?? []),
@@ -373,6 +385,16 @@ const MIGRATIONS = Object.freeze({
       ['postcheck', 'database/checks/20261206_152_postcheck.sql', '84f86b3e69812878dbef31503ecacac8f02e96835f861c2afd7e3426c42c5355']],
     criados: [coluna('meta_capi_eventos', 'fbc'), restricaoNaTabela('meta_capi_eventos', 'kidmais152_fbc_lead')],
     privilegios: {criaNoSchema: false, alteradas: ['meta_capi_eventos'], funcoes: [], referenciadas: []}}),
+  '153': congelar({escopo: 'promoções de pagamento por empresa: tabela nova com gatilho sem sobreposição; exige a 031 e, no registro, a 152',
+    arquivos: [['precheck', 'database/checks/20261207_153_precheck.sql', 'f1ef3d39e9aaab7dfb4be6801f85d45b7b4fa768835270bdfb5c9e601b37af21'],
+      ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', 'bba63eac11c05defd560cd50bda152acbf5524f53e0c54c7e9e2da63d6be152d'],
+      ['postcheck', 'database/checks/20261207_153_postcheck.sql', 'a6736731ed7732f4c2199dacf7e108770e4f186b984474e34bbf6562614db9e0']],
+    // Como os corpos substituídos na 139, a função do gatilho NÃO é sentinela: a 154 a remove (e o gatilho dela). Com ela como
+    // sentinela, a 153 ficaria parcial depois da 154 e a evidência vigente nunca seria lida. A função continua conferida pelo postcheck
+    // (o da 153 ou, com a 154 presente, o da 154, que exige a ausência dela); o precheck da 153 continua recusando-a já presente.
+    criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx')],
+    // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
   '146': congelar({escopo: 'reserva do horário ao liberar o contrato (F4a): duas tabelas novas, contrato_reservas_horario (linha imutável que só recebe o encerramento, uma vez; sucessora por anterior_id; uma reserva aberta por contrato; vence por leitura em valida_ate) e contrato_reservas_controle (uma linha; criacao_suspensa_em = nenhuma reserva nova), quatro funções kidmais146_ (gatilho de gravação, conferência adiada da sucessão, suceder e destino reservável) e troca dois corpos de ocupação, kidmais094_ocupacoes (da 131) e kidmais133_ocupacoes_escopo (da 139), com o ramo RESERVA_CONTRATO; tabela vazia = nada muda na agenda; exige, no registro, a 150; com a chave CONTRATO_RESERVA_AO_LIBERAR desligada o código não grava reserva',
     arquivos: [['precheck', 'database/checks/20261207_146_precheck.sql', '44dd03c50c12e501485c0c245fac77b59365c2fd79ce6dd7acc76dafbdd72d61'],
       ['migration', 'database/migrations/20261207_146_reserva_ao_liberar.sql', 'aac4f4bb89dfd533131d4c8315490c329dc63083690cf902d4e9efc47a95bd42'],
@@ -395,16 +417,6 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: [], funcoes: ['kidmais094_ocupacoes(date,date)', 'kidmais133_ocupacoes_escopo(date,date,uuid,uuid)'],
       referenciadas: ['configuracao_agenda', 'fechamentos', 'contratos', 'contrato_versoes', 'estabelecimentos', 'agenda_saloes', 'memberships'],
       bloqueadas: ['pre_reserva_recebimentos', 'fechamentos', 'configuracao_agenda']}}),
-  '153': congelar({escopo: 'promoções de pagamento por empresa: tabela nova com gatilho sem sobreposição; exige a 031 e, no registro, a 152 (em production vem depois da 146 só por ordem de chegada)',
-    arquivos: [['precheck', 'database/checks/20261207_153_precheck.sql', 'f1ef3d39e9aaab7dfb4be6801f85d45b7b4fa768835270bdfb5c9e601b37af21'],
-      ['migration', 'database/migrations/20261207_153_promocoes_pagamento.sql', 'bba63eac11c05defd560cd50bda152acbf5524f53e0c54c7e9e2da63d6be152d'],
-      ['postcheck', 'database/checks/20261207_153_postcheck.sql', 'a6736731ed7732f4c2199dacf7e108770e4f186b984474e34bbf6562614db9e0']],
-    // Como os corpos substituídos na 139, a função do gatilho NÃO é sentinela: a 154 a remove (e o gatilho dela). Com ela como
-    // sentinela, a 153 ficaria parcial depois da 154 e a evidência vigente nunca seria lida. A função continua conferida pelo postcheck
-    // (o da 153 ou, com a 154 presente, o da 154, que exige a ausência dela); o precheck da 153 continua recusando-a já presente.
-    criados: [tabela('empresa_promocoes_pagamento'), tabela('kidmais153_ativas_idx')],
-    // Só cria: tabela nova com FK para empresas (REFERENCES), índice e gatilho nela; nenhuma tabela existente é alterada. Sem GRANT.
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas']}}),
   '154': congelar({escopo: 'promoção como desconto no pacote por data (fase 2): três colunas novas com padrão em empresa_promocoes_pagamento (pacote_percentual, dias_semana, base), troca o CHECK de percentuais da 153, dois CHECKs novos e troca o gatilho/função sem sobreposição da 153 pelos da 154 e uma coluna nova nula em fechamento_revisoes (desconto_titulo); nenhuma linha muda de valor; exige, no registro, a 153',
     arquivos: [['precheck', 'database/checks/20261208_154_precheck.sql', 'a6414789e82fd7a6609a7f38d3fafa1f784a8d00de4de0674dfe235159aa3822'],
       ['migration', 'database/migrations/20261208_154_promocoes_pacote.sql', 'a9370055b0345596a3347fb565457c458634ef8e5990f53df3730b7fc9b75f97'],
@@ -532,7 +544,7 @@ const MIGRATIONS = Object.freeze({
     criados: [coluna('contrato_documentos', 'documento_origem_id'), funcao('kidmais164_contrato_assinado_coerente()')],
     // CREATE FUNCTION (CREATE no schema); ALTER TABLE, índice e gatilho em contrato_documentos (posse dela), que também é a referenciada.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_documentos'], funcoes: [], referenciadas: ['contrato_documentos']}}),
-  '165': congelar({escopo: 'ordem fixa das junções na formalização do contrato: ALTER FUNCTION SET join_collapse_limit = 1 em kidmais019_formalizacao(uuid,uuid), kidmais061_conferencia_historica(uuid,uuid) e kidmais124_papel_cliente(uuid,uuid), para o PostgreSQL não gastar a primeira consulta de cada conexão procurando a ordem das junções; nenhum corpo muda (o módulo Festa confere o prosrc: sem portão de deploy), mesmo resultado, dono e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige as definições vigentes da 061 e da 124 e, no registro, a 163 (independente da 162)',
+  '165': congelar({escopo: 'ordem fixa das junções na formalização do contrato: ALTER FUNCTION SET join_collapse_limit = 1 em kidmais019_formalizacao(uuid,uuid), kidmais061_conferencia_historica(uuid,uuid) e kidmais124_papel_cliente(uuid,uuid), para o PostgreSQL não gastar a primeira consulta de cada conexão procurando a ordem das junções; nenhum corpo muda (o módulo Festa confere o prosrc: sem portão de deploy), mesmo resultado, dono e privilégios; nenhuma linha muda e nenhuma tabela é travada; exige as definições vigentes da 061 e da 124 e, no registro, a 163 (independente da 161, da 162 e da 164)',
     arquivos: [['precheck', 'database/checks/20261216_165_precheck.sql', 'e9ff6be8b1fe5f1de57b25f9c95fb95d46f81ef565e9a920ae2c82797f5ec294'],
       ['migration', 'database/migrations/20261216_165_ordem_juncoes_formalizacao.sql', '8869b2b36420aad0e7ad199124c80a8550d3175420fc14dde74935b6a8e730e8'],
       ['postcheck', 'database/checks/20261216_165_postcheck.sql', '991693dd8a540bc2e2b90787f8ac9d32863f5de5508e2b6c94583296c756ec2e']],
@@ -547,19 +559,6 @@ const MIGRATIONS = Object.freeze({
       corpoEConfig165('definição 124 de kidmais124_papel_cliente', 'kidmais124_papel_cliente(uuid,uuid)', '9e53cb1e82ac01a646a5b54ae35ffcbebab76555ba557b605ebcd74d0aeec0b3', CONFIG_ANTES_165)],
     // ALTER FUNCTION ... SET pede só a posse das três; nada é criado no schema.
     privilegios: {criaNoSchema: false, alteradas: [], funcoes: ['kidmais019_formalizacao(uuid,uuid)', 'kidmais061_conferencia_historica(uuid,uuid)', 'kidmais124_papel_cliente(uuid,uuid)'], referenciadas: []}}),
-  '177': congelar({escopo: 'opção do buffet de somar o Pix à vista ao desconto do dia (coluna nova com padrão falso em empresa_regras_pagamento; nenhum buffet é ligado, nenhuma linha muda e nenhum fechamento ou contrato muda; o código roda com e sem a 177); exige a 077',
-    arquivos: [['precheck', 'database/checks/20261222_177_precheck.sql', '16b7aef34bc3d390c0c0db0200cfdeffe6a3607eb7e303520ae7298a85677414'],
-      ['migration', 'database/migrations/20261222_177_pix_soma_dia.sql', 'c104de2ace949d52057b2ad70dda4a0764fe4483493e9aa271513f1d0dd950e4'],
-      ['postcheck', 'database/checks/20261222_177_postcheck.sql', '33c7a44031db87af7ca17d87edf7f51701962a9ae35ad3b5a1609afa17d8067a']],
-    criados: [coluna('empresa_regras_pagamento', 'pix_avista_soma_dia')],
-    // ALTER TABLE ADD COLUMN em empresa_regras_pagamento pede a posse dela; nada é criado no schema. Sem GRANT.
-    privilegios: {criaNoSchema: false, alteradas: ['empresa_regras_pagamento'], funcoes: [], referenciadas: []}}),
-  '173': congelar({escopo: 'Última revisão do nome do WhatsApp por linha. Uma tabela nova sem alterar dados existentes.',
-    arquivos: [['precheck', 'database/checks/20261222_173_precheck.sql', '71c906226a9465d7f87440ad4e8025a751408840c5bd94818a56dc0de03fe53c'],
-      ['migration', 'database/migrations/20261222_173_whatsapp_nome.sql', '650b9926e13f1e89be7a64cc2f05897ed65248ade699da6bbd3a339fbfb26fd8'],
-      ['postcheck', 'database/checks/20261222_173_postcheck.sql', '533078eccdd74b0f41487f3c6a5cb04c2c2574ac8c7cc6ed53383f6ed91abdfb']],
-    criados: [tabela('whatsapp_revisoes_nome')],
-    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: []}}),
   '166': congelar({escopo: 'Pix das parcelas pela conta Asaas do buffet, confirmado com um clique (C1): tabelas novas empresa_pix_provedor, pix_provedor_rotas, parcela_cobrancas_pix, pix_provedor_eventos, pix_a_conferir, pix_cobranca_vistos e pix_conciliacao_rodadas (vazias, RLS forçada nas cinco de empresa), onze funções kidmais166_*, gatilhos de integridade nas tabelas novas e de invalidação AFTER nas tabelas financeiras (parcelas, planos, cronogramas, recebimentos, alocações, estornos, devoluções, ajustes, pagamentos e contratos); pagamento_eventos não muda (sem ator SISTEMA); nenhuma linha muda; travas fortes nas tabelas financeiras até o COMMIT; sem a 166 o código segue como hoje (só o QR estático)',
     arquivos: [['precheck', 'database/checks/20261216_166_precheck.sql', 'bfe727e738d7212f91cfeb9962abcc1d4e219b6b1b0793ffd9829c13c211906e'],
       ['migration', 'database/migrations/20261216_166_pix_parcela_provedor.sql', '5e49df6c0fe54b750c0b3ddc858d70a9b299704a8880e729dfde1d972027de19'],
@@ -573,6 +572,82 @@ const MIGRATIONS = Object.freeze({
     privilegios: {criaNoSchema: true, alteradas: ['pagamento_recebimento_alocacoes', 'pagamento_recebimentos', 'pagamento_estornos',
       'pagamento_parcelas', 'pagamento_planos', 'pagamento_cronogramas', 'pagamento_ajustes_contratuais', 'pagamento_devolucoes', 'pagamentos', 'contratos'],
       funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pagamentos', 'pagamento_planos', 'pagamento_parcelas', 'pagamento_recebimentos']}}),
+  '167': congelar({escopo: 'equipe da festa (M02-F1): quatro tabelas novas vazias (prestadores, festa_vagas, festa_designacoes e festa_equipe_eventos), com dois gatilhos de conferência só nas tabelas novas (festa e versão pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; nenhuma linha muda; o código roda com e sem a 167 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261217_167_precheck.sql', '25668c5ef7c9d4f5f369b04facfe4e176ba7b18d7ee60db5804f823f52702310'],
+      ['migration', 'database/migrations/20261217_167_equipe_festa.sql', '1fca6c6d89861e607fd85c06b6410a242174aa956f95b2467edce29cada08362'],
+      ['postcheck', 'database/checks/20261217_167_postcheck.sql', '611b3d98c9a3fe0604537c87bf500d3a8cfbe7e6b87ec2372cc0e60d0e85b1ed']],
+    criados: [tabela('prestadores'), tabela('festa_vagas'), tabela('festa_designacoes'), tabela('festa_equipe_eventos'),
+      funcao('kidmais167_vaga_conferir()'), funcao('kidmais167_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais FKs apontam
+    // para tabelas criadas pela própria 167). Os gatilhos (SECURITY INVOKER) leem festas, contratos, fechamentos e
+    // contrato_versoes com o papel de QUEM ESCREVE nas tabelas novas, em tempo de execução: é o SELECT que o papel da
+    // aplicação já tem e não um privilégio da aplicação da 167 (as tabelas nascem vazias e nenhum gatilho dispara aqui).
+    // Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'contrato_versoes', 'usuarios_administrativos']}}),
+  '168': congelar({escopo: 'convites da equipe (M02-F2): quatro tabelas novas vazias (festa_vaga_reservas, festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos), gatilhos que impedem alterar ou apagar aceite e conferem a designação dele (tabelas novas), dois gatilhos AFTER UPDATE em contrato_fluxos e fechamentos que encerram as ofertas abertas quando a festa é remarcada ou muda de unidade ou salão, um gatilho AFTER UPDATE em festa_vagas que desfaz a aprovação das reservas quando os termos da vaga mudam e um BEFORE UPDATE em festa_designacoes que impede trocar empresa, vaga ou profissional da designação citada por um aceite, e uma chave única (empresa_id, vaga_id, prestador_id, id) em festa_designacoes, alvo da FK composta do aceite (r4; o id já é único, nenhuma linha é recusada); nenhuma coluna de tabela existente muda; trava festa_designacoes em ACCESS EXCLUSIVE (ADD CONSTRAINT UNIQUE com o índice criado na hora, sem CONCURRENTLY: o registro aplica o corpo numa transação só e festa_designacoes é da 167, pequena) e contrato_fluxos, fechamentos e festa_vagas em SHARE ROW EXCLUSIVE (CREATE TRIGGER) até o COMMIT; exige a 167; nenhuma linha muda; o código roda com e sem a 168 e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261218_168_precheck.sql', '92975d159ef5f08e8a0d027f3b91fc179b32930bcfb98584eefdfc1aa4f706d6'],
+      ['migration', 'database/migrations/20261218_168_equipe_convites.sql', 'cc25c339b5f85a1e9a2e4530df2eee80cfad753f80fbcaf28f4dbc2255f39437'],
+      ['postcheck', 'database/checks/20261218_168_postcheck.sql', '00c764b2f6978e21da7cfb707c5d5fde199ea7ff988929c49b274bf32c9aab17']],
+    criados: [tabela('festa_vaga_reservas'), tabela('festa_vaga_ofertas'), tabela('festa_vaga_aceites'), tabela('festa_equipe_convite_eventos'),
+      funcao('kidmais168_aceite_imutavel()'), funcao('kidmais168_aceite_conferir()'), funcao('kidmais168_remarcacao_encerra_ofertas()'),
+      funcao('kidmais168_vaga_invalida_aprovacoes()'), funcao('kidmais168_designacao_do_aceite()'),
+      restricaoNaTabela('festa_designacoes', 'kidmais168_designacoes_aceite_uk')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos que já existem (167 e usuários); as demais FKs
+    // apontam para tabelas criadas pela própria 168. CREATE TRIGGER em contrato_fluxos, fechamentos, festa_vagas e festa_designacoes e o ADD CONSTRAINT UNIQUE em festa_designacoes (r4) exigem a posse delas
+    // (alteradas); os gatilhos (SECURITY INVOKER) leem contrato_versoes, festas e contratos com o papel de quem remarca, em
+    // tempo de execução. Nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['contrato_fluxos', 'fechamentos', 'festa_vagas', 'festa_designacoes'], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores', 'festa_vagas', 'festa_designacoes']}}),
+  '169': congelar({escopo: 'regra de equipe por pacote (M02-F1c.1): quatro tabelas novas vazias (equipe_regras, equipe_regra_faixas, equipe_regra_funcoes e equipe_regra_faixa_funcoes), com faixas de convidados sem sobreposição garantidas por EXCLUDE (int4range inclusivo) e por isso a extensão btree_gist (CREATE EXTENSION IF NOT EXISTS; o precheck confere que está disponível e, se ainda não instalada, que quem aplica tem CREATE no banco; o rollback não a remove), e a chave única de apoio (empresa_id, id) em pacotes, alvo da FK composta da regra (o id já é a chave primária, nenhuma linha é recusada); nenhuma coluna de tabela existente muda; trava pacotes em ACCESS EXCLUSIVE (ADD CONSTRAINT UNIQUE com o índice criado na hora, sem CONCURRENTLY: o registro aplica o corpo numa transação só e pacotes é pequena) até o COMMIT; sem funções e sem gatilhos; exige a 167; nenhuma linha muda; o código roda com e sem a 169 e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261219_169_precheck.sql', '06cec4ff771aec1560115fc4282d696d4567be4569615ae1b5ad53195296de5a'],
+      ['migration', 'database/migrations/20261219_169_equipe_regras.sql', '62624b9b89fa656cee210e18fd088099ad2fdfc7538e589765d5694efe553dcd'],
+      ['postcheck', 'database/checks/20261219_169_postcheck.sql', 'd6330788fb3462fedede35e153a1f45bac4861b100e1a5188720463ab890041d']],
+    criados: [tabela('equipe_regras'), tabela('equipe_regra_faixas'), tabela('equipe_regra_funcoes'), tabela('equipe_regra_faixa_funcoes'),
+      restricaoNaTabela('pacotes', 'kidmais169_pacotes_empresa_id_uk')],
+    // CREATE TABLE no schema; REFERENCES nos alvos que já existem (empresas, usuários e pacotes, este pela FK composta); as
+    // demais FKs apontam para tabelas criadas pela própria 169. O ADD CONSTRAINT UNIQUE em pacotes exige a posse dela
+    // (alteradas). CREATE EXTENSION btree_gist (confiável) pede CREATE no banco só se ainda não instalada: conferido no precheck.
+    // Nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: ['pacotes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'pacotes']}}),
+  '170': congelar({escopo: 'recibo da equipe sugerida (M02-F1c.2): troca, com o MESMO nome, o CHECK kidmais167_eventos_tipo_check de festa_equipe_eventos pela lista da 167 mais SUGESTAO_APLICADA (mais largo: toda linha existente continua válida; a validação percorre a tabela, pequena, sob ACCESS EXCLUSIVE até o COMMIT); nenhuma coluna, tabela, índice, função ou gatilho muda; nenhuma linha muda; exige a 167 e a 169; o código roda com e sem a 170 (sem ela o botão de criar as vagas sugeridas fica indisponível) e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261221_170_precheck.sql', '75d48feebed887f8d0b5b713e2da99273c0e8bd2ba25c3cb2401babdc10d576e'],
+      ['migration', 'database/migrations/20261221_170_equipe_sugestao_aplicada.sql', 'b934456327d93b8fd9764f5c573380006e60b785edff9d4a920e5e2de685a834'],
+      ['postcheck', 'database/checks/20261221_170_postcheck.sql', '3d4e28a060faf16ccdb723af677865d291ed8a0a89e3667a99a86e7e845fa7d7']],
+    criados: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 170)', [...TIPOS_EVENTOS_167, 'SUGESTAO_APLICADA'])],
+    origem: [tiposEventosEquipe('kidmais167_eventos_tipo_check (lista da 167)', TIPOS_EVENTOS_167, true)],
+    // ALTER TABLE (troca do CHECK) em festa_equipe_eventos pede a posse dela; nada é criado no schema. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['festa_equipe_eventos'], funcoes: [], referenciadas: []}}),
+  '172': congelar({escopo: 'fornecedores da festa (M02-F6): três tabelas novas vazias (fornecedores, festa_fornecimentos e fornecedor_eventos), com dois gatilhos de conferência só nas tabelas novas (festa pela cadeia festa → contrato → fechamento → empresa) e sem mudar tabela existente; sem conta a pagar; nenhuma linha muda; o código roda com e sem a 172 e a tela fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261221_172_precheck.sql', '8b539e9f78103b0f38d175789bf26389ab178e9bc4323b427a338c318b693e33'],
+      ['migration', 'database/migrations/20261221_172_fornecedores_festa.sql', 'eecd5b0ded49acc83badf8f5bc64fd516d735bb86db66bfe56cb0a6a15c1017f'],
+      ['postcheck', 'database/checks/20261221_172_postcheck.sql', '94b312a2483faba8bae7df9721bce872ec0d2dff17de50cabff0c1dde1fd1f18']],
+    criados: [tabela('fornecedores'), tabela('festa_fornecimentos'), tabela('fornecedor_eventos'),
+      funcao('kidmais172_fornecimento_conferir()'), funcao('kidmais172_evento_conferir()')],
+    // CREATE TABLE e CREATE FUNCTION no schema; REFERENCES só nos alvos reais das FKs que já existem (as demais apontam para tabelas
+    // criadas pela própria 172). Os gatilhos (SECURITY INVOKER) leem festas, contratos e fechamentos com o papel de QUEM ESCREVE nas
+    // tabelas novas, em tempo de execução (as tabelas nascem vazias e nenhum gatilho dispara aqui). Nenhuma tabela existente é
+    // alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'festas', 'usuarios_administrativos']}}),
+  '171': congelar({escopo: 'aplicativo do freelancer (M02-F5a): cinco tabelas novas vazias (equipe_pessoas, equipe_app_links, equipe_pessoa_vinculos, equipe_app_sessoes e equipe_app_eventos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em prestadores e usuarios_administrativos durante a criação, até o COMMIT. Exige a 167; só pelo registro.',
+    arquivos: [['precheck', 'database/checks/20261222_171_precheck.sql', '2775ac53cc18d4b2bb53d6273c4368c0f29810276afb09c8b37991328d1ea987'],
+      ['migration', 'database/migrations/20261222_171_equipe_app_freelancer.sql', '2bd13b3b8eb1ea1706980f570c4d8e5247dac7793dcc14eacc0dc11dcea5ef60'],
+      ['postcheck', 'database/checks/20261222_171_postcheck.sql', '9e30e0783cce33d7c26d8b2799f5b0c736ab6e31233f210f91fa0300e810e870']],
+    criados: [tabela('equipe_pessoas'), tabela('equipe_app_links'), tabela('equipe_pessoa_vinculos'), tabela('equipe_app_sessoes'), tabela('equipe_app_eventos')],
+    // CREATE TABLE no schema; REFERENCES só nos alvos que já existem (prestadores da 167 e usuários); as demais FKs apontam para
+    // tabelas criadas pela própria 171. Nenhuma tabela existente é alterada e nenhuma linha muda na aplicação. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['usuarios_administrativos', 'prestadores']}}),
+  '173': congelar({escopo: 'Última revisão do nome do WhatsApp por linha. Uma tabela nova sem alterar dados existentes.',
+    arquivos: [['precheck', 'database/checks/20261222_173_precheck.sql', '71c906226a9465d7f87440ad4e8025a751408840c5bd94818a56dc0de03fe53c'],
+      ['migration', 'database/migrations/20261222_173_whatsapp_nome.sql', '650b9926e13f1e89be7a64cc2f05897ed65248ade699da6bbd3a339fbfb26fd8'],
+      ['postcheck', 'database/checks/20261222_173_postcheck.sql', '533078eccdd74b0f41487f3c6a5cb04c2c2574ac8c7cc6ed53383f6ed91abdfb']],
+    criados: [tabela('whatsapp_revisoes_nome')],
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: []}}),
+  '177': congelar({escopo: 'opção do buffet de somar o Pix à vista ao desconto do dia (coluna nova com padrão falso em empresa_regras_pagamento; nenhum buffet é ligado, nenhuma linha muda e nenhum fechamento ou contrato muda; o código roda com e sem a 177); exige a 077',
+    arquivos: [['precheck', 'database/checks/20261222_177_precheck.sql', '16b7aef34bc3d390c0c0db0200cfdeffe6a3607eb7e303520ae7298a85677414'],
+      ['migration', 'database/migrations/20261222_177_pix_soma_dia.sql', 'c104de2ace949d52057b2ad70dda4a0764fe4483493e9aa271513f1d0dd950e4'],
+      ['postcheck', 'database/checks/20261222_177_postcheck.sql', '33c7a44031db87af7ca17d87edf7f51701962a9ae35ad3b5a1609afa17d8067a']],
+    criados: [coluna('empresa_regras_pagamento', 'pix_avista_soma_dia')],
+    // ALTER TABLE ADD COLUMN em empresa_regras_pagamento pede a posse dela; nada é criado no schema. Sem GRANT.
+    privilegios: {criaNoSchema: false, alteradas: ['empresa_regras_pagamento'], funcoes: [], referenciadas: []}}),
   '176': congelar({escopo: 'prazo de quitação do Pix parcelado (D-BX-5): tabela nova empresa_pix_prazo_quitacao (dias antes da festa por empresa, 0 a 30, sem linha = 7) e coluna nova anulável contrato_versoes.prazo_quitacao_pix_dias com CHECK (copiada só quando o contrato nasce; nula = limite no dia da festa); nenhuma linha muda; ACCESS EXCLUSIVE em contrato_versoes até o COMMIT; nenhum gatilho, função ou restrição existente muda; o código confere o catálogo a cada uso e funciona sem ela',
     arquivos: [['precheck', 'database/checks/20261222_176_precheck.sql', 'f3b407883109e6426f53375cfa1f6f676c62000759b68c08c86f0da8e4d5c94c'],
       ['migration', 'database/migrations/20261222_176_prazo_quitacao_pix.sql', '0ab69366501556209d78a981528a20f2ae8a941ebdef176d050e5d52ee36d66e'],
@@ -580,6 +655,68 @@ const MIGRATIONS = Object.freeze({
     criados: [tabela('empresa_pix_prazo_quitacao'), coluna('contrato_versoes', 'prazo_quitacao_pix_dias')],
     // CREATE TABLE no schema; ALTER TABLE em contrato_versoes (posse dela); REFERENCES nos alvos das duas FKs da tabela nova. Sem GRANT.
     privilegios: {criaNoSchema: true, alteradas: ['contrato_versoes'], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos']}}),
+  '178': congelar({escopo: 'cadastro do freelancer pelo aplicativo (M02-F5b): três tabelas novas vazias (equipe_cadastro_codigos, equipe_cadastro_pedidos e equipe_pessoa_enderecos); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; as FKs pedem SHARE ROW EXCLUSIVE em empresas, prestadores, usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT. Exige a 167 e a 171 e, no registro, a 176; só pelo registro.',
+    arquivos: [['precheck', 'database/checks/20261222_178_precheck.sql', '9dcfdc2543e77ce773819cb5943814eda9f76f913b04f670fcd6be4c71cc890c'],
+      ['migration', 'database/migrations/20261222_178_equipe_cadastro_app.sql', '92f42cfc07ff5c3c6dfb1a56adba1a94968c7e16ca10f583a5aa10cb979d3258'],
+      ['postcheck', 'database/checks/20261222_178_postcheck.sql', '0938834666baeeb28a809297f58efe43b61e8c205a8e04298908cbe70b8e4257']],
+    criados: [tabela('equipe_cadastro_codigos'), tabela('equipe_cadastro_pedidos'), tabela('equipe_pessoa_enderecos')],
+    // CREATE TABLE no schema; REFERENCES só em tabelas que já existem. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['empresas', 'usuarios_administrativos', 'prestadores', 'equipe_pessoas']}}),
+  '180': congelar({escopo: 'histórico de festas do freelancer e base da nota (M02-F5b): CREATE TABLE equipe_historico_inicio (uma linha, a hora em que o registro começou), equipe_escala_fatos (o que aconteceu em cada escala, com contestação) e equipe_escala_fato_eventos (histórico do registro); nenhuma função, nenhum gatilho, nenhuma tabela existente alterada e nenhuma linha existente muda; exige a 168 e a 171; as FKs pedem SHARE ROW EXCLUSIVE em festa_designacoes, usuarios_administrativos e equipe_pessoas durante a criação, até o COMMIT. Só acrescenta.',
+    arquivos: [['precheck', 'database/checks/20261222_180_precheck.sql', 'beb7f6569d25e697b8a803ebf19faf042bf4ef8d68ea5c7a3d6f0d8bc75436ee'],
+      ['migration', 'database/migrations/20261222_180_equipe_historico_nota.sql', 'b3e2923d14c85dadabd444d7fa40f42f942dfeb3d08bb53305945dbd1c0087e3'],
+      ['postcheck', 'database/checks/20261222_180_postcheck.sql', '41b4549994cce64ab25ed4328953f6bdff18417dfd09894d18e68d22a7a7f04a']],
+    criados: [tabela('equipe_historico_inicio'), tabela('equipe_escala_fatos'), tabela('equipe_escala_fato_eventos')],
+    // CREATE TABLE no schema; REFERENCES só em tabelas que já existem. Nenhuma tabela existente é alterada. Sem GRANT.
+    privilegios: {criaNoSchema: true, alteradas: [], funcoes: [], referenciadas: ['festa_designacoes', 'usuarios_administrativos', 'equipe_pessoas']}}),
+  '175': congelar({escopo: 'chamada em lote da equipe (M02 tela B, B1a): coluna nova chamada_id (nula) em festa_vaga_ofertas, estado ESPERA (troca, com nomes novos kidmais175_*, os CHECKs de estado e de fim da 168 por versões mais largas; toda linha existente continua válida), CHECK de que ESPERA só existe em chamada, chave única (empresa_id, id, festa_id, prestador_id) em festa_vaga_ofertas, alvo da FK do aceite que deixa de exigir a mesma vaga da oferta (a troca da FK revalida festa_vaga_aceites, pequena), gatilho BEFORE INSERT kidmais175_aceites_da_chamada que só aceita vaga diferente quando a oferta é de chamada, índice único da oferta aberta ou em espera por vaga e profissional (troca o da 168) e dois índices parciais novos, e o CHECK de tipos de festa_equipe_convite_eventos com CHAMADA_CRIADA, APROVACAO_PELO_PADRAO, OFERTA_EM_ESPERA e ESPERA_REABERTA, e o corpo da função de gatilho kidmais168_remarcacao_encerra_ofertas() trocado (CREATE OR REPLACE, mesmo gatilho, mesma assinatura) para encerrar também a ESPERA na remarcação; trava festa_vaga_ofertas, festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE até o COMMIT; exige a 168; nenhuma linha muda; o código roda com e sem a 175 (sem ela chamar pessoas, reabrir a espera e mais vagas iguais respondem 503) e tudo fica atrás de EQUIPE_ENABLED',
+    arquivos: [['precheck', 'database/checks/20261222_175_precheck.sql', '817ad99f3d912fa4b8df45bfe64a1b39f8000b7772608f1ebc044641d674d19b'],
+      ['migration', 'database/migrations/20261222_175_equipe_chamada.sql', 'f3a41784123d49e2eabfeaddb59b215dbc7935d0422215d95c0240bb8ea3b224'],
+      ['postcheck', 'database/checks/20261222_175_postcheck.sql', '8ab6f33dc175e62046409cf207d9460b4ab6b84eecea69125a0169259770940c']],
+    criados: [coluna('festa_vaga_ofertas', 'chamada_id'),
+      ...['kidmais175_ofertas_estado_check', 'kidmais175_ofertas_fim_check', 'kidmais175_ofertas_espera_check', 'kidmais175_ofertas_festa_uk']
+        .map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais175_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais175_eventos_tipo_check'),
+      tabela('kidmais175_ofertas_aberta_uk'), tabela('kidmais175_ofertas_chamada_idx'), tabela('kidmais175_ofertas_espera_idx'),
+      funcao('kidmais175_aceite_da_chamada()')],
+    removidos: [...['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check'].map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_tipo_check'), tabela('kidmais168_ofertas_aberta_uk')],
+    origem: [...['kidmais168_ofertas_estado_check', 'kidmais168_ofertas_fim_check'].map(c => restricaoNaTabela('festa_vaga_ofertas', c)),
+      restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_oferta_fk'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_tipo_check'), tabela('kidmais168_ofertas_aberta_uk')],
+    // ALTER TABLE nas três tabelas da 168 pede a posse delas; CREATE FUNCTION no schema; o CREATE OR REPLACE da função de
+    // remarcação da 168 pede a posse dela. A FK nova do aceite referencia festa_vaga_ofertas, já entre as alteradas. Nenhuma linha
+    // muda. Sem GRANT. O postcheck da 168 acusa divergência depois da 175 (gatilho novo e corpo trocado), como o da 167 depois da 168:
+    // a 175 é conferida só pelo registro.
+    privilegios: {criaNoSchema: true, alteradas: ['festa_vaga_ofertas', 'festa_vaga_aceites', 'festa_equipe_convite_eventos'],
+      funcoes: ['kidmais168_remarcacao_encerra_ofertas()'], referenciadas: []}}),
+  '181': congelar({escopo: 'origem SESSAO_APP no convite da equipe (M02 tela B, B1b): troca, com nomes novos kidmais181_*, os dois CHECKs de origem da 168 (festa_vaga_aceites aceita POSSE_DO_LINK ou SESSAO_APP; festa_equipe_convite_eventos ganha SESSAO_APP sem usuario_id) por versões mais largas (toda linha existente continua válida); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vaga_aceites e festa_equipe_convite_eventos em ACCESS EXCLUSIVE (leituras também esperam) até o COMMIT; a operação é curta, sem reescrever linhas além da validação dos dois CHECKs; o código roda com e sem a 181 (sem ela, responder pelo aplicativo dá 503 e o link segue igual) e a rota fica atrás da chave do aplicativo; exige a 168 e a 171 e, no registro, segue a 175',
+    arquivos: [['precheck', 'database/checks/20261223_181_precheck.sql', '913fe0a39d4c59a4e759f35dd004453103e7f86cb0d346c586171463fa5b511b'],
+      ['migration', 'database/migrations/20261223_181_equipe_convite_pela_conta.sql', 'd32445ef13595ce02fd5d4e8b7f818d1f5fb78ae197ebd190056818c9508d7aa'],
+      ['postcheck', 'database/checks/20261223_181_postcheck.sql', '9ac826877a587549f4c0cf5e14f2beb4f1b091be564912b0306cd74f62fd9260']],
+    criados: [restricaoNaTabela('festa_vaga_aceites', 'kidmais181_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais181_eventos_origem_check')],
+    removidos: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_origem_check')],
+    origem: [restricaoNaTabela('festa_vaga_aceites', 'kidmais168_aceites_origem_check'),
+      restricaoNaTabela('festa_equipe_convite_eventos', 'kidmais168_eventos_origem_check')],
+    // ALTER TABLE nas duas tabelas da 168 pede a posse delas; nada é criado no schema. Nenhuma linha muda. Sem GRANT. Os postchecks
+    // da 168 e da 175 acusam divergência nas restrições dessas tabelas depois da 181: a 181 é conferida só pelo registro.
+    privilegios: {criaNoSchema: false, alteradas: ['festa_vaga_aceites', 'festa_equipe_convite_eventos'], funcoes: [], referenciadas: []}}),
+  '182': congelar({escopo: 'horário da vaga da equipe em minuto cheio (M02 tela B, B1b-2): acrescenta só o CHECK validado kidmais182_vagas_minuto_check em festa_vagas (inicio e fim com segundos e microssegundos zerados); recusa, sem corrigir nada, se houver vaga fora do minuto cheio (corrigir é decisão de Felipe); nenhuma coluna, índice, função, gatilho ou linha muda; trava festa_vagas em ACCESS EXCLUSIVE até o COMMIT, com lock_timeout de 5 s; o código roda com e sem a 182 (sem ela, duas vagas só formam o mesmo turno com início e fim iguais até o microssegundo; horários que diferem só em segundos ou microssegundos ficam em grupos separados); exige a 167 e, no registro, segue a 181',
+    arquivos: [['precheck', 'database/checks/20261224_182_precheck.sql', '837c8d0bf06e6f6dca9e06a810f3ac8844739e1578855d0cb54916d185803cf7'],
+      ['migration', 'database/migrations/20261224_182_equipe_vaga_minuto_exato.sql', 'd5e8318c4da6b2d2ab6b5e8823263c02538c990199ecf038cf6e7d75bb8bd8ff'],
+      ['postcheck', 'database/checks/20261224_182_postcheck.sql', '6e135b21af131a02ba9a05b9e96aa31dad57b1ea2451ed36a3949f0906bfa9c9']],
+    // Dois sentinelas: o nome e a definição exata validada (a do postcheck). Com um só, a 182 nunca leria parcial; assim um CHECK
+    // com o nome certo e outra definição (ou NOT VALID) é parcial e a sucessora de trecho da 167 recusa (SUCESSORA_PARCIAL 182).
+    criados: [restricaoNaTabela('festa_vagas', 'kidmais182_vagas_minuto_check'),
+      ['kidmais182_vagas_minuto_check (definição exata, validada)', `EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.festa_vagas') AND conname = 'kidmais182_vagas_minuto_check' AND contype = 'c' AND convalidated AND pg_get_constraintdef(oid) = '${DEF_MINUTO_182}')`]],
+    // ALTER TABLE em festa_vagas (da 167) pede a posse dela; nada é criado no schema. Nenhuma linha muda. Sem GRANT. O postcheck da
+    // 167 confere o sha256 do conjunto de restrições de festa_vagas: com a 182 presente vale o hash do postcheck da 182
+    // (SUCESSORA_DE_TRECHO '167', trecho da 182).
+    privilegios: {criaNoSchema: false, alteradas: ['festa_vagas'], funcoes: [], referenciadas: []}}),
 });
 /**
  * Evidência vigente POR OBJETO (F4a, plano 21.10.7 e 21.12.8; substitui SUCESSORA_DE_CORPO). Algumas migrations trocam o corpo de
@@ -691,8 +828,38 @@ const SUCESSORA_DE_POSTCHECK = Object.freeze({'153': '154'});
 const TIPOS_125 = ['LINK_GERADO', 'LINK_REVOGADO', 'ENTRADA', 'SAIR', 'SAIR_DE_TODOS', 'BUFFET_DESCONECTOU', 'PESSOA_CADASTRADA', 'PESSOA_REMOVIDA',
   'CONTATO_ALTERADO', 'SESSOES_DERRUBADAS', 'AVISO_PAGAMENTO', 'AVISO_PAGAMENTO_TRATADO', 'PENDENCIA_FEITA', 'PENDENCIA_DEVOLVIDA', 'PENDENCIA_VISIBILIDADE', 'AVISO_FIXO'];
 const checkTipos = tipos => `'CHECK ((tipo = ANY (ARRAY[${tipos.map(t => `''${t}''::text`).join(', ')}])))'`;
+// M02-F1c.2 r2 (P2-5 do Astra): a 170 troca, com o MESMO nome, o CHECK de tipos de festa_equipe_eventos da 167; com a 170 PRESENTE
+// o sha256 do conjunto de restrições dessa tabela no postcheck da 167 vira o do postcheck da 170 (as demais provas da 167, inclusive
+// as outras tabelas e restrições, continuam as históricas e seguem detectando alteração indevida).
+// B1b-2 (24/12/2026): a 182 acrescenta o CHECK kidmais182_vagas_minuto_check em festa_vagas; com a 182 PRESENTE o sha256 do conjunto
+// de restrições de festa_vagas no postcheck da 167 vira o do postcheck da 182. A 167 tem então DUAS sucessoras de trecho, cada uma com
+// o próprio trecho e a própria via (uma lista): cada trecho só entra com a SUA via presente; qualquer via parcial = SUCESSORA_PARCIAL.
 const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de: checkTipos(TIPOS_125),
-  para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])})});
+  para: checkTipos([...TIPOS_125, 'LEMBRETE_AUTORIZADO', 'LEMBRETE_DESLIGADO'])}),
+'167': Object.freeze([Object.freeze({via: '170', de: "'7f712b1e47c1c36777f9c0f21faf0f3ec5b7d2a34de4a41d8215a1d4e449e25a'",
+  para: "'03e70e858d2d2e5565d3f2479490f7ef3fe5003bb46e4d2898fa2eb2095f128f'"}),
+  Object.freeze({via: '182', de: "'271912e014b74f6b9cb494b3b9d75a194af6a372c31c22f246b21291adf3d52d'",
+    para: "'23186474f3bae36d4f8b40204a0a150bf3643227cc46543ec485ee504a1ebabf'"})]),
+// B1b r1 (P2 do Astra): a 181 troca os CHECKs de origem de festa_vaga_aceites e festa_equipe_convite_eventos; com a 181 PRESENTE os
+// dois sha256 de conjunto de restrições dessas tabelas no postcheck da 175 viram os do postcheck da 181 (dois trechos; as demais
+// provas da 175 continuam as históricas). Sem isso, --conferir-175 e a antecessora da 181 dariam DIVERGENCIA num banco íntegro.
+'175': Object.freeze({via: '181', trechos: Object.freeze([
+  Object.freeze({de: "'ce0a9b6b7799aa41250f11228f7942372a28e133e59ac3336c78a606f25cad10'", para: "'29375c09a62767e092ce7ed5414387a9632b75899b3800712af6dab2392d24ce'"}),
+  Object.freeze({de: "'5d000204354bbc24d62de92c2ae71ae73bfeee08c84e1468283027b871ba35f6'", para: "'174d900c2bc4828d24521e72cf86763c25dd3b73e9d86db3ec6816d7206d1459'"})])})});
+/** Sucessoras de trecho de um id: uma entrada {via, ...} (125, 175) ou a lista delas, cada uma com a própria via (167: 170 e 182). */
+const sucessorasDeTrecho = tr => (Array.isArray(tr) ? tr : [tr]);
+/** Trechos de uma sucessora de trecho: um par {de, para} (125, cada uma da 167) ou a lista trechos (175); de uma lista, os de todas. */
+const trechosDe = tr => (Array.isArray(tr) ? tr.flatMap(trechosDe) : tr.trechos ?? [{de: tr.de, para: tr.para}]);
+/** Postcheck histórico do id com cada trecho trocado pelo da sucessora (ou das sucessoras, numa lista); cada trecho aparece uma única vez. */
+function aplicarTrechos(postcheck, tr, id) {
+  let pc = postcheck;
+  for (const {de, para} of trechosDe(tr)) {
+    const partes = pc.split(de);
+    assert.ok(partes.length === 2, 'TRECHO_DA_SUCESSORA_AUSENTE ' + id);
+    pc = partes.join(para);
+  }
+  return pc;
+}
 /**
  * Corpos vigentes do id: {corpos} (histórico) | {corpos, via} (resto + blocos das donas) | {falha}. `lerLinha(sql)` lê UMA linha de
  * sentinelas (só catálogo). O próprio id é PRESENTE (só se resolve com o id presente), sem leitura; cada outro membro é lido uma vez.
@@ -700,13 +867,17 @@ const SUCESSORA_DE_TRECHO = Object.freeze({'125': Object.freeze({via: '160', de:
 async function corposVigentes(lerLinha, raiz, id) {
   const tr = SUCESSORA_DE_TRECHO[id];
   if (tr) {
-    const e = lerEstado(tr.via, await lerLinha(sqlEstado(tr.via)));
-    if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${tr.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+    // Cada via é lida uma vez, todas antes de decidir: qualquer uma parcial recusa; só os trechos das vias PRESENTES entram.
+    const sucs = sucessorasDeTrecho(tr), presentes = [];
+    assert.ok(new Set(sucs.map(s => s.via)).size === sucs.length, 'VIA_REPETIDA ' + id);
+    for (const s of sucs) {
+      const e = lerEstado(s.via, await lerLinha(sqlEstado(s.via)));
+      if (e.situacao === 'parcial') return {falha: `SUCESSORA_PARCIAL ${s.via} (${(e.divergencias ?? []).join('; ')}): o postcheck vigente da ${id} não pode ser conferido`};
+      if (e.situacao === 'presente') presentes.push(s);
+    }
     const corpos = carregar(raiz, id);
-    if (e.situacao !== 'presente') return {corpos};
-    const partes = corpos.postcheck.split(tr.de);
-    assert.ok(partes.length === 2, 'TRECHO_DA_SUCESSORA_AUSENTE ' + id);
-    return {corpos: {...corpos, postcheck: partes.join(tr.para)}, via: tr.via};
+    if (presentes.length === 0) return {corpos};
+    return {corpos: {...corpos, postcheck: aplicarTrechos(corpos.postcheck, presentes, id)}, via: presentes.map(s => s.via).join(',')};
   }
   const suc = SUCESSORA_DE_POSTCHECK[id];
   if (suc) {
@@ -764,7 +935,7 @@ async function estadoVigente(lerLinha, id) {
   return {estado};
 }
 /** Ordem do inventário (scripts/production/check-migrations.mjs, approvedFiles): 120, 121, 110, 111, 115, 123, 124, 125, 126, 127, 128.
- * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 146, a 153, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164 e a 165 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
+ * A 130, a 131, a 132, a 133, a 134, a 135, a 136, a 138, a 139, a 140, a 143, a 144, a 145, a 147, a 149, a 150, a 148, a 151, a 152, a 153, a 146, a 154, a 155, a 156, a 157, a 158, a 159, a 160, a 161, a 162, a 163, a 164, a 165, a 167, a 168, a 169, a 166, a 170, a 171 e a 175 continuam em MIGRATIONS (SQL revisados e sentinelas que o registro no banco carrega e o --conferir lê), mas não
  * são aplicadas por aqui: ver SO_PELO_REGISTRO. */
 const IDS = Object.freeze(['120', '121', '110', '111', '115', '123', '124', '125', '126', '127', '128']);
 const definicao = id => { assert.ok(typeof id === 'string' && Object.hasOwn(MIGRATIONS, id), 'MIGRATION_FORA_DA_LISTA'); return MIGRATIONS[id]; };
@@ -1030,7 +1201,7 @@ const commitadas = r => Object.entries(situacoes(r)).filter(([, c]) => c === 'CO
 
 const BACKUP = /^[A-Za-z0-9:._/ -]{6,120}$/;
 /** 130+ só pelo registro no banco (scripts/registro-migrations-banco.cjs): aqui a definição só serve para carregar os SQL revisados. */
-const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']);
+const SO_PELO_REGISTRO = Object.freeze(['130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']);
 const exigirForaDoRegistro = id => { if (SO_PELO_REGISTRO.includes(id)) assert.fail(`ID_PELO_REGISTRO ${id}: aplicar só por scripts/registro-migrations-banco.cjs`); };
 function modo(argv) {
   if (argv.length === 0) return {modo: 'plano'};
@@ -1132,6 +1303,6 @@ function cli() {
   }).catch(e => { console.error('RECUSADO ' + curta(e)); process.exitCode = 1; });
 }
 if (require.main === module) cli();
-module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
+module.exports = {SO_PELO_REGISTRO, CADEIA_DE_CORPO, EVIDENCIA_POR_OBJETO, SUCESSORA_DE_POSTCHECK, SUCESSORA_DE_TRECHO, sucessorasDeTrecho, trechosDe, aplicarTrechos, secoesEvidencia, carregarEvidencia, blocoObjeto, derivarResto, corposVigentes, SUCESSORA_DE_ESTADO, estadoVigente, ALVO, DIR, SQL_IDENTIDADE, PG_HERDADAS_RECUSADAS, MIGRATIONS, IDS, sqlPrivilegios, lerPrivilegios, FLAG_CONFERIR, FLAG_APLICAR, FLAG_BACKUP, CODIGO, marcadorDe, sqlEstado, lerEstado,
   planoEtapas, corpoMigration, corpoCheck, carregar, avaliarCheck147, exigirAprovado, conferirNoCliente, aplicarNoCliente, modo, alvo, identidade, exigirDisco, plano, conferir, executar,
   principal, cli};

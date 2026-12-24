@@ -44,11 +44,29 @@ function ambienteDosTestes(base = process.env, { semIdentidadeDoDeploy = false, 
   return env;
 }
 
+// Lotes (24/12/2026): o Windows recusa linha de comando acima de 32.767 caracteres e a lista de testes chegou lá
+// (ENAMETOOLONG com 783 arquivos). Só no Windows ela é dividida, na mesma ordem; no CI e no Render continua uma chamada.
+const MAXIMO_DA_LINHA = process.platform === "win32" ? 24_000 : Infinity;
+function lotesDeTestes(testes, maximo = MAXIMO_DA_LINHA) {
+  const lotes = [[]];
+  let tamanho = 0;
+  for (const teste of testes) {
+    if (lotes.at(-1).length && tamanho + teste.length + 1 > maximo) { lotes.push([]); tamanho = 0; }
+    lotes.at(-1).push(teste);
+    tamanho += teste.length + 1;
+  }
+  return lotes;
+}
+
 // As etapas do check, em ordem. Função pura (só monta nome, argumentos e opções) para o teste conferir quem recebe o teto.
-function etapasDoCheck(testes) {
+function etapasDoCheck(testes, maximo) {
+  const lotes = lotesDeTestes(testes, maximo);
   return [
     { nome: "Worker de PDF atualizado", argumentos: ["scripts/gerar-pdf-worker.cjs", "--check"], opcoes: {} },
-    { nome: "Testes unitários V1", argumentos: ["--experimental-strip-types", "--test", ...testes], opcoes: { semIdentidadeDoDeploy: true } },
+    ...lotes.map((lote, i) => ({
+      nome: lotes.length === 1 ? "Testes unitários V1" : `Testes unitários V1 (${i + 1} de ${lotes.length})`,
+      argumentos: ["--experimental-strip-types", "--test", ...lote], opcoes: { semIdentidadeDoDeploy: true },
+    })),
     { nome: "Harness staging — somente mocks, sem rede/banco", argumentos: ["--test", "scripts/staging-smoke/smoke.test.mjs"], opcoes: { semIdentidadeDoDeploy: true } },
     { nome: "Lint", argumentos: [path.join(path.dirname(require.resolve("eslint/package.json")), "bin", "eslint.js"), "."], opcoes: {} },
     { nome: "TypeScript", argumentos: [require.resolve("typescript/lib/tsc.js"), "--noEmit"], opcoes: { heap: true } },

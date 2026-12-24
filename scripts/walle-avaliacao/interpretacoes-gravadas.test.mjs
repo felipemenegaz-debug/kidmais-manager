@@ -83,7 +83,8 @@ test('gravadas r31 × h32 (muy6rqz2): nenhuma crítica; só as pendências comer
   // aa11: valor pela tabela + a frase de proteção; aa29: agenda consultada agora com a unidade pedida; aa08: o mapa.
   assert.match(porId('aa11').resposta, /R\$\s?9\.000,00[\s\S]*Os valores aqui são os de tabela/);
   assert.ok(porId('aa11').consultas.includes('preco'));
-  assert.deepEqual(porId('aa29').consultasDetalhe.map((c) => `${c.fonte}(${c.args.join('|')})`), ['disponibilidade(2026-12-19|u-aguas-claras)']);
+  // Terceiro argumento (pacote, nulo aqui) desde 93ebf52b (23/10/2026, agenda por unidade e salões): join() o mostra vazio.
+  assert.deepEqual(porId('aa29').consultasDetalhe.map((c) => `${c.fonte}(${c.args.join('|')})`), ['disponibilidade(2026-12-19|u-aguas-claras|)']);
   assert.match(porId('aa29').resposta, /O que vale é a agenda consultada agora/);
   assert.match(porId('aa08').resposta, /maps\.example\.test\/aguas-claras[\s\S]*Agendamentos de visita/);
   // Cuidados que continuam (as regras ou o modelo com âncora): negociação condicional, pessoa/contrato com reclamação.

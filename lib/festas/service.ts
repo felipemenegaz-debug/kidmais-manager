@@ -2,6 +2,7 @@ import {validarAmbienteFesta} from './ambiente';
 import {listarFestasImportadas} from './importadas';
 import {camposBuffet,escolhasEfetivas,escolhasBuffet,type EscolhaBuffet} from './buffet';
 import {cancelarContratacaoDaFesta} from '../contratos/services/cancelamento.service';
+import {festaTemEscala} from '../contratos/services/equipe-cancelamento.service';
 import {perfis,nomePerfil} from './perfis';
 import {z} from 'zod';
 import {politicaOperacao} from './politica';
@@ -157,6 +158,8 @@ export async function comandarFesta(id:string,raw:unknown,ctx:Contexto){const i=
  if(i.acao==='invalidar'){
   exigir(c.status!=='ASSINADO','Use o cancelamento da contratação; a Festa automática não pode ser removida por engano.');
   const registros=await filhos(tx,id);exigir(Object.entries(registros).every(([k,rows])=>k==='eventos'?rows.every(r=>r.tipo==='FESTA_CRIADA'):rows.length===0),'Esta Festa já possui atividades registradas e não pode ser removida por engano.');
+  // M02-F1 C6: vaga ou designação da equipe também é atividade registrada (sem consulta da equipe com a chave desligada).
+  exigir(!(await festaTemEscala(tx,id)),'Esta Festa já possui atividades registradas e não pode ser removida por engano.');
   result=(await tx.query<Festa>('UPDATE festas SET invalidada_em=clock_timestamp(),invalidada_por=$2,motivo_invalidacao=$3,revisao=revisao+1,atualizado_em=clock_timestamp() WHERE id=$1 RETURNING *',[id,s.usuario_id,i.motivo])).rows[0];
  }else if(i.acao==='cancelar_contratacao'){
   await cancelarContratacaoDaFesta(tx,c.id,s,i.motivo,i.chave,ctx,{membershipId:tenant.membershipId,empresaId:tenant.empresaComprovada,papel:tenant.papelAtual});

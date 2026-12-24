@@ -170,7 +170,8 @@ async function montarLado(c: Client, marca: string, gestorPronto?: string): Prom
     VALUES ($1::uuid, 'camp-teste', $2, 'INSTAGRAM', 'INSTAGRAM', current_date, 'instagram', 'social', $3::uuid, $3::uuid)`, [empresa, `Campanha ${marca}`, gestor]);
   const contato = await id(c, `INSERT INTO marketing_contatos (empresa_id, canal_atendimento, nome, telefone, chave_idempotencia, vinculo_cliente)
     VALUES ($1::uuid, 'TELEFONE', $2, '11999990001', $3, 'SEM_CLIENTE') RETURNING id`, [empresa, `Contato ${marca}`, randomUUID()]);
-  await c.query(`INSERT INTO oportunidades_acoes (empresa_id, contato_id, responsavel_id, tipo, data, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 'WhatsApp', current_date, $3::uuid)`, [empresa, contato, gestor]);
+  // O dia de São Paulo, como na rota: com o banco em UTC (CI), current_date já é amanhã das 21h à meia-noite.
+  await c.query(`INSERT INTO oportunidades_acoes (empresa_id, contato_id, responsavel_id, tipo, data, criada_por) VALUES ($1::uuid, $2::uuid, $3::uuid, 'WhatsApp', (now() AT TIME ZONE 'America/Sao_Paulo')::date, $3::uuid)`, [empresa, contato, gestor]);
   const conversa = await id(c, `INSERT INTO whatsapp_atendimento_conversas (empresa_id, ambiente, contato, nome_perfil, nome_perfil_em) VALUES ($1::uuid, 'staging', '5511999990001', $2, clock_timestamp()) RETURNING id`, [empresa, `Perfil ${marca}`]);
   await c.query(`INSERT INTO whatsapp_atendimento_mensagens (empresa_id, ambiente, conversa_id, direcao, externa_id, texto, estado, versao_conversa)
     VALUES ($1::uuid, 'staging', $2::uuid, 'ENTRADA', $3, $4, 'PROCESSADA', 0)`, [empresa, conversa, randomUUID(), `Mensagem ${marca}`]);

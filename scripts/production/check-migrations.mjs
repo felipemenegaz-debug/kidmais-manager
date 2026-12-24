@@ -316,16 +316,15 @@ const approvedFiles = [
   // 061, 078 e 147 (e a 148 no registro).
   '20261205_151_fechamento_negociado.sql',
   '20261206_152_meta_capi_fbc.sql',
+  // 153: promoções de pagamento por empresa (Black Friday), LOCAL 07/12/2026, vault "Promoções no fechamento 20261207".
+  // Tabela nova com gatilho sem sobreposição; o código funciona sem ela. Exige a 031 (e a 152 no registro).
+  '20261207_153_promocoes_pagamento.sql',
   // 146: reserva do horário ao liberar o contrato (F4a), LOCAL 07/12/2026, vault "Plano fluxo de contratos simplificado 20261201"
   // seção 21. Duas tabelas novas (reserva e controle) com gatilhos de guarda e quatro funções kidmais146_; troca os corpos de
   // kidmais094_ocupacoes (da 131) e kidmais133_ocupacoes_escopo (da 139) com o ramo RESERVA_CONTRATO; tabela vazia = nada muda
-  // na agenda. Entra DEPOIS da 152 por ordem de chegada (pelo número fica antes da 147). Exige a 150 no registro.
+  // na agenda. Entra DEPOIS da 153 por ordem de chegada (pelo número fica antes da 147). Exige a 150 no registro.
   '20261207_146_reserva_ao_liberar.sql',
-  // 153: promoções de pagamento por empresa (Black Friday), LOCAL 07/12/2026, vault "Promoções no fechamento 20261207".
-  // Tabela nova com gatilho sem sobreposição; o código funciona sem ela. Exige a 031 (e a 152 no registro). Em production entra
-  // DEPOIS da 146 por ordem de chegada (em staging veio antes dela).
-  '20261207_153_promocoes_pagamento.sql',
-  // 154: promoção como desconto no pacote por data (fase 2), LOCAL 07/12/2026, depois da 153. Três colunas com padrão em empresa_promocoes_pagamento,
+  // 154: promoção como desconto no pacote por data (fase 2), LOCAL 07/12/2026, depois da 146 por ordem de chegada. Três colunas com padrão em empresa_promocoes_pagamento,
   // troca o CHECK de percentuais e o gatilho/função da 153 pelos dela; nenhuma linha muda. Exige, no registro, a 153.
   '20261208_154_promocoes_pacote.sql',
   // 155: sites onde o buffet embute a página pública (iframe), LOCAL 08/12/2026, vault "Plano pagina do buffet no site dele 20261208".
@@ -361,19 +360,52 @@ const approvedFiles = [
   // Só pelo registro, com autorização de Felipe.
   '20261216_164_contrato_com_assinaturas.sql',
   // 165: ordem fixa das junções nas três funções da formalização (agenda pública lenta, planejamento), LOCAL 16/12/2026, vault
-  // "Agenda publica lenta diagnostico 20261216". Independente da 161 e da 162. Só pelo registro, com autorização de Felipe.
+  // "Agenda publica lenta diagnostico 20261216". Independente da 164. Só pelo registro, com autorização de Felipe.
   '20261216_165_ordem_juncoes_formalizacao.sql',
-  // 177: opção do buffet de somar o Pix à vista ao desconto do dia, LOCAL 22/12/2026, vault "Plano Pix somado ao desconto do dia
-  // 20261222". Só uma coluna com padrão falso. Só pelo registro, com autorização de Felipe. Segue a 165 no registro de production.
-  '20261222_173_whatsapp_nome.sql',
-  '20261222_177_pix_soma_dia.sql',
-  // 166: baixa automática do Pix das parcelas pela conta Asaas do buffet (L1), vault "Plano baixa automatica do Pix das festas
-  // 20261216". Classe A. Só pelo registro, com autorização de Felipe. Em production chega depois da 177 e da 173 (recorte sem a
-  // equipe, 24/12/2026); em staging chegou depois da 169, só por ordem.
+  // 167: equipe da festa (M02-F1), LOCAL 17/12/2026, vault "Plano equipe e fornecedores 20261217". Só tabelas novas.
+  // Só pelo registro, com autorização de Felipe.
+  '20261217_167_equipe_festa.sql',
+  // 168: reservas e convites da equipe (M02-F2), LOCAL 18/12/2026, mesmo plano. Tabelas novas e, em tabelas existentes,
+  // quatro gatilhos e uma chave única (escopo e travas em scripts/migration-generico-production.cjs). Só pelo registro, com
+  // autorização de Felipe.
+  '20261218_168_equipe_convites.sql',
+  // 169: regra de equipe por pacote (M02-F1c.1), LOCAL 19/12/2026, mesmo plano. Quatro tabelas novas, a extensão btree_gist
+  // (IF NOT EXISTS) e a chave única de apoio (empresa_id, id) em pacotes. Só pelo registro, com autorização de Felipe.
+  '20261219_169_equipe_regras.sql',
+  // 166: baixa automática do Pix das parcelas pela conta Asaas do buffet (L1), LOCAL 16/12/2026, vault
+  // "Plano baixa automatica do Pix das festas 20261216". Classe A. Só pelo registro, com autorização de Felipe. Chegou depois
+  // da 169 (ordem de chegada, não a do nome); independente da 167, da 168 e da 169.
   '20261216_166_pix_parcela_provedor.sql',
-  // 176: prazo de quitação do Pix parcelado (D-BX-5), mesmo plano. Tabela nova por empresa e coluna anulável em contrato_versoes.
-  // Só pelo registro, com autorização de Felipe. Fica fora do piloto do Pix: com ela os contratos novos nascem com 7 dias.
+  // 170: recibo da equipe sugerida (M02-F1c.2), LOCAL 21/12/2026, mesmo plano. Só troca, com o mesmo nome, o CHECK de tipos de
+  // festa_equipe_eventos (mais SUGESTAO_APLICADA). Só pelo registro, com autorização de Felipe. Chegou depois da 166 (ordem de
+  // chegada); independente dela.
+  '20261221_170_equipe_sugestao_aplicada.sql',
+  // 172: fornecedores da festa (M02-F6), LOCAL 21/12/2026, vault "Modelo equipe e freelancers 20261217". Só tabelas novas (três),
+  // duas funções e dois gatilhos nelas. Só pelo registro, com autorização de Felipe. Segue a 170 no registro.
+  '20261221_172_fornecedores_festa.sql',
+  // 171: aplicativo do freelancer (M02-F5a), LOCAL 22/12/2026. Cinco tabelas novas vazias (pessoa, link, vínculo, sessão e
+  // histórico); nenhuma tabela existente alterada. Só pelo registro, com autorização de Felipe.
+  '20261222_171_equipe_app_freelancer.sql',
+  '20261222_173_whatsapp_nome.sql',
+  // 177: opção do buffet de somar o Pix à vista ao desconto do dia, LOCAL 22/12/2026, vault "Plano Pix somado ao desconto do dia
+  // 20261222". Só uma coluna com padrão falso. Só pelo registro, com autorização de Felipe. Segue a 173 no registro.
+  '20261222_177_pix_soma_dia.sql',
+  // 176: prazo de quitação do Pix parcelado (D-BX-5), LOCAL 22/12/2026, vault "Plano baixa automatica do Pix das festas
+  // 20261216". Tabela nova por empresa e coluna anulável em contrato_versoes. Só pelo registro, com autorização de Felipe.
   '20261222_176_prazo_quitacao_pix.sql',
+  // 178: cadastro do freelancer pelo aplicativo (M02-F5b), LOCAL 22/12/2026. Três tabelas novas vazias; exige a 171. Só pelo registro; segue a 176.
+  '20261222_178_equipe_cadastro_app.sql',
+  // 180: histórico de festas e base da nota (M02-F5b), LOCAL 22/12/2026. Três tabelas novas; exige a 168 e a 171. Só pelo registro.
+  '20261222_180_equipe_historico_nota.sql',
+  // 175: chamada em lote da equipe (tela B, B1a), LOCAL 22/12/2026, vault "Modelo equipe e freelancers 20261217". Coluna nova e
+  // restrições das tabelas da 168, uma função e um gatilho. Só pelo registro, com autorização de Felipe. Segue a 180 no registro.
+  '20261222_175_equipe_chamada.sql',
+  // 181: origem SESSAO_APP no convite da equipe (tela B, B1b), LOCAL 23/12/2026, vault "Modelo equipe e freelancers 20261217". Troca só os
+  // dois CHECKs de origem da 168 por versões mais largas. Só pelo registro, com autorização de Felipe. Segue a 175 no registro.
+  '20261223_181_equipe_convite_pela_conta.sql',
+  // 182: horário da vaga em minuto cheio (tela B, B1b-2), LOCAL 24/12/2026, vault "Modelo equipe e freelancers 20261217". Só um CHECK
+  // novo em festa_vagas (da 167). Só pelo registro, com autorização de Felipe. Segue a 181 no registro.
+  '20261224_182_equipe_vaga_minuto_exato.sql',
 ];
 // From 013 on each migration has database/checks/<date>_<id>_precheck.sql and _postcheck.sql,
 // except these explicit, reviewed shapes (anything else falls back to the default and fails closed):
@@ -402,7 +434,7 @@ const checkFiles = {
   '081': ['20261011_081_postcheck.sql'],
   '082': ['20261011_082_postcheck.sql'],
 };
-const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176'];
+const requiresExplicitAuthorization = ['055a', '055b', '055c', '055d', '056', '057', '058', '059', '060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '074a', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '116', '117', '118', '120', '121', '110', '111', '115', '123', '122', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182'];
 const idLabel = id => /^\d+$/.test(id) ? String(Number(id)) : id.replace(/^0+/, '');
 const requiredChecks = file => {
   const id = file.split('_')[1];
@@ -450,7 +482,7 @@ function inspectInventory(entries, hasCheck) {
   r.pending.push('073_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   for (const id of ['074', '074A', '075', '076', '077', '078']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   r.pending.push('079_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
-  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '146', '153', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '177', '173', '166', '176']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
+  for (const id of ['080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '092', '093', '094', '095', '096', '097', '098', '099', '100', '102', '103', '104', '105', '106', '107', '108', '109', '112', '114', '110', '111', '115', '123', '124', '125', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '138', '139', '140', '143', '144', '145', '147', '149', '150', '148', '151', '152', '153', '146', '154', '155', '156', '157', '158', '159', '160', '161', '162', '163', '164', '165', '167', '168', '169', '166', '170', '172', '171', '173', '177', '176', '178', '180', '175', '181', '182']) r.pending.push(id + '_NOT_APPLIED_REQUIRES_EXPLICIT_AUTHORIZATION');
   return r;
 }
 async function check(env, options = {}) {
