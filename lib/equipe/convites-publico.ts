@@ -356,7 +356,7 @@ async function responder(tx: DbExecutor, i: Pedido, canal: Canal) {
     // sozinho (quem decide é o buffet) e o convite segue aberto. Confirmado = mesma designação E mesmo intervalo que o buffet
     // viu (r5, P2 do Astra): a escala confirmada que mudou de horário depois do convite é conflito novo.
     const autorizados = new Set(o.conflitos_autorizados);
-    const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(ok.v.inicio), fim: new Date(ok.v.fim) }, ok.v.id))
+    const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { vagaId: ok.v.id }, ok.v.id))
       .filter(c => !autorizados.has(tokenConflito(c)));
     // r7 (P2 do Astra): o prazo pode ter vencido durante a espera pelo profissional ou pela leitura dos conflitos. Antes de
     // responder "não confirmado" (que deixa o convite aberto), o relógio do banco é conferido de novo: vencido, a oferta vira
@@ -402,7 +402,9 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
   // os titulares estão travados; a guarda é relida depois desta espera (uma reabertura pode vencer nela). Cadastros de ofertas de
   // outras vagas do grupo não são esperados (r2, P2 do Astra). Só o aceite de convite ABERTO pode ocupar a candidata (r3, P2 do
   // Astra): recusar, abrir ou responder da espera mudam só a própria oferta e travam só o próprio cadastro, sem esperar terceiros.
-  const semTitular = ok.ok && ok.candidata && i.acao === 'aceitar' && o.estado === 'ABERTA' ? [ok.candidata.id] : [];
+  // Convite já lido como vencido não ocupa nada (B1b-3, P2 do Astra na r4 da B1b-2): trava só o próprio cadastro e, pela conta,
+  // confere a sessão antes de gravar o vencimento.
+  const semTitular = ok.ok && ok.candidata && i.acao === 'aceitar' && o.estado === 'ABERTA' && !o.vencida ? [ok.candidata.id] : [];
   let cadastros: { id: string; ativo: boolean }[] | null = null;
   const prender = async () => {
     if (cadastros) return cadastros;
@@ -513,7 +515,7 @@ async function responderChamada(tx: DbExecutor, i: Resposta, canal: Canal, pre: 
     return { situacao: 'ESPERA' as const, mensagem: MSG_ESPERA, termos: o.termos_hash };
   }
   const autorizados = new Set(o.conflitos_autorizados);
-  const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { inicio: new Date(livre.inicio), fim: new Date(livre.fim) }, livre.id))
+  const novos = (await conflitos(tx, o.empresa_id, o.prestador_id, { vagaId: livre.id }, livre.id))
     .filter(c => !autorizados.has(tokenConflito(c)));
   if (novos.length) return respostaAoConflito(tx, o);
   const em = await transicao('ACEITA', null);
