@@ -79,13 +79,23 @@ test('com vínculo: usa o hoje do banco sem naData e a data da festa com naData'
   assert.equal(await faixaDeIdadeDoProfissional(r.ex, { empresaId: EMPRESA, prestadorId: PRESTADOR, naData: '2026-12-30' }), 'MAIOR');
 });
 
+test('conta excluída: quem era menor segue MENOR_16_17 até 2 anos depois; antes disso ou se já era maior, sem trava', async () => {
+  const faixa = (linha: Record<string, unknown>, naData?: string) => faixaDeIdadeDoProfissional(executor([{ rows: [{ ok: true }] }, { rows: [{ hoje: '2026-12-24', nascimento: null, ...linha }] }]).ex,
+    { empresaId: EMPRESA, prestadorId: PRESTADOR, naData });
+  assert.equal(await faixa({ menor_ate: '2028-12-24' }), 'MENOR_16_17');
+  assert.equal(await faixa({ menor_ate: '2028-12-24' }, '2028-12-23'), 'MENOR_16_17');
+  assert.equal(await faixa({ menor_ate: '2028-12-24' }, '2028-12-24'), 'DESCONHECIDA');
+  assert.equal(await faixa({ menor_ate: null }), 'DESCONHECIDA');
+});
+
 test('só lê: nenhuma trava nova, nenhuma escrita, sempre filtrado pela empresa e vínculo ativo', async () => {
   const { ex, sql } = executor([{ rows: [{ ok: true }] }, { rows: [{ nascimento: '1990-01-01', hoje: '2026-12-22' }] }]);
   await faixaDeIdadeDoProfissional(ex, { empresaId: EMPRESA, prestadorId: PRESTADOR });
   for (const { text } of sql) {
     assert.doesNotMatch(text, /FOR\s+(UPDATE|SHARE|NO KEY|KEY)|advisory|INSERT|UPDATE\s+\w|DELETE|LOCK\s+TABLE/i);
   }
-  assert.match(sql[1].text, /v\.empresa_id = \$1::uuid AND v\.prestador_id = \$2::uuid AND v\.encerrado_em IS NULL/);
+  assert.match(sql[1].text, /v\.empresa_id = \$1::uuid AND v\.prestador_id = \$2::uuid\s+ORDER BY \(v\.encerrado_em IS NULL\) DESC/);
+  assert.match(sql[1].text, /CASE WHEN v\.encerrado_em IS NULL THEN to_char\(p\.nascimento/, 'o nascimento só sai com o vínculo aberto');
 });
 
 test('naData inválida é erro do chamador; erro de banco de verdade sobe', async () => {

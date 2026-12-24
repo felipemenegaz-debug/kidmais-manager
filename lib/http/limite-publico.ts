@@ -33,6 +33,8 @@ const REGRAS: Record<GrupoLimite, Regra> = {
   PEDIDO: { limite: 10, janelaMs: 3_600_000 },
   IDENTIDADE: { limite: 20, janelaMs: 3_600_000 },
 };
+/** Confirmações da exclusão da conta do aplicativo da equipe, por conta: a data de nascimento não se descobre tentando. */
+const EXCLUSAO_DE_CONTA: Regra = { limite: 10, janelaMs: 24 * 3_600_000 };
 const PEDIDO_POR_EMPRESA: Regra = { limite: 60, janelaMs: 3_600_000 };
 /** Cliques do site externo, por minuto: 60 por origem, 20 por origem e campanha, 300 por campanha (com ou sem origem). */
 export const INGESTAO = {
@@ -73,6 +75,7 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
   const ingestao = new Map<string, Balde>();
   const protocolos = new Map<string, Balde>();
   const cadastros = new Map<string, Balde>();
+  const exclusoes = new Map<string, Balde>();
   /** Recusa uma chave NOVA quando o mapa está cheio mesmo depois de tirar os vencidos (fail-closed sob ataque). */
   function semEspaco<T>(mapa: Map<string, T>, maximo: number, venceu: (v: T) => boolean) {
     if (mapa.size < maximo) return false;
@@ -141,7 +144,13 @@ export function criarLimitador(agora: () => number = Date.now, maximoEntidades =
       if (!cadastros.has(chave) && semEspaco(cadastros, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(REGRAS.IDENTIDADE.janelaMs / 1000);
       return contar(cadastros, chave, { ...REGRAS.IDENTIDADE, limite: REGRAS.IDENTIDADE.limite * SEM_ORIGEM_FATOR }, t);
     },
-    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size,
+    /** Tentativa de confirmar a exclusão da conta, em mapa próprio. `pessoaId` é o da sessão, nunca do pedido. */
+    exclusaoDeConta(pessoaId: string): number | null {
+      const t = agora();
+      if (!exclusoes.has(pessoaId) && semEspaco(exclusoes, MAXIMO_CHAVES, (b) => vencido(b, t))) return Math.ceil(EXCLUSAO_DE_CONTA.janelaMs / 1000);
+      return contar(exclusoes, pessoaId, EXCLUSAO_DE_CONTA, t);
+    },
+    tamanho: () => porIp.size + porEntidade.size + ingestao.size + protocolos.size + cadastros.size + exclusoes.size,
   };
 }
 
@@ -209,6 +218,9 @@ export function limitarIngestao(request: { headers: { get(nome: string): string 
 export function protocoloPermitido(request: { headers: { get(nome: string): string | null } }, siteId: string) {
   return limitador.protocolo(ipDaRequisicao(request), siteId) === null;
 }
+
+/** Esta conta do aplicativo da equipe ainda pode tentar confirmar a exclusão? 10 por dia. */
+export function exclusaoPermitida(pessoaId: string) { return limitador.exclusaoDeConta(pessoaId) === null; }
 
 function respostaDoLimite(espera: number) {
   return NextResponse.json(

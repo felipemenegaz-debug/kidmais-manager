@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { carregarComponente, cssFalso, elementos, moduloReal, texto, tique } from '../admin/teste-componente.ts';
+
+// Excluir a própria conta no Perfil: a pessoa vê o que sai e o que fica, confirma com a data de nascimento e pode pedir a remoção aos buffets.
+type Resposta = { ok: true; data: unknown } | { ok: false; erro: string; status: number };
+function montar(respostas: Resposta[], comResponsavel = false) {
+  const pedidos: Record<string, unknown>[] = [], fim: string[] = [];
+  const pecas = moduloReal('components/equipe-app/pecas.tsx', { './AppEquipe.module.css': cssFalso });
+  const c = carregarComponente('components/equipe-app/ExcluirConta.tsx', {
+    '@/components/acesso/token': { postarPublico: async (u: string, corpo: Record<string, unknown>) => { assert.equal(u, '/equipe-app/api/conta'); pedidos.push(corpo); return respostas.shift()!; } },
+    '@/lib/equipe-app/textos': { quando: (i: string, f: string) => `${i} a ${f}` }, './AppEquipe.module.css': cssFalso, './pecas': pecas });
+  const tela = () => c.render('ExcluirConta', { hoje: '2026-12-24', comResponsavel, aoExcluir: () => fim.push('excluiu'), aoPerderAcesso: () => fim.push('sem acesso') });
+  const esperar = async () => { for (let k = 0; k < 8; k += 1) await tique(); };
+  const achar = (f: (e: { type: unknown; props: Record<string, unknown> }) => boolean) => elementos(tela()).find(f as never)!;
+  const clicar = async (rotulo: string) => { const b = achar(e => e.type === 'button' && texto(e) === rotulo); assert.ok(b, rotulo); (b.props.onClick as () => void)(); await esperar(); };
+  const nascer = (value: string) => (achar(e => e.props.id === 'excluir-nascimento').props.onChange as (x: object) => void)({ target: { value } });
+  const marcar = () => (achar(e => e.type === 'input' && e.props.type === 'checkbox').props.onChange as (x: object) => void)({ target: { checked: true } });
+  const enviar = async () => { (achar(e => e.type === 'form').props.onSubmit as (x: object) => void)({ preventDefault() {} }); await esperar(); };
+  return { pedidos, fim, tela, clicar, nascer, marcar, enviar, ler: () => texto(tela()), alerta: () => elementos(tela()).filter(e => e.props.role === 'alert').map(texto) };
+}
+const previa = (convites = 0, festas: unknown[] = []): Resposta => ({ ok: true, data: { convites, festas, buffets: ['Buffet A'] } });
+const festa = { buffet: 'Buffet A', funcao: 'Monitor', inicio: '2026-12-30T15:00', fim: '2026-12-30T19:00' };
+
+test('mostra o que sai e o que fica; envia a data, os convites vistos e o pedido de remoção', async () => {
+  const m = montar([previa(2), { ok: true, data: { excluida: true } }]);
+  await m.clicar('Excluir minha conta');
+  assert.match(m.ler(), /Não dá para desfazer/); assert.match(m.ler(), /Seus 2 convites sem resposta são cancelados/); assert.match(m.ler(), /Fica com o buffet/); assert.doesNotMatch(m.ler(), /responsável/);
+  m.nascer('1990-05-10'); m.marcar(); await m.enviar();
+  assert.deepEqual(m.pedidos, [{ acao: 'previa' }, { acao: 'excluir', nascimento: '1990-05-10', convites: 2, pedirRemocao: true }]);
+  assert.deepEqual(m.fim, ['excluiu']);
+});
+
+test('festa marcada: mostra qual é e não oferece a exclusão', async () => {
+  const m = montar([previa(0, [festa])]);
+  await m.clicar('Excluir minha conta');
+  assert.match(m.ler(), /Você ainda tem festa marcada/); assert.match(m.ler(), /Monitor, Buffet A/);
+  assert.ok(!elementos(m.tela()).some(e => e.type === 'form')); await m.clicar('Entendi'); assert.equal(m.pedidos.length, 1);
+});
+
+test('data errada fica no formulário; situação mudou lê a prévia de novo; sem sessão, avisa o aplicativo', async () => {
+  const m = montar([previa(), { ok: false, status: 400, erro: 'A data não confere.' }, { ok: false, status: 409, erro: 'Algo mudou.' }, previa(1), { ok: false, status: 401, erro: 'x' }], true);
+  await m.clicar('Excluir minha conta'); assert.match(m.ler(), /responsável por você/);
+  m.nascer('1990-05-11'); await m.enviar(); assert.deepEqual(m.alerta(), ['A data não confere.']); assert.deepEqual(m.fim, []);
+  await m.enviar(); assert.deepEqual(m.alerta(), ['Algo mudou.']); assert.match(m.ler(), /Seu convite sem resposta é cancelado/);
+  await m.enviar(); assert.equal(m.pedidos.at(-1)!.convites, 1); assert.deepEqual(m.fim, ['sem acesso']);
+});

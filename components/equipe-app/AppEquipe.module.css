@@ -15,6 +15,7 @@
 .card h2,.aviso h2 { margin:0; font-size:17px; font-weight:900; line-height:1.25; color:var(--li); }
 .aviso { display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid rgba(255,122,61,.5); border-radius:24px; background:#231A22; }
 .aviso h2 { color:var(--la); }
+.aviso h2:focus { outline:none; }
 .entre { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .nota { color:var(--t2); font-size:13px; }
 .forte { font-weight:600; overflow-wrap:anywhere; }
@@ -28,11 +29,12 @@
 .lista > div + div { border-top:1px solid rgba(255,255,255,.07); }
 .lista dt { font-size:12px; color:var(--t2); }
 .lista dd { margin:2px 0 0; overflow-wrap:anywhere; white-space:pre-line; }
-.botao,.secundario,.discreto { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; padding:10px 16px; border-radius:10px; font-size:15px; font-weight:600; line-height:1.25; font-family:inherit; text-align:center; text-decoration:none; cursor:pointer; }
+.botao,.secundario,.discreto,.perigo { display:flex; align-items:center; justify-content:center; width:100%; min-height:48px; padding:10px 16px; border-radius:10px; font-size:15px; font-weight:600; line-height:1.25; font-family:inherit; text-align:center; text-decoration:none; cursor:pointer; }
 .botao { border:0; color:#fff; background:linear-gradient(135deg,#2563EB,#7C3AED); box-shadow:0 6px 20px -8px rgba(124,58,237,.4); }
 .secundario { border:1px solid rgba(184,194,216,.45); color:var(--tx); background:var(--card2); }
 .discreto { border:0; color:var(--li); background:transparent; }
-.botao:disabled,.secundario:disabled,.discreto:disabled { opacity:.6; cursor:default; }
+.perigo { border:1px solid var(--la); color:var(--la); background:transparent; }
+.botao:disabled,.secundario:disabled,.discreto:disabled,.perigo:disabled { opacity:.6; cursor:default; }
 .voltar { display:flex; align-items:center; gap:6px; min-height:44px; padding:0 8px 0 0; border:0; background:transparent; color:var(--li); font:inherit; font-weight:600; cursor:pointer; }
 .atualizar { display:flex; align-items:center; gap:12px; }
 .atualizar span { text-align:right; line-height:1.25; }

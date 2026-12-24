@@ -230,6 +230,16 @@ test('178: pedido de cadastro do freelancer: 10/h por origem e 60/h por buffet, 
   assert.equal(l.verificar('ip1', 'PEDIDO', 'empresa:a'), null, 'pedido de festa tem cota própria');
 });
 
+test('183: confirmar a exclusão da conta: 10 por dia por conta, em mapa próprio', () => {
+  let t = 0;
+  const l = criarLimitador(() => t) as unknown as { exclusaoDeConta(p: string): number | null; verificar(o: string | null, g: string): number | null; tamanho(): number };
+  for (let i = 0; i < 10; i++) assert.equal(l.exclusaoDeConta('p1'), null, String(i + 1));
+  assert.ok((l.exclusaoDeConta('p1') ?? 0) >= 1, '11ª do dia');
+  assert.equal(l.exclusaoDeConta('p2'), null, 'outra conta segue'); assert.equal(l.tamanho(), 2);
+  assert.equal(l.verificar('ip1', 'LEITURA'), null, 'o aplicativo continua abrindo');
+  t = 24 * 3_600_000; assert.equal(l.exclusaoDeConta('p1'), null, 'no dia seguinte libera');
+});
+
 test('162: protocolo do WhatsApp do site: 20/h por origem e site, 200/h por site sem origem, em mapa próprio', () => {
     let t = 0;
     const l = criarLimitador(() => t);
